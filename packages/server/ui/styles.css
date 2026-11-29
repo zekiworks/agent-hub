@@ -4096,6 +4096,26 @@ ul.md-list ul.md-list { list-style: circle; }
   font-size: 12px;
 }
 
+.threads-item[hidden] {
+  display: none;
+}
+
+.threads-filter {
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+
+.threads-none {
+  margin: 4px 10px;
+}
+
 .group-choices {
   list-style: none;
   margin: 0 0 14px;

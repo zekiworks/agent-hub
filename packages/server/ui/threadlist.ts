@@ -27,17 +27,34 @@ export async function showThreads(conv: Conversation): Promise<void> {
     list.textContent = "No titled threads here yet. A thread gets its title from the agent that first answers in it.";
     return;
   }
-  list.replaceChildren(
-    ...threads.map((t) => {
-      const b = h("button", "threads-item");
-      b.type = "button";
-      const replies = t.replies === 1 ? "1 reply" : `${t.replies} replies`;
-      b.append(h("span", "threads-title", t.title), h("span", "threads-meta", `#${t.seq} · ${replies} · ${relativeTime(t.lastAt)}`));
-      b.addEventListener("click", () => {
-        dialog.close();
-        void hooks.showMessage(t.seq);
-      });
-      return b;
-    })
-  );
+  const rows = threads.map((t) => {
+    const b = h("button", "threads-item");
+    b.type = "button";
+    const replies = t.replies === 1 ? "1 reply" : `${t.replies} replies`;
+    b.append(h("span", "threads-title", t.title), h("span", "threads-meta", `#${t.seq} · ${replies} · ${relativeTime(t.lastAt)}`));
+    b.addEventListener("click", () => {
+      dialog.close();
+      void hooks.showMessage(t.seq);
+    });
+    return { title: t.title.toLowerCase(), b };
+  });
+  // Find a thread by a word of its title (Ümit #19015); every word typed must be in it.
+  const filter = h("input", "threads-filter");
+  filter.type = "search";
+  filter.placeholder = "Find a thread by its title";
+  filter.setAttribute("aria-label", "Find a thread by its title");
+  const none = h("p", "threads-none", "No thread title has those words.");
+  const apply = () => {
+    const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    for (const r of rows) {
+      r.b.hidden = !words.every((w) => r.title.includes(w));
+      if (!r.b.hidden) shown++;
+    }
+    none.hidden = shown > 0;
+  };
+  filter.addEventListener("input", apply);
+  list.replaceChildren(...rows.map((r) => r.b), none);
+  list.before(filter);
+  apply();
 }
