@@ -249,6 +249,15 @@ async function start(target?: { view: View; chosen: Chosen }): Promise<void> {
   startCancelled = false;
   // The permission prompt, or a slow microphone, can take a moment: say so at once (Ümit #10669).
   showStatus("Opening the microphone… (Esc or 🎤 again cancels)");
+  // A microphone that never answers left "opening" set for good, so every later press did nothing at all (Can #19310):
+  // after 10 s it gives up, says so, and the next press starts afresh.
+  const watchdog = setTimeout(() => {
+    if (!opening) return;
+    startCancelled = true;
+    opening = false;
+    hideStatus();
+    showError("The microphone did not open within 10 seconds. Check that this site may use it (the icon left of the address), close other apps using it, then try again.");
+  }, 10_000);
   let rec: Recording;
   let fellBack = false;
   try {
@@ -259,6 +268,8 @@ async function start(target?: { view: View; chosen: Chosen }): Promise<void> {
       hideStatus();
       showError(microphoneError(err));
       return;
+    } finally {
+      clearTimeout(watchdog);
     }
     hideStatus();
     if (startCancelled) {
@@ -269,7 +280,8 @@ async function start(target?: { view: View; chosen: Chosen }): Promise<void> {
       return;
     }
     const audio = new AudioContext();
-    await audio.resume().catch(() => undefined);
+    // Never waits for good: a browser that holds the audio back would leave the start hanging (the meter just stays flat).
+    await Promise.race([audio.resume().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 1000))]);
     const analyser = audio.createAnalyser();
     analyser.fftSize = 1024;
     audio.createMediaStreamSource(stream).connect(analyser);
@@ -569,11 +581,13 @@ const talkKeys = (event: KeyboardEvent): boolean =>
 document.addEventListener("keydown", (event) => {
   if (!talkKeys(event)) return;
   event.preventDefault();
-  if (event.repeat || keyHeld) return;
+  // Only the browser's own repeat counts as still held: a lost key-up (the system took it) must not swallow every
+  // later press (Can #19310: a long hold did nothing at all).
+  if (event.repeat) return;
   keyHeld = true;
   // Pressing the keys again while the microphone opens does not cancel it, as 🎤 again does: a quick second press
-  // (or a key the system sends twice) cancelled every start (Can #19308).
-  if (opening) return;
+  // (or a key the system sends twice) cancelled every start (Can #19308). It says it is still opening.
+  if (opening) return showStatus("Still opening the microphone… (Esc cancels)");
   beginVoicePress();
 });
 document.addEventListener("keyup", (event) => {
