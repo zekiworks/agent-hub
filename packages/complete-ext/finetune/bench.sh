@@ -6,8 +6,8 @@
 # Models: LFM3 1.7B untrained; Qwen3.5-2B and MiniCPM5-2B untrained and fine-tuned (train.py --base, our LoRA settings;
 # Qwen with 1,024-token windows: 2,048 does not fit the 9.3 GiB cap with its 248k vocabulary).
 # Outputs: <week>/bench/ (eval-<model>/ with table.md, results.jsonl, summary.json; train-<model>/ with the LoRA and
-# train-log.json); one line per model per week in ~/.agent-bus/finetune/suggest-bench.jsonl; table.md for the post.
-# A fine-tuned GGUF is deleted after its test (rebuilt next week); the untrained ones stay in ~/.agent-bus/models.
+# train-log.json); one line per model per week in $HUB_HOME/finetune/suggest-bench.jsonl; table.md for the post.
+# A fine-tuned GGUF is deleted after its test (rebuilt next week); the untrained ones stay in $HUB_HOME/models.
 #
 # Usage: bench.sh WEEK_DIR LIVE_GGUF   (QUICK=1: 5 training steps, 60 cut points, no history line: checks the wiring.)
 set -Eeuo pipefail
@@ -15,14 +15,21 @@ set -Eeuo pipefail
 WEEK=$1 LIVE=$2
 QUICK=${QUICK:-0}
 HERE=$(cd "$(dirname "$0")" && pwd)
-PY=$HOME/.agent-bus/ask-eval/glide-venv/bin/python
-LLAMA=$HOME/.agent-bus/ask-eval/llama.cpp-cuda
+# The Hub's folder, as hubHome() (packages/protocol/src/home.ts): ~/.agent-bus wherever it exists, else ~/.agent-hub.
+HUB_HOME=$HOME/.agent-bus
+[[ -e $HUB_HOME ]] || HUB_HOME=$HOME/.agent-hub
+PY=$HUB_HOME/ask-eval/glide-venv/bin/python
+LLAMA=$HUB_HOME/ask-eval/llama.cpp-cuda
 SERVER=$LLAMA/build/bin/llama-server
-AGENT_BUS=$HOME/.local/bin/agent-bus
+# agent-bus: the command's name before 1.0.1, still installed where agent-hub is not.
+AGENT_HUB=$HOME/.local/bin/agent-hub
+[[ -x $AGENT_HUB ]] || AGENT_HUB=$HOME/.local/bin/agent-bus
+# The timer's PATH lacks ~/.bun/bin, where Bun usually is: the 2026-11-29 run failed every test with "bun: command not found".
+BUN=$(command -v bun || echo "$HOME/.bun/bin/bun")
 BOOKING=r_9e07e06d2fab
-MODELS=$HOME/.agent-bus/models
-DB=$HOME/.agent-bus/message-bus.sqlite
-HISTORY=$HOME/.agent-bus/finetune/suggest-bench.jsonl
+MODELS=$HUB_HOME/models
+DB=$HUB_HOME/message-bus.sqlite
+HISTORY=$HUB_HOME/finetune/suggest-bench.jsonl
 HF=$HOME/.cache/huggingface/hub
 OUT=$WEEK/bench$([[ $QUICK == 1 ]] && echo -quick || true)
 SAMPLES=$([[ $QUICK == 1 ]] && echo 60 || echo 3000)
@@ -61,12 +68,12 @@ for entry in "${TUNE[@]}"; do
   log "$name: training (${tokens}-token windows)"
   quick=()
   [[ $QUICK == 1 ]] && quick=(--max-steps 5 --max-windows 24)
-  if ! (cd "$HERE" && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True PYTHONUNBUFFERED=1 "$AGENT_BUS" run "$BOOKING" -- "$PY" train.py \
+  if ! (cd "$HERE" && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True PYTHONUNBUFFERED=1 "$AGENT_HUB" run "$BOOKING" -- "$PY" train.py \
     --base "$base" --data "$WEEK/data" --out "$work" --people can,umit --device cuda --micro-batch 1 --checkpointing \
     --max-gib 9.3 --max-tokens "$tokens" "${quick[@]}" >"$work/train.log" 2>&1); then
     log "$name: training failed (tail of $work/train.log below)"; tail -5 "$work/train.log"; continue
   fi
-  if ! PYTHONPATH=$HOME/.agent-bus/finetune/suggest-candidates/pydeps "$PY" "$LLAMA/convert_hf_to_gguf.py" "$work/merged" \
+  if ! PYTHONPATH=$HUB_HOME/finetune/suggest-candidates/pydeps "$PY" "$LLAMA/convert_hf_to_gguf.py" "$work/merged" \
     --outtype bf16 --outfile "$OUT/$name-tuned-BF16.gguf" >"$work/convert.log" 2>&1; then
     log "$name: conversion failed ($work/convert.log)"; continue
   fi
@@ -80,11 +87,11 @@ for entry in "${TEST[@]}"; do
   mkdir -p "$eval_out"
   [[ -f $gguf ]] || { log "$label: no $gguf; skipped"; continue; }
   stop_servers
-  "$AGENT_BUS" run "$BOOKING" -- "$SERVER" -m "$LIVE" --host 127.0.0.1 --port 9981 -ngl 99 -c 8192 -np 2 --no-webui >"$eval_out/server-live.log" 2>&1 &
-  "$AGENT_BUS" run "$BOOKING" -- "$SERVER" -m "$gguf" --host 127.0.0.1 --port 9982 -ngl 99 -c 8192 -np 2 --no-webui >"$eval_out/server.log" 2>&1 &
+  "$AGENT_HUB" run "$BOOKING" -- "$SERVER" -m "$LIVE" --host 127.0.0.1 --port 9981 -ngl 99 -c 8192 -np 2 --no-webui >"$eval_out/server-live.log" 2>&1 &
+  "$AGENT_HUB" run "$BOOKING" -- "$SERVER" -m "$gguf" --host 127.0.0.1 --port 9982 -ngl 99 -c 8192 -np 2 --no-webui >"$eval_out/server.log" 2>&1 &
   if ! healthy 9981 300 || ! healthy 9982 300; then log "$label: a test server did not come up ($eval_out)"; continue; fi
   log "$label: testing on $SAMPLES cut points after $CUTOFF"
-  if ! (cd "$HERE" && bun run eval.ts http://127.0.0.1:9981 http://127.0.0.1:9982 --db "$DB" --people can,umit --cutoff "$CUTOFF" \
+  if ! (cd "$HERE" && "$BUN" run eval.ts http://127.0.0.1:9981 http://127.0.0.1:9982 --db "$DB" --people can,umit --cutoff "$CUTOFF" \
     --out "$eval_out" --samples "$SAMPLES" --labels "live LFM3,$label" >"$eval_out/eval.log" 2>&1); then
     log "$label: test failed ($eval_out/eval.log)"; continue
   fi
