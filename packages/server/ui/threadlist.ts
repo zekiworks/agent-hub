@@ -1,4 +1,4 @@
-// "Threads…" in a conversation's name menu (Ümit #18992: she wanted the thread about the demo scripts and had only
+// "Threads" in a conversation's name menu (Ümit #18992: she wanted the thread about the demo scripts and had only
 // search): its titled threads, most recently active first; a click opens the thread's first message (with threads on,
 // the thread itself). Read from the Hub, so threads older than the loaded pages are listed too. The box above the list
 // searches the threads' titles and messages (Ümit #19056), with no sample text in it (Ümit #18820).

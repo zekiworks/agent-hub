@@ -9,6 +9,7 @@ import { h } from "./html";
 import { state } from "./state";
 import { setSuggestionsOn, suggestionBox, suggestionsOn } from "./suggest";
 import { autoSendMs, chosenMicrophone, microphones, setAutoSendMs, setChosenMicrophone } from "./voice";
+import { NOTIFY_BUTTON_HIDDEN_KEY, renderNotifyButton } from "./notify";
 import { pushState, testPush, turnPushOff, turnPushOn, type PushState } from "./push";
 import { setThreadsOn, threadsOn } from "./threads";
 import { hooks } from "./hooks";
@@ -155,10 +156,27 @@ function notificationsSetting(): HTMLElement {
     off: "Off on this device.",
     on: "On for this device: a banner when a message needs you, even with Agent Hub closed.",
   };
+  // Blocked by the browser: the page cannot open its settings, so it says where, and checks again after (Ümit #19338:
+  // this used to be a "Notifications blocked" button in the top bar).
+  const again = h("button", "link-btn", "Check again");
+  again.type = "button";
+  again.addEventListener("click", () => void pushState().then((state) => show(state, state === "denied" ? "Still blocked." : "")));
   const show = (state: PushState, note = ""): void => {
     line.textContent = `${TEXT[state]}${note ? ` ${note}` : ""}`;
-    buttons.replaceChildren(...(state === "off" ? [on] : state === "on" ? [test, " · ", off] : []));
+    buttons.replaceChildren(...(state === "off" ? [on] : state === "on" ? [test, " · ", off] : state === "denied" ? [again] : []));
+    renderNotifyButton();
   };
+  // The "🔔 Enable notifications" invitation in the top bar, shown until turned on; it can be taken away here.
+  const inviteBox = h("input");
+  inviteBox.type = "checkbox";
+  inviteBox.checked = localStorage.getItem(NOTIFY_BUTTON_HIDDEN_KEY) !== "1";
+  inviteBox.addEventListener("change", () => {
+    if (inviteBox.checked) localStorage.removeItem(NOTIFY_BUTTON_HIDDEN_KEY);
+    else localStorage.setItem(NOTIFY_BUTTON_HIDDEN_KEY, "1");
+    renderNotifyButton();
+  });
+  const invite = h("label", "settings-check");
+  invite.append(inviteBox, " Show \u201c🔔 Enable notifications\u201d in the top bar while they are off");
   on.addEventListener("click", () => {
     // The permission is asked from inside the click: an iPhone allows it only then.
     turnPushOn().then(
@@ -178,6 +196,7 @@ function notificationsSetting(): HTMLElement {
     h("h3", "", "Notifications on this device"),
     line,
     buttons,
+    invite,
     h(
       "p",
       "dialog-hint",

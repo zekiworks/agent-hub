@@ -196,7 +196,7 @@ function openNameMenu(): void {
   // Search, threads and the rest on every device (Ümit #19056: on her Mac the menu showed only Threads and the tabs,
   // and the 🔍 beside the name went unnoticed).
   item("Search messages in this conversation", () => dom.convSearchBtn.click());
-  item("Threads…", () => showThreads(conv));
+  item("Threads", () => showThreads(conv));
   item("People and agents", () => dom.detailsBtn.click());
   if (!dom.checklistBtn.hidden) item("Pinned messages and checklist", () => dom.checklistBtn.click());
   if (!dom.paneBtn.hidden) item("Open conversation tools", () => dom.paneBtn.click());

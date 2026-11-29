@@ -16,26 +16,26 @@ function notifyState(): NotifyState {
   return Notification.permission;
 }
 
+/** The person took the 🔔 button out of the top bar (Settings → Notifications on this device), in this browser. */
+export const NOTIFY_BUTTON_HIDDEN_KEY = "agent-bus.notifyButtonHidden";
+
+/**
+ * The 🔔 in the top bar only invites turning notifications on. "Blocked" and "unavailable" are not things to click in
+ * the top bar (Ümit #19338: it sat beside GPUs); Settings → Notifications on this device says what to do, and the
+ * invitation can be dismissed there.
+ */
 export function renderNotifyButton(): void {
   const s = notifyState();
   const btn = dom.notifyBtn;
-  btn.hidden = s === "granted" || s === "unsupported";
+  const dismissed = localStorage.getItem(NOTIFY_BUTTON_HIDDEN_KEY) === "1";
+  btn.hidden = dismissed || s !== "default";
   if (s === "default") {
     btn.textContent = "🔔 Enable notifications";
     btn.title =
       "Get a notification for DMs, messages that name you and replies to you, also while Agent Hub is closed (Settings → Notifications on this device)";
-  } else if (s === "denied") {
-    btn.textContent = "🔕 Notifications blocked";
-    btn.title = "Allow notifications for this site in the browser's site settings (icon left of the address bar), then reload.";
-  } else if (s === "insecure") {
-    btn.textContent = "🔕 Notifications unavailable";
-    btn.title =
-      "Browsers allow notifications only on https:// or localhost pages. In Chrome: open " +
-      "chrome://flags/#unsafely-treat-insecure-origin-as-secure, add " +
-      `${location.origin}, set it to Enabled and relaunch.`;
   }
   // Allowed before notifications while closed existed (Ümit #13975, #13976): one click still turns those on here.
-  if (s === "granted") {
+  if (s === "granted" && !dismissed) {
     void pushState().then((state) => {
       btn.hidden = state !== "off";
       btn.textContent = "🔔 Notifications when closed";
@@ -47,9 +47,7 @@ export function renderNotifyButton(): void {
 dom.notifyBtn.addEventListener("click", () => {
   // One click: the permission (asked at once, inside the click: Safari allows it only then) and, where the browser can,
   // the bus's notifications while Agent Hub is closed (push.ts).
-  const s = notifyState();
-  if (s === "default" || s === "granted") void turnPushOn().then(renderNotifyButton, renderNotifyButton);
-  else alert(dom.notifyBtn.title);
+  void turnPushOn().then(renderNotifyButton, renderNotifyButton);
 });
 
 export function notify(message: Message, conv: Conversation): void {
