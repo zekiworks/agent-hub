@@ -234,17 +234,34 @@ button:disabled {
   }
 }
 
-/* "Workspace ▾": last in the bar, at the right edge, next to the Workspace it opens (Can #11463). */
+/* "Workspace ▾": last in the bar, at the right edge, next to the Workspace it opens (Can #11463). An outlined pill
+   like "+ Room" and the name's ▾ (Ümit #19163: as plain text it went unnoticed); filled while the Workspace is open. */
 .ws-open-btn {
   flex: none;
   order: 11;
-  padding: 4px 8px;
+  padding: 3px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent-soft);
   font-size: 13px;
   white-space: nowrap;
 }
 
-.ws-open-btn.on {
-  color: var(--accent);
+/* .link-btn (later in this file) would flatten the pill again: the id keeps it. */
+#pane-btn {
+  padding: 3px 12px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+}
+
+#pane-btn:hover {
+  text-decoration: none;
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+#pane-btn.on {
+  color: #fff;
+  background: var(--accent);
 }
 
 /* What is pinned here (pins.ts; Ümit #10722, codex-ui #10756, Can #11463): a plain drawn pin, outlined when nothing
@@ -709,8 +726,7 @@ button:disabled {
 }
 
 .ws-open-btn.on {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration: none;
 }
 
 /* File: the viewer of an opened attachment (files.ts). */
