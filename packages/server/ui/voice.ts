@@ -557,11 +557,12 @@ dom.voiceBtn.addEventListener("pointerup", (event) => {
   releaseVoicePress(event.clientX, event.clientY);
 });
 
-// Hold ⌘/Ctrl+Space to talk, let go to send, as holding 🎤 (Can #19302); a short press starts a recording that Send,
-// or the keys again, sends. On a Mac ⌘Space usually opens Spotlight before the page sees it, so Ctrl+Space is the one
-// that works there (unless it switches the keyboard language).
+// Hold ⌘/Ctrl+Space or Option/Alt+Space to talk, let go to send, as holding 🎤 (Can #19302); a short press starts a
+// recording that Send, or the keys again, sends. A Mac usually keeps ⌘Space (Spotlight) and Ctrl+Space (switching the
+// keyboard language) for itself, so the page never sees them (Can #19304); Option+Space reaches it.
 let keyHeld = false;
-const talkKeys = (event: KeyboardEvent): boolean => event.code === "Space" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
+const talkKeys = (event: KeyboardEvent): boolean =>
+  event.code === "Space" && !event.shiftKey && [event.ctrlKey, event.metaKey, event.altKey].filter(Boolean).length === 1;
 document.addEventListener("keydown", (event) => {
   if (!talkKeys(event)) return;
   event.preventDefault();
@@ -570,7 +571,7 @@ document.addEventListener("keydown", (event) => {
   beginVoicePress();
 });
 document.addEventListener("keyup", (event) => {
-  if (!keyHeld || (event.code !== "Space" && event.key !== "Control" && event.key !== "Meta")) return;
+  if (!keyHeld || (event.code !== "Space" && event.key !== "Control" && event.key !== "Meta" && event.key !== "Alt")) return;
   keyHeld = false;
   const box = dom.voiceBtn.getBoundingClientRect();
   releaseVoicePress(box.left + box.width / 2, box.top + box.height / 2);

@@ -33,7 +33,10 @@ const GROUPS: Array<[string, Array<[string, string]>]> = [
   [
     "Voice",
     [
-      ["Ctrl+Space (hold)", `Talk; let go to send. A short press starts a recording that Send (or the keys again) sends${MAC ? ". ⌘Space works too where Spotlight does not take it" : ""}`],
+      [
+        MAC ? "Option+Space (hold)" : "Ctrl+Space (hold)",
+        `Talk; let go to send. A short press starts a recording that Send (or the keys again) sends${MAC ? ". Ctrl+Space and ⌘Space work too where the Mac does not keep them for itself" : ". Alt+Space works too"}`,
+      ],
       ["Esc", "Delete the recording (or stop the microphone opening)"],
     ],
   ],
