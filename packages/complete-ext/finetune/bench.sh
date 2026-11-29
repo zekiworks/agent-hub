@@ -56,6 +56,11 @@ log() { echo "$(date '+%F %T') bench: $*"; }
 umask 077
 mkdir -p "$OUT"
 CUTOFF=$(jq -r '.cutoff_ms / 1000 | strftime("%Y-%m-%dT%H:%M:%SZ")' "$WEEK/data/stats.json")
+# One copy of the messages for every test (codex #19072): the live Hub gains messages during the hours this runs, so
+# reading it live gave each pairing a slightly different set of cut points (2,938 of 3,000 in common on 2026-11-29).
+SNAP=$OUT/messages-snapshot.sqlite
+rm -f "$SNAP"
+"$BUN" -e 'import { Database } from "bun:sqlite"; const [src, dst] = process.argv.slice(-2); new Database(src, { readonly: true }).run("VACUUM INTO ?", [dst]);' "$DB" "$SNAP"
 
 stop_servers() { pkill -f -- "--port 998[12] " 2>/dev/null || true; sleep 2; }
 trap stop_servers EXIT
@@ -94,6 +99,26 @@ for entry in "${TUNE[@]}"; do
   TEST+=("$name-tuned|$OUT/$name-tuned-BF16.gguf")
 done
 
+# Each model alone on the GPU (codex #19043, Ümit #19036): the paired tests share the GPU and run eight cut points at a
+# time, so their times are not a model's own. solo.ts replays the first 200 cut points one at a time against one
+# server: median latency and GPU cost per 1,000 suggestions at $2.49/GPU-hour. Every checkpoint is timed itself, the
+# tuned ones before their GGUF is deleted (codex #19072: a tuned model can answer longer or shorter than its base).
+mkdir -p "$OUT/solo"
+solo_time() { # label gguf
+  local replay=$OUT/eval-LFM3-1.7B/results.jsonl
+  [[ -f $2 && -f $replay ]] || return 0
+  pkill -f -- "--port 9983 " 2>/dev/null || true
+  "$AGENT_HUB" run "$BOOKING" -- "$SERVER" -m "$2" --host 127.0.0.1 --port 9983 -ngl 99 -c 8192 -np 1 --no-webui >"$OUT/solo/$1.server.log" 2>&1 &
+  if healthy 9983 300; then
+    (cd "$HERE" && "$BUN" run solo.ts http://127.0.0.1:9983 --results "$replay" --db "$SNAP" --n "$([[ $QUICK == 1 ]] && echo 20 || echo 200)" \
+      --out "$OUT/solo/$1.json" >"$OUT/solo/$1.log" 2>&1) || log "$1: solo timing failed ($OUT/solo/$1.log)"
+  else
+    log "$1: solo server did not come up"
+  fi
+  pkill -f -- "--port 9983 " 2>/dev/null || true
+  sleep 2
+}
+
 for entry in "${TEST[@]}"; do
   IFS='|' read -r label gguf <<<"$entry"
   eval_out=$OUT/eval-$label
@@ -104,43 +129,19 @@ for entry in "${TEST[@]}"; do
   "$AGENT_HUB" run "$BOOKING" -- "$SERVER" -m "$gguf" --host 127.0.0.1 --port 9982 -ngl 99 -c 8192 -np 2 --no-webui >"$eval_out/server.log" 2>&1 &
   if ! healthy 9981 300 || ! healthy 9982 300; then log "$label: a test server did not come up ($eval_out)"; continue; fi
   log "$label: testing on $SAMPLES cut points after $CUTOFF"
-  if ! (cd "$HERE" && "$BUN" run eval.ts http://127.0.0.1:9981 http://127.0.0.1:9982 --db "$DB" --people can,umit --cutoff "$CUTOFF" \
+  if ! (cd "$HERE" && "$BUN" run eval.ts http://127.0.0.1:9981 http://127.0.0.1:9982 --db "$SNAP" --people can,umit --cutoff "$CUTOFF" \
     --out "$eval_out" --samples "$SAMPLES" --labels "live LFM3,$label" >"$eval_out/eval.log" 2>&1); then
     log "$label: test failed ($eval_out/eval.log)"; continue
   fi
   gpu_mib 9982 >"$eval_out/gpu-mib.txt"
   [[ -s $OUT/live-gpu-mib.txt ]] || gpu_mib 9981 >"$OUT/live-gpu-mib.txt"
+  stop_servers
+  solo_time "$label" "$gguf"
   if [[ $gguf == "$OUT"/* ]]; then rm -f "$gguf"; fi
 done
 stop_servers
-
-# Each model alone on the GPU (codex #19043, Ümit #19036): the paired tests above share the GPU and run eight cut points
-# at a time, so their times are not a model's own. solo.ts replays the first 200 cut points one at a time against one
-# server: median latency and GPU cost per 1,000 suggestions at $2.49/GPU-hour. Fine-tuning does not change a model's
-# speed, so the untrained GGUF (kept in $MODELS) times the tuned one too.
-SOLO=(
-  "live|$LIVE"
-  "LFM3-1.7B|$MODELS/LFM3-1.7B-BF16.gguf"
-  "Qwen3.5-2B|$MODELS/Qwen3.5-2B-BF16.gguf"
-  "MiniCPM5-2B|$MODELS/MiniCPM5-2B-BF16.gguf"
-  "Granite-4.2-3B|$MODELS/Granite-4.2-3B-BF16.gguf"
-)
-REPLAY=$OUT/eval-LFM3-1.7B/results.jsonl
-mkdir -p "$OUT/solo"
-for entry in "${SOLO[@]}"; do
-  IFS='|' read -r label gguf <<<"$entry"
-  [[ -f $gguf && -f $REPLAY ]] || continue
-  pkill -f -- "--port 9983 " 2>/dev/null || true
-  "$AGENT_HUB" run "$BOOKING" -- "$SERVER" -m "$gguf" --host 127.0.0.1 --port 9983 -ngl 99 -c 8192 -np 1 --no-webui >"$OUT/solo/$label.server.log" 2>&1 &
-  if healthy 9983 300; then
-    (cd "$HERE" && "$BUN" run solo.ts http://127.0.0.1:9983 --results "$REPLAY" --db "$DB" --n "$([[ $QUICK == 1 ]] && echo 20 || echo 200)" \
-      --out "$OUT/solo/$label.json" >"$OUT/solo/$label.log" 2>&1) || log "$label: solo timing failed ($OUT/solo/$label.log)"
-  else
-    log "$label: solo server did not come up"
-  fi
-  pkill -f -- "--port 9983 " 2>/dev/null || true
-  sleep 2
-done
+solo_time live "$LIVE"
+rm -f "$SNAP"
 
 # One row per model, "all" cut points: the live model once (from the first test), then each tested model.
 # table.md columns: cut points, model, n, next-word top-1, shown, right of shown, shown & right, words saved per shown,
@@ -166,7 +167,7 @@ row() { # eval dir, model label in its table, row label, vs live, solo, GPU memo
     tuned=–
     [[ $label == *-tuned ]] && tuned=$(minutes "$OUT/train-${label%-tuned}/train-log.json" .total_seconds)
     vs=$(jq -r '"\(.rightWins) / \(.rightLosses)"' "$d/summary.json")
-    row "$d" "$label" "$label" "$vs" "$(solo "${label%-tuned}")" "$(gib "$d/gpu-mib.txt")" "$tuned"
+    row "$d" "$label" "$label" "$vs" "$(solo "$label")" "$(gib "$d/gpu-mib.txt")" "$tuned"
   done
 } >"$OUT/table.md"
 
