@@ -557,6 +557,31 @@ dom.voiceBtn.addEventListener("pointerup", (event) => {
   releaseVoicePress(event.clientX, event.clientY);
 });
 
+// Hold ⌘/Ctrl+Space to talk, let go to send, as holding 🎤 (Can #19302); a short press starts a recording that Send,
+// or the keys again, sends. On a Mac ⌘Space usually opens Spotlight before the page sees it, so Ctrl+Space is the one
+// that works there (unless it switches the keyboard language).
+let keyHeld = false;
+const talkKeys = (event: KeyboardEvent): boolean => event.code === "Space" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
+document.addEventListener("keydown", (event) => {
+  if (!talkKeys(event)) return;
+  event.preventDefault();
+  if (event.repeat || keyHeld) return;
+  keyHeld = true;
+  beginVoicePress();
+});
+document.addEventListener("keyup", (event) => {
+  if (!keyHeld || (event.code !== "Space" && event.key !== "Control" && event.key !== "Meta")) return;
+  keyHeld = false;
+  const box = dom.voiceBtn.getBoundingClientRect();
+  releaseVoicePress(box.left + box.width / 2, box.top + box.height / 2);
+});
+window.addEventListener("blur", () => {
+  if (!keyHeld) return;
+  keyHeld = false;
+  const box = dom.voiceBtn.getBoundingClientRect();
+  releaseVoicePress(box.left + box.width / 2, box.top + box.height / 2);
+});
+
 // Native touch events are the dependable user gesture on iPhone Safari, especially when its microphone permission
 // sheet takes pointer capture away from the page (Ümit #16238, #16239).
 dom.voiceBtn.addEventListener(
