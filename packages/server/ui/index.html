@@ -104,6 +104,8 @@
       <button id="bookmarks-row" type="button" class="side-inbox" hidden><span data-icon="star"></span> Bookmarks <span id="bookmarks-row-count" class="side-count"></span></button>
       <!-- Search rooms, people and messages (search.ts; Can #11398): opens in the Workspace. -->
       <button id="search-row" type="button" class="side-inbox" aria-pressed="false" hidden><span data-icon="search"></span> Search</button>
+      <!-- Only unread, for the whole list (Ümit #19155: under Projects it read as a projects filter, yet hid her rooms too). -->
+      <div class="side-unread-row"><button id="unread-btn" type="button" class="unread-toggle" aria-pressed="false">Only unread</button></div>
       <!-- Agents at the top (Can #11454), then People, Rooms, Mentions, Projects and Groups; Agents, Projects and Groups fold. -->
       <section class="side-section">
         <div class="side-heading">
@@ -144,7 +146,6 @@
         <div class="side-heading">
           <button id="projects-toggle" type="button" class="side-toggle" aria-expanded="true" title="Fold or unfold the projects">▾ Projects</button>
           <span class="side-heading-actions">
-            <button id="unread-btn" type="button" class="unread-toggle" aria-pressed="false" title="Show only conversations with unread messages">Unread</button>
             <button id="new-project-btn" type="button" class="link-btn" title="Start a project: a named conversation others can join">+ Project</button>
           </span>
         </div>

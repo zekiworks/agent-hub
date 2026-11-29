@@ -134,6 +134,8 @@ dom.browseBtn.addEventListener("click", () => {
 function renderUnreadToggle(): void {
   dom.unreadBtn.classList.toggle("on", state.unreadOnly);
   dom.unreadBtn.setAttribute("aria-pressed", String(state.unreadOnly));
+  // Saying what it does to the whole list while on (Ümit #19155: rooms with nothing unread vanished unnoticed).
+  dom.unreadBtn.textContent = state.unreadOnly ? "Only unread is on: rooms, projects and groups with nothing new are hidden · Show all" : "Only unread";
   dom.unreadBtn.title = state.unreadOnly
     ? "Showing only conversations with unread messages — click to show all"
     : "Show only conversations with unread messages";

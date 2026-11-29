@@ -1565,6 +1565,17 @@ button:disabled {
   color: #fff;
 }
 
+/* "Only unread" at the top of the sidebar, for the whole list (Ümit #19155); on, it says so in full and wraps. */
+.side-unread-row {
+  padding: 4px 14px 6px;
+}
+
+.side-unread-row .unread-toggle {
+  max-width: 100%;
+  text-align: left;
+  white-space: normal;
+}
+
 .side-list {
   list-style: none;
   margin: 0;
