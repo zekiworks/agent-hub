@@ -81,6 +81,9 @@ function place(position: Position | undefined): void {
  * With the phone keyboard up there is often no room for a whole banner above the message box: it was cut to a strip,
  * its text half shown and its buttons gone (Ümit #18110). Then the banners show only who wrote where, one line of the
  * text and ✕, whole; a tap still opens the message. They grow back when the room returns (keyboard closed).
+ * "No room" is also the banner being cut by its own height limit: on an iPhone with the keyboard up the visible part
+ * of the page and the page's own coordinates disagree, so the room measured above can say it fits while the limit
+ * still cuts it in the middle of a line (Ümit #18836).
  */
 function fit(): void {
   if (!box) return;
@@ -89,7 +92,7 @@ function fit(): void {
   const bottom = vv ? vv.offsetTop + vv.height : innerHeight;
   const composerTop = dom.composer.getBoundingClientRect().top || bottom;
   const room = Math.min(bottom, composerTop) - box.getBoundingClientRect().top - 8;
-  if (box.scrollHeight > room) box.classList.add("answer-toasts-tight");
+  if (box.scrollHeight > room || box.scrollHeight > box.clientHeight + 1) box.classList.add("answer-toasts-tight");
 }
 
 /**
