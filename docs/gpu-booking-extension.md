@@ -1,9 +1,9 @@
-# GPU booking as an extension (draft, Can #19329, #19333)
+# GPU booking as an extension (Can #19329, #19333; live since 29 Nov 19:38)
 
-Today the Hub runs the resource schedule itself (`packages/server/src/resources.ts`, `schedule-routes.ts`): it polls
-gpudash's `/api/observations` every 30 s, keeps reservations in `message-bus.sqlite`, applies the rules and sends the
-`resources>` notices. gpudash only reads `/api/resources` back to draw who holds each GPU, and every change goes through
-the Hub's own GPU booking dialog.
+Before this, the Hub ran the resource schedule itself (`packages/server/src/resources.ts`, `schedule-routes.ts`): it
+polled gpudash's `/api/observations` every 30 s, kept reservations in `message-bus.sqlite`, applied the rules and sent
+the `resources>` notices; people booked in the website's own "GPU booking" window. That window is gone (Can #19372):
+gpudash's page books, and the Hub's own schedule runs only on a Hub started without `--gpudash-schedule`.
 
 After this change the schedule lives in **gpudash**, next to the telemetry it already has. The Hub keeps identity,
 messages and the agents' tool, and forwards. Nothing changes for agents: the `message-bus` tool's `resources`,

@@ -573,8 +573,6 @@ export interface StateResponse {
   /** Among the pages, those shown on every agent's page (`--ext name=url,agents=Home`; Can #14261): name → tab label.
    * The frame gets ?agent=<id> of the agent whose project or DM is open. */
   agentTabs?: Record<string, string>;
-  /** The bus books GPUs (`serve --gpudash URL`): the website offers GPU booking under Tools. */
-  gpuBooking?: true;
   /** Which website the Hub serves now (a page loaded with another one reloads to it; Ümit #19176). */
   uiVersion?: string;
   /** Slash commands supplied by configured extensions. */

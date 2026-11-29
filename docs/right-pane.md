@@ -143,8 +143,10 @@ to `URL/…`:
 - The pane is about 360 to 700 px wide: the page should fit narrow widths; links to its full view use
   `target="_blank"`.
 
-A GPU dashboard can run as `--ext gpudash=http://127.0.0.1:3420,launcher=GPUs`, so GPUs open from the top bar; the
-older dialog stays as "GPU booking" under Tools.
+A GPU dashboard can run as `--ext gpudash=http://127.0.0.1:3420,launcher=GPUs`, so GPUs open from the top bar. GPU
+booking is gpudash's own page: its Book, Release, +2 h and private/shared buttons book through the Hub as the person
+viewing it ([gpu-booking-extension.md](gpu-booking-extension.md)); the website has no booking window of its own (Can
+#19372).
 
 ### Talking to the website
 
@@ -160,17 +162,8 @@ A page fills the person's message box, never sends. Each ends in the person read
 - To the frame: `{type: "agent-bus:pointerleave"}` while the pointer moves over the website (at most one per 250 ms),
   since a pointer jumping straight out of a frame gives the page no mouseleave and leaves its hover stuck. Check
   `event.source === parent`.
-- GPU actions: `parent.postMessage({type: "agent-bus:gpu", action, resource?, reservation?}, "*")`
-  with `action` one of `book` (with `resource`: its label, e.g. "HOST GPU 2", or id), `release`, `extend`, `mode`
-  (with `reservation`: the hold's id), `subscribe`. The website opens its GPU booking dialog at that GPU or hold and
-  outlines the control; the person clicks it (the page performs nothing). A hold that is gone or not the person's
-  says so; strings over 200 characters and unknown actions are ignored.
 - To the frame, about the person: `{type: "agent-bus:viewer", id: "maya"}` once the page loads (offer Release, +2 h and
-  shared/private only on that person's holds; the Hub checks ownership anyway), and `{type:
-  "agent-bus:resources-changed"}` whenever the booking dialog closes (refresh the schedule now). The page that asked
-  also gets `focus: {action, resource?, reservation?}`, what it asked for, and the keyboard: after redrawing, it puts
-  focus back on that control, or a sensible neighbour if it is gone (a Release removes its hold's buttons). Nothing
-  else: no keys, no messages.
+  shared/private only on that person's holds; the Hub checks ownership anyway). Nothing else: no keys, no messages.
 
 ## Services the message box asks
 

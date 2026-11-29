@@ -58,7 +58,7 @@ export function askText(heading: string, hint: string, initial = "", action = "S
   });
 }
 
-for (const dialog of [dom.statsDialog, dom.gpuDialog, dom.profileDialog]) dialog.append(closeWindowButton(dialog));
+for (const dialog of [dom.statsDialog, dom.profileDialog]) dialog.append(closeWindowButton(dialog));
 
 // The image viewer closes on any click already; the button says so where people look for it.
 const lightboxClose = h("button", "link-btn", "Close window");

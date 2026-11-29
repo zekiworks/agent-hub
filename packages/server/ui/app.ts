@@ -10,7 +10,6 @@ import { rememberAddress, restoreAddress, takeDraftLink } from "./compose";
 import { loadDraft } from "./drafts";
 import { errorText } from "./format";
 import "./group";
-import { resourcesChanged } from "./gpus";
 import { hooks } from "./hooks";
 import { setIcon } from "./icons";
 import { applyActivity, syncWatch } from "./live";
@@ -229,7 +228,7 @@ hooks.applyView = applyView;
 hooks.showMessage = showMessage;
 
 // Information dialogs close on a click outside them (on the dimmed page), as well as with their ✕ or Esc.
-for (const dialog of [dom.settingsDialog, dom.convDialog, dom.statsDialog, dom.gpuDialog, dom.groupDialog]) {
+for (const dialog of [dom.settingsDialog, dom.convDialog, dom.statsDialog, dom.groupDialog]) {
   dialog.addEventListener("click", (event) => {
     const r = dialog.getBoundingClientRect();
     const outside = event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
@@ -305,9 +304,6 @@ function handleFrame(frame: ViewerServerFrame): void {
       break;
     case "agent-tokens":
       void loadAgentRequests();
-      break;
-    case "resources":
-      resourcesChanged();
       break;
     case "error":
       // The session ended (signed out elsewhere, passkey removed): sign in again.
