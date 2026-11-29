@@ -57,7 +57,7 @@ interface Proposal extends CommandPost {
   expiresAt: number;
 }
 
-function secretAt(file: string): string {
+export function secretAt(file: string): string {
   if (!existsSync(file)) {
     try {
       writeFileSync(file, randomBytes(32).toString("base64url"), { mode: 0o600, flag: "wx" });

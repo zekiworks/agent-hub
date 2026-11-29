@@ -70,6 +70,7 @@ serve:
   --tls-cert    PEM certificate for --https-port
   --tls-key     PEM private key for --https-port
   --gpudash     gpudash's URL (e.g. http://127.0.0.1:3420): the resource schedule reads what runs on each GPU
+  --gpudash-schedule  gpudash runs the GPU booking itself; the Hub forwards it (docs/gpu-booking-extension.md)
   --stt-url     Speech-to-text service (packages/stt, e.g. http://127.0.0.1:7810): voice messages get their text
   --task-ext    Task extension service (packages/task-ext, normally http://127.0.0.1:7834)
   --ext         A web page shown in the website's Workspace (repeatable), served at /ext/NAME/ to signed-in people only.
@@ -120,6 +121,10 @@ function parseServeArgs(args: string[]): BusServerOptions {
     const arg = args[i] ?? "";
     if (arg === "--existing-data") {
       options.existingData = true;
+      continue;
+    }
+    if (arg === "--gpudash-schedule") {
+      options.gpudashSchedule = true;
       continue;
     }
     const eq = arg.indexOf("=");

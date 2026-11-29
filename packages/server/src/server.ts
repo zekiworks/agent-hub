@@ -27,6 +27,7 @@ import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist 
 import { changeMessage, forwardMessage, getMessageReceipts, getMessages, getSharedFiles, getThreads, handOffMessage, MAX_RECEIPT_WAIT_MS, postBookmark, postMessage, postOwnTask, postTabs, titleThread } from "./messages";
 import { getHistory, getInbox, getSearch } from "./reading";
 import { ScheduleService } from "./schedule-routes";
+import { ScheduleExtension } from "./schedule-extension";
 import { forwardExtension } from "./extensions";
 import { getBoxUsage, postBox, postBoxReport, type BoxExtension } from "./boxes";
 import { postSpeech } from "./speech";
@@ -59,6 +60,12 @@ export interface BusServerOptions {
    * still books, but cannot see use: no idle flags, no unclaimed-use warnings, and no GPUs until registered.
    */
   gpudash?: string;
+  /**
+   * gpudash runs the booking itself (docs/gpu-booking-extension.md; Can #19329): the Hub forwards the schedule routes
+   * there and posts its notices, instead of running its own schedule. Its shared secret is
+   * `<dataDir>/gpudash-extension.secret`. Needs `gpudash`.
+   */
+  gpudashSchedule?: boolean;
   /** The speech-to-text service (packages/stt, e.g. http://127.0.0.1:7810) that turns voice messages into text. */
   sttUrl?: string;
   /** A text-to-speech server (llama-server with LFM3-Audio, e.g. http://127.0.0.1:9941) that reads messages aloud. */
@@ -211,7 +218,12 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   archiveIdle();
   const archiveTimer = setInterval(archiveIdle, 3600_000);
 
-  const schedule = new ScheduleService(ctx, options.gpudash);
+  const scheduleExt =
+    options.gpudash && options.gpudashSchedule
+      ? new ScheduleExtension(ctx, options.gpudash, path.join(dataDir, "gpudash-extension.secret"))
+      : undefined;
+  // One schedule at a time: the built-in one only while gpudash does not run it.
+  const schedule = scheduleExt ? undefined : new ScheduleService(ctx, options.gpudash);
   const website = new Website(options.brand);
   const sockets = socketHandlers(ctx);
   // Decisions made on the host (`agent-bus approve`, `deny`) reach the waiting and connected agents within seconds.
@@ -239,6 +251,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       return json(health);
     }
     if (pathname.startsWith("/api/auth/")) return handleAuth(auth, { rpId, httpsPort: boundHttpsPort, publicUrls: options.publicUrls ?? [] }, req, url);
+    // gpudash's own calls (notices, "changed", agents' folders): signed with the shared secret, not signed in.
+    const extensionCall = await scheduleExt?.handleCall(req, url);
+    if (extensionCall) return extensionCall;
     // File links on the website carry a key instead of the session header (an <img> cannot send one).
     const fileMatch = /^\/api\/files\/([^/]+)$/.exec(pathname);
     const fileKey = url.searchParams.get("k");
@@ -409,7 +424,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         return json({ ok: true, status: await push.test(viewer.id, (await readJsonObject(req)).endpoint) });
       }
     }
-    return (await schedule.handle(req, url)) ?? json({ error: `No route for ${method} ${pathname}` }, 404);
+    const scheduled = scheduleExt ? await scheduleExt.handle(req, url) : await schedule?.handle(req, url);
+    return scheduled ?? json({ error: `No route for ${method} ${pathname}` }, 404);
   };
 
   const listen = (listenPort: number, tls?: { cert: Bun.BunFile; key: Bun.BunFile }): Bun.Server<SocketData> =>
@@ -453,7 +469,11 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
           return json({ error: "Expected a WebSocket upgrade" }, 400);
         }
         if (pathname.startsWith("/ext/")) {
-          const forwarded = await forwardExtension(req, url, options.extensions ?? {}, auth);
+          const forwarded = await forwardExtension(req, url, options.extensions ?? {}, auth, (name, person, body) =>
+            name === "gpudash" && scheduleExt
+              ? { "X-Bus-Viewer": person, "X-Bus-Signature": scheduleExt.sign(`${person}\n${body}`) }
+              : undefined
+          );
           if (forwarded) return forwarded;
         }
         if (pathname.startsWith("/api/")) {
@@ -510,7 +530,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       stopped = true;
       ctx.hub.stop();
       needs?.stop();
-      schedule.stop();
+      schedule?.stop();
       clearInterval(forgetTimer);
       clearInterval(archiveTimer);
       clearInterval(settleTimer);
