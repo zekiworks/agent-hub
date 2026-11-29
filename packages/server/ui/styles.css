@@ -1198,7 +1198,7 @@ button:disabled {
   font: inherit;
   text-align: center;
   font-weight: 700;
-  cursor: pointer;
+  cursor: default;
 }
 
 .needs-model.yes {
@@ -4782,13 +4782,28 @@ ul.md-list ul.md-list { list-style: circle; }
   }
 
   .app.with-pane .ws-resize {
-    top: -4px;
+    top: -6px;
     bottom: auto;
     left: 0;
     right: 0;
     width: auto;
-    height: 8px;
+    height: 12px;
     cursor: row-resize;
+  }
+
+  /* A grip in the middle of the divider, like the one above the message box, so it reads as draggable (Ümit #19107:
+     she tried to make the Workspace taller and found nothing to hold). */
+  .app.with-pane .ws-resize::before {
+    content: "";
+    position: absolute;
+    top: 4px;
+    left: 50%;
+    width: 48px;
+    height: 4px;
+    margin-left: -24px;
+    border-radius: 999px;
+    background: var(--muted);
+    opacity: 0.7;
   }
 
   .app.with-pane.ws-resizing {
