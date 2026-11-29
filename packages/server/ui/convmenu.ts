@@ -186,18 +186,15 @@ function openNameMenu(): void {
   };
   const agent = directAgent(conv);
   if (agent) item("Rename agent…", () => void renameAgent(agent));
-  // The gear remains the direct way to add people and agents or change room settings (Ümit #16151). Less frequent
-  // destinations stay under the room name, with labels that say what opens.
-  // A folded header (or the keyboard up) hides the gear on a phone; then the name's menu leads to it, first (Ümit
-  // #18353: in a folded project she found no way to add someone).
-  if (!dom.convSettingsBtn.hidden && dom.convSettingsBtn.offsetParent === null) {
-    item("Add people and agents, settings…", () => dom.convSettingsBtn.click());
-  }
+  // The gear remains the direct way to add people and agents or change room settings (Ümit #16151); the name's menu
+  // leads to the same window, first, on every device: a folded header or the keyboard hides the gear on a phone
+  // (Ümit #18353), and the menu's old "People and agents" only unfolded the phone's ⓘ details, which show nothing on
+  // a desktop (Can #19356).
+  if (!dom.convSettingsBtn.hidden) item("People and agents, settings…", () => dom.convSettingsBtn.click());
   // Search, threads and the rest on every device (Ümit #19056: on her Mac the menu showed only Threads and the tabs,
   // and the 🔍 beside the name went unnoticed).
   item("Search messages in this conversation", () => dom.convSearchBtn.click());
   item("Threads", () => showThreads(conv));
-  item("People and agents", () => dom.detailsBtn.click());
   if (!dom.checklistBtn.hidden) item("Pinned messages and checklist", () => dom.checklistBtn.click());
   if (!dom.paneBtn.hidden) item("Open conversation tools", () => dom.paneBtn.click());
   // Moving a tab is by dragging it (desktop); the menu's "Move this tab left / right" read as broken on a phone and
