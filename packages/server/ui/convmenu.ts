@@ -12,7 +12,7 @@ import { renderAll } from "./render";
 import { navigate } from "./routing";
 import { renderSidebar } from "./sidebar";
 import { conversationAddress, conversationTitle, participantDisplayName, state } from "./state";
-import { isTab, moveTab, setTab } from "./tabs";
+import { isTab, setTab } from "./tabs";
 import { showThreads } from "./threadlist";
 
 const NOTIFY: Array<[NotifyLevel, string]> = [
@@ -200,10 +200,9 @@ function openNameMenu(): void {
   item("People and agents", () => dom.detailsBtn.click());
   if (!dom.checklistBtn.hidden) item("Pinned messages and checklist", () => dom.checklistBtn.click());
   if (!dom.paneBtn.hidden) item("Open conversation tools", () => dom.paneBtn.click());
+  // Moving a tab is by dragging it (desktop); the menu's "Move this tab left / right" read as broken on a phone and
+  // went (Ümit #19176).
   if (isTab(conv.id)) {
-    const i = state.tabs.indexOf(conv.id);
-    item("Move this tab left", () => moveTab(conv.id, -1), i <= 0);
-    item("Move this tab right", () => moveTab(conv.id, 1), i >= state.tabs.length - 1);
     item("Remove from top tabs", () => void setTab(conv.id, false));
   } else {
     item("Keep in top tabs", () => void setTab(conv.id, true));

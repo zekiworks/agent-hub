@@ -14,6 +14,7 @@ import { renderSidebar } from "./sidebar";
 import { draftConversation, isCurrent, mergeMessages, PAGE_SIZE, state } from "./state";
 import { shownMessage } from "./text";
 import { isForMe, isUrgent, markRead, viewingNow } from "./unread";
+import { noteUiVersion } from "./update";
 
 export async function loadState(): Promise<void> {
   const res = await api<StateResponse>("/api/state");
@@ -28,6 +29,7 @@ export async function loadState(): Promise<void> {
   registerAgentPages(res.extensions ?? [], res.launchers ?? {}, res.agentTabs ?? {});
   // GPU booking only where the bus knows GPUs (`serve --gpudash`); a fresh install has none (launch check, 16 Nov).
   dom.gpuBtn.hidden = !res.gpuBooking;
+  noteUiVersion(res.uiVersion);
 }
 
 export async function loadMessages(conversationId: string): Promise<void> {

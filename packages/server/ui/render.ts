@@ -94,13 +94,16 @@ export function renderHeader(): void {
         : conv.kind === "project" && conv.visibility !== "open"
           ? " Ask a member to add you."
           : " You are viewing; you join when you send a message.";
-    // A named room or project also shows its address, the way links and agents reach it (#10623).
-    const address = conv.kind === "project" && conv.title ? `${conversationAddress(conv)} · ` : "";
-    const project = conv.kind === "project" ? `${address}${conv.topic ? `${conv.topic} · ` : ""}${conv.visibility ?? "open"} ${conv.room ? "room" : "project"} · ` : "";
+    // A named room or project shows its address, the way links and agents reach it (#10623). No member list: it read
+    // as faded grey names; the people and agents are in the gear's settings (Ümit #19176).
+    const parts =
+      conv.kind === "project"
+        ? [conv.title ? conversationAddress(conv) : "", conv.topic ?? "", `${conv.visibility ?? "open"} ${conv.room ? "room" : "project"}`].filter(Boolean)
+        : [];
     const level = conv.notify?.[state.me];
     const notify = level ? ` Your notifications: ${level === "mentions" ? "mentions only" : "none"}.` : "";
     const archived = conv.archived ? " Archived: writing in it brings it back." : "";
-    dom.convSubtitle.textContent = `${project}Members: ${nameList(conv.members.map(participantDisplayName))}.${membership}${notify}${archived}`;
+    dom.convSubtitle.textContent = `${parts.join(" · ")}${parts.length > 0 ? "." : ""}${membership}${notify}${archived}`.trim();
   }
   renderSubgroups(conv);
 }

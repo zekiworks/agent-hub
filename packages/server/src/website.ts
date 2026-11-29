@@ -79,6 +79,17 @@ export class Website {
     this.brandUrls = { logo: versioned("/brand/logo", brand?.logo), icon: versioned("/brand/icon", brand?.icon) };
   }
 
+  /**
+   * Which website this Hub serves now: the newest of its script, styles and page, built or source. A page that loaded
+   * another one reloads (Ümit #19176: her Home Screen app kept, for hours, a website from before several fixes).
+   */
+  version(): string {
+    const newest = ["app.js", "styles.css", "index.html"].map((asset) =>
+      Math.max(mtime(path.join(publicDir, asset)), sourceMtime((UI_ASSETS[asset] as { source: string }).source))
+    );
+    return String(Math.round(Math.max(...newest)));
+  }
+
   /** The response to GET `pathname` when it is a page or one of its files; undefined otherwise. */
   serve(pathname: string, headers?: Headers): Promise<Response> | undefined {
     if (pathname === "/" || pathname === "/index.html") return this.asset("index.html");

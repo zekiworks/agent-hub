@@ -274,6 +274,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
           : {}),
         ...(extensions ? { commands: await extensions.commands().catch(() => []) } : {}),
         ...(options.gpudash ? { gpuBooking: true as const } : {}),
+        uiVersion: website.version(),
         // A person's own bookmarks (Can #11065), tasks (Can #12197) and tabs (Can #11480): theirs alone, in their own state.
         ...(viewer.kind === "human" ? { bookmarks: db.bookmarksOf(viewer.id), ownTasks: db.ownTasksOf(viewer.id), tabs: db.tabsOf(viewer.id) } : {}),
       };

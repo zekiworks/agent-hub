@@ -43,16 +43,6 @@ async function saveOrder(order: string[]): Promise<void> {
   }
 }
 
-/** Moves tab `id` one place left (-1) or right (+1). */
-export function moveTab(id: string, by: -1 | 1): void {
-  const order = [...state.tabs];
-  const i = order.indexOf(id);
-  const j = i + by;
-  if (i < 0 || j < 0 || j >= order.length) return;
-  [order[i], order[j]] = [order[j] as string, order[i] as string];
-  void saveOrder(order);
-}
-
 /** A mouse (or pen) drag of one tab: it follows the pointer, and lands between the tabs it is dropped among. */
 let drag: { id: string; el: HTMLElement; startX: number; moved: boolean } | undefined;
 /** The click that ends a drag must not switch to the dragged tab. */

@@ -342,6 +342,25 @@ button:disabled {
   box-shadow: 0 6px 18px rgb(0 0 0 / 0.4);
 }
 
+/* "Agent Hub was updated · Reload" (update.ts): waits at the top while something is being written. */
+.update-bar {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 8px);
+  left: 50%;
+  z-index: 70;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--panel-raised);
+  color: var(--accent);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.4);
+  cursor: pointer;
+}
+
 /* The Workspace's "Pinned" list (pins.ts, #10757): each item opens its original; members unpin. */
 .pinned-list {
   margin: 0;
@@ -2254,22 +2273,24 @@ button:disabled {
   background: var(--hover);
 }
 
-/* The name's menu, plainly a button (Ümit #19056: a small arrow did not say there is a menu): an outlined pill like
-   "show ▾" beside AGENTS (Ümit #18852). */
+/* The name's menu, plainly a button saying so (Ümit #19056, #19176: a small arrow did not say there is a menu, beside
+   the gear it must read as a second thing): an outlined pill "Menu ▾" like "show ▾" beside AGENTS (Ümit #18852). */
 .conv-name-caret {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 30px;
-  height: 24px;
-  padding: 0 8px;
+  gap: 4px;
+  height: 30px;
+  padding: 0 12px;
   border: 1px solid var(--accent);
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 14px;
+  font-size: 15px;
+  font-weight: 600;
   line-height: 1;
+  white-space: nowrap;
 }
 
 .conv-name-btn:hover .conv-name-caret {
@@ -2335,6 +2356,10 @@ button:disabled {
   font-size: 13px;
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+.conv-subtitle:empty {
+  display: none;
 }
 
 /* A root project's "Sub-groups" (render.ts renderSubgroups): folds open or closed, in the project's colour. */

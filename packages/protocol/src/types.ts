@@ -575,6 +575,8 @@ export interface StateResponse {
   agentTabs?: Record<string, string>;
   /** The bus books GPUs (`serve --gpudash URL`): the website offers GPU booking under Tools. */
   gpuBooking?: true;
+  /** Which website the Hub serves now (a page loaded with another one reloads to it; Ümit #19176). */
+  uiVersion?: string;
   /** Slash commands supplied by configured extensions. */
   commands?: ExtensionCommand[];
   /** The signed-in person's own bookmarks (Can #11065), newest first; only people have them. */

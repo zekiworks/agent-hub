@@ -548,8 +548,9 @@ function setAgentsFolded(folded: boolean): void {
 dom.agentsToggle.addEventListener("click", () => setAgentsFolded(!agentsFolded));
 
 // Projects and Groups fold too (codex-ui #11405: Rooms first and roomy, the rest out of the way when not in use),
-// remembered per browser like Agents. Folded, a section keeps its heading and its + button.
+// remembered per browser like Agents; People as well (Ümit #19178). Folded, a section keeps its heading and its + button.
 for (const [section, toggle, label] of [
+  [dom.peopleSection, dom.peopleToggle, "People"],
   [dom.projectsSection, dom.projectsToggle, "Projects"],
   [dom.groupsSection, dom.groupsToggle, "Groups"],
 ] as const) {

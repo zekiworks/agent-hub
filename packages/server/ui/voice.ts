@@ -130,6 +130,11 @@ let opening = false;
 /** The 🎤 button is pressed right now. */
 let held = false;
 
+/** A recording is on, or the microphone is opening: the page must not reload now. */
+export function recordingNow(): boolean {
+  return recording !== undefined || opening || held;
+}
+
 /** Recorded time so far (pauses excluded). */
 const recordedMs = (rec: Recording): number => (rec.pausedAt ?? Date.now()) - rec.startedAt - rec.pausedMs;
 
