@@ -33,6 +33,7 @@ import "./settings";
 import "./suggest";
 import "./stats";
 import "./tools";
+import "./hoveractions";
 import "./search";
 import "./voice";
 import "./attention";

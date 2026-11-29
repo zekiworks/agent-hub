@@ -2661,12 +2661,19 @@ button:disabled {
   pointer-events: none;
 }
 
-.msg:hover .msg-actions,
+/* Mouse: shown while it moves over the message, gone a second after it stops (hoveractions.ts; Can #19273), and
+   never while Option/Alt is held. */
+.msg.msg-hovered .msg-actions,
 .msg.msg-tapped .msg-actions,
 .msg-actions:focus-within,
 .msg-replying .msg-actions {
   opacity: 1;
   pointer-events: auto;
+}
+
+.alt-down .msg.msg-hovered:not(.msg-replying) .msg-actions:not(:focus-within) {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .msg-action-btn {
