@@ -10,6 +10,7 @@ export const dom = {
   groupList: el<HTMLUListElement>("group-list"),
   peopleSection: el<HTMLElement>("people-section"),
   peopleToggle: el<HTMLButtonElement>("people-toggle"),
+  shortcutsBtn: el<HTMLButtonElement>("shortcuts-btn"),
   peopleList: el<HTMLUListElement>("people-list"),
   roomList: el<HTMLUListElement>("room-list"),
   otherRoomsBtn: el<HTMLButtonElement>("other-rooms-btn"),

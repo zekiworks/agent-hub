@@ -4131,6 +4131,48 @@ ul.md-list ul.md-list { list-style: circle; }
   margin-top: 16px;
 }
 
+/* Keyboard shortcuts (shortcuts.ts; Can #19297): grouped two-column tables, keys in <kbd>. */
+.shortcuts-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(85vh, 760px);
+  overflow-y: auto;
+}
+
+.shortcuts-group {
+  margin: 14px 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.shortcuts-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.shortcuts-table td {
+  padding: 4px 0;
+  vertical-align: top;
+}
+
+.shortcuts-keys {
+  width: 42%;
+  padding-right: 12px !important;
+}
+
+.shortcuts-keys kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel-raised);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
 /* Threads… (Ümit #18992): one row per titled thread, title over "#n · replies · when", scrolling inside the dialog. */
 .threads-dialog {
   width: min(480px, calc(100vw - 32px));

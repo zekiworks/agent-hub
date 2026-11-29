@@ -34,6 +34,7 @@ import "./suggest";
 import "./stats";
 import "./tools";
 import "./hoveractions";
+import "./shortcuts";
 import "./search";
 import "./voice";
 import "./attention";
