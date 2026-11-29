@@ -122,6 +122,7 @@ async function openRoom(picked: string[]): Promise<void> {
   }
 }
 dom.groupCancel.addEventListener("click", () => dom.groupDialog.close());
+dom.groupClose.addEventListener("click", () => dom.groupDialog.close());
 dom.groupForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const picked = Array.from(dom.groupChoices.querySelectorAll<HTMLInputElement>("input[type=checkbox]:checked")).map(

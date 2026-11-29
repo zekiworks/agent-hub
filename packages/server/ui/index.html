@@ -306,11 +306,16 @@
 
   <dialog id="group-dialog" class="dialog">
     <form id="group-form" method="dialog">
-      <h2 id="group-heading">New group</h2>
+      <!-- ✕ to close, like the other dialogs (Ümit #18861: coming back to the app she found no way out of it). -->
+      <div class="group-head">
+        <h2 id="group-heading">New group</h2>
+        <button type="button" id="group-close" class="link-btn dialog-x" title="Close (Esc)" aria-label="Close">✕</button>
+      </div>
       <div id="room-fields" class="room-fields" hidden>
         <label>Name <input id="room-name" type="text" autocomplete="off" maxlength="80" /></label>
         <p id="room-address" class="dialog-hint room-address" aria-live="polite"></p>
-        <label>Part of a project (optional) <select id="room-parent"></select></label>
+        <!-- Hidden: putting a new room under a project confused (Ümit #18859); the room's settings still offer it. -->
+        <label hidden>Part of a project (optional) <select id="room-parent"></select></label>
         <label>First message <textarea id="room-first" rows="2" placeholder="What is this room for?"></textarea></label>
       </div>
       <p class="dialog-hint">Pick the participants. You are included automatically.</p>

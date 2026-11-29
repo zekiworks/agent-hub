@@ -4209,6 +4209,17 @@ ul.md-list ul.md-list { list-style: circle; }
   background: var(--panel);
 }
 
+/* New room / New group: its heading with ✕ on the right, like the other dialogs (Ümit #18861). */
+.group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.group-head h2 {
+  margin: 0;
+}
+
 /* A dialog's ✕ (Ümit #14422: it was a 12 px letter): big enough to hit, a thumb's size on a phone (below). */
 .dialog-x {
   min-width: 36px;

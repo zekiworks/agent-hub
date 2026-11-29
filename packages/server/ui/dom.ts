@@ -69,6 +69,7 @@ export const dom = {
   groupChoices: el<HTMLUListElement>("group-choices"),
   groupError: el<HTMLDivElement>("group-error"),
   groupCancel: el<HTMLButtonElement>("group-cancel"),
+  groupClose: el<HTMLButtonElement>("group-close"),
   groupHeading: el<HTMLHeadingElement>("group-heading"),
   groupOpen: el<HTMLButtonElement>("group-open"),
   newRoomBtn: el<HTMLButtonElement>("new-room-btn"),
