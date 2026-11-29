@@ -1,6 +1,6 @@
-// Two right-pane extensions: File, the viewer for an opened attachment (markdown, plain text, images), and Shared,
-// every file shared in the open conversation (GET /api/conversations/:id/files), newest first, with the selected
-// one shown under the list.
+// Two right-pane extensions: File, the viewer for an opened attachment (markdown, plain text, images, HTML pages), and
+// Shared, every file shared in the open conversation (GET /api/conversations/:id/files), newest first, with the
+// selected one shown under the list.
 import { formatBytes, type FileRef, type Message, type SharedFile, type SharedFilesResponse } from "@agent-bus/protocol";
 import { api, fileUrl } from "./api";
 import { errorText, relativeTime } from "./format";
@@ -13,16 +13,39 @@ import { mentionNodes } from "./text";
 /** Larger files are offered as a download only. */
 const MAX_VIEW_BYTES = 2 * 1024 * 1024;
 
-type ViewKind = "markdown" | "text" | "image";
+type ViewKind = "markdown" | "text" | "image" | "html";
 
 /** How the viewer shows `file`, or undefined if it only downloads. */
 export function viewKind(file: FileRef): ViewKind | undefined {
   if (file.mimeType === "text/markdown" || /\.(md|markdown)$/i.test(file.name)) return "markdown";
   if (file.mimeType.startsWith("image/")) return "image";
+  if (file.mimeType === "text/html" || /\.html?$/i.test(file.name)) return "html";
   if (file.mimeType.startsWith("text/") || file.mimeType === "application/json" || /\.(txt|log|json|jsonl|csv|tsv|ya?ml|toml)$/i.test(file.name)) {
     return "text";
   }
   return undefined;
+}
+
+/**
+ * An HTML attachment as the page it is, not its source (Can #19381: a listening test opened as code). It runs in a
+ * frame sandboxed like the Workspace pages but stricter: scripts only, no same-origin (so no session, storage or Hub
+ * API), no forms, popups or top-level navigation. "Source" shows the text instead.
+ */
+function htmlView(text: string, toggle: HTMLButtonElement): HTMLElement[] {
+  const frame = h("iframe", "doc-frame");
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.setAttribute("referrerpolicy", "no-referrer");
+  frame.title = "The attached page";
+  frame.srcdoc = text;
+  const source = h("pre", "doc-text", text);
+  source.hidden = true;
+  toggle.hidden = false;
+  toggle.addEventListener("click", () => {
+    source.hidden = !source.hidden;
+    frame.hidden = !source.hidden;
+    toggle.textContent = source.hidden ? "Source" : "Page";
+  });
+  return [frame, source];
 }
 
 // ---- File: the viewer ----
@@ -35,6 +58,10 @@ let opened: { file: FileRef; element: HTMLElement } | undefined;
  * into its own element, so one replaced before its file arrives is simply left behind.
  */
 function fileView(file: FileRef, ...extra: HTMLElement[]): HTMLElement {
+  const sourceToggle = h("button", "link-btn", "Source");
+  sourceToggle.type = "button";
+  sourceToggle.title = "Show the page's source text, or the page again";
+  sourceToggle.hidden = true;
   const url = fileUrl(file.id);
   const download = h("a", "link-btn doc-download", "Download");
   download.href = url;
@@ -46,7 +73,7 @@ function fileView(file: FileRef, ...extra: HTMLElement[]): HTMLElement {
   // Reachable from the keyboard (Enter in the Shared list), so arrows then scroll the file.
   content.tabIndex = -1;
   const head = h("div", "doc-head");
-  head.append(title, download, ...extra);
+  head.append(title, download, sourceToggle, ...extra);
   const element = h("div", "doc-view");
   element.append(head, content);
 
@@ -68,7 +95,9 @@ function fileView(file: FileRef, ...extra: HTMLElement[]): HTMLElement {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const text = await res.text();
-      content.replaceChildren(...(kind === "markdown" ? renderMarkdown(text, mentionNodes) : [h("pre", "doc-text", text)]));
+      content.replaceChildren(
+        ...(kind === "markdown" ? renderMarkdown(text, mentionNodes) : kind === "html" ? htmlView(text, sourceToggle) : [h("pre", "doc-text", text)])
+      );
       content.scrollTop = 0;
     } catch (error) {
       content.replaceChildren(h("p", "doc-note", `Could not load ${file.name}: ${errorText(error)}`));

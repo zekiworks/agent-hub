@@ -801,6 +801,18 @@ button:disabled {
   font-size: 13px;
 }
 
+/* An attached HTML page, shown as the page in a sandboxed frame (files.ts; Can #19381). White like a browser tab, since
+   the page sets its own colours or none. */
+.doc-frame {
+  display: block;
+  width: 100%;
+  height: calc(100vh - 160px);
+  min-height: 360px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+}
+
 /* Shared: the files of the open conversation, newest first, the selected one shown below (files.ts; Can #13619). */
 .shared-pane {
   flex: 1;

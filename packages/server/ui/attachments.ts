@@ -24,9 +24,9 @@ export function renderFile(file: FileRef): HTMLLIElement {
   link.href = url;
   link.download = file.name;
   link.title = `${file.mimeType}\nsha256 ${file.sha256}`;
-  // Markdown and plain text open in the right pane's File tab (images have their own viewer below).
+  // Markdown, plain text and HTML pages open in the right pane's File tab (images have their own viewer below).
   const kind = viewKind(file);
-  if (kind === "markdown" || kind === "text") {
+  if (kind === "markdown" || kind === "text" || kind === "html") {
     link.title = `Open ${file.name} on the right (Ctrl/⌘+click downloads)\nsha256 ${file.sha256}`;
     link.append(h("span", "file-icon", "📄"), h("span", "file-name", file.name));
     link.addEventListener("click", (event) => {
