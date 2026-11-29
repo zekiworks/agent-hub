@@ -4828,6 +4828,12 @@ ul.md-list ul.md-list { list-style: circle; }
       "side doc";
   }
 
+  /* Navigation hidden as well: still two columns. The wide layout's three (above) left the right third an empty grey
+     column with the conversation squeezed into the rest (Ümit #19208). */
+  .app.sidebar-hidden.with-pane {
+    grid-template-columns: 0 minmax(0, 1fr);
+  }
+
   .app.with-pane .pane {
     border-left: 0;
     border-top: 1px solid var(--border);
