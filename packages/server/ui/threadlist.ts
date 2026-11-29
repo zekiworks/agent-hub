@@ -1,6 +1,7 @@
 // "Threads…" in a conversation's name menu (Ümit #18992: she wanted the thread about the demo scripts and had only
 // search): its titled threads, most recently active first; a click opens the thread's first message (with threads on,
-// the thread itself). Read from the Hub, so threads older than the loaded pages are listed too.
+// the thread itself). Read from the Hub, so threads older than the loaded pages are listed too. The box above the list
+// searches the threads' titles and messages (Ümit #19056), with no sample text in it (Ümit #18820).
 import type { Conversation, ThreadsResponse } from "@agent-bus/protocol";
 import { api } from "./api";
 import { closeWindowButton } from "./dialogs";
@@ -9,7 +10,7 @@ import { hooks } from "./hooks";
 import { h } from "./html";
 import { conversationTitle } from "./state";
 
-export async function showThreads(conv: Conversation): Promise<void> {
+export function showThreads(conv: Conversation): void {
   const dialog = h("dialog", "dialog threads-dialog");
   const list = h("div", "threads-list", "Loading…");
   // ✕ at the top right, like New room's (Ümit #19054); "Close window" stays at the bottom (Can, 15 Nov).
@@ -20,49 +21,53 @@ export async function showThreads(conv: Conversation): Promise<void> {
   close.addEventListener("click", () => dialog.close());
   const head = h("div", "group-head");
   head.append(h("h2", "", `Threads in ${conversationTitle(conv)}`), close);
-  dialog.append(head, list, closeWindowButton(dialog));
+  const filter = h("input", "threads-filter");
+  filter.type = "search";
+  filter.autocomplete = "off";
+  const label = h("label", "threads-filter-label", "Search the threads: their titles and messages");
+  label.append(filter);
+  dialog.append(head, label, list, closeWindowButton(dialog));
   dialog.addEventListener("close", () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
-  let threads: ThreadsResponse["threads"];
-  try {
-    threads = (await api<ThreadsResponse>(`/api/conversations/${encodeURIComponent(conv.id)}/threads`)).threads;
-  } catch (error) {
-    list.textContent = `Not loaded: ${errorText(error)}`;
-    return;
-  }
-  if (threads.length === 0) {
-    list.textContent = "No titled threads here yet. A thread gets its title from the agent that first answers in it.";
-    return;
-  }
-  const rows = threads.map((t) => {
-    const b = h("button", "threads-item");
-    b.type = "button";
-    const replies = t.replies === 1 ? "1 reply" : `${t.replies} replies`;
-    b.append(h("span", "threads-title", t.title), h("span", "threads-meta", `#${t.seq} · ${replies} · ${relativeTime(t.lastAt)}`));
-    b.addEventListener("click", () => {
-      dialog.close();
-      void hooks.showMessage(t.seq);
-    });
-    return { title: t.title.toLowerCase(), b };
-  });
-  // Find a thread by a word of its title (Ümit #19015); every word typed must be in it.
-  const filter = h("input", "threads-filter");
-  filter.type = "search";
-  filter.placeholder = "Find a thread by its title";
-  filter.setAttribute("aria-label", "Find a thread by its title");
-  const none = h("p", "threads-none", "No thread title has those words.");
-  const apply = () => {
-    const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
-    let shown = 0;
-    for (const r of rows) {
-      r.b.hidden = !words.every((w) => r.title.includes(w));
-      if (!r.b.hidden) shown++;
+
+  let asked = 0;
+  const load = async (): Promise<void> => {
+    const q = filter.value.trim();
+    const mine = ++asked;
+    let threads: ThreadsResponse["threads"];
+    try {
+      const query = q ? `?q=${encodeURIComponent(q)}` : "";
+      threads = (await api<ThreadsResponse>(`/api/conversations/${encodeURIComponent(conv.id)}/threads${query}`)).threads;
+    } catch (error) {
+      if (mine === asked) list.textContent = `Not loaded: ${errorText(error)}`;
+      return;
     }
-    none.hidden = shown > 0;
+    if (mine !== asked) return; // a newer search has started
+    if (threads.length === 0) {
+      list.textContent = q
+        ? "No thread has all those words."
+        : "No titled threads here yet. A thread gets its title from the agent that first answers in it.";
+      return;
+    }
+    list.replaceChildren(
+      ...threads.map((t) => {
+        const b = h("button", "threads-item");
+        b.type = "button";
+        const replies = t.replies === 1 ? "1 reply" : `${t.replies} replies`;
+        b.append(h("span", "threads-title", t.title), h("span", "threads-meta", `#${t.seq} · ${replies} · ${relativeTime(t.lastAt)}`));
+        b.addEventListener("click", () => {
+          dialog.close();
+          void hooks.showMessage(t.seq);
+        });
+        return b;
+      })
+    );
   };
-  filter.addEventListener("input", apply);
-  list.replaceChildren(...rows.map((r) => r.b), none);
-  list.before(filter);
-  apply();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  filter.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => void load(), 250);
+  });
+  void load();
 }

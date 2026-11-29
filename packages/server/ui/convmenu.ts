@@ -193,14 +193,13 @@ function openNameMenu(): void {
   if (!dom.convSettingsBtn.hidden && dom.convSettingsBtn.offsetParent === null) {
     item("Add people and agents, settings…", () => dom.convSettingsBtn.click());
   }
-  if (PHONE.matches) {
-    item("Search messages in this conversation", () => dom.convSearchBtn.click());
-    item("People and agents", () => dom.detailsBtn.click());
-    if (!dom.checklistBtn.hidden) item("Pinned messages and checklist", () => dom.checklistBtn.click());
-    if (!dom.paneBtn.hidden) item("Open conversation tools", () => dom.paneBtn.click());
-  }
-  // Its titled threads, to find one again (Ümit #18992), on every device.
-  item("Threads…", () => void showThreads(conv));
+  // Search, threads and the rest on every device (Ümit #19056: on her Mac the menu showed only Threads and the tabs,
+  // and the 🔍 beside the name went unnoticed).
+  item("Search messages in this conversation", () => dom.convSearchBtn.click());
+  item("Threads…", () => showThreads(conv));
+  item("People and agents", () => dom.detailsBtn.click());
+  if (!dom.checklistBtn.hidden) item("Pinned messages and checklist", () => dom.checklistBtn.click());
+  if (!dom.paneBtn.hidden) item("Open conversation tools", () => dom.paneBtn.click());
   if (isTab(conv.id)) {
     const i = state.tabs.indexOf(conv.id);
     item("Move this tab left", () => moveTab(conv.id, -1), i <= 0);

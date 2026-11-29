@@ -1643,20 +1643,29 @@ export class BusDatabase {
 
   /**
    * A conversation's titled threads (Ümit #18992: finding "the thread about the scripts"): the root, its title, the
-   * replies in its reply chain and the newest message's time, most recently active first.
+   * replies in its reply chain and the newest message's time, most recently active first. With `words`, only the
+   * threads where every word is in the title or in one of the thread's messages (Ümit #19056: not titles only).
    */
-  titledThreads(conversationId: string, limit: number): ThreadSummary[] {
-    return this.db
-      .query<{ seq: number; title: string; replies: number; last_at: number }, [string, number]>(
+  titledThreads(conversationId: string, limit: number, words: string[] = []): ThreadSummary[] {
+    const rows = this.db
+      .query<{ seq: number; title: string; replies: number; last_at: number; body: string | null }, [string, number]>(
         `WITH RECURSIVE chain(seq, root) AS (
            SELECT root_seq, root_seq FROM thread_titles WHERE conversation_id = ?1 AND title IS NOT NULL
            UNION SELECT m.seq, c.root FROM messages m JOIN chain c ON m.reply_to_seq = c.seq WHERE m.conversation_id = ?1
          )
-         SELECT c.root AS seq, t.title, COUNT(*) - 1 AS replies, MAX(m.created_at) AS last_at
+         SELECT c.root AS seq, t.title, COUNT(*) - 1 AS replies, MAX(m.created_at) AS last_at,
+                ${words.length ? "group_concat(m.text, ' ')" : "NULL"} AS body
          FROM chain c JOIN messages m ON m.seq = c.seq JOIN thread_titles t ON t.root_seq = c.root
          WHERE m.deleted_at IS NULL GROUP BY c.root ORDER BY MAX(m.seq) DESC LIMIT ?2`
       )
-      .all(conversationId, limit)
+      .all(conversationId, words.length ? -1 : limit);
+    const wanted = words.map((w) => w.toLowerCase());
+    return rows
+      .filter((r) => {
+        const text = `${r.title} ${r.body ?? ""}`.toLowerCase();
+        return wanted.every((w) => text.includes(w));
+      })
+      .slice(0, limit)
       .map((r) => ({ seq: r.seq, title: r.title, replies: Math.max(0, r.replies), lastAt: r.last_at }));
   }
 

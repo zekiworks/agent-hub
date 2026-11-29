@@ -519,13 +519,17 @@ export function getSharedFiles(ctx: BusContext, conversationId: string, reader: 
 /** Most threads listed per conversation. */
 const MAX_THREADS = 200;
 
-/** GET /api/conversations/:id/threads, for whoever may read the conversation (Ümit #18992). */
-export function getThreads(ctx: BusContext, conversationId: string, reader: Reader): ThreadsResponse {
+/**
+ * GET /api/conversations/:id/threads[?q=words], for whoever may read the conversation (Ümit #18992); `q` keeps the
+ * threads whose title or messages hold every word (Ümit #19056).
+ */
+export function getThreads(ctx: BusContext, conversationId: string, url: URL, reader: Reader): ThreadsResponse {
   const conversation = ctx.db.getConversation(conversationId);
   if (!conversation || !mayRead(ctx, conversation, reader)) {
     throw new HttpError(404, `Unknown conversation "${conversationId}"`);
   }
-  return { threads: ctx.db.titledThreads(conversation.id, MAX_THREADS) };
+  const words = (url.searchParams.get("q") ?? "").split(/\s+/).filter(Boolean).slice(0, 10);
+  return { threads: ctx.db.titledThreads(conversation.id, MAX_THREADS, words) };
 }
 
 export function getMessages(

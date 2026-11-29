@@ -2227,10 +2227,26 @@ button:disabled {
   background: var(--hover);
 }
 
+/* The name's menu, plainly a button (Ümit #19056: a small arrow did not say there is a menu): an outlined pill like
+   "show ▾" beside AGENTS (Ümit #18852). */
 .conv-name-caret {
   flex: none;
-  color: var(--muted);
-  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.conv-name-btn:hover .conv-name-caret {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
 /* ⚙ beside the name (convmenu.ts; Ümit #12288): a room's, project's or group's settings, quiet until hovered. */
@@ -4096,13 +4112,16 @@ ul.md-list ul.md-list { list-style: circle; }
   font-size: 12px;
 }
 
-.threads-item[hidden] {
-  display: none;
+.threads-filter-label {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .threads-filter {
   width: 100%;
-  margin: 0 0 8px;
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -4110,10 +4129,6 @@ ul.md-list ul.md-list { list-style: circle; }
   color: var(--text);
   font: inherit;
   font-size: 16px;
-}
-
-.threads-none {
-  margin: 4px 10px;
 }
 
 .group-choices {

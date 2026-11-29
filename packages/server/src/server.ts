@@ -318,7 +318,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     const sharedMatch = /^\/api\/conversations\/([^/]+)\/files$/.exec(pathname);
     if (method === "GET" && sharedMatch?.[1]) return json(getSharedFiles(ctx, decodeURIComponent(sharedMatch[1]), viewer));
     const threadsMatch = /^\/api\/conversations\/([^/]+)\/threads$/.exec(pathname);
-    if (method === "GET" && threadsMatch?.[1]) return json(getThreads(ctx, decodeURIComponent(threadsMatch[1]), viewer));
+    if (method === "GET" && threadsMatch?.[1]) return json(getThreads(ctx, decodeURIComponent(threadsMatch[1]), url, viewer));
     const messagesMatch = /^\/api\/conversations\/([^/]+)\/messages$/.exec(pathname);
     if (method === "GET" && messagesMatch?.[1]) {
       return json(getMessages(ctx, decodeURIComponent(messagesMatch[1]), url, viewer));

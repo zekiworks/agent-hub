@@ -200,4 +200,11 @@ test("a conversation lists its titled threads with their replies, most recently 
     [other.message.seq, "Docs", 2],
   ]);
   expect(threads[0]!.lastAt).toBeGreaterThanOrEqual(threads[1]!.lastAt);
+
+  // ?q= finds threads by the words of their messages too, every word needed (Ümit #19056).
+  const find = async (q: string) =>
+    (await getJson<ThreadsResponse>(bus, `/api/conversations/${conversation}/threads?q=${encodeURIComponent(q)}`, "carol")).threads.map((t) => t.seq);
+  expect(await find("drafted")).toEqual([other.message.seq]);
+  expect(await find("REVIEW tagged")).toEqual([plan.message.seq]);
+  expect(await find("docs ship")).toEqual([]);
 });
