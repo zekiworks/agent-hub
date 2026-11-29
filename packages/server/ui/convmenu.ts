@@ -338,7 +338,7 @@ function render(consumed: string[] = []): void {
     row.append(addBtn);
     body.push(search, choices, row, h("p", "dialog-hint", "Agents you add first get the last 5 messages."));
 
-    body.push(h("h3", "", "Under project"), parentSelect(conv));
+    body.push(h("h3", "", "Part of a project"), parentSelect(conv));
 
     body.push(h("h3", "", "My notifications here"));
     body.push(select(NOTIFY, conv.notify?.[state.me] ?? "all", (level) => void act(conv, "notify", { level })));
