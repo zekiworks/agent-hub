@@ -263,6 +263,9 @@ async function start(target?: { view: View; chosen: Chosen }): Promise<void> {
     hideStatus();
     if (startCancelled) {
       for (const track of stream.getTracks()) track.stop();
+      // Said, not just gone: a flicker of "Opening the microphone…" with nothing after it told Can nothing (#19308).
+      showStatus("Not recorded: cancelled while the microphone was opening.");
+      setTimeout(hideStatus, 4000);
       return;
     }
     const audio = new AudioContext();
@@ -568,6 +571,9 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   if (event.repeat || keyHeld) return;
   keyHeld = true;
+  // Pressing the keys again while the microphone opens does not cancel it, as 🎤 again does: a quick second press
+  // (or a key the system sends twice) cancelled every start (Can #19308).
+  if (opening) return;
   beginVoicePress();
 });
 document.addEventListener("keyup", (event) => {
