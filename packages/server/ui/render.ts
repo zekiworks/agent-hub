@@ -25,6 +25,7 @@ import { PULSE_MS } from "./toast";
 import { noteAttention } from "./attention";
 import { inlinedFiles, markInlined, placeInlined } from "./inline";
 import { activeAt, displayed, markThreadRead, newReplies, type Threads } from "./threads";
+import { showThreads } from "./threadlist";
 import { startVoiceReply } from "./voice";
 
 export function renderAll(): void {
@@ -322,7 +323,15 @@ function renderCrumb(conversationId: string, root: Message | undefined, threads:
   const start = `Thread of @${root.from}: ${words.length > 60 ? `${words.slice(0, 59)}…` : words || "(file)"}`;
   const title = h("span", "thread-title", root.threadTitle ?? start);
   if (root.threadTitle) title.title = start;
-  dom.threadCrumb.replaceChildren(back, h("span", "thread-sep", "›"), title, h("span", "thread-meta", `${n} ${n === 1 ? "reply" : "replies"}`));
+  // The › and "All threads" open the conversation's thread list (Ümit #19009: from an open thread she looked there).
+  const sep = h("button", "thread-sep", "›");
+  const all = h("button", "link-btn thread-all", "All threads");
+  for (const b of [sep, all]) {
+    b.type = "button";
+    b.title = "All threads in this conversation";
+    if (conv) b.addEventListener("click", () => void showThreads(conv));
+  }
+  dom.threadCrumb.replaceChildren(back, sep, title, h("span", "thread-meta", `${n} ${n === 1 ? "reply" : "replies"}`), all);
 }
 
 /** Someone saw the conversation (Ümit #12323): only the newest message's "Seen by" line changes. */

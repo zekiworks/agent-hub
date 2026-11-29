@@ -2769,6 +2769,32 @@ button:disabled {
 .thread-meta {
   flex: none;
 }
+/* The › and "All threads": buttons to the conversation's thread list (Ümit #19009). */
+button.thread-sep {
+  flex: none;
+  min-width: 28px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+button.thread-sep:hover,
+button.thread-sep:focus-visible {
+  color: var(--text);
+  background: var(--hover);
+}
+.thread-all {
+  flex: none;
+  margin-left: auto;
+}
+/* On a phone the reply count gives way, so the thread's title keeps room beside "All threads". */
+@media (max-width: 640px) {
+  .thread-crumb .thread-meta {
+    display: none;
+  }
+}
 
 .msg-quote {
   display: flex;
