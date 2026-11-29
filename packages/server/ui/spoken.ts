@@ -1,8 +1,10 @@
 // "mention codex" said in a voice message becomes @codex (Can #19276, #19278), so a spoken message can wake and notify
 // like a typed one. Only after the word "mention", and only for a name on the Hub: an agent's id or display name, a
-// person's id. Speech-to-text writes names loosely ("codexs", "message bus", "Message-Bus."), so up to three words after
-// "mention" are tried together, with spaces, hyphens, case, a trailing "s" and punctuation ignored; the longest match
-// wins. Anything else after "mention" stays as it was said.
+// person's id. Speech-to-text writes these loosely, so (Can #19280, #19281):
+// - "mention", "mentioned" or "mentions", then commas, colons or dots before the name ("mention, message-bus");
+// - up to three words after it are tried together, with spaces, hyphens, case, a trailing "s" and punctuation ignored;
+// - a name may be a letter or two off ("message box" for message-bus), when only one Hub name is that close.
+// The longest match wins; anything else after "mention" stays as it was said.
 
 export interface SpokenName {
   id: string;
@@ -11,22 +13,64 @@ export interface SpokenName {
 
 const key = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-export function spokenMentions(text: string, names: readonly SpokenName[]): string {
-  const byKey = new Map<string, string>();
-  for (const n of names) {
-    for (const k of [n.id, n.displayName ?? ""].map(key)) if (k && !byKey.has(k)) byKey.set(k, n.id);
+function distance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = Math.min((prev[j] as number) + 1, (row[j - 1] as number) + 1, (prev[j - 1] as number) + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = row;
   }
+  return prev[b.length] as number;
+}
+
+/** Letters a heard name may be off by: none for short names, where a near miss is another word. */
+const slack = (k: string): number => (k.length >= 8 ? 2 : k.length >= 5 ? 1 : 0);
+
+const WORD = "[\\p{L}\\p{N}][\\p{L}\\p{N}'’-]*";
+const MENTION = new RegExp(`\\bmention(?:ed|s)?[\\s,:;.]+(${WORD}(?:\\s+${WORD}){0,2})`, "giu");
+
+export function spokenMentions(text: string, names: readonly SpokenName[]): string {
+  const keys: Array<[string, string]> = [];
+  for (const n of names) for (const k of [n.id, n.displayName ?? ""].map(key)) if (k) keys.push([k, n.id]);
   const find = (words: string[]): string | undefined => {
-    const k = key(words.join(""));
-    return byKey.get(k) ?? (k.endsWith("s") ? byKey.get(k.slice(0, -1)) : undefined);
+    const heard = key(words.join(""));
+    if (!heard) return undefined;
+    for (const k of [heard, heard.endsWith("s") ? heard.slice(0, -1) : ""]) {
+      const exact = keys.find(([name]) => name === k);
+      if (exact) return exact[1];
+    }
+    // Closest Hub name within its slack; two different names equally close: neither.
+    let best: { id: string; d: number } | undefined;
+    let tied = false;
+    for (const [name, id] of keys) {
+      const d = distance(heard, name);
+      if (d > slack(name)) continue;
+      if (!best || d < best.d) [best, tied] = [{ id, d }, false];
+      else if (d === best.d && id !== best.id) tied = true;
+    }
+    return best && !tied ? best.id : undefined;
   };
-  // "mention" then one to three words; the punctuation after the name is kept.
-  return text.replace(/\bmention\s+([\p{L}\p{N}][\p{L}\p{N}'’-]*(?:\s+[\p{L}\p{N}][\p{L}\p{N}'’-]*){0,2})/giu, (whole, said: string) => {
+  // Each "mention" takes only the words of the name it matched, so a later "mention" in the same sentence still counts
+  // ("mention logic and mention zeki").
+  let out = "";
+  let at = 0;
+  MENTION.lastIndex = 0;
+  for (let m = MENTION.exec(text); m; m = MENTION.exec(text)) {
+    const said = m[1] as string;
     const words = said.split(/\s+/);
+    // No Hub name here: look again right after this "mention", not after the words it tried.
+    MENTION.lastIndex = m.index + 7;
     for (let n = words.length; n >= 1; n--) {
       const id = find(words.slice(0, n));
-      if (id) return `@${id}${n < words.length ? ` ${words.slice(n).join(" ")}` : ""}`;
+      if (!id) continue;
+      const taken = (new RegExp(`^${WORD}(?:\\s+${WORD}){${n - 1}}`, "u").exec(said) as RegExpExecArray)[0];
+      out += `${text.slice(at, m.index)}@${id}`;
+      at = m.index + m[0].length - said.length + taken.length;
+      MENTION.lastIndex = at;
+      break;
     }
-    return whole;
-  });
+  }
+  return out + text.slice(at);
 }
