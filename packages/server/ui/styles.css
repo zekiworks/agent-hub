@@ -1996,6 +1996,41 @@ button:disabled {
   letter-spacing: 0;
 }
 
+/* + Room, + Project, + Group look like the "show ▾" pill beside AGENTS (Ümit #18850, #18852: small purple text that
+   did nothing visible when tapped): an outlined pill that lights up while pressed; on a phone, larger to read and hit. */
+#new-room-btn,
+#new-project-btn,
+#new-group-btn {
+  padding: 2px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  line-height: 18px;
+  transition: background-color 120ms ease;
+}
+#new-room-btn:hover,
+#new-project-btn:hover,
+#new-group-btn:hover {
+  text-decoration: none;
+}
+#new-room-btn:hover,
+#new-project-btn:hover,
+#new-group-btn:hover,
+#new-room-btn:active,
+#new-project-btn:active,
+#new-group-btn:active {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+@media (max-width: 640px) {
+  #new-room-btn,
+  #new-project-btn,
+  #new-group-btn {
+    min-height: 34px;
+    padding: 6px 14px;
+    font-size: 14px;
+  }
+}
+
 .link-btn:hover {
   text-decoration: underline;
 }
