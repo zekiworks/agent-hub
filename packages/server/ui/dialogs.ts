@@ -13,6 +13,13 @@ export function closeWindowButton(dialog: HTMLDialogElement): HTMLDivElement {
   return row;
 }
 
+// A <select>'s own picker left open while the app goes to the background (a screenshot, switching apps) left Ümit's
+// iPhone Home Screen app frozen on return, in New room's "Part of a project" list (#18825). Leaving the page drops the
+// focus, which closes the picker; the choice made so far stays.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden" && document.activeElement instanceof HTMLSelectElement) document.activeElement.blur();
+});
+
 /**
  * Asks for one line of text in the page's own dialog, not the browser's prompt() (which some phones' Home Screen apps
  * lack, and which looks like the browser rather than Agent Hub): the text, or null when cancelled.
