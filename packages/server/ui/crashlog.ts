@@ -57,6 +57,25 @@ export function startCrashLog(): void {
   let lastBeat = Date.now();
   let focusedAtBeat = document.hasFocus();
   let freezes = 0;
+  // Where the browser reports them (Chrome, Edge): the page's own long-running script, so a freeze report can say
+  // whether the page was busy or simply not run (a dialog, the computer asleep) (Can #19283: 40 s, no clue which).
+  const longTasks: Array<{ at: number; ms: number }> = [];
+  try {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) longTasks.push({ at: performance.timeOrigin + e.startTime, ms: e.duration });
+      if (longTasks.length > 50) longTasks.splice(0, longTasks.length - 50);
+    }).observe({ type: "longtask", buffered: true });
+  } catch {
+    // Safari has no long-task timing: its reports say so.
+  }
+  const blockedSince = (from: number): string => {
+    if (!PerformanceObserver.supportedEntryTypes?.includes("longtask")) return "this browser does not report blocking script";
+    const inGap = longTasks.filter((t) => t.at + t.ms >= from);
+    if (inGap.length === 0) return "no long-running page script was recorded in that time: more likely the page was not run (a dialog, sleep) than busy";
+    const total = inGap.reduce((sum, t) => sum + t.ms, 0);
+    const longest = Math.max(...inGap.map((t) => t.ms));
+    return `script blocked the page ${Math.round(total / 1000)} s in ${inGap.length} stretch(es), the longest ${Math.round(longest)} ms`;
+  };
   setInterval(() => {
     if (document.visibilityState !== "visible") return;
     const gap = Date.now() - lastBeat;
@@ -65,7 +84,11 @@ export function startCrashLog(): void {
     // keeps "visible" but its timers sleep (Ümit's Mac Home Screen app: two 6-minute "freezes" nobody saw, #17539).
     if (gap > 15_000 && focusedAtBeat && focused && freezes < 3) {
       freezes += 1;
-      void report("freeze", `The page did not respond for about ${Math.round(gap / 1000)} s while it was open and in use, then recovered.`).catch(() => undefined);
+      // A second later: the browser hands over the long task that caused the gap only after it ended.
+      const from = lastBeat;
+      setTimeout(() => {
+        void report("freeze", `The page did not respond for about ${Math.round(gap / 1000)} s while it was open and in use, then recovered.`, blockedSince(from)).catch(() => undefined);
+      }, 1000);
     }
     lastBeat = Date.now();
     focusedAtBeat = focused;
