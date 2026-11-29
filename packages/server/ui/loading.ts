@@ -12,6 +12,7 @@ import { navigate } from "./routing";
 import { sharedFilesChanged, sharedFilesLoaded } from "./files";
 import { renderSidebar } from "./sidebar";
 import { draftConversation, isCurrent, mergeMessages, PAGE_SIZE, state } from "./state";
+import { shownMessage } from "./text";
 import { isForMe, isUrgent, markRead, viewingNow } from "./unread";
 
 export async function loadState(): Promise<void> {
@@ -158,5 +159,11 @@ export function receive(message: Message, conversation: Conversation): void {
     renderHeader();
     if (known || !appendMessage(message)) renderMessages();
     if (stick) scrollToBottom();
+    // An answer to me in the open conversation that is not on screen (folded into a thread, or another thread is
+    // open) gets its banner too (Ümit #19174: a reply in her thread of #agent hub came with no banner, while she read
+    // the room).
+    if (!known && viewingNow(conversation.id) && !shownMessage(message.seq) && answersMe(message, conversation, previous)) {
+      showAnswer(message, conversation);
+    }
   }
 }
