@@ -438,33 +438,36 @@ dom.paneBtn.addEventListener("click", (event) => {
   if (menu) return closeMenu();
   menu = h("div", "entry-menu ws-menu");
   menu.setAttribute("role", "menu");
-  for (const e of menuExtensions(state.view)) {
-    // ✓ on every item that has a tab for the entity on the left (pinned to it, or the passing tab), shown or not (Can #13116).
-    const here = subjectKey({ ext: e.id, pinned: false });
-    const tabbed = tabs.some((t) => t.ext === e.id && (!t.pinned || subjectKey(t) === here));
-    const item = h("button", "entry-menu-item", `${tabbed ? "✓ " : ""}${e.title()}`);
+  // An item that has a tab for this (pinned to it, or the passing tab; Can #13116) carries a ✓ at its right end.
+  // Choosing it while its tab is shown closes that tab; while hidden, shows it (Ümit #19210: a ✓ on the left read as a
+  // switch she could not turn off).
+  const add = (label: string, tab: Tab | undefined, choose: () => void, title?: string): void => {
+    const shown = !!tab && open && (active === tab || shownActive === tab);
+    const item = h("button", "entry-menu-item ws-menu-item", label);
     item.type = "button";
-    item.setAttribute("role", "menuitem");
+    item.setAttribute("role", "menuitemcheckbox");
+    item.setAttribute("aria-checked", tab ? "true" : "false");
+    if (tab) item.append(h("span", "ws-menu-check", "✓"));
+    item.title = shown ? "Open in the Workspace: choose it again to close it" : (title ?? "");
     item.addEventListener("click", () => {
       closeMenu();
-      openPane(e.id);
+      if (shown && tab) closeTab(tab);
+      else if (tab) activate(tab);
+      else choose();
     });
-    menu.append(item);
+    menu?.append(item);
+  };
+  for (const e of menuExtensions(state.view)) {
+    const here = subjectKey({ ext: e.id, pinned: false });
+    const tab = tabs.find((t) => t.ext === e.id && (!t.pinned || subjectKey(t) === here));
+    add(e.title(), tab, () => openPane(e.id));
   }
   for (const id of roomAgents(state.view)) {
     const dm = dmWith(id);
     const view: View = dm ? { kind: "conversation", id: dm.id } : { kind: "draft", to: [id] };
     const here = subjectKey({ ext: "live", view, pinned: true });
-    const tabbed = tabs.some((t) => t.ext === "live" && t.pinned && subjectKey(t) === here);
-    const item = h("button", "entry-menu-item", `${tabbed ? "✓ " : ""}Live · @${id}`);
-    item.type = "button";
-    item.setAttribute("role", "menuitem");
-    item.title = `What @${id} is doing now: its tool calls and output`;
-    item.addEventListener("click", () => {
-      closeMenu();
-      openPinnedAbout("live", view);
-    });
-    menu.append(item);
+    const tab = tabs.find((t) => t.ext === "live" && t.pinned && subjectKey(t) === here);
+    add(`Live · @${id}`, tab, () => openPinnedAbout("live", view), `What @${id} is doing now: its tool calls and output`);
   }
   if (open && active) {
     const close = h("button", "entry-menu-item ws-menu-close", "Hide Workspace");

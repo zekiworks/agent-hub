@@ -4520,6 +4520,19 @@ ul.md-list ul.md-list { list-style: circle; }
   cursor: pointer;
 }
 
+/* The Workspace menu: what is open there carries a ✓ at the right end (pane.ts; Ümit #19210). */
+.ws-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.ws-menu-check {
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 700;
+}
+
 .entry-menu-item:hover:not(:disabled) {
   background: var(--hover);
 }

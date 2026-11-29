@@ -175,7 +175,7 @@ function sharedRow(item: SharedFile, select: () => void): HTMLLIElement {
 registerExtension({
   id: "shared",
   order: 20,
-  title: () => "Shared",
+  title: () => "Shared files",
   applies: (view) => view.kind === "conversation",
   render: (body, view) => {
     if (view.kind !== "conversation") return;
