@@ -3,13 +3,16 @@
 # models are fine-tuned on the same export and every model is tested against the live one on the same cut points.
 # Nothing here goes live; it only measures. Called by weekly.sh with the live units stopped, on the same booking.
 #
-# Models: LFM3 1.7B untrained; Qwen3.5-2B and MiniCPM5-2B untrained and fine-tuned (train.py --base, our LoRA settings;
-# Qwen with 1,024-token windows: 2,048 does not fit the 9.3 GiB cap with its 248k vocabulary).
+# Models: LFM3 1.7B untrained; Qwen3.5-2B, MiniCPM5-2B and Granite 4.2 3B (Ümit #18984) untrained and fine-tuned
+# (train.py --base, our LoRA settings; Qwen and Granite with 1,024-token windows: 2,048 does not fit the 9.3 GiB cap).
+# Besides the scores, each row gives the median ms per suggestion, the GPU memory its server held, and how long its
+# fine-tuning took: the models run on our own GPU, so these are their cost (Ümit #18984).
 # Outputs: <week>/bench/ (eval-<model>/ with table.md, results.jsonl, summary.json; train-<model>/ with the LoRA and
 # train-log.json); one line per model per week in $HUB_HOME/finetune/suggest-bench.jsonl; table.md for the post.
 # A fine-tuned GGUF is deleted after its test (rebuilt next week); the untrained ones stay in $HUB_HOME/models.
 #
 # Usage: bench.sh WEEK_DIR LIVE_GGUF   (QUICK=1: 5 training steps, 60 cut points, no history line: checks the wiring.)
+# BENCH_GPU / BENCH_BOOKING: another booked GPU than the weekly one (GPU 3, r_9e07e06d2fab), e.g. for a rerun.
 set -Eeuo pipefail
 
 WEEK=$1 LIVE=$2
@@ -26,7 +29,8 @@ AGENT_HUB=$HOME/.local/bin/agent-hub
 [[ -x $AGENT_HUB ]] || AGENT_HUB=$HOME/.local/bin/agent-bus
 # The timer's PATH lacks ~/.bun/bin, where Bun usually is: the 2026-11-29 run failed every test with "bun: command not found".
 BUN=$(command -v bun || echo "$HOME/.bun/bin/bun")
-BOOKING=r_9e07e06d2fab
+BOOKING=${BENCH_BOOKING:-r_9e07e06d2fab}
+GPU=${BENCH_GPU:-3}
 MODELS=$HUB_HOME/models
 DB=$HUB_HOME/message-bus.sqlite
 HISTORY=$HUB_HOME/finetune/suggest-bench.jsonl
@@ -38,12 +42,14 @@ SAMPLES=$([[ $QUICK == 1 ]] && echo 60 || echo 3000)
 TUNE=(
   "Qwen3.5-2B|$HF/models--Qwen--Qwen3.5-2B/snapshots/15852e8c16360a2fea060d615a32b45270f8a8fc|1024"
   "MiniCPM5-2B|$HF/models--openbmb--MiniCPM5-2B/snapshots/42433e90dad95123ab87729fd7011e7110629556|2048"
+  "Granite-4.2-3B|$HF/models--ibm-granite--granite-4.2-3b/snapshots/4e9c275e232f10211ec88644d106a1f6a1b60e06|1024"
 )
 # label | GGUF (fine-tuned ones are added as they are made)
 TEST=(
   "LFM3-1.7B|$MODELS/LFM3-1.7B-BF16.gguf"
   "Qwen3.5-2B|$MODELS/Qwen3.5-2B-BF16.gguf"
   "MiniCPM5-2B|$MODELS/MiniCPM5-2B-BF16.gguf"
+  "Granite-4.2-3B|$MODELS/Granite-4.2-3B-BF16.gguf"
 )
 
 log() { echo "$(date '+%F %T') bench: $*"; }
@@ -59,12 +65,19 @@ healthy() { # port seconds
   until curl -sf "http://127.0.0.1:$1/health" >/dev/null; do ((SECONDS - start < $2)) || return 1; sleep 1; done
 }
 
+gpu_mib() { # port: GPU memory (MiB) of the llama-server on it (its wrapper process holds none)
+  local pids
+  pids=$(pgrep -f -- "--port $1 " | paste -sd'|' -) || return 0
+  nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits |
+    awk -F', *' -v re="^($pids)\$" '$1 ~ re { s += $2 } END { if (s) print s }'
+}
+
 for entry in "${TUNE[@]}"; do
   IFS='|' read -r name base tokens <<<"$entry"
   work=$OUT/train-$name
   mkdir -p "$work"
-  free=$(nvidia-smi -i 3 --query-gpu=memory.free --format=csv,noheader,nounits)
-  if ((free < 10000)); then log "$name: GPU 3 has only $free MiB free; not trained this week"; continue; fi
+  free=$(nvidia-smi -i "$GPU" --query-gpu=memory.free --format=csv,noheader,nounits)
+  if ((free < 10000)); then log "$name: GPU $GPU has only $free MiB free; not trained this week"; continue; fi
   log "$name: training (${tokens}-token windows)"
   quick=()
   [[ $QUICK == 1 ]] && quick=(--max-steps 5 --max-windows 24)
@@ -95,24 +108,65 @@ for entry in "${TEST[@]}"; do
     --out "$eval_out" --samples "$SAMPLES" --labels "live LFM3,$label" >"$eval_out/eval.log" 2>&1); then
     log "$label: test failed ($eval_out/eval.log)"; continue
   fi
+  gpu_mib 9982 >"$eval_out/gpu-mib.txt"
+  [[ -s $OUT/live-gpu-mib.txt ]] || gpu_mib 9981 >"$OUT/live-gpu-mib.txt"
   if [[ $gguf == "$OUT"/* ]]; then rm -f "$gguf"; fi
 done
 stop_servers
 
+# Each model alone on the GPU (codex #19043, Ümit #19036): the paired tests above share the GPU and run eight cut points
+# at a time, so their times are not a model's own. solo.ts replays the first 200 cut points one at a time against one
+# server: median latency and GPU cost per 1,000 suggestions at $2.49/GPU-hour. Fine-tuning does not change a model's
+# speed, so the untrained GGUF (kept in $MODELS) times the tuned one too.
+SOLO=(
+  "live|$LIVE"
+  "LFM3-1.7B|$MODELS/LFM3-1.7B-BF16.gguf"
+  "Qwen3.5-2B|$MODELS/Qwen3.5-2B-BF16.gguf"
+  "MiniCPM5-2B|$MODELS/MiniCPM5-2B-BF16.gguf"
+  "Granite-4.2-3B|$MODELS/Granite-4.2-3B-BF16.gguf"
+)
+REPLAY=$OUT/eval-LFM3-1.7B/results.jsonl
+mkdir -p "$OUT/solo"
+for entry in "${SOLO[@]}"; do
+  IFS='|' read -r label gguf <<<"$entry"
+  [[ -f $gguf && -f $REPLAY ]] || continue
+  pkill -f -- "--port 9983 " 2>/dev/null || true
+  "$AGENT_HUB" run "$BOOKING" -- "$SERVER" -m "$gguf" --host 127.0.0.1 --port 9983 -ngl 99 -c 8192 -np 1 --no-webui >"$OUT/solo/$label.server.log" 2>&1 &
+  if healthy 9983 300; then
+    (cd "$HERE" && "$BUN" run solo.ts http://127.0.0.1:9983 --results "$REPLAY" --db "$DB" --n "$([[ $QUICK == 1 ]] && echo 20 || echo 200)" \
+      --out "$OUT/solo/$label.json" >"$OUT/solo/$label.log" 2>&1) || log "$label: solo timing failed ($OUT/solo/$label.log)"
+  else
+    log "$label: solo server did not come up"
+  fi
+  pkill -f -- "--port 9983 " 2>/dev/null || true
+  sleep 2
+done
+
 # One row per model, "all" cut points: the live model once (from the first test), then each tested model.
 # table.md columns: cut points, model, n, next-word top-1, shown, right of shown, shown & right, words saved per shown,
-# words saved per cut, median ms.
-row() { grep -m1 -F "| all | $2 |" "$1/table.md" | awk -F'|' -v m="$3" '{printf "| %s |%s|%s|%s|%s|\n", m, $8, $5, $10, $11}'; }
+# words saved per cut, median ms. Then where only one of the two was right, how often each (vs live), the model alone
+# (median ms, $ per 1,000), the server's GPU memory and the fine-tuning's minutes ("–": not fine-tuned).
+gib() { [[ -s $1 ]] && awk '{ printf "%.1f GB", $1 / 1024 }' "$1" || echo "?"; }
+minutes() { [[ -f $1 ]] && jq -r "$2 / 60 | round | tostring + \" min\"" "$1" || echo "–"; }
+solo() { [[ -f $OUT/solo/$1.json ]] && jq -r '"\(.medianMs) ms | $\(.costPer1000)"' "$OUT/solo/$1.json" || echo "? | ?"; }
+row() { # eval dir, model label in its table, row label, vs live, solo, GPU memory, fine-tuning
+  grep -m1 -F "| all | $2 |" "$1/table.md" | awk -F'|' -v m="$3" -v v="$4" -v s="$5" -v g="$6" -v t="$7" \
+    '{printf "| %s |%s|%s|%s| %s | %s | %s | %s |\n", m, $8, $5, $10, v, s, g, t}'
+}
 {
-  echo "| model | suggested & right | next word right | words saved per place | median ms |"
-  echo "|---|---|---|---|---|"
+  echo "| model | suggested & right | next word right | words saved per place | only this / only live right | ms alone | \$ per 1,000 | GPU memory | fine-tuning |"
+  echo "|---|---|---|---|---|---|---|---|---|"
   first=1
   for entry in "${TEST[@]}"; do
     IFS='|' read -r label _ <<<"$entry"
     d=$OUT/eval-$label
-    [[ -f $d/table.md ]] || { echo "| $label | not tested this week | | | |"; continue; }
-    ((first)) && row "$d" "live LFM3" "LFM3-1.7B fine-tuned (live)" && first=0
-    row "$d" "$label" "$label"
+    [[ -f $d/table.md ]] || { echo "| $label | not tested this week | | | | | | | |"; continue; }
+    ((first)) && row "$d" "live LFM3" "LFM3-1.7B fine-tuned (live)" "–" "$(solo live)" "$(gib "$OUT/live-gpu-mib.txt")" \
+      "$(minutes "$WEEK/train-log.json" .train_seconds)" && first=0
+    tuned=–
+    [[ $label == *-tuned ]] && tuned=$(minutes "$OUT/train-${label%-tuned}/train-log.json" .total_seconds)
+    vs=$(jq -r '"\(.rightWins) / \(.rightLosses)"' "$d/summary.json")
+    row "$d" "$label" "$label" "$vs" "$(solo "${label%-tuned}")" "$(gib "$d/gpu-mib.txt")" "$tuned"
   done
 } >"$OUT/table.md"
 
