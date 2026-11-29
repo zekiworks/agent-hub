@@ -31,6 +31,7 @@ import {
   type MessageExtensions,
   type SharedFile,
   type StatsResponse,
+  type ThreadSummary,
 } from "@agent-bus/protocol";
 import { checklistItemId, checklistMarkdown, checklistTicks, parseChecklistMarkdown } from "./checklist-items";
 
@@ -1638,6 +1639,25 @@ export class BusDatabase {
         list.title ?? null,
         list.intro ?? null
       );
+  }
+
+  /**
+   * A conversation's titled threads (Ümit #18992: finding "the thread about the scripts"): the root, its title, the
+   * replies in its reply chain and the newest message's time, most recently active first.
+   */
+  titledThreads(conversationId: string, limit: number): ThreadSummary[] {
+    return this.db
+      .query<{ seq: number; title: string; replies: number; last_at: number }, [string, number]>(
+        `WITH RECURSIVE chain(seq, root) AS (
+           SELECT root_seq, root_seq FROM thread_titles WHERE conversation_id = ?1 AND title IS NOT NULL
+           UNION SELECT m.seq, c.root FROM messages m JOIN chain c ON m.reply_to_seq = c.seq WHERE m.conversation_id = ?1
+         )
+         SELECT c.root AS seq, t.title, COUNT(*) - 1 AS replies, MAX(m.created_at) AS last_at
+         FROM chain c JOIN messages m ON m.seq = c.seq JOIN thread_titles t ON t.root_seq = c.root
+         WHERE m.deleted_at IS NULL GROUP BY c.root ORDER BY MAX(m.seq) DESC LIMIT ?2`
+      )
+      .all(conversationId, limit)
+      .map((r) => ({ seq: r.seq, title: r.title, replies: Math.max(0, r.replies), lastAt: r.last_at }));
   }
 
   /**

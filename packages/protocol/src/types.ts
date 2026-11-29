@@ -786,6 +786,19 @@ export interface SharedFilesResponse {
   files: SharedFile[];
 }
 
+/** One titled thread of a conversation: its first message, title, replies in its reply chain, and newest message. */
+export interface ThreadSummary {
+  seq: number;
+  title: string;
+  replies: number;
+  lastAt: number;
+}
+
+/** GET /api/conversations/:id/threads: the conversation's titled threads, most recently active first (Ümit #18992). */
+export interface ThreadsResponse {
+  threads: ThreadSummary[];
+}
+
 /**
  * GET /api/inbox, /api/history, /api/search: messages (ascending by seq) with the conversations they are in.
  * `scope=mine` (default) limits to `@all` and conversations the reader is a member of; `scope=all` reads everything.

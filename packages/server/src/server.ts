@@ -24,7 +24,7 @@ import { CORS_HEADERS, errorResponse, HttpError, json, nonEmptyParam, readJsonOb
 import type { SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
-import { changeMessage, forwardMessage, getMessageReceipts, getMessages, getSharedFiles, handOffMessage, MAX_RECEIPT_WAIT_MS, postBookmark, postMessage, postOwnTask, postTabs, titleThread } from "./messages";
+import { changeMessage, forwardMessage, getMessageReceipts, getMessages, getSharedFiles, getThreads, handOffMessage, MAX_RECEIPT_WAIT_MS, postBookmark, postMessage, postOwnTask, postTabs, titleThread } from "./messages";
 import { getHistory, getInbox, getSearch } from "./reading";
 import { ScheduleService } from "./schedule-routes";
 import { forwardExtension } from "./extensions";
@@ -317,6 +317,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     }
     const sharedMatch = /^\/api\/conversations\/([^/]+)\/files$/.exec(pathname);
     if (method === "GET" && sharedMatch?.[1]) return json(getSharedFiles(ctx, decodeURIComponent(sharedMatch[1]), viewer));
+    const threadsMatch = /^\/api\/conversations\/([^/]+)\/threads$/.exec(pathname);
+    if (method === "GET" && threadsMatch?.[1]) return json(getThreads(ctx, decodeURIComponent(threadsMatch[1]), viewer));
     const messagesMatch = /^\/api\/conversations\/([^/]+)\/messages$/.exec(pathname);
     if (method === "GET" && messagesMatch?.[1]) {
       return json(getMessages(ctx, decodeURIComponent(messagesMatch[1]), url, viewer));

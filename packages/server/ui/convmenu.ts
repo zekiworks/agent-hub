@@ -13,6 +13,7 @@ import { navigate } from "./routing";
 import { renderSidebar } from "./sidebar";
 import { conversationAddress, conversationTitle, participantDisplayName, state } from "./state";
 import { isTab, moveTab, setTab } from "./tabs";
+import { showThreads } from "./threadlist";
 
 const NOTIFY: Array<[NotifyLevel, string]> = [
   ["all", "All messages"],
@@ -198,6 +199,8 @@ function openNameMenu(): void {
     if (!dom.checklistBtn.hidden) item("Pinned messages and checklist", () => dom.checklistBtn.click());
     if (!dom.paneBtn.hidden) item("Open conversation tools", () => dom.paneBtn.click());
   }
+  // Its titled threads, to find one again (Ümit #18992), on every device.
+  item("Threads…", () => void showThreads(conv));
   if (isTab(conv.id)) {
     const i = state.tabs.indexOf(conv.id);
     item("Move this tab left", () => moveTab(conv.id, -1), i <= 0);

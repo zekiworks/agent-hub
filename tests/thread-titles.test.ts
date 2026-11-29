@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Message, MessagesResponse, PostMessageResponse, ViewerServerFrame } from "@agent-bus/protocol";
+import type { Message, MessagesResponse, PostMessageResponse, ThreadsResponse, ViewerServerFrame } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
 import { BusTool, formatDelivery } from "../packages/client/src/tool";
@@ -164,4 +164,40 @@ test("titles are checked: one line, at most 80 characters, in a thread, by someo
   expect((await title(plan.message.seq, gamma.id, "Release plan")).status).toBe(404);
   await expect(alpha.tool.run({ op: "title", message_id: plan.message.seq }, "/tmp")).rejects.toThrow("title needs `message_id`");
   expect((await title(plan.message.seq, alpha.id, "x".repeat(80))).status).toBe(200);
+});
+
+test("a conversation lists its titled threads with their replies, most recently active first (Ümit #18992)", async () => {
+  const alpha = await agent("alpha");
+  const beta = await agent("beta");
+  const { plan, draft } = await thread(alpha, beta);
+  const conversation = plan.conversation.id;
+  const list = () => getJson<ThreadsResponse>(bus, `/api/conversations/${conversation}/threads`, "carol");
+  expect((await list()).threads).toEqual([]);
+
+  const reply = await send({ from: "carol", replyToSeq: draft.message.seq, text: "ship it after review" });
+  await alpha.next();
+  await beta.next();
+  expect((await list()).threads).toEqual([]); // untitled threads are not listed
+
+  expect((await title(plan.message.seq, "carol", "Release review")).status).toBe(200);
+  // A second thread, titled later: listed after the one with the newer reply.
+  const other = await send({ from: "carol", to: `@{${alpha.id},${beta.id}}`, text: "and the docs" });
+  await alpha.next();
+  await beta.next();
+  const answer = await send({ from: alpha.id, replyToSeq: other.message.seq, text: "docs drafted", wake: [] });
+  await beta.next();
+  await send({ from: "carol", replyToSeq: answer.message.seq, text: "thanks" });
+  await alpha.next();
+  await beta.next();
+  expect((await title(other.message.seq, "carol", "Docs")).status).toBe(200);
+  await send({ from: "carol", replyToSeq: reply.message.seq, text: "tagged" });
+  await alpha.next();
+  await beta.next();
+
+  const { threads } = await list();
+  expect(threads.map((t) => [t.seq, t.title, t.replies])).toEqual([
+    [plan.message.seq, "Release review", 3],
+    [other.message.seq, "Docs", 2],
+  ]);
+  expect(threads[0]!.lastAt).toBeGreaterThanOrEqual(threads[1]!.lastAt);
 });

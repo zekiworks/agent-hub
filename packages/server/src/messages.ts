@@ -17,6 +17,7 @@ import {
   type Message,
   type MessagesResponse,
   type SharedFilesResponse,
+  type ThreadsResponse,
   type PostMessageResponse,
   type Receipt,
   THREAD_TITLE_CHARS,
@@ -513,6 +514,18 @@ export function getSharedFiles(ctx: BusContext, conversationId: string, reader: 
     throw new HttpError(404, `Unknown conversation "${conversationId}"`);
   }
   return { files: ctx.db.sharedFiles(conversation.id, MAX_SHARED_FILES) };
+}
+
+/** Most threads listed per conversation. */
+const MAX_THREADS = 200;
+
+/** GET /api/conversations/:id/threads, for whoever may read the conversation (Ümit #18992). */
+export function getThreads(ctx: BusContext, conversationId: string, reader: Reader): ThreadsResponse {
+  const conversation = ctx.db.getConversation(conversationId);
+  if (!conversation || !mayRead(ctx, conversation, reader)) {
+    throw new HttpError(404, `Unknown conversation "${conversationId}"`);
+  }
+  return { threads: ctx.db.titledThreads(conversation.id, MAX_THREADS) };
 }
 
 export function getMessages(
