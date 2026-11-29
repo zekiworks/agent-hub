@@ -53,6 +53,32 @@ function plainWords(text: string): string {
     .trim();
 }
 
+/** A name compared loosely: lowercase letters and digits only ("Agent Hub assistant", "@agent-hub-assistant" alike). */
+function nameKey(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * `text` with an @mention of a renamed agent's new name written as its address: "@trainer" or
+ * "@agent-hub-assistant" becomes "@ml-train" or "@message-bus" (Can #19359), so it wakes, notifies and highlights like
+ * any mention. Only a name that is nobody's id, and the display name of exactly one participant; else left as written.
+ */
+export function withDisplayNameMentions(ctx: BusContext, text: string): string {
+  if (!text.includes("@")) return text;
+  const byName = new Map<string, string | null>();
+  for (const p of ctx.db.listParticipants()) {
+    const key = p.settings.displayName ? nameKey(p.settings.displayName) : "";
+    if (key) byName.set(key, byName.has(key) ? null : p.id);
+  }
+  if (byName.size === 0) return text;
+  return text.replace(/(^|[\s({,])@([a-z0-9][a-z0-9_-]*)(?![\w@-])/gi, (whole, before: string, name: string) => {
+    const lower = name.toLowerCase();
+    if (lower === ALL_CONVERSATION_ID || ctx.db.getParticipant(lower)) return whole;
+    const id = byName.get(nameKey(name));
+    return id ? `${before}@${id}` : whole;
+  });
+}
+
 /**
  * Participants @mentioned in `text` (`@id-n` counts as agent `id`; a renamed agent's old id counts as it); unknown
  * names and "@all" are left out.
@@ -176,6 +202,7 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
   // The bus shows every message's sender; agents that start with their own name ("logic: …") only repeat it.
   const systemSource = writer.kind === "agent" && writer.id === "status" ? writer.id : undefined;
   let text = writer.kind === "agent" ? withoutOwnName(body.text ?? "", writer.id) : (body.text ?? "");
+  text = withDisplayNameMentions(ctx, text);
   if (systemSource && !text.startsWith(`${systemSource}> `)) text = `${systemSource}> ${text}`;
   if (text.length > MAX_TEXT_LENGTH) {
     throw new HttpError(400, `text is longer than ${MAX_TEXT_LENGTH} characters`);
@@ -610,7 +637,7 @@ export async function changeMessage(ctx: BusContext, req: Request, seq: number, 
   if (message.task) throw new HttpError(409, `#${seq} is a task: withdraw it instead`);
   if (action === "edit") {
     if (typeof body.text !== "string") throw new HttpError(400, "text must be a string");
-    const text = body.text.trim();
+    const text = withDisplayNameMentions(ctx, body.text.trim());
     // A forwarded copy's note may be emptied: the copy is still there (Can #12470).
     if (text === "" && message.files.length === 0 && !message.forwarded) throw new HttpError(400, "The text is empty: delete the message instead");
     if (text.length > MAX_TEXT_LENGTH) throw new HttpError(400, `text is longer than ${MAX_TEXT_LENGTH} characters`);

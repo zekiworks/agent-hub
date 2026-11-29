@@ -25,6 +25,8 @@ interface MessageCache {
 export interface MentionCandidate {
   id: string;
   label: string;
+  /** A renamed agent's display name, which also finds it in the @ menu. */
+  name?: string;
   hint: string;
 }
 

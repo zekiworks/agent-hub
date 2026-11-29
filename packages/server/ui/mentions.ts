@@ -8,12 +8,16 @@ import { agents, state, type MentionCandidate } from "./state";
 
 const MAX_MENTIONS = 8;
 
-/** Online agents, other agents, humans (not me), then `all`; the Forward dialog lists them too (Can #12470). */
+/**
+ * Online agents, other agents, humans (not me), then `all`; the Forward dialog lists them too (Can #12470). A renamed
+ * agent shows its new name and is found by it ("@train" offers @ml-train "Trainer"; Can #19359).
+ */
 export function mentionCandidates(): MentionCandidate[] {
   const out: MentionCandidate[] = agents().map((a) => ({
     id: a.id,
     label: `@${a.id}`,
-    hint: [a.online ? "online" : "offline", a.path ? shortPath(a.path) : a.harness ?? ""].filter(Boolean).join(" · "),
+    name: a.settings.displayName,
+    hint: [a.settings.displayName, a.online ? "online" : "offline", a.path ? shortPath(a.path) : a.harness ?? ""].filter(Boolean).join(" · "),
   }));
   for (const id of state.humans) {
     if (id !== state.me) out.push({ id, label: `@${id}`, hint: "human" });
@@ -35,8 +39,9 @@ export function updateMention(): void {
     return;
   }
   const prefix = (match[2] ?? "").toLowerCase();
+  const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
   const items = mentionCandidates()
-    .filter((c) => c.id.startsWith(prefix))
+    .filter((c) => c.id.startsWith(prefix) || (c.name !== undefined && key(prefix) !== "" && key(c.name).startsWith(key(prefix))))
     .slice(0, MAX_MENTIONS);
   if (items.length === 0) {
     closeMention();
