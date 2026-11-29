@@ -12,7 +12,15 @@ import { conversationTitle } from "./state";
 export async function showThreads(conv: Conversation): Promise<void> {
   const dialog = h("dialog", "dialog threads-dialog");
   const list = h("div", "threads-list", "Loading…");
-  dialog.append(h("h2", "", `Threads in ${conversationTitle(conv)}`), list, closeWindowButton(dialog));
+  // ✕ at the top right, like New room's (Ümit #19054); "Close window" stays at the bottom (Can, 15 Nov).
+  const close = h("button", "link-btn dialog-x", "✕");
+  close.type = "button";
+  close.title = "Close (Esc)";
+  close.setAttribute("aria-label", "Close");
+  close.addEventListener("click", () => dialog.close());
+  const head = h("div", "group-head");
+  head.append(h("h2", "", `Threads in ${conversationTitle(conv)}`), close);
+  dialog.append(head, list, closeWindowButton(dialog));
   dialog.addEventListener("close", () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
