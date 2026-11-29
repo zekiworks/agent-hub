@@ -7,7 +7,7 @@
 // is about the conversation on the left, both headers share one tint (#10122).
 import { dom } from "./dom";
 import { h } from "./html";
-import { conversationAddress, conversationTitle, hasProjectColor, participantDisplayName, projectColor, state, type View } from "./state";
+import { agents, conversationAddress, conversationTitle, directAgentOf, dmWith, hasProjectColor, participantDisplayName, projectColor, state, type View } from "./state";
 import { setPhoneList } from "./phones";
 import { navigate, viewHash } from "./routing";
 
@@ -388,10 +388,40 @@ export function onWorkspaceChange(listener: () => void): void {
   globalListeners.push(listener);
 }
 
-// "Workspace ▾" (#10215): the entity on the left lists what it has; choosing one opens it in a tab.
+// "Workspace ▾" (#10215): the entity on the left lists what it has; choosing one opens it in a tab. Pinned is not in it:
+// the pin beside the name opens it (Ümit #19171: two ways to one list).
+function menuExtensions(view: View): PaneExtension[] {
+  return entityExtensions(view).filter((e) => e.id !== "pinned");
+}
+
+/**
+ * The agents of a room, project or group with more than one agent: each one's Live is offered there too, opened as a
+ * pinned tab so it stays beside the room (Ümit #19169: in #agent hub she found no Live; it was only in an agent's DM).
+ */
+function roomAgents(view: View): string[] {
+  if (view.kind !== "conversation" || directAgentOf(view)) return [];
+  const conv = state.conversations.get(view.id);
+  if (!conv || conv.kind === "all" || !extensions.some((e) => e.id === "live")) return [];
+  return agents()
+    .map((a) => a.id)
+    .filter((id) => conv.members.includes(id) && id !== state.me);
+}
+
+/** Opens extension `id` about `view` (not the conversation on the left) as a pinned tab, or shows the one already open. */
+function openPinnedAbout(id: string, view: View): void {
+  const tab: Tab = { ext: id, view, pinned: true };
+  const same = tabs.find((t) => t.ext === id && t.pinned && subjectKey(t) === subjectKey(tab));
+  if (same) {
+    drawnFor.delete(keyOf(same));
+    return activate(same);
+  }
+  tabs.push(tab);
+  drawnFor.delete(keyOf(tab));
+  activate(tab);
+}
+
 function renderOpenMenuButton(shownId: string): void {
-  const list = entityExtensions(state.view);
-  dom.paneBtn.hidden = list.length === 0;
+  dom.paneBtn.hidden = menuExtensions(state.view).length === 0 && roomAgents(state.view).length === 0;
   dom.paneBtn.classList.toggle("on", shownId !== "");
   dom.paneBtn.setAttribute("aria-pressed", shownId !== "" ? "true" : "false");
   dom.paneBtn.dataset.shown = shownId;
@@ -408,7 +438,7 @@ dom.paneBtn.addEventListener("click", (event) => {
   if (menu) return closeMenu();
   menu = h("div", "entry-menu ws-menu");
   menu.setAttribute("role", "menu");
-  for (const e of entityExtensions(state.view)) {
+  for (const e of menuExtensions(state.view)) {
     // ✓ on every item that has a tab for the entity on the left (pinned to it, or the passing tab), shown or not (Can #13116).
     const here = subjectKey({ ext: e.id, pinned: false });
     const tabbed = tabs.some((t) => t.ext === e.id && (!t.pinned || subjectKey(t) === here));
@@ -418,6 +448,21 @@ dom.paneBtn.addEventListener("click", (event) => {
     item.addEventListener("click", () => {
       closeMenu();
       openPane(e.id);
+    });
+    menu.append(item);
+  }
+  for (const id of roomAgents(state.view)) {
+    const dm = dmWith(id);
+    const view: View = dm ? { kind: "conversation", id: dm.id } : { kind: "draft", to: [id] };
+    const here = subjectKey({ ext: "live", view, pinned: true });
+    const tabbed = tabs.some((t) => t.ext === "live" && t.pinned && subjectKey(t) === here);
+    const item = h("button", "entry-menu-item", `${tabbed ? "✓ " : ""}Live · @${id}`);
+    item.type = "button";
+    item.setAttribute("role", "menuitem");
+    item.title = `What @${id} is doing now: its tool calls and output`;
+    item.addEventListener("click", () => {
+      closeMenu();
+      openPinnedAbout("live", view);
     });
     menu.append(item);
   }
