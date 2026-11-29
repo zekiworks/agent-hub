@@ -30,7 +30,7 @@ calls to the Hub carry the same header over their body.
 
 | Request | Body | Answer |
 |---|---|---|
-| `GET /api/schedule` | – | `ResourcesResponse` (as `GET /api/resources` today) |
+| `GET /api/schedule` | – | `ResourcesResponse` (as `GET /api/resources` today); also read unsigned by gpudash's own page |
 | `POST /api/schedule/reserve` | `{v:1, caller, request: ReserveRequest}` | `ReservationResponse` |
 | `POST /api/schedule/release` | `{v:1, caller, id}` or `{v:1, caller, id:"current", resource}` | `ReservationResponse` |
 | `POST /api/schedule/extend` | `{v:1, caller, id, hours}` | `ReservationResponse` |
@@ -39,9 +39,11 @@ calls to the Hub carry the same header over their body.
 | `POST /api/schedule/unsubscribe` | `{v:1, caller}` | `{removed}` |
 | `POST /api/schedule/register` | `{v:1, caller, kind:"service"\|"account", host, name, label?, capacity?, unit?}` | `{resource}` |
 
-`caller` is `{id, kind:"person"|"agent", verified:boolean}`, checked by the Hub before forwarding. gpudash applies its
-rules (who may release or extend whose booking, humans' `force`) and answers errors as `4xx` with a plain-text reason,
-which the Hub passes on unchanged (agents see the same messages as today).
+`caller` is `{id, kind:"person"|"agent", verified:boolean}`, checked by the Hub before forwarding: a person reaches
+gpudash only signed in, so `kind:"person"` always comes with `verified:true`; an agent's is `false` (its token was
+checked, not a person's sign-in). gpudash applies its rules (who may release or extend whose booking, humans' `force`)
+and answers errors as `4xx` with a plain-text reason, which the Hub passes on unchanged (agents see the same messages
+as today). Amounts are MiB, as in `ReserveRequest` today (the agents' tool converts its GB before sending).
 
 ## The Hub serves (called by gpudash, signed)
 

@@ -133,10 +133,13 @@ to `URL/…`:
   (`app.js`, `api/stream`, not `/app.js`) carries it along with no code of its own; `/ext/NAME/KEY` without the
   slash is redirected to the slashed address.
 - GET and HEAD only; server-sent event streams pass through unbuffered. Only the page's content headers come back
-  (no cookies); CORS is open, since the frame runs without the website's origin.
+  (no cookies); CORS is open, since the frame runs without the website's origin. The one exception: gpudash's page
+  may POST to its own `/api/book/…` as the person viewing it (docs/gpu-booking-extension.md).
 - The tab, named NAME (in @@NAME and NAME's DM), holds the page in a frame with `sandbox="allow-scripts allow-popups
   allow-popups-to-escape-sandbox"` and `allow="clipboard-write"`: scripts run, but the page cannot read the website's
   storage or session. The frame is drawn once and kept while conversations change, so a live page does not reload.
+  The sandbox has no `allow-forms`: a `<form>` never fires `submit` (not even with `requestSubmit()`), so a page
+  handles its buttons and Enter itself (gpudash's Book form does).
 - The pane is about 360 to 700 px wide: the page should fit narrow widths; links to its full view use
   `target="_blank"`.
 
