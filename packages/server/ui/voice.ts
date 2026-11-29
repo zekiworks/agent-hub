@@ -63,9 +63,40 @@ export async function microphones(): Promise<MediaDeviceInfo[]> {
   return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
 }
 
+/**
+ * The microphone stays open for a minute after a recording (Can #19314, #19326): the next one starts at once instead of
+ * waiting for the browser (and a Bluetooth headset) to open it again. Nothing is recorded meanwhile: no recorder runs
+ * on it until the next press. The browser's microphone dot shows for that minute; then it is closed.
+ */
+const KEEP_OPEN_MS = 60_000;
+let warm: { stream: MediaStream; wanted: string; timer: ReturnType<typeof setTimeout> } | undefined;
+
+function closeWarm(): void {
+  if (!warm) return;
+  clearTimeout(warm.timer);
+  for (const track of warm.stream.getTracks()) track.stop();
+  warm = undefined;
+}
+
+function keepWarm(stream: MediaStream): void {
+  if (warm && warm.stream !== stream) closeWarm();
+  if (warm) clearTimeout(warm.timer);
+  warm = { stream, wanted: chosenMicrophone(), timer: setTimeout(closeWarm, KEEP_OPEN_MS) };
+}
+
+window.addEventListener("pagehide", closeWarm);
+
 /** The chosen microphone, else (none chosen, or it is not connected) the default; `fellBack` when the chosen one failed. */
 async function openMicrophone(): Promise<{ stream: MediaStream; fellBack: boolean }> {
   const wanted = chosenMicrophone();
+  // Still open from the last recording, the same microphone, and live: taken as it is.
+  if (warm && warm.wanted === wanted && warm.stream.getAudioTracks().every((t) => t.readyState === "live")) {
+    const stream = warm.stream;
+    clearTimeout(warm.timer);
+    warm = undefined;
+    return { stream, fellBack: false };
+  }
+  closeWarm();
   if (!wanted) return { stream: await navigator.mediaDevices.getUserMedia({ audio: true }), fellBack: false };
   try {
     return { stream: await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: wanted } } }), fellBack: false };
@@ -279,14 +310,15 @@ async function start(target?: { view: View; chosen: Chosen }): Promise<void> {
       setTimeout(hideStatus, 4000);
       return;
     }
+    // The recorder starts the moment the stream is there; the level meter's audio starts beside it, not before it
+    // (codex #19325: waiting for the meter added up to a second after "Opening the microphone…" cleared).
+    const mimeType = MIME_TYPES.find((t) => MediaRecorder.isTypeSupported(t));
+    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
     const audio = new AudioContext();
-    // Never waits for good: a browser that holds the audio back would leave the start hanging (the meter just stays flat).
-    await Promise.race([audio.resume().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 1000))]);
+    void audio.resume().catch(() => undefined);
     const analyser = audio.createAnalyser();
     analyser.fftSize = 1024;
     audio.createMediaStreamSource(stream).connect(analyser);
-    const mimeType = MIME_TYPES.find((t) => MediaRecorder.isTypeSupported(t));
-    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
     rec = {
       recorder,
       stream,
@@ -343,12 +375,14 @@ const SIGNAL_WAIT_MS = 3000;
 
 /** Whether the microphone sent anything within SIGNAL_WAIT_MS; false when the wait ran out or there is no meter. */
 async function waitForSignal(rec: Recording): Promise<boolean> {
-  if (rec.audio.state !== "running") return false;
   const data = new Uint8Array(rec.analyser.fftSize);
   const until = Date.now() + SIGNAL_WAIT_MS;
   while (Date.now() < until && recording === rec) {
-    rec.analyser.getByteTimeDomainData(data);
-    if (data.some((v) => v !== 128)) return true;
+    // The meter's audio may still be starting (it is no longer awaited before recording); read once it runs.
+    if (rec.audio.state === "running") {
+      rec.analyser.getByteTimeDomainData(data);
+      if (data.some((v) => v !== 128)) return true;
+    }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   return false;
@@ -381,7 +415,7 @@ async function stop(cancel: boolean): Promise<void> {
   const stopped = new Promise<void>((resolve) => rec.recorder.addEventListener("stop", () => resolve(), { once: true }));
   rec.recorder.stop();
   await stopped;
-  for (const track of rec.stream.getTracks()) track.stop();
+  keepWarm(rec.stream);
   void rec.audio.close();
   if (cancel) return;
   if (duration < MIN_RECORDING_MS) return showStatus("Too short: click 🎤, speak, then press Send.");
