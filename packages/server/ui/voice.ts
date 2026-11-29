@@ -12,6 +12,7 @@ import { h } from "./html";
 import { setIcon } from "./icons";
 import { viewHash } from "./routing";
 import { chosenNow, postToView, uploadFile, type Chosen } from "./send";
+import { spokenMentions } from "./spoken";
 import { conversationTitle, state, type View } from "./state";
 
 /** A press shorter than this is a click: recording goes on until Send. Longer: hold to talk, let go to send. */
@@ -472,7 +473,9 @@ async function send(file: File, duration: number, view: View, chosen: Chosen): P
     for (const extra of attached) others.push((await uploadFile(extra)).id);
     showStatus("Turning speech into text…");
     const said = await transcribe(ref.id);
-    const text = said === undefined ? "🎤 (voice message: the recording only; its text could not be made)" : said ? `🎤 ${said}` : "🎤 (voice message: no speech recognized)";
+    // "mention codex" said in it becomes @codex, so it wakes and notifies like a typed mention (Can #19278).
+    const names = state.participants.map((p) => ({ id: p.id, displayName: p.settings?.displayName }));
+    const text = said === undefined ? "🎤 (voice message: the recording only; its text could not be made)" : said ? `🎤 ${spokenMentions(said, names)}` : "🎤 (voice message: no speech recognized)";
     await postToView(view, text, [ref.id, ...others], chosen);
     unstage(attached);
     if (said === undefined) {
