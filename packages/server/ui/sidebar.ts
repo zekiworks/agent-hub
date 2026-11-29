@@ -1,5 +1,6 @@
 // The sidebar: agents (a row is my DM with it), mentions, projects and group DMs, their filters and toggles.
 import type { Conversation, Participant } from "@agent-bus/protocol";
+import { askText } from "./dialogs";
 import { dom } from "./dom";
 import { postJson } from "./api";
 import { agentDetail, errorText, nameList, relativeTime } from "./format";
@@ -105,15 +106,23 @@ dom.offlineBtn.addEventListener("click", () => {
   renderSidebar();
 });
 
-dom.newProjectBtn.addEventListener("click", () => {
-  const raw = prompt("Project name (lowercase letters, digits, - and _):")?.trim().toLowerCase();
-  if (!raw) return;
-  if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(raw)) {
-    alert(`"${raw}" is not a project name: lowercase letters, digits, - and _, at most 48.`);
-    return;
+// The name in Agent Hub's own dialog, not the browser's prompt(), which some phones' Home Screen apps lack (as for
+// renaming an agent, dialogs.ts); a name that is not valid asks again with the reason (demo script review S2).
+dom.newProjectBtn.addEventListener("click", async () => {
+  const rule = "Lowercase letters, digits, - and _, at most 48.";
+  let hint = rule;
+  let typed = "";
+  for (;;) {
+    const raw = (await askText("New project", hint, typed, "Create"))?.trim().toLowerCase();
+    if (!raw) return;
+    if (/^[a-z0-9][a-z0-9_-]{0,47}$/.test(raw)) {
+      const existing = Array.from(state.conversations.values()).find((c) => c.kind === "project" && c.name === raw);
+      navigate(existing ? { kind: "conversation", id: existing.id } : { kind: "draft", to: [], project: raw });
+      return;
+    }
+    typed = raw;
+    hint = `"${raw}" is not a project name. ${rule}`;
   }
-  const existing = Array.from(state.conversations.values()).find((c) => c.kind === "project" && c.name === raw);
-  navigate(existing ? { kind: "conversation", id: existing.id } : { kind: "draft", to: [], project: raw });
 });
 
 

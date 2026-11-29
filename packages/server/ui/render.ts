@@ -161,7 +161,12 @@ export function showEmpty(text: string): void {
 export function renderMessages(): void {
   const view = state.view;
   if (view.kind === "draft") {
-    showEmpty(`No messages yet. Write below to start the conversation with ${nameList(view.to)}.`);
+    // A new project with nobody named yet: the first message creates it; people and agents come in with the gear.
+    showEmpty(
+      view.to.length === 0 && view.project !== undefined
+        ? `No messages yet. Your first message creates @@${view.project}; then add people and agents with the gear ⚙.`
+        : `No messages yet. Write below to start the conversation with ${nameList(view.to)}.`
+    );
     return;
   }
   const cache = state.caches.get(view.id);
