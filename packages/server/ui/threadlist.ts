@@ -14,7 +14,7 @@ import { threadHash } from "./routing";
 import { threadsOn } from "./threads";
 
 /**
- * "New thread" in the name's menu (Ümit #19506, #19573): a title and a first message; sending posts the message to
+ * "New thread…" in the name's menu (Ümit #19506, #19573): a title and a first message; sending posts the message to
  * the conversation, titles it (a person's title makes it a thread at once, no reply needed), and opens the thread.
  */
 export function newThread(conv: Conversation): void {

@@ -286,7 +286,7 @@ function threadBar(li: HTMLElement, conversationId: string, root: Message, threa
   li.querySelector(":scope > .thread-bar")?.remove();
   const replies = threads.replies.get(root.seq) ?? [];
   const title = root.threadTitle;
-  // A thread started with "New thread" has its bar before anyone answers, so it shows in the room (Ümit #19573).
+  // A thread started with "New thread…" has its bar before anyone answers, so it shows in the room (Ümit #19573).
   if (replies.length === 0 && !title) return;
   const fresh = newReplies(conversationId, root.seq, replies);
   const last = replies.at(-1);

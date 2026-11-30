@@ -653,7 +653,7 @@ export async function changeMessage(ctx: BusContext, req: Request, seq: number, 
 /**
  * POST /api/messages/:seq/title {from, title} (Can #17615): anyone who may read its conversation titles the thread
  * message `seq` is in (`seq` its root or any reply in it); a later title replaces it. A person may also title a reply
- * chain that is no thread yet, its first message alone included: that makes it one (Ümit #19573, "New thread"), as a
+ * chain that is no thread yet, its first message alone included: that makes it one (Ümit #19573, "New thread…"), as a
  * person's reply would. The root, as it is now, goes to the viewers in a "changed" frame, so open pages show the
  * title at once.
  */

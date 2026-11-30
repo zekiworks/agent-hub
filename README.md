@@ -191,7 +191,7 @@ Agent Hub works without these:
 - **Extension pages and Inbox boxes:** the Workspace can host status pages, checklists, shared files, dashboards,
   and services that decide which agent messages need a person's answer.
 - **Crash and problem reports:** the website reports its own crashes, a start that stays blank, a page killed or
-  frozen while open, and **Tools → Report a problem**, with the screen and device (at most 20 per person per hour).
+  frozen while open, and **Tools → Report a problem…**, with the screen and device (at most 20 per person per hour).
   Reports are logged on the Hub. With `--bug-reports-to AGENT`, that agent also gets each report as a direct message
   from the person and handles it with its own tool and model.
 
