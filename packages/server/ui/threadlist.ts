@@ -8,6 +8,7 @@ import { closeWindowButton } from "./dialogs";
 import { errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
+import { loadEarlierUntil } from "./loading";
 import { conversationTitle } from "./state";
 import { threadHash } from "./routing";
 import { threadsOn } from "./threads";
@@ -59,11 +60,15 @@ export function showThreads(conv: Conversation): void {
         const replies = t.replies === 1 ? "1 reply" : `${t.replies} replies`;
         b.append(h("span", "threads-title", t.title), h("span", "threads-meta", `#${t.seq} · ${replies} · ${relativeTime(t.lastAt)}`));
         // With threads on, the thread itself (Opus review S17: it only flashed the first message in the room, so the
-        // thread was a second click away); with threads off, the first message in the room.
+        // thread was a second click away), after loading earlier pages back to its first message: an older thread's
+        // address with its first message not loaded falls back to the room (Astra review S18). With threads off, the
+        // first message in the room.
         b.addEventListener("click", () => {
           dialog.close();
-          if (threadsOn()) location.hash = threadHash(conv.id, t.seq);
-          else void hooks.showMessage(t.seq);
+          if (!threadsOn()) return void hooks.showMessage(t.seq);
+          void loadEarlierUntil(conv.id, t.seq).then(() => {
+            location.hash = threadHash(conv.id, t.seq);
+          });
         });
         return b;
       })
