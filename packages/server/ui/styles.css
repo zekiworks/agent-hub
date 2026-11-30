@@ -237,21 +237,24 @@ button:disabled {
   position: relative;
 }
 
+/* Hung like a sticker (Can #20140): its top 2 px above the bar's top, a darker strip there as if folded over the edge
+   to the back, square at that fold and rounded at its free end below. The tab is turned over, so CSS's bottom is its
+   top and the gradient runs from there. */
 #pane-btn {
   position: absolute;
-  top: 5px; /* a little air under the bar's top (Can #20138) */
+  top: -2px;
   bottom: -1px;
   left: calc(20px + min(var(--column), 100% - 40px) - 34px);
   z-index: 6;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   width: 34px;
-  padding: 0;
+  padding: 4px 0;
   border: 0;
-  border-radius: 8px 0 0 8px; /* turned over: the rounded corners end up on the right */
-  background: #6b4fbb; /* the accent's purple, deep enough for white text (6:1) */
+  border-radius: 8px 8px 0 0; /* turned over: rounded at the free end, square at the fold */
+  background: linear-gradient(to top, #4a3584 0 2px, #6b4fbb 2px); /* the accent's purple, deep enough for white text (6:1) */
   color: #fff;
   font: inherit;
   font-weight: 700;
@@ -283,16 +286,17 @@ button:disabled {
 
 #pane-btn:hover,
 #pane-btn:focus-visible {
-  background: #7b5fcc;
+  background: linear-gradient(to top, #57409a 0 2px, #7b5fcc 2px);
 }
 
 #pane-btn.on {
   box-shadow: 0 0 0 2px #fff inset;
 }
 
+/* As large as the tab's length allows. */
 .ws-tab-label {
-  font-size: 10px;
-  letter-spacing: 0.02em;
+  font-size: 12px;
+  letter-spacing: 0;
   line-height: 1;
 }
 
