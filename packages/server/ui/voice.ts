@@ -69,6 +69,8 @@ export async function microphones(): Promise<MediaDeviceInfo[]> {
  * on it until the next press. The browser's microphone dot shows for that minute; then it is closed.
  */
 const KEEP_OPEN_MS = 60_000;
+/** Below this a recording holds no sound at all (an empty file's header is a few bytes; a second of speech, thousands). */
+const EMPTY_RECORDING_BYTES = 1000;
 let warm: { stream: MediaStream; wanted: string; timer: ReturnType<typeof setTimeout> } | undefined;
 
 function closeWarm(): void {
@@ -89,8 +91,9 @@ window.addEventListener("pagehide", closeWarm);
 /** The chosen microphone, else (none chosen, or it is not connected) the default; `fellBack` when the chosen one failed. */
 async function openMicrophone(): Promise<{ stream: MediaStream; fellBack: boolean }> {
   const wanted = chosenMicrophone();
-  // Still open from the last recording, the same microphone, and live: taken as it is.
-  if (warm && warm.wanted === wanted && warm.stream.getAudioTracks().every((t) => t.readyState === "live")) {
+  // Still open from the last recording, the same microphone, live and not muted: taken as it is. iOS can mute a live
+  // track (after playing sound, a call, Siri); recording from it gave empty files (Ümit #19582, #19583).
+  if (warm && warm.wanted === wanted && warm.stream.getAudioTracks().every((t) => t.readyState === "live" && !t.muted)) {
     const stream = warm.stream;
     clearTimeout(warm.timer);
     warm = undefined;
@@ -415,6 +418,14 @@ async function stop(cancel: boolean): Promise<void> {
   const stopped = new Promise<void>((resolve) => rec.recorder.addEventListener("stop", () => resolve(), { once: true }));
   rec.recorder.stop();
   await stopped;
+  // Nothing came out of the recorder (a microphone that gave no sound: Ümit #19582, #19583 sent 5-byte files): say so,
+  // send nothing, and open the microphone afresh next time.
+  const bytes = rec.chunks.reduce((n, chunk) => n + chunk.size, 0);
+  if (!cancel && duration >= MIN_RECORDING_MS && bytes < EMPTY_RECORDING_BYTES) {
+    for (const track of rec.stream.getTracks()) track.stop();
+    void rec.audio.close();
+    return showError("Nothing was recorded: the microphone gave no sound. Press 🎤 again; it opens afresh.");
+  }
   keepWarm(rec.stream);
   void rec.audio.close();
   if (cancel) return;
