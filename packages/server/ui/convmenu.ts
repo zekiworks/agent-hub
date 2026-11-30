@@ -14,7 +14,7 @@ import { renderSidebar } from "./sidebar";
 import { conversationAddress, conversationTitle, participantDisplayName, state } from "./state";
 import { isTab, setTab } from "./tabs";
 import { newThread, showThreads } from "./threadlist";
-import { threadsOn } from "./threads";
+import { openThread, threadsOn } from "./threads";
 
 const NOTIFY: Array<[NotifyLevel, string]> = [
   ["all", "All messages"],
@@ -57,6 +57,18 @@ async function renameAgent(agent: Participant): Promise<void> {
     await loadState();
     renderSidebar();
     renderAll();
+  } catch (error) {
+    alert(errorText(error));
+  }
+}
+
+/** A person renames the open thread (Ümit #19745); the Hub sends the new title to every open page. */
+async function renameThread(conv: Conversation, root: number): Promise<void> {
+  const current = state.caches.get(conv.id)?.messages.find((m) => m.seq === root)?.threadTitle ?? "";
+  const value = await askText("Rename this thread", "A few words that say what it is about (at most 80 characters).", current);
+  if (value === null || value.trim() === "" || value.trim() === current) return;
+  try {
+    await postJson(`/api/messages/${root}/title`, { from: state.me, title: value.trim() });
   } catch (error) {
     alert(errorText(error));
   }
@@ -187,6 +199,8 @@ function openNameMenu(): void {
   };
   const agent = directAgent(conv);
   if (agent) item("Rename agent…", () => void renameAgent(agent));
+  const thread = openThread();
+  if (thread !== undefined) item("Rename thread…", () => void renameThread(conv, thread));
   // The gear remains the direct way to add people and agents or change room settings (Ümit #16151); the name's menu
   // leads to the same window, first, on every device: a folded header or the keyboard hides the gear on a phone
   // (Ümit #18353), and the menu's old "People and agents" only unfolded the phone's ⓘ details, which show nothing on
