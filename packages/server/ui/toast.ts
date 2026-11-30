@@ -330,6 +330,13 @@ export function clearAnswersFor(conversationId: string): void {
   }
 }
 
+// A voice reply sent from a banner (voice.ts) answers it: the conversation counts as read and its banners go.
+document.addEventListener("agent-hub:voice-reply-sent", (event) => {
+  const conversationId = (event as CustomEvent<{ conversationId: string }>).detail.conversationId;
+  markRead(conversationId);
+  clearAnswersFor(conversationId);
+});
+
 /** A banner whose reply box has text in it, or whose reply is being sent. */
 function holdsReply(toast: HTMLElement): boolean {
   const input = toast.querySelector<HTMLTextAreaElement>(".answer-toast-input");

@@ -562,6 +562,11 @@ async function send(file: File, duration: number, view: View, chosen: Chosen): P
     const text = said === undefined ? "🎤 (voice message: the recording only; its text could not be made)" : said ? `🎤 ${spokenMentions(said, names)}` : "🎤 (voice message: no speech recognized)";
     await postToView(view, text, [ref.id, ...others], chosen);
     unstage(attached);
+    // A voice reply to a message answers it: its banner goes and its conversation counts as read, as for a typed reply
+    // in the banner (toast.ts; Ümit #19819: in the demos Maya answers banners by voice).
+    if (chosen.reply && view.kind === "conversation") {
+      document.dispatchEvent(new CustomEvent("agent-hub:voice-reply-sent", { detail: { conversationId: view.id } }));
+    }
     if (said === undefined) {
       // Said in the person's terms, not as a connection error: the message did go out (Ümit #12058).
       hideStatus();
