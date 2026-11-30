@@ -6120,3 +6120,77 @@ ul.md-list ul.md-list { list-style: circle; }
     border-radius: 0;
   }
 }
+
+/* A microphone in every box a person writes in (dictate.ts; Ümit #19957): at the box's bottom right, the text kept
+   clear of it; a short note under the box while it listens or writes, or when it could not. */
+.dictate-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.dictate-wrap > input,
+.dictate-wrap > textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding-right: 40px;
+}
+
+.dictate-btn {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.dictate-wrap:has(> .dictate-note:not(:empty)) .dictate-btn {
+  bottom: auto;
+  top: 4px;
+}
+
+.dictate-btn:hover,
+.dictate-btn:focus-visible {
+  color: var(--accent);
+  background: var(--hover);
+}
+
+.dictate-btn.recording {
+  color: #fff;
+  background: var(--error, #d33);
+}
+
+.dictate-btn.writing {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.dictate-btn .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.dictate-note {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.dictate-note:empty {
+  display: none;
+}
+
+.inbox-reason .dictate-wrap {
+  flex: 1 1 100%;
+}
