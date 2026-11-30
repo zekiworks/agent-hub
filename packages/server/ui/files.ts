@@ -6,8 +6,11 @@ import { api, fileUrl } from "./api";
 import { errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
+import { setIcon, type IconName } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { openPane, refreshPane, registerExtension } from "./pane";
+import { copyText } from "./render";
+import { speakFileButton } from "./speak";
 import { mentionNodes } from "./text";
 
 /** Larger files are offered as a download only. */
@@ -53,8 +56,33 @@ function htmlView(text: string, toggle: HTMLButtonElement): HTMLElement[] {
 /** The file open in the viewer, and its content element (kept, so switching tabs keeps its scroll position). */
 let opened: { file: FileRef; element: HTMLElement } | undefined;
 
+/** An icon button of the file's head, named for screen readers and on hover. */
+function toolButton(name: IconName, title: string): HTMLButtonElement {
+  const button = h("button", "msg-action-btn doc-tool");
+  setIcon(button, name);
+  button.type = "button";
+  button.title = title;
+  button.setAttribute("aria-label", title);
+  return button;
+}
+
+/** Copies the file's text; ✓ (or ✕ when the browser refused) for a moment. */
+function copyButton(text: string): HTMLButtonElement {
+  const button = toolButton("copy", "Copy the text");
+  button.addEventListener("click", async () => {
+    const copied = await copyText(text);
+    setIcon(button, copied ? "check" : "x");
+    button.title = copied ? "Copied" : "Not copied: select the text and copy it";
+    setTimeout(() => {
+      setIcon(button, "copy");
+      button.title = "Copy the text";
+    }, 1500);
+  });
+  return button;
+}
+
 /**
- * "Share": the device's own share sheet (iPhone, Android, Safari and Edge on desktops), with the file itself, so it
+ * Share: the device's own share sheet (iPhone, Android, Safari and Edge on desktops), with the file itself, so it
  * goes to Mail, Messages, Files or another app (Ümit #19492). Never its link: that carries the person's file key.
  * Shown only where the browser can share a file of this kind; Download stays for everything else. The file is fetched
  * when the view opens: Safari opens the sheet only straight from the tap, not after waiting for a download.
@@ -62,9 +90,7 @@ let opened: { file: FileRef; element: HTMLElement } | undefined;
 function shareButton(file: FileRef, url: string): HTMLButtonElement | undefined {
   const probe = new File([], file.name, { type: file.mimeType });
   if (typeof navigator.share !== "function" || !navigator.canShare?.({ files: [probe] })) return undefined;
-  const button = h("button", "link-btn", "Share");
-  button.type = "button";
-  button.title = "Send the file to another app";
+  const button = toolButton("share", "Share the file with another app");
   button.disabled = true;
   let shared: File | undefined;
   void fetch(url)
@@ -87,8 +113,9 @@ function shareButton(file: FileRef, url: string): HTMLButtonElement | undefined 
 }
 
 /**
- * A view of `file`: a head (name, size, Download and the `extra` buttons) over its content, loaded now. Each view loads
- * into its own element, so one replaced before its file arrives is simply left behind.
+ * A view of `file`: a head (name, size, the copy, read-aloud and share icons — Ümit #19494 — Download and the `extra`
+ * buttons) over its content, loaded now. Each view loads into its own element, so one replaced before its file arrives
+ * is simply left behind.
  */
 function fileView(file: FileRef, ...extra: HTMLElement[]): HTMLElement {
   const sourceToggle = h("button", "link-btn", "Source");
@@ -106,8 +133,11 @@ function fileView(file: FileRef, ...extra: HTMLElement[]): HTMLElement {
   // Reachable from the keyboard (Enter in the Shared list), so arrows then scroll the file.
   content.tabIndex = -1;
   const head = h("div", "doc-head");
+  // Copy and ▶ join once the text is in; Share at once (it fetches the file itself).
+  const tools = h("span", "doc-tools");
   const share = shareButton(file, url);
-  head.append(title, download, ...(share ? [share] : []), sourceToggle, ...extra);
+  if (share) tools.append(share);
+  head.append(title, tools, download, sourceToggle, ...extra);
   const element = h("div", "doc-view");
   element.append(head, content);
 
@@ -132,6 +162,8 @@ function fileView(file: FileRef, ...extra: HTMLElement[]): HTMLElement {
       content.replaceChildren(
         ...(kind === "markdown" ? renderMarkdown(text, mentionNodes) : kind === "html" ? htmlView(text, sourceToggle) : [h("pre", "doc-text", text)])
       );
+      // An HTML page's words are inside its sandboxed frame: copy gives its source, and it is not read aloud.
+      tools.prepend(copyButton(text), ...(kind === "html" ? [] : [speakFileButton(file.id, file.name, content, text)]));
       content.scrollTop = 0;
     } catch (error) {
       content.replaceChildren(h("p", "doc-note", `Could not load ${file.name}: ${errorText(error)}`));

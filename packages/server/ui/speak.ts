@@ -29,9 +29,21 @@ interface Sentence {
   audio?: Promise<string>;
 }
 
-/** The message being read (or paused). */
+/**
+ * What is being read (or paused): a message (`seq`) or an opened file (Ümit #19494), by `key` ("m<seq>" or
+ * "f<file id>"); `root` is where its text is shown (for the highlights), `label` names it in the bar.
+ */
 let current:
-  | { seq: number; from: string; audio: HTMLAudioElement; sentences: Sentence[]; index: number; loading: boolean }
+  | {
+      key: string;
+      seq?: number;
+      label: string;
+      root: () => HTMLElement | null;
+      audio: HTMLAudioElement;
+      sentences: Sentence[];
+      index: number;
+      loading: boolean;
+    }
   | undefined;
 
 /** The CSS Custom Highlight API (Chrome, Safari 17.2+, Firefox 140+); without it, only the bar and outline show. */
@@ -134,7 +146,7 @@ function highlight(): void {
   HIGHLIGHTS.delete("speak-word");
   if (!current || current.loading) return;
   const sentence = current.sentences[current.index];
-  const root = shownText(current.seq);
+  const root = current.root();
   if (!sentence || !root) return;
   const range = rangeOf(root, sentence.start, sentence.end);
   if (range) HIGHLIGHTS.set("speak-sentence", new Highlight(range));
@@ -151,9 +163,9 @@ function highlight(): void {
 /** The ▶ buttons, the outline on the message, the highlights and the bar, from `current`. */
 function show(): void {
   for (const el of dom.messageList.querySelectorAll(".msg-speaking")) el.classList.remove("msg-speaking");
-  // Anywhere on the page: a notification's ▶ too (toast.ts; Ümit #12766).
+  // Anywhere on the page: a notification's ▶ too (toast.ts; Ümit #12766), and an opened file's.
   for (const b of document.querySelectorAll<HTMLButtonElement>(".msg-speak-btn")) {
-    const mine = current?.seq === Number(b.dataset.seq);
+    const mine = current?.key === b.dataset.speakKey;
     face(b, mine ? (current?.loading ? "loading" : playing() ? "pause" : "play") : "play");
     b.title = mine ? (playing() ? "Pause" : "Go on reading") : "Read it aloud";
     if (mine) b.closest(".msg")?.classList.add("msg-speaking");
@@ -173,11 +185,11 @@ function show(): void {
   stop.type = "button";
   stop.title = "Stop reading";
   stop.addEventListener("click", forget);
-  const find = h("button", "link-btn", `#${current.seq} @${current.from}`);
+  const find = h("button", "link-btn", current.label);
   find.type = "button";
-  find.title = "Show the message being read";
   const seq = current.seq;
-  find.addEventListener("click", () => void hooks.showMessage(seq));
+  find.title = seq === undefined ? "What is being read" : "Show the message being read";
+  if (seq !== undefined) find.addEventListener("click", () => void hooks.showMessage(seq));
   const where = current.sentences.length > 1 ? ` (${current.index + 1}/${current.sentences.length})` : "";
   bar.replaceChildren(
     h("span", "", current.loading ? "Preparing to read " : playing() ? "Reading " : "Paused: "),
@@ -186,21 +198,20 @@ function show(): void {
     toggle,
     stop
   );
-  bar.hidden = onScreen(current.seq);
+  bar.hidden = onScreen();
 }
 
-/** The message `seq` is on screen (in the open conversation, scrolled into view). */
-function onScreen(seq: number): boolean {
-  const el = dom.messageList.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
-  if (!el) return false;
+/** What is being read is on screen (a message in view in the open conversation; a file open in the Workspace). */
+function onScreen(): boolean {
+  const el = current?.root();
+  if (!el || el.offsetParent === null) return false;
   const r = el.getBoundingClientRect();
-  const view = dom.messageScroll.getBoundingClientRect();
-  return r.bottom > view.top && r.top < view.bottom;
+  return r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
 }
 
 // Scrolling the message away shows the bar; scrolling back hides it.
 dom.messageScroll.addEventListener("scroll", () => {
-  if (current) bar.hidden = onScreen(current.seq);
+  if (current) bar.hidden = onScreen();
 }, { passive: true });
 
 function forget(): void {
@@ -264,23 +275,27 @@ export function renderSpeaking(): void {
   show();
 }
 
-export function speakButton(message: Message): HTMLButtonElement {
+/**
+ * A ▶ that reads `root()`'s text aloud (or `fallback` when it is not on screen), one reading at a time across the page;
+ * pressed again it pauses and goes on.
+ */
+function speaker(key: string, label: string, root: () => HTMLElement | null, fallback: string, seq?: number): HTMLButtonElement {
   const button = h("button", "msg-action-btn msg-speak-btn");
-  face(button, current?.seq === message.seq && playing() ? "pause" : "play");
+  face(button, current?.key === key && playing() ? "pause" : "play");
   button.setAttribute("aria-label", "Read it aloud");
   button.type = "button";
-  button.dataset.seq = String(message.seq);
+  button.dataset.speakKey = key;
   button.title = "Read it aloud";
   button.addEventListener("click", async () => {
-    if (current?.seq === message.seq) return togglePause();
+    if (current?.key === key) return togglePause();
     forget();
     // The text as shown (without markdown signs), so what is highlighted is what is heard.
-    const shown = shownText(message.seq);
-    const sentences = shown ? sentencesOfShown(shown) : sentencesOf(message.text);
+    const shown = root();
+    const sentences = shown ? sentencesOfShown(shown) : sentencesOf(fallback);
     if (sentences.length === 0) return;
     // An Audio made inside the click may play after the await (Safari allows sound only from a user's gesture).
     const audio = new Audio();
-    const mine = { seq: message.seq, from: message.from, audio, sentences, index: 0, loading: true };
+    const mine = { key, ...(seq !== undefined ? { seq } : {}), label, root, audio, sentences, index: 0, loading: true };
     current = mine;
     audio.addEventListener("ended", () => current === mine && void playFrom(mine, mine.index + 1).catch(fail));
     audio.addEventListener("pause", show);
@@ -293,4 +308,13 @@ export function speakButton(message: Message): HTMLButtonElement {
     await playFrom(mine, 0).catch(fail);
   });
   return button;
+}
+
+export function speakButton(message: Message): HTMLButtonElement {
+  return speaker(`m${message.seq}`, `#${message.seq} @${message.from}`, () => shownText(message.seq), message.text, message.seq);
+}
+
+/** ▶ for an opened file (Ümit #19494): reads `root`, the file as shown, highlighting there like a message. */
+export function speakFileButton(fileId: string, name: string, root: HTMLElement, text: string): HTMLButtonElement {
+  return speaker(`f${fileId}`, name, () => (root.isConnected ? root : null), text);
 }

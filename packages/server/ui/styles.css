@@ -777,6 +777,39 @@ button:disabled {
   font-size: 13px;
 }
 
+/* Copy, read aloud and share for an opened file (files.ts; Ümit #19494): icons like a message's, side by side. */
+.doc-tools {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+}
+
+.doc-tools .msg-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  min-height: 30px;
+  box-shadow: none;
+}
+
+/* On a phone the name takes its own row, so the icons do not cut it to a few letters. */
+@media (max-width: 640px) {
+  .doc-head {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .doc-title {
+    flex-basis: 100%;
+  }
+
+  .doc-tools .msg-action-btn {
+    min-width: 44px;
+    min-height: 40px;
+  }
+}
+
 .doc-body {
   flex: 1;
   min-height: 0;
