@@ -529,10 +529,12 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
+/* Matched words: yellow and bold (Can #20100), dark text on it in either theme. */
 .search-excerpt mark {
+  padding: 0 1px;
   border-radius: 3px;
-  background: var(--accent-soft);
-  color: var(--text);
+  background: #ffd84d;
+  color: #1a1a1a;
   font-weight: 650;
 }
 
