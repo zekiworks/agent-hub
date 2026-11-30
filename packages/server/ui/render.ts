@@ -109,12 +109,13 @@ export function renderHeader(): void {
 }
 
 /**
- * The name is the button to the conversation's menu (Can #11463: no ⋯ of its own): its tab for every conversation
- * (Can #11480), and more for rooms, projects and groups (`what` says what). Only a draft's name is plain text, and on
- * a phone a tap unfolds a long one (phones.ts).
+ * The conversation's menu: ⋯ right of 🔍 (Can #20107), and the name opens it too (Can #11463): its tab for every
+ * conversation (Can #11480), and more for rooms, projects and groups (`what` says what). Only a draft has none, its
+ * name plain text, and on a phone a tap unfolds a long one (phones.ts).
  */
 function setNameMenu(what: string | undefined): void {
   dom.convMenuBtn.classList.toggle("no-menu", !what);
+  dom.convMoreBtn.hidden = !what;
   if (what) {
     dom.convMenuBtn.setAttribute("aria-haspopup", "menu");
     dom.convMenuBtn.setAttribute("aria-label", `${dom.convTitle.textContent}: ${what}`);

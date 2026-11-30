@@ -140,6 +140,7 @@ export const dom = {
   bookmarksReturn: el<HTMLButtonElement>("bookmarks-return"),
   searchRow: el<HTMLButtonElement>("search-row"),
   convSearchBtn: el<HTMLButtonElement>("conv-search-btn"),
+  convMoreBtn: el<HTMLButtonElement>("conv-more-btn"),
   searchReturn: el<HTMLButtonElement>("search-return"),
   tabRow: el<HTMLElement>("tab-row"),
   toolsBtn: el<HTMLButtonElement>("tools-btn"),

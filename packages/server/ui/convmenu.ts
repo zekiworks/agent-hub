@@ -155,7 +155,8 @@ function closeNameMenu(focusName = false): void {
   nameMenu.remove();
   nameMenu = undefined;
   dom.convMenuBtn.setAttribute("aria-expanded", "false");
-  if (focusName) dom.convMenuBtn.focus();
+  dom.convMoreBtn.setAttribute("aria-expanded", "false");
+  if (focusName) (dom.convMoreBtn.offsetParent !== null ? dom.convMoreBtn : dom.convMenuBtn).focus();
 }
 
 /**
@@ -206,9 +207,7 @@ function openNameMenu(): void {
   // (Ümit #18353), and the menu's old "People and agents" only unfolded the phone's ⓘ details, which show nothing on
   // a desktop (Can #19356).
   if (!dom.convSettingsBtn.hidden) item("People and agents, settings…", () => dom.convSettingsBtn.click());
-  // Search, threads and the rest on every device (Ümit #19056: on her Mac the menu showed only Threads and the tabs,
-  // and the 🔍 beside the name went unnoticed).
-  item("Search messages in this conversation", () => dom.convSearchBtn.click());
+  // Search has its own 🔍 right beside ⋯ (Can #20107), so it is not in here.
   item("Threads", () => showThreads(conv));
   // Start a thread on purpose (Ümit #19506, #19573); with threads off it would only be a message in the room.
   if (threadsOn()) item("New thread…", () => newThread(conv));
@@ -222,15 +221,16 @@ function openNameMenu(): void {
   } else {
     item("Keep in top tabs", () => void setTab(conv.id, true));
   }
-  // Under the "Menu ▾" pill the narration and people point at, not under the start of the name: on a wide window the
-  // two are far apart, since the name takes the free width (demo recording, 30 Nov: the menu opened ~400 px away).
-  const caret = dom.convMenuBtn.querySelector<HTMLElement>(".conv-name-caret");
-  const r = (caret && caret.offsetParent !== null ? caret : dom.convMenuBtn).getBoundingClientRect();
+  // Under ⋯, its right edge on ⋯'s (Can #20107), unfolding downward like a message's ⋯ (styles.css .name-menu).
+  const anchor = dom.convMoreBtn.offsetParent !== null ? dom.convMoreBtn : dom.convMenuBtn;
+  const r = anchor.getBoundingClientRect();
   menu.style.top = `${Math.round(r.bottom + 4)}px`;
-  menu.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - 228)))}px`;
   document.body.append(menu);
+  const width = menu.offsetWidth;
+  menu.style.left = `${Math.round(Math.max(8, Math.min(r.right - width, innerWidth - width - 8)))}px`;
   nameMenu = menu;
   dom.convMenuBtn.setAttribute("aria-expanded", "true");
+  dom.convMoreBtn.setAttribute("aria-expanded", "true");
   menu.querySelector<HTMLButtonElement>(".entry-menu-item:not(:disabled)")?.focus();
 }
 
@@ -535,6 +535,11 @@ function render(consumed: string[] = []): void {
 // The name opens its short menu (Can #11463, #11480), on every conversation (render.ts setNameMenu).
 dom.convMenuBtn.addEventListener("click", (event) => {
   if (dom.convMenuBtn.classList.contains("no-menu")) return;
+  event.stopPropagation();
+  if (nameMenu) closeNameMenu();
+  else openNameMenu();
+});
+dom.convMoreBtn.addEventListener("click", (event) => {
   event.stopPropagation();
   if (nameMenu) closeNameMenu();
   else openNameMenu();

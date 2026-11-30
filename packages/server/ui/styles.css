@@ -2280,23 +2280,22 @@ button:disabled {
   gap: 6px 8px;
 }
 
-/* The name, and on rooms and projects the button that opens their menu (convmenu.ts): "#name Menu ▾", then the gear.
-   Menu ▾ and the gear keep one place whatever the name's length (Ümit #19577 on the phone, #19643 on the desktop):
-   the name takes the free width and wraps onto a second line when long, rather than pushing them along; a room's
-   "Parent: @@project" is its own line under the name. */
+/* The name and, on rooms, projects and groups, the gear beside it. The gear keeps one place whatever the name's length
+   (Ümit #19577 on the phone, #19643 on the desktop): the name takes the free width and wraps onto a second line when
+   long, rather than pushing it along; a room's "Parent: @@project" is its own line under the name. */
 .conv-title-wrap {
   flex: 1 1 0;
   min-width: 0;
   margin: 0;
   display: grid;
-  /* The gear's column is kept where a conversation has none (#all, DMs), so Menu ▾ stays in the same place there. */
+  /* The gear's column is kept where a conversation has none (#all, DMs), so 🔍 and ⋯ stay in the same place there. */
   grid-template-columns: minmax(0, 1fr) 44px;
   align-items: center;
   font-size: 18px;
   font-weight: 650;
 }
 
-/* Space between the name, "Menu ▾" and the gear (Ümit #19573: the three sat too close to tell apart). */
+/* The name as a button (it opens the conversation's menu too, convmenu.ts). */
 .conv-name-btn {
   display: flex;
   align-items: center;
@@ -2319,29 +2318,57 @@ button:disabled {
   background: var(--hover);
 }
 
-/* The name's menu, plainly a button saying so (Ümit #19056, #19176: a small arrow did not say there is a menu, beside
-   the gear it must read as a second thing): an outlined pill "Menu ▾" like "show ▾" beside AGENTS (Ümit #18852). */
-.conv-name-caret {
-  flex: none;
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--accent);
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 15px;
-  font-weight: 600;
+/* ⋯, the conversation's menu (convmenu.ts; Can #20107: a large ⋯ right of 🔍, in place of the "Menu ▾" pill beside the
+   name). On the desktop a gap after the gear, and the gear, 🔍 and ⋯ 100 px left of the pin and Workspace ▾. */
+.conv-bar .conv-more-btn {
+  padding: 0 0 6px;
+  font-size: 30px;
+  font-weight: 700;
   line-height: 1;
-  white-space: nowrap;
+  cursor: pointer;
 }
 
-.conv-name-btn:hover .conv-name-caret {
-  background: color-mix(in srgb, var(--accent) 28%, transparent);
+.conv-bar .conv-more-btn:hover,
+.conv-bar .conv-more-btn:focus-visible,
+.conv-bar .conv-more-btn[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--accent);
+}
+
+.conv-more-btn[hidden] {
+  display: none;
+}
+
+@media (min-width: 641px) {
+  .conv-bar .conv-search-btn {
+    margin-left: 16px;
+  }
+
+  .conv-bar .conv-more-btn {
+    margin-right: 100px;
+  }
+}
+
+/* The menu unfolds downward from ⋯, as a message's ⋯ row does (Can #20107). */
+.name-menu {
+  animation: name-menu-unfold 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes name-menu-unfold {
+  from {
+    clip-path: inset(0 0 100% 0);
+    opacity: 0;
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .name-menu {
+    animation: none;
+  }
 }
 
 /* ⚙ beside the name (convmenu.ts; Ümit #12288): a room's, project's or group's settings, quiet until hovered. */
@@ -2378,7 +2405,7 @@ button:disabled {
   white-space: nowrap;
 }
 /* With "Parent: @@project" under the name, the bar's other buttons (search, pin, Workspace ▾) sit centred on the
-   name's row, level with Menu ▾ and the gear, not on the name and its parent line together (Ümit #19658, #19659).
+   name's row, level with the gear, not on the name and its parent line together (Ümit #19658, #19659).
    A bottom margin of the parent line's height moves each one's centre up by half of it, whatever its own height. */
 @media (min-width: 641px) {
   .conv-bar:has(> .conv-title-wrap .conv-parent:not([hidden])) > :not(.conv-title-wrap) {
@@ -2396,10 +2423,6 @@ button:disabled {
 
 .conv-name-btn.no-menu:hover {
   background: transparent;
-}
-
-.conv-name-btn.no-menu .conv-name-caret {
-  display: none;
 }
 
 .conv-title {
@@ -4988,7 +5011,7 @@ ul.md-list ul.md-list { list-style: circle; }
     min-height: 36px;
   }
 
-  /* The name, Menu ▾ and the gear are laid out as on the desktop (.conv-title-wrap above); here a bit smaller, with a
+  /* The name and the gear are laid out as on the desktop (.conv-title-wrap above); here a bit smaller, with a
      thumb-sized button. */
   .conv-title-wrap {
     order: 1;
@@ -4997,6 +5020,17 @@ ul.md-list ul.md-list { list-style: circle; }
 
   .conv-name-btn {
     min-height: 44px;
+  }
+
+  /* ⋯ right after the name and the gear, at the row's end, as "Menu ▾" was; the gear's column fits its thumb size. */
+  .conv-title-wrap {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .conv-bar .conv-more-btn {
+    order: 1;
+    width: 44px;
+    height: 44px;
   }
 
   .conv-bar .details-btn {
