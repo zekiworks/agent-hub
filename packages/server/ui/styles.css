@@ -229,10 +229,10 @@ button:disabled {
   }
 }
 
-/* Workspace (pane.ts; Can #20125, #20129, #20131, #20132): a thick purple tab, small white text read bottom to top, no
-   arrows; inside the conversation's header at its right end, top to bottom border, its right edge on the line of the
-   conversation's right border (the header's children share the conversation's width, --column; the button keeps the
-   body's font size so its `ch` matches the conversation's). */
+/* Workspace (pane.ts; Can #20125, #20129, #20131, #20132, #20136): a thick purple tab, small white text read bottom to
+   top with a right arrow under it; inside the conversation's header at its right end, top to bottom border, its right
+   edge on the line of the conversation's right border (the header's children share the conversation's width,
+   --column; the button keeps the body's font size so its `ch` matches the conversation's). */
 .conv-header {
   position: relative;
 }
@@ -246,7 +246,7 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 0;
+  gap: 6px;
   width: 34px;
   padding: 0;
   border: 0;
@@ -271,6 +271,14 @@ button:disabled {
 
 #pane-btn[hidden] {
   display: none;
+}
+
+/* Upright and pointing right: set horizontally and turned back against the tab's half turn. */
+.ws-tab-arrow {
+  writing-mode: horizontal-tb;
+  transform: rotate(180deg);
+  font-size: 10px;
+  line-height: 1;
 }
 
 #pane-btn:hover,

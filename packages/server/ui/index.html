@@ -183,10 +183,11 @@
           <!-- 🔍 searches this conversation, threads included (search.ts; Ümit #14829, #14830). -->
           <button id="conv-search-btn" type="button" class="icon-btn conv-search-btn" title="Search in this conversation" aria-label="Search in this conversation"><span data-icon="search"></span></button>
           <button id="conv-more-btn" type="button" class="icon-btn conv-more-btn" title="Threads, pins, top tabs and more" aria-label="Conversation menu" aria-haspopup="menu" aria-expanded="false" hidden>⋯</button>
-          <!-- Workspace (pane.ts; Can #20125, #20129, #20131, #20132): a thick purple tab, small white text read bottom to
-               top, no arrows; in the header at its right end, top to bottom, on the line of the conversation's right
-               border. Phones reach the Workspace from ⋯ instead. -->
-          <button id="pane-btn" type="button" class="ws-tab" title="Open this conversation's tools in the Workspace on the right" aria-label="Workspace" aria-haspopup="menu" aria-pressed="false" hidden><span class="ws-tab-label">Workspace</span></button>
+          <!-- Workspace (pane.ts; Can #20125, #20129, #20131, #20132, #20136): a thick purple tab, small white text read
+               bottom to top, a right arrow under it (first here: the tab is turned over, so it ends up at the bottom); in
+               the header at its right end, top to bottom, on the line of the conversation's right border. Phones reach
+               the Workspace from ⋯ instead. -->
+          <button id="pane-btn" type="button" class="ws-tab" title="Open this conversation's tools in the Workspace on the right" aria-label="Workspace" aria-haspopup="menu" aria-pressed="false" hidden><span class="ws-tab-arrow" aria-hidden="true">▶</span><span class="ws-tab-label">Workspace</span></button>
           <button id="details-btn" type="button" class="icon-btn details-btn" title="Members and details" aria-pressed="false">ⓘ</button>
           <!-- Phones: the same centred handle folds and unfolds the tabs and room controls (phones.ts; Ümit #15936). -->
           <button id="fold-btn" type="button" class="fold-btn" aria-expanded="true" title="Hide the tabs and room controls" aria-label="Hide controls"></button>
