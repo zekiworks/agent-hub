@@ -575,11 +575,14 @@ async function send(file: File, duration: number, view: View, chosen: Chosen): P
     }
     if (viewHash(state.view) !== viewHash(view)) {
       // Said once, then gone: it stayed under the box and later read as news about the next message (Ümit #14599).
-      const note = `Voice message sent to ${viewLabel(view)}, where it was recorded.`;
+      // A reply from a banner was not recorded "there": it names whom it answered, and goes sooner (busy-day review V1).
+      const note = chosen.reply
+        ? `Voice reply sent to @${chosen.reply.from} in ${viewLabel(view)}.`
+        : `Voice message sent to ${viewLabel(view)}, where it was recorded.`;
       showStatus(note);
       setTimeout(() => {
         if (dom.voiceBar.textContent === note) hideStatus();
-      }, 8000);
+      }, chosen.reply ? 4000 : 8000);
     } else hideStatus();
   } catch (err) {
     // "Nothing was lost: try again" is not true of a recording; the offer below says what is kept.
