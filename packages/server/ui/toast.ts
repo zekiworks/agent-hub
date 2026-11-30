@@ -366,6 +366,9 @@ function replyIn(toast: HTMLElement, message: Message, conversation: Conversatio
     note.textContent = "Sending…";
     try {
       await postJson<PostMessageResponse>("/api/messages", { from: state.me, text, replyToSeq: message.seq });
+      // Answering it is having read it, as ✓ Seen does (demo recording, 30 Nov: after a banner reply the
+      // conversation kept its unread count, its tab stayed bold and its thread said "1 new").
+      markRead(conversation.id);
       // Sent: the banner says so for a moment and goes; the reply is in its conversation.
       toast.classList.add("answer-toast-leaving");
       form.replaceChildren(h("div", "answer-toast-note", `Sent to ${conversationTitle(conversation)} ✓`));

@@ -222,7 +222,10 @@ function openNameMenu(): void {
   } else {
     item("Keep in top tabs", () => void setTab(conv.id, true));
   }
-  const r = dom.convMenuBtn.getBoundingClientRect();
+  // Under the "Menu ▾" pill the narration and people point at, not under the start of the name: on a wide window the
+  // two are far apart, since the name takes the free width (demo recording, 30 Nov: the menu opened ~400 px away).
+  const caret = dom.convMenuBtn.querySelector<HTMLElement>(".conv-name-caret");
+  const r = (caret && caret.offsetParent !== null ? caret : dom.convMenuBtn).getBoundingClientRect();
   menu.style.top = `${Math.round(r.bottom + 4)}px`;
   menu.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - 228)))}px`;
   document.body.append(menu);
