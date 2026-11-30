@@ -75,8 +75,13 @@ export function renderHeader(): void {
   // The title in the text colour (#10099): a project's colour is its band in the list and the Workspace's shared tint.
   setTitleBase(`${title} · ${BRAND}`);
   setNameMenu("tab");
-  // ⚙ beside the name: a room's, project's or group's settings (Ümit #12288), not behind the name's menu.
+  // ⚙ beside the name: a room's, project's or group's settings (Ümit #12288), not behind the name's menu. The name
+  // opens them too (Can #20160; convmenu.ts).
   dom.convSettingsBtn.hidden = conv.kind !== "group" && conv.kind !== "project";
+  if (!dom.convSettingsBtn.hidden) {
+    dom.convMenuBtn.setAttribute("aria-haspopup", "dialog");
+    dom.convMenuBtn.setAttribute("aria-label", `${dom.convTitle.textContent}: people, agents and settings`);
+  }
   // "Parent: @@reading" beside the name, a link to it (Can #11791), where the conversation is under a project I can see.
   const parent = conv.parentId ? state.conversations.get(conv.parentId) : undefined;
   if (parent) {
@@ -109,9 +114,9 @@ export function renderHeader(): void {
 }
 
 /**
- * The conversation's menu: ⋯ right of 🔍 (Can #20107), and the name opens it too (Can #11463): its tab for every
- * conversation (Can #11480), and more for rooms, projects and groups (`what` says what). Only a draft has none, its
- * name plain text, and on a phone a tap unfolds a long one (phones.ts).
+ * The conversation's menu: ⋯ right of 🔍 (Can #20107), on every conversation but a draft: its tab (Can #11480), and
+ * more for rooms, projects and groups (`what` says what). The name opens it where there are no settings for it to open
+ * instead (DMs, #all; Can #20160); a draft's name is plain text, and on a phone a tap unfolds a long one (phones.ts).
  */
 function setNameMenu(what: string | undefined): void {
   dom.convMenuBtn.classList.toggle("no-menu", !what);

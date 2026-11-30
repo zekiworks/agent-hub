@@ -532,11 +532,13 @@ function render(consumed: string[] = []): void {
   }
 }
 
-// The name opens its short menu (Can #11463, #11480), on every conversation (render.ts setNameMenu).
+// The name opens the settings of a room, project or group, as the gear beside it does (Can #20160); elsewhere (DMs,
+// #all) its menu, as ⋯ does (Can #11463, #11480; render.ts setNameMenu).
 dom.convMenuBtn.addEventListener("click", (event) => {
   if (dom.convMenuBtn.classList.contains("no-menu")) return;
   event.stopPropagation();
   if (nameMenu) closeNameMenu();
+  else if (!dom.convSettingsBtn.hidden) dom.convSettingsBtn.click();
   else openNameMenu();
 });
 dom.convMoreBtn.addEventListener("click", (event) => {
