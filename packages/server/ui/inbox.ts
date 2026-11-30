@@ -17,6 +17,7 @@ import { closePane, globalShown, onWorkspaceChange, refreshPane, registerExtensi
 import { navigate, viewHash } from "./routing";
 import { conversationTitle, state } from "./state";
 import { fetchMessage, mentionNodes } from "./text";
+import { dictated } from "./dictate";
 
 type Box = "mine" | "assigned";
 let box: Box = "mine";
@@ -431,7 +432,7 @@ function renderCard(message: Message, conversation: Conversation | undefined): H
     const cancel = h("button", "btn inbox-btn", "Cancel");
     cancel.type = "button";
     cancel.addEventListener("click", () => form.remove());
-    form.append(input, go, cancel);
+    form.append(dictated(input), go, cancel);
     actions.before(form);
     input.focus();
   };

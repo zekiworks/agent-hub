@@ -24,7 +24,7 @@ const MAX_RECORDING_MS = 5 * 60_000;
 /** Letting go farther than this outside the button deletes a held recording. */
 const CANCEL_DISTANCE_PX = 60;
 /** Recording formats in order of preference: Chrome/Firefox take webm/opus, Safari mp4/aac. */
-const MIME_TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+export const MIME_TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
 /** The waveform gets one bar per this many ms of recording, newest on the right. */
 const WAVE_STEP_MS = 60;
 const WAVE_BAR_PX = 3;
@@ -517,7 +517,7 @@ function offerResend(file: File, duration: number, view: View, chosen: Chosen, w
  * The recording's text from the bus, asked up to three times: an iPhone cancels a request while the page is in the
  * background, which showed as "no connection" though the bus was fine (Ümit #12058). Undefined: no text could be made.
  */
-async function transcribe(fileId: string): Promise<string | undefined> {
+export async function transcribe(fileId: string): Promise<string | undefined> {
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       return (await api<TranscriptResponse>(`/api/files/${encodeURIComponent(fileId)}/transcript`, { method: "POST" })).text;
@@ -529,7 +529,7 @@ async function transcribe(fileId: string): Promise<string | undefined> {
 }
 
 /** Why the microphone did not open, and what to do, in the person's terms rather than the browser's (Ümit #12058). */
-function microphoneError(err: unknown): string {
+export function microphoneError(err: unknown): string {
   const name = err instanceof DOMException ? err.name : "";
   if (name === "NotAllowedError" || name === "SecurityError") {
     return "Nothing was recorded: the microphone is not allowed for this site. On the iPhone: aA (left of the address) → Website Settings → Microphone → Allow; elsewhere, the lock or site settings next to the address. Then tap the microphone again.";

@@ -19,6 +19,7 @@ import { markAnsweredRead } from "./threads";
 import { markRead } from "./unread";
 import { noteAttention } from "./attention";
 import { startVoiceReply } from "./voice";
+import { dictated } from "./dictate";
 
 let box: HTMLElement | undefined;
 
@@ -362,7 +363,7 @@ function replyIn(toast: HTMLElement, message: Message, conversation: Conversatio
   send.setAttribute("aria-label", "Send the reply");
   const note = h("div", "answer-toast-note");
   note.setAttribute("role", "status");
-  form.append(input, send, note);
+  form.append(dictated(input), send, note);
   toast.append(form);
   place(savedPosition());
   input.focus();

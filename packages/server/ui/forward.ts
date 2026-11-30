@@ -14,6 +14,7 @@ import { mentionCandidates } from "./mentions";
 import { conversationAddress, conversationTitle, participantDisplayName, state } from "./state";
 import { mentionNodes, refLink, shownMessage } from "./text";
 import { noteAttention } from "./attention";
+import { dictated } from "./dictate";
 
 /** At most this many choices are listed; the search narrows them. */
 const MAX_CHOICES = 50;
@@ -99,7 +100,7 @@ function openForward(message: Message): void {
     h("p", "dialog-hint forward-preview", `@${message.from}: ${preview.length > 120 ? `${preview.slice(0, 119)}…` : preview || "(no text)"}`),
     search,
     list,
-    note,
+    dictated(note),
     error,
     actions
   );

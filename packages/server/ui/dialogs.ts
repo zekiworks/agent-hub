@@ -2,6 +2,7 @@
 // those drawn afresh each time they open (settings.ts, convmenu.ts) add it in their render.
 import { dom } from "./dom";
 import { h } from "./html";
+import { dictated } from "./dictate";
 
 /** A "Close window" row for the bottom of `dialog`. */
 export function closeWindowButton(dialog: HTMLDialogElement): HTMLDivElement {
@@ -34,7 +35,7 @@ export function askText(heading: string, hint: string, initial = "", action = "S
   input.autocomplete = "off";
   input.maxLength = 80;
   const label = h("label", "", hint);
-  label.append(input);
+  label.append(dictated(input));
   const cancel = h("button", "btn", "Cancel");
   cancel.type = "button";
   const ok = h("button", "btn btn-primary", action);

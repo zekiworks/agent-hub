@@ -8,6 +8,7 @@ import { h } from "./html";
 import { setIcon } from "./icons";
 import { renderMessages } from "./render";
 import { state } from "./state";
+import { dictated } from "./dictate";
 
 /** The edit box as tall as its text, within reason (the CSS caps it). */
 function autosize(box: HTMLTextAreaElement): void {
@@ -90,7 +91,7 @@ export function editBox(message: Message): HTMLElement | undefined {
   const row = h("div", "msg-edit-actions");
   const note = agentsNote(message);
   row.append(h("span", "msg-edit-hint", `Ctrl/⌘+Enter saves, Esc cancels.${note ? ` ${note}` : ""}`), cancelBtn, save);
-  form.append(box);
+  form.append(dictated(box));
   if (now.error) form.append(h("p", "msg-edit-error", now.error));
   form.append(row);
   form.addEventListener("submit", async (event) => {

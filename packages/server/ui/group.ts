@@ -7,6 +7,7 @@ import { agentDetail, errorText, sortedUnique } from "./format";
 import { h } from "./html";
 import { navigate } from "./routing";
 import { agents, state } from "./state";
+import { dictated } from "./dictate";
 
 /** The dialog is open as New room (else New group). */
 let roomMode = false;
@@ -21,6 +22,7 @@ function openGroupDialog(asRoom = false): void {
     dom.roomName.value = "";
     showAddress();
     dom.roomFirst.value = "";
+    if (!dom.roomFirst.parentElement?.classList.contains("dictate-wrap")) dictated(dom.roomFirst);
     dom.roomParent.replaceChildren(new Option("No project", ""));
     for (const p of Array.from(state.conversations.values())
       .filter((c) => c.kind === "project" && !c.room && !c.parentId && !c.archived)

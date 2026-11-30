@@ -12,6 +12,7 @@ import { loadEarlierUntil } from "./loading";
 import { conversationTitle, state } from "./state";
 import { threadHash } from "./routing";
 import { threadsOn } from "./threads";
+import { dictated } from "./dictate";
 
 /**
  * "New thread…" in the name's menu (Ümit #19506, #19573): a title and a first message; sending posts the message to
@@ -25,11 +26,11 @@ export function newThread(conv: Conversation): void {
   title.autocomplete = "off";
   title.maxLength = 80;
   const titleLabel = h("label", "", "Title: what it is about, in a few words");
-  titleLabel.append(title);
+  titleLabel.append(dictated(title));
   const text = h("textarea");
   text.rows = 4;
   const textLabel = h("label", "", "First message");
-  textLabel.append(text);
+  textLabel.append(dictated(text));
   const note = h("p", "composer-error");
   const cancel = h("button", "btn", "Cancel");
   cancel.type = "button";
