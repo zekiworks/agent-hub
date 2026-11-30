@@ -237,13 +237,20 @@ button:disabled {
   position: relative;
 }
 
+/* Tall enough for the tab's label and arrow even where the header holds only a name (DMs); phones have no tab. */
+@media (min-width: 641px) {
+  .conv-header:has(#pane-btn:not([hidden])) {
+    min-height: 86px;
+  }
+}
+
 /* Hung like a sticker (Can #20140): its top 2 px above the bar's top, a darker strip there as if folded over the edge
    to the back, square at that fold and rounded at its free end below. The tab is turned over, so CSS's bottom is its
    top and the gradient runs from there. */
 #pane-btn {
   position: absolute;
   top: -2px;
-  bottom: -1px;
+  height: calc(100% + 3px); /* to over the header's bottom border; a button does not stretch between top and bottom */
   left: calc(20px + min(var(--column), 100% - 40px) - 34px);
   z-index: 6;
   display: flex;
@@ -267,9 +274,9 @@ button:disabled {
   left: calc(100% - 20px - 34px);
 }
 
-/* The pin and the rest of the bar keep clear of the tab. */
+/* The bar ends 8 px before the tab, so ⋯ sits 8 px from it (Can #20144). */
 .conv-bar:has(> #pane-btn:not([hidden])) {
-  padding-right: 44px;
+  padding-right: 42px;
 }
 
 #pane-btn[hidden] {
@@ -2347,7 +2354,7 @@ button:disabled {
 }
 
 /* ⋯, the conversation's menu (convmenu.ts; Can #20107: a large ⋯ right of 🔍, in place of the "Menu ▾" pill beside the
-   name). On the desktop the gear, pin, 🔍 and ⋯ sit the same 8 px apart (Can #20142), 100 px left of the Workspace tab. */
+   name). On the desktop the gear, pin, 🔍 and ⋯ sit the same 8 px apart (Can #20142), ⋯ 8 px from the Workspace tab. */
 .conv-bar .conv-more-btn {
   padding: 0 0 6px;
   font-size: 30px;
@@ -2368,13 +2375,15 @@ button:disabled {
 }
 
 @media (min-width: 641px) {
+  /* The name and the buttons 8 px under the bar's top (Can #20144); the 4 px taken off the top go below, so the
+     header, and the Workspace tab with it, keep their height. */
+  .conv-header {
+    padding: 8px 20px 16px;
+  }
+
   /* The gear ends the name's block, where the bar's own gap does not reach. */
   .conv-bar .checklist-btn {
     margin-left: 8px;
-  }
-
-  .conv-bar .conv-more-btn {
-    margin-right: 100px;
   }
 }
 
