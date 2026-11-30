@@ -1075,6 +1075,9 @@ describe("delivery", () => {
     expect(await texts("q=checklist&match=words")).toEqual(["the launch checklist is pinned"]);
     expect(await texts("q=check&match=words")).toEqual([]);
     expect((await busFetch(bus, "/api/search?from=carol&q=launch&match=regex", {}, "carol")).status).toBe(400);
+    // How many match in all, beside the best `limit` (Can #20102).
+    const counted = (await (await busFetch(bus, "/api/search?from=carol&q=launch&limit=1", {}, "carol")).json()) as { messages: Message[]; total: number };
+    expect([counted.messages.length, counted.total]).toEqual([1, 2]);
   });
 
   test("a person's tabs: pins in their order, reordered only as a whole set, only by themselves, invisible to others", async () => {

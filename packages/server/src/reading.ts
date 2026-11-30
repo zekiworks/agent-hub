@@ -116,5 +116,6 @@ export function getSearch(ctx: BusContext, req: Request, url: URL): ReadResponse
           .map((c) => c.id)
       : ctx.db.conversationIdsOf(me.id);
   }
-  return withConversations(ctx, ctx.db.searchMessages(q.trim(), sender, ids, readLimit(url), match));
+  const { messages, total } = ctx.db.searchMessages(q.trim(), sender, ids, readLimit(url), match);
+  return { ...withConversations(ctx, messages), total };
 }

@@ -2056,16 +2056,17 @@ export class BusDatabase {
   /**
    * Ascending; the best `limit` messages for `query` (fuzzy or whole words: protocol's search.ts; Can #20088,
    * #20094), ties the newest; with an empty query the newest `limit` (of `sender`). Optionally only from `sender`, and
-   * only in `conversationIds` unless that is null (everything).
+   * only in `conversationIds` unless that is null (everything). `total`: how many match in all (Can #20102).
    */
-  searchMessages(query: string, sender: string | null, conversationIds: readonly string[] | null, limit: number, match: SearchMatch = "fuzzy"): Message[] {
+  searchMessages(query: string, sender: string | null, conversationIds: readonly string[] | null, limit: number, match: SearchMatch = "fuzzy"): { messages: Message[]; total: number } {
     const params = [sender, conversationIds === null ? null : JSON.stringify(conversationIds)] as [string | null, string | null];
     const where = `(?1 IS NULL OR from_id = ?1) AND (?2 IS NULL OR conversation_id IN (SELECT value FROM json_each(?2)))`;
     if (!query.trim()) {
       const rows = this.db
         .query<MessageRow, [string | null, string | null, number]>(`SELECT * FROM messages WHERE ${where} ORDER BY seq DESC LIMIT ?3`)
         .all(...params, limit);
-      return this.withReceipts(rows.reverse());
+      const total = this.db.query<{ n: number }, [string | null, string | null]>(`SELECT COUNT(*) AS n FROM messages WHERE ${where}`).get(...params)!.n;
+      return { messages: this.withReceipts(rows.reverse()), total };
     }
     const wanted = searchQuery(query, match);
     const hits: Array<{ seq: number; score: number }> = [];
@@ -2083,7 +2084,7 @@ export class BusDatabase {
     const rows = this.db
       .query<MessageRow, [string]>("SELECT * FROM messages WHERE seq IN (SELECT value FROM json_each(?1)) ORDER BY seq ASC")
       .all(JSON.stringify(seqs));
-    return this.withReceipts(rows);
+    return { messages: this.withReceipts(rows), total: hits.length };
   }
 
   /** Ids of `@all` and of every conversation `participantId` is a member of. */

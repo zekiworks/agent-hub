@@ -812,6 +812,8 @@ export interface ThreadsResponse {
 export interface ReadResponse {
   messages: Message[];
   conversations: Conversation[];
+  /** /api/search only: how many messages match in all, of which `messages` are the best `limit` (Can #20102). */
+  total?: number;
 }
 
 /**

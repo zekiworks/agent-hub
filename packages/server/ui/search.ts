@@ -22,6 +22,8 @@ let query = "";
 let scope: "all" | "here" = "all";
 let match: SearchMatch = localStorage.getItem(WHOLE_WORDS_KEY) === "1" ? "words" : "fuzzy";
 let messages: Message[] = [];
+/** How many messages match in all (the Hub's count; `messages` are the best LIMIT of them; Can #20102). */
+let total = 0;
 let conversations = new Map<string, Conversation>();
 let status = "";
 /** What the hits shown are for: scope, conversation and text ("" while none are). */
@@ -132,9 +134,11 @@ function renderResults(): void {
     parts.push(list);
   }
   if (q.length >= MIN_CHARS) {
-    parts.push(h("h3", "search-heading", scope === "here" ? `Messages in ${here() ? conversationTitle(here()!) : "this conversation"}` : "Messages"));
+    const where = scope === "here" ? `Messages in ${here() ? conversationTitle(here()!) : "this conversation"}` : "Messages";
+    const done = !status && searched === searchKey(q);
+    parts.push(h("h3", "search-heading", done && total > 0 ? `${where} · ${total === 1 ? "1 match" : `${total.toLocaleString()} matches`}` : where));
     if (status) parts.push(h("p", "check-note", status));
-    else if (searched === searchKey(q) && messages.length === 0) parts.push(h("p", "check-note", "No messages found."));
+    else if (done && messages.length === 0) parts.push(h("p", "check-note", "No messages found."));
     const list = h("div", "search-list");
     for (const message of ranked(q)) {
       const conv = conversations.get(message.conversationId) ?? state.conversations.get(message.conversationId);
@@ -151,7 +155,7 @@ function renderResults(): void {
       list.append(button);
     }
     parts.push(list);
-    if (messages.length >= LIMIT) parts.push(h("p", "check-foot", `The best ${LIMIT} matches; type more words to narrow it.`));
+    if (done && total > messages.length) parts.push(h("p", "check-foot", `The best ${messages.length} of ${total.toLocaleString()}; type more words to narrow it.`));
   } else if (q && names.length === 0) {
     parts.push(h("p", "check-note", `Type at least ${MIN_CHARS} letters to search messages.`));
   }
@@ -169,6 +173,7 @@ function invalidate(): void {
   generation++;
   if (searched !== searchKey(query.trim())) {
     messages = [];
+    total = 0;
     searched = "";
   }
 }
@@ -196,6 +201,7 @@ async function run(): Promise<void> {
     const res = await api<ReadResponse>(`/api/search?${params}`);
     if (gen !== generation) return; // something newer was asked meanwhile
     messages = res.messages;
+    total = res.total ?? res.messages.length;
     conversations = new Map(res.conversations.map((c) => [c.id, c]));
     status = "";
     searched = key;
