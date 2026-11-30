@@ -91,14 +91,17 @@ export function getHistory(ctx: BusContext, req: Request, url: URL): ReadRespons
 }
 
 /**
- * Messages whose text contains `q` (and from `sender`), newest `limit`, in the reader's conversations or all it may
- * read; with `conversationId`, in that one only (the website's "This conversation", Can #11398).
+ * Messages that match `q` (and are from `sender`), the best `limit` (protocol's search.ts: words with typos forgiven,
+ * or `match=words` for whole words only; Can #20088, #20094), in the reader's conversations or all it may read; with
+ * `conversationId`, in that one only (the website's "This conversation", Can #11398).
  */
 export function getSearch(ctx: BusContext, req: Request, url: URL): ReadResponse {
   const me = reader(ctx, req, url, "from");
   const sender = url.searchParams.get("sender")?.trim().replace(/^@/, "").toLowerCase() || null;
   const q = url.searchParams.get("q") ?? "";
   if (!q.trim() && !sender) throw new HttpError(400, "Give q (text to find) and/or sender");
+  const match = url.searchParams.get("match") ?? "fuzzy";
+  if (match !== "fuzzy" && match !== "words") throw new HttpError(400, 'match is "fuzzy" or "words"');
   const only = url.searchParams.get("conversationId");
   let ids: string[];
   if (only) {
@@ -113,5 +116,5 @@ export function getSearch(ctx: BusContext, req: Request, url: URL): ReadResponse
           .map((c) => c.id)
       : ctx.db.conversationIdsOf(me.id);
   }
-  return withConversations(ctx, ctx.db.searchMessages(q.trim(), sender, ids, readLimit(url)));
+  return withConversations(ctx, ctx.db.searchMessages(q.trim(), sender, ids, readLimit(url), match));
 }

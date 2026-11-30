@@ -24,15 +24,17 @@ import type {
   StateResponse,
   TasksResponse,
 } from "../../protocol/src/types";
+import { hubEnv, hubHome } from "../../protocol/src/home";
 import type { GpuSubscription, ReservationResponse, ResourcesResponse } from "../../protocol/src/resources";
 
 /**
- * This machine account's agent token (`~/.agent-bus/agent-token`, mode 0600; `AGENT_BUS_TOKEN_FILE` overrides),
+ * This machine account's agent token (`agent-token` in the Hub folder, ~/.agent-hub or an older ~/.agent-bus, mode
+ * 0600; `AGENT_HUB_TOKEN_FILE` or `AGENT_BUS_TOKEN_FILE` overrides),
  * created on first use. The bus binds an agent id to the first token that joins as it, so nobody else on the
  * network can join or write as that agent. Agents of one account share it (they could read each other's files anyway).
  */
 export function agentToken(): string {
-  const file = process.env.AGENT_BUS_TOKEN_FILE || path.join(os.homedir(), ".agent-bus", "agent-token");
+  const file = hubEnv("TOKEN_FILE") || path.join(hubHome(), "agent-token");
   try {
     return readFileSync(file, "utf8").trim();
   } catch {
@@ -211,7 +213,7 @@ export class BusConnection {
         return;
       case "pending":
         this.log(
-          `waiting for a person to allow this machine on the Hub: code ${frame.code} (on the Hub website, or \`agent-bus approve ${frame.code}\` on the Hub's host)`
+          `waiting for a person to allow this machine on the Hub: code ${frame.code} (on the Hub website, or \`agent-hub approve ${frame.code}\` on the Hub's host)`
         );
         this.options.onPending?.(frame.code);
         return;
@@ -368,7 +370,7 @@ export class BusConnection {
     return this.request<ReadResponse>(`/api/history?${qs}`, { method: "GET" });
   }
 
-  /** Messages whose text contains `q` and/or from `sender`, newest `limit`. */
+  /** Messages that match `q` (typos forgiven: the Hub's search) and/or from `sender`, the best `limit`. */
   search(q: string, sender: string | undefined, limit: number, all: boolean): Promise<ReadResponse> {
     const qs = new URLSearchParams({ from: this.requireId(), q, limit: String(limit), scope: all ? "all" : "mine" });
     if (sender) qs.set("sender", sender);

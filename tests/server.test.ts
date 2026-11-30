@@ -1067,6 +1067,14 @@ describe("delivery", () => {
     expect((await search("carol", `&conversationId=${secret.conversation.id}`)).status).toBe(404);
     // As someone else: refused.
     expect((await busFetch(bus, "/api/search?from=uma&q=launch&scope=all", {}, "carol")).status).toBe(403);
+    // A typo still finds it (Can #20088); whole words only does not, nor a word's start (Can #20094).
+    const texts = async (q: string) =>
+      ((await (await busFetch(bus, `/api/search?from=carol&${q}`, {}, "carol")).json()) as { messages: Message[] }).messages.map((m) => m.text);
+    expect(await texts("q=chcklist")).toEqual(["the launch checklist is pinned"]);
+    expect(await texts("q=chcklist&match=words")).toEqual([]);
+    expect(await texts("q=checklist&match=words")).toEqual(["the launch checklist is pinned"]);
+    expect(await texts("q=check&match=words")).toEqual([]);
+    expect((await busFetch(bus, "/api/search?from=carol&q=launch&match=regex", {}, "carol")).status).toBe(400);
   });
 
   test("a person's tabs: pins in their order, reordered only as a whole set, only by themselves, invisible to others", async () => {
@@ -1676,7 +1684,7 @@ describe("agent tokens", () => {
 
     // Same folder, another token: refused (4401), with how to free the id.
     const thief = await Client.connect(agentSocketUrl(bus, { host: "h1", harness: "omp", path: "/tmp/x/alpha", token: "token-b" }));
-    expect((await thief.take("error")).error).toContain("agent-bus reset-agent alpha");
+    expect((await thief.take("error")).error).toContain("agent-hub reset-agent alpha");
     await thief.closedPromise;
     // No token at all: refused whatever the id.
     const anonymous = await Client.connect(wsUrl(`/ws/agent?${new URLSearchParams({ host: "h1", harness: "omp", path: "/tmp/x/other" })}`));

@@ -2,7 +2,9 @@
 // results in two parts: rooms, projects, groups and people whose name matches (from what the page already has), and
 // messages whose text matches (the bus's GET /api/search, as yourself: only conversations you may read). Scope: every
 // conversation, or the one open on the left. The query, scope and results stay while you go and look at a match.
-import type { Conversation, Message, ReadResponse } from "@agent-bus/protocol";
+// Messages match as protocol's search.ts says (typos and Turkish letters forgiven; or whole words only; Can #20088,
+// #20094): best matches first, the matched words marked.
+import { matchText, searchQuery, type Conversation, type Message, type ReadResponse, type SearchMatch } from "@agent-bus/protocol";
 import { api } from "./api";
 import { dom, PHONE } from "./dom";
 import { errorText, relativeTime } from "./format";
@@ -14,9 +16,11 @@ import { conversationAddress, conversationTitle, state } from "./state";
 
 const MIN_CHARS = 2;
 const LIMIT = 50;
+const WHOLE_WORDS_KEY = "agent-bus.searchWholeWords";
 
 let query = "";
 let scope: "all" | "here" = "all";
+let match: SearchMatch = localStorage.getItem(WHOLE_WORDS_KEY) === "1" ? "words" : "fuzzy";
 let messages: Message[] = [];
 let conversations = new Map<string, Conversation>();
 let status = "";
@@ -46,23 +50,33 @@ function matches(text: string, q: string): boolean {
   return plain(text).includes(plain(q));
 }
 
-/** The words around the first match, the match marked. */
+/** The words around the first match, the matched words marked. */
 function excerpt(text: string, q: string): HTMLElement {
   const flat = text.replace(/\s+/g, " ").trim();
-  const at = flat.toLowerCase().indexOf(q.toLowerCase());
+  const spans = matchText(flat, searchQuery(q, match))?.spans ?? [];
   const span = h("span", "search-excerpt");
-  if (at < 0) {
+  if (spans.length === 0) {
     span.textContent = flat.length > 160 ? `${flat.slice(0, 159)}…` : flat;
     return span;
   }
-  const start = Math.max(0, at - 60);
-  const end = Math.min(flat.length, at + q.length + 100);
-  span.append(
-    `${start > 0 ? "…" : ""}${flat.slice(start, at)}`,
-    h("mark", undefined, flat.slice(at, at + q.length)),
-    `${flat.slice(at + q.length, end)}${end < flat.length ? "…" : ""}`
-  );
+  const start = Math.max(0, spans[0]![0] - 60);
+  const end = Math.min(flat.length, spans[0]![1] + 100);
+  let at = start;
+  span.append(start > 0 ? "…" : "");
+  for (const [from, to] of spans) {
+    if (from < at || to > end) continue;
+    span.append(flat.slice(at, from), h("mark", undefined, flat.slice(from, to)));
+    at = to;
+  }
+  span.append(`${flat.slice(at, end)}${end < flat.length ? "…" : ""}`);
   return span;
+}
+
+/** Best match first (as the Hub chose them), then the newest. */
+function ranked(q: string): Message[] {
+  const wanted = searchQuery(q, match);
+  const score = new Map(messages.map((m) => [m.seq, matchText(m.text.replace(/\s+/g, " ").trim(), wanted)?.score ?? Infinity]));
+  return [...messages].sort((a, b) => score.get(a.seq)! - score.get(b.seq)! || b.seq - a.seq);
 }
 
 /** Phones: the Workspace covers the conversation, so opening a match leaves it, with the way back. */
@@ -122,7 +136,7 @@ function renderResults(): void {
     if (status) parts.push(h("p", "check-note", status));
     else if (searched === searchKey(q) && messages.length === 0) parts.push(h("p", "check-note", "No messages found."));
     const list = h("div", "search-list");
-    for (const message of [...messages].reverse()) {
+    for (const message of ranked(q)) {
       const conv = conversations.get(message.conversationId) ?? state.conversations.get(message.conversationId);
       const button = h("button", "search-hit");
       button.type = "button";
@@ -137,7 +151,7 @@ function renderResults(): void {
       list.append(button);
     }
     parts.push(list);
-    if (messages.length >= LIMIT) parts.push(h("p", "check-foot", `The newest ${LIMIT} matches; type more words to narrow it.`));
+    if (messages.length >= LIMIT) parts.push(h("p", "check-foot", `The best ${LIMIT} matches; type more words to narrow it.`));
   } else if (q && names.length === 0) {
     parts.push(h("p", "check-note", `Type at least ${MIN_CHARS} letters to search messages.`));
   }
@@ -147,7 +161,7 @@ function renderResults(): void {
 
 /** Scope, conversation and text: what a set of hits answers. */
 function searchKey(q: string): string {
-  return `${scope}|${scope === "here" ? (here()?.id ?? "") : ""}|${q}`;
+  return `${scope}|${scope === "here" ? (here()?.id ?? "") : ""}|${match}|${q}`;
 }
 
 /** What to search changed (text, scope, the open conversation): hits for anything else go, and so do late answers. */
@@ -177,7 +191,7 @@ async function run(): Promise<void> {
   const key = searchKey(q);
   status = "Searching…";
   renderResults();
-  const params = new URLSearchParams({ from: state.me, q, scope: "all", limit: String(LIMIT), ...(conv ? { conversationId: conv.id } : {}) });
+  const params = new URLSearchParams({ from: state.me, q, match, scope: "all", limit: String(LIMIT), ...(conv ? { conversationId: conv.id } : {}) });
   try {
     const res = await api<ReadResponse>(`/api/search?${params}`);
     if (gen !== generation) return; // something newer was asked meanwhile
@@ -237,8 +251,22 @@ registerExtension({
       option.append(radio, text);
       scopes.append(option);
     }
+    // Whole words only (Can #20094): no typos, no parts of words; kept in this browser.
+    const whole = h("label", "search-scope search-whole");
+    const box = h("input");
+    box.type = "checkbox";
+    box.checked = match === "words";
+    box.addEventListener("change", () => {
+      match = box.checked ? "words" : "fuzzy";
+      localStorage.setItem(WHOLE_WORDS_KEY, box.checked ? "1" : "0");
+      void run();
+    });
+    whole.title = "Off: words also match with a typo or two, as the start of a longer word, and without Turkish letters";
+    whole.append(box, h("span", undefined, "Whole words only"));
+    const options = h("div", "search-scopes");
+    options.append(whole);
     results = h("div", "search-results");
-    root.append(input, scopes, results);
+    root.append(input, scopes, options, results);
     body.replaceChildren(root);
     renderHereLabel();
     renderResults();

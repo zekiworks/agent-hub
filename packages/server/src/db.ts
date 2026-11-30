@@ -1,6 +1,10 @@
 import { Database } from "bun:sqlite";
 import {
   ALL_CONVERSATION_ID,
+  foldText,
+  matchText,
+  searchQuery,
+  type SearchMatch,
   baseAgentId,
   canonicalAddress,
   DEFAULT_AGENT_SETTINGS,
@@ -512,6 +516,8 @@ const MIGRATION_ARCHIVE_AFTER_MS = 7 * 24 * 3600_000;
 
 export class BusDatabase {
   readonly db: Database;
+  /** Each message's text folded for search (foldText), kept so a search does not fold every message again. */
+  private readonly foldedTexts = new Map<number, { text: string; folded: string }>();
 
   /** `existing`: open a database that already exists, never create one (serve --existing-data). */
   constructor(dbPath: string, humans: readonly string[], now = Date.now(), { existing = false }: { existing?: boolean } = {}) {
@@ -2048,21 +2054,36 @@ export class BusDatabase {
   }
 
   /**
-   * Ascending; the newest `limit` messages whose text contains `query` (case-insensitive; empty matches all),
-   * optionally only from `sender`, and only in `conversationIds` unless that is null (everything).
+   * Ascending; the best `limit` messages for `query` (fuzzy or whole words: protocol's search.ts; Can #20088,
+   * #20094), ties the newest; with an empty query the newest `limit` (of `sender`). Optionally only from `sender`, and
+   * only in `conversationIds` unless that is null (everything).
    */
-  searchMessages(query: string, sender: string | null, conversationIds: readonly string[] | null, limit: number): Message[] {
-    const pattern = `%${query.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  searchMessages(query: string, sender: string | null, conversationIds: readonly string[] | null, limit: number, match: SearchMatch = "fuzzy"): Message[] {
+    const params = [sender, conversationIds === null ? null : JSON.stringify(conversationIds)] as [string | null, string | null];
+    const where = `(?1 IS NULL OR from_id = ?1) AND (?2 IS NULL OR conversation_id IN (SELECT value FROM json_each(?2)))`;
+    if (!query.trim()) {
+      const rows = this.db
+        .query<MessageRow, [string | null, string | null, number]>(`SELECT * FROM messages WHERE ${where} ORDER BY seq DESC LIMIT ?3`)
+        .all(...params, limit);
+      return this.withReceipts(rows.reverse());
+    }
+    const wanted = searchQuery(query, match);
+    const hits: Array<{ seq: number; score: number }> = [];
+    for (const row of this.db.query<{ seq: number; text: string }, [string | null, string | null]>(`SELECT seq, text FROM messages WHERE ${where}`).all(...params)) {
+      let cached = this.foldedTexts.get(row.seq);
+      if (cached?.text !== row.text) {
+        cached = { text: row.text, folded: foldText(row.text) };
+        this.foldedTexts.set(row.seq, cached);
+      }
+      const hit = matchText(row.text, wanted, cached.folded);
+      if (hit) hits.push({ seq: row.seq, score: hit.score });
+    }
+    hits.sort((a, b) => a.score - b.score || b.seq - a.seq);
+    const seqs = hits.slice(0, limit).map((h) => h.seq);
     const rows = this.db
-      .query<MessageRow, [string, string | null, string | null, number]>(
-        `SELECT * FROM messages
-         WHERE lower(text) LIKE ?1 ESCAPE '\\'
-           AND (?2 IS NULL OR from_id = ?2)
-           AND (?3 IS NULL OR conversation_id IN (SELECT value FROM json_each(?3)))
-         ORDER BY seq DESC LIMIT ?4`
-      )
-      .all(pattern, sender, conversationIds === null ? null : JSON.stringify(conversationIds), limit);
-    return this.withReceipts(rows.reverse());
+      .query<MessageRow, [string]>("SELECT * FROM messages WHERE seq IN (SELECT value FROM json_each(?1)) ORDER BY seq ASC")
+      .all(JSON.stringify(seqs));
+    return this.withReceipts(rows);
   }
 
   /** Ids of `@all` and of every conversation `participantId` is a member of. */
