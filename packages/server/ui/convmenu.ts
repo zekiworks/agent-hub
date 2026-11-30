@@ -13,7 +13,8 @@ import { navigate } from "./routing";
 import { renderSidebar } from "./sidebar";
 import { conversationAddress, conversationTitle, participantDisplayName, state } from "./state";
 import { isTab, setTab } from "./tabs";
-import { showThreads } from "./threadlist";
+import { newThread, showThreads } from "./threadlist";
+import { threadsOn } from "./threads";
 
 const NOTIFY: Array<[NotifyLevel, string]> = [
   ["all", "All messages"],
@@ -195,6 +196,8 @@ function openNameMenu(): void {
   // and the 🔍 beside the name went unnoticed).
   item("Search messages in this conversation", () => dom.convSearchBtn.click());
   item("Threads", () => showThreads(conv));
+  // Start a thread on purpose (Ümit #19506, #19573); with threads off it would only be a message in the room.
+  if (threadsOn()) item("New thread…", () => newThread(conv));
   if (!dom.checklistBtn.hidden) item("Pinned messages and checklist", () => dom.checklistBtn.click());
   if (!dom.paneBtn.hidden) item("Open conversation tools", () => dom.paneBtn.click());
   // Moving a tab is by dragging it (desktop); the menu's "Move this tab left / right" read as broken on a phone and

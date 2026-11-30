@@ -284,18 +284,19 @@ export function appendMessage(message: Message): boolean {
  */
 function threadBar(li: HTMLElement, conversationId: string, root: Message, threads: Threads): void {
   li.querySelector(":scope > .thread-bar")?.remove();
-  const replies = threads.replies.get(root.seq);
-  if (!replies || replies.length === 0) return;
+  const replies = threads.replies.get(root.seq) ?? [];
+  const title = root.threadTitle;
+  // A thread started with "New thread…" has its bar before anyone answers, so it shows in the room (Ümit #19573).
+  if (replies.length === 0 && !title) return;
   const fresh = newReplies(conversationId, root.seq, replies);
-  const last = replies.at(-1)!;
+  const last = replies.at(-1);
   const bar = h("button", fresh > 0 ? "thread-bar thread-bar-new" : "thread-bar");
   bar.type = "button";
-  const count = `${replies.length} ${replies.length === 1 ? "reply" : "replies"}`;
-  const title = root.threadTitle;
+  const count = replies.length === 0 ? "no replies yet" : `${replies.length} ${replies.length === 1 ? "reply" : "replies"}`;
   bar.append(
     ...(title ? [h("span", "thread-count", `↳ ${title}`), h("span", "thread-last", count)] : [h("span", "thread-count", `↳ ${count}`)]),
     ...(fresh > 0 ? [h("span", "thread-new", `${fresh} new`)] : []),
-    h("span", "thread-last", `last @${last.from} ${timeFormat.format(last.createdAt)}`)
+    ...(last ? [h("span", "thread-last", `last @${last.from} ${timeFormat.format(last.createdAt)}`)] : [])
   );
   const what = `${title ? ` "${title}"` : ""}: ${count}${fresh > 0 ? `, ${fresh} new` : ""}`;
   bar.title = `Open the thread${what}`;
@@ -334,7 +335,8 @@ function renderCrumb(conversationId: string, root: Message | undefined, threads:
     b.title = "All threads in this conversation";
     if (conv) b.addEventListener("click", () => void showThreads(conv));
   }
-  dom.threadCrumb.replaceChildren(back, sep, title, h("span", "thread-meta", `${n} ${n === 1 ? "reply" : "replies"}`), all);
+  const count = n === 0 ? "no replies yet" : `${n} ${n === 1 ? "reply" : "replies"}`;
+  dom.threadCrumb.replaceChildren(back, sep, title, h("span", "thread-meta", count), all);
 }
 
 /** Someone saw the conversation (Ümit #12323): only the newest message's "Seen by" line changes. */

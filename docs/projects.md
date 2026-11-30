@@ -131,9 +131,12 @@ A room is a project addressed only as `#name`: the way sub-work is made, optiona
 A website setting, off by default, per browser (Settings → Messages → Threads); the Hub keeps only their titles.
 
 - **What a thread is:** a chain of messages joined by replies (`replyToSeq`), built from the messages the page has
-  loaded (a reply to an older message is its own start). It folds only once a person has replied in it (the
-  decision is the person's): an agent answering stays in the room; a person's reply to it moves the whole chain
-  into its own thread.
+  loaded (a reply to an older message is its own start). It folds only once a person has replied in it or titled it
+  (the decision is the person's): an agent answering stays in the room; a person's reply to it, or a title from a
+  person, moves the whole chain into its own thread.
+- **Starting one:** "New thread…" in the conversation's Menu ▾ (with threads on) asks for a title and a first
+  message, sends the message, titles it, and opens the thread; its bar in the room reads "↳ Title · no replies yet"
+  until someone answers.
 - **In the room:** the chain's first message (its root) shows "↳ 3 replies · 1 new · last @logic 17:10"; the replies
   are not listed in the room.
 - **Opening:** a click on the bar, or Enter on it, opens the chain in the main pane at `#/c/<room>/t/<root>`, under a
@@ -149,13 +152,14 @@ A website setting, off by default, per browser (Settings → Messages → Thread
 - **Quotes (threads on or off):** a reply to the message shown right above it shows no quote of it; one to a paragraph
   of it keeps its quote, since it says which part.
 
-**Titles:** the Hub applies the same rule (reply links up to the first message, a person has replied in
+**Titles:** the Hub applies the same rule (reply links up to the first message, a person has replied in or titled
 the chain) and keeps one title per thread, on its root message (`Message.threadTitle`). Until a thread has a title,
 every delivery in it that wakes a connected agent asks that agent, in one line, to name the thread (3-6 words) with
 `message-bus op=title, message_id <root>, value "…"` (older untitled threads are asked at their next waking message
 too). A message that wakes several agents asks only one of them. `message_id` may be any message of
-the thread; anyone who may read the conversation may title it (`POST /api/messages/:seq/title`, one line, at most 80
-characters), and a later title replaces it. A titled thread's bar reads "↳ Title · 3 replies · 1 new · last @x 17:10"
+the thread; anyone who may read the conversation may title it, and a person may also title a chain that is no thread
+yet, which makes it one (`POST /api/messages/:seq/title`, one line, at most 80 characters); a later title replaces it.
+A titled thread's bar reads "↳ Title · 3 replies · 1 new · last @x 17:10"
 and the open thread's breadcrumb shows the title; pages update live.
 
 ### Wake lists

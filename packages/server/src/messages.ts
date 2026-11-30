@@ -652,8 +652,10 @@ export async function changeMessage(ctx: BusContext, req: Request, seq: number, 
 
 /**
  * POST /api/messages/:seq/title {from, title} (Can #17615): anyone who may read its conversation titles the thread
- * message `seq` is in (`seq` its root or any reply in it); a later title replaces it. The root, as it is now, goes to
- * the viewers in a "changed" frame, so open pages show the title at once.
+ * message `seq` is in (`seq` its root or any reply in it); a later title replaces it. A person may also title a reply
+ * chain that is no thread yet, its first message alone included: that makes it one (Ümit #19573, "New thread…"), as a
+ * person's reply would. The root, as it is now, goes to the viewers in a "changed" frame, so open pages show the
+ * title at once.
  */
 export async function titleThread(ctx: BusContext, req: Request, seq: number): Promise<{ message: Message }> {
   const body = await readJsonObject(req);
@@ -671,8 +673,8 @@ export async function titleThread(ctx: BusContext, req: Request, seq: number): P
   if (title === "") throw new HttpError(400, "The title is empty");
   if (/[\r\n]/.test(title)) throw new HttpError(400, "A title is one line");
   if (title.length > THREAD_TITLE_CHARS) throw new HttpError(400, `A title is at most ${THREAD_TITLE_CHARS} characters (this one is ${title.length})`);
-  const root = ctx.db.threadRootOf(seq);
-  if (root === null) throw new HttpError(409, `#${seq} is not in a thread (a reply chain a person has replied in)`);
+  const root = ctx.db.threadRootOf(seq) ?? (writer.kind === "human" ? ctx.db.chainRootOf(seq) : null);
+  if (root === null) throw new HttpError(409, `#${seq} is not in a thread (a reply chain a person has replied in or titled)`);
   ctx.db.setThreadTitle(conversation.id, root, title, writer.id);
   const titled = ctx.db.getMessage(root);
   if (!titled) throw new HttpError(404, `Unknown message ${root}`);

@@ -1103,11 +1103,8 @@ export class BusDatabase {
     }
   }
 
-  /**
-   * The thread message `seq` is in (Can #17615), by the website's rule (ui/threads.ts): the first message of its reply
-   * chain (quote.seq links), once a person has replied in that chain; null when it is in none.
-   */
-  threadRootOf(seq: number): number | null {
+  /** The first message of the reply chain message `seq` is in (quote.seq links up); null when there is no such message. */
+  chainRootOf(seq: number): number | null {
     const root = this.db
       .query<{ root: number | null }, [number]>(
         `WITH RECURSIVE up(seq, parent, conversation_id) AS (
@@ -1119,7 +1116,21 @@ export class BusDatabase {
          SELECT MIN(seq) AS root FROM up`
       )
       .get(seq)?.root;
-    if (root === null || root === undefined) return null;
+    return root ?? null;
+  }
+
+  /**
+   * The thread message `seq` is in (Can #17615), by the website's rule (ui/threads.ts): the first message of its reply
+   * chain, once a person has replied in that chain or a person titled it (Ümit #19573: "New thread…" starts one with
+   * its first message); null when it is in none.
+   */
+  threadRootOf(seq: number): number | null {
+    const root = this.chainRootOf(seq);
+    if (root === null) return null;
+    const titled = this.db
+      .query<{ one: number }, [number]>("SELECT 1 AS one FROM thread_titles WHERE root_seq = ?1 AND title IS NOT NULL")
+      .get(root);
+    if (titled) return root;
     const replied = this.db
       .query<{ one: number }, [number]>(
         `WITH RECURSIVE down(seq, conversation_id) AS (

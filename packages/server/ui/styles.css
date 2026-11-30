@@ -2297,10 +2297,11 @@ button:disabled {
   font-weight: 650;
 }
 
+/* Space between the name, "Menu ▾" and the gear (Ümit #19573: the three sat too close to tell apart). */
 .conv-name-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 14px;
   max-width: 100%;
   margin-left: -6px;
   padding: 2px 6px;
@@ -2347,7 +2348,7 @@ button:disabled {
   flex: none;
   width: 32px;
   height: 32px;
-  margin-left: 2px;
+  margin-left: 12px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -4160,7 +4161,8 @@ ul.md-list ul.md-list { list-style: circle; }
 .room-fields input,
 .room-fields select,
 .room-fields textarea,
-.ask-dialog input {
+.ask-dialog input,
+.ask-dialog textarea {
   width: 100%;
   padding: 8px 10px;
   border: 1px solid var(--border);
@@ -4174,6 +4176,20 @@ ul.md-list ul.md-list { list-style: circle; }
 /* The field's focus ring clear of Cancel / Save under it (demo review D7: they nearly touched). */
 .ask-dialog .dialog-actions {
   margin-top: 16px;
+}
+
+/* New thread (threadlist.ts; Ümit #19573): title and first message one above the other. */
+.new-thread-dialog form {
+  display: grid;
+  gap: 12px;
+}
+
+.new-thread-dialog textarea {
+  resize: vertical;
+}
+
+.new-thread-dialog .composer-error:empty {
+  display: none;
 }
 
 /* Keyboard shortcuts (shortcuts.ts; Can #19297): grouped two-column tables, keys in <kbd>. */

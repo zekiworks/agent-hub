@@ -154,8 +154,8 @@ test("titles are checked: one line, at most 80 characters, in a thread, by someo
   const beta = await agent("beta");
   const gamma = await agent("gamma");
   const { plan, draft } = await thread(alpha, beta);
-  // Not a thread yet (only an agent answered).
-  expect((await title(draft.message.seq, "carol", "Release plan")).status).toBe(409);
+  // Not a thread yet (only an agent answered): an agent cannot title it (a person can; next test).
+  expect((await title(draft.message.seq, alpha.id, "Release plan")).status).toBe(409);
   await send({ from: "carol", replyToSeq: draft.message.seq, text: "ok" });
   expect((await title(plan.message.seq, alpha.id, "x".repeat(81))).status).toBe(400);
   expect((await title(plan.message.seq, alpha.id, "two\nlines")).status).toBe(400);
@@ -207,4 +207,24 @@ test("a conversation lists its titled threads with their replies, most recently 
   expect(await find("drafted")).toEqual([other.message.seq]);
   expect(await find("REVIEW tagged")).toEqual([plan.message.seq]);
   expect(await find("docs ship")).toEqual([]);
+});
+
+test("a person's title makes a thread at once, before any reply (New thread…; Ümit #19573)", async () => {
+  const alpha = await agent("alpha");
+  const first = await send({ from: "carol", to: `@${alpha.id}`, text: "plan the launch" });
+  await alpha.next();
+  const conversation = first.conversation.id;
+  const list = async () =>
+    (await getJson<ThreadsResponse>(bus, `/api/conversations/${conversation}/threads`, "carol")).threads.map((t) => [t.seq, t.title, t.replies]);
+
+  // A lone message is no thread: an agent cannot title it; the person who titles it starts one.
+  expect((await title(first.message.seq, alpha.id, "Launch plan")).status).toBe(409);
+  expect((await title(first.message.seq, "carol", "Launch plan")).status).toBe(200);
+  expect(await list()).toEqual([[first.message.seq, "Launch plan", 0]]);
+
+  // An agent's answer goes into it (no person's reply needed), and the agent may now retitle it.
+  const answer = await send({ from: alpha.id, replyToSeq: first.message.seq, text: "on it", wake: [] });
+  expect(await list()).toEqual([[first.message.seq, "Launch plan", 1]]);
+  expect((await title(answer.message.seq, alpha.id, "Launch plan for Friday")).status).toBe(200);
+  expect(await list()).toEqual([[first.message.seq, "Launch plan for Friday", 1]]);
 });

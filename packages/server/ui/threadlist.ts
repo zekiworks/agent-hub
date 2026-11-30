@@ -2,16 +2,71 @@
 // search): its titled threads, most recently active first; a click opens the thread's first message (with threads on,
 // the thread itself). Read from the Hub, so threads older than the loaded pages are listed too. The box above the list
 // searches the threads' titles and messages (Ümit #19056), with no sample text in it (Ümit #18820).
-import type { Conversation, ThreadsResponse } from "@agent-bus/protocol";
-import { api } from "./api";
+import type { Conversation, PostMessageResponse, ThreadsResponse } from "@agent-bus/protocol";
+import { api, postJson } from "./api";
 import { closeWindowButton } from "./dialogs";
 import { errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { loadEarlierUntil } from "./loading";
-import { conversationTitle } from "./state";
+import { conversationTitle, state } from "./state";
 import { threadHash } from "./routing";
 import { threadsOn } from "./threads";
+
+/**
+ * "New thread…" in the name's menu (Ümit #19506, #19573): a title and a first message; sending posts the message to
+ * the conversation, titles it (a person's title makes it a thread at once, no reply needed), and opens the thread.
+ */
+export function newThread(conv: Conversation): void {
+  const dialog = h("dialog", "dialog ask-dialog new-thread-dialog");
+  const form = h("form");
+  const title = h("input");
+  title.type = "text";
+  title.autocomplete = "off";
+  title.maxLength = 80;
+  const titleLabel = h("label", "", "Title: what it is about, in a few words");
+  titleLabel.append(title);
+  const text = h("textarea");
+  text.rows = 4;
+  const textLabel = h("label", "", "First message");
+  textLabel.append(text);
+  const note = h("p", "composer-error");
+  const cancel = h("button", "btn", "Cancel");
+  cancel.type = "button";
+  cancel.addEventListener("click", () => dialog.close());
+  const start = h("button", "btn btn-primary", "Start thread");
+  start.type = "submit";
+  const actions = h("div", "dialog-actions");
+  actions.append(cancel, start);
+  form.append(h("h2", "", `New thread in ${conversationTitle(conv)}`), titleLabel, textLabel, note, actions);
+  dialog.append(form);
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = title.value.trim();
+    const body = text.value.trim();
+    if (!name || !body) {
+      note.textContent = !name ? "Give the thread a title." : "Write its first message.";
+      return;
+    }
+    start.disabled = true;
+    note.textContent = "Starting…";
+    void (async () => {
+      try {
+        const sent = await postJson<PostMessageResponse>("/api/messages", { from: state.me, conversationId: conv.id, text: body });
+        await postJson(`/api/messages/${sent.message.seq}/title`, { from: state.me, title: name });
+        dialog.close();
+        location.hash = threadHash(conv.id, sent.message.seq);
+      } catch (error) {
+        note.textContent = `Not started: ${errorText(error)}`;
+        start.disabled = false;
+      }
+    })();
+  });
+  dialog.showModal();
+  title.focus();
+}
 
 export function showThreads(conv: Conversation): void {
   const dialog = h("dialog", "dialog threads-dialog");
