@@ -54,6 +54,39 @@ function htmlView(text: string, toggle: HTMLButtonElement): HTMLElement[] {
 let opened: { file: FileRef; element: HTMLElement } | undefined;
 
 /**
+ * "Share": the device's own share sheet (iPhone, Android, Safari and Edge on desktops), with the file itself, so it
+ * goes to Mail, Messages, Files or another app (Ümit #19492). Never its link: that carries the person's file key.
+ * Shown only where the browser can share a file of this kind; Download stays for everything else. The file is fetched
+ * when the view opens: Safari opens the sheet only straight from the tap, not after waiting for a download.
+ */
+function shareButton(file: FileRef, url: string): HTMLButtonElement | undefined {
+  const probe = new File([], file.name, { type: file.mimeType });
+  if (typeof navigator.share !== "function" || !navigator.canShare?.({ files: [probe] })) return undefined;
+  const button = h("button", "link-btn", "Share");
+  button.type = "button";
+  button.title = "Send the file to another app";
+  button.disabled = true;
+  let shared: File | undefined;
+  void fetch(url)
+    .then(async (res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      shared = new File([await res.blob()], file.name, { type: file.mimeType });
+      button.disabled = false;
+    })
+    .catch(() => {
+      button.title = "Could not load the file to share it; use Download";
+    });
+  button.addEventListener("click", () => {
+    if (!shared) return;
+    navigator.share({ files: [shared], title: file.name }).catch((error: unknown) => {
+      // Closing the share sheet is not an error.
+      if (!(error instanceof DOMException && error.name === "AbortError")) alert(`Could not share ${file.name}: ${errorText(error)}`);
+    });
+  });
+  return button;
+}
+
+/**
  * A view of `file`: a head (name, size, Download and the `extra` buttons) over its content, loaded now. Each view loads
  * into its own element, so one replaced before its file arrives is simply left behind.
  */
@@ -73,7 +106,8 @@ function fileView(file: FileRef, ...extra: HTMLElement[]): HTMLElement {
   // Reachable from the keyboard (Enter in the Shared list), so arrows then scroll the file.
   content.tabIndex = -1;
   const head = h("div", "doc-head");
-  head.append(title, download, sourceToggle, ...extra);
+  const share = shareButton(file, url);
+  head.append(title, download, ...(share ? [share] : []), sourceToggle, ...extra);
   const element = h("div", "doc-view");
   element.append(head, content);
 
