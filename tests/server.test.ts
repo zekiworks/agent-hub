@@ -1684,7 +1684,7 @@ describe("agent tokens", () => {
 
     // Same folder, another token: refused (4401), with how to free the id.
     const thief = await Client.connect(agentSocketUrl(bus, { host: "h1", harness: "omp", path: "/tmp/x/alpha", token: "token-b" }));
-    expect((await thief.take("error")).error).toContain("agent-hub reset-agent alpha");
+    expect((await thief.take("error")).error).toContain("agent-bus reset-agent alpha");
     await thief.closedPromise;
     // No token at all: refused whatever the id.
     const anonymous = await Client.connect(wsUrl(`/ws/agent?${new URLSearchParams({ host: "h1", harness: "omp", path: "/tmp/x/other" })}`));
