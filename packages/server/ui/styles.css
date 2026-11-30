@@ -229,27 +229,44 @@ button:disabled {
   }
 }
 
-/* Workspace (pane.ts; Can #20125, #20129): a thick purple tab with white text, an arrow at each end pointing right,
-   at the header bar's right end, on the line of the conversation's right border. */
+/* Workspace (pane.ts; Can #20125, #20129, #20131, #20132): a thick purple tab, small white text read bottom to top, no
+   arrows; inside the conversation's header at its right end, top to bottom border, its right edge on the line of the
+   conversation's right border (the header's children share the conversation's width, --column; the button keeps the
+   body's font size so its `ch` matches the conversation's). */
+.conv-header {
+  position: relative;
+}
+
 #pane-btn {
-  flex: none;
-  order: 11; /* after the pin (order 10), at the bar's end */
-  margin-left: auto;
-  display: inline-flex;
+  position: absolute;
+  top: 0;
+  bottom: -1px;
+  left: calc(20px + min(var(--column), 100% - 40px) - 34px);
+  z-index: 6;
+  display: flex;
   align-items: center;
-  gap: 10px;
-  height: 36px;
-  padding: 0 14px;
+  justify-content: center;
+  gap: 0;
+  width: 34px;
+  padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 8px 0 0 8px; /* turned over: the rounded corners end up on the right */
   background: #6b4fbb; /* the accent's purple, deep enough for white text (6:1) */
   color: #fff;
   font: inherit;
-  font-size: 15px;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
   cursor: pointer;
+}
+
+.app.with-pane #pane-btn {
+  left: calc(100% - 20px - 34px);
+}
+
+/* The pin and the rest of the bar keep clear of the tab. */
+.conv-bar:has(> #pane-btn:not([hidden])) {
+  padding-right: 44px;
 }
 
 #pane-btn[hidden] {
@@ -265,8 +282,9 @@ button:disabled {
   box-shadow: 0 0 0 2px #fff inset;
 }
 
-.ws-tab-arrow {
-  font-size: 10px;
+.ws-tab-label {
+  font-size: 11px;
+  letter-spacing: 0.03em;
   line-height: 1;
 }
 

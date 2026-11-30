@@ -182,10 +182,10 @@
           <button id="conv-more-btn" type="button" class="icon-btn conv-more-btn" title="Threads, pins, top tabs and more" aria-label="Conversation menu" aria-haspopup="menu" aria-expanded="false" hidden>⋯</button>
           <!-- What is pinned here (pins.ts): a drawn pin, filled with a count when something is pinned. -->
           <button id="checklist-btn" type="button" class="link-btn checklist-btn" aria-pressed="false" hidden><svg class="pin-icon icon" viewBox="0 0 24 24" aria-hidden="true"><path class="pin-needle" d="M12 17v5" /><path class="pin-head" d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></svg><span id="checklist-count" class="checklist-count"></span></button>
-          <!-- Workspace (pane.ts; Can #20125, #20129): a thick purple tab, white text, an arrow at each end pointing right to
-               where the Workspace opens, at the bar's right end, on the line of the conversation's right border. Phones
-               reach the Workspace from ⋯ instead. -->
-          <button id="pane-btn" type="button" class="ws-tab" title="Open this conversation's tools in the Workspace on the right" aria-label="Workspace" aria-haspopup="menu" aria-pressed="false" hidden><span class="ws-tab-arrow" aria-hidden="true">▶</span><span class="ws-tab-label">Workspace</span><span class="ws-tab-arrow" aria-hidden="true">▶</span></button>
+          <!-- Workspace (pane.ts; Can #20125, #20129, #20131, #20132): a thick purple tab, small white text read bottom to
+               top, no arrows; in the header at its right end, top to bottom, on the line of the conversation's right
+               border. Phones reach the Workspace from ⋯ instead. -->
+          <button id="pane-btn" type="button" class="ws-tab" title="Open this conversation's tools in the Workspace on the right" aria-label="Workspace" aria-haspopup="menu" aria-pressed="false" hidden><span class="ws-tab-label">Workspace</span></button>
           <button id="details-btn" type="button" class="icon-btn details-btn" title="Members and details" aria-pressed="false">ⓘ</button>
           <!-- Phones: the same centred handle folds and unfolds the tabs and room controls (phones.ts; Ümit #15936). -->
           <button id="fold-btn" type="button" class="fold-btn" aria-expanded="true" title="Hide the tabs and room controls" aria-label="Hide controls"></button>
