@@ -5,7 +5,7 @@ import { dom } from "./dom";
 import { postJson } from "./api";
 import { agentDetail, errorText, nameList, relativeTime } from "./format";
 import { h } from "./html";
-import { icon } from "./icons";
+import { icon, setIcon } from "./icons";
 import { renderLive } from "./live";
 import { applyTitle, renderNotifyButton } from "./notify";
 import { renderBackBadge } from "./phones";
@@ -37,9 +37,14 @@ import {
 const RECENTLY_SEEN_MS = 2 * 60_000;
 const SIDEBAR_HIDDEN_KEY = "agent-bus.sidebar-hidden";
 
-/** Desktop navigation can yield the full window to the conversation; phones already show one screen at a time. */
+/**
+ * Desktop navigation can yield the full window to the conversation; phones already show one screen at a time. The
+ * button keeps the left-panel icon, its arrow pointing the way the navigation will go (Can #19670: the icon used to be
+ * mirrored while hidden, which drew the Workspace's right-side panel instead).
+ */
 function setSidebarHidden(hidden: boolean): void {
   dom.app.classList.toggle("sidebar-hidden", hidden);
+  setIcon(dom.sidebarBtn, hidden ? "panel-left-open" : "panel-left-close");
   dom.sidebarBtn.title = hidden ? "Show navigation" : "Hide navigation";
   dom.sidebarBtn.setAttribute("aria-label", dom.sidebarBtn.title);
   dom.sidebarBtn.setAttribute("aria-pressed", String(hidden));

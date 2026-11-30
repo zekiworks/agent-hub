@@ -112,11 +112,6 @@ button:disabled {
     opacity: 0;
     pointer-events: none;
   }
-
-
-  .app.sidebar-hidden .sidebar-btn svg {
-    transform: scaleX(-1);
-  }
 }
 
 /* The Workspace: its label, a title bar (‹ › history, what it shows, ✕), an entity's tabs, then the body. */
@@ -1514,15 +1509,10 @@ button:disabled {
   background: var(--sidebar-hover);
 }
 
-.sidebar-btn svg {
-  transition: transform 180ms ease-out;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .app,
   .sidebar,
-  .sidebar-btn,
-  .sidebar-btn svg {
+  .sidebar-btn {
     transition: none;
   }
 }
