@@ -500,12 +500,12 @@ function render(consumed: string[] = []): void {
       )
     );
   }
-  // Deleting is for people, members or not (an emptied project has none), and only after typing the name.
+  // Deleting is for people, members or not (an emptied project has none), and only after typing the name. No "Delete"
+  // heading over it: the button says it (Can #20165).
   if (conv.kind === "project" && conv.name) {
     const name = conv.name;
     body.push(
-      h("h3", "", "Delete"),
-      h("p", "dialog-hint", "Gone for good: its messages, and their quotes elsewhere. What is under it becomes a root."),
+      h("p", "dialog-hint conv-delete-hint", "Gone for good: its messages, and their quotes elsewhere. What is under it becomes a root."),
       button(conv.room ? "Delete room…" : "Delete project…", () => {
         const typed = prompt(`Delete ${conversationTitle(conv)} and all its messages for good? Type its name to confirm.`);
         if (typed === null) return;

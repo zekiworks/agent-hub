@@ -2436,6 +2436,12 @@ button:disabled {
   display: none;
 }
 
+/* The settings' last part, deleting (convmenu.ts): with no heading over it (Can #20165), its warning keeps a gap from
+   the Archive / Leave row above. */
+.dialog-hint.conv-delete-hint {
+  margin-top: 20px;
+}
+
 /* "Parent: @@reading" beside the name (render.ts; Can #11791): quiet, its own size, the project a link. */
 .conv-parent {
   grid-column: 1 / -1;
