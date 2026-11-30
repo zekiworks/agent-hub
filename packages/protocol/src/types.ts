@@ -154,6 +154,12 @@ export interface Conversation {
   parentName?: string;
   /** Members whose notification setting is not `all`. */
   notify?: Record<string, Exclude<NotifyLevel, "all">>;
+  /**
+   * Agents that wake together (Ümit #19762): when a person's message wakes the agent on the left, the agents listed
+   * for it wake too, e.g. reviewers beside the agent responsible. Only for people's messages, so agents never wake each
+   * other in circles. Members only; set with POST /api/conversations/:id/wakewith.
+   */
+  wakeWith?: Record<string, string[]>;
   /** Who pinned it (members or not): it sorts first in their own sidebar (Can, 15 Nov). */
   pinnedBy?: string[];
   /**
@@ -889,6 +895,13 @@ export interface LeaveRequest {
 export interface NotifyRequest {
   from: string;
   level: NotifyLevel;
+}
+
+/** POST /api/conversations/:id/wakewith: a person sets which agents wake whenever `agent` does there; [] clears it. */
+export interface WakeWithRequest {
+  from: string;
+  agent: string;
+  with: string[];
 }
 
 /**

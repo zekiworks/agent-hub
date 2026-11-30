@@ -16,6 +16,7 @@ import {
   type PinMessageRequest,
   type ProjectRequest,
   type ProjectVisibility,
+  type WakeWithRequest,
 } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
 import type { ParticipantRecord } from "./db";
@@ -157,7 +158,7 @@ function memberRequest(ctx: BusContext, req: Request, body: Record<string, unkno
   return { writer, conversation };
 }
 
-/** POST /api/conversations/:id/{members,leave,remove,pinned,seen,pin,notify,project,parent,room,archive,delete}; null for any other path. */
+/** POST /api/conversations/:id/{members,leave,remove,pinned,seen,pin,notify,wakewith,project,parent,room,archive,delete}; null for any other path. */
 export async function handleConversationRoute(
   ctx: BusContext,
   req: Request,
@@ -239,6 +240,25 @@ export async function handleConversationRoute(
         throw new HttpError(400, "Notifications are set per group DM or project (DMs always notify; @all has its own setting)");
       }
       db.setNotify(conversation.id, writer.id, level);
+      ctx.hub.conversationsChanged();
+      return { conversation: db.getConversation(conversation.id) ?? conversation };
+    }
+    case "wakewith": {
+      // Agents that wake together on people's messages (Ümit #19762), set by a person who is a member.
+      const { writer, conversation } = memberRequest(ctx, req, body, id);
+      if (writer.kind !== "human") throw new HttpError(403, "Only people set which agents wake together");
+      if (conversation.kind === "dm" || conversation.kind === "all") throw new HttpError(400, "Agents wake together in a room, project or group DM");
+      const request = body as Partial<WakeWithRequest>;
+      const agent = typeof request.agent === "string" ? request.agent.trim().replace(/^@/, "").toLowerCase() : "";
+      const isAgent = (pid: string) => conversation.members.includes(pid) && ctx.db.getParticipant(pid)?.kind === "agent";
+      if (!isAgent(agent)) throw new HttpError(400, "agent must be an agent of this conversation");
+      if (!Array.isArray(request.with) || !request.with.every((v): v is string => typeof v === "string")) {
+        throw new HttpError(400, "with must be a list of agent ids ([] for none)");
+      }
+      const others = [...new Set(request.with.map((v) => v.trim().replace(/^@/, "").toLowerCase()))].filter((v) => v !== agent);
+      const outside = others.filter((v) => !isAgent(v));
+      if (outside.length > 0) throw new HttpError(400, `Not an agent of this conversation: ${outside.map((v) => `@${v}`).join(", ")}`);
+      db.setWakeWith(conversation.id, agent, others);
       ctx.hub.conversationsChanged();
       return { conversation: db.getConversation(conversation.id) ?? conversation };
     }

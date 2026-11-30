@@ -2720,6 +2720,12 @@ button:disabled {
   opacity: 0;
   pointer-events: none;
 }
+/* A message whose ⋯ column is open sits above the ones after it, which the column reaches down over: the pointer on
+   its lower buttons is on them, not on the next message (Can #19779: moving down them showed the next message's
+   buttons instead). */
+.msg:has(> .msg-actions-open) {
+  z-index: 4;
+}
 
 /* Mouse: shown while it moves over the message, gone a second after it stops (hoveractions.ts; Can #19273), and
    never while Option/Alt is held. */
@@ -4369,6 +4375,26 @@ ul.md-list ul.md-list { list-style: circle; }
   flex-wrap: wrap;
   gap: 6px;
   margin: 4px 0 10px;
+}
+
+/* Wake together (convmenu.ts; Ümit #19762): an agent's name, then the agents ticked to wake with it. */
+.wake-with {
+  margin: 0 0 12px;
+}
+.wake-with summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.wake-with-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 6px 0;
+}
+.wake-with-agent {
+  min-width: 12ch;
+  color: var(--muted);
 }
 
 .member-chip {

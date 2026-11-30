@@ -296,6 +296,38 @@ function render(consumed: string[] = []): void {
     list.append(chip);
   }
   body.push(list);
+  // Agents that wake together (Ümit #19762: reviewers asleep unless named): per agent, the agents that wake whenever a
+  // person's message wakes it. People only set it, and only where there are two agents or more.
+  const agentsHere = conv.members.filter((id) => !humans.has(id) && id !== "system");
+  if (member && humans.has(state.me) && agentsHere.length >= 2) {
+    const set = conv.wakeWith ?? {};
+    const box = h("details", "wake-with");
+    box.open = Object.keys(set).length > 0;
+    box.append(
+      h("summary", "", "Wake together"),
+      h("p", "dialog-hint", "When a message from a person wakes an agent, the agents ticked in its row wake too, e.g. reviewers. Each costs a turn.")
+    );
+    for (const agent of agentsHere) {
+      const row = h("div", "wake-with-row");
+      row.append(h("span", "wake-with-agent", `${memberLabel(agent)} also wakes:`));
+      for (const other of agentsHere.filter((id) => id !== agent)) {
+        const box2 = h("input");
+        box2.type = "checkbox";
+        box2.checked = (set[agent] ?? []).includes(other);
+        box2.addEventListener("change", () => {
+          const now = new Set(set[agent] ?? []);
+          if (box2.checked) now.add(other);
+          else now.delete(other);
+          void act(conv, "wakewith", { agent, with: [...now] });
+        });
+        const label = h("label", "settings-check");
+        label.append(box2, ` @${other}`);
+        row.append(label);
+      }
+      box.append(row);
+    }
+    body.push(box);
+  }
   if (member) {
     // Add members by picking them from a list, as Forward does (Ümit #14102: typing ids, with only the keyboard's
     // suggestions, was hard on the phone). Search narrows it; a tap picks or unpicks; Add adds the picked ones.

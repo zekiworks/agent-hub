@@ -415,7 +415,8 @@ function wakeList(
   const selfReplyWake =
     repliedAuthor === writer.id ? (replied?.wake ?? []).filter((id) => id !== writer.id && recipients.includes(id)) : [];
   const includeSelfReplyWake = (ids: string[]): string[] => [...new Set([...selfReplyWake, ...ids])];
-  if (writer.kind === "human") {
+  if (writer.kind === "human") return withCompanions(conversation, recipients, humanWake());
+  function humanWake(): string[] {
     if (conversation.kind === "dm") return includeSelfReplyWake(recipients);
     const answered = replyToSeq !== undefined ? answeredInChain(ctx, replyToSeq, writer.id) : answeredBy(ctx, conversation.id, writer.id);
     if (answered === undefined) return includeSelfReplyWake(recipients); // a conversation started with them: they are meant
@@ -445,6 +446,15 @@ function wakeList(
   }
   const repliedTo = repliedAuthor;
   return includeSelfReplyWake(repliedTo && recipients.includes(repliedTo) && !wake.includes(repliedTo) ? [repliedTo, ...wake] : wake);
+}
+
+/**
+ * A person's wake list plus the agents set to wake with those on it (Ümit #19762: reviewers beside the agent
+ * responsible). One step only, and only for people's messages, so agents never wake each other in circles.
+ */
+function withCompanions(conversation: Conversation, recipients: string[], wake: string[]): string[] {
+  const companions = wake.flatMap((id) => conversation.wakeWith?.[id] ?? []).filter((id) => recipients.includes(id));
+  return [...new Set([...wake, ...companions])];
 }
 
 /**
