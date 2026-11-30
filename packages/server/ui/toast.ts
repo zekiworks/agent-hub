@@ -15,6 +15,7 @@ import { setOwnTask } from "./inbox";
 import { copyText } from "./render";
 import { speakButton } from "./speak";
 import { conversationTitle, state } from "./state";
+import { markAnsweredRead } from "./threads";
 import { markRead } from "./unread";
 import { noteAttention } from "./attention";
 import { startVoiceReply } from "./voice";
@@ -280,6 +281,7 @@ export function showAnswer(message: Message, conversation: Conversation): void {
     toast.classList.add("answer-toast-seen");
     setIcon(seen, "check", "Seen ✓");
     markRead(conversation.id);
+    markAnsweredRead(conversation.id, message);
     if (message.fromKind === "agent") noteAttention(message.seq, "banner-read");
     if (!holdsReply(toast)) setTimeout(() => toast.remove(), 700);
   });
@@ -330,10 +332,12 @@ export function clearAnswersFor(conversationId: string): void {
   }
 }
 
-// A voice reply sent from a banner (voice.ts) answers it: the conversation counts as read and its banners go.
+// A voice reply sent from a banner (voice.ts) answers it: the conversation and its thread count as read and its
+// banners go.
 document.addEventListener("agent-hub:voice-reply-sent", (event) => {
-  const conversationId = (event as CustomEvent<{ conversationId: string }>).detail.conversationId;
+  const { conversationId, message } = (event as CustomEvent<{ conversationId: string; message: Message }>).detail;
   markRead(conversationId);
+  markAnsweredRead(conversationId, message);
   clearAnswersFor(conversationId);
 });
 
@@ -376,6 +380,7 @@ function replyIn(toast: HTMLElement, message: Message, conversation: Conversatio
       // Answering it is having read it, as ✓ Seen does (demo recording, 30 Nov: after a banner reply the
       // conversation kept its unread count, its tab stayed bold and its thread said "1 new").
       markRead(conversation.id);
+      markAnsweredRead(conversation.id, message);
       // Sent: the banner says so for a moment and goes; the reply is in its conversation.
       toast.classList.add("answer-toast-leaving");
       form.replaceChildren(h("div", "answer-toast-note", `Sent to ${conversationTitle(conversation)} ✓`));

@@ -115,6 +115,16 @@ export function markThreadRead(conversationId: string, root: number, seq: number
   localStorage.setItem(READ_KEY, JSON.stringify(marks));
 }
 
+/**
+ * Answering `message` (from its banner) is having read its thread up to it: its thread's bar stops saying "1 new"
+ * (three-projects recording, 30 Nov). The root comes from the loaded page, else the message it quotes.
+ */
+export function markAnsweredRead(conversationId: string, message: Message): void {
+  const messages = state.caches.get(conversationId)?.messages;
+  const root = (messages ? threadsOf(messages).rootOf.get(message.seq) : undefined) ?? message.quote?.seq ?? message.seq;
+  markThreadRead(conversationId, root, message.seq);
+}
+
 /** The message a new one in the open thread answers: the thread's newest (so the chain goes on). */
 export function threadTail(conversationId: string): Message | undefined {
   const root = openThread();

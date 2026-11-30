@@ -565,7 +565,7 @@ async function send(file: File, duration: number, view: View, chosen: Chosen): P
     // A voice reply to a message answers it: its banner goes and its conversation counts as read, as for a typed reply
     // in the banner (toast.ts; Ümit #19819: in the demos Maya answers banners by voice).
     if (chosen.reply && view.kind === "conversation") {
-      document.dispatchEvent(new CustomEvent("agent-hub:voice-reply-sent", { detail: { conversationId: view.id } }));
+      document.dispatchEvent(new CustomEvent("agent-hub:voice-reply-sent", { detail: { conversationId: view.id, message: chosen.reply } }));
     }
     if (said === undefined) {
       // Said in the person's terms, not as a connection error: the message did go out (Ümit #12058).
