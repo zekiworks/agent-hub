@@ -80,7 +80,7 @@ conversation.
   "Unknown message".
 - **Parent:** a project or group DM may sit under a project (`parent_id`; null for a root). The
   hierarchy is flat: only root projects are parents, and a project with something under it stays a root. Members set
-  it (`op=parent`, "Under project" in the ⋯ menu, `POST /api/conversations/:id/parent`).
+  it (`op=parent`, "Part of a project" in the gear's settings, `POST /api/conversations/:id/parent`).
 - **Colour:** each root project has its own colour, its hue a golden-angle step (137.5°) per root in the order they
   were made, so every root differs and keeps its colour; whatever is under it wears the same colour. The website shows
   it as a band left of the sidebar entry and on the title.
@@ -137,7 +137,11 @@ A website setting, off by default, per browser (Settings → Messages → Thread
 - **In the room:** the chain's first message (its root) shows "↳ 3 replies · 1 new · last @logic 17:10"; the replies
   are not listed in the room.
 - **Opening:** a click on the bar, or Enter on it, opens the chain in the main pane at `#/c/<room>/t/<root>`, under a
-  breadcrumb "‹ #room › Thread of @x: …". The breadcrumb or Esc goes back, to the place the room was left at.
+  breadcrumb "‹ Back to #room › <title, or Thread of @x: …> · 3 replies · All threads". "‹ Back to #room" or Esc goes
+  back, to the place the room was left at; › or "All threads" opens the thread list.
+- **The thread list:** "Threads" in the conversation's Menu ▾ lists its titled threads, most recently active first,
+  with a box that searches their titles and messages. Choosing one opens the thread (loading earlier messages back to
+  its first one when needed); with threads off, its first message in the room.
 - **Writing in an open thread:** the message answers the thread's newest one, so the chain goes on; ↩ on any message
   in it still answers that one.
 - **New replies:** counted per thread in this browser from when it was first seen; opening the thread reads them.
