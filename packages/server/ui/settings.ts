@@ -9,7 +9,7 @@ import { h } from "./html";
 import { state } from "./state";
 import { setSuggestionsOn, suggestionBox, suggestionsOn } from "./suggest";
 import { autoSendMs, chosenMicrophone, microphones, setAutoSendMs, setChosenMicrophone } from "./voice";
-import { NOTIFY_BUTTON_HIDDEN_KEY, renderNotifyButton } from "./notify";
+import { NOTIFY_BUTTON_SHOWN_KEY, renderNotifyButton } from "./notify";
 import { pushState, testPush, turnPushOff, turnPushOn, type PushState } from "./push";
 import { setThreadsOn, threadsOn } from "./threads";
 import { hooks } from "./hooks";
@@ -166,13 +166,13 @@ function notificationsSetting(): HTMLElement {
     buttons.replaceChildren(...(state === "off" ? [on] : state === "on" ? [test, " · ", off] : state === "denied" ? [again] : []));
     renderNotifyButton();
   };
-  // The "🔔 Enable notifications" invitation in the top bar, shown until turned on; it can be taken away here.
+  // The "🔔 Enable notifications" button in the top bar: off unless asked for here (Ümit #19652).
   const inviteBox = h("input");
   inviteBox.type = "checkbox";
-  inviteBox.checked = localStorage.getItem(NOTIFY_BUTTON_HIDDEN_KEY) !== "1";
+  inviteBox.checked = localStorage.getItem(NOTIFY_BUTTON_SHOWN_KEY) === "1";
   inviteBox.addEventListener("change", () => {
-    if (inviteBox.checked) localStorage.removeItem(NOTIFY_BUTTON_HIDDEN_KEY);
-    else localStorage.setItem(NOTIFY_BUTTON_HIDDEN_KEY, "1");
+    if (inviteBox.checked) localStorage.setItem(NOTIFY_BUTTON_SHOWN_KEY, "1");
+    else localStorage.removeItem(NOTIFY_BUTTON_SHOWN_KEY);
     renderNotifyButton();
   });
   const invite = h("label", "settings-check");

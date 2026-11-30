@@ -16,8 +16,12 @@ function notifyState(): NotifyState {
   return Notification.permission;
 }
 
-/** The person took the 🔔 button out of the top bar (Settings → Notifications on this device), in this browser. */
-export const NOTIFY_BUTTON_HIDDEN_KEY = "agent-bus.notifyButtonHidden";
+/**
+ * The person asked for the 🔔 button in the top bar (Settings → Notifications on this device), in this browser. It is
+ * off unless asked for (Ümit #19652: "Enable notifications" kept sitting in her desktop app's top bar); Settings is
+ * where notifications are turned on.
+ */
+export const NOTIFY_BUTTON_SHOWN_KEY = "agent-bus.notifyButtonShown";
 
 /**
  * The 🔔 in the top bar only invites turning notifications on. "Blocked" and "unavailable" are not things to click in
@@ -27,7 +31,7 @@ export const NOTIFY_BUTTON_HIDDEN_KEY = "agent-bus.notifyButtonHidden";
 export function renderNotifyButton(): void {
   const s = notifyState();
   const btn = dom.notifyBtn;
-  const dismissed = localStorage.getItem(NOTIFY_BUTTON_HIDDEN_KEY) === "1";
+  const dismissed = localStorage.getItem(NOTIFY_BUTTON_SHOWN_KEY) !== "1";
   btn.hidden = dismissed || s !== "default";
   if (s === "default") {
     btn.textContent = "🔔 Enable notifications";

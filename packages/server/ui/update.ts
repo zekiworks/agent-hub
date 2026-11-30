@@ -11,8 +11,14 @@ let loaded: string | undefined;
 let waiting = false;
 let bar: HTMLElement | undefined;
 
+/**
+ * Nothing would be lost: no window open, no recording, and no one typing. Text in the message box is saved as a draft
+ * on every key, so a page left in the background reloads with it (Ümit #19652: her desktop app, open but not in use,
+ * never took the new website); only the page someone is typing in waits.
+ */
 function safeNow(): boolean {
-  return dom.input.value.trim() === "" && !document.querySelector("dialog[open]") && !recordingNow();
+  const typing = dom.input.value.trim() !== "" && document.hasFocus();
+  return !typing && !document.querySelector("dialog[open]") && !recordingNow();
 }
 
 function reloadIfSafe(): boolean {
