@@ -1121,7 +1121,7 @@ export class BusDatabase {
 
   /**
    * The thread message `seq` is in (Can #17615), by the website's rule (ui/threads.ts): the first message of its reply
-   * chain, once a person has replied in that chain or a person titled it (Ümit #19573: "New thread…" starts one with
+   * chain, once a person has replied in that chain or a person titled it (Ümit #19573: "New thread" starts one with
    * its first message); null when it is in none.
    */
   threadRootOf(seq: number): number | null {

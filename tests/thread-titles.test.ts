@@ -209,7 +209,7 @@ test("a conversation lists its titled threads with their replies, most recently 
   expect(await find("docs ship")).toEqual([]);
 });
 
-test("a person's title makes a thread at once, before any reply (New thread…; Ümit #19573)", async () => {
+test("a person's title makes a thread at once, before any reply (New thread; Ümit #19573)", async () => {
   const alpha = await agent("alpha");
   const first = await send({ from: "carol", to: `@${alpha.id}`, text: "plan the launch" });
   await alpha.next();

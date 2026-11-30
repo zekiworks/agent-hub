@@ -44,7 +44,7 @@ export interface Threads {
  * Reply chains of the loaded messages. A chain folds into a thread only once a person has replied in it (Can #14532:
  * the decision is the person's): an agent answering me stays in the room, where I see it; my reply to that answer
  * moves the whole chain into its own thread. A person titling the chain decides too: a titled first message is a
- * thread from the start (Ümit #19573, "New thread…"), so agents' answers to it go into it.
+ * thread from the start (Ümit #19573, "New thread"), so agents' answers to it go into it.
  */
 export function threadsOf(messages: readonly Message[]): Threads {
   const loaded = new Set(messages.map((m) => m.seq));

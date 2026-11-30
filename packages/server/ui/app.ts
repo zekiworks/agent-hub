@@ -181,14 +181,14 @@ window.addEventListener("hashchange", () => {
   applyView(parseHash());
 });
 
-// "Go to message #…" in Tools: open a message by its number.
+// "Go to message number" in Tools: open a message by its number.
 dom.gotoBtn.addEventListener("click", () => {
   const answer = prompt("Go to message number:");
   const seq = Number((answer ?? "").trim().replace(/^#/, ""));
   if (Number.isSafeInteger(seq) && seq > 0) void showMessage(seq);
 });
 
-// "Report a problem…" in Tools: goes to the agent that maintains this Hub (Ümit #17141).
+// "Report a problem" in Tools: goes to the agent that maintains this Hub (Ümit #17141).
 dom.reportBtn.addEventListener("click", () => void reportProblem());
 
 /** Opens the conversation of message `seq` (loading earlier pages as needed), scrolls to it and flashes it. */
