@@ -2347,7 +2347,7 @@ button:disabled {
 }
 
 /* ⋯, the conversation's menu (convmenu.ts; Can #20107: a large ⋯ right of 🔍, in place of the "Menu ▾" pill beside the
-   name). On the desktop a gap after the gear, and the gear, 🔍 and ⋯ 100 px left of the pin. */
+   name). On the desktop the gear, pin, 🔍 and ⋯ sit the same 8 px apart (Can #20142), 100 px left of the Workspace tab. */
 .conv-bar .conv-more-btn {
   padding: 0 0 6px;
   font-size: 30px;
@@ -2368,8 +2368,9 @@ button:disabled {
 }
 
 @media (min-width: 641px) {
+  /* The gear ends the name's block, where the bar's own gap does not reach. */
   .conv-bar .checklist-btn {
-    margin-left: 16px;
+    margin-left: 8px;
   }
 
   .conv-bar .conv-more-btn {
