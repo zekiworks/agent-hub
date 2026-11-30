@@ -294,29 +294,18 @@ button:disabled {
   }
 }
 
-/* What is pinned here (pins.ts; Ümit #10722, codex-ui #10756, Can #11463): a plain drawn pin, outlined when nothing
- * is pinned, filled with a count when something is; no pill, no words (they are in its label). */
-.checklist-btn {
-  flex: none;
-  order: 10;
+/* What is pinned here (pins.ts; Ümit #10722, codex-ui #10756, Can #11463, #20134): a pin like the header's other icons
+ * (the same box and size, outlined), between the gear and 🔍, with a count when something is pinned. */
+.icon-btn.checklist-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 3px;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: 6px;
-  color: var(--muted);
+  width: auto;
+  min-width: 40px;
+  padding: 0 8px;
   font-size: 13px;
   white-space: nowrap;
-}
-
-.checklist-btn:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.checklist-btn.pinned {
-  color: var(--text);
 }
 
 /* Icons (icons.ts, Lucide; Can #11800, codex-ui #11801): outline, 2 px stroke, in the text colour of their button;
@@ -351,13 +340,9 @@ button:disabled {
   place-items: center;
 }
 
-/* Outlined when nothing is pinned, filled when something is (codex-ui #10756: the shape says it, not only the colour). */
+/* Outlined always, like the other header icons (Can #20134); the count says something is pinned. */
 .pin-icon path {
   fill: none;
-}
-
-.checklist-btn.pinned .pin-icon .pin-head {
-  fill: currentColor;
 }
 
 .pin-note {
@@ -2371,7 +2356,7 @@ button:disabled {
 }
 
 @media (min-width: 641px) {
-  .conv-bar .conv-search-btn {
+  .conv-bar .checklist-btn {
     margin-left: 16px;
   }
 
