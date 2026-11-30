@@ -239,14 +239,14 @@ button:disabled {
 
 #pane-btn {
   position: absolute;
-  top: 0;
+  top: 5px; /* a little air under the bar's top (Can #20138) */
   bottom: -1px;
   left: calc(20px + min(var(--column), 100% - 40px) - 34px);
   z-index: 6;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
   width: 34px;
   padding: 0;
   border: 0;
@@ -277,7 +277,7 @@ button:disabled {
 .ws-tab-arrow {
   writing-mode: horizontal-tb;
   transform: rotate(180deg);
-  font-size: 10px;
+  font-size: 9px;
   line-height: 1;
 }
 
@@ -291,8 +291,8 @@ button:disabled {
 }
 
 .ws-tab-label {
-  font-size: 11px;
-  letter-spacing: 0.03em;
+  font-size: 10px;
+  letter-spacing: 0.02em;
   line-height: 1;
 }
 
