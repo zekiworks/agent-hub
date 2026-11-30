@@ -332,10 +332,20 @@ async function start(target?: { view: View; chosen: Chosen }): Promise<void> {
     const mimeType = MIME_TYPES.find((t) => MediaRecorder.isTypeSupported(t));
     const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
     const audio = new AudioContext();
-    void audio.resume().catch(() => undefined);
     const analyser = audio.createAnalyser();
     analyser.fftSize = 1024;
-    audio.createMediaStreamSource(stream).connect(analyser);
+    // The microphone joins the meter only once its audio runs: in Safari a source made while the audio was still
+    // suspended stayed silent, so Ümit's iPhone said "Wait…" and then "no sound from the microphone yet" over
+    // recordings that had her voice (#19594, #19601, #19602).
+    const meter = (): void => {
+      try {
+        if (audio.state !== "closed") audio.createMediaStreamSource(stream).connect(analyser);
+      } catch {
+        // Closed meanwhile (the recording ended first): nothing to measure.
+      }
+    };
+    if (audio.state === "running") meter();
+    else void audio.resume().then(meter, meter);
     rec = {
       recorder,
       stream,
