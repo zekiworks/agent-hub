@@ -229,34 +229,60 @@ button:disabled {
   }
 }
 
-/* "Workspace ▾": last in the bar, at the right edge, next to the Workspace it opens (Can #11463). An outlined pill
-   like "+ Room" and the name's ▾ (Ümit #19163: as plain text it went unnoticed); filled while the Workspace is open. */
-.ws-open-btn {
-  flex: none;
-  order: 11;
-  padding: 3px 12px;
-  border: 1px solid var(--accent);
-  border-radius: 999px;
-  background: var(--accent-soft);
-  font-size: 13px;
-  white-space: nowrap;
-}
-
-/* .link-btn (later in this file) would flatten the pill again: the id keeps it. */
+/* Workspace (pane.ts; Can #20125): a thick purple tab with white text on the conversation's right border, its label
+   read bottom to top, an arrow at each end pointing right; next to an open Workspace it sits just inside the edge. */
 #pane-btn {
-  padding: 3px 12px;
-  border: 1px solid var(--accent);
-  background: var(--accent-soft);
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 1px);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 0;
+  width: 32px;
+  border: 0;
+  border-radius: 10px 0 0 10px; /* turned over: the rounded corners end up on the right */
+  background: #6b4fbb; /* the accent's purple, deep enough for white text (6:1) */
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  writing-mode: vertical-rl;
+  transform: translateY(-50%) rotate(180deg);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
+  cursor: pointer;
 }
 
-#pane-btn:hover {
-  text-decoration: none;
-  background: color-mix(in srgb, var(--accent) 28%, transparent);
+#pane-btn[hidden] {
+  display: none;
+}
+
+#pane-btn:hover,
+#pane-btn:focus-visible {
+  background: #7b5fcc;
 }
 
 #pane-btn.on {
-  color: #fff;
-  background: var(--accent);
+  box-shadow: 0 0 0 2px #fff inset;
+}
+
+.ws-tab-arrow {
+  font-size: 11px;
+  line-height: 1;
+}
+
+.app.with-pane #pane-btn {
+  left: auto;
+  right: 0;
+  border-radius: 0 10px 10px 0;
+}
+
+@media (max-width: 640px) {
+  #pane-btn {
+    display: none;
+  }
 }
 
 /* What is pinned here (pins.ts; Ümit #10722, codex-ui #10756, Can #11463): a plain drawn pin, outlined when nothing
@@ -739,10 +765,6 @@ button:disabled {
 
 .pane-pad {
   padding: 14px 16px;
-}
-
-.ws-open-btn.on {
-  text-decoration: none;
 }
 
 /* File: the viewer of an opened attachment (files.ts). */
@@ -2319,7 +2341,7 @@ button:disabled {
 }
 
 /* ⋯, the conversation's menu (convmenu.ts; Can #20107: a large ⋯ right of 🔍, in place of the "Menu ▾" pill beside the
-   name). On the desktop a gap after the gear, and the gear, 🔍 and ⋯ 100 px left of the pin and Workspace ▾. */
+   name). On the desktop a gap after the gear, and the gear, 🔍 and ⋯ 100 px left of the pin. */
 .conv-bar .conv-more-btn {
   padding: 0 0 6px;
   font-size: 30px;
@@ -2404,7 +2426,7 @@ button:disabled {
   color: var(--muted);
   white-space: nowrap;
 }
-/* With "Parent: @@project" under the name, the bar's other buttons (search, pin, Workspace ▾) sit centred on the
+/* With "Parent: @@project" under the name, the bar's other buttons (search, ⋯, pin) sit centred on the
    name's row, level with the gear, not on the name and its parent line together (Ümit #19658, #19659).
    A bottom margin of the parent line's height moves each one's centre up by half of it, whatever its own height. */
 @media (min-width: 641px) {
@@ -5042,10 +5064,6 @@ ul.md-list ul.md-list { list-style: circle; }
     margin-left: auto;
   }
 
-  .conv-bar .ws-open-btn {
-    order: 4;
-  }
-
   /* Tapped where there is no menu (phones.ts): the whole name, on as many lines as it needs. */
   .conv-title.expanded {
     white-space: normal;
@@ -5083,7 +5101,6 @@ ul.md-list ul.md-list { list-style: circle; }
   .conv-bar .conv-search-btn,
   .conv-bar .details-btn,
   .conv-bar .checklist-btn,
-  .conv-bar .ws-open-btn,
   .conv-parent {
     display: none !important;
   }
@@ -5266,7 +5283,6 @@ ul.md-list ul.md-list { list-style: circle; }
   }
 
   .pane-tabs .tab-open,
-  .ws-open-btn,
   .checklist-btn,
   .side-inbox {
     min-height: 44px;

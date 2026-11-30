@@ -478,10 +478,16 @@ dom.paneBtn.addEventListener("click", (event) => {
     });
     menu.append(close);
   }
-  const r = dom.paneBtn.getBoundingClientRect();
-  menu.style.top = `${Math.round(r.bottom + 4)}px`;
-  menu.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - 220)))}px`;
+  // Beside the Workspace tab on the conversation's right edge (Can #20125): to its right, where the arrows point and the
+  // Workspace opens, else to its left; its top level with the tab's, kept on screen. (A phone, with no tab, gets it at
+  // the top left, from ⋯ → Workspace.)
   document.body.append(menu);
+  const r = dom.paneBtn.getBoundingClientRect();
+  const w = menu.offsetWidth;
+  const h2 = menu.offsetHeight;
+  const left = r.right + 6 + w <= innerWidth - 8 ? r.right + 6 : r.left - 6 - w;
+  menu.style.left = `${Math.round(Math.max(8, left))}px`;
+  menu.style.top = `${Math.round(Math.max(8, Math.min(r.top, innerHeight - h2 - 8)))}px`;
 });
 document.addEventListener("click", closeMenu);
 

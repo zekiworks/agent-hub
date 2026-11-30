@@ -10,7 +10,7 @@ shown?(visible) }`. The Workspace ("like a desktop") holds tabs, one per thing o
 named by what and whose: "Live · @webapp", "Checklist · #launch", "Your inbox". The sigil says what kind of thing it is.
 
 - **Entity extensions** (`scope` "entity", the default: Live, Home, Checklist, File, Shared, an agent's own page)
-  open from the conversation's "Workspace ▾" menu, which lists only those whose `applies` is true for it, or
+  open from the conversation's Workspace menu (the purple Workspace tab on its right edge; on a phone ⋯ → Workspace), which lists only those whose `applies` is true for it, or
   from their own buttons (the 📌 opens Pinned or the Checklist). Choosing one opens only that one.
 - **Global extensions** (`scope` "global": your Inbox, GPUs) open from their top-bar button (✉, a launcher) or the
   rows at the top of the left list. Their button is lit while their tab is shown and, pressed again, gives back

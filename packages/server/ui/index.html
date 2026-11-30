@@ -175,14 +175,13 @@
           <button id="back-btn" type="button" class="back-btn" title="Conversations">←<span id="back-badge" class="badge" hidden></span></button>
           <!-- The name, and the gear beside it opening the settings of a room, project or group: members and adding people
                first (Ümit #12287, #12288). Then 🔍, then ⋯, the conversation's menu (Can #20107; the name opens it too),
-               then the pin, then Workspace at the right edge. -->
+               then the pin. Workspace is a tab on the conversation's right edge (below, in #chat). -->
           <h1 class="conv-title-wrap"><button id="conv-menu-btn" type="button" class="conv-name-btn no-menu" aria-haspopup="menu" aria-expanded="false"><span id="conv-title" class="conv-title"></span></button><button id="conv-settings-btn" type="button" class="icon-btn conv-settings-btn" title="People, agents and room settings" aria-label="People, agents and room settings" hidden><span data-icon="settings"></span></button><!-- "Parent: @@project", a link, where it is under one (render.ts; Can #11791). --><span id="conv-parent" class="conv-parent" hidden></span></h1>
           <!-- 🔍 searches this conversation, threads included (search.ts; Ümit #14829, #14830). -->
           <button id="conv-search-btn" type="button" class="icon-btn conv-search-btn" title="Search in this conversation" aria-label="Search in this conversation"><span data-icon="search"></span></button>
           <button id="conv-more-btn" type="button" class="icon-btn conv-more-btn" title="Threads, pins, top tabs and more" aria-label="Conversation menu" aria-haspopup="menu" aria-expanded="false" hidden>⋯</button>
           <!-- What is pinned here (pins.ts): a drawn pin, filled with a count when something is pinned. -->
           <button id="checklist-btn" type="button" class="link-btn checklist-btn" aria-pressed="false" hidden><svg class="pin-icon icon" viewBox="0 0 24 24" aria-hidden="true"><path class="pin-needle" d="M12 17v5" /><path class="pin-head" d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></svg><span id="checklist-count" class="checklist-count"></span></button>
-          <button id="pane-btn" type="button" class="link-btn ws-open-btn" title="Open this conversation's tools in the Workspace on the right" aria-haspopup="menu" aria-pressed="false" hidden>Workspace ▾</button>
           <button id="details-btn" type="button" class="icon-btn details-btn" title="Members and details" aria-pressed="false">ⓘ</button>
           <!-- Phones: the same centred handle folds and unfolds the tabs and room controls (phones.ts; Ümit #15936). -->
           <button id="fold-btn" type="button" class="fold-btn" aria-expanded="true" title="Hide the tabs and room controls" aria-label="Hide controls"></button>
@@ -200,6 +199,10 @@
       <div id="chat" class="chat">
       <!-- The conversation's own right edge (column.ts; Can #14526): drag to widen it past 80 characters, Workspace or not. -->
       <div id="chat-resize" class="chat-resize" role="separator" aria-orientation="vertical" aria-label="Conversation width" tabindex="0" title="Drag, or ← / → with the keyboard, to widen or narrow the conversation; double-click for the usual width"></div>
+      <!-- Workspace (pane.ts; Can #20125): a thick purple tab on the conversation's right border, read bottom to top, an
+           arrow at each end pointing right, where the Workspace opens. ◀ is drawn upright in vertical text and the
+           tab is turned over, so it points right. Phones reach the Workspace from ⋯ instead. -->
+      <button id="pane-btn" type="button" class="ws-tab" title="Open this conversation's tools in the Workspace on the right" aria-label="Workspace" aria-haspopup="menu" aria-pressed="false" hidden><span class="ws-tab-arrow" aria-hidden="true">◀</span><span class="ws-tab-label">Workspace</span><span class="ws-tab-arrow" aria-hidden="true">◀</span></button>
       <!-- An open thread's way back to its room (threads.ts, render.ts; Can #14203). -->
       <nav id="thread-crumb" class="thread-crumb" aria-label="Thread" hidden></nav>
       <div id="message-scroll" class="message-scroll">
