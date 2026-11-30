@@ -2388,8 +2388,9 @@ button:disabled {
   }
 }
 
-/* The menu unfolds downward from ⋯, as a message's ⋯ row does (Can #20107). */
-.name-menu {
+/* The menu unfolds downward from ⋯, as a message's ⋯ row does (Can #20107); the Workspace's from its tab (Can #20163). */
+.name-menu,
+.ws-menu {
   animation: name-menu-unfold 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
@@ -2405,7 +2406,8 @@ button:disabled {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .name-menu {
+  .name-menu,
+  .ws-menu {
     animation: none;
   }
 }
