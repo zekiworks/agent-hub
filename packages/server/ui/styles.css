@@ -1572,7 +1572,8 @@ button:disabled {
   color: var(--sidebar-muted);
 }
 
-/* A heading that folds its section (sidebar.ts: Agents): looks like the heading text. */
+/* A heading that folds its section (sidebar.ts: Agents, People, Projects, Groups): its title is the control, with the
+   pointer over it (Can #20167). */
 .side-toggle {
   display: inline-flex;
   align-items: center;
@@ -1587,38 +1588,64 @@ button:disabled {
   cursor: pointer;
 }
 
-/* "hide ▴" / "show ▾" beside a foldable heading's name: a small filled button in the accent colour, so the heading reads
-   as something to tap (Ümit #14029: the outlined word alone didn't). */
-.side-toggle-hint {
-  margin-left: 6px;
-  padding: 2px 10px;
-  border: 1px solid var(--accent);
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0;
-  text-transform: none;
+/* A section's title, white on purple like the Workspace tab (Can #20167): just the word; the heading's row stays as it
+   is. A folded section's title is a shade lighter. */
+.side-title {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #6b4fbb;
+  color: #fff;
   line-height: 18px;
 }
 
-.side-toggle:hover .side-toggle-hint {
-  background: color-mix(in srgb, var(--accent) 28%, transparent);
+.side-toggle:hover .side-title,
+.side-toggle:focus-visible .side-title {
+  background: #7b5fcc;
 }
 
-.side-toggle:hover {
+.side-section.folded .side-title {
+  background: #8a76c4;
+}
+
+/* Offline agents too (sidebar.ts): a crossed-out cloud beside AGENTS (Can #20167), filled while they are shown. */
+.offline-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--sidebar-active);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sidebar-muted);
+  cursor: pointer;
+}
+
+.offline-toggle .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.offline-toggle:hover {
+  background: var(--sidebar-hover);
   color: var(--sidebar-text);
 }
 
+.offline-toggle.on {
+  border-color: #6b4fbb;
+  background: #6b4fbb;
+  color: #fff;
+}
+
 #agent-list[hidden],
-.unread-toggle[hidden] {
+.unread-toggle[hidden],
+.offline-toggle[hidden] {
   display: none;
 }
 
-/* A folded section (sidebar.ts; codex-ui #11405): its heading, with "show", and + button only. */
+/* A folded section (sidebar.ts; codex-ui #11405): its heading and + button only. */
 .side-section.folded > :not(.side-heading),
-.side-section.folded .unread-toggle {
+.side-section.folded .offline-toggle {
   display: none;
 }
 
@@ -2114,8 +2141,8 @@ button:disabled {
   letter-spacing: 0;
 }
 
-/* + Room, + Project, + Group look like the "show ▾" pill beside AGENTS (Ümit #18850, #18852: small purple text that
-   did nothing visible when tapped): an outlined pill that lights up while pressed; on a phone, larger to read and hit. */
+/* + Room, + Project, + Group (Ümit #18850, #18852: small purple text that did nothing visible when tapped): an outlined
+   pill that lights up while pressed; on a phone, larger to read and hit. */
 #new-room-btn,
 #new-project-btn,
 #new-group-btn {

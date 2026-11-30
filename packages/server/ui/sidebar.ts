@@ -527,15 +527,12 @@ function renderFilterNote(hidden: Conversation[]): void {
 }
 
 /**
- * A section's fold: one control, the heading's name with the action in a word beside it, "Agents [hide]" / "Agents
- * [show]" (Ümit #11839, #11852: a bare arrow did not say a tap hides the list; Can #11980: an arrow, the word and a
- * "Show …" row as well were three of the same).
+ * A section's fold: its title is the one control, white on purple like the Workspace tab, a click hides or shows the
+ * list under it (Can #20167: the "hide ▴" / "show ▾" pill beside it went).
  */
 function renderFold(section: HTMLElement, toggle: HTMLButtonElement, label: string, folded: boolean): void {
   section.classList.toggle("folded", folded);
-  // An arrow inside the word's own button, which looks pressable (Ümit #14029: "hide"/"show" alone didn't read as
-  // something to tap); still one control, not an arrow and a word apart (Can #11980).
-  toggle.replaceChildren(label, h("span", "side-toggle-hint", folded ? "show ▾" : "hide ▴"));
+  toggle.replaceChildren(h("span", "side-title", label));
   toggle.setAttribute("aria-expanded", folded ? "false" : "true");
   toggle.title = folded ? `Show the ${label.toLowerCase()}` : `Hide the ${label.toLowerCase()}`;
 }

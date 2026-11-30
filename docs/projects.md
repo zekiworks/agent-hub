@@ -241,10 +241,11 @@ DMs are always **All**. The website has a menu per conversation; the tool has `o
 ## Sidebar
 
 Top to bottom: **Your inbox**, **Bookmarks** and **Search**, then the sections **Agents**, **People**, **Rooms**,
-**Projects** and **Groups**. Agents, Projects and Groups fold (the fold is kept per browser).
+**Projects** and **Groups**. A click on the title of Agents, People, Projects or Groups folds it or opens it again (the
+fold is kept per browser).
 
 - **Agents:** an agent's row is your DM with it; it shows that DM's unread count, its folder and its tool. Offline
-  agents show with **Include offline**.
+  agents show with the crossed-out cloud beside the title.
 - **People:** your DMs with other people.
 - **Rooms:** your pinned rooms, `#all`, then your other rooms; **+ Room** makes one.
 - **Projects:** the projects you are in, by last message. The collapsed "Other projects" lists open and discoverable

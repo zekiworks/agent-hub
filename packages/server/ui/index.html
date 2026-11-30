@@ -106,13 +106,14 @@
       <button id="search-row" type="button" class="side-inbox" aria-pressed="false" hidden><span data-icon="search"></span> Search</button>
       <!-- Only unread, for the whole list (Ümit #19155: under Projects it read as a projects filter, yet hid her rooms too). -->
       <div class="side-unread-row"><button id="unread-btn" type="button" class="unread-toggle" aria-pressed="false">Only unread</button></div>
-      <!-- Agents at the top (Can #11454), then People, Rooms, Mentions, Projects and Groups; Agents, Projects and Groups fold. -->
+      <!-- Agents at the top (Can #11454), then People, Rooms, Mentions, Projects and Groups. Each title is white on
+           purple, like the Workspace tab; Agents, People, Projects and Groups fold by a click on their title (Can #20167). -->
       <section class="side-section">
         <div class="side-heading">
-          <button id="agents-toggle" type="button" class="side-toggle" aria-expanded="true" title="Fold or unfold the agent list">▾ Agents</button>
+          <button id="agents-toggle" type="button" class="side-toggle" aria-expanded="true" title="Hide the agents"><span class="side-title">Agents</span></button>
           <span id="agent-count" class="side-count"></span>
           <span class="side-heading-actions">
-            <button id="offline-btn" type="button" class="unread-toggle" aria-pressed="false">Include offline</button>
+            <button id="offline-btn" type="button" class="offline-toggle" aria-pressed="false" aria-label="Include offline agents"><span data-icon="cloud-off"></span></button>
           </span>
         </div>
         <ul id="agent-list" class="side-list"></ul>
@@ -121,13 +122,13 @@
            Folds like Agents (Ümit #19178). -->
       <section id="people-section" class="side-section" hidden>
         <div class="side-heading">
-          <button id="people-toggle" type="button" class="side-toggle" aria-expanded="true" title="Fold or unfold the people">▾ People</button>
+          <button id="people-toggle" type="button" class="side-toggle" aria-expanded="true" title="Hide the people"><span class="side-title">People</span></button>
         </div>
         <ul id="people-list" class="side-list"></ul>
       </section>
       <section class="side-section">
         <div class="side-heading">
-          <span>Rooms</span>
+          <span class="side-title">Rooms</span>
           <span class="side-heading-actions">
             <button id="new-room-btn" type="button" class="link-btn" title="Open a room: a name, the people and agents in it, and a first message">+ Room</button>
           </span>
@@ -138,14 +139,14 @@
       </section>
       <section id="mention-section" class="side-section" hidden>
         <div class="side-heading" title="Unread messages for you directly: they mention you, or a conversation of just you and one other. Each also stays in its own list.">
-          <span>Mentions</span>
+          <span class="side-title">Mentions</span>
           <span id="mention-count" class="side-count"></span>
         </div>
         <ul id="mention-list" class="side-list"></ul>
       </section>
       <section id="projects-section" class="side-section">
         <div class="side-heading">
-          <button id="projects-toggle" type="button" class="side-toggle" aria-expanded="true" title="Fold or unfold the projects">▾ Projects</button>
+          <button id="projects-toggle" type="button" class="side-toggle" aria-expanded="true" title="Hide the projects"><span class="side-title">Projects</span></button>
           <span class="side-heading-actions">
             <button id="new-project-btn" type="button" class="link-btn" title="Start a project: a named conversation others can join">+ Project</button>
           </span>
@@ -157,7 +158,7 @@
       </section>
       <section id="groups-section" class="side-section">
         <div class="side-heading">
-          <button id="groups-toggle" type="button" class="side-toggle" aria-expanded="true" title="Fold or unfold the groups">▾ Groups</button>
+          <button id="groups-toggle" type="button" class="side-toggle" aria-expanded="true" title="Hide the groups"><span class="side-title">Groups</span></button>
           <span class="side-heading-actions">
             <button id="new-group-btn" type="button" class="link-btn" title="Start a group DM with several participants">+ Group</button>
           </span>
