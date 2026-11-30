@@ -9,6 +9,8 @@ import { errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { conversationTitle } from "./state";
+import { threadHash } from "./routing";
+import { threadsOn } from "./threads";
 
 export function showThreads(conv: Conversation): void {
   const dialog = h("dialog", "dialog threads-dialog");
@@ -56,9 +58,12 @@ export function showThreads(conv: Conversation): void {
         b.type = "button";
         const replies = t.replies === 1 ? "1 reply" : `${t.replies} replies`;
         b.append(h("span", "threads-title", t.title), h("span", "threads-meta", `#${t.seq} · ${replies} · ${relativeTime(t.lastAt)}`));
+        // With threads on, the thread itself (Opus review S17: it only flashed the first message in the room, so the
+        // thread was a second click away); with threads off, the first message in the room.
         b.addEventListener("click", () => {
           dialog.close();
-          void hooks.showMessage(t.seq);
+          if (threadsOn()) location.hash = threadHash(conv.id, t.seq);
+          else void hooks.showMessage(t.seq);
         });
         return b;
       })
