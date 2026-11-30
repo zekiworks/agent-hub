@@ -11,6 +11,23 @@ let loaded: string | undefined;
 let waiting = false;
 let bar: HTMLElement | undefined;
 
+/** Set just before a reload to a new website, so the reloaded page says it was updated (Ümit #19657: nothing at the top said so). */
+const UPDATED_KEY = "agent-bus.justUpdated";
+const UPDATED_NOTE_MS = 6000;
+
+function reloadToNew(): void {
+  sessionStorage.setItem(UPDATED_KEY, "1");
+  location.reload();
+}
+
+if (sessionStorage.getItem(UPDATED_KEY) === "1") {
+  sessionStorage.removeItem(UPDATED_KEY);
+  const note = h("div", "update-bar update-done", "Agent Hub updated itself to the newest version");
+  note.setAttribute("role", "status");
+  document.body.append(note);
+  setTimeout(() => note.remove(), UPDATED_NOTE_MS);
+}
+
 /**
  * Nothing would be lost: no window open, no recording, and no one typing. Text in the message box is saved as a draft
  * on every key, so a page left in the background reloads with it (Ümit #19652: her desktop app, open but not in use,
@@ -23,12 +40,12 @@ function safeNow(): boolean {
 
 function reloadIfSafe(): boolean {
   if (document.visibilityState === "visible" && !safeNow()) return false;
-  location.reload();
+  reloadToNew();
   return true;
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (waiting && document.visibilityState === "visible" && safeNow()) location.reload();
+  if (waiting && document.visibilityState === "visible" && safeNow()) reloadToNew();
 });
 
 /** The website version in a state response: the first is the page's own; another one reloads the page. */
@@ -44,6 +61,6 @@ export function noteUiVersion(version: string | undefined): void {
   bar = h("button", "update-bar", "Agent Hub was updated · Reload");
   bar.setAttribute("type", "button");
   bar.title = "Reload to the new version (what you are writing is kept as a draft)";
-  bar.addEventListener("click", () => location.reload());
+  bar.addEventListener("click", reloadToNew);
   document.body.append(bar);
 }

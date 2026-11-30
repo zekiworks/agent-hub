@@ -450,12 +450,26 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     });
   }
   // Visible row: Copy, Mark read/seen, Reply. In More, Forward is first and Task occupies Forward's old position
-  // immediately above voice reply (Can #16356).
+  // immediately above voice reply (Can #16356). Each there has its name beside its icon (Ümit #19661, #19662: ☆ and 📌
+  // looked like two ways to do one thing; ☆ is for you alone, 📌 for everyone in the conversation).
   const extra = h("div", "msg-actions-extra");
   const extraColumn = h("div", "msg-actions-extra-column");
-  const extraButtons = [forward, speak, bookmark, pin, ownTask, voiceReply, changes[0], changes[1]];
-  for (const button of extraButtons) {
-    if (button) extraColumn.append(button);
+  const pinned = pin?.getAttribute("aria-pressed") === "true";
+  const bookmarked = bookmark?.getAttribute("aria-pressed") === "true";
+  const extraButtons: Array<[HTMLButtonElement | undefined, string]> = [
+    [forward, "Forward"],
+    [speak, "Read aloud"],
+    [bookmark, bookmarked ? "Bookmarked, for you" : "Bookmark, for you"],
+    [pin, pinned ? "Unpin" : "Pin for everyone here"],
+    [ownTask, "Task for me"],
+    [voiceReply, "Voice reply"],
+    [changes[0], "Edit"],
+    [changes[1], "Delete"],
+  ];
+  for (const [button, name] of extraButtons) {
+    if (!button) continue;
+    button.append(h("span", "msg-extra-label", name));
+    extraColumn.append(button);
   }
   extra.append(extraColumn);
   const overflow = h("button", "msg-action-btn msg-overflow-btn", "⋯");

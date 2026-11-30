@@ -199,7 +199,8 @@ function openNameMenu(): void {
   // Start a thread on purpose (Ümit #19506, #19573); with threads off it would only be a message in the room.
   if (threadsOn()) item("New thread…", () => newThread(conv));
   if (!dom.checklistBtn.hidden) item("Pinned messages and checklist", () => dom.checklistBtn.click());
-  if (!dom.paneBtn.hidden) item("Open conversation tools", () => dom.paneBtn.click());
+  // Named as the desktop's "Workspace ▾" button (Ümit #19660: on the phone she looked for Workspace and the pin).
+  if (!dom.paneBtn.hidden) item("Workspace", () => dom.paneBtn.click());
   // Moving a tab is by dragging it (desktop); the menu's "Move this tab left / right" read as broken on a phone and
   // went (Ümit #19176).
   if (isTab(conv.id)) {

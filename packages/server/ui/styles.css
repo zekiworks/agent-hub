@@ -2381,8 +2381,17 @@ button:disabled {
   grid-column: 1 / -1;
   font-size: 13px;
   font-weight: 400;
+  line-height: 18px;
   color: var(--muted);
   white-space: nowrap;
+}
+/* With "Parent: @@project" under the name, the bar's other buttons (search, pin, Workspace ▾) sit centred on the
+   name's row, level with Menu ▾ and the gear, not on the name and its parent line together (Ümit #19658, #19659).
+   A bottom margin of the parent line's height moves each one's centre up by half of it, whatever its own height. */
+@media (min-width: 641px) {
+  .conv-bar:has(> .conv-title-wrap .conv-parent:not([hidden])) > :not(.conv-title-wrap) {
+    margin-bottom: 18px;
+  }
 }
 .conv-parent[hidden] {
   display: none;
@@ -2794,7 +2803,7 @@ button:disabled {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: stretch;
   gap: 4px;
   overflow: hidden;
 }
@@ -2810,15 +2819,24 @@ button:disabled {
 .msg-actions-extra .msg-action-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: auto;
+  padding-right: 12px;
 }
 @media (prefers-reduced-motion: reduce) {
   .msg-actions-extra {
     transition: none;
   }
 }
+/* Names beside the icons in ⋯ only (render.ts; Ümit #19661); the visible row stays icons. */
 .msg-extra-label {
   display: none;
+}
+.msg-actions-extra .msg-extra-label {
+  display: inline;
+  font-size: 13px;
+  white-space: nowrap;
 }
 
 /* Threads (threads.ts; Can #14203): a root's bar in the room, and the way back above an open thread. The bar is a
