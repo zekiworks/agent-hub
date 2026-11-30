@@ -2288,20 +2288,28 @@ button:disabled {
   gap: 6px 8px;
 }
 
-/* The name, and on rooms and projects the button that opens their menu (convmenu.ts): "#name ▾". */
+/* The name, and on rooms and projects the button that opens their menu (convmenu.ts): "#name Menu ▾", then the gear.
+   Menu ▾ and the gear keep one place whatever the name's length (Ümit #19577 on the phone, #19643 on the desktop):
+   the name takes the free width and wraps onto a second line when long, rather than pushing them along; a room's
+   "Parent: @@project" is its own line under the name. */
 .conv-title-wrap {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   margin: 0;
+  display: grid;
+  /* The gear's column is kept where a conversation has none (#all, DMs), so Menu ▾ stays in the same place there. */
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
   font-size: 18px;
   font-weight: 650;
 }
 
 /* Space between the name, "Menu ▾" and the gear (Ümit #19573: the three sat too close to tell apart). */
 .conv-name-btn {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 14px;
+  min-width: 0;
   max-width: 100%;
   margin-left: -6px;
   padding: 2px 6px;
@@ -2314,7 +2322,7 @@ button:disabled {
   cursor: pointer;
 }
 
-.conv-name-btn:hover,
+/* The whole width is the button; only the pill lights up on hover, so the empty stretch does not read as a button. */
 .conv-name-btn:focus-visible {
   background: var(--hover);
 }
@@ -2323,6 +2331,7 @@ button:disabled {
    the gear it must read as a second thing): an outlined pill "Menu ▾" like "show ▾" beside AGENTS (Ümit #18852). */
 .conv-name-caret {
   flex: none;
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2369,7 +2378,7 @@ button:disabled {
 
 /* "Parent: @@reading" beside the name (render.ts; Can #11791): quiet, its own size, the project a link. */
 .conv-parent {
-  margin-left: 10px;
+  grid-column: 1 / -1;
   font-size: 13px;
   font-weight: 400;
   color: var(--muted);
@@ -2393,8 +2402,14 @@ button:disabled {
 }
 
 .conv-title {
+  flex: 1 1 auto;
   min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   overflow-wrap: anywhere;
+  line-height: 1.2;
 }
 
 .conv-subtitle {
@@ -4946,36 +4961,15 @@ ul.md-list ul.md-list { list-style: circle; }
     min-height: 36px;
   }
 
-  /* Menu ▾ and the gear keep one place at the right end, whatever the name's length; the name takes the rest of the
-     row and wraps onto a second line when long, rather than pushing them along (Ümit #19577). */
+  /* The name, Menu ▾ and the gear are laid out as on the desktop (.conv-title-wrap above); here a bit smaller, with a
+     thumb-sized button. */
   .conv-title-wrap {
     order: 1;
-    flex: 1 1 0;
-    min-width: 0;
-    display: flex;
-    align-items: center;
     font-size: 17px;
   }
 
   .conv-name-btn {
-    flex: 1 1 auto;
-    min-width: 0;
     min-height: 44px;
-  }
-
-  .conv-title {
-    flex: 1 1 auto;
-    min-width: 0;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-    overflow-wrap: anywhere;
-    line-height: 1.2;
-  }
-
-  .conv-name-caret {
-    margin-left: auto;
   }
 
   .conv-bar .details-btn {
