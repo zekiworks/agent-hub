@@ -69,6 +69,16 @@ export async function microphones(): Promise<MediaDeviceInfo[]> {
  * on it until the next press. The browser's microphone dot shows for that minute; then it is closed.
  */
 const KEEP_OPEN_MS = 60_000;
+/**
+ * Not in Safari or on an iPhone or iPad (every browser there is Safari's engine): after it came in, Ümit's iPhone gave
+ * recordings with no sound now and then (#19582, #19583, #19593, #19594), where a freshly opened microphone had worked
+ * for weeks. There each recording opens the microphone afresh, as before.
+ */
+const KEEP_OPEN = !(
+  /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ||
+  (/Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|Edg\//.test(navigator.userAgent))
+);
 /** Below this a recording holds no sound at all (an empty file's header is a few bytes; a second of speech, thousands). */
 const EMPTY_RECORDING_BYTES = 1000;
 let warm: { stream: MediaStream; wanted: string; timer: ReturnType<typeof setTimeout> } | undefined;
@@ -81,6 +91,10 @@ function closeWarm(): void {
 }
 
 function keepWarm(stream: MediaStream): void {
+  if (!KEEP_OPEN) {
+    for (const track of stream.getTracks()) track.stop();
+    return;
+  }
   if (warm && warm.stream !== stream) closeWarm();
   if (warm) clearTimeout(warm.timer);
   warm = { stream, wanted: chosenMicrophone(), timer: setTimeout(closeWarm, KEEP_OPEN_MS) };

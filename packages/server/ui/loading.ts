@@ -30,6 +30,37 @@ export async function loadState(): Promise<void> {
   noteUiVersion(res.uiVersion);
 }
 
+/**
+ * When the newest message this page knows of was written (live or loaded). After a pause (a phone stops a background
+ * page, the screenshot editor, another app) the page reloads what it missed without going through `receive`, so the
+ * answers to me in that gap got no banner (Ümit #19579: toolbench's reply came while she was away from the page).
+ * `resync` keeps this time and `missedBanners` shows them.
+ */
+let knownAt = 0;
+export function knownUntil(): number {
+  return knownAt;
+}
+function noteKnown(messages: readonly Message[]): void {
+  for (const m of messages) if (m.createdAt > knownAt) knownAt = m.createdAt;
+}
+
+/** At most this many banners for what came while the page was away; more would bury the screen. */
+const MISSED_BANNERS = 5;
+
+/**
+ * Banners for the answers to me in a freshly loaded page of `conv` that came after `after` (a time from `knownUntil`)
+ * and are not on screen; `shown` counts across conversations, toward MISSED_BANNERS.
+ */
+export function missedBanners(conv: Conversation, messages: readonly Message[], after: number, shown: { n: number }): void {
+  if (after <= 0) return;
+  messages.forEach((m, i) => {
+    if (shown.n >= MISSED_BANNERS || m.createdAt <= after || m.from === state.me || viewingNow(conv.id)) return;
+    if (!answersMe(m, conv, messages[i - 1])) return;
+    shown.n += 1;
+    showAnswer(m, conv);
+  });
+}
+
 export async function loadMessages(conversationId: string): Promise<void> {
   if (state.loading.has(conversationId)) return;
   state.loading.set(conversationId, []);
@@ -44,6 +75,7 @@ export async function loadMessages(conversationId: string): Promise<void> {
       hasEarlier: res.messages.length >= PAGE_SIZE,
     });
     sharedFilesLoaded(conversationId, res.messages);
+    noteKnown(res.messages);
     if (isCurrent(conversationId)) {
       renderMessages();
       scrollToBottom();
@@ -117,6 +149,7 @@ dom.loadEarlierBtn.addEventListener("click", () => void loadEarlier());
 /** Records a message (from the viewer socket or a POST response). */
 export function receive(message: Message, conversation: Conversation): void {
   state.conversations.set(conversation.id, conversation);
+  noteKnown([message]);
   const cache = state.caches.get(conversation.id);
   const pending = state.loading.get(conversation.id);
   const known = (cache?.messages ?? pending ?? []).some((m) => m.seq === message.seq);

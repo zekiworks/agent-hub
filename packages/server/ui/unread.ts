@@ -60,9 +60,10 @@ let refreshGeneration = 0;
 
 /**
  * Recomputes unread counts from the read markers (on boot, reconnect and profile switch). Conversations
- * without a marker count from the first visit; on the very first visit everything existing is read.
+ * without a marker count from the first visit; on the very first visit everything existing is read. `onPage` sees each
+ * conversation's freshly loaded newest page (a reconnect shows banners from it for what came while the page was away).
  */
-export async function refreshUnread(): Promise<void> {
+export async function refreshUnread(onPage?: (conv: Conversation, messages: readonly Message[]) => void): Promise<void> {
   if (!state.me) return;
   const generation = ++refreshGeneration;
   const firstVisit = state.readAt["*"];
@@ -81,6 +82,7 @@ export async function refreshUnread(): Promise<void> {
           `/api/conversations/${encodeURIComponent(conv.id)}/messages?limit=${PAGE_SIZE}`
         );
         const fresh = res.messages.filter((m) => m.createdAt > since(conv) && m.from !== state.me);
+        onPage?.(conv, res.messages);
         return {
           conv,
           unread: fresh.length,

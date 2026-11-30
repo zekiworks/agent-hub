@@ -13,7 +13,7 @@ import "./group";
 import { hooks } from "./hooks";
 import { setIcon } from "./icons";
 import { applyActivity, syncWatch } from "./live";
-import { loadEarlierUntil, loadMessages, loadState, receive } from "./loading";
+import { knownUntil, loadEarlierUntil, loadMessages, loadState, missedBanners, receive } from "./loading";
 import { loadAgentRequests } from "./machines";
 import { closeMention, updateMention } from "./mentions";
 import { setDetails, setPhoneList, wasOnPhoneList } from "./phones";
@@ -312,8 +312,9 @@ function handleFrame(frame: ViewerServerFrame): void {
   }
 }
 
-/** After a reconnect: refresh state and drop message caches (they may have gaps). */
+/** After a reconnect: refresh state and drop message caches (they may have gaps); banners for what came meanwhile. */
 async function resync(): Promise<void> {
+  const after = knownUntil();
   await loadAuth().catch(() => undefined);
   void loadAgentRequests();
   try {
@@ -324,7 +325,9 @@ async function resync(): Promise<void> {
   }
   state.caches.clear();
   applyView(state.view);
-  await refreshUnread();
+  // Answers to me that came while the page was stopped or offline get their banners now (Ümit #19579).
+  const shown = { n: 0 };
+  await refreshUnread((conv, messages) => missedBanners(conv, messages, after, shown));
 }
 
 // ---- Boot ----
