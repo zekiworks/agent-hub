@@ -229,28 +229,25 @@ button:disabled {
   }
 }
 
-/* Workspace (pane.ts; Can #20125): a thick purple tab with white text on the conversation's right border, its label
-   read bottom to top, an arrow at each end pointing right; next to an open Workspace it sits just inside the edge. */
+/* Workspace (pane.ts; Can #20125, #20129): a thick purple tab with white text, an arrow at each end pointing right,
+   at the header bar's right end, on the line of the conversation's right border. */
 #pane-btn {
-  position: absolute;
-  top: 50%;
-  left: calc(100% + 1px);
-  z-index: 6;
-  display: flex;
+  flex: none;
+  order: 11; /* after the pin (order 10), at the bar's end */
+  margin-left: auto;
+  display: inline-flex;
   align-items: center;
   gap: 10px;
-  padding: 14px 0;
-  width: 32px;
+  height: 36px;
+  padding: 0 14px;
   border: 0;
-  border-radius: 10px 0 0 10px; /* turned over: the rounded corners end up on the right */
+  border-radius: 8px;
   background: #6b4fbb; /* the accent's purple, deep enough for white text (6:1) */
   color: #fff;
   font: inherit;
   font-size: 15px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  writing-mode: vertical-rl;
-  transform: translateY(-50%) rotate(180deg);
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
   cursor: pointer;
 }
@@ -269,14 +266,8 @@ button:disabled {
 }
 
 .ws-tab-arrow {
-  font-size: 11px;
+  font-size: 10px;
   line-height: 1;
-}
-
-.app.with-pane #pane-btn {
-  left: auto;
-  right: 0;
-  border-radius: 0 10px 10px 0;
 }
 
 @media (max-width: 640px) {
