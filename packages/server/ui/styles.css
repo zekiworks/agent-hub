@@ -2330,8 +2330,10 @@ button:disabled {
   font-weight: 650;
 }
 
-/* The name as a button (it opens the conversation's menu too, convmenu.ts). */
+/* The name as a button (it opens the conversation's menu too, convmenu.ts), only as wide as the name: the empty
+   stretch beside it is plain header, not a way into the menu (Can #20146). */
 .conv-name-btn {
+  justify-self: start;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -2348,7 +2350,6 @@ button:disabled {
   cursor: pointer;
 }
 
-/* The whole width is the button; only the pill lights up on hover, so the empty stretch does not read as a button. */
 .conv-name-btn:focus-visible {
   background: var(--hover);
 }
