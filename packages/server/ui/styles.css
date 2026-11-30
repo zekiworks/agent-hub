@@ -2793,7 +2793,7 @@ button:disabled {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  align-items: stretch;
+  align-items: flex-end;
   gap: 4px;
   overflow: hidden;
 }
@@ -2809,24 +2809,15 @@ button:disabled {
 .msg-actions-extra .msg-action-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  width: auto;
-  padding-right: 12px;
+  justify-content: center;
 }
 @media (prefers-reduced-motion: reduce) {
   .msg-actions-extra {
     transition: none;
   }
 }
-/* Names beside the icons in ⋯ only (render.ts; Ümit #19661); the visible row stays icons. */
 .msg-extra-label {
   display: none;
-}
-.msg-actions-extra .msg-extra-label {
-  display: inline;
-  font-size: 13px;
-  white-space: nowrap;
 }
 
 /* Threads (threads.ts; Can #14203): a root's bar in the room, and the way back above an open thread. The bar is a
