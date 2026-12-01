@@ -101,10 +101,10 @@ function readMarks(): Record<string, Record<string, number>> {
  * opened, those that came after threads were turned on. Drawing its bar marks nothing read (codex-ui #14246: the first
  * reply that made a thread showed "0 new").
  */
-export function newReplies(conversationId: string, root: number, replies: readonly Message[]): number {
+export function newReplies(conversationId: string, root: number, replies: readonly Message[]): Message[] {
   const seen = readMarks()[conversationId]?.[root];
   const since = seen === undefined ? threadsSince() : 0;
-  return replies.filter((m) => m.from !== state.me && (seen === undefined ? m.createdAt > since : m.seq > seen)).length;
+  return replies.filter((m) => m.from !== state.me && (seen === undefined ? m.createdAt > since : m.seq > seen));
 }
 
 export function markThreadRead(conversationId: string, root: number, seq: number): void {

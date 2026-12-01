@@ -2969,6 +2969,22 @@ button:disabled {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 34%, transparent);
 }
+/* A thread with unread replies that mention me (render.ts; Can #20744): a thick white-yellow border, and the sidebar's
+   two red dots after its title. */
+.thread-bar.thread-bar-mention,
+.thread-bar.thread-bar-mention:hover,
+.thread-bar.thread-bar-mention:focus-visible {
+  border: 3px solid #fff3a3;
+  padding: 5px 14px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25);
+}
+.thread-mention-dots {
+  align-self: center;
+  margin-left: -4px;
+}
+.thread-mention-dots .attention-dot {
+  box-shadow: none;
+}
 .thread-count {
   font-weight: 600;
 }

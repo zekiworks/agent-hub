@@ -286,7 +286,8 @@ export function appendMessage(message: Message): boolean {
 
 /**
  * A thread root's bar in the room: its title when it has one (Can #17615), how many replies, how many new, who wrote
- * last; a click or Enter opens it.
+ * last; a click or Enter opens it. A thread with unread replies that mention me gets a thick white-yellow border and
+ * the sidebar's two red dots after its title (Can #20744).
  */
 function threadBar(li: HTMLElement, conversationId: string, root: Message, threads: Threads): void {
   li.querySelector(":scope > .thread-bar")?.remove();
@@ -294,17 +295,28 @@ function threadBar(li: HTMLElement, conversationId: string, root: Message, threa
   const title = root.threadTitle;
   // A thread started with "New thread…" has its bar before anyone answers, so it shows in the room (Ümit #19573).
   if (replies.length === 0 && !title) return;
-  const fresh = newReplies(conversationId, root.seq, replies);
+  const unseen = newReplies(conversationId, root.seq, replies);
+  const fresh = unseen.length;
+  const forMe = unseen.filter((m) => mentionsMe(m.text)).length;
   const last = replies.at(-1);
-  const bar = h("button", fresh > 0 ? "thread-bar thread-bar-new" : "thread-bar");
+  const bar = h("button", `thread-bar${fresh > 0 ? " thread-bar-new" : ""}${forMe > 0 ? " thread-bar-mention" : ""}`);
   bar.type = "button";
   const count = replies.length === 0 ? "no replies yet" : `${replies.length} ${replies.length === 1 ? "reply" : "replies"}`;
+  const dots: HTMLElement[] = [];
+  if (forMe > 0) {
+    const pair = h("span", "attention-dots thread-mention-dots");
+    pair.append(h("span", "attention-dot"), h("span", "attention-dot"));
+    pair.title = forMe === 1 ? "A new reply here mentions you" : `${forMe} new replies here mention you`;
+    dots.push(pair);
+  }
   bar.append(
-    ...(title ? [h("span", "thread-count", `↳ ${title}`), h("span", "thread-last", count)] : [h("span", "thread-count", `↳ ${count}`)]),
+    ...(title
+      ? [h("span", "thread-count", `↳ ${title}`), ...dots, h("span", "thread-last", count)]
+      : [h("span", "thread-count", `↳ ${count}`), ...dots]),
     ...(fresh > 0 ? [h("span", "thread-new", `${fresh} new`)] : []),
     ...(last ? [h("span", "thread-last", `last @${last.from} ${timeFormat.format(last.createdAt)}`)] : [])
   );
-  const what = `${title ? ` "${title}"` : ""}: ${count}${fresh > 0 ? `, ${fresh} new` : ""}`;
+  const what = `${title ? ` "${title}"` : ""}: ${count}${fresh > 0 ? `, ${fresh} new` : ""}${forMe > 0 ? `, ${forMe} mentioning you` : ""}`;
   bar.title = `Open the thread${what}`;
   bar.setAttribute("aria-label", `Open the thread of #${root.seq}${what}`);
   bar.addEventListener("click", (event) => {
