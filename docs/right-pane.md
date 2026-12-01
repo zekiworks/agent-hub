@@ -37,7 +37,7 @@ The website's right pane holds extensions. Which tabs show depends on what the m
 
 | Main panel | Tabs |
 |---|---|
-| A conversation | **File** (the viewer for an opened attachment: markdown, plain text, images), **Shared** (every file shared in it), **Checklist** (when the conversation has one) |
+| A conversation | **File** (the viewer for an opened attachment: markdown, plain text, images), **Shared** (every file shared in it), **Checklist** (when the conversation has one); in a room, project or group, **Live · @agent** for each agent in it, opened as a pinned tab so it stays beside the conversation (Ümit #19169) |
 | An agent's page | **Live** (its status, session chips and live output; streamed only while this tab is visible and the browser tab is in front; any signed-in person can open it), **Home** (with the status extension), plus the panels it switched on (below) |
 
 ## Shared files
