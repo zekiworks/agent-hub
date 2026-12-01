@@ -1,4 +1,4 @@
-// `agent-hub up`: after a reboot, brings this machine's agents back in tmux, the way Can did it by hand: ask the bus
+// `agent-bus up`: after a reboot, brings this machine's agents back in tmux, the way Can did it by hand: ask the bus
 // which agents ran here, then for each one a window in its folder that resumes its last session (`omp -c`, `pi -c`,
 // `codex resume --last`).
 // Each window is a login shell with the command typed in, so the shell stays when the command exits.
@@ -95,8 +95,8 @@ export async function runUp(opts: UpOptions): Promise<number> {
     state = (await res.json()) as StateResponse;
   } catch (error) {
     console.error(
-      `agent-hub up: the Hub at ${opts.url} is not reachable (${error instanceof Error ? error.message : String(error)}). ` +
-        "Is it running? systemctl --user status agent-hub (the installer's unit; a unit made by hand may have another name)"
+      `agent-bus up: the Hub at ${opts.url} is not reachable (${error instanceof Error ? error.message : String(error)}). ` +
+        "Is it running? systemctl --user status agent-bus"
     );
     return 1;
   }
@@ -115,7 +115,7 @@ export async function runUp(opts: UpOptions): Promise<number> {
       ? tmux(["new-window", "-d", "-P", "-F", "#{window_id}", "-t", `${opts.session}:`, "-n", s.id, "-c", s.path])
       : tmux(["new-session", "-d", "-P", "-F", "#{window_id}", "-s", opts.session, "-n", s.id, "-c", s.path]);
     if (!res.ok) {
-      console.error(`agent-hub up: tmux could not open a window for ${s.id}: ${res.out}`);
+      console.error(`agent-bus up: tmux could not open a window for ${s.id}: ${res.out}`);
       return 1;
     }
     created = true;

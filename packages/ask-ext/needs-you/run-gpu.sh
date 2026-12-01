@@ -10,18 +10,13 @@ set -Eeuo pipefail
 
 STEP=${1:?usage: run-gpu.sh train|eval PHRASING}
 HERE=$(cd "$(dirname "$0")" && pwd)
-# The Hub's folder, as hubHome() (packages/protocol/src/home.ts): ~/.agent-bus wherever it exists, else ~/.agent-hub.
-HUB_HOME=$HOME/.agent-bus
-[[ -e $HUB_HOME ]] || HUB_HOME=$HOME/.agent-hub
-# agent-bus: the command's name before 1.0.1, still installed where agent-hub is not.
-AGENT_HUB=$(command -v agent-hub || command -v agent-bus || echo agent-hub)
-OUT=$HUB_HOME/finetune/needs-you
-PY=$HUB_HOME/ask-eval/glide-venv/bin/python
-LLAMA=$HUB_HOME/ask-eval/llama.cpp-cuda
+OUT=$HOME/.agent-bus/finetune/needs-you
+PY=$HOME/.agent-bus/ask-eval/glide-venv/bin/python
+LLAMA=$HOME/.agent-bus/ask-eval/llama.cpp-cuda
 BOOKING=r_9e07e06d2fab
 UNITS=(agent-bus-complete-model.service agent-bus-ask-model.service)
 LOG=$OUT/run-gpu.log
-export PYTHONPATH=$HUB_HOME/finetune/d1/pylib # torchvision for d1's own code, kept out of the shared venv
+export PYTHONPATH=$HOME/.agent-bus/finetune/d1/pylib # torchvision for d1's own code, kept out of the shared venv
 
 exec > >(tee -a "$LOG") 2>&1
 log() { echo "$(date '+%F %T') run-gpu $STEP: $*"; }
@@ -32,7 +27,7 @@ finish() {
   local rc=$?
   trap - EXIT
   [[ -n $TEST_PID ]] && kill "$TEST_PID" 2>/dev/null && wait "$TEST_PID" 2>/dev/null || true
-  pkill -f -- "llama-server -m $OUT/" || true # the server under agent-hub run's wrapper
+  pkill -f -- "llama-server -m $OUT/" || true # the server under agent-bus run's wrapper
   systemctl --user start "${UNITS[@]}" || log "systemctl start failed"
   local start=$SECONDS port
   for port in 9962 9963; do
@@ -60,9 +55,9 @@ systemctl --user stop "${UNITS[@]}"
 log "stopped ${UNITS[*]}"
 
 if [[ $STEP == train ]]; then
-  "$AGENT_HUB" run "$BOOKING" -- "$PY" "$HERE/train.py" --data "$OUT/data" --out "$OUT/final" --epochs 2 --max-gib 8.5
+  agent-bus run "$BOOKING" -- "$PY" "$HERE/train.py" --data "$OUT/data" --out "$OUT/final" --epochs 2 --max-gib 8.5
 else
-  "$AGENT_HUB" run "$BOOKING" -- "$LLAMA/build/bin/llama-server" -m "$OUT/d1-2B-needs-you-BF16.gguf" --host 127.0.0.1 --port 9973 \
+  agent-bus run "$BOOKING" -- "$LLAMA/build/bin/llama-server" -m "$OUT/d1-2B-needs-you-BF16.gguf" --host 127.0.0.1 --port 9973 \
     -ngl 99 -b 8192 -ub 8192 -c 8192 --no-webui >"$OUT/test-server.log" 2>&1 &
   TEST_PID=$!
   start=$SECONDS

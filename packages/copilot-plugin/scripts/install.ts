@@ -1,4 +1,4 @@
-// Installs the message-bus extension for GitHub Copilot (`agent-hub install copilot`): a self-contained Copilot CLI
+// Installs the message-bus extension for GitHub Copilot (`agent-bus install copilot`): a self-contained Copilot CLI
 // extension in the user's extensions directory ($COPILOT_HOME/extensions, default ~/.copilot/extensions), so every
 // Copilot CLI and Copilot app session joins the bus. No repository files are touched, no link back to this checkout.
 //
@@ -30,7 +30,7 @@ export async function install(opts: InstallOptions): Promise<void> {
   writeJson(manifestOf(target), { name: NAME, version, private: true, type: "module" });
   writeJson(path.join(target, "config.json"), { busUrl });
   await Bun.write(path.join(target, "extension.mjs"),
-    '// agent-hub install copilot: the message-bus Copilot extension.\nimport "./dist/extension.mjs";\n');
+    '// agent-bus install copilot: the message-bus Copilot extension.\nimport "./dist/extension.mjs";\n');
   writeMetadata(target, "copilot", "Copilot CLI extension: Copilot CLI and Copilot app sessions join the LAN's Agent Hub.");
   console.log(`Built ${target} (Hub ${busUrl}).`);
   if (target === path.resolve(defaultDir())) {
@@ -52,6 +52,6 @@ export function status(opts: InstallOptions): InstallStatus {
   const notes: string[] = [];
   if (installed && !existsSync(path.join(target, "dist", "extension.mjs"))) notes.push("extension bundle is missing; install again");
   if (installed && target !== path.resolve(defaultDir())) notes.push("custom directory: Copilot does not load it");
-  if (existsSync(target) && !installed) notes.push("not written by agent-hub; not touching it");
+  if (existsSync(target) && !installed) notes.push("not written by agent-bus; not touching it");
   return { installed, where: target, busUrl: configBusUrl(path.join(target, "config.json")), notes };
 }

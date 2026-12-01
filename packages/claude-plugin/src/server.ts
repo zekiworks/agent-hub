@@ -2,7 +2,6 @@
 // `message-bus` tool, declares the `claude/channel` capability (bus messages start turns through it), and listens for
 // the plugin's hooks on a socket named after the `claude` process, which the hooks (also its children) find the same way.
 import * as path from "node:path";
-import { hubEnv } from "../../protocol/src/home";
 import { serveHookSocket, type HookSocket } from "../../client/src/hook-socket";
 import { McpToolServer, serveStdio, textResult, writeStdout, type McpToolResult } from "../../client/src/mcp";
 import { pluginBusUrl, pluginLog, realFolder } from "../../client/src/runtime";
@@ -25,7 +24,7 @@ function notJoining(folder: string): string | undefined {
   if (isScratchFolder(folder)) return "started in the temp directory";
   // `claude -p` and the Agent SDK: one-shot runs, which would take (and ack) the folder agent's messages.
   const entry = process.env.CLAUDE_CODE_ENTRYPOINT ?? "";
-  if (entry.startsWith("sdk") && hubEnv("JOIN_NONINTERACTIVE") !== "1") return "not an interactive session (claude -p or the SDK)";
+  if (entry.startsWith("sdk") && process.env.AGENT_BUS_JOIN_NONINTERACTIVE !== "1") return "not an interactive session (claude -p or the SDK)";
   return undefined;
 }
 

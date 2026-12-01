@@ -2,7 +2,7 @@
 // showed it just before; its sender picks every agent they would have been fine to ask, "none", or "can't judge".
 //
 //   bun packages/ask-ext/eval/label-server.ts [--port 7840]
-//   agent-hub serve … --ext asklabel=http://127.0.0.1:7840     (a Workspace page)
+//   agent-bus serve … --ext asklabel=http://127.0.0.1:7840     (a Workspace page)
 //
 // The bus's extension proxy forwards GET and HEAD only, under /ext/asklabel/<key>/, and does not pass redirects on;
 // its frame allows scripts but no forms. So: relative URLs only, saving is a GET (`save?item=m123&labels=a,b`,

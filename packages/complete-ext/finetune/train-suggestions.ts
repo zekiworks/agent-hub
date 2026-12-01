@@ -1,4 +1,4 @@
-// agent-hub train-suggestions (Ümit #13510, #13512, #13513): fine-tunes a hub's typing-suggestion model (LFM3 1.7B with
+// agent-bus train-suggestions (Ümit #13510, #13512, #13513): fine-tunes a hub's typing-suggestion model (LFM3 1.7B with
 // a LoRA) on its own messages, on its own machine, and puts the result at --model-out only if it suggests better than
 // the model there now.
 //
@@ -68,6 +68,12 @@ export interface TrainSuggestionsOptions {
   llamaCpp?: string;
   /** Caps training's GPU memory (an error rather than crowding others on a shared GPU). */
   maxGib?: number;
+  /** Spelling corrections for the training copy (spelling.py's file; Can #20842): the people's typos are not learned. */
+  corrections?: string;
+  /** Hand-checked spelling for the test messages, so the test does not score typos as right (Codex #21140). */
+  testCorrections?: string;
+  /** A JSON list of message numbers: only these are tested, and none of them is trained on. */
+  testOnly?: string;
 }
 
 /** The hub's humans: whose shared conversations it trains on unless --people names them. */
@@ -116,7 +122,7 @@ export function weeklySchedule(platform: NodeJS.Platform, systemd: boolean, comm
     const dir = path.join(env.XDG_CONFIG_HOME || path.join(env.HOME, ".config"), "systemd", "user");
     const service = [
       "[Unit]",
-      "Description=Agent Hub: weekly training of the typing-suggestion model on this hub's shared conversations (agent-hub train-suggestions; replaces its --model-out only when better, restarts nothing)",
+      "Description=Agent Hub: weekly training of the typing-suggestion model on this hub's shared conversations (agent-bus train-suggestions; replaces its --model-out only when better, restarts nothing)",
       "",
       "[Service]",
       "Type=oneshot",
@@ -239,8 +245,10 @@ export async function trainSuggestions(options: TrainSuggestionsOptions): Promis
     if (options.python) args.push("--python", path.resolve(options.python));
     args.push("--llama-cpp", path.resolve(llamaCppDir!));
     if (options.maxGib !== undefined) args.push("--max-gib", String(options.maxGib));
-    // agent-bus: the command's name before 1.0.1, still installed where agent-hub is not.
-    const agentBus = Bun.which("agent-hub") ?? Bun.which("agent-bus");
+    for (const [flag, file] of [["--corrections", options.corrections], ["--test-corrections", options.testCorrections], ["--test-only", options.testOnly]] as const) {
+      if (file) args.push(flag, path.resolve(file));
+    }
+    const agentBus = Bun.which("agent-bus");
     const command = agentBus ? [agentBus, ...args] : [process.execPath, "run", path.join(REPO, "packages", "cli", "src", "bin.ts"), ...args];
     const schedule = weeklySchedule(
       process.platform,
@@ -335,7 +343,10 @@ export async function trainSuggestions(options: TrainSuggestionsOptions): Promis
 
     const cutoff = new Date(Date.now() - options.testDays * 86_400_000).toISOString();
     say(`Exporting the conversations ${people.join(", ")} are all in, and #all (no DMs), up to ${cutoff}`);
-    await run(python, ["export.py", "--db", dbPath, "--people", people.join(","), "--cutoff", cutoff, "--out", path.join(work, "data")], path.join(work, "export.log"));
+    const exportArgs = ["export.py", "--db", dbPath, "--people", people.join(","), "--cutoff", cutoff, "--out", path.join(work, "data")];
+    if (options.corrections) exportArgs.push("--corrections", path.resolve(options.corrections));
+    if (options.testOnly) exportArgs.push("--exclude", path.resolve(options.testOnly));
+    await run(python, exportArgs, path.join(work, "export.log"));
     const stats = JSON.parse(readFileSync(path.join(work, "data", "stats.json"), "utf8")) as { messages: number; people_messages: number; conversations: number; tokens_train: number };
     say(`Exported ${stats.messages} messages (${stats.people_messages} of the people's) from ${stats.conversations} conversations, ${stats.tokens_train} tokens to train on`);
 
@@ -390,6 +401,8 @@ export async function trainSuggestions(options: TrainSuggestionsOptions): Promis
       }
       const results = path.join(work, "results");
       const evalArgs = ["run", "eval.ts", servers[0]!.url, servers[1]!.url, "--db", dbPath, "--people", people.join(","), "--cutoff", cutoff, "--out", results, "--samples", String(SAMPLES), "--labels", "current,candidate"];
+      if (options.testCorrections) evalArgs.push("--corrections", path.resolve(options.testCorrections));
+      if (options.testOnly) evalArgs.push("--only", path.resolve(options.testOnly));
       await run(process.execPath, evalArgs, path.join(work, "eval.log"));
     } finally {
       for (const server of servers) server.child.kill("SIGTERM");

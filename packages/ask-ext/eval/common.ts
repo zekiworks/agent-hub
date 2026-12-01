@@ -1,11 +1,11 @@
 // Shared bits of the "Ask @agent" comparison (Ümit #13030): where the private data lives and the shapes of its files.
-// Messages, labels and results stay on this machine under <hub home>/ask-eval, never in the repo.
+// Messages, labels and results stay on this machine under ~/.agent-bus/ask-eval, never in the repo.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { hubHome } from "../../protocol/src/home";
 import type { BoxRecipientBody } from "@agent-bus/protocol";
 
-export const EVAL_DIR = process.env.ASK_EVAL_DIR ?? join(hubHome(), "ask-eval");
+export const EVAL_DIR = process.env.ASK_EVAL_DIR ?? join(homedir(), ".agent-bus", "ask-eval");
 export const ITEMS_FILE = join(EVAL_DIR, "items.jsonl");
 export const LABELS_FILE = join(EVAL_DIR, "labels.jsonl");
 export const LABELS_EXPORT = join(EVAL_DIR, "labels.json");

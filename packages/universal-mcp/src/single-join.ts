@@ -6,9 +6,9 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, unlinkSync } from "node:fs";
 import * as net from "node:net";
+import * as os from "node:os";
 import * as path from "node:path";
 import { createInterface } from "node:readline";
-import { hubHome } from "../../protocol/src/home";
 
 /** A twin's MCP traffic as seen by the primary: lines from its client, and its socket closing. */
 export interface TwinGate {
@@ -45,7 +45,7 @@ const CONNECT_TIMEOUT_MS = 2_000;
 function socketPath(key: WindowKey): string {
   const hash = createHash("sha256").update(`${key.url}|${key.harness}|${key.folder}|${key.ppid}`).digest("hex").slice(0, 24);
   if (process.platform === "win32") return `\\\\.\\pipe\\agent-bus-join-${hash}`;
-  return path.join(hubHome(), "run", `join-${hash}.sock`);
+  return path.join(os.homedir(), ".agent-bus", "run", `join-${hash}.sock`);
 }
 
 function removeSocketFile(file: string): void {

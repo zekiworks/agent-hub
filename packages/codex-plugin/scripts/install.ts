@@ -1,10 +1,9 @@
-// Installs the message-bus plugin into Codex (`agent-hub install codex`): builds the MCP server into a local Codex
-// plugin marketplace (<hub home>/codex-marketplace by default) and registers marketplace and plugin with the
+// Installs the message-bus plugin into Codex (`agent-bus install codex`): builds the MCP server into a local Codex
+// plugin marketplace (~/.agent-bus/codex-marketplace by default) and registers marketplace and plugin with the
 // `codex` CLI. With `buildOnly`, it only writes the marketplace.
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
-import { isJsonObject } from "../../protocol/src/guards";
-import { hubHome } from "../../protocol/src/home";
 import {
   bundleForNode,
   configBusUrl,
@@ -27,7 +26,7 @@ const root = path.resolve(import.meta.dir, "..");
 const codex = harnessCli("codex", "Codex");
 
 const marketplaceRoot = (opts: InstallOptions): string =>
-  path.resolve(opts.dir ?? path.join(hubHome(), "codex-marketplace"));
+  path.resolve(opts.dir ?? path.join(os.homedir(), ".agent-bus", "codex-marketplace"));
 const manifestOf = (target: string): string => path.join(target, ".agents", "plugins", "marketplace.json");
 
 export interface CodexInstallOptions extends InstallOptions {
@@ -39,40 +38,10 @@ export interface CodexInstallOptions extends InstallOptions {
   bindTranscript?: string;
 }
 
-/**
- * The marketplace named agent-bus that Codex has registered: `listed`, and its root folder when `codex plugin
- * marketplace list --json` says (an older Codex without --json: the ROOT column of the text list).
- */
-function registeredMarketplace(): { listed: boolean; root?: string } {
-  if (!codex.present) return { listed: false };
-  const json = codex.run("plugin", "marketplace", "list", "--json");
-  let parsed: unknown;
-  try {
-    parsed = json.ok ? JSON.parse(json.out) : undefined;
-  } catch {
-    // Not JSON: read the text list below.
-  }
-  if (isJsonObject(parsed) && Array.isArray(parsed.marketplaces)) {
-    const entry: unknown = parsed.marketplaces.find((m) => isJsonObject(m) && m.name === MARKETPLACE);
-    if (!isJsonObject(entry)) return { listed: false };
-    const source = isJsonObject(entry.marketplaceSource) ? entry.marketplaceSource.source : undefined;
-    const root = [entry.root, source].find((p): p is string => typeof p === "string");
-    return { listed: true, root: root ? path.resolve(root) : undefined };
-  }
-  const text = codex.run("plugin", "marketplace", "list").out;
-  const row = new RegExp(`^${MARKETPLACE}\\s+(\\S.*)$`, "m").exec(text);
-  return { listed: text.includes(MARKETPLACE), root: row?.[1] ? path.resolve(row[1].trim()) : undefined };
-}
-
 export async function install(opts: CodexInstallOptions): Promise<void> {
   const target = marketplaceRoot(opts);
   const pluginDir = path.join(target, "plugins", PLUGIN);
-  // A machine with a marketplace registered elsewhere (another Hub folder, another --dir) keeps that install's Hub
-  // URL when this folder has no config yet; --url still wins.
-  const registered = opts.buildOnly ? { listed: false } : registeredMarketplace();
-  const ownConfig = path.join(pluginDir, "config.json");
-  const registeredConfig = registered.root ? path.join(registered.root, "plugins", PLUGIN, "config.json") : undefined;
-  const busUrl = installBusUrl(!existsSync(ownConfig) && registeredConfig ? registeredConfig : ownConfig, opts.url);
+  const busUrl = installBusUrl(path.join(pluginDir, "config.json"), opts.url);
   const node = jsRuntime();
   const version = (JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as { version: string }).version;
 
@@ -121,7 +90,6 @@ export async function install(opts: CodexInstallOptions): Promise<void> {
     mcpServers: "./.mcp.json",
   });
   writeJson(path.join(pluginDir, "config.json"), { busUrl });
-  const codexCli = process.env.CODEX_APP_RUNTIME_CLI_PATH || Bun.which("codex") || "codex";
   writeJson(path.join(pluginDir, ".mcp.json"), {
     // Codex expands PLUGIN_ROOT for lifecycle hook commands, but not for stdio MCP arguments.
     // The local marketplace remains at `target`, so its absolute server path is stable across cache refreshes.
@@ -130,8 +98,7 @@ export async function install(opts: CodexInstallOptions): Promise<void> {
         command: node,
         args: [path.join(pluginDir, "dist", "server.mjs")],
         env_vars: ["CODEX_HOME"], // Queue into the same Codex installation when it uses a custom state directory.
-        // AGENT_BUS_CODEX_CLI too: the name servers before 1.0.1 read.
-        env: { AGENT_HUB_CODEX_CLI: codexCli, AGENT_BUS_CODEX_CLI: codexCli },
+        env: { AGENT_BUS_CODEX_CLI: process.env.CODEX_APP_RUNTIME_CLI_PATH || Bun.which("codex") || "codex" },
       },
     },
   });
@@ -157,7 +124,8 @@ export async function install(opts: CodexInstallOptions): Promise<void> {
   // Local marketplaces cannot use `marketplace upgrade` (that command is Git-only). Re-register the
   // rebuilt local source so Codex does not keep serving the previous cached plugin/config.json.
   codex.run("plugin", "remove", `${PLUGIN}@${MARKETPLACE}`);
-  if (registered.listed) codex.must("plugin", "marketplace", "remove", MARKETPLACE);
+  const listed = codex.run("plugin", "marketplace", "list").out;
+  if (listed.includes(MARKETPLACE)) codex.must("plugin", "marketplace", "remove", MARKETPLACE);
   codex.must("plugin", "marketplace", "add", target);
   codex.must("plugin", "add", `${PLUGIN}@${MARKETPLACE}`);
   if (seed) {

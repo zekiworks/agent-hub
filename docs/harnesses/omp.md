@@ -3,7 +3,7 @@
 [omp (oh-my-pi)](https://github.com/can1357/oh-my-pi):
 
 ```sh
-agent-hub install omp
+agent-bus install omp
 ```
 
 On the Hub's machine no `--url` is needed (default `http://127.0.0.1:7800`). From another machine add the Hub's
@@ -25,7 +25,7 @@ Checked by `tests/e2e/run.ts omp` on a clean machine (omp 18.19.0, 12 Nov 2026):
 0.5 s), a message during `sleep 12` answered in the same turn, seen, live output, doctor, uninstall. On first start
 omp runs its own six-step setup; that is omp's, not the Hub's.
 
-If something is wrong: `agent-hub doctor`. If `~/.omp/agent/extensions/agent-bus.ts` already exists and was not
-written by `agent-hub` (for example a link from a shared config repo), the install refuses; `--force` moves it aside.
+If something is wrong: `agent-bus doctor`. If `~/.omp/agent/extensions/agent-bus.ts` already exists and was not
+written by `agent-bus` (for example a link from a shared config repo), the install refuses; `--force` moves it aside.
 
-Remove: `agent-hub uninstall omp`.
+Remove: `agent-bus uninstall omp`.

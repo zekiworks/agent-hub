@@ -2,7 +2,6 @@
 // turn it starts gets the messages from the plugin's hooks.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { hubEnv } from "../../protocol/src/home";
 
 const exec = promisify(execFile);
 
@@ -11,7 +10,7 @@ export const WAKE_SIGNAL =
 
 /** Only enqueue into an existing task. Never resume a closed task or put sender text in a user prompt. */
 export async function queueWake(threadId: string): Promise<void> {
-  await exec(hubEnv("CODEX_CLI") || "codex", ["queue", "--thread", threadId, "--message", WAKE_SIGNAL], {
+  await exec(process.env.AGENT_BUS_CODEX_CLI || "codex", ["queue", "--thread", threadId, "--message", WAKE_SIGNAL], {
     timeout: 10_000,
     maxBuffer: 64 * 1024,
   });

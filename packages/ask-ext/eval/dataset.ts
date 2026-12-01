@@ -3,7 +3,7 @@
 //
 //   bun packages/ask-ext/eval/dataset.ts [--db PATH] [--days 21] [--test 100] [--dev 60] [--seed 13030]
 //
-// Reads the live bus database read-only. Writes <hub home>/ask-eval/items.jsonl and items-summary.json.
+// Reads the live bus database read-only. Writes ~/.agent-bus/ask-eval/items.jsonl and items-summary.json.
 //
 // What cannot be reconstructed (the database keeps only the present):
 // - membership: the room's current members stand for its members then (an agent added later can be among `agents`);
@@ -14,12 +14,12 @@
 // Messages deleted after the message are put back (they were on screen then); earlier deletions stay out.
 import { Database } from "bun:sqlite";
 import { existsSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { hubHome } from "../../protocol/src/home";
 import { mentionedIds, type BoxRecipientBody, type ParticipantKind } from "@agent-bus/protocol";
 import { EVAL_DIR, ITEMS_FILE, MANIFEST_FILE, ensureEvalDir, flag, itemsSha256, writeJsonl, type Item, type Lang, type Manifest, type Split } from "./common";
 
-const DB_PATH = flag("db", join(hubHome(), "message-bus.sqlite")) as string;
+const DB_PATH = flag("db", join(homedir(), ".agent-bus", "message-bus.sqlite")) as string;
 const DAYS = Number(flag("days", "21"));
 const N_TEST = Number(flag("test", "100"));
 const N_DEV = Number(flag("dev", "60"));

@@ -27,7 +27,6 @@ import {
 } from "../../client/src/tool";
 import { runTaskTool, TASK_TOOL_DESCRIPTION, TASK_TOOL_NAME, taskToolInputSchema, type TaskToolParams } from "../../client/src/task-tool";
 import type { ReceiptEvent } from "../../protocol/src/types";
-import { hubEnv } from "../../protocol/src/home";
 
 export { TOOL_NAME, type MessageBusToolParams };
 
@@ -91,7 +90,7 @@ const JOIN_NOTICE_MS = 8000;
 function notJoining(ctx: MessageBusContext, projectPath: string): string | undefined {
   if (isScratchFolder(projectPath)) return "session started in the temp directory";
   // `pi -p` / `--mode json` runs (scripts, subagents) would take the folder agent's messages.
-  if ((ctx.mode === "print" || ctx.mode === "json") && hubEnv("JOIN_NONINTERACTIVE") !== "1") {
+  if ((ctx.mode === "print" || ctx.mode === "json") && process.env.AGENT_BUS_JOIN_NONINTERACTIVE !== "1") {
     return `non-interactive run (--mode ${ctx.mode})`;
   }
   return undefined;
@@ -166,7 +165,7 @@ export default function messageBus(pi: MessageBusApi): void {
     const notice = setTimeout(() => {
       if (connection !== conn || conn.connected || waitingForApproval) return;
       ctx.ui?.notify(
-        `message-bus: cannot reach the Hub at ${url} (still retrying). Check AGENT_HUB_URL and the network.`,
+        `message-bus: cannot reach the Hub at ${url} (still retrying). Check AGENT_BUS_URL and the network.`,
         "warning"
       );
     }, JOIN_NOTICE_MS);

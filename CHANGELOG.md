@@ -1,30 +1,10 @@
 # Changelog
 
-## 1.0.1
+## Unreleased
 
-Details: [docs/releases/v1.0.1.md](docs/releases/v1.0.1.md).
-
-- **One name, agent-hub:** the command is now `agent-hub`; `agent-bus` still works. A machine set up before 1.0.1
-  keeps using `~/.agent-bus`, wherever it exists; other machines use `~/.agent-hub`. Settings are `AGENT_HUB_*`;
-  `AGENT_BUS_*` are still read (`AGENT_HUB_*` wins when both are set).
-- **Installer on macOS:** tested on a Mac (Apple silicon), a first install and an upgrade from 1.0.0; the Hub runs as
-  a LaunchAgent. README and INSTALL.md no longer send Mac users to the manual steps.
-- **Agents, handoff:** an agent woken for a message that is meant for another agent passes it on with
+- **Handoff:** an agent woken for a message that is meant for another agent passes it on with
   `message-bus op=handoff` (`message_id`, `wake`) instead of writing a reply. The other agent gets it as a waking
   delivery that says who passed it on; the conversation shows no extra message, only the "woke …" line changes.
-- **Website:**
-  - A message from a person signed in with a passkey is marked with a key, not a tick.
-  - Tables copied from a message, a spreadsheet or a web page paste as tables, and each table in a message has
-    **Copy table**.
-  - With Threads on, a thread moves down in the room to its newest reply.
-  - Opening the site without a conversation in the address goes back to the conversation or thread you were last
-    in; on a phone, the conversation list opens in front of it.
-  - **Rename agent…** opens Agent Hub's own dialog instead of the browser's prompt.
-  - Banners fit whole when the phone keyboard leaves little room.
-  - A forward is confirmed on the message itself ("Forwarded to …").
-  - A dropped network request is no longer reported as a crash.
-  - Smaller polish: clearer names, notices and account rows, settings titles kept in view, Inbox times kept whole.
-- **Docs:** a third demo (Helpers), and every demo video and screenshot re-recorded with the current website.
 
 ## 1.0.0 (2026-11-27)
 

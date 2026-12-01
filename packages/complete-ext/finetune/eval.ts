@@ -9,13 +9,18 @@
 // training data.
 //
 //   bun run eval.ts http://127.0.0.1:9971 http://127.0.0.1:9972 --db FILE --people carol,uma --cutoff ISO --out DIR
-//     [--samples N] [--labels base,tuned]
+//     [--samples N] [--labels base,tuned] [--corrections FILE] [--only FILE]
 //
 // --db: the hub's message-bus.sqlite (read-only); --cutoff: the TEST's start, an ISO time with its offset; --out: the
 // results directory; --samples: cut points (default 3000); --labels: the two models' names in the table. Writes
 // table.md, results.jsonl and summary.json (what train-suggestions.ts decides on) to the results directory.
+// --corrections: a corrections file (spelling.py's format) read for the test messages and their context, so a model
+// that writes "can" is not scored down where someone typed "cna"; for the gate, the people's own hand-checked spelling,
+// not the cleaner's (Codex #21140: scoring against the cleaner rewards copying its mistakes). --only: a JSON list of
+// message numbers; only those are tested.
 import { Database } from "bun:sqlite";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import type { BoxCompleteBody } from "@agent-bus/protocol";
 import { confidentText, promptOf, suggestionOf, worthAsking } from "../src/server.ts";
@@ -30,6 +35,8 @@ const { values: opts, positionals } = parseArgs({
     out: { type: "string" },
     samples: { type: "string", default: "3000" },
     labels: { type: "string", default: "base,tuned" },
+    corrections: { type: "string" },
+    only: { type: "string" },
   },
 });
 if (!opts.db || !opts.people || !opts.cutoff || !opts.out) throw new Error("--db, --people, --cutoff and --out are needed");
@@ -84,7 +91,22 @@ function rng(seed: number): () => number {
   };
 }
 
-const clean = (text: string) => text.replace(/^🎤 /u, "");
+/** seq → [sha256 of the original text, corrected text]. */
+const corrections = new Map<number, [string, string]>();
+if (opts.corrections) {
+  for (const line of readFileSync(opts.corrections, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    const c = JSON.parse(line) as { seq: number; sha256: string; text: string };
+    corrections.set(c.seq, [c.sha256, c.text]);
+  }
+}
+const onlySeqs = opts.only ? new Set(JSON.parse(readFileSync(opts.only, "utf8")) as number[]) : undefined;
+/** The text as tested: its correction while the message still says what was corrected, then without a leading "🎤 ". */
+function clean(m: { seq: number; text: string }): string {
+  const c = corrections.get(m.seq);
+  const text = c && c[0] === createHash("sha256").update(m.text).digest("hex") ? c[1] : m.text;
+  return text.replace(/^🎤 /u, "");
+}
 
 interface Row {
   seq: number;
@@ -115,7 +137,8 @@ const tests = db
     "SELECT seq, conversation_id, from_id, text, created_at, deleted_at FROM messages WHERE from_id IN (SELECT value FROM json_each(?2)) AND deleted_at IS NULL AND created_at >= ?1 AND trim(text) <> '' ORDER BY seq",
   )
   .all(CUTOFF_MS, JSON.stringify(PEOPLE))
-  .map((m) => ({ ...m, text: clean(m.text) }))
+  .filter((m) => !onlySeqs || onlySeqs.has(m.seq))
+  .map((m) => ({ ...m, text: clean(m) }))
   .filter((m) => worthAsking(m.text));
 const before = db.query<Row, [string, number, number]>(
   "SELECT seq, conversation_id, from_id, text, created_at, deleted_at FROM messages WHERE conversation_id = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3",
@@ -167,7 +190,7 @@ function bodyOf(cut: Cut): BoxCompleteBody {
     .all(cut.message.conversation_id, cut.message.seq, CONTEXT_MESSAGES)
     .filter((m) => m.deleted_at === null)
     .reverse()
-    .map((m) => ({ seq: m.seq, from: m.from_id, text: clean(m.text), createdAt: m.created_at }));
+    .map((m) => ({ seq: m.seq, from: m.from_id, text: clean(m), createdAt: m.created_at }));
   return { v: 1, kind: "complete", me: cut.message.from_id, conversation: conversations.get(cut.message.conversation_id)!, messages, draft: { text: cut.draft } };
 }
 

@@ -5,8 +5,8 @@ Neither the repo nor the installed plugin carries OpenCode packages: OpenCode pr
 plugins, and the plugin's types are the slice it uses (`packages/opencode-plugin/src/opencode.ts`).
 
 ```sh
-agent-hub install opencode
-agent-hub doctor
+agent-bus install opencode
+agent-bus doctor
 ```
 
 On the Hub's machine no `--url` is needed (default `http://127.0.0.1:7800`). From another machine add the Hub's
@@ -18,17 +18,17 @@ The installer writes a self-contained plugin package to `~/.config/opencode/plug
 `opencode.json(c)` or install dependencies into your projects. Config-directory changes reload plugins automatically;
 create, view or prompt a main session after installing to put it on the Hub.
 
-Installing again updates the copy and keeps its Hub URL unless `--url` is given. `AGENT_HUB_URL` in the **server's**
+Installing again updates the copy and keeps its Hub URL unless `--url` is given. `AGENT_BUS_URL` in the **server's**
 environment overrides the installed URL. Since OpenCode uses a shared background server, setting it only in a new
 terminal does not change the environment of a server that is already running.
 
 ```sh
-agent-hub uninstall opencode
+agent-bus uninstall opencode
 ```
 
 For a custom package location, use `--dir /path/to/plugin` (also accepted with `--build-only`), then add that directory
 to `plugins` in your OpenCode configuration. A custom directory is not registered automatically. Uninstall it with
-the same `--dir` and remove your own config entry. Existing files/directories that do not belong to Agent Hub are
+the same `--dir` and remove your own config entry. Existing files/directories that do not belong to agent-bus are
 left alone.
 
 ## Behaviour
@@ -46,7 +46,7 @@ left alone.
   in the model-request context.
 - Busy/idle state, tools, prompts, assistant text and reasoning are reported to the Hub website. Live output is
   sent only while someone watches, with a bounded recent replay.
-- Child/subagent sessions and temporary-directory sessions do not join (`AGENT_HUB_JOIN_FROM_TMP=1` permits the latter).
+- Child/subagent sessions and temporary-directory sessions do not join (`AGENT_BUS_JOIN_FROM_TMP=1` permits the latter).
   Stored historical sessions are not enumerated or joined just because the server starts.
 - Archiving, deleting or moving a session closes its connection. Plugin unload closes all its connections.
   A moved session joins from its destination location when it is next viewed or run.

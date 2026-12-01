@@ -1,41 +1,40 @@
 #!/bin/sh
 # Agent Hub installer: one command, after which the Hub runs on this machine and you get your sign-in link.
 #
-#   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.0.1/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.0.0/install.sh | sh
 #
 # FOR A CODING AGENT GIVEN THIS URL
 # What it does, on this machine, without sudo: installs Bun 1.4 if missing or older (into ~/.bun), clones Agent Hub
-# v1.0.1 into ~/agent-hub (or updates a clean checkout there), builds it, puts the `agent-hub` command in ~/.local/bin,
+# v1.0.0 into ~/agent-hub (or updates a clean checkout there), builds it, puts the `agent-bus` command in ~/.local/bin,
 # starts the Hub on http://localhost:7800 as a user service (systemd --user on Linux, a LaunchAgent on macOS, otherwise
 # nohup), connects the coding tools it is told to, and prints a one-time sign-in link. Running it again reuses all of
 # it; the installer of a newer release backs up the data and restarts the Hub on it, as long as its service is
 # unchanged since install (add --public-url with this installer, not by editing the service; after other edits,
-# upgrade by hand: https://github.com/zekiworks/agent-hub/blob/v1.0.1/docs/operations.md#upgrade).
-# Tested on Ubuntu and on macOS (Apple silicon).
+# upgrade by hand: https://github.com/zekiworks/agent-hub/blob/v1.0.0/docs/operations.md#upgrade).
+# Tested on Ubuntu; its macOS path is untested.
 # Before running it, ASK your person:
 #   1. their name for the Hub (a short lowercase id, e.g. maya);
 #   2. which coding tools on this machine should join the Hub: all the script finds (auto), none, or a list.
 # Then run it with their answers; it asks nothing and needs no terminal. For example, for maya, Codex and Claude Code:
-#   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.0.1/install.sh | sh -s -- --name maya --tools codex,claude
+#   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.0.0/install.sh | sh -s -- --name maya --tools codex,claude
 # (--tools auto connects every tool found, --tools none connects none.)
 # Afterwards, relay these lines of its output to your person, word for word: the one starting "SIGN-IN LINK:" (they
 # open it themselves, on this machine, within 10 minutes: it makes their passkey), the one starting "ALLOW THIS
 # MACHINE:", and every line starting "OVER SSH:", "KEEP RUNNING:", "NEXT FOR" or "TOOL FAILED". It exits non-zero
 # when a tool failed to connect.
 # Anything else (a Hub on another machine, HTTPS or Tailscale for phones, typing suggestions): follow
-# https://raw.githubusercontent.com/zekiworks/agent-hub/v1.0.1/INSTALL.md
+# https://raw.githubusercontent.com/zekiworks/agent-hub/v1.0.0/INSTALL.md
 #
 # Options: --name NAME (or $AGENT_HUB_NAME)   --tools auto|none|TOOL,TOOL (or $AGENT_HUB_TOOLS)
 #          --public-url https://HOST (the Hub's HTTPS address for phones and other computers, e.g. Tailscale Serve;
 #          "" removes it)   --help
 # Environment: AGENT_HUB_DIR (default ~/agent-hub), AGENT_HUB_REPO and AGENT_HUB_REF (where to clone from, and which
-# tag, branch or commit; default the GitHub repo at v1.0.1), AGENT_HUB_DATA_DIR (AGENT_BUS_DATA_DIR before 1.0.1: a
-# new Hub's data; default ~/.agent-bus where it exists, else ~/.agent-hub).
+# tag, branch or commit; default the GitHub repo at v1.0.0), AGENT_BUS_DATA_DIR (a new Hub's data; default ~/.agent-bus).
 # -f: no pathname expansion; tool lists are split on spaces and commas, and a * or ? in them must stay literal.
 set -euf
 
 REPO_DEFAULT="https://github.com/zekiworks/agent-hub.git"
-REF_DEFAULT="v1.0.1"
+REF_DEFAULT="v1.0.0"
 BUN_TESTED="bun-v1.4.4"
 PORT=7800
 # The browser opens localhost (passkeys are bound to that name); tools use the address the Hub listens on.
@@ -45,7 +44,7 @@ UNIT_NAME="agent-hub.service"
 LAUNCHD_LABEL="com.agent-hub.hub"
 OWNER="Written by the Agent Hub installer (install.sh)."
 KNOWN_TOOLS="omp pi claude codex copilot opencode antigravity qwen grok"
-DOCS="https://github.com/zekiworks/agent-hub/blob/v1.0.1"
+DOCS="https://github.com/zekiworks/agent-hub/blob/v1.0.0"
 
 say() { printf '\n==> %s\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
@@ -97,17 +96,14 @@ Agent Hub installer.
   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/$REF_DEFAULT/install.sh | sh -s -- --name maya --tools codex,claude
 
   --name NAME     your name on the Hub (lowercase letters, digits, - and _); asked when not given
-  --tools LIST    which coding tools to connect: auto (all found), none, or a list such as codex,claude. Without it:
-                  a first install asks at a terminal, otherwise connects none (the commands are printed); a re-run
-                  or upgrade updates the tools it connected before (asked [Y/n] at a terminal) and asks [y/N] about
-                  others found. --tools none connects and updates none.
+  --tools LIST    which coding tools to connect: auto (all found), none, or a list such as codex,claude;
+                  without it, asked when there is a terminal, otherwise none (the commands are printed)
   --public-url https://HOST
                   another address the website is reachable at, over HTTPS (e.g. tailscale serve --bg 7800); offered
                   for linking a phone. Given again, it changes the Hub's service and restarts it; "" removes it
 
 Environment: AGENT_HUB_NAME, AGENT_HUB_TOOLS, AGENT_HUB_DIR (default ~/agent-hub), AGENT_HUB_REPO, AGENT_HUB_REF
-(default $REF_DEFAULT), AGENT_HUB_DATA_DIR (a new Hub's data; default ~/.agent-bus where it exists, else
-~/.agent-hub; AGENT_BUS_DATA_DIR, its name before 1.0.1, still works).
+(default $REF_DEFAULT), AGENT_BUS_DATA_DIR (a new Hub's data; default ~/.agent-bus).
 EOF
 }
 
@@ -180,93 +176,19 @@ tool_found() {
   esac
 }
 
-# hub_home: the folder the agent-hub command keeps its own files in (adapters, plugin marketplaces): ~/.agent-bus (its
-# name before 1.0.1) wherever it exists, else ~/.agent-hub, so a machine set up before 1.0.1 is never split across two
-# folders (hubHome in packages/protocol/src/home.ts).
-hub_home() {
-  # -e, as existsSync in hubHome: a dangling ~/.agent-bus link counts as absent there too (review R5).
-  if [ -e "$HOME/.agent-bus" ]; then printf '%s' "$HOME/.agent-bus"; else printf '%s' "$HOME/.agent-hub"; fi
-}
-
-# no_slash PATH: PATH without trailing slashes (/ stays /), so that /x/ and /x compare equal.
-no_slash() {
-  ns=$1
-  while :; do case "$ns" in ?*/) ns=${ns%/} ;; *) break ;; esac; done
-  printf '%s' "$ns"
-}
-
 # What a person must still do for a connected tool before Hub messages can wake it.
 next_for() {
   case "$1" in
-    codex)
-      # A release before 1.0.1 (the agent-bus command) writes its marketplace in ~/.agent-bus, whatever exists.
-      if [ "$CMD_NAME" = agent-bus ]; then codex_home="$HOME/.agent-bus"; else codex_home=$(hub_home); fi
-      echo "start Codex, then review its hooks (the Review hooks prompt, or /hooks): check they are the message-bus plugin's from $codex_home/codex-marketplace and trust them, now and after every plugin update. Until then Codex gets no Hub messages."
-      ;;
+    codex) echo "start Codex, then review its hooks (the Review hooks prompt, or /hooks): check they are the message-bus plugin's from ~/.agent-bus/codex-marketplace and trust them, now and after every plugin update. Until then Codex gets no Hub messages." ;;
     claude) echo "a message wakes an idle Claude Code session only when it is signed in with a claude.ai account and started as: claude --dangerously-load-development-channels plugin:message-bus@agent-bus. Otherwise messages wait for its next turn." ;;
     copilot) echo "turn on Copilot's experimental extensions once (copilot --experimental, or /experimental on), check /extensions has them on, and allow the message-bus tool when asked." ;;
     grok)
-      # Leader mode on (the CLI set it, or it was already), as Grok reads config.toml: agent-hub doctor says so.
+      # Leader mode on (the CLI set it, or it was already), as Grok reads config.toml: agent-bus doctor says so.
       hub_cli doctor 2>/dev/null | grep -qF "idle wake: leader mode on" ||
-        echo "Grok wakes for Hub messages only in leader mode, which is off (in leader mode one Grok process owns every Grok session on this machine). Turn it on with: $AB install grok --leader, or start Grok as grok --leader. Until then it reads messages only when it next calls message-bus."
+        echo "Grok wakes for Hub messages only in leader mode, which is off (in leader mode one Grok process owns every Grok session on this machine). Turn it on with: agent-bus install grok --leader, or start Grok as grok --leader. Until then it reads messages only when it next calls message-bus."
       ;;
     qwen) echo "use Qwen Code 0.28: its 1.0 previews read messages only at the next prompt." ;;
   esac
-}
-
-# The commands' folder put on PATH for new shells, as a marked block in the shell's startup files (the same block and
-# files as `agent-hub install cli` of 1.0.1 writes; an older release's CLI writes none): ~/.profile (made if missing);
-# ~/.bash_profile, ~/.bash_login, ~/.bashrc and ~/.zshrc where they exist; ~/.zprofile where it exists, and made on
-# macOS and wherever zsh is installed (a zsh login shell reads ~/.zprofile; a non-interactive one, zsh -lc, never reads
-# ~/.zshrc, and no zsh reads ~/.profile). A file that already has the mark is left as it is.
-PATH_MARK="# Added by the Agent Hub installer: ~/.local/bin (the agent-hub command) on PATH"
-# shellcheck disable=SC2016 # written into the files as it is
-PATH_LINE='case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH"; export PATH ;; esac'
-PATH_FILES=".profile .bash_profile .bash_login .bashrc .zshrc .zprofile"
-add_path_lines() {
-  for n in $PATH_FILES; do
-    f="$HOME/$n"
-    case "$n" in
-      .profile) ;;
-      .zprofile)
-        [ -f "$f" ] || [ "$OS" = Darwin ] || command -v zsh >/dev/null 2>&1 || continue
-        ;;
-      *) [ -f "$f" ] || continue ;;
-    esac
-    ! grep -qF "$PATH_MARK" "$f" 2>/dev/null || continue
-    printf '\n%s\n%s\n' "$PATH_MARK" "$PATH_LINE" >>"$f" || warn "could not add ~/.local/bin to PATH in $f"
-  done
-}
-# path_marked_files: the startup files holding that block (whoever wrote it), as " ~/.profile ~/.bashrc".
-path_marked_files() {
-  for n in $PATH_FILES; do
-    if grep -qF "$PATH_MARK" "$HOME/$n" 2>/dev/null; then printf ' ~/%s' "$n"; fi
-  done
-}
-
-# wrapper_ours FILE: FILE is a command Agent Hub wrote, by the CLI's own rule (isOwnedFile in packages/client): a
-# regular file whose first line, or second after a #! line, holds its mark "agent-bus install" (OWNED_MARK, the same in
-# every release). A link, or a file that cannot be read, is not; nor is one with a NUL byte in its first 512 bytes
-# (the CLI's rule too). Only those bytes are read, as bytes (C locale): a program there is not read whole, and no sed
-# is given binary. (A wrapper the CLI writes has its mark well inside that.)
-wrapper_ours() {
-  if [ -L "$1" ] || [ ! -f "$1" ] || [ ! -r "$1" ]; then return 1; fi
-  w_all=$(dd if="$1" bs=512 count=1 2>/dev/null | LC_ALL=C wc -c) || return 1
-  w_text=$(dd if="$1" bs=512 count=1 2>/dev/null | LC_ALL=C tr -d '\000' | LC_ALL=C wc -c) || return 1
-  [ "$w_all" -eq "$w_text" ] || return 1
-  w_head=$(dd if="$1" bs=512 count=1 2>/dev/null) || return 1
-  w_line=$(printf '%s\n' "$w_head" | LC_ALL=C sed -n 1p)
-  case "$w_line" in '#!'*) w_line=$(printf '%s\n' "$w_head" | LC_ALL=C sed -n 2p) ;; esac
-  case "$w_line" in *"agent-bus install"*) return 0 ;; *) return 1 ;; esac
-}
-# cli_wrappers_foreign: prints the first of ~/.local/bin/agent-hub and ~/.local/bin/agent-bus that is there but not a
-# file Agent Hub wrote (wrapper_ours).
-cli_wrappers_foreign() {
-  for name in agent-hub agent-bus; do
-    f="$HOME/.local/bin/$name"
-    [ -e "$f" ] || [ -L "$f" ] || continue
-    wrapper_ours "$f" || { printf '%s' "$f"; return; }
-  done
 }
 
 systemd_ok() { [ "$OS" = Linux ] && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; }
@@ -304,7 +226,7 @@ nohup_pid() {
 canon() { if [ -d "$1" ]; then (cd -P "$1" 2>/dev/null && pwd -P) || printf '%s\n' "$1"; else printf '%s\n' "$1"; fi; }
 
 # The pids of Agent Hub processes that run this checkout's code, whatever port they use: hub_proc's form, or the
-# agent-hub command's (bun run /path/to/checkout/packages/cli/src/bin.ts serve, from anywhere).
+# agent-bus command's (bun run /path/to/checkout/packages/cli/src/bin.ts serve, from anywhere).
 checkout_pids() {
   ps -eo pid=,args= 2>/dev/null | while read -r ps_pid args; do
     case "$args" in *"packages/cli/src/bin.ts serve"*) ;; *) continue ;; esac
@@ -947,13 +869,11 @@ verify_listener() {
   fi
   vfound=0
   if [ -r /proc/net/tcp ] && [ -d "/proc/$vpid/fd" ]; then
-    # 127.0.0.1:PORT as /proc/net/tcp writes it: the address as one 32-bit word in host byte order (0100007F on
-    # little-endian machines such as x86 and arm64 Linux, 7F000001 on big-endian ones), or v4-mapped (::ffff:127.0.0.1)
-    # in /proc/net/tcp6, four such words: the same two byte orders.
+    # 127.0.0.1:PORT as /proc/net/tcp writes it (the address in host byte order: either end), or v4-mapped in tcp6.
     vport=$(printf '%04X' "$PORT")
     vinodes=$(awk -v p="$vport" 'FNR > 1 && $4 == "0A" && ($2 == "0100007F:" p || $2 == "7F000001:" p ||
-      $2 == "0000000000000000FFFF00000100007F:" p || $2 == "00000000000000000000FFFF7F000001:" p) { print $10 }' \
-      /proc/net/tcp /proc/net/tcp6 2>/dev/null)
+      $2 == "0000000000000000FFFF00000100007F:" p || $2 == "0000000000000000FFFF00007F000001:" p ||
+      $2 == "00000000000000000000FFFF0100007F:" p) { print $10 }' /proc/net/tcp /proc/net/tcp6 2>/dev/null)
     # (Names listed with ls: the installer runs with globbing off, and fd names are numbers.)
     # shellcheck disable=SC2045
     for fd in $(ls "/proc/$vpid/fd" 2>/dev/null); do
@@ -1018,7 +938,7 @@ stop_existing() { stop_verified "$EXISTING" || die "could not stop this machine'
 # The Hub's data as docs/operations.md backs it up, with the Hub stopped.
 backup_data() {
   [ -f "$HUB_DATA/message-bus.sqlite" ] ||
-    die "the Hub's database $HUB_DATA/message-bus.sqlite is missing, so there is nothing to back up from where this Hub keeps its data. Not upgrading; check its data directory (--data-dir or AGENT_HUB_DATA_DIR of its service). The Hub is stopped."
+    die "the Hub's database $HUB_DATA/message-bus.sqlite is missing, so there is nothing to back up from where this Hub keeps its data. Not upgrading; check its data directory (--data-dir or AGENT_BUS_DATA_DIR of its service). The Hub is stopped."
   BACKUP="$HOME/agent-bus-backup-$(date +%Y%m%d-%H%M%S)"
   while [ -e "$BACKUP" ]; do BACKUP="$BACKUP-1"; done
   mkdir -m 700 "$BACKUP" || die "could not create $BACKUP for the backup; the Hub is stopped and its data untouched"
@@ -1113,18 +1033,6 @@ need_manager() {
   esac
 }
 
-# tool_url TOOL URL: records the Hub URL TOOL's adapter is for: an installed adapter's own (empty when it did not say),
-# or this Hub's for a new connection. Tool names are the fixed KNOWN_TOOLS words, safe as parts of variable names.
-tool_url() {
-  eval "tool_url_$1=\$2"
-}
-# update_cmd TOOL: the command that installs or updates TOOL's adapter later, a retry included: with the URL recorded
-# for it, or without --url when its adapter did not say (the CLI then keeps the URL the adapter has).
-update_cmd() {
-  eval "u_url=\${tool_url_$1:-}"
-  printf '%s install %s%s' "$AB" "$1" "${u_url:+ --url $u_url}"
-}
-
 main() {
   NAME="${AGENT_HUB_NAME:-}"
   TOOLS="${AGENT_HUB_TOOLS:-}"
@@ -1183,15 +1091,8 @@ main() {
   case "$DIR" in /*) ;; *) DIR="$(pwd)/$DIR" ;; esac
   DIR="${DIR%/}"
   [ ! -d "$DIR" ] || DIR=$(canon "$DIR")
-  # A new Hub's data: AGENT_HUB_DATA_DIR when it is set (even empty), else AGENT_BUS_DATA_DIR (its name before 1.0.1);
-  # empty or unset, the command's own folder (hub_home: ~/.agent-bus where it exists, else ~/.agent-hub). An
-  # installed Hub keeps its saved data-dir.
-  if [ -n "${AGENT_HUB_DATA_DIR+x}" ]; then DATA_DIR="$AGENT_HUB_DATA_DIR"; else DATA_DIR="${AGENT_BUS_DATA_DIR:-}"; fi
-  [ -n "$DATA_DIR" ] || DATA_DIR=$(hub_home)
-  # The command it installs, as step 6 decides from the release (agent-hub; agent-bus before 1.0.1).
-  CMD_NAME=agent-hub
+  DATA_DIR="${AGENT_BUS_DATA_DIR:-$HOME/.agent-bus}"
   case "$DATA_DIR" in /*) ;; *) DATA_DIR="$(pwd)/$DATA_DIR" ;; esac
-  DATA_DIR=$(no_slash "$DATA_DIR")
   STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/agent-hub"
   OS=$(uname -s)
   UID_=$(id -u)
@@ -1201,7 +1102,7 @@ main() {
   PID_FILE="$STATE_DIR/hub.pid"
   NOHUP_LOG="$STATE_DIR/hub.log"
 
-  [ "$UID_" -ne 0 ] || warn "Running as root: the Hub, its data and the agent-hub command will belong to root. Run it as your own user unless that is what you want."
+  [ "$UID_" -ne 0 ] || warn "Running as root: the Hub, its data and the agent-bus command will belong to root. Run it as your own user unless that is what you want."
 
   case "$TOOLS" in
     '' | auto | none) ;;
@@ -1267,13 +1168,6 @@ main() {
     LOCK_GUARD=""
     note "Took over the lock of an installer run that ended (pid $holder)"
   fi
-
-  # The agent-hub and agent-bus commands are this installer's to write: anything else at either name stops the run here,
-  # under the lock and before any process is stopped (an interrupted first start too) or anything changes (the CLI
-  # checks again when it writes them).
-  foreign=$(cli_wrappers_foreign)
-  [ -z "$foreign" ] ||
-    die "$foreign is not a command Agent Hub wrote, and this installer would put its $(basename "$foreign") command there. Move it away (or remove it if you do not need it), then run this again. Nothing was changed."
   # The saved state as the last run left it: a published set finished, a set never completed dropped.
   if [ -f "$STATE_DIR/service-state.publishing" ]; then
     finish_publish
@@ -1378,11 +1272,9 @@ main() {
       # process from this checkout with exactly the arguments that first start has, answering with the recorded
       # release's version. That one is stopped and the install finished; anything else is a Hub run by hand.
       boot_pid=""
-      if [ -f "$new_db_record" ] && [ "$(no_slash "$(sed -n 1p "$new_db_record")")" = "$(no_slash "$HUB_DATA")" ] && [ "$(running_mode)" = other ]; then
+      if [ -f "$new_db_record" ] && [ "$(sed -n 1p "$new_db_record")" = "$HUB_DATA" ] && [ "$(running_mode)" = other ]; then
         boot_commit=$(sed -n 2p "$new_db_record")
-        # The first start was given the data folder as that run spelled it (a 1.0.0 run kept a trailing slash): its
-        # arguments are compared with the recorded spelling, once the two are known to name the same folder (above).
-        boot_want=$(printf '%s\n' run packages/cli/src/bin.ts serve --host 127.0.0.1 --port "$PORT" --humans "$HUB_HUMANS" --data-dir "$(sed -n 1p "$new_db_record")")
+        boot_want=$(printf '%s\n' run packages/cli/src/bin.ts serve --host 127.0.0.1 --port "$PORT" --humans "$HUB_HUMANS" --data-dir "$HUB_DATA")
         boot_live=$(health | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p')
         boot_n=0
         for p in $(checkout_pids); do
@@ -1418,11 +1310,11 @@ main() {
         [ "$(running_mode)" != other ] || REUSE_ONLY=1
       fi
     elif [ -f "$HUB_DATA/message-bus.sqlite" ]; then
-      if [ -f "$new_db_record" ] && [ "$(no_slash "$(sed -n 1p "$new_db_record")")" = "$(no_slash "$HUB_DATA")" ]; then
+      if [ -f "$new_db_record" ] && [ "$(sed -n 1p "$new_db_record")" = "$HUB_DATA" ]; then
         RESUME_DB=$(sed -n 2p "$new_db_record")
         note "Resuming the install that created $HUB_DATA/message-bus.sqlite (recorded in $new_db_record)"
       else
-        die "$HUB_DATA already holds a Hub's database (message-bus.sqlite), but this installer never started a Hub on it (a Hub run by hand?). Not starting a release on a database whose release is not known: upgrade that Hub by hand ($DOCS/docs/operations.md#upgrade), or set AGENT_HUB_DATA_DIR to an empty folder for a new Hub. Nothing was changed."
+        die "$HUB_DATA already holds a Hub's database (message-bus.sqlite), but this installer never started a Hub on it (a Hub run by hand?). Not starting a release on a database whose release is not known: upgrade that Hub by hand ($DOCS/docs/operations.md#upgrade), or set AGENT_BUS_DATA_DIR to an empty folder for a new Hub. Nothing was changed."
       fi
     fi
   fi
@@ -1835,7 +1727,15 @@ Its data from before the upgrade is in $first_backup/hub.tar."
     printf '%s\n' "$commit" >"$built"
   fi
 
-  # 5. The Hub.
+  # 5. The agent-bus command.
+  say "Installing the agent-bus command into ~/.local/bin"
+  hub_cli install cli || die "agent-bus install cli failed (see above)"
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) AB="agent-bus" ;;
+    *) AB="$(q "$HOME/.local/bin/agent-bus")" ;;
+  esac
+
+  # 6. The Hub.
   set -- serve --host 127.0.0.1 --port "$PORT" --humans "$HUB_HUMANS" --data-dir "$HUB_DATA" --existing-data
   [ -z "$HUB_PUBLIC" ] || set -- "$@" --public-url "$HUB_PUBLIC"
   if hub_answers; then
@@ -1946,49 +1846,6 @@ $STOPPED_NOTE"
     if [ "$UPGRADE" -eq 1 ]; then note "The Hub answers on $HUB_URL, now on $REF"; else note "The Hub answers on $HUB_URL"; fi
   fi
 
-  # 6. The command, once the Hub of this release runs (a failed start leaves the commands as they were): agent-hub, and
-  # agent-bus, its name before 1.0.1, which the CLI writes too. A release before 1.0.1 (its cli harness does not know
-  # agent-hub) writes only agent-bus: then that is the command this run names, and an agent-hub wrapper Agent Hub wrote
-  # (by a later release, say before going back) goes, so that no command of another release is left on PATH.
-  if grep -qF '"agent-hub"' "$DIR/packages/cli/src/harnesses.ts" 2>/dev/null; then CMD_NAME=agent-hub; else CMD_NAME=agent-bus; fi
-  say "Installing the $CMD_NAME command into ~/.local/bin"
-  hub_cli install cli || die "$CMD_NAME install cli failed (see above)"
-  if [ "$CMD_NAME" = agent-bus ] && { [ -e "$HOME/.local/bin/agent-hub" ] || [ -L "$HOME/.local/bin/agent-hub" ]; }; then
-    if wrapper_ours "$HOME/.local/bin/agent-hub"; then
-      rm -f "$HOME/.local/bin/agent-hub" || die "could not remove $HOME/.local/bin/agent-hub (a later release's command)"
-      note "Removed ~/.local/bin/agent-hub, the command of a later release: this one is agent-bus"
-    else
-      warn "$HOME/.local/bin/agent-hub is not a command Agent Hub wrote; left as it is"
-    fi
-  fi
-  # As this run's shell would find the command: ~/.local/bin not on PATH (then put there for new shells), or another
-  # agent-hub earlier on PATH: the instructions then name this one by its path.
-  # ~/.local/bin is on PATH when an entry names that folder, however spelled (a trailing slash, a symlinked home:
-  # compared with -ef, as the CLI resolves it); the command found there is ours when it is the same file (-ef).
-  cmd_shadow=""
-  bin_on_path=0
-  old_ifs=$IFS
-  IFS=:
-  for d in $PATH; do
-    if [ -n "$d" ] && { [ "$(no_slash "$d")" = "$HOME/.local/bin" ] || { [ -d "$d" ] && [ "$d" -ef "$HOME/.local/bin" ]; }; }; then
-      bin_on_path=1
-    fi
-  done
-  IFS=$old_ifs
-  if [ "$bin_on_path" -eq 1 ]; then
-    AB="$CMD_NAME"
-    cmd_found=$(command -v "$CMD_NAME" 2>/dev/null || true)
-    if [ -z "$cmd_found" ] || ! [ "$cmd_found" -ef "$HOME/.local/bin/$CMD_NAME" ]; then
-      cmd_shadow="${cmd_found:-nothing}"
-      # shellcheck disable=SC2088 # printed for a person to type: the shell expands ~ there
-      AB="~/.local/bin/$CMD_NAME"
-    fi
-  else
-    # shellcheck disable=SC2088 # printed for a person to type: the shell expands ~ there
-    AB="~/.local/bin/$CMD_NAME"
-    add_path_lines
-  fi
-
   # 7. Coding tools.
   found=""
   for t in $KNOWN_TOOLS; do
@@ -2001,91 +1858,17 @@ $STOPPED_NOTE"
   else
     note "Found: $(printf '%s' "$found" | tr ' ' ',')."
   fi
-  # The tools this installer connected before (saved in $STATE_DIR/tools), known names only: without --tools, a run
-  # updates the adapters of those still connected (asked [Y/n] at a terminal) and connects no other tool unless the
-  # person says so ([y/N]). A saved tool no longer on this machine, or whose adapter was taken off (agent-hub uninstall
-  # TOOL), is left off, and off the list: an update never connects a tool again.
-  saved_tools=""
-  for t in $(cat "$STATE_DIR/tools" 2>/dev/null || true); do
-    case " $KNOWN_TOOLS " in *" $t "*) case " $saved_tools " in *" $t "*) ;; *) saved_tools="$saved_tools $t" ;; esac ;; esac
-  done
-  saved_tools="${saved_tools# }"
   # 1 when the person picked the tools at the prompt: the grok install may then ask them about leader mode too.
   picked=0
-  updating=""
-  kept=""
-  # Read whatever --tools says: a saved adapter left out of this run's tools is still offered as an update, with its URL.
-  if [ -n "$saved_tools" ]; then
-    for t in $saved_tools; do
-      # Whether its adapter is still installed, and the Hub URL it joins, as this release's CLI says (its harness
-      # status): the adapter decides, not whether the tool is on this run's PATH. A release whose CLI cannot say is
-      # taken to have it, at this Hub.
-      t_status=$(cd "$DIR" && HARNESSES_TS="$DIR/packages/cli/src/harnesses.ts" HARNESS="$t" "$BUN" -e '
-        const { harness } = await import(require("url").pathToFileURL(process.env.HARNESSES_TS).href);
-        const s = harness(process.env.HARNESS).status({});
-        const url = typeof s.busUrl === "string" && /^\S+$/.test(s.busUrl) ? s.busUrl : "";
-        console.log((s.installed ? "yes" : "no") + " " + url);' 2>/dev/null </dev/null | tail -n 1) || t_status=""
-      t_state="${t_status%% *}"
-      t_url="${t_status#* }"
-      case "$t_state" in
-        yes | no) ;;
-        *)
-          note "$t: this release's $CMD_NAME cannot say whether it is still connected; taken as connected"
-          t_state=yes t_url=""
-          ;;
-      esac
-      if [ "$t_state" = no ]; then
-        note "$t: not connected any more, left off"
-        continue
-      fi
-      kept="$kept $t"
-      tool_url "$t" "$t_url"
-      if [ -z "$TOOLS" ] && tool_found "$t"; then
-        updating="$updating $t"
-      elif ! tool_found "$t"; then
-        case ",$TOOLS," in
-          *",$t,"*) ;;
-          *) note "$t: its adapter is still installed, but $t is not on this run's PATH, so it is not updated now. Update it later: $(update_cmd "$t")" ;;
-        esac
-      fi
-    done
-    updating="${updating# }"
-    kept="${kept# }"
-    # The list as it now is: the tools taken off are no longer this installer's to update or to name for uninstall.
-    if [ "$kept" != "$saved_tools" ]; then
-      if [ -n "$kept" ]; then
-        # shellcheck disable=SC2086 # one tool name per line
-        { printf '%s\n' $kept >"$STATE_DIR/tools.tmp" && mv "$STATE_DIR/tools.tmp" "$STATE_DIR/tools"; } ||
-          die "could not write $STATE_DIR/tools"
-      else
-        rm -f "$STATE_DIR/tools"
-      fi
-    fi
+  if [ -z "$TOOLS" ] && [ -n "$found" ] && have_tty; then
+    ask "Connect $(printf '%s' "$found" | tr ' ' ',') to the Hub now? [y/N] "
+    case "$answer" in [yY]*) TOOLS=auto picked=1 ;; *) TOOLS=none ;; esac
   fi
-  if [ -n "$updating" ]; then
-    others=""
-    for t in $found; do case " $updating " in *" $t "*) ;; *) others="$others $t" ;; esac; done
-    others="${others# }"
-    chosen="$updating"
-    if have_tty; then
-      ask "Update the adapters of $(printf '%s' "$updating" | tr ' ' ','), connected before? [Y/n] "
-      case "$answer" in [nN]*) chosen="" ;; *) picked=1 ;; esac
-      if [ -n "$others" ]; then
-        ask "Also connect $(printf '%s' "$others" | tr ' ' ',') to the Hub now? [y/N] "
-        case "$answer" in [yY]*) chosen="${chosen:+$chosen }$others" picked=1 ;; esac
-      fi
-    fi
-  else
-    if [ -z "$TOOLS" ] && [ -n "$found" ] && have_tty; then
-      ask "Connect $(printf '%s' "$found" | tr ' ' ',') to the Hub now? [y/N] "
-      case "$answer" in [yY]*) TOOLS=auto picked=1 ;; *) TOOLS=none ;; esac
-    fi
-    case "$TOOLS" in
-      auto) chosen="$found" ;;
-      '' | none) chosen="" ;;
-      *) chosen=$(printf '%s' "$TOOLS" | tr ',' ' ') ;;
-    esac
-  fi
+  case "$TOOLS" in
+    auto) chosen="$found" ;;
+    '' | none) chosen="" ;;
+    *) chosen=$(printf '%s' "$TOOLS" | tr ',' ' ') ;;
+  esac
   done_tools=""
   failed_tools=""
   for t in $chosen; do
@@ -2094,21 +1877,8 @@ $STOPPED_NOTE"
     # changed for an agent's run (NEXT FOR grok then says how to turn it on).
     leader_flag=""
     if [ "$t" = grok ] && [ "$picked" -eq 0 ]; then leader_flag=--no-leader; fi
-    # An update keeps the Hub URL the adapter has (install without --url); a new connection is to this Hub. A retry
-    # after a failure gives the same URL (the adapter's, read before the update, in case the failure took it away).
-    t_ok=0
-    case " $updating " in
-      *" $t "*)
-        say "Updating $t's adapter (connected before; it keeps its Hub URL): $CMD_NAME install $t${leader_flag:+ $leader_flag}"
-        if hub_cli install "$t" ${leader_flag:+"$leader_flag"}; then t_ok=1; fi
-        ;;
-      *)
-        tool_url "$t" "$TOOL_URL"
-        say "Connecting $t: $CMD_NAME install $t --url $TOOL_URL${leader_flag:+ $leader_flag}"
-        if hub_cli install "$t" --url "$TOOL_URL" ${leader_flag:+"$leader_flag"}; then t_ok=1; fi
-        ;;
-    esac
-    if [ "$t_ok" -eq 1 ]; then
+    say "Connecting $t: agent-bus install $t --url $TOOL_URL${leader_flag:+ $leader_flag}"
+    if hub_cli install "$t" --url "$TOOL_URL" ${leader_flag:+"$leader_flag"}; then
       done_tools="$done_tools $t"
       grep -qx "$t" "$STATE_DIR/tools" 2>/dev/null || printf '%s\n' "$t" >>"$STATE_DIR/tools"
     else
@@ -2120,14 +1890,7 @@ $STOPPED_NOTE"
   for t in $found; do
     case " $done_tools $failed_tools " in
       *" $t "*) ;;
-      *)
-        # A saved tool not updated now (answered n, or left out of --tools) keeps its adapter and its Hub URL; only a
-        # tool never connected is offered this Hub.
-        case " $kept " in
-          *" $t "*) note "To update $t later: $(update_cmd "$t")" ;;
-          *) note "To connect $t later: $AB install $t --url $TOOL_URL" ;;
-        esac
-        ;;
+      *) note "To connect $t later: $AB install $t --url $TOOL_URL" ;;
     esac
   done
   note "Hermes Agent is set up by hand: $DOCS/docs/harnesses/hermes.md"
@@ -2136,39 +1899,30 @@ $STOPPED_NOTE"
   #    checked against the running Hub.
   say "Making a one-time sign-in link for $NAME"
   auth_state=$(curl -fsS --max-time 5 "$TOOL_URL/api/auth/state" 2>/dev/null) || die "the Hub on 127.0.0.1:$PORT did not answer /api/auth/state"
-  # rpId and the website origins the Hub accepts passkeys from, read as JSON, and the link's base picked there with
-  # URL (an origin such as https://[2001:db8::1]:7843 holds what a shell pattern would cut at): the first origin whose
-  # host is the passkeys' site (rpId, or a subdomain of it) and that a browser treats as secure: https, or http on
-  # localhost / 127.0.0.1 (the same rule as the invite command in docs/operations.md). A Hub without "origins" (an
-  # older one): its defaults, https://RP:HTTPS-PORT and http://localhost:PORT (packages/server/src/server.ts).
-  # Printed: rpId, the base (empty when none fits), then the origins.
-  auth_fields=$(AUTH_STATE="$auth_state" HUB_PORT="$PORT" "$BUN" -e '
-    const s = JSON.parse(process.env.AUTH_STATE);
-    const line = (v) => (typeof v === "string" && !/[\r\n]/.test(v) ? v : "");
-    const rp = line(s.rpId);
-    let origins = (Array.isArray(s.origins) ? s.origins : []).filter((o) => line(o) && !/\s/.test(o));
-    if (origins.length === 0) {
-      origins = [`http://localhost:${process.env.HUB_PORT}`];
-      if (Number.isInteger(s.httpsPort)) origins.unshift(`https://${rp}:${s.httpsPort}`);
-    }
-    const fits = (o) => {
-      let u;
-      try { u = new URL(o); } catch { return false; }
-      if (!rp || (u.hostname !== rp && !u.hostname.endsWith("." + rp))) return false;
-      return u.protocol === "https:" || (u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1"));
-    };
-    const base = origins.find(fits);
-    console.log(rp);
-    console.log(base ? base.replace(/\/+$/, "") : "");
-    for (const o of origins) console.log(o);' 2>&1) ||
-    die "the Hub's /api/auth/state could not be read as JSON ($auth_fields): $auth_state"
-  rp=$(printf '%s\n' "$auth_fields" | sed -n 1p)
-  base=$(printf '%s\n' "$auth_fields" | sed -n 2p)
-  origins=$(printf '%s\n' "$auth_fields" | sed -n '3,$p')
-  [ -n "$base" ] || die "NO SIGN-IN ADDRESS: this Hub's passkeys are for $rp, but none of the addresses it accepts them from is on $rp over https (or localhost) ($(printf '%s' "$origins" | tr '\n' ' ')). Give the Hub the address people open it at (--origin https://$rp, or --https-port), restart it, then run this again; or make the link yourself: $AB invite $NAME --url https://$rp. No link printed."
-  invite=$(hub_cli invite "$NAME" --data-dir "$HUB_DATA" --url "$base") || die "$CMD_NAME invite $NAME failed (see above)"
+  rp=$(printf '%s' "$auth_state" | sed -n 's/.*"rpId": *"\([^"]*\)".*/\1/p')
+  https_port=$(printf '%s' "$auth_state" | sed -n 's/.*"httpsPort": *\([0-9][0-9]*\).*/\1/p')
+  # The website origins the Hub accepts passkeys from: the running Hub says (auth/state "origins"); a Hub without that
+  # field (an older one): https://RP:HTTPS-PORT and http://localhost:PORT, its defaults (packages/server/src/server.ts).
+  # A link must open at one whose host is the passkeys' site.
+  origins=$(printf '%s' "$auth_state" | sed -n 's/.*"origins": *\[\([^]]*\)\].*/\1/p' | tr ',' '\n' | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//')
+  if [ -z "$origins" ]; then
+    origins="http://localhost:$PORT"
+    [ -z "$https_port" ] || origins="https://$rp:$https_port $origins"
+  fi
+  # The first origin whose host is the passkeys' site (rpId, or a subdomain of it) and that a browser treats as secure:
+  # https, or http on localhost / 127.0.0.1 (the same rule as the invite command in docs/operations.md).
+  base=""
+  for o in $origins; do
+    o="${o%/}"
+    h=$(printf '%s' "$o" | sed -e 's#^[a-z]*://##' -e 's#[/:].*##')
+    case "$h" in "$rp" | *".$rp") ;; *) continue ;; esac
+    case "$o" in https://*) base="$o" && break ;; esac
+    case "$o" in http://localhost | http://localhost:* | http://127.0.0.1 | http://127.0.0.1:*) base="$o" && break ;; esac
+  done
+  [ -n "$base" ] || die "NO SIGN-IN ADDRESS: this Hub's passkeys are for $rp, but none of the addresses it accepts them from is on $rp over https (or localhost) ($(printf '%s' "$origins" | tr '\n' ' ')). Give the Hub the address people open it at (--origin https://$rp, or --https-port), restart it, then run this again; or make the link yourself: agent-bus invite $NAME --url https://$rp. No link printed."
+  invite=$(hub_cli invite "$NAME" --data-dir "$HUB_DATA" --url "$base") || die "agent-bus invite $NAME failed (see above)"
   link=$(printf '%s\n' "$invite" | grep -E '^https?://' | head -n 1)
-  [ -n "$link" ] || die "$CMD_NAME invite printed no link: $invite"
+  [ -n "$link" ] || die "agent-bus invite printed no link: $invite"
   token="${link#*#invite=}"
   check="$STATE_DIR/invite-check.json"
   code=$(curl -sS --max-time 5 -o "$check" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
@@ -2204,16 +1958,12 @@ $STOPPED_NOTE"
       ;;
     other) note "It was started outside this installer: stop and start it the way it was started." ;;
   esac
+  [ "$OS" != Darwin ] || note "This installer's macOS path is untested: if anything here does not work, use the manual steps in $DOCS/INSTALL.md"
   note "Upgrade: run the installer of a newer release; it backs up the data and restarts the Hub, as long as its service is unchanged since install (add --public-url with this installer, not by editing the service; after other edits upgrade by hand: $DOCS/docs/operations.md#upgrade)."
   [ -z "$HUB_PUBLIC" ] || [ "$MODE" = other ] || note "Public address (for linking phones and other computers): $HUB_PUBLIC"
-  path_marked=$(path_marked_files)
-  if [ -n "$cmd_shadow" ]; then
-    note "Another $CMD_NAME comes first on your PATH ($cmd_shadow): run this one as $AB."
-  elif [ "$AB" != "$CMD_NAME" ]; then
-    if [ -n "$path_marked" ]; then
-      note "New shells get ~/.local/bin on PATH from the lines marked \"$PATH_MARK\" in:$path_marked."
-    fi
-    note "In a shell opened before this install, run $CMD_NAME as $AB, or first: export PATH=\"\$HOME/.local/bin:\$PATH\""
+  if [ "$AB" != agent-bus ]; then
+    note "agent-bus is in ~/.local/bin, which is not on your PATH. Run this, and add it to ~/.bashrc or ~/.zshrc:"
+    note "  export PATH=\"\$HOME/.local/bin:\$PATH\""
   fi
   note "Uninstall, in this order:"
   case "$MODE" in
@@ -2223,8 +1973,6 @@ $STOPPED_NOTE"
   esac
   for t in $(cat "$STATE_DIR/tools" 2>/dev/null || true); do note "  $AB uninstall $t"; done
   note "  $AB uninstall cli; rm -rf $(q "$STATE_DIR")"
-  # Whenever a startup file has those PATH lines (this run's, an earlier one's, or the CLI's), the uninstall names them.
-  if [ -n "$path_marked" ]; then note "  and the two lines marked \"$PATH_MARK\" in:$path_marked"; fi
   note "  Then, by hand and only if you no longer need them: the checkout $(q "$DIR") (check it for work of your own"
   note "  first) and the Hub's data $(q "$HUB_DATA") (messages, passkeys, files; back it up first)."
   note "More (other machines, phones over HTTPS, the manual steps): $DOCS/INSTALL.md"
@@ -2255,16 +2003,16 @@ $STOPPED_NOTE"
     fi
   fi
   if [ -n "$done_tools" ]; then
-    printf 'ALLOW THIS MACHINE: start a new session of %s in a project folder. The Hub website then shows "A new machine wants to put agents on the Hub" with a short code. Compare it with the code the tool shows (%s doctor prints it too); click Allow only when they match.\n' "$(printf '%s' "$done_tools" | sed 's/ /, /g')" "$AB"
+    printf 'ALLOW THIS MACHINE: start a new session of %s in a project folder. The Hub website then shows "A new machine wants to put agents on the Hub" with a short code. Compare it with the code the tool shows (agent-bus doctor prints it too); click Allow only when they match.\n' "$(printf '%s' "$done_tools" | sed 's/ /, /g')"
   else
-    printf 'ALLOW THIS MACHINE: after you connect a tool (%s install TOOL --url %s) and start a new session of it in a project folder, the Hub website shows "A new machine wants to put agents on the Hub" with a short code. Compare it with the code the tool shows (%s doctor prints it too); click Allow only when they match.\n' "$AB" "$TOOL_URL" "$AB"
+    printf 'ALLOW THIS MACHINE: after you connect a tool (agent-bus install TOOL --url %s) and start a new session of it in a project folder, the Hub website shows "A new machine wants to put agents on the Hub" with a short code. Compare it with the code the tool shows (agent-bus doctor prints it too); click Allow only when they match.\n' "$TOOL_URL"
   fi
   for t in $done_tools; do
     n=$(next_for "$t")
     [ -z "$n" ] || printf 'NEXT FOR %s: %s\n' "$t" "$n"
   done
   for t in $failed_tools; do
-    printf 'TOOL FAILED: %s did not connect (its error is above). Retry: %s\n' "$t" "$(update_cmd "$t")"
+    printf 'TOOL FAILED: %s did not connect (its error is above). Retry: %s install %s --url %s\n' "$t" "$AB" "$t" "$TOOL_URL"
   done
   [ -z "$failed_tools" ] || exit 1
 }

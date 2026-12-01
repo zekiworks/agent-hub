@@ -15,7 +15,7 @@ lists a tool only when it was tested in the real tool and a message can start a 
 1. In `packages/universal-mcp/scripts/install.ts`, add the name to `UniversalAdapterName` and an entry to
    `DEFINITIONS`: its title, its command, and where its MCP config lives. JSON configs (`kind: "json"`) need only the
    file and the key holding the servers.
-2. In `packages/cli/src/harnesses.ts`, add `universalHarness("<name>")` to `HARNESSES`, so `agent-hub install`,
+2. In `packages/cli/src/harnesses.ts`, add `universalHarness("<name>")` to `HARNESSES`, so `agent-bus install`,
    `uninstall` and `doctor` know it.
 3. Wire the tool's idle-wake path in the bridge (`packages/universal-mcp/src/server.ts`, `deliver`): plain MCP cannot
    start a turn, so the bridge must use the tool's own way in (Qwen's peer socket and Grok's leader socket are the

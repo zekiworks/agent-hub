@@ -27,7 +27,7 @@ export async function install(opts: InstallOptions): Promise<void> {
   writeJson(path.join(target, "config.json"), { busUrl });
   // Keep the installed URL local to this plugin: never mutate the shared server's process environment.
   await Bun.write(path.join(target, "index.js"), [
-    "// agent-hub install opencode: OpenCode V2 message-bus plugin.",
+    "// agent-bus install opencode: OpenCode V2 message-bus plugin.",
     'import { readFileSync } from "node:fs";',
     'import plugin from "./dist/plugin.mjs";',
     'const config = JSON.parse(readFileSync(new URL("./config.json", import.meta.url), "utf8"));',
@@ -58,6 +58,6 @@ export function status(opts: InstallOptions): InstallStatus {
   const notes: string[] = [];
   if (installed && !existsSync(path.join(target, "dist", "plugin.mjs"))) notes.push("plugin bundle is missing; install again");
   if (installed && target !== path.resolve(defaultDir())) notes.push("custom directory: add it to plugins in opencode.json(c)");
-  if (existsSync(target) && !installed) notes.push("not written by agent-hub; not touching it");
+  if (existsSync(target) && !installed) notes.push("not written by agent-bus; not touching it");
   return { installed, where: target, busUrl: configBusUrl(path.join(target, "config.json")), notes };
 }

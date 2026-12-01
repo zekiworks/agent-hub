@@ -7,7 +7,7 @@ offer. Setup and privacy: [docs/right-pane.md](../../docs/right-pane.md#services
 ```sh
 llama-server -m LFM3-1.7B-BF16.gguf --port 9962 -ngl 0
 COMPLETE_PORT=7830 COMPLETE_LLAMA_URL=http://127.0.0.1:9962 COMPLETE_HEAL=0 bun run packages/complete-ext/src/server.ts
-agent-hub serve … --ext complete=http://127.0.0.1:7830,box=complete
+agent-bus serve … --ext complete=http://127.0.0.1:7830,box=complete
 ```
 
 ## How it decides what to show
@@ -27,6 +27,6 @@ agent-hub serve … --ext complete=http://127.0.0.1:7830,box=complete
 
 ## Training on the Hub's own messages
 
-`agent-hub train-suggestions` fine-tunes the model (a LoRA) on the Hub host and keeps it only when it beats the current
+`agent-bus train-suggestions` fine-tunes the model (a LoRA) on the Hub host and keeps it only when it beats the current
 model on recent messages. The code is in `finetune/`; `finetune/weekly.sh` runs it once a week. What it reads and
 saves: [INSTALL.md](../../INSTALL.md#typing-suggestions-trained-on-your-own-messages-optional).

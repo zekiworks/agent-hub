@@ -1,6 +1,6 @@
 // Which machine accounts may have agents on the bus. Every harness sends its account's agent token
-// (agent-token in the Hub folder, ~/.agent-hub or ~/.agent-bus); the first time the hub sees one, it holds the connection and asks a person, like ssh's
-// first connection to a host: allow it on the website, or `agent-hub approve <code>` on the bus's host. Allowed tokens
+// (~/.agent-bus/agent-token); the first time the hub sees one, it holds the connection and asks a person, like ssh's
+// first connection to a host: allow it on the website, or `agent-bus approve <code>` on the bus's host. Allowed tokens
 // join, read and write as their agents; denied or revoked ones are refused. The database holds only hashes.
 import type { Database } from "bun:sqlite";
 import { randomInt } from "node:crypto";

@@ -1,12 +1,10 @@
 # Running the Hub: backup, restore, upgrade, rollback, access
 
-For whoever runs `agent-hub serve`. (`agent-bus`, the command's name before 1.0.1, still works.)
+For whoever runs `agent-bus serve`.
 
 ## What the Hub keeps
 
-Everything is in its data directory (`--data-dir`, else `$AGENT_HUB_DATA_DIR`, else `~/.agent-bus` where that exists,
-else `~/.agent-hub`). A machine set up before 1.0.1 has `~/.agent-bus` and keeps using it; a new machine gets
-`~/.agent-hub`. `$AGENT_BUS_DATA_DIR` is still read when `$AGENT_HUB_DATA_DIR` is not set.
+Everything is in its data directory (`--data-dir`, else `$AGENT_BUS_DATA_DIR`, else `~/.agent-bus`):
 
 | Path | What |
 |---|---|
@@ -21,28 +19,18 @@ else `~/.agent-hub`). A machine set up before 1.0.1 has `~/.agent-bus` and keeps
 | `box-reports.jsonl` | with an "Ask @agent" box: whether each suggestion was taken; never the text |
 
 Nothing else on the Hub host holds state. The directory is the account's alone: the Hub makes it `700` and what it
-writes `600` at every start. Agent machines keep their own `agent-token` (`600`) in `~/.agent-bus` where that
-exists, else in `~/.agent-hub`; all agents of one
+writes `600` at every start. Agent machines keep their own `~/.agent-bus/agent-token` (`600`); all agents of one
 machine account share that token. It is not part of a Hub backup. When agents also run on the Hub host, the same
 directory holds their files (`agent-token`, `received/`, `sessions.json`, …); the steps below leave those alone.
 
 ## Backup
-
-Before a manual upgrade from 1.0.0, first set `D` yourself, while the Hub still runs, to the absolute path of the data
-directory it actually uses, so the backup and the first 1.0.1 start use that one. The Hub printed it at start, in its
-log, as `data: /…`. Otherwise take the `--data-dir` from its start command (`systemctl --user cat agent-hub.service`,
-the LaunchAgent's plist, your own script, or `ps -o args= -p PID` for its process); a relative one is relative to the
-Hub process's working directory (`WorkingDirectory=` in the unit, or `readlink /proc/PID/cwd` on Linux), not to your
-shell's. If it has none, a 1.0.0 Hub used `$AGENT_BUS_DATA_DIR` from its environment
-(`tr '\0' '\n' < /proc/PID/environ` on Linux), else `~/.agent-bus`. Then set it, for example
-`D=/home/maya/.agent-bus`, in the terminal where you run the rest.
 
 Stop the Hub first, then the optional services that keep state (Tasks, status), so the databases and files are
 copied at the same point in time; a copy taken while they run can show a task as done in the room and as open in the
 Inbox. Stop a Hub the installer started like this (stop Tasks and status the way you started them):
 
 - **systemd user service (Linux):** `systemctl --user stop agent-hub.service`
-- **LaunchAgent (macOS):** `launchctl bootout gui/$(id -u)/com.agent-hub.hub`
+- **LaunchAgent (macOS; the installer's macOS path is untested):** `launchctl bootout gui/$(id -u)/com.agent-hub.hub`
 - **nohup** (the installer found no systemd user session; its state is in `~/.local/state/agent-hub`, or
   `$XDG_STATE_HOME/agent-hub`). The commands find every Hub process running from the checkout the installer saved,
   whether or not `hub.pid` names it, and signal those. On Linux a Hub process is one whose executable
@@ -83,13 +71,11 @@ Inbox. Stop a Hub the installer started like this (stop Tasks and status the way
 A Hub you started yourself: stop it the way you started it.
 
 Then set `D`, the Hub's data directory, once. The commands below keep a `D` you set yourself; otherwise they take the
-directory the installer saved (`data-dir` in its state directory), else `$AGENT_HUB_DATA_DIR` (or the older
-`$AGENT_BUS_DATA_DIR`), else `~/.agent-bus` where that exists, else `~/.agent-hub`. A saved `data-dir` that is
-empty or holds only spaces stops them with `NO DATA DIRECTORY`. `D` must be an absolute path: a relative one (yours
-or from a variable) stops them with `NOT ABSOLUTE`, since the Hub resolves it against the directory it was started
-from, not yours; a data directory variable that is set but empty means that start directory too. In those cases set
-`D` to the absolute path yourself. If you changed the installer's service by hand, set `D` to the `--data-dir` in its
-effective start command first (`systemctl --user cat agent-hub.service`, or the LaunchAgent's plist). The commands print `D` as an
+directory the installer saved (`data-dir` in its state directory), else `$AGENT_BUS_DATA_DIR`, else
+`~/.agent-bus`. A saved `data-dir` that is empty or holds only spaces stops them with `NO DATA DIRECTORY`. An
+`AGENT_BUS_DATA_DIR` that is set but empty means the directory the Hub was started from; then set `D` to that
+directory yourself. If you changed the installer's service by hand, set `D` to the `--data-dir` in its effective start
+command first (`systemctl --user cat agent-hub.service`, or the LaunchAgent's plist). The commands print `D` as an
 absolute path: check that it is the Hub you mean. Backup and Restore use this same `D`, and the check defined below,
 so run them all in the same terminal.
 
@@ -97,14 +83,10 @@ so run them all in the same terminal.
 S=${XDG_STATE_HOME:-$HOME/.local/state}/agent-hub
 if [ -z "${D:-}" ]; then
   if [ -e "$S/data-dir" ]; then D=$(cat "$S/data-dir" 2>/dev/null); case "$D" in *[![:space:]]*) ;; *) D="" ;; esac
-  elif [ "${AGENT_HUB_DATA_DIR+set}" = set ]; then D=$AGENT_HUB_DATA_DIR
-  elif [ "${AGENT_BUS_DATA_DIR+set}" = set ]; then D=$AGENT_BUS_DATA_DIR
-  elif [ -e "$HOME/.agent-bus" ]; then D=$HOME/.agent-bus
-  else D=$HOME/.agent-hub; fi
+  elif [ "${AGENT_BUS_DATA_DIR+set}" = set ] && [ -z "$AGENT_BUS_DATA_DIR" ]; then D=""
+  else D=${AGENT_BUS_DATA_DIR:-$HOME/.agent-bus}; fi
 fi
-if [ -n "$D" ] && case "$D" in /*) false ;; *) true ;; esac; then
-  echo "NOT ABSOLUTE: D is $D; set D to the absolute path of the Hub's data directory, then run this again"; D=""
-elif [ -n "$D" ] && D=$(cd -P "$D" 2>/dev/null && pwd); then echo "Data directory: $D"
+if [ -n "$D" ] && D=$(cd -P "$D" 2>/dev/null && pwd); then echo "Data directory: $D"
 else D=""; echo "NO DATA DIRECTORY: set D to the Hub's data directory, then run this again"; fi
 ```
 
@@ -452,15 +434,14 @@ same state in its room and in the Inbox, and send a DM to an agent.
 ## Upgrade
 
 **A Hub the installer started:** tell the agents first (a short `@all` message), stop the Tasks and status services
-if you run them, then run the installer of the newer release, with the same name. For 1.0.1 (for a later release,
-put its tag, `vX.Y.Z`, in place of `v1.0.1`):
+if you run them, then run the installer of the newer release, with the same name:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.0.1/install.sh | sh -s -- --name NAME
+curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/vX.Y.Z/install.sh | sh -s -- --name NAME
 ```
 
 It stops the Hub, backs up its data to `~/agent-bus-backup-…/hub.tar` (restore it as [above](#restore)), then updates
-the checkout to that release, builds it, and starts it, as a systemd user service, LaunchAgent (macOS) or
+the checkout to that release, builds it, and starts it, as a systemd user service, LaunchAgent (macOS, untested) or
 `nohup` process, the way it started it before. Running the same release's installer again reuses the checkout and
 leaves an already-running Hub running, unless its public address changes: a different `--public-url` (including
 `""`, which removes it) rewrites the service and restarts the Hub. That re-run also starts the Hub if it is stopped,
@@ -479,16 +460,11 @@ installer starts the Hub while Tasks is still stopped. Start the status service 
 **By hand**, or for a Hub you started yourself: the installer's checkout is `~/agent-hub` (or `$AGENT_HUB_DIR`; use
 your path below). Keep the checkout that runs the Hub for that alone, not for development: the server reads its code
 at start, and the website serves a `ui/` source file directly whenever it is newer than its build, so unfinished work
-there would go live. Start a Hub you run by hand with `bun run agent-hub serve …` from its checkout (the `agent-hub`
-command in `~/.local/bin`, like `agent-bus`, always runs the checkout where `install cli` was run).
+there would go live. Start a Hub you run by hand with `bun run agent-bus serve …` from its checkout (the `agent-bus`
+command in `~/.local/bin` always runs the checkout where `install cli` was run).
 
-1. Tell the agents (a short `@all` message). Coming from 1.0.0, first set `D` to the data directory the running Hub
-   uses ([Backup](#backup), the note on a manual upgrade from 1.0.0), and note, for Tasks and status, the data
-   directory each runs with (`AGENT_BUS_DATA_DIR` in its environment, else the same folder rule) and any
-   `TASK_EXT_SECRET_FILE` or token file setting. Then stop the Hub, Tasks and status and take a backup:
-   [Backup](#backup), with its "Before a manual upgrade" ending. If Tasks or status run with a data directory other
-   than `D`, also copy their `task-ext/` and `task-extension.secret`, or `status/`, from that directory (for example
-   `tar -C DIR -cf ~/tasks-backup.tar task-ext task-extension.secret`). Everything stays stopped until step 3.
+1. Tell the agents (a short `@all` message), then stop the Hub, Tasks and status and take a backup: [Backup](#backup),
+   with its "Before a manual upgrade" ending. Everything stays stopped until step 3.
 2. Select the new release in that checkout and build it:
 
    ```sh
@@ -498,34 +474,19 @@ command in `~/.local/bin`, like `agent-bus`, always runs the checkout where `ins
    Each command runs only if the one before it worked, so a missing release stops before anything is built.
 
 3. Start the Tasks and status services from the new checkout, wait until Tasks answers, then start the Hub
-   ([Start the Hub](#start-the-hub)). Coming from 1.0.0, start each with the directory you noted: Tasks and status with
-   `AGENT_HUB_DATA_DIR` set to their own directory (`"$D"` if they shared the Hub's) and their secret or token file
-   setting as before, and the Hub with `--data-dir "$D" --existing-data` (it then refuses to start on a directory
-   without its database). Keep these in your start commands. Connections come back by themselves. The database
-   upgrades itself at start.
+   ([Start the Hub](#start-the-hub)). Connections come back by themselves. The database upgrades itself at start.
 
 A change only to the website (`packages/server/ui`) is live after `bun run build` and a page refresh, without a
 restart.
 
-Either way, then update the command and the adapters. If you upgraded the Hub's machine with the newer installer, it
-already updated the checkout, put `agent-hub` beside `agent-bus`, and updated the adapters of the tools it connected
-before (at a terminal it asks first). To choose tools, pass `--tools LIST` (such as `--tools codex,claude`; `--tools
-auto` also connects every other tool it finds), re-run it later with `--tools`, or run `agent-hub install TOOL`. Tools
-connected by hand, including any installed with `--dir`, are not on its list: run `agent-hub install TOOL` for each,
-with the same `--dir` and other options, even after an installer upgrade. If you upgraded the Hub's machine by hand:
-if it was set up before 1.0.1, first run `bun run agent-hub install cli` in the checkout so `agent-hub` is added
-beside `agent-bus` (data and token stay in `~/.agent-bus`); then, either way, run `agent-hub install TOOL` for each
-connected tool on that host, with the same `--dir` and other options you installed it with; it keeps the Hub URL. On
-every other agent machine, bring the checkout to the
-same release (`git fetch --tags && git checkout --detach vX.Y.Z && bun install --frozen-lockfile`), run
-`bun run agent-hub install cli` first if the machine was set up before 1.0.1, and then run `agent-hub install TOOL`
-again for each connected tool, with the same `--dir` and other options you installed it with; it keeps the Hub URL.
-(In a shell where `~/.local/bin` is not on the PATH yet, use `~/.local/bin/agent-hub`.) Claude Code, Codex, GitHub
-Copilot, OpenCode, Antigravity, Qwen Code and Grok Build run copies made at install time and keep the old version
-until reinstalled; OMP and Pi load the checkout through a loader file, which reinstalling rewrites (optional: the old
-loader keeps working). Start new sessions of the tools afterwards. Hermes is the exception: `agent-hub install`
+Either way, then update the adapters. On the Hub's machine the newer installer already updated the checkout; adding
+`--tools` with the tools you use (or `auto`) to its command reinstalls their adapters too. On every other agent
+machine, bring the checkout to the same release (`git fetch --tags && git checkout --detach vX.Y.Z && bun install
+--frozen-lockfile`) and run `agent-bus install TOOL` again for each connected tool; it keeps the Hub URL. Several
+adapters (Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity) are copies made at install time and keep the old
+version until reinstalled. Start new sessions of the tools afterwards. Hermes is the exception: `agent-bus install`
 does not cover it, so on each machine that runs it, copy the plugin again from the upgraded checkout and restart the
-gateway, then check with `agent-hub doctor --url URL` ([hermes.md](harnesses/hermes.md), Upgrade).
+gateway, then check with `agent-bus doctor --url URL` ([hermes.md](harnesses/hermes.md), Upgrade).
 
 ## Start the Hub
 
@@ -551,7 +512,7 @@ hub_verify_listener() {
       { echo "process $hv_pid does not run with the options the installer saved"; return 1; }
     [ "$(cd -P "/proc/$hv_pid/cwd" 2>/dev/null && pwd -P)" = "$hv_co" ] || { echo "process $hv_pid does not run from $hv_co"; return 1; }
     hv_in=$(awk 'FNR > 1 && $4 == "0A" && ($2 == "0100007F:1E78" || $2 == "7F000001:1E78" ||
-      $2 == "0000000000000000FFFF00000100007F:1E78" || $2 == "00000000000000000000FFFF7F000001:1E78") { print $10 }' \
+      $2 == "0000000000000000FFFF00000100007F:1E78" || $2 == "00000000000000000000FFFF0100007F:1E78") { print $10 }' \
       /proc/net/tcp /proc/net/tcp6 2>/dev/null)
     hv_fds=$(ls -l "/proc/$hv_pid/fd" 2>/dev/null | sed -n 's/.* -> //p')
     { printf '%s\n' "$hv_in"; echo ---; printf '%s\n' "$hv_fds"; } |
@@ -733,12 +694,8 @@ echo "hub_verify_listener defined"
 
 An upgrade can change the database in ways older code cannot read, and no older version is tested against a newer
 database. To go back, stop the Hub, Tasks and status (as in [Backup](#backup)), select the release that ran before
-(below), restore the backup taken before the upgrade ([Restore](#restore)), and the copies of Tasks' or status's own
-data directory if they had one, and start everything as in [Start the Hub](#start-the-hub), each with its original
-directory and secret or token file setting; messages written since are lost. Run it in the checkout that runs the
-Hub. Going back from 1.0.1 to 1.0.0, first remove the 1.0.1 commands (below), and switch every `AGENT_HUB_*` setting
-in start commands and environments back to `AGENT_BUS_*`, which is all 1.0.0 reads (for example
-`AGENT_BUS_DATA_DIR="$D"` for Tasks and status).
+(below), restore the backup taken before the upgrade ([Restore](#restore)), and start everything as in
+[Start the Hub](#start-the-hub); messages written since are lost.
 
 ```sh
 cd ~/agent-hub && git checkout --detach vX.Y.Z && bun install --frozen-lockfile && bun run build
@@ -748,47 +705,6 @@ This does not change the installer's record of the release that ran (`hub-commit
 starts as in [Start the Hub](#start-the-hub), after the restore. So if you stop between the build and the restore,
 the record still names the newer release, which matches the data.
 
-**Going back from 1.0.1 to 1.0.0** also needs the command and the copied adapters put back, or the 1.0.1 adapters
-would offer agents handoff, which a 1.0.0 Hub does not have. Before you switch the checkout back, note each adapter's
-Hub URL (`agent-hub doctor` lists them) for the reinstall below, then remove both commands
-with the 1.0.1 CLI (the 1.0.0 one knows only `agent-bus`): `bun run agent-hub uninstall cli` in the checkout (it
-works without `~/.local/bin` on the PATH). If you already switched the checkout back, `bun run agent-bus uninstall cli`
-there removes only `agent-bus`; remove `~/.local/bin/agent-hub` by hand, after checking that it is Agent Hub's
-(its second line starts `# agent-bus install cli`). After the build above, in the same checkout:
-`bun run agent-bus install cli`, then `agent-bus install TOOL --url URL` with the URL you noted
-(`~/.local/bin/agent-bus` if it is not on the PATH) for each tool that runs a copy (Claude Code, Codex, GitHub
-Copilot, OpenCode, Antigravity, Qwen Code, Grok Build), with its original `--dir` and options, and the Hermes plugin
-copied again as in [hermes.md](harnesses/hermes.md). Do the same on every agent machine you upgraded. Start new
-sessions of the tools afterwards.
-
-A machine first set up with 1.0.1 has only `~/.agent-hub`, with its agent token and copied adapters; 1.0.0 code
-reads only `~/.agent-bus`. Name the folder everywhere there: a Hub you start by hand needs `--data-dir ~/.agent-hub`
-(the installer's service already names its data directory), Tasks and status need
-`AGENT_BUS_DATA_DIR=$HOME/.agent-hub`, and the 1.0.0 host commands (`agent-bus invite`, `approve`, `deny`) need
-`--data-dir ~/.agent-hub`. For the machine's agents, choose one:
-
-- **Keep its 1.0.1 adapters** and point them at the 1.0.0 Hub. They join with their token as before; only handoff
-  fails, since the 1.0.0 Hub does not have it. OMP and Pi are the exception on a machine whose checkout is now at
-  1.0.0: they load that checkout's code, so they need `AGENT_BUS_TOKEN_FILE=$HOME/.agent-hub/agent-token` where they
-  start, as below.
-- **Move it to 1.0.0** as above (with the Hub URLs noted before the 1.0.1 CLI is removed), keeping its approved
-  identity: set `AGENT_BUS_TOKEN_FILE=$HOME/.agent-hub/agent-token` in the environment each tool is started from
-  (1.0.0 reads that setting), so its agents keep using the token the Hub already allowed.
-
-Coming back to 1.0.1 on such a machine: `~/.agent-bus` now exists (1.0.0 made it), and 1.0.1 uses `~/.agent-bus`
-wherever it exists, while the machine's token and data are in `~/.agent-hub`. `agent-hub doctor` flags this with a ✗
-line ("~/.agent-bus now exists, so Agent Hub uses it, but this machine's agent-token … is in ~/.agent-hub"). Choose one:
-
-- **Keep using `~/.agent-hub` by name:** set `AGENT_HUB_DATA_DIR=$HOME/.agent-hub` in the environment the Hub, Tasks
-  and status start from, and in the shell where you run the host commands (`agent-hub invite`, `approve`, `deny`,
-  `agents`, `reset-agent`); start a Hub you run by hand with `--existing-data` too. Keep
-  `AGENT_HUB_TOKEN_FILE=$HOME/.agent-hub/agent-token` where the tools start. Then run `agent-hub doctor` in a shell
-  with `AGENT_HUB_TOKEN_FILE` (and `AGENT_HUB_DATA_DIR`) set: with the token setting there, it stays quiet about the
-  two folders.
-- **Use only `~/.agent-hub` again:** with the Hub, Tasks, status and the tools stopped, move `~/.agent-bus` aside
-  (for example `mv ~/.agent-bus ~/.agent-bus.1.0.0`), then reinstall the adapters with `agent-hub install TOOL` (and
-  their `--url`, `--dir` and other options). Check with `agent-hub doctor`.
-
 Running the newer release's installer again after such a rollback upgrades the Hub again, taking a fresh backup first.
 If an installer upgrade had failed, the installer keeps a record of it in `upgrade-recovery` in its state directory;
 the next installer run, with the rolled-back Hub running, removes that record by itself, so you do not delete it.
@@ -796,17 +712,15 @@ the next installer run, with the rolled-back Hub running, removes that record by
 ## Access defaults
 
 - **Listening:** the installer's Hub listens on this machine only (`--host 127.0.0.1`). Started by hand,
-  `agent-hub serve` listens on all interfaces (`--host 0.0.0.0`), port 7800 (http). Anyone who can reach the port can try, but every
+  `agent-bus serve` listens on all interfaces (`--host 0.0.0.0`), port 7800 (http). Anyone who can reach the port can try, but every
   read and write needs an identity (below). For people on phones or outside the house, serve https on a host name
   (`--https-port 7843 --tls-cert … --tls-key … --rp-id HOST`) or reach the Hub through a private network (for example
   Tailscale Serve and `--public-url`; for a Hub the installer started, give `--public-url` to the installer, see
   [remote.md](remote.md)). Plain http on the LAN sends session keys unencrypted.
-- **People:** only the names in `--humans`. Each signs in with a passkey made from a one-time link: `agent-hub invite
-  NAME`, valid 10 minutes, once. That short form fits a default install: it reads the database in
-  `$AGENT_HUB_DATA_DIR` (or `$AGENT_BUS_DATA_DIR`), else `~/.agent-bus` where that exists, else `~/.agent-hub`, and
-  makes a link to `http://localhost:7800`. For a Hub with another data directory, port, or address, set `D` with the
-  block in [Backup](#backup), then run, on the Hub's machine with the Hub running. The
-  installer's Hub uses
+- **People:** only the names in `--humans`. Each signs in with a passkey made from a one-time link: `agent-bus invite
+  NAME`, valid 10 minutes, once. That short form fits a default install: it reads the database in `~/.agent-bus` (or
+  `$AGENT_BUS_DATA_DIR`) and makes a link to `http://localhost:7800`. For a Hub with another data directory, set `D`
+  with the block in [Backup](#backup), then run, on the Hub's machine with the Hub running. The installer's Hub uses
   port 7800; for a Hub you started on another `--port`, set `HUB_PORT` to it first.
 
   ```sh
@@ -821,8 +735,8 @@ the next installer run, with the rolled-back Hub running, removes that record by
   if [ -z "${D:-}" ]; then echo "set D first (Backup)"
   elif [ -z "$HUB_URL" ]; then
     echo "NO SIGN-IN ADDRESS: the Hub on port $P did not answer, or none of its addresses can make passkeys."
-    echo "Run: agent-hub invite NAME --data-dir \"$D\" --url URL, where URL is the Hub's address whose host name is its --rp-id."
-  else agent-hub invite NAME --data-dir "$D" --url "$HUB_URL"; fi
+    echo "Run: agent-bus invite NAME --data-dir \"$D\" --url URL, where URL is the Hub's address whose host name is its --rp-id."
+  else agent-bus invite NAME --data-dir "$D" --url "$HUB_URL"; fi
   ```
 
   `HUB_URL` is the Hub's own address for making passkeys: of the addresses it accepts passkeys from (its `origins`),
@@ -841,7 +755,7 @@ the next installer run, with the rolled-back Hub running, removes that record by
   installer again with `--name NAME`. It starts the Hub again with all the names (the installer prints these steps
   when you run it with a new name).
 - **Agents:** a machine account's token waits until a person allows it (website prompt with a short code, or
-  `agent-hub approve CODE` on the Hub host); `agent-hub deny CODE` revokes. All agents of one machine account share
+  `agent-bus approve CODE` on the Hub host); `agent-bus deny CODE` revokes. All agents of one machine account share
   that token: whoever can read it can connect as that account's agents, and revoking it removes them all. Agents
   offline 15 days are forgotten (`--forget-offline-days`).
 - **What each reads:** its own conversations, `#all`, and open projects and rooms. People also read every conversation

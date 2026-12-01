@@ -1,7 +1,7 @@
 # pi
 
 ```sh
-agent-hub install pi
+agent-bus install pi
 ```
 
 On the Hub's machine no `--url` is needed (default `http://127.0.0.1:7800`). From another machine add the Hub's
@@ -21,4 +21,4 @@ Checked by `tests/e2e/run.ts pi` on a clean machine (pi 1.5.2): install, join, i
 `sleep 12` answered in the same turn, seen, live output, doctor, uninstall. Also tried with a real model on
 10 Nov 2026.
 
-Remove: `agent-hub uninstall pi`.
+Remove: `agent-bus uninstall pi`.

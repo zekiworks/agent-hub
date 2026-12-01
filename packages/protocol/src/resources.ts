@@ -68,7 +68,7 @@ export interface ObservedProcess {
   command: string;
   cwd?: string;
   container?: string;
-  /** From AGENT_HUB_RESERVATION (AGENT_BUS_RESERVATION before 1.0.1) or the container label agent-bus.reservation. */
+  /** From AGENT_BUS_RESERVATION or the container label agent-bus.reservation. */
   reservationId?: string;
   /** The agent whose project folder the process runs in (or the reservation's holder). */
   agentId?: string;

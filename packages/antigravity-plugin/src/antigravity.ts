@@ -4,7 +4,6 @@ import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { hubEnv } from "../../protocol/src/home";
 
 /** The app's data directory (`~/.gemini/antigravity`, `…/antigravity-ide`, `…/antigravity-cli`). */
 export function appDataDir(): string {
@@ -15,7 +14,7 @@ export function appDataDir(): string {
 
 /** Where the plugin's daemon listens for its hooks. */
 export function daemonSocketPath(dataDir = appDataDir()): string {
-  return hubEnv("ANTIGRAVITY_SOCKET") || path.join(dataDir, "plugin_data", "message-bus", "daemon.sock");
+  return process.env.AGENT_BUS_ANTIGRAVITY_SOCKET || path.join(dataDir, "plugin_data", "message-bus", "daemon.sock");
 }
 
 /** What a hook answers when the plugin has nothing to add (PreToolUse must decide; "allow" defers to the defaults). */
@@ -56,13 +55,12 @@ function findHub(dataDir: string): Hub | undefined {
   return hub ? { address: `127.0.0.1:${hub.httpPort}`, csrfToken: hub.csrfToken } : undefined;
 }
 
-/** Runs `agentapi` against the live hub. AGENT_HUB_AGENTAPI overrides the binary (tests). */
+/** Runs `agentapi` against the live hub. AGENT_BUS_AGENTAPI overrides the binary (tests). */
 export class AgentApi {
   constructor(private readonly dataDir = appDataDir()) {}
 
   private binary(): string {
-    const override = hubEnv("AGENTAPI");
-    if (override) return override;
+    if (process.env.AGENT_BUS_AGENTAPI) return process.env.AGENT_BUS_AGENTAPI;
     const wrapper = path.join(this.dataDir, "bin", "agentapi");
     return existsSync(wrapper) ? wrapper : "agentapi";
   }

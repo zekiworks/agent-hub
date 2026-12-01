@@ -1,26 +1,22 @@
-// Shared by the harness installers (`agent-hub install <harness>`, packages/cli/src/harnesses.ts). Runs on Bun
+// Shared by the harness installers (`agent-bus install <harness>`, packages/cli/src/harnesses.ts). Runs on Bun
 // (`Bun.build`, `Bun.which`); the bundled plugin code never imports it.
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
-  closeSync,
   existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readFileSync,
-  readSync,
   realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import * as path from "node:path";
-import { hubEnv } from "../../protocol/src/home";
 
-/** What `agent-hub install <harness>` passes to a harness's installer. */
+/** What `agent-bus install <harness>` passes to a harness's installer. */
 export interface InstallOptions {
   /** The bus URL (`--url`). */
   url?: string;
@@ -28,11 +24,11 @@ export interface InstallOptions {
   dir?: string;
   /** Write the plugin files without registering them with the harness (`--build-only`). */
   buildOnly?: boolean;
-  /** Replace a file at the install path that agent-hub did not write (`--force`; it is moved aside). */
+  /** Replace a file at the install path that agent-bus did not write (`--force`; it is moved aside). */
   force?: boolean;
 }
 
-/** One harness's install, as `agent-hub doctor` reports it. */
+/** One harness's install, as `agent-bus doctor` reports it. */
 export interface InstallStatus {
   installed: boolean;
   /** The file or folder the install lives in. */
@@ -47,12 +43,11 @@ export const DEFAULT_INSTALL_URL = "http://127.0.0.1:7800";
 
 /**
  * The bus the plugin joins: --url, else the URL of the install being replaced (so installing again only updates),
- * else AGENT_HUB_URL (or AGENT_BUS_URL), else local; an empty or blank one counts as not given. The variable comes
- * after the old install's URL because agent sessions export it to every command they run: an update run from an
- * agent's shell must not move the install to that agent's bus.
+ * else AGENT_BUS_URL, else local. AGENT_BUS_URL comes after the old install's URL because agent sessions export it to
+ * every command they run: an update run from an agent's shell must not move the install to that agent's bus.
  */
 export function installBusUrl(previousConfig: string, url?: string): string {
-  return (url?.trim() || configBusUrl(previousConfig)?.trim() || hubEnv("URL")?.trim() || DEFAULT_INSTALL_URL).replace(/\/+$/, "");
+  return (url ?? configBusUrl(previousConfig) ?? process.env.AGENT_BUS_URL ?? DEFAULT_INSTALL_URL).replace(/\/+$/, "");
 }
 
 /** `busUrl` of an installed plugin's config.json, if there is one. */
@@ -141,21 +136,16 @@ export function removeOwnedDir(dir: string, manifest: string, name: string, kind
   rmSync(dir, { recursive: true });
 }
 
-/**
- * In the first comment line of every single file agent-hub writes (extension loaders, the CLI wrapper): marks it ours.
- * It keeps the command's name before 1.0.1 so files written by earlier installs and by this one carry the same mark.
- */
+/** In the first comment line of every single file agent-bus writes (extension loaders, the CLI wrapper): marks it ours. */
 export const OWNED_MARK = "agent-bus install";
 
 /**
  * Writes `file` (`mode` for executables), replacing an earlier one agent-bus wrote. Anything else there (a file or link
  * someone else put there) stops the install, unless `force`: then it is moved aside to `<file>.before-agent-bus`, or
  * `.before-agent-bus.1`, `.2`, … when that is taken, so an earlier backup is never replaced. Installs writing the same
- * file take turns (a lock file beside it), so two never pick the same backup name. If the new file cannot be written,
- * what was there is put back (the moved-aside file, or our earlier file's bytes and mode). Returns the backup's path
- * when something was moved aside.
+ * file take turns (a lock file beside it), so two never pick the same backup name.
  */
-export function writeOwnedFile(file: string, content: string, force = false, mode = 0o644): string | undefined {
+export function writeOwnedFile(file: string, content: string, force = false, mode = 0o644): void {
   mkdirSync(path.dirname(file), { recursive: true });
   const release = acquireLock(`${file}.agent-bus-lock`, `writing ${file}`, 30_000);
   try {
@@ -166,42 +156,18 @@ export function writeOwnedFile(file: string, content: string, force = false, mod
     } catch {
       // Not there yet.
     }
-    let backup: string | undefined;
-    let earlier: { bytes: Buffer; mode: number } | undefined;
     if (present && !isOwnedFile(file)) {
-      if (!force) throw new Error(`${file} exists and was not written by agent-hub; not touching it (--force moves it aside).`);
-      backup = freeBackupName(`${file}.before-agent-bus`);
+      if (!force) throw new Error(`${file} exists and was not written by agent-bus; not touching it (--force moves it aside).`);
+      const backup = freeBackupName(`${file}.before-agent-bus`);
       renameSync(file, backup);
       console.log(`Moved the existing ${file} to ${backup}.`);
     } else if (present) {
-      earlier = { bytes: readFileSync(file), mode: lstatSync(file).mode & 0o7777 };
       rmSync(file);
     }
-    try {
-      writeFileSync(file, content, { mode });
-    } catch (error) {
-      restoreFile(file, backup ? { backup } : earlier);
-      throw error;
-    }
-    return backup;
+    writeFileSync(file, content, { mode });
   } finally {
     release();
   }
-}
-
-/** What was at a path before a write: absent (undefined), a file moved aside to `backup`, or a file's bytes and mode. */
-export type EarlierFile = { backup: string } | { bytes: Buffer; mode: number } | undefined;
-
-/** Puts `earlier` back at `file`, removing whatever is there now. */
-export function restoreFile(file: string, earlier: EarlierFile): void {
-  rmSync(file, { force: true });
-  if (earlier === undefined) return;
-  if ("backup" in earlier) {
-    renameSync(earlier.backup, file);
-    return;
-  }
-  writeFileSync(file, earlier.bytes, { mode: earlier.mode });
-  chmodSync(file, earlier.mode);
 }
 
 /** Whether process `pid` runs (one of another user's counts). */
@@ -263,10 +229,10 @@ export function acquireLock(lock: string, what: string, waitMs: number): () => v
       }
       const guardHolder = lockHolder(guard);
       if (guardHolder !== undefined && !alive(Number(guardHolder))) {
-        throw new Error(`${guard} was left by an agent-hub run that ended while taking over ${lock}; remove both, then run this again. Nothing was changed.`);
+        throw new Error(`${guard} was left by an agent-bus run that ended while taking over ${lock}; remove both, then run this again. Nothing was changed.`);
       }
     } else if (Date.now() > deadline) {
-      throw new Error(`Another agent-hub run (process ${holder}) is ${what}; try again when it is done. Nothing was changed.`);
+      throw new Error(`Another agent-bus run (process ${holder}) is ${what}; try again when it is done. Nothing was changed.`);
     }
     Bun.sleepSync(20);
   }
@@ -288,24 +254,13 @@ function freeBackupName(base: string): string {
 }
 
 /**
- * Whether `file` is a regular file agent-bus wrote: the mark in its first line, or its second after a `#!` line,
- * within its first 512 bytes (as install.sh's check reads it). A header holding a NUL byte (a binary) is not ours, nor
- * is a link: it points at someone else's file.
+ * Whether `file` is a regular file agent-bus wrote: the mark in its first line, or its second after a `#!` line.
+ * A link is never ours: it points at someone else's file.
  */
 export function isOwnedFile(file: string): boolean {
   try {
     if (!lstatSync(file).isFile()) return false;
-    const header = Buffer.alloc(512);
-    const fd = openSync(file, "r");
-    let size: number;
-    try {
-      size = readSync(fd, header, 0, header.length, 0);
-    } finally {
-      closeSync(fd);
-    }
-    const head = header.subarray(0, size);
-    if (head.includes(0)) return false;
-    const [first = "", second = ""] = head.toString("utf8").split("\n", 2);
+    const [first = "", second = ""] = readFileSync(file, "utf8").split("\n", 2);
     return (first.startsWith("#!") ? second : first).includes(OWNED_MARK);
   } catch {
     return false;
@@ -356,7 +311,7 @@ export function harnessCli(command: string, product: string): Cli {
 export function writeMetadata(dir: string, harness: string, reason: string): void {
   writeFileSync(
     path.join(dir, "METADATA"),
-    `created by: agent-hub install ${harness}\ncreated: ${new Date().toISOString()}\nreason: ${reason}\n` +
-      `delete: with agent-hub uninstall ${harness}\n`
+    `created by: agent-bus install ${harness}\ncreated: ${new Date().toISOString()}\nreason: ${reason}\n` +
+      `delete: with agent-bus uninstall ${harness}\n`
   );
 }

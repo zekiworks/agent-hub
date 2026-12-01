@@ -1,9 +1,8 @@
 // The splits of build.ts's items: TEST (the latest 30%, marked by build.ts); in the training period, DEV = the latest 15%
 // of it by time (to choose the phrasing and the epochs; nothing from the dev window or later trains), FIT = the rest.
-import { hubHome } from "../../protocol/src/home.ts";
 import type { Item } from "./build.ts";
 
-export const DATA = `${hubHome()}/finetune/needs-you/data`;
+export const DATA = `${process.env.HOME}/.agent-bus/finetune/needs-you/data`;
 const DEV_SHARE = 0.15;
 /** The dev items asked (a seeded random sample of the dev window, the natural mix). */
 export const DEV_SAMPLE = 800;

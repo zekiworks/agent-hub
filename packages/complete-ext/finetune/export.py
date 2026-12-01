@@ -12,6 +12,10 @@ drafts are what the model continues. 2% of the windows (fixed seed) are held out
 
   python export.py --db DATA_DIR/message-bus.sqlite --people carol,uma --cutoff 2026-11-16T04:00:00Z --out DIR
 
+--corrections FILE: spelling.py's corrections; a message whose text still matches its correction's sha256 is trained
+on as corrected (Can #20842: the people's typos taught the model typos). --exclude FILE: a JSON list of message
+numbers never trained on (the hand-checked test messages, Codex #21140).
+
 --cutoff: an ISO time; one without an offset is this machine's local time. train-suggestions.ts runs it.
 """
 
@@ -24,12 +28,15 @@ import sqlite3
 from datetime import datetime
 
 import lfm3
+import spelling
 
 args = argparse.ArgumentParser()
 args.add_argument("--db", required=True)
 args.add_argument("--people", required=True, help="comma-separated ids")
 args.add_argument("--cutoff", required=True)
 args.add_argument("--out", required=True)
+args.add_argument("--corrections")
+args.add_argument("--exclude")
 ARGS = args.parse_args()
 
 PEOPLE = {p for p in ARGS.people.split(",") if p}
@@ -66,7 +73,15 @@ def main() -> None:
     rows = db.execute(
         "SELECT conversation_id, seq, from_id, text FROM messages WHERE deleted_at IS NULL AND created_at < ? "
         "AND trim(text) <> '' ORDER BY conversation_id, seq", (CUTOFF_MS,)).fetchall()
-    rows = [r for r in rows if r[0] in convs]
+    excluded = set(json.load(open(ARGS.exclude))) if ARGS.exclude else set()
+    corrections = spelling.load(ARGS.corrections)
+    rows = [r for r in rows if r[0] in convs and r[1] not in excluded]
+    corrected = 0
+    for i, (cid, seq, from_id, text) in enumerate(rows):
+        c = corrections.get(seq)
+        if c and c[0] == spelling.sha(text):
+            rows[i] = (cid, seq, from_id, c[1])
+            corrected += 1
     by_conv: dict[str, list[tuple[str, str]]] = {}
     for cid, _seq, from_id, text in rows:
         by_conv.setdefault(cid, []).append((from_id, line_of(from_id, text)))
@@ -104,6 +119,8 @@ def main() -> None:
         "people": sorted(PEOPLE),
         "messages": len(rows),
         "people_messages": sum(1 for r in rows if r[2] in PEOPLE),
+        "spelling_corrected": corrected,
+        "excluded": len(excluded),
         "conversations": len(by_conv),
         "windows_train": len(train),
         "windows_heldout": len(held),

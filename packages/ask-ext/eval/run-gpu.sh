@@ -7,11 +7,10 @@
 #   packages/ask-ext/eval/run-gpu.sh d1 GPU_INDEX [run.ts flags…]      # LiquidAI d1-2B (D1_QUANT, default BF16 as the hub runs it), llama.cpp CUDA, port 9965
 #   packages/ask-ext/eval/run-gpu.sh omni GPU_INDEX [run.ts flags…]    # LiquidAI/d1-Omni-2B, transformers bf16, port 9966
 #
-# The Hub's folder ($hub_home) is ~/.agent-bus wherever it exists (a machine set up before 1.0.1), else ~/.agent-hub (as hubHome() in
-# packages/protocol/src/home.ts). GLiDE needs $hub_home/ask-eval/glide-venv and $hub_home/models/GLiDE-2B. d1 needs
-# $hub_home/ask-eval/llama.cpp-cuda and $hub_home/models/d1-2B-<D1_QUANT>.gguf. Omni needs
-# $hub_home/ask-eval/d1-venv with torch, torchvision, Pillow and transformers>=5.19; override its interpreter with
-# D1_PYTHON when an equivalent environment already exists. Writes $hub_home/ask-eval/results-<glide|d1|omni>-gpu.jsonl
+# GLiDE needs ~/.agent-bus/ask-eval/glide-venv and ~/.agent-bus/models/GLiDE-2B. d1 needs
+# ~/.agent-bus/ask-eval/llama.cpp-cuda and ~/.agent-bus/models/d1-2B-<D1_QUANT>.gguf. Omni needs
+# ~/.agent-bus/ask-eval/d1-venv with torch, torchvision, Pillow and transformers>=5.19; override its interpreter with
+# D1_PYTHON when an equivalent environment already exists. Writes ~/.agent-bus/ask-eval/results-<glide|d1|omni>-gpu.jsonl
 # (+ .meta.json), the server log next to it, and prints peak GPU memory.
 #
 # The Omni candidate is LiquidAI/d1-Omni-2B at its published revision, using the model card's exact system_one call.
@@ -20,10 +19,8 @@ set -euo pipefail
 which="${1:?glide, d1, or omni}"
 gpu="${2:?the index of the booked GPU}"
 shift 2
-hub_home="$HOME/.agent-bus"
-[[ -e "$hub_home" ]] || hub_home="$HOME/.agent-hub"
-eval_dir="${ASK_EVAL_DIR:-$hub_home/ask-eval}"
-models="$hub_home/models"
+eval_dir="${ASK_EVAL_DIR:-$HOME/.agent-bus/ask-eval}"
+models="$HOME/.agent-bus/models"
 repo="$(cd "$(dirname "$0")/../../.." && pwd)"
 gpu_name="$(nvidia-smi -i "$gpu" --query-gpu=name --format=csv,noheader)"
 export CUDA_VISIBLE_DEVICES="$gpu"

@@ -21,7 +21,6 @@ import {
 } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { hubHome } from "../../protocol/src/home";
 import {
   acquireLock,
   alive,
@@ -60,7 +59,7 @@ const DEFINITIONS: Record<UniversalAdapterName, Definition> = {
 
 const root = path.resolve(import.meta.dir, "..");
 const targetDir = (name: UniversalAdapterName, opts: InstallOptions): string =>
-  path.resolve(opts.dir ?? path.join(hubHome(), "adapters", name));
+  path.resolve(opts.dir ?? path.join(os.homedir(), ".agent-bus", "adapters", name));
 const manifest = (target: string): string => path.join(target, "package.json");
 const ownedName = (name: UniversalAdapterName): string => `@agent-bus/${name}-mcp`;
 const serverFile = (target: string): string => path.join(target, "server.mjs");
@@ -563,7 +562,7 @@ function revertLeader(text: string, replaced?: string): string {
 }
 
 const leaderLater = (file: string): string =>
-  `To turn it on later: agent-hub install grok --leader, start Grok with grok --leader, or set use_leader = true under [cli] in ${file}.`;
+  `To turn it on later: agent-bus install grok --leader, start Grok with grok --leader, or set use_leader = true under [cli] in ${file}.`;
 
 /** Asks a yes/no question on the terminal (/dev/tty, so it works under `curl | sh` too); undefined when there is none. */
 function askTerminal(lines: string[], question: string): boolean | undefined {
@@ -870,7 +869,7 @@ function harnessBusUrl(definition: Definition): string | undefined {
  */
 function configLock<T>(name: UniversalAdapterName, work: () => T): T {
   const config = DEFINITIONS[name].config!;
-  const locks = path.join(hubHome(), "locks");
+  const locks = path.join(os.homedir(), ".agent-bus", "locks");
   mkdirSync(locks, { recursive: true });
   const release = acquireLock(path.join(locks, `${name}-${Bun.hash(config).toString(16)}.lock`), `changing ${config}`, 10 * 60_000);
   try {
@@ -930,8 +929,7 @@ async function installTransaction(name: UniversalAdapterName, opts: UniversalIns
     const entries: Array<[string, string]> =
       name === "qwen" ? [["src/server.ts", "server"], ["src/inbox-hook.ts", "inbox-hook"]] : [["src/server.ts", "server"]];
     await bundleForNode(root, staging, entries);
-    const { version } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as { version: string };
-    writeJson(manifest(staging), { name: ownedName(name), version, private: true });
+    writeJson(manifest(staging), { name: ownedName(name), version: "0.2.0", private: true });
     writeJson(configFile(staging), { busUrl: url, harness: name });
     writeMetadata(staging, "message-bus", `${definition.title} bridge for Agent Hub.`);
     if (asked) {
@@ -1049,7 +1047,7 @@ export function statusUniversal(name: UniversalAdapterName, opts: InstallOptions
     }
     if (config && !blockRuns(text, serverFile(target))) notes.push(`MCP entry missing from ${definition.config}`);
     else if (config && leaderOf(config) === true) notes.push("idle wake: leader mode on");
-    else if (config) notes.push("no idle wake: leader mode off (agent-hub install grok --leader, or grok --leader)");
+    else if (config) notes.push("no idle wake: leader mode off (agent-bus install grok --leader, or grok --leader)");
   }
   // The URL the harness launches the server with; the bundle's own only when the harness has no managed entry.
   return { installed, where: target, busUrl: harnessBusUrl(definition) ?? configBusUrl(configFile(target)), notes };

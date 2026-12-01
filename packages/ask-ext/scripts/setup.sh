@@ -10,11 +10,8 @@
 set -euo pipefail
 
 LLAMA_TAG="${LLAMA_TAG:-b12557}" # d1 (lfm3-d1) is supported from b11960
-# The Hub's folder, as hubHome() (packages/protocol/src/home.ts): ~/.agent-bus wherever it exists, else ~/.agent-hub.
-HUB_HOME="$HOME/.agent-bus"
-[[ -e "$HUB_HOME" ]] || HUB_HOME="$HOME/.agent-hub"
-LLAMA_DIR="${LLAMA_DIR:-$HUB_HOME/llama.cpp-d1}"
-MODELS_DIR="${MODELS_DIR:-$HUB_HOME/models}"
+LLAMA_DIR="${LLAMA_DIR:-$HOME/.agent-bus/llama.cpp-d1}"
+MODELS_DIR="${MODELS_DIR:-$HOME/.agent-bus/models}"
 THREADS="${THREADS:-12}" # bariton is shared: at most 12 threads
 MODEL="d1-2B-${D1_QUANT:-BF16}.gguf"
 SERVER="$LLAMA_DIR/src/build/bin/llama-server"

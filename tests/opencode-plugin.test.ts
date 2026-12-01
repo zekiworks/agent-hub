@@ -147,16 +147,16 @@ beforeEach(() => {
   mkdirSync(tmp, { recursive: true });
   dir = mkdtempSync(path.join(tmp, "agent-hub-test-"));
   bus = startBus({ host: "127.0.0.1", port: 0, dataDir: path.join(dir, "bus"), humans: ["carol"] });
-  process.env.AGENT_HUB_URL = bus.url;
-  process.env.AGENT_HUB_JOIN_FROM_TMP = "1";
+  process.env.AGENT_BUS_URL = bus.url;
+  process.env.AGENT_BUS_JOIN_FROM_TMP = "1";
 });
 
 afterEach(async () => {
   for (const server of servers.splice(0)) await server.stop();
   for (const socket of sockets.splice(0)) socket.close();
   await bus.stop();
-  delete process.env.AGENT_HUB_URL;
-  delete process.env.AGENT_HUB_JOIN_FROM_TMP;
+  delete process.env.AGENT_BUS_URL;
+  delete process.env.AGENT_BUS_JOIN_FROM_TMP;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -210,7 +210,7 @@ test("one binding per main session, concurrent hooks deduplicate; no stored hist
   await server.prompt("child");
   await server.prompt("foreign");
   await expect(server.run("child", { op: "inbox" })).rejects.toThrow("not on Agent Hub");
-  delete process.env.AGENT_HUB_JOIN_FROM_TMP;
+  delete process.env.AGENT_BUS_JOIN_FROM_TMP;
   server.add("scratch", path.join(dir, "scratch"));
   await server.prompt("scratch");
   expect((await participants()).filter((p) => p.online)).toHaveLength(1);
@@ -311,7 +311,7 @@ test("installer is registered, preserves URL, refuses foreign directories, and p
   expect(installed.id).toBe("agent-bus");
   const server = new FakeOpenCode(path.join(dir, "installed"));
   servers.push(server);
-  delete process.env.AGENT_HUB_URL;
+  delete process.env.AGENT_BUS_URL;
   await server.start(installed);
   server.add("s1");
   await server.prompt("s1");

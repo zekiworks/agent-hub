@@ -11,7 +11,7 @@
 # Checks, in order: without --name and a terminal it stops before changing anything; the first run installs Bun,
 # builds, starts the Hub and prints a sign-in link the Hub accepts for maya; the second run (over SSH) reuses all of it;
 # another name stops without a link; with a terminal it asks the name and about the tools found; the coding-agent form
-# connects a tool and `agent-hub doctor` reaches the Hub; a tool that fails to connect gives a retry line and exit 1; a
+# connects a tool and `agent-bus doctor` reaches the Hub; a tool that fails to connect gives a retry line and exit 1; a
 # stopped Hub is started again; v1.0.1 over the running Hub backs up before the code changes; v1.0.2 over a stopped Hub,
 # without AGENT_HUB_DIR, backs up and upgrades the checkout the Hub runs from; a conflicting AGENT_HUB_DIR is refused;
 # a Hub whose passkeys are for another site gets a link at that site (systemd) or a clear stop without a link; a Hub
@@ -53,16 +53,10 @@ line_of() { grep -nF -- "$2" "$TMP/$1.log" | head -n 1 | cut -d: -f1; }
 
 echo "== image and repo"
 docker build -q -t "$IMAGE" -f "$REPO/tests/smoke/install-sh.Dockerfile" "$REPO/tests/smoke" >/dev/null
-# The working tree as a commit, new files included (a scratch index: no ref, index or file of the repo changes), pushed
-# as v1.0.0 to a scratch repo; and the released 1.0.0 (tag v1.0.0 of the repo), as release-1.0.0, with its installer.
-GIT_INDEX_FILE="$TMP/snapshot-index" git -C "$REPO" read-tree HEAD
-GIT_INDEX_FILE="$TMP/snapshot-index" git -C "$REPO" add -A
-snapshot=$(git -C "$REPO" -c user.name=smoke -c user.email=smoke@localhost commit-tree \
-  "$(GIT_INDEX_FILE="$TMP/snapshot-index" git -C "$REPO" write-tree)" -p HEAD -m "smoke: the working tree")
-released=$(git -C "$REPO" rev-parse "v1.0.0^{commit}")
-git -C "$REPO" show "$released:install.sh" >"$TMP/install-1.0.0.sh"
+# The working tree as a commit (git stash create changes no ref, index or file), pushed as v1.0.0 to a scratch repo.
+snapshot=$(git -C "$REPO" stash create)
 git init -q --bare "$TMP/agent-hub.git"
-git -C "$REPO" push -q "$TMP/agent-hub.git" "$snapshot:refs/tags/v1.0.0" "$snapshot:refs/heads/main" "$released:refs/tags/release-1.0.0"
+git -C "$REPO" push -q "$TMP/agent-hub.git" "${snapshot:-HEAD}:refs/tags/v1.0.0" "${snapshot:-HEAD}:refs/heads/main"
 git -C "$TMP/agent-hub.git" symbolic-ref HEAD refs/heads/main
 # make_tag TAG VERSION TABLE: the previous tag with PROTOCOL_VERSION (which /api/health reports) set to VERSION, a
 # table TABLE the server creates at start, and "<!-- smoke VERSION -->" in the website's index.html (the built bundle).
@@ -228,18 +222,13 @@ if [ "$MODE" = systemd ]; then
 else
   docker run -d --init --name "$NAME" -v "$TMP:/src:ro" "$IMAGE" sleep infinity >/dev/null
 fi
-docker exec "$NAME" sh -c 'cp -r /src/agent-hub.git /src/install.sh /src/install-1.0.0.sh /src/smoke-db.ts /src/doc-*.sh /srv/ && chown -R maya /srv/agent-hub.git /srv/install.sh /srv/install-1.0.0.sh /srv/smoke-db.ts /srv/doc-*.sh'
-# Someone who used Agent Hub before 1.0.1 has ~/.agent-bus: a new install there keeps that folder (the main flow below
-# runs on it); a machine without it gets ~/.agent-hub (checked at the end).
-docker exec -u maya "$NAME" mkdir /home/maya/.agent-bus
-# A zsh user's ~/.zshrc, there before the install: a zsh login shell (zsh -lc) still finds the commands (~/.zprofile).
-docker exec -u maya "$NAME" sh -c 'echo "# my zsh settings" >/home/maya/.zshrc'
+docker exec "$NAME" sh -c 'cp -r /src/agent-hub.git /src/install.sh /src/smoke-db.ts /src/doc-*.sh /srv/ && chown -R maya /srv/agent-hub.git /srv/install.sh /srv/smoke-db.ts /srv/doc-*.sh'
 UID_MAYA=$(docker exec "$NAME" id -u maya)
 
 # As maya, without a terminal (docker exec without -t), like `curl … | sh`. $REF picks the tag (default v1.0.0);
 # AGENT_HUB_DIR is $CHECKOUT unless $HUB_DIR says otherwise ("-" leaves it unset); $SSH_CONN sets SSH_CONNECTION;
-# NO_SESSION=1 leaves out the user session (XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS); $DATA_ENV sets the data folder
-# variable named $DATA_ENV_NAME (default AGENT_HUB_DATA_DIR).
+# NO_SESSION=1 leaves out the user session (XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS); $DATA_ENV sets
+# AGENT_BUS_DATA_DIR.
 as_maya() {
   cmd="$1"
   set -- -e HOME=/home/maya -e USER=maya -e PATH=/usr/local/bin:/usr/bin:/bin \
@@ -248,7 +237,7 @@ as_maya() {
     set -- "$@" -e "XDG_RUNTIME_DIR=/run/user/$UID_MAYA" -e "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$UID_MAYA/bus"
   [ "${HUB_DIR:-}" = "-" ] || set -- "$@" -e "AGENT_HUB_DIR=${HUB_DIR:-$CHECKOUT}"
   [ -z "${SSH_CONN:-}" ] || set -- "$@" -e "SSH_CONNECTION=$SSH_CONN"
-  [ -z "${DATA_ENV:-}" ] || set -- "$@" -e "${DATA_ENV_NAME:-AGENT_HUB_DATA_DIR}=$DATA_ENV"
+  [ -z "${DATA_ENV:-}" ] || set -- "$@" -e "AGENT_BUS_DATA_DIR=$DATA_ENV"
   docker exec -i -u maya -w "${WORKDIR:-/home/maya}" "$@" "$NAME" sh -c "$cmd" </dev/null
 }
 run_log() { # run_log LOG SHELL-COMMAND: runs it as maya, keeps the output, shows its end; returns its exit code
@@ -351,11 +340,7 @@ check "installed Bun" has first "Bun is missing: installing Bun"
 check "bun is at ~/.bun/bin/bun" as_maya '"$HOME/.bun/bin/bun" --version >/dev/null'
 check "cloned v1.0.0 into a path with a space and &" as_maya '[ "$(git -C "$AGENT_HUB_DIR" rev-parse HEAD)" = "$(git -C /srv/agent-hub.git rev-parse "v1.0.0^{commit}")" ]'
 check "built the website" as_maya '[ -f "$AGENT_HUB_DIR/packages/server/public/app.js" ]'
-check "installed agent-hub, and agent-bus (its name before 1.0.1)" as_maya '[ -x ~/.local/bin/agent-hub ] && [ -x ~/.local/bin/agent-bus ]'
-check "named agent-hub in what it printed" sh -c "grep -q '^==> Installing the agent-hub command' '$TMP/first.log' && grep -q 'agent-hub doctor prints it too)' '$TMP/first.log' && ! grep -q 'agent-bus doctor\|agent-bus install' '$TMP/first.log'"
-check "new shells get ~/.local/bin on PATH from the marked lines in ~/.profile, and it said so" sh -c "docker exec -u maya '$NAME' grep -qF '# Added by the Agent Hub installer: ~/.local/bin' /home/maya/.profile && grep -q 'New shells get ~/.local/bin on PATH from the lines marked .* in: ~/.profile' '$TMP/first.log'"
-check "login shells (sh, bash, zsh) find both agent-hub and agent-bus" as_maya 'command -v zsh >/dev/null || exit 1; for s in sh bash zsh; do [ "$(env -i HOME=/home/maya PATH=/usr/bin:/bin "$s" -lc "command -v agent-hub; command -v agent-bus")" = "$(printf "%s\n%s" /home/maya/.local/bin/agent-hub /home/maya/.local/bin/agent-bus)" ] || { echo "$s does not find them" >&2; exit 1; }; done'
-check "a machine with only ~/.agent-bus keeps its data there" as_maya '[ "$(cat ~/.local/state/agent-hub/data-dir)" = /home/maya/.agent-bus ] && [ -f ~/.agent-bus/message-bus.sqlite ] && [ ! -e ~/.agent-hub ]'
+check "installed agent-bus" as_maya '[ -x ~/.local/bin/agent-bus ]'
 check "Hub answers /api/health" healthy
 check "printed the Allow step" grep -q '^ALLOW THIS MACHINE: .*click Allow only when they match' "$TMP/first.log"
 check "the sign-in link is at http://localhost:7800" grep -q '^SIGN-IN LINK: http://localhost:7800/auth#invite=' "$TMP/first.log"
@@ -394,20 +379,6 @@ check "reused the running Hub" has second "The Hub already runs v1.0.0 on 127.0.
 check "did not rebuild" has second "Already built (v1.0.0)"
 check "did not install Bun again" lacks second "installing Bun"
 check "printed a new sign-in link the Hub accepts" link_works second maya
-check "still names the PATH lines in ~/.profile in its uninstall steps (added by the first run)" grep -qF '  and the two lines marked "# Added by the Agent Hub installer: ~/.local/bin (the agent-hub command) on PATH" in: ~/.profile' "$TMP/second.log"
-echo "== another agent-hub earlier on PATH (/usr/local/bin): the instructions name this one as ~/.local/bin/agent-hub"
-docker exec "$NAME" sh -c 'printf "#!/bin/sh\necho other\n" >/usr/local/bin/agent-hub && chmod +x /usr/local/bin/agent-hub'
-rc=0; run_log shadow 'PATH=/usr/local/bin:$HOME/.local/bin:/usr/bin:/bin sh -s -- --name maya --tools none </srv/install.sh' || rc=$?
-docker exec "$NAME" rm -f /usr/local/bin/agent-hub
-check "exits 0" [ "$rc" -eq 0 ]
-check "says the other one comes first, and how to run this one" has shadow "Another agent-hub comes first on your PATH (/usr/local/bin/agent-hub): run this one as ~/.local/bin/agent-hub."
-check "its uninstall steps name ~/.local/bin/agent-hub" has shadow "  ~/.local/bin/agent-hub uninstall cli;"
-echo "== ~/.local/bin/ on PATH with a trailing slash: it counts as on PATH (no lines added, no other agent-hub first)"
-sums_before=$(as_maya 'cd && cksum .profile .bashrc .zshrc .zprofile 2>/dev/null')
-rc=0; run_log slashpath 'PATH=$HOME/.local/bin/:/usr/local/bin:/usr/bin:/bin sh -s -- --name maya --tools none </srv/install.sh' || rc=$?
-check "exits 0" [ "$rc" -eq 0 ]
-check "names the command plainly, with no PATH advice" sh -c "grep -qF ' agent-hub uninstall cli;' '$TMP/slashpath.log' && ! grep -qE 'comes first on your PATH|In a shell opened before this install' '$TMP/slashpath.log'"
-check "and changed no startup file" [ "$(as_maya 'cd && cksum .profile .bashrc .zshrc .zprofile 2>/dev/null')" = "$sums_before" ]
 if [ "$MODE" = nohup ]; then
   check "reusing the nohup Hub, it wrote the stop command it prints" sh -c "grep -qF \"Stop: sh '/home/maya/.local/state/agent-hub/stop-hub.sh'\" '$TMP/second.log' && docker exec '$NAME' test -f /home/maya/.local/state/agent-hub/stop-hub.sh"
   # A saved checkout that is empty must not stand for the folder the stop command runs in.
@@ -442,23 +413,20 @@ check "after n, connected nothing" as_maya '[ ! -e ~/.qwen/settings.json ]'
 echo "== coding-agent form: --name maya --tools auto, with the qwen and a grok on PATH"
 as_maya 'printf "#!/bin/sh\necho grok 1.0.45\n" > ~/bin/grok && chmod +x ~/bin/grok'
 check "agent run exits 0" run_log agent 'PATH=$HOME/bin:$PATH sh -s -- --name maya --tools auto </srv/install.sh'
-check "connected qwen through 127.0.0.1" has agent "Connecting qwen: agent-hub install qwen --url http://127.0.0.1:7800"
+check "connected qwen through 127.0.0.1" has agent "Connecting qwen: agent-bus install qwen --url http://127.0.0.1:7800"
 check "qwen's settings name the Hub" as_maya 'grep -q "http://127.0.0.1:7800" ~/.qwen/settings.json'
 check "qwen's adapter runs a lasting runtime, not bun's temp node shim" as_maya '! grep -q bun-node- ~/.qwen/settings.json'
 check "printed NEXT FOR qwen" grep -q '^NEXT FOR qwen: ' "$TMP/agent.log"
 check "uninstall steps remove the qwen adapter" has agent "uninstall qwen"
-check "connected grok without changing its leader mode" has agent "Connecting grok: agent-hub install grok --url http://127.0.0.1:7800 --no-leader"
+check "connected grok without changing its leader mode" has agent "Connecting grok: agent-bus install grok --url http://127.0.0.1:7800 --no-leader"
 check "printed NEXT FOR grok" grep -q '^NEXT FOR grok: ' "$TMP/agent.log"
 check "left Grok's leader mode alone (no use_leader in its config)" as_maya '[ -f ~/.grok/config.toml ] && ! grep -q use_leader ~/.grok/config.toml'
-run_log doctor '"$HOME/.local/bin/agent-hub" doctor' || true
-check "agent-hub doctor reaches the Hub" grep -Eiq '(bus|hub) http://127\.0\.0\.1:7800: (reachable|this machine is not allowed)' "$TMP/doctor.log"
-run_log doctor-old '"$HOME/.local/bin/agent-bus" doctor' || true
-check "agent-bus doctor (the earlier name) too" grep -Eiq '(bus|hub) http://127\.0\.0\.1:7800: (reachable|this machine is not allowed)' "$TMP/doctor-old.log"
+run_log doctor '"$HOME/.local/bin/agent-bus" doctor' || true
+check "agent-bus doctor reaches the Hub" grep -Eiq '(bus|hub) http://127\.0\.0\.1:7800: (reachable|this machine is not allowed)' "$TMP/doctor.log"
 
 echo "== with a terminal, connecting the tools found and answering y to Grok's leader-mode question"
 check "terminal run exits 0" run_log ttyleader 'printf "y\ny\n" | PATH=$HOME/bin:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
-check "asked to update the adapters connected before" has ttyleader "Update the adapters of qwen,grok, connected before? [Y/n]"
-check "updated grok asking the person (no --no-leader), keeping its Hub URL" grep -qE "^==> Updating grok's adapter \(connected before; it keeps its Hub URL\): agent-hub install grok.?\$" "$TMP/ttyleader.log"
+check "connected grok asking the person (no --no-leader)" grep -qE '^==> Connecting grok: agent-bus install grok --url http://127\.0\.0\.1:7800.?$' "$TMP/ttyleader.log"
 check "turned on Grok's leader mode as answered" as_maya 'grep -q "use_leader = true" ~/.grok/config.toml'
 
 echo "== a tool that fails to connect: --tools claude, with a claude that fails"
@@ -616,14 +584,12 @@ check "and the port stays closed" [ "$rc" -eq 1 ]
 as_maya 'rmdir ~/.agent-bus && mv ~/.agent-bus.away ~/.agent-bus'
 check "with the data back, the installer starts it" install_run lostdb-back "--name maya --tools none"
 
-echo "== the Hub stopped, then the installer from a shell whose AGENT_BUS_DATA_DIR (the name before 1.0.1) names another database"
+echo "== the Hub stopped, then the installer from a shell whose AGENT_BUS_DATA_DIR names another database"
 stop_hub
 as_maya 'cp -r ~/.agent-bus ~/other-data'
 DATA_ENV=/home/maya/other-data
-DATA_ENV_NAME=AGENT_BUS_DATA_DIR
 rc=0; install_run otherenv "--name maya --tools none" || rc=$?
 DATA_ENV=""
-DATA_ENV_NAME=""
 check "exits 0" [ "$rc" -eq 0 ]
 check "the Hub was started on its own data (--data-dir /home/maya/.agent-bus)" as_maya 'tr "\0" "\n" <"/proc/$(pgrep -f "[b]in.ts serve" | head -n 1)/cmdline" | grep -qx /home/maya/.agent-bus'
 check "the sign-in link works (its invite is in that database)" link_works otherenv maya
@@ -994,10 +960,6 @@ LAST_VERSION=2.0.0-smoke3
 if [ "$MODE" = systemd ]; then
   echo "== the unit between automatic restarts (its process killed), the installer of v1.0.4"
   as_maya '"$HOME/.bun/bin/bun" /srv/smoke-db.ts mark m5 "$HOME/.agent-bus/message-bus.sqlite"'
-  # The restart 60 s away (the installer's 5 s would race its checks): the unit and the installer's copy of it changed
-  # alike, so the unit is still as the installer wrote it; put back after this case.
-  restart_sec() { as_maya "u=~/.config/systemd/user/agent-hub.service && sed 's/^RestartSec=.*/RestartSec=$1/' \"\$u\" >\"\$u.new\" && mv \"\$u.new\" \"\$u\" && cp \"\$u\" ~/.local/state/agent-hub/agent-hub.service.written && systemctl --user daemon-reload && grep -qx RestartSec=$1 \"\$u\""; }
-  restart_sec 60
   as_maya 'kill -9 "$(systemctl --user show -p MainPID --value agent-hub.service)"; sleep 1'
   check "the unit waits to restart" [ "$(as_maya 'systemctl --user show -p SubState --value agent-hub.service')" = "auto-restart" ]
   REF=v1.0.4
@@ -1006,7 +968,6 @@ if [ "$MODE" = systemd ]; then
   check "stopped the unit before its restart came (no restart was scheduled)" sh -c "! docker exec '$NAME' journalctl --no-pager | grep -q 'agent-hub.service: Scheduled restart job'"
   check "the backup holds only the old schema (m5, no smoke_v104)" [ "$(backup_show)" = "smoke_marker,smoke_v101,smoke_v102,smoke_v103 m1,m2,m3,m4,m5" ]
   check "the running server reports v1.0.4's version" version_is 2.0.0-smoke4
-  restart_sec 5
   LAST_TAG=v1.0.4
   LAST_VERSION=2.0.0-smoke4
 
@@ -1031,7 +992,7 @@ if [ "$MODE" = systemd ]; then
   refused edited "$unit is not the file the installer wrote"
   as_maya "cp /tmp/unit.keep '$unit' && systemctl --user daemon-reload"
   echo "== a drop-in for the unit: refused"
-  as_maya 'd=~/.config/systemd/user/agent-hub.service.d && mkdir -p "$d" && printf "[Service]\nEnvironment=AGENT_HUB_DATA_DIR=/srv/elsewhere\n" >"$d/smoke.conf" && systemctl --user daemon-reload'
+  as_maya 'd=~/.config/systemd/user/agent-hub.service.d && mkdir -p "$d" && printf "[Service]\nEnvironment=AGENT_BUS_DATA_DIR=/srv/elsewhere\n" >"$d/smoke.conf" && systemctl --user daemon-reload'
   refused dropin "drop-ins change it"
   as_maya 'rm -r ~/.config/systemd/user/agent-hub.service.d && systemctl --user daemon-reload'
   echo "== the unit file changed on disk, not reloaded by systemd: refused"
@@ -1639,196 +1600,6 @@ check "exits 1" [ "$rc" -eq 1 ]
 check "says to stop that Hub first" has h7801 "A Hub not started by this installer runs from $CHECKOUT; stop it first (pid"
 check "left the checkout at $LAST_TAG" as_maya "[ \"\$(git -C \"\$CHECKOUT\" rev-parse HEAD)\" = \"\$(git -C /srv/agent-hub.git rev-parse \"$LAST_TAG^{commit}\")\" ]"
 check "the Hub on 7801 still answers" as_maya 'curl -fsS http://127.0.0.1:7801/api/health >/dev/null'
-
-# wipe_all: this machine without any Agent Hub: services, processes, saved state, commands, data folders, checkouts.
-wipe_all() {
-  if [ "$MODE" = systemd ]; then
-    as_maya 'systemctl --user disable --now agent-hub.service >/dev/null 2>&1; rm -f ~/.config/systemd/user/agent-hub.service; systemctl --user daemon-reload; systemctl --user reset-failed agent-hub.service 2>/dev/null || true'
-  fi
-  as_maya 'pkill -f "[b]in.ts serve" || true; sleep 2; rm -rf ~/.local/state/agent-hub ~/.local/bin/agent-hub ~/.local/bin/agent-bus ~/.agent-hub ~/.agent-bus "$CHECKOUT" /home/maya/hub100'
-}
-# reaches DOCTOR-LOG: an agent-hub doctor log saying the Hub on 127.0.0.1:7800 answers.
-reaches() { grep -Eiq '(bus|hub) http://127\.0\.0\.1:7800: (reachable|this machine is not allowed)' "$TMP/$1.log"; }
-
-echo "== a machine that never had Agent Hub (no ~/.agent-bus): a new install keeps its data in ~/.agent-hub"
-wipe_all
-REF=v1.0.0
-HUB_DIR=/home/maya/hub100
-rc=0; install_run newhome "--name maya --tools none" || rc=$?
-check "exits 0" [ "$rc" -eq 0 ]
-check "the Hub's data is ~/.agent-hub, and there is no ~/.agent-bus" as_maya '[ "$(cat ~/.local/state/agent-hub/data-dir)" = /home/maya/.agent-hub ] && [ -f ~/.agent-hub/message-bus.sqlite ] && [ ! -e ~/.agent-bus ]'
-check "the Hub runs on it" as_maya 'tr "\0" "\n" <"/proc/$(pgrep -f "[b]in.ts serve" | head -n 1)/cmdline" | grep -qx /home/maya/.agent-hub'
-check "both commands are there" as_maya '[ -x ~/.local/bin/agent-hub ] && [ -x ~/.local/bin/agent-bus ]'
-check "the sign-in link works" link_works newhome maya
-
-echo "== the released 1.0.0, installed by its own installer, then the installer of this release over it"
-wipe_all
-REF=release-1.0.0
-rc=0; run_log v100 'sh -s -- --name maya --tools none </srv/install-1.0.0.sh' || rc=$?
-check "1.0.0's installer exits 0" [ "$rc" -eq 0 ]
-check "1.0.0 keeps its data in ~/.agent-bus and installs only the agent-bus command" as_maya '[ "$(cat ~/.local/state/agent-hub/data-dir)" = /home/maya/.agent-bus ] && [ -f ~/.agent-bus/message-bus.sqlite ] && [ -x ~/.local/bin/agent-bus ] && [ ! -e ~/.local/bin/agent-hub ] && [ ! -e ~/.agent-hub ]'
-as_maya '"$HOME/.bun/bin/bun" /srv/smoke-db.ts mark r100 "$HOME/.agent-bus/message-bus.sqlite"'
-unit_sum=""
-if [ "$MODE" = systemd ]; then unit_sum=$(as_maya 'cksum <~/.config/systemd/user/agent-hub.service'); fi
-REF=v1.0.0
-rc=0; install_run v100up "--name maya --tools none" || rc=$?
-HUB_DIR=""
-check "the upgrade exits 0" [ "$rc" -eq 0 ]
-check "it upgraded that Hub" has v100up "Upgrading this machine's Hub to v1.0.0"
-check "its data folder is the same ~/.agent-bus, with what 1.0.0 wrote; no ~/.agent-hub" sh -c "docker exec -u maya '$NAME' sh -c '[ \"\$(cat ~/.local/state/agent-hub/data-dir)\" = /home/maya/.agent-bus ] && [ ! -e ~/.agent-hub ]' && docker exec -u maya '$NAME' /home/maya/.bun/bin/bun /srv/smoke-db.ts show /home/maya/.agent-bus/message-bus.sqlite | grep -q r100"
-check "the Hub runs on it" as_maya 'tr "\0" "\n" <"/proc/$(pgrep -f "[b]in.ts serve" | head -n 1)/cmdline" | grep -qx /home/maya/.agent-bus'
-if [ "$MODE" = systemd ]; then
-  check "the same unit as 1.0.0 wrote" [ "$(as_maya 'cksum <~/.config/systemd/user/agent-hub.service')" = "$unit_sum" ]
-fi
-check "the agent-hub command is added, agent-bus kept" as_maya '[ -x ~/.local/bin/agent-hub ] && [ -x ~/.local/bin/agent-bus ]'
-rc=0; run_log v100up-doctor '"$HOME/.local/bin/agent-hub" doctor --url http://127.0.0.1:7800' || rc=$?
-check "agent-hub doctor reaches the Hub" reaches v100up-doctor
-rc=0; run_log v100up-doctor-old '"$HOME/.local/bin/agent-bus" doctor --url http://127.0.0.1:7800' || rc=$?
-check "agent-bus doctor reaches it too" reaches v100up-doctor-old
-check "the sign-in link works" link_works v100up maya
-
-echo "== ~/.local/bin/agent-hub is not Agent Hub's: the upgrade to v1.0.1 stops before the Hub stops or the checkout moves"
-as_maya 'mv ~/.local/bin/agent-hub ~/agent-hub.keep && printf "#!/bin/sh\n# agent-hub install cli: my own wrapper\necho mine\n" >~/.local/bin/agent-hub && chmod +x ~/.local/bin/agent-hub'
-head_before=$(as_maya 'git -C /home/maya/hub100 rev-parse HEAD')
-REF=v1.0.1
-HUB_DIR=/home/maya/hub100
-rc=0; install_run foreignwrap "--name maya --tools none" || rc=$?
-check "exits 1" [ "$rc" -eq 1 ]
-check "says it is not a command Agent Hub wrote" has foreignwrap "/home/maya/.local/bin/agent-hub is not a command Agent Hub wrote"
-check "the Hub still answers, on the same checkout" sh -c "docker exec '$NAME' curl -fsS http://127.0.0.1:7800/api/health >/dev/null && [ \"\$(docker exec -u maya '$NAME' git -C /home/maya/hub100 rev-parse HEAD)\" = '$head_before' ]"
-check "and the file is left as it was" as_maya 'grep -qx "echo mine" ~/.local/bin/agent-hub'
-echo "== the same, the file's mark \"agent-bus install\" after a NUL byte: not Agent Hub's either"
-as_maya 'printf "#!/bin/sh\n\000# agent-bus install cli: after a NUL\necho mine\n" >~/.local/bin/agent-hub && chmod +x ~/.local/bin/agent-hub && cksum <~/.local/bin/agent-hub >~/foreign.sum'
-rc=0; install_run foreignnul "--name maya --tools none" || rc=$?
-check "exits 1" [ "$rc" -eq 1 ]
-check "says it is not a command Agent Hub wrote" has foreignnul "/home/maya/.local/bin/agent-hub is not a command Agent Hub wrote"
-check "the Hub still answers, on the same checkout" sh -c "docker exec '$NAME' curl -fsS http://127.0.0.1:7800/api/health >/dev/null && [ \"\$(docker exec -u maya '$NAME' git -C /home/maya/hub100 rev-parse HEAD)\" = '$head_before' ]"
-check "and the file is unchanged" as_maya '[ "$(cksum <~/.local/bin/agent-hub)" = "$(cat ~/foreign.sum)" ]'
-as_maya 'rm -f ~/foreign.sum && mv ~/agent-hub.keep ~/.local/bin/agent-hub'
-
-echo "== the released 1.0.0, an upgrade whose Hub does not start (v1.0.6), then the documented way back to 1.0.0"
-wipe_all
-REF=release-1.0.0
-rc=0; run_log v100b 'sh -s -- --name maya --tools none </srv/install-1.0.0.sh' || rc=$?
-check "1.0.0's installer exits 0" [ "$rc" -eq 0 ]
-REF=v1.0.6
-rc=0; install_run v100bad "--name maya --tools none" || rc=$?
-check "the upgrade exits 1" [ "$rc" -eq 1 ]
-check "says the Hub did not answer" has v100bad "did not answer on http://127.0.0.1:7800/api/health within a minute"
-check "and wrote no agent-hub command (that step comes after the Hub)" as_maya '[ ! -e ~/.local/bin/agent-hub ] && [ -x ~/.local/bin/agent-bus ]'
-check "nor said it would" lacks v100bad "Installing the agent-hub command"
-# As if an earlier, later release had left its agent-hub wrapper (a file Agent Hub wrote).
-as_maya 'cp ~/.local/bin/agent-bus ~/.local/bin/agent-hub'
-back_commit=$(sed -n 's/.*AGENT_HUB_REF=\([0-9a-f][0-9a-f]*\) sh -s -- --name maya.*/\1/p' "$TMP/v100bad.log" | head -n 1)
-check "the way back it gives is 1.0.0" as_maya "[ -n '$back_commit' ] && [ \"\$(git -C /srv/agent-hub.git rev-parse 'release-1.0.0^{commit}')\" = '$back_commit' ]"
-b=$(sed -n 's/^ *2\. restore \(.*\)\/hub\.tar as in .*/\1/p' "$TMP/v100bad.log" | head -n 1)
-rc=0; run_log v100bad-restore "RESTORE_B='$b' sh /srv/doc-restore.sh" || rc=$?
-check "the documented Restore says RESTORED" grep -q '^RESTORED\.' "$TMP/v100bad-restore.log"
-REF="$back_commit"
-rc=0; install_run v100back "--name maya --tools none" || rc=$?
-HUB_DIR=""
-REF=v1.0.0
-check "the way back exits 0" [ "$rc" -eq 0 ]
-check "only agent-bus remains: the agent-hub wrapper is removed" as_maya '[ -x ~/.local/bin/agent-bus ] && [ ! -e ~/.local/bin/agent-hub ]'
-check "it says so" has v100back "Removed ~/.local/bin/agent-hub, the command of a later release: this one is agent-bus"
-check "what it printed names agent-bus, never agent-hub's commands" sh -c "grep -q '^==> Installing the agent-bus command' '$TMP/v100back.log' && grep -q 'agent-bus doctor prints it too)' '$TMP/v100back.log' && ! grep -q 'agent-hub install\|agent-hub doctor\|agent-hub uninstall' '$TMP/v100back.log'"
-rc=0; run_log v100back-doctor '"$HOME/.local/bin/agent-bus" doctor --url http://127.0.0.1:7800' || rc=$?
-check "agent-bus doctor reaches the Hub" reaches v100back-doctor
-check "the sign-in link works" link_works v100back maya
-
-echo "== 1.0.0 that connected qwen; grok found later; an upgrade without --tools and without a terminal: only qwen is updated"
-wipe_all
-as_maya 'mv ~/bin/grok ~/grok.keep && rm -rf ~/.qwen ~/.grok'
-REF=release-1.0.0
-HUB_DIR=/home/maya/hub100
-rc=0; run_log v100tools 'PATH=$HOME/bin:$PATH sh -s -- --name maya --tools qwen </srv/install-1.0.0.sh' || rc=$?
-check "1.0.0's installer connected qwen" sh -c "[ \"\$1\" -eq 0 ] && docker exec -u maya '$NAME' sh -c '[ \"\$(cat ~/.local/state/agent-hub/tools)\" = qwen ] && [ -f ~/.qwen/settings.json ]'" _ "$rc"
-as_maya 'mv ~/grok.keep ~/bin/grok'
-# Both folders, as a person who looked at 1.0.1's docs might leave them: an empty ~/.agent-hub beside 1.0.0's ~/.agent-bus.
-as_maya 'mkdir ~/.agent-hub'
-REF=v1.0.0
-rc=0; run_log v100tools-up 'PATH=$HOME/bin:$PATH sh -s -- --name maya </srv/install.sh' || rc=$?
-HUB_DIR=""
-check "the upgrade exits 0" [ "$rc" -eq 0 ]
-check "it updated qwen's adapter, keeping its Hub URL (no --url)" has v100tools-up "Updating qwen's adapter (connected before; it keeps its Hub URL): agent-hub install qwen"
-check "and did not connect grok" sh -c "! grep -q 'Connecting grok' '$TMP/v100tools-up.log' && docker exec -u maya '$NAME' sh -c '[ ! -e ~/.grok/config.toml ] && [ \"\$(cat ~/.local/state/agent-hub/tools)\" = qwen ]'"
-check "but said how to connect it" has v100tools-up "To connect grok later: ~/.local/bin/agent-hub install grok --url http://127.0.0.1:7800"
-check "qwen's settings name the Hub" as_maya 'grep -q "http://127.0.0.1:7800" ~/.qwen/settings.json'
-check "with ~/.agent-hub there too, everything stays in ~/.agent-bus: data, qwen's adapter; ~/.agent-hub still empty" as_maya '[ "$(cat ~/.local/state/agent-hub/data-dir)" = /home/maya/.agent-bus ] && [ -f ~/.agent-bus/message-bus.sqlite ] && [ -e ~/.agent-bus/adapters/qwen ] && [ -z "$(ls -A ~/.agent-hub)" ]'
-
-echo "== the installer again without --tools, from a shell whose PATH lacks qwen: its installed adapter stays on the list, not updated now"
-HUB_DIR=/home/maya/hub100
-qwen_sum=$(as_maya 'cksum <~/.qwen/settings.json')
-rc=0; install_run qwenpath "--name maya" || rc=$?
-HUB_DIR=""
-check "exits 0" [ "$rc" -eq 0 ]
-check "says qwen's adapter is installed but qwen is not on PATH, with the command to update it later" has qwenpath "qwen: its adapter is still installed, but qwen is not on this run's PATH, so it is not updated now. Update it later: ~/.local/bin/agent-hub install qwen --url http://127.0.0.1:7800"
-check "did not update it" sh -c "! grep -q 'Updating qwen' '$TMP/qwenpath.log' && [ \"\$(docker exec -u maya '$NAME' sh -c 'cksum <~/.qwen/settings.json')\" = '$qwen_sum' ]"
-check "the saved list still has it, and so do the uninstall steps" sh -c "[ \"\$(docker exec -u maya '$NAME' cat /home/maya/.local/state/agent-hub/tools)\" = qwen ] && grep -q 'uninstall qwen' '$TMP/qwenpath.log'"
-
-echo "== qwen's adapter pointed at http://localhost:7800 by hand, then the installer again without --tools: the update keeps that URL"
-as_maya '"$HOME/.local/bin/agent-hub" install qwen --url http://localhost:7800 >/dev/null && grep -q "http://localhost:7800" ~/.qwen/settings.json'
-HUB_DIR=/home/maya/hub100
-rc=0; run_log repoint 'PATH=$HOME/bin:$PATH sh -s -- --name maya </srv/install.sh' || rc=$?
-check "exits 0" [ "$rc" -eq 0 ]
-check "it updated qwen's adapter" has repoint "Updating qwen's adapter (connected before; it keeps its Hub URL): agent-hub install qwen"
-check "which still names http://localhost:7800, not 127.0.0.1" as_maya 'grep -q "http://localhost:7800" ~/.qwen/settings.json && ! grep -q "http://127.0.0.1:7800" ~/.qwen/settings.json'
-echo "== at a terminal, answering n to updating qwen (and to connecting grok): the update command keeps qwen's own URL"
-HUB_DIR=/home/maya/hub100
-check "terminal run exits 0" run_log declined 'printf "n\nn\n" | PATH=$HOME/bin:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
-check "offers to update qwen later with its own URL" has declined "To update qwen later: ~/.local/bin/agent-hub install qwen --url http://localhost:7800"
-check "never offers to connect qwen to 127.0.0.1" lacks declined "To connect qwen later"
-check "but offers grok, never connected, this Hub" has declined "To connect grok later: ~/.local/bin/agent-hub install grok --url http://127.0.0.1:7800"
-check "qwen's adapter is untouched" as_maya 'grep -q "http://localhost:7800" ~/.qwen/settings.json'
-echo "== --tools none, then --tools grok: qwen, saved and still installed, gets the update line with its own URL"
-for sel in none grok; do
-  rc=0; run_log "seltools-$sel" "PATH=\$HOME/bin:\$PATH sh -s -- --name maya --tools $sel </srv/install.sh" || rc=$?
-  check "--tools $sel: exits 0" [ "$rc" -eq 0 ]
-  check "--tools $sel: offers to update qwen later with its own URL" has "seltools-$sel" "To update qwen later: ~/.local/bin/agent-hub install qwen --url http://localhost:7800"
-  check "--tools $sel: never offers to connect qwen to 127.0.0.1, nor touches it" sh -c "! grep -qE 'To connect qwen later|Connecting qwen|Updating qwen' '$TMP/seltools-$sel.log' && docker exec -u maya '$NAME' grep -q 'http://localhost:7800' /home/maya/.qwen/settings.json"
-done
-check "--tools grok: connected grok" has seltools-grok "Connecting grok: agent-hub install grok --url http://127.0.0.1:7800"
-echo "== qwen taken off by hand (agent-hub uninstall qwen), then the installer again without --tools: it stays off, and off the list"
-as_maya '"$HOME/.local/bin/agent-hub" uninstall qwen >/dev/null'
-rc=0; run_log qwenoff 'PATH=$HOME/bin:$PATH sh -s -- --name maya </srv/install.sh' || rc=$?
-HUB_DIR=""
-check "exits 0" [ "$rc" -eq 0 ]
-check "says qwen is not connected any more and leaves it off" has qwenoff "qwen: not connected any more, left off"
-check "did not update or connect it" sh -c "! grep -qE \"Updating qwen|Connecting qwen\" '$TMP/qwenoff.log'"
-check "qwen's settings name no Hub" as_maya '! grep -q "7800" ~/.qwen/settings.json 2>/dev/null'
-check "the saved list no longer has it, nor do the uninstall steps" sh -c "docker exec -u maya '$NAME' sh -c '! grep -qx qwen ~/.local/state/agent-hub/tools 2>/dev/null' && ! grep -q 'uninstall qwen' '$TMP/qwenoff.log'"
-
-echo "== 1.0.0's first install into ~/fresh-data/ (a trailing slash), killed once its first start answers"
-wipe_all
-as_maya 'rm -rf ~/fresh-data'
-REF=release-1.0.0
-HUB_DIR=/home/maya/hub100
-rc=0; run_log fresh100 "AGENT_BUS_DATA_DIR=/home/maya/fresh-data/ setsid sh -s -- --name maya --tools none </srv/install-1.0.0.sh >/tmp/fresh.out 2>&1 & p=\$!; i=0; until curl -fsS http://127.0.0.1:7800/api/health >/dev/null 2>&1; do i=\$((i+1)); [ \$i -le 3000 ] || exit 9; sleep 0.1; done; /bin/kill -s KILL \"\$p\"; wait \"\$p\"; s=\$?; cat /tmp/fresh.out; exit \"\$s\"" || rc=$?
-check "1.0.0's installer was killed (exit 137)" [ "$rc" -eq 137 ]
-check "its record and its first start spell the data folder with the slash" as_maya '[ "$(sed -n 1p ~/.local/state/agent-hub/new-database)" = /home/maya/fresh-data/ ] && pgrep -f "[-]-data-dir /home/maya/fresh-data/\$" >/dev/null'
-boot100=$(as_maya 'pgrep -f "[-]-data-dir /home/maya/fresh-data/\$"')
-as_maya 'touch -h -d "-11 min" ~/.local/state/agent-hub/install.lock'
-echo "== then this installer, with a ~/.local/bin/agent-hub that is not Agent Hub's (it mentions agent-hub install): refused, the first start untouched"
-as_maya 'printf "#!/bin/sh\n# agent-hub install cli: my own wrapper\necho mine\n" >~/.local/bin/agent-hub && chmod +x ~/.local/bin/agent-hub && cksum <~/.local/bin/agent-hub >~/foreign.sum'
-DATA_ENV=/home/maya/fresh-data/
-rc=0; install_run fresh100-foreign "--name maya --tools none" || rc=$?
-check "exits 1" [ "$rc" -eq 1 ]
-check "says it is not a command Agent Hub wrote" has fresh100-foreign "/home/maya/.local/bin/agent-hub is not a command Agent Hub wrote"
-check "the same first start still serves" sh -c "[ -n '$boot100' ] && [ \"\$(docker exec -u maya '$NAME' pgrep -f '[-]-data-dir /home/maya/fresh-data/\$')\" = '$boot100' ] && docker exec '$NAME' curl -fsS http://127.0.0.1:7800/api/health >/dev/null"
-check "the wrapper is unchanged" as_maya '[ "$(cksum <~/.local/bin/agent-hub)" = "$(cat ~/foreign.sum)" ]'
-as_maya 'rm -f ~/.local/bin/agent-hub ~/foreign.sum'
-echo "== without that file: this installer takes over the first start (its arguments with the slash) and finishes 1.0.0's install"
-rc=0; install_run fresh100-again "--name maya --tools none" || rc=$?
-DATA_ENV=""
-HUB_DIR=""
-REF=v1.0.0
-check "exits 0" [ "$rc" -eq 0 ]
-check "it stopped the surviving first start" has fresh100-again "The first start of an interrupted install of this Hub still runs (pid $boot100)"
-check "the Hub runs on ~/fresh-data, saved as /home/maya/fresh-data" sh -c "docker exec '$NAME' curl -fsS http://127.0.0.1:7800/api/health >/dev/null && [ \"\$(docker exec -u maya '$NAME' cat /home/maya/.local/state/agent-hub/data-dir)\" = /home/maya/fresh-data ]"
-check "the record of the new database is gone" as_maya '[ ! -e ~/.local/state/agent-hub/new-database ]'
-check "1.0.0's command only: agent-bus, no agent-hub" as_maya '[ -x ~/.local/bin/agent-bus ] && [ ! -e ~/.local/bin/agent-hub ]'
-check "the sign-in link works" link_works fresh100-again maya
-fresh_cleanup
 
 echo
 if [ "$failures" -eq 0 ]; then echo "install.sh smoke ($MODE): all checks passed"; else echo "install.sh smoke ($MODE): $failures failed"; exit 1; fi

@@ -464,7 +464,7 @@ export type AgentServerFrame =
   /** Someone is (on) or is no longer (off) watching this agent's live output; stream `activity` only while on. */
   | { type: "watch"; on: boolean }
   /**
-   * This machine's agent token is not approved yet: a person allows it on the website, or runs `agent-hub approve
+   * This machine's agent token is not approved yet: a person allows it on the website, or runs `agent-bus approve
    * <code>` on the bus's host. The socket stays open and joins once allowed.
    */
   | { type: "pending"; code: string }
@@ -553,7 +553,7 @@ export type ViewerClientFrame =
 export interface AgentTokenInfo {
   id: string;
   state: "pending" | "approved" | "denied";
-  /** Short code shown to the agent while pending (also `agent-hub approve <code>`). */
+  /** Short code shown to the agent while pending (also `agent-bus approve <code>`). */
   code: string;
   host: string | null;
   /** Network address the latest request came from. */

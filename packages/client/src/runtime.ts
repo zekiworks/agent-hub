@@ -2,23 +2,22 @@
 // Antigravity, Claude Code and Codex plugins are bundled for it): `node:*` only.
 import { appendFileSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import * as path from "node:path";
-import { hubEnv } from "../../protocol/src/home";
 import { DEFAULT_BUS_PORT } from "../../protocol/src/types";
 
 const LOCAL_BUS_URL = `http://127.0.0.1:${DEFAULT_BUS_PORT}`;
 
-/** Bus URL: AGENT_HUB_URL (or AGENT_BUS_URL), else the local bus. */
+/** Bus URL: AGENT_BUS_URL, else the local bus. */
 export function envBusUrl(): string {
-  return (hubEnv("URL")?.trim() || LOCAL_BUS_URL).replace(/\/+$/, "");
+  return (process.env.AGENT_BUS_URL?.trim() || LOCAL_BUS_URL).replace(/\/+$/, "");
 }
 
 /**
- * Bus URL for a plugin: AGENT_HUB_URL (or AGENT_BUS_URL), else `busUrl` in the plugin's config.json (written by its installer), else the
+ * Bus URL for a plugin: AGENT_BUS_URL, else `busUrl` in the plugin's config.json (written by its installer), else the
  * local bus. `pluginRoot` comes from the harness's environment; without it the root is the folder above the running
  * script (`dist/`).
  */
 export function pluginBusUrl(pluginRoot: string | undefined): string {
-  const fromEnv = hubEnv("URL")?.trim();
+  const fromEnv = process.env.AGENT_BUS_URL?.trim();
   if (fromEnv) return fromEnv.replace(/\/+$/, "");
   const root = pluginRoot || path.dirname(path.dirname(process.argv[1] ?? "."));
   try {

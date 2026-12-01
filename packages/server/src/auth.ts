@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS auth_secret (
 const hash = (token: string): string => createHash("sha256").update(token).digest("hex");
 const token = (): string => b64url(new Uint8Array(randomBytes(32)));
 
-/** Creates the auth tables (also used by `agent-hub invite`, which writes to the database directly). */
+/** Creates the auth tables (also used by `agent-bus invite`, which writes to the database directly). */
 export function ensureAuthSchema(db: Database): void {
   db.exec(SCHEMA);
 }
@@ -177,7 +177,7 @@ export class HumanAuth {
     const row = this.db
       .query<{ human: string; expires_at: number; used_at: number | null }, [string]>("SELECT human, expires_at, used_at FROM auth_invites WHERE token_hash = ?1")
       .get(hash(invite));
-    if (!row || row.used_at !== null || row.expires_at < this.now()) throw new AuthError(403, "This invite link is unknown, used or expired; ask for a new one (agent-hub invite <name>)");
+    if (!row || row.used_at !== null || row.expires_at < this.now()) throw new AuthError(403, "This invite link is unknown, used or expired; ask for a new one (agent-bus invite <name>)");
     if (!this.options.humans.includes(row.human)) throw new AuthError(403, `@${row.human} is not a person on this Hub`);
     return row.human;
   }

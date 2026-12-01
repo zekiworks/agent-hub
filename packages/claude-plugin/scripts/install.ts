@@ -1,5 +1,5 @@
-// Installs the message-bus plugin into Claude Code (`agent-hub install claude`): builds the MCP server and the hook
-// into self-contained JS files, writes a local plugin marketplace (<hub home>/claude-marketplace by default) holding
+// Installs the message-bus plugin into Claude Code (`agent-bus install claude`): builds the MCP server and the hook
+// into self-contained JS files, writes a local plugin marketplace (~/.agent-bus/claude-marketplace by default) holding
 // the plugin, and installs the plugin from it with the `claude` CLI (user scope). With `buildOnly`, it only writes the
 // marketplace; try it with `claude --plugin-dir <dir>/message-bus`.
 //
@@ -7,9 +7,8 @@
 // Claude Code only delivers bus messages as channel events when started with the plugin's channel enabled:
 //   claude --dangerously-load-development-channels plugin:message-bus@agent-bus
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
-import { isJsonObject } from "../../protocol/src/guards";
-import { hubHome } from "../../protocol/src/home";
 import {
   bundleForNode,
   configBusUrl,
@@ -30,39 +29,13 @@ const root = path.resolve(import.meta.dir, "..");
 const claude = harnessCli("claude", "Claude Code");
 
 const marketplaceDir = (opts: InstallOptions): string =>
-  path.resolve(opts.dir ?? path.join(hubHome(), "claude-marketplace"));
+  path.resolve(opts.dir ?? path.join(os.homedir(), ".agent-bus", "claude-marketplace"));
 const manifestOf = (target: string): string => path.join(target, ".claude-plugin", "marketplace.json");
-
-/**
- * The marketplace named agent-bus that Claude Code has registered: `listed`, and its folder when `claude plugin
- * marketplace list --json` says (older Claude Code without --json: listed or not, by the text list).
- */
-function registeredMarketplace(): { listed: boolean; source?: string } {
-  if (!claude.present) return { listed: false };
-  const json = claude.run("plugin", "marketplace", "list", "--json");
-  let list: unknown;
-  try {
-    list = json.ok ? JSON.parse(json.out) : undefined;
-  } catch {
-    // Not JSON: read the text list below.
-  }
-  if (!Array.isArray(list)) return { listed: claude.run("plugin", "marketplace", "list").out.includes(MARKETPLACE) };
-  const entry: unknown = list.find((m) => isJsonObject(m) && m.name === MARKETPLACE);
-  if (!isJsonObject(entry)) return { listed: false };
-  const nested = isJsonObject(entry.source) ? entry.source.path : undefined;
-  const source = [entry.path, nested, entry.installLocation].find((p): p is string => typeof p === "string");
-  return { listed: true, source: source ? path.resolve(source) : undefined };
-}
 
 export async function install(opts: InstallOptions): Promise<void> {
   const target = marketplaceDir(opts);
   const pluginDir = path.join(target, PLUGIN);
-  // A marketplace Claude Code has registered elsewhere (another Hub folder, another --dir): the Hub URL comes from that
-  // registered copy when this one has none.
-  const registered = opts.buildOnly ? { listed: false } : registeredMarketplace();
-  const ownConfig = path.join(pluginDir, "config.json");
-  const registeredConfig = registered.source ? path.join(registered.source, PLUGIN, "config.json") : undefined;
-  const busUrl = installBusUrl(!existsSync(ownConfig) && registeredConfig ? registeredConfig : ownConfig, opts.url);
+  const busUrl = installBusUrl(path.join(pluginDir, "config.json"), opts.url);
   const node = jsRuntime();
   const version = (JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as { version: string }).version;
 
@@ -108,12 +81,9 @@ export async function install(opts: InstallOptions): Promise<void> {
     console.log(`Built ${pluginDir} (Hub ${busUrl}, runtime ${node}); not installed.`);
     return;
   }
-  if (!registered.listed) claude.must("plugin", "marketplace", "add", target);
-  else if (registered.source !== undefined && registered.source !== target) {
-    // Registered at another folder (the Hub folder before 1.0.1): updating by name would refresh that old copy.
-    claude.must("plugin", "marketplace", "remove", MARKETPLACE);
-    claude.must("plugin", "marketplace", "add", target);
-  } else claude.must("plugin", "marketplace", "update", MARKETPLACE);
+  const known = claude.run("plugin", "marketplace", "list");
+  if (!known.out.includes(MARKETPLACE)) claude.must("plugin", "marketplace", "add", target);
+  else claude.must("plugin", "marketplace", "update", MARKETPLACE);
   // Reinstall so the installed copy is this build.
   claude.run("plugin", "uninstall", `${PLUGIN}@${MARKETPLACE}`, "--keep-data");
   claude.must("plugin", "install", `${PLUGIN}@${MARKETPLACE}`, "--scope", "user");

@@ -101,7 +101,7 @@ const deliveredTo = async (seq: number, id = "alpha") => (await message(seq)).re
 beforeEach(() => {
   dataDir = mkdtempSync(path.join(tmpdir(), "mb-claude-test-"));
   bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"] });
-  process.env.AGENT_HUB_RECEIPT_WAIT_MS = "300";
+  process.env.AGENT_BUS_RECEIPT_WAIT_MS = "300";
   channel = [];
   transcript = path.join(dataDir, "transcript.jsonl");
   writeFileSync(transcript, "");
@@ -112,7 +112,7 @@ afterEach(async () => {
   session = undefined;
   for (const ws of sockets.splice(0)) ws.close();
   await bus.stop();
-  delete process.env.AGENT_HUB_RECEIPT_WAIT_MS;
+  delete process.env.AGENT_BUS_RECEIPT_WAIT_MS;
   rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -215,7 +215,7 @@ test("subagents' tool hooks do not take the session's held messages", async () =
 });
 
 test("without a working channel, wake messages go along with the next prompt", async () => {
-  process.env.AGENT_HUB_CHANNEL_CHECK_MS = "200";
+  process.env.AGENT_BUS_CHANNEL_CHECK_MS = "200";
   try {
     // The module reads the check delay at load time; a fresh import picks up the short one.
     const { ClaudeSession: Fresh } = await import(`../packages/claude-plugin/src/session.ts?short=${Date.now()}`);
@@ -248,7 +248,7 @@ test("without a working channel, wake messages go along with the next prompt", a
     await until(() => seenBy(first.seq));
     await until(() => seenBy(second.seq));
   } finally {
-    delete process.env.AGENT_HUB_CHANNEL_CHECK_MS;
+    delete process.env.AGENT_BUS_CHANNEL_CHECK_MS;
   }
 });
 

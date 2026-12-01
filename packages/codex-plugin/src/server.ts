@@ -9,9 +9,8 @@ import { isScratchFolder, TOOL_NAME, toolDescription, toolInputSchema, type Mess
 import { runTaskTool, TASK_TOOL_DESCRIPTION, TASK_TOOL_NAME, taskToolInputSchema, type TaskToolParams } from "../../client/src/task-tool";
 import { Reopen, worker } from "./reopen";
 import { CodexSession, HOOK_EVENTS, HOOK_TOOL, type HookEvent, type HookInput } from "./session";
-import { hubHome } from "../../protocol/src/home";
 
-const log = pluginLog(path.join(hubHome(), "codex", "server.log"));
+const log = pluginLog(path.join(os.homedir(), ".agent-bus", "codex", "server.log"));
 
 const DESCRIPTION = toolDescription({
   arrives: "after the current tool call, at the end of the turn, or in an automatically queued turn for a wake message when idle",
