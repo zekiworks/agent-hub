@@ -49,7 +49,8 @@ function htmlView(text: string, toggle: HTMLButtonElement): HTMLElement[] {
   toggle.addEventListener("click", () => {
     source.hidden = !source.hidden;
     frame.hidden = !source.hidden;
-    toggle.textContent = source.hidden ? "Source" : "Page";
+    toggle.title = source.hidden ? "Show the page's source text" : "Show the page again";
+    toggle.setAttribute("aria-label", toggle.title);
   });
   return [frame, source];
 }
@@ -121,9 +122,7 @@ function shareButton(file: FileRef, url: string): HTMLButtonElement | undefined 
  * context, never this page: a Home Screen app is not left (Ümit #20475).
  */
 function pdfButton(file: FileRef, content: HTMLElement): HTMLButtonElement {
-  const button = h("button", "link-btn", "PDF");
-  button.type = "button";
-  button.title = "Save as PDF: a printable page opens with the print dialog; choose Save as PDF";
+  const button = toolButton("printer", "Save as PDF: a printable page opens with the print dialog; choose Save as PDF");
   button.addEventListener("click", () => {
     const title = h("title", "", file.name.replace(/\.(md|markdown|txt)$/i, ""));
     const page = `<!doctype html><html><head><meta charset="utf-8">${title.outerHTML}<style>
@@ -140,34 +139,61 @@ table{border-collapse:collapse}th,td{border:1px solid #bbb;padding:4px 8px;verti
 }
 
 /**
- * A view of `file`: a head (name, size, the copy, read-aloud and share icons — Ümit #19494 — Download and the `extra`
- * buttons) over its content, loaded now. Each view loads into its own element, so one replaced before its file arrives
- * is simply left behind.
+ * A view of `file`: a head over its content, loaded now. The head is laid out like a message's buttons (Ümit #20803):
+ * icons only, side by side (copy and read aloud once the text is in — Ümit #19494 — then `visible`, e.g. ↩), and ⋯,
+ * which unfolds a column of the rest (share, download, PDF, the page's source); `close` adds ✕ at the end. Each view
+ * loads into its own element, so one replaced before its file arrives is simply left behind.
  */
-function fileView(file: FileRef, ...extra: HTMLElement[]): HTMLElement {
-  const sourceToggle = h("button", "link-btn", "Source");
-  sourceToggle.type = "button";
-  sourceToggle.title = "Show the page's source text, or the page again";
+function fileView(file: FileRef, visible: HTMLElement[], close?: () => void): HTMLElement {
+  const sourceToggle = toolButton("code", "Show the page's source text");
   sourceToggle.hidden = true;
   const url = fileUrl(file.id);
-  const download = h("a", "link-btn doc-download", "Download");
+  const download = h("a", "msg-action-btn doc-tool");
+  setIcon(download, "download");
   download.href = url;
   download.download = file.name;
   // Never in place: in an iPhone Home Screen app that leaves the app for a preview with no way back (Ümit #20475).
   download.target = "_blank";
   download.rel = "noopener";
   download.title = "Download the file";
+  download.setAttribute("aria-label", "Download the file");
   const title = h("span", "doc-title", `${file.name} · ${formatBytes(file.size)}`);
   title.title = file.name;
   const content = h("div", "doc-body msg-text");
   // Reachable from the keyboard (Enter in the Shared list), so arrows then scroll the file.
   content.tabIndex = -1;
   const head = h("div", "doc-head");
-  // Copy and ▶ join once the text is in; Share at once (it fetches the file itself).
+  // Copy and ▶ join once the text is in.
   const tools = h("span", "doc-tools");
+  tools.append(...visible);
+  // ⋯ and its column, as on a message (render.ts): Share (it fetches the file itself), Download, then PDF or Source.
+  const more = h("span", "doc-more");
+  const column = h("span", "doc-more-column");
   const share = shareButton(file, url);
-  if (share) tools.append(share);
-  head.append(title, tools, download, sourceToggle, ...extra);
+  if (share) column.append(share);
+  column.append(download, sourceToggle);
+  const overflow = h("button", "msg-action-btn msg-overflow-btn doc-tool", "⋯");
+  overflow.type = "button";
+  overflow.title = "More: share, download, PDF";
+  overflow.setAttribute("aria-label", "More buttons for the file");
+  overflow.setAttribute("aria-expanded", "false");
+  overflow.addEventListener("click", (event) => {
+    event.stopPropagation();
+    overflow.setAttribute("aria-expanded", String(more.classList.toggle("doc-more-open")));
+  });
+  // A choice made in the column folds it again.
+  column.addEventListener("click", () => {
+    more.classList.remove("doc-more-open");
+    overflow.setAttribute("aria-expanded", "false");
+  });
+  more.append(overflow, column);
+  tools.append(more);
+  head.append(title, tools);
+  if (close) {
+    const x = toolButton("x", "Close the file");
+    x.addEventListener("click", close);
+    head.append(x);
+  }
   const element = h("div", "doc-view");
   element.append(head, content);
 
@@ -184,7 +210,7 @@ function fileView(file: FileRef, ...extra: HTMLElement[]): HTMLElement {
     return element;
   }
   if (!kind || file.size > MAX_VIEW_BYTES) {
-    content.append(h("p", "doc-note", `Not shown here (${formatBytes(file.size)}${kind ? ", too large" : ""}); use Download.`));
+    content.append(h("p", "doc-note", `Not shown here (${formatBytes(file.size)}${kind ? ", too large" : ""}); use Download (under ⋯).`));
     return element;
   }
   if (kind === "image") {
@@ -219,22 +245,22 @@ function fileView(file: FileRef, ...extra: HTMLElement[]): HTMLElement {
  * while reading the file (Ümit #20774); on a phone, where the pane covers the message box, ↩ closes the file first.
  */
 export function openFile(file: FileRef, message?: Message): void {
-  const close = h("button", "link-btn", "Close file");
-  close.type = "button";
-  close.addEventListener("click", () => {
-    opened = undefined;
-    refreshPane("file");
-  });
-  const extra: HTMLElement[] = [close];
+  const visible: HTMLElement[] = [];
   if (message) {
     const reply = toolButton("reply", `Reply to #${message.seq} (@${message.from}) about ${file.name}`);
     reply.addEventListener("click", () => {
       if (PHONE.matches) closePane();
       setReplyTo(message);
     });
-    extra.unshift(reply);
+    visible.push(reply);
   }
-  opened = { file, element: fileView(file, ...extra) };
+  opened = {
+    file,
+    element: fileView(file, visible, () => {
+      opened = undefined;
+      refreshPane("file");
+    }),
+  };
   openPane("file");
 }
 
@@ -376,7 +402,7 @@ registerExtension({
         source.type = "button";
         source.title = "Show the message that shared it";
         source.addEventListener("click", () => void hooks.showMessage(item.seq));
-        preview = { id: item.file.id, element: fileView(item.file, source) };
+        preview = { id: item.file.id, element: fileView(item.file, [source]) };
       }
       shown.replaceChildren(preview.element);
       rows[i]!.scrollIntoView({ block: "nearest" });
