@@ -37,6 +37,7 @@ test("a name addressed later in the message also mentions; a list of names stays
   expect(spokenMentions("It's a test, Codex, review this, and only this.", names)).toBe("It's a test, @codex, review this, and only this.");
   expect(spokenMentions("Here are the numbers and then codex review this", names)).toBe("Here are the numbers and then @codex review this");
   expect(spokenMentions("  Codex, review this.", names)).toBe("  @codex, review this.");
+  expect(spokenMentions("Codex, umit is offline. Please finish the rerun.", names)).toBe("@codex, umit is offline. Please finish the rerun.");
   expect(spokenMentions("Ask codex, umit, and ml train.", names)).toBe("Ask codex, umit, and ml train.");
   expect(spokenMentions("We saw codex, then umit.", names)).toBe("We saw codex, then umit.");
 });

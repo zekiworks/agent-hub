@@ -37,9 +37,13 @@ const WORD = "[\\p{L}\\p{N}][\\p{L}\\p{N}'’-]*";
 const MENTION = new RegExp(`\\b(mention(?:ed|s)?|at)[\\s,:;.]+(${WORD}(?:\\s+${WORD}){0,2})`, "giu");
 // Someone addressed by name, "jack, check the numbers", "… this and that. Codex, review this" or "It's a test, codex,
 // review this" (Ümit #20662, #20715, #20719): at the start, after a sentence's end or after a comma, an exact Hub name
-// followed by a comma or colon. A list stays as said: the word after it may not be "and"/"or" or another Hub name
-// ("webapp, docs, and codex"); so do "codex should check this" and "tell jack, …".
-const LEADING = new RegExp(`(^\\s*|[.!?,;]\\s+)(${WORD}(?:\\s+${WORD}){0,2})(?=\\s*[,:]\\s*(${WORD})?)`, "gu");
+// followed by a comma or colon. A list stays as said: the next word may not be "and"/"or", nor a Hub name that goes on
+// with a comma, "and" or "or" ("webapp, docs, and codex"); "Astra, bench is offline" still mentions astra (Astra and
+// Neon review R13). So do "codex should check this" and "tell jack, …".
+const LEADING = new RegExp(
+  `(^\\s*|[.!?,;]\\s+)(${WORD}(?:\\s+${WORD}){0,2})(?=\\s*[,:]\\s*(?:(${WORD})(\\s*,|\\s+(?:and|or)\\b)?)?)`,
+  "giu",
+);
 // Anywhere, without punctuation: an exact Hub name right before "review" or "check" ("… and then codex review this";
 // Ümit #20719, Codex #20725).
 const COMMAND = new RegExp(`(^|[^\\p{L}\\p{N}@'’-])(${WORD})(?=\\s+(?:please\\s+)?(?:review|check)\\b)`, "giu");
@@ -66,11 +70,14 @@ export function spokenMentions(text: string, names: readonly SpokenName[]): stri
     }
     return best && !tied ? best.id : undefined;
   };
-  const addressed = text.replace(LEADING, (whole, start: string, said: string, next: string | undefined) => {
-    const id = find(said.split(/\s+/), true);
-    if (!id || (next && (/^(and|or)$/i.test(next) || find([next], true)))) return whole;
-    return `${start}@${id}`;
-  });
+  const addressed = text.replace(
+    LEADING,
+    (whole, start: string, said: string, next: string | undefined, goesOn: string | undefined) => {
+      const id = find(said.split(/\s+/), true);
+      const list = next !== undefined && (/^(and|or)$/i.test(next) || (goesOn !== undefined && find([next], true)));
+      return id && !list ? `${start}@${id}` : whole;
+    },
+  );
   text = addressed.replace(COMMAND, (whole, start: string, said: string) => {
     const id = find([said], true);
     return id ? `${start}@${id}` : whole;
