@@ -4,7 +4,8 @@
 // number, model, decision). When at least one says it needs a review, the answer names the reviewers and the Hub wakes
 // them with an @system "review>" reply to the message.
 //
-//   REVIEW_PORT=7836 REVIEW_DATA_DIR=~/.agent-bus/review bun run packages/review-ext/src/server.ts
+//   REVIEW_PORT=7836 REVIEW_DATA_DIR=~/.agent-bus/review REVIEW_MODELS=d1-2B=127.0.0.1:9963,GLiDE-2B=127.0.0.1:9966 \
+//     bun run packages/review-ext/src/server.ts
 //   agent-bus serve … --ext review=http://127.0.0.1:7836,box=review
 //
 // A decision model is a llama-server (or any OpenAI-style chat server) at host:port. Messages written by a reviewer
@@ -13,13 +14,40 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { BoxReviewBody, BoxReviewResponse, ReviewSettings } from "@agent-bus/protocol";
+import type { BoxReviewBody, BoxReviewResponse, ReviewModel, ReviewSettings } from "@agent-bus/protocol";
 
 const PORT = Number(process.env.REVIEW_PORT ?? 7836);
 const DATA_DIR = process.env.REVIEW_DATA_DIR ?? path.join(os.homedir(), ".agent-bus", "review");
 /** One model's answer; past this its decision is left out (the others still count). */
 const MODEL_TIMEOUT_MS = 60_000;
 const MAX_TEXT_CHARS = 4000;
+
+/**
+ * The decision models offered by name in a room's Review section (Ümit #20811, #20816): REVIEW_MODELS, "name=host:port"
+ * pairs separated by commas, e.g. "d1-2B=127.0.0.1:9963,GLiDE-2B=127.0.0.1:9966". A room can still add another
+ * host:port by hand; it shows under its address.
+ */
+const OFFERED = (process.env.REVIEW_MODELS ?? "")
+  .split(",")
+  .map((pair) => pair.trim().split("="))
+  .filter((p): p is [string, string] => p.length === 2 && Boolean(p[0]?.trim()) && Boolean(p[1]?.trim()))
+  .map(([name, address]) => ({ name: name.trim(), address: address.trim() }));
+
+/** Whether a model answers now: llama-server's /health, or /v1/models for servers without it. */
+async function answers(address: string): Promise<boolean> {
+  for (const probe of ["/health", "/v1/models"]) {
+    const ok = await fetch(`http://${address}${probe}`, { signal: AbortSignal.timeout(1500) }).then(
+      (res) => res.ok,
+      () => false
+    );
+    if (ok) return true;
+  }
+  return false;
+}
+
+async function available(): Promise<ReviewModel[]> {
+  return Promise.all(OFFERED.map(async (m) => ({ ...m, online: await answers(m.address) })));
+}
 
 const PROMPT =
   "You decide whether a message in a team chat of people and coding agents needs a review by another agent. It does " +
@@ -173,7 +201,7 @@ if (import.meta.main) {
       try {
         if (req.method === "GET" && url.pathname === "/settings") {
           const id = url.searchParams.get("conversation") ?? "";
-          return json(settingsOf(id));
+          return json({ ...settingsOf(id), available: await available() });
         }
         if (req.method === "POST" && url.pathname === "/settings") {
           const body = (await req.json()) as Partial<ReviewSettings> & { conversationId?: string; by?: string };
@@ -181,7 +209,7 @@ if (import.meta.main) {
             return json({ error: "conversationId, reviewers and models are needed" }, 400);
           }
           saveSettings(body.conversationId, { reviewers: body.reviewers, models: body.models }, String(body.by ?? ""));
-          return json(settingsOf(body.conversationId));
+          return json({ ...settingsOf(body.conversationId), available: await available() });
         }
         if (req.method === "POST" && url.pathname === "/review") return json(await review((await req.json()) as BoxReviewBody));
         return json({ error: "GET /settings, POST /settings or POST /review" }, 404);

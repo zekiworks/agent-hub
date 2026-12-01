@@ -4592,6 +4592,18 @@ ul.md-list ul.md-list { list-style: circle; }
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.review-detail {
+  color: var(--muted);
+  font-size: 13px;
+}
+.review-other {
+  margin: 6px 0;
+}
+.review-other summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+}
 .review-add {
   display: flex;
   gap: 8px;

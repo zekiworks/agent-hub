@@ -1,7 +1,7 @@
 // The menu behind a conversation's name (Can #11463): its tab (pin, move; Can #11480) for every conversation, and for a
 // group DM or project also members and adding people, my notifications there, leaving, turning a group DM into a
 // project, a project's topic, visibility and name, archiving (POST /api/conversations/:id/…).
-import type { Conversation, ConversationResponse, NotifyLevel, Participant, ProjectVisibility, ReviewSettings, ReviewSettingsResponse } from "@agent-bus/protocol";
+import type { Conversation, ConversationResponse, NotifyLevel, Participant, ProjectVisibility, ReviewModel, ReviewSettings, ReviewSettingsResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { askText, closeWindowButton } from "./dialogs";
 import { dom, PHONE } from "./dom";
@@ -117,33 +117,39 @@ function showSaved(): void {
 
 /**
  * The room's Review section (Can #20761, #20763): a list of reviewers picked from its members, and a list of decision
- * models added by host:port. The review extension asks every model about each new message and the Hub wakes the
- * reviewers when one says it needs a review. Loaded and saved through /api/conversations/:id/review.
+ * models picked by name from those the review extension offers (Ümit #20811, #20816; one that does not answer is shown
+ * offline and cannot be picked); another model can still be added by host:port. The review extension asks every model
+ * about each new message and the Hub wakes the reviewers when one says it needs a review. Loaded and saved through
+ * /api/conversations/:id/review.
  */
 function reviewSection(conv: Conversation): HTMLElement {
   const section = h("div", "review-settings");
   const path = `/api/conversations/${encodeURIComponent(conv.id)}/review`;
   const note = h("p", "dialog-hint", "Loading…");
   section.append(note);
+  let offered: ReviewModel[] = [];
   const save = async (next: ReviewSettings): Promise<void> => {
     try {
-      const res = await postJson<ReviewSettingsResponse>(path, { from: state.me, ...next });
-      draw(res.review);
+      draw(await postJson<ReviewSettingsResponse>(path, { from: state.me, ...next }));
       showSaved();
     } catch (err) {
       note.textContent = `Not saved: ${errorText(err)}`;
     }
   };
-  const listRow = (label: string, title: string, remove: () => void): HTMLElement => {
+  const listRow = (label: string, title: string, remove: () => void, detail?: string): HTMLElement => {
     const row = h("div", "review-row");
     const x = h("button", "member-remove", "✕");
     x.type = "button";
     x.title = title;
     x.addEventListener("click", remove);
-    row.append(h("span", "review-name", label), x);
+    row.append(h("span", "review-name", label));
+    if (detail) row.append(h("span", "review-detail", detail));
+    row.append(x);
     return row;
   };
-  const draw = (review: ReviewSettings): void => {
+  const draw = (res: ReviewSettingsResponse): void => {
+    const review = res.review;
+    offered = res.available ?? offered;
     section.replaceChildren();
     note.textContent =
       "For each new message here, every decision model is asked whether it needs a review: a design decision, an impactful claim, or an impactful decision (stopping work, switching model…). When at least one says it does, the reviewers are woken.";
@@ -171,9 +177,38 @@ function reviewSection(conv: Conversation): HTMLElement {
     }
 
     section.append(h("h4", "review-label", "Decision models"));
-    for (const model of review.models) {
-      section.append(listRow(model, `Remove ${model}`, () => void save({ ...review, models: review.models.filter((m) => m !== model) })));
+    for (const address of review.models) {
+      const known = offered.find((m) => m.address === address);
+      const name = known?.name ?? address;
+      section.append(
+        listRow(name, `Remove ${name}`, () => void save({ ...review, models: review.models.filter((m) => m !== address) }), known && !known.online ? "offline" : undefined)
+      );
     }
+    const left = offered.filter((m) => !review.models.includes(m.address));
+    if (left.length > 0) {
+      const pick = h("select", "review-select");
+      pick.setAttribute("aria-label", "A decision model to add");
+      for (const m of left) {
+        const option = h("option", "", m.online ? m.name : `${m.name} (offline)`);
+        option.value = m.address;
+        option.disabled = !m.online;
+        pick.append(option);
+      }
+      const first = left.find((m) => m.online);
+      if (first) pick.value = first.address;
+      const add = h("button", "btn", "Add");
+      add.type = "button";
+      add.disabled = !first;
+      add.addEventListener("click", () => {
+        if (pick.value) void save({ ...review, models: [...review.models, pick.value] });
+      });
+      const row = h("div", "review-add");
+      row.append(pick, add);
+      section.append(row);
+    }
+    // Another model, by its address: folded, since the named ones cover most rooms.
+    const other = h("details", "review-other");
+    other.append(h("summary", "", "Another model by address"));
     const address = h("input", "review-model-input");
     address.type = "text";
     address.placeholder = "host:port";
@@ -193,10 +228,11 @@ function reviewSection(conv: Conversation): HTMLElement {
     });
     const row = h("div", "review-add");
     row.append(address, add);
-    section.append(row);
+    other.append(row);
+    section.append(other);
   };
   api<ReviewSettingsResponse>(path)
-    .then((res) => draw(res.review))
+    .then(draw)
     .catch((err) => {
       note.textContent = `Review settings not loaded: ${errorText(err)}`;
     });

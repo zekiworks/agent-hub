@@ -10,6 +10,7 @@ import {
   type BoxReviewResponse,
   type Conversation,
   type Message,
+  type ReviewModel,
   type ReviewSettings,
   type ReviewSettingsResponse,
 } from "@agent-bus/protocol";
@@ -39,15 +40,15 @@ export class Review {
     return `${this.box.url.replace(/\/+$/, "")}${path}`;
   }
 
-  async settings(conversationId: string): Promise<ReviewSettings> {
+  async settings(conversationId: string): Promise<ReviewSettingsResponse> {
     const res = await fetch(this.url(`/settings?conversation=${encodeURIComponent(conversationId)}`), {
       signal: AbortSignal.timeout(SETTINGS_TIMEOUT_MS),
     }).catch((error: unknown) => {
       throw new HttpError(502, `The review extension is not answering: ${error instanceof Error ? error.message : String(error)}`);
     });
     if (!res.ok) throw new HttpError(502, `The review extension answered HTTP ${res.status}`);
-    const answer = (await res.json()) as Partial<ReviewSettings>;
-    return { reviewers: answer.reviewers ?? [], models: answer.models ?? [] };
+    const answer = (await res.json()) as Partial<ReviewSettings> & { available?: ReviewModel[] };
+    return { review: { reviewers: answer.reviewers ?? [], models: answer.models ?? [] }, available: answer.available ?? [] };
   }
 
   /** GET (a person who is a member) or POST (one who sets them) /api/conversations/:id/review. */
@@ -56,7 +57,7 @@ export class Review {
     if (!conversation) throw new HttpError(404, `Unknown conversation "${id}"`);
     if (req.method === "GET") {
       if (viewer.kind !== "human" || !conversation.members.includes(viewer.id)) throw new HttpError(403, "Only its people see a room's review settings");
-      return { review: await this.settings(conversation.id) };
+      return await this.settings(conversation.id);
     }
     const body = await readJsonObject(req);
     if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
@@ -86,7 +87,7 @@ export class Review {
       throw new HttpError(502, `The review extension is not answering: ${error instanceof Error ? error.message : String(error)}`);
     });
     if (!res.ok) throw new HttpError(502, `The review extension answered HTTP ${res.status}: ${await res.text()}`);
-    return { review: await this.settings(conversation.id) };
+    return await this.settings(conversation.id);
   }
 
   /** Called for every new message; asks the extension and wakes the reviewers when a model says so. */

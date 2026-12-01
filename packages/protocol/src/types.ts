@@ -969,9 +969,18 @@ export interface ReviewSettings {
   models: string[];
 }
 
-/** GET or POST /api/conversations/:id/review: the room's review settings. */
+/** A decision model the review extension offers by name (Ümit #20811, #20816), and whether it answers now. */
+export interface ReviewModel {
+  name: string;
+  /** host:port, as stored in ReviewSettings.models. */
+  address: string;
+  online: boolean;
+}
+
+/** GET or POST /api/conversations/:id/review: the room's review settings, and the models the extension offers. */
 export interface ReviewSettingsResponse {
   review: ReviewSettings;
+  available?: ReviewModel[];
 }
 
 /** POST /api/conversations/:id/review: a person who is a member sets the whole list of reviewers and models. */
