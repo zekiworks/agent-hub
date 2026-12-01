@@ -13,19 +13,41 @@ let bar: HTMLElement | undefined;
 
 /** Set just before a reload to a new website, so the reloaded page says it was updated (Ümit #19657: nothing at the top said so). */
 const UPDATED_KEY = "agent-bus.justUpdated";
+/**
+ * The website version this browser last ran. An iPhone throws a Home Screen app's page away while it sits in the
+ * background and starts it afresh on return, so the page never saw an older version to reload from and said nothing
+ * (Ümit #20489); comparing with the version stored here still tells it was updated.
+ */
+const VERSION_KEY = "agent-bus.uiVersion";
 const UPDATED_NOTE_MS = 6000;
+let noted = false;
 
 function reloadToNew(): void {
   sessionStorage.setItem(UPDATED_KEY, "1");
   location.reload();
 }
 
-if (sessionStorage.getItem(UPDATED_KEY) === "1") {
-  sessionStorage.removeItem(UPDATED_KEY);
+/** "Agent Hub updated itself…" for a few seconds, counted from when the page is in view (a page reloaded in the
+ * background would otherwise show it to no one). */
+function showUpdated(): void {
+  if (noted) return;
+  noted = true;
   const note = h("div", "update-bar update-done", "Agent Hub updated itself to the newest version");
   note.setAttribute("role", "status");
   document.body.append(note);
-  setTimeout(() => note.remove(), UPDATED_NOTE_MS);
+  const start = (): void => void setTimeout(() => note.remove(), UPDATED_NOTE_MS);
+  if (document.visibilityState === "visible") return start();
+  const onVisible = (): void => {
+    if (document.visibilityState !== "visible") return;
+    document.removeEventListener("visibilitychange", onVisible);
+    start();
+  };
+  document.addEventListener("visibilitychange", onVisible);
+}
+
+if (sessionStorage.getItem(UPDATED_KEY) === "1") {
+  sessionStorage.removeItem(UPDATED_KEY);
+  showUpdated();
 }
 
 /**
@@ -53,6 +75,9 @@ export function noteUiVersion(version: string | undefined): void {
   if (!version) return;
   if (loaded === undefined) {
     loaded = version;
+    const before = localStorage.getItem(VERSION_KEY);
+    localStorage.setItem(VERSION_KEY, version);
+    if (before && before !== version) showUpdated();
     return;
   }
   if (version === loaded || waiting) return;
