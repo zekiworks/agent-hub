@@ -111,8 +111,19 @@ export function showThreads(conv: Conversation, starred = false, back?: (picked:
   close.title = back ? "Back to New thread (Esc)" : "Close (Esc)";
   close.setAttribute("aria-label", back ? "Back to New thread" : "Close");
   close.addEventListener("click", () => dialog.close());
+  // ✎ New thread, beside ✕, like 🔍 and ★ in New thread's head (Ümit #21007, Codex #21008): from New thread it goes back
+  // to the draft; otherwise it opens New thread.
+  const compose = h("button", "msg-action-btn thread-find-btn");
+  setIcon(compose, "pencil");
+  compose.type = "button";
+  compose.title = "New thread";
+  compose.setAttribute("aria-label", "New thread");
+  compose.addEventListener("click", () => {
+    dialog.close();
+    if (!back) newThread(conv);
+  });
   const head = h("div", "group-head");
-  head.append(h("h2", "", `Threads in ${conversationTitle(conv)}`), close);
+  head.append(h("h2", "", `Threads in ${conversationTitle(conv)}`), compose, close);
   const filter = h("input", "threads-filter");
   filter.type = "search";
   filter.autocomplete = "off";
