@@ -1,4 +1,5 @@
-// "mention <name>" in a voice message's text becomes @name for names on the Hub (Can #19278).
+// "mention <name>", "at <name>" and an opening "<name>," in a voice message's text become @name for names on the Hub
+// (Can #19278, Ümit #20662).
 import { expect, test } from "bun:test";
 import { spokenMentions } from "../packages/server/ui/spoken";
 
@@ -22,4 +23,18 @@ test("what speech-to-text made of Can's test recordings still mentions (Can #192
 test("'mention' before anything that is not a Hub name is left as said", () => {
   expect(spokenMentions("I want to mention the numbers later", names)).toBe("I want to mention the numbers later");
   expect(spokenMentions("codex should check this", names)).toBe("codex should check this");
+});
+
+test("'at NAME' at a sentence's start, or an opening 'NAME,', also mentions (Ümit #20662: 'mention' is heard as 'mansion')", () => {
+  expect(spokenMentions("At codex, please rerun the bench.", names)).toBe("@codex, please rerun the bench.");
+  expect(spokenMentions("Thanks. At message bus, check this too.", names)).toBe("Thanks. @message-bus, check this too.");
+  expect(spokenMentions("Codex, the numbers look off.", names)).toBe("@codex, the numbers look off.");
+  expect(spokenMentions("ml train: how far along?", names)).toBe("@ml-train: how far along?");
+});
+
+test("'at' inside a sentence, a near-miss name, or a name not opening the message stays as said", () => {
+  expect(spokenMentions("Please look at codex output later.", names)).toBe("Please look at codex output later.");
+  expect(spokenMentions("At message box, check this.", names)).toBe("At message box, check this.");
+  expect(spokenMentions("Tell codex, then go.", names)).toBe("Tell codex, then go.");
+  expect(spokenMentions("Okay, at home now.", names)).toBe("Okay, at home now.");
 });
