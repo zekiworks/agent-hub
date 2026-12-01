@@ -4,8 +4,8 @@
 // number, model, decision). When at least one says it needs a review, the answer names the reviewers and the Hub wakes
 // them with an @system "review>" reply to the message.
 //
-//   REVIEW_PORT=7834 REVIEW_DATA_DIR=~/.agent-bus/review bun run packages/review-ext/src/server.ts
-//   agent-hub serve … --ext review=http://127.0.0.1:7834,box=review
+//   REVIEW_PORT=7836 REVIEW_DATA_DIR=~/.agent-bus/review bun run packages/review-ext/src/server.ts
+//   agent-bus serve … --ext review=http://127.0.0.1:7836,box=review
 //
 // A decision model is a llama-server (or any OpenAI-style chat server) at host:port. Messages written by a reviewer
 // are not asked about, so two reviewers never wake each other in turn.
@@ -15,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import type { BoxReviewBody, BoxReviewResponse, ReviewSettings } from "@agent-bus/protocol";
 
-const PORT = Number(process.env.REVIEW_PORT ?? 7834);
+const PORT = Number(process.env.REVIEW_PORT ?? 7836);
 const DATA_DIR = process.env.REVIEW_DATA_DIR ?? path.join(os.homedir(), ".agent-bus", "review");
 /** One model's answer; past this its decision is left out (the others still count). */
 const MODEL_TIMEOUT_MS = 60_000;
