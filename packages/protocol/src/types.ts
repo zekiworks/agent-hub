@@ -1096,14 +1096,18 @@ export interface BoxNeedsResponse {
   verdicts: Record<string, NeedsVerdict | { error: string }>;
 }
 
+/** A person's feedback on a judged message (Ümit #20513): ✓ it needed their answer, ✕ it did not. */
+export type NeedsLabel = "needed" | "not-needed";
+
 /**
  * GET /api/needs?from=<person> (Ümit #14881, #16206): judged agents' messages of the last 7 days which the person has
- * not answered or rated. `items` are messages at least one model marked as needing them; `candidates` are messages
- * every model said could wait, exposed so human feedback also measures false negatives.
+ * not answered or removed. `items` are messages at least one model marked as needing them; `candidates` are messages
+ * every model said could wait, exposed so human feedback also measures false negatives. `label` is the person's ✓/✕ so
+ * far: rating a message trains the models but keeps it listed (Ümit #20513); × or an answer removes it.
  */
 export interface NeedsResponse {
-  items: Array<{ message: Message; verdicts: Record<string, NeedsVerdict> }>;
-  candidates: Array<{ message: Message; verdicts: Record<string, NeedsVerdict> }>;
+  items: Array<{ message: Message; verdicts: Record<string, NeedsVerdict>; label?: NeedsLabel }>;
+  candidates: Array<{ message: Message; verdicts: Record<string, NeedsVerdict>; label?: NeedsLabel }>;
   /** The conversations of both lists. */
   conversations: Conversation[];
 }

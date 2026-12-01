@@ -345,6 +345,16 @@ CREATE TABLE IF NOT EXISTS needs_dismissed (
   PRIMARY KEY (person, seq)
 );
 
+-- A person's ✓ (needed) or ✕ (not needed) on a judged message: training feedback for the decision models. It does not
+-- remove the message from "Waiting for your answer" (Ümit #20513); × or answering does.
+CREATE TABLE IF NOT EXISTS needs_labels (
+  person TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  label TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (person, seq)
+);
+
 -- Where a message was forwarded (Can #12470): who, to whom ("@b", "#room"), when. The copies are messages of their own.
 CREATE TABLE IF NOT EXISTS message_forwards (
   seq INTEGER NOT NULL,
@@ -1269,7 +1279,7 @@ export class BusDatabase {
     since: number,
     limit: number,
     selected: boolean
-  ): Array<{ seq: number; verdicts: Record<string, { needs: boolean; p: number }> }> {
+  ): Array<{ seq: number; verdicts: Record<string, { needs: boolean; p: number }>; label?: "needed" | "not-needed" }> {
     const seqs = this.db
       .query<{ seq: number }, [string, number, number]>(
         `SELECT DISTINCT m.seq FROM needs_verdicts v JOIN messages m ON m.seq = v.seq
@@ -1293,14 +1303,20 @@ export class BusDatabase {
       const values = verdicts.get(row.seq);
       if (values) values[row.model] = { needs: row.needs === 1, p: row.p };
     }
-    return seqs.map((seq) => ({ seq, verdicts: verdicts.get(seq)! }));
+    const labels = new Map(
+      this.db
+        .query<{ seq: number; label: "needed" | "not-needed" }, [string, number]>("SELECT seq, label FROM needs_labels WHERE person = ?1 AND seq >= ?2")
+        .all(person, seqs.at(-1) ?? Number.MAX_SAFE_INTEGER)
+        .map((row) => [row.seq, row.label] as const)
+    );
+    return seqs.map((seq) => ({ seq, verdicts: verdicts.get(seq)!, ...(labels.has(seq) ? { label: labels.get(seq) } : {}) }));
   }
 
-  openNeeds(person: string, since: number, limit: number): Array<{ seq: number; verdicts: Record<string, { needs: boolean; p: number }> }> {
+  openNeeds(person: string, since: number, limit: number): Array<{ seq: number; verdicts: Record<string, { needs: boolean; p: number }>; label?: "needed" | "not-needed" }> {
     return this.needsMessages(person, since, limit, true);
   }
 
-  needsCandidates(person: string, since: number, limit: number): Array<{ seq: number; verdicts: Record<string, { needs: boolean; p: number }> }> {
+  needsCandidates(person: string, since: number, limit: number): Array<{ seq: number; verdicts: Record<string, { needs: boolean; p: number }>; label?: "needed" | "not-needed" }> {
     return this.needsMessages(person, since, limit, false);
   }
 
@@ -1324,6 +1340,14 @@ export class BusDatabase {
 
   dismissNeeds(person: string, seq: number, at = Date.now()): boolean {
     return this.dismissNeedsMany(person, [seq], at).length > 0;
+  }
+
+  /** A person's ✓/✕ on a judged message (kept apart from dismissals); true when it is new or changed. */
+  labelNeeds(person: string, seq: number, label: "needed" | "not-needed", at = Date.now()): boolean {
+    const old = this.db.query<{ label: string }, [string, number]>("SELECT label FROM needs_labels WHERE person = ?1 AND seq = ?2").get(person, seq);
+    if (old?.label === label) return false;
+    this.db.query("INSERT OR REPLACE INTO needs_labels (person, seq, label, at) VALUES (?1, ?2, ?3, ?4)").run(person, seq, label, at);
+    return true;
   }
 
   private toConversation(row: ConversationRow, members: MemberRow[], pins: string[], pinned: PinnedMessage[] = [], lastFrom?: string): Conversation {
@@ -1595,6 +1619,7 @@ export class BusDatabase {
       this.db.query("DELETE FROM own_tasks WHERE seq IN (SELECT seq FROM messages WHERE conversation_id = ?1)").run(conversationId);
       this.db.query("DELETE FROM needs_verdicts WHERE seq IN (SELECT seq FROM messages WHERE conversation_id = ?1)").run(conversationId);
       this.db.query("DELETE FROM needs_dismissed WHERE seq IN (SELECT seq FROM messages WHERE conversation_id = ?1)").run(conversationId);
+      this.db.query("DELETE FROM needs_labels WHERE seq IN (SELECT seq FROM messages WHERE conversation_id = ?1)").run(conversationId);
       this.db.query("DELETE FROM message_forwards WHERE seq IN (SELECT seq FROM messages WHERE conversation_id = ?1)").run(conversationId);
       this.db.query("DELETE FROM messages WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM conversation_members WHERE conversation_id = ?1").run(conversationId);

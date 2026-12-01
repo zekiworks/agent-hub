@@ -151,7 +151,7 @@ test("only listed people: nobody else's messages are judged, and their list is e
   expect((await busFetch(b, "/api/needs?from=carol")).status).toBe(403);
 });
 
-test("selected and rejected messages accept positive or negative human labels; answered messages leave both lists", async () => {
+test("selected and rejected messages accept positive or negative human labels and stay listed; answered or removed ones leave", async () => {
   const b = start();
   const id = await room(b);
   const first = await send(b, { from: "webapp", conversationId: id, text: "Shall I merge the fix?", wake: [] });
@@ -165,8 +165,13 @@ test("selected and rejected messages accept positive or negative human labels; a
 
   const rejected = initial.candidates[0]!.message.seq;
   expect((await postJson(b, "/api/needs/dismiss", { from: "carol", seq: rejected, reason: "not-needed" })).status).toBe(200);
+  // A rating is training feedback; the message stays where it was, now marked (Ümit #20513).
+  expect((await waitingFor(b, "carol")).candidates.map((item) => [item.message.seq, item.label])).toEqual([[rejected, "not-needed"]]);
+  expect(records().at(-1)).toMatchObject({ person: "carol", seq: rejected, label: "not-needed" });
+  // × removes it without a label.
+  expect((await postJson(b, "/api/needs/dismiss", { from: "carol", seq: rejected, reason: "read" })).status).toBe(200);
   expect((await waitingFor(b, "carol")).candidates).toEqual([]);
-  expect(records().at(-1)).toMatchObject({ person: "carol", seq: rejected, dismissed: true, reason: "not-needed" });
+  expect(records().at(-1)).toMatchObject({ person: "carol", seq: rejected, dismissed: true, reason: "read" });
 
   const viewer = viewerSocket(b, "carol");
   sockets.push(viewer);
@@ -178,8 +183,11 @@ test("selected and rejected messages accept positive or negative human labels; a
   expect((await waitingFor(b, "carol")).items.map((item) => item.message.seq)).toEqual([dm.message.seq]);
 
   expect((await postJson(b, "/api/needs/dismiss", { from: "carol", seq: dm.message.seq, reason: "needed" })).status).toBe(200);
-  expect((await waitingFor(b, "carol")).items).toEqual([]);
-  expect(records().at(-1)).toMatchObject({ person: "carol", seq: dm.message.seq, dismissed: true, reason: "needed" });
+  expect((await waitingFor(b, "carol")).items.map((item) => [item.message.seq, item.label])).toEqual([[dm.message.seq, "needed"]]);
+  expect(records().at(-1)).toMatchObject({ person: "carol", seq: dm.message.seq, label: "needed" });
+  // Changing the mind: ✕ replaces the ✓.
+  expect((await postJson(b, "/api/needs/dismiss", { from: "carol", seq: dm.message.seq, reason: "not-needed" })).status).toBe(200);
+  expect((await waitingFor(b, "carol")).items[0]!.label).toBe("not-needed");
   expect((await postJson(b, "/api/needs/dismiss", { from: "uma", seq: dm.message.seq })).status).toBe(404);
   expect(first.message.seq).toBeLessThan(dm.message.seq);
 });

@@ -1369,6 +1369,19 @@ button:disabled {
   font-weight: 700;
 }
 
+/* The person's own ✓ / ✕ stays shown on the card (inbox.ts; Ümit #20513): filled, also under the pointer. */
+.needs-actions .needs-rating-needed.on {
+  border-color: var(--success);
+  background: var(--success);
+  color: #fff;
+}
+
+.needs-actions .needs-rating-not-needed.on {
+  border-color: var(--error);
+  background: var(--error);
+  color: #fff;
+}
+
 .needs-clear {
   float: right;
   margin-top: 6px;

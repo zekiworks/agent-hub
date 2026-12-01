@@ -91,12 +91,12 @@ export class NeedsJudge {
     const conversations = new Map<string, Conversation>();
     const collect = (rows: ReturnType<BusContext["db"]["openNeeds"]>) => {
       const result: NeedsResponse["items"] = [];
-      for (const { seq, verdicts } of rows) {
+      for (const { seq, verdicts, label } of rows) {
         const message = this.ctx.db.getMessage(seq);
         const conversation = message && (conversations.get(message.conversationId) ?? this.ctx.db.getConversation(message.conversationId));
         if (!message || !conversation || !mayRead(this.ctx, conversation, reader)) continue;
         conversations.set(conversation.id, conversation);
-        result.push({ message, verdicts });
+        result.push({ message, verdicts, ...(label ? { label } : {}) });
       }
       return result;
     };
@@ -106,7 +106,10 @@ export class NeedsJudge {
     return { items, candidates, conversations: [...conversations.values()] };
   }
 
-  /** POST /api/needs/dismiss: record labels, or remove one/many neutrally with reason "read". */
+  /**
+   * POST /api/needs/dismiss: reason "needed" or "not-needed" records the person's ✓/✕ as a training label and keeps the
+   * message listed (Ümit #20513: a ✓ made it vanish); "read" (the card's ×, "Remove all") removes it without a label.
+   */
   async dismiss(person: string, req: Request): Promise<{ ok: true }> {
     const body = await readJsonObject(req);
     if (body.from !== undefined && body.from !== person) throw new HttpError(403, `You are signed in as ${person}, not ${String(body.from)}`);
@@ -129,8 +132,14 @@ export class NeedsJudge {
       }
     }
     const at = this.now();
-    const changed = this.ctx.db.dismissNeedsMany(person, seqs, at);
-    for (const seq of changed) this.record({ seq, person, dismissed: true, reason, at: new Date(at).toISOString() });
+    if (reason === "read") {
+      const changed = this.ctx.db.dismissNeedsMany(person, seqs, at);
+      for (const seq of changed) this.record({ seq, person, dismissed: true, reason, at: new Date(at).toISOString() });
+      if (changed.length > 0) this.ctx.hub.needsChanged(person);
+      return { ok: true };
+    }
+    const changed = seqs.filter((seq) => this.ctx.db.labelNeeds(person, seq, reason, at));
+    for (const seq of changed) this.record({ seq, person, label: reason, at: new Date(at).toISOString() });
     if (changed.length > 0) this.ctx.hub.needsChanged(person);
     return { ok: true };
   }

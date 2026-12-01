@@ -213,17 +213,18 @@ function modelMarks(verdicts: NeedsResponse["items"][number]["verdicts"]): HTMLE
   return wrap;
 }
 
-/** Records a positive/negative training label, or removes neutrally with reason "read". */
+/**
+ * ✓ / ✕ record a training label and keep the card, marked (Ümit #20513: a ✓ made it vanish, but it is only feedback
+ * for the models); × (reason "read") removes it without a label.
+ */
 async function dismissWaiting(seq: number, reason: "read" | "needed" | "not-needed", note: HTMLElement): Promise<void> {
   note.textContent = "…";
   try {
     await postJson("/api/needs/dismiss", { from: state.me, seq, reason });
     if (waiting) {
-      waiting = {
-        ...waiting,
-        items: waiting.items.filter((item) => item.message.seq !== seq),
-        candidates: waiting.candidates.filter((item) => item.message.seq !== seq),
-      };
+      const update = (list: NeedsResponse["items"]) =>
+        reason === "read" ? list.filter((item) => item.message.seq !== seq) : list.map((item) => (item.message.seq === seq ? { ...item, label: reason } : item));
+      waiting = { ...waiting, items: update(waiting.items), candidates: update(waiting.candidates) };
     }
     renderButton();
     refreshPane("inbox");
@@ -238,7 +239,7 @@ function openWaiting(seq: number): void {
 }
 
 function waitingCard(item: NeedsResponse["items"][number], byId: Map<string, Conversation>): HTMLLIElement {
-  const { message, verdicts } = item;
+  const { message, verdicts, label } = item;
   const conversation = byId.get(message.conversationId);
   const card = h("li", "inbox-item needs-item");
   card.dataset.seq = String(message.seq);
@@ -273,14 +274,21 @@ function waitingCard(item: NeedsResponse["items"][number], byId: Map<string, Con
     value.setAttribute("aria-label", title);
     value.addEventListener("click", run);
     actions.append(value);
+    return value;
   };
-  button("✓", "needs-rating-needed", "Needed my answer — positive training label", () =>
-    void dismissWaiting(message.seq, "needed", note)
-  );
-  button("✕", "needs-rating-not-needed", "Did not need my answer — negative training label", () =>
-    void dismissWaiting(message.seq, "not-needed", note)
-  );
+  const rate = (mark: string, value: "needed" | "not-needed", className: string, title: string) => {
+    const chosen = label === value;
+    const b = button(mark, `${className}${chosen ? " on" : ""}`, chosen ? `${title} (your choice; it stays here until you remove it with ×)` : title, () =>
+      void dismissWaiting(message.seq, value, note)
+    );
+    b.setAttribute("aria-pressed", String(chosen));
+  };
+  rate("✓", "needed", "needs-rating-needed", "Needed my answer: positive training label");
+  rate("✕", "not-needed", "needs-rating-not-needed", "Did not need my answer: negative training label");
   button("↩", "", "Reply in its conversation", () => replyTo(message));
+  // Keep it as a task of mine, like "Task for me" on the message itself (Ümit #20513).
+  actions.append(ownTaskButton(message.seq));
+  if (label) note.textContent = "Saved for training";
   actions.append(note);
   card.append(close, head, text, actions);
   return card;
