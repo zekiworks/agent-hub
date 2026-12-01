@@ -959,12 +959,16 @@ export class BusDatabase {
    * taken over by the first harness that joins. A new agent takes its folder name (or name) if free; if another
    * harness of the same folder holds it, `<that id>-<harness>`; else `base@<first differing part of its canonical
    * address>` (see `qualifiedAgentId`); else a numeric suffix. Ids held by humans or in `reservedIds` count as taken.
+   * With `token`: an agent of the same folder (or name) and harness, bound to this machine's agent token but last seen
+   * under another machine name and not live now, is that machine renamed, and keeps its id (a Mac that saw its own name
+   * on the network became "macbook-pro-2-2"; its agent came back as a new id, Can #20656).
    */
   joinAgent(
     identity: AgentIdentity,
     harness: string | null,
     reservedIds: ReadonlySet<string>,
-    now = Date.now()
+    now = Date.now(),
+    token?: { hash: string; isLive: (id: string) => boolean }
   ): JoinResult {
     return this.db.transaction((): JoinResult => {
       // The machine is its host name without the domain, any case: a Mac reports "MacBook-Pro-2.local" on one
@@ -982,10 +986,21 @@ export class BusDatabase {
                 `SELECT * FROM participants WHERE kind = 'agent' AND ${machine} = ?1 AND name = ?2 ORDER BY created_at`
               )
               .all(machineName(identity.host), identity.name);
+      const renamedMachine =
+        sameFolder.length > 0 || !token
+          ? undefined
+          : this.db
+              .query<ParticipantRow, [string, string, string | null]>(
+                `SELECT * FROM participants WHERE kind = 'agent' AND ${"path" in identity ? "path" : "name"} = ?1
+                   AND token_hash = ?2 AND harness IS ?3 ORDER BY created_at`
+              )
+              .all("path" in identity ? identity.path : identity.name, token.hash, harness)
+              .find((p) => !token.isLive(p.id));
       const existing =
         sameFolder.find((p) => p.harness === harness) ??
         sameFolder.find((p) => p.harness === null) ??
-        (harness === null ? sameFolder[0] : undefined);
+        (harness === null ? sameFolder[0] : undefined) ??
+        renamedMachine;
       if (existing) {
         this.db
           .query("UPDATE participants SET last_seen_at = ?2, harness = COALESCE(?3, harness), host = ?4 WHERE id = ?1")

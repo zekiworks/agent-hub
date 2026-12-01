@@ -87,7 +87,11 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
       data.path !== null ? { host: data.host, path: data.path } : { host: data.host, name: data.name ?? "" };
     let joined: ReturnType<typeof db.joinAgent>;
     try {
-      joined = db.joinAgent(identity, data.harness, reservedIds);
+      const tokenHash = data.tokenHash;
+      joined = db.joinAgent(identity, data.harness, reservedIds, Date.now(), {
+        hash: tokenHash,
+        isLive: (id) => hub.sessionsOf(id).length > 0,
+      });
     } catch (error) {
       if (error instanceof AgentRenamedError) return refuse(ws, 4401, error.message);
       throw error;

@@ -214,8 +214,24 @@ describe("agent ids", () => {
     await leave(first.client);
     const again = await joinPath("/Users/someone/code/proj", "macbook-pro-2.home");
     expect(again.id).toBe("proj");
-    // Another machine with the same folder is still another agent.
-    expect((await joinPath("/Users/someone/code/proj", "other-mac.home")).id).not.toBe("proj");
+    // Another machine with the same folder (its own agent token) is still another agent.
+    bus.approveAgentToken("other-mac-token-0123456789abcdef");
+    const other = await joinAgent({ host: "other-mac.home", harness: "omp", path: "/Users/someone/code/proj", token: "other-mac-token-0123456789abcdef" });
+    expect(other.id).not.toBe("proj");
+  });
+
+  test("a machine renamed by its system (macbook-pro-2 → macbook-pro-2-2) keeps its agents' ids: same token, same folder (Can #20656)", async () => {
+    const first = await joinPath("/Users/someone/code/bench", "macbook-pro-2.home");
+    expect(first.id).toBe("bench");
+    await send({ from: "carol", to: "@bench", text: "taking part" });
+    // While the old session is live, the same folder under a new name is a second agent.
+    const second = await joinPath("/Users/someone/code/bench", "macbook-pro-2-2.home");
+    expect(second.id).not.toBe("bench");
+    await leave(second.client);
+    await leave(first.client);
+    // Once it has gone, the same token joining from the folder under another machine name is that machine, renamed.
+    const third = await joinPath("/Users/someone/code/bench", "macbook-pro-2-3.home");
+    expect(third.id).toBe("bench");
   });
 
   test("an id already held is qualified by the first part of the address that differs", async () => {
