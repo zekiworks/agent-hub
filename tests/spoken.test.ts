@@ -63,3 +63,14 @@ test("'at' inside a sentence, a near-miss name, or a name not opening the messag
   expect(spokenMentions("Tell codex, then go.", names)).toBe("Tell codex, then go.");
   expect(spokenMentions("Okay, at home now.", names)).toBe("Okay, at home now.");
 });
+
+test("a name said alone at the start mentions even a letter or two off (Ümit #20916–#20921)", () => {
+  expect(spokenMentions("Message was, explain this to John.", names)).toBe("@message-bus, explain this to John.");
+  expect(spokenMentions("A message bus. Explain this to John.", names)).toBe("@message-bus. Explain this to John.");
+  expect(spokenMentions("Message box. Explain this to John.", names)).toBe("@message-bus. Explain this to John.");
+  expect(spokenMentions("Codets. Explain this to John.", names)).toBe("@codex. Explain this to John.");
+  // Not alone (no punctuation after it), the whole message, or an everyday-word name: as said.
+  expect(spokenMentions("Message was sent to John.", names)).toBe("Message was sent to John.");
+  expect(spokenMentions("Codets.", names)).toBe("Codets.");
+  expect(spokenMentions("Status. All good.", [...names, { id: "status" }])).toBe("Status. All good.");
+});

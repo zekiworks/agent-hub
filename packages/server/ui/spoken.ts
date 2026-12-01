@@ -48,6 +48,10 @@ const LEADING = new RegExp(
 // first word"; speech-to-text often drops the comma).
 const FIRST = new RegExp(`^(\\s*)(${WORD}(?:\\s+${WORD}){0,2})(?=\\s)`, "u");
 const EVERYDAY = new Set(["status", "system", "task", "all"]);
+// The message's first words alone before a comma, dot, colon or question mark, then more: a name said on its own, so
+// one a letter or two off counts and a leading "a"/"the" goes (Ümit #20916–#20921: "Message was, …", "A message
+// bus. …", "Message box. …", "Codets. …" for message-bus and codex).
+const OPENER = new RegExp(`^(\\s*)(?:(?:a|an|the)\\s+)?(${WORD}(?:\\s+${WORD}){0,2})(?=\\s*[,.:!?]\\s*\\S)`, "iu");
 // Addressed at the end, "… without saying it before, message-bus?" (Can #20906): after a comma, an exact Hub name that
 // ends the sentence. The word before the comma may not be a Hub name, so a list ending a sentence ("we saw codex,
 // umit.") stays as said.
@@ -71,7 +75,7 @@ export function spokenMentions(text: string, names: readonly SpokenName[]): stri
     let best: { id: string; d: number } | undefined;
     let tied = false;
     for (const [name, id] of keys) {
-      const d = distance(heard, name);
+      const d = Math.min(distance(heard, name), heard.endsWith("s") ? distance(heard.slice(0, -1), name) : Infinity);
       if (d > slack(name)) continue;
       if (!best || d < best.d) [best, tied] = [{ id, d }, false];
       else if (d === best.d && id !== best.id) tied = true;
@@ -86,9 +90,17 @@ export function spokenMentions(text: string, names: readonly SpokenName[]): stri
       return id && !list ? `${start}@${id}` : whole;
     },
   );
+  const opener = (s: string): string =>
+    s.replace(OPENER, (whole, start: string, said: string) => {
+      if (/^(mention(ed|s|ing)?|at)\b/i.test(said)) return whole;
+      const id = find(said.split(/\s+/), false);
+      return id && !EVERYDAY.has(id) ? `${start}@${id}` : whole;
+    });
   const opened = /^\s*@/.test(addressed)
     ? addressed
-    : addressed.replace(FIRST, (whole, start: string, said: string) => {
+    : /^\s*@/.test(opener(addressed))
+      ? opener(addressed)
+      : addressed.replace(FIRST, (whole, start: string, said: string) => {
         // The longest run of first words that is a Hub name ("ml train" before "ml").
         const words = said.split(/\s+/);
         for (let n = words.length; n >= 1; n--) {
