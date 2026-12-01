@@ -59,8 +59,8 @@ function choices(message: Message): Choice[] {
   return [...people, ...places];
 }
 
-/** The open dialog's message (or one of its files, sent alone), choices and the highlighted one. */
-let current: { message: Message; file?: FileRef; all: Choice[]; shown: Choice[]; index: number } | undefined;
+/** The open dialog's message (or one of its files, sent alone), choices, the highlighted one and the picked ones. */
+let current: { message: Message; file?: FileRef; all: Choice[]; shown: Choice[]; index: number; picked: Choice[] } | undefined;
 
 /** The address a new message takes for `choice`: people and agents by @id, places as they are. */
 function messageAddress(choice: Choice): string {
@@ -74,7 +74,7 @@ function messageAddress(choice: Choice): string {
 function openForward(message: Message, file?: FileRef): void {
   if (!state.me) return;
   const all = choices(message);
-  current = { message, file, all, shown: all.slice(0, MAX_CHOICES), index: 0 };
+  current = { message, file, all, shown: all.slice(0, MAX_CHOICES), index: 0, picked: [] };
   const dialog = dom.forwardDialog;
   const search = h("input", "forward-search");
   search.type = "search";
@@ -104,9 +104,12 @@ function openForward(message: Message, file?: FileRef): void {
   // A copy without a note is previewed by the copy's text.
   const text = (message.text || message.forwarded?.text || "").replace(/\s+/g, " ").trim();
   const preview = file ? file.name : text || [...message.files, ...(message.forwarded?.files ?? [])].map((f) => f.name).join(", ");
+  // Several at once (Ümit #20899): a tap picks or unpicks; the picked wait as chips above the box.
+  const pickedRow = h("div", "member-picked forward-picked");
   dialog.replaceChildren(
     h("h2", "", file ? `Send ${file.name}` : `Forward #${message.seq}`),
     h("p", "dialog-hint forward-preview", file ? `From #${message.seq} @${message.from}: ${file.name}` : `@${message.from}: ${preview.length > 120 ? `${preview.slice(0, 119)}…` : preview || "(no text)"}`),
+    pickedRow,
     search,
     list,
     dictated(note),
@@ -114,9 +117,30 @@ function openForward(message: Message, file?: FileRef): void {
     actions
   );
 
+  const isPicked = (choice: Choice) => current?.picked.some((c) => c.to === choice.to) ?? false;
+  const toggle = (choice: Choice): void => {
+    if (!current) return;
+    current.picked = isPicked(choice) ? current.picked.filter((c) => c.to !== choice.to) : [...current.picked, choice];
+  };
   const draw = (): void => {
     if (!current) return;
-    const { shown, index } = current;
+    const { shown, index, picked } = current;
+    pickedRow.replaceChildren(
+      ...picked.map((choice) => {
+        const chip = h("span", "member-chip", choice.label);
+        const x = h("button", "member-remove", "✕");
+        x.type = "button";
+        x.title = `Not to ${choice.label}`;
+        x.addEventListener("click", () => {
+          toggle(choice);
+          draw();
+        });
+        chip.append(x);
+        return chip;
+      })
+    );
+    pickedRow.hidden = picked.length === 0;
+    send.textContent = `${file ? "Send" : "Forward"}${picked.length > 1 ? ` to ${picked.length}` : ""}`;
     if (shown.length === 0) {
       list.replaceChildren(h("li", "forward-empty", "Nobody and nothing by that name."));
       search.removeAttribute("aria-activedescendant");
@@ -124,15 +148,16 @@ function openForward(message: Message, file?: FileRef): void {
     }
     list.replaceChildren(
       ...shown.map((choice, i) => {
-        const li = h("li", i === index ? "forward-choice selected" : "forward-choice");
+        const on = isPicked(choice);
+        const li = h("li", `forward-choice${i === index ? " selected" : ""}${on ? " picked" : ""}`);
         li.id = `forward-choice-${i}`;
         li.setAttribute("role", "option");
-        li.setAttribute("aria-selected", String(i === index));
-        li.append(h("span", "forward-label", choice.label), h("span", "forward-hint", choice.hint));
+        li.setAttribute("aria-selected", String(on));
+        li.append(h("span", "forward-label", `${on ? "✓ " : ""}${choice.label}`), h("span", "forward-hint", choice.hint));
         li.addEventListener("click", () => {
           if (current) current.index = i;
+          toggle(choice);
           draw();
-          note.focus();
         });
         return li;
       })
@@ -145,9 +170,11 @@ function openForward(message: Message, file?: FileRef): void {
   // (codex-ui #12869: a disabled button did not stop the keys).
   let forwarding = false;
   const forward = async (): Promise<void> => {
-    if (forwarding) return;
-    const picked = current?.shown[current.index];
-    if (!current || !picked) {
+    if (forwarding || !current) return;
+    // The picked ones; with none picked, the highlighted one, as before.
+    const highlighted = current.shown[current.index];
+    const targets = current.picked.length > 0 ? [...current.picked] : highlighted ? [highlighted] : [];
+    if (targets.length === 0) {
       error.textContent = "Pick a person, an agent or a conversation.";
       error.hidden = false;
       search.focus();
@@ -156,26 +183,32 @@ function openForward(message: Message, file?: FileRef): void {
     forwarding = true;
     send.disabled = true;
     error.hidden = true;
+    const done: string[] = [];
     try {
-      if (current.file) {
-        const to = messageAddress(picked);
-        await postJson<PostMessageResponse>("/api/messages", { from: state.me, to, text: note.value.trim(), fileIds: [current.file.id] });
-        dialog.close();
-        showForwarded(`Sent ${current.file.name} to ${to}`, -1);
-        return;
+      for (const picked of targets) {
+        if (current.file) {
+          const to = messageAddress(picked);
+          await postJson<PostMessageResponse>("/api/messages", { from: state.me, to, text: note.value.trim(), fileIds: [current.file.id] });
+          done.push(to);
+        } else {
+          const res = await postJson<ForwardResponse>(`/api/messages/${current.message.seq}/forward`, { from: state.me, to: picked.to, note: note.value.trim() });
+          done.push(res.to);
+        }
+        // Sent ones leave the list, so a retry after an error does not send them twice.
+        current.picked = current.picked.filter((c) => c.to !== picked.to);
       }
-      const res = await postJson<ForwardResponse>(`/api/messages/${current.message.seq}/forward`, {
-        from: state.me,
-        to: picked.to,
-        note: note.value.trim(),
-      });
+      const { message: sent, file: sentFile } = current;
       dialog.close();
-      noteAttention(current.message.seq, "forwarded");
-      showForwarded(`Forwarded to ${res.to}`, current.message.seq);
+      if (sentFile) showForwarded(`Sent ${sentFile.name} to ${done.join(", ")}`, -1);
+      else {
+        noteAttention(sent.seq, "forwarded");
+        showForwarded(`Forwarded to ${done.join(", ")}`, sent.seq);
+      }
     } catch (err) {
-      error.textContent = errorText(err);
+      error.textContent = `${done.length > 0 ? `Sent to ${done.join(", ")}; ` : ""}${errorText(err)}`;
       error.hidden = false;
       send.disabled = false;
+      draw();
     } finally {
       forwarding = false;
     }
@@ -195,8 +228,16 @@ function openForward(message: Message, file?: FileRef): void {
     const n = current.shown.length;
     if (event.key === "ArrowDown" && n > 0) current.index = (current.index + 1) % n;
     else if (event.key === "ArrowUp" && n > 0) current.index = (current.index - 1 + n) % n;
-    else if (event.key === "Enter") void forward();
-    else return;
+    else if (event.key === "Enter") {
+      // Enter picks the highlighted one while a name is typed; on an empty box it sends to those picked.
+      const highlighted = current.shown[current.index];
+      if (search.value.trim() && highlighted) {
+        toggle(highlighted);
+        search.value = "";
+        current.shown = current.all.slice(0, MAX_CHOICES);
+        current.index = 0;
+      } else void forward();
+    } else return;
     event.preventDefault();
     draw();
   });

@@ -3215,6 +3215,12 @@ button.thread-sep:focus-visible {
   background: var(--accent-soft);
 }
 
+/* Picked to forward to (forward.ts; Ümit #20899: several at once): a bar on the left and ✓ before the name. */
+.forward-choice.picked {
+  box-shadow: inset 3px 0 0 var(--accent);
+  font-weight: 650;
+}
+
 .forward-label {
   font-weight: 650;
   white-space: nowrap;
