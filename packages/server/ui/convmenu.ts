@@ -93,12 +93,26 @@ async function act(conv: Conversation, action: string, body: Record<string, unkn
     }
     renderAll();
     render(consumed);
+    showSaved();
   } catch (err) {
     if (error) {
       error.textContent = errorText(err);
       error.hidden = false;
     }
   }
+}
+
+/**
+ * Every change in the settings window is saved the moment it is made; "Saved ✓" says so in the window's sticky head,
+ * beside ✕, so nobody scrolls down looking for a Save button (Ümit #20671).
+ */
+function showSaved(): void {
+  const close = dom.convDialog.querySelector<HTMLElement>(".gpu-head .dialog-x");
+  if (!close) return;
+  const note = h("span", "conv-saved", "Saved ✓");
+  note.setAttribute("role", "status");
+  close.before(note);
+  setTimeout(() => note.remove(), 2500);
 }
 
 /** A field whose text survives the dialog being drawn again (`act`), under `key`. */

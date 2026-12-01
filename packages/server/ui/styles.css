@@ -4641,6 +4641,15 @@ ul.md-list ul.md-list { list-style: circle; }
   background: var(--panel);
 }
 
+/* "Saved ✓" beside ✕ after each change in a conversation's settings (convmenu.ts showSaved; Ümit #20671). */
+.conv-saved {
+  margin: 0 12px 0 auto;
+  color: var(--success);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 /* New room / New group: its heading with ✕ on the right, like the other dialogs (Ümit #18861). */
 .group-head {
   display: flex;
