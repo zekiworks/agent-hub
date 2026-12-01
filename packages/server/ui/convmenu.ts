@@ -209,8 +209,9 @@ function openNameMenu(): void {
   // a desktop (Can #19356).
   if (!dom.convSettingsBtn.hidden) item("People and agents, settings…", () => dom.convSettingsBtn.click());
   // Search has its own 🔍 right beside ⋯ (Can #20107); a phone's header has no room for it, so there it is in here
-  // (Ümit #20477: the phone had lost searching a conversation when the item left this menu).
-  if (dom.convSearchBtn.offsetParent === null) item("Search in this conversation", () => dom.convSearchBtn.click());
+  // (Ümit #20477: the phone had lost searching a conversation when the item left this menu). Named just "Search" (Ümit
+  // #20537): it opens the whole Search, set to this conversation, where All conversations is one tap away.
+  if (dom.convSearchBtn.offsetParent === null) item("Search", () => dom.convSearchBtn.click());
   // "…": the item opens a window where you choose or write something first (Ümit #20522: one rule for the dots).
   item("Threads…", () => showThreads(conv));
   // Start a thread on purpose (Ümit #19506, #19573); with threads off it would only be a message in the room.
