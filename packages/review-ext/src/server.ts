@@ -45,6 +45,11 @@ async function answers(address: string): Promise<boolean> {
   return false;
 }
 
+/** The name a decision is stored and shown under: the offered name (as in the Review section), else what it reports. */
+function nameOf(reported: unknown, endpoint: string): string {
+  return OFFERED.find((m) => m.address === endpoint)?.name ?? modelName(reported, endpoint);
+}
+
 async function available(): Promise<ReviewModel[]> {
   return Promise.all(OFFERED.map(async (m) => ({ ...m, online: await answers(m.address) })));
 }
@@ -145,7 +150,7 @@ async function ask(endpoint: string, from: string, text: string): Promise<{ endp
       const answer = (await choice.json()) as { model?: unknown; answers?: { review?: { choice?: string } } };
       const picked = answer.answers?.review?.choice;
       if (picked !== "review" && picked !== "no") throw new Error(`no choice in ${JSON.stringify(answer).slice(0, 200)}`);
-      return { endpoint, model: modelName(answer.model, endpoint), needsReview: picked === "review" };
+      return { endpoint, model: nameOf(answer.model, endpoint), needsReview: picked === "review" };
     }
     if (choice.status !== 404 && choice.status !== 405 && choice.status !== 501) throw new Error(`HTTP ${choice.status}`);
     const res = await post(`http://${endpoint}/v1/chat/completions`, {
@@ -161,7 +166,7 @@ async function ask(endpoint: string, from: string, text: string): Promise<{ endp
     const answer = (await res.json()) as { model?: unknown; choices?: Array<{ message?: { content?: string } }> };
     const needsReview = decisionOf(answer.choices?.[0]?.message?.content ?? "");
     if (needsReview === undefined) return undefined;
-    return { endpoint, model: modelName(answer.model, endpoint), needsReview };
+    return { endpoint, model: nameOf(answer.model, endpoint), needsReview };
   } catch (error) {
     console.error(`review: ${endpoint}: ${error instanceof Error ? error.message : String(error)}`);
     return undefined;
