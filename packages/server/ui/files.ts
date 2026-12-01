@@ -132,7 +132,8 @@ pre,code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}pre{wh
 table{border-collapse:collapse}th,td{border:1px solid #bbb;padding:4px 8px;vertical-align:top}a{color:#1a4fd6}
 @page{margin:18mm}</style></head><body>${content.innerHTML}<script>onload=()=>setTimeout(()=>print(),100)</script></body></html>`;
     const url = URL.createObjectURL(new Blob([page], { type: "text/html" }));
-    window.open(url, "_blank", "noopener");
+    // Not noopener: browsers refuse a blob: page in a window cut off from the page that made it.
+    window.open(url, "_blank");
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   });
   return button;
