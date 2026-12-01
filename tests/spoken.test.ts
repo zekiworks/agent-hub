@@ -18,6 +18,8 @@ test("what speech-to-text made of Can's test recordings still mentions (Can #192
   expect(spokenMentions("This is a test. Mentioned message box.", names)).toBe("This is a test. @message-bus.");
   expect(spokenMentions("This is a test, mention, message-bus.", names)).toBe("This is a test, @message-bus.");
   expect(spokenMentions("mention codex and mention umit, please", names)).toBe("@codex and @umit, please");
+  // Can #20900, #20902: "mentioning" counts too.
+  expect(spokenMentions("This is it, test for mentioning codex.", names)).toBe("This is it, test for @codex.");
 });
 
 test("'mention' before anything that is not a Hub name is left as said", () => {

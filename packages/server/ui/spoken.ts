@@ -34,7 +34,7 @@ const slack = (k: string): number => (k.length >= 8 ? 2 : k.length >= 5 ? 1 : 0)
 const WORD = "[\\p{L}\\p{N}][\\p{L}\\p{N}'’-]*";
 // "mention" (any form), or "at" (Ümit #20662: speech-to-text hears "mention" as "mansion"; "at jack" is how people say
 // @jack). After "at" only an exact Hub name counts, since "at" is an everyday word.
-const MENTION = new RegExp(`\\b(mention(?:ed|s)?|at)[\\s,:;.]+(${WORD}(?:\\s+${WORD}){0,2})`, "giu");
+const MENTION = new RegExp(`\\b(mention(?:ed|s|ing)?|at)[\\s,:;.]+(${WORD}(?:\\s+${WORD}){0,2})`, "giu");
 // Someone addressed by name, "jack, check the numbers", "… this and that. Codex, review this" or "It's a test, codex,
 // review this" (Ümit #20662, #20715, #20719): at the start, after a sentence's end or after a comma, an exact Hub name
 // followed by a comma or colon. A list stays as said: the next word may not be "and"/"or", nor a Hub name that goes on
