@@ -4541,6 +4541,37 @@ ul.md-list ul.md-list { list-style: circle; }
   margin: 4px 0 10px;
 }
 
+/* Adding members (convmenu.ts; Can #20804): the picked ones as chips above the box, the matches dropped down under it
+   while the box has focus, the one the arrows point at shaded. */
+.member-picked {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+.member-picked[hidden],
+.member-combo[hidden] {
+  display: none;
+}
+/* The matches float over what follows: a list that pushed Add down would move it away under a click as the box
+   loses focus and the list closes. */
+.member-combo-wrap {
+  position: relative;
+}
+.member-combo {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  margin-top: 4px;
+  background: var(--panel-raised);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.4);
+}
+.member-combo .forward-choice.active {
+  background: var(--accent-soft);
+}
+
 /* Review (convmenu.ts reviewSection; Can #20761): reviewers and decision models, each a row with ✕, then a picker or a
    host:port box with Add. */
 .review-settings {

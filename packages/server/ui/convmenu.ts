@@ -411,19 +411,24 @@ function render(consumed: string[] = []): void {
     body.push(h("h3", "", "Review"), reviewSection(conv));
   }
   if (member) {
-    // Add members by picking them from a list, as Forward does (Ümit #14102: typing ids, with only the keyboard's
-    // suggestions, was hard on the phone). Search narrows it; a tap picks or unpicks; Add adds the picked ones.
+    // Add members with a combo box (Can #20804; before it, a list of everyone on the Hub, long with many agents): type
+    // to find a person or agent, pick from the matches that drop down under the box (tap, or arrows and Enter), and
+    // the picked ones wait as chips above it (✕ unpicks) until Add adds them all (Ümit #14102: no typing whole ids).
     if (picking.conv !== conv.id) picking = { conv: conv.id, ids: new Set() };
     const search = kept(h("input", "forward-search member-search"), "add");
     search.type = "search";
     search.placeholder = "Find a person or agent";
     search.setAttribute("aria-label", "Find a person or agent to add");
     search.autocomplete = "off";
-    const choices = h("ul", "forward-choices member-choices");
+    search.setAttribute("role", "combobox");
+    search.setAttribute("aria-autocomplete", "list");
+    const choices = h("ul", "forward-choices member-choices member-combo");
+    choices.id = "member-combo-list";
     choices.setAttribute("role", "listbox");
-    choices.setAttribute("aria-multiselectable", "true");
+    search.setAttribute("aria-controls", choices.id);
+    const picked = h("div", "member-picked");
     const candidates = state.participants
-      .filter((p) => !conv.members.includes(p.id))
+      .filter((p) => !conv.members.includes(p.id) && p.id !== "system")
       .sort((a, b) => Number(b.kind === "human") - Number(a.kind === "human") || Number(b.online) - Number(a.online) || a.id.localeCompare(b.id));
     const addBtn = button("Add", () => {
       const ids = [...picking.ids];
@@ -431,42 +436,105 @@ function render(consumed: string[] = []): void {
       picking.ids = new Set();
       void act(conv, "members", { ids }, ["add"]);
     }, true);
+    let open = false;
+    let active = 0;
+    /** The arrows chose a match (Enter on an empty box then picks it rather than adding). */
+    let moved = false;
+    let shown: typeof candidates = [];
+    // From the keyboard the box keeps focus for the next name; a tap closes the list, which floats over Add.
+    const pick = (id: string, keyboard: boolean): void => {
+      picking.ids.add(id);
+      search.value = "";
+      active = 0;
+      moved = false;
+      draw();
+      if (keyboard) search.focus();
+      else search.blur();
+    };
     const draw = (): void => {
+      picked.replaceChildren(
+        ...[...picking.ids].map((id) => {
+          const chip = h("span", "member-chip", memberLabel(id));
+          const x = h("button", "member-remove", "✕");
+          x.type = "button";
+          x.title = `Do not add @${id}`;
+          x.addEventListener("click", () => {
+            picking.ids.delete(id);
+            draw();
+          });
+          chip.append(x);
+          return chip;
+        })
+      );
+      picked.hidden = picking.ids.size === 0;
       const q = search.value.trim().toLowerCase().replace(/^@+/, "");
-      const shown = candidates.filter((p) => !q || p.id.includes(q) || memberLabel(p.id).toLowerCase().includes(q) || picking.ids.has(p.id));
+      shown = candidates.filter((p) => !picking.ids.has(p.id) && (!q || p.id.includes(q) || memberLabel(p.id).toLowerCase().includes(q))).slice(0, 8);
+      active = Math.min(active, Math.max(0, shown.length - 1));
+      choices.hidden = !open;
+      search.setAttribute("aria-expanded", String(open));
       choices.replaceChildren(
         ...(shown.length === 0
-          ? [h("li", "forward-empty", candidates.length === 0 ? "Everyone on the Hub is in it already." : "Nobody by that name.")]
-          : shown.map((p) => {
-              const on = picking.ids.has(p.id);
-              const li = h("li", on ? "forward-choice selected" : "forward-choice");
+          ? [h("li", "forward-empty", candidates.length === picking.ids.size ? "Everyone on the Hub is in it already." : "Nobody by that name.")]
+          : shown.map((p, i) => {
+              const li = h("li", i === active ? "forward-choice active" : "forward-choice");
+              li.id = `member-combo-${i}`;
               li.setAttribute("role", "option");
-              li.setAttribute("aria-selected", String(on));
+              li.setAttribute("aria-selected", String(i === active));
               const where = p.kind === "human" ? "person" : `agent · ${p.online ? "online" : "offline"}${p.host ? ` · ${p.host.split(".")[0]}` : ""}`;
-              li.append(h("span", "forward-label", `${on ? "✓ " : ""}${memberLabel(p.id)}`), h("span", "forward-hint", where));
-              li.addEventListener("click", () => {
-                if (picking.ids.has(p.id)) picking.ids.delete(p.id);
-                else picking.ids.add(p.id);
-                draw();
-              });
+              li.append(h("span", "forward-label", memberLabel(p.id)), h("span", "forward-hint", where));
+              // mousedown, not click: picking must not blur the box first, which would close the list under the finger.
+              li.addEventListener("mousedown", (event) => event.preventDefault());
+              li.addEventListener("click", () => pick(p.id, false));
               return li;
             }))
       );
+      if (open && shown[active]) search.setAttribute("aria-activedescendant", `member-combo-${active}`);
+      else search.removeAttribute("aria-activedescendant");
       const n = picking.ids.size;
       addBtn.textContent = n === 0 ? "Add" : `Add ${[...picking.ids].map((id) => `@${id}`).join(", ")}`;
       addBtn.disabled = n === 0;
     };
-    search.addEventListener("input", draw);
-    // Enter picks the first one shown, as a tap would.
+    const setOpen = (on: boolean): void => {
+      if (open === on) return;
+      open = on;
+      active = 0;
+      draw();
+    };
+    search.addEventListener("focus", () => setOpen(true));
+    search.addEventListener("blur", () => setOpen(false));
+    search.addEventListener("input", () => {
+      active = 0;
+      moved = false;
+      open = true;
+      draw();
+    });
     search.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" || event.isComposing) return;
-      event.preventDefault();
-      (choices.querySelector<HTMLLIElement>(".forward-choice:not(.selected)") ?? choices.querySelector<HTMLLIElement>(".forward-choice"))?.click();
+      if (event.isComposing) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        if (!open) return setOpen(true);
+        if (shown.length > 0) active = (active + (event.key === "ArrowDown" ? 1 : shown.length - 1)) % shown.length;
+        moved = true;
+        draw();
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        // Enter picks the match the arrows or typing point at; on an empty, untouched box it adds the picked ones.
+        const p = open && (search.value.trim() || moved) ? shown[active] : undefined;
+        if (p) pick(p.id, true);
+        else addBtn.click();
+      } else if (event.key === "Escape" && open) {
+        // Closes the list, not the whole window.
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+      }
     });
     draw();
+    const combo = h("div", "member-combo-wrap");
+    combo.append(search, choices);
     const row = h("div", "conv-row");
     row.append(addBtn);
-    body.push(search, choices, row, h("p", "dialog-hint", "Agents you add first get the last 5 messages."));
+    body.push(picked, combo, row, h("p", "dialog-hint", "Agents you add first get the last 5 messages."));
 
     body.push(h("h3", "", "Part of a project"), parentSelect(conv));
 
