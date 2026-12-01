@@ -16,12 +16,13 @@ import { mentionNodes } from "./text";
 /** Larger files are offered as a download only. */
 const MAX_VIEW_BYTES = 2 * 1024 * 1024;
 
-type ViewKind = "markdown" | "text" | "image" | "html";
+type ViewKind = "markdown" | "text" | "image" | "html" | "video";
 
 /** How the viewer shows `file`, or undefined if it only downloads. */
 export function viewKind(file: FileRef): ViewKind | undefined {
   if (file.mimeType === "text/markdown" || /\.(md|markdown)$/i.test(file.name)) return "markdown";
   if (file.mimeType.startsWith("image/")) return "image";
+  if (file.mimeType.startsWith("video/")) return "video";
   if (file.mimeType === "text/html" || /\.html?$/i.test(file.name)) return "html";
   if (file.mimeType.startsWith("text/") || file.mimeType === "application/json" || /\.(txt|log|json|jsonl|csv|tsv|ya?ml|toml)$/i.test(file.name)) {
     return "text";
@@ -126,6 +127,9 @@ function fileView(file: FileRef, ...extra: HTMLElement[]): HTMLElement {
   const download = h("a", "link-btn doc-download", "Download");
   download.href = url;
   download.download = file.name;
+  // Never in place: in an iPhone Home Screen app that leaves the app for a preview with no way back (Ümit #20475).
+  download.target = "_blank";
+  download.rel = "noopener";
   download.title = "Download the file";
   const title = h("span", "doc-title", `${file.name} · ${formatBytes(file.size)}`);
   title.title = file.name;
@@ -142,6 +146,17 @@ function fileView(file: FileRef, ...extra: HTMLElement[]): HTMLElement {
   element.append(head, content);
 
   const kind = viewKind(file);
+  // A video streams (the Hub answers range requests), so its size does not matter.
+  if (kind === "video") {
+    const video = h("video", "doc-video");
+    video.controls = true;
+    video.playsInline = true;
+    video.preload = "metadata";
+    video.src = url;
+    video.title = file.name;
+    content.append(video);
+    return element;
+  }
   if (!kind || file.size > MAX_VIEW_BYTES) {
     content.append(h("p", "doc-note", `Not shown here (${formatBytes(file.size)}${kind ? ", too large" : ""}); use Download.`));
     return element;
@@ -242,9 +257,11 @@ function sharedRow(item: SharedFile, select: () => void): HTMLLIElement {
   const kind = viewKind(file);
   const li = h("li", "shared-file");
   li.setAttribute("role", "option");
-  const name = h("a", "shared-name", `${kind === "image" ? "🖼" : kind ? "📄" : "⬇"} ${file.name}`);
+  const name = h("a", "shared-name", `${kind === "image" ? "🖼" : kind === "video" ? "🎬" : kind ? "📄" : "⬇"} ${file.name}`);
   name.href = fileUrl(file.id);
   name.download = file.name;
+  name.target = "_blank";
+  name.rel = "noopener";
   name.tabIndex = -1;
   name.title = `Show ${file.name} below (Ctrl/⌘+click downloads)`;
   name.addEventListener("click", (event) => {

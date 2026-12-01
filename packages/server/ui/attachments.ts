@@ -23,6 +23,10 @@ export function renderFile(file: FileRef): HTMLLIElement {
   const link = h("a", "file-link");
   link.href = url;
   link.download = file.name;
+  // A new browsing context, never this page: on an iPhone Home Screen app a file opened in place replaces the app
+  // with the system's file preview, which has no way back (Ümit #20475: a video left the app "frozen" until a reload).
+  link.target = "_blank";
+  link.rel = "noopener";
   link.title = `${file.mimeType}\nsha256 ${file.sha256}`;
   // Markdown, plain text and HTML pages open in the right pane's File tab (images have their own viewer below).
   const kind = viewKind(file);
@@ -38,6 +42,17 @@ export function renderFile(file: FileRef): HTMLLIElement {
     link.append(h("span", "file-icon", "⬇"), h("span", "file-name", file.name));
   }
   row.append(link, h("span", "file-size", formatBytes(file.size)));
+  // Videos play here, like voice messages (Ümit #20475); the row below still downloads them.
+  if (file.mimeType.startsWith("video/")) {
+    li.classList.add("msg-video");
+    const video = h("video", "msg-video-player");
+    video.controls = true;
+    video.playsInline = true;
+    video.preload = "metadata";
+    video.src = url;
+    video.title = file.name;
+    li.append(video);
+  }
   if (file.mimeType.startsWith("image/")) {
     li.classList.add("msg-image");
     const preview = h("button", "image-preview");
