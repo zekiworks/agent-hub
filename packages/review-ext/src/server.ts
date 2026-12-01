@@ -1,0 +1,158 @@
+// Agent Hub's review extension (Can #20761, #20763). It keeps each room's reviewers and decision models and, for every
+// new message there, asks all the room's models at once whether the message needs a review: a design decision, an
+// impactful claim, or an impactful decision (stop work, switch model, …). Every model's decision is stored (message
+// number, model, decision). When at least one says it needs a review, the answer names the reviewers and the Hub wakes
+// them with an @system "review>" reply to the message.
+//
+//   REVIEW_PORT=7834 REVIEW_DATA_DIR=~/.agent-bus/review bun run packages/review-ext/src/server.ts
+//   agent-hub serve … --ext review=http://127.0.0.1:7834,box=review
+//
+// A decision model is a llama-server (or any OpenAI-style chat server) at host:port. Messages written by a reviewer
+// are not asked about, so two reviewers never wake each other in turn.
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { BoxReviewBody, BoxReviewResponse, ReviewSettings } from "@agent-bus/protocol";
+
+const PORT = Number(process.env.REVIEW_PORT ?? 7834);
+const DATA_DIR = process.env.REVIEW_DATA_DIR ?? path.join(os.homedir(), ".agent-bus", "review");
+/** One model's answer; past this its decision is left out (the others still count). */
+const MODEL_TIMEOUT_MS = 60_000;
+const MAX_TEXT_CHARS = 4000;
+
+const PROMPT =
+  "You decide whether a message in a team chat of people and coding agents needs a review by another agent. It does " +
+  "when it makes a design decision, an impactful claim (a result, number or conclusion others will rely on), or an " +
+  "impactful decision (stopping work, switching a model, changing the plan, deleting, publishing). Routine updates, " +
+  "questions, thanks and small talk do not. Answer with one word: REVIEW or NO.";
+
+mkdirSync(DATA_DIR, { recursive: true });
+const db = new Database(path.join(DATA_DIR, "review.sqlite"));
+db.exec(`
+  CREATE TABLE IF NOT EXISTS settings (
+    conversation_id TEXT PRIMARY KEY,
+    reviewers TEXT NOT NULL,
+    models TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS decisions (
+    seq INTEGER NOT NULL,
+    conversation_id TEXT NOT NULL,
+    endpoint TEXT NOT NULL,
+    model TEXT NOT NULL,
+    needs_review INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (seq, endpoint)
+  );
+`);
+
+export function settingsOf(conversationId: string): ReviewSettings {
+  const row = db
+    .query<{ reviewers: string; models: string }, [string]>("SELECT reviewers, models FROM settings WHERE conversation_id = ?1")
+    .get(conversationId);
+  return row ? { reviewers: JSON.parse(row.reviewers) as string[], models: JSON.parse(row.models) as string[] } : { reviewers: [], models: [] };
+}
+
+function saveSettings(conversationId: string, settings: ReviewSettings, by: string): void {
+  db.query(
+    `INSERT INTO settings (conversation_id, reviewers, models, updated_by, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+     ON CONFLICT(conversation_id) DO UPDATE SET reviewers = ?2, models = ?3, updated_by = ?4, updated_at = ?5`
+  ).run(conversationId, JSON.stringify(settings.reviewers), JSON.stringify(settings.models), by, Date.now());
+}
+
+/** "REVIEW" (true), "NO" (false), or no decision. */
+export function decisionOf(answer: string): boolean | undefined {
+  const word = /^\W*([A-Za-z]+)/.exec(answer)?.[1]?.toLowerCase();
+  if (word === "review" || word === "yes") return true;
+  if (word === "no") return false;
+  return undefined;
+}
+
+/** A model's short name: the file or id it reports, without its folder and ".gguf"; else its address. */
+function modelName(reported: unknown, endpoint: string): string {
+  if (typeof reported !== "string" || !reported.trim()) return endpoint;
+  return path.basename(reported.trim()).replace(/\.gguf$/i, "");
+}
+
+async function ask(endpoint: string, from: string, text: string): Promise<{ endpoint: string; model: string; needsReview: boolean } | undefined> {
+  try {
+    const res = await fetch(`http://${endpoint}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: [
+          { role: "system", content: PROMPT },
+          { role: "user", content: `@${from}: ${text.slice(0, MAX_TEXT_CHARS)}` },
+        ],
+        max_tokens: 8,
+        temperature: 0,
+        chat_template_kwargs: { enable_thinking: false },
+      }),
+      signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const answer = (await res.json()) as { model?: unknown; choices?: Array<{ message?: { content?: string } }> };
+    const needsReview = decisionOf(answer.choices?.[0]?.message?.content ?? "");
+    if (needsReview === undefined) return undefined;
+    return { endpoint, model: modelName(answer.model, endpoint), needsReview };
+  } catch (error) {
+    console.error(`review: ${endpoint}: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  }
+}
+
+export async function review(body: BoxReviewBody): Promise<BoxReviewResponse> {
+  if (body.v !== 1 || body.kind !== "review") return { reviewers: [] };
+  const { reviewers, models } = settingsOf(body.conversation.id);
+  const from = body.message.from;
+  const targets = reviewers.filter((id) => id !== from && body.conversation.members.includes(id));
+  if (models.length === 0 || targets.length === 0 || reviewers.includes(from) || !body.message.text.trim()) return { reviewers: [] };
+  const decisions = (await Promise.all(models.map((endpoint) => ask(endpoint, from, body.message.text)))).filter((d) => d !== undefined);
+  const at = Date.now();
+  const store = db.query(
+    "INSERT OR REPLACE INTO decisions (seq, conversation_id, endpoint, model, needs_review, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
+  );
+  for (const d of decisions) store.run(body.message.seq, body.conversation.id, d.endpoint, d.model, d.needsReview ? 1 : 0, at);
+  const yes = decisions.filter((d) => d.needsReview);
+  if (yes.length === 0) return { reviewers: [] };
+  return {
+    reviewers: targets,
+    text: `#${body.message.seq} from @${from} may need a review: ${yes.map((d) => d.model).join(", ")} said so (${yes.length} of ${decisions.length}).`,
+  };
+}
+
+function json(value: unknown, status = 200): Response {
+  return Response.json(value, { status });
+}
+
+if (import.meta.main) {
+  const server = Bun.serve({
+    port: PORT,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      const url = new URL(req.url);
+      try {
+        if (req.method === "GET" && url.pathname === "/settings") {
+          const id = url.searchParams.get("conversation") ?? "";
+          return json(settingsOf(id));
+        }
+        if (req.method === "POST" && url.pathname === "/settings") {
+          const body = (await req.json()) as Partial<ReviewSettings> & { conversationId?: string; by?: string };
+          if (typeof body.conversationId !== "string" || !Array.isArray(body.reviewers) || !Array.isArray(body.models)) {
+            return json({ error: "conversationId, reviewers and models are needed" }, 400);
+          }
+          saveSettings(body.conversationId, { reviewers: body.reviewers, models: body.models }, String(body.by ?? ""));
+          return json(settingsOf(body.conversationId));
+        }
+        if (req.method === "POST" && url.pathname === "/review") return json(await review((await req.json()) as BoxReviewBody));
+        return json({ error: "GET /settings, POST /settings or POST /review" }, 404);
+      } catch (error) {
+        console.error(`review: ${url.pathname}: ${error instanceof Error ? error.message : String(error)}`);
+        return json({ error: "the review extension failed" }, 500);
+      }
+    },
+  });
+  console.log(`review extension on http://127.0.0.1:${server.port}, data in ${DATA_DIR}`);
+}

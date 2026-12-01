@@ -147,8 +147,6 @@ interface MemberRow {
   participant_id: string;
   notify: string | null;
   seen_at: number | null;
-  /** Agents: the agents that wake whenever it is woken by a person here, as a JSON array (Ümit #19762); null: none. */
-  wake_with: string | null;
 }
 
 interface ConversationRow {
@@ -240,8 +238,6 @@ CREATE TABLE IF NOT EXISTS conversation_members (
   notify TEXT,
   -- people: the time of the newest message they have seen here (Ümit #12323); null: not yet
   seen_at INTEGER,
-  -- agents: the agents that wake with it on people's messages, a JSON array (Ümit #19762); null: none
-  wake_with TEXT,
   PRIMARY KEY (conversation_id, participant_id)
 );
 CREATE INDEX IF NOT EXISTS conversation_members_participant
@@ -666,10 +662,6 @@ export class BusDatabase {
     // Databases created before "seen" lack the column (null: not seen yet; Ümit #12323).
     if (!this.db.query<{ name: string }, []>("PRAGMA table_info(conversation_members)").all().some((c) => c.name === "seen_at")) {
       this.db.exec("ALTER TABLE conversation_members ADD COLUMN seen_at INTEGER");
-    }
-    // Databases created before "wake with" lack the column (null: none; Ümit #19762).
-    if (!this.db.query<{ name: string }, []>("PRAGMA table_info(conversation_members)").all().some((c) => c.name === "wake_with")) {
-      this.db.exec("ALTER TABLE conversation_members ADD COLUMN wake_with TEXT");
     }
     // Databases created before titles lack the column (null: the address is the name; #10623).
     if (!this.db.query<{ name: string }, []>("PRAGMA table_info(conversations)").all().some((c) => c.name === "title")) {
@@ -1109,7 +1101,7 @@ export class BusDatabase {
   private membersOf(conversationId: string): MemberRow[] {
     return this.db
       .query<MemberRow, [string]>(
-        "SELECT participant_id, notify, seen_at, wake_with FROM conversation_members WHERE conversation_id = ?1 ORDER BY participant_id"
+        "SELECT participant_id, notify, seen_at FROM conversation_members WHERE conversation_id = ?1 ORDER BY participant_id"
       )
       .all(conversationId);
   }
@@ -1371,13 +1363,6 @@ export class BusDatabase {
     for (const m of members) if (m.notify === "mentions" || m.notify === "none") notify[m.participant_id] = m.notify;
     const seen: Record<string, number> = {};
     for (const m of members) if (m.seen_at !== null) seen[m.participant_id] = m.seen_at;
-    const ids = new Set(members.map((m) => m.participant_id));
-    const wakeWith: Record<string, string[]> = {};
-    for (const m of members) {
-      if (!m.wake_with) continue;
-      const others = (JSON.parse(m.wake_with) as string[]).filter((id) => ids.has(id) && id !== m.participant_id);
-      if (others.length > 0) wakeWith[m.participant_id] = others;
-    }
     return {
       id: row.id,
       kind,
@@ -1393,7 +1378,6 @@ export class BusDatabase {
       ...(row.parent_id ? { parentId: row.parent_id } : {}),
       ...(row.parent_id && row.parent_name ? { parentName: row.parent_name } : {}),
       ...(Object.keys(notify).length > 0 ? { notify } : {}),
-      ...(Object.keys(wakeWith).length > 0 ? { wakeWith } : {}),
       ...(pins.length > 0 ? { pinnedBy: pins } : {}),
       ...(pinned.length > 0 ? { pinnedMessages: pinned } : {}),
       ...(Object.keys(seen).length > 0 ? { seen } : {}),
@@ -1438,7 +1422,7 @@ export class BusDatabase {
     const members = new Map<string, MemberRow[]>();
     for (const m of this.db
       .query<MemberRow & { conversation_id: string }, []>(
-        "SELECT conversation_id, participant_id, notify, seen_at, wake_with FROM conversation_members ORDER BY participant_id"
+        "SELECT conversation_id, participant_id, notify, seen_at FROM conversation_members ORDER BY participant_id"
       )
       .all()) {
       const list = members.get(m.conversation_id);
@@ -1587,15 +1571,6 @@ export class BusDatabase {
       this.db
         .query("UPDATE conversation_members SET notify = ?3 WHERE conversation_id = ?1 AND participant_id = ?2")
         .run(conversationId, participantId, level === "all" ? null : level).changes > 0
-    );
-  }
-
-  /** The agents that wake whenever `agent` is woken by a person in this conversation; [] clears it. */
-  setWakeWith(conversationId: string, agent: string, ids: readonly string[]): boolean {
-    return (
-      this.db
-        .query("UPDATE conversation_members SET wake_with = ?3 WHERE conversation_id = ?1 AND participant_id = ?2")
-        .run(conversationId, agent, ids.length > 0 ? JSON.stringify(ids) : null).changes > 0
     );
   }
 

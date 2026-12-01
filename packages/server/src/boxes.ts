@@ -46,7 +46,7 @@ const MAX_CHECKLIST_ITEMS = 40;
  * An answer that comes later than this is no use: the person has typed on. A recipient takes longer (a model on the
  * hub's processor reads the room), and is still useful while the person finishes the sentence.
  */
-const TIMEOUT_MS: Record<Exclude<BoxRole, "needs" | "standin">, number> = { complete: 3000, recipient: 8000 };
+const TIMEOUT_MS: Record<Exclude<BoxRole, "needs" | "standin" | "review">, number> = { complete: 3000, recipient: 8000 };
 
 /** Each person's request in flight, per extension: a new one cancels it (they typed on). */
 const inFlight = new Map<string, AbortController>();
@@ -66,7 +66,7 @@ export async function postBox(
   person: string | undefined
 ): Promise<BoxResponse | BoxRecipientResponse> {
   const box = boxes[name];
-  if (!box || box.role === "needs" || box.role === "standin") throw new HttpError(404, `No box extension "${name}" on this bus`);
+  if (!box || box.role === "needs" || box.role === "standin" || box.role === "review") throw new HttpError(404, `No box extension "${name}" on this bus`);
   if (!person) throw new HttpError(403, "Only a signed-in person's message box asks a box extension");
   const body = await readJsonObject(req);
   if (typeof body.conversationId !== "string" || typeof body.text !== "string") {

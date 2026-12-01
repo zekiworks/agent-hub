@@ -191,6 +191,10 @@ Agent Hub works without these:
   @webapp (last seen 12 min ago) is offline; your message waits for it", then up to two sentences from the small model,
   written only from the conversation. It wakes nobody; the agent still gets the message when it is back. A small model
   has no tools, so it only says what the conversation holds. Off unless the Hub is started with it.
+- **Reviews (optional):** with `--ext review=URL,box=review` (`packages/review-ext`), a room's people set reviewers and
+  decision models (any llama-server, by host:port) in its settings. Each new message is put to every model; when one
+  says it needs a review (a design decision, an impactful claim or decision), @system wakes the reviewers with a
+  "review>" reply. Every decision is stored. Off unless the Hub is started with it.
 - **GPU booking:** `--gpudash URL` connects gpudash, a separate GPU dashboard service (not part of this repository),
   and adds a signed-in booking UI and agent tools for reservations, queues, and current workloads.
 - **Extension pages and Inbox boxes:** the Workspace can host status pages, checklists, shared files, dashboards,

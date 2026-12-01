@@ -24,7 +24,7 @@ import { conversationLink, flashMessage, markReadParts, markSelected, mentionNod
 import { PULSE_MS } from "./toast";
 import { noteAttention } from "./attention";
 import { inlinedFiles, markInlined, placeInlined } from "./inline";
-import { activeAt, displayed, markThreadRead, newReplies, type Threads } from "./threads";
+import { activeAt, displayed, markThreadRead, newReplies, threadsOn, type Threads } from "./threads";
 import { showThreads } from "./threadlist";
 import { startVoiceReply } from "./voice";
 
@@ -76,11 +76,11 @@ export function renderHeader(): void {
   setTitleBase(`${title} · ${BRAND}`);
   setNameMenu("tab");
   // ⚙ beside the name: a room's, project's or group's settings (Ümit #12288), not behind the name's menu. The name
-  // opens them too (Can #20160; convmenu.ts).
+  // starts a new thread there when threads are on (Ümit #20766, #20770; convmenu.ts).
   dom.convSettingsBtn.hidden = conv.kind !== "group" && conv.kind !== "project";
-  if (!dom.convSettingsBtn.hidden) {
+  if (!dom.convSettingsBtn.hidden && threadsOn()) {
     dom.convMenuBtn.setAttribute("aria-haspopup", "dialog");
-    dom.convMenuBtn.setAttribute("aria-label", `${dom.convTitle.textContent}: people, agents and settings`);
+    dom.convMenuBtn.setAttribute("aria-label", `${dom.convTitle.textContent}: start a new thread`);
   }
   // "Parent: @@reading" beside the name, a link to it (Can #11791), where the conversation is under a project I can see.
   const parent = conv.parentId ? state.conversations.get(conv.parentId) : undefined;
@@ -115,8 +115,8 @@ export function renderHeader(): void {
 
 /**
  * The conversation's menu: ⋯ right of 🔍 (Can #20107), on every conversation but a draft: its tab (Can #11480), and
- * more for rooms, projects and groups (`what` says what). The name opens it where there are no settings for it to open
- * instead (DMs, #all; Can #20160); a draft's name is plain text, and on a phone a tap unfolds a long one (phones.ts).
+ * more for rooms, projects and groups (`what` says what). The name opens it where it starts no new thread
+ * (DMs, #all, threads off; Ümit #20766); a draft's name is plain text, and on a phone a tap unfolds a long one (phones.ts).
  */
 function setNameMenu(what: string | undefined): void {
   dom.convMenuBtn.classList.toggle("no-menu", !what);

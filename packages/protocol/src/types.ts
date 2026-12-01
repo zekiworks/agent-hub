@@ -154,12 +154,6 @@ export interface Conversation {
   parentName?: string;
   /** Members whose notification setting is not `all`. */
   notify?: Record<string, Exclude<NotifyLevel, "all">>;
-  /**
-   * Agents that wake together (Ümit #19762): when a person's message wakes the agent on the left, the agents listed
-   * for it wake too, e.g. reviewers beside the agent responsible. Only for people's messages, so agents never wake each
-   * other in circles. Members only; set with POST /api/conversations/:id/wakewith.
-   */
-  wakeWith?: Record<string, string[]>;
   /** Who pinned it (members or not): it sorts first in their own sidebar (Can, 15 Nov). */
   pinnedBy?: string[];
   /**
@@ -899,13 +893,6 @@ export interface NotifyRequest {
   level: NotifyLevel;
 }
 
-/** POST /api/conversations/:id/wakewith: a person sets which agents wake whenever `agent` does there; [] clears it. */
-export interface WakeWithRequest {
-  from: string;
-  agent: string;
-  with: string[];
-}
-
 /**
  * POST /api/conversations/:id/project: a member turns a group DM into a project (`name` required) or changes a
  * project's `topic` and `visibility`; renaming is for people only.
@@ -970,9 +957,47 @@ export interface TranscriptResponse {
  * "recipient" (Ümit #13030) suggests the one agent of a room to ask ("Ask @webapp"), or none. "needs" (Ümit #14881)
  * is asked by the bus itself, not by the box: whether an agent's new message needs a person's answer (the Inbox's
  * "Waiting for your answer"). "standin" (Ümit #20674, #20680) is asked by the bus too: when a person's message wakes an
- * agent that is offline, a small model answers meanwhile, posted by @system as a reply marked "stand-in>".
+ * agent that is offline, a small model answers meanwhile, posted by @system as a reply marked "stand-in>". "review"
+ * (Can #20761, #20763) keeps each room's reviewers and decision models (its section in the room's settings) and is
+ * asked about every new message there: when one of the models says it needs a review, the bus wakes the reviewers.
  */
-export type BoxRole = "complete" | "recipient" | "needs" | "standin";
+export type BoxRole = "complete" | "recipient" | "needs" | "standin" | "review";
+
+/** A room's review settings, kept by the "review" extension: who reviews, and the decision models ("host:port"). */
+export interface ReviewSettings {
+  reviewers: string[];
+  models: string[];
+}
+
+/** GET or POST /api/conversations/:id/review: the room's review settings. */
+export interface ReviewSettingsResponse {
+  review: ReviewSettings;
+}
+
+/** POST /api/conversations/:id/review: a person who is a member sets the whole list of reviewers and models. */
+export interface ReviewSettingsRequest extends ReviewSettings {
+  from: string;
+}
+
+/**
+ * What the bus sends a "review" extension about each new message in a room, project or group DM: `POST <its
+ * URL>/review`. The answer is BoxReviewResponse.
+ */
+export interface BoxReviewBody {
+  v: 1;
+  kind: "review";
+  conversation: { id: string; kind: ConversationKind; name?: string; title?: string; members: string[] };
+  message: { seq: number; from: string; text: string };
+}
+
+/**
+ * A "review" extension's answer: `reviewers` (members of the conversation) to wake when at least one decision model
+ * said the message needs a review, with `text` saying so; `reviewers: []` when none did (or nothing was asked).
+ */
+export interface BoxReviewResponse {
+  reviewers: string[];
+  text?: string;
+}
 
 /**
  * What the bus sends a "standin" extension: `POST <its URL>/standin`. Versioned like BoxCompleteBody. `message` is the

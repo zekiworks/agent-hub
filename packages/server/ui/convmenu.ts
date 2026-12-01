@@ -1,8 +1,8 @@
 // The menu behind a conversation's name (Can #11463): its tab (pin, move; Can #11480) for every conversation, and for a
 // group DM or project also members and adding people, my notifications there, leaving, turning a group DM into a
 // project, a project's topic, visibility and name, archiving (POST /api/conversations/:id/…).
-import type { Conversation, ConversationResponse, NotifyLevel, Participant, ProjectVisibility } from "@agent-bus/protocol";
-import { postJson } from "./api";
+import type { Conversation, ConversationResponse, NotifyLevel, Participant, ProjectVisibility, ReviewSettings, ReviewSettingsResponse } from "@agent-bus/protocol";
+import { api, postJson } from "./api";
 import { askText, closeWindowButton } from "./dialogs";
 import { dom, PHONE } from "./dom";
 import { errorText } from "./format";
@@ -113,6 +113,94 @@ function showSaved(): void {
   note.setAttribute("role", "status");
   close.before(note);
   setTimeout(() => note.remove(), 2500);
+}
+
+/**
+ * The room's Review section (Can #20761, #20763): a list of reviewers picked from its members, and a list of decision
+ * models added by host:port. The review extension asks every model about each new message and the Hub wakes the
+ * reviewers when one says it needs a review. Loaded and saved through /api/conversations/:id/review.
+ */
+function reviewSection(conv: Conversation): HTMLElement {
+  const section = h("div", "review-settings");
+  const path = `/api/conversations/${encodeURIComponent(conv.id)}/review`;
+  const note = h("p", "dialog-hint", "Loading…");
+  section.append(note);
+  const save = async (next: ReviewSettings): Promise<void> => {
+    try {
+      const res = await postJson<ReviewSettingsResponse>(path, { from: state.me, ...next });
+      draw(res.review);
+      showSaved();
+    } catch (err) {
+      note.textContent = `Not saved: ${errorText(err)}`;
+    }
+  };
+  const listRow = (label: string, title: string, remove: () => void): HTMLElement => {
+    const row = h("div", "review-row");
+    const x = h("button", "member-remove", "✕");
+    x.type = "button";
+    x.title = title;
+    x.addEventListener("click", remove);
+    row.append(h("span", "review-name", label), x);
+    return row;
+  };
+  const draw = (review: ReviewSettings): void => {
+    section.replaceChildren();
+    note.textContent =
+      "For each new message here, every decision model is asked whether it needs a review: a design decision, an impactful claim, or an impactful decision (stopping work, switching model…). When at least one says it does, the reviewers are woken.";
+    section.append(note);
+
+    section.append(h("h4", "review-label", "Reviewers"));
+    for (const id of review.reviewers) {
+      section.append(listRow(memberLabel(id), `Remove @${id} from the reviewers`, () => void save({ ...review, reviewers: review.reviewers.filter((r) => r !== id) })));
+    }
+    const candidates = conv.members.filter((id) => id !== "system" && !review.reviewers.includes(id));
+    if (candidates.length > 0) {
+      const pick = h("select", "review-select");
+      pick.setAttribute("aria-label", "A member to add as a reviewer");
+      for (const id of candidates) {
+        const option = h("option", "", memberLabel(id));
+        option.value = id;
+        pick.append(option);
+      }
+      const add = h("button", "btn", "Add");
+      add.type = "button";
+      add.addEventListener("click", () => void save({ ...review, reviewers: [...review.reviewers, pick.value] }));
+      const row = h("div", "review-add");
+      row.append(pick, add);
+      section.append(row);
+    }
+
+    section.append(h("h4", "review-label", "Decision models"));
+    for (const model of review.models) {
+      section.append(listRow(model, `Remove ${model}`, () => void save({ ...review, models: review.models.filter((m) => m !== model) })));
+    }
+    const address = h("input", "review-model-input");
+    address.type = "text";
+    address.placeholder = "host:port";
+    address.setAttribute("aria-label", "A decision model's host:port");
+    const add = h("button", "btn", "Add");
+    add.type = "button";
+    const addModel = () => {
+      const value = address.value.trim();
+      if (value) void save({ ...review, models: [...review.models, value] });
+    };
+    add.addEventListener("click", addModel);
+    address.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        addModel();
+      }
+    });
+    const row = h("div", "review-add");
+    row.append(address, add);
+    section.append(row);
+  };
+  api<ReviewSettingsResponse>(path)
+    .then((res) => draw(res.review))
+    .catch((err) => {
+      note.textContent = `Review settings not loaded: ${errorText(err)}`;
+    });
+  return section;
 }
 
 /** A field whose text survives the dialog being drawn again (`act`), under `key`. */
@@ -318,37 +406,9 @@ function render(consumed: string[] = []): void {
     list.append(chip);
   }
   body.push(list);
-  // Agents that wake together (Ümit #19762: reviewers asleep unless named): per agent, the agents that wake whenever a
-  // person's message wakes it. People only set it, and only where there are two agents or more.
-  const agentsHere = conv.members.filter((id) => !humans.has(id) && id !== "system");
-  if (member && humans.has(state.me) && agentsHere.length >= 2) {
-    const set = conv.wakeWith ?? {};
-    const box = h("details", "wake-with");
-    box.open = Object.keys(set).length > 0;
-    box.append(
-      h("summary", "", "Wake together"),
-      h("p", "dialog-hint", "When a message from a person wakes an agent, the agents ticked in its row wake too, e.g. reviewers. Each costs a turn.")
-    );
-    for (const agent of agentsHere) {
-      const row = h("div", "wake-with-row");
-      row.append(h("span", "wake-with-agent", `${memberLabel(agent)} also wakes:`));
-      for (const other of agentsHere.filter((id) => id !== agent)) {
-        const box2 = h("input");
-        box2.type = "checkbox";
-        box2.checked = (set[agent] ?? []).includes(other);
-        box2.addEventListener("change", () => {
-          const now = new Set(set[agent] ?? []);
-          if (box2.checked) now.add(other);
-          else now.delete(other);
-          void act(conv, "wakewith", { agent, with: [...now] });
-        });
-        const label = h("label", "settings-check");
-        label.append(box2, ` @${other}`);
-        row.append(label);
-      }
-      box.append(row);
-    }
-    body.push(box);
+  // Review (Can #20761, #20763): reviewers and decision models, kept by the Hub's review extension; for its people only.
+  if (member && humans.has(state.me) && Object.values(state.boxes).includes("review")) {
+    body.push(h("h3", "", "Review"), reviewSection(conv));
   }
   if (member) {
     // Add members by picking them from a list, as Forward does (Ümit #14102: typing ids, with only the keyboard's
@@ -551,13 +611,15 @@ function render(consumed: string[] = []): void {
   }
 }
 
-// The name opens the settings of a room, project or group, as the gear beside it does (Can #20160); elsewhere (DMs,
-// #all) its menu, as ⋯ does (Can #11463, #11480; render.ts setNameMenu).
+// The name of a room, project or group starts a new thread there ("New thread…", Ümit #20766, #20770; settings are
+// the gear's); with threads off, and in DMs and #all, it opens the conversation's menu, as ⋯ does (Can #11463, #11480;
+// render.ts setNameMenu).
 dom.convMenuBtn.addEventListener("click", (event) => {
   if (dom.convMenuBtn.classList.contains("no-menu")) return;
   event.stopPropagation();
+  const conv = current();
   if (nameMenu) closeNameMenu();
-  else if (!dom.convSettingsBtn.hidden) dom.convSettingsBtn.click();
+  else if (conv && (conv.kind === "group" || conv.kind === "project") && threadsOn()) newThread(conv);
   else openNameMenu();
 });
 dom.convMoreBtn.addEventListener("click", (event) => {

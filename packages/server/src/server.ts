@@ -36,6 +36,7 @@ import { WebPush } from "./push";
 import { postAttention } from "./attention";
 import { NeedsJudge } from "./needs";
 import { StandIn } from "./standin";
+import { Review } from "./review";
 import { type Brand, Website } from "./website";
 import { ExtensionRuntime } from "./extension-runtime";
 
@@ -198,10 +199,14 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   // A stand-in for offline agents (Ümit #20674, #20680): the first `box=standin` extension.
   const standinBox = Object.values(options.boxes ?? {}).find((box) => box.role === "standin");
   const standIn = standinBox ? new StandIn(ctx, standinBox) : undefined;
+  // Reviews (Can #20761, #20763): the first `box=review` extension keeps rooms' reviewers and decision models.
+  const reviewBox = Object.values(options.boxes ?? {}).find((box) => box.role === "review");
+  const review = reviewBox ? new Review(ctx, reviewBox) : undefined;
   ctx.hub.onMessage = (message, conversation) => {
     push.notify(message, conversation, (id) => ctx.hub.isHuman(id), (id) => ctx.hub.isLooking(id));
     needs?.onMessage(message, conversation);
     standIn?.onMessage(message, conversation);
+    review?.onMessage(message, conversation);
   };
   needs?.start();
   // Nobody is connected yet: apply the logoff rule to everyone (also cleans up after a crash).
@@ -342,6 +347,10 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     const messagesMatch = /^\/api\/conversations\/([^/]+)\/messages$/.exec(pathname);
     if (method === "GET" && messagesMatch?.[1]) {
       return json(getMessages(ctx, decodeURIComponent(messagesMatch[1]), url, viewer));
+    }
+    const reviewMatch = /^\/api\/conversations\/([^/]+)\/review$/.exec(pathname);
+    if (review && reviewMatch?.[1] && (method === "GET" || method === "POST")) {
+      return json(await review.route(req, decodeURIComponent(reviewMatch[1]), viewer));
     }
     const conversationAction = /^\/api\/conversations\/([^/]+)\/([a-z]+)$/.exec(pathname);
     if (method === "POST" && conversationAction?.[1] && conversationAction[2]) {

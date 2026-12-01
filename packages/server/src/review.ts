@@ -1,0 +1,138 @@
+// Reviews (Can #20761, #20763): with a `--ext NAME=URL,box=review` extension, each room, project or group DM can have
+// reviewers and decision models, set by its people in the room's settings ("Review"). The extension keeps them. For
+// every new message there, the Hub asks the extension, which asks all the room's models at once whether the message
+// needs a review (a design decision, an impactful claim, an impactful decision such as stopping work or switching
+// model) and stores each model's decision. When at least one says it does, the Hub wakes the reviewers with an @system
+// reply to the message, marked "review>". Off unless the Hub is started with such an extension.
+import {
+  SYSTEM_AGENT_ID,
+  type BoxReviewBody,
+  type BoxReviewResponse,
+  type Conversation,
+  type Message,
+  type ReviewSettings,
+  type ReviewSettingsResponse,
+} from "@agent-bus/protocol";
+import { conversationPart, type BoxExtension } from "./boxes";
+import type { BusContext } from "./context";
+import { HttpError, readJsonObject } from "./http";
+import { recipientsFor } from "./messages";
+
+/** Several small models are asked one after another on the extension's side when they share a GPU. */
+const TIMEOUT_MS = 120_000;
+const SETTINGS_TIMEOUT_MS = 10_000;
+const MAX_ENTRIES = 8;
+/** A decision model's address: host:port (a llama-server with /v1/chat/completions). */
+const MODEL_ADDRESS = /^[A-Za-z0-9][A-Za-z0-9.-]*:\d{1,5}$/;
+
+function reviewable(conversation: Conversation): boolean {
+  return conversation.kind !== "dm" && conversation.kind !== "all";
+}
+
+export class Review {
+  constructor(
+    private readonly ctx: BusContext,
+    private readonly box: BoxExtension
+  ) {}
+
+  private url(path: string): string {
+    return `${this.box.url.replace(/\/+$/, "")}${path}`;
+  }
+
+  async settings(conversationId: string): Promise<ReviewSettings> {
+    const res = await fetch(this.url(`/settings?conversation=${encodeURIComponent(conversationId)}`), {
+      signal: AbortSignal.timeout(SETTINGS_TIMEOUT_MS),
+    }).catch((error: unknown) => {
+      throw new HttpError(502, `The review extension is not answering: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    if (!res.ok) throw new HttpError(502, `The review extension answered HTTP ${res.status}`);
+    const answer = (await res.json()) as Partial<ReviewSettings>;
+    return { reviewers: answer.reviewers ?? [], models: answer.models ?? [] };
+  }
+
+  /** GET (a person who is a member) or POST (one who sets them) /api/conversations/:id/review. */
+  async route(req: Request, id: string, viewer: { id: string; kind: "agent" | "human" }): Promise<ReviewSettingsResponse> {
+    const conversation = this.ctx.db.getConversation(id);
+    if (!conversation) throw new HttpError(404, `Unknown conversation "${id}"`);
+    if (req.method === "GET") {
+      if (viewer.kind !== "human" || !conversation.members.includes(viewer.id)) throw new HttpError(403, "Only its people see a room's review settings");
+      return { review: await this.settings(conversation.id) };
+    }
+    const body = await readJsonObject(req);
+    if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
+    const writer = this.ctx.hub.knownParticipant(body.from.trim().toLowerCase());
+    if (!writer) throw new HttpError(400, `Unknown participant "${body.from}"`);
+    this.ctx.checkWriter(req, writer);
+    if (writer.kind !== "human") throw new HttpError(403, "Only people set a room's reviewers and decision models");
+    if (!conversation.members.includes(writer.id)) throw new HttpError(403, `@${writer.id} is not in ${conversation.id}`);
+    if (!reviewable(conversation)) throw new HttpError(400, "Reviews are set in a room, project or group DM");
+    const list = (value: unknown, what: string): string[] => {
+      if (!Array.isArray(value) || !value.every((v): v is string => typeof v === "string")) throw new HttpError(400, `${what} must be a list`);
+      if (value.length > MAX_ENTRIES) throw new HttpError(400, `At most ${MAX_ENTRIES} ${what}`);
+      return [...new Set(value.map((v) => v.trim()).filter(Boolean))];
+    };
+    const reviewers = list(body.reviewers, "reviewers").map((v) => v.replace(/^@/, "").toLowerCase());
+    const outside = reviewers.filter((r) => r === SYSTEM_AGENT_ID || !conversation.members.includes(r));
+    if (outside.length > 0) throw new HttpError(400, `Not a member here: ${outside.map((r) => `@${r}`).join(", ")}`);
+    const models = list(body.models, "models");
+    const bad = models.filter((m) => !MODEL_ADDRESS.test(m));
+    if (bad.length > 0) throw new HttpError(400, `A decision model is host:port, e.g. 127.0.0.1:9962; not ${bad.join(", ")}`);
+    const res = await fetch(this.url("/settings"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversationId: conversation.id, reviewers, models, by: writer.id }),
+      signal: AbortSignal.timeout(SETTINGS_TIMEOUT_MS),
+    }).catch((error: unknown) => {
+      throw new HttpError(502, `The review extension is not answering: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    if (!res.ok) throw new HttpError(502, `The review extension answered HTTP ${res.status}: ${await res.text()}`);
+    return { review: await this.settings(conversation.id) };
+  }
+
+  /** Called for every new message; asks the extension and wakes the reviewers when a model says so. */
+  onMessage(message: Message, conversation: Conversation): void {
+    if (!reviewable(conversation) || message.from === SYSTEM_AGENT_ID || message.deletedAt || !message.text.trim()) return;
+    void this.ask(message, conversation).catch((error: unknown) =>
+      console.error(`[review] #${message.seq}: ${error instanceof Error ? error.message : String(error)}`)
+    );
+  }
+
+  private async ask(message: Message, conversation: Conversation): Promise<void> {
+    const body: BoxReviewBody = {
+      v: 1,
+      kind: "review",
+      conversation: conversationPart(conversation),
+      message: { seq: message.seq, from: message.from, text: message.text },
+    };
+    const res = await fetch(this.url("/review"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`the review extension answered HTTP ${res.status}`);
+    const answer = (await res.json()) as Partial<BoxReviewResponse>;
+    const now = this.ctx.db.getConversation(conversation.id) ?? conversation;
+    const reviewers = (answer.reviewers ?? []).filter((id) => id !== message.from && id !== SYSTEM_AGENT_ID && now.members.includes(id));
+    if (reviewers.length === 0) return;
+    const people = reviewers.filter((id) => this.ctx.hub.isHuman(id));
+    const agents = reviewers.filter((id) => !this.ctx.hub.isHuman(id));
+    const said = typeof answer.text === "string" && answer.text.trim() ? answer.text.trim().slice(0, 600) : `#${message.seq} may need a review.`;
+    const recipients = recipientsFor(this.ctx, now, SYSTEM_AGENT_ID).map((p) => p.id);
+    const notice = this.ctx.db.insertMessage({
+      conversationId: now.id,
+      from: SYSTEM_AGENT_ID,
+      fromKind: "agent",
+      text: `review> ${said}${people.length > 0 ? ` ${people.map((id) => `@${id}`).join(" ")}` : ""}`,
+      files: [],
+      createdAt: Date.now(),
+      recipients,
+      replyToSeq: message.seq,
+      wake: recipients.filter((id) => agents.includes(id)),
+      systemSource: "review",
+      // Like the Hub's other notices: an offline reviewer still gets it when back within a day.
+      expiresAt: Date.now() + 24 * 3600_000,
+    });
+    this.ctx.hub.publishMessage(notice, now);
+  }
+}

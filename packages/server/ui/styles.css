@@ -4541,24 +4541,35 @@ ul.md-list ul.md-list { list-style: circle; }
   margin: 4px 0 10px;
 }
 
-/* Wake together (convmenu.ts; Ümit #19762): an agent's name, then the agents ticked to wake with it. */
-.wake-with {
+/* Review (convmenu.ts reviewSection; Can #20761): reviewers and decision models, each a row with ✕, then a picker or a
+   host:port box with Add. */
+.review-settings {
   margin: 0 0 12px;
 }
-.wake-with summary {
-  cursor: pointer;
+.review-label {
+  margin: 12px 0 4px;
+  font-size: 14px;
   font-weight: 600;
 }
-.wake-with-row {
+.review-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
+  gap: 8px;
+  margin: 2px 0;
+}
+.review-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.review-add {
+  display: flex;
+  gap: 8px;
   margin: 6px 0;
 }
-.wake-with-agent {
-  min-width: 12ch;
-  color: var(--muted);
+.review-select,
+.review-model-input {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .member-chip {

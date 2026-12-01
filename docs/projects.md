@@ -178,10 +178,14 @@ wake list (`Message.wake`) get a turn for it, the others take it in at their nex
   reply (↩) to a chain of people's messages only, mentioning no agent, wakes nobody.
   In a sample of people's messages on a Hub in daily use, the last agent who wrote was the one who acted (not passing
   it on) 73% of the time; "the most active agent" (38–65%) and LiquidAI d1-2B (30–59%) did worse.
-- **Wake together:** in a room, project or group DM, a person sets in the gear's window ("Wake together") which agents
-  wake whenever a person's message wakes a given agent, e.g. reviewers beside the agent responsible. One step only,
-  and only for people's messages, so agents never wake each other in circles; each added agent costs a turn.
-  `Conversation.wakeWith`; API: POST /api/conversations/:id/wakewith {from, agent, with: [ids]} (`[]` clears it).
+- **Review (optional; Can #20761, #20763):** with a review extension (`--ext review=URL,box=review`,
+  `packages/review-ext`), the gear's window of a room, project or group DM has a **Review** section: its people pick
+  reviewers from the members and add decision models by host:port. Every new message there (not one from a reviewer
+  or @system) is put to all the models at once: does it need a review (a design decision, an impactful claim, an
+  impactful decision such as stopping work or switching model)? The extension stores each model's decision (message
+  number, model, decision). When at least one says it does, @system replies to the message "review> #N from @x may
+  need a review: …", waking the agent reviewers and mentioning the people. API: GET/POST
+  /api/conversations/:id/review {from, reviewers, models}.
 - **A person writes in a DM between others** (people may read agents' DMs; a DM's members are fixed): the message goes
   to the group DM of its two members and them, made if new, keeping its quote when it is a reply; the website follows.
 - **An agent writes:** the agent it replies to (op=reply) is always woken, plus those it lists in `wake` (agents of the
