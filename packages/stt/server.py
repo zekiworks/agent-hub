@@ -129,14 +129,22 @@ class Handler(BaseHTTPRequestHandler):
             duration = len(samples) / 16000
             if english_by_liquid and language == "en":
                 try:
-                    text = unloop(liquid_english(samples))
+                    text = liquid_english(samples)
                     print(f"transcribed {duration:.1f}s (en, liquid) in {time.monotonic() - started:.1f}s", file=sys.stderr, flush=True)
                     return self.reply(200, {"text": text, "language": "en", "duration": round(duration, 2), "engine": "liquid"})
                 except Exception as error:  # Liquid down or confused: Whisper writes it
                     print(f"liquid failed ({error}); whisper instead", file=sys.stderr, flush=True)
             with lock:
                 segments, info = model.transcribe(samples, language=language, vad_filter=True, beam_size=5, hotwords=hotwords)
-                text = unloop(" ".join(s.text.strip() for s in segments).strip())
+                text = " ".join(s.text.strip() for s in segments).strip()
+                # A word or phrase three or more times in a row may be Whisper looping (Can #20953: one "codex" came out
+                # eleven times) or really said so (Can #20969: "message bus" ten times). Transcribed once more without the
+                # name hints and without leaning on the text so far: a loop does not come back, a repeat said does.
+                if unloop(text) != text:
+                    again, _ = model.transcribe(samples, language=language, vad_filter=True, beam_size=5, condition_on_previous_text=False)
+                    second = " ".join(s.text.strip() for s in again).strip()
+                    if unloop(second) == second:
+                        text = second
                 if no_speech(text):
                     text = ""
         except Exception as error:  # undecodable audio and the like: the caller sends the voice message without text
