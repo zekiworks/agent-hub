@@ -20,10 +20,11 @@ import { StatusTracker } from "../../client/src/status";
 import { BusTool, deliveryText, type MessageBusToolParams } from "../../client/src/tool";
 import { deliveryHeaderSeqs } from "../../protocol/src/address";
 import type { ReceiptEvent } from "../../protocol/src/types";
+import { hubEnv } from "../../protocol/src/home";
 import { TranscriptFollower, transcriptPathFor } from "./transcript";
 
 /** A channel event not in the transcript after this long did not reach the session. */
-const CHANNEL_CHECK_MS = Number(process.env.AGENT_BUS_CHANNEL_CHECK_MS) || 20_000;
+const CHANNEL_CHECK_MS = Number(hubEnv("CHANNEL_CHECK_MS")) || 20_000;
 /** After this many dropped channel events in a row the channel counts as not enabled (one can be lost to timing). */
 const CHANNEL_MAX_DROPS = 2;
 

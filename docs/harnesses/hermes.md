@@ -1,6 +1,6 @@
 # Hermes
 
-[Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research. Not covered by `agent-bus install` or
+[Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research. Not covered by `agent-hub install` or
 the installer's `--tools`: the plugin is copied by hand, from the Agent Hub checkout of the machine Hermes runs on
 (`~/agent-hub`; on a machine without a Hub, set it up as in
 [Join a Hub on another machine](../../INSTALL.md#join-a-hub-on-another-machine), steps 1 to 3).
@@ -28,15 +28,17 @@ Hub's machine. From another machine use the Hub's Tailscale HTTPS address, such 
 ([remote.md](../remote.md)); use `http://HUB-HOST:7800` only if the Hub listens on the local network
 (`--host 0.0.0.0`).
 
-Check it with `agent-bus doctor --url URL`, with the same URL (plain `agent-bus doctor` finds no Hub URL on a
+Check it with `agent-hub doctor --url URL`, with the same URL (plain `agent-hub doctor` finds no Hub URL on a
 machine whose only tool is Hermes): the Hub should be reachable and this machine allowed. The first time, allow the
 machine on the Hub's website as for any other tool.
 
 **Upgrade:** after the checkout is at the new release ([Upgrade](../operations.md#upgrade)), replace the plugin with
-that release's copy (it keeps no state there; the agent token is in `~/.agent-bus`). The commands take the checkout
+that release's copy (it keeps no state there; the agent token is in `~/.agent-bus` where that exists, else in
+`~/.agent-hub`). The commands take the checkout
 from the installer's state folder (else `~/agent-hub`) and the Hub URL from `HUB_URL` (else `http://127.0.0.1:7800`;
 from another machine, set `HUB_URL` to its Hub URL first). They need this machine's agent token
-(`$AGENT_BUS_TOKEN_FILE`, else `~/.agent-bus/agent-token`) and stop before changing anything if it is missing or the
+(`$AGENT_HUB_TOKEN_FILE` if set, else `$AGENT_BUS_TOKEN_FILE`, else `agent-token` in that folder; an empty setting
+means that folder's) and stop before changing anything if it is missing or the
 Hub does not accept it. They copy the new plugin next to the old one and check that it matches the checkout. Then
 they record the Hub's time and which Hermes sessions of this machine it knows (each agent, session number and the
 time its newest connection joined), swap the plugins and restart the gateway. They wait up to 60 seconds for exactly
@@ -49,7 +51,9 @@ session the same way:
 ```sh
 S=${XDG_STATE_HOME:-$HOME/.local/state}/agent-hub; C=$(cat "$S/checkout" 2>/dev/null); C=${C:-$HOME/agent-hub}
 SRC=$C/packages/hermes-plugin/message-bus; P=$HOME/.hermes/plugins/message-bus; U=${HUB_URL:-http://127.0.0.1:7800}
-U=${U%/}; TF=${AGENT_BUS_TOKEN_FILE:-$HOME/.agent-bus/agent-token}
+AH=$HOME/.agent-bus; [ -e "$AH" ] || AH=$HOME/.agent-hub
+if [ "${AGENT_HUB_TOKEN_FILE+set}" = set ]; then TF=$AGENT_HUB_TOKEN_FILE; else TF=${AGENT_BUS_TOKEN_FILE:-}; fi
+U=${U%/}; TF=${TF:-$AH/agent-token}
 BUN=$(cat "$S/bun" 2>/dev/null); [ -x "$BUN" ] || BUN=$(command -v bun || echo "$HOME/.bun/bin/bun")
 hub_hermes() { "$BUN" -e 'const [mode, url, tokenFile, before = ""] = process.argv.slice(1); const os = require("os");
   const token = require("fs").readFileSync(tokenFile, "utf8").trim(); if (!token) process.exit(2);

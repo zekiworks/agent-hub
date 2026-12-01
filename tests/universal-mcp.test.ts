@@ -123,7 +123,7 @@ describe("universal MCP adapter configuration", () => {
     const first = JSON.parse(readFileSync(settings, "utf8"));
     expect(first.hooks.UserPromptSubmit).toHaveLength(2);
     expect(first.hooks.UserPromptSubmit[1].hooks[0].command).toEndWith(" --managed-by agent-bus");
-    expect(existsSync(join(root, ".agent-bus", "adapters", "qwen", "inbox-hook.mjs"))).toBe(true);
+    expect(existsSync(join(root, ".agent-hub", "adapters", "qwen", "inbox-hook.mjs"))).toBe(true);
     await agentBus(root, "install", "qwen", "--url", "http://127.0.0.1:7800");
     const second = JSON.parse(readFileSync(settings, "utf8"));
     expect(second.hooks.UserPromptSubmit).toHaveLength(2);
@@ -179,7 +179,7 @@ describe("universal MCP adapter configuration", () => {
       expect(code).not.toBe(0);
       expect(output).toContain(message);
       expect(readFileSync(settings, "utf8")).toBe(before);
-      expect(existsSync(join(root, ".agent-bus", "adapters"))).toBe(false);
+      expect(existsSync(join(root, ".agent-hub", "adapters"))).toBe(false);
     }
   }, 30_000);
 
@@ -258,7 +258,7 @@ describe("universal MCP adapter configuration", () => {
     for (const [harness, relative, before] of cases) {
       const root = home();
       const config = join(root, relative);
-      const adapters = join(root, ".agent-bus", "adapters");
+      const adapters = join(root, ".agent-hub", "adapters");
       const adapter = join(adapters, harness);
       const snapshot = join(adapter, "config-snapshot.json");
       await Bun.write(config, before);
@@ -304,7 +304,7 @@ describe("universal MCP adapter configuration", () => {
     for (const [harness, relative, before] of cases) {
       const root = home();
       const config = join(root, relative);
-      const adapter = join(root, ".agent-bus", "adapters", harness);
+      const adapter = join(root, ".agent-hub", "adapters", harness);
       await Bun.write(config, before);
       // Before any install: no prompt, no edit, no snapshot.
       const fresh = await run(root, ["install", harness, "--url", "http://127.0.0.1:7800", "--build-only"], "y\n");
@@ -344,7 +344,7 @@ describe("universal MCP adapter configuration", () => {
       for (const next of ["install", "uninstall"]) {
         const root = home();
         const config = join(root, relative);
-        const adapters = join(root, ".agent-bus", "adapters");
+        const adapters = join(root, ".agent-hub", "adapters");
         const adapter = join(adapters, harness);
         await Bun.write(config, before);
         const install = ["install", harness, "--url", "http://127.0.0.1:7800", ...(harness === "grok" ? ["--leader"] : [])];
@@ -380,7 +380,7 @@ describe("universal MCP adapter configuration", () => {
         for (const next of ["install", "uninstall"]) {
           const root = home();
           const config = join(root, relative);
-          const adapters = join(root, ".agent-bus", "adapters");
+          const adapters = join(root, ".agent-hub", "adapters");
           await Bun.write(config, before);
           const install = ["install", harness, "--url", "http://127.0.0.1:7800", ...(harness === "grok" ? ["--leader"] : [])];
           await agentBus(root, ...install);
@@ -453,7 +453,7 @@ describe("universal MCP adapter configuration", () => {
     ] as const) {
       const root = home();
       const config = join(root, relative);
-      const adapters = join(root, ".agent-bus", "adapters");
+      const adapters = join(root, ".agent-hub", "adapters");
       await Bun.write(config, before);
       await agentBus(root, "install", harness, "--url", "http://127.0.0.1:7800", ...(harness === "grok" ? ["--no-leader"] : []));
       const tx = join(adapters, `${harness}.agent-hub-tx-Ee3Rr4`);
@@ -490,7 +490,7 @@ describe("universal MCP adapter configuration", () => {
     ] as const) {
       const root = home();
       const config = join(root, relative);
-      const adapters = join(root, ".agent-bus", "adapters");
+      const adapters = join(root, ".agent-hub", "adapters");
       await Bun.write(config, before);
       const install = (url: string): string[] => ["install", harness, "--url", url, ...(harness === "grok" ? ["--no-leader"] : [])];
       await agentBus(root, ...install("http://127.0.0.1:7800"));
@@ -545,7 +545,7 @@ describe("universal MCP adapter configuration", () => {
   test("Grok: a CRLF block beside one LF line is removed, every other line keeps its ending, and an unrecognised one keeps the adapter", async () => {
     const root = home();
     const config = join(root, ".grok", "config.toml");
-    const adapter = join(root, ".agent-bus", "adapters", "grok");
+    const adapter = join(root, ".agent-hub", "adapters", "grok");
     const before = `[models]\r\ndefault = "dspark"\r\n`;
     await Bun.write(config, before);
     await agentBus(root, ...INSTALL_GROK, "--no-leader");
@@ -617,7 +617,7 @@ describe("universal MCP adapter configuration", () => {
   test("Grok: in a config.toml turned CRLF, uninstall of a copied adapter changes nothing and of the real one removes it", async () => {
     const root = home();
     const config = join(root, ".grok", "config.toml");
-    const adapter = join(root, ".agent-bus", "adapters", "grok");
+    const adapter = join(root, ".agent-hub", "adapters", "grok");
     const copy = join(root, "copy-of-adapter");
     await Bun.write(config, `[models]\ndefault = "dspark"\n\n[cli]\n# mine\nuse_leader = false\n`);
     await agentBus(root, ...INSTALL_GROK, "--leader");
@@ -640,7 +640,7 @@ describe("universal MCP adapter configuration", () => {
   test("Grok: with no Agent Hub block, a copied adapter's snapshot does not take back the real install's leader line", async () => {
     const root = home();
     const config = join(root, ".grok", "config.toml");
-    const adapter = join(root, ".agent-bus", "adapters", "grok");
+    const adapter = join(root, ".agent-hub", "adapters", "grok");
     const copy = join(root, "copy-of-adapter");
     await Bun.write(config, `[cli]\nuse_leader = false\n`);
     await agentBus(root, ...INSTALL_GROK, "--leader");
@@ -664,7 +664,7 @@ describe("universal MCP adapter configuration", () => {
       // No config before the install: the snapshot says so, and the copy carries that same snapshot.
       const root = home();
       const config = join(root, relative);
-      const adapter = join(root, ".agent-bus", "adapters", harness);
+      const adapter = join(root, ".agent-hub", "adapters", harness);
       const copy = join(root, "copy-of-adapter");
       await agentBus(root, "install", harness, "--url", "http://127.0.0.1:7800", ...(harness === "grok" ? ["--no-leader"] : []));
       const installed = readFileSync(config, "utf8");
@@ -687,7 +687,7 @@ describe("universal MCP adapter configuration", () => {
     ] as const) {
       const root = home();
       const config = join(root, relative);
-      const adapter = join(root, ".agent-bus", "adapters", harness);
+      const adapter = join(root, ".agent-hub", "adapters", harness);
       await Bun.write(config, before);
       await agentBus(root, "install", harness, "--url", "http://127.0.0.1:7800", ...(harness === "grok" ? ["--leader"] : []));
       const installed = readFileSync(config, "utf8");
@@ -715,7 +715,7 @@ describe("universal MCP adapter configuration", () => {
       for (const broken of ["record", "link"]) {
         const root = home();
         const config = join(root, relative);
-        const adapters = join(root, ".agent-bus", "adapters");
+        const adapters = join(root, ".agent-hub", "adapters");
         const before = harness === "qwen" ? `{ "theme": "dark" }\n` : `[models]\ndefault = "dspark"\n`;
         await Bun.write(config, before);
         await agentBus(root, "install", harness, "--url", "http://127.0.0.1:7800", ...(harness === "grok" ? ["--no-leader"] : []));
@@ -747,7 +747,7 @@ describe("universal MCP adapter configuration", () => {
     ] as const) {
       const root = home();
       const config = join(root, relative);
-      const adapters = join(root, ".agent-bus", "adapters");
+      const adapters = join(root, ".agent-hub", "adapters");
       await Bun.write(config, before);
       const install = ["install", harness, "--url", "http://127.0.0.1:7800", ...(harness === "grok" ? ["--no-leader"] : [])];
       await agentBus(root, ...install);
@@ -813,7 +813,7 @@ describe("universal MCP adapter configuration", () => {
   test("folders beside the adapter that Agent Hub did not make survive install, reinstall and --build-only", async () => {
     for (const harness of ["qwen", "grok"]) {
       const root = home();
-      const adapters = join(root, ".agent-bus", "adapters");
+      const adapters = join(root, ".agent-hub", "adapters");
       const adapter = join(adapters, harness);
       const theirs = [`${harness}.staging`, `${harness}.old`, `${harness}.agent-hub-tx-mine`];
       for (const folder of theirs) {
@@ -897,7 +897,7 @@ describe("universal MCP adapter configuration", () => {
     for (const [harness, relative, before] of cases) {
       const root = home();
       const config = join(root, relative);
-      const adapters = join(root, ".agent-bus", "adapters");
+      const adapters = join(root, ".agent-hub", "adapters");
       const adapter = join(adapters, harness);
       await Bun.write(config, before);
       const install = (url: string): string[] => ["install", harness, "--url", url, ...(harness === "grok" ? ["--no-leader"] : [])];
@@ -946,7 +946,7 @@ describe("universal MCP adapter configuration", () => {
       expect(code).not.toBe(0);
       expect(output).toContain(`Could not parse ${settings} (expected a JSON object); nothing was changed`);
       expect(readFileSync(settings, "utf8")).toBe(before);
-      expect(existsSync(join(root, ".agent-bus", "adapters"))).toBe(false);
+      expect(existsSync(join(root, ".agent-hub", "adapters"))).toBe(false);
     }
     const root = home();
     const settings = join(root, ".qwen", "settings.json");
@@ -969,7 +969,7 @@ describe("universal MCP adapter configuration", () => {
         for (const edited of [false, true]) {
           const root = home();
           const config = join(root, relative);
-          const snapshot = join(root, ".agent-bus", "adapters", harness, "config-snapshot.json");
+          const snapshot = join(root, ".agent-hub", "adapters", harness, "config-snapshot.json");
           mkdirSync(join(config, ".."), { recursive: true });
           writeFileSync(config, before);
           chmodSync(config, 0o600);
@@ -1094,7 +1094,7 @@ describe("universal MCP adapter configuration", () => {
     for (const operation of ["untouched", "reinstall", "uninstall"]) {
       const root = home();
       const config = join(root, ".grok", "config.toml");
-      const snapshotFile = join(root, ".agent-bus", "adapters", "grok", "config-snapshot.json");
+      const snapshotFile = join(root, ".agent-hub", "adapters", "grok", "config-snapshot.json");
       await Bun.write(config, before);
       await agentBus(root, ...INSTALL_GROK, "--no-leader");
       // What the earlier install wrote: leader mode on, in the block.
@@ -1200,7 +1200,7 @@ describe("universal MCP adapter configuration", () => {
         "nothing was changed. If Grok reads it fine, add the [mcp_servers.agent-hub] block by hand (see docs/harnesses/universal-mcp.md).",
       );
       expect(readFileSync(config, "utf8")).toBe(before);
-      expect(existsSync(join(root, ".agent-bus", "adapters", "grok"))).toBe(false);
+      expect(existsSync(join(root, ".agent-hub", "adapters", "grok"))).toBe(false);
     }
 
     // Another agent-hub server, as a key of [mcp_servers]: not Agent Hub's, so not replaced.
@@ -1301,7 +1301,7 @@ describe("universal MCP adapter configuration", () => {
       expect(leader.output).toContain(`change that line to \`${fixed}\``);
       expect(readFileSync(config, "utf8")).toBe(before);
       expect(toml(config).cli?.use_leader).not.toBe(true);
-      expect(existsSync(join(root, ".agent-bus", "adapters", "grok"))).toBe(false);
+      expect(existsSync(join(root, ".agent-hub", "adapters", "grok"))).toBe(false);
 
       // Leaving leader mode alone works; the suggested line is valid TOML that turns it on.
       await agentBus(root, ...INSTALL_GROK, "--no-leader");
@@ -1392,7 +1392,7 @@ describe("universal MCP adapter configuration", () => {
     const no = await run(root, INSTALL_GROK, "n\n");
     expect(no.code).toBe(0);
     expect(no.output).toContain(PROMPT);
-    expect(no.output).toContain("Leaving Grok leader mode off. To turn it on later: agent-bus install grok --leader");
+    expect(no.output).toContain("Leaving Grok leader mode off. To turn it on later: agent-hub install grok --leader");
     expect(toml(config).cli).toBeUndefined();
 
     const flag = await agentBus(root, ...INSTALL_GROK, "--no-leader");

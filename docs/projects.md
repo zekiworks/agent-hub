@@ -57,8 +57,8 @@ conversation.
 - **Renaming an agent for people (Rename agent…):** a person opens the agent's conversation, its title menu →
   **Rename agent…**, and gives it a display name (at most 40 characters; empty clears it). Only the name people see
   changes: the agent keeps its `@address`, and messages, mentions and wake lists still use it.
-- **Changing an agent's address (`agent-bus rename-agent`):** an agent's id comes from its folder when it first joins
-  and stays with that folder. `agent-bus rename-agent OLD NEW [--path FOLDER]`, run by the Hub's administrator on its
+- **Changing an agent's address (`agent-hub rename-agent`):** an agent's id comes from its folder when it first joins
+  and stays with that folder. `agent-hub rename-agent OLD NEW [--path FOLDER]`, run by the Hub's administrator on its
   host with the Hub stopped, changes the id everywhere the Hub keeps it (messages, members, checklists, bookings,
   receipts) and renames its own project `@@OLD` to `@@NEW`. `OLD` stays an alias: `@OLD` in an address, a mention or a
   wake list, and `@@OLD`, reach it. With `--path` the agent also moves: the harness started in `FOLDER` joins as `NEW`

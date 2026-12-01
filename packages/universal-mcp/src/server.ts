@@ -7,6 +7,7 @@ import { McpToolServer, textResult, writeStdout, type McpServerInfo, type McpToo
 import { buildUserFrame, sendPeerFrame } from "@qwen-code/sdk/peer";
 import { grokInterject, grokLeaderTarget } from "./grok-leader";
 import type { ReceiptEvent } from "../../protocol/src/types";
+import { hubEnv } from "../../protocol/src/home";
 import { envBusUrl, realFolder } from "../../client/src/runtime";
 import { BusTool, deliveryText, isScratchFolder, TOOL_NAME, toolDescription, toolInputSchema, type MessageBusToolParams } from "../../client/src/tool";
 import { electBridge, type PrimaryBridge } from "./single-join";
@@ -200,14 +201,14 @@ function shareWithPrimary(socket: net.Socket, lines: Interface, serve: (sink: (l
 }
 
 export async function main(): Promise<void> {
-  const harness = (arg("--harness") ?? process.env.AGENT_BUS_HARNESS ?? "mcp").trim().toLowerCase();
+  const harness = (arg("--harness") ?? hubEnv("HARNESS") ?? "mcp").trim().toLowerCase();
   if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(harness)) throw new Error(`Invalid --harness ${JSON.stringify(harness)}`);
   const folder = realFolder(process.cwd());
   if (isScratchFolder(folder)) {
     process.stderr.write(`[agent-hub] ${harness}: temporary-directory session does not join\n`);
     process.exit(0);
   }
-  const url = (arg("--url") ?? process.env.AGENT_BUS_URL ?? envBusUrl()).replace(/\/+$/, "");
+  const url = (arg("--url") ?? hubEnv("URL") ?? envBusUrl()).replace(/\/+$/, "");
 
   // One stdin whichever role this process lands in: lines go to the current sink — the local session once this
   // process is the primary, the primary's socket while it is a twin — and wait while a dead primary is replaced.

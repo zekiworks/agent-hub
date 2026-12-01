@@ -13,6 +13,7 @@
 //   bun build.ts OUT_DIR    → OUT_DIR/items.jsonl (every item, with its context and split), OUT_DIR/stats.json
 import { Database } from "bun:sqlite";
 import { mentionedIds } from "../../protocol/src/index.ts";
+import { hubHome } from "../../protocol/src/home.ts";
 
 const OUT = process.argv[2];
 if (!OUT) throw new Error("usage: bun build.ts OUT_DIR");
@@ -22,7 +23,7 @@ const LAST_N = 3;
 const CONTEXT = 4;
 const TEST_SHARE = 0.3;
 
-const db = new Database(`${process.env.HOME}/.agent-bus/message-bus.sqlite`, { readonly: true });
+const db = new Database(`${hubHome()}/message-bus.sqlite`, { readonly: true });
 type C = { id: string; kind: string; name: string | null; title: string | null };
 const convs = new Map(db.query<C, []>("SELECT id, kind, name, title FROM conversations").all().map((c) => [c.id, c]));
 const membersOf = new Map<string, string[]>();

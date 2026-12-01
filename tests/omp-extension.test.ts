@@ -147,7 +147,7 @@ async function rawAgent(folder: string) {
 /** Starts the Hub (with the task extension at `taskExtension`, if given) and a viewer that tracks its participants. */
 async function startHub(taskExtension?: string): Promise<void> {
   bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"], ...(taskExtension ? { taskExtension } : {}) });
-  process.env.AGENT_BUS_URL = bus.url;
+  process.env.AGENT_HUB_URL = bus.url;
   viewer = viewerSocket(bus);
   viewer.addEventListener("message", (e) => {
     const frame = JSON.parse(String(e.data)) as ViewerServerFrame;
@@ -165,7 +165,7 @@ async function startHub(taskExtension?: string): Promise<void> {
 
 beforeEach(async () => {
   dataDir = mkdtempSync(path.join(tmpdir(), "mb-ext-test-"));
-  process.env.AGENT_BUS_JOIN_FROM_TMP = "1"; // fake projects live under the temp dir
+  process.env.AGENT_HUB_JOIN_FROM_TMP = "1"; // fake projects live under the temp dir
   await startHub();
 });
 
@@ -178,8 +178,8 @@ afterEach(async () => {
   await bus.stop();
   await taskExt?.stop();
   taskExt = undefined;
-  delete process.env.AGENT_BUS_URL;
-  delete process.env.AGENT_BUS_JOIN_FROM_TMP;
+  delete process.env.AGENT_HUB_URL;
+  delete process.env.AGENT_HUB_JOIN_FROM_TMP;
   rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -335,13 +335,13 @@ test("a delivery is reported seen when its text reaches the model, not when it i
   expect((await receiptOf(0)).seenAt).toBeNumber();
 });
 
-test("sessions started in the temp directory do not join unless AGENT_BUS_JOIN_FROM_TMP=1", async () => {
-  delete process.env.AGENT_BUS_JOIN_FROM_TMP;
+test("sessions started in the temp directory do not join unless AGENT_HUB_JOIN_FROM_TMP=1", async () => {
+  delete process.env.AGENT_HUB_JOIN_FROM_TMP;
   const scratch = new FakeOmp(path.join(dataDir, "projects", "scratch"));
   sessions.push(scratch);
   scratch.start();
   await expect(scratch.run({ op: "write", to: "@carol", message: "x" })).rejects.toThrow(/not on Agent Hub/);
-  process.env.AGENT_BUS_JOIN_FROM_TMP = "1";
+  process.env.AGENT_HUB_JOIN_FROM_TMP = "1";
   await startSession("alpha"); // a later participants frame proves scratch never joined
   expect(participants.some((p) => p.id === "scratch")).toBe(false);
 });

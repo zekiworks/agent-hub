@@ -40,7 +40,7 @@ export interface AgentSockets {
   /**
    * Joins the sockets that waited for token `hash` if it is approved now, and refuses them if denied; closes the
    * connected agents of a token that was revoked. Called after a decision on the website, and every few seconds for
-   * decisions made on the host (`agent-bus approve`).
+   * decisions made on the host (`agent-hub approve`).
    */
   settle(hash: string): void;
   /** `settle` for every token with waiting or connected sockets. */
@@ -68,7 +68,7 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
       return refuse(ws, 1008, `Name "${data.name}" has no usable id characters`);
     }
     if (data.tokenHash === null) {
-      return refuse(ws, 4401, "This harness sends no agent token: update its plugin (agent-bus install <harness>) and restart it");
+      return refuse(ws, 4401, "This harness sends no agent token: update its plugin (agent-hub install <harness>) and restart it");
     }
     const state = ctx.tokens.state(data.tokenHash);
     if (state === "denied") return refuse(ws, 4403, "This machine's agent token was denied or revoked on this bus");
@@ -103,7 +103,7 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
       return refuse(
         ws,
         4401,
-        `@${participant.id} is bound to another agent token (another machine or account joined as it first). On the bus's host, \`agent-bus reset-agent ${participant.id}\` frees it.`
+        `@${participant.id} is bound to another agent token (another machine or account joined as it first). On the bus's host, \`agent-hub reset-agent ${participant.id}\` frees it.`
       );
     }
     if (bound === null) db.setAgentTokenHash(participant.id, data.tokenHash);

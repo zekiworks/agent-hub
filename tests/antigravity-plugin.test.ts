@@ -74,9 +74,9 @@ async function rawAgent(name: string): Promise<void> {
 beforeEach(() => {
   dataDir = mkdtempSync(path.join(tmpdir(), "mb-ag-test-"));
   bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"] });
-  process.env.AGENT_BUS_URL = bus.url;
-  process.env.AGENT_BUS_JOIN_FROM_TMP = "1"; // test folders live under the temp dir
-  process.env.AGENT_BUS_RECEIPT_WAIT_MS = "300";
+  process.env.AGENT_HUB_URL = bus.url;
+  process.env.AGENT_HUB_JOIN_FROM_TMP = "1"; // test folders live under the temp dir
+  process.env.AGENT_HUB_RECEIPT_WAIT_MS = "300";
   // A fake agentapi: records send-message calls; conversations named "sub…" are subagents.
   sentLog = path.join(dataDir, "sent.jsonl");
   const fake = path.join(dataDir, "agentapi");
@@ -92,7 +92,7 @@ if (cmd === "get-conversation-metadata") {
 `
   );
   chmodSync(fake, 0o755);
-  process.env.AGENT_BUS_AGENTAPI = fake;
+  process.env.AGENT_HUB_AGENTAPI = fake;
 });
 
 afterEach(async () => {
@@ -100,7 +100,7 @@ afterEach(async () => {
   daemon = undefined;
   for (const ws of sockets.splice(0)) ws.close();
   await bus.stop();
-  for (const key of ["AGENT_BUS_URL", "AGENT_BUS_JOIN_FROM_TMP", "AGENT_BUS_RECEIPT_WAIT_MS", "AGENT_BUS_AGENTAPI"]) delete process.env[key];
+  for (const key of ["AGENT_HUB_URL", "AGENT_HUB_JOIN_FROM_TMP", "AGENT_HUB_RECEIPT_WAIT_MS", "AGENT_HUB_AGENTAPI"]) delete process.env[key];
   rmSync(dataDir, { recursive: true, force: true });
 });
 

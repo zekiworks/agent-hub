@@ -135,7 +135,7 @@ export class ScheduleService {
     if (method === "POST" && pathname === "/api/observations") {
       const body = await readJsonObject(req);
       if (typeof body.host !== "string" || !Array.isArray(body.gpus) || !Array.isArray(body.processes)) {
-        throw new HttpError(400, "Give host, gpus and processes (an agent-bus probe report)");
+        throw new HttpError(400, "Give host, gpus and processes (an agent-hub probe report)");
       }
       schedule.observe(body as unknown as Observation);
       return json({ ok: true });

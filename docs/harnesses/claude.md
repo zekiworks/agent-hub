@@ -1,7 +1,7 @@
 # Claude Code
 
 ```sh
-agent-bus install claude
+agent-hub install claude
 claude --dangerously-load-development-channels plugin:message-bus@agent-bus
 ```
 
@@ -10,7 +10,8 @@ Tailscale HTTPS address, such as `--url https://myhost.tail1234.ts.net` ([remote
 `--url http://HUB-HOST:7800` only if the Hub listens on the local network (`--host 0.0.0.0`).
 
 Start sessions with the second command (an alias helps). The install builds the plugin into a local marketplace
-(`~/.agent-bus/claude-marketplace`) and installs it with the `claude` CLI at user scope. It is a copy: install again
+(`~/.agent-bus/claude-marketplace` where `~/.agent-bus` exists, else `~/.agent-hub/claude-marketplace`) and
+installs it with the `claude` CLI at user scope. It is a copy: install again
 after updating this checkout.
 
 What to expect:
@@ -29,4 +30,4 @@ join, a held message handed over with the next prompt, a message during `sleep 1
 live output, doctor, uninstall. Idle wake through a channel is not testable there (no claude.ai login); it was tried
 by hand on a Mac on 10 Nov 2026.
 
-Remove: `agent-bus uninstall claude`.
+Remove: `agent-hub uninstall claude`.

@@ -1,4 +1,4 @@
-// Installs the message-bus plugin into Antigravity (`agent-bus install antigravity`): builds the daemon and the hook
+// Installs the message-bus plugin into Antigravity (`agent-hub install antigravity`): builds the daemon and the hook
 // into self-contained JS files and writes the plugin folder (~/.gemini/config/plugins/message-bus by default) with its
 // manifest, hooks, MCP server and bus URL, then asks a running Antigravity to reload its MCP servers.
 //

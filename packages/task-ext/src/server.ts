@@ -3,13 +3,13 @@
 //   TASK_EXT_PORT=7834 bun run packages/task-ext/src/server.ts
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
 import type { Conversation, ExtensionAnnotation, Message, Task, TaskAssignee, TasksResponse } from "@agent-bus/protocol";
+import { hubEnv, hubHome } from "../../protocol/src/home";
 
 const PORT = Number(process.env.TASK_EXT_PORT ?? 7834);
-const DATA = process.env.AGENT_BUS_DATA_DIR ?? path.join(homedir(), ".agent-bus");
+const DATA = hubEnv("DATA_DIR") ?? hubHome();
 const DIR = path.join(DATA, "task-ext");
 const SECRET_FILE = process.env.TASK_EXT_SECRET_FILE ?? path.join(DATA, "task-extension.secret");
 

@@ -3,15 +3,18 @@
 # 12 h by agent-bus-gpu-keep.timer. A booking may reach at most 48 h past now (resources.ts, maxHoldMs), so it is
 # extended by 24 h, or by less when that would pass 48 h, or not at all when it already ends almost 48 h from now; it
 # so always ends 36–48 h ahead. The bus refuses when nothing of message-bus's ran on the GPU lately (the live servers
-# down); that is logged, as is every result. Log: ~/.agent-bus/gpu-keep.log.
+# down); that is logged, as is every result. Log: $HUB_HOME/gpu-keep.log.
 set -euo pipefail
 
 BOOKING=${1:-r_9e07e06d2fab}
 BUS=http://127.0.0.1:7800
-TOKEN=$(cat "$HOME/.agent-bus/agent-token")
+# The Hub's folder, as hubHome() (packages/protocol/src/home.ts): ~/.agent-bus wherever it exists, else ~/.agent-hub.
+HUB_HOME=$HOME/.agent-bus
+[[ -e $HUB_HOME ]] || HUB_HOME=$HOME/.agent-hub
+TOKEN=$(cat "$HUB_HOME/agent-token")
 # Each line goes to the log file directly (and to systemd's journal): a `tee` behind `exec` died with the script under
 # systemd before writing, so the 00:00 extension reached the journal but not the file.
-log() { echo "$(date '+%F %T') gpu-keep $BOOKING: $*" | tee -a "$HOME/.agent-bus/gpu-keep.log"; }
+log() { echo "$(date '+%F %T') gpu-keep $BOOKING: $*" | tee -a "$HUB_HOME/gpu-keep.log"; }
 when() { date -d "@$(($1 / 1000))" '+%a %F %H:%M %Z'; }
 
 listing=$(curl -sf "$BUS/api/resources?as=message-bus" -H "X-Agent-Token: $TOKEN") || { log "the bus did not answer"; exit 1; }

@@ -189,7 +189,7 @@ export default function messageBus(pi: MessageBusApi): void {
     ctx.setTimeout?.(() => {
       if (connection !== conn || conn.connected || waitingForApproval) return;
       ctx.ui?.notify(
-        `message-bus: cannot reach the Hub at ${url} (still retrying). Check AGENT_BUS_URL and the network.`,
+        `message-bus: cannot reach the Hub at ${url} (still retrying). Check AGENT_HUB_URL and the network.`,
         "warning"
       );
     }, JOIN_NOTICE_MS);

@@ -120,7 +120,7 @@ The Home tab is an extension, `packages/status-ext`:
 ## Pages the Hub serves
 
 A service with its own web page (a GPU dashboard, a progress board) shows in the Workspace. Configured with
-`agent-bus serve --ext NAME=URL[,launcher=LABEL]` (repeatable). Without a launcher the page is an entity extension that
+`agent-hub serve --ext NAME=URL[,launcher=LABEL]` (repeatable). Without a launcher the page is an entity extension that
 belongs to NAME: a tab of the project @@NAME and of the DM with agent NAME (e.g.
 `--ext webapp=http://127.0.0.1:8899`). With one it is global: a top-bar button LABEL opens it from any
 conversation, no agent needed (e.g. `--ext gpudash=http://127.0.0.1:3420,launcher=GPUs`). The Hub lists the names in
@@ -167,7 +167,7 @@ A page fills the person's message box, never sends. Each ends in the person read
 
 ## Services the message box asks
 
-Not every extension is a page. `agent-bus serve --ext NAME=URL,box=ROLE` is a service the
+Not every extension is a page. `agent-hub serve --ext NAME=URL,box=ROLE` is a service the
 message box asks while a person types; it gets no Workspace tab. `GET /api/state` lists these in `boxes` (name →
 role), not in `extensions`. Three roles: "complete" (typing suggestions, below), "recipient" ("Ask @agent", after),
 and "needs" (the Inbox's "Waiting for your answer", see [projects.md](projects.md#tasks)).
@@ -193,9 +193,9 @@ and "needs" (the Inbox's "Waiting for your answer", see [projects.md](projects.m
   and never copies an earlier message whole. To run it:
   `COMPLETE_PORT=7830 COMPLETE_LLAMA_URL=http://127.0.0.1:9962 COMPLETE_HEAL=0 bun run packages/complete-ext/src/server.ts`,
   with `llama-server -m LFM3-1.7B-BF16.gguf --port 9962 -ngl 0`, then pass
-  `--ext complete=http://127.0.0.1:7830,box=complete` to `agent-bus serve`. How it decides what to show:
+  `--ext complete=http://127.0.0.1:7830,box=complete` to `agent-hub serve`. How it decides what to show:
   [packages/complete-ext/README.md](../packages/complete-ext/README.md).
-- **Its model trained on the Hub's own messages:** `agent-bus train-suggestions` fine-tunes LFM3-1.7B (a LoRA) on
+- **Its model trained on the Hub's own messages:** `agent-hub train-suggestions` fine-tunes LFM3-1.7B (a LoRA) on
   this machine. Training uses `#all` and non-DM conversations containing every selected person; by default that means
   every person on the Hub, and a private room can qualify. It tests the result against the current model and replaces
   the model file only when it is better (it restarts nothing). How, and its privacy:

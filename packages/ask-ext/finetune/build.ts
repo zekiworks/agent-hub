@@ -10,11 +10,12 @@
 import { Database } from "bun:sqlite";
 import { mentionedIds, mentionSpans, type BoxRecipientBody } from "../../protocol/src/index.ts";
 import { decisionRequest } from "../src/decide.ts";
+import { hubHome } from "../../protocol/src/home.ts";
 
 const OUT = process.argv[2];
 if (!OUT) throw new Error("usage: bun build.ts OUT_DIR");
 const TEST_SHARE = 0.3;
-const db = new Database(`${process.env.HOME}/.agent-bus/message-bus.sqlite`, { readonly: true });
+const db = new Database(`${hubHome()}/message-bus.sqlite`, { readonly: true });
 const kind = new Map(db.query<{ id: string; kind: string }, []>("SELECT id, kind FROM participants").all().map((r) => [r.id, r.kind]));
 const convs = db.query<{ id: string; kind: string; name: string | null; title: string | null; topic: string | null }, []>("SELECT id, kind, name, title, topic FROM conversations WHERE kind IN ('project','group')").all();
 const membersOf = new Map<string, string[]>();

@@ -70,7 +70,7 @@ export interface TaskExtension {
 /** The real task extension (packages/task-ext) on a free port, keeping its state and secret in `dataDir`, as the Hub does. */
 export async function startTaskExtension(dataDir: string): Promise<TaskExtension> {
   const child = Bun.spawn(["bun", "run", path.join(import.meta.dir, "../packages/task-ext/src/server.ts")], {
-    env: { ...process.env, TASK_EXT_PORT: "0", AGENT_BUS_DATA_DIR: dataDir },
+    env: { ...process.env, TASK_EXT_PORT: "0", AGENT_HUB_DATA_DIR: dataDir },
     stdout: "pipe",
     stderr: "inherit",
   });

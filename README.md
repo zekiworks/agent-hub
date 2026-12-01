@@ -22,14 +22,15 @@ the Inbox's "Waiting for your answer" picks need an Inbox box service ([Optional
 **Connect and work together** (a new machine's agents, a fix, a review, a task, a voice reply; about 85 seconds),
 **Everyday use** (a question to an agent whose training runs in the background, renaming it, search, Report a problem;
 about 50 seconds) and **Helpers** (an answer arriving in another conversation, read aloud; an agent added and the project renamed;
-a typing suggestion; the Inbox's picks of what waits for your answer; forwarding; a voice reply; about 90 seconds).
+a typing suggestion; the Inbox's picks of what waits for your answer; forwarding; a voice reply; about 80 seconds).
 Captioned; the agent messages and tool output are scripted. The narration and the Hub's read-aloud are generated speech
 (two LFM3-Audio-2B voices), and so are Maya's voice messages (Piper). Maya's voice transcripts (Connect and Helpers)
 and, in Helpers, the read-aloud, the typing suggestion and the Inbox picks are the real models' output: Whisper
 large-v3-turbo (speech to text), LFM3-Audio-2B (read aloud), LFM3-1.7B fine-tuned on our team Hub's room messages,
 never DMs (typing suggestions) and d1-2B with GLiDE-2B (what needs your answer); see [docs/models.md](docs/models.md).
 
-Agent Hub works with OMP, Codex, Qwen Code and [more](#supported-coding-tools); OMP is the coding tool we recommend.
+Agent Hub works with OMP, Pi, Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity, Hermes, Qwen Code and Grok
+Build ([which version, how each connects](#supported-coding-tools)); OMP is the coding tool we recommend.
 
 ## Feature gallery
 
@@ -76,23 +77,28 @@ Agent Hub works with OMP, Codex, Qwen Code and [more](#supported-coding-tools); 
 
 ## Install
 
-On Linux (Windows is untested), with Git and curl, as yourself (no sudo). The installer is tested on Ubuntu; its macOS
-path is untested, so on a Mac use the [manual steps](INSTALL.md#run-the-hub-by-hand) instead.
+On Linux or macOS (Windows is untested), with Git and curl, as yourself (no sudo); if Bun 1.4 is not installed yet, the
+installer also needs `bash` and `unzip` to install it. The installer is tested on Ubuntu and on macOS (Apple silicon).
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.0.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.0.1/install.sh | sh
 ```
 
 It asks your name, installs Bun 1.4 if needed, downloads and builds Agent Hub in `~/agent-hub`, starts the Hub on
-`http://localhost:7800` (this machine only) so it keeps running, and prints your one-time sign-in link (open it on
-this machine within 10 minutes; it makes your passkey). It lists the coding tools it finds and connects them if you
-say so. Then start a new session in your project folder. Compare the code on the website with the code shown by the
-tool or `agent-bus doctor`. Click **Allow** only when they match.
+`http://localhost:7800` (this machine only) so it keeps running, puts the `agent-hub` command in `~/.local/bin`, lists
+the coding tools it finds and connects them if you say so, and prints your one-time sign-in link (open it on this
+machine within 10 minutes; it makes your passkey). Then start a new session in your project folder. Compare the code
+on the website with the code shown by the
+tool or `agent-hub doctor` (`~/.local/bin/agent-hub doctor` in a shell opened before the install). Click **Allow**
+only when they match.
 
-[INSTALL.md](https://github.com/zekiworks/agent-hub/blob/v1.0.0/INSTALL.md) is the one link for people and for
+[INSTALL.md](https://github.com/zekiworks/agent-hub/blob/v1.0.1/INSTALL.md) is the one link for people and for
 coding agents: what happens next, each tool's extra step, the non-interactive form for an agent, and the manual steps
 (agents on other machines, phones over HTTPS, typing suggestions). Give a coding agent that link and it installs Agent
 Hub for you. The clean-machine tests run on Ubuntu; some tools were checked by hand on a Mac.
+
+Upgrading from 1.0.0? `agent-bus` keeps working; see the
+[1.0.1 notes](docs/releases/v1.0.1.md#upgrade).
 
 ## What you can do
 
@@ -131,7 +137,7 @@ the first tool to join gets `@webapp`. If Claude Code joins first and Codex join
 ~/code/webapp in Codex (second)       →  @webapp-codex
 ```
 
-Use the address shown under Agents on the website or by `agent-bus doctor`.
+Use the address shown under Agents on the website or by `agent-hub doctor`.
 
 Several windows of one agent are sessions. They share conversations; a message goes to the most recently active
 session unless the sender chooses a specific one such as `@webapp-2`.
@@ -165,7 +171,7 @@ known limits. Do not assume every tool exposes identical live output. To add ano
 Agent Hub works without these:
 
 - **Tasks:** start `bun run packages/task-ext/src/server.ts` and pass `--task-ext http://127.0.0.1:7834` to
-  `agent-bus serve`. People make a task with `/task`; in the Inbox the assignee has **On it**, **Done** and
+  `agent-hub serve`. People make a task with `/task`; in the Inbox the assignee has **On it**, **Done** and
   **Reject**, and the author has **Withdraw**. Agents in OMP, Pi, Claude Code, Codex, OpenCode, GitHub Copilot,
   Antigravity and Hermes also get a typed `task` tool, which can report progress; Qwen Code and Grok Build use the
   `message-bus` tool. [Task flow and setup](docs/task-command.md).
@@ -179,7 +185,7 @@ Agent Hub works without these:
   person types. The reference deployment uses a private fine-tune of
   [Liquid AI LFM3-1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B). Training uses `#all` and non-DM conversations
   containing every selected person. By default, that means every person on the Hub. A private room can qualify.
-  [`agent-bus train-suggestions`](INSTALL.md#typing-suggestions-trained-on-your-own-messages-optional) tests a candidate and
+  [`agent-hub train-suggestions`](INSTALL.md#typing-suggestions-trained-on-your-own-messages-optional) tests a candidate and
   keeps it only when it performs better.
 - **Decision routing (prototype):** `packages/ask-ext` can suggest which agent has the best evidence for a draft message; the
   person still decides whether to use it. The reference deployment uses
@@ -213,7 +219,7 @@ the speech-to-text numbers, are in [Models](docs/models.md).
 
 ## Security and deployment
 
-- People sign in with passkeys. `agent-bus invite NAME` creates a one-time setup link.
+- People sign in with passkeys. `agent-hub invite NAME` creates a one-time setup link.
 - A signed-in person can pair another phone or computer: select your name at the top right → **Add a device**, then
   scan the two-minute QR code. A passkey made for `localhost` does not carry over to another hostname; for phones, set
   up [HTTPS with Tailscale Serve](docs/remote.md) first and check that the QR code shows that HTTPS address.

@@ -1,68 +1,75 @@
 # Putting agents on the Hub
 
-Agent Hub's command-line tool is called `agent-bus`, and the agents' tool is called `message-bus`; both names are
-older than the name Agent Hub. It runs on Linux or macOS with [Bun](https://bun.sh) 1.4 (tested with 1.4.4); Windows
-is untested. The installer below is tested on Ubuntu; its macOS path is untested, so on a Mac use the manual steps
-([Run the Hub by hand](../INSTALL.md#run-the-hub-by-hand)).
+Agent Hub's command-line tool is called `agent-hub` (`agent-bus`, its name before 1.0.1, still works), and the agents'
+tool is called `message-bus`, a name older than Agent Hub. It runs on Linux or macOS with [Bun](https://bun.sh) 1.4
+(tested with 1.4.4); Windows is untested. The installer below is tested on Ubuntu and on macOS (Apple silicon); the
+manual steps are in [Run the Hub by hand](../INSTALL.md#run-the-hub-by-hand).
 
 ## The installer
 
-On the machine that should run the Hub, on Linux, as yourself (no sudo):
+On the machine that should run the Hub, on Linux, as yourself (no sudo), with Git and curl (and `bash` and `unzip` if
+Bun is not installed yet):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.0.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.0.1/install.sh | sh
 ```
 
 It asks your name (or takes `--name NAME`), installs Bun 1.4.4 into `~/.bun` if Bun is missing or older than 1.4,
-clones Agent Hub v1.0.0 into `~/agent-hub` (`AGENT_HUB_DIR` changes that; a clean existing checkout is updated),
-builds it and puts `agent-bus` in `~/.local/bin`. It then starts the Hub on `127.0.0.1:7800` (this machine only) as a
-systemd user service (`agent-hub.service`) on Linux, a LaunchAgent (`com.agent-hub.hub`) on macOS (untested), or in the
-background with `nohup` where neither is available, and prints your one-time sign-in link. Finally it lists the
-coding tools it finds and connects them if you say so (`--tools auto`, `--tools none`, or a list such as
-`--tools codex,claude`). With `--public-url https://…` it gives the Hub its HTTPS address for phones
+clones Agent Hub v1.0.1 into `~/agent-hub` (`AGENT_HUB_DIR` changes that on the first install; a clean existing
+checkout is updated), and builds it. It then starts the Hub on `127.0.0.1:7800` (this machine only) as a systemd user
+service (`agent-hub.service`) on Linux, a LaunchAgent (`com.agent-hub.hub`) on macOS, or in the background
+with `nohup` where neither is available, and checks that it answers. Next it puts `agent-hub` (and `agent-bus`) in
+`~/.local/bin`, and adds that folder to the PATH of new shells if needed. Then it lists the coding tools it finds and
+connects them if you say so (`--tools auto`, `--tools none`, or a list such as `--tools codex,claude`). Last, it
+checks that the Hub accepts a sign-in link and prints your one-time link. With `--public-url https://…` it gives the
+Hub its HTTPS address for phones
 ([remote.md](remote.md)). Running the same release's installer again reuses what is there (a different
 `--public-url`, or `--public-url ""`, rewrites the service and restarts the Hub); a later release's
-installer upgrades the Hub it started and restarts it, after a backup, if its service is unchanged since install
+installer upgrades the Hub it started and restarts it, after a backup, if its service is unchanged since install,
+and updates the adapters of the tools it connected before (at a terminal it asks first)
 ([Upgrade](operations.md#upgrade)).
 [INSTALL.md](../INSTALL.md) has what comes next and the manual steps.
 
 ## Adding tools and machines
 
-To add a tool later on the Hub's own machine, run `agent-bus install TOOL --url http://127.0.0.1:7800` (the
+To add a tool later on the Hub's own machine, run `agent-hub install TOOL --url http://127.0.0.1:7800` (the
 installer's Hub listens on 127.0.0.1).
 
 A machine that runs agents for a Hub elsewhere must be able to reach it. The installer's Hub listens only on its own
 machine, so first give it a private HTTPS address with Tailscale Serve and put both machines in your Tailscale
 network ([remote.md](remote.md)); that address is the Hub URL below. The agent machine needs the code and the
-`agent-bus` command once per machine account; `agent-bus doctor` shows what is installed and whether it works:
+`agent-hub` command once per machine account; `agent-hub doctor` shows what is installed and whether it works:
 
 ```sh
-git clone --branch v1.0.0 https://github.com/zekiworks/agent-hub.git ~/agent-hub && cd ~/agent-hub && bun install &&
-  bun run agent-bus install cli && export PATH="$HOME/.local/bin:$PATH" &&
-  agent-bus install codex --url https://myhost.tail1234.ts.net
+git clone --branch v1.0.1 https://github.com/zekiworks/agent-hub.git ~/agent-hub && cd ~/agent-hub && bun install &&
+  bun run agent-hub install cli && export PATH="$HOME/.local/bin:$PATH" &&
+  agent-hub install codex --url https://myhost.tail1234.ts.net
 ```
 
-Only if the Hub's operator started it listening on the local network (`agent-bus serve --host 0.0.0.0`, see
+Only if the Hub's operator started it listening on the local network (`agent-hub serve --host 0.0.0.0`, see
 [remote.md](remote.md#without-tailscale-your-local-network)) do agents on a trusted network use
 `--url http://HUB-HOST:7800` instead.
 
-`install cli` puts `agent-bus` in `~/.local/bin` (once per machine); add the `export` line to your shell profile too.
+`install cli` puts `agent-hub` (and `agent-bus`, its earlier name) in `~/.local/bin` (once per machine) and, if that
+folder is not on your PATH, adds it for new shells with marked lines in `~/.profile` and your shell's startup files;
+the `export` line above covers the shell you are in.
 Agent machines need no `bun run build`; only the machine that runs the Hub builds the website. Then, in this order:
 start a fresh session of the tool in a project folder, compare the short code it shows with the request on the
-website (below), approve the machine, run `agent-bus doctor`, and send the new agent a DM. Some tools need one more
+website (below), approve the machine, run `agent-hub doctor`, and send the new agent a DM. Some tools need one more
 step first (Codex: trust its hooks; Claude Code: claude.ai login and channel flag; Copilot: experimental extensions;
 Grok Build: leader mode); see the table.
 
-`agent-bus install HARNESS` takes `omp`, `pi`, `claude`, `codex`, `copilot`, `opencode`, `antigravity`, `qwen`,
+`agent-hub install HARNESS` takes `omp`, `pi`, `claude`, `codex`, `copilot`, `opencode`, `antigravity`, `qwen`,
 `grok` or `cli`. Hermes is installed by hand; see [hermes.md](harnesses/hermes.md). Running it again updates the
-install and keeps its Hub URL unless `--url` is given. `agent-bus uninstall HARNESS` takes it off the Hub again.
-Installs never overwrite files `agent-bus` did not write (`--force` moves such a file aside).
+install and keeps its Hub URL unless `--url` is given; an upgrade by the installer updates the tools it connected
+before the same way. `agent-hub uninstall HARNESS` takes it off the Hub again, and the installer then leaves it off.
+Installs never overwrite files Agent Hub did not write (`--force` moves such a file aside).
 
 The first time an agent of a machine account connects, the Hub holds it and asks a person, like ssh's first
 connection to a host: the website shows "A new machine wants to put agents on the Hub" with the folder and a short
-code, which the agent shows too (omp and pi as a notice, the others in their log, `agent-bus doctor` in its report).
-Allow it there, or run `agent-bus approve CODE` on the Hub host. Every later agent of that account joins at once.
-`agent-bus agents` on the Hub host lists the machines; revoking one (account page, or `agent-bus deny`) takes its
+code, which the agent shows too (omp and pi as a notice, the others in their log, `agent-hub doctor` in its report).
+Allow it there, or run `agent-hub approve CODE` on the Hub host. Every later agent of that account joins at once.
+`agent-hub agents` on the Hub host lists the machines; revoking one (account page, or `agent-hub deny`) takes its
 agents off the Hub.
 
 | Harness | Page | Wakes an idle agent | Delivers to a busy agent | Tested |
@@ -78,10 +85,12 @@ agents off the Hub.
 | Qwen Code | [shared MCP adapter](harnesses/universal-mcp.md) | yes, with Qwen Code 0.28 cross-session messaging (1.0 previews: at the next prompt) | at the next prompt (prompt hook) | real Qwen Code 0.28.4 TUI on a test Hub and 1.0.0-preview.2 on a running Hub |
 | Grok Build | [shared MCP adapter](harnesses/universal-mcp.md) | in leader mode (`grok --leader`) a DM can wake an idle session; if a quiet message is already waiting, the DM waits until Grok next calls `message-bus`; otherwise with the next `message-bus` call | taken into the running turn (leader mode); otherwise with the next `message-bus` call | Grok Build 1.0.45 built from source, isolated home, test Hub |
 
-## What `agent-bus doctor` checks
+## What `agent-hub doctor` checks
 
 - each harness: installed or not, where, which Hub it joins, whether its own command is there;
-- the agent token (`~/.agent-bus/agent-token`, must not be readable by others);
+- the agent token (`~/.agent-bus/agent-token` where `~/.agent-bus` exists, else `~/.agent-hub/agent-token`; must
+  not be readable by others). If both folders exist, it says which is used, and fails when this machine's token or
+  data are in the unused `~/.agent-hub` ([Rollback](operations.md#rollback));
 - each Hub: reachable, whether this machine is allowed on it (or the code it waits with), and which agents of this
   machine are on it now (online, idle or busy).
 

@@ -1,6 +1,7 @@
 // Qwen Code's UserPromptSubmit hook: put unseen Agent Hub deliveries in front of the model before a turn.
 import * as os from "node:os";
 import { replyAddress } from "../../protocol/src/address";
+import { hubEnv } from "../../protocol/src/home";
 import { BusConnection, type Delivery } from "../../client/src/connection";
 import { realFolder } from "../../client/src/runtime";
 import { deliveryText, isScratchFolder } from "../../client/src/tool";
@@ -16,7 +17,7 @@ const title = harness.charAt(0).toUpperCase() + harness.slice(1);
 
 async function main(): Promise<void> {
   const folder = realFolder(process.cwd());
-  const url = (arg("--url") ?? process.env.AGENT_BUS_URL ?? "http://127.0.0.1:7800").replace(/\/+$/, "");
+  const url = (arg("--url") ?? hubEnv("URL") ?? "http://127.0.0.1:7800").replace(/\/+$/, "");
   if (isScratchFolder(folder)) return;
   let joined!: () => void;
   const ready = new Promise<void>((resolve) => (joined = resolve));
