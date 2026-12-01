@@ -86,3 +86,10 @@ test("a name said alone as the last sentence mentions, even a letter or two off 
   expect(spokenMentions("We use only Liquid's models. Change that. Message pass.", names)).toBe("We use only Liquid's models. Change that. @message-bus.");
   expect(spokenMentions("Ship it. Thanks.", names)).toBe("Ship it. Thanks.");
 });
+
+test("a person's name with marks mentions; a person's name opening a sentence without a comma does not (Can #20979)", () => {
+  const people = [...names, { id: "can", person: true }, { id: "umit", person: true }];
+  expect(spokenMentions("Ümit, this test is for you.", people)).toBe("@umit, this test is for you.");
+  expect(spokenMentions("Can you check this?", people)).toBe("Can you check this?");
+  expect(spokenMentions("Can, this is for you.", people)).toBe("@can, this is for you.");
+});

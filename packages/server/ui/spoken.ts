@@ -12,9 +12,13 @@
 export interface SpokenName {
   id: string;
   displayName?: string;
+  /** A person: said without a comma as a message's first word, their name is too often an everyday word ("Can you…"). */
+  person?: boolean;
 }
 
-const key = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+// Letters with marks keep their letter ("Ümit" is umit, Can #20979), the dotless ı is i.
+const key = (s: string): string =>
+  s.normalize("NFKD").replace(/\p{M}/gu, "").replace(/ı/g, "i").toLowerCase().replace(/[^a-z0-9]/g, "");
 
 function distance(a: string, b: string): number {
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
@@ -64,6 +68,7 @@ const COMMAND = new RegExp(`(^|[^\\p{L}\\p{N}@'’-])(${WORD})(?=\\s+(?:please\\
 
 export function spokenMentions(text: string, names: readonly SpokenName[]): string {
   const keys: Array<[string, string]> = [];
+  const people = new Set(names.filter((n) => n.person).map((n) => n.id));
   for (const n of names) for (const k of [n.id, n.displayName ?? ""].map(key)) if (k) keys.push([k, n.id]);
   // People say an agent by its id's first part when that is long and no other name has it: "anti-gravity" for
   // antigravity-benchmark (Ümit #20932). Not short ones ("message" is everyday speech) nor shared ones.
@@ -116,7 +121,7 @@ export function spokenMentions(text: string, names: readonly SpokenName[]): stri
         for (let n = words.length; n >= 1; n--) {
           const id = find(words.slice(0, n), true);
           // Hub names that are everyday words open many sentences ("Status: …", "Task done"): not these.
-          if (id && !EVERYDAY.has(id)) return `${start}@${id}${said.slice(words.slice(0, n).join(" ").length)}`;
+          if (id && !EVERYDAY.has(id) && !people.has(id)) return `${start}@${id}${said.slice(words.slice(0, n).join(" ").length)}`;
         }
         return whole;
       });
