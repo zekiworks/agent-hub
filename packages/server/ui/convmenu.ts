@@ -393,7 +393,13 @@ dom.convSettingsBtn.addEventListener("click", () => {
   delete dom.convDialog.dataset.conv;
   render();
   if (!dom.convDialog.open) dom.convDialog.showModal();
-  if (!PHONE.matches) dom.convDialog.querySelector<HTMLInputElement>(".member-search")?.focus();
+  // Nothing picked: the window opens with its heading focused, so the member box stays idle, its list closed and the
+  // phone's keyboard down (Can #20834); a click, typing or ↓ in the box opens the list.
+  const heading = dom.convDialog.querySelector<HTMLElement>("h2");
+  if (heading) {
+    heading.tabIndex = -1;
+    heading.focus();
+  }
 });
 
 /** The full settings form of a group DM or project (⚙ beside its name). Fields keep what was typed in them, except
@@ -536,7 +542,7 @@ function render(consumed: string[] = []): void {
       active = 0;
       draw();
     };
-    search.addEventListener("focus", () => setOpen(true));
+    search.addEventListener("click", () => setOpen(true));
     search.addEventListener("blur", () => setOpen(false));
     search.addEventListener("input", () => {
       active = 0;
