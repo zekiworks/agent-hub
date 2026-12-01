@@ -13,10 +13,14 @@ import { conversationTitle, state } from "./state";
 import { threadHash } from "./routing";
 import { threadsOn } from "./threads";
 import { dictated } from "./dictate";
+import { isBookmarked } from "./bookmarks";
+import { setIcon, type IconName } from "./icons";
 
 /**
- * "New thread…" in the name's menu (Ümit #19506, #19573): a title and a first message; sending posts the message to
- * the conversation, titles it (a person's title makes it a thread at once, no reply needed), and opens the thread.
+ * "New thread…" in the name's menu (Ümit #19506, #19573): a title and, if wanted, a first message (Ümit #20827: not
+ * required; without one the title is the first message). Sending posts it to the conversation, titles it (a person's
+ * title makes it a thread at once, no reply needed), and opens the thread. Two icons beside the heading look for an
+ * existing thread first (Ümit #20827): 🔍 searches the threads, ★ lists the starred ones.
  */
 export function newThread(conv: Conversation): void {
   const dialog = h("dialog", "dialog ask-dialog new-thread-dialog");
@@ -29,7 +33,7 @@ export function newThread(conv: Conversation): void {
   titleLabel.append(dictated(title));
   const text = h("textarea");
   text.rows = 4;
-  const textLabel = h("label", "", "First message");
+  const textLabel = h("label", "", "First message (optional)");
   textLabel.append(dictated(text));
   const note = h("p", "composer-error");
   const cancel = h("button", "btn", "Cancel");
@@ -39,18 +43,32 @@ export function newThread(conv: Conversation): void {
   start.type = "submit";
   const actions = h("div", "dialog-actions");
   actions.append(cancel, start);
-  form.append(h("h2", "", `New thread in ${conversationTitle(conv)}`), titleLabel, textLabel, note, actions);
+  const look = (name: IconName, label: string, starred: boolean): HTMLButtonElement => {
+    const b = h("button", "msg-action-btn thread-find-btn");
+    setIcon(b, name);
+    b.type = "button";
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    b.addEventListener("click", () => {
+      dialog.close();
+      showThreads(conv, starred);
+    });
+    return b;
+  };
+  const head = h("div", "group-head");
+  head.append(h("h2", "", `New thread in ${conversationTitle(conv)}`), look("search", "Find a thread here", false), look("star", "Starred threads here", true));
+  form.append(head, titleLabel, textLabel, note, actions);
   dialog.append(form);
   dialog.addEventListener("close", () => dialog.remove());
   document.body.append(dialog);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const name = title.value.trim();
-    const body = text.value.trim();
-    if (!name || !body) {
-      note.textContent = !name ? "Give the thread a title." : "Write its first message.";
+    if (!name) {
+      note.textContent = "Give the thread a title.";
       return;
     }
+    const body = text.value.trim() || name;
     start.disabled = true;
     note.textContent = "Starting…";
     void (async () => {
@@ -69,7 +87,8 @@ export function newThread(conv: Conversation): void {
   title.focus();
 }
 
-export function showThreads(conv: Conversation): void {
+/** "Threads…": the conversation's titled threads, searchable; with `starred`, only those whose first message has ★. */
+export function showThreads(conv: Conversation, starred = false): void {
   const dialog = h("dialog", "dialog threads-dialog");
   const list = h("div", "threads-list", "Loading…");
   // ✕ at the top right, like New room's (Ümit #19054); "Close window" stays at the bottom (Can, 15 Nov).
@@ -85,10 +104,17 @@ export function showThreads(conv: Conversation): void {
   filter.autocomplete = "off";
   const label = h("label", "threads-filter-label", "Search the threads: their titles and messages");
   label.append(filter);
-  dialog.append(head, label, list, closeWindowButton(dialog));
+  // Only the starred ones (Ümit #20827): those whose first message has ★ (bookmarks.ts).
+  const onlyStarred = h("input");
+  onlyStarred.type = "checkbox";
+  onlyStarred.checked = starred;
+  const starredLabel = h("label", "settings-check threads-starred");
+  starredLabel.append(onlyStarred, " Starred only");
+  dialog.append(head, label, starredLabel, list, closeWindowButton(dialog));
   dialog.addEventListener("close", () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
+  if (!starred) filter.focus();
 
   let asked = 0;
   const load = async (): Promise<void> => {
@@ -103,10 +129,13 @@ export function showThreads(conv: Conversation): void {
       return;
     }
     if (mine !== asked) return; // a newer search has started
+    if (onlyStarred.checked) threads = threads.filter((t) => isBookmarked(t.seq));
     if (threads.length === 0) {
-      list.textContent = q
-        ? "No thread has all those words."
-        : "No titled threads here yet. A thread gets its title from the agent that first answers in it.";
+      list.textContent = onlyStarred.checked
+        ? "No starred thread here. ☆ on a thread's first message stars it."
+        : q
+          ? "No thread has all those words."
+          : "No titled threads here yet. A thread gets its title from the agent that first answers in it.";
       return;
     }
     list.replaceChildren(
@@ -135,5 +164,6 @@ export function showThreads(conv: Conversation): void {
     clearTimeout(timer);
     timer = setTimeout(() => void load(), 250);
   });
+  onlyStarred.addEventListener("change", () => void load());
   void load();
 }

@@ -4409,6 +4409,22 @@ ul.md-list ul.md-list { list-style: circle; }
 }
 
 /* New thread (threadlist.ts; Ümit #19573): title and first message one above the other. */
+/* 🔍 and ★ beside New thread's heading (threadlist.ts; Ümit #20827): look for a thread before starting one. */
+.new-thread-dialog .group-head h2 {
+  flex: 1;
+}
+.thread-find-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  min-height: 30px;
+  box-shadow: none;
+}
+.threads-starred {
+  margin: 6px 0;
+}
+
 .new-thread-dialog form {
   display: grid;
   gap: 12px;
