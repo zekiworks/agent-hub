@@ -531,7 +531,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   const listed = message.files.filter((f) => !inText.has(f));
   if (listed.length > 0) {
     const files = h("ul", "msg-files");
-    for (const file of listed) files.append(renderFile(file));
+    for (const file of listed) files.append(renderFile(file, deleted ? undefined : message));
     // Phones: a voice message is mostly its player, which keeps every tap for itself, so its buttons (🗑 among them)
     // were out of reach (Ümit #13297). ⋯ next to it opens them, as a tap on a written message does.
     if (!deleted && message.files.some((f) => f.mimeType.startsWith("audio/"))) {

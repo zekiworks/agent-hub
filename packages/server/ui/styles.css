@@ -3505,6 +3505,32 @@ ul.md-list ul.md-list { list-style: circle; }
   min-width: 0;
 }
 
+/* ↪ beside one attachment: send that file on its own (forward.ts; Ümit #20484). */
+.file-send-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.file-send-btn:hover,
+.file-send-btn:focus-visible {
+  background: var(--hover);
+  color: var(--accent);
+}
+
+.file-send-btn .icon {
+  width: 16px;
+  height: 16px;
+}
+
 .msg-file.msg-image,
 .msg-file.msg-video {
   flex-direction: column;

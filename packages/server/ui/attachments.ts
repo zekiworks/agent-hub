@@ -1,11 +1,13 @@
 // Attachments of a message: download links, image previews with a viewer, markdown and text files in the right pane.
-import { formatBytes, type FileRef } from "@agent-bus/protocol";
+import { formatBytes, type FileRef, type Message } from "@agent-bus/protocol";
 import { fileUrl } from "./api";
 import { dom } from "./dom";
 import { h } from "./html";
 import { openFile, viewKind } from "./files";
+import { sendFileButton } from "./forward";
 
-export function renderFile(file: FileRef): HTMLLIElement {
+/** One attachment; with `message`, its row also offers to send this file on its own (Ümit #20484). */
+export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
   const url = fileUrl(file.id);
   const li = h("li", "msg-file");
   // Voice messages (and other audio): a player, not a file to download.
@@ -42,6 +44,7 @@ export function renderFile(file: FileRef): HTMLLIElement {
     link.append(h("span", "file-icon", "⬇"), h("span", "file-name", file.name));
   }
   row.append(link, h("span", "file-size", formatBytes(file.size)));
+  if (message) row.append(sendFileButton(file, message));
   // Videos play here, like voice messages (Ümit #20475); the row below still downloads them.
   if (file.mimeType.startsWith("video/")) {
     li.classList.add("msg-video");

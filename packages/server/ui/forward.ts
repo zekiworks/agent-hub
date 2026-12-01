@@ -2,7 +2,7 @@
 // conversation and takes an optional note; the bus answers with a reply that mentions them where they can read it, or a
 // copy in a DM or the conversation (POST /api/messages/:seq/forward). The copy shows as a box (renderForwarded); under
 // the message, its readers see where it went (renderForwards).
-import type { Conversation, ForwardedMessage, ForwardResponse, Message } from "@agent-bus/protocol";
+import type { Conversation, FileRef, ForwardedMessage, ForwardResponse, Message, PostMessageResponse } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { renderFile } from "./attachments";
 import { dom, PHONE } from "./dom";
@@ -59,18 +59,27 @@ function choices(message: Message): Choice[] {
   return [...people, ...places];
 }
 
-/** The open dialog's message, choices and the highlighted one. */
-let current: { message: Message; all: Choice[]; shown: Choice[]; index: number } | undefined;
+/** The open dialog's message (or one of its files, sent alone), choices and the highlighted one. */
+let current: { message: Message; file?: FileRef; all: Choice[]; shown: Choice[]; index: number } | undefined;
 
-function openForward(message: Message): void {
+/** The address a new message takes for `choice`: people and agents by @id, places as they are. */
+function messageAddress(choice: Choice): string {
+  return /^[#@]/.test(choice.to) ? choice.to : `@${choice.to}`;
+}
+
+/**
+ * Forwards `message`, or with `file` sends just that attachment as a new message to the chosen place, with the note as
+ * its text (Ümit #20484: a message with two videos could only be forwarded whole, text and all).
+ */
+function openForward(message: Message, file?: FileRef): void {
   if (!state.me) return;
   const all = choices(message);
-  current = { message, all, shown: all.slice(0, MAX_CHOICES), index: 0 };
+  current = { message, file, all, shown: all.slice(0, MAX_CHOICES), index: 0 };
   const dialog = dom.forwardDialog;
   const search = h("input", "forward-search");
   search.type = "search";
   search.placeholder = "Person, agent or conversation";
-  search.setAttribute("aria-label", "Forward to");
+  search.setAttribute("aria-label", file ? "Send to" : "Forward to");
   search.setAttribute("role", "combobox");
   search.setAttribute("aria-controls", "forward-choices");
   search.setAttribute("aria-expanded", "true");
@@ -88,16 +97,16 @@ function openForward(message: Message): void {
   const cancel = h("button", "btn", "Cancel");
   cancel.type = "button";
   cancel.addEventListener("click", () => dialog.close());
-  const send = h("button", "btn btn-primary", "Forward");
+  const send = h("button", "btn btn-primary", file ? "Send" : "Forward");
   send.type = "button";
   const actions = h("div", "dialog-actions");
   actions.append(cancel, send);
   // A copy without a note is previewed by the copy's text.
   const text = (message.text || message.forwarded?.text || "").replace(/\s+/g, " ").trim();
-  const preview = text || [...message.files, ...(message.forwarded?.files ?? [])].map((f) => f.name).join(", ");
+  const preview = file ? file.name : text || [...message.files, ...(message.forwarded?.files ?? [])].map((f) => f.name).join(", ");
   dialog.replaceChildren(
-    h("h2", "", `Forward #${message.seq}`),
-    h("p", "dialog-hint forward-preview", `@${message.from}: ${preview.length > 120 ? `${preview.slice(0, 119)}…` : preview || "(no text)"}`),
+    h("h2", "", file ? `Send ${file.name}` : `Forward #${message.seq}`),
+    h("p", "dialog-hint forward-preview", file ? `From #${message.seq} @${message.from}: ${file.name}` : `@${message.from}: ${preview.length > 120 ? `${preview.slice(0, 119)}…` : preview || "(no text)"}`),
     search,
     list,
     dictated(note),
@@ -148,6 +157,13 @@ function openForward(message: Message): void {
     send.disabled = true;
     error.hidden = true;
     try {
+      if (current.file) {
+        const to = messageAddress(picked);
+        await postJson<PostMessageResponse>("/api/messages", { from: state.me, to, text: note.value.trim(), fileIds: [current.file.id] });
+        dialog.close();
+        showForwarded(`Sent ${current.file.name} to ${to}`, -1);
+        return;
+      }
       const res = await postJson<ForwardResponse>(`/api/messages/${current.message.seq}/forward`, {
         from: state.me,
         to: picked.to,
@@ -227,6 +243,20 @@ export function forwardButton(message: Message): HTMLButtonElement {
   button.title = "Forward it to a person, an agent or a conversation";
   button.setAttribute("aria-label", `Forward message #${message.seq}`);
   button.addEventListener("click", () => openForward(message));
+  return button;
+}
+
+/** Beside one attachment: send just that file to a person, an agent or a conversation (Ümit #20484). */
+export function sendFileButton(file: FileRef, message: Message): HTMLButtonElement {
+  const button = h("button", "file-send-btn");
+  setIcon(button, "forward");
+  button.type = "button";
+  button.title = `Send ${file.name} on its own to a person, an agent or a conversation`;
+  button.setAttribute("aria-label", `Send ${file.name}`);
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    openForward(message, file);
+  });
   return button;
 }
 
