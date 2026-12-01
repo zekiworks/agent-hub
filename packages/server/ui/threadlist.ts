@@ -49,9 +49,17 @@ export function newThread(conv: Conversation): void {
     b.type = "button";
     b.title = label;
     b.setAttribute("aria-label", label);
+    // Threads… over this window: its ✕ (or Esc, or Close window) brings New thread back with what was typed; picking a
+    // thread goes there (Ümit #21000).
     b.addEventListener("click", () => {
+      away = true;
       dialog.close();
-      showThreads(conv, starred);
+      showThreads(conv, starred, (picked) => {
+        away = false;
+        if (picked) return void dialog.remove();
+        dialog.showModal();
+        title.focus();
+      });
     });
     return b;
   };
@@ -59,7 +67,10 @@ export function newThread(conv: Conversation): void {
   head.append(h("h2", "", `New thread in ${conversationTitle(conv)}`), look("search", "Find a thread here", false), look("star", "Starred threads here", true));
   form.append(head, titleLabel, textLabel, note, actions);
   dialog.append(form);
-  dialog.addEventListener("close", () => dialog.remove());
+  let away = false;
+  dialog.addEventListener("close", () => {
+    if (!away) dialog.remove();
+  });
   document.body.append(dialog);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -87,15 +98,18 @@ export function newThread(conv: Conversation): void {
   title.focus();
 }
 
-/** "Threads…": the conversation's titled threads, searchable; with `starred`, only those whose first message has ★. */
-export function showThreads(conv: Conversation, starred = false): void {
+/**
+ * "Threads…": the conversation's titled threads, searchable; with `starred`, only those whose first message has ★. With
+ * `back`, it was opened from another window, told on closing whether a thread was picked.
+ */
+export function showThreads(conv: Conversation, starred = false, back?: (picked: boolean) => void): void {
   const dialog = h("dialog", "dialog threads-dialog");
   const list = h("div", "threads-list", "Loading…");
   // ✕ at the top right, like New room's (Ümit #19054); "Close window" stays at the bottom (Can, 15 Nov).
   const close = h("button", "link-btn dialog-x", "✕");
   close.type = "button";
-  close.title = "Close (Esc)";
-  close.setAttribute("aria-label", "Close");
+  close.title = back ? "Back to New thread (Esc)" : "Close (Esc)";
+  close.setAttribute("aria-label", back ? "Back to New thread" : "Close");
   close.addEventListener("click", () => dialog.close());
   const head = h("div", "group-head");
   head.append(h("h2", "", `Threads in ${conversationTitle(conv)}`), close);
@@ -111,7 +125,11 @@ export function showThreads(conv: Conversation, starred = false): void {
   const starredLabel = h("label", "settings-check threads-starred");
   starredLabel.append(onlyStarred, " Starred only");
   dialog.append(head, label, starredLabel, list, closeWindowButton(dialog));
-  dialog.addEventListener("close", () => dialog.remove());
+  let picked = false;
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    back?.(picked);
+  });
   document.body.append(dialog);
   dialog.showModal();
   if (!starred) filter.focus();
@@ -149,6 +167,7 @@ export function showThreads(conv: Conversation, starred = false): void {
         // address with its first message not loaded falls back to the room (Astra review S18). With threads off, the
         // first message in the room.
         b.addEventListener("click", () => {
+          picked = true;
           dialog.close();
           if (!threadsOn()) return void hooks.showMessage(t.seq);
           void loadEarlierUntil(conv.id, t.seq).then(() => {
