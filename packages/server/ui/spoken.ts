@@ -52,6 +52,8 @@ const EVERYDAY = new Set(["status", "system", "task", "all"]);
 // one a letter or two off counts and a leading "a"/"the" goes (Ümit #20916–#20921: "Message was, …", "A message
 // bus. …", "Message box. …", "Codets. …" for message-bus and codex).
 const OPENER = new RegExp(`^(\\s*)(?:(?:a|an|the)\\s+)?(${WORD}(?:\\s+${WORD}){0,2})(?=\\s*[,.:!?]\\s*\\S)`, "iu");
+// The same at the end: a name said alone as the message's last sentence, "… Change that. Message pass." (Ümit #20935).
+const CLOSER = new RegExp(`([.!?]\\s+)(?:(?:a|an|the)\\s+)?(${WORD}(?:\\s+${WORD}){0,2})(?=\\s*[.!?]*\\s*$)`, "iu");
 // Addressed at the end, "… without saying it before, message-bus?" (Can #20906): after a comma, an exact Hub name that
 // ends the sentence. The word before the comma may not be a Hub name, so a list ending a sentence ("we saw codex,
 // umit.") stays as said.
@@ -125,7 +127,12 @@ export function spokenMentions(text: string, names: readonly SpokenName[]): stri
     const trigger = /^(mention(ed|s|ing)?|at)$/i.test(before);
     return id && !trigger && !find([before], true) ? `${last}${comma}@${id}` : whole;
   });
-  text = ended.replace(COMMAND, (whole, start: string, said: string) => {
+  const closed = ended.replace(CLOSER, (whole, end: string, said: string) => {
+    if (/^(mention(ed|s|ing)?|at)\b/i.test(said)) return whole;
+    const id = find(said.split(/\s+/), false);
+    return id && !EVERYDAY.has(id) ? `${end}@${id}` : whole;
+  });
+  text = closed.replace(COMMAND, (whole, start: string, said: string) => {
     const id = find([said], true);
     return id ? `${start}@${id}` : whole;
   });

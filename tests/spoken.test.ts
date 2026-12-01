@@ -81,3 +81,8 @@ test("a long first part of an agent's id is its name when no other has it (Ümit
   expect(spokenMentions("Personal, is it working?", more)).toBe("Personal, is it working?");
   expect(spokenMentions("Message is it working?", more)).toBe("Message is it working?");
 });
+
+test("a name said alone as the last sentence mentions, even a letter or two off (Ümit #20935)", () => {
+  expect(spokenMentions("We use only Liquid's models. Change that. Message pass.", names)).toBe("We use only Liquid's models. Change that. @message-bus.");
+  expect(spokenMentions("Ship it. Thanks.", names)).toBe("Ship it. Thanks.");
+});
