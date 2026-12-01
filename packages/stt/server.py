@@ -27,7 +27,7 @@ import av
 import numpy as np
 from faster_whisper import WhisperModel
 
-from silence import no_speech
+from silence import no_speech, unloop
 
 MODEL = os.environ.get("STT_MODEL", "mobiuslabsgmbh/faster-whisper-large-v3-turbo")
 HOST = os.environ.get("STT_HOST", "127.0.0.1")
@@ -129,14 +129,14 @@ class Handler(BaseHTTPRequestHandler):
             duration = len(samples) / 16000
             if english_by_liquid and language == "en":
                 try:
-                    text = liquid_english(samples)
+                    text = unloop(liquid_english(samples))
                     print(f"transcribed {duration:.1f}s (en, liquid) in {time.monotonic() - started:.1f}s", file=sys.stderr, flush=True)
                     return self.reply(200, {"text": text, "language": "en", "duration": round(duration, 2), "engine": "liquid"})
                 except Exception as error:  # Liquid down or confused: Whisper writes it
                     print(f"liquid failed ({error}); whisper instead", file=sys.stderr, flush=True)
             with lock:
                 segments, info = model.transcribe(samples, language=language, vad_filter=True, beam_size=5, hotwords=hotwords)
-                text = " ".join(s.text.strip() for s in segments).strip()
+                text = unloop(" ".join(s.text.strip() for s in segments).strip())
                 if no_speech(text):
                     text = ""
         except Exception as error:  # undecodable audio and the like: the caller sends the voice message without text

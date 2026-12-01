@@ -35,3 +35,19 @@ def no_speech(text: str) -> bool:
         return False
     run = _REPEATED.search(plain)
     return run is not None and len(run.group(0)) >= 0.6 * len(plain)
+
+
+def unloop(text: str) -> str:
+    """One copy of a word or short phrase said three or more times in a row: Whisper's loop (Can #20953: one "codex"
+    came out as eleven, and the same audio transcribes right on a second try). Twice in a row stays."""
+    parts = re.split(r"(?<=[,.])\s+", text)
+    norm = [re.sub(r"\W", "", p).lower() for p in parts]
+    out: list[str] = []
+    i = 0
+    while i < len(parts):
+        j = i
+        while j + 1 < len(parts) and norm[j + 1] == norm[i] and norm[i]:
+            j += 1
+        out.extend([parts[j]] if j - i >= 2 else parts[i : j + 1])
+        i = j + 1
+    return " ".join(out)
