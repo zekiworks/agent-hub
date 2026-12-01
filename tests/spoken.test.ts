@@ -74,3 +74,10 @@ test("a name said alone at the start mentions even a letter or two off (Ümit #2
   expect(spokenMentions("Codets.", names)).toBe("Codets.");
   expect(spokenMentions("Status. All good.", [...names, { id: "status" }])).toBe("Status. All good.");
 });
+
+test("a long first part of an agent's id is its name when no other has it (Ümit #20932)", () => {
+  const more = [...names, { id: "antigravity-benchmark" }, { id: "personal-assistant" }, { id: "agbench-workspace" }];
+  expect(spokenMentions("anti-gravity is it working?", more)).toBe("@antigravity-benchmark is it working?");
+  expect(spokenMentions("Personal, is it working?", more)).toBe("Personal, is it working?");
+  expect(spokenMentions("Message is it working?", more)).toBe("Message is it working?");
+});

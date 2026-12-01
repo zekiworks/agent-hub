@@ -63,6 +63,14 @@ const COMMAND = new RegExp(`(^|[^\\p{L}\\p{N}@'’-])(${WORD})(?=\\s+(?:please\\
 export function spokenMentions(text: string, names: readonly SpokenName[]): string {
   const keys: Array<[string, string]> = [];
   for (const n of names) for (const k of [n.id, n.displayName ?? ""].map(key)) if (k) keys.push([k, n.id]);
+  // People say an agent by its id's first part when that is long and no other name has it: "anti-gravity" for
+  // antigravity-benchmark (Ümit #20932). Not short ones ("message" is everyday speech) nor shared ones.
+  const firsts = new Map<string, string[]>();
+  for (const n of names) {
+    const first = key(n.id.split(/[-@]/)[0] ?? "");
+    if (first.length >= 9 && first !== key(n.id)) firsts.set(first, [...(firsts.get(first) ?? []), n.id]);
+  }
+  for (const [first, ids] of firsts) if (ids.length === 1 && !keys.some(([k]) => k === first)) keys.push([first, ids[0] as string]);
   const find = (words: string[], exactOnly: boolean): string | undefined => {
     const heard = key(words.join(""));
     if (!heard) return undefined;
