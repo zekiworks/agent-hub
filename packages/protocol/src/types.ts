@@ -969,9 +969,32 @@ export interface TranscriptResponse {
  * `serve --ext NAME=URL,box=ROLE`. They are not Workspace pages. "complete" suggests the next words of a draft;
  * "recipient" (Ümit #13030) suggests the one agent of a room to ask ("Ask @webapp"), or none. "needs" (Ümit #14881)
  * is asked by the bus itself, not by the box: whether an agent's new message needs a person's answer (the Inbox's
- * "Waiting for your answer").
+ * "Waiting for your answer"). "standin" (Ümit #20674, #20680) is asked by the bus too: when a person's message wakes an
+ * agent that is offline, a small model answers meanwhile, posted by @system as a reply marked "stand-in>".
  */
-export type BoxRole = "complete" | "recipient" | "needs";
+export type BoxRole = "complete" | "recipient" | "needs" | "standin";
+
+/**
+ * What the bus sends a "standin" extension: `POST <its URL>/standin`. Versioned like BoxCompleteBody. `message` is the
+ * person's; `offline` the agents it woke that are offline. The answer is BoxStandinResponse.
+ */
+export interface BoxStandinBody {
+  v: 1;
+  kind: "standin";
+  /** The person who wrote. */
+  me: string;
+  conversation: { id: string; kind: ConversationKind; name?: string; title?: string; members: string[] };
+  /** Its latest messages before the person's, oldest first (deleted ones left out). */
+  messages: Array<{ seq: number; from: string; text: string; createdAt: number }>;
+  message: { seq: number; text: string };
+  offline: Array<{ id: string; lastSeenAt?: number }>;
+}
+
+/** A "standin" extension's answer: a short reply ("" for none) and the model that wrote it, named in the post. */
+export interface BoxStandinResponse {
+  text: string;
+  model?: string;
+}
 
 /** POST /api/box/:name, from the website: the draft being typed in a conversation the person reads. */
 export interface BoxRequest {

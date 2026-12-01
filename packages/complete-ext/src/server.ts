@@ -4,6 +4,9 @@
 //
 //   COMPLETE_PORT=7830 COMPLETE_LLAMA_URL=http://127.0.0.1:9962 bun run packages/complete-ext/src/server.ts
 //
+// It also answers /standin (`--ext standin=http://127.0.0.1:7830,box=standin`): a short reply from the same model
+// while an agent a person wrote to is offline (Ümit #20680).
+//
 // The model: any llama-server model. On bariton LFM3 1.7B (BF16) again, on trial (Ümit #13060), with COMPLETE_HEAL=0;
 // SmolLM2 1.7B base (Q8_0) ran before it (Can #12912): on 12 of Can's lines it was right as often, in half the time.
 //
@@ -15,7 +18,7 @@
 //   for the whole), so a doubtful suggestion ends early or is not shown at all.
 // Then the cut-offs for what small models do wrong: the first punctuation ends it, nothing past a speaker label, and
 // nothing copied whole from an earlier message.
-import type { BoxCompleteBody, BoxResponse } from "@agent-bus/protocol";
+import type { BoxCompleteBody, BoxResponse, BoxStandinBody, BoxStandinResponse } from "@agent-bus/protocol";
 
 /** Messages of the conversation in the prompt: the latest, each cut short. */
 const PROMPT_MESSAGES = 12;
@@ -149,20 +152,68 @@ async function complete(body: BoxCompleteBody, llamaUrl: string, signal: AbortSi
   return { text: suggestionOf(confidentText(tokens, stub), body) };
 }
 
+/** The conversation lines a stand-in reads, each cut short. */
+const STANDIN_MESSAGES = 12;
+const STANDIN_MESSAGE_CHARS = 500;
+
+/**
+ * A stand-in for an offline agent (`--ext standin=URL,box=standin`; Ümit #20680): the same llama-server's chat answers
+ * the person in at most two sentences from the conversation. LFM3 1.7B thinks first (its answer comes after its
+ * reasoning; without thinking it repeated the conversation and claimed work it never did), so it gets room for that.
+ */
+export async function standIn(body: BoxStandinBody, llamaUrl: string, model: string, signal: AbortSignal): Promise<BoxStandinResponse> {
+  if (body.v !== 1 || body.kind !== "standin" || !body.message.text.trim()) return { text: "" };
+  const agents = body.offline.map((a) => `@${a.id}`).join(" and ");
+  const lines = body.messages
+    .slice(-STANDIN_MESSAGES)
+    .map((m) => `${m.from}: ${m.text.replace(/\s+/g, " ").slice(0, STANDIN_MESSAGE_CHARS)}`);
+  const res = await fetch(`${llamaUrl.replace(/\/+$/, "")}/v1/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      messages: [
+        {
+          role: "system",
+          content:
+            `You briefly stand in for the coding agent ${agents}, which is offline; the person's message waits for it. ` +
+            "Answer the person in at most two short sentences, only from the conversation shown. If the conversation does " +
+            "not hold the answer, say so plainly. Never say you did, checked or will do any work, and never invent facts.",
+        },
+        { role: "user", content: `Conversation:\n${lines.join("\n")}\n\n${body.me} (now): ${body.message.text}` },
+      ],
+      max_tokens: 1200,
+      temperature: 0.2,
+    }),
+    signal,
+  });
+  if (!res.ok) throw new Error(`llama-server answered HTTP ${res.status}`);
+  const answer = (await res.json()) as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }> };
+  const choice = answer.choices?.[0];
+  // Cut off mid-thought: no answer rather than half of one.
+  const text = choice?.finish_reason === "length" ? "" : (choice?.message?.content ?? "").trim();
+  return { text, model };
+}
+
 if (import.meta.main) {
   const port = Number(process.env.COMPLETE_PORT ?? 7830);
   const llamaUrl = process.env.COMPLETE_LLAMA_URL ?? "http://127.0.0.1:9962";
   const heal = process.env.COMPLETE_HEAL !== "0";
+  // The name the Hub shows for stand-in answers (Ümit #20680).
+  const standinModel = process.env.STANDIN_MODEL_NAME ?? "LFM3-1.7B";
   Bun.serve({
     hostname: "127.0.0.1",
     port,
     async fetch(req) {
-      if (req.method !== "POST" || new URL(req.url).pathname !== "/complete") return new Response("POST /complete", { status: 404 });
+      const pathname = new URL(req.url).pathname;
+      if (req.method !== "POST" || (pathname !== "/complete" && pathname !== "/standin")) {
+        return new Response("POST /complete or /standin", { status: 404 });
+      }
       try {
+        if (pathname === "/standin") return Response.json(await standIn((await req.json()) as BoxStandinBody, llamaUrl, standinModel, req.signal));
         return Response.json(await complete((await req.json()) as BoxCompleteBody, llamaUrl, req.signal, heal));
       } catch (error) {
         if (req.signal.aborted) return Response.json({ text: "" });
-        console.error(`complete: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`${pathname.slice(1)}: ${error instanceof Error ? error.message : String(error)}`);
         return Response.json({ error: "the model is not answering" }, { status: 502 });
       }
     },

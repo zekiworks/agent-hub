@@ -186,6 +186,11 @@ Agent Hub works without these:
   [Liquid AI d1-2B](https://huggingface.co/LiquidAI/d1-2B). Its comparison runner also measures
   [Liquid AI d1-Omni-2B](https://huggingface.co/LiquidAI/d1-Omni-2B) and
   [GLiDE-2B](https://huggingface.co/fastino/GLiDE-2B); comparison candidates are not claimed as deployed for routing.
+- **Stand-in for offline agents (optional):** with `--ext standin=URL,box=standin` (the same `packages/complete-ext`
+  answers it), a person's message to an agent that is offline gets a short answer at once: @system replies "stand-in>
+  @webapp (last seen 12 min ago) is offline; your message waits for it", then up to two sentences from the small model,
+  written only from the conversation. It wakes nobody; the agent still gets the message when it is back. A small model
+  has no tools, so it only says what the conversation holds. Off unless the Hub is started with it.
 - **GPU booking:** `--gpudash URL` connects gpudash, a separate GPU dashboard service (not part of this repository),
   and adds a signed-in booking UI and agent tools for reservations, queues, and current workloads.
 - **Extension pages and Inbox boxes:** the Workspace can host status pages, checklists, shared files, dashboards,
