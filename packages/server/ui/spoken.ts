@@ -39,11 +39,19 @@ const MENTION = new RegExp(`\\b(mention(?:ed|s|ing)?|at)[\\s,:;.]+(${WORD}(?:\\s
 // review this" (Ümit #20662, #20715, #20719): at the start, after a sentence's end or after a comma, an exact Hub name
 // followed by a comma or colon. A list stays as said: the next word may not be "and"/"or", nor a Hub name that goes on
 // with a comma, "and" or "or" ("webapp, docs, and codex"); "Astra, bench is offline" still mentions astra (Astra and
-// Neon review R13). So do "codex should check this" and "tell jack, …".
+// Neon review R13). "tell jack, …" stays as said.
 const LEADING = new RegExp(
   `(^\\s*|[.!?,;]\\s+)(${WORD}(?:\\s+${WORD}){0,2})(?=\\s*[,:]\\s*(?:(${WORD})(\\s*,|\\s+(?:and|or)\\b)?)?)`,
   "giu",
 );
+// The message's very first words, an exact Hub name with no comma after it (Can #20908: "message-bus trying it as the
+// first word"; speech-to-text often drops the comma).
+const FIRST = new RegExp(`^(\\s*)(${WORD}(?:\\s+${WORD}){0,2})(?=\\s)`, "u");
+const EVERYDAY = new Set(["status", "system", "task", "all"]);
+// Addressed at the end, "… without saying it before, message-bus?" (Can #20906): after a comma, an exact Hub name that
+// ends the sentence. The word before the comma may not be a Hub name, so a list ending a sentence ("we saw codex,
+// umit.") stays as said.
+const TRAILING = new RegExp(`(\\S)(,\\s+)(${WORD}(?:\\s+${WORD}){0,2})(?=\\s*[.!?]+(?:\\s|$)|\\s*$)`, "gu");
 // Anywhere, without punctuation: an exact Hub name right before "review" or "check" ("… and then codex review this";
 // Ümit #20719, Codex #20725).
 const COMMAND = new RegExp(`(^|[^\\p{L}\\p{N}@'’-])(${WORD})(?=\\s+(?:please\\s+)?(?:review|check)\\b)`, "giu");
@@ -78,7 +86,26 @@ export function spokenMentions(text: string, names: readonly SpokenName[]): stri
       return id && !list ? `${start}@${id}` : whole;
     },
   );
-  text = addressed.replace(COMMAND, (whole, start: string, said: string) => {
+  const opened = /^\s*@/.test(addressed)
+    ? addressed
+    : addressed.replace(FIRST, (whole, start: string, said: string) => {
+        // The longest run of first words that is a Hub name ("ml train" before "ml").
+        const words = said.split(/\s+/);
+        for (let n = words.length; n >= 1; n--) {
+          const id = find(words.slice(0, n), true);
+          // Hub names that are everyday words open many sentences ("Status: …", "Task done"): not these.
+          if (id && !EVERYDAY.has(id)) return `${start}@${id}${said.slice(words.slice(0, n).join(" ").length)}`;
+        }
+        return whole;
+      });
+  const ended = opened.replace(TRAILING, (whole, last: string, comma: string, said: string, offset: number, all: string) => {
+    const before = /([\p{L}\p{N}'’-]+)$/u.exec(all.slice(0, offset) + last)?.[1] ?? "";
+    const id = find(said.split(/\s+/), true);
+    // After "mention," the mention rule below takes it, with the trigger word.
+    const trigger = /^(mention(ed|s|ing)?|at)$/i.test(before);
+    return id && !trigger && !find([before], true) ? `${last}${comma}@${id}` : whole;
+  });
+  text = ended.replace(COMMAND, (whole, start: string, said: string) => {
     const id = find([said], true);
     return id ? `${start}@${id}` : whole;
   });

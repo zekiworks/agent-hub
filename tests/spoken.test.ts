@@ -22,9 +22,22 @@ test("what speech-to-text made of Can's test recordings still mentions (Can #192
   expect(spokenMentions("This is it, test for mentioning codex.", names)).toBe("This is it, test for @codex.");
 });
 
+test("a name after a comma that ends the sentence mentions; a list ending a sentence does not (Can #20906)", () => {
+  expect(spokenMentions("Will this create a mention, like, without saying that before, message bus?", names)).toBe(
+    "Will this create a mention, like, without saying that before, @message-bus?"
+  );
+  expect(spokenMentions("Can you check the numbers, codex.", names)).toBe("Can you check the numbers, @codex.");
+  expect(spokenMentions("We saw codex, umit.", names)).toBe("We saw codex, umit.");
+  expect(spokenMentions("Thanks, umit", names)).toBe("Thanks, @umit");
+});
+
 test("'mention' before anything that is not a Hub name is left as said", () => {
   expect(spokenMentions("I want to mention the numbers later", names)).toBe("I want to mention the numbers later");
-  expect(spokenMentions("codex should check this", names)).toBe("codex should check this");
+  // Can #20908: a Hub name as the very first word mentions, comma or not.
+  expect(spokenMentions("codex should check this", names)).toBe("@codex should check this");
+  expect(spokenMentions("message bus trying it as the first word", names)).toBe("@message-bus trying it as the first word");
+  expect(spokenMentions("Ml train is done?", names)).toBe("@ml-train is done?");
+  expect(spokenMentions("Status is fine", [...names, { id: "status" }])).toBe("Status is fine");
 });
 
 test("'at NAME' at a sentence's start, or an opening 'NAME,', also mentions (Ümit #20662: 'mention' is heard as 'mansion')", () => {
