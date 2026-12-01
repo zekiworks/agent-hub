@@ -15,6 +15,10 @@ The file: one JSON object per line, {seq, sha256, text, cleaner, prompt}. sha256
 message no longer matches its old correction; cleaner and prompt name the pass, so a later one is told apart (#21140).
 
   python spelling.py build --db DATA_DIR/message-bus.sqlite --proposals DIR --cleaner opus-5.5 --prompt v1 --out FILE
+  python spelling.py hand --db DATA_DIR/message-bus.sqlite --answers answers.jsonl --out FILE
+
+hand: people's own answers ({seq, text, by} per line, the last per message counting) as a corrections file for
+eval.ts, every answer kept (it is the person's own spelling; "no typos" stays the original), cleaner "hand".
 """
 
 import argparse
@@ -122,6 +126,23 @@ def load(path: str | None) -> dict[int, tuple[str, str]]:
     return found
 
 
+def hand(args) -> None:
+    db = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
+    latest: dict[int, dict] = {}
+    for line in open(args.answers):
+        if line.strip():
+            a = json.loads(line)
+            latest[int(a["seq"])] = a
+    with open(args.out, "w") as out:
+        for seq, a in sorted(latest.items()):
+            row = db.execute("SELECT text FROM messages WHERE seq = ?", (seq,)).fetchone()
+            if row:
+                out.write(json.dumps({"seq": seq, "sha256": sha(row[0]), "text": a["text"], "cleaner": "hand",
+                                      "prompt": a.get("by", "")}, ensure_ascii=False) + "\n")
+    print(json.dumps({"answers": len(latest), "corrected": sum(1 for a in latest.values()
+          if db.execute("SELECT text FROM messages WHERE seq = ?", (a["seq"],)).fetchone()[0] != a["text"])}))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -131,4 +152,9 @@ if __name__ == "__main__":
     b.add_argument("--cleaner", required=True)
     b.add_argument("--prompt", required=True)
     b.add_argument("--out", required=True)
-    build(parser.parse_args())
+    h = sub.add_parser("hand")
+    h.add_argument("--db", required=True)
+    h.add_argument("--answers", required=True)
+    h.add_argument("--out", required=True)
+    args = parser.parse_args()
+    (build if args.cmd == "build" else hand)(args)
