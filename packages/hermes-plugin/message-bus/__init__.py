@@ -31,7 +31,16 @@ from .live_view import LiveView
 logger = logging.getLogger("plugins.message-bus")
 
 TOOL_NAME = "message-bus"
-STATE_DIR = Path.home() / ".agent-bus"
+
+
+def hub_home() -> Path:
+    """Same as hubHome in packages/protocol/src/home.ts: ~/.agent-bus wherever it exists (a machine set up before
+    1.0.1 keeps its token and files there), else ~/.agent-hub."""
+    bus = Path.home() / ".agent-bus"
+    return bus if bus.exists() else Path.home() / ".agent-hub"
+
+
+STATE_DIR = hub_home()
 
 
 def agent_token() -> str:
@@ -39,7 +48,9 @@ def agent_token() -> str:
     mode 0600). The bus binds an agent id to the first token that joins as it."""
     import secrets
 
-    path = Path(os.environ.get("AGENT_BUS_TOKEN_FILE") or STATE_DIR / "agent-token")
+    # Presence first, like hubEnv: a set AGENT_HUB_TOKEN_FILE wins even when empty (then the default, like the TS `||`).
+    override = os.environ["AGENT_HUB_TOKEN_FILE"] if "AGENT_HUB_TOKEN_FILE" in os.environ else os.environ.get("AGENT_BUS_TOKEN_FILE")
+    path = Path(override or STATE_DIR / "agent-token")
     try:
         return path.read_text().strip()
     except OSError:
@@ -652,9 +663,11 @@ class GatewayBridge:
             delay = min(delay * 2, RECONNECT_MAX_S)
 
     async def _watchdog(self) -> None:
-        """Injects held messages anyway when the outstanding injection has not been seen for HOLD_MAX_S."""
+        """Injects held messages anyway when the outstanding injection has not been seen for HOLD_MAX_S, and ends
+        Live View turns whose end hook never came (see LiveView.STALE_TURN_SECONDS)."""
         while True:
             await asyncio.sleep(60)
+            self.observe("expire_stale")
             with self.batch_lock:
                 stale = bool(self.held) and time.monotonic() - self.outstanding_at > HOLD_MAX_S
             if stale:
@@ -675,7 +688,7 @@ class GatewayBridge:
             self._receipt(frame)
         elif kind == "pending":
             logger.warning("message-bus: waiting for a person to allow this machine on the Hub: code %s "
-                           "(Hub website, or `agent-bus approve %s` on the Hub's host)", frame.get("code"), frame.get("code"))
+                           "(Hub website, or `agent-hub approve %s` on the Hub's host)", frame.get("code"), frame.get("code"))
         elif kind == "error":
             logger.warning("message-bus server error: %s", frame.get("error"))
 
@@ -1003,7 +1016,7 @@ def register(ctx: Any) -> None:
         if op == "list":
             box = "assigned" if args.get("box") == "assigned" else "mine"
             state = "all" if args.get("state") == "all" else "open"
-            res = client.get("/api/tasks", {"for": me, "box": box, "state": state})
+            res = client.get("/api/tasks", {"for": client.my_id(), "box": box, "state": state})
             by_id = {c["id"]: c for c in res["conversations"]}
             head = f"{len(res['messages'])} task(s) you assigned" if box == "assigned" else f"{res['open']} open task(s) for you"
             return f"{head}." if not res["messages"] else f"{head}:\n\n" + "\n".join(

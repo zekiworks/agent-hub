@@ -13,6 +13,10 @@ class LiveView:
     STATUS_SECONDS = .25
     FLUSH_SECONDS = .3
     KEEP = 60
+    # A turn with no hook event and no running tool for this long is taken as ended: Hermes does not always fire
+    # on_session_end, and the agent then showed busy for hours (zeki 03:30–08:30, personal-assistant #20459).
+    # Model calls stream deltas or end well within it; a running tool keeps its turn regardless.
+    STALE_TURN_SECONDS = 30 * 60
     MAX_TEXT = 20000
 
     def __init__(self) -> None:
@@ -27,6 +31,8 @@ class LiveView:
         self._entries: OrderedDict[str, dict] = OrderedDict()
         self._changed: set[str] = set()
         self._turns: set[tuple[str, str]] = set()
+        self._heard: dict[tuple[str, str], float] = {}  # turn → monotonic time of its latest hook event
+        self._clock = time.monotonic
         self._tools: OrderedDict[str, dict] = OrderedDict()
         self._assistant_by_turn: dict[tuple[str, str], str] = {}
         self._activity: dict[tuple[str, str], str] = {}
@@ -98,6 +104,9 @@ class LiveView:
         except Exception:
             pass  # observational failure never drops or retries message deliveries
 
+    def _touch(self, scope) -> None:
+        self._heard[scope] = self._clock()
+
     def pre_llm_call(self, session_id='', turn_id='', parent_session_id='', **kwargs: Any) -> None:
         if parent_session_id:
             return
@@ -105,6 +114,7 @@ class LiveView:
             if not self._turns:
                 self._since = self._now()
             self._turns.add((session_id, turn_id))
+            self._touch((session_id, turn_id))
             self._schedule_status()
             text = self._text(kwargs.get('user_message'))
             if text.strip():
@@ -112,23 +122,35 @@ class LiveView:
 
     def on_session_end(self, session_id='', turn_id='', **kwargs: Any) -> None:
         with self._lock:
-            key = (session_id, turn_id)
-            if key not in self._turns:
-                return
-            self._turns.remove(key)
-            assistant = self._entries.get(self._assistant_by_turn.pop(key, ''), {})
-            if assistant and not assistant.get('done'):
-                self._upsert({**assistant, 'done': True})
-            self._activity.pop(key, None)
-            for call, tool in list(self._tools.items()):
-                if tool['scope'] == key:
-                    self._tools.pop(call)
-                    entry = self._entries.get(call)
-                    if entry:
-                        self._upsert({**entry, 'state': 'error', 'output': entry['output'] or 'Turn ended before tool completion was observed.'})
-            if not self._turns:
-                self._since = self._now()
-            self._schedule_status()
+            self._end((session_id, turn_id))
+
+    def expire_stale(self) -> None:
+        """Ends turns silent for STALE_TURN_SECONDS with no tool running (their end hook never came)."""
+        with self._lock:
+            now = self._clock()
+            running = {tool['scope'] for tool in self._tools.values()}
+            for key in list(self._turns):
+                if key not in running and now - self._heard.get(key, now) > self.STALE_TURN_SECONDS:
+                    self._end(key, 'Turn ended without a word from Hermes; no tool completion was observed.')
+
+    def _end(self, key, unfinished='Turn ended before tool completion was observed.') -> None:
+        if key not in self._turns:
+            return
+        self._turns.remove(key)
+        self._heard.pop(key, None)
+        assistant = self._entries.get(self._assistant_by_turn.pop(key, ''), {})
+        if assistant and not assistant.get('done'):
+            self._upsert({**assistant, 'done': True})
+        self._activity.pop(key, None)
+        for call, tool in list(self._tools.items()):
+            if tool['scope'] == key:
+                self._tools.pop(call)
+                entry = self._entries.get(call)
+                if entry:
+                    self._upsert({**entry, 'state': 'error', 'output': entry['output'] or unfinished})
+        if not self._turns:
+            self._since = self._now()
+        self._schedule_status()
 
     @classmethod
     def _text(cls, value, limit=MAX_TEXT) -> str:
@@ -195,6 +217,7 @@ class LiveView:
         with self._lock:
             if (session_id, turn_id) not in self._turns:
                 return
+            self._touch((session_id, turn_id))
             key = self._id('a', session_id, turn_id, iteration)
             old = self._entries.get(key, {})
             if old.get('done'):
@@ -207,6 +230,7 @@ class LiveView:
         with self._lock:
             if (session_id, turn_id) not in self._turns:
                 return
+            self._touch((session_id, turn_id))
             key = self._id('a', session_id, turn_id, iteration)
             old = self._entries.get(key, {})
             text = self._text(final_text) or old.get('text', '')
@@ -220,6 +244,7 @@ class LiveView:
             scope = (session_id, turn_id)
             if scope not in self._turns:
                 return
+            self._touch(scope)
             key = self._assistant_by_turn.get(scope, self._id('a', session_id, turn_id, 'final'))
             old = self._entries.get(key, {})
             text = self._text(assistant_response) or old.get('text', '')
@@ -237,6 +262,7 @@ class LiveView:
             scope = (session_id, turn_id)
             if scope not in self._turns:
                 return
+            self._touch(scope)
             text = self._text(text)
             old = self._entries.get(self._assistant_by_turn.get(scope, ''), {})
             if not text or old.get('text') == text:
@@ -261,6 +287,7 @@ class LiveView:
             scope = (session_id, turn_id)
             if scope not in self._turns or not tool_call_id:
                 return
+            self._touch(scope)
             key = self._id('tool', session_id, turn_id, tool_call_id)
             at = self._now()
             intent = ''
@@ -283,6 +310,8 @@ class LiveView:
         with self._lock:
             key = self._id('tool', session_id, turn_id, tool_call_id)
             self._tools.pop(key, None)
+            if (session_id, turn_id) in self._turns:
+                self._touch((session_id, turn_id))
             entry = self._entries.get(key)
             if entry is None:
                 self._schedule_status()

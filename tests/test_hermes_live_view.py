@@ -159,6 +159,28 @@ class LiveViewTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(.32)
         self.assertEqual(self.ws.frames[-1]['status']['state'], 'idle')
 
+    async def test_turn_without_end_hook_expires_unless_a_tool_runs(self):
+        # personal-assistant #20459: Hermes skipped on_session_end and zeki showed busy for five hours.
+        view = self.bridge.live_view
+        clock = [1000.0]
+        view._clock = lambda: clock[0]
+        view.pre_llm_call(session_id='s', turn_id='lost', user_message='one')
+        view.pre_llm_call(session_id='s', turn_id='tool', user_message='two')
+        view.pre_tool_call(session_id='s', turn_id='tool', tool_call_id='c', tool_name='terminal', args={'command': 'sleep 7200'})
+        clock[0] += view.STALE_TURN_SECONDS - 1
+        view.expire_stale()
+        self.assertEqual(view._turns, {('s', 'lost'), ('s', 'tool')})
+        clock[0] += 2
+        view.expire_stale()
+        self.assertEqual(view._turns, {('s', 'tool')}, 'the silent turn ends; the one with a running tool stays')
+        await asyncio.sleep(.32)
+        self.assertEqual(self.ws.frames[-1]['status']['state'], 'busy')
+        view.post_tool_call(session_id='s', turn_id='tool', tool_call_id='c', result='ok')
+        clock[0] += view.STALE_TURN_SECONDS + 1
+        view.expire_stale()
+        await asyncio.sleep(.32)
+        self.assertEqual(self.ws.frames[-1]['status']['state'], 'idle')
+
     async def test_real_plugin_registers_observers_and_handles_watch(self):
         ctx = Context()
         captured = []
