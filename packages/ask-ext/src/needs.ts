@@ -128,6 +128,8 @@ export function needsProbability(answer: unknown): number | undefined {
 /** A model the box asks: its short name in the answer and its System One server. */
 export interface NeedsModel {
   name: string;
+  /** Its name for people (the settings and the Inbox's cards). */
+  label?: string;
   url: string;
 }
 

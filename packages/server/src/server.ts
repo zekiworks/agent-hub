@@ -414,6 +414,10 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       const person = viewer.kind === "human" ? viewer.id : undefined;
       return json(await postAttention(ctx, req, person, path.join(dataDir, "attention.jsonl"), path.join(dataDir, "attention-people.txt")));
     }
+    if (method === "GET" && pathname === "/api/needs/models") {
+      if (viewer.kind !== "human") throw new HttpError(403, "Only a signed-in person chooses their Inbox's decision models");
+      return json(needs ? await needs.models() : { models: [] });
+    }
     if (pathname === "/api/needs" || pathname === "/api/needs/dismiss") {
       if (!needs) throw new HttpError(404, "No needs box extension on this bus (--ext NAME=URL,box=needs)");
       if (viewer.kind !== "human") throw new HttpError(403, "Only a signed-in person reads their own Waiting for your answer");

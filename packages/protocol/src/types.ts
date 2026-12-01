@@ -31,6 +31,11 @@ export interface AgentSettings {
   voiceLanguage?: "en" | "tr" | "auto";
   /** People: whether decision models judge their Inbox messages and offer usefulness feedback. Absent means on. */
   needsInbox?: boolean;
+  /**
+   * People: the decision models that judge their Inbox, by the needs extension's names ("d1", "glide", "omni"; Ümit
+   * #20878). Absent: the extension's default (d1 and glide).
+   */
+  needsModels?: string[];
 }
 
 export const DEFAULT_AGENT_SETTINGS: AgentSettings = { all: "quiet" };
@@ -1136,6 +1141,13 @@ export interface BoxNeedsBody {
   messages: Array<{ seq: number; from: string; fromKind: ParticipantKind; text: string; createdAt: number }>;
   /** The message to judge; `task` when it is a task or approval for `person`. */
   message: { seq: number; from: string; fromKind: ParticipantKind; text: string; createdAt: number; task?: TaskType };
+  /** The models `person` chose (AgentSettings.needsModels); absent: the extension's default. */
+  models?: string[];
+}
+
+/** GET /api/needs/models: the decision models the needs extension offers, by name, and whether each answers now. */
+export interface NeedsModelsResponse {
+  models: Array<{ name: string; label: string; online: boolean }>;
 }
 
 /** One model's verdict on a BoxNeedsBody: needs the person (`p` at or above the cut-off), with its probability. */

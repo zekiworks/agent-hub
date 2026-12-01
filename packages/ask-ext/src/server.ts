@@ -22,6 +22,8 @@ export interface AskConfig {
   decideUrl: string;
   /** GLiDE-2B's System One server, asked beside d1 by /needs. */
   glideUrl: string;
+  /** d1-Omni-2B's System One server, offered to people who choose it (Ümit #20878); none when unset. */
+  omniUrl?: string;
   /** Below this probability of its choice, the model's agent is not offered. */
   minConfidence: number;
 }
@@ -29,9 +31,33 @@ export interface AskConfig {
 /** The models /needs asks, by the names their verdicts carry. */
 export function needsModels(config: AskConfig): NeedsModel[] {
   return [
-    { name: "d1", url: config.decideUrl },
-    { name: "glide", url: config.glideUrl },
+    { name: "d1", label: "d1-2B", url: config.decideUrl },
+    { name: "glide", label: "GLiDE-2B", url: config.glideUrl },
+    ...(config.omniUrl ? [{ name: "omni", label: "d1-Omni-2B", url: config.omniUrl }] : []),
   ];
+}
+
+/** Asked when a person has not chosen (the Inbox's models before people could choose). */
+const DEFAULT_NEEDS_MODELS = ["d1", "glide"];
+
+/** The models /needs asks for one body: the person's choice among the offered ones, else the default. */
+export function modelsFor(models: NeedsModel[], chosen: unknown): NeedsModel[] {
+  const names = Array.isArray(chosen) && chosen.length > 0 ? chosen : DEFAULT_NEEDS_MODELS;
+  const picked = models.filter((m) => names.includes(m.name));
+  return picked.length > 0 ? picked : models.filter((m) => DEFAULT_NEEDS_MODELS.includes(m.name));
+}
+
+/** GET /needs/models: the offered models by name and label, and whether each answers now (its /health). */
+async function offered(models: NeedsModel[]): Promise<Response> {
+  const online = await Promise.all(
+    models.map((m) =>
+      fetch(`${m.url.replace(/\/+$/, "")}/health`, { signal: AbortSignal.timeout(1500) }).then(
+        (r) => r.ok,
+        () => false
+      )
+    )
+  );
+  return Response.json({ models: models.map((m, i) => ({ name: m.name, label: m.label, online: online[i] })) });
 }
 
 /** The body's shape as far as this extension reads it (the bus sends the full BoxRecipientBody). */
@@ -96,7 +122,7 @@ export async function handleNeeds(req: Request, models: NeedsModel[]): Promise<R
     return Response.json({ error: "the body is not JSON" }, { status: 400 });
   }
   if (!isNeedsBody(body)) return Response.json({ error: "not a needs body (v 1, kind needs)" }, { status: 400 });
-  const answer = await needsVerdicts(body, models, req.signal);
+  const answer = await needsVerdicts(body, modelsFor(models, body.models), req.signal);
   for (const [model, verdict] of Object.entries(answer.verdicts)) {
     if ("error" in verdict) console.error(`needs: ${model} on #${body.message.seq}: ${verdict.error}`);
   }
@@ -108,6 +134,7 @@ if (import.meta.main) {
   const config: AskConfig = {
     decideUrl: process.env.ASK_DECIDE_URL ?? "http://127.0.0.1:9963",
     glideUrl: process.env.ASK_GLIDE_URL ?? "http://127.0.0.1:9966",
+    ...(process.env.ASK_OMNI_URL ? { omniUrl: process.env.ASK_OMNI_URL } : {}),
     minConfidence: Number(process.env.ASK_MIN_CONFIDENCE ?? 0.5),
   };
   const models = needsModels(config);
@@ -123,6 +150,7 @@ if (import.meta.main) {
       }
       if (req.method === "POST" && path === "/recipient") return handleRecipient(req, config);
       if (req.method === "POST" && path === "/needs") return handleNeeds(req, models);
+      if (req.method === "GET" && path === "/needs/models") return offered(models);
       return new Response("POST /recipient, POST /needs, GET /health", { status: 404 });
     },
   });

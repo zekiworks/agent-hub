@@ -30,7 +30,7 @@ let waiting: NeedsResponse | undefined;
 
 const LABEL: Record<Task["type"], string> = { task: "Task", approval: "Approval" };
 /** The models' names on the cards, by the short names their verdicts carry. */
-const MODEL_NAMES: Record<string, string> = { d1: "d1-2B", glide: "GLiDE-2B" };
+const MODEL_NAMES: Record<string, string> = { d1: "d1-2B", glide: "GLiDE-2B", omni: "d1-Omni-2B" };
 
 /** " in webapp-codex" on a card's head: "in" and the name stay together and hyphens do not break, so the name is never
  * split or left without its "in"; a long title still wraps at its own spaces (demo review D6, D7). */

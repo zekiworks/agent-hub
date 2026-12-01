@@ -9,7 +9,7 @@
 // costs only its verdicts.
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { mentionedIds, type BoxNeedsBody, type Conversation, type Message, type NeedsResponse } from "@agent-bus/protocol";
+import { mentionedIds, type BoxNeedsBody, type Conversation, type Message, type NeedsResponse, type NeedsModelsResponse } from "@agent-bus/protocol";
 import { listedPeople } from "./attention";
 import type { BoxExtension } from "./boxes";
 import type { BusContext } from "./context";
@@ -243,6 +243,7 @@ export class NeedsJudge {
       .filter((m) => m.deletedAt === undefined)
       .slice(-CONTEXT_MESSAGES);
     const task = message.task?.assignees.some((a) => a.id === person) ? message.task.type : undefined;
+    const chosen = this.ctx.db.getParticipant(person)?.settings.needsModels;
     return {
       v: 1,
       kind: "needs",
@@ -257,7 +258,16 @@ export class NeedsJudge {
       },
       messages: before.map((m) => ({ seq: m.seq, from: m.from, fromKind: m.fromKind, text: m.text, createdAt: m.createdAt })),
       message: { seq: message.seq, from: message.from, fromKind: message.fromKind, text: message.text, createdAt: message.createdAt, ...(task ? { task } : {}) },
+      ...(chosen ? { models: chosen } : {}),
     };
+  }
+
+  /** The decision models the extension offers (GET <URL>/needs/models), for a person to choose from (Ümit #20878). */
+  async models(): Promise<NeedsModelsResponse> {
+    const res = await fetch(`${this.box.url.replace(/\/+$/, "")}/needs/models`, { signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+    if (!res?.ok) return { models: [] };
+    const answer = (await res.json()) as Partial<NeedsModelsResponse>;
+    return { models: Array.isArray(answer.models) ? answer.models : [] };
   }
 
   private record(line: Record<string, unknown>): void {

@@ -1,7 +1,7 @@
 // The Settings dialog: a person's own settings. On the bus (POST /api/settings): who writes their English voice
 // messages as text. In this browser: whether the routing lines under messages show (#10096), and typing suggestions.
-import type { AgentSettings } from "@agent-bus/protocol";
-import { postJson } from "./api";
+import type { AgentSettings, NeedsModelsResponse } from "@agent-bus/protocol";
+import { api, postJson } from "./api";
 import { closeWindowButton } from "./dialogs";
 import { dom } from "./dom";
 import { errorText } from "./format";
@@ -101,9 +101,57 @@ function decisionModelsSetting(current: boolean | undefined): HTMLElement | stri
       "On: show ✓, ✓✓ or ✕ predictions and let me label selected and rejected messages. Labels are collected for a " +
         "reviewed fine-tuning run; they do not retrain the live models immediately."
     ),
+    modelChoice(),
     note
   );
   return section;
+}
+
+/**
+ * Which decision models judge my Inbox (Ümit #20878, #20898): one tick each for the models the needs extension offers
+ * (one that is not answering is shown offline and cannot be ticked); at least one stays ticked. Applies to messages
+ * judged from now on.
+ */
+function modelChoice(): HTMLElement {
+  const wrap = h("div", "needs-model-choice");
+  const note = h("p", "dialog-hint", "");
+  const chosen = new Set(state.participants.find((p) => p.id === state.me)?.settings.needsModels ?? ["d1", "glide"]);
+  void api<NeedsModelsResponse>("/api/needs/models")
+    .then(({ models }) => {
+      if (models.length === 0) return;
+      wrap.append(h("p", "dialog-hint", "Which models judge my messages:"));
+      for (const m of models) {
+        const tick = h("input");
+        tick.type = "checkbox";
+        tick.checked = chosen.has(m.name);
+        tick.disabled = !m.online && !tick.checked;
+        tick.addEventListener("change", async () => {
+          const next = new Set(chosen);
+          if (tick.checked) next.add(m.name);
+          else next.delete(m.name);
+          if (next.size === 0) {
+            tick.checked = true;
+            note.textContent = "Keep at least one model, or turn the decision models off above.";
+            return;
+          }
+          try {
+            await postJson("/api/settings", { from: state.me, key: "needsModels", value: [...next] });
+            chosen.clear();
+            for (const n of next) chosen.add(n);
+            note.textContent = "Saved: messages judged from now on use these.";
+          } catch (error) {
+            tick.checked = !tick.checked;
+            note.textContent = errorText(error);
+          }
+        });
+        const row = h("label", "settings-check");
+        row.append(tick, ` ${m.label}${m.online ? "" : " (offline)"}`);
+        wrap.append(row);
+      }
+      wrap.append(note);
+    })
+    .catch(() => undefined);
+  return wrap;
 }
 
 

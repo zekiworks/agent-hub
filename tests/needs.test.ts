@@ -270,3 +270,14 @@ test("a message one model could not judge (it was down) is asked again at the ne
   expect(asked.map((a) => a.message.text)).toEqual(["Shall I tag 2.3?", "Which tag name?", "Which tag name?"]);
   expect((await waitingFor(b, "carol")).items[0]!.verdicts).toEqual({ d1: { needs: false, p: 0.2 }, glide: { needs: true, p: 0.7 } });
 });
+
+test("a person chooses which decision models judge their Inbox; the box is told, and only listed names are taken (Ümit #20878)", async () => {
+  const b = start();
+  const id = await room(b);
+  expect((await postJson(b, "/api/settings", { from: "carol", key: "needsModels", value: ["omni", "d1"] })).status).toBe(200);
+  expect((await postJson(b, "/api/settings", { from: "carol", key: "needsModels", value: [] })).status).toBe(400);
+  expect((await postJson(b, "/api/settings", { from: "carol", key: "needsModels", value: ["Not A Name!"] })).status).toBe(400);
+  await send(b, { from: "webapp", conversationId: id, text: "Shall I ship it?" });
+  await until(() => asked.length > 0);
+  expect(asked.at(-1)?.models).toEqual(["omni", "d1"]);
+});
