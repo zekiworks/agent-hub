@@ -19,15 +19,24 @@ let modelB: Bun.Server<undefined>;
 let extension: { url: string; stop: () => Promise<void> };
 const sockets = new Map<string, WebSocket>();
 
-/** A stand-in decision model: REVIEW when the message mentions `word`, else NO. */
-function model(name: string, word: string): Bun.Server<undefined> {
+/**
+ * A stand-in model that wants a review when the message mentions `word`. "chat": it answers one word on
+ * /v1/chat/completions and 501 on /v1/systemone (as llama-server with a text model); "decision": it answers only the
+ * /v1/systemone choice (as d1-2B and GLiDE-2B, Can #20782).
+ */
+function model(name: string, word: string, kind: "chat" | "decision"): Bun.Server<undefined> {
   return Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     async fetch(req) {
-      const body = (await req.json()) as { messages: Array<{ role: string; content: string }> };
-      const text = body.messages.at(-1)?.content ?? "";
-      return Response.json({ model: `/models/${name}.gguf`, choices: [{ message: { content: text.toLowerCase().includes(word) ? "REVIEW" : "NO" } }] });
+      const decision = new URL(req.url).pathname === "/v1/systemone";
+      if (decision !== (kind === "decision")) return Response.json({ error: { code: 501 } }, { status: 501 });
+      const body = (await req.json()) as { messages?: Array<{ content: string }>; state?: { message: string } };
+      const wants = (body.state?.message ?? body.messages?.at(-1)?.content ?? "").toLowerCase().includes(word);
+      const reported = `/models/${name}.gguf`;
+      return decision
+        ? Response.json({ model: reported, answers: { review: { type: "choice", choice: wants ? "review" : "no" } } })
+        : Response.json({ model: reported, choices: [{ message: { content: wants ? "REVIEW" : "NO" } }] });
     },
   });
 }
@@ -58,8 +67,8 @@ async function startReviewExtension(dir: string): Promise<{ url: string; stop: (
 }
 
 beforeEach(async () => {
-  modelA = model("judge-a", "switch");
-  modelB = model("judge-b", "publish");
+  modelA = model("judge-a", "switch", "chat");
+  modelB = model("judge-b", "publish", "decision");
   dataDir = mkdtempSync(path.join(tmpdir(), "mb-review-test-"));
   reviewDir = mkdtempSync(path.join(tmpdir(), "mb-review-ext-"));
   extension = await startReviewExtension(reviewDir);

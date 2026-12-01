@@ -76,21 +76,58 @@ function modelName(reported: unknown, endpoint: string): string {
   return path.basename(reported.trim()).replace(/\.gguf$/i, "");
 }
 
+/**
+ * The same question for a decision model (d1-2B, GLiDE-2B: no text generation, Can #20782): a two-way choice on
+ * llama-server's /v1/systemone, the format packages/ask-ext asks them in.
+ */
+function choiceRequest(from: string, text: string): unknown {
+  return {
+    state: { message: `@${from}: ${text.slice(0, MAX_TEXT_CHARS)}` },
+    questions: {
+      review: {
+        type: "choice",
+        instructions: "Does this message in a team chat of people and coding agents need a review by another agent?",
+        criteria: {
+          review:
+            "Needs a review: a design decision, an impactful claim (a result, number or conclusion others will rely on), or an impactful decision (stopping work, switching a model, changing the plan, deleting, publishing).",
+          no: "No review: a routine update, a question, thanks or small talk.",
+        },
+      },
+    },
+  };
+}
+
+async function post(url: string, body: unknown): Promise<Response> {
+  return fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
+  });
+}
+
+/**
+ * One model's decision. A decision model answers /v1/systemone; a chat model (that endpoint missing, or answered 501
+ * "not a decision model") is asked for one word on /v1/chat/completions.
+ */
 async function ask(endpoint: string, from: string, text: string): Promise<{ endpoint: string; model: string; needsReview: boolean } | undefined> {
   try {
-    const res = await fetch(`http://${endpoint}/v1/chat/completions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        messages: [
-          { role: "system", content: PROMPT },
-          { role: "user", content: `@${from}: ${text.slice(0, MAX_TEXT_CHARS)}` },
-        ],
-        max_tokens: 8,
-        temperature: 0,
-        chat_template_kwargs: { enable_thinking: false },
-      }),
-      signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
+    const choice = await post(`http://${endpoint}/v1/systemone`, choiceRequest(from, text));
+    if (choice.ok) {
+      const answer = (await choice.json()) as { model?: unknown; answers?: { review?: { choice?: string } } };
+      const picked = answer.answers?.review?.choice;
+      if (picked !== "review" && picked !== "no") throw new Error(`no choice in ${JSON.stringify(answer).slice(0, 200)}`);
+      return { endpoint, model: modelName(answer.model, endpoint), needsReview: picked === "review" };
+    }
+    if (choice.status !== 404 && choice.status !== 405 && choice.status !== 501) throw new Error(`HTTP ${choice.status}`);
+    const res = await post(`http://${endpoint}/v1/chat/completions`, {
+      messages: [
+        { role: "system", content: PROMPT },
+        { role: "user", content: `@${from}: ${text.slice(0, MAX_TEXT_CHARS)}` },
+      ],
+      max_tokens: 8,
+      temperature: 0,
+      chat_template_kwargs: { enable_thinking: false },
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const answer = (await res.json()) as { model?: unknown; choices?: Array<{ message?: { content?: string } }> };
