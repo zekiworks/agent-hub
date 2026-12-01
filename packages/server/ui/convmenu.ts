@@ -448,10 +448,6 @@ function render(consumed: string[] = []): void {
     list.append(chip);
   }
   body.push(list);
-  // Review (Can #20761, #20763): reviewers and decision models, kept by the Hub's review extension; for its people only.
-  if (member && humans.has(state.me) && Object.values(state.boxes).includes("review")) {
-    body.push(h("h3", "", "Review"), reviewSection(conv));
-  }
   if (member) {
     // Add members with a combo box (Can #20804; before it, a list of everyone on the Hub, long with many agents): type
     // to find a person or agent, pick from the matches that drop down under the box (tap, or arrows and Enter), and
@@ -577,6 +573,12 @@ function render(consumed: string[] = []): void {
     const row = h("div", "conv-row");
     row.append(addBtn);
     body.push(picked, combo, row, h("p", "dialog-hint", "Agents you add first get the last 5 messages."));
+
+    // Review (Can #20761, #20763): reviewers and decision models, kept by the Hub's review extension; for its people
+    // only. After the member box, so adding members stays with the Members list (Can #20840).
+    if (humans.has(state.me) && Object.values(state.boxes).includes("review")) {
+      body.push(h("h3", "", "Review"), reviewSection(conv));
+    }
 
     body.push(h("h3", "", "Part of a project"), parentSelect(conv));
 

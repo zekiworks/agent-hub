@@ -7,7 +7,8 @@ import { errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon, type IconName } from "./icons";
-import { setReplyTo } from "./composer";
+import { FILE_PART, setReplyTo } from "./composer";
+import { startVoiceReply } from "./voice";
 import { PHONE } from "./dom";
 import { renderMarkdown } from "./markdown";
 import { closePane, openPane, refreshPane, registerExtension } from "./pane";
@@ -241,18 +242,25 @@ function fileView(file: FileRef, visible: HTMLElement[], close?: () => void): HT
 }
 
 /**
- * Opens `file` in the pane's File tab. With `message` (the one it came with), its head has ↩: reply to that message
- * while reading the file (Ümit #20774); on a phone, where the pane covers the message box, ↩ closes the file first.
+ * Opens `file` in the pane's File tab. With `message` (the one it came with), its head has ↩ and 🎤: a typed or voice
+ * reply to that message quoting only this file (Ümit #20774, #20839), while reading it; on a phone, where the pane
+ * covers the message box, each closes the file first.
  */
 export function openFile(file: FileRef, message?: Message): void {
   const visible: HTMLElement[] = [];
   if (message) {
-    const reply = toolButton("reply", `Reply to #${message.seq} (@${message.from}) about ${file.name}`);
+    const part = `${FILE_PART}${file.name}`;
+    const reply = toolButton("reply", `Reply to ${file.name} (your reply quotes only this file)`);
     reply.addEventListener("click", () => {
       if (PHONE.matches) closePane();
-      setReplyTo(message);
+      setReplyTo(message, part);
     });
-    visible.push(reply);
+    const voice = toolButton("mic", `Record a voice reply to ${file.name}`);
+    voice.addEventListener("click", () => {
+      if (PHONE.matches) closePane();
+      startVoiceReply({ kind: "conversation", id: message.conversationId }, message, part);
+    });
+    visible.push(reply, voice);
   }
   opened = {
     file,

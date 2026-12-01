@@ -194,6 +194,9 @@ setIcon(dom.attachBtn, "paperclip");
   grip.setAttribute("aria-valuemin", String(COMPOSER_MIN));
 }
 
+/** What a reply to one file of a message quotes: "📎 " and the file's name (Ümit #20839). */
+export const FILE_PART = "📎 ";
+
 /**
  * Sets (or, with undefined, cancels) the message the next send replies to; also cancels a checklist item's reply.
  * `part`: the paragraph it answers, when one was framed (Ümit #13981); the reply then quotes only that.
@@ -212,7 +215,8 @@ export function setReplyTo(message: Message | undefined, part?: string): void {
     // Its ⋯ row folds again: writing, the screen is for the box and what it answers (Ümit #14607).
     li?.querySelector(".msg-actions")?.classList.remove("msg-actions-open");
     const text = (part ?? message.text).trim();
-    const what = part ? "this paragraph of" : "";
+    // A file of it (attachments.ts, "📎 name"; Ümit #20839) or one paragraph (Ümit #13981).
+    const what = part?.startsWith(FILE_PART) ? "a file of" : part ? "this paragraph of" : "";
     dom.replyBarText.textContent = `Replying to ${what ? `${what} ` : ""}${message.from}: ${text || "(file)"}`;
     dom.input.focus();
     // The iPhone keyboard animates in after focus and repeatedly shortens the message view. Keep moving the message

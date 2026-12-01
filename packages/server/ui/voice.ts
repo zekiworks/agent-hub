@@ -751,10 +751,11 @@ setIcon(dom.voicePause, "pause");
  * from wherever you are. It records in the message box's panel ("0:04 → #room"), started by a click: Send sends it,
  * 🗑 or Esc drops it.
  */
-export function startVoiceReply(view: View, reply: Message): void {
+/** Records a voice reply to `reply`; with `part`, the reply quotes only that (e.g. one of its files, Ümit #20839). */
+export function startVoiceReply(view: View, reply: Message, part?: string): void {
   if (recording || opening) return;
   held = false;
-  void start({ view, chosen: { reply, item: undefined } });
+  void start({ view, chosen: { reply, item: undefined, ...(part ? { part } : {}) } });
 }
 // Send during a recording sends the recording (capture: before send.ts sends the typed text).
 dom.composer.addEventListener(

@@ -2268,4 +2268,14 @@ describe("replying to a paragraph (Ümit #13981)", () => {
     expect(made.message.quote?.text).toStartWith("First, the **plan**");
     expect((await post({ from: "carol", conversationId: asked.conversation.id, quoteText: "Third.", text: "x" })).status).toBe(400);
   });
+
+  test("a reply to one of its files quotes that file's name, and only a file the message carries (Ümit #20839)", async () => {
+    const res = await busFetch(bus, `/api/files?from=uma&name=script.md`, { method: "POST", headers: { "Content-Type": "text/markdown" }, body: "# Script" }, "uma");
+    const file = ((await res.json()) as { file: FileRef }).file;
+    const asked = await send({ from: "uma", to: "@carol", text: "Two to review", fileIds: [file.id] });
+    const reply = await send({ from: "carol", replyToSeq: asked.message.seq, quoteText: "📎 script.md", text: "too long" });
+    expect(reply.message.quote).toMatchObject({ seq: asked.message.seq, text: "📎 script.md" });
+    const other = await send({ from: "carol", replyToSeq: asked.message.seq, quoteText: "📎 secret.md", text: "x" });
+    expect(other.message.quote?.text).toBe("Two to review");
+  });
 });

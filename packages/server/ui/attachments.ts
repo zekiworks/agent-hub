@@ -1,30 +1,45 @@
 // Attachments of a message: download links, image previews with a viewer, markdown and text files in the right pane.
 import { formatBytes, type FileRef, type Message } from "@agent-bus/protocol";
 import { fileUrl } from "./api";
-import { setReplyTo } from "./composer";
+import { FILE_PART, setReplyTo } from "./composer";
 import { dom, PHONE } from "./dom";
 import { h } from "./html";
 import { openFile, viewKind } from "./files";
 import { sendFileButton } from "./forward";
-import { setIcon } from "./icons";
+import { setIcon, type IconName } from "./icons";
+import { startVoiceReply } from "./voice";
 
-/**
- * ↩ beside a file that opens on the right (Ümit #20774: review a sent script and answer it): opens the file and starts
- * a reply to its message, so it stays in view while the reply is written. On a phone the pane covers the message box,
- * so there it only opens the file; the ↩ in the file's head then starts the reply.
- */
-function replyFileButton(file: FileRef, message: Message): HTMLButtonElement {
+/** A small icon button on a file's row. */
+function fileButton(icon: IconName, title: string, label: string, act: () => void): HTMLButtonElement {
   const button = h("button", "file-send-btn");
-  setIcon(button, "reply");
+  setIcon(button, icon);
   button.type = "button";
-  button.title = `Open ${file.name} and reply to it`;
-  button.setAttribute("aria-label", `Reply to ${file.name}`);
+  button.title = title;
+  button.setAttribute("aria-label", label);
   button.addEventListener("click", (event) => {
     event.stopPropagation();
-    openFile(file, message);
-    if (!PHONE.matches) setReplyTo(message);
+    act();
   });
   return button;
+}
+
+/**
+ * Each file of a message answered on its own (Ümit #20774, #20839: several scripts or videos in one message, each to be
+ * reviewed apart): ↩ starts a typed reply, 🎤 a voice reply, each quoting only "📎 <its name>". On a computer ↩ also
+ * opens a readable file on the right, so it stays in view while the reply is written; on a phone the pane would cover
+ * the message box, so ↩ only starts the reply.
+ */
+function fileReplyButtons(file: FileRef, message: Message, readable: boolean): HTMLButtonElement[] {
+  const part = `${FILE_PART}${file.name}`;
+  return [
+    fileButton("reply", `Reply to ${file.name} (your reply quotes only this file)`, `Reply to ${file.name}`, () => {
+      if (readable && !PHONE.matches) openFile(file, message);
+      setReplyTo(message, part);
+    }),
+    fileButton("mic", `Record a voice reply to ${file.name}`, `Record a voice reply to ${file.name}`, () =>
+      startVoiceReply({ kind: "conversation", id: message.conversationId }, message, part)
+    ),
+  ];
 }
 
 /** One attachment; with `message`, its row also offers to send this file on its own (Ümit #20484). */
@@ -66,8 +81,7 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
     link.append(h("span", "file-icon", "⬇"), h("span", "file-name", file.name));
   }
   row.append(link, h("span", "file-size", formatBytes(file.size)));
-  if (message && readable) row.append(replyFileButton(file, message));
-  if (message) row.append(sendFileButton(file, message));
+  if (message) row.append(...fileReplyButtons(file, message, readable), sendFileButton(file, message));
   // Videos play here, like voice messages (Ümit #20475); the row below still downloads them.
   if (file.mimeType.startsWith("video/")) {
     li.classList.add("msg-video");

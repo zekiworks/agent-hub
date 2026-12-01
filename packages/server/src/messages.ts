@@ -188,11 +188,13 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
     if (!original) throw new HttpError(404, `Unknown message #${body.replyToSeq}`);
     body.conversationId = original.conversationId;
     replyToSeq = original.seq;
-    // A reply to one paragraph quotes that paragraph (Ümit #13981). Only words that are in the message (as the page
-    // shows it: without the markdown) count, so nobody is quoted saying what they did not write; anything else quotes
-    // the message as usual, and the reply still goes.
+    // A reply to one paragraph quotes that paragraph (Ümit #13981), one to one of its files quotes "📎 <its name>" (Ümit
+    // #20839). Only words that are in the message (as the page shows it: without the markdown), or a file it carries,
+    // count, so nobody is quoted saying what they did not write; anything else quotes the message as usual, and the
+    // reply still goes.
     const part = typeof body.quoteText === "string" ? body.quoteText.trim() : "";
-    if (part && plainWords(original.text).includes(plainWords(part))) quoteText = part;
+    const ofFile = original.files.some((f) => part === `📎 ${f.name}`);
+    if (part && (ofFile || plainWords(original.text).includes(plainWords(part)))) quoteText = part;
   } else if (body.quoteText != null) throw new HttpError(400, "quoteText goes with replyToSeq");
   const hasTo = body.to !== undefined && body.to !== null;
   const hasConversation = body.conversationId !== undefined && body.conversationId !== null;
