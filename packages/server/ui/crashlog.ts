@@ -3,8 +3,10 @@
 // while starting still reports. This module adds what that script cannot see:
 // - a page that ended without closing: iOS kills a Home Screen app's page when it runs out of memory or hangs, and no
 //   script runs then. The page keeps a heartbeat while open and marks a normal close (hidden or closed); the next start
-//   finds an unmarked heartbeat and reports it, with the view that was open. Any age up to a day counts: a person who
-//   force-quits a frozen app may reopen it minutes later (the first version's 60 s limit missed Ümit's, #17310);
+//   finds an unmarked heartbeat and reports it, with the view that was open. Only within an hour: a person who
+//   force-quits a frozen app reopens it minutes later (the first version's 60 s limit missed Ümit's 19 min, #17310),
+//   while a gap of hours is iOS suspending the app without telling the page and discarding it later, not a crash
+//   (Can's iPhone: 619, 816 and 669 min, the last after a single heartbeat; #20374);
 // - a freeze the page recovers from: the heartbeat falls far behind while the page stays visible;
 // - Tools → Report a problem, for anything a person notices.
 import { postJson } from "./api";
@@ -37,7 +39,7 @@ export function startCrashLog(): void {
   (window as { agentHubStarted?: boolean }).agentHubStarted = true;
   try {
     const last = JSON.parse(localStorage.getItem(ALIVE_KEY) ?? "null") as { at?: number; where?: string; closed?: boolean; since?: number; beats?: number } | null;
-    if (last && !last.closed && typeof last.at === "number" && Date.now() - last.at < 24 * 3600_000) {
+    if (last && !last.closed && typeof last.at === "number" && Date.now() - last.at < 60 * 60_000) {
       const ago = Math.round((Date.now() - last.at) / 60_000);
       // How long that page had run and how many heartbeats it wrote: a page whose heartbeat stopped right after it
       // started (Ümit #18334: one at 12:07 while she kept using the app until 12:24) is told apart from one that ran.
