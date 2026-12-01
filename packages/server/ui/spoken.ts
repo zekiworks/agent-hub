@@ -35,9 +35,14 @@ const WORD = "[\\p{L}\\p{N}][\\p{L}\\p{N}'’-]*";
 // "mention" (any form), or "at" (Ümit #20662: speech-to-text hears "mention" as "mansion"; "at jack" is how people say
 // @jack). After "at" only an exact Hub name counts, since "at" is an everyday word.
 const MENTION = new RegExp(`\\b(mention(?:ed|s)?|at)[\\s,:;.]+(${WORD}(?:\\s+${WORD}){0,2})`, "giu");
-// A message that starts by addressing someone, "jack, check the numbers" (Ümit #20662): the whole run of words before
-// the first comma or colon must be an exact Hub name, so "codex should check this" and "tell jack, …" stay as said.
-const LEADING = new RegExp(`^(\\s*)(${WORD}(?:\\s+${WORD}){0,2})\\s*[,:]`, "u");
+// Someone addressed by name, "jack, check the numbers", "… this and that. Codex, review this" or "It's a test, codex,
+// review this" (Ümit #20662, #20715, #20719): at the start, after a sentence's end or after a comma, an exact Hub name
+// followed by a comma or colon. A list stays as said: the word after it may not be "and"/"or" or another Hub name
+// ("webapp, docs, and codex"); so do "codex should check this" and "tell jack, …".
+const LEADING = new RegExp(`(^\\s*|[.!?,;]\\s+)(${WORD}(?:\\s+${WORD}){0,2})(?=\\s*[,:]\\s*(${WORD})?)`, "gu");
+// Anywhere, without punctuation: an exact Hub name right before "review" or "check" ("… and then codex review this";
+// Ümit #20719, Codex #20725).
+const COMMAND = new RegExp(`(^|[^\\p{L}\\p{N}@'’-])(${WORD})(?=\\s+(?:please\\s+)?(?:review|check)\\b)`, "giu");
 
 export function spokenMentions(text: string, names: readonly SpokenName[]): string {
   const keys: Array<[string, string]> = [];
@@ -61,17 +66,20 @@ export function spokenMentions(text: string, names: readonly SpokenName[]): stri
     }
     return best && !tied ? best.id : undefined;
   };
+  const addressed = text.replace(LEADING, (whole, start: string, said: string, next: string | undefined) => {
+    const id = find(said.split(/\s+/), true);
+    if (!id || (next && (/^(and|or)$/i.test(next) || find([next], true)))) return whole;
+    return `${start}@${id}`;
+  });
+  text = addressed.replace(COMMAND, (whole, start: string, said: string) => {
+    const id = find([said], true);
+    return id ? `${start}@${id}` : whole;
+  });
   let out = "";
   let at = 0;
-  const lead = LEADING.exec(text);
-  const leadId = lead ? find((lead[2] as string).split(/\s+/), true) : undefined;
-  if (lead && leadId) {
-    out = `${lead[1]}@${leadId}`;
-    at = (lead[1] as string).length + (lead[2] as string).length;
-  }
   // Each trigger takes only the words of the name it matched, so a later one in the same sentence still counts
   // ("mention logic and mention zeki").
-  MENTION.lastIndex = at;
+  MENTION.lastIndex = 0;
   for (let m = MENTION.exec(text); m; m = MENTION.exec(text)) {
     const trigger = m[1] as string;
     const said = m[2] as string;

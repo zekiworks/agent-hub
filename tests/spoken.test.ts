@@ -32,6 +32,15 @@ test("'at NAME' at a sentence's start, or an opening 'NAME,', also mentions (Üm
   expect(spokenMentions("ml train: how far along?", names)).toBe("@ml-train: how far along?");
 });
 
+test("a name addressed later in the message also mentions; a list of names stays as said (Ümit #20715, #20719)", () => {
+  expect(spokenMentions("This and that. Codex, review this.", names)).toBe("This and that. @codex, review this.");
+  expect(spokenMentions("It's a test, Codex, review this, and only this.", names)).toBe("It's a test, @codex, review this, and only this.");
+  expect(spokenMentions("Here are the numbers and then codex review this", names)).toBe("Here are the numbers and then @codex review this");
+  expect(spokenMentions("  Codex, review this.", names)).toBe("  @codex, review this.");
+  expect(spokenMentions("Ask codex, umit, and ml train.", names)).toBe("Ask codex, umit, and ml train.");
+  expect(spokenMentions("We saw codex, then umit.", names)).toBe("We saw codex, then umit.");
+});
+
 test("'at' inside a sentence, a near-miss name, or a name not opening the message stays as said", () => {
   expect(spokenMentions("Please look at codex output later.", names)).toBe("Please look at codex output later.");
   expect(spokenMentions("At message box, check this.", names)).toBe("At message box, check this.");
