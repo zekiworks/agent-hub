@@ -420,7 +420,12 @@ function wakeList(
   if (writer.kind === "human") return humanWake();
   function humanWake(): string[] {
     if (conversation.kind === "dm") return includeSelfReplyWake(recipients);
-    const answered = replyToSeq !== undefined ? answeredInChain(ctx, replyToSeq, writer.id) : answeredBy(ctx, conversation.id, writer.id);
+    // A reply to a Hub notice nobody can answer (review>, stand-in>) answers the agent before it (Can #20889; Ümit #20888:
+    // "who will answer me?"): up the reply chain, else the last agent who wrote there.
+    const answered =
+      replyToSeq !== undefined
+        ? (answeredInChain(ctx, replyToSeq, writer.id) ?? answeredBy(ctx, conversation.id, writer.id))
+        : answeredBy(ctx, conversation.id, writer.id);
     if (answered === undefined) return includeSelfReplyWake(recipients); // a conversation started with them: they are meant
     // "@all" in a person's text wakes every agent of the conversation (Can, 15 Nov).
     if (mentionedIds(text).includes(ALL_CONVERSATION_ID)) return includeSelfReplyWake(recipients);
@@ -472,11 +477,15 @@ function answeredInChain(ctx: BusContext, replyToSeq: number, writer: string): s
   let m = first;
   for (let steps = 0; m && steps < 50; steps++) {
     const author = m.systemSource ?? m.from;
-    if (!ctx.hub.isHuman(author) && author !== writer) return author;
+    if (!ctx.hub.isHuman(author) && author !== writer && !UNANSWERED_NOTICES.has(author)) return author;
     m = m.quote ? ctx.db.getMessage(m.quote.seq) : null;
   }
-  return first?.systemSource ?? first?.from;
+  const author = first?.systemSource ?? first?.from;
+  return author !== undefined && UNANSWERED_NOTICES.has(author) ? undefined : author;
 }
+
+/** The Hub's notices that no one answers (review.ts, standin.ts): a reply to one goes to the agent before it. */
+export const UNANSWERED_NOTICES: ReadonlySet<string> = new Set(["review", "standin"]);
 
 /** An agent @mentions an agent its wake list leaves out: said, since the mention alone wakes nobody. */
 function unwokenMentions(mentioned: string[], recipients: string[], wake: string[] | undefined): string[] {

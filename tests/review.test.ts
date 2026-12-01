@@ -35,7 +35,7 @@ function model(name: string, word: string, kind: "chat" | "decision"): Bun.Serve
       const wants = (body.state?.message ?? body.messages?.at(-1)?.content ?? "").toLowerCase().includes(word);
       const reported = `/models/${name}.gguf`;
       return decision
-        ? Response.json({ model: reported, answers: { review: { type: "choice", choice: wants ? "review" : "no" } } })
+        ? Response.json({ model: reported, answers: { review: { type: "choice", choice: wants ? "review" : "no", probabilities: { review: wants ? 0.8 : 0.25, no: wants ? 0.2 : 0.75 } } } })
         : Response.json({ model: reported, choices: [{ message: { content: wants ? "REVIEW" : "NO" } }] });
     },
   });
@@ -153,7 +153,8 @@ test("a message any model flags wakes the reviewers; others, and reviewers' own 
 
   const flagged = await send(b, { from: "webapp", conversationId: id, text: "Switching the eval to the new model for all runs.", wake: [] });
   const notice = await noticeFor(b, id, flagged.message.seq);
-  expect(notice?.text).toBe(`review> #${flagged.message.seq} from @webapp may need a review: judge-a said so (1 of 2).`);
+  // A decision model is named with its probability of "review"; a chat model, which gives none, by name (Ümit #20877).
+  expect(notice?.text).toBe(`review> #${flagged.message.seq} from @webapp may need a review: judge-a said so (1 of 2); judge-b 25% said no.`);
   expect(notice?.wake?.sort()).toEqual(["codex", "neon"]);
 
   const routine = await send(b, { from: "webapp", conversationId: id, text: "Tests are green again.", wake: [] });
@@ -175,4 +176,26 @@ test("a message any model flags wakes the reviewers; others, and reviewers' own 
     { seq: routine.message.seq, model: "judge-a", needs_review: 0 },
     { seq: routine.message.seq, model: "judge-b", needs_review: 0 },
   ]);
+});
+
+test("a person's reply to a review notice wakes the agent before it, not @system (Can #20889, Ümit #20888)", async () => {
+  const b = bus!;
+  await joinAgent(b, "webapp");
+  await joinAgent(b, "codex");
+  const id = await room(b, ["webapp", "codex"]);
+  const models = [`127.0.0.1:${modelA.port}`];
+  expect((await postJson(b, `/api/conversations/${id}/review`, { from: "carol", reviewers: ["codex"], models })).status).toBe(200);
+
+  // The flagged message is an agent's: a reply to its notice answers that agent, even after another agent wrote.
+  const flagged = await send(b, { from: "webapp", conversationId: id, text: "Switching the eval to the new model.", wake: [] });
+  const notice = await noticeFor(b, id, flagged.message.seq);
+  await send(b, { from: "codex", conversationId: id, text: "Looking.", wake: [] });
+  const answer = await send(b, { from: "carol", replyToSeq: notice!.seq, text: "Why switch?" });
+  expect(answer.message.wake).toEqual(["webapp"]);
+
+  // The flagged message is a person's: no agent up the chain, so the last agent who wrote there (codex), not the notice.
+  const mine = await send(b, { from: "carol", conversationId: id, text: "We switch the eval to the new model." });
+  const mineNotice = await noticeFor(b, id, mine.message.seq);
+  const again = await send(b, { from: "carol", replyToSeq: mineNotice!.seq, text: "Who checks this?" });
+  expect(again.message.wake).toEqual(["codex"]);
 });

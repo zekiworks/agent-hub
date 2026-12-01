@@ -80,6 +80,8 @@ db.exec(`
     PRIMARY KEY (seq, endpoint)
   );
 `);
+// The decision model's probability of "needs a review" (Ümit #20877); null for a chat model's one-word answer.
+if (!db.query<{ name: string }, []>("PRAGMA table_info(decisions)").all().some((c) => c.name === "p")) db.exec("ALTER TABLE decisions ADD COLUMN p REAL");
 
 export function settingsOf(conversationId: string): ReviewSettings {
   const row = db
@@ -143,14 +145,23 @@ async function post(url: string, body: unknown): Promise<Response> {
  * One model's decision. A decision model answers /v1/systemone; a chat model (that endpoint missing, or answered 501
  * "not a decision model") is asked for one word on /v1/chat/completions.
  */
-async function ask(endpoint: string, from: string, text: string): Promise<{ endpoint: string; model: string; needsReview: boolean } | undefined> {
+interface Decision {
+  endpoint: string;
+  model: string;
+  needsReview: boolean;
+  /** A decision model's probability of "review", 0–1; a chat model gives none. */
+  p?: number;
+}
+
+async function ask(endpoint: string, from: string, text: string): Promise<Decision | undefined> {
   try {
     const choice = await post(`http://${endpoint}/v1/systemone`, choiceRequest(from, text));
     if (choice.ok) {
-      const answer = (await choice.json()) as { model?: unknown; answers?: { review?: { choice?: string } } };
+      const answer = (await choice.json()) as { model?: unknown; answers?: { review?: { choice?: string; probabilities?: { review?: number } } } };
       const picked = answer.answers?.review?.choice;
       if (picked !== "review" && picked !== "no") throw new Error(`no choice in ${JSON.stringify(answer).slice(0, 200)}`);
-      return { endpoint, model: nameOf(answer.model, endpoint), needsReview: picked === "review" };
+      const p = answer.answers?.review?.probabilities?.review;
+      return { endpoint, model: nameOf(answer.model, endpoint), needsReview: picked === "review", ...(typeof p === "number" ? { p } : {}) };
     }
     if (choice.status !== 404 && choice.status !== 405 && choice.status !== 501) throw new Error(`HTTP ${choice.status}`);
     const res = await post(`http://${endpoint}/v1/chat/completions`, {
@@ -182,14 +193,19 @@ export async function review(body: BoxReviewBody): Promise<BoxReviewResponse> {
   const decisions = (await Promise.all(models.map((endpoint) => ask(endpoint, from, body.message.text)))).filter((d) => d !== undefined);
   const at = Date.now();
   const store = db.query(
-    "INSERT OR REPLACE INTO decisions (seq, conversation_id, endpoint, model, needs_review, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
+    "INSERT OR REPLACE INTO decisions (seq, conversation_id, endpoint, model, needs_review, at, p) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
   );
-  for (const d of decisions) store.run(body.message.seq, body.conversation.id, d.endpoint, d.model, d.needsReview ? 1 : 0, at);
+  for (const d of decisions) store.run(body.message.seq, body.conversation.id, d.endpoint, d.model, d.needsReview ? 1 : 0, at, d.p ?? null);
   const yes = decisions.filter((d) => d.needsReview);
   if (yes.length === 0) return { reviewers: [] };
+  // Each model with how sure it was that the message needs a review, where it says (Ümit #20877).
+  const named = (d: Decision) => (d.p === undefined ? d.model : `${d.model} ${Math.round(d.p * 100)}%`);
+  const no = decisions.filter((d) => !d.needsReview);
   return {
     reviewers: targets,
-    text: `#${body.message.seq} from @${from} may need a review: ${yes.map((d) => d.model).join(", ")} said so (${yes.length} of ${decisions.length}).`,
+    text:
+      `#${body.message.seq} from @${from} may need a review: ${yes.map(named).join(", ")} said so (${yes.length} of ${decisions.length})` +
+      (no.length > 0 ? `; ${no.map(named).join(", ")} said no.` : "."),
   };
 }
 
