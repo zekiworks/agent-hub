@@ -116,6 +116,29 @@ function shareButton(file: FileRef, url: string): HTMLButtonElement | undefined 
 }
 
 /**
+ * PDF (Ümit #20484, #20774): the file as shown here, Markdown rendered, on a printable page of its own that opens the
+ * browser's print dialog, where "Save as PDF" (on an iPhone: Share → Save to Files) makes the PDF. A new browsing
+ * context, never this page: a Home Screen app is not left (Ümit #20475).
+ */
+function pdfButton(file: FileRef, content: HTMLElement): HTMLButtonElement {
+  const button = h("button", "link-btn", "PDF");
+  button.type = "button";
+  button.title = "Save as PDF: a printable page opens with the print dialog; choose Save as PDF";
+  button.addEventListener("click", () => {
+    const title = h("title", "", file.name.replace(/\.(md|markdown|txt)$/i, ""));
+    const page = `<!doctype html><html><head><meta charset="utf-8">${title.outerHTML}<style>
+body{font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:#111;max-width:46em;margin:24px auto;padding:0 16px}
+pre,code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}pre{white-space:pre-wrap;background:#f4f4f4;padding:8px}
+table{border-collapse:collapse}th,td{border:1px solid #bbb;padding:4px 8px;vertical-align:top}a{color:#1a4fd6}
+@page{margin:18mm}</style></head><body>${content.innerHTML}<script>onload=()=>setTimeout(()=>print(),100)</script></body></html>`;
+    const url = URL.createObjectURL(new Blob([page], { type: "text/html" }));
+    window.open(url, "_blank", "noopener");
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  });
+  return button;
+}
+
+/**
  * A view of `file`: a head (name, size, the copy, read-aloud and share icons — Ümit #19494 — Download and the `extra`
  * buttons) over its content, loaded now. Each view loads into its own element, so one replaced before its file arrives
  * is simply left behind.
@@ -181,6 +204,7 @@ function fileView(file: FileRef, ...extra: HTMLElement[]): HTMLElement {
       );
       // An HTML page's words are inside its sandboxed frame: copy gives its source, and it is not read aloud.
       tools.prepend(copyButton(text), ...(kind === "html" ? [] : [speakFileButton(file.id, file.name, content, text)]));
+      if (kind !== "html") download.after(pdfButton(file, content));
       content.scrollTop = 0;
     } catch (error) {
       content.replaceChildren(h("p", "doc-note", `Could not load ${file.name}: ${errorText(error)}`));
