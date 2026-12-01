@@ -403,6 +403,7 @@ function parseSettings(json: string): AgentSettings {
   const englishSpeech = parsed.englishSpeech === "whisper" || parsed.englishSpeech === "liquid" ? parsed.englishSpeech : undefined;
   const voiceLanguage = parsed.voiceLanguage === "en" || parsed.voiceLanguage === "tr" || parsed.voiceLanguage === "auto" ? parsed.voiceLanguage : undefined;
   const needsInbox = typeof parsed.needsInbox === "boolean" ? parsed.needsInbox : undefined;
+  const needsTraining = parsed.needsTraining === true ? true : undefined;
   const needsModels = Array.isArray(parsed.needsModels) && parsed.needsModels.every((m) => typeof m === "string") ? (parsed.needsModels as string[]) : undefined;
   return {
     all,
@@ -410,6 +411,7 @@ function parseSettings(json: string): AgentSettings {
     ...(englishSpeech ? { englishSpeech } : {}),
     ...(voiceLanguage ? { voiceLanguage } : {}),
     ...(needsInbox !== undefined ? { needsInbox } : {}),
+    ...(needsTraining ? { needsTraining } : {}),
     ...(needsModels ? { needsModels } : {}),
   };
 }

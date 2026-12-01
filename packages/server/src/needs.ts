@@ -138,6 +138,10 @@ export class NeedsJudge {
       if (changed.length > 0) this.ctx.hub.needsChanged(person);
       return { ok: true };
     }
+    // A training label only from someone who chose to help fine-tune the models (Ümit #20950).
+    if (this.ctx.db.getParticipant(person)?.settings.needsTraining !== true) {
+      throw new HttpError(403, "Turn on \"Help fine-tune the decision models with my ✓ / ✕\" in Settings to rate messages");
+    }
     const changed = seqs.filter((seq) => this.ctx.db.labelNeeds(person, seq, reason, at));
     for (const seq of changed) this.record({ seq, person, label: reason, at: new Date(at).toISOString() });
     if (changed.length > 0) this.ctx.hub.needsChanged(person);

@@ -80,7 +80,7 @@ function decisionModelsSetting(current: boolean | undefined): HTMLElement | stri
     try {
       await postJson("/api/settings", { from: state.me, key: "needsInbox", value: box.checked });
       note.textContent = box.checked
-        ? "On: decision models judge relevant agent messages; your green/red choices become training examples."
+        ? "On: decision models judge relevant agent messages for your Inbox."
         : "Off: messages are not judged for you and decision-model choices leave your Inbox.";
     } catch (error) {
       box.checked = !box.checked;
@@ -90,21 +90,57 @@ function decisionModelsSetting(current: boolean | undefined): HTMLElement | stri
     }
   });
   const label = h("label", "settings-check");
-  label.append(box, " Decision models for my Inbox");
+  label.append(box, " Use decision models for my Inbox");
   const section = h("div");
   section.append(
     h("h3", "", "Decision models"),
     label,
+    h("p", "dialog-hint", "They read agents' messages and put the ones that need your answer under \"Waiting for your answer\"."),
+    modelChoice(),
+    note,
+    trainingChoice()
+  );
+  return section;
+}
+
+/**
+ * Fine-tuning, a choice apart from using the models (Ümit #20950): on, the Inbox's cards get ✓ / ✕ and those are saved
+ * as training examples for a reviewed fine-tuning run; off (the default), no ✓ / ✕ and nothing saved.
+ */
+function trainingChoice(): HTMLElement {
+  const me = state.participants.find((p) => p.id === state.me);
+  const box = h("input");
+  box.type = "checkbox";
+  box.checked = me?.settings.needsTraining === true;
+  const note = h("p", "dialog-hint", "");
+  box.addEventListener("change", async () => {
+    box.disabled = true;
+    try {
+      await postJson("/api/settings", { from: state.me, key: "needsTraining", value: box.checked });
+      if (me) me.settings = { ...me.settings, needsTraining: box.checked };
+      note.textContent = box.checked ? "On: your Inbox cards now have ✓ / ✕." : "Off: no ✓ / ✕; nothing more is saved.";
+    } catch (error) {
+      box.checked = !box.checked;
+      note.textContent = errorText(error);
+    } finally {
+      box.disabled = false;
+    }
+  });
+  const label = h("label", "settings-check");
+  label.append(box, " Help fine-tune the decision models with my ✓ / ✕");
+  const wrap = h("div");
+  wrap.append(
+    h("h4", "", "Fine-tuning"),
+    label,
     h(
       "p",
       "dialog-hint",
-      "On: show ✓, ✓✓ or ✕ predictions and let me label selected and rejected messages. Labels are collected for a " +
-        "reviewed fine-tuning run; they do not retrain the live models immediately."
+      "Separate from using them. On: your Inbox cards get ✓ (it needed my answer) and ✕ (it did not), saved as " +
+        "training examples for a reviewed fine-tuning run; the live models do not change until one is run and tested."
     ),
-    modelChoice(),
     note
   );
-  return section;
+  return wrap;
 }
 
 /**

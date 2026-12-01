@@ -283,8 +283,11 @@ function waitingCard(item: NeedsResponse["items"][number], byId: Map<string, Con
     );
     b.setAttribute("aria-pressed", String(chosen));
   };
-  rate("✓", "needed", "needs-rating-needed", "Needed my answer: positive training label");
-  rate("✕", "not-needed", "needs-rating-not-needed", "Did not need my answer: negative training label");
+  // ✓ / ✕ only for someone who chose to help fine-tune the models (Settings; Ümit #20950).
+  if (state.participants.find((p) => p.id === state.me)?.settings.needsTraining === true) {
+    rate("✓", "needed", "needs-rating-needed", "Needed my answer: positive training label");
+    rate("✕", "not-needed", "needs-rating-not-needed", "Did not need my answer: negative training label");
+  }
   button("↩", "", "Reply in its conversation", () => replyTo(message));
   // Keep it as a task of mine, like "Task for me" on the message itself (Ümit #20513).
   actions.append(ownTaskButton(message.seq));

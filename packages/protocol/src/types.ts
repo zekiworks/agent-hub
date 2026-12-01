@@ -29,8 +29,13 @@ export interface AgentSettings {
    * guess. Only this person's voice messages change.
    */
   voiceLanguage?: "en" | "tr" | "auto";
-  /** People: whether decision models judge their Inbox messages and offer usefulness feedback. Absent means on. */
+  /** People: whether decision models judge their Inbox messages. Absent means on. */
   needsInbox?: boolean;
+  /**
+   * People: whether their ✓ / ✕ on Inbox cards are saved as training examples for fine-tuning the decision models, a
+   * choice apart from using them (Ümit #20950). Absent means off.
+   */
+  needsTraining?: boolean;
   /**
    * People: the decision models that judge their Inbox, by the needs extension's names ("d1", "glide", "omni"; Ümit
    * #20878). Absent: the extension's default (d1 and glide).

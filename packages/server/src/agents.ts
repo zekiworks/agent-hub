@@ -313,6 +313,11 @@ export async function postSetting(ctx: BusContext, req: Request): Promise<{ part
     } else if (body.key === "needsInbox" && typeof body.value === "boolean") {
       settings = { ...participant.settings, needsInbox: body.value };
       needsChanged = true;
+    } else if (body.key === "needsTraining" && typeof body.value === "boolean") {
+      // Whether this person's ✓ / ✕ are saved for fine-tuning, apart from using the models (Ümit #20950).
+      const { needsTraining: _, ...rest } = participant.settings;
+      settings = body.value ? { ...rest, needsTraining: true } : rest;
+      needsChanged = true;
     } else if (
       body.key === "needsModels" &&
       Array.isArray(body.value) &&
@@ -323,7 +328,7 @@ export async function postSetting(ctx: BusContext, req: Request): Promise<{ part
       // Which decision models judge this person's Inbox (Ümit #20878); applies to messages judged from now on.
       settings = { ...participant.settings, needsModels: [...new Set(body.value as string[])] };
     } else {
-      throw new HttpError(400, "People settings: englishSpeech, voiceLanguage, boolean needsInbox, or needsModels (a list of model names)");
+      throw new HttpError(400, "People settings: englishSpeech, voiceLanguage, boolean needsInbox or needsTraining, or needsModels (a list of model names)");
     }
     ctx.db.setSettings(participant.id, settings);
     ctx.hub.broadcastParticipants();

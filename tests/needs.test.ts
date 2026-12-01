@@ -164,6 +164,9 @@ test("selected and rejected messages accept positive or negative human labels an
   expect(initial.candidates.map((item) => item.message.text)).toEqual(["Merged and deployed."]);
 
   const rejected = initial.candidates[0]!.message.seq;
+  // Rating is a separate choice from the models (Ümit #20950): refused until the person turns it on.
+  expect((await postJson(b, "/api/needs/dismiss", { from: "carol", seq: rejected, reason: "not-needed" })).status).toBe(403);
+  expect((await postJson(b, "/api/settings", { from: "carol", key: "needsTraining", value: true })).status).toBe(200);
   expect((await postJson(b, "/api/needs/dismiss", { from: "carol", seq: rejected, reason: "not-needed" })).status).toBe(200);
   // A rating is training feedback; the message stays where it was, now marked (Ümit #20513).
   expect((await waitingFor(b, "carol")).candidates.map((item) => [item.message.seq, item.label])).toEqual([[rejected, "not-needed"]]);
