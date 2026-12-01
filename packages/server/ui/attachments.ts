@@ -1,10 +1,31 @@
 // Attachments of a message: download links, image previews with a viewer, markdown and text files in the right pane.
 import { formatBytes, type FileRef, type Message } from "@agent-bus/protocol";
 import { fileUrl } from "./api";
-import { dom } from "./dom";
+import { setReplyTo } from "./composer";
+import { dom, PHONE } from "./dom";
 import { h } from "./html";
 import { openFile, viewKind } from "./files";
 import { sendFileButton } from "./forward";
+import { setIcon } from "./icons";
+
+/**
+ * ↩ beside a file that opens on the right (Ümit #20774: review a sent script and answer it): opens the file and starts
+ * a reply to its message, so it stays in view while the reply is written. On a phone the pane covers the message box,
+ * so there it only opens the file; the ↩ in the file's head then starts the reply.
+ */
+function replyFileButton(file: FileRef, message: Message): HTMLButtonElement {
+  const button = h("button", "file-send-btn");
+  setIcon(button, "reply");
+  button.type = "button";
+  button.title = `Open ${file.name} and reply to it`;
+  button.setAttribute("aria-label", `Reply to ${file.name}`);
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    openFile(file, message);
+    if (!PHONE.matches) setReplyTo(message);
+  });
+  return button;
+}
 
 /** One attachment; with `message`, its row also offers to send this file on its own (Ümit #20484). */
 export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
@@ -32,18 +53,20 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
   link.title = `${file.mimeType}\nsha256 ${file.sha256}`;
   // Markdown, plain text and HTML pages open in the right pane's File tab (images have their own viewer below).
   const kind = viewKind(file);
-  if (kind === "markdown" || kind === "text" || kind === "html") {
+  const readable = kind === "markdown" || kind === "text" || kind === "html";
+  if (readable) {
     link.title = `Open ${file.name} on the right (Ctrl/⌘+click downloads)\nsha256 ${file.sha256}`;
     link.append(h("span", "file-icon", "📄"), h("span", "file-name", file.name));
     link.addEventListener("click", (event) => {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
       event.preventDefault();
-      openFile(file);
+      openFile(file, message);
     });
   } else {
     link.append(h("span", "file-icon", "⬇"), h("span", "file-name", file.name));
   }
   row.append(link, h("span", "file-size", formatBytes(file.size)));
+  if (message && readable) row.append(replyFileButton(file, message));
   if (message) row.append(sendFileButton(file, message));
   // Videos play here, like voice messages (Ümit #20475); the row below still downloads them.
   if (file.mimeType.startsWith("video/")) {

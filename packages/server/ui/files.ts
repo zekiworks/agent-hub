@@ -7,8 +7,10 @@ import { errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon, type IconName } from "./icons";
+import { setReplyTo } from "./composer";
+import { PHONE } from "./dom";
 import { renderMarkdown } from "./markdown";
-import { openPane, refreshPane, registerExtension } from "./pane";
+import { closePane, openPane, refreshPane, registerExtension } from "./pane";
 import { copyText } from "./render";
 import { speakFileButton } from "./speak";
 import { mentionNodes } from "./text";
@@ -187,15 +189,27 @@ function fileView(file: FileRef, ...extra: HTMLElement[]): HTMLElement {
   return element;
 }
 
-/** Opens `file` in the pane's File tab. */
-export function openFile(file: FileRef): void {
+/**
+ * Opens `file` in the pane's File tab. With `message` (the one it came with), its head has ↩: reply to that message
+ * while reading the file (Ümit #20774); on a phone, where the pane covers the message box, ↩ closes the file first.
+ */
+export function openFile(file: FileRef, message?: Message): void {
   const close = h("button", "link-btn", "Close file");
   close.type = "button";
   close.addEventListener("click", () => {
     opened = undefined;
     refreshPane("file");
   });
-  opened = { file, element: fileView(file, close) };
+  const extra: HTMLElement[] = [close];
+  if (message) {
+    const reply = toolButton("reply", `Reply to #${message.seq} (@${message.from}) about ${file.name}`);
+    reply.addEventListener("click", () => {
+      if (PHONE.matches) closePane();
+      setReplyTo(message);
+    });
+    extra.unshift(reply);
+  }
+  opened = { file, element: fileView(file, ...extra) };
   openPane("file");
 }
 
