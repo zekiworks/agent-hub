@@ -532,6 +532,12 @@ export async function transcribe(fileId: string): Promise<string | undefined> {
 export function microphoneError(err: unknown): string {
   const name = err instanceof DOMException ? err.name : "";
   if (name === "NotAllowedError" || name === "SecurityError") {
+    // A Home Screen app has no address bar, so "aA" and the site settings next to the address do not exist there
+    // (Ümit #20390).
+    const homeScreenApp = matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
+    if (homeScreenApp) {
+      return "Nothing was recorded: the microphone is not allowed for this app. Close Agent Hub (swipe it away in the app switcher), open it again, tap the microphone and choose Allow. If it does not ask: iPhone Settings → Apps → Safari → Microphone → Ask, then try again.";
+    }
     return "Nothing was recorded: the microphone is not allowed for this site. On the iPhone: aA (left of the address) → Website Settings → Microphone → Allow; elsewhere, the lock or site settings next to the address. Then tap the microphone again.";
   }
   if (name === "NotFoundError" || name === "OverconstrainedError") {
