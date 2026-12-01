@@ -6,7 +6,7 @@
 // silently was worse than a timer).
 import type { Conversation, Message, PostMessageResponse } from "@agent-bus/protocol";
 import { postJson } from "./api";
-import { dom } from "./dom";
+import { dom, PHONE } from "./dom";
 import { errorText } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
@@ -19,6 +19,7 @@ import { markAnsweredRead } from "./threads";
 import { markRead } from "./unread";
 import { noteAttention } from "./attention";
 import { startVoiceReply } from "./voice";
+import { closePane } from "./pane";
 import { dictated } from "./dictate";
 
 let box: HTMLElement | undefined;
@@ -262,12 +263,17 @@ export function showAnswer(message: Message, conversation: Conversation): void {
     setTimeout(() => setIcon(copy, "copy", "Copy"), copied ? 1500 : 4000);
   });
   // Answer it by voice, or hear it (Ümit #12766): the message box's recording panel, sent to this conversation as a
-  // reply to this message; and the same ▶ as on messages, read by the bus's speech server.
+  // reply to this message; and the same ▶ as on messages, read by the bus's speech server. On a phone an open
+  // Workspace covers the message box, so Voice closes it first; otherwise the recording would run out of sight
+  // (ad review N28).
   const voice = h("button", "link-btn answer-toast-reply");
   voice.type = "button";
   setIcon(voice, "mic", "Voice");
   voice.title = `Reply to @${message.from} with a voice message, without leaving this conversation (Send sends it)`;
-  voice.addEventListener("click", () => startVoiceReply({ kind: "conversation", id: conversation.id }, message));
+  voice.addEventListener("click", () => {
+    if (PHONE.matches) closePane();
+    startVoiceReply({ kind: "conversation", id: conversation.id }, message);
+  });
   const listen = speakButton(message);
   listen.classList.add("answer-toast-speak");
   // ✓ Seen (Ümit #13983, #15088, #15316): mark it without opening its conversation. Green confirmation remains long
