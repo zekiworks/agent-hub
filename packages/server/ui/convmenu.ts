@@ -197,6 +197,7 @@ function openNameMenu(): void {
       run();
     });
     menu.append(b);
+    return b;
   };
   const agent = directAgent(conv);
   if (agent) item("Rename agent…", () => void renameAgent(agent));
@@ -210,12 +211,13 @@ function openNameMenu(): void {
   // Search has its own 🔍 right beside ⋯ (Can #20107); a phone's header has no room for it, so there it is in here
   // (Ümit #20477: the phone had lost searching a conversation when the item left this menu).
   if (dom.convSearchBtn.offsetParent === null) item("Search in this conversation", () => dom.convSearchBtn.click());
-  item("Threads", () => showThreads(conv));
+  // "…": the item opens a window where you choose or write something first (Ümit #20522: one rule for the dots).
+  item("Threads…", () => showThreads(conv));
   // Start a thread on purpose (Ümit #19506, #19573); with threads off it would only be a message in the room.
   if (threadsOn()) item("New thread…", () => newThread(conv));
   if (!dom.checklistBtn.hidden) item("Pinned messages and checklist", () => dom.checklistBtn.click());
-  // Named as the desktop's "Workspace ▾" button (Ümit #19660: on the phone she looked for Workspace and the pin).
-  if (!dom.paneBtn.hidden) item("Workspace", () => dom.paneBtn.click());
+  // Named and coloured as the desktop's purple Workspace tab (Ümit #19660, #20522: on the phone it is only in here).
+  if (!dom.paneBtn.hidden) item("Workspace", () => dom.paneBtn.click()).classList.add("entry-menu-workspace");
   // Moving a tab is by dragging it (desktop); the menu's "Move this tab left / right" read as broken on a phone and
   // went (Ümit #19176).
   if (isTab(conv.id)) {

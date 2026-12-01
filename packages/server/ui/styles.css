@@ -4821,6 +4821,14 @@ ul.md-list ul.md-list { list-style: circle; }
   cursor: default;
 }
 
+/* Workspace in the conversation's ⋯ menu: the purple of the desktop's Workspace tab (convmenu.ts; Ümit #20522). */
+.entry-menu-item.entry-menu-workspace,
+.entry-menu-item.entry-menu-workspace:hover:not(:disabled) {
+  background: #6b4fbb;
+  color: #fff;
+  font-weight: 700;
+}
+
 /* Rename in the ⋯ menu (sidebar.ts renameIn): the field, then Cancel and Save. */
 .entry-menu.entry-menu-form {
   width: 220px;

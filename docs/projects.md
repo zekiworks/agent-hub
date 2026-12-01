@@ -142,7 +142,7 @@ A website setting, off by default, per browser (Settings → Messages → Thread
 - **Opening:** a click on the bar, or Enter on it, opens the chain in the main pane at `#/c/<room>/t/<root>`, under a
   breadcrumb "‹ Back to #room › <title, or Thread of @x: …> · 3 replies · All threads". "‹ Back to #room" or Esc goes
   back, to the place the room was left at; › or "All threads" opens the thread list.
-- **The thread list:** "Threads" in the conversation's menu (⋯) lists its titled threads, most recently active first,
+- **The thread list:** "Threads…" in the conversation's menu (⋯) lists its titled threads, most recently active first,
   with a box that searches their titles and messages. Choosing one opens the thread (loading earlier messages back to
   its first one when needed); with threads off, its first message in the room.
 - **Writing in an open thread:** the message answers the thread's newest one, so the chain goes on; ↩ on any message
