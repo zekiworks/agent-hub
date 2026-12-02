@@ -109,6 +109,8 @@ async function act(conv: Conversation, action: string, body: Record<string, unkn
 function showSaved(): void {
   const close = dom.convDialog.querySelector<HTMLElement>(".gpu-head .dialog-x");
   if (!close) return;
+  // One at a time: three quick saves (adding three decision models) showed three badges side by side (Neon, teaser S24).
+  for (const old of dom.convDialog.querySelectorAll(".conv-saved")) old.remove();
   const note = h("span", "conv-saved", "Saved ✓");
   note.setAttribute("role", "status");
   close.before(note);
