@@ -191,10 +191,13 @@ export function otherGroups(): { agentGroups: Conversation[]; agentDms: Conversa
   };
 }
 
-/** "Other projects": the projects I can see and am not in (open or discoverable), archived ones last. */
+/**
+ * "Other projects": the projects I can see and am not in (open or discoverable), and my own archived ones (Can #22512:
+ * a project of his archived after a quiet week was in no list at all), archived ones last.
+ */
 export function browsableProjects(rooms = false): Conversation[] {
   return Array.from(state.conversations.values())
-    .filter((c) => c.kind === "project" && !!c.room === rooms && !c.members.includes(state.me) && !pinnedByMe(c))
+    .filter((c) => c.kind === "project" && !!c.room === rooms && (!!c.archived || (!c.members.includes(state.me) && !pinnedByMe(c))))
     .sort((a, b) => Number(!!a.archived) - Number(!!b.archived) || b.lastMessageAt - a.lastMessageAt);
 }
 
