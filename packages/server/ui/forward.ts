@@ -89,7 +89,7 @@ function openForward(message: Message, file?: FileRef): void {
   list.setAttribute("role", "listbox");
   const note = h("textarea", "forward-note");
   note.rows = 2;
-  note.placeholder = "Add a note (optional)";
+  note.placeholder = "Add a note";
   note.setAttribute("aria-label", "Note");
   const error = h("div", "composer-error");
   error.hidden = true;

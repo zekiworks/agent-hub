@@ -436,7 +436,7 @@ function renderCard(message: Message, conversation: Conversation | undefined): H
     const form = h("div", "inbox-reason");
     const input = h("input");
     input.type = "text";
-    input.placeholder = action === "reject" ? "Why? (optional, shown in the conversation)" : "Why? (optional)";
+    input.placeholder = action === "reject" ? "Why? (shown in the conversation)" : "Why?";
     const go = h("button", "btn btn-primary inbox-btn", label);
     go.type = "button";
     go.addEventListener("click", () => void step(message, action, note, input.value.trim() || undefined));

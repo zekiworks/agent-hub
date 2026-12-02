@@ -35,7 +35,7 @@ export function newThread(conv: Conversation): void {
   titleLabel.append(dictated(title));
   const text = h("textarea");
   text.rows = 4;
-  const textLabel = h("label", "", "First message (optional)");
+  const textLabel = h("label", "", "First message");
   textLabel.append(dictated(text));
   const note = h("p", "composer-error");
   // A pasted screenshot (or copied files) goes with the first message, as in the message box (Ümit #21627: pasting
