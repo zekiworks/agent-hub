@@ -6,6 +6,7 @@
 import type { Message, TranscriptResponse } from "@agent-bus/protocol";
 import { api } from "./api";
 import { hideError, showError, stagedFor, unstage, updateComposerState } from "./composer";
+import { reportVoice } from "./crashlog";
 import { dom } from "./dom";
 import { errorText, nameList } from "./format";
 import { h } from "./html";
@@ -161,6 +162,9 @@ interface Recording {
   quietSince?: number;
   /** autoSendMs() when it started: 0 or the pause that sends it. */
   autoSend: number;
+  /** When 🎤 was pressed, and whether the keyboard was up then: for the report of an empty recording (Ümit #21213). */
+  pressedAt: number;
+  keyboard: boolean;
 }
 
 /** "#room-a", "@@website", "logic, umit": where a recording started elsewhere will go. */
@@ -176,6 +180,8 @@ let startCancelled = false;
 let recording: Recording | undefined;
 /** The microphone is being opened (the permission prompt may be up). */
 let opening = false;
+/** When the microphone started opening (Date.now()), while `opening`. */
+let openingAt = 0;
 /** The 🎤 button is pressed right now. */
 let held = false;
 
@@ -293,7 +299,10 @@ async function start(target?: { view: View; chosen: Chosen }): Promise<void> {
   const chosen = target?.chosen ?? chosenNow(view);
   hideError();
   hideStatus();
+  const pressedAt = Date.now();
+  const keyboard = document.activeElement === dom.input;
   opening = true;
+  openingAt = pressedAt;
   startCancelled = false;
   // The permission prompt, or a slow microphone, can take a moment: say so at once (Ümit #10669).
   showStatus("Opening the microphone… (Esc or 🎤 again cancels)");
@@ -366,6 +375,8 @@ async function start(target?: { view: View; chosen: Chosen }): Promise<void> {
       // Named only when one was chosen in Settings, to confirm that choice; the default needs no name (Ümit #16712).
       mic: chosenMicrophone() ? (stream.getAudioTracks()[0]?.label ?? "") : "",
       autoSend: autoSendMs(),
+      pressedAt,
+      keyboard,
     };
     const r = rec;
     recorder.addEventListener("dataavailable", (event) => {
@@ -446,6 +457,14 @@ async function stop(cancel: boolean): Promise<void> {
   // send nothing, and open the microphone afresh next time.
   const bytes = rec.chunks.reduce((n, chunk) => n + chunk.size, 0);
   if (!cancel && duration >= MIN_RECORDING_MS && bytes < EMPTY_RECORDING_BYTES) {
+    // Reported with what the page knew, since its cause is not known yet (Ümit #19582, #21213: iPhone, now and then).
+    const track = rec.stream.getAudioTracks()[0];
+    reportVoice(
+      `empty recording (${bytes} bytes in ${rec.chunks.length} pieces) after ${clock(duration)}; format ${rec.recorder.mimeType || "?"}; ` +
+        `the microphone opened ${rec.startedAt - rec.pressedAt} ms after 🎤 and ${rec.confirmed ? `sent sound after ${rec.waitedMs ?? "?"} ms` : "sent no sound within 3 s"}; ` +
+        `meter heard ${rec.heard}, speech ${rec.spoke}; track ${track ? `${track.readyState}, muted ${track.muted}, "${track.label}"` : "none"}; ` +
+        `keyboard up at 🎤 ${rec.keyboard}; files waiting ${stagedFor(viewHash(rec.view)).length}; meter audio ${rec.audio.state}.`
+    );
     for (const track of rec.stream.getTracks()) track.stop();
     void rec.audio.close();
     return showError("Nothing was recorded: the microphone gave no sound. Press 🎤 again; it opens afresh.");
@@ -757,14 +776,18 @@ export function startVoiceReply(view: View, reply: Message, part?: string): void
   held = false;
   void start({ view, chosen: { reply, item: undefined, ...(part ? { part } : {}) } });
 }
-// Send during a recording sends the recording (capture: before send.ts sends the typed text).
+// Send during a recording sends the recording (capture: before send.ts sends the typed text). While the microphone is
+// still opening there is no recording yet: Send then sent the waiting screenshot alone, and the voice message after it
+// went alone too (Ümit #21201, #21204, #21215). It waits instead, and says so.
 dom.composer.addEventListener(
   "submit",
   (event) => {
-    if (!recording) return;
+    if (!recording && !opening) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    void stop(false);
+    if (recording) return void stop(false);
+    showStatus("The microphone is still opening: nothing was sent. Speak once the timer runs, then press ➤.");
+    reportVoice(`➤ pressed while the microphone was still opening, ${Date.now() - openingAt} ms after 🎤.`);
   },
   { capture: true }
 );

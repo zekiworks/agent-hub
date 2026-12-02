@@ -119,3 +119,8 @@ export async function reportProblem(): Promise<void> {
     alert(`The report could not be sent: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
+
+/** A voice recording that went wrong in a way the page cannot explain to the person: what it knew, for the agent. */
+export function reportVoice(text: string): void {
+  void report("report", `Voice: ${text}`).catch(() => undefined);
+}
