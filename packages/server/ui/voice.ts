@@ -320,6 +320,13 @@ async function start(target?: { view: View; chosen: Chosen }): Promise<void> {
   try {
     let stream: MediaStream;
     try {
+      // With the keyboard up, Ümit's iPhone (iOS 18.7, Home Screen app) never finished opening the microphone though
+      // iOS showed it on (#21364, then the app died: #21353), or recorded nothing (#21213): both screenshots had the
+      // keyboard up. A phone's keyboard goes down first, and the microphone opens once it has gone.
+      if (keyboard && PHONE_TOUCH.matches) {
+        dom.input.blur();
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
       ({ stream, fellBack } = await openMicrophone());
     } catch (err) {
       hideStatus();
