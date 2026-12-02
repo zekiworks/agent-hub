@@ -31,7 +31,7 @@ const WAVE_STEP_MS = 60;
 const WAVE_BAR_PX = 3;
 const WAVE_GAP_PX = 2;
 /** iPhone Safari records from the native touch lifecycle; its pointer release can disappear behind the mic prompt. */
-const PHONE_TOUCH = window.matchMedia("(hover: none) and (pointer: coarse)");
+export const PHONE_TOUCH = window.matchMedia("(hover: none) and (pointer: coarse)");
 
 
 /** This browser's microphone (a MediaDeviceInfo deviceId; none: the browser's default; Can #13887). */
