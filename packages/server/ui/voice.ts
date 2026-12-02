@@ -546,13 +546,16 @@ function offerResend(file: File, duration: number, view: View, chosen: Chosen, w
 export async function transcribe(fileId: string): Promise<string | undefined> {
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      return (await api<TranscriptResponse>(`/api/files/${encodeURIComponent(fileId)}/transcript`, { method: "POST" })).text;
+      // Each try gives up after a minute: on a busy Hub computer one hung for good, the page sat on "Turning speech
+      // into text…" and the recording was never sent (Ümit #21637: six uploads at 12:14–12:27 with no message).
+      return (await api<TranscriptResponse>(`/api/files/${encodeURIComponent(fileId)}/transcript`, { method: "POST", signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS) })).text;
     } catch {
       if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 2000));
     }
   }
   return undefined;
 }
+const TRANSCRIBE_TIMEOUT_MS = 60_000;
 
 /** Why the microphone did not open, and what to do, in the person's terms rather than the browser's (Ümit #12058). */
 export function microphoneError(err: unknown): string {
@@ -576,9 +579,9 @@ export function microphoneError(err: unknown): string {
 }
 
 async function send(file: File, duration: number, view: View, chosen: Chosen): Promise<void> {
-  state.sending = true;
+  // Only the microphone waits for this one: the box and Send stay usable while it uploads and is written out
+  // (Ümit #21639, #21640: "the message box gets frozen" during a slow transcription).
   dom.voiceBtn.disabled = true;
-  updateComposerState();
   try {
     // Files waiting in that conversation's box go with it, as Send would take them (Ümit #14611: a screenshot stayed
     // behind after the voice message went, and showed up again in the next room).
@@ -621,7 +624,6 @@ async function send(file: File, duration: number, view: View, chosen: Chosen): P
     const why = errorText(err).replace(/ Nothing was lost: try again in a moment\.$/, "").replace(/\.$/, "");
     offerResend(file, duration, view, chosen, `${why}.`);
   } finally {
-    state.sending = false;
     dom.voiceBtn.disabled = false;
     updateComposerState();
   }
