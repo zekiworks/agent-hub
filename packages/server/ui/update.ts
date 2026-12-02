@@ -3,6 +3,7 @@
 // each reconnect after a deploy restarted the Hub. It reloads at once when nothing would be lost; while a message is
 // being written, a window is open or a recording runs, it waits for the next time the page comes back into view, and
 // says so with a button that reloads now.
+import { markPageClosed } from "./crashlog";
 import { dom } from "./dom";
 import { h } from "./html";
 import { recordingNow } from "./voice";
@@ -24,6 +25,7 @@ let noted = false;
 
 function reloadToNew(): void {
   sessionStorage.setItem(UPDATED_KEY, "1");
+  markPageClosed();
   location.reload();
 }
 

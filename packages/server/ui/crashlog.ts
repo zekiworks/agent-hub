@@ -108,6 +108,18 @@ export function startCrashLog(): void {
   window.addEventListener("pagehide", () => beat(true));
 }
 
+/** A reload the page starts itself (a newer website) is a normal close: iOS Home Screen apps do not reliably write
+ *  the pagehide heartbeat before reloading, so a deploy showed up as "page ended unexpectedly" on the next start
+ *  (Ümit #21552: the page "ended" at 11:53:35, the second the Hub restarted with a new website). */
+export function markPageClosed(): void {
+  try {
+    const last = JSON.parse(localStorage.getItem(ALIVE_KEY) ?? "null") as Record<string, unknown> | null;
+    if (last) localStorage.setItem(ALIVE_KEY, JSON.stringify({ ...last, at: Date.now(), closed: true }));
+  } catch {
+    // No record to mark: nothing will be reported.
+  }
+}
+
 /** Tools → Report a problem: what the person describes, with where they were and on which device. */
 export async function reportProblem(): Promise<void> {
   const text = prompt("What went wrong? Say what you did and what you saw:");
