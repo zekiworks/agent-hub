@@ -4445,6 +4445,17 @@ ul.md-list ul.md-list { list-style: circle; }
   display: none;
 }
 
+/* Pasted screenshots for the first message (threadlist.ts; Ümit #21627). */
+.new-thread-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 14px;
+}
+.new-thread-files[hidden] {
+  display: none;
+}
+
 /* Keyboard shortcuts (shortcuts.ts; Can #19297): grouped two-column tables, keys in <kbd>. */
 .shortcuts-dialog {
   width: min(560px, calc(100vw - 32px));

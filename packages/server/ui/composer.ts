@@ -330,7 +330,7 @@ export function stagedFor(place: string): File[] {
 }
 
 /** Browsers name every pasted image "image.png"; give each a distinct, dated name instead. */
-function pastedName(file: File, index: number): File {
+export function pastedName(file: File, index: number): File {
   if (file.name && file.name !== "image.png" && file.name !== "image.jpeg") return file;
   const ext = file.type.split("/")[1]?.replace("jpeg", "jpg") || "png";
   const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
