@@ -1448,6 +1448,18 @@ describe("backlog", () => {
     const sentinel = await send({ from: "carol", to: "@all", text: "welcome" });
     expect((await fresh.client.take("deliver")).message.id).toBe(sentinel.message.id);
   });
+
+  test("a long absence is handed over whole, oldest first, past one page (personal-assistant #22194)", async () => {
+    const alpha = await joinPath("/tmp/x/alpha");
+    await send({ from: "alpha", to: "@carol", text: "taking part" });
+    await leave(alpha.client);
+    const sent: string[] = [];
+    for (let i = 0; i < 130; i++) sent.push((await send({ from: "carol", to: "@alpha", text: `held ${i}` })).message.text);
+    const back = await joinPath("/tmp/x/alpha");
+    const handed: string[] = [];
+    for (let i = 0; i < sent.length; i++) handed.push((await back.client.take("deliver")).message.text);
+    expect(handed).toEqual(sent);
+  }, 20_000);
 });
 
 describe("http", () => {
@@ -1703,7 +1715,7 @@ describe("agent tokens", () => {
 
     // Same folder, another token: refused (4401), with how to free the id.
     const thief = await Client.connect(agentSocketUrl(bus, { host: "h1", harness: "omp", path: "/tmp/x/alpha", token: "token-b" }));
-    expect((await thief.take("error")).error).toContain("agent-bus reset-agent alpha");
+    expect((await thief.take("error")).error).toContain("agent-hub reset-agent alpha");
     await thief.closedPromise;
     // No token at all: refused whatever the id.
     const anonymous = await Client.connect(wsUrl(`/ws/agent?${new URLSearchParams({ host: "h1", harness: "omp", path: "/tmp/x/other" })}`));

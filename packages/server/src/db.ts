@@ -2119,26 +2119,27 @@ export class BusDatabase {
   }
 
   /**
-   * Messages for `agentId` not written by it, ascending, newest `limit`: those with an undelivered receipt for it,
-   * plus (for messages written before receipts existed) those after `afterSeq` in `all` or in groups whose
-   * `addressed` contains it — agents become members only through `addressed`. Never a deleted one (Ümit #10890):
-   * deleting drops its undelivered receipts, which would otherwise make it look like one from before receipts.
+   * Messages for `agentId` not written by it, ascending, the oldest `limit` after `fromSeq`: those with an undelivered
+   * receipt for it, plus (for messages written before receipts existed) those after `afterSeq` in `all` or in groups
+   * whose `addressed` contains it — agents become members only through `addressed`. Never a deleted one (Ümit #10890):
+   * deleting drops its undelivered receipts, which would otherwise make it look like one from before receipts. Paged by
+   * `fromSeq` so a long absence is handed over whole (codex, 2 Dec: newest 100 only left 40 held messages behind).
    */
-  backlogFor(agentId: string, afterSeq: number, limit: number): Message[] {
+  backlogFor(agentId: string, afterSeq: number, limit: number, fromSeq = 0): Message[] {
     const rows = this.db
-      .query<MessageRow, [number, string, string, number, number]>(
+      .query<MessageRow, [number, string, string, number, number, number]>(
         `SELECT * FROM messages
-         WHERE from_id != ?2 AND deleted_at IS NULL AND (
+         WHERE from_id != ?2 AND deleted_at IS NULL AND seq > ?6 AND (
            seq IN (SELECT seq FROM receipts WHERE recipient = ?2 AND delivered_at IS NULL)
            AND COALESCE(expires_at, created_at + ${DEFAULT_HOLD_MS}) > ?5
            OR (seq > ?1
              AND NOT EXISTS (SELECT 1 FROM receipts r WHERE r.seq = messages.seq)
              AND (conversation_id = ?3 OR conversation_id IN (
                SELECT conversation_id FROM conversation_members WHERE participant_id = ?2))))
-         ORDER BY seq DESC LIMIT ?4`
+         ORDER BY seq ASC LIMIT ?4`
       )
-      .all(afterSeq, agentId, ALL_CONVERSATION_ID, limit, Date.now());
-    return this.withReceipts(rows.reverse());
+      .all(afterSeq, agentId, ALL_CONVERSATION_ID, limit, Date.now(), fromSeq);
+    return this.withReceipts(rows);
   }
 
   /** Receipts whose message expired in (`after`, `upTo`] before reaching the recipient: who wrote it, and to whom. */
