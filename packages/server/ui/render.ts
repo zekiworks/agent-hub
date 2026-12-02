@@ -24,6 +24,7 @@ import { conversationLink, flashMessage, markReadParts, markSelected, mentionNod
 import { PULSE_MS } from "./toast";
 import { noteAttention } from "./attention";
 import { inlinedFiles, markInlined, placeInlined } from "./inline";
+import { loadThreadStart } from "./loading";
 import { activeAt, displayed, markThreadRead, newReplies, threadsOn, type Threads } from "./threads";
 import { showThreads } from "./threadlist";
 import { startVoiceReply } from "./voice";
@@ -189,8 +190,23 @@ export function renderMessages(): void {
     return;
   }
   dom.messageEmpty.hidden = true;
-  const { shown, threads } = displayed(cache.messages);
+  let { shown, threads } = displayed(cache.messages);
+  // A message opened as a thread's start can turn out to answer an older one, loaded since (codex #22503: Can's thread
+  // began on screen at "Is this ready…", its start loaded only after it): the thread is the whole chain, so its address
+  // moves to the chain's first message.
+  const chainStart = threads && state.thread !== undefined ? threads.rootOf.get(state.thread) : undefined;
+  if (chainStart !== undefined && chainStart !== state.thread) {
+    state.thread = chainStart;
+    history.replaceState(null, "", threadHash(view.id, chainStart));
+    ({ shown, threads } = displayed(cache.messages));
+  }
   const inThread = threads && state.thread !== undefined && shown[0]?.seq === state.thread;
+  // The open thread's first loaded message answers one older than the page holds: fetch back to it (then again, until
+  // the chain's real start is here); threads are built from loaded messages only (threads.ts).
+  const parentSeq = inThread ? shown[0]?.quote?.seq : undefined;
+  if (parentSeq !== undefined && parentSeq < shown[0]!.seq && cache.hasEarlier && !cache.messages.some((m) => m.seq === parentSeq)) {
+    loadThreadStart(view.id, parentSeq);
+  }
   // An address naming a thread that is not here (not loaded, or not a thread): the room.
   if (threads && state.thread !== undefined && !inThread) {
     history.replaceState(null, "", viewHash(view));

@@ -154,6 +154,15 @@ export async function loadEarlierUntil(id: string, seq: number): Promise<void> {
   }
 }
 
+/** Loads earlier pages back to `seq`, once at a time per message: the start of an open thread (render.ts). */
+const threadStarts = new Set<string>();
+export function loadThreadStart(id: string, seq: number): void {
+  const key = `${id}:${seq}`;
+  if (threadStarts.has(key)) return;
+  threadStarts.add(key);
+  void loadEarlierUntil(id, seq).finally(() => threadStarts.delete(key));
+}
+
 dom.loadEarlierBtn.addEventListener("click", () => void loadEarlier());
 
 /** Records a message (from the viewer socket or a POST response). */
