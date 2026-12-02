@@ -65,7 +65,8 @@ export class StandIn {
     if (!res.ok) throw new Error(`the stand-in answered HTTP ${res.status}`);
     const answer = (await res.json()) as Record<string, unknown>;
     const text = typeof answer.text === "string" ? answer.text.trim().slice(0, MAX_ANSWER_CHARS) : "";
-    if (!text) return;
+    // No answer (the model ran out of room, or had nothing): no post, but say so, so a silent stand-in can be traced.
+    if (!text) return void console.error(`[stand-in] no answer for #${message.seq}`);
     const model = typeof answer.model === "string" && answer.model.trim() ? answer.model.trim().slice(0, 40) : "a small model";
     const who = offline.map((a) => `@${a.id} (last seen ${ago(a.lastSeenAt)})`).join(", ");
     const waits = offline.length === 1 ? "is offline; your message waits for it" : "are offline; your message waits for them";

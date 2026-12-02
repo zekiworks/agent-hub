@@ -181,7 +181,8 @@ export async function standIn(body: BoxStandinBody, llamaUrl: string, model: str
         },
         { role: "user", content: `Conversation:\n${lines.join("\n")}\n\n${body.me} (now): ${body.message.text}` },
       ],
-      max_tokens: 1200,
+      // Its thinking on a long, busy room ran past 1,200 tokens (Ümit #21798: no answer at all, 1,090 on a retry).
+      max_tokens: 3000,
       temperature: 0.2,
     }),
     signal,
