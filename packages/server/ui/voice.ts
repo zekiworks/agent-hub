@@ -438,6 +438,24 @@ async function start(target?: { view: View; chosen: Chosen }): Promise<void> {
   rec.waitedMs = recordedMs(rec);
   rec.live = true;
   rec.confirmed = confirmed;
+  // A slow start (AirPods' first second of silence): words said during "Wait…" are lost, so a short soft beep says
+  // when it hears (Ümit #21962: "it says wait, then starts, and misses a few words").
+  if (confirmed && rec.waitedMs >= 1000) readyBeep(rec.audio);
+}
+
+/** A short, quiet tone through the page's audio: the cue to start speaking. */
+function readyBeep(audio: AudioContext): void {
+  if (audio.state !== "running") return;
+  const tone = audio.createOscillator();
+  const gain = audio.createGain();
+  tone.frequency.value = 880;
+  const at = audio.currentTime;
+  gain.gain.setValueAtTime(0.0001, at);
+  gain.gain.exponentialRampToValueAtTime(0.08, at + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.15);
+  tone.connect(gain).connect(audio.destination);
+  tone.start(at);
+  tone.stop(at + 0.16);
 }
 
 /** Bluetooth headsets (AirPods) deliver exact silence for a moment after a page opens their microphone (Ümit's clips,

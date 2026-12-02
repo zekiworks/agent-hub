@@ -6575,9 +6575,11 @@ ul.md-list ul.md-list { list-style: circle; }
   width: 16px;
   height: 16px;
 }
-.dictate-hint {
-  color: var(--muted);
-  font-size: 13px;
+.dictate-done {
+  margin-left: auto;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
 }
 
 .inbox-reason .dictate-wrap {

@@ -21,7 +21,8 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
   const note = h("span", "dictate-note");
   note.setAttribute("role", "status");
   // While recording, a bar under the box as in the message box (Ümit #21675): the red dot and how long so far, ⏸/▶ to
-  // pause, 🗑 to throw it away; the microphone again writes it in.
+  // pause, 🗑 to throw it away, ➤ to write it into the box (Ümit #21964: a second tap on the microphone was not
+  // obvious; the recording stayed red). The microphone again does the same as ➤.
   const bar = h("span", "dictate-bar");
   bar.hidden = true;
   const dot = h("span", "dictate-dot", "●");
@@ -33,8 +34,12 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
   setIcon(trash, "trash");
   trash.title = "Delete the recording";
   trash.setAttribute("aria-label", trash.title);
-  const hint = h("span", "dictate-hint", "tap the microphone to write it in");
-  bar.append(dot, time, pause, trash, hint);
+  const done = h("button", "dictate-ctl dictate-done");
+  done.type = "button";
+  setIcon(done, "send");
+  done.title = "Done: write it into the box";
+  done.setAttribute("aria-label", done.title);
+  bar.append(dot, time, pause, trash, done);
   wrap.append(field, button, bar, note);
   let ticking: ReturnType<typeof setInterval> | undefined;
   let spokenMs = 0;
@@ -195,6 +200,9 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     dropped = true;
     recorder.stop();
     note.textContent = "Deleted: nothing was written in.";
+  });
+  done.addEventListener("click", () => {
+    if (recorder && recorder.state !== "inactive") recorder.stop();
   });
   // A window closed while recording: stop and drop it.
   field.closest("dialog")?.addEventListener("close", () => {
