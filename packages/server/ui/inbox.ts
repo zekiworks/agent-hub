@@ -29,6 +29,8 @@ let visible = false;
 let waiting: NeedsResponse | undefined;
 
 const LABEL: Record<Task["type"], string> = { task: "Task", approval: "Approval" };
+/** The models' names on the cards, by the short names their verdicts carry. */
+const MODEL_NAMES: Record<string, string> = { d1: "d1-2B", glide: "GLiDE-2B", omni: "d1-Omni-2B" };
 
 /** " in webapp-codex" on a card's head: "in" and the name stay together and hyphens do not break, so the name is never
  * split or left without its "in"; a long title still wraps at its own spaces (demo review D6, D7). */
@@ -194,13 +196,21 @@ function renderOwnTasks(root: HTMLElement): boolean {
 
 // ---- Message decisions (Ümit #14881, #16204, #16206): model verdicts plus explicit human labels ----
 
-/** Aggregate vote: ✓, ✓✓, or ✕. The models' names and percentages stay on the Hub, not on the card (Ümit #21522: a
- *  model's 58% beside a red ✕ reads as the model being wrong; reverses #19107). */
+/** Aggregate vote: ✓, ✓✓, or ✕, with each model's name and percentage beside it (Ümit #19107: a tap to see them was
+ *  missed; #16210, #16328 had them behind the tap). */
 function modelMarks(verdicts: NeedsResponse["items"][number]["verdicts"]): HTMLElement {
-  const selected = Object.values(verdicts).filter((verdict) => verdict.needs).length;
+  const entries = Object.entries(verdicts);
+  const selected = entries.filter(([, verdict]) => verdict.needs).length;
+  const wrap = h("span", "needs-model-wrap");
   const mark = h("span", `needs-model ${selected > 0 ? "yes" : "no"}`, selected > 0 ? "✓".repeat(selected) : "✕");
-  mark.setAttribute("aria-label", selected > 0 ? `${selected} decision model${selected === 1 ? "" : "s"} chose this message` : "No decision model chose this message");
-  return mark;
+  const details = entries
+    .map(([model, verdict]) => `${MODEL_NAMES[model] ?? model} ${Math.round(verdict.p * 100)}%`)
+    .join(" · ");
+  mark.title = details;
+  mark.setAttribute("aria-label", `${selected > 0 ? `${selected} decision model${selected === 1 ? "" : "s"} chose this message` : "No decision model chose this message"}: ${details}`);
+  const detail = h("span", "needs-model-detail", details);
+  wrap.append(mark, detail);
+  return wrap;
 }
 
 /**

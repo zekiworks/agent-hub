@@ -1378,6 +1378,29 @@ button:disabled {
   color: var(--error);
 }
 
+/* The models' percentages, once shown, are what the person came to read: full text colour, set off from the card's
+   "#n from …" that follows (demo review D2). */
+.needs-model-detail {
+  margin-right: 6px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.needs-model-detail::after {
+  content: " ·";
+  color: var(--muted);
+  font-weight: 400;
+}
+/* Shown, the percentages take a line of their own above the card's "#n from …", which then wraps whole (demo review D3). */
+.needs-model-detail:not([hidden]) {
+  display: block;
+  margin: 2px 0;
+}
+.needs-model-detail:not([hidden])::after {
+  content: none;
+}
+
 .needs-actions {
   margin-top: 6px;
 }
