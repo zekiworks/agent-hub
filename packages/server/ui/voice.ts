@@ -103,6 +103,34 @@ function keepWarm(stream: MediaStream): void {
 
 window.addEventListener("pagehide", closeWarm);
 
+/**
+ * Every microphone stream this page opened (the message box, the boxes' dictation): an iPhone that still holds one
+ * records silence into the next (Ümit #21643, #21654: 5-byte recordings while the orange microphone mark stayed on).
+ * An empty recording reports how many others were still live, and stops them.
+ */
+const opened = new Set<MediaStream>();
+if (navigator.mediaDevices?.getUserMedia) {
+  const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  navigator.mediaDevices.getUserMedia = async (constraints?: MediaStreamConstraints): Promise<MediaStream> => {
+    const stream = await getUserMedia(constraints);
+    opened.add(stream);
+    return stream;
+  };
+}
+/** Live microphone streams other than `except`, stopped; how many there were. */
+function stopStrayStreams(except: MediaStream): number {
+  let stray = 0;
+  for (const stream of opened) {
+    const live = stream.getTracks().filter((track) => track.readyState === "live");
+    if (stream !== except && live.length > 0) {
+      stray += 1;
+      for (const track of live) track.stop();
+    }
+    if (stream !== except) opened.delete(stream);
+  }
+  return stray;
+}
+
 /** The chosen microphone, else (none chosen, or it is not connected) the default; `fellBack` when the chosen one failed. */
 async function openMicrophone(): Promise<{ stream: MediaStream; fellBack: boolean }> {
   const wanted = chosenMicrophone();
@@ -466,13 +494,16 @@ async function stop(cancel: boolean): Promise<void> {
   if (!cancel && duration >= MIN_RECORDING_MS && bytes < EMPTY_RECORDING_BYTES) {
     // Reported with what the page knew, since its cause is not known yet (Ümit #19582, #21213: iPhone, now and then).
     const track = rec.stream.getAudioTracks()[0];
+    const stray = stopStrayStreams(rec.stream);
     reportVoice(
       `empty recording (${bytes} bytes in ${rec.chunks.length} pieces) after ${clock(duration)}; format ${rec.recorder.mimeType || "?"}; ` +
         `the microphone opened ${rec.startedAt - rec.pressedAt} ms after 🎤 and ${rec.confirmed ? `sent sound after ${rec.waitedMs ?? "?"} ms` : "sent no sound within 3 s"}; ` +
         `meter heard ${rec.heard}, speech ${rec.spoke}; track ${track ? `${track.readyState}, muted ${track.muted}, "${track.label}"` : "none"}; ` +
+        `other microphone streams still open ${stray} (now stopped); ` +
         `keyboard up at 🎤 ${rec.keyboard}; files waiting ${stagedFor(viewHash(rec.view)).length}; meter audio ${rec.audio.state}.`
     );
     for (const track of rec.stream.getTracks()) track.stop();
+    opened.delete(rec.stream);
     void rec.audio.close();
     return showError("Nothing was recorded: the microphone gave no sound. Press 🎤 again; it opens afresh.");
   }
