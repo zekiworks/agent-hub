@@ -12,6 +12,10 @@
 import { postJson } from "./api";
 
 const ALIVE_KEY = "agent-bus.page-alive";
+/** Set in this tab just before the page reloads itself; read once by the next start. */
+const RELOADED_KEY = "agent-bus.reloadedOnPurpose";
+/** The `since` of the last ended page reported, so it is reported once. */
+const REPORTED_KEY = "agent-bus.page-ended-reported";
 
 type Kind = "crash" | "ended" | "freeze" | "start" | "report";
 let started = false;
@@ -37,9 +41,17 @@ export function startCrashLog(): void {
   if (started) return;
   started = true;
   (window as { agentHubStarted?: boolean }).agentHubStarted = true;
+  // This tab was reloaded by the page itself (a newer website): the page before it closed normally. sessionStorage
+  // outlives the reload; the localStorage mark below may not, on an iPhone (Ümit #21552, #21558).
+  const reloaded = sessionStorage.getItem(RELOADED_KEY) === "1";
+  sessionStorage.removeItem(RELOADED_KEY);
   try {
     const last = JSON.parse(localStorage.getItem(ALIVE_KEY) ?? "null") as { at?: number; where?: string; closed?: boolean; since?: number; beats?: number } | null;
-    if (last && !last.closed && typeof last.at === "number" && Date.now() - last.at < 60 * 60_000) {
+    // One report per ended page: a start whose own heartbeat was lost would otherwise report the same one again
+    // (Ümit #21552 and #21558, a minute apart, both about the page that ended at 11:53).
+    const seen = String(last?.since) === localStorage.getItem(REPORTED_KEY);
+    if (last && !last.closed && !reloaded && !seen && typeof last.at === "number" && Date.now() - last.at < 60 * 60_000) {
+      localStorage.setItem(REPORTED_KEY, String(last.since));
       const ago = Math.round((Date.now() - last.at) / 60_000);
       // How long that page had run and how many heartbeats it wrote: a page whose heartbeat stopped right after it
       // started (Ümit #18334: one at 12:07 while she kept using the app until 12:24) is told apart from one that ran.
@@ -112,11 +124,12 @@ export function startCrashLog(): void {
  *  the pagehide heartbeat before reloading, so a deploy showed up as "page ended unexpectedly" on the next start
  *  (Ümit #21552: the page "ended" at 11:53:35, the second the Hub restarted with a new website). */
 export function markPageClosed(): void {
+  sessionStorage.setItem(RELOADED_KEY, "1");
   try {
     const last = JSON.parse(localStorage.getItem(ALIVE_KEY) ?? "null") as Record<string, unknown> | null;
     if (last) localStorage.setItem(ALIVE_KEY, JSON.stringify({ ...last, at: Date.now(), closed: true }));
   } catch {
-    // No record to mark: nothing will be reported.
+    // No record to mark: the sessionStorage flag still tells the next start.
   }
 }
 
