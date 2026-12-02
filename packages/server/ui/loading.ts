@@ -61,15 +61,25 @@ export function missedBanners(conv: Conversation, messages: readonly Message[], 
   });
 }
 
+/** A room's first page that has not come in by then is given up, so "Loading…" cannot stay forever and opening the
+ *  room again tries afresh (Ümit #21572: #science-bench stuck on "Loading…" on her iPhone while the Hub answered in
+ *  5 ms; a request the phone left hanging kept the room marked as loading, which blocked every retry). */
+const LOAD_TIMEOUT_MS = 20_000;
+
 export async function loadMessages(conversationId: string): Promise<void> {
   if (state.loading.has(conversationId)) return;
-  state.loading.set(conversationId, []);
+  // This load's own list of live frames: a reconnect drops it (resync), and a load that ends after that is ignored.
+  const pending: Message[] = [];
+  state.loading.set(conversationId, pending);
+  const mine = () => state.loading.get(conversationId) === pending;
   try {
     const res = await api<MessagesResponse>(
-      `/api/conversations/${encodeURIComponent(conversationId)}/messages?limit=${PAGE_SIZE}`
+      `/api/conversations/${encodeURIComponent(conversationId)}/messages?limit=${PAGE_SIZE}`,
+      { signal: AbortSignal.timeout(LOAD_TIMEOUT_MS) }
     );
+    if (!mine()) return;
     // Live frames that arrived while loading are kept alongside the page.
-    const live = [...(state.loading.get(conversationId) ?? []), ...(state.caches.get(conversationId)?.messages ?? [])];
+    const live = [...pending, ...(state.caches.get(conversationId)?.messages ?? [])];
     state.caches.set(conversationId, {
       messages: mergeMessages(res.messages, live),
       hasEarlier: res.messages.length >= PAGE_SIZE,
@@ -81,11 +91,11 @@ export async function loadMessages(conversationId: string): Promise<void> {
       scrollToBottom();
     }
   } catch (err) {
-    if (isCurrent(conversationId)) {
-      showEmpty(`Could not load messages: ${errorText(err)}`);
+    if (mine() && isCurrent(conversationId)) {
+      showEmpty(`Could not load messages: ${errorText(err)}. Open the room again to retry.`);
     }
   } finally {
-    state.loading.delete(conversationId);
+    if (mine()) state.loading.delete(conversationId);
   }
 }
 

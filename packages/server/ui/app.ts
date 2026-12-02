@@ -324,6 +324,9 @@ async function resync(): Promise<void> {
     return;
   }
   state.caches.clear();
+  // A load started before the reconnect may never finish (a phone's request across a Hub restart, Ümit #21572):
+  // forget it, so the open room loads afresh now instead of waiting on it.
+  state.loading.clear();
   applyView(state.view);
   // Answers to me that came while the page was stopped or offline get their banners now (Ümit #19579).
   const shown = { n: 0 };
