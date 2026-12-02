@@ -344,10 +344,11 @@ function openNameMenu(): void {
   const thread = openThread();
   if (thread !== undefined) item("Rename thread…", () => void renameThread(conv, thread));
   // The gear remains the direct way to add people and agents or change room settings (Ümit #16151); the name's menu
-  // leads to the same window, first, on every device: a folded header or the keyboard hides the gear on a phone
-  // (Ümit #18353), and the menu's old "People and agents" only unfolded the phone's ⓘ details, which show nothing on
-  // a desktop (Can #19356).
-  if (!dom.convSettingsBtn.hidden) item("People and agents, settings…", () => dom.convSettingsBtn.click());
+  // leads to the same window, first, on a phone: a folded header or the keyboard hides the gear there (Ümit #18353).
+  // On a wider screen, Settings, the 📌 and the Workspace tab are in the header itself, so the menu leaves them out
+  // (Can #22484); it keeps any of them the header does not show at that width (Antigravity #22486).
+  const inMenu = (button: HTMLElement) => !button.hidden && (PHONE.matches || button.offsetParent === null);
+  if (inMenu(dom.convSettingsBtn)) item("People and agents, settings…", () => dom.convSettingsBtn.click());
   // Search has its own 🔍 right beside ⋯ (Can #20107); a phone's header has no room for it, so there it is in here
   // (Ümit #20477: the phone had lost searching a conversation when the item left this menu). Named just "Search" (Ümit
   // #20537): it opens the whole Search, set to this conversation, where All conversations is one tap away.
@@ -356,9 +357,9 @@ function openNameMenu(): void {
   item("Threads…", () => showThreads(conv));
   // Start a thread on purpose (Ümit #19506, #19573); with threads off it would only be a message in the room.
   if (threadsOn()) item("New thread…", () => newThread(conv));
-  if (!dom.checklistBtn.hidden) item("Pinned messages and checklist", () => dom.checklistBtn.click());
+  if (inMenu(dom.checklistBtn)) item("Pinned messages and checklist", () => dom.checklistBtn.click());
   // Named and coloured as the desktop's purple Workspace tab (Ümit #19660, #20522: on the phone it is only in here).
-  if (!dom.paneBtn.hidden) item("Workspace", () => dom.paneBtn.click()).classList.add("entry-menu-workspace");
+  if (inMenu(dom.paneBtn)) item("Workspace", () => dom.paneBtn.click()).classList.add("entry-menu-workspace");
   // Moving a tab is by dragging it (desktop); the menu's "Move this tab left / right" read as broken on a phone and
   // went (Ümit #19176).
   if (isTab(conv.id)) {
