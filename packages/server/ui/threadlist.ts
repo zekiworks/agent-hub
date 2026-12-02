@@ -2,7 +2,7 @@
 // search): its titled threads, most recently active first; a click opens the thread's first message (with threads on,
 // the thread itself). Read from the Hub, so threads older than the loaded pages are listed too. The box above the list
 // searches the threads' titles and messages (Ümit #19056), with no sample text in it (Ümit #18820).
-import type { Conversation, PostMessageResponse, ThreadsResponse } from "@agent-bus/protocol";
+import type { Conversation, FileRef, PostMessageResponse, ThreadsResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { closeWindowButton } from "./dialogs";
 import { errorText, relativeTime } from "./format";
@@ -36,20 +36,27 @@ export function newThread(conv: Conversation): void {
   const text = h("textarea");
   text.rows = 4;
   const textLabel = h("label", "", "First message");
-  textLabel.append(dictated(text));
+  // Spoken into the first message, the recording goes with it as a voice message, as from the message box (Ümit
+  // #21678); its ✕ in the list below drops it and keeps the words.
+  textLabel.append(
+    dictated(text, (ref) => {
+      attached.push({ name: ref.name, ref, voice: true });
+      drawFiles();
+    })
+  );
   const note = h("p", "composer-error");
   // A pasted screenshot (or copied files) goes with the first message, as in the message box (Ümit #21627: pasting
   // into the New thread window did nothing).
-  const attached: File[] = [];
+  const attached: Array<{ name: string; file?: File; ref?: FileRef; voice?: boolean }> = [];
   const files = h("ul", "new-thread-files");
   const drawFiles = (): void => {
     files.hidden = attached.length === 0;
     files.replaceChildren(
-      ...attached.map((file, i) => {
-        const li = h("li", "", `📎 ${file.name} `);
+      ...attached.map((item, i) => {
+        const li = h("li", "", `${item.voice ? "🎤" : "📎"} ${item.name} `);
         const remove = h("button", "link-btn", "✕");
         remove.type = "button";
-        remove.title = `Do not attach ${file.name}`;
+        remove.title = `Do not attach ${item.name}`;
         remove.setAttribute("aria-label", remove.title);
         remove.addEventListener("click", () => {
           attached.splice(i, 1);
@@ -68,20 +75,23 @@ export function newThread(conv: Conversation): void {
       // Text pastes as text, as in the message box (Ümit #12591).
       if (pasted.length === 0 || (data?.getData("text/plain") ?? "").trim() !== "") return;
       event.preventDefault();
-      attached.push(...pasted.map(pastedName));
+      attached.push(...pasted.map(pastedName).map((file) => ({ name: file.name, file })));
       drawFiles();
     });
   }
   title.addEventListener("input", () => {
     if (note.textContent === "Give the thread a title.") note.textContent = "";
   });
-  const cancel = h("button", "btn", "Cancel");
-  cancel.type = "button";
-  cancel.addEventListener("click", () => dialog.close());
   const start = h("button", "btn btn-primary", "Start thread");
   start.type = "submit";
   const actions = h("div", "dialog-actions");
-  actions.append(cancel, start);
+  actions.append(start);
+  // ✕ at the top right closes, as in Threads… (Ümit #21678: no Cancel button).
+  const close = h("button", "link-btn dialog-x", "✕");
+  close.type = "button";
+  close.title = "Close (Esc)";
+  close.setAttribute("aria-label", "Close");
+  close.addEventListener("click", () => dialog.close());
   const look = (name: IconName, label: string, starred: boolean): HTMLButtonElement => {
     const b = h("button", "msg-action-btn thread-find-btn");
     setIcon(b, name);
@@ -103,7 +113,7 @@ export function newThread(conv: Conversation): void {
     return b;
   };
   const head = h("div", "group-head");
-  head.append(h("h2", "", `New thread in ${conversationTitle(conv)}`), look("search", "Find a thread here", false), look("star", "Starred threads here", true));
+  head.append(h("h2", "", `New thread in ${conversationTitle(conv)}`), look("search", "Find a thread here", false), look("star", "Starred threads here", true), close);
   form.append(head, titleLabel, textLabel, files, note, actions);
   dialog.append(form);
   let away = false;
@@ -124,8 +134,9 @@ export function newThread(conv: Conversation): void {
     void (async () => {
       try {
         const fileIds: string[] = [];
-        for (const file of attached) fileIds.push((await uploadFile(file)).id);
-        const sent = await postJson<PostMessageResponse>("/api/messages", { from: state.me, conversationId: conv.id, text: body, fileIds });
+        for (const item of attached) fileIds.push(item.ref?.id ?? (await uploadFile(item.file!)).id);
+        const voiced = attached.some((item) => item.voice) && !body.startsWith("🎤");
+        const sent = await postJson<PostMessageResponse>("/api/messages", { from: state.me, conversationId: conv.id, text: voiced ? `🎤 ${body}` : body, fileIds });
         await postJson(`/api/messages/${sent.message.seq}/title`, { from: state.me, title: name });
         dialog.close();
         location.hash = threadHash(conv.id, sent.message.seq);

@@ -6521,6 +6521,65 @@ ul.md-list ul.md-list { list-style: circle; }
   display: none;
 }
 
+/* While a box's dictation records (Ümit #21675): red dot and time, ⏸/▶ and 🗑 under the box, as in the message box. */
+.dictate-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--text);
+}
+.dictate-bar[hidden] {
+  display: none;
+}
+.dictate-wrap:has(> .dictate-bar:not([hidden])) .dictate-btn {
+  bottom: auto;
+  top: 4px;
+}
+.dictate-dot {
+  color: var(--error, #d33);
+  animation: dictate-blink 1.2s ease-in-out infinite;
+}
+.dictate-dot.paused {
+  animation: none;
+  opacity: 0.4;
+}
+@keyframes dictate-blink {
+  50% {
+    opacity: 0.3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dictate-dot {
+    animation: none;
+  }
+}
+.dictate-time {
+  font-variant-numeric: tabular-nums;
+  min-width: 3ch;
+}
+.dictate-ctl {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.dictate-ctl .icon {
+  width: 16px;
+  height: 16px;
+}
+.dictate-hint {
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .inbox-reason .dictate-wrap {
   flex: 1 1 100%;
 }
