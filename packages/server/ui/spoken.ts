@@ -138,8 +138,11 @@ export function spokenMentions(text: string, names: readonly SpokenName[]): stri
     return id && !EVERYDAY.has(id) ? `${end}@${id}` : whole;
   });
   text = closed.replace(COMMAND, (whole, start: string, said: string) => {
+    // An agent told to review or check. A person's name there is someone's review ("Ship it after Leo's review",
+    // the phone demo's take wrote "@leo review"), so neither a person nor a possessive counts.
+    if (/['’]s$/iu.test(said)) return whole;
     const id = find([said], true);
-    return id ? `${start}@${id}` : whole;
+    return id && !people.has(id) ? `${start}@${id}` : whole;
   });
   let out = "";
   let at = 0;

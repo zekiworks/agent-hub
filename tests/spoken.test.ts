@@ -93,3 +93,11 @@ test("a person's name with marks mentions; a person's name opening a sentence wi
   expect(spokenMentions("Can you check this?", people)).toBe("Can you check this?");
   expect(spokenMentions("Can, this is for you.", people)).toBe("@can, this is for you.");
 });
+
+test("a name before \"review\" is an agent told to review, not someone's review", () => {
+  const people = [...names, { id: "leo", person: true }];
+  expect(spokenMentions("Ship it after Leo's review.", people)).toBe("Ship it after Leo's review.");
+  expect(spokenMentions("Ship it after Leo review.", people)).toBe("Ship it after Leo review.");
+  expect(spokenMentions("Wait for codex's review.", people)).toBe("Wait for codex's review.");
+  expect(spokenMentions("Here are the numbers and then codex review this", people)).toBe("Here are the numbers and then @codex review this");
+});
