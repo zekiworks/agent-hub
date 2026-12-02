@@ -107,3 +107,12 @@ test("no stand-in for an online agent, an agent's own message, or an empty answe
   expect(asked).toHaveLength(1);
   expect((await messagesOf(b, id)).some((m) => m.from === "system")).toBe(false);
 });
+
+test("no stand-in for a message to @all, even when it wakes an offline agent (Can #21831)", async () => {
+  const b = bus!;
+  const id = await room(b);
+  await send(b, { from: "carol", conversationId: id, text: "@all paid runs under $10 need no approval", wake: ["webapp", "docs"] });
+  await Bun.sleep(300);
+  expect(asked).toHaveLength(0);
+  expect((await messagesOf(b, id)).some((m) => m.from === "system")).toBe(false);
+});

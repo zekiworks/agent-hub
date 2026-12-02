@@ -12,6 +12,8 @@ import { recipientsFor } from "./messages";
 /** A small model thinks before it answers; past this the person has moved on. */
 const TIMEOUT_MS = 60_000;
 const MAX_ANSWER_CHARS = 600;
+/** "@all" as a mention: a message for everyone. */
+const ALL_MENTION = /(?<![\p{L}\p{N}@])@all(?![\p{L}\p{N}_-])/iu;
 
 /** "just now", "12 min ago", "3 h ago", "2 days ago". */
 export function ago(at: number | undefined, now = Date.now()): string {
@@ -30,9 +32,12 @@ export class StandIn {
     private readonly box: BoxExtension
   ) {}
 
-  /** Called for every new message; acts on a person's message that woke an offline agent. */
+  /**
+   * Called for every new message; acts on a person's message that woke an offline agent. Not on one to @all: it is
+   * for everyone, the agents online answer it, and a stand-in's guess only confused (Can #21831 → #21832, #21834).
+   */
   onMessage(message: Message, conversation: Conversation): void {
-    if (!this.ctx.hub.isHuman(message.from) || !message.wake?.length) return;
+    if (!this.ctx.hub.isHuman(message.from) || !message.wake?.length || ALL_MENTION.test(message.text)) return;
     const online = new Set(this.ctx.hub.onlineAgentIds());
     const offline = message.wake
       .map((id) => this.ctx.hub.knownParticipant(id))
