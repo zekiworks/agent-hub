@@ -71,15 +71,12 @@ export async function microphones(): Promise<MediaDeviceInfo[]> {
  */
 const KEEP_OPEN_MS = 60_000;
 /**
- * Not in Safari or on an iPhone or iPad (every browser there is Safari's engine): after it came in, Ümit's iPhone gave
- * recordings with no sound now and then (#19582, #19583, #19593, #19594), where a freshly opened microphone had worked
- * for weeks. There each recording opens the microphone afresh, as before.
+ * Not on an iPhone or iPad (every browser there is Safari's engine; an iPad says "Macintosh" with touch points): after
+ * it came in, Ümit's iPhone gave recordings with no sound now and then (#19582, #19583, #19593, #19594), where a freshly
+ * opened microphone had worked for weeks. There each recording opens the microphone afresh, as before. Safari on a Mac
+ * keeps it open like any desktop browser (Ümit #22015: with AirPods every recording there began with 1.6 s of silence).
  */
-const KEEP_OPEN = !(
-  /iPhone|iPad|iPod/.test(navigator.userAgent) ||
-  (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ||
-  (/Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|Edg\//.test(navigator.userAgent))
-);
+const KEEP_OPEN = !(/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
 /** Below this a recording holds no sound at all (an empty file's header is a few bytes; a second of speech, thousands). */
 const EMPTY_RECORDING_BYTES = 1000;
 let warm: { stream: MediaStream; wanted: string; timer: ReturnType<typeof setTimeout> } | undefined;
