@@ -39,3 +39,16 @@ test("whole words only: no typos, no word starts, no parts of words", () => {
   expect(finds("Şifre", "sifre", "words")).toBe(true); // letters still fold
   expect(marked("mic and microphone", "mic", "words")).toEqual(["mic"]);
 });
+
+test("@name finds only that mention, never the plain word (Can #21772)", () => {
+  expect(finds("@can, demo time?", "@can")).toBe(true);
+  expect(finds("Can you check this?", "@can")).toBe(false);
+  expect(finds("we can ship it", "@can")).toBe(false);
+  expect(finds("ask @candidate", "@can")).toBe(false);
+  expect(finds("mail basaran.can@gmail.com", "@gmail")).toBe(false);
+  expect(finds("thanks @message-bus.", "@message-bus")).toBe(true);
+  expect(finds("@can please review the fix", "@can revew")).toBe(true);
+  expect(finds("@can please merge", "@can review")).toBe(false);
+  expect(finds("@Can, see this", "@can", "words")).toBe(true);
+  expect(marked("@can, can you look?", "@can")).toEqual(["@can"]);
+});

@@ -25,6 +25,11 @@ export interface SearchQuery {
   joined: string | undefined;
   /** Per typed word (the joined one last), the cost of each folded text word seen so far; -1 = no match. */
   memo: Array<Map<string, number>>;
+  /**
+   * Names typed with "@" ("@can", "@message-bus"), folded, without the "@": each must be in the text as that mention,
+   * never as the plain word (Can #21772: "@can" found every "can").
+   */
+  mentions: string[];
 }
 
 const WORD = /[\p{L}\p{N}]+/gu;
@@ -59,7 +64,9 @@ export function foldText(text: string): string {
 }
 
 export function searchQuery(query: string, mode: SearchMatch = "fuzzy"): SearchQuery {
-  const folded = foldText(query.trim());
+  const all = foldText(query.trim());
+  const mentions = [...all.matchAll(MENTION)].map((m) => m[1]!.replace(/[._-]+$/, ""));
+  const folded = all.replace(MENTION, " ").trim();
   const words = folded.match(WORD) ?? [];
   const joined = words.length > 1 ? words.join("") : undefined;
   return {
@@ -68,8 +75,12 @@ export function searchQuery(query: string, mode: SearchMatch = "fuzzy"): SearchQ
     phrase: folded.replace(/\s+/g, " "),
     joined,
     memo: [...words, ...(joined ? [joined] : [])].map(() => new Map<string, number>()),
+    mentions,
   };
 }
+
+/** "@name" in a query: a Hub id, letters, digits, ".", "_" and "-". */
+const MENTION = /(?<![\p{L}\p{N}])@([\p{L}\p{N}][\p{L}\p{N}._-]*)/gu;
 
 /** Typos allowed in a typed word of this length. */
 function typosAllowed(length: number): number {
@@ -133,7 +144,28 @@ function pieces(typed: string, mode: SearchMatch): string[] {
  * caller keeps it (the Hub does, so a search does not fold every message again).
  */
 export function matchText(text: string, query: SearchQuery, folded = foldText(text)): TextMatch | undefined {
-  if (query.phrase === "") return undefined;
+  const tagged: Array<[number, number]> = [];
+  for (const id of query.mentions) {
+    const before = tagged.length;
+    const at = `@${id}`;
+    for (let i = folded.indexOf(at); i >= 0; i = folded.indexOf(at, i + 1)) {
+      const end = i + at.length;
+      // A whole mention: not inside an address ("x@can.com") nor the start of a longer id ("@candidate", "@can-2").
+      if (i > 0 && isWordChar(folded, i - 1)) continue;
+      if (end < folded.length && (isWordChar(folded, end) || folded[end] === "-" || folded[end] === "_")) continue;
+      tagged.push([i, end]);
+    }
+    if (tagged.length === before) return undefined;
+  }
+  const byStart = (a: [number, number], b: [number, number]): number => a[0] - b[0];
+  if (query.phrase === "") return tagged.length > 0 ? { score: 0, spans: tagged.sort(byStart) } : undefined;
+  const hit = matchWords(query, folded);
+  if (hit && tagged.length > 0) hit.spans = [...hit.spans, ...tagged].sort(byStart);
+  return hit;
+}
+
+/** The typed words (without the mentions) against the folded text. */
+function matchWords(query: SearchQuery, folded: string): TextMatch | undefined {
   if (query.mode === "fuzzy") {
     const at = folded.indexOf(query.phrase);
     if (at >= 0) return { score: 0, spans: [[at, at + query.phrase.length]] };
