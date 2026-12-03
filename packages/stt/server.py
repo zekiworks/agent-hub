@@ -64,6 +64,11 @@ def decode(audio: bytes) -> np.ndarray:
     return np.concatenate(chunks).astype(np.float32) / 32768.0
 
 
+# After LFM3-Audio fails or misses its deadline, Whisper alone writes English for this long.
+LIQUID_REST_S = 60
+liquid_rested_until = 0.0
+
+
 def liquid_english(samples: np.ndarray, timeout: float) -> str:
     """English speech to text by LFM3-Audio (its llama-server's chat endpoint, as compactor measured it)."""
     buffer = io.BytesIO()
@@ -127,7 +132,8 @@ class Handler(BaseHTTPRequestHandler):
                     other = max(LANGUAGES[1:], key=lambda code: scores.get(code, 0.0), default=None)
                     language = other if other and scores.get(other, 0.0) >= OTHER_LANGUAGE_MIN else LANGUAGES[0]
             duration = len(samples) / 16000
-            if english_by_liquid and language == "en":
+            global liquid_rested_until
+            if english_by_liquid and language == "en" and time.monotonic() >= liquid_rested_until:
                 try:
                     # LFM3-Audio writes 15 s in about a second; a server that takes much longer is stuck or starved
                     # (Ümit #22762, 3 Dec: Hilde's speech server crawled at ~1 token/s and every voice message and live
@@ -136,7 +142,10 @@ class Handler(BaseHTTPRequestHandler):
                     print(f"transcribed {duration:.1f}s (en, liquid) in {time.monotonic() - started:.1f}s", file=sys.stderr, flush=True)
                     return self.reply(200, {"text": text, "language": "en", "duration": round(duration, 2), "engine": "liquid"})
                 except Exception as error:  # Liquid down or confused: Whisper writes it
-                    print(f"liquid failed ({error}); whisper instead", file=sys.stderr, flush=True)
+                    # A failed server is left alone a minute, so the requests after it (live dictation asks every
+                    # second) do not each wait out the deadline first.
+                    liquid_rested_until = time.monotonic() + LIQUID_REST_S
+                    print(f"liquid failed ({error}); whisper instead, liquid rested {LIQUID_REST_S}s", file=sys.stderr, flush=True)
             with lock:
                 segments, info = model.transcribe(samples, language=language, vad_filter=True, beam_size=5, hotwords=hotwords)
                 text = " ".join(s.text.strip() for s in segments).strip()
