@@ -28,6 +28,20 @@ The reference Hub uses **LFM3-1.7B** for typing suggestions, **d1-2B** for the o
 ask, **d1-2B with GLiDE-2B** for the Inbox's "Waiting for your answer" picks, and **LFM3-Audio-2B** to read messages
 aloud.
 
+### Why these models
+
+They are small, run on your own computer, and are the best balance of quality and speed we measured for each job:
+
+- **Typing suggestions, LFM3-1.7B.** After fine-tuning it fits in 4.1 GB of GPU memory, answers in well under a
+  second and costs about $0.20 per 1,000 suggestions. Fine-tuning helped it more than any other small model we tried:
+  from 12.7% to 17.1% of places where a suggestion is shown and right (3,000 places, 29 Nov). A 27B model scores
+  higher but is about 100 times slower.
+- **English speech to text and read aloud, LFM3-Audio-2B.** It writes English about four times faster than Whisper
+  on a CPU (0.4 s vs 1.5 s per recording) with nearly the same accuracy (table above), and the same model reads
+  messages aloud on your own computer (about 1.4 GB).
+- **Inbox picks, d1-2B with GLiDE-2B.** When d1-2B says an agent's message needs you, it is right 87% of the time
+  (300 agent messages, untrained).
+
 The other models below were measured as alternatives on
 [Model Atlas](https://zekiworks.github.io/analysis/?section=All+benches), in
 [Reading](https://zekiworks.github.io/analysis/?section=Reading+%26+Grammar),
@@ -73,3 +87,20 @@ the Inbox)
 | Metask-Jev-4B | Metask Lab | [wayfind/metask-jev-4b-policy-mix](https://huggingface.co/wayfind/metask-jev-4b-policy-mix) |
 | Perplexity Decider Flash v1.3 | Perplexity | [perplexity-ai/pplx-decider-flash-v1.3](https://huggingface.co/perplexity-ai/pplx-decider-flash-v1.3) |
 | vera-medium-omni | scar-ai | [scar-ai/vera-medium-omni](https://huggingface.co/scar-ai/vera-medium-omni) |
+
+## Fine-tuning on your own messages
+
+Typing suggestions are trained on your team's own shared messages (rooms and projects, never DMs), on your own
+computer, with the [train-suggestions command](../INSTALL.md#typing-suggestions-trained-on-your-own-messages-optional).
+A new model replaces the running one only if it scores better on the team's newer messages. Our runs with LFM3-1.7B,
+each measured on 3,000 places in messages written after the training data:
+
+| Run | Before | After | Result |
+|---|---|---|---|
+| 20 Nov, first fine-tune (shared rooms only) | 11.9% | 16.7% | became the live model |
+| 29 Nov, weekly retrain | 16.1% | 17.2% | better, installed |
+| 22 Nov, weekly retrain | 15.5% | 15.2% | not better, the running model stayed |
+
+With "Help fine-tune the decision models with my ✓ / ✕" ticked in Settings, your Inbox ratings are saved as examples
+for fine-tuning the decision models. A fine-tune of LFM3-Audio on one person's own voice messages is being tried.
+
