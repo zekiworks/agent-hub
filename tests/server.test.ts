@@ -684,6 +684,10 @@ describe("delivery", () => {
     expect((await answeredConversation(added)).members).toEqual(["alpha", "beta", "carol", "gamma"]);
     // The last 5 before it joined: m5, m6 and the three about beta and gamma.
     expect((await gamma.client.take("deliver")).message.text).toBe("m5");
+    // @system, the Hub's notice sender, is never added: not by a mention, not explicitly (Ümit #22644).
+    const notice = await send({ from: "carol", conversationId: first.conversation.id, text: "the @system review notice", addMentioned: true });
+    expect(notice.conversation.members).toEqual(["alpha", "beta", "carol", "gamma"]);
+    expect((await postJson(bus, `/api/conversations/${first.conversation.id}/members`, { from: "carol", ids: ["system"] })).status).toBe(400);
     // Not a member: cannot add.
     expect((await postJson(bus, `/api/conversations/${first.conversation.id}/members`, { from: "uma", ids: ["uma"] })).status).toBe(403);
   });

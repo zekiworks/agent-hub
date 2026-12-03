@@ -142,7 +142,7 @@ export function spokenMentions(text: string, names: readonly SpokenName[]): stri
     // the phone demo's take wrote "@leo review"), so neither a person nor a possessive counts.
     if (/['’]s$/iu.test(said)) return whole;
     const id = find([said], true);
-    return id && !people.has(id) ? `${start}@${id}` : whole;
+    return id && !people.has(id) && !EVERYDAY.has(id) ? `${start}@${id}` : whole;
   });
   let out = "";
   let at = 0;

@@ -95,9 +95,11 @@ test("a person's name with marks mentions; a person's name opening a sentence wi
 });
 
 test("a name before \"review\" is an agent told to review, not someone's review", () => {
-  const people = [...names, { id: "leo", person: true }];
+  const people = [...names, { id: "leo", person: true }, { id: "system" }];
   expect(spokenMentions("Ship it after Leo's review.", people)).toBe("Ship it after Leo's review.");
   expect(spokenMentions("Ship it after Leo review.", people)).toBe("Ship it after Leo review.");
   expect(spokenMentions("Wait for codex's review.", people)).toBe("Wait for codex's review.");
   expect(spokenMentions("Here are the numbers and then codex review this", people)).toBe("Here are the numbers and then @codex review this");
+  // "this system review" is the Hub's review notice, not @system told to review (Ümit #22644).
+  expect(spokenMentions("show this system review, it's very nice", people)).toBe("show this system review, it's very nice");
 });

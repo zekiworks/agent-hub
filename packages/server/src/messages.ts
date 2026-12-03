@@ -295,10 +295,11 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
     hub.publishMessage(message, left);
     return { message, conversation: left };
   }
-  // A person can add whoever they @mention (the website asks first: "Add and send" or "Send only").
+  // A person can add whoever they @mention (the website asks first: "Add and send" or "Send only"); never @system,
+  // the Hub's notice sender (Ümit #22644 named it and it joined #agent hub, then showed as "waiting" on every message).
   let newcomers: string[] = [];
   if (body.addMentioned === true && writer.kind === "human") {
-    newcomers = mentionedParticipants(ctx, text).filter((id) => !conversation.members.includes(id));
+    newcomers = mentionedParticipants(ctx, text).filter((id) => id !== SYSTEM_AGENT_ID && !conversation.members.includes(id));
     if (newcomers.length > 0) conversation = addMembers(ctx, conversation, newcomers);
   }
   // A reply to a message one session of an agent wrote goes back to that session.

@@ -16,6 +16,7 @@ import {
   type PinMessageRequest,
   type ProjectRequest,
   type ProjectVisibility,
+  SYSTEM_AGENT_ID,
 } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
 import type { ParticipantRecord } from "./db";
@@ -82,6 +83,9 @@ export function addMembers(ctx: BusContext, conversation: Conversation, ids: rea
   for (const id of ids) {
     const participant = hub.knownParticipant(id);
     if (!participant) throw new HttpError(400, `Unknown participant "${id}". Known ids: ${hub.knownIds().join(", ")}`);
+    if (participant.id === SYSTEM_AGENT_ID) {
+      throw new HttpError(400, "@system is the Hub's notice sender and reads nothing; it is not added to conversations");
+    }
     if (!conversation.members.includes(participant.id) && !newcomers.some((p) => p.id === participant.id)) newcomers.push(participant);
   }
   for (const p of newcomers) db.addMember(conversation.id, p.id);
