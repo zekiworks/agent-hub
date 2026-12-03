@@ -48,6 +48,7 @@ function render(): void {
   });
   dom.settingsDialog.replaceChildren(
     head,
+    micModeSetting(),
     notificationsSetting(),
     decisionModelsSetting(me?.settings.needsInbox),
     voiceLanguageSetting(me?.settings.voiceLanguage),
@@ -332,21 +333,6 @@ function voiceRecordingSetting(): HTMLElement {
   pause.value = String(autoSendMs());
   if (pause.value === "") pause.value = "0";
   pause.addEventListener("change", () => setAutoSendMs(Number(pause.value)));
-
-  // What 🎤 in the message box does (Ümit #22660, #22665, #22666: "like Claude").
-  const intoBox = h("select");
-  intoBox.setAttribute("aria-label", "What 🎤 in the message box does");
-  for (const [value, label] of [
-    ["0", "Sends a voice message (the recording and its text)"],
-    ["1", "Writes my words into the box while I talk, to fix and send as text"],
-  ] as const) {
-    const option = h("option", "", label);
-    option.value = value;
-    intoBox.append(option);
-  }
-  intoBox.value = voiceIntoBox() ? "1" : "0";
-  intoBox.addEventListener("change", () => setVoiceIntoBox(intoBox.value === "1"));
-
   const section = h("div");
   section.append(
     h("h3", "", "Microphone"),
@@ -360,15 +346,41 @@ function voiceRecordingSetting(): HTMLElement {
       "When a delay is chosen, a pause longer than it sends what you said so far. It applies to a recording started " +
         "with a tap on 🎤 (holding 🎤 sends when you let go), and only after you have said something; ⏸ stops it while " +
         "you think. Only this browser."
-    ),
+    )
+  );
+  return section;
+}
+
+/**
+ * What 🎤 in the message box does (Ümit #22660, #22665, #22666: "like Claude"). First in Settings, as two
+ * plainly worded rows, not a select (Ümit #22792: a phone cut the select's choice off and it sat far down).
+ */
+function micModeSetting(): HTMLElement {
+  const group = h("div");
+  group.setAttribute("role", "radiogroup");
+  group.setAttribute("aria-label", "What 🎤 in the message box does");
+  for (const [into, label] of [
+    [true, "Writes my words into the box while I talk, so I can fix them; then ➤ sends them as text"],
+    [false, "Sends a voice message (the recording and its text)"],
+  ] as const) {
+    const radio = h("input");
+    radio.type = "radio";
+    radio.name = "mic-mode";
+    radio.checked = voiceIntoBox() === into;
+    radio.addEventListener("change", () => setVoiceIntoBox(into));
+    const row = h("label", "settings-check");
+    row.append(radio, ` ${label}`);
+    group.append(row);
+  }
+  const section = h("div");
+  section.append(
     h("h3", "", "🎤 in the message box"),
-    intoBox,
+    group,
     h(
       "p",
       "dialog-hint",
-      "Written into the box: your words appear in the message box while you talk; press ➤ (or 🎤 again) to stop, fix " +
-        "them, then press ➤ to send them as text. No recording is sent. Replies by voice from a notification banner " +
-        "stay voice messages. Only this browser."
+      "While you talk the box is read-only; press ➤ (or 🎤 again) to stop, fix the words, then press ➤. Replies by " +
+        "voice from a notification banner stay voice messages. Only this browser."
     )
   );
   return section;
