@@ -626,12 +626,20 @@ async function writeLive(rec: Recording): Promise<void> {
  * choice in Settings. `language`: found by an earlier answer, so this one does not look for it again.
  */
 async function liveWords(audio: Blob, timeoutMs: number, live: boolean, language?: string): Promise<{ words: string; language: string } | undefined> {
+  const said = await spokenWords(audio, timeoutMs, live, language);
+  return said && { words: said.words ? spokenMentions(said.words, spokenNames()) : "", language: said.language };
+}
+
+/**
+ * The words of `audio` as said (POST /api/transcribe) and their language, or undefined if none came in time; for the
+ * message box and the other boxes written while a person talks (dictate.ts).
+ */
+export async function spokenWords(audio: Blob, timeoutMs: number, live: boolean, language?: string): Promise<{ words: string; language: string } | undefined> {
   const query = new URLSearchParams(live ? { live: "1" } : {});
   if (language) query.set("language", language);
   try {
     const res = await api<TranscriptResponse>(`/api/transcribe?${query}`, { method: "POST", body: audio, signal: AbortSignal.timeout(timeoutMs) });
-    const said = res.text.trim();
-    return { words: said ? spokenMentions(said, spokenNames()) : "", language: res.language };
+    return { words: res.text.trim(), language: res.language };
   } catch {
     return undefined;
   }

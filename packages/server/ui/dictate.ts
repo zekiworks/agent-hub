@@ -2,12 +2,17 @@ import type { FileRef } from "@agent-bus/protocol";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { uploadFile } from "./send";
-import { chosenMicrophone, MIME_TYPES, microphoneError, PHONE_TOUCH, transcribe } from "./voice";
+import { chosenMicrophone, MIME_TYPES, microphoneError, PHONE_TOUCH, spokenWords, transcribe } from "./voice";
+
+/** While talking: the recorder hands over its audio this often, and the words so far are asked for this often. */
+const LIVE_SLICE_MS = 500;
+const LIVE_EVERY_MS = 1000;
 
 /**
  * A microphone in every box a person writes in, besides the message box's own (Ümit #19957: the New thread window had
- * none). Tap, speak, tap again: the recording goes to the Hub's speech-to-text and its words are put where the cursor
- * is, to read and change before saving. Nothing is sent by it; the recording is not kept as a message.
+ * none). Tap, speak, tap again: the words appear where the cursor is while she talks (Ümit #22697: the title and first
+ * message of New thread, as the message box does since c5faa91), to read and change before saving. Nothing is sent by
+ * it; the recording is not kept as a message.
  */
 export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
   field: T,
@@ -72,6 +77,8 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
   /** The window closed while recording: what was said is not written in. */
   let dropped = false;
   let stream: MediaStream | undefined;
+  /** Her words while she talks, written into the box between its text before and after the cursor. */
+  let live: { before: string; after: string; words: string; language?: string } | undefined;
   const idle = (): void => {
     setIcon(button, "mic");
     button.classList.remove("recording", "writing");
@@ -125,7 +132,12 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
       if (event.data.size > 0) chunks.push(event.data);
     });
     rec.addEventListener("stop", () => void write(new Blob(chunks, { type: rec.mimeType || "audio/webm" })));
-    rec.start();
+    // Where her words go: between the box's text before and after the cursor; only the microphone writes there now.
+    const at = field.selectionStart ?? field.value.length;
+    live = { before: field.value.slice(0, at), after: field.value.slice(field.selectionEnd ?? at), words: "" };
+    field.readOnly = true;
+    rec.start(LIVE_SLICE_MS);
+    void writeLive(rec, chunks);
     button.classList.add("recording");
     button.title = "Stop, and write what you said into the box";
     button.setAttribute("aria-label", button.title);
@@ -133,15 +145,53 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     showBar(true);
   };
 
+  /** Asks for the words so far about every second while `rec` records, one request at a time. */
+  const writeLive = async (rec: MediaRecorder, chunks: Blob[]): Promise<void> => {
+    let asked = 0;
+    let since = Date.now();
+    while (recorder === rec && rec.state !== "inactive") {
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, LIVE_EVERY_MS - (Date.now() - since))));
+      since = Date.now();
+      if (recorder !== rec || rec.state !== "recording" || chunks.length === asked) continue;
+      asked = chunks.length;
+      const said = await spokenWords(new Blob(chunks, { type: rec.mimeType || "audio/webm" }), 30_000, true, live?.language);
+      // Stopped meanwhile (the state is read again after the wait): the last words come from the whole recording
+      // (write), not from this piece.
+      if (recorder !== rec || (rec.state as RecordingState) === "inactive" || !said || !live) continue;
+      live.words = said.words;
+      // Found from a few words, not one: a single short word can be heard as the wrong language.
+      if (said.words.split(/\s+/).length >= 3) live.language ??= said.language;
+      show();
+    }
+  };
+
+  /** The box as it was around the cursor, with the words so far where she tapped 🎤; the cursor after them. */
+  const show = (): void => {
+    if (!live) return;
+    const head = live.words && live.before && !/\s$/.test(live.before) ? `${live.before} ${live.words}` : `${live.before}${live.words}`;
+    field.value = head + live.after;
+    field.setSelectionRange(head.length, head.length);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
   const write = async (blob: Blob): Promise<void> => {
     showBar(false);
     stopTracks();
     recorder = undefined;
+    field.readOnly = false;
+    /** Back to the box as it was: no words from this recording. */
+    const undo = (): void => {
+      if (live) live.words = "";
+      show();
+      live = undefined;
+    };
     if (dropped || !wrap.isConnected) {
+      undo();
       idle();
       return;
     }
     if (blob.size < 1000) {
+      undo();
       idle();
       note.textContent = "Nothing was recorded: the microphone gave no sound.";
       return;
@@ -149,33 +199,38 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     button.classList.remove("recording");
     button.classList.add("writing");
     button.disabled = true;
-    note.textContent = "Writing it out…";
-    const ext = blob.type.includes("mp4") ? "m4a" : blob.type.includes("ogg") ? "ogg" : "webm";
+    note.textContent = "Writing out your last words…";
     let said: string | undefined;
     try {
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
-      const ref = await uploadFile(new File([blob], `${kept ? `voice-${stamp}` : "dictation"}.${ext}`, { type: blob.type }));
-      kept?.(ref);
-      said = (await transcribe(ref.id))?.trim();
+      if (kept) {
+        // Kept as the voice message the box becomes: uploaded, and written out from the stored file.
+        const ext = blob.type.includes("mp4") ? "m4a" : blob.type.includes("ogg") ? "ogg" : "webm";
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
+        const ref = await uploadFile(new File([blob], `voice-${stamp}.${ext}`, { type: blob.type }));
+        kept(ref);
+        said = (await transcribe(ref.id))?.trim();
+      } else said = (await spokenWords(blob, 60_000, false, live?.language))?.words;
     } catch {
       said = undefined;
     }
     idle();
     if (said === undefined) {
-      note.textContent = "Could not write it out: this Hub's speech-to-text did not answer. Type it instead.";
+      // The words so far stay; only the end may be missing.
+      note.textContent = live?.words
+        ? "The last words could not be written out (this Hub's speech-to-text did not answer): check the end."
+        : "Could not write it out: this Hub's speech-to-text did not answer. Type it instead.";
+      live = undefined;
       return;
     }
     if (said === "") {
+      undo();
       note.textContent = "No speech was recognized.";
       return;
     }
     note.textContent = "";
-    const start = field.selectionStart ?? field.value.length;
-    const end = field.selectionEnd ?? start;
-    const before = field.value.slice(0, start);
-    const text = before && !/\s$/.test(before) ? ` ${said}` : said;
-    field.setRangeText(text, start, end, "end");
-    field.dispatchEvent(new Event("input", { bubbles: true }));
+    if (live) live.words = said;
+    show();
+    live = undefined;
     field.focus();
   };
 
