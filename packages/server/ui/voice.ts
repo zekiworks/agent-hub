@@ -33,6 +33,26 @@ const WAVE_GAP_PX = 2;
 /** iPhone Safari records from the native touch lifecycle; its pointer release can disappear behind the mic prompt. */
 export const PHONE_TOUCH = window.matchMedia("(hover: none) and (pointer: coarse)");
 
+/** The box the keyboard types into right now (the message box, a window's title or message box), if any. */
+function typingFocus(): HTMLElement | undefined {
+  const el = document.activeElement;
+  if (el instanceof HTMLTextAreaElement || (el instanceof HTMLElement && el.isContentEditable)) return el;
+  if (el instanceof HTMLInputElement && !["checkbox", "radio", "button", "submit", "range", "file", "color"].includes(el.type)) return el;
+  return undefined;
+}
+
+/**
+ * On a phone, puts the keyboard down and waits for it before a microphone opens: with it up, an iPhone may never finish
+ * opening the microphone (ce3266a). Whichever box has it, not only the one whose 🎤 was tapped (Neon R8: New thread's
+ * first-message 🎤 tapped with the keyboard still up on its title box).
+ */
+export async function keyboardDown(): Promise<void> {
+  const el = typingFocus();
+  if (!el || !PHONE_TOUCH.matches) return;
+  el.blur();
+  await new Promise((resolve) => setTimeout(resolve, 350));
+}
+
 
 /** This browser's microphone (a MediaDeviceInfo deviceId; none: the browser's default; Can #13887). */
 const MIC_KEY = "agent-bus.microphone";
@@ -353,7 +373,7 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
   hideError();
   hideStatus();
   const pressedAt = Date.now();
-  const keyboard = document.activeElement === dom.input;
+  const keyboard = typingFocus() !== undefined;
   opening = true;
   openingAt = pressedAt;
   startCancelled = false;
@@ -376,10 +396,7 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
       // With the keyboard up, Ümit's iPhone (iOS 18.7, Home Screen app) never finished opening the microphone though
       // iOS showed it on (#21364, then the app died: #21353), or recorded nothing (#21213): both screenshots had the
       // keyboard up. A phone's keyboard goes down first, and the microphone opens once it has gone.
-      if (keyboard && PHONE_TOUCH.matches) {
-        dom.input.blur();
-        await new Promise((resolve) => setTimeout(resolve, 350));
-      }
+      await keyboardDown();
       ({ stream, fellBack } = await openMicrophone());
     } catch (err) {
       hideStatus();
