@@ -36,9 +36,10 @@ They are small, run on your own computer, and are the best balance of quality an
   second and costs about $0.20 per 1,000 suggestions. Fine-tuning helped it more than any other small model we tried:
   from 12.7% to 17.1% of places where a suggestion is shown and right (3,000 places, 29 Nov). A 27B model scores
   higher but is about 100 times slower.
-- **English speech to text and read aloud, LFM3-Audio-2B.** It writes English about four times faster than Whisper
-  on a CPU (0.4 s vs 1.5 s per recording) with nearly the same accuracy (table above), and the same model reads
-  messages aloud on your own computer (about 1.4 GB).
+- **English speech to text and read aloud, LFM3-Audio-2B.** On a CPU it writes English faster than Whisper: about four
+  times on 100 read sentences (FLEURS: 0.4 s vs 1.5 s per recording, with nearly the same accuracy, table above) and
+  about twice on 230 accented, conversational clips (EdAcc: 1.03 s vs 1.92 s median, 19.6% vs 17.1% wrong words). The
+  same model reads messages aloud on your own computer (about 1.4 GB).
 - **Inbox picks, d1-2B with GLiDE-2B.** When d1-2B says an agent's message needs you, it is right 87% of the time
   (300 agent messages, untrained).
 
