@@ -16,10 +16,10 @@ import { hooks } from "./hooks";
 
 type EnglishSpeech = NonNullable<AgentSettings["englishSpeech"]>;
 
-// Plain words here; the measured numbers live in docs/models.md on GitHub (Ümit #22950).
+// Model names only; comparisons and their numbers live on GitHub, in docs/models.md (Ümit #22950, #23037).
 const CHOICES: Array<[EnglishSpeech, string]> = [
-  ["whisper", "Whisper large-v3-turbo — slightly fewer wrong words"],
-  ["liquid", "Liquid LFM3-Audio — about four times faster, nearly as accurate"],
+  ["whisper", "Whisper large-v3-turbo"],
+  ["liquid", "Liquid LFM3-Audio"],
 ];
 
 function render(): void {
