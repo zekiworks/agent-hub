@@ -1,4 +1,5 @@
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import {
   ALL_CONVERSATION_ID,
@@ -38,7 +39,6 @@ import { StandIn } from "./standin";
 import { Review } from "./review";
 import { type Brand, Website } from "./website";
 import { ExtensionRuntime } from "./extension-runtime";
-import { hubEnv, hubHome } from "../../protocol/src/home";
 
 export interface BusServerOptions {
   host?: string;
@@ -130,9 +130,8 @@ const DEFAULT_HOST = "0.0.0.0";
 /** How often the bus looks for messages that expired before reaching an offline agent. */
 const EXPIRY_CHECK_MS = 5_000;
 function resolveHumans(option: string[] | undefined): string[] {
-  // AGENT_HUB_HUMANS (also read as AGENT_BUS_HUMANS, like every setting), else the older BUS_HUMANS.
-  const raw = option ?? (hubEnv("HUMANS") ?? process.env.BUS_HUMANS)?.split(",");
-  if (!raw) throw new Error("Name the humans who use the website: --humans carol,uma (or AGENT_HUB_HUMANS, or the older BUS_HUMANS)");
+  const raw = option ?? process.env.BUS_HUMANS?.split(",");
+  if (!raw) throw new Error("Name the humans who use the website: --humans carol,uma (or BUS_HUMANS)");
   const out: string[] = [];
   for (const entry of raw) {
     const id = slugifyId(entry);
@@ -149,7 +148,9 @@ function resolveHumans(option: string[] | undefined): string[] {
 
 export function createBusServer(options: BusServerOptions = {}): BusServerHandle {
   const host = options.host ?? DEFAULT_HOST;
-  const dataDir = path.resolve(options.dataDir ?? hubEnv("DATA_DIR") ?? hubHome());
+  const dataDir = path.resolve(
+    options.dataDir ?? process.env.AGENT_BUS_DATA_DIR ?? path.join(homedir(), ".agent-bus")
+  );
   const filesDir = path.join(dataDir, "files");
   const dbPath = path.join(dataDir, "message-bus.sqlite");
   if (options.existingData && !existsSync(dbPath)) {
