@@ -575,10 +575,9 @@ async function stop(cancel: boolean): Promise<void> {
   const duration = recordedMs(rec);
   setLatched(false);
   showPanel(false);
-  if (rec.intoBox) {
-    dom.inputWrap.classList.remove("into-box");
-    dom.input.readOnly = false;
-  }
+  // The box stays read-only until the last words are in (finishIntoBox): ➤ meanwhile sent the words so far, then the
+  // last words wrote them back and she sent them again (Ümit #22806: #22804 and #22805, 4 s apart).
+  if (rec.intoBox) dom.inputWrap.classList.remove("into-box");
   const stopped = new Promise<void>((resolve) => rec.recorder.addEventListener("stop", () => resolve(), { once: true }));
   rec.recorder.stop();
   await stopped;
@@ -599,7 +598,10 @@ async function stop(cancel: boolean): Promise<void> {
     for (const track of rec.stream.getTracks()) track.stop();
     opened.delete(rec.stream);
     void rec.audio.close();
-    if (rec.intoBox) showInBox({ ...rec.intoBox, words: "" });
+    if (rec.intoBox) {
+      dom.input.readOnly = false;
+      showInBox({ ...rec.intoBox, words: "" });
+    }
     return showError("Nothing was recorded: the microphone gave no sound. Press 🎤 again; it opens afresh.");
   }
   keepWarm(rec.stream);
@@ -679,12 +681,16 @@ function showInBox(box: IntoBox): void {
 async function finishIntoBox(rec: Recording, cancel: boolean): Promise<void> {
   const box = rec.intoBox;
   if (!box) return;
-  if (cancel) return showInBox({ ...box, words: "" });
+  if (cancel) {
+    dom.input.readOnly = false;
+    return showInBox({ ...box, words: "" });
+  }
   showStatus("Writing out your last words…");
   const said = await liveWords(new Blob(rec.chunks, { type: rec.recorder.mimeType || "audio/webm" }), 60_000, false, box.language);
   const words = said?.words;
   hideStatus();
   if (words !== undefined) box.words = words;
+  dom.input.readOnly = false;
   showInBox(box);
   dom.input.focus();
   if (words === undefined) {

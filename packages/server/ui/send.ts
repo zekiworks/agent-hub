@@ -106,7 +106,8 @@ export async function postToView(view: View, text: string, fileIds: string[], ch
 }
 
 async function send(): Promise<void> {
-  if (state.sending || !state.me) return;
+  // Read-only while 🎤 writes into it: what is there is not her message yet (voice.ts finishIntoBox; Ümit #22806).
+  if (state.sending || !state.me || dom.input.readOnly) return;
   browsing = undefined;
   const text = dom.input.value;
   if (!text.trim() && state.staged.length === 0) return;
