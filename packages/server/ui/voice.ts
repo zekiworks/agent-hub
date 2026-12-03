@@ -502,7 +502,8 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
     opened.delete(rec.stream);
     if (!afresh) return start(target, true);
     reportVoice(`microphone muted twice in a row ("${track.label}"): told to reopen the app.`);
-    showError("The iPhone is not giving Agent Hub the microphone (it reports it muted). Close Agent Hub fully (swipe it away in the app switcher), open it again, then tap 🎤.");
+    // A phone or FaceTime call keeps the microphone for itself (Ümit #22787/#22788: her screenshot showed a call running).
+    showError("The iPhone is not giving Agent Hub the microphone (it reports it muted). On a phone or FaceTime call, the call keeps it: try again after the call. Otherwise close Agent Hub fully (swipe it away in the app switcher), open it again, then tap 🎤.");
     return;
   }
   dom.voiceRec.classList.remove("waiting");
