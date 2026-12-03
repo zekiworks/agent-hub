@@ -16,9 +16,10 @@ import { hooks } from "./hooks";
 
 type EnglishSpeech = NonNullable<AgentSettings["englishSpeech"]>;
 
+// Plain words here; the measured numbers live in docs/models.md on GitHub (Ümit #22950).
 const CHOICES: Array<[EnglishSpeech, string]> = [
-  ["whisper", "Whisper large-v3-turbo — English: 4.9% wrong words, 1.5 s per recording"],
-  ["liquid", "Liquid LFM3-Audio — English: 5.3% wrong words, 0.4 s per recording"],
+  ["whisper", "Whisper large-v3-turbo — slightly fewer wrong words"],
+  ["liquid", "Liquid LFM3-Audio — about four times faster, nearly as accurate"],
 ];
 
 function render(): void {
@@ -58,8 +59,7 @@ function render(): void {
       "p",
       "dialog-hint",
       "Whisper detects the language first; only English goes to the model chosen here, and every other language stays " +
-        "with Whisper. Wrong words and time per recording were measured on CPU (FLEURS, 100 English recordings); " +
-        "lower is better."
+        "with Whisper. Both run on this Hub's computer; the measurements are in the project's docs (docs/models.md)."
     ),
     note,
     voiceRecordingSetting(),
