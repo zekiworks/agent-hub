@@ -52,7 +52,7 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
     const audio = h("audio");
     audio.controls = true;
     audio.preload = "metadata";
-    audio.src = url;
+    loadNearView(audio, url);
     audio.title = file.name;
     li.append(audio);
     return li;
@@ -89,7 +89,7 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
     video.controls = true;
     video.playsInline = true;
     video.preload = "metadata";
-    video.src = url;
+    loadNearView(video, url);
     video.title = file.name;
     li.append(video);
   }
@@ -119,6 +119,32 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
   li.append(row);
   return li;
 }
+
+/**
+ * Gives a player its file only once it comes near the screen. Safari keeps a media player for every audio and video
+ * that has a source, and a long thread held them all at once: #agent hub's chain from #21256 had 18 videos and dozens
+ * of voice messages, and Safari ended the page on opening it (Ümit #22924, #22925 on a Mac; #21353, #21370 on her
+ * iPhone in the same thread).
+ */
+function loadNearView(media: HTMLMediaElement, url: string): void {
+  mediaUrls.set(media, url);
+  nearView.observe(media);
+}
+
+const mediaUrls = new WeakMap<HTMLMediaElement, string>();
+const nearView = new IntersectionObserver(
+  (entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const media = entry.target as HTMLMediaElement;
+      nearView.unobserve(media);
+      const url = mediaUrls.get(media);
+      if (url) media.src = url;
+    }
+  },
+  // The message list scrolls inside its own box, which clips: the margin only reaches beyond it with it as the root.
+  { root: dom.messageScroll, rootMargin: "600px 0px" }
+);
 
 /** File behind each image preview, for the viewer. */
 const previewFiles = new WeakMap<HTMLElement, { file: FileRef; url: string }>();
