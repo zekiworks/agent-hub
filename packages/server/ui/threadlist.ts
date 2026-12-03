@@ -17,6 +17,7 @@ import { isBookmarked } from "./bookmarks";
 import { setIcon, type IconName } from "./icons";
 import { pastedName } from "./composer";
 import { uploadFile } from "./send";
+import { suggestions } from "./suggest";
 
 /**
  * "New thread…" in the name's menu (Ümit #19506, #19573): a title and, if wanted, a first message (Ümit #20827: not
@@ -86,6 +87,14 @@ export function newThread(conv: Conversation): void {
   start.type = "submit";
   const actions = h("div", "dialog-actions");
   actions.append(start);
+  // Typing suggestions in the first message, as in the message box (Ümit #22759), asked in this conversation; on phones
+  // the word chip and × sit beside Start thread. Not in the title: one line of a few words, not a message to go on.
+  const gone = new AbortController();
+  const removeDialog = (): void => {
+    dialog.remove();
+    gone.abort();
+  };
+  suggestions(text, { conversation: () => conv.id, placeChip: (chip, dismiss) => start.before(chip, dismiss), signal: gone.signal });
   // ✕ at the top right closes, as in Threads… (Ümit #21678: no Cancel button).
   const close = h("button", "link-btn dialog-x", "✕");
   close.type = "button";
@@ -105,7 +114,7 @@ export function newThread(conv: Conversation): void {
       dialog.close();
       showThreads(conv, starred, (picked) => {
         away = false;
-        if (picked) return void dialog.remove();
+        if (picked) return removeDialog();
         dialog.showModal();
         title.focus();
       });
@@ -118,7 +127,7 @@ export function newThread(conv: Conversation): void {
   dialog.append(form);
   let away = false;
   dialog.addEventListener("close", () => {
-    if (!away) dialog.remove();
+    if (!away) removeDialog();
   });
   document.body.append(dialog);
   form.addEventListener("submit", (event) => {

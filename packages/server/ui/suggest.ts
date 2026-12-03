@@ -3,7 +3,8 @@
 // change of the draft asks it for the next words, one request at a time (the newest draft goes next). An answer
 // shows as long as it still fits what is typed: typing the suggested letters keeps showing the rest, typing something
 // else hides it. The words show in grey after the cursor; Tab takes them, Escape drops them. Phones have no Tab:
-// there a chip takes the words on a tap and a neighbouring × drops them (Ümit #15934). Not Enter: Enter sends.
+// there a chip takes the words on a tap and a neighbouring × drops them (Ümit #15934). Not Enter: Enter sends. In the
+// message box and in New thread's first message (Ümit #22759), the same way.
 import type { BoxResponse } from "@agent-bus/protocol";
 import { api } from "./api";
 import { dom } from "./dom";
