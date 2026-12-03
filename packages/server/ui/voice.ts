@@ -919,26 +919,68 @@ window.addEventListener("blur", () => {
 });
 
 // Native touch events are the dependable user gesture on iPhone Safari, especially when its microphone permission
-// sheet takes pointer capture away from the page (Ümit #16238, #16239).
+// sheet takes pointer capture away from the page (Ümit #16238, #16239). A touch no longer starts at once: a finger that
+// slides off (a swipe or a brush on the way to ➤ or the keyboard) starts nothing (Ümit #22725, #22728: "it starts by
+// accident, I don't want it to start"). A tap starts on lifting the finger; a finger held still starts the hold.
+const HOLD_START_MS = 250;
+const TOUCH_SLOP_PX = 12;
+let touchAt: { x: number; y: number; timer: ReturnType<typeof setTimeout> } | undefined;
 dom.voiceBtn.addEventListener(
   "touchstart",
   (event) => {
     if (!PHONE_TOUCH.matches) return;
     event.preventDefault();
-    beginVoicePress();
+    const touch = event.touches[0];
+    // While recording (or opening), a touch acts at once as before: 🎤 again sends, or cancels the opening.
+    if (recording || opening) return beginVoicePress();
+    if (touchAt) clearTimeout(touchAt.timer);
+    touchAt = {
+      x: touch?.clientX ?? 0,
+      y: touch?.clientY ?? 0,
+      timer: setTimeout(() => {
+        touchAt = undefined;
+        beginVoicePress();
+      }, HOLD_START_MS),
+    };
   },
   { passive: false }
+);
+dom.voiceBtn.addEventListener(
+  "touchmove",
+  (event) => {
+    const touch = event.touches[0];
+    if (!touchAt || !touch) return;
+    if (Math.hypot(touch.clientX - touchAt.x, touch.clientY - touchAt.y) > TOUCH_SLOP_PX) {
+      clearTimeout(touchAt.timer);
+      touchAt = undefined;
+    }
+  },
+  { passive: true }
 );
 dom.voiceBtn.addEventListener(
   "touchend",
   (event) => {
     if (!PHONE_TOUCH.matches) return;
     event.preventDefault();
+    lastVoicePressAt = performance.now();
+    if (touchAt) {
+      // A tap: lifted before the hold began, without sliding off. It records until ➤.
+      clearTimeout(touchAt.timer);
+      touchAt = undefined;
+      beginVoicePress();
+      held = false;
+      return;
+    }
     const touch = event.changedTouches[0];
     releaseVoicePress(touch?.clientX ?? 0, touch?.clientY ?? 0);
   },
   { passive: false }
 );
+dom.voiceBtn.addEventListener("touchcancel", () => {
+  if (!touchAt) return;
+  clearTimeout(touchAt.timer);
+  touchAt = undefined;
+});
 // Safari can synthesize only a click for a quick tap after browser chrome, the keyboard, or an accessibility gesture
 // consumed the pointer/touch sequence. Keep click as a fallback without starting twice after a normal touch (#16271).
 dom.voiceBtn.addEventListener("click", () => {
