@@ -3584,6 +3584,9 @@ ul.md-list ul.md-list { list-style: circle; }
   align-items: center;
   gap: 8px;
   min-width: 0;
+  /* Under a video or image the row is not stretched, so without this a long name pushed ↩ 🎤 ↪ off a phone's screen
+     (Ümit #22939: no way to send a video on). The name shortens instead. */
+  max-width: 100%;
 }
 
 /* ↪ beside one attachment: send that file on its own (forward.ts; Ümit #20484). */
