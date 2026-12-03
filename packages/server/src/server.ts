@@ -1,5 +1,4 @@
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 import {
   ALL_CONVERSATION_ID,
@@ -19,7 +18,7 @@ import { handleAuth } from "./auth-routes";
 import { BusContext, tokenHash } from "./context";
 import { canSee, handleConversationRoute, mayRead, type Reader } from "./conversations";
 import { BusDatabase } from "./db";
-import { getFile, MAX_FILE_BYTES, postFile, transcribeFile } from "./files";
+import { getFile, MAX_FILE_BYTES, postFile, transcribeAudio, transcribeFile } from "./files";
 import { CORS_HEADERS, errorResponse, HttpError, json, nonEmptyParam, readJsonObject } from "./http";
 import type { SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
@@ -39,6 +38,7 @@ import { StandIn } from "./standin";
 import { Review } from "./review";
 import { type Brand, Website } from "./website";
 import { ExtensionRuntime } from "./extension-runtime";
+import { hubEnv, hubHome } from "../../protocol/src/home";
 
 export interface BusServerOptions {
   host?: string;
@@ -130,8 +130,9 @@ const DEFAULT_HOST = "0.0.0.0";
 /** How often the bus looks for messages that expired before reaching an offline agent. */
 const EXPIRY_CHECK_MS = 5_000;
 function resolveHumans(option: string[] | undefined): string[] {
-  const raw = option ?? process.env.BUS_HUMANS?.split(",");
-  if (!raw) throw new Error("Name the humans who use the website: --humans carol,uma (or BUS_HUMANS)");
+  // AGENT_HUB_HUMANS (also read as AGENT_BUS_HUMANS, like every setting), else the older BUS_HUMANS.
+  const raw = option ?? (hubEnv("HUMANS") ?? process.env.BUS_HUMANS)?.split(",");
+  if (!raw) throw new Error("Name the humans who use the website: --humans carol,uma (or AGENT_HUB_HUMANS, or the older BUS_HUMANS)");
   const out: string[] = [];
   for (const entry of raw) {
     const id = slugifyId(entry);
@@ -148,9 +149,7 @@ function resolveHumans(option: string[] | undefined): string[] {
 
 export function createBusServer(options: BusServerOptions = {}): BusServerHandle {
   const host = options.host ?? DEFAULT_HOST;
-  const dataDir = path.resolve(
-    options.dataDir ?? process.env.AGENT_BUS_DATA_DIR ?? path.join(homedir(), ".agent-bus")
-  );
+  const dataDir = path.resolve(options.dataDir ?? hubEnv("DATA_DIR") ?? hubHome());
   const filesDir = path.join(dataDir, "files");
   const dbPath = path.join(dataDir, "message-bus.sqlite");
   if (options.existingData && !existsSync(dbPath)) {
@@ -380,6 +379,10 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     if (method === "GET" && fileMatch?.[1]) return getFile(ctx, decodeURIComponent(fileMatch[1]));
     const transcriptMatch = /^\/api\/files\/([^/]+)\/transcript$/.exec(pathname);
     if (method === "POST" && transcriptMatch?.[1]) return json(await transcribeFile(ctx, decodeURIComponent(transcriptMatch[1]), options.sttUrl, viewer.kind === "human" ? viewer.id : undefined));
+    if (method === "POST" && pathname === "/api/transcribe") {
+      if (viewer.kind !== "human") throw new HttpError(403, "Only a signed-in person's box is written from speech");
+      return json(await transcribeAudio(ctx, req, url, options.sttUrl, viewer.id));
+    }
     if (method === "POST" && pathname === "/api/speech") return await postSpeech(req, options.ttsUrl);
     if (method === "POST" && pathname === "/api/bug-reports") {
       if (viewer.kind !== "human") throw new HttpError(403, "Only a signed-in person reports a problem");

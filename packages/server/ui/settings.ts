@@ -8,7 +8,7 @@ import { errorText } from "./format";
 import { h } from "./html";
 import { state } from "./state";
 import { setSuggestionsOn, suggestionBox, suggestionsOn } from "./suggest";
-import { autoSendMs, chosenMicrophone, microphones, setAutoSendMs, setChosenMicrophone } from "./voice";
+import { autoSendMs, chosenMicrophone, microphones, setAutoSendMs, setChosenMicrophone, setVoiceIntoBox, voiceIntoBox } from "./voice";
 import { NOTIFY_BUTTON_SHOWN_KEY, renderNotifyButton } from "./notify";
 import { pushState, testPush, turnPushOff, turnPushOn, type PushState } from "./push";
 import { setThreadsOn, threadsOn } from "./threads";
@@ -333,6 +333,20 @@ function voiceRecordingSetting(): HTMLElement {
   if (pause.value === "") pause.value = "0";
   pause.addEventListener("change", () => setAutoSendMs(Number(pause.value)));
 
+  // What 🎤 in the message box does (Ümit #22660, #22665, #22666: "like Claude").
+  const intoBox = h("select");
+  intoBox.setAttribute("aria-label", "What 🎤 in the message box does");
+  for (const [value, label] of [
+    ["0", "Sends a voice message (the recording and its text)"],
+    ["1", "Writes my words into the box while I talk, to fix and send as text"],
+  ] as const) {
+    const option = h("option", "", label);
+    option.value = value;
+    intoBox.append(option);
+  }
+  intoBox.value = voiceIntoBox() ? "1" : "0";
+  intoBox.addEventListener("change", () => setVoiceIntoBox(intoBox.value === "1"));
+
   const section = h("div");
   section.append(
     h("h3", "", "Microphone"),
@@ -346,6 +360,15 @@ function voiceRecordingSetting(): HTMLElement {
       "When a delay is chosen, a pause longer than it sends what you said so far. It applies to a recording started " +
         "with a tap on 🎤 (holding 🎤 sends when you let go), and only after you have said something; ⏸ stops it while " +
         "you think. Only this browser."
+    ),
+    h("h3", "", "🎤 in the message box"),
+    intoBox,
+    h(
+      "p",
+      "dialog-hint",
+      "Written into the box: your words appear in the message box while you talk; press ➤ (or 🎤 again) to stop, fix " +
+        "them, then press ➤ to send them as text. No recording is sent. Replies by voice from a notification banner " +
+        "stay voice messages. Only this browser."
     )
   );
   return section;

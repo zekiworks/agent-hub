@@ -4110,8 +4110,9 @@ ul.md-list ul.md-list { list-style: circle; }
   border-radius: 8px;
 }
 
-/* Recording: its panel in the draft's place; the tools at the left go, the microphone and Send stay. */
-.composer-input-wrap.recording #composer-input,
+/* Recording: its panel in the draft's place; the tools at the left go, the microphone and Send stay. Writing into the
+   box (Settings → Voice: "Writes my words into the box"), the box stays above the panel, filling as she talks. */
+.composer-input-wrap.recording:not(.into-box) #composer-input,
 .composer-input-wrap.recording #attach-btn {
   display: none;
 }

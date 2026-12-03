@@ -38,6 +38,14 @@ export const PHONE_TOUCH = window.matchMedia("(hover: none) and (pointer: coarse
 const MIC_KEY = "agent-bus.microphone";
 /** Send a click-started recording by itself after a pause this long, once something was said; 0: off (Can #13890, #13892). */
 const AUTO_SEND_KEY = "agent-bus.voiceAutoSendMs";
+/**
+ * 🎤 in the message box writes what is said into the box while it is said, to fix and send as text, instead of sending
+ * a voice message (Ümit #22660, #22665, #22666: "like Claude"). A reply started from a banner stays a voice message.
+ */
+const INTO_BOX_KEY = "agent-bus.voiceIntoBox";
+/** While writing into the box: the recorder hands over its audio this often, and the words are asked for this often. */
+const LIVE_SLICE_MS = 500;
+const LIVE_EVERY_MS = 1000;
 
 export function chosenMicrophone(): string {
   return localStorage.getItem(MIC_KEY) ?? "";
@@ -56,6 +64,15 @@ export function autoSendMs(): number {
 export function setAutoSendMs(ms: number): void {
   if (ms > 0) localStorage.setItem(AUTO_SEND_KEY, String(ms));
   else localStorage.removeItem(AUTO_SEND_KEY);
+}
+
+export function voiceIntoBox(): boolean {
+  return localStorage.getItem(INTO_BOX_KEY) === "1";
+}
+
+export function setVoiceIntoBox(on: boolean): void {
+  if (on) localStorage.setItem(INTO_BOX_KEY, "1");
+  else localStorage.removeItem(INTO_BOX_KEY);
 }
 
 /** The microphones the browser offers (their names only once the page was allowed the microphone). */
@@ -190,6 +207,17 @@ interface Recording {
   /** When 🎤 was pressed, and whether the keyboard was up then: for the report of an empty recording (Ümit #21213). */
   pressedAt: number;
   keyboard: boolean;
+  /** Written into the message box as it is said (voiceIntoBox), between the box's text before and after the cursor. */
+  intoBox?: IntoBox;
+}
+
+interface IntoBox {
+  before: string;
+  after: string;
+  /** The words so far. */
+  words: string;
+  /** The language the first words were found in (asked again with each later piece). */
+  language?: string;
 }
 
 /** "#room-a", "@@website", "logic, umit": where a recording started elsewhere will go. */
@@ -305,7 +333,7 @@ function tick(rec: Recording): void {
   // Which microphone, while it opens and for a moment after (a wrong one shows at once; Can #13887); then whether a
   // pause will send it.
   const named = rec.mic && (!rec.live || elapsed - (rec.waitedMs ?? 0) < 2000) ? ` · ${rec.mic}` : "";
-  const pauseSends = rec.autoSend > 0 && state.voiceLatched && rec.spoke && !named ? " · a pause sends it" : "";
+  const pauseSends = rec.autoSend > 0 && state.voiceLatched && rec.spoke && !named ? (rec.intoBox ? " · a pause stops it" : " · a pause sends it") : "";
   const time = !rec.live ? `Wait…${named}` : silent ? `${clock(elapsed)} · no sound from the microphone yet` : `${live}${named}${pauseSends}`;
   // Opened another conversation meanwhile: the bar says where this one goes.
   dom.voiceTime.textContent = viewHash(state.view) === viewHash(rec.view) ? time : `${time} → ${viewLabel(rec.view)}`;
@@ -313,7 +341,7 @@ function tick(rec: Recording): void {
   rec.frame = requestAnimationFrame(() => tick(rec));
 }
 
-async function start(target?: { view: View; chosen: Chosen }): Promise<void> {
+async function start(target?: { view: View; chosen: Chosen }, afresh = false): Promise<void> {
   if (recording || opening || state.sending || !state.me) return;
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
     showError("This browser cannot record audio here (it needs https and microphone access).");
@@ -409,13 +437,23 @@ async function start(target?: { view: View; chosen: Chosen }): Promise<void> {
       autoSend: autoSendMs(),
       pressedAt,
       keyboard,
+      ...(!target && voiceIntoBox()
+        ? {
+            intoBox: {
+              before: dom.input.value.slice(0, dom.input.selectionStart ?? dom.input.value.length),
+              after: dom.input.value.slice(dom.input.selectionEnd ?? dom.input.value.length),
+              words: "",
+            },
+          }
+        : {}),
     };
     const r = rec;
     recorder.addEventListener("dataavailable", (event) => {
       if (event.data.size > 0) r.chunks.push(event.data);
     });
-    // Recording from the first moment, so no sound can be cut off; the silence before it costs nothing.
-    recorder.start();
+    // Recording from the first moment, so no sound can be cut off; the silence before it costs nothing. Written into
+    // the box, the audio comes in slices so the words so far can be asked for while she talks.
+    recorder.start(rec.intoBox ? LIVE_SLICE_MS : undefined);
     recording = rec;
   } finally {
     opening = false;
@@ -424,6 +462,12 @@ async function start(target?: { view: View; chosen: Chosen }): Promise<void> {
   setPaused(rec, false);
   dom.voiceRec.classList.add("waiting");
   showPanel(true);
+  if (rec.intoBox) {
+    // The box stays in view with the panel, and only the microphone writes in it until she stops.
+    dom.inputWrap.classList.add("into-box");
+    dom.input.readOnly = true;
+    void writeLive(rec);
+  }
   // Let go while the microphone was opening: that was a click, so keep recording until Send.
   setLatched(!held);
   if (fellBack) showStatus("The microphone chosen in Settings is not connected: recording with the browser's default.");
@@ -431,6 +475,19 @@ async function start(target?: { view: View; chosen: Chosen }): Promise<void> {
   const confirmed = await waitForSignal(rec);
   // A cancel (or a new recording) meanwhile: this one's panel state is no longer its to change (codex-ui #12868).
   if (recording !== rec) return;
+  // A muted microphone never sends anything: iOS now and then hands the page a muted track, and the recording ran on
+  // silent (Ümit #22673: 10 minutes with "muted true", then a 5-byte file). It is opened afresh once, by itself;
+  // muted again, the person is told what helps.
+  const track = rec.stream.getAudioTracks()[0];
+  if (!confirmed && track?.muted) {
+    await stop(true);
+    for (const t of rec.stream.getTracks()) t.stop();
+    opened.delete(rec.stream);
+    if (!afresh) return start(target, true);
+    reportVoice(`microphone muted twice in a row ("${track.label}"): told to reopen the app.`);
+    showError("The iPhone is not giving Agent Hub the microphone (it reports it muted). Close Agent Hub fully (swipe it away in the app switcher), open it again, then tap 🎤.");
+    return;
+  }
   dom.voiceRec.classList.remove("waiting");
   rec.waitedMs = recordedMs(rec);
   rec.live = true;
@@ -500,6 +557,10 @@ async function stop(cancel: boolean): Promise<void> {
   const duration = recordedMs(rec);
   setLatched(false);
   showPanel(false);
+  if (rec.intoBox) {
+    dom.inputWrap.classList.remove("into-box");
+    dom.input.readOnly = false;
+  }
   const stopped = new Promise<void>((resolve) => rec.recorder.addEventListener("stop", () => resolve(), { once: true }));
   rec.recorder.stop();
   await stopped;
@@ -520,10 +581,12 @@ async function stop(cancel: boolean): Promise<void> {
     for (const track of rec.stream.getTracks()) track.stop();
     opened.delete(rec.stream);
     void rec.audio.close();
+    if (rec.intoBox) showInBox({ ...rec.intoBox, words: "" });
     return showError("Nothing was recorded: the microphone gave no sound. Press 🎤 again; it opens afresh.");
   }
   keepWarm(rec.stream);
   void rec.audio.close();
+  if (rec.intoBox) return finishIntoBox(rec, cancel || duration < MIN_RECORDING_MS);
   if (cancel) return;
   if (duration < MIN_RECORDING_MS) return showStatus("Too short: click 🎤, speak, then press Send.");
   const type = rec.recorder.mimeType || rec.chunks[0]?.type || "audio/webm";
@@ -534,6 +597,77 @@ async function stop(cancel: boolean): Promise<void> {
   // the recorder hears her, e.g. Safari). Even then the recording is kept: she can send it anyway or discard it.
   if (!rec.heard && (await recordingIsSilent(file))) return offerSilent(file, duration, rec.view, rec.chosen);
   await send(file, duration, rec.view, rec.chosen);
+}
+
+/** Asks for the words so far every LIVE_EVERY_MS while `rec` records into the box, one request at a time. */
+async function writeLive(rec: Recording): Promise<void> {
+  const box = rec.intoBox;
+  if (!box) return;
+  let asked = 0;
+  let since = Date.now();
+  while (recording === rec) {
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, LIVE_EVERY_MS - (Date.now() - since))));
+    since = Date.now();
+    if (recording !== rec || rec.pausedAt || rec.chunks.length === asked) continue;
+    asked = rec.chunks.length;
+    const said = await liveWords(new Blob(rec.chunks, { type: rec.recorder.mimeType || "audio/webm" }), 30_000, true, box.language);
+    // Stopped meanwhile: the last words come from the whole recording (finishIntoBox), not from this slice.
+    if (recording !== rec || said === undefined) continue;
+    box.words = said.words;
+    // Found from a few words, not one: a single short word can be heard as the wrong language.
+    if (said.words.split(/\s+/).length >= 3) box.language ??= said.language;
+    showInBox(box);
+  }
+}
+
+/**
+ * The words of `audio` (with "codex," turned into @codex as in a voice message) and their language, or undefined if
+ * none came in time. `live`: while still talking, from the Hub's faster English model; the last words from her own
+ * choice in Settings. `language`: found by an earlier answer, so this one does not look for it again.
+ */
+async function liveWords(audio: Blob, timeoutMs: number, live: boolean, language?: string): Promise<{ words: string; language: string } | undefined> {
+  const query = new URLSearchParams(live ? { live: "1" } : {});
+  if (language) query.set("language", language);
+  try {
+    const res = await api<TranscriptResponse>(`/api/transcribe?${query}`, { method: "POST", body: audio, signal: AbortSignal.timeout(timeoutMs) });
+    const said = res.text.trim();
+    return { words: said ? spokenMentions(said, spokenNames()) : "", language: res.language };
+  } catch {
+    return undefined;
+  }
+}
+
+function spokenNames(): Parameters<typeof spokenMentions>[1] {
+  return state.participants.map((p) => ({ id: p.id, displayName: p.settings?.displayName, person: p.kind === "human" }));
+}
+
+/** The box as it was around the cursor, with `box.words` where she pressed 🎤; the cursor after them. */
+function showInBox(box: IntoBox): void {
+  const head = box.words && box.before && !/\s$/.test(box.before) ? `${box.before} ${box.words}` : `${box.before}${box.words}`;
+  dom.input.value = head + box.after;
+  dom.input.setSelectionRange(head.length, head.length);
+  dom.input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+/** Stopped: the whole recording's words go in the box to fix and send; nothing is sent. Cancelled: the box as it was. */
+async function finishIntoBox(rec: Recording, cancel: boolean): Promise<void> {
+  const box = rec.intoBox;
+  if (!box) return;
+  if (cancel) return showInBox({ ...box, words: "" });
+  showStatus("Writing out your last words…");
+  const said = await liveWords(new Blob(rec.chunks, { type: rec.recorder.mimeType || "audio/webm" }), 60_000, false, box.language);
+  const words = said?.words;
+  hideStatus();
+  if (words !== undefined) box.words = words;
+  showInBox(box);
+  dom.input.focus();
+  if (words === undefined) {
+    showError(
+      box.words
+        ? "The last words could not be written out (this Hub's speech-to-text did not answer): check the end before sending."
+        : "Nothing could be written out: this Hub's speech-to-text did not answer. Type it, or say it again."
+    );
+  } else if (words === "") showStatus("No speech was recognized.");
 }
 
 /**
@@ -639,8 +773,7 @@ async function send(file: File, duration: number, view: View, chosen: Chosen): P
     showStatus("Turning speech into text…");
     const said = await transcribe(ref.id);
     // "mention codex" said in it becomes @codex, so it wakes and notifies like a typed mention (Can #19278).
-    const names = state.participants.map((p) => ({ id: p.id, displayName: p.settings?.displayName, person: p.kind === "human" }));
-    const text = said === undefined ? "🎤 (voice message: the recording only; its text could not be made)" : said ? `🎤 ${spokenMentions(said, names)}` : "🎤 (voice message: no speech recognized)";
+    const text = said === undefined ? "🎤 (voice message: the recording only; its text could not be made)" : said ? `🎤 ${spokenMentions(said, spokenNames())}` : "🎤 (voice message: no speech recognized)";
     await postToView(view, text, [ref.id, ...others], chosen);
     unstage(attached);
     // A voice reply to a message answers it: its banner goes and its conversation counts as read, as for a typed reply

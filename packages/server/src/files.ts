@@ -87,6 +87,37 @@ export async function transcribeFile(
   const blobPath = path.join(ctx.filesDir, fileId);
   if (!file || !existsSync(blobPath)) throw new HttpError(404, `Unknown file "${fileId}"`);
   if (!file.mimeType.startsWith("audio/")) throw new HttpError(400, `${file.name} is not audio (${file.mimeType})`);
+  return speechToText(ctx, Bun.file(blobPath), sttUrl, asker);
+}
+
+/** A spoken box being written while the person talks is at most this long (5 minutes of Opus is far less). */
+const MAX_LIVE_AUDIO_BYTES = 20 * 1024 * 1024;
+
+/**
+ * POST /api/transcribe[?live=1][&language=en] (body: the audio so far): the words of a recording that is not a message,
+ * for the message box written while a person talks (Ümit #22660, #22665, #22666: "like Claude"). Nothing is stored.
+ * `live`: words while still talking, from the faster English model (LFM3-Audio wrote 15 s in 1.3 s where Whisper took
+ * 3.5–6 s on the busy Hub computer, 3 Dec); the words after she stops come from her own choice in Settings.
+ * `language`: as the first answer found it, so later ones skip finding it again (1.6 of a 1.85 s answer, 3 Dec).
+ */
+export async function transcribeAudio(ctx: BusContext, req: Request, url: URL, sttUrl: string | undefined, asker: string): Promise<TranscriptResponse> {
+  if (Number(req.headers.get("content-length") ?? "0") > MAX_LIVE_AUDIO_BYTES) throw new HttpError(413, "Recording is too long to write out live");
+  const audio = await req.arrayBuffer();
+  if (audio.byteLength === 0) throw new HttpError(400, "Body is empty");
+  if (audio.byteLength > MAX_LIVE_AUDIO_BYTES) throw new HttpError(413, "Recording is too long to write out live");
+  const language = url.searchParams.get("language") ?? "";
+  return speechToText(ctx, audio, sttUrl, asker, url.searchParams.get("live") === "1", /^[a-z]{2}$/.test(language) ? language : undefined);
+}
+
+async function speechToText(
+  ctx: BusContext,
+  audio: Blob | ArrayBuffer,
+  sttUrl: string | undefined,
+  asker?: string,
+  fast = false,
+  language?: string
+): Promise<TranscriptResponse> {
+  if (!sttUrl) throw new HttpError(503, "This Hub has no speech-to-text service (serve --stt-url)");
   let res: Response;
   try {
     // The Hub's own names (agents, people), so speech-to-text writes "message-bus" and "compactor", not look-alike words.
@@ -96,10 +127,12 @@ export async function transcribeFile(
     const names = `${ctx.hub.knownIds().map((id) => (ctx.hub.isHuman(id) ? id.charAt(0).toUpperCase() + id.slice(1) : id)).join(", ")}.`;
     const query = new URLSearchParams({ hotwords: names });
     const settings = asker ? ctx.db.getParticipant(asker)?.settings : undefined;
-    if (settings?.englishSpeech === "liquid") query.set("english", "liquid");
-    // The person's own voice language, if set (codex-ui #10803); otherwise the service's rule.
-    if (settings?.voiceLanguage) query.set("language", settings.voiceLanguage);
-    res = await fetch(`${sttUrl.replace(/\/+$/, "")}/transcribe?${query}`, { method: "POST", body: Bun.file(blobPath) });
+    if (fast || settings?.englishSpeech === "liquid") query.set("english", "liquid");
+    // The person's own voice language, if set (codex-ui #10803); else (or "auto") the one already found in this
+    // recording; else the service's rule.
+    const chosen = settings?.voiceLanguage && settings.voiceLanguage !== "auto" ? settings.voiceLanguage : (language ?? settings?.voiceLanguage);
+    if (chosen) query.set("language", chosen);
+    res = await fetch(`${sttUrl.replace(/\/+$/, "")}/transcribe?${query}`, { method: "POST", body: audio });
   } catch (error) {
     throw new HttpError(502, `Speech-to-text service unreachable: ${error instanceof Error ? error.message : String(error)}`);
   }
