@@ -2267,6 +2267,22 @@ describe("forwarding (Can #12470)", () => {
     expect((await busFetch(bus, `/api/messages/${original.message.seq}`, {}, "uma")).status).toBe(403);
   });
 
+  test("into an existing thread: the copy goes on at the end of that thread, in its own room too (Ümit #24235)", async () => {
+    const lab = await send({ from: "carol", to: "#lab", text: "lab opens" });
+    const root = await send({ from: "carol", conversationId: lab.conversation.id, text: "voice testing" });
+    await busFetch(bus, `/api/messages/${root.message.seq}/title`, { method: "POST", body: JSON.stringify({ from: "carol", title: "Voice testing" }) }, "carol");
+    const reply = await send({ from: "carol", replyToSeq: root.message.seq, text: "first try" });
+    const original = await send({ from: "carol", conversationId: lab.conversation.id, text: "the phone page is back" });
+    const moved = await forwarded(original.message.seq, { from: "carol", to: "#lab", intoThread: root.message.seq });
+    expect(moved.conversation.id).toBe(lab.conversation.id);
+    // It answers the thread's newest message, so it lands at the end of that thread.
+    expect(moved.message).toMatchObject({ quote: { seq: reply.message.seq }, forwarded: { seq: original.message.seq } });
+    // Not a thread there, not with a new title too, not to a person.
+    expect((await forward(original.message.seq, { from: "carol", to: "#lab", intoThread: original.message.seq })).status).toBe(400);
+    expect((await forward(original.message.seq, { from: "carol", to: "#lab", intoThread: root.message.seq, threadTitle: "x" })).status).toBe(400);
+    expect((await forward(original.message.seq, { from: "carol", to: "uma", intoThread: root.message.seq })).status).toBe(400);
+  });
+
   test("an agent that cannot read the original is woken with the copy: its delivery quotes the text and names the files", async () => {
     const alpha = await joinPath("/tmp/x/alpha");
     const beta = await joinPath("/tmp/x/beta");

@@ -2,8 +2,8 @@
 // conversation and takes an optional note; the bus answers with a reply that mentions them where they can read it, or a
 // copy in a DM or the conversation (POST /api/messages/:seq/forward). The copy shows as a box (renderForwarded); under
 // the message, its readers see where it went (renderForwards).
-import type { Conversation, FileRef, ForwardedMessage, ForwardResponse, Message, PostMessageResponse } from "@agent-bus/protocol";
-import { postJson } from "./api";
+import type { Conversation, FileRef, ForwardedMessage, ForwardResponse, Message, PostMessageResponse, ThreadsResponse } from "@agent-bus/protocol";
+import { api, postJson } from "./api";
 import { renderFile } from "./attachments";
 import { dom, PHONE } from "./dom";
 import { errorText, fullFormat } from "./format";
@@ -24,13 +24,14 @@ import { dictated } from "./dictate";
 const MAX_CHOICES = 150;
 
 /**
- * A place a message can be forwarded to: `to` is what the bus takes ("can", "#room", "@{a,b}"). `here` marks the
- * message's own conversation, which takes it only as a new thread (Ümit #23843).
+ * A place a message can be forwarded to: `to` is what the bus takes ("can", "#room", "@{a,b}"); `conv` is a place's
+ * conversation id (its threads are offered); `here` marks the message's own conversation (Ümit #23843).
  */
 interface Choice {
   to: string;
   label: string;
   hint: string;
+  conv?: string;
   here?: true;
 }
 
@@ -63,9 +64,9 @@ function choices(message: Message): Choice[] {
       const to = writableAddress(c);
       if (!to) return [];
       const title = conversationTitle(c);
-      if (c.id === message.conversationId) return [{ to, label: title, hint: "this room", here: true }];
+      if (c.id === message.conversationId) return [{ to, label: title, hint: "this room", conv: c.id, here: true }];
       // The address under a name ("Model Research", "@@model-research"); a bare address says what it is.
-      return [{ to, label: title, hint: title !== to ? to : c.kind === "project" && !c.room ? "project" : "room" }];
+      return [{ to, label: title, hint: title !== to ? to : c.kind === "project" && !c.room ? "project" : "room", conv: c.id }];
     });
   // Its own room after the other places: with nothing picked, Forward goes to the first one in the list, and a copy
   // in the room it came from is never what that means.
@@ -118,19 +119,99 @@ function openForward(message: Message, file?: FileRef): void {
   const error = h("div", "composer-error");
   error.hidden = true;
   error.setAttribute("role", "alert");
-  // Forwarded into a room, the copy can start a thread there with a name (Ümit #23822: "forward it to a room and put
-  // it under a new thread"; #23845: say plainly that it is the new thread's name, nothing written inside the box).
-  // Offered only while every target is a place: a person's copy lands in a DM. Never required (Ümit #23912).
+  // Forwarded into a room, the copy can go in the room, start a new thread there, or go on at the end of one of its
+  // threads (Ümit #23822, #24235: "new thread and existing thread", above the note). Offered only while every target is
+  // a place, since a person's copy lands in a DM; an existing thread only for one place. The name is never required:
+  // without one the copy goes in the room (Ümit #23912).
+  type Where = "room" | "new" | "existing";
+  let where: Where = "room";
+  const whereRow = h("fieldset", "forward-where");
+  whereRow.append(h("legend", "forward-thread", "Where"));
+  const radio = (value: Where, text: string): { row: HTMLLabelElement; input: HTMLInputElement } => {
+    const row = h("label", "forward-where-choice");
+    const input = h("input");
+    input.type = "radio";
+    input.name = "forward-where";
+    input.value = value;
+    input.checked = value === where;
+    input.addEventListener("change", () => {
+      where = value;
+      error.hidden = true;
+      draw();
+      if (value === "new") threadTitle.focus();
+      if (value === "existing") void loadThreads();
+    });
+    row.append(input, ` ${text}`);
+    return { row, input };
+  };
+  const inRoom = radio("room", "In the room");
+  const asNew = radio("new", "As a new thread");
+  const intoOld = radio("existing", "Into an existing thread");
   const threadTitle = h("input", "forward-thread-title");
   threadTitle.type = "text";
   threadTitle.autocomplete = "off";
   threadTitle.maxLength = 80;
-  const threadRow = h("label", "forward-thread", "New thread name");
+  threadTitle.setAttribute("aria-label", "New thread name");
   // With its own 🎤, like New thread's title (Ümit #23827).
-  threadRow.append(dictated(threadTitle));
+  const newBox = h("div", "forward-where-box");
+  newBox.append(dictated(threadTitle));
   threadTitle.addEventListener("input", () => {
     if (threadTitle.value.trim()) error.hidden = true;
   });
+  // The picked place's titled threads, newest first, with a search over their titles; one is picked.
+  const threadFilter = h("input", "threads-filter");
+  threadFilter.type = "search";
+  threadFilter.autocomplete = "off";
+  threadFilter.setAttribute("aria-label", "Find a thread");
+  const threadList = h("div", "threads-list forward-thread-list");
+  threadList.setAttribute("role", "radiogroup");
+  threadList.setAttribute("aria-label", "The thread to forward into");
+  const oldBox = h("div", "forward-where-box");
+  oldBox.append(threadFilter, threadList);
+  let threads: ThreadsResponse["threads"] = [];
+  let threadsFor: string | undefined;
+  let intoThread: number | undefined;
+  const drawThreads = (): void => {
+    const q = threadFilter.value.trim().toLowerCase();
+    const shown = threads.filter((t) => !q || t.title.toLowerCase().includes(q));
+    if (shown.length === 0) {
+      threadList.replaceChildren(h("p", "dialog-hint", threads.length === 0 ? "No titled threads there yet." : "No thread by that name."));
+      return;
+    }
+    threadList.replaceChildren(
+      ...shown.map((t) => {
+        const b = h("button", `threads-item${t.seq === intoThread ? " picked" : ""}`);
+        b.type = "button";
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-checked", String(t.seq === intoThread));
+        b.append(h("span", "threads-title", `${t.seq === intoThread ? "✓ " : ""}${t.parent ? "↳ " : ""}${t.title}`), h("span", "threads-meta", `#${t.seq}`));
+        b.addEventListener("click", () => {
+          intoThread = t.seq;
+          error.hidden = true;
+          drawThreads();
+        });
+        return b;
+      })
+    );
+  };
+  threadFilter.addEventListener("input", drawThreads);
+  const loadThreads = async (): Promise<void> => {
+    const conv = targets()[0]?.conv;
+    if (!conv || conv === threadsFor) return drawThreads();
+    threadsFor = conv;
+    intoThread = undefined;
+    threads = [];
+    threadList.replaceChildren(h("p", "dialog-hint", "Loading…"));
+    try {
+      const res = await api<ThreadsResponse>(`/api/conversations/${encodeURIComponent(conv)}/threads`);
+      if (threadsFor === conv) threads = res.threads;
+    } catch (err) {
+      if (threadsFor === conv) threadList.replaceChildren(h("p", "dialog-hint", `Not loaded: ${errorText(err)}`));
+      return;
+    }
+    if (threadsFor === conv) drawThreads();
+  };
+  whereRow.append(inRoom.row, asNew.row, newBox, intoOld.row, oldBox);
   // ✕ at the top right closes, as in New thread (Ümit #23822: no Cancel button).
   const close = h("button", "link-btn dialog-x", "✕");
   close.type = "button";
@@ -154,8 +235,8 @@ function openForward(message: Message, file?: FileRef): void {
     pickedRow,
     toRow,
     list,
+    whereRow,
     noteRow,
-    threadRow,
     error,
     actions
   );
@@ -175,7 +256,16 @@ function openForward(message: Message, file?: FileRef): void {
     if (!current) return;
     const { shown, index, picked } = current;
     const going = targets();
-    threadRow.hidden = going.length === 0 || !going.every(isPlace);
+    whereRow.hidden = going.length === 0 || !going.every(isPlace);
+    // An existing thread is in one place only; with several, or a file sent alone, it falls back to the room.
+    intoOld.row.hidden = going.length !== 1 || !!file;
+    if (intoOld.row.hidden && where === "existing") {
+      where = "room";
+      inRoom.input.checked = true;
+    }
+    newBox.hidden = where !== "new";
+    oldBox.hidden = where !== "existing";
+    if (where === "existing" && going[0]?.conv !== threadsFor) void loadThreads();
     pickedRow.replaceChildren(
       ...picked.map((choice) => {
         const chip = h("span", "member-chip", choice.label);
@@ -229,7 +319,14 @@ function openForward(message: Message, file?: FileRef): void {
       search.focus();
       return;
     }
-    const titled = threadRow.hidden ? "" : threadTitle.value.trim();
+    const placed = !whereRow.hidden;
+    const titled = placed && where === "new" ? threadTitle.value.trim() : "";
+    const into = placed && where === "existing" ? intoThread : undefined;
+    if (placed && where === "existing" && into === undefined) {
+      error.textContent = "Pick the thread to forward it into.";
+      error.hidden = false;
+      return;
+    }
     forwarding = true;
     send.disabled = true;
     error.hidden = true;
@@ -249,6 +346,7 @@ function openForward(message: Message, file?: FileRef): void {
             to: picked.to,
             note: note.value.trim(),
             ...(titled ? { threadTitle: titled } : {}),
+            ...(into !== undefined ? { intoThread: into } : {}),
           });
           done.push(res.to);
           // Sent ones leave the list, so a retry after an error does not send them twice.
@@ -256,12 +354,13 @@ function openForward(message: Message, file?: FileRef): void {
         }
       }
       const { message: sent, file: sentFile } = current;
-      const where = `${done.join(", ")}${titled ? ` as the thread "${titled}"` : ""}`;
+      const intoTitle = into === undefined ? "" : threads.find((t) => t.seq === into)?.title ?? `#${into}`;
+      const dest = `${done.join(", ")}${titled ? ` as the thread "${titled}"` : intoTitle ? ` into the thread "${intoTitle}"` : ""}`;
       dialog.close();
-      if (sentFile) showForwarded(`Sent ${sentFile.name} to ${where}`, -1);
+      if (sentFile) showForwarded(`Sent ${sentFile.name} to ${dest}`, -1);
       else {
         noteAttention(sent.seq, "forwarded");
-        showForwarded(`Forwarded to ${where}`, sent.seq);
+        showForwarded(`Forwarded to ${dest}`, sent.seq);
       }
     } catch (err) {
       error.textContent = `${done.length > 0 ? `Sent to ${done.join(", ")}; ` : ""}${errorText(err)}`;

@@ -776,15 +776,16 @@ export async function handOffMessage(ctx: BusContext, req: Request, seq: number)
 }
 
 /**
- * POST /api/messages/:seq/forward {from, to, note?, threadTitle?} (Can #12470, #12471): `from`, who may read message
- * `seq`, shows it to `to`. A participant in its conversation (or anyone, for @all) gets a reply to it there that
- * @mentions them, which wakes them as a mention does; nothing is copied. Anyone else gets it in their DM with `from`,
- * and a conversation gets it posted there, as a copy of the message as it is now (Message.forwarded) under the note. A
- * participant who may read the conversation without being in it gets the copy too: a mention there would not reach
- * them. With `threadTitle`, a person's copy in a conversation starts a thread there with that title. A person may also
- * forward into the message's own conversation, with a title or without (Ümit #23843: move a message into a new thread
- * of the same room; #23912: the name is never required); an agent may not. The message records the forward
- * (Message.forwards), which its readers see.
+ * POST /api/messages/:seq/forward {from, to, note?, threadTitle?, intoThread?} (Can #12470, #12471): `from`, who may
+ * read message `seq`, shows it to `to`. A participant in its conversation (or anyone, for @all) gets a reply to it there
+ * that @mentions them, which wakes them as a mention does; nothing is copied. Anyone else gets it in their DM with
+ * `from`, and a conversation gets it posted there, as a copy of the message as it is now (Message.forwarded) under the
+ * note. A participant who may read the conversation without being in it gets the copy too: a mention there would not
+ * reach them. With `threadTitle`, a person's copy in a conversation starts a thread there with that title; with
+ * `intoThread` (a titled thread's first message in that conversation) the copy goes on at the end of that thread
+ * instead, answering its newest message outside its sub-threads (Ümit #24235). A person may also forward into the
+ * message's own conversation (Ümit #23843: move a message into a thread of the same room; #23912: the name is never
+ * required); an agent may not. The message records the forward (Message.forwards), which its readers see.
  */
 export async function forwardMessage(ctx: BusContext, req: Request, seq: number): Promise<ForwardResponse> {
   const { db, hub } = ctx;
@@ -804,6 +805,11 @@ export async function forwardMessage(ctx: BusContext, req: Request, seq: number)
   const note = typeof body.note === "string" ? body.note.trim() : "";
   const threadTitle = body.threadTitle === undefined || body.threadTitle === null ? undefined : checkedTitle(body.threadTitle, "threadTitle");
   if (threadTitle !== undefined && writer.kind !== "human") throw new HttpError(400, "Only a person starts a thread by forwarding");
+  const intoThread = body.intoThread === undefined || body.intoThread === null ? undefined : body.intoThread;
+  if (intoThread !== undefined && (typeof intoThread !== "number" || !Number.isSafeInteger(intoThread) || intoThread < 1)) {
+    throw new HttpError(400, "intoThread must be a thread's first message number");
+  }
+  if (intoThread !== undefined && threadTitle !== undefined) throw new HttpError(400, "Give either threadTitle or intoThread, not both");
   const to = body.to.trim();
   const agentWriter = writer.kind === "agent";
   // A copy of a copy without a note of its own passes the first copy on: the message itself says nothing more.
@@ -826,7 +832,7 @@ export async function forwardMessage(ctx: BusContext, req: Request, seq: number)
   if (id && id !== ALL_CONVERSATION_ID) {
     const target = hub.knownParticipant(id);
     if (!target) throw new HttpError(400, `Unknown participant "${id}". Known ids: ${hub.knownIds().join(", ")}`);
-    if (threadTitle !== undefined) throw new HttpError(400, "A thread title goes with a conversation, not a person");
+    if (threadTitle !== undefined || intoThread !== undefined) throw new HttpError(400, "A thread goes with a conversation, not a person");
     if (target.id === writer.id) throw new HttpError(400, "Cannot forward to yourself");
     label = `@${target.id}`;
     // An agent's wake list names the agent it forwards to; people's lists follow the mention (or the DM).
@@ -844,7 +850,13 @@ export async function forwardMessage(ctx: BusContext, req: Request, seq: number)
     label = target.kind === "all" ? "#all" : conversationLabel(target);
     // An agent forwarding into a DM wakes its other member; elsewhere nobody (it says whom in the note, with wake).
     const wake = agentWriter ? { wake: target.kind === "dm" ? target.members.filter((m) => m !== writer.id && !hub.isHuman(m)) : [] } : {};
-    sent = await writeMessage(ctx, req, { from: writer.id, conversationId: target.id, text: note, ...wake }, copy);
+    if (intoThread !== undefined) {
+      const thread = db.titledThreads(target.id, Number.MAX_SAFE_INTEGER).find((t) => t.seq === intoThread);
+      if (!thread) throw new HttpError(400, `#${intoThread} is not the first message of a titled thread in ${label}`);
+      sent = await writeMessage(ctx, req, { from: writer.id, replyToSeq: thread.lastSeq, text: note, ...wake }, copy);
+    } else {
+      sent = await writeMessage(ctx, req, { from: writer.id, conversationId: target.id, text: note, ...wake }, copy);
+    }
     if (threadTitle !== undefined) {
       db.setThreadTitle(target.id, sent.message.seq, threadTitle, writer.id);
       const titled = db.getMessage(sent.message.seq);

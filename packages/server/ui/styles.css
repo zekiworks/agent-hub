@@ -3235,6 +3235,44 @@ button.thread-sep:focus-visible {
   display: none;
 }
 
+/* Forward's "Where": in the room, as a new thread, or into an existing thread (Ümit #24235), above the note. */
+.forward-where {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+}
+.forward-where[hidden],
+.forward-where-box[hidden],
+.forward-where-choice[hidden] {
+  display: none;
+}
+.forward-where legend.forward-thread {
+  padding: 0;
+  margin-bottom: 2px;
+}
+.forward-where-choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+}
+.forward-where-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-left: 24px;
+}
+.forward-thread-list {
+  max-height: 200px;
+}
+.forward-thread-list .threads-item.picked {
+  background: var(--hover);
+  outline: 1px solid var(--accent);
+}
+
 .forward-search,
 .forward-note,
 .forward-thread-title {

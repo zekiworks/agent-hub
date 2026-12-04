@@ -381,13 +381,17 @@ export interface MessageForward {
  * - A participant who can read its conversation and is in it (or it is @all): a reply to it there, "@b <note>" (or
  *   "@b (forwarded to you)"), which wakes b as a mention does. Nothing is copied.
  * - Another participant: a message in the DM of `from` and b, its text the note, carrying a copy (Message.forwarded).
- * - A conversation: the same message there; its own conversation is refused (400).
+ * - A conversation: the same message there. Its own conversation only for a person (as a new thread, or into a thread).
+ *   `threadTitle` makes the copy a new thread with that name; `intoThread` (a titled thread's first message, in that
+ *   conversation) puts the copy at the end of that thread instead (Ümit #24235). Not both.
  * The message records the forward (Message.forwards). 404 when `from` cannot read it.
  */
 export interface ForwardRequest {
   from: string;
   to: string;
   note?: string;
+  threadTitle?: string;
+  intoThread?: number;
 }
 
 /** The message written for the forward (a reply, or the one carrying the copy), and where it went ("@b", "#room"). */
