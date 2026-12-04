@@ -26,6 +26,7 @@ import type { BusContext } from "./context";
 import { addMembers, canRead, canSee, checkedProjectName, leave, mayRead, type Reader } from "./conversations";
 import { DEFAULT_HOLD_MS, type ParticipantRecord } from "./db";
 import { HttpError, readJsonObject } from "./http";
+import { systemCommand } from "./reminders";
 
 const MAX_TEXT_LENGTH = 100_000;
 /** The longest a writer may have a message held for offline recipients. */
@@ -295,6 +296,9 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
     hub.publishMessage(message, left);
     return { message, conversation: left };
   }
+  // A person's "@system ping me tomorrow …" (or "@system my reminders") is for @system: it wakes nobody now, the targets
+  // only at the time (reminders.ts; Can #24370). An agent's is an ordinary message.
+  const forSystem = writer.kind === "human" && !forwarded && systemCommand(text) !== undefined;
   // A person can add whoever they @mention (the website asks first: "Add and send" or "Send only"); never @system,
   // the Hub's notice sender (Ümit #22644 named it and it joined #agent hub, then showed as "waiting" on every message).
   let newcomers: string[] = [];
@@ -363,7 +367,7 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
   // last answerer) adds nobody: the extension strips the assignees' @mentions from the text.
   const assigned = extension?.wake.filter((id) => recipients.includes(id)) ?? [];
   const explicit = writer.kind === "agent" && Array.isArray(body.wake) ? (listed ?? []) : [];
-  const wake = extension ? [...new Set([...explicit, ...assigned])] : listed;
+  const wake = forSystem ? [] : extension ? [...new Set([...explicit, ...assigned])] : listed;
   const message = db.insertMessage({
     conversationId: conversation.id,
     from: systemSource ? SYSTEM_AGENT_ID : writer.id,
@@ -387,6 +391,7 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
   const updated = db.getConversation(conversation.id);
   if (!updated) throw new Error(`Conversation ${conversation.id} vanished`);
   hub.publishMessage(message, updated);
+  if (forSystem) ctx.reminders?.asked(message, updated);
   const response: PostMessageResponse = { message, conversation: updated };
   await ctx.extensions?.posted(response);
   const warnings =
@@ -485,8 +490,8 @@ function answeredInChain(ctx: BusContext, replyToSeq: number, writer: string): s
   return author !== undefined && UNANSWERED_NOTICES.has(author) ? undefined : author;
 }
 
-/** The Hub's notices that no one answers (review.ts, standin.ts): a reply to one goes to the agent before it. */
-export const UNANSWERED_NOTICES: ReadonlySet<string> = new Set(["review", "standin"]);
+/** The Hub's notices that no one answers (review.ts, standin.ts, reminders.ts): a reply to one goes to the agent before it. */
+export const UNANSWERED_NOTICES: ReadonlySet<string> = new Set(["review", "standin", "remind"]);
 
 /** An agent @mentions an agent its wake list leaves out: said, since the mention alone wakes nobody. */
 function unwokenMentions(mentioned: string[], recipients: string[], wake: string[] | undefined): string[] {
@@ -657,6 +662,8 @@ export async function changeMessage(ctx: BusContext, req: Request, seq: number, 
     if (text !== message.text) ctx.db.editMessage(seq, text);
   } else {
     ctx.db.deleteMessage(seq);
+    // Deleting a "@system ping …" takes its reminder back.
+    ctx.reminders?.sourceDeleted(seq);
   }
   const changed = ctx.db.getMessage(seq) ?? message;
   ctx.hub.messageChanged(changed, conversation);

@@ -617,6 +617,40 @@ export interface TabsRequest {
   order: string[];
 }
 
+/**
+ * A reminder a person asked @system for (Can #24370): at `dueAt`, @system posts `text` in the conversation, a reply to
+ * message `sourceSeq` mentioning `targets`.
+ */
+export interface Reminder {
+  id: number;
+  conversationId: string;
+  sourceSeq: number;
+  from: string;
+  targets: string[];
+  text: string;
+  dueAt: number;
+  createdAt: number;
+  firedAt?: number;
+  cancelledAt?: number;
+}
+
+/**
+ * `message.ext.remind` on @system's `remind>` answers: a confirmation (`pending` until it is `sent`, `cancelled` or
+ * `skipped`) or the list "@system my reminders" asked for (`list`). `allowed[asker]` holds "cancel" while it may be.
+ */
+export interface ReminderNoticeData {
+  /** The reminder confirmed (not on a list). */
+  id?: number;
+  dueAt?: number;
+  /** On a list: the reminders it shows, each with its line. */
+  reminders?: Array<{ id: number; dueAt: number; line: string }>;
+}
+
+/** POST /api/reminders/:id/cancel {from}: the person who asked for it takes it back. */
+export interface ReminderCancelResponse {
+  reminder: Reminder;
+}
+
 /** A message a person saved for themselves (Can #11065): only they see it; the message itself is not touched. */
 export interface Bookmark {
   seq: number;

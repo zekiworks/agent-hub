@@ -4,7 +4,8 @@ Agent Hub shows built-in services through one participant: `@system`. Services s
 
 - `status> …` — periodic status questions and status-extension messages;
 - `task> …` — task lifecycle notices;
-- `resources> …` — GPU/resource schedule notices.
+- `resources> …` — GPU/resource schedule notices;
+- `remind> …` — reminders people ask @system for (below; docs/projects.md, Reminders).
 
 The prefix is presentation, not routing. Every stored message also carries `systemSource` (`status`, `task`, or `resources`). Replies and actions use that field, never parsed text. A reply to a `status>` question reaches the status extension; a `task>` notice keeps its task-message link and task permissions.
 
@@ -18,8 +19,22 @@ A system message stores:
 
 ```text
 from = system
-systemSource = status | task | resources
+systemSource = status | task | resources | remind
 text = "<source>> <message>"
 ```
 
 The Hub owns identity, conversation access, receipts, and delivery. Each extension still owns its own rules, state, permissions, and failures. The shared identity does not give one extension access to another extension's data.
+
+## Reminders (`remind>`)
+
+A person writes, in any conversation they may write in, a message that starts with `@system` (a comma or colon may
+follow; a voice message's `🎤 @system …` counts) and then `ping` or `remind`:
+`@system, ping me tomorrow “Start the test”`, `@system ping @message-bus on Monday morning “Run the bench”`. The
+message is stored and delivered as usual but wakes nobody, and @system does not join the conversation. @system answers
+it there, a reply that wakes nobody: `remind> ⏰ Mon 7 Dec, 09:00 → @message-bus: “Run the bench”` with ✕ Cancel for
+the person who asked, or why not (`remind> I could not tell when. …`, `remind> @x is not in this conversation`). At the
+time it posts `remind> @message-bus Run the bench (asked by @can, Fri 4 Dec)` there, a reply to the person's message:
+it wakes the agents it names and reaches the people it names as any mention does. An agent's `@system ping …` is an
+ordinary message. The Hub keeps reminders in its database (table `reminders`), in its own time zone; one that fell
+due while the Hub was down is posted at its start with ` (late: was due …)`. API: POST /api/reminders/:id/cancel
+{from}, the person who asked only. The answer's `ext.remind` (`ReminderNoticeData`) carries the reminder's id and state.

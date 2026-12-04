@@ -29,6 +29,7 @@ import { activeAt, displayed, foldsThread, markThreadRead, newReplies, threadsOn
 import { showThreads, startSubThread } from "./threadlist";
 import { startVoiceReply } from "./voice";
 import { missedReviewButton, missedReviewNote, noticeRating } from "./reviewlabels";
+import { reminderRow } from "./reminders";
 
 export function renderAll(): void {
   renderSidebar();
@@ -615,6 +616,9 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   // ✓ / ✕ under a review notice, or "Should have been reviewed" saved on a message without one (reviewlabels.ts).
   const graded = noticeRating(message) ?? missedReviewNote(message);
   if (graded) li.append(graded);
+  // ✕ Cancel under @system's reminder answer, or what became of it (reminders.ts; Can #24370).
+  const reminder = reminderRow(message);
+  if (reminder) li.append(reminder);
   // Attachments `/inline{#n}` shows in the text are not listed again (Can #14170).
   const inText = deleted || !message.text.includes("/inline") ? new Set<FileRef>() : inlinedFiles(message.text, message.files);
   const listed = message.files.filter((f) => !inText.has(f));

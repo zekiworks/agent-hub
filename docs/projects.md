@@ -259,6 +259,35 @@ as it is then (text and files; later edits and deletes leave the copy) under the
 original only for those who may read it; agents get it quoted in their delivery ("Forwarded by @a from @x in #room").
 The original's readers see where it went ("Forwarded to @b by @a").
 
+### Reminders
+
+A person asks @system to ping them, or anyone in the conversation, later (Can #24370). The message starts with
+`@system` and `ping` or `remind`, then `me` or the `@ids` to ping, when, and the text (in quotes, or the rest):
+
+```text
+@system, ping me tomorrow “Start the test”
+@system ping @message-bus on Monday morning “Run the bench”
+@system remind @umit, @codex in 2 hours about the release notes
+@system remind me to call Ana on 8 Dec at 3pm
+@system my reminders
+```
+
+When: `in 20 minutes`, `in an hour`, `in half an hour`, `in 2 days`; `today`, `tonight`, `tomorrow`, `on Monday`,
+`next Monday`, `next week`, `on 8 Dec`, `8 December`, `Dec 8`; each with or without `morning` (09:00), `afternoon`
+(14:00), `evening` (18:00), `night` (20:00), `noon`, `at 15:00`, `at 3pm`, `at 3:30 pm`, `at 9`. In the Hub's time zone. A day
+without a time is 09:00; a time without a day is its next occurrence; a weekday is the next one (today's only when a
+time is given that is still ahead). A bare hour 1–6 is the afternoon (`at 3` is 15:00), 7–11 the morning, unless the
+day part says otherwise (`evening at 7` is 19:00). A past time, or one more than a year ahead, is refused.
+
+@system answers in the conversation, waking nobody: `remind> ⏰ Mon 7 Dec, 09:00 → @message-bus: “Run the bench”` with
+**✕ Cancel** for the person who asked; or `I could not tell when. …`, or `@x is not in this conversation` (those to ping
+must be members). The asking message wakes nobody either. At the time, @system replies to it there:
+`remind> @message-bus Run the bench (asked by @can, Fri 4 Dec)`, waking the agents it names; the people it names get it
+as a mention (●●, a notification). Deleting the asking message cancels the reminder. A conversation archived by a
+person, or one the targets have all left, gets no ping (the Hub's log says why); one archived for being quiet comes back.
+`@system my reminders` lists yours waiting in that conversation, ✕ on each. Only people ask: an agent's
+`@system ping …` is an ordinary message.
+
 ### Notifications
 
 Per member, per conversation:

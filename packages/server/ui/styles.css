@@ -596,6 +596,15 @@ button:disabled {
   margin-top: 4px;
 }
 
+/* ✕ Cancel under @system's reminder answer and what became of it (reminders.ts; Can #24370). */
+.reminder-actions {
+  margin-top: 4px;
+}
+
+.reminder-gone {
+  text-decoration: line-through;
+}
+
 .checklist-btn.on {
   color: var(--accent);
 }

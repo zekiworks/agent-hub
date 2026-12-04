@@ -36,6 +36,7 @@ import { postAttention } from "./attention";
 import { NeedsJudge } from "./needs";
 import { StandIn } from "./standin";
 import { Review } from "./review";
+import { Reminders, type ReminderOptions } from "./reminders";
 import { type Brand, Website } from "./website";
 import { ExtensionRuntime } from "./extension-runtime";
 import { hubEnv, hubHome } from "../../protocol/src/home";
@@ -114,6 +115,8 @@ export interface BusServerOptions {
    * and http://localhost:<port>.
    */
   auth?: { rpId?: string; origins?: string[] };
+  /** @system's reminders (Can #24370): the time zone they are read in (default the process's TZ); tests move the clock. */
+  reminders?: ReminderOptions;
   /** Tests only: Web Push subscriptions may point at any http(s) address, not only the browsers' push services. */
   pushAnyEndpoint?: boolean;
 }
@@ -221,6 +224,10 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   // Nobody is connected yet: apply the logoff rule to everyone (also cleans up after a crash).
   for (const agent of db.listAgents()) db.removeIfIdle(agent.id);
   db.ensureBuiltInAgent(SYSTEM_AGENT_ID, "system");
+  // "@system ping me tomorrow …" (Can #24370): what fell due while the Hub was down is posted now.
+  const reminders = new Reminders(ctx, options.reminders);
+  ctx.reminders = reminders;
+  reminders.start();
   const startedAt = Date.now();
 
   /** Agents offline for `forgetOfflineDays` days are forgotten (0: never). Checked at start and every hour. */
@@ -376,6 +383,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     if (method === "POST" && pathname === "/api/bookmarks") return json(await postBookmark(ctx, req));
     if (method === "POST" && pathname === "/api/own-tasks") return json(await postOwnTask(ctx, req));
     if (method === "POST" && pathname === "/api/tabs") return json(await postTabs(ctx, req));
+    // The person who asked @system for a reminder takes it back (Can #24370).
+    const reminderMatch = /^\/api\/reminders\/(\d+)\/cancel$/.exec(pathname);
+    if (method === "POST" && reminderMatch?.[1]) return json(await reminders.cancel(req, Number(reminderMatch[1])));
     const messageMatch = /^\/api\/messages\/(\d+)$/.exec(pathname);
     if (method === "GET" && messageMatch?.[1]) return json(await getMessageReceipts(ctx, Number(messageMatch[1]), url, viewer));
     // The writer edits or deletes one of its messages (Ümit #10890).
@@ -570,6 +580,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       ctx.hub.stop();
       needs?.stop();
       schedule?.stop();
+      reminders.stop();
       clearInterval(forgetTimer);
       clearInterval(archiveTimer);
       clearInterval(settleTimer);

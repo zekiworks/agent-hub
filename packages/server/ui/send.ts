@@ -3,6 +3,7 @@ import {
   ALL_CONVERSATION_ID,
   formatAddress,
   mentionedIds,
+  SYSTEM_AGENT_ID,
   type FileRef,
   type Message,
   type PostMessageRequest,
@@ -72,10 +73,12 @@ export async function postToView(view: View, text: string, fileIds: string[], ch
   } else if (view.kind === "draft") request.to = view.project !== undefined ? `@@${view.project}` : formatAddress(view.to);
   else if (view.id === ALL_CONVERSATION_ID) request.to = "@all";
   else request.conversationId = view.id;
-  // @mentioning someone who is not in a group DM or project: add them, or only name them (as in Google Chat).
+  // @mentioning someone who is not in a group DM or project: add them, or only name them (as in Google Chat). Not
+  // @system: it never joins, "@system ping me …" asks it for a reminder (reminders.ts; Can #24370).
   const target = view.kind === "conversation" ? state.conversations.get(view.id) : undefined;
   const known = new Set(state.participants.map((p) => p.id));
-  const outsiders = target && target.kind !== "all" ? mentionedIds(text).filter((id) => known.has(id) && !target.members.includes(id)) : [];
+  const outsiders =
+    target && target.kind !== "all" ? mentionedIds(text).filter((id) => known.has(id) && id !== SYSTEM_AGENT_ID && !target.members.includes(id)) : [];
   if (target && outsiders.length > 0) {
     const names = outsiders.map((id) => `@${id}`).join(", ");
     if (target.kind === "dm") {

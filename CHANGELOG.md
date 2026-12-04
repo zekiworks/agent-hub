@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Reminders from @system:** a person writes `@system, ping me tomorrow “Start the test”` or `@system ping
+  @message-bus on Monday morning “Run the bench”` (typed or said) in a conversation; @system answers there with when
+  (✕ Cancel for whoever asked), and at that time posts `remind> @message-bus Run the bench (asked by @can, Fri 4 Dec)`
+  as a reply, waking the agents it names and notifying the people. Times like `in 20 minutes`, `tonight`, `tomorrow at
+  3pm`, `next Monday`, `on 8 Dec`, in the Hub's time zone; reminders survive a restart. `@system my reminders` lists
+  yours. Details: docs/projects.md, Reminders.
 - **Extension pages, videos and writing:** a page in the Workspace plays and seeks videos (byte ranges pass through,
   also for iPhone Safari). A page configured with `posts` (`--ext NAME=URL,launcher=LABEL,posts`) may POST to its own
   `/api/…` as the person viewing it, signed with its own secret in the data folder, as gpudash's booking already did;

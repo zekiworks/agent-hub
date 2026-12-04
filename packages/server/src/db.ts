@@ -1977,12 +1977,12 @@ export class BusDatabase {
 
   /**
    * Who wrote the latest message of `conversationId` not written by `notFrom` (a person's message answers it); the Hub's
-   * review> and stand-in> notices do not count (messages.ts UNANSWERED_NOTICES; Can #20889).
+   * review>, stand-in> and remind> notices do not count (messages.ts UNANSWERED_NOTICES; Can #20889).
    */
   lastAuthorBesides(conversationId: string, notFrom: string): string | undefined {
     return this.db
       .query<{ author: string }, [string, string]>(
-        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND COALESCE(system_source, '') NOT IN ('review', 'standin') ORDER BY seq DESC LIMIT 1"
+        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND COALESCE(system_source, '') NOT IN ('review', 'standin', 'remind') ORDER BY seq DESC LIMIT 1"
       )
       .get(conversationId, notFrom)?.author;
   }
@@ -1991,7 +1991,7 @@ export class BusDatabase {
   lastAgentAuthorBesides(conversationId: string, notFrom: string): string | undefined {
     return this.db
       .query<{ author: string }, [string, string]>(
-        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND from_kind = 'agent' AND COALESCE(system_source, '') NOT IN ('review', 'standin') ORDER BY seq DESC LIMIT 1"
+        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND from_kind = 'agent' AND COALESCE(system_source, '') NOT IN ('review', 'standin', 'remind') ORDER BY seq DESC LIMIT 1"
       )
       .get(conversationId, notFrom)?.author;
   }

@@ -7,6 +7,7 @@ import type { BusDatabase } from "./db";
 import { HttpError } from "./http";
 import { Hub } from "./hub";
 import type { ExtensionRuntime } from "./extension-runtime";
+import type { Reminders } from "./reminders";
 
 /** SHA-256 hex of an agent token (the database never holds the token itself). */
 export function tokenHash(token: string): string {
@@ -20,6 +21,8 @@ export class BusContext {
   readonly hub: Hub;
   /** Configured after construction because the runtime needs this context. */
   extensions?: ExtensionRuntime;
+  /** @system's reminders (reminders.ts); configured after construction, like `extensions`. */
+  reminders?: Reminders;
 
   constructor(
     readonly db: BusDatabase,
