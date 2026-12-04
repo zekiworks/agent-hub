@@ -96,6 +96,11 @@ An extension notice is displayed through the shared `@system` participant with a
 `status>`, or `resources>`. The stored `systemSource` routes replies and actions; the Hub never parses the prefix.
 See [system-agent.md](system-agent.md). The Hub's normal access, receipt, and wake rules still apply.
 
+Built for page extensions: one configured with `notices=CONVERSATION` (`--ext demos=URL,notices=g_…`) posts
+`POST /api/extensions/NAME/notice` `{v: 1, text, wake?}`, signed with its secret `<data dir>/NAME-extension.secret`,
+and the Hub writes `NAME> text` from `@system` into that one conversation, waking the agents of it named in `wake`
+([right-pane.md](right-pane.md#pages-the-hub-serves)).
+
 ## GPU booking as the first extension
 
 The schedule (packages/server/src/resources.ts, about 800 lines: holds, queue, expiry, reclaim, idle checks,

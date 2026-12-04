@@ -27,7 +27,7 @@ import { changeMessage, forwardMessage, getMessageReceipts, getMessages, getShar
 import { getHistory, getInbox, getSearch } from "./reading";
 import { ScheduleService } from "./schedule-routes";
 import { ScheduleExtension } from "./schedule-extension";
-import { forwardExtension } from "./extensions";
+import { forwardExtension, SignedExtensions } from "./extensions";
 import { getBoxUsage, postBox, postBoxReport, type BoxExtension } from "./boxes";
 import { postSpeech } from "./speech";
 import { postBugReport } from "./bug-reports";
@@ -78,6 +78,16 @@ export interface BusServerOptions {
   extensions?: Record<string, string>;
   /** Which of them are global, opened by a top-bar launcher: name → its label (`--ext gpudash=…,launcher=GPUs`). */
   launchers?: Record<string, string>;
+  /**
+   * Pages that may POST to their own /api/… as the person viewing it (`--ext demos=…,posts`; Can #24338): the Hub adds
+   * X-Bus-Viewer and X-Bus-Signature, signed with `<dataDir>/<name>-extension.secret`.
+   */
+  extensionPosts?: string[];
+  /**
+   * Extensions that may post `<name>> …` notices from @system into one conversation: name → its id
+   * (`--ext demos=…,notices=g_…`), signed with the same secret.
+   */
+  extensionNotices?: Record<string, string>;
   /** Which of them are a tab on every agent's page: name → its label (`--ext status=…,agents=Home`; Can #14261). */
   agentTabs?: Record<string, string>;
   /**
@@ -233,6 +243,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       : undefined;
   // One schedule at a time: the built-in one only while gpudash does not run it.
   const schedule = scheduleExt ? undefined : new ScheduleService(ctx, options.gpudash);
+  const signedExtensions = new SignedExtensions(ctx, dataDir, options.extensionPosts ?? [], options.extensionNotices ?? {});
   const website = new Website(options.brand);
   const sockets = socketHandlers(ctx);
   // Decisions made on the host (`agent-bus approve`, `deny`) reach the waiting and connected agents within seconds.
@@ -260,8 +271,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       return json(health);
     }
     if (pathname.startsWith("/api/auth/")) return handleAuth(auth, { rpId, httpsPort: boundHttpsPort, publicUrls: options.publicUrls ?? [] }, req, url);
-    // gpudash's own calls (notices, "changed", agents' folders): signed with the shared secret, not signed in.
-    const extensionCall = await scheduleExt?.handleCall(req, url);
+    // Extensions' own calls (gpudash's notices, "changed", agents' folders; others' notices): signed with their
+    // secret, not signed in.
+    const extensionCall = (await scheduleExt?.handleCall(req, url)) ?? (await signedExtensions.handleNotice(req, url));
     if (extensionCall) return extensionCall;
     // File links on the website carry a key instead of the session header (an <img> cannot send one).
     const fileMatch = /^\/api\/files\/([^/]+)$/.exec(pathname);
@@ -493,11 +505,14 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
           return json({ error: "Expected a WebSocket upgrade" }, 400);
         }
         if (pathname.startsWith("/ext/")) {
-          const forwarded = await forwardExtension(req, url, options.extensions ?? {}, auth, (name, person, body) =>
-            name === "gpudash" && scheduleExt
-              ? { "X-Bus-Viewer": person, "X-Bus-Signature": scheduleExt.sign(`${person}\n${body}`) }
-              : undefined
-          );
+          const forwarded = await forwardExtension(req, url, options.extensions ?? {}, auth, {
+            // gpudash books as the viewer while it runs the schedule (its /api/book/…); a page with `posts`, its /api/….
+            allows: (name, rest) => (name === "gpudash" && scheduleExt !== undefined && rest.startsWith("/api/book/")) || signedExtensions.allows(name, rest),
+            sign: (name, person, body) =>
+              name === "gpudash" && scheduleExt
+                ? { "X-Bus-Viewer": person, "X-Bus-Signature": scheduleExt.sign(`${person}\n${body}`) }
+                : signedExtensions.viewer(name, person, body),
+          });
           if (forwarded) return forwarded;
         }
         if (pathname.startsWith("/api/")) {

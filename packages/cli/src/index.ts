@@ -10,7 +10,7 @@ import { hubEnv, hubHome } from "../../protocol/src/home";
 
 const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir DIR [--existing-data]] --humans carol,uma
                        [--https-port 7843 --tls-cert FILE --tls-key FILE] [--gpudash URL] [--forget-offline-days 15]
-                       [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--task-ext URL] [--ext NAME=URL[,launcher=LABEL|,box=complete|recipient|needs|standin|review]]… [--bug-reports-to AGENT]
+                       [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--task-ext URL] [--ext NAME=URL[,launcher=LABEL][,posts][,notices=CONVERSATION]]… [--ext NAME=URL,box=complete|recipient|needs|standin|review]… [--bug-reports-to AGENT]
                        [--brand-name NAME [--brand-logo FILE] [--brand-icon FILE]]
        agent-hub invite HUMAN [--data-dir DIR] [--url http://localhost:7800]
        agent-hub agents [--data-dir DIR]
@@ -82,6 +82,8 @@ serve:
                 NAME=URL: a tab of the project @@NAME and of agent NAME's DM (e.g. compactor=http://127.0.0.1:8899);
                 NAME=URL,launcher=LABEL: a global item opened from the top bar (e.g. gpudash=http://127.0.0.1:3420,launcher=GPUs);
                 NAME=URL,agents=LABEL: a tab LABEL on every agent's page, URL?agent=ID (e.g. status=http://127.0.0.1:7833,agents=Home);
+                ,posts: the page may POST to its own /api/… as the person viewing it (signed, <data dir>/NAME-extension.secret);
+                ,notices=CONVERSATION: the service may post NAME> notices from @system into that conversation (its id);
   --tts-url     Text-to-speech server (llama-server with LFM3-Audio, e.g. http://127.0.0.1:9941): ▶ reads messages aloud
   --bug-reports-to  The agent that gets the website's crash reports and Tools → Report a problem, as direct messages
   --brand-name  The website's name instead of "Agent Hub" (e.g. "Team Hub"); --brand-logo: the header's mark and home-screen
@@ -199,13 +201,19 @@ function parseServeArgs(args: string[]): BusServerOptions {
         }
         (options.extensions ??= {})[name] = url;
         // ",agents=Label": a tab on every agent's page (its @@project and its DM), the frame told which agent with
-        // ?agent=ID (Can #14261).
+        // ?agent=ID (Can #14261). ",posts": the page POSTs to its own /api/… as its viewer; ",notices=CONVERSATION": the
+        // service posts NAME> notices into that conversation (Can #24338).
         for (const extra of extras) {
+          if (extra === "posts") {
+            (options.extensionPosts ??= []).push(name);
+            continue;
+          }
           const [key = "", label = ""] = extra.split(/=(.*)/s);
-          if (!label) throw new Error(`--ext ${name}: "${extra}" wants a value (launcher=Label or agents=Label)`);
+          if (!label) throw new Error(`--ext ${name}: "${extra}" is not an option here (launcher=Label, agents=Label, posts or notices=CONVERSATION)`);
           if (key === "launcher") (options.launchers ??= {})[name] = label;
           else if (key === "agents") (options.agentTabs ??= {})[name] = label;
-          else throw new Error(`--ext ${name}: unknown option "${extra}" (launcher=, agents= or box=)`);
+          else if (key === "notices") (options.extensionNotices ??= {})[name] = label;
+          else throw new Error(`--ext ${name}: unknown option "${extra}" (launcher=, agents=, posts, notices= or box=)`);
         }
         break;
       }

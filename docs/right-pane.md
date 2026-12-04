@@ -132,9 +132,22 @@ to `URL/…`:
   anyone holding it can open the page until then. A page that uses relative URLs
   (`app.js`, `api/stream`, not `/app.js`) carries it along with no code of its own; `/ext/NAME/KEY` without the
   slash is redirected to the slashed address.
-- GET and HEAD only; server-sent event streams pass through unbuffered. Only the page's content headers come back
-  (no cookies); CORS is open, since the frame runs without the website's origin. The one exception: gpudash's page
-  may POST to its own `/api/book/…` as the person viewing it (docs/gpu-booking-extension.md).
+- GET and HEAD; server-sent event streams pass through unbuffered, and byte ranges too (`Range` and `If-Range` go to
+  the page, its `206`, `Content-Range` and `Accept-Ranges` come back), so a video plays and seeks, also on an iPhone.
+  Only the page's content headers come back (no cookies); CORS is open, since the frame runs without the website's
+  origin.
+- POST only where a page takes changes from the person viewing it: gpudash's page to its own `/api/book/…`
+  (docs/gpu-booking-extension.md), and a page configured with `posts` (`--ext demos=URL,launcher=Demos,posts`) to its
+  own `/api/…`. The Hub sends it on with `X-Bus-Viewer: <person>` and `X-Bus-Signature`, the HMAC-SHA256 (base64url)
+  of `<person>\n<body>` with the extension's secret `<data dir>/NAME-extension.secret` (made on first start, mode
+  600; the service on the same machine reads the same file). The page never says who it is: the service trusts
+  `X-Bus-Viewer` only with a valid signature. Bodies up to 64 KB, sent on as `application/json`; a JSON POST's
+  preflight is answered. Any other POST, or one from a page without `posts`, gets 405.
+- With `notices=CONVERSATION` (its id, e.g. `--ext demos=URL,launcher=Demos,posts,notices=g_da0c689f9e05`) the
+  service may post a notice there: `POST /api/extensions/NAME/notice` `{v: 1, text, wake?}`, signed
+  (`X-Bus-Signature`: the HMAC of the body with the same secret). It shows as `NAME> text` from `@system`
+  (`systemSource` NAME, [system-agent.md](system-agent.md)) and wakes those in `wake` who are agents of that
+  conversation; text up to 4,000 characters. Only that one conversation: the Hub's config names it, not the service.
 - The tab, named NAME (in @@NAME and NAME's DM), holds the page in a frame with `sandbox="allow-scripts allow-popups
   allow-popups-to-escape-sandbox"` and `allow="clipboard-write"`: scripts run, but the page cannot read the website's
   storage or session. The frame is drawn once and kept while conversations change, so a live page does not reload.

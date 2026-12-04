@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Extension pages, videos and writing:** a page in the Workspace plays and seeks videos (byte ranges pass through,
+  also for iPhone Safari). A page configured with `posts` (`--ext NAME=URL,launcher=LABEL,posts`) may POST to its own
+  `/api/…` as the person viewing it, signed with its own secret in the data folder, as gpudash's booking already did;
+  with `notices=CONVERSATION` its service posts `NAME>` notices from `@system` into that conversation, waking the
+  agents it names. Details: docs/right-pane.md.
+
 ## 1.0.1 (2026-12-04)
 
 Details: [docs/releases/v1.0.1.md](docs/releases/v1.0.1.md).
