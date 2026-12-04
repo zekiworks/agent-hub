@@ -14,7 +14,7 @@ import { threadHash } from "./routing";
 import { threadsOn } from "./threads";
 import { dictated } from "./dictate";
 import { isBookmarked } from "./bookmarks";
-import { setIcon, type IconName } from "./icons";
+import { icon, setIcon, type IconName } from "./icons";
 import { pastedName } from "./composer";
 import { uploadFile } from "./send";
 import { suggestions } from "./suggest";
@@ -50,11 +50,24 @@ export function newThread(conv: Conversation): void {
   // into the New thread window did nothing).
   const attached: Array<{ name: string; file?: File; ref?: FileRef; voice?: boolean }> = [];
   const files = h("ul", "new-thread-files");
+  // A pasted picture shows as a small preview, as in the message box, so it is plain it was taken (Ümit #23483).
+  let previews: string[] = [];
   const drawFiles = (): void => {
+    for (const url of previews) URL.revokeObjectURL(url);
+    previews = [];
     files.hidden = attached.length === 0;
     files.replaceChildren(
       ...attached.map((item, i) => {
-        const li = h("li", "", `${item.voice ? "🎤" : "📎"} ${item.name} `);
+        const li = h("li");
+        if (item.file?.type.startsWith("image/")) {
+          const url = URL.createObjectURL(item.file);
+          previews.push(url);
+          const img = h("img", "staged-preview");
+          img.src = url;
+          img.alt = item.name;
+          li.append(img);
+        }
+        li.append(`${item.voice ? "🎤" : "📎"} ${item.name} `);
         const remove = h("button", "link-btn", "✕");
         remove.type = "button";
         remove.title = `Do not attach ${item.name}`;
@@ -91,6 +104,7 @@ export function newThread(conv: Conversation): void {
   // the word chip and × sit beside Start thread. Not in the title: one line of a few words, not a message to go on.
   const gone = new AbortController();
   const removeDialog = (): void => {
+    for (const url of previews) URL.revokeObjectURL(url);
     dialog.remove();
     gone.abort();
   };
@@ -122,7 +136,13 @@ export function newThread(conv: Conversation): void {
     return b;
   };
   const head = h("div", "group-head");
-  head.append(h("h2", "", `New thread in ${conversationTitle(conv)}`), look("search", "Find a thread here", false), look("star", "Starred threads here", true), close);
+  // The heading is the ✎ New thread icon and the room's name, beside 🔍 and ★ (Ümit #23483: the words "New thread in"
+  // looked clumsy next to two icons); the full name stays for screen readers and as a tooltip.
+  const heading = h("h2", "new-thread-heading");
+  heading.append(icon("pencil"), conversationTitle(conv));
+  heading.title = `New thread in ${conversationTitle(conv)}`;
+  heading.setAttribute("aria-label", heading.title);
+  head.append(heading, look("search", "Find a thread here", false), look("star", "Starred threads here", true), close);
   form.append(head, titleLabel, textLabel, files, note, actions);
   dialog.append(form);
   let away = false;

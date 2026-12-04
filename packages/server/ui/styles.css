@@ -4459,6 +4459,20 @@ ul.md-list ul.md-list { list-style: circle; }
 .new-thread-files[hidden] {
   display: none;
 }
+.new-thread-files li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.new-thread-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.new-thread-heading .icon {
+  width: 20px;
+  height: 20px;
+}
 
 /* Keyboard shortcuts (shortcuts.ts; Can #19297): grouped two-column tables, keys in <kbd>. */
 .shortcuts-dialog {
