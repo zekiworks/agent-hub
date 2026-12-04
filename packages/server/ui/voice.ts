@@ -409,13 +409,13 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
   // The permission prompt, or a slow microphone, can take a moment: say so at once (Ümit #10669).
   showStatus("Opening the microphone… (Esc or 🎤 again cancels)");
   // A microphone that never answers left "opening" set for good, so every later press did nothing at all (Can #19310):
-  // after 10 s it gives up, says so, and the next press starts afresh.
+  // after 10 s a new press starts afresh. This attempt is not given up, though: iOS's "Allow microphone?" prompt can
+  // simply still be up (Ümit #23562, Codex #23563: she allowed it after 10 s and nothing recorded), so a microphone that
+  // opens later still records, unless she cancelled or pressed 🎤 again meanwhile.
   const watchdog = setTimeout(() => {
-    if (!opening) return;
-    startCancelled = true;
+    if (!opening || openingAt !== pressedAt) return;
     opening = false;
-    hideStatus();
-    showError("The microphone did not open within 10 seconds. Check that this site may use it (the icon left of the address), close other apps using it, then try again.");
+    showStatus("The microphone has not opened yet. If the iPhone asks, choose Allow; or tap 🎤 again to start afresh.");
   }, 10_000);
   let rec: Recording;
   let fellBack = false;
@@ -439,7 +439,8 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
       clearTimeout(watchdog);
     }
     hideStatus();
-    if (startCancelled) {
+    // Cancelled, or another 🎤 press started afresh after the 10 s above: this late microphone is not used.
+    if (startCancelled || openingAt !== pressedAt || recording) {
       for (const track of stream.getTracks()) track.stop();
       // Said, not just gone: a flicker of "Opening the microphone…" with nothing after it told Can nothing (#19308).
       showStatus("Not recorded: cancelled while the microphone was opening.");
