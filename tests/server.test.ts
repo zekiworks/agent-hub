@@ -2227,6 +2227,23 @@ describe("forwarding (Can #12470)", () => {
     expect(toAll).toMatchObject({ to: "#all", conversation: { kind: "all" }, message: { forwarded: { conversationTitle: "#lab" } } });
   });
 
+  test("with a thread title: the copy starts a titled thread there, in its own room too; a person's only", async () => {
+    const alpha = await joinPath("/tmp/x/alpha");
+    const lab = await send({ from: "carol", to: "#lab", text: "lab opens" });
+    const original = await send({ from: "carol", conversationId: lab.conversation.id, text: "the offline test is ready" });
+    // Its own room only with a title (Ümit #23843: move a message into a new thread of the same room).
+    expect((await forward(original.message.seq, { from: "carol", to: "#lab" })).status).toBe(400);
+    const moved = await forwarded(original.message.seq, { from: "carol", to: "#lab", threadTitle: " Offline phone test " });
+    expect(moved.conversation.id).toBe(lab.conversation.id);
+    expect(moved.message).toMatchObject({ threadTitle: "Offline phone test", forwarded: { seq: original.message.seq } });
+    const { threads } = await getJson<{ threads: { seq: number; title: string }[] }>(bus, `/api/conversations/${lab.conversation.id}/threads`, "carol");
+    expect(threads).toContainEqual(expect.objectContaining({ seq: moved.message.seq, title: "Offline phone test" }));
+    // Not with a person as the target, not by an agent, and a title is still one line.
+    expect((await forward(original.message.seq, { from: "carol", to: "uma", threadTitle: "x" })).status).toBe(400);
+    expect((await forward(original.message.seq, { from: alpha.id, to: "#lab", threadTitle: "x" })).status).toBe(400);
+    expect((await forward(original.message.seq, { from: "carol", to: "#lab", threadTitle: "two\nlines" })).status).toBe(400);
+  });
+
   test("only someone who may read the message forwards it (404 otherwise); its forwards are shown to its readers only", async () => {
     await joinPath("/tmp/x/alpha");
     const original = await send({ from: "carol", to: "@alpha", text: "between us" });

@@ -23,11 +23,15 @@ import { dictated } from "./dictate";
  */
 const MAX_CHOICES = 150;
 
-/** A place a message can be forwarded to: `to` is what the bus takes ("can", "#room", "@{a,b}"). */
+/**
+ * A place a message can be forwarded to: `to` is what the bus takes ("can", "#room", "@{a,b}"). `here` marks the
+ * message's own conversation, which takes it only as a new thread (Ümit #23843).
+ */
 interface Choice {
   to: string;
   label: string;
   hint: string;
+  here?: true;
 }
 
 /** The address I write to `conv` with, if I can write there: #all, my rooms and projects (or open ones), my groups. */
@@ -41,7 +45,10 @@ function writableAddress(conv: Conversation): string | undefined {
   return `@{${[...(conv.parentName ? [`@@${conv.parentName}`] : []), ...others].join(",")}}`;
 }
 
-/** The conversations I can write to, newest first, then people and agents (the @ autocomplete's, without @all). */
+/**
+ * The conversations I can write to, the message's own first (as a new thread there: Ümit #23843 moved a message into a
+ * new thread of its room), then newest first; then people and agents (the @ autocomplete's, without @all).
+ */
 function choices(message: Message): Choice[] {
   const people = mentionCandidates()
     .filter((c) => c.id !== "all")
@@ -51,12 +58,12 @@ function choices(message: Message): Choice[] {
       return { to: c.id, label: name === c.id ? c.label : `${name} (@${c.id})`, hint: c.hint };
     });
   const places = Array.from(state.conversations.values())
-    .filter((c) => c.id !== message.conversationId)
-    .sort((a, b) => b.lastMessageAt - a.lastMessageAt)
-    .flatMap((c) => {
+    .sort((a, b) => Number(b.id === message.conversationId) - Number(a.id === message.conversationId) || b.lastMessageAt - a.lastMessageAt)
+    .flatMap((c): Choice[] => {
       const to = writableAddress(c);
       if (!to) return [];
       const title = conversationTitle(c);
+      if (c.id === message.conversationId) return [{ to, label: title, hint: "here, as a new thread", here: true }];
       // The address under a name ("Model Research", "@@model-research"); a bare address says what it is.
       return [{ to, label: title, hint: title !== to ? to : c.kind === "project" && !c.room ? "project" : "room" }];
     });
@@ -103,16 +110,19 @@ function openForward(message: Message, file?: FileRef): void {
   const error = h("div", "composer-error");
   error.hidden = true;
   error.setAttribute("role", "alert");
-  // Forwarded into a room, the copy can start a thread there, titled (Ümit #23822: "forward it to a room and put it
-  // under a new thread"). Offered only while every target is a place: a person's copy lands in a DM.
+  // Forwarded into a room, the copy can start a thread there with a name (Ümit #23822: "forward it to a room and put
+  // it under a new thread"; #23845: say plainly that it is the new thread's name, nothing written inside the box).
+  // Offered only while every target is a place: a person's copy lands in a DM. In its own room a name is required.
   const threadTitle = h("input", "forward-thread-title");
   threadTitle.type = "text";
   threadTitle.autocomplete = "off";
   threadTitle.maxLength = 80;
-  threadTitle.placeholder = "Leave empty to post it in the room";
-  const threadRow = h("label", "forward-thread", "As a new thread there, titled");
+  const threadRow = h("label", "forward-thread", "New thread name");
   // With its own 🎤, like New thread's title (Ümit #23827).
   threadRow.append(dictated(threadTitle));
+  threadTitle.addEventListener("input", () => {
+    if (threadTitle.value.trim()) error.hidden = true;
+  });
   // ✕ at the top right closes, as in New thread (Ümit #23822: no Cancel button).
   const close = h("button", "link-btn dialog-x", "✕");
   close.type = "button";
@@ -211,27 +221,37 @@ function openForward(message: Message, file?: FileRef): void {
       search.focus();
       return;
     }
+    const titled = threadRow.hidden ? "" : threadTitle.value.trim();
+    if (!titled && going.some((c) => c.here)) {
+      error.textContent = "Give the new thread a name: here it goes in as a new thread.";
+      error.hidden = false;
+      threadTitle.focus();
+      return;
+    }
     forwarding = true;
     send.disabled = true;
     error.hidden = true;
     const done: string[] = [];
-    const titled = threadRow.hidden ? "" : threadTitle.value.trim();
     try {
       for (const picked of going) {
-        let sent: PostMessageResponse;
         if (current.file) {
           const to = messageAddress(picked);
-          sent = await postJson<PostMessageResponse>("/api/messages", { from: state.me, to, text: note.value.trim(), fileIds: [current.file.id] });
+          const sent = await postJson<PostMessageResponse>("/api/messages", { from: state.me, to, text: note.value.trim(), fileIds: [current.file.id] });
           done.push(to);
+          current.picked = current.picked.filter((c) => c.to !== picked.to);
+          // A person's title makes the copy a thread at once, as New thread does.
+          if (titled) await postJson(`/api/messages/${sent.message.seq}/title`, { from: state.me, title: titled });
         } else {
-          const res = await postJson<ForwardResponse>(`/api/messages/${current.message.seq}/forward`, { from: state.me, to: picked.to, note: note.value.trim() });
-          sent = res;
+          const res = await postJson<ForwardResponse>(`/api/messages/${current.message.seq}/forward`, {
+            from: state.me,
+            to: picked.to,
+            note: note.value.trim(),
+            ...(titled ? { threadTitle: titled } : {}),
+          });
           done.push(res.to);
+          // Sent ones leave the list, so a retry after an error does not send them twice.
+          current.picked = current.picked.filter((c) => c.to !== picked.to);
         }
-        // Sent ones leave the list, so a retry after an error does not send them twice.
-        current.picked = current.picked.filter((c) => c.to !== picked.to);
-        // A person's title makes the copy a thread at once, as New thread does.
-        if (titled) await postJson(`/api/messages/${sent.message.seq}/title`, { from: state.me, title: titled });
       }
       const { message: sent, file: sentFile } = current;
       const where = `${done.join(", ")}${titled ? ` as the thread "${titled}"` : ""}`;

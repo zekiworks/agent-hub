@@ -681,11 +681,7 @@ export async function titleThread(ctx: BusContext, req: Request, seq: number): P
   if (!message || !conversation || !mayRead(ctx, conversation, { id: writer.id, kind: writer.kind === "human" ? "human" : "agent" })) {
     throw new HttpError(404, `Unknown message ${seq}`);
   }
-  if (typeof body.title !== "string") throw new HttpError(400, "title must be a string");
-  const title = body.title.trim();
-  if (title === "") throw new HttpError(400, "The title is empty");
-  if (/[\r\n]/.test(title)) throw new HttpError(400, "A title is one line");
-  if (title.length > THREAD_TITLE_CHARS) throw new HttpError(400, `A title is at most ${THREAD_TITLE_CHARS} characters (this one is ${title.length})`);
+  const title = checkedTitle(body.title, "title");
   const root = ctx.db.threadRootOf(seq) ?? (writer.kind === "human" ? ctx.db.chainRootOf(seq) : null);
   if (root === null) throw new HttpError(409, `#${seq} is not in a thread (a reply chain a person has replied in or titled)`);
   ctx.db.setThreadTitle(conversation.id, root, title, writer.id);
@@ -693,6 +689,16 @@ export async function titleThread(ctx: BusContext, req: Request, seq: number): P
   if (!titled) throw new HttpError(404, `Unknown message ${root}`);
   ctx.hub.messageChanged(titled, conversation);
   return { message: titled };
+}
+
+/** A thread title as given: one line, not empty, at most THREAD_TITLE_CHARS. */
+function checkedTitle(value: unknown, field: string): string {
+  if (typeof value !== "string") throw new HttpError(400, `${field} must be a string`);
+  const title = value.trim();
+  if (title === "") throw new HttpError(400, "The title is empty");
+  if (/[\r\n]/.test(title)) throw new HttpError(400, "A title is one line");
+  if (title.length > THREAD_TITLE_CHARS) throw new HttpError(400, `A title is at most ${THREAD_TITLE_CHARS} characters (this one is ${title.length})`);
+  return title;
 }
 
 /**
@@ -754,12 +760,14 @@ export async function handOffMessage(ctx: BusContext, req: Request, seq: number)
 }
 
 /**
- * POST /api/messages/:seq/forward {from, to, note?} (Can #12470, #12471): `from`, who may read message `seq`, shows it to
- * `to`. A participant in its conversation (or anyone, for @all) gets a reply to it there that @mentions them, which
- * wakes them as a mention does; nothing is copied. Anyone else gets it in their DM with `from`, and a conversation
- * (never its own) gets it posted there, as a copy of the message as it is now (Message.forwarded) under the note. A
+ * POST /api/messages/:seq/forward {from, to, note?, threadTitle?} (Can #12470, #12471): `from`, who may read message
+ * `seq`, shows it to `to`. A participant in its conversation (or anyone, for @all) gets a reply to it there that
+ * @mentions them, which wakes them as a mention does; nothing is copied. Anyone else gets it in their DM with `from`,
+ * and a conversation gets it posted there, as a copy of the message as it is now (Message.forwarded) under the note. A
  * participant who may read the conversation without being in it gets the copy too: a mention there would not reach
- * them. The message records the forward (Message.forwards), which its readers see.
+ * them. With `threadTitle`, a person's copy in a conversation starts a thread there with that title; that is also the
+ * only way to forward into the message's own conversation (Ümit #23822, #23843: move a message into a new thread of
+ * the same room). The message records the forward (Message.forwards), which its readers see.
  */
 export async function forwardMessage(ctx: BusContext, req: Request, seq: number): Promise<ForwardResponse> {
   const { db, hub } = ctx;
@@ -777,6 +785,8 @@ export async function forwardMessage(ctx: BusContext, req: Request, seq: number)
   if (typeof body.to !== "string" || body.to.trim() === "") throw new HttpError(400, "to must be a participant id or a conversation address");
   if (body.note !== undefined && body.note !== null && typeof body.note !== "string") throw new HttpError(400, "note must be a string");
   const note = typeof body.note === "string" ? body.note.trim() : "";
+  const threadTitle = body.threadTitle === undefined || body.threadTitle === null ? undefined : checkedTitle(body.threadTitle, "threadTitle");
+  if (threadTitle !== undefined && writer.kind !== "human") throw new HttpError(400, "Only a person starts a thread by forwarding");
   const to = body.to.trim();
   const agentWriter = writer.kind === "agent";
   // A copy of a copy without a note of its own passes the first copy on: the message itself says nothing more.
@@ -799,6 +809,7 @@ export async function forwardMessage(ctx: BusContext, req: Request, seq: number)
   if (id && id !== ALL_CONVERSATION_ID) {
     const target = hub.knownParticipant(id);
     if (!target) throw new HttpError(400, `Unknown participant "${id}". Known ids: ${hub.knownIds().join(", ")}`);
+    if (threadTitle !== undefined) throw new HttpError(400, "A thread title goes with a conversation, not a person");
     if (target.id === writer.id) throw new HttpError(400, "Cannot forward to yourself");
     label = `@${target.id}`;
     // An agent's wake list names the agent it forwards to; people's lists follow the mention (or the DM).
@@ -812,11 +823,21 @@ export async function forwardMessage(ctx: BusContext, req: Request, seq: number)
     }
   } else {
     const target = conversationFor(ctx, writer, ctx.knownAddress(to), Date.now());
-    if (target.id === source.id) throw new HttpError(400, `#${seq} is in ${to} already`);
+    if (target.id === source.id && threadTitle === undefined) {
+      throw new HttpError(400, `#${seq} is in ${to} already; give it a thread title to start a new thread with it there`);
+    }
     label = target.kind === "all" ? "#all" : conversationLabel(target);
     // An agent forwarding into a DM wakes its other member; elsewhere nobody (it says whom in the note, with wake).
     const wake = agentWriter ? { wake: target.kind === "dm" ? target.members.filter((m) => m !== writer.id && !hub.isHuman(m)) : [] } : {};
     sent = await writeMessage(ctx, req, { from: writer.id, conversationId: target.id, text: note, ...wake }, copy);
+    if (threadTitle !== undefined) {
+      db.setThreadTitle(target.id, sent.message.seq, threadTitle, writer.id);
+      const titled = db.getMessage(sent.message.seq);
+      if (titled) {
+        hub.messageChanged(titled, target);
+        sent = { ...sent, message: titled };
+      }
+    }
   }
   db.addForward(seq, writer.id, label);
   const updated = db.getMessage(seq);
