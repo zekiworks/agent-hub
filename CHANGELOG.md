@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.1
+## 1.0.1 (2026-12-04)
 
 Details: [docs/releases/v1.0.1.md](docs/releases/v1.0.1.md).
 
