@@ -41,7 +41,7 @@ import { renderSidebar } from "./sidebar";
 import { connectViewer, setLinkStatus } from "./socket";
 import { draftConversation, isCurrent, state, type View } from "./state";
 import { flashMessage, fetchMessage, forgetFetched, selectMessage, shownMessage } from "./text";
-import { refreshPane } from "./pane";
+import { closePane, refreshPane } from "./pane";
 import { clearAnswersFor } from "./toast";
 import { loadReadMarkers, markRead, refreshUnread } from "./unread";
 
@@ -191,8 +191,13 @@ dom.gotoBtn.addEventListener("click", () => {
 // "Report a problem…" in Tools: goes to the agent that maintains this Hub (Ümit #17141).
 dom.reportBtn.addEventListener("click", () => void reportProblem());
 
-/** Opens the conversation of message `seq` (loading earlier pages as needed), scrolls to it and flashes it. */
+/**
+ * Opens the conversation of message `seq` (loading earlier pages as needed), scrolls to it and flashes it. On a phone
+ * an open Workspace covers the messages, so it closes first: a tapped banner otherwise went to the message out of
+ * sight, behind the Workspace, and seemed just to vanish (Ümit #23956).
+ */
 async function showMessage(seq: number): Promise<void> {
+  if (PHONE.matches) closePane();
   const here = shownMessage(seq);
   if (here) return flashMessage(here);
   let id: string;
