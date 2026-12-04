@@ -2,7 +2,6 @@
 import { ALL_CONVERSATION_ID, mentionedIds, mentionSpans, type Conversation, type Message } from "@agent-bus/protocol";
 import { api } from "./api";
 import { dom, holdInView, showInView } from "./dom";
-import { errorText } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { icon, setIcon } from "./icons";
@@ -275,11 +274,12 @@ async function showRefPreview(owner: HTMLAnchorElement, seq: number): Promise<vo
   const request = refPreviewRequest;
   refPreviewOwner = owner;
   let result: MessageWithConversation | undefined;
-  let failure: string | undefined;
   try {
     result = await fetchMessage(seq);
-  } catch (error) {
-    failure = errorText(error);
+  } catch {
+    // Not yours to see (a conversation you are not in) or gone: no card. Agents cite such messages often, and an error
+    // card on every hover kept popping up (Can #23748).
+    return;
   }
   if (request !== refPreviewRequest || refPreviewOwner !== owner || !owner.matches(":hover")) return;
 
@@ -287,12 +287,12 @@ async function showRefPreview(owner: HTMLAnchorElement, seq: number): Promise<vo
   preview.id = `message-ref-preview-${seq}`;
   preview.setAttribute("role", "tooltip");
   preview.dataset.seq = String(seq);
-  const where = result ? `#${seq} · @${result.message.from} in ${conversationTitle(result.conversation)}` : `#${seq}`;
+  const where = `#${seq} · @${result.message.from} in ${conversationTitle(result.conversation)}`;
   const head = h("div", "answer-toast-head");
   head.append(h("span", "answer-toast-where", where));
   const body = h("div", "answer-toast-open");
-  const text = result?.message.text.replace(/\s+/g, " ").trim() ?? `Could not show this message: ${failure ?? "unknown error"}`;
-  const files = result && result.message.files.length > 0 ? `\nFiles: ${result.message.files.map((file) => file.name).join(", ")}` : "";
+  const text = result.message.text.replace(/\s+/g, " ").trim();
+  const files = result.message.files.length > 0 ? `\nFiles: ${result.message.files.map((file) => file.name).join(", ")}` : "";
   body.append(h("span", "answer-toast-text", `${text || "(file)"}${files}`));
   preview.append(head, body);
   document.body.append(preview);
