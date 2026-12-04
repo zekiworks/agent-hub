@@ -3186,9 +3186,10 @@ button.thread-sep:focus-visible {
   font-size: 11.5px;
 }
 
-/* The Forward dialog: a search over people, agents and conversations, then a note. */
+/* The Forward dialog: a search over conversations, people and agents, then a note and, for rooms, a thread title. */
 .forward-search,
-.forward-note {
+.forward-note,
+.forward-thread-title {
   width: 100%;
   padding: 8px 10px;
   border: 1px solid var(--border);
@@ -3201,6 +3202,23 @@ button.thread-sep:focus-visible {
 .forward-note {
   margin-bottom: 10px;
   resize: vertical;
+}
+
+.forward-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.forward-thread[hidden] {
+  display: none;
+}
+
+.forward-thread-title {
+  font-size: 15px;
 }
 
 .forward-choices {

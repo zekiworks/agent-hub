@@ -16,8 +16,12 @@ import { mentionNodes, refLink, shownMessage } from "./text";
 import { noteAttention } from "./attention";
 import { dictated } from "./dictate";
 
-/** At most this many choices are listed; the search narrows them. */
-const MAX_CHOICES = 50;
+/**
+ * At most this many choices are listed; the search narrows them. Rooms, projects and groups come first and the list is
+ * long enough for all of them: with people and agents first and 50 shown, a Hub of 40 participants hid nearly every
+ * room (Ümit #23822).
+ */
+const MAX_CHOICES = 150;
 
 /** A place a message can be forwarded to: `to` is what the bus takes ("can", "#room", "@{a,b}"). */
 interface Choice {
@@ -37,7 +41,7 @@ function writableAddress(conv: Conversation): string | undefined {
   return `@{${[...(conv.parentName ? [`@@${conv.parentName}`] : []), ...others].join(",")}}`;
 }
 
-/** People and agents (the @ autocomplete's, without @all), then the conversations I can write to, newest first. */
+/** The conversations I can write to, newest first, then people and agents (the @ autocomplete's, without @all). */
 function choices(message: Message): Choice[] {
   const people = mentionCandidates()
     .filter((c) => c.id !== "all")
@@ -56,7 +60,7 @@ function choices(message: Message): Choice[] {
       // The address under a name ("Model Research", "@@model-research"); a bare address says what it is.
       return [{ to, label: title, hint: title !== to ? to : c.kind === "project" && !c.room ? "project" : "room" }];
     });
-  return [...people, ...places];
+  return [...places, ...people];
 }
 
 /** The open dialog's message (or one of its files, sent alone), choices, the highlighted one and the picked ones. */
@@ -65,6 +69,11 @@ let current: { message: Message; file?: FileRef; all: Choice[]; shown: Choice[];
 /** The address a new message takes for `choice`: people and agents by @id, places as they are. */
 function messageAddress(choice: Choice): string {
   return /^[#@]/.test(choice.to) ? choice.to : `@${choice.to}`;
+}
+
+/** A room, project, group or #all, not a person or agent: only there can the copy start a thread of its own. */
+function isPlace(choice: Choice): boolean {
+  return /^[#@]/.test(choice.to);
 }
 
 /**
@@ -94,25 +103,40 @@ function openForward(message: Message, file?: FileRef): void {
   const error = h("div", "composer-error");
   error.hidden = true;
   error.setAttribute("role", "alert");
-  const cancel = h("button", "btn", "Cancel");
-  cancel.type = "button";
-  cancel.addEventListener("click", () => dialog.close());
+  // Forwarded into a room, the copy can start a thread there, titled (Ümit #23822: "forward it to a room and put it
+  // under a new thread"). Offered only while every target is a place: a person's copy lands in a DM.
+  const threadTitle = h("input", "forward-thread-title");
+  threadTitle.type = "text";
+  threadTitle.autocomplete = "off";
+  threadTitle.maxLength = 80;
+  threadTitle.placeholder = "Leave empty to post it in the room";
+  const threadRow = h("label", "forward-thread", "As a new thread there, titled");
+  threadRow.append(threadTitle);
+  // ✕ at the top right closes, as in New thread (Ümit #23822: no Cancel button).
+  const close = h("button", "link-btn dialog-x", "✕");
+  close.type = "button";
+  close.title = "Close (Esc)";
+  close.setAttribute("aria-label", "Close");
+  close.addEventListener("click", () => dialog.close());
   const send = h("button", "btn btn-primary", file ? "Send" : "Forward");
   send.type = "button";
   const actions = h("div", "dialog-actions");
-  actions.append(cancel, send);
+  actions.append(send);
   // A copy without a note is previewed by the copy's text.
   const text = (message.text || message.forwarded?.text || "").replace(/\s+/g, " ").trim();
   const preview = file ? file.name : text || [...message.files, ...(message.forwarded?.files ?? [])].map((f) => f.name).join(", ");
   // Several at once (Ümit #20899): a tap picks or unpicks; the picked wait as chips above the box.
   const pickedRow = h("div", "member-picked forward-picked");
+  const head = h("div", "group-head");
+  head.append(h("h2", "", file ? `Send ${file.name}` : `Forward #${message.seq}`), close);
   dialog.replaceChildren(
-    h("h2", "", file ? `Send ${file.name}` : `Forward #${message.seq}`),
+    head,
     h("p", "dialog-hint forward-preview", file ? `From #${message.seq} @${message.from}: ${file.name}` : `@${message.from}: ${preview.length > 120 ? `${preview.slice(0, 119)}…` : preview || "(no text)"}`),
     pickedRow,
     search,
     list,
     dictated(note),
+    threadRow,
     error,
     actions
   );
@@ -122,9 +146,17 @@ function openForward(message: Message, file?: FileRef): void {
     if (!current) return;
     current.picked = isPicked(choice) ? current.picked.filter((c) => c.to !== choice.to) : [...current.picked, choice];
   };
+  /** Who it goes to: the picked ones; with none picked, the highlighted one, as before. */
+  const targets = (): Choice[] => {
+    if (!current) return [];
+    const highlighted = current.shown[current.index];
+    return current.picked.length > 0 ? [...current.picked] : highlighted ? [highlighted] : [];
+  };
   const draw = (): void => {
     if (!current) return;
     const { shown, index, picked } = current;
+    const going = targets();
+    threadRow.hidden = going.length === 0 || !going.every(isPlace);
     pickedRow.replaceChildren(
       ...picked.map((choice) => {
         const chip = h("span", "member-chip", choice.label);
@@ -171,10 +203,8 @@ function openForward(message: Message, file?: FileRef): void {
   let forwarding = false;
   const forward = async (): Promise<void> => {
     if (forwarding || !current) return;
-    // The picked ones; with none picked, the highlighted one, as before.
-    const highlighted = current.shown[current.index];
-    const targets = current.picked.length > 0 ? [...current.picked] : highlighted ? [highlighted] : [];
-    if (targets.length === 0) {
+    const going = targets();
+    if (going.length === 0) {
       error.textContent = "Pick a person, an agent or a conversation.";
       error.hidden = false;
       search.focus();
@@ -184,25 +214,31 @@ function openForward(message: Message, file?: FileRef): void {
     send.disabled = true;
     error.hidden = true;
     const done: string[] = [];
+    const titled = threadRow.hidden ? "" : threadTitle.value.trim();
     try {
-      for (const picked of targets) {
+      for (const picked of going) {
+        let sent: PostMessageResponse;
         if (current.file) {
           const to = messageAddress(picked);
-          await postJson<PostMessageResponse>("/api/messages", { from: state.me, to, text: note.value.trim(), fileIds: [current.file.id] });
+          sent = await postJson<PostMessageResponse>("/api/messages", { from: state.me, to, text: note.value.trim(), fileIds: [current.file.id] });
           done.push(to);
         } else {
           const res = await postJson<ForwardResponse>(`/api/messages/${current.message.seq}/forward`, { from: state.me, to: picked.to, note: note.value.trim() });
+          sent = res;
           done.push(res.to);
         }
         // Sent ones leave the list, so a retry after an error does not send them twice.
         current.picked = current.picked.filter((c) => c.to !== picked.to);
+        // A person's title makes the copy a thread at once, as New thread does.
+        if (titled) await postJson(`/api/messages/${sent.message.seq}/title`, { from: state.me, title: titled });
       }
       const { message: sent, file: sentFile } = current;
+      const where = `${done.join(", ")}${titled ? ` as the thread "${titled}"` : ""}`;
       dialog.close();
-      if (sentFile) showForwarded(`Sent ${sentFile.name} to ${done.join(", ")}`, -1);
+      if (sentFile) showForwarded(`Sent ${sentFile.name} to ${where}`, -1);
       else {
         noteAttention(sent.seq, "forwarded");
-        showForwarded(`Forwarded to ${done.join(", ")}`, sent.seq);
+        showForwarded(`Forwarded to ${where}`, sent.seq);
       }
     } catch (err) {
       error.textContent = `${done.length > 0 ? `Sent to ${done.join(", ")}; ` : ""}${errorText(err)}`;
@@ -241,12 +277,14 @@ function openForward(message: Message, file?: FileRef): void {
     event.preventDefault();
     draw();
   });
-  // Enter forwards from the note too; Shift+Enter is a new line.
-  note.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
-    event.preventDefault();
-    void forward();
-  });
+  // Enter forwards from the note and the thread title too; Shift+Enter is a new line in the note.
+  for (const box of [note, threadTitle]) {
+    box.addEventListener("keydown", (event) => {
+      if (!(event instanceof KeyboardEvent) || event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      void forward();
+    });
+  }
   send.addEventListener("click", () => void forward());
   draw();
   dialog.showModal();
