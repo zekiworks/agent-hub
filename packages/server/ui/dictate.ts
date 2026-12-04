@@ -2,7 +2,7 @@ import type { FileRef } from "@agent-bus/protocol";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { uploadFile } from "./send";
-import { chosenMicrophone, keyboardDown, MIME_TYPES, microphoneError, spokenWords, transcribe } from "./voice";
+import { chosenMicrophone, keyboardDown, MIME_TYPES, microphoneError, reportRefusal, spokenWords, tapStillActive, transcribe } from "./voice";
 
 /** While talking: the recorder hands over its audio this often, and the words so far are asked for this often. */
 const LIVE_SLICE_MS = 500;
@@ -117,12 +117,16 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     note.textContent = "Opening the microphone…";
     dropped = false;
     opening = true;
+    let waited = false;
+    let active: boolean | undefined;
     try {
       // As in the message box (ce3266a): with the phone's keyboard up, an iPhone may never finish opening the
       // microphone (Ümit #21364, #21624 in the New thread window), so the keyboard goes down first, from whichever box.
-      await keyboardDown();
+      waited = await keyboardDown();
+      active = tapStillActive();
       stream = await open();
     } catch (error) {
+      reportRefusal(error, "a box's 🎤", waited, active);
       note.textContent = microphoneError(error);
       return;
     } finally {

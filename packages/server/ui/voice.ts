@@ -46,11 +46,40 @@ function typingFocus(): HTMLElement | undefined {
  * opening the microphone (ce3266a). Whichever box has it, not only the one whose 🎤 was tapped (Neon R8: New thread's
  * first-message 🎤 tapped with the keyboard still up on its title box).
  */
-export async function keyboardDown(): Promise<void> {
+export async function keyboardDown(): Promise<boolean> {
   const el = typingFocus();
-  if (!el || !PHONE_TOUCH.matches) return;
+  if (!el || !PHONE_TOUCH.matches) return false;
   el.blur();
   await new Promise((resolve) => setTimeout(resolve, 350));
+  return true;
+}
+
+/**
+ * Whether the page still counts as acting on the person's tap (where the browser tells: Safari and Chrome have
+ * navigator.userActivation); taken just before asking for the microphone.
+ */
+export function tapStillActive(): boolean | undefined {
+  return (navigator as { userActivation?: { isActive: boolean } }).userActivation?.isActive;
+}
+
+/**
+ * A refused microphone is reported with what the page knew, since its cause is not known yet (Ümit #23553, #23558: the
+ * iPhone refused with the keyboard down too; Codex #23561): the error, whether the keyboard wait ran, whether the tap
+ * still counted when the microphone was asked for, and the browser's permission state if it tells.
+ */
+export function reportRefusal(err: unknown, where: string, waited: boolean, active: boolean | undefined): void {
+  const name = err instanceof DOMException ? err.name : "";
+  if (name !== "NotAllowedError" && name !== "SecurityError") return;
+  const standalone = matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
+  const permission = navigator.permissions?.query({ name: "microphone" as PermissionName }).then((s) => s.state) ?? Promise.resolve("no permissions API");
+  void permission
+    .catch(() => "not readable")
+    .then((state) =>
+      reportVoice(
+        `microphone refused in ${where}: ${name} (${err instanceof Error ? err.message : ""}); keyboard wait ran ${waited}; ` +
+          `tap still active at the request ${active ?? "unknown"}; permission ${state}; Home Screen app ${standalone}.`
+      )
+    );
 }
 
 
@@ -392,14 +421,18 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
   let fellBack = false;
   try {
     let stream: MediaStream;
+    let waited = false;
+    let active: boolean | undefined;
     try {
       // With the keyboard up, Ümit's iPhone (iOS 18.7, Home Screen app) never finished opening the microphone though
       // iOS showed it on (#21364, then the app died: #21353), or recorded nothing (#21213): both screenshots had the
       // keyboard up. A phone's keyboard goes down first, and the microphone opens once it has gone.
-      await keyboardDown();
+      waited = await keyboardDown();
+      active = tapStillActive();
       ({ stream, fellBack } = await openMicrophone());
     } catch (err) {
       hideStatus();
+      reportRefusal(err, "the message box", waited, active);
       showError(microphoneError(err));
       return;
     } finally {
