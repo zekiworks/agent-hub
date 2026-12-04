@@ -765,9 +765,10 @@ export async function handOffMessage(ctx: BusContext, req: Request, seq: number)
  * @mentions them, which wakes them as a mention does; nothing is copied. Anyone else gets it in their DM with `from`,
  * and a conversation gets it posted there, as a copy of the message as it is now (Message.forwarded) under the note. A
  * participant who may read the conversation without being in it gets the copy too: a mention there would not reach
- * them. With `threadTitle`, a person's copy in a conversation starts a thread there with that title; that is also the
- * only way to forward into the message's own conversation (Ümit #23822, #23843: move a message into a new thread of
- * the same room). The message records the forward (Message.forwards), which its readers see.
+ * them. With `threadTitle`, a person's copy in a conversation starts a thread there with that title. A person may also
+ * forward into the message's own conversation, with a title or without (Ümit #23843: move a message into a new thread
+ * of the same room; #23912: the name is never required); an agent may not. The message records the forward
+ * (Message.forwards), which its readers see.
  */
 export async function forwardMessage(ctx: BusContext, req: Request, seq: number): Promise<ForwardResponse> {
   const { db, hub } = ctx;
@@ -823,9 +824,7 @@ export async function forwardMessage(ctx: BusContext, req: Request, seq: number)
     }
   } else {
     const target = conversationFor(ctx, writer, ctx.knownAddress(to), Date.now());
-    if (target.id === source.id && threadTitle === undefined) {
-      throw new HttpError(400, `#${seq} is in ${to} already; give it a thread title to start a new thread with it there`);
-    }
+    if (target.id === source.id && writer.kind !== "human") throw new HttpError(400, `#${seq} is in ${to} already`);
     label = target.kind === "all" ? "#all" : conversationLabel(target);
     // An agent forwarding into a DM wakes its other member; elsewhere nobody (it says whom in the note, with wake).
     const wake = agentWriter ? { wake: target.kind === "dm" ? target.members.filter((m) => m !== writer.id && !hub.isHuman(m)) : [] } : {};

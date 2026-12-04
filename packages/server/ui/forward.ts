@@ -58,16 +58,18 @@ function choices(message: Message): Choice[] {
       return { to: c.id, label: name === c.id ? c.label : `${name} (@${c.id})`, hint: c.hint };
     });
   const places = Array.from(state.conversations.values())
-    .sort((a, b) => Number(b.id === message.conversationId) - Number(a.id === message.conversationId) || b.lastMessageAt - a.lastMessageAt)
+    .sort((a, b) => b.lastMessageAt - a.lastMessageAt)
     .flatMap((c): Choice[] => {
       const to = writableAddress(c);
       if (!to) return [];
       const title = conversationTitle(c);
-      if (c.id === message.conversationId) return [{ to, label: title, hint: "here, as a new thread", here: true }];
+      if (c.id === message.conversationId) return [{ to, label: title, hint: "this room", here: true }];
       // The address under a name ("Model Research", "@@model-research"); a bare address says what it is.
       return [{ to, label: title, hint: title !== to ? to : c.kind === "project" && !c.room ? "project" : "room" }];
     });
-  return [...places, ...people];
+  // Its own room after the other places: with nothing picked, Forward goes to the first one in the list, and a copy
+  // in the room it came from is never what that means.
+  return [...places.filter((c) => !c.here), ...places.filter((c) => c.here), ...people];
 }
 
 /** The open dialog's message (or one of its files, sent alone), choices, the highlighted one and the picked ones. */
@@ -92,27 +94,33 @@ function openForward(message: Message, file?: FileRef): void {
   const all = choices(message);
   current = { message, file, all, shown: all.slice(0, MAX_CHOICES), index: 0, picked: [] };
   const dialog = dom.forwardDialog;
+  // Nothing written inside the boxes (Ümit #23845, #23912): each has its name above it. Off as far as the browser
+  // allows: the phone's own word suggestions crowded the list (Ümit #23912).
   const search = h("input", "forward-search");
   search.type = "search";
-  search.placeholder = "Person, agent or conversation";
   search.setAttribute("aria-label", file ? "Send to" : "Forward to");
   search.setAttribute("role", "combobox");
   search.setAttribute("aria-controls", "forward-choices");
   search.setAttribute("aria-expanded", "true");
   search.autocomplete = "off";
+  search.setAttribute("autocorrect", "off");
+  search.autocapitalize = "off";
+  search.spellcheck = false;
+  const toRow = h("label", "forward-thread", "To");
+  toRow.append(search);
   const list = h("ul", "forward-choices");
   list.id = "forward-choices";
   list.setAttribute("role", "listbox");
   const note = h("textarea", "forward-note");
   note.rows = 2;
-  note.placeholder = "Add a note";
-  note.setAttribute("aria-label", "Note");
+  const noteRow = h("label", "forward-thread", "Note");
+  noteRow.append(dictated(note));
   const error = h("div", "composer-error");
   error.hidden = true;
   error.setAttribute("role", "alert");
   // Forwarded into a room, the copy can start a thread there with a name (Ümit #23822: "forward it to a room and put
   // it under a new thread"; #23845: say plainly that it is the new thread's name, nothing written inside the box).
-  // Offered only while every target is a place: a person's copy lands in a DM. In its own room a name is required.
+  // Offered only while every target is a place: a person's copy lands in a DM. Never required (Ümit #23912).
   const threadTitle = h("input", "forward-thread-title");
   threadTitle.type = "text";
   threadTitle.autocomplete = "off";
@@ -144,9 +152,9 @@ function openForward(message: Message, file?: FileRef): void {
     head,
     h("p", "dialog-hint forward-preview", file ? `From #${message.seq} @${message.from}: ${file.name}` : `@${message.from}: ${preview.length > 120 ? `${preview.slice(0, 119)}…` : preview || "(no text)"}`),
     pickedRow,
-    search,
+    toRow,
     list,
-    dictated(note),
+    noteRow,
     threadRow,
     error,
     actions
@@ -222,12 +230,6 @@ function openForward(message: Message, file?: FileRef): void {
       return;
     }
     const titled = threadRow.hidden ? "" : threadTitle.value.trim();
-    if (!titled && going.some((c) => c.here)) {
-      error.textContent = "Give the new thread a name: here it goes in as a new thread.";
-      error.hidden = false;
-      threadTitle.focus();
-      return;
-    }
     forwarding = true;
     send.disabled = true;
     error.hidden = true;

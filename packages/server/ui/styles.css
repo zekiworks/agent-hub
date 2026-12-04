@@ -3219,6 +3219,8 @@ button.thread-sep:focus-visible {
   display: none;
 }
 
+.forward-search,
+.forward-note,
 .forward-thread-title {
   font-size: 15px;
   font-weight: 400;

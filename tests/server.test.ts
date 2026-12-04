@@ -2214,15 +2214,19 @@ describe("forwarding (Can #12470)", () => {
     expect(gone.message.forwarded).toBeUndefined();
   });
 
-  test("to a conversation: a copy there; its own conversation is refused", async () => {
-    await joinPath("/tmp/x/alpha");
+  test("to a conversation: a copy there; its own conversation for a person, not for an agent", async () => {
+    const alpha = await joinPath("/tmp/x/alpha");
     const lab = await send({ from: "carol", to: "#lab", text: "lab opens" });
     const original = await send({ from: "carol", to: "@alpha", text: "numbers" });
     const sent = await forwarded(original.message.seq, { from: "carol", to: "#lab", note: "for the lab" });
     expect(sent.to).toBe("#lab");
     expect(sent.conversation.id).toBe(lab.conversation.id);
     expect(sent.message).toMatchObject({ text: "for the lab", forwarded: { seq: original.message.seq, text: "numbers" } });
-    expect((await forward(lab.message.seq, { from: "carol", to: "#lab" })).status).toBe(400);
+    // A person may post a copy in its own room (Ümit #23912: no name required); an agent may not.
+    const again = await forwarded(lab.message.seq, { from: "carol", to: "#lab" });
+    expect(again).toMatchObject({ conversation: { id: lab.conversation.id }, message: { forwarded: { seq: lab.message.seq } } });
+    expect(again.message.threadTitle).toBeUndefined();
+    expect((await forward(lab.message.seq, { from: alpha.id, to: "#lab" })).status).toBe(400);
     const toAll = await forwarded(lab.message.seq, { from: "carol", to: "@all" });
     expect(toAll).toMatchObject({ to: "#all", conversation: { kind: "all" }, message: { forwarded: { conversationTitle: "#lab" } } });
   });
@@ -2231,8 +2235,7 @@ describe("forwarding (Can #12470)", () => {
     const alpha = await joinPath("/tmp/x/alpha");
     const lab = await send({ from: "carol", to: "#lab", text: "lab opens" });
     const original = await send({ from: "carol", conversationId: lab.conversation.id, text: "the offline test is ready" });
-    // Its own room only with a title (Ümit #23843: move a message into a new thread of the same room).
-    expect((await forward(original.message.seq, { from: "carol", to: "#lab" })).status).toBe(400);
+    // Into its own room as a new thread (Ümit #23843: move a message into a new thread of the same room).
     const moved = await forwarded(original.message.seq, { from: "carol", to: "#lab", threadTitle: " Offline phone test " });
     expect(moved.conversation.id).toBe(lab.conversation.id);
     expect(moved.message).toMatchObject({ threadTitle: "Offline phone test", forwarded: { seq: original.message.seq } });
