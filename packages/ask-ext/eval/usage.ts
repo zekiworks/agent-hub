@@ -1,9 +1,9 @@
 // "Ask @agent" in use (Ümit #13224): counts the bus's record of the add-on, box-reports.jsonl in its data folder (one
 // line per message a person sent in a room with the add-on on; never the text).
-//   bun packages/ask-ext/eval/usage.ts [--file ~/.agent-bus/box-reports.jsonl] [--since 2026-11-20]
+//   bun packages/ask-ext/eval/usage.ts [--file <hub home>/box-reports.jsonl] [--since 2026-11-20]
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { hubHome } from "../../protocol/src/home";
 import { flag, readJsonl } from "./common";
 
 interface ReportLine {
@@ -48,7 +48,7 @@ export function usageReport(lines: readonly ReportLine[]): string {
 }
 
 if (import.meta.main) {
-  const file = flag("file") ?? join(homedir(), ".agent-bus", "box-reports.jsonl");
+  const file = flag("file") ?? join(hubHome(), "box-reports.jsonl");
   const since = flag("since") ?? "";
   const lines = existsSync(file) ? readJsonl<ReportLine>(file).filter((l) => l.at >= since) : [];
   console.log(usageReport(lines));

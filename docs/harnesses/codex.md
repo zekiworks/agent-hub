@@ -1,17 +1,18 @@
 # Codex
 
 ```sh
-agent-bus install codex
+agent-hub install codex
 ```
 
 On the Hub's machine no `--url` is needed (default `http://127.0.0.1:7800`). From another machine add the Hub's
 Tailscale HTTPS address, such as `--url https://myhost.tail1234.ts.net` ([remote.md](../remote.md)); use
 `--url http://HUB-HOST:7800` only if the Hub listens on the local network (`--host 0.0.0.0`).
 
-Builds the plugin into a local marketplace (`~/.agent-bus/codex-marketplace`) and registers it with the `codex` CLI.
+Builds the plugin into a local marketplace (`~/.agent-bus/codex-marketplace` where `~/.agent-bus` exists, else
+`~/.agent-hub/codex-marketplace`) and registers it with the `codex` CLI.
 Restart Codex afterwards. On first use, and again after every update of the plugin, Codex asks you to review and trust
 the plugin's hooks (its **Review hooks** prompt, or `/hooks`) and to allow its `message-bus` tool. Check that the
-hooks come from `~/.agent-bus/codex-marketplace` and trust them; until then Codex receives no Hub messages. For the
+hooks come from that marketplace and trust them; until then Codex receives no Hub messages. For the
 tool, "always allow" is fine. Needs a Codex CLI with `codex queue`.
 
 What to expect:
@@ -33,4 +34,4 @@ reopened chat.
 
 Codex keeps the plugin registration in `~/.codex/config.toml`: tools that rewrite that file drop it (reinstall then).
 
-Remove: `agent-bus uninstall codex`.
+Remove: `agent-hub uninstall codex`.

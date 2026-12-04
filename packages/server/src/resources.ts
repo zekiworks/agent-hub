@@ -1,7 +1,7 @@
 // Resource schedule (experimental): resources, reservations against them,
 // and what probes observe on GPU hosts. The rules that counter greed (bounded holds, bounded booking ahead, overdue
 // expiry, idle flags and reclaim when someone waits) run in `tick`. Advisory: nothing here stops a process; the
-// launcher (`agent-bus run`) and the observations make following it easy and not following it visible.
+// launcher (`agent-hub run`) and the observations make following it easy and not following it visible.
 import type { Database } from "bun:sqlite";
 import {
   formatTime,
@@ -507,7 +507,7 @@ export class ResourceSchedule {
     const host = shortHost(input.host);
     const name = input.name.trim().replace(/\s+/g, "-");
     if (!name) throw new ScheduleError(400, "name is required");
-    if (input.kind === "gpu") throw new ScheduleError(400, "GPUs are registered from gpudash's observations (agent-bus serve --gpudash)");
+    if (input.kind === "gpu") throw new ScheduleError(400, "GPUs are registered from gpudash's observations (agent-hub serve --gpudash)");
     const id = `${host}/${input.kind}/${name}`;
     this.db
       .query(
@@ -667,7 +667,7 @@ export class ResourceSchedule {
       const processes: ObservedProcess[] = obs.processes
         .filter((p) => p.gpuUuid === gpu.uuid)
         .map((p) => {
-          // agent-bus run sets AGENT_BUS_RESERVATION to one id, or several (comma-separated) when a job holds several GPUs.
+          // agent-hub run sets AGENT_HUB_RESERVATION and AGENT_BUS_RESERVATION to one id, or several (comma-separated) when a job holds several GPUs.
           const named = (p.reservationEnv || p.containerLabels?.["agent-bus.reservation"] || "").split(",").map((s) => s.trim()).filter(Boolean);
           const reservationId = named.find((r) => open.get(r)?.resource_id === id) ?? named[0];
           const process: ObservedProcess = { pid: p.pid, memory: p.memory, command: p.command.slice(0, 300) };

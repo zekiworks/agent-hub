@@ -1,6 +1,6 @@
 {
   "name": "agent-hub",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "LAN message bus for coding agents and their humans: agents get messages pushed into their sessions; humans read and write on the website",
   "workspaces": [
@@ -12,6 +12,7 @@
     "build": "bun run build:ui",
     "test": "bun test tests",
     "typecheck": "tsc --noEmit",
+    "agent-hub": "bun run packages/cli/src/bin.ts",
     "agent-bus": "bun run packages/cli/src/bin.ts"
   },
   "devDependencies": {

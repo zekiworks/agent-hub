@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AgentServerFrame, Participant, PostMessageResponse, ViewerServerFrame } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
@@ -9,6 +9,7 @@ import messageBus, {
   type MessageBusContext,
   type MessageBusToolParams,
 } from "../packages/omp-extension/src/index";
+import { hubHome } from "../packages/protocol/src/home";
 import { agentSocketUrl, busFetch, getJson, postJson, startBus, startTaskExtension, type TaskExtension, viewerSocket } from "./helpers";
 
 type Injected =
@@ -147,7 +148,7 @@ async function rawAgent(folder: string) {
 /** Starts the Hub (with the task extension at `taskExtension`, if given) and a viewer that tracks its participants. */
 async function startHub(taskExtension?: string): Promise<void> {
   bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"], ...(taskExtension ? { taskExtension } : {}) });
-  process.env.AGENT_BUS_URL = bus.url;
+  process.env.AGENT_HUB_URL = bus.url;
   viewer = viewerSocket(bus);
   viewer.addEventListener("message", (e) => {
     const frame = JSON.parse(String(e.data)) as ViewerServerFrame;
@@ -165,7 +166,7 @@ async function startHub(taskExtension?: string): Promise<void> {
 
 beforeEach(async () => {
   dataDir = mkdtempSync(path.join(tmpdir(), "mb-ext-test-"));
-  process.env.AGENT_BUS_JOIN_FROM_TMP = "1"; // fake projects live under the temp dir
+  process.env.AGENT_HUB_JOIN_FROM_TMP = "1"; // fake projects live under the temp dir
   await startHub();
 });
 
@@ -178,8 +179,8 @@ afterEach(async () => {
   await bus.stop();
   await taskExt?.stop();
   taskExt = undefined;
-  delete process.env.AGENT_BUS_URL;
-  delete process.env.AGENT_BUS_JOIN_FROM_TMP;
+  delete process.env.AGENT_HUB_URL;
+  delete process.env.AGENT_HUB_JOIN_FROM_TMP;
   rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -260,7 +261,8 @@ test("tool write/send reach other agents; received files are saved locally", asy
 
   await expect(alpha.run({ op: "write", to: "@nobody", message: "x" })).rejects.toThrow(/nobody/);
 
-  // Inbound file: downloaded under ~/.agent-bus/received/<id>/ and named in the injected text.
+  // Inbound file: downloaded under received/<id>/ in the Hub folder (hubHome: ~/.agent-bus where it exists, else
+  // ~/.agent-hub) and named in the injected text.
   const upload = await busFetch(bus, "/api/files?from=carol&name=notes.md", {
     method: "POST",
     headers: { "Content-Type": "text/markdown" },
@@ -269,7 +271,7 @@ test("tool write/send reach other agents; received files are saved locally", asy
   const { file } = (await upload.json()) as { file: { id: string } };
   await post({ from: "carol", to: "@alpha", text: "see notes", fileIds: [file.id] });
   const injected = await alpha.injectedWith("see notes");
-  const saved = path.join(homedir(), ".agent-bus", "received", "alpha", `${file.id}-notes.md`);
+  const saved = path.join(hubHome(), "received", "alpha", `${file.id}-notes.md`);
   try {
     expect(injected.content).toContain(`File: ${saved} (notes.md, 8 B`);
     expect(await Bun.file(saved).text()).toBe("# notes\n");
@@ -335,13 +337,13 @@ test("a delivery is reported seen when its text reaches the model, not when it i
   expect((await receiptOf(0)).seenAt).toBeNumber();
 });
 
-test("sessions started in the temp directory do not join unless AGENT_BUS_JOIN_FROM_TMP=1", async () => {
-  delete process.env.AGENT_BUS_JOIN_FROM_TMP;
+test("sessions started in the temp directory do not join unless AGENT_HUB_JOIN_FROM_TMP=1", async () => {
+  delete process.env.AGENT_HUB_JOIN_FROM_TMP;
   const scratch = new FakeOmp(path.join(dataDir, "projects", "scratch"));
   sessions.push(scratch);
   scratch.start();
   await expect(scratch.run({ op: "write", to: "@carol", message: "x" })).rejects.toThrow(/not on Agent Hub/);
-  process.env.AGENT_BUS_JOIN_FROM_TMP = "1";
+  process.env.AGENT_HUB_JOIN_FROM_TMP = "1";
   await startSession("alpha"); // a later participants frame proves scratch never joined
   expect(participants.some((p) => p.id === "scratch")).toBe(false);
 });

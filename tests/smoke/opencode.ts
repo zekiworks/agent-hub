@@ -14,7 +14,10 @@ const dir = mkdtempSync(path.join(tmp, "agent-hub-smoke-"));
 const project = path.join(dir, "project");
 const config = path.join(dir, "config");
 const tokenFile = path.join(dir, "agent-token");
-process.env.AGENT_BUS_TOKEN_FILE = tokenFile;
+// Hub settings inherited from an agent session (AGENT_HUB_URL, AGENT_BUS_URL, …) would point this at that session's
+// Hub: none reach the smoke test or the OpenCode it starts.
+for (const name of Object.keys(process.env)) if (/^AGENT_(HUB|BUS)_/.test(name)) delete process.env[name];
+process.env.AGENT_HUB_TOKEN_FILE = tokenFile;
 const token = agentToken();
 const bus = createBusServer({ host: "127.0.0.1", port: 0, dataDir: path.join(dir, "bus"), humans: ["carol"] });
 bus.approveAgentToken(token);
@@ -102,7 +105,7 @@ try {
     },
   }));
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !key.startsWith("OPENCODE_") && !/API_KEY|AUTH_TOKEN/.test(key)
+    !key.startsWith("OPENCODE_") && !/API_KEY|AUTH_TOKEN/.test(key) && !/^AGENT_(HUB|BUS)_/.test(key)
   ));
   child = Bun.spawn(["opencode", "serve", "--hostname", "127.0.0.1", "--port", "0"], {
     cwd: project,
@@ -111,7 +114,7 @@ try {
       XDG_DATA_HOME: path.join(dir, "data"), XDG_STATE_HOME: path.join(dir, "state"),
       XDG_CACHE_HOME: path.join(dir, "cache"), OPENCODE_DB: path.join(dir, "opencode.db"),
       OPENCODE_PASSWORD: "agent-hub-smoke",
-      AGENT_BUS_TOKEN_FILE: tokenFile, AGENT_BUS_URL: bus.url, AGENT_BUS_JOIN_FROM_TMP: "1",
+      AGENT_HUB_TOKEN_FILE: tokenFile, AGENT_HUB_URL: bus.url, AGENT_HUB_JOIN_FROM_TMP: "1",
     },
     stdout: "pipe", stderr: "pipe",
   });

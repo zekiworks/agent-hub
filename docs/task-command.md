@@ -37,7 +37,7 @@ Start the extension, then start the Hub with its URL:
 
 ```text
 bun run packages/task-ext/src/server.ts
-agent-bus serve … --task-ext http://127.0.0.1:7834
+agent-hub serve … --task-ext http://127.0.0.1:7834
 ```
 
 The extension listens on port 7834 (`TASK_EXT_PORT` changes it). Both processes read

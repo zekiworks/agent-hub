@@ -11,8 +11,9 @@ import { runTaskTool, TASK_TOOL_DESCRIPTION, TASK_TOOL_NAME, taskToolInputSchema
 import { Reopen, worker } from "./reopen";
 import { CodexSession, HOOK_EVENTS, HOOK_TOOL, type HookEvent, type HookInput } from "./session";
 import { joinsAtStartup, lastThread, releaseJoinLock, rememberThread, takeJoinLock, threadOpen } from "./startup";
+import { hubHome } from "../../protocol/src/home";
 
-const log = pluginLog(path.join(os.homedir(), ".agent-bus", "codex", "server.log"));
+const log = pluginLog(path.join(hubHome(), "codex", "server.log"));
 
 const DESCRIPTION = toolDescription({
   arrives: "after the current tool call, at the end of the turn, or in an automatically queued turn for a wake message when idle",
@@ -142,7 +143,7 @@ export function main(): void {
   const { mcp, stop } = startAdapter({
     folder,
     url: pluginBusUrl(process.env.PLUGIN_ROOT || process.env.CODEX_PLUGIN_ROOT),
-    dir: path.join(os.homedir(), ".agent-bus", "codex", "folders"),
+    dir: path.join(hubHome(), "codex", "folders"),
     write: writeStdout,
     log,
   });

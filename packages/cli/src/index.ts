@@ -6,36 +6,37 @@ import { AgentTokens, createBusServer, createInvite, renameAgent, type BusServer
 import { DEFAULT_BUS_PORT } from "@agent-bus/protocol";
 import type { TrainSuggestionsOptions } from "../../complete-ext/finetune/train-suggestions";
 import { runTicketed } from "./run";
+import { hubEnv, hubHome } from "../../protocol/src/home";
 
-const USAGE = `Usage: agent-bus serve [--host 0.0.0.0] [--port 7800] [--data-dir DIR [--existing-data]] --humans carol,uma
+const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir DIR [--existing-data]] --humans carol,uma
                        [--https-port 7843 --tls-cert FILE --tls-key FILE] [--gpudash URL] [--forget-offline-days 15]
                        [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--task-ext URL] [--ext NAME=URL[,launcher=LABEL|,box=complete|recipient|needs|standin|review]]… [--bug-reports-to AGENT]
                        [--brand-name NAME [--brand-logo FILE] [--brand-icon FILE]]
-       agent-bus invite HUMAN [--data-dir DIR] [--url http://localhost:7800]
-       agent-bus agents [--data-dir DIR]
-       agent-bus approve|deny CODE [--data-dir DIR]
-       agent-bus reset-agent AGENT [--data-dir DIR]
-       agent-bus rename-agent AGENT NEW-ID [--path FOLDER] [--data-dir DIR]
-       agent-bus run [--bus URL] RESERVATION[,RESERVATION…] -- COMMAND [ARGS…]
-       agent-bus install HARNESS [--url http://HUB:7800] [--dir DIR] [--build-only] [--force]
-       agent-bus uninstall HARNESS [--dir DIR]
-       agent-bus doctor [--url http://HUB:7800]
-       agent-bus up [--url http://HUB:7800] [--session 0] [--since-days 7] [--dry-run]
-       agent-bus train-suggestions [--data-dir DIR] [--people carol,uma] [--gpu N | --cpu] [--test-days 4] [--model-out FILE]
+       agent-hub invite HUMAN [--data-dir DIR] [--url http://localhost:7800]
+       agent-hub agents [--data-dir DIR]
+       agent-hub approve|deny CODE [--data-dir DIR]
+       agent-hub reset-agent AGENT [--data-dir DIR]
+       agent-hub rename-agent AGENT NEW-ID [--path FOLDER] [--data-dir DIR]
+       agent-hub run [--bus URL] RESERVATION[,RESERVATION…] -- COMMAND [ARGS…]
+       agent-hub install HARNESS [--url http://HUB:7800] [--dir DIR] [--build-only] [--force]
+       agent-hub uninstall HARNESS [--dir DIR]
+       agent-hub doctor [--url http://HUB:7800]
+       agent-hub up [--url http://HUB:7800] [--session 0] [--since-days 7] [--dry-run]
+       agent-hub train-suggestions [--data-dir DIR] [--people carol,uma] [--gpu N | --cpu] [--test-days 4] [--model-out FILE]
                                [--llama-cpp DIR] [--python FILE] [--max-gib N] [--install-weekly] [--smoke]
                                [--corrections FILE] [--test-corrections FILE] [--test-only FILE]
 
 install / uninstall: put this machine's HARNESS on the Hub, or take it off. HARNESS is one of
   omp, pi           an extension file in ~/.omp/agent/extensions or ~/.pi/agent/extensions that loads this checkout
-  claude            a plugin in a local marketplace (~/.agent-bus/claude-marketplace), installed with the claude CLI
-  codex             a plugin in a local marketplace (~/.agent-bus/codex-marketplace), registered with the codex CLI
+  claude            a plugin in a local marketplace (~/.agent-hub/claude-marketplace), installed with the claude CLI
+  codex             a plugin in a local marketplace (~/.agent-hub/codex-marketplace), registered with the codex CLI
   copilot           a Copilot CLI extension (~/.copilot/extensions): Copilot CLI and app sessions
   opencode          an OpenCode V2 server plugin in ~/.config/opencode/plugins/agent-bus (respects XDG_CONFIG_HOME)
   antigravity       a plugin folder in ~/.gemini/config/plugins/message-bus
   qwen, grok        a harness-native stdio MCP bridge
-  cli               this command, as ~/.local/bin/agent-bus
-  --url defaults to the URL of the install being replaced, then $AGENT_BUS_URL, then http://127.0.0.1:7800.
-  Installing again updates. --force replaces a file at the install path that agent-bus did not write (moved aside).
+  cli               this command, as ~/.local/bin/agent-hub (and agent-bus, its name before 1.0.1)
+  --url defaults to the URL of the install being replaced, then $AGENT_HUB_URL, then http://127.0.0.1:7800.
+  Installing again updates. --force replaces a file at the install path that agent-hub did not write (moved aside).
   codex only: --bind-current-transcript FILE (run inside a pre-1.5 chat to seed its reopen binding).
   grok only: --leader turns on Grok's leader mode, which it needs to wake for Hub messages; --no-leader leaves it as it
   is. Without either, the installer asks on a terminal, and leaves it as it is when there is none.
@@ -65,10 +66,11 @@ train-suggestions: fine-tunes the typing-suggestion model (LFM3 1.7B) on this hu
 serve:
   --host        Interface to bind (default 0.0.0.0)
   --port        Port to listen on (default 7800; 0 picks a free port)
-  --data-dir    Data directory (default $AGENT_BUS_DATA_DIR or ~/.agent-bus)
+  --data-dir    Data directory (default $AGENT_HUB_DATA_DIR, else ~/.agent-hub; a machine that already has
+                ~/.agent-bus, the name before 1.0.1, keeps using it)
   --existing-data  Only open an existing database there: if message-bus.sqlite is missing (an unmounted volume),
                 stop instead of starting a new, empty Hub
-  --humans      Comma-separated ids of the humans who use the website (required; or $BUS_HUMANS)
+  --humans      Comma-separated ids of the humans who use the website (required; or $AGENT_HUB_HUMANS, or the older $BUS_HUMANS)
   --https-port  Also serve over TLS on this port (for browsers; agents keep the plain port)
   --tls-cert    PEM certificate for --https-port
   --tls-key     PEM private key for --https-port
@@ -91,7 +93,7 @@ serve:
   --origin      A website origin passkeys may be used from (repeat); default https://<rp-id>:<https port>
                 and http://localhost:<port>
   Everyone reading or writing is identified: people sign in with a passkey, agents send their machine account's
-  agent token, which a person allows once (website, or agent-bus approve).
+  agent token, which a person allows once (website, or agent-hub approve).
 
 invite: a one-time link (10 min) for HUMAN to create a passkey; needs the Hub's database, so only the Hub's host can.
   --url is where the person opens the website: default http://localhost:7800 (a plain install on this machine; passkeys
@@ -109,7 +111,19 @@ rename-agent: give AGENT the id NEW-ID everywhere the Hub keeps it (messages, co
   started in FOLDER joins as NEW-ID with its history (the old folder's session is then refused). Stop the Hub first.
 
 run: start COMMAND on the GPUs of active reservations only (CUDA_VISIBLE_DEVICES), marked as theirs.
-  --bus defaults to $AGENT_BUS_URL or http://127.0.0.1:${DEFAULT_BUS_PORT}.`;
+  --bus defaults to $AGENT_HUB_URL or http://127.0.0.1:${DEFAULT_BUS_PORT}.
+
+agent-bus, the command's name before 1.0.1, still works, and every AGENT_HUB_ setting is also read as AGENT_BUS_.`;
+
+/** The Hub's data folder when no --data-dir is given: $AGENT_HUB_DATA_DIR (or the older $AGENT_BUS_DATA_DIR), else ~/.agent-bus wherever it exists, else ~/.agent-hub. */
+function defaultDataDir(): string {
+  return hubEnv("DATA_DIR") || hubHome();
+}
+
+/** The Hub to talk to: $AGENT_HUB_URL (or $AGENT_BUS_URL), else this machine's. */
+function defaultHubUrl(): string {
+  return (hubEnv("URL")?.trim() || `http://127.0.0.1:${DEFAULT_BUS_PORT}`).replace(/\/+$/, "");
+}
 
 function parsePort(value: string): number {
   const port = Number(value);
@@ -240,7 +254,7 @@ function parseServeArgs(args: string[]): BusServerOptions {
 }
 
 async function runUpCommand(args: string[]): Promise<number> {
-  const opts = { url: process.env.AGENT_BUS_URL || `http://127.0.0.1:${DEFAULT_BUS_PORT}`, session: "0", sinceDays: 7, dryRun: false };
+  const opts = { url: defaultHubUrl(), session: "0", sinceDays: 7, dryRun: false };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const value = (): string => {
@@ -261,7 +275,7 @@ async function runUpCommand(args: string[]): Promise<number> {
 
 async function runTrainSuggestions(args: string[]): Promise<number> {
   const opts: TrainSuggestionsOptions = {
-    dataDir: process.env.AGENT_BUS_DATA_DIR || path.join(homedir(), ".agent-bus"),
+    dataDir: defaultDataDir(),
     cpu: false,
     testDays: 4,
     installWeekly: false,
@@ -315,7 +329,7 @@ export async function runCli(argv: string[]): Promise<number> {
     try {
       return runTokens(command, rest);
     } catch (error) {
-      console.error(`agent-bus ${command}: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`agent-hub ${command}: ${error instanceof Error ? error.message : String(error)}`);
       return 1;
     }
   }
@@ -323,7 +337,7 @@ export async function runCli(argv: string[]): Promise<number> {
     try {
       return runRenameAgent(rest);
     } catch (error) {
-      console.error(`agent-bus rename-agent: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`agent-hub rename-agent: ${error instanceof Error ? error.message : String(error)}`);
       return 1;
     }
   }
@@ -331,7 +345,7 @@ export async function runCli(argv: string[]): Promise<number> {
     try {
       return runResetAgent(rest);
     } catch (error) {
-      console.error(`agent-bus reset-agent: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`agent-hub reset-agent: ${error instanceof Error ? error.message : String(error)}`);
       return 1;
     }
   }
@@ -339,7 +353,7 @@ export async function runCli(argv: string[]): Promise<number> {
     try {
       return runInvite(rest);
     } catch (error) {
-      console.error(`agent-bus invite: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`agent-hub invite: ${error instanceof Error ? error.message : String(error)}`);
       return 1;
     }
   }
@@ -347,7 +361,7 @@ export async function runCli(argv: string[]): Promise<number> {
     try {
       return await runTool(command, rest);
     } catch (error) {
-      console.error(`agent-bus ${command}: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`agent-hub ${command}: ${error instanceof Error ? error.message : String(error)}`);
       return 1;
     }
   }
@@ -355,7 +369,7 @@ export async function runCli(argv: string[]): Promise<number> {
     try {
       return await runInstall(command, rest);
     } catch (error) {
-      console.error(`agent-bus ${command}: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`agent-hub ${command}: ${error instanceof Error ? error.message : String(error)}`);
       return 1;
     }
   }
@@ -363,7 +377,7 @@ export async function runCli(argv: string[]): Promise<number> {
     try {
       return await runUpCommand(rest);
     } catch (error) {
-      console.error(`agent-bus up: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`agent-hub up: ${error instanceof Error ? error.message : String(error)}`);
       return 1;
     }
   }
@@ -371,7 +385,7 @@ export async function runCli(argv: string[]): Promise<number> {
     try {
       return await runTrainSuggestions(rest);
     } catch (error) {
-      console.error(`agent-bus train-suggestions: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`agent-hub train-suggestions: ${error instanceof Error ? error.message : String(error)}`);
       return 1;
     }
   }
@@ -391,10 +405,10 @@ export async function runCli(argv: string[]): Promise<number> {
   try {
     bus = createBusServer(options);
   } catch (error) {
-    console.error(`agent-bus serve: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`agent-hub serve: ${error instanceof Error ? error.message : String(error)}`);
     return 1;
   }
-  console.log(`agent-bus listening on ${bus.url}`);
+  console.log(`Agent Hub listening on ${bus.url}`);
   for (const lanUrl of bus.lanUrls) console.log(`  LAN: ${lanUrl}`);
   for (const httpsUrl of bus.httpsLanUrls ?? []) console.log(`  HTTPS: ${httpsUrl}`);
   console.log(`  data: ${bus.dataDir}`);
@@ -408,7 +422,7 @@ export async function runCli(argv: string[]): Promise<number> {
   return promise;
 }
 
-/** The bus's database (`--data-dir`, $AGENT_BUS_DATA_DIR, ~/.agent-bus), for the commands that only the host can run. */
+/** The Hub's database (`--data-dir`, else defaultDataDir()), for the commands that only the host can run. */
 function openBusDatabase(dataDir: string): Database {
   const dbPath = path.join(dataDir, "message-bus.sqlite");
   if (!existsSync(dbPath)) throw new Error(`No Hub database at ${dbPath}`);
@@ -418,7 +432,7 @@ function openBusDatabase(dataDir: string): Database {
 }
 
 function runTokens(command: "agents" | "approve" | "deny", args: string[]): number {
-  let dataDir = process.env.AGENT_BUS_DATA_DIR || path.join(homedir(), ".agent-bus");
+  let dataDir = defaultDataDir();
   let ref: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? "";
@@ -438,9 +452,9 @@ function runTokens(command: "agents" | "approve" | "deny", args: string[]): numb
       }
       return 0;
     }
-    if (!ref) throw new Error(`Give the code the agent shows, e.g. agent-bus ${command} K7Q-2MX (agent-bus agents lists them)`);
+    if (!ref) throw new Error(`Give the code the agent shows, e.g. agent-hub ${command} K7Q-2MX (agent-hub agents lists them)`);
     const hash = tokens.resolve(ref);
-    if (!hash) throw new Error(`No agent token ${ref} (agent-bus agents lists them)`);
+    if (!hash) throw new Error(`No agent token ${ref} (agent-hub agents lists them)`);
     tokens.decide(hash, command === "approve" ? "approved" : "denied", `${os.userInfo().username} on the host`);
     console.log(`${command === "approve" ? "Allowed" : "Denied"} ${ref}; the Hub applies it within a few seconds.`);
     return 0;
@@ -450,7 +464,7 @@ function runTokens(command: "agents" | "approve" | "deny", args: string[]): numb
 }
 
 function runRenameAgent(args: string[]): number {
-  let dataDir = process.env.AGENT_BUS_DATA_DIR || path.join(homedir(), ".agent-bus");
+  let dataDir = defaultDataDir();
   let folder: string | undefined;
   const ids: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -461,7 +475,7 @@ function runRenameAgent(args: string[]): number {
     else ids.push(arg);
   }
   const [from, to] = ids;
-  if (!from || !to || ids.length > 2) throw new Error("Give the agent and its new id, e.g. agent-bus rename-agent turkce jack");
+  if (!from || !to || ids.length > 2) throw new Error("Give the agent and its new id, e.g. agent-hub rename-agent turkce jack");
   const db = openBusDatabase(dataDir);
   try {
     const r = renameAgent(db, from, to, folder);
@@ -479,7 +493,7 @@ function runRenameAgent(args: string[]): number {
 }
 
 function runResetAgent(args: string[]): number {
-  let dataDir = process.env.AGENT_BUS_DATA_DIR || path.join(homedir(), ".agent-bus");
+  let dataDir = defaultDataDir();
   let agent: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? "";
@@ -487,7 +501,7 @@ function runResetAgent(args: string[]): number {
     else if (arg.startsWith("--")) throw new Error(`Unknown option "${arg}"`);
     else agent = arg.replace(/^@/, "").toLowerCase();
   }
-  if (!agent) throw new Error("Give the agent's id, e.g. agent-bus reset-agent webapp");
+  if (!agent) throw new Error("Give the agent's id, e.g. agent-hub reset-agent webapp");
   const db = openBusDatabase(dataDir);
   const changed = db.query("UPDATE participants SET token_hash = NULL WHERE id = ?1 AND kind = 'agent'").run(agent).changes;
   db.close();
@@ -497,7 +511,7 @@ function runResetAgent(args: string[]): number {
 }
 
 function runInvite(args: string[]): number {
-  let dataDir = process.env.AGENT_BUS_DATA_DIR || path.join(homedir(), ".agent-bus");
+  let dataDir = defaultDataDir();
   // A plain install's website on this machine: passkeys work on localhost without https (a new user's first link).
   let url = `http://localhost:${DEFAULT_BUS_PORT}`;
   let human: string | undefined;
@@ -508,7 +522,7 @@ function runInvite(args: string[]): number {
     else if (arg.startsWith("--")) throw new Error(`Unknown option "${arg}"`);
     else human = arg.replace(/^@/, "").toLowerCase();
   }
-  if (!human) throw new Error("Give the human's id, e.g. agent-bus invite can");
+  if (!human) throw new Error("Give the human's id, e.g. agent-hub invite can");
   const db = openBusDatabase(dataDir);
   const token = createInvite(db, human);
   db.close();
@@ -517,7 +531,7 @@ function runInvite(args: string[]): number {
 }
 
 async function runTool(command: "run", args: string[]): Promise<number> {
-  let bus = (process.env.AGENT_BUS_URL?.trim() || `http://127.0.0.1:${DEFAULT_BUS_PORT}`).replace(/\/+$/, "");
+  let bus = defaultHubUrl();
   const positional: string[] = [];
   let i = 0;
   for (; i < args.length; i++) {

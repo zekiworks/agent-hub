@@ -13,16 +13,17 @@
     },
     "packages/antigravity-plugin": {
       "name": "@agent-bus/antigravity-plugin",
-      "version": "1.0.0",
+      "version": "1.0.1",
     },
     "packages/claude-plugin": {
       "name": "@agent-bus/claude-plugin",
-      "version": "1.0.0",
+      "version": "1.0.1",
     },
     "packages/cli": {
       "name": "@agent-bus/cli",
       "version": "0.1.0",
       "bin": {
+        "agent-hub": "./src/bin.ts",
         "agent-bus": "./src/bin.ts",
       },
       "dependencies": {
@@ -36,11 +37,11 @@
     },
     "packages/codex-plugin": {
       "name": "@agent-bus/codex-plugin",
-      "version": "1.5.0",
+      "version": "1.5.1",
     },
     "packages/copilot-plugin": {
       "name": "@agent-bus/copilot-plugin",
-      "version": "1.0.0",
+      "version": "1.0.1",
     },
     "packages/omp-extension": {
       "name": "@agent-bus/omp-extension",
@@ -48,7 +49,7 @@
     },
     "packages/opencode-plugin": {
       "name": "@agent-bus/opencode-plugin",
-      "version": "0.2.0",
+      "version": "0.2.1",
     },
     "packages/pi-extension": {
       "name": "@agent-bus/pi-extension",
@@ -67,7 +68,7 @@
     },
     "packages/universal-mcp": {
       "name": "@agent-bus/universal-mcp",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@qwen-code/sdk": "0.1.35",
       },

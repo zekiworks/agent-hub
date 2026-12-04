@@ -1,21 +1,22 @@
-// `agent-bus doctor`: what is installed on this machine, which bus each install joins, whether this machine reaches
+// `agent-hub doctor`: what is installed on this machine, which bus each install joins, whether this machine reaches
 // it, and which of this machine's agents are on it now. Read-only.
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { Participant } from "@agent-bus/protocol";
-import { agentToken } from "../../client/src/connection";
+import { hubEnv, hubHome } from "../../protocol/src/home";
 import { HARNESSES } from "./harnesses";
 
 const ok = (text: string): string => `  ✓ ${text}`;
 const bad = (text: string): string => `  ✗ ${text}`;
 const info = (text: string): string => `    ${text}`;
 
-async function reach(url: string): Promise<{ ms: number; participants: Participant[] } | { error: string; status?: number }> {
+/** `token`: this machine's agent token as it is on disk (doctor never makes one); without it the Hub answers 401. */
+async function reach(url: string, token: string | undefined): Promise<{ ms: number; participants: Participant[] } | { error: string; status?: number }> {
   const started = Date.now();
   try {
     // This machine account's token: the bus answers only approved ones (401 says when it still waits for a person).
-    const res = await fetch(`${url}/api/state`, { headers: { "X-Agent-Token": agentToken() }, signal: AbortSignal.timeout(4000) });
+    const res = await fetch(`${url}/api/state`, { headers: token ? { "X-Agent-Token": token } : {}, signal: AbortSignal.timeout(4000) });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       return { status: res.status, error: body.error ?? `HTTP ${res.status}` };
@@ -27,12 +28,36 @@ async function reach(url: string): Promise<{ ms: number; participants: Participa
   }
 }
 
+/**
+ * Both Hub folders on this machine: Agent Hub uses ~/.agent-bus (hubHome). Fine when ~/.agent-hub holds nothing of
+ * its own; but a machine first set up with 1.0.1 keeps its token and data in ~/.agent-hub, and a ~/.agent-bus made
+ * later (a 1.0.0 install, e.g. during a rollback) moves it there without a word: a new token, an empty Hub (review R5).
+ * `home` is the home folder. `bad` says this is the second case.
+ */
+export function hubFolderNote(home: string): { text: string; bad: boolean } | undefined {
+  const hub = path.join(home, ".agent-hub");
+  const bus = path.join(home, ".agent-bus");
+  if (!existsSync(hub) || !existsSync(bus)) return undefined;
+  const holds = (dir: string) => ["agent-token", "message-bus.sqlite"].filter((f) => existsSync(path.join(dir, f)));
+  const inHub = holds(hub);
+  if (inHub.length > 0 && holds(bus).length === 0) {
+    return {
+      bad: true,
+      text:
+        `~/.agent-bus now exists, so Agent Hub uses it, but this machine's ${inHub.join(" and ")} ${inHub.length > 1 ? "are" : "is"} in ~/.agent-hub: ` +
+        "set AGENT_HUB_TOKEN_FILE=~/.agent-hub/agent-token and AGENT_HUB_DATA_DIR=~/.agent-hub where the agents, the Hub, Tasks and status start (and here, to check them), or (everything stopped) move ~/.agent-bus aside.",
+    };
+  }
+  return { bad: false, text: "both ~/.agent-bus and ~/.agent-hub exist: Agent Hub uses ~/.agent-bus (this machine had it before 1.0.1) and nothing in ~/.agent-hub." };
+}
+
 /** Prints the report; exit code 1 when an install's bus is unreachable or does not allow this machine. */
 export async function runDoctor(urlOverride?: string): Promise<number> {
   const lines: string[] = [];
   const urls = new Set<string>();
+  const envUrl = hubEnv("URL")?.trim();
   if (urlOverride) urls.add(urlOverride);
-  else if (process.env.AGENT_BUS_URL) urls.add(process.env.AGENT_BUS_URL.replace(/\/+$/, ""));
+  else if (envUrl) urls.add(envUrl.replace(/\/+$/, ""));
 
   lines.push(`Harnesses on ${os.hostname()}:`);
   for (const h of HARNESSES) {
@@ -51,18 +76,32 @@ export async function runDoctor(urlOverride?: string): Promise<number> {
     lines.push(info("hermes: ~/.hermes/plugins/message-bus is there (installed by hand; see docs/harnesses/hermes.md)"));
   }
 
-  const tokenFile = process.env.AGENT_BUS_TOKEN_FILE || path.join(os.homedir(), ".agent-bus", "agent-token");
+  let failed = false;
+  const override = hubEnv("TOKEN_FILE");
+  // A machine that names its agent token by setting (AGENT_HUB_TOKEN_FILE, as the rollback steps for a machine first
+  // set up with 1.0.1 say) has chosen its folder: no folder check then. AGENT_HUB_DATA_DIR alone doesn't move the token.
+  const folderNote = override ? undefined : hubFolderNote(os.homedir());
+  if (folderNote) lines.push(folderNote.bad ? bad(folderNote.text) : info(folderNote.text));
+  if (folderNote?.bad) failed = true;
+  const tokenFile = override || path.join(hubHome(), "agent-token");
+  // Read once; a token that cannot be read (a folder, no permission) is reported and the rest of the report goes on.
+  let token: string | undefined;
   if (existsSync(tokenFile)) {
-    const mode = statSync(tokenFile).mode & 0o777;
-    lines.push(mode & 0o077 ? bad(`agent token ${tokenFile} is readable by others (mode ${mode.toString(8)}); chmod 600 it`) : ok(`agent token ${tokenFile}`));
+    try {
+      token = readFileSync(tokenFile, "utf8").trim() || undefined;
+      const mode = statSync(tokenFile).mode & 0o777;
+      lines.push(mode & 0o077 ? bad(`agent token ${tokenFile} is readable by others (mode ${mode.toString(8)}); chmod 600 it`) : ok(`agent token ${tokenFile}`));
+    } catch (error) {
+      failed = true;
+      lines.push(bad(`agent token ${tokenFile} cannot be read (${error instanceof Error ? error.message : String(error)})`));
+    }
   } else {
     lines.push(info(`agent token: none yet (${tokenFile}); the first agent that joins creates it`));
   }
 
-  let failed = false;
   if (urls.size === 0) lines.push(info("No Hub URL known: install a harness with --url, or pass --url."));
   for (const url of urls) {
-    const result = await reach(url);
+    const result = await reach(url, token);
     if ("error" in result) {
       failed = true;
       lines.push(bad(result.status === 401 ? `Hub ${url}: this machine is not allowed on it yet (${result.error})` : `Hub ${url}: unreachable (${result.error})`));

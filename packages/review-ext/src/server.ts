@@ -4,20 +4,22 @@
 // number, model, decision). When most of the models that answered say it needs a review (2 of 3, 2 of 2, 1 of 1), the
 // answer names the reviewers and the Hub wakes them with an @system "review>" reply to the message.
 //
-//   REVIEW_PORT=7836 REVIEW_DATA_DIR=~/.agent-bus/review REVIEW_MODELS=d1-2B=127.0.0.1:9963,GLiDE-2B=127.0.0.1:9966 \
+//   REVIEW_PORT=7836 REVIEW_MODELS=d1-2B=127.0.0.1:9963,GLiDE-2B=127.0.0.1:9966 \
 //     bun run packages/review-ext/src/server.ts
-//   agent-bus serve … --ext review=http://127.0.0.1:7836,box=review
+//   agent-hub serve … --ext review=http://127.0.0.1:7836,box=review
+//
+// Its data is in REVIEW_DATA_DIR, else review/ in the Hub's data folder (AGENT_HUB_DATA_DIR, else hubHome()).
 //
 // A decision model is a llama-server (or any OpenAI-style chat server) at host:port. Messages written by a reviewer
 // are not asked about, so two reviewers never wake each other in turn.
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type { BoxReviewBody, BoxReviewResponse, ReviewModel, ReviewSettings } from "@agent-bus/protocol";
+import { hubEnv, hubHome } from "../../protocol/src/home";
 
 const PORT = Number(process.env.REVIEW_PORT ?? 7836);
-const DATA_DIR = process.env.REVIEW_DATA_DIR ?? path.join(os.homedir(), ".agent-bus", "review");
+const DATA_DIR = process.env.REVIEW_DATA_DIR ?? path.join(hubEnv("DATA_DIR") ?? hubHome(), "review");
 /** One model's answer; past this its decision is left out (the others still count). */
 const MODEL_TIMEOUT_MS = 60_000;
 const MAX_TEXT_CHARS = 4000;

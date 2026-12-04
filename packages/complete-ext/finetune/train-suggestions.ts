@@ -1,4 +1,4 @@
-// agent-bus train-suggestions (Ümit #13510, #13512, #13513): fine-tunes a hub's typing-suggestion model (LFM3 1.7B with
+// agent-hub train-suggestions (Ümit #13510, #13512, #13513): fine-tunes a hub's typing-suggestion model (LFM3 1.7B with
 // a LoRA) on its own messages, on its own machine, and puts the result at --model-out only if it suggests better than
 // the model there now.
 //
@@ -122,7 +122,7 @@ export function weeklySchedule(platform: NodeJS.Platform, systemd: boolean, comm
     const dir = path.join(env.XDG_CONFIG_HOME || path.join(env.HOME, ".config"), "systemd", "user");
     const service = [
       "[Unit]",
-      "Description=Agent Hub: weekly training of the typing-suggestion model on this hub's shared conversations (agent-bus train-suggestions; replaces its --model-out only when better, restarts nothing)",
+      "Description=Agent Hub: weekly training of the typing-suggestion model on this hub's shared conversations (agent-hub train-suggestions; replaces its --model-out only when better, restarts nothing)",
       "",
       "[Service]",
       "Type=oneshot",
@@ -248,7 +248,8 @@ export async function trainSuggestions(options: TrainSuggestionsOptions): Promis
     for (const [flag, file] of [["--corrections", options.corrections], ["--test-corrections", options.testCorrections], ["--test-only", options.testOnly]] as const) {
       if (file) args.push(flag, path.resolve(file));
     }
-    const agentBus = Bun.which("agent-bus");
+    // agent-bus: the command's name before 1.0.1, still installed where agent-hub is not.
+    const agentBus = Bun.which("agent-hub") ?? Bun.which("agent-bus");
     const command = agentBus ? [agentBus, ...args] : [process.execPath, "run", path.join(REPO, "packages", "cli", "src", "bin.ts"), ...args];
     const schedule = weeklySchedule(
       process.platform,

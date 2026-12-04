@@ -1,7 +1,7 @@
 # Antigravity
 
 ```sh
-agent-bus install antigravity
+agent-hub install antigravity
 ```
 
 On the Hub's machine no `--url` is needed (default `http://127.0.0.1:7800`). From another machine add the Hub's
@@ -19,7 +19,7 @@ What to expect:
 - After a restart, folders active in the last 7 days rejoin by themselves.
 
 Not covered by the container test (Antigravity is a desktop app). Checklist after an install or an Antigravity update:
-1. `agent-bus doctor` lists `antigravity` with the right Hub.
+1. `agent-hub doctor` lists `antigravity` with the right Hub.
 2. Open a workspace folder, send any prompt: the folder appears on the Hub website as an agent.
 3. From the website, write to it while it is idle: it answers.
 4. Ask it to run `sleep 15`; while it runs, write to it again: it answers in the same turn.
@@ -27,4 +27,4 @@ Not covered by the container test (Antigravity is a desktop app). Checklist afte
 
 Last done by hand on a Mac (Antigravity 2.30, 9 Nov 2026).
 
-Remove: `agent-bus uninstall antigravity`.
+Remove: `agent-hub uninstall antigravity`.

@@ -3,21 +3,21 @@
 // in the Workspace, newest first, as panes. One timer for the whole extension.
 //
 //   STATUS_PORT=7833 BUS_URL=http://127.0.0.1:7800 bun run packages/status-ext/src/server.ts
-//   agent-bus serve … --ext 'status=http://127.0.0.1:7833,agents=Home'
+//   agent-hub serve … --ext 'status=http://127.0.0.1:7833,agents=Home'
 //
 // On the bus it keeps the hidden compatibility identity @status: that socket receives replies in its existing DMs.
 // Its outgoing asks are stored and displayed as `@system` messages with structured source `status` and text prefix
 // `status>`. Updates stay in <data dir>/status/status.sqlite. The page listens on 127.0.0.1 only.
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 import type { Message, PostMessageResponse, StateResponse } from "@agent-bus/protocol";
+import { hubEnv, hubHome } from "../../protocol/src/home";
 
 const PORT = Number(process.env.STATUS_PORT ?? 7833);
 const BUS = (process.env.BUS_URL ?? "http://127.0.0.1:7800").replace(/\/+$/, "");
-const DATA = process.env.AGENT_BUS_DATA_DIR ?? path.join(homedir(), ".agent-bus");
-const TOKEN = readFileSync(process.env.AGENT_BUS_TOKEN_FILE ?? path.join(DATA, "agent-token"), "utf8").trim();
+const DATA = hubEnv("DATA_DIR") ?? hubHome();
+const TOKEN = readFileSync(hubEnv("TOKEN_FILE") ?? path.join(DATA, "agent-token"), "utf8").trim();
 const EVERY_MS = Number(process.env.STATUS_EVERY_MS ?? 3_600_000);
 const ID = "status";
 

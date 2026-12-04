@@ -87,18 +87,18 @@ test("held wake deliveries can be taken alone; quiet ones and notices stay", () 
   expect(held.take()).toBe("quiet\n\nnotice");
 });
 
-test("a plugin's bus URL: AGENT_BUS_URL, else its config.json, else the local bus; folders resolve symlinks", () => {
-  const saved = process.env.AGENT_BUS_URL;
-  delete process.env.AGENT_BUS_URL;
+test("a plugin's bus URL: AGENT_HUB_URL (or the older AGENT_BUS_URL), else its config.json, else the local bus; folders resolve symlinks", () => {
   try {
     expect(pluginBusUrl(dir)).toBe("http://127.0.0.1:7800");
     writeFileSync(path.join(dir, "config.json"), JSON.stringify({ busUrl: " http://bus:7800// " }));
     expect(pluginBusUrl(dir)).toBe("http://bus:7800");
-    process.env.AGENT_BUS_URL = "http://env:7800/";
+    process.env.AGENT_BUS_URL = "http://legacy:7800/";
+    expect(pluginBusUrl(dir)).toBe("http://legacy:7800");
+    process.env.AGENT_HUB_URL = "http://env:7800/";
     expect(pluginBusUrl(dir)).toBe("http://env:7800");
   } finally {
-    if (saved === undefined) delete process.env.AGENT_BUS_URL;
-    else process.env.AGENT_BUS_URL = saved;
+    delete process.env.AGENT_HUB_URL;
+    delete process.env.AGENT_BUS_URL;
   }
   mkdirSync(path.join(dir, "real"));
   symlinkSync(path.join(dir, "real"), path.join(dir, "link"));

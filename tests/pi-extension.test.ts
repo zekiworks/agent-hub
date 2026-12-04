@@ -142,8 +142,8 @@ async function rawAgent(folder: string) {
 beforeEach(async () => {
   dataDir = mkdtempSync(path.join(tmpdir(), "mb-pi-test-"));
   bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"] });
-  process.env.AGENT_BUS_URL = bus.url;
-  process.env.AGENT_BUS_JOIN_FROM_TMP = "1"; // fake projects live under the temp dir
+  process.env.AGENT_HUB_URL = bus.url;
+  process.env.AGENT_HUB_JOIN_FROM_TMP = "1"; // fake projects live under the temp dir
   viewer = viewerSocket(bus);
   viewer.addEventListener("message", (e) => {
     const frame = JSON.parse(String(e.data)) as ViewerServerFrame;
@@ -166,9 +166,9 @@ afterEach(async () => {
   participants = [];
   participantWaiters = [];
   await bus.stop();
-  delete process.env.AGENT_BUS_URL;
-  delete process.env.AGENT_BUS_JOIN_FROM_TMP;
-  delete process.env.AGENT_BUS_JOIN_NONINTERACTIVE;
+  delete process.env.AGENT_HUB_URL;
+  delete process.env.AGENT_HUB_JOIN_FROM_TMP;
+  delete process.env.AGENT_HUB_JOIN_NONINTERACTIVE;
   rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -216,7 +216,7 @@ test("a delivery is seen when its header reaches the model", async () => {
   expect((await receipt(5000, "seen")).seenAt).toBeNumber();
 });
 
-test("non-interactive runs (print, json) do not join unless AGENT_BUS_JOIN_NONINTERACTIVE=1", async () => {
+test("non-interactive runs (print, json) do not join unless AGENT_HUB_JOIN_NONINTERACTIVE=1", async () => {
   const printed = new FakePi(path.join(dataDir, "projects", "gamma"), "print");
   sessions.push(printed);
   printed.start();
@@ -224,7 +224,7 @@ test("non-interactive runs (print, json) do not join unless AGENT_BUS_JOIN_NONIN
   await startSession("alpha"); // a later participants frame proves gamma never joined
   expect(participants.some((p) => p.id === "gamma")).toBe(false);
 
-  process.env.AGENT_BUS_JOIN_NONINTERACTIVE = "1";
+  process.env.AGENT_HUB_JOIN_NONINTERACTIVE = "1";
   const json = new FakePi(path.join(dataDir, "projects", "delta"), "json");
   sessions.push(json);
   json.start();
