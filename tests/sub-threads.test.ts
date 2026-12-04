@@ -1,0 +1,209 @@
+// Sub-threads (Ümit #23979, #23985): POST /api/messages/:seq/title with `sub` (and the tool's op=title sub=true) makes a
+// message inside a thread the start of a side topic; it and the replies under it belong to the sub-thread. One level.
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { Message, MessagesResponse, PostMessageResponse, ThreadsResponse } from "@agent-bus/protocol";
+import type { BusServerHandle } from "@agent-bus/server";
+import { BusConnection, type Delivery } from "../packages/client/src/connection";
+import { BusTool } from "../packages/client/src/tool";
+import { BusDatabase } from "../packages/server/src/db";
+import { getJson, postJson, startBus } from "./helpers";
+
+let dataDir = "";
+let bus: BusServerHandle;
+const closers: Array<() => void> = [];
+
+beforeEach(() => {
+  dataDir = mkdtempSync(path.join(tmpdir(), "mb-sub-threads-"));
+  bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol"] });
+});
+
+afterEach(async () => {
+  for (const close of closers.splice(0)) close();
+  await bus.stop();
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
+interface TestAgent {
+  id: string;
+  tool: BusTool;
+  next: () => Promise<Delivery>;
+}
+
+async function agent(name: string): Promise<TestAgent> {
+  const queue: Delivery[] = [];
+  let waiting: ((delivery: Delivery) => void) | undefined;
+  const joined = Promise.withResolvers<string>();
+  const conn = new BusConnection({
+    url: bus.url,
+    host: "h1",
+    harness: "omp",
+    path: `/tmp/sub-threads/${name}`,
+    onJoined: (id) => joined.resolve(id),
+    onDeliver: async (delivery) => {
+      if (waiting) {
+        const resolve = waiting;
+        waiting = undefined;
+        resolve(delivery);
+      } else queue.push(delivery);
+    },
+  });
+  conn.connect();
+  closers.push(() => conn.close());
+  const id = await joined.promise;
+  const next = (): Promise<Delivery> => {
+    const queued = queue.shift();
+    if (queued) return Promise.resolve(queued);
+    const { promise, resolve } = Promise.withResolvers<Delivery>();
+    waiting = resolve;
+    return promise;
+  };
+  return { id, tool: new BusTool(conn), next };
+}
+
+async function send(body: Record<string, unknown>): Promise<PostMessageResponse> {
+  const res = await postJson(bus, "/api/messages", body);
+  if (!res.ok) throw new Error(`POST /api/messages ${res.status}: ${await res.text()}`);
+  return (await res.json()) as PostMessageResponse;
+}
+
+const subTitle = (seq: number, from: string, title: string, sub: unknown = true): Promise<Response> =>
+  postJson(bus, `/api/messages/${seq}/title`, { from, title, sub });
+
+/** The bus's own database: which thread a message is in, as the Hub decides it. */
+function threadRootOf(seq: number): number | null {
+  const db = new BusDatabase(bus.dbPath, ["carol"]);
+  try {
+    return db.threadRootOf(seq);
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * carol's plan to alpha and beta, alpha's draft answering it, carol's reply to the draft: a thread rooted at the plan,
+ * untitled (alpha was asked to title it).
+ */
+async function thread(alpha: TestAgent, beta: TestAgent): Promise<{ plan: Message; draft: Message; reply: Message }> {
+  const plan = await send({ from: "carol", to: `@{${alpha.id},${beta.id}}`, text: "plan the release" });
+  await alpha.next();
+  await beta.next();
+  const draft = await send({ from: alpha.id, replyToSeq: plan.message.seq, text: "draft ready", wake: [] });
+  await beta.next();
+  const reply = await send({ from: "carol", replyToSeq: draft.message.seq, text: "ship it after review" });
+  expect((await alpha.next()).titleThread).toBe(plan.message.seq);
+  await beta.next();
+  return { plan: plan.message, draft: draft.message, reply: reply.message };
+}
+
+test("a message inside a thread starts a sub-thread: it and the replies under it leave the parent thread", async () => {
+  const alpha = await agent("alpha");
+  const beta = await agent("beta");
+  // A conversation under way (so each thread's first message wakes alike), then two threads built the same way: the
+  // second, left without a sub-thread, is the control for delivery and waking.
+  await send({ from: "carol", to: `@{${alpha.id},${beta.id}}`, text: "morning" });
+  await alpha.next();
+  await beta.next();
+  await send({ from: alpha.id, to: `@{${beta.id},carol}`, text: "morning", wake: [] });
+  await beta.next();
+  const { plan, draft, reply } = await thread(alpha, beta);
+  const control = await thread(alpha, beta);
+
+  const res = await subTitle(draft.seq, "carol", "Draft review");
+  expect(res.status).toBe(200);
+  const body: { message: Message } = await res.json();
+  expect(body.message).toMatchObject({ seq: draft.seq, threadTitle: "Draft review", threadParent: plan.seq });
+  // Pages and agents see the parent on the sub-thread's start.
+  const page = await getJson<MessagesResponse>(bus, `/api/conversations/${plan.conversationId}/messages`, "carol");
+  expect(page.messages.find((m) => m.seq === draft.seq)).toMatchObject({ threadTitle: "Draft review", threadParent: plan.seq });
+  expect(page.messages.find((m) => m.seq === plan.seq)?.threadParent).toBeUndefined();
+
+  // The Hub's thread of each message: the sub-thread's start for it and those under it, the parent's root for the rest.
+  expect(threadRootOf(reply.seq)).toBe(draft.seq);
+  expect(threadRootOf(draft.seq)).toBe(draft.seq);
+  expect(threadRootOf(plan.seq)).toBe(plan.seq);
+
+  // Delivery and waking as in the control thread: a person's reply on the parent wakes the same agents, and the woken
+  // agent is asked to title the (still untitled) parent thread.
+  const onParent = await send({ from: "carol", replyToSeq: plan.seq, text: `@${alpha.id} and the changelog?` });
+  const parentDeliveries = [await alpha.next(), await beta.next()];
+  const onControl = await send({ from: "carol", replyToSeq: control.plan.seq, text: `@${alpha.id} and the changelog?` });
+  const controlDeliveries = [await alpha.next(), await beta.next()];
+  expect(onParent.message.wake).toEqual(onControl.message.wake!);
+  expect(parentDeliveries.map((d) => d.wake)).toEqual(controlDeliveries.map((d) => d.wake));
+  expect(parentDeliveries[0]!.titleThread).toBe(plan.seq);
+  expect(controlDeliveries[0]!.titleThread).toBe(control.plan.seq);
+  expect(threadRootOf(onParent.message.seq)).toBe(plan.seq);
+
+  // Inside the sub-thread: the same agents are woken as in the control's chain; the sub-thread has its title, so
+  // nobody is asked for one.
+  const inner = await send({ from: "carol", replyToSeq: reply.seq, text: "and a second look" });
+  const innerDeliveries = [await alpha.next(), await beta.next()];
+  const controlInner = await send({ from: "carol", replyToSeq: control.reply.seq, text: "and a second look" });
+  const controlInnerDeliveries = [await alpha.next(), await beta.next()];
+  expect(inner.message.wake).toEqual(controlInner.message.wake!);
+  expect(innerDeliveries.map((d) => d.wake)).toEqual(controlInnerDeliveries.map((d) => d.wake));
+  expect(innerDeliveries.map((d) => d.titleThread)).toEqual([undefined, undefined]);
+  expect(threadRootOf(inner.message.seq)).toBe(draft.seq);
+
+  // Threads… lists the sub-thread with its parent; the parent counts the sub-thread's start, not the messages under it,
+  // and a message that goes on the parent answers its newest own message.
+  expect((await postJson(bus, `/api/messages/${plan.seq}/title`, { from: "carol", title: "Release" })).status).toBe(200);
+  const { threads } = await getJson<ThreadsResponse>(bus, `/api/conversations/${plan.conversationId}/threads`, "carol");
+  expect(threads.map((t) => ({ seq: t.seq, title: t.title, replies: t.replies, lastSeq: t.lastSeq, parent: t.parent }))).toEqual([
+    { seq: draft.seq, title: "Draft review", replies: 2, lastSeq: inner.message.seq, parent: plan.seq },
+    { seq: plan.seq, title: "Release", replies: 2, lastSeq: onParent.message.seq, parent: undefined },
+  ]);
+
+  // Renaming the sub-thread (from any message in it, without `sub`) keeps it a sub-thread.
+  const renamed = await postJson(bus, `/api/messages/${inner.message.seq}/title`, { from: "carol", title: "Draft: second look" });
+  const renamedBody: { message: Message } = await renamed.json();
+  expect(renamedBody.message).toMatchObject({ seq: draft.seq, threadTitle: "Draft: second look", threadParent: plan.seq });
+});
+
+test("a sub-thread starts only inside a thread, not at its first message, not inside a sub-thread", async () => {
+  const alpha = await agent("alpha");
+  const beta = await agent("beta");
+  const { plan, draft, reply } = await thread(alpha, beta);
+  const lone = await send({ from: "carol", to: `@${alpha.id}`, text: "a message in no thread" });
+  await alpha.next();
+
+  const refused = async (seq: number, why: string, sub: unknown = true): Promise<void> => {
+    const res = await subTitle(seq, "carol", "Side topic", sub);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain(why);
+  };
+  await refused(lone.message.seq, "is not inside a thread");
+  await refused(plan.seq, "is a thread's first message");
+  await refused(draft.seq, "sub must be true or false", "yes");
+  expect((await subTitle(draft.seq, "carol", "Draft review")).status).toBe(200);
+  await refused(draft.seq, "starts a sub-thread already");
+  await refused(reply.seq, `is inside sub-thread #${draft.seq}`);
+  // None of the refusals titled anything.
+  const page = await getJson<MessagesResponse>(bus, `/api/conversations/${plan.conversationId}/messages`, "carol");
+  expect(page.messages.filter((m) => m.threadTitle).map((m) => [m.seq, m.threadTitle, m.threadParent])).toEqual([[draft.seq, "Draft review", plan.seq]]);
+});
+
+test("an agent starts and renames a sub-thread with op=title sub=true", async () => {
+  const alpha = await agent("alpha");
+  const beta = await agent("beta");
+  const { plan, draft, reply } = await thread(alpha, beta);
+
+  expect(await alpha.tool.run({ op: "title", message_id: reply.seq, value: " Review checklist ", sub: true }, "/tmp")).toBe(
+    `Sub-thread #${reply.seq} of thread #${plan.seq} started, titled "Review checklist". (you are @${alpha.id})`
+  );
+  await expect(alpha.tool.run({ op: "title", message_id: plan.seq, value: "Nope", sub: true }, "/tmp")).rejects.toThrow("is a thread's first message");
+  // The draft is above the sub-thread (it answers the draft): starting one there would put a sub-thread in a sub-thread.
+  await expect(alpha.tool.run({ op: "title", message_id: draft.seq, value: "Nope", sub: true }, "/tmp")).rejects.toThrow(
+    `Sub-thread #${reply.seq} starts below #${draft.seq}`
+  );
+  // Without sub, a message of the sub-thread titles the sub-thread.
+  const under = await send({ from: alpha.id, replyToSeq: reply.seq, text: "checklist below", wake: [] });
+  await beta.next();
+  expect(await alpha.tool.run({ op: "title", message_id: under.message.seq, value: "Review checklist v2" }, "/tmp")).toBe(
+    `Thread #${reply.seq} titled "Review checklist v2". (you are @${alpha.id})`
+  );
+  expect(threadRootOf(under.message.seq)).toBe(reply.seq);
+});

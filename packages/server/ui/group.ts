@@ -83,7 +83,39 @@ function showAddress(): void {
 }
 dom.roomName.addEventListener("input", showAddress);
 
-/** Makes the room: its first message to "#address" creates it; then its name, members, parent, and private. */
+/**
+ * Makes a room named `title` (Ümit, 16 Nov): its first message `text` (with `fileIds`) to "#address" creates it; then its
+ * name, members, `parent` project (an id, or "" for none), and private. Returns its id; throws with what went wrong.
+ * Also New thread's "A sub-group" (threadlist.ts; Ümit #23986).
+ */
+export async function createRoom(title: string, text: string, members: readonly string[], parent: string, fileIds: readonly string[] = []): Promise<string> {
+  const candidates = addressesFor(title);
+  if (candidates.length === 0) throw new Error("The name needs at least one letter (a–z), for its address.");
+  // A name someone else keeps private is refused by the bus (403/409): the next free form is tried.
+  let res: PostMessageResponse | undefined;
+  let lastError: unknown;
+  for (const address of candidates) {
+    try {
+      res = await postJson<PostMessageResponse>("/api/messages", { from: state.me, to: `#${address}`, text, ...(fileIds.length > 0 ? { fileIds } : {}) });
+      break;
+    } catch (error) {
+      lastError = error;
+      // The bus's answers when the address is someone else's: a private room or project, the other kind, an agent's name.
+      if (!/is not open|is a project|is a room|'s name; only/.test(errorText(error))) throw error;
+    }
+  }
+  if (!res) throw lastError;
+  const id = res.conversation.id;
+  const action = (what: string, body: Record<string, unknown>) =>
+    postJson<ConversationResponse>(`/api/conversations/${encodeURIComponent(id)}/${what}`, { from: state.me, ...body });
+  // Name and privacy first, so agents added next get the room's first message with its name (codex-ui #10727).
+  await action("project", { visibility: "private", title });
+  if (members.length > 0) await action("members", { ids: members });
+  if (parent) await action("parent", { parent });
+  return id;
+}
+
+/** New room's Open room: the room from the dialog's fields. */
 async function openRoom(picked: string[]): Promise<void> {
   const title = dom.roomName.value.replace(/\s+/g, " ").trim().replace(/^#/, "");
   const text = dom.roomFirst.value.trim();
@@ -92,31 +124,10 @@ async function openRoom(picked: string[]): Promise<void> {
     dom.groupError.hidden = false;
   };
   if (!title) return fail("Give the room a name.");
-  const candidates = addressesFor(title);
-  if (candidates.length === 0) return fail("The name needs at least one letter (a–z), for its address.");
+  if (addressesFor(title).length === 0) return fail("The name needs at least one letter (a–z), for its address.");
   if (!text) return fail("Write a first message: what is this room for?");
   try {
-    // A name someone else keeps private is refused by the bus (403/409): the next free form is tried.
-    let res: PostMessageResponse | undefined;
-    let lastError: unknown;
-    for (const address of candidates) {
-      try {
-        res = await postJson<PostMessageResponse>("/api/messages", { from: state.me, to: `#${address}`, text });
-        break;
-      } catch (error) {
-        lastError = error;
-        // The bus's answers when the address is someone else's: a private room or project, the other kind, an agent's name.
-        if (!/is not open|is a project|is a room|'s name; only/.test(errorText(error))) throw error;
-      }
-    }
-    if (!res) throw lastError;
-    const id = res.conversation.id;
-    const action = (what: string, body: Record<string, unknown>) =>
-      postJson<ConversationResponse>(`/api/conversations/${encodeURIComponent(id)}/${what}`, { from: state.me, ...body });
-    // Name and privacy first, so agents added next get the room's first message with its name (codex-ui #10727).
-    await action("project", { visibility: "private", title });
-    if (picked.length > 0) await action("members", { ids: picked });
-    if (dom.roomParent.value) await action("parent", { parent: dom.roomParent.value });
+    const id = await createRoom(title, text, picked, dom.roomParent.value);
     dom.groupDialog.close();
     navigate({ kind: "conversation", id });
   } catch (error) {

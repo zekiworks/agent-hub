@@ -3,6 +3,7 @@
 // opens the chain in the main pane, under a breadcrumb back to the room (#/c/<room>/t/<root>). Off by default, per
 // browser. Built from the messages the page has loaded: a reply whose message is older than those is its own root.
 import type { Message } from "@agent-bus/protocol";
+import { threadHash } from "./routing";
 import { state } from "./state";
 
 const THREADS_KEY = "agent-bus.threads";
@@ -34,17 +35,22 @@ export function openThread(): number | undefined {
 }
 
 export interface Threads {
-  /** Each message's root (itself when it answers nothing loaded). */
+  /** Each message's root (itself when it answers nothing loaded); in a sub-thread, its start (the start's own too). */
   rootOf: Map<number, number>;
-  /** Each root's replies, oldest first. */
+  /** Each root's replies, oldest first. A thread's own: a sub-thread's start is one, the messages under it are not. */
   replies: Map<number, Message[]>;
+  /** Each sub-thread's start → its parent thread's root (Ümit #23979); the start is listed in the parent thread. */
+  parentOf: Map<number, number>;
+  /** Each thread's (and sub-thread's) newest message, its sub-threads' included: where it sits among the others. */
+  latest: Map<number, Message>;
 }
 
 /**
  * Reply chains of the loaded messages. A chain folds into a thread only once a person has replied in it (Can #14532:
  * the decision is the person's): an agent answering me stays in the room, where I see it; my reply to that answer
  * moves the whole chain into its own thread. A person titling the chain decides too: a titled first message is a
- * thread from the start (Ümit #19573, "New thread…"), so agents' answers to it go into it.
+ * thread from the start (Ümit #19573, "New thread…"), so agents' answers to it go into it. Inside a thread, a titled
+ * message with a parent (Message.threadParent; Ümit #23979) starts a sub-thread: it and the replies under it.
  */
 export function threadsOf(messages: readonly Message[]): Threads {
   const loaded = new Set(messages.map((m) => m.seq));
@@ -60,32 +66,64 @@ export function threadsOf(messages: readonly Message[]): Threads {
     if (root !== m.seq) (replies.get(root) ?? replies.set(root, []).get(root)!).push(m);
   }
   for (const [root, chain] of replies) {
-    if (titled.has(root) || chain.some((m) => m.fromKind === "human")) continue;
+    if (titled.has(root) || chain.some((m) => m.fromKind === "human" || m.threadParent !== undefined)) continue;
     replies.delete(root);
     for (const m of chain) rootOf.set(m.seq, m.seq);
   }
-  return { rootOf, replies };
+  const parentOf = new Map<number, number>();
+  const latest = new Map<number, Message>();
+  const subReplies = new Map<number, Message[]>();
+  for (const [root, chain] of replies) {
+    latest.set(root, chain.at(-1)!);
+    if (!chain.some((m) => m.threadParent !== undefined)) continue;
+    const own: Message[] = [];
+    for (const m of chain) {
+      const up = parent.get(m.seq);
+      const sub = m.threadParent !== undefined && m.threadTitle ? m.seq : up === undefined ? undefined : rootOf.get(up);
+      if (sub === undefined || sub === root) {
+        own.push(m);
+        continue;
+      }
+      rootOf.set(m.seq, sub);
+      if (sub === m.seq) {
+        parentOf.set(sub, root);
+        own.push(m);
+      } else {
+        (subReplies.get(sub) ?? subReplies.set(sub, []).get(sub)!).push(m);
+        latest.set(sub, m);
+      }
+    }
+    replies.set(root, own);
+  }
+  for (const [sub, chain] of subReplies) replies.set(sub, chain);
+  return { rootOf, replies, parentOf, latest };
 }
 
 /**
- * What the main pane lists: the room's messages (threads folded into their roots), or one thread. In the room a
- * thread sits where its newest reply is (Ümit #18011: replies into an older thread seemed to vanish, its bar far up),
- * so the bottom of the room is always the newest activity.
+ * What the main pane lists: the room's messages (threads folded into their roots), or one thread (its sub-threads
+ * folded into their starts). A thread sits where its newest reply is (Ümit #18011: replies into an older thread seemed
+ * to vanish, its bar far up), so the bottom is always the newest activity; in a thread its sub-threads do the same.
  */
 export function displayed(messages: readonly Message[]): { shown: readonly Message[]; threads?: Threads } {
   if (!threadsOn()) return { shown: messages };
   const threads = threadsOf(messages);
   const open = state.thread;
-  if (open !== undefined && threads.rootOf.get(open) === open) {
-    return { shown: messages.filter((m) => threads.rootOf.get(m.seq) === open), threads };
-  }
-  const lastSeq = (m: Message) => threads.replies.get(m.seq)?.at(-1)?.seq ?? m.seq;
-  return { shown: messages.filter((m) => threads.rootOf.get(m.seq) === m.seq).sort((a, b) => lastSeq(a) - lastSeq(b)), threads };
+  const lastSeq = (m: Message) => (m.seq === open ? m.seq : (threads.latest.get(m.seq)?.seq ?? m.seq));
+  const inOpen =
+    open !== undefined && threads.rootOf.get(open) === open
+      ? (m: Message) => threads.rootOf.get(m.seq) === open || threads.parentOf.get(m.seq) === open
+      : (m: Message) => threads.rootOf.get(m.seq) === m.seq && !threads.parentOf.has(m.seq);
+  return { shown: messages.filter(inOpen).sort((a, b) => lastSeq(a) - lastSeq(b)), threads };
 }
 
-/** When a message shown in the room was last active: its newest reply's time for a thread, else its own. */
+/** Whether `message`, as listed, stands for a thread folded under it: a thread in the room, a sub-thread in its thread. */
+export function foldsThread(message: Message, threads: Threads | undefined): boolean {
+  return !!threads && message.seq !== openThread() && threads.latest.has(message.seq);
+}
+
+/** When a message listed was last active: for a thread folded under it, its newest reply's time; else its own. */
 export function activeAt(message: Message, threads: Threads | undefined): number {
-  return threads?.replies.get(message.seq)?.at(-1)?.createdAt ?? message.createdAt;
+  return (foldsThread(message, threads) ? threads?.latest.get(message.seq)?.createdAt : undefined) ?? message.createdAt;
 }
 
 function readMarks(): Record<string, Record<string, number>> {
@@ -125,26 +163,32 @@ export function markAnsweredRead(conversationId: string, message: Message): void
   markThreadRead(conversationId, root, message.seq);
 }
 
-/** The message a new one in the open thread answers: the thread's newest (so the chain goes on). */
+/**
+ * The message a new one in the open thread answers: the thread's newest (so the chain goes on), not a sub-thread's
+ * start (that would put it in the sub-thread).
+ */
 export function threadTail(conversationId: string): Message | undefined {
   const root = openThread();
   const messages = state.caches.get(conversationId)?.messages;
   if (root === undefined || !messages) return undefined;
   const threads = threadsOf(messages);
   if (threads.rootOf.get(root) !== root) return undefined;
-  return threads.replies.get(root)?.at(-1) ?? messages.find((m) => m.seq === root);
+  return threads.replies.get(root)?.findLast((m) => !threads.parentOf.has(m.seq)) ?? messages.find((m) => m.seq === root);
 }
 
-// Esc in an open thread goes back to the room, unless it is closing something else first (a reply, a recording, a menu,
-// a dialog): capture, so it sees the state before those handlers change it.
+// Esc in an open thread goes back to the room (from a sub-thread, to its thread), unless it is closing something else
+// first (a reply, a recording, a menu, a dialog): capture, so it sees the state before those handlers change it.
 document.addEventListener(
   "keydown",
   (event) => {
-    if (event.key !== "Escape" || event.defaultPrevented || openThread() === undefined) return;
+    const open = openThread();
+    if (event.key !== "Escape" || event.defaultPrevented || open === undefined) return;
     if (state.replyTo || state.itemReply || state.voiceLatched || state.mention.open || document.querySelector("dialog[open]")) return;
     if (state.view.kind !== "conversation") return;
     event.preventDefault();
-    location.hash = `#/c/${encodeURIComponent(state.view.id)}`;
+    const messages = state.caches.get(state.view.id)?.messages;
+    const parent = messages ? threadsOf(messages).parentOf.get(open) : undefined;
+    location.hash = parent === undefined ? `#/c/${encodeURIComponent(state.view.id)}` : threadHash(state.view.id, parent);
   },
   { capture: true }
 );

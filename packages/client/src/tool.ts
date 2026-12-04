@@ -80,6 +80,7 @@ export interface MessageBusToolParams {
   ops?: ChecklistOp[];
   tick?: string[];
   untick?: string[];
+  sub?: boolean;
 }
 
 /** One field of the objects in an "object[]" parameter (the checklist's `ops`). */
@@ -94,7 +95,7 @@ export interface ToolField {
 /** One tool parameter, for building a harness's schema (zod for omp, JSON schema for MCP). Only `op` is required. */
 export interface ToolParam {
   name: keyof MessageBusToolParams;
-  type: "string" | "number" | "string[]" | "object[]";
+  type: "string" | "number" | "boolean" | "string[]" | "object[]";
   enum?: readonly string[];
   /** "object[]": the fields of each object. */
   fields?: readonly ToolField[];
@@ -120,6 +121,7 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
   { name: "files", type: "string[]", description: "file paths, relative to the project folder or absolute (optional for reply and write)" },
   { name: "key", type: "string", description: "setting name (set)" },
   { name: "value", type: "string", description: "setting value (set); the thread's title (title)" },
+  { name: "sub", type: "boolean", description: "title: true makes `message_id`, a message inside a thread, the start of a sub-thread named `value`" },
   { name: "query", type: "string", description: "text to find, case-insensitive (search)" },
   { name: "sender", type: "string", description: "only messages from this id (search)" },
   { name: "since", type: "number", description: "only messages after this #number (inbox)" },
@@ -261,7 +263,9 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "conversation as a reply to the task and wakes who assigned it. " +
     "Threads: a delivery saying its thread has no title yet asks you to name it: op=title with `message_id` (the " +
     "thread's first message, or any in it) and `value` (3-6 words, one line, at most 80 characters); the website shows " +
-    "it on the thread. " +
+    "it on the thread. With sub=true, op=title makes `message_id` (a message inside a thread, not its first, not in a " +
+    "sub-thread) the start of a sub-thread named `value`: it and the replies under it leave the thread for a side topic " +
+    "of their own; `message_id` in a sub-thread then titles the sub-thread. " +
     "Handoff: woken for a message that is for another agent of the conversation rather than you? op=handoff with " +
     "`message_id` and `wake` (their ids) passes it on without writing anything: they get it as a delivery that starts " +
     "their turn, the conversation shows no reply, and you leave it to them (do not answer it as well). Only for a " +
@@ -806,8 +810,13 @@ export class BusTool {
       }
       case "title": {
         if (params.message_id === undefined || !params.value?.trim()) throw new Error("title needs `message_id` (a message of the thread) and `value` (the title).");
-        const { message } = await conn.titleThread(params.message_id, params.value);
-        return result(`Thread #${message.seq} titled "${message.threadTitle ?? params.value.trim()}".`);
+        const { message } = await conn.titleThread(params.message_id, params.value, params.sub === true);
+        const title = message.threadTitle ?? params.value.trim();
+        return result(
+          message.threadParent !== undefined && params.sub
+            ? `Sub-thread #${message.seq} of thread #${message.threadParent} started, titled "${title}".`
+            : `Thread #${message.seq} titled "${title}".`
+        );
       }
       case "handoff": {
         if (params.message_id === undefined || !params.wake?.length) throw new Error("handoff needs `message_id` (the message that woke you) and `wake` (the agents to pass it on to).");
