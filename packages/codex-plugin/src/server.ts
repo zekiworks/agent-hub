@@ -1,6 +1,7 @@
 // The plugin's MCP server: Codex starts one per task (and more for tool discovery). It serves the `message-bus` tool
-// and the hook tool the plugin's lifecycle hooks call; the task joins the bus on its first hook or bus tool call. On
-// macOS a reopened chat's calls go to its presence worker (reopen.ts) instead.
+// and the hook tool the plugin's lifecycle hooks call. In a project folder the first copy joins the bus at once
+// (startup.ts); another joins on its first hook or bus tool call. On macOS a reopened chat's calls go to its presence
+// worker (reopen.ts) instead.
 import * as os from "node:os";
 import * as path from "node:path";
 import { McpToolServer, serveStdio, textResult, writeStdout, type McpTool, type McpToolResult } from "../../client/src/mcp";
@@ -9,6 +10,7 @@ import { isScratchFolder, TOOL_NAME, toolDescription, toolInputSchema, type Mess
 import { runTaskTool, TASK_TOOL_DESCRIPTION, TASK_TOOL_NAME, taskToolInputSchema, type TaskToolParams } from "../../client/src/task-tool";
 import { Reopen, worker } from "./reopen";
 import { CodexSession, HOOK_EVENTS, HOOK_TOOL, type HookEvent, type HookInput } from "./session";
+import { joinsAtStartup, lastThread, releaseJoinLock, rememberThread, takeJoinLock, threadOpen } from "./startup";
 
 const log = pluginLog(path.join(os.homedir(), ".agent-bus", "codex", "server.log"));
 
@@ -81,22 +83,71 @@ export class McpServer extends McpToolServer {
   }
 }
 
+export interface AdapterOptions {
+  folder: string;
+  url: string;
+  /** Where the folder's startup lock and last chat are kept. */
+  dir: string;
+  write: (line: string) => void;
+  log: (line: string) => void;
+  /** Tests: instead of `codex queue` and the writer lock check. */
+  wake?: (id: string) => Promise<void>;
+  threadOpen?: (id: string) => Promise<boolean>;
+}
+
+/** The MCP server for a task started in `folder`, joined at once when it is the folder's first copy. */
+export function startAdapter(opts: AdapterOptions): { mcp: McpServer; stop(): void } {
+  const { folder, url, dir, log } = opts;
+  const offBus = isScratchFolder(folder) ? "started in the temp directory" : undefined;
+  const join = (provisional?: string): CodexSession =>
+    new CodexSession(folder, url, log, opts.wake, {
+      provisional,
+      threadOpen: opts.threadOpen ?? threadOpen,
+      onBind: (id) => {
+        try {
+          rememberThread(dir, folder, id);
+        } catch (err) {
+          log(`could not save the folder's last chat: ${err}`);
+        }
+      },
+    });
+  const mcp = new McpServer(opts.write, () => join(), offBus ? undefined : new Reopen(folder, url, log));
+  mcp.offBus = offBus;
+  let early = false;
+  try {
+    early = !offBus && joinsAtStartup(folder) && takeJoinLock(dir, folder);
+  } catch (err) {
+    log(`startup lock: ${err}`);
+  }
+  if (early) {
+    const last = lastThread(dir, folder);
+    log(`joining at startup: ${folder}${last ? ` (the folder's last chat: ${last})` : ""}`);
+    mcp.session = join(last);
+  }
+  return {
+    mcp,
+    stop: () => {
+      mcp.session?.close();
+      if (early) releaseJoinLock(dir, folder);
+    },
+  };
+}
+
 export function main(): void {
   if (process.argv[2] === "--presence-worker") {
     void worker(process.argv[3] ?? "", log).catch((err) => log(`presence worker: ${err}`));
     return;
   }
   const folder = realFolder(process.cwd());
-  const offBus = isScratchFolder(folder) ? "started in the temp directory" : undefined;
-  const url = pluginBusUrl(process.env.PLUGIN_ROOT || process.env.CODEX_PLUGIN_ROOT);
-  const mcp = new McpServer(
-    writeStdout,
-    () => new CodexSession(folder, url, log),
-    offBus ? undefined : new Reopen(folder, url, log)
-  );
-  mcp.offBus = offBus;
+  const { mcp, stop } = startAdapter({
+    folder,
+    url: pluginBusUrl(process.env.PLUGIN_ROOT || process.env.CODEX_PLUGIN_ROOT),
+    dir: path.join(os.homedir(), ".agent-bus", "codex", "folders"),
+    write: writeStdout,
+    log,
+  });
   const shutdown = (): void => {
-    mcp.session?.close();
+    stop();
     setTimeout(() => process.exit(0), 150);
   };
   serveStdio(mcp, shutdown);

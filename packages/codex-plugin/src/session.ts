@@ -32,6 +32,16 @@ export interface HookInput {
   agent_id?: string;
 }
 
+/** For a session that joins before its first hook (startup.ts). */
+export interface SessionOptions {
+  /** The folder's last chat: woken, while Codex has it open, until a hook names this task's own chat. */
+  provisional?: string;
+  /** Whether Codex has chat `id` loaded now. */
+  threadOpen?: (id: string) => Promise<boolean>;
+  /** A hook bound this task to chat `id`. */
+  onBind?: (id: string) => void;
+}
+
 export class CodexSession {
   readonly conn: BusConnection;
   readonly tool: BusTool;
@@ -44,6 +54,8 @@ export class CodexSession {
   private readonly restored = new Set<number>();
   private startupWait?: Promise<void>;
   private threadId?: string;
+  /** `threadId` is the folder's last chat, not yet named by a hook. */
+  private provisional = false;
   private wakeTimer?: ReturnType<typeof setTimeout>;
   private wakePending = false;
   private closed = false;
@@ -53,8 +65,13 @@ export class CodexSession {
     readonly folder: string,
     busUrl: string,
     private readonly log: (line: string) => void = () => {},
-    private readonly wake: (threadId: string) => Promise<void> = queueWake
+    private readonly wake: (threadId: string) => Promise<void> = queueWake,
+    private readonly options: SessionOptions = {}
   ) {
+    if (options.provisional && isThreadId(options.provisional)) {
+      this.threadId = options.provisional;
+      this.provisional = true;
+    }
     this.status = new StatusTracker(log);
     this.conn = new BusConnection({
       url: busUrl,
@@ -138,16 +155,36 @@ export class CodexSession {
   private scheduleWake(): void {
     const id = this.threadId;
     if (!id || this.closed || this.status.busy || this.wakePending || this.wakeTimer) return;
+    const provisional = this.provisional;
     // Coalesce a burst and allow a racing user prompt to consume the delivery first.
     this.wakeTimer = setTimeout(() => {
       this.wakeTimer = undefined;
       if (this.status.busy || !this.held.hasWake()) return;
       this.wakePending = true;
-      void this.wake(id).catch((err) => {
+      void this.wakeThread(id, provisional).catch((err) => {
         this.wakePending = false;
+        if (provisional && this.provisional && this.threadId === id) {
+          // Never resume or start a chat: wait for a hook to name this task's own.
+          this.threadId = undefined;
+          this.provisional = false;
+          this.log(`no wake for the folder's last chat ${id} (${err.message ?? err}); messages wait for this task's first hook`);
+          return;
+        }
         this.log(`could not queue idle wake for ${id}; messages remain queued: ${err.message ?? err}`);
       });
     }, WAKE_DELAY_MS);
+  }
+
+  /** Wakes chat `id`; the folder's last chat only while Codex has it open (`codex queue` also queues into a closed one). */
+  private async wakeThread(id: string, provisional: boolean): Promise<void> {
+    if (provisional) {
+      if (!(await (this.options.threadOpen?.(id) ?? false))) throw new Error("not open in Codex");
+      if (this.threadId !== id) {
+        this.wakePending = false; // A hook named this task's chat meanwhile and hands the messages over.
+        return;
+      }
+    }
+    await this.wake(id);
   }
 
   private receipt(receipt: ReceiptEvent): void {
@@ -155,10 +192,18 @@ export class CodexSession {
     if (text) this.held.push({ text, wake: false });
   }
 
-  /** Binds this session to Codex task `id` (once; another id is refused) and follows its transcript. */
+  /**
+   * Binds this session to Codex task `id` and follows its transcript: once, except that a hook's id replaces the
+   * folder's last chat this session started with. Another id is refused.
+   */
   bindTask(id: string, transcript: unknown): boolean {
-    if (!isThreadId(id) || (this.threadId && this.threadId !== id)) return false;
-    this.threadId = id;
+    if (!isThreadId(id) || (this.threadId && !this.provisional && this.threadId !== id)) return false;
+    if (this.threadId !== id || this.provisional) {
+      if (this.provisional && this.threadId !== id) this.log(`chat ${id} replaces the folder's last chat ${this.threadId}`);
+      this.threadId = id;
+      this.provisional = false;
+      this.options.onBind?.(id);
+    }
     this.live.bind(id, transcript);
     return true;
   }

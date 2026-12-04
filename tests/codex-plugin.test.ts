@@ -1,17 +1,21 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Message, Participant, PostMessageResponse, ViewerServerFrame } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { Reopen } from "../packages/codex-plugin/src/reopen";
-import { McpServer } from "../packages/codex-plugin/src/server";
+import { McpServer, startAdapter, type AdapterOptions } from "../packages/codex-plugin/src/server";
 import { CodexSession, HOOK_TOOL, type HookInput } from "../packages/codex-plugin/src/session";
+import { lastThread } from "../packages/codex-plugin/src/startup";
 import { getJson, postJson, startBus, viewerSocket } from "./helpers";
 
 let dataDir = "";
 let bus: BusServerHandle;
 let session: CodexSession | undefined;
+/** Adapters (`startAdapter`) a test started, stopped after it. */
+const adapters: Array<{ stop(): void }> = [];
+const savedEnv = { CODEX_HOME: process.env.CODEX_HOME, AGENT_BUS_JOIN_FROM_TMP: process.env.AGENT_BUS_JOIN_FROM_TMP };
 
 async function until<T>(check: () => T | Promise<T>, ms = 4000): Promise<NonNullable<T>> {
   const deadline = Date.now() + ms;
@@ -56,6 +60,11 @@ beforeEach(() => {
 afterEach(async () => {
   session?.close();
   session = undefined;
+  for (const adapter of adapters.splice(0)) adapter.stop();
+  for (const [name, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
   await bus.stop();
   rmSync(dataDir, { recursive: true, force: true });
 });
@@ -280,5 +289,142 @@ test("a finished helper cannot take an unnumbered DM from its idle user chat", a
     for (const receiver of receivers) receiver.close();
     if (oldHome === undefined) delete process.env.CODEX_HOME;
     else process.env.CODEX_HOME = oldHome;
+  }
+});
+
+/** An MCP answer to a tools/call, as far as these tests read it. */
+interface ToolAnswer {
+  id: number;
+  result: { structuredContent?: { hookSpecificOutput?: { additionalContext?: string } } };
+}
+
+/** An adapter as Codex starts it in project folder `name`, with its startup state under the test's data folder. */
+function adapter(name: string, extra: Partial<AdapterOptions> = {}) {
+  const answers: ToolAnswer[] = [];
+  const started = startAdapter({
+    folder: folder(name),
+    url: bus.url,
+    dir: path.join(dataDir, "hub"),
+    write: (line) => answers.push(JSON.parse(line)),
+    log: () => {},
+    ...extra,
+  });
+  adapters.push(started);
+  let calls = 0;
+  const call = async (tool: string, args: object) => {
+    const id = ++calls;
+    started.mcp.handleLine(JSON.stringify({ id, method: "tools/call", params: { name: tool, arguments: args } }));
+    return (await until(() => answers.find((answer) => answer.id === id))).result;
+  };
+  return { ...started, call };
+}
+
+// Codex fires hooks only when a turn starts; on macOS the presence worker reopens a chat instead.
+const startupJoin = test.skipIf(process.platform === "darwin");
+
+startupJoin("the first adapter in a project folder joins before any hook; a second copy there waits for its own", async () => {
+  process.env.AGENT_BUS_JOIN_FROM_TMP = "1";
+  const first = adapter("alpha");
+  const second = adapter("alpha");
+  expect(first.mcp.session).toBeDefined();
+  expect(second.mcp.session).toBeUndefined();
+  await until(async () => (await participant("alpha"))?.online);
+  expect((await participant("alpha"))?.connections).toBe(1);
+});
+
+startupJoin("adapters in the temp folder and in Codex's own folder (tool discovery) stay offline", async () => {
+  const scratch = adapter("scratch"); // The test folders are in the temp folder.
+  expect(scratch.mcp.offBus).toBe("started in the temp directory");
+  expect(scratch.mcp.session).toBeUndefined();
+  process.env.AGENT_BUS_JOIN_FROM_TMP = "1";
+  process.env.CODEX_HOME = folder("codex-home");
+  const discovery = adapter("codex-home");
+  expect(discovery.mcp.offBus).toBeUndefined();
+  expect(discovery.mcp.session).toBeUndefined();
+  expect(await participant("scratch")).toBeUndefined();
+  expect(await participant("codex-home")).toBeUndefined();
+});
+
+startupJoin("a dead copy's startup lock is taken over", async () => {
+  process.env.AGENT_BUS_JOIN_FROM_TMP = "1";
+  const dir = path.join(dataDir, "hub");
+  const killed = adapter("alpha");
+  await until(async () => (await participant("alpha"))?.online);
+  // Killed: its connection ends and its lock stays behind, naming a process that no longer runs.
+  killed.mcp.session!.close();
+  killed.mcp.session = undefined;
+  const lock = path.join(dir, readdirSync(dir).find((name) => name.endsWith(".lock"))!);
+  writeFileSync(lock, "2147483646");
+  await until(async () => !(await participant("alpha"))?.online);
+  const next = adapter("alpha");
+  expect(next.mcp.session).toBeDefined();
+  expect(readFileSync(lock, "utf8")).toBe(String(process.pid));
+  await until(async () => (await participant("alpha"))?.online);
+});
+
+startupJoin("after a restart the folder's last chat is woken until the first hook names the task's own chat", async () => {
+  process.env.AGENT_BUS_JOIN_FROM_TMP = "1";
+  process.env.CODEX_HOME = dataDir;
+  const sessions = path.join(dataDir, "sessions");
+  mkdirSync(sessions);
+  const project = folder("alpha");
+  function thread() {
+    const id = crypto.randomUUID();
+    const transcript = path.join(sessions, `rollout-test-${id}.jsonl`);
+    writeFileSync(transcript, JSON.stringify({ type: "session_meta", payload: { id, cwd: project, source: "cli" } }) + "\n");
+    return { session_id: id, transcript_path: transcript };
+  }
+  const wakes: string[] = [];
+  const options = { wake: async (id: string) => void wakes.push(id), threadOpen: async () => true };
+  const before = adapter("alpha", options);
+  const last = thread();
+  await before.call(HOOK_TOOL, { event: "SessionStart", source: "startup", ...last });
+  before.stop();
+  await until(async () => !(await participant("alpha"))?.online);
+
+  const restarted = adapter("alpha", options);
+  await until(async () => (await participant("alpha"))?.online);
+  await post({ from: "carol", to: "@alpha", text: "for the reopened chat" });
+  await until(() => wakes.length > 0);
+  expect(wakes).toEqual([last.session_id]);
+  const own = thread();
+  const answer = await restarted.call(HOOK_TOOL, { event: "UserPromptSubmit", ...own });
+  expect(answer.structuredContent?.hookSpecificOutput?.additionalContext).toContain("for the reopened chat");
+  await restarted.call(HOOK_TOOL, { event: "Stop", ...own });
+  expect(lastThread(path.join(dataDir, "hub"), project)).toBe(own.session_id);
+  await post({ from: "carol", to: "@alpha", text: "next" });
+  await until(() => wakes.length > 1);
+  expect(wakes).toEqual([last.session_id, own.session_id]);
+});
+
+test("the folder's last chat is dropped when its wake fails or Codex has it closed; the first hook still gets the messages", async () => {
+  const last = "00000000-1111-2222-3333-444444444444";
+  const tried: string[] = [];
+  session = new CodexSession(folder("alpha"), bus.url, () => {}, async (id) => {
+    tried.push(id);
+    throw new Error("codex queue failed");
+  }, { provisional: last, threadOpen: async () => true });
+  const closed = new CodexSession(folder("beta"), bus.url, () => {}, async (id) => void tried.push(id), {
+    provisional: last,
+    threadOpen: async () => false,
+  });
+  try {
+    await until(async () => (await participant("alpha"))?.online && (await participant("beta"))?.online);
+    await Promise.all([session.waitForStartup(), closed.waitForStartup()]);
+    await post({ from: "carol", to: "@alpha", text: "one" });
+    await until(() => tried.length > 0);
+    const { message: second } = await post({ from: "carol", to: "@alpha", text: "two" });
+    const { message: toClosed } = await post({ from: "carol", to: "@beta", text: "three" });
+    await until(() => deliveredTo(second.seq));
+    await until(async () => (await message(toClosed.seq)).receipts.find((r) => r.to === "beta")?.deliveredAt);
+    await Bun.sleep(300); // A wake would follow a delivery within its 150 ms coalescing delay.
+    expect(tried).toEqual([last]);
+    const own = "00000000-1111-2222-3333-555555555555";
+    const answer = JSON.stringify(session.hook("UserPromptSubmit", { session_id: own }));
+    expect(answer).toContain("one");
+    expect(answer).toContain("two");
+    expect(JSON.stringify(closed.hook("UserPromptSubmit", { session_id: own }))).toContain("three");
+  } finally {
+    closed.close();
   }
 });

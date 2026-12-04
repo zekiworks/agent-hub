@@ -35,7 +35,7 @@ const exec = promisify(execFile);
 const WORKER_SLOTS = 8;
 
 const shortHash = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 24);
-const codexHome = (): string => path.resolve(process.env.CODEX_HOME || path.join(homedir(), ".codex"));
+export const codexHome = (): string => path.resolve(process.env.CODEX_HOME || path.join(homedir(), ".codex"));
 const sleep = (ms: number): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** A chat (Codex thread `id`) of `folder`, with its rollout transcript. */
@@ -110,7 +110,7 @@ function remembered(folder: string, id: string): Binding | undefined {
   return undefined;
 }
 
-const locksDir = (): string => path.join(codexHome(), "thread-writer-locks");
+export const locksDir = (): string => path.join(codexHome(), "thread-writer-locks");
 
 /** The writer lock file's identity (with the parent pid), or undefined when the chat is not loaded. */
 function lockIdentity(id: string, parent: number): string | undefined {
