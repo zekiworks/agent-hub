@@ -158,7 +158,7 @@ function reviewSection(conv: Conversation): HTMLElement {
     offered = res.available ?? offered;
     section.replaceChildren();
     note.textContent =
-      "For each new message here, every decision model is asked whether it needs a review: a design decision, an impactful claim, or an impactful decision (stopping work, switching model…). When at least one says it does, the reviewers are woken.";
+      "For each new message here, every decision model is asked whether it needs a review: a design decision, an impactful claim, or an impactful decision (stopping work, switching model…). When most of them say it does, the reviewers are woken. Mark each notice ✓ or ✕ so the models can be measured.";
     section.append(note);
 
     section.append(h("h4", "review-label", "Reviewers"));
