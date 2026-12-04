@@ -361,8 +361,7 @@ function replyIn(toast: HTMLElement, message: Message, conversation: Conversatio
   const form = h("form", "answer-toast-form");
   const input = h("textarea", "answer-toast-input");
   input.rows = 2;
-  input.placeholder = `Reply to @${message.from} in ${conversationTitle(conversation)}…`;
-  input.setAttribute("aria-label", input.placeholder);
+  input.setAttribute("aria-label", `Reply to @${message.from} in ${conversationTitle(conversation)}`);
   const send = h("button", "answer-toast-send");
   send.type = "submit";
   setIcon(send, "send");

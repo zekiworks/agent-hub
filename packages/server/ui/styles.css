@@ -6526,6 +6526,15 @@ ul.md-list ul.md-list { list-style: circle; }
   gap: 6px;
   margin-top: 6px;
 }
+/* "Why?" above its box, the box full width (Ümit #24163: nothing written inside boxes). */
+.inbox-reason-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 100%;
+  color: var(--muted);
+  font-size: 13px;
+}
 
 .inbox-reason input {
   flex: 1 1 100%;

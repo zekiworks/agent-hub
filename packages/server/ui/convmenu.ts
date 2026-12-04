@@ -214,10 +214,9 @@ function reviewSection(conv: Conversation): HTMLElement {
     }
     // Another model, by its address: folded, since the named ones cover most rooms.
     const other = h("details", "review-other");
-    other.append(h("summary", "", "Another model by address"));
+    other.append(h("summary", "", "Another model by address (host:port)"));
     const address = h("input", "review-model-input");
     address.type = "text";
-    address.placeholder = "host:port";
     address.setAttribute("aria-label", "A decision model's host:port");
     const add = h("button", "btn", "Add");
     add.type = "button";
@@ -462,7 +461,6 @@ function render(consumed: string[] = []): void {
     if (picking.conv !== conv.id) picking = { conv: conv.id, ids: new Set() };
     const search = kept(h("input", "forward-search member-search"), "add");
     search.type = "search";
-    search.placeholder = "Find a person or agent";
     search.setAttribute("aria-label", "Find a person or agent to add");
     search.autocomplete = "off";
     search.setAttribute("role", "combobox");
@@ -579,7 +577,8 @@ function render(consumed: string[] = []): void {
     combo.append(search, choices);
     const row = h("div", "conv-row");
     row.append(addBtn);
-    body.push(picked, combo, row, h("p", "dialog-hint", "Agents you add first get the last 5 messages."));
+    // What the box is for, above it rather than written inside it (Ümit #24163).
+    body.push(h("p", "dialog-hint", "Add: find a person or agent by name."), picked, combo, row, h("p", "dialog-hint", "Agents you add first get the last 5 messages."));
 
     // Review (Can #20761, #20763): reviewers and decision models, kept by the Hub's review extension; for its people
     // only. After the member box, so adding members stays with the Members list (Can #20840).
@@ -596,7 +595,7 @@ function render(consumed: string[] = []): void {
       body.push(h("h3", "", "Turn into a project"), h("p", "dialog-hint", "A name others can find and join; members and history stay."));
       const name = kept(h("input"), "project-name");
       name.type = "text";
-      name.placeholder = "project-name";
+      name.setAttribute("aria-label", "Project name");
       const row2 = h("div", "conv-row");
       row2.append(name, button("Turn into project", () => void act(conv, "project", { name: name.value.trim().toLowerCase() }, ["project-name"]), true));
       body.push(row2);
@@ -604,7 +603,7 @@ function render(consumed: string[] = []): void {
       body.push(h("h3", "", "Turn into a room"), h("p", "dialog-hint", "A name (#name), optionally under a project; it stays private to its members."));
       const roomName = kept(h("input"), "room-name");
       roomName.type = "text";
-      roomName.placeholder = "room-name (#room-name)";
+      roomName.setAttribute("aria-label", "Room name (#name)");
       const roomParent = kept(h("select"), "room-parent");
       roomParent.append(new Option("No parent project", ""));
       for (const p of Array.from(state.conversations.values())
@@ -625,17 +624,16 @@ function render(consumed: string[] = []): void {
       body.push(h("h3", "", conv.room ? "Room" : "Project"));
       const topic = kept(h("input"), "topic");
       topic.type = "text";
-      topic.placeholder = "one line: what it is about";
+      topic.setAttribute("aria-label", "Topic: one line, what it is about");
       topic.value = conv.topic ?? "";
       const row3 = h("div", "conv-row");
       row3.append(topic, button("Set topic", () => void act(conv, "project", { topic: topic.value }, ["topic"])));
-      body.push(row3, select(VISIBILITY, conv.visibility ?? "open", (visibility) => void act(conv, "project", { visibility })));
+      body.push(h("p", "dialog-hint", "Topic: one line, what it is about."), row3, select(VISIBILITY, conv.visibility ?? "open", (visibility) => void act(conv, "project", { visibility })));
       // The name people read, and the address links and agents use (#10623): renaming changes the name only.
       const title = kept(h("input"), "title");
       title.type = "text";
       title.maxLength = 80;
       title.value = conv.title ?? "";
-      title.placeholder = conv.name ?? "";
       title.setAttribute("aria-label", "Name");
       const row4 = h("div", "conv-row");
       row4.append(title, button("Rename", () => void act(conv, "project", { title: title.value }, ["title"])));

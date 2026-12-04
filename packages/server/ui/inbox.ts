@@ -436,14 +436,16 @@ function renderCard(message: Message, conversation: Conversation | undefined): H
     const form = h("div", "inbox-reason");
     const input = h("input");
     input.type = "text";
-    input.placeholder = action === "reject" ? "Why? (shown in the conversation)" : "Why?";
+    // Its question as a label beside the box, not inside it (Ümit #24163: nothing written in any box).
+    const why = h("label", "inbox-reason-label", action === "reject" ? "Why? (shown in the conversation)" : "Why?");
     const go = h("button", "btn btn-primary inbox-btn", label);
     go.type = "button";
     go.addEventListener("click", () => void step(message, action, note, input.value.trim() || undefined));
     const cancel = h("button", "btn inbox-btn", "Cancel");
     cancel.type = "button";
     cancel.addEventListener("click", () => form.remove());
-    form.append(dictated(input), go, cancel);
+    why.append(dictated(input));
+    form.append(why, go, cancel);
     actions.before(form);
     input.focus();
   };

@@ -70,9 +70,8 @@ export function updateComposerState(): void {
   const view = state.view;
   const conv = view.kind === "conversation" ? state.conversations.get(view.id) : undefined;
   const target = view.kind === "draft" ? nameList(view.to) : conv ? conversationTitle(conv) : "";
-  // A short, quiet placeholder (Ümit #10686: the long one read like text still in the box); the conversation header
-  // names the room, screen readers get it from the label, the keys from the tooltip.
-  dom.input.placeholder = "Write a message…";
+  // No placeholder (Ümit #24163: nothing written inside any box; #10686: even a short one read like text still in the
+  // box); the conversation header names the room, screen readers get it from the label, the keys from the tooltip.
   dom.input.setAttribute("aria-label", target ? `Message to ${target}` : "Message");
   dom.input.title = PHONE.matches ? "" : "Enter sends, Shift+Enter starts a new line, @ mentions someone";
 }

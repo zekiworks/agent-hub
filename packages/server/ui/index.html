@@ -260,7 +260,7 @@
                  autocomplete stays on because "off" also hides the keyboard's ordinary suggestion bar. Inline writing
                  suggestions stay off: Safari's floating choices covered the right side of the composer (Ümit #15934).
                  Agent Hub's own optional local suggestion has its own word chip and × dismiss control. -->
-            <textarea id="composer-input" rows="1" placeholder="Write a message…" aria-label="Message" writingsuggestions="false" spellcheck="true" autocorrect="on" autocomplete="on" autocapitalize="sentences"></textarea>
+            <textarea id="composer-input" rows="1" aria-label="Message" writingsuggestions="false" spellcheck="true" autocorrect="on" autocomplete="on" autocapitalize="sentences"></textarea>
             <div id="voice-rec" class="voice-rec" hidden>
               <button id="voice-delete" type="button" class="voice-rec-btn" title="Delete the recording (Esc)" aria-label="Delete the recording"></button>
               <span class="voice-dot" aria-hidden="true"></span>
@@ -326,7 +326,7 @@
         <p id="room-address" class="dialog-hint room-address" aria-live="polite"></p>
         <!-- Hidden: putting a new room under a project confused (Ümit #18859); the room's settings still offer it. -->
         <label hidden>Part of a project <select id="room-parent"></select></label>
-        <label>First message <textarea id="room-first" rows="2" placeholder="What is this room for?"></textarea></label>
+        <label>First message <textarea id="room-first" rows="2"></textarea></label>
       </div>
       <p class="dialog-hint">Pick the participants. You are included automatically.</p>
       <ul id="group-choices" class="group-choices"></ul>

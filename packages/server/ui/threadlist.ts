@@ -122,7 +122,6 @@ export function newThread(conv: Conversation): void {
   pickFilter.type = "search";
   pickFilter.autocomplete = "off";
   pickFilter.setAttribute("aria-label", "Search the threads");
-  pickFilter.placeholder = "Search the threads";
   const pickList = h("div", "threads-list new-thread-pick-list");
   pickList.setAttribute("role", "radiogroup");
   pickList.setAttribute("aria-label", "The thread to start a sub-thread of");

@@ -222,7 +222,6 @@ registerExtension({
     const root = h("div", "search pane-pad");
     input = h("input", "search-input");
     input.type = "search";
-    input.placeholder = "Search rooms, people and messages";
     input.setAttribute("aria-label", "Search");
     input.value = query;
     input.addEventListener("input", () => {
