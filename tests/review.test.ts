@@ -1,7 +1,7 @@
 // Reviews (Can #20761, #20763): with a `box=review` extension (packages/review-ext), a room's people set reviewers and
-// decision models; every new message there is put to all the models, each decision is stored, and when one says it
-// needs a review the Hub wakes the reviewers with an @system "review>" reply. Reviewers' own messages are not asked
-// about, and a message every model passes wakes nobody.
+// decision models; every new message there is put to all the models, each decision is stored, and when most of the
+// models that answered say it needs a review the Hub wakes the reviewers with an @system "review>" reply (Can #23790).
+// Reviewers' own messages are not asked about, and a message most models pass wakes nobody.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -16,6 +16,7 @@ let reviewDir = "";
 let bus: BusServerHandle | undefined;
 let modelA: Bun.Server<undefined>;
 let modelB: Bun.Server<undefined>;
+let modelC: Bun.Server<undefined>;
 let extension: { url: string; stop: () => Promise<void> };
 const sockets = new Map<string, WebSocket>();
 
@@ -69,6 +70,7 @@ async function startReviewExtension(dir: string): Promise<{ url: string; stop: (
 beforeEach(async () => {
   modelA = model("judge-a", "switch", "chat");
   modelB = model("judge-b", "publish", "decision");
+  modelC = model("judge-c", "switch", "decision");
   dataDir = mkdtempSync(path.join(tmpdir(), "mb-review-test-"));
   reviewDir = mkdtempSync(path.join(tmpdir(), "mb-review-ext-"));
   extension = await startReviewExtension(reviewDir);
@@ -89,6 +91,7 @@ afterEach(async () => {
   await extension.stop();
   modelA.stop(true);
   modelB.stop(true);
+  modelC.stop(true);
   rmSync(dataDir, { recursive: true, force: true });
   rmSync(reviewDir, { recursive: true, force: true });
 });
@@ -142,27 +145,30 @@ test("only a room's people set its reviewers and decision models, from its membe
   expect((await getJson<ReviewSettingsResponse>(b, path_, "carol")).review.reviewers).toEqual(["codex"]);
 });
 
-test("a message any model flags wakes the reviewers; others, and reviewers' own messages, wake nobody; every decision is stored", async () => {
+test("a message most models flag wakes the reviewers; one flag out of three, others and reviewers' own messages wake nobody; every decision is stored", async () => {
   const b = bus!;
   await joinAgent(b, "webapp");
   await joinAgent(b, "codex");
   await joinAgent(b, "neon");
   const id = await room(b, ["webapp", "codex", "neon"]);
-  const models = [`127.0.0.1:${modelA.port}`, `127.0.0.1:${modelB.port}`];
+  const models = [`127.0.0.1:${modelA.port}`, `127.0.0.1:${modelB.port}`, `127.0.0.1:${modelC.port}`];
   expect((await postJson(b, `/api/conversations/${id}/review`, { from: "carol", reviewers: ["codex", "neon"], models })).status).toBe(200);
 
   const flagged = await send(b, { from: "webapp", conversationId: id, text: "Switching the eval to the new model for all runs.", wake: [] });
   const notice = await noticeFor(b, id, flagged.message.seq);
   // A decision model is named with its probability of "review"; a chat model, which gives none, by name (Ümit #20877).
-  expect(notice?.text).toBe(`review> #${flagged.message.seq} from @webapp may need a review: judge-a said so (1 of 2); judge-b 25% said no.`);
+  expect(notice?.text).toBe(`review> #${flagged.message.seq} from @webapp may need a review: judge-a, judge-c 80% said so (2 of 3); judge-b 25% said no.`);
   expect(notice?.wake?.sort()).toEqual(["codex", "neon"]);
 
   const routine = await send(b, { from: "webapp", conversationId: id, text: "Tests are green again.", wake: [] });
+  // Only judge-b flags this one: 1 of 3 is not enough.
+  const single = await send(b, { from: "webapp", conversationId: id, text: "I'll publish the changelog draft later.", wake: [] });
   const own = await send(b, { from: "codex", conversationId: id, text: "Switching my review to the new numbers.", wake: [] });
   await Bun.sleep(800);
   const quoted = (await notices(b, id)).map((m) => m.quote?.seq);
   expect(quoted).toEqual([flagged.message.seq]);
   expect(quoted).not.toContain(routine.message.seq);
+  expect(quoted).not.toContain(single.message.seq);
   expect(quoted).not.toContain(own.message.seq);
 
   const store = new Database(path.join(reviewDir, "review.sqlite"), { readonly: true });
@@ -173,8 +179,13 @@ test("a message any model flags wakes the reviewers; others, and reviewers' own 
   expect(rows).toEqual([
     { seq: flagged.message.seq, model: "judge-a", needs_review: 1 },
     { seq: flagged.message.seq, model: "judge-b", needs_review: 0 },
+    { seq: flagged.message.seq, model: "judge-c", needs_review: 1 },
     { seq: routine.message.seq, model: "judge-a", needs_review: 0 },
     { seq: routine.message.seq, model: "judge-b", needs_review: 0 },
+    { seq: routine.message.seq, model: "judge-c", needs_review: 0 },
+    { seq: single.message.seq, model: "judge-a", needs_review: 0 },
+    { seq: single.message.seq, model: "judge-b", needs_review: 1 },
+    { seq: single.message.seq, model: "judge-c", needs_review: 0 },
   ]);
 });
 

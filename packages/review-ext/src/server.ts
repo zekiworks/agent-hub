@@ -1,8 +1,8 @@
 // Agent Hub's review extension (Can #20761, #20763). It keeps each room's reviewers and decision models and, for every
 // new message there, asks all the room's models at once whether the message needs a review: a design decision, an
 // impactful claim, or an impactful decision (stop work, switch model, …). Every model's decision is stored (message
-// number, model, decision). When at least one says it needs a review, the answer names the reviewers and the Hub wakes
-// them with an @system "review>" reply to the message.
+// number, model, decision). When most of the models that answered say it needs a review (2 of 3, 2 of 2, 1 of 1), the
+// answer names the reviewers and the Hub wakes them with an @system "review>" reply to the message.
 //
 //   REVIEW_PORT=7836 REVIEW_DATA_DIR=~/.agent-bus/review REVIEW_MODELS=d1-2B=127.0.0.1:9963,GLiDE-2B=127.0.0.1:9966 \
 //     bun run packages/review-ext/src/server.ts
@@ -197,7 +197,9 @@ export async function review(body: BoxReviewBody): Promise<BoxReviewResponse> {
   );
   for (const d of decisions) store.run(body.message.seq, body.conversation.id, d.endpoint, d.model, d.needsReview ? 1 : 0, at, d.p ?? null);
   const yes = decisions.filter((d) => d.needsReview);
-  if (yes.length === 0) return { reviewers: [] };
+  // Most of the models that answered must agree: with one yes out of three, half of a week's notices on our Hub were
+  // noise, from each model in turn (Can #23785, #23790).
+  if (yes.length * 2 <= decisions.length) return { reviewers: [] };
   // Each model with how sure it was that the message needs a review, where it says (Ümit #20877).
   const named = (d: Decision) => (d.p === undefined ? d.model : `${d.model} ${Math.round(d.p * 100)}%`);
   const no = decisions.filter((d) => !d.needsReview);
