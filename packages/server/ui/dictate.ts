@@ -7,6 +7,12 @@ import { chosenMicrophone, keyboardDown, MIME_TYPES, microphoneError, spokenWord
 /** While talking: the recorder hands over its audio this often, and the words so far are asked for this often. */
 const LIVE_SLICE_MS = 500;
 const LIVE_EVERY_MS = 1000;
+/**
+ * The longest a box's recording runs, as the message box's (voice.ts): then it stops and writes itself in. Without it a
+ * recording left running grew past 11 minutes, and its live words, asked every few seconds for the whole of it, held
+ * the shared speech-to-text so others' voice messages timed out (Ümit #23546, 4 Dec).
+ */
+const MAX_RECORDING_MS = 5 * 60_000;
 
 /**
  * A microphone in every box a person writes in, besides the message box's own (Ümit #19957: the New thread window had
@@ -53,6 +59,7 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     const ms = spokenMs + (recorder?.state === "recording" ? Date.now() - since : 0);
     const s = Math.floor(ms / 1000);
     time.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    if (ms >= MAX_RECORDING_MS && recorder?.state === "recording") recorder.stop();
   };
   const setPause = (paused: boolean): void => {
     setIcon(pause, paused ? "play" : "pause");
