@@ -8,7 +8,8 @@ import { dom, PHONE } from "./dom";
 import { errorText } from "./format";
 import { h } from "./html";
 import { loadState } from "./loading";
-import { renderAll } from "./render";
+import { renderAll, renderMessages } from "./render";
+import { forgetReviewLabels } from "./reviewlabels";
 import { navigate } from "./routing";
 import { renderSidebar } from "./sidebar";
 import { conversationAddress, conversationTitle, participantDisplayName, state } from "./state";
@@ -134,6 +135,9 @@ function reviewSection(conv: Conversation): HTMLElement {
     try {
       draw(await postJson<ReviewSettingsResponse>(path, { from: state.me, ...next }));
       showSaved();
+      // Set up or not, the room's messages offer "Should have been reviewed" accordingly (reviewlabels.ts).
+      forgetReviewLabels(conv.id);
+      renderMessages();
     } catch (err) {
       note.textContent = `Not saved: ${errorText(err)}`;
     }

@@ -580,9 +580,20 @@ button:disabled {
 /* 📌 on a message that is pinned, ★ on one in my bookmarks (bookmarks.ts): lit, so the state shows at a glance. */
 .msg-pin-btn.pinned,
 .msg-bookmark-btn.bookmarked,
-.msg-owntask-btn.on {
+.msg-owntask-btn.on,
+.msg-review-missed-btn.on {
   background: var(--accent-soft);
   box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* ✓ / ✕ under a review notice and "Should have been reviewed" saved on a message (reviewlabels.ts; Can #23788): the
+   Inbox cards' rating buttons and note, quiet under the text. */
+.review-rating {
+  margin-top: 4px;
+}
+
+.review-missed-note {
+  margin-top: 4px;
 }
 
 .checklist-btn.on {

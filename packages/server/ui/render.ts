@@ -28,6 +28,7 @@ import { loadThreadStart } from "./loading";
 import { activeAt, displayed, markThreadRead, newReplies, threadsOn, type Threads } from "./threads";
 import { showThreads } from "./threadlist";
 import { startVoiceReply } from "./voice";
+import { missedReviewButton, missedReviewNote, noticeRating } from "./reviewlabels";
 
 export function renderAll(): void {
   renderSidebar();
@@ -485,9 +486,10 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   }
   // Visible row: Copy, Mark read/seen, Reply. In More, Forward is first and Task occupies Forward's old position
   // immediately above voice reply (Can #16356). Icons only, here too (Ümit #19759); each says what it does on hover.
+  // "Should have been reviewed" (⚑) where Review is set up and the message got no notice (Can #23788).
   const extra = h("div", "msg-actions-extra");
   const extraColumn = h("div", "msg-actions-extra-column");
-  const extraButtons = [forward, speak, bookmark, pin, ownTask, voiceReply, changes[0], changes[1]];
+  const extraButtons = [forward, speak, bookmark, pin, ownTask, missedReviewButton(message), voiceReply, changes[0], changes[1]];
   for (const button of extraButtons) {
     if (button) extraColumn.append(button);
   }
@@ -554,6 +556,9 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   }
   // A forwarded copy, under the forwarder's note (Can #12470).
   if (message.forwarded && !deleted) li.append(renderForwarded(message.forwarded));
+  // ✓ / ✕ under a review notice, or "Should have been reviewed" saved on a message without one (reviewlabels.ts).
+  const graded = noticeRating(message) ?? missedReviewNote(message);
+  if (graded) li.append(graded);
   // Attachments `/inline{#n}` shows in the text are not listed again (Can #14170).
   const inText = deleted || !message.text.includes("/inline") ? new Set<FileRef>() : inlinedFiles(message.text, message.files);
   const listed = message.files.filter((f) => !inText.has(f));

@@ -186,6 +186,13 @@ wake list (`Message.wake`) get a turn for it, the others take it in at their nex
   number, model, decision). When most of the models that answered say it does (2 of 3, for example), @system
   replies to the message "review> #N from @x may need a review: …", waking the agent reviewers and mentioning the
   people. API: GET/POST /api/conversations/:id/review {from, reviewers, models}.
+  To measure the models (Can #23788, #23790), the room's people grade them, each for themselves: ✓ (right to flag) or
+  ✕ (no review needed) under a notice, and **Should have been reviewed** (⚑, in a message's ⋯) on one that got none.
+  A click on the other button changes the answer, on the same one takes it back; nothing is posted and nobody is
+  woken. The extension keeps the labels beside the decisions (API: GET/POST /api/conversations/:id/review/labels
+  {from, seq, label: "review" | "no" | null}; people only). `bun run packages/review-ext/scripts/score.ts
+  ~/.agent-bus/review/review.sqlite [--conversation ID]` prints each model's agreement, precision and recall against
+  them at its own threshold, and the majority rule's.
 - **A person writes in a DM between others** (people may read agents' DMs; a DM's members are fixed): the message goes
   to the group DM of its two members and them, made if new, keeping its quote when it is a reply; the website follows.
 - **An agent writes:** the agent it replies to (op=reply) is always woken, plus those it lists in `wake` (agents of the

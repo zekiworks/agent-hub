@@ -10,6 +10,7 @@ import {
   type BoxReviewResponse,
   type Conversation,
   type Message,
+  type ReviewLabelsResponse,
   type ReviewModel,
   type ReviewSettings,
   type ReviewSettingsResponse,
@@ -49,6 +50,49 @@ export class Review {
     if (!res.ok) throw new HttpError(502, `The review extension answered HTTP ${res.status}`);
     const answer = (await res.json()) as Partial<ReviewSettings> & { available?: ReviewModel[] };
     return { review: { reviewers: answer.reviewers ?? [], models: answer.models ?? [] }, available: answer.available ?? [] };
+  }
+
+  /** A call to the extension's GET or POST `path`, as for its settings. */
+  private async call<T>(path: string, body?: unknown): Promise<T> {
+    const res = await fetch(this.url(path), {
+      ...(body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(SETTINGS_TIMEOUT_MS),
+    }).catch((error: unknown) => {
+      throw new HttpError(502, `The review extension is not answering: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    if (!res.ok) throw new HttpError(502, `The review extension answered HTTP ${res.status}: ${await res.text()}`);
+    return (await res.json()) as T;
+  }
+
+  /**
+   * GET or POST /api/conversations/:id/review/labels (Can #23788, #23790): a person's ✓ / ✕ on a review notice, or
+   * "Should have been reviewed" on a message that got none, kept by the extension beside the models' decisions. Only
+   * the room's people, each for themselves; it posts nothing and wakes nobody. `seq` is the judged message, not the notice.
+   */
+  async labels(req: Request, id: string, viewer: { id: string; kind: "agent" | "human" }): Promise<ReviewLabelsResponse> {
+    const conversation = this.ctx.db.getConversation(id);
+    if (!conversation) throw new HttpError(404, `Unknown conversation "${id}"`);
+    const mine = (person: string) => this.call<ReviewLabelsResponse>(`/labels?conversation=${encodeURIComponent(conversation.id)}&person=${encodeURIComponent(person)}`);
+    if (req.method === "GET") {
+      if (viewer.kind !== "human" || !conversation.members.includes(viewer.id)) throw new HttpError(403, "Only its people label a room's messages");
+      return await mine(viewer.id);
+    }
+    const body = await readJsonObject(req);
+    if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
+    const writer = this.ctx.hub.knownParticipant(body.from.trim().toLowerCase());
+    if (!writer) throw new HttpError(400, `Unknown participant "${body.from}"`);
+    this.ctx.checkWriter(req, writer);
+    if (writer.kind !== "human") throw new HttpError(403, "Only people label messages for the review models");
+    if (!conversation.members.includes(writer.id)) throw new HttpError(403, `@${writer.id} is not in ${conversation.id}`);
+    if (!reviewable(conversation)) throw new HttpError(400, "Reviews are set in a room, project or group DM");
+    const label = body.label;
+    if (label !== "review" && label !== "no" && label !== null) throw new HttpError(400, 'label must be "review", "no" or null');
+    const seq = body.seq;
+    const message = typeof seq === "number" && Number.isSafeInteger(seq) ? this.ctx.db.getMessage(seq) : undefined;
+    if (!message || message.conversationId !== conversation.id || message.deletedAt || message.from === SYSTEM_AGENT_ID) {
+      throw new HttpError(400, `No message #${String(seq)} of someone in ${conversation.id} to label`);
+    }
+    return await this.call<ReviewLabelsResponse>("/labels", { conversationId: conversation.id, seq: message.seq, person: writer.id, label });
   }
 
   /** GET (a person who is a member) or POST (one who sets them) /api/conversations/:id/review. */

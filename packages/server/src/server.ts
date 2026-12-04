@@ -351,6 +351,10 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     if (review && reviewMatch?.[1] && (method === "GET" || method === "POST")) {
       return json(await review.route(req, decodeURIComponent(reviewMatch[1]), viewer));
     }
+    const reviewLabelsMatch = /^\/api\/conversations\/([^/]+)\/review\/labels$/.exec(pathname);
+    if (review && reviewLabelsMatch?.[1] && (method === "GET" || method === "POST")) {
+      return json(await review.labels(req, decodeURIComponent(reviewLabelsMatch[1]), viewer));
+    }
     const conversationAction = /^\/api\/conversations\/([^/]+)\/([a-z]+)$/.exec(pathname);
     if (method === "POST" && conversationAction?.[1] && conversationAction[2]) {
       const answer = await handleConversationRoute(ctx, req, decodeURIComponent(conversationAction[1]), conversationAction[2]);

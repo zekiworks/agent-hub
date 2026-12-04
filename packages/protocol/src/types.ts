@@ -999,6 +999,27 @@ export interface ReviewSettingsRequest extends ReviewSettings {
 }
 
 /**
+ * A person's grade of the review decision on one message (Can #23788, #23790): "review" (it needed a review: ✓ on its
+ * notice, or "Should have been reviewed" on a message that got none) or "no" (✕ on its notice: it did not). Kept by
+ * the review extension beside the models' decisions, to measure them (packages/review-ext/scripts/score.ts).
+ */
+export type ReviewLabel = "review" | "no";
+
+/** GET or POST /api/conversations/:id/review/labels: whether Review is set up there, and my own labels in it. */
+export interface ReviewLabelsResponse {
+  /** The room has reviewers and decision models: its new messages are put to the models. */
+  set: boolean;
+  labels: Array<{ seq: number; label: ReviewLabel }>;
+}
+
+/** POST /api/conversations/:id/review/labels: a person who is a member labels a message there for themselves; null takes it back. */
+export interface ReviewLabelRequest {
+  from: string;
+  seq: number;
+  label: ReviewLabel | null;
+}
+
+/**
  * What the bus sends a "review" extension about each new message in a room, project or group DM: `POST <its
  * URL>/review`. The answer is BoxReviewResponse.
  */

@@ -7,9 +7,10 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Message, PostMessageResponse, ReviewSettingsResponse } from "@agent-bus/protocol";
+import type { Message, PostMessageResponse, ReviewLabelsResponse, ReviewSettingsResponse } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
-import { agentSocketUrl, getJson, postJson, startBus } from "./helpers";
+import { MAJORITY, score } from "../packages/review-ext/scripts/score";
+import { agentSocketUrl, busFetch, getJson, postJson, startBus } from "./helpers";
 
 let dataDir = "";
 let reviewDir = "";
@@ -209,4 +210,73 @@ test("a person's reply to a review notice wakes the agent before it, not @system
   const mineNotice = await noticeFor(b, id, mine.message.seq);
   const again = await send(b, { from: "carol", replyToSeq: mineNotice!.seq, text: "Who checks this?" });
   expect(again.message.wake).toEqual(["codex"]);
+});
+
+// Grading the notices (Can #23788, #23790): a room's people say, each for themselves, whether a notice was right (✓
+// review, ✕ no) or that a message without one needed a review; the extension keeps it beside the decisions.
+test("a room's people label its messages for the review models, each for themselves; nothing is posted", async () => {
+  const b = bus!;
+  await joinAgent(b, "webapp");
+  await joinAgent(b, "codex");
+  const id = await room(b, ["webapp", "codex"]);
+  const models = [`127.0.0.1:${modelA.port}`];
+  expect((await postJson(b, `/api/conversations/${id}/review`, { from: "carol", reviewers: ["codex"], models })).status).toBe(200);
+  const labels = `/api/conversations/${id}/review/labels`;
+
+  const flagged = await send(b, { from: "webapp", conversationId: id, text: "Switching the eval to the new model.", wake: [] });
+  expect(await noticeFor(b, id, flagged.message.seq)).toBeDefined();
+  const missed = await send(b, { from: "webapp", conversationId: id, text: "Deleting the old runs tonight.", wake: [] });
+  await Bun.sleep(300);
+  expect(await notices(b, id)).toHaveLength(1);
+  const before = (await getJson<{ messages: Message[] }>(b, `/api/conversations/${id}/messages?from=carol&limit=50`, "carol")).messages.length;
+
+  // ✓ on the notice labels the message it is about.
+  const right = await postJson(b, labels, { from: "carol", seq: flagged.message.seq, label: "review" });
+  expect(right.status).toBe(200);
+  expect(((await right.json()) as ReviewLabelsResponse).labels).toEqual([{ seq: flagged.message.seq, label: "review" }]);
+  // Agents and people outside the room can't; nor can a person label for someone else.
+  expect((await postJson(b, labels, { from: "webapp", seq: flagged.message.seq, label: "no" })).status).toBe(403);
+  expect((await postJson(b, labels, { from: "uma", seq: flagged.message.seq, label: "no" })).status).toBe(403);
+  expect(
+    (await busFetch(b, labels, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from: "carol", seq: flagged.message.seq, label: "no" }) }, "uma")).status
+  ).toBe(403);
+  // Changed to ✕: the new label replaces the old.
+  expect((await postJson(b, labels, { from: "carol", seq: flagged.message.seq, label: "no" })).status).toBe(200);
+  // "Should have been reviewed" on a message that got no notice.
+  expect((await postJson(b, labels, { from: "carol", seq: missed.message.seq, label: "review" })).status).toBe(200);
+
+  const mine = await getJson<ReviewLabelsResponse>(b, labels, "carol");
+  expect(mine).toEqual({ set: true, labels: [{ seq: flagged.message.seq, label: "no" }, { seq: missed.message.seq, label: "review" }] });
+  const store = new Database(path.join(reviewDir, "review.sqlite"), { readonly: true });
+  const rows = store.query<{ seq: number; conversation_id: string; person: string; label: string }, []>("SELECT seq, conversation_id, person, label FROM labels ORDER BY seq").all();
+  store.close();
+  expect(rows).toEqual([
+    { seq: flagged.message.seq, conversation_id: id, person: "carol", label: "no" },
+    { seq: missed.message.seq, conversation_id: id, person: "carol", label: "review" },
+  ]);
+  // Quiet: no message, no wake.
+  expect((await getJson<{ messages: Message[] }>(b, `/api/conversations/${id}/messages?from=carol&limit=50`, "carol")).messages).toHaveLength(before);
+});
+
+test("score.ts gives each model's and the majority rule's agreement, precision and recall against the labels", async () => {
+  const store = new Database(path.join(reviewDir, "review.sqlite"));
+  const decide = store.query("INSERT INTO decisions (seq, conversation_id, endpoint, model, needs_review, at) VALUES (?1, 'c1', ?2, ?2, ?3, 0)");
+  const label = store.query("INSERT INTO labels (seq, conversation_id, person, label, at) VALUES (?1, 'c1', ?2, ?3, 0)");
+  // seq: m1, m2, m3 → labels. The majority says review on #1 only.
+  const said: Record<number, [number, number, number]> = { 1: [1, 1, 0], 2: [1, 0, 0], 3: [0, 0, 1], 4: [0, 0, 0] };
+  for (const [seq, answers] of Object.entries(said)) answers.forEach((a, i) => decide.run(Number(seq), `m${i + 1}`, a));
+  for (const [seq, person, value] of [[1, "carol", "review"], [1, "uma", "review"], [2, "carol", "no"], [3, "carol", "review"], [4, "carol", "no"], [5, "carol", "review"]] as const) {
+    label.run(seq, person, value);
+  }
+  const { rows, unasked } = score(store);
+  store.close();
+  expect(unasked).toBe(1);
+  expect(rows).toEqual([
+    { model: "m1", n: 5, tp: 2, fp: 1, fn: 1, tn: 1, agreement: 3 / 5, precision: 2 / 3, recall: 2 / 3 },
+    { model: "m2", n: 5, tp: 2, fp: 0, fn: 1, tn: 2, agreement: 4 / 5, precision: 1, recall: 2 / 3 },
+    { model: "m3", n: 5, tp: 1, fp: 0, fn: 2, tn: 2, agreement: 3 / 5, precision: 1, recall: 1 / 3 },
+    { model: MAJORITY, n: 5, tp: 2, fp: 0, fn: 1, tn: 2, agreement: 4 / 5, precision: 1, recall: 2 / 3 },
+  ]);
+  const printed = Bun.spawnSync(["bun", "run", path.join(import.meta.dir, "../packages/review-ext/scripts/score.ts"), path.join(reviewDir, "review.sqlite")]);
+  expect(printed.stdout.toString()).toMatch(/majority rule\s+5\s+80%\s+100%\s+67%/);
 });

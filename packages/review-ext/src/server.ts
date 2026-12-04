@@ -3,6 +3,8 @@
 // impactful claim, or an impactful decision (stop work, switch model, …). Every model's decision is stored (message
 // number, model, decision). When most of the models that answered say it needs a review (2 of 3, 2 of 2, 1 of 1), the
 // answer names the reviewers and the Hub wakes them with an @system "review>" reply to the message.
+// It also keeps people's labels of those decisions (Can #23788, #23790): ✓ / ✕ on a notice, "Should have been
+// reviewed" on a message that got none; scripts/score.ts measures each model against them.
 //
 //   REVIEW_PORT=7836 REVIEW_MODELS=d1-2B=127.0.0.1:9963,GLiDE-2B=127.0.0.1:9966 \
 //     bun run packages/review-ext/src/server.ts
@@ -15,7 +17,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import type { BoxReviewBody, BoxReviewResponse, ReviewModel, ReviewSettings } from "@agent-bus/protocol";
+import type { BoxReviewBody, BoxReviewResponse, ReviewLabel, ReviewLabelsResponse, ReviewModel, ReviewSettings } from "@agent-bus/protocol";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 
 const PORT = Number(process.env.REVIEW_PORT ?? 7836);
@@ -84,6 +86,18 @@ db.exec(`
 `);
 // The decision model's probability of "needs a review" (Ümit #20877); null for a chat model's one-word answer.
 if (!db.query<{ name: string }, []>("PRAGMA table_info(decisions)").all().some((c) => c.name === "p")) db.exec("ALTER TABLE decisions ADD COLUMN p REAL");
+// People's grades of the decisions (Can #23788, #23790), beside them so the models can be measured and fine-tuned
+// (scripts/score.ts): one per person and message, "review" (it needed one) or "no"; a new one replaces the old.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS labels (
+    seq INTEGER NOT NULL,
+    conversation_id TEXT NOT NULL,
+    person TEXT NOT NULL,
+    label TEXT NOT NULL CHECK (label IN ('review', 'no')),
+    at INTEGER NOT NULL,
+    PRIMARY KEY (seq, person)
+  );
+`);
 
 export function settingsOf(conversationId: string): ReviewSettings {
   const row = db
@@ -97,6 +111,26 @@ function saveSettings(conversationId: string, settings: ReviewSettings, by: stri
     `INSERT INTO settings (conversation_id, reviewers, models, updated_by, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
      ON CONFLICT(conversation_id) DO UPDATE SET reviewers = ?2, models = ?3, updated_by = ?4, updated_at = ?5`
   ).run(conversationId, JSON.stringify(settings.reviewers), JSON.stringify(settings.models), by, Date.now());
+}
+
+/** Whether a room's messages are put to its models, and `person`'s labels there. */
+function labelsOf(conversationId: string, person: string): ReviewLabelsResponse {
+  const { reviewers, models } = settingsOf(conversationId);
+  const labels = db
+    .query<{ seq: number; label: ReviewLabel }, [string, string]>("SELECT seq, label FROM labels WHERE conversation_id = ?1 AND person = ?2 ORDER BY seq")
+    .all(conversationId, person);
+  return { set: reviewers.length > 0 && models.length > 0, labels };
+}
+
+/** The Hub has checked that `person` is a member writing for themselves; null takes their label back. */
+function saveLabel(conversationId: string, seq: number, person: string, label: ReviewLabel | null): void {
+  if (label === null) db.query("DELETE FROM labels WHERE seq = ?1 AND person = ?2").run(seq, person);
+  else {
+    db.query(
+      `INSERT INTO labels (seq, conversation_id, person, label, at) VALUES (?1, ?2, ?3, ?4, ?5)
+       ON CONFLICT(seq, person) DO UPDATE SET conversation_id = ?2, label = ?4, at = ?5`
+    ).run(seq, conversationId, person, label, Date.now());
+  }
 }
 
 /** "REVIEW" (true), "NO" (false), or no decision. */
@@ -236,8 +270,20 @@ if (import.meta.main) {
           saveSettings(body.conversationId, { reviewers: body.reviewers, models: body.models }, String(body.by ?? ""));
           return json({ ...settingsOf(body.conversationId), available: await available() });
         }
+        if (req.method === "GET" && url.pathname === "/labels") {
+          return json(labelsOf(url.searchParams.get("conversation") ?? "", url.searchParams.get("person") ?? ""));
+        }
+        if (req.method === "POST" && url.pathname === "/labels") {
+          const { conversationId, seq, person, label } = (await req.json()) as { conversationId?: unknown; seq?: unknown; person?: unknown; label?: unknown };
+          if (typeof conversationId !== "string" || typeof person !== "string" || !person || typeof seq !== "number" || !Number.isSafeInteger(seq)) {
+            return json({ error: "conversationId, seq and person are needed" }, 400);
+          }
+          if (label !== "review" && label !== "no" && label !== null) return json({ error: 'label is "review", "no" or null' }, 400);
+          saveLabel(conversationId, seq, person, label);
+          return json(labelsOf(conversationId, person));
+        }
         if (req.method === "POST" && url.pathname === "/review") return json(await review((await req.json()) as BoxReviewBody));
-        return json({ error: "GET /settings, POST /settings or POST /review" }, 404);
+        return json({ error: "GET /settings, POST /settings, GET /labels, POST /labels or POST /review" }, 404);
       } catch (error) {
         console.error(`review: ${url.pathname}: ${error instanceof Error ? error.message : String(error)}`);
         return json({ error: "the review extension failed" }, 500);
