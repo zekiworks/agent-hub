@@ -56,8 +56,7 @@ export function startSubThread(conv: Conversation, message: Message): void {
   close.setAttribute("aria-label", "Close");
   close.addEventListener("click", () => dialog.close());
   const head = h("div", "group-head");
-  const heading = h("h2", "new-thread-heading");
-  heading.append(icon("git-branch"), `Sub-thread at #${message.seq}`);
+  const heading = h("h2", "new-thread-heading", `Sub-thread at #${message.seq}`);
   head.append(heading, close);
   const words = message.text.replace(/\s+/g, " ").trim();
   const from = h("p", "sub-thread-from", `@${message.from}: ${words.length > 90 ? `${words.slice(0, 89)}…` : words || "(file)"}`);
@@ -323,10 +322,10 @@ export function newThread(conv: Conversation): void {
     return b;
   };
   const head = h("div", "group-head");
-  // The heading is the ✎ New thread icon and the room's name, beside 🔍 and ★ (Ümit #23483: the words "New thread in"
-  // looked clumsy next to two icons); the full name stays for screen readers and as a tooltip.
-  const heading = h("h2", "new-thread-heading");
-  heading.append(icon("pencil"), here);
+  // The heading is the room's name beside 🔍 and ★ (Ümit #23483: the words "New thread in" looked clumsy next to two
+  // icons); no ✎ before it (Ümit #24053: it looked like a button and did nothing). The full name stays for screen readers
+  // and as a tooltip.
+  const heading = h("h2", "new-thread-heading", here);
   heading.title = `New thread in ${here}`;
   heading.setAttribute("aria-label", heading.title);
   head.append(heading, look("search", "Find a thread here", false), look("star", "Starred threads here", true), close);
@@ -412,7 +411,10 @@ export function showThreads(conv: Conversation, starred = false, back?: (picked:
     if (!back) newThread(conv);
   });
   const head = h("div", "group-head");
-  head.append(h("h2", "", `Threads in ${conversationTitle(conv)}`), compose, close);
+  // "Threads" and the room's name, without "in" between (Ümit #24053, #24054).
+  const heading = h("h2", "", "Threads ");
+  heading.append(h("span", "threads-room", conversationTitle(conv)));
+  head.append(heading, compose, close);
   const filter = h("input", "threads-filter");
   filter.type = "search";
   filter.autocomplete = "off";

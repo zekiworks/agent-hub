@@ -4474,6 +4474,11 @@ ul.md-list ul.md-list { list-style: circle; }
 .threads-dialog .group-head h2 {
   flex: 1;
 }
+/* "Threads #room": the room's name lighter, so the two read apart without an "in" (Ümit #24054). */
+.threads-room {
+  color: var(--muted);
+  font-weight: 400;
+}
 .thread-find-btn {
   display: inline-flex;
   align-items: center;
