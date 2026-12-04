@@ -111,7 +111,8 @@ function openForward(message: Message, file?: FileRef): void {
   threadTitle.maxLength = 80;
   threadTitle.placeholder = "Leave empty to post it in the room";
   const threadRow = h("label", "forward-thread", "As a new thread there, titled");
-  threadRow.append(threadTitle);
+  // With its own 🎤, like New thread's title (Ümit #23827).
+  threadRow.append(dictated(threadTitle));
   // ✕ at the top right closes, as in New thread (Ümit #23822: no Cancel button).
   const close = h("button", "link-btn dialog-x", "✕");
   close.type = "button";
