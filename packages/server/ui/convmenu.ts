@@ -734,16 +734,14 @@ function render(consumed: string[] = []): void {
 
 // The name of a room, project or group starts a new thread there ("New thread…", Ümit #20766, #20770; settings are
 // the gear's); with threads off, and in DMs and #all, it opens the conversation's menu, as ⋯ does (Can #11463, #11480;
-// render.ts setNameMenu). Inside a thread it opens the menu too, "Rename thread…" first (Ümit #24673, #24678: the
-// name is where she looked for it); New thread stays in that menu.
+// render.ts setNameMenu). Inside a thread too (Ümit #24897): "Rename thread…" is the first item of ⋯ there.
 dom.convMenuBtn.addEventListener("click", (event) => {
   if (dom.convMenuBtn.classList.contains("no-menu")) return;
   event.stopPropagation();
   const conv = current();
   if (nameMenu) closeNameMenu();
-  else if (conv && (conv.kind === "group" || conv.kind === "project") && threadsOn() && openThread() === undefined) {
-    newThread(conv);
-  } else openNameMenu();
+  else if (conv && (conv.kind === "group" || conv.kind === "project") && threadsOn()) newThread(conv);
+  else openNameMenu();
 });
 dom.convMoreBtn.addEventListener("click", (event) => {
   event.stopPropagation();
