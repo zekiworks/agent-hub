@@ -15,7 +15,7 @@ import { navigate } from "./routing";
 import { renderSidebar } from "./sidebar";
 import { conversationAddress, conversationTitle, participantDisplayName, state } from "./state";
 import { isTab, setTab } from "./tabs";
-import { newThread, showThreads } from "./threadlist";
+import { newThread, renameThread, showThreads } from "./threadlist";
 import { openThread, threadsOn } from "./threads";
 
 const NOTIFY: Array<[NotifyLevel, string]> = [
@@ -59,18 +59,6 @@ async function renameAgent(agent: Participant): Promise<void> {
     await loadState();
     renderSidebar();
     renderAll();
-  } catch (error) {
-    alert(errorText(error));
-  }
-}
-
-/** A person renames the open thread (Ümit #19745); the Hub sends the new title to every open page. */
-async function renameThread(conv: Conversation, root: number): Promise<void> {
-  const current = state.caches.get(conv.id)?.messages.find((m) => m.seq === root)?.threadTitle ?? "";
-  const value = await askText("Rename this thread", "A few words that say what it is about (at most 80 characters).", current);
-  if (value === null || value.trim() === "" || value.trim() === current) return;
-  try {
-    await postJson(`/api/messages/${root}/title`, { from: state.me, title: value.trim() });
   } catch (error) {
     alert(errorText(error));
   }

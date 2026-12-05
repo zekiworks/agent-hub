@@ -3367,12 +3367,37 @@ button:disabled {
 .thread-meta {
   color: var(--muted);
 }
-.thread-title {
+/* The thread's name is a button: ✎ after it renames the thread (Ümit #25049). */
+button.thread-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+button.thread-title:hover,
+button.thread-title:focus-visible {
+  background: var(--hover);
+}
+.thread-title-text {
   min-width: 0;
   overflow: hidden;
-  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+button.thread-title .icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
 }
 .thread-meta {
   flex: none;
@@ -3959,6 +3984,7 @@ ul.md-list ul.md-list { list-style: circle; }
   width: 16px;
   height: 16px;
 }
+
 
 .msg-file.msg-image,
 .msg-file.msg-video {

@@ -28,7 +28,7 @@ import { noteAttention } from "./attention";
 import { inlinedFiles, markInlined, placeInlined } from "./inline";
 import { loadThreadStart } from "./loading";
 import { activeAt, displayed, markThreadRead, newReplies, threadsOn, type Threads } from "./threads";
-import { showThreads } from "./threadlist";
+import { renameThread, showThreads } from "./threadlist";
 import { startVoiceReply } from "./voice";
 import { missedReviewButton, missedReviewNote, noticeRating } from "./reviewlabels";
 import { reminderRow } from "./reminders";
@@ -365,8 +365,13 @@ function renderCrumb(conversationId: string, root: Message | undefined, threads:
   const words = root.text.replace(/\s+/g, " ").trim();
   const n = threads?.replies.get(root.seq)?.length ?? 0;
   const start = `Thread of @${root.from}: ${words.length > 60 ? `${words.slice(0, 59)}…` : words || "(file)"}`;
-  const title = h("span", "thread-title", root.threadTitle ?? start);
-  if (root.threadTitle) title.title = start;
+  // The name is a button with ✎: one tap renames the thread, or names it when it has none yet (Ümit #25049: she could
+  // not find how to name or rename one; ⋯ "Rename thread…" stays).
+  const title = h("button", "thread-title");
+  title.type = "button";
+  title.append(h("span", "thread-title-text", root.threadTitle ?? "Name this thread"), icon("pencil"));
+  title.title = root.threadTitle ? `Rename this thread\n${start}` : `Give this thread a name\n${start}`;
+  if (conv) title.addEventListener("click", () => void renameThread(conv, root.seq));
   // The › and "All threads" open the conversation's thread list (Ümit #19009: from an open thread she looked there).
   const sep = h("button", "thread-sep", "›");
   const all = h("button", "link-btn thread-all", "All threads");

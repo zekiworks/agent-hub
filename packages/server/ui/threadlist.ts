@@ -4,7 +4,7 @@
 // searches the threads' titles and messages (Ümit #19056), with no sample text in it (Ümit #18820).
 import { SYSTEM_AGENT_ID, THREAD_TITLE_CHARS, type Conversation, type FileRef, type PostMessageResponse, type ThreadsResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
-import { closeWindowButton } from "./dialogs";
+import { askText, closeWindowButton } from "./dialogs";
 import { agentDetail, errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
@@ -19,6 +19,21 @@ import { pastedName } from "./composer";
 import { uploadFile } from "./send";
 import { suggestions } from "./suggest";
 import { createRoom } from "./group";
+
+/**
+ * A person renames a thread (Ümit #19745), from ⋯ "Rename thread…" or by tapping its name above the open thread (Ümit
+ * #25049: she could not find how to name one); the Hub sends the new title to every open page.
+ */
+export async function renameThread(conv: Conversation, root: number): Promise<void> {
+  const current = state.caches.get(conv.id)?.messages.find((m) => m.seq === root)?.threadTitle ?? "";
+  const value = await askText("Rename this thread", "A few words that say what it is about (at most 80 characters).", current);
+  if (value === null || value.trim() === "" || value.trim() === current) return;
+  try {
+    await postJson(`/api/messages/${root}/title`, { from: state.me, title: value.trim() });
+  } catch (error) {
+    alert(errorText(error));
+  }
+}
 
 /**
  * "New thread…" in the name's menu (Ümit #19506, #19573): a title and, if wanted, a first message (Ümit #20827: not
