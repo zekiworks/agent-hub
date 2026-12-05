@@ -1,0 +1,437 @@
+// Published files (Can #24644): in the Shared files pane, "Publish…" on a file gives it a name (a name already
+// published in the conversation gets it as its next version), and the pane's Published view lists only the published
+// names, newest activity first: each one's latest version (videos and audio play there) with its comments, the earlier
+// versions folded under it. A comment on a video or audio file may say the moment it is about ("at 0:39"); a click on
+// that mark plays that version from there, an earlier version's own player too (Codex #24647).
+import { formatClock, type FileComment, type PublishedFilesResponse, type PublishedName, type PublishedVersion, type SharedFile } from "@agent-bus/protocol";
+import { api, postJson } from "./api";
+import { dictated } from "./dictate";
+import { errorText, fullFormat, relativeTime } from "./format";
+import { fileView } from "./files";
+import { hooks } from "./hooks";
+import { h } from "./html";
+import { refreshPane } from "./pane";
+import { state } from "./state";
+
+/** Published names per conversation (no entry: not asked yet; neither list nor error: loading, as request `load`). */
+const lists = new Map<string, { load: number; list?: PublishedName[]; error?: string }>();
+let loads = 0;
+
+/** The conversation's published names, once loaded (asked for now if never). */
+export function publishedOf(conversationId: string): PublishedName[] | undefined {
+  const entry = lists.get(conversationId);
+  if (!entry) void load(conversationId);
+  return entry?.list;
+}
+
+/** "Intro v2" for each published version of `fileId` in the loaded list. */
+export function publishedLabels(conversationId: string, fileId: string): string[] {
+  return (lists.get(conversationId)?.list ?? []).flatMap((p) => p.versions.filter((v) => v.file.id === fileId).map((v) => `${p.name} v${v.version}`));
+}
+
+/**
+ * Something was published, unpublished or commented on in `conversationId`: fetched again now if shown (what is shown
+ * stays meanwhile: a playing video goes on, a comment being written keeps its box), else when shown.
+ */
+export function publishedChanged(conversationId: string): void {
+  if (lists.get(conversationId)?.list) {
+    void load(conversationId);
+    return;
+  }
+  lists.delete(conversationId);
+  refreshPane("shared");
+}
+
+async function load(conversationId: string): Promise<void> {
+  const mine = ++loads;
+  lists.set(conversationId, { load: mine, list: lists.get(conversationId)?.list });
+  let result: { list?: PublishedName[]; error?: string };
+  try {
+    result = { list: (await api<PublishedFilesResponse>(`/api/conversations/${encodeURIComponent(conversationId)}/published`)).published };
+  } catch (error) {
+    result = { error: errorText(error) };
+  }
+  if (lists.get(conversationId)?.load !== mine) return;
+  lists.set(conversationId, { load: mine, ...result });
+  refreshPane("shared");
+}
+
+/** A new list from a publish or unpublish answer: shown at once. */
+function setList(conversationId: string, list: PublishedName[]): void {
+  lists.set(conversationId, { load: ++loads, list });
+  refreshPane("shared");
+}
+
+/** ✕ at the top right of a dialog, as in New thread (Ümit #21678: no Cancel button). */
+function closeX(dialog: HTMLDialogElement): HTMLButtonElement {
+  const close = h("button", "link-btn dialog-x", "✕");
+  close.type = "button";
+  close.title = "Close (Esc)";
+  close.setAttribute("aria-label", "Close");
+  close.addEventListener("click", () => dialog.close());
+  return close;
+}
+
+/**
+ * "Publish…": asks for the name (a plain label over an empty box, Ümit #24163; 🎤 as in every box), publishes, and
+ * shows the Published view. The names already published here are offered as the box's suggestions.
+ */
+export function openPublishDialog(item: SharedFile, conversationId: string, published: () => void): void {
+  const dialog = h("dialog", "dialog ask-dialog publish-dialog");
+  const form = h("form");
+  const head = h("div", "group-head");
+  const heading = h("h2", "publish-heading", `Publish ${item.file.name}`);
+  heading.title = heading.textContent ?? "";
+  head.append(heading, closeX(dialog));
+  const input = h("input");
+  input.type = "text";
+  input.autocomplete = "off";
+  input.maxLength = 80;
+  const known = lists.get(conversationId)?.list ?? [];
+  if (known.length > 0) {
+    const options = h("datalist");
+    options.id = `publish-names-${Date.now()}`;
+    options.append(...known.map((p) => Object.assign(h("option"), { value: p.name })));
+    input.setAttribute("list", options.id);
+    form.append(options);
+  }
+  const label = h("label", "", "Name");
+  label.append(dictated(input));
+  const hint = h("p", "publish-hint", "A name already published here gets this file as its next version (v2, v3…).");
+  const note = h("p", "publish-note");
+  note.setAttribute("role", "status");
+  const ok = h("button", "btn btn-primary", "Publish");
+  ok.type = "submit";
+  const actions = h("div", "dialog-actions");
+  actions.append(ok);
+  form.append(head, label, hint, note, actions);
+  dialog.append(form);
+  document.body.append(dialog);
+  dialog.addEventListener("close", () => dialog.remove());
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = input.value.trim();
+    if (!name) {
+      note.textContent = "Give it a name.";
+      return;
+    }
+    ok.disabled = true;
+    note.textContent = "Publishing…";
+    void (async () => {
+      try {
+        await postJson(`/api/conversations/${encodeURIComponent(conversationId)}/published`, { from: state.me, fileId: item.file.id, name });
+        dialog.close();
+        publishedChanged(conversationId);
+        published();
+      } catch (error) {
+        note.textContent = `Not published: ${errorText(error)}`;
+        ok.disabled = false;
+      }
+    })();
+  });
+  dialog.showModal();
+  input.focus();
+}
+
+// ---- The Published view ----
+
+/** One version as shown: its file (kept, so a playing video goes on), its comments, a comment box. */
+interface Block {
+  element: HTMLElement;
+  meta: HTMLElement;
+  comments: HTMLElement;
+  media: HTMLMediaElement | null;
+  /** Plays this version from `ms`. */
+  seek: (ms: number) => void;
+  /** Unpublish was pressed once: the next press does it. */
+  armed: boolean;
+}
+
+/** One published name as shown, kept between redraws (by conversation and name). */
+interface Card {
+  element: HTMLElement;
+  head: HTMLElement;
+  latest: HTMLElement;
+  older: HTMLElement;
+  earlier: HTMLElement;
+  /** Folds open: the comments on earlier versions, and the earlier versions. */
+  olderOpen: boolean;
+  earlierOpen: boolean;
+  data?: PublishedName;
+}
+
+const blocks = new Map<number, Block>();
+const cards = new Map<string, Card>();
+const roots = new Map<string, HTMLElement>();
+
+const timeOf = (at: number): HTMLElement => {
+  const time = h("time", "pub-when", relativeTime(at));
+  time.dateTime = new Date(at).toISOString();
+  time.title = fullFormat.format(at);
+  return time;
+};
+
+/** "at 0:39": plays `play` from there. */
+function atMark(ms: number, play: () => void, where = ""): HTMLButtonElement {
+  const at = h("button", "link-btn pub-at", `at ${formatClock(ms)}`);
+  at.type = "button";
+  at.title = `Play${where} from ${formatClock(ms)}`;
+  at.addEventListener("click", play);
+  return at;
+}
+
+function commentItem(comment: FileComment, play: ((ms: number) => void) | undefined, version?: number): HTMLLIElement {
+  const li = h("li", "pub-comment");
+  const meta = h("div", "pub-comment-meta");
+  meta.append(h("strong", "", `@${comment.from}`), timeOf(comment.createdAt));
+  if (version !== undefined) meta.append(h("span", "pub-chip", `v${version}`));
+  if (comment.atMs !== undefined && play) meta.append(atMark(comment.atMs, () => play(comment.atMs!), version === undefined ? "" : ` v${version}`));
+  li.append(meta, h("p", "pub-comment-text", comment.text));
+  return li;
+}
+
+/** The comment box of `version`: labelled, Enter a new line, Send; for video and audio "at m:ss" from its player. */
+function composer(version: PublishedVersion, media: HTMLMediaElement | null, conversationId: string): HTMLElement {
+  const box = h("div", "pub-composer");
+  const text = h("textarea", "pub-text");
+  text.id = `pub-comment-${version.id}`;
+  text.rows = 2;
+  text.maxLength = 4000;
+  const label = h("label", "pub-label", "Comment");
+  label.htmlFor = text.id;
+  const row = h("div", "pub-composer-row");
+  let at: HTMLInputElement | undefined;
+  let touched = false;
+  if (media) {
+    const mark = h("label", "pub-at-check");
+    at = h("input");
+    at.type = "checkbox";
+    const said = h("span", "", "at 0:00");
+    mark.append(at, said);
+    // Ticked once the player was moved, unless she unticked it herself (Can #24644).
+    const follow = () => {
+      said.textContent = `at ${formatClock(media.currentTime * 1000)}`;
+      if (!touched) at!.checked = media.currentTime > 0;
+    };
+    media.addEventListener("timeupdate", follow);
+    media.addEventListener("seeked", follow);
+    at.addEventListener("change", () => (touched = true));
+    row.append(mark);
+  }
+  const send = h("button", "btn btn-primary pub-send", "Send");
+  send.type = "button";
+  const status = h("p", "pub-status");
+  status.setAttribute("role", "status");
+  row.append(send);
+  send.addEventListener("click", () => {
+    const said = text.value.trim();
+    if (!said) {
+      status.textContent = "Write a comment first.";
+      return;
+    }
+    send.disabled = true;
+    status.textContent = "Sending…";
+    const atMs = media && at?.checked ? Math.round(media.currentTime * 1000) : undefined;
+    void (async () => {
+      try {
+        await postJson(`/api/published/${version.id}/comments`, { from: state.me, text: said, ...(atMs === undefined ? {} : { atMs }) });
+        text.value = "";
+        touched = false;
+        status.textContent = "Sent.";
+        publishedChanged(conversationId);
+      } catch (error) {
+        status.textContent = `Not sent: ${errorText(error)}`;
+      } finally {
+        send.disabled = false;
+      }
+    })();
+  });
+  box.append(label, dictated(text), row, status);
+  return box;
+}
+
+function blockOf(version: PublishedVersion, conversationId: string): Block {
+  let block = blocks.get(version.id);
+  if (block) return block;
+  const source = h("button", "link-btn doc-download", `#${version.seq}`);
+  source.type = "button";
+  source.title = "Show the message that shared it";
+  source.addEventListener("click", () => void hooks.showMessage(version.seq));
+  const view = fileView(version.file, [source]);
+  const media = view.querySelector<HTMLMediaElement>("video, audio");
+  const meta = h("div", "pub-version-meta");
+  const comments = h("ol", "pub-comments");
+  const element = h("div", "pub-version");
+  element.append(meta, view, comments, composer(version, media, conversationId));
+  block = {
+    element,
+    meta,
+    comments,
+    media,
+    armed: false,
+    seek: (ms) => {
+      if (!media) return;
+      const go = () => {
+        media.currentTime = ms / 1000;
+        void media.play().catch(() => undefined);
+      };
+      if (media.readyState >= 1) go();
+      else media.addEventListener("loadedmetadata", go, { once: true });
+      media.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    },
+  };
+  blocks.set(version.id, block);
+  return block;
+}
+
+/** Draws `version`'s line ("v2 · @umit · 5 min ago · Unpublish") and comments into its kept block. */
+function drawBlock(block: Block, version: PublishedVersion, conversationId: string, latest: boolean): void {
+  const unpublish = h("button", "link-btn pub-unpublish", block.armed ? `Unpublish v${version.version}? Press again` : "Unpublish");
+  unpublish.type = "button";
+  unpublish.title = "Take this version out of Published (the file stays shared)";
+  unpublish.addEventListener("click", () => {
+    if (!block.armed) {
+      block.armed = true;
+      unpublish.textContent = `Unpublish v${version.version}? Press again`;
+      setTimeout(() => {
+        block.armed = false;
+        unpublish.textContent = "Unpublish";
+      }, 4000);
+      return;
+    }
+    unpublish.disabled = true;
+    void (async () => {
+      try {
+        const answer = await api<PublishedFilesResponse>(`/api/conversations/${encodeURIComponent(conversationId)}/published/${version.id}`, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ from: state.me }),
+        });
+        blocks.delete(version.id);
+        setList(conversationId, answer.published);
+      } catch (error) {
+        unpublish.disabled = false;
+        unpublish.textContent = `Not unpublished: ${errorText(error)}`;
+      }
+    })();
+  });
+  block.meta.replaceChildren(
+    h("span", latest ? "pub-chip pub-chip-latest" : "pub-chip", `v${version.version}`),
+    h("span", "pub-by", `@${version.publishedBy}`),
+    timeOf(version.publishedAt),
+    unpublish
+  );
+  block.comments.replaceChildren(...version.comments.map((c) => commentItem(c, block.media ? block.seek : undefined)));
+  block.comments.hidden = version.comments.length === 0;
+}
+
+/** Puts `children` into `parent` in order, moving only what is out of place (a moved player would pause). */
+function place(parent: HTMLElement, children: HTMLElement[]): void {
+  const keep = new Set<Element>(children);
+  for (const child of [...parent.children]) if (!keep.has(child)) child.remove();
+  children.forEach((child, i) => {
+    if (parent.children[i] !== child) parent.insertBefore(child, parent.children[i] ?? null);
+  });
+}
+
+function fold(label: string, open: boolean, toggle: () => void): HTMLButtonElement {
+  const button = h("button", "link-btn pub-fold", `${open ? "▾" : "▸"} ${label}`);
+  button.type = "button";
+  button.setAttribute("aria-expanded", String(open));
+  button.addEventListener("click", toggle);
+  return button;
+}
+
+function drawCard(card: Card, conversationId: string): void {
+  const data = card.data;
+  if (!data) return;
+  const [latest, ...earlier] = data.versions;
+  if (!latest) return;
+  card.head.replaceChildren(h("h3", "pub-name", data.name), h("span", "pub-head-version", `v${latest.version}`));
+  const latestBlock = blockOf(latest, conversationId);
+  drawBlock(latestBlock, latest, conversationId, true);
+  place(card.latest, [latestBlock.element]);
+  // An at-mark under the latest version for an earlier one opens that version and plays it there (Codex #24647).
+  const playEarlier = (version: PublishedVersion) => (ms: number) => {
+    card.earlierOpen = true;
+    drawCard(card, conversationId);
+    blockOf(version, conversationId).seek(ms);
+  };
+  const olderComments = earlier.flatMap((v) => v.comments.map((c) => ({ c, v })));
+  if (olderComments.length > 0) {
+    const n = olderComments.length;
+    const list = h("ol", "pub-comments pub-older-comments");
+    list.hidden = !card.olderOpen;
+    list.append(...olderComments.map(({ c, v }) => commentItem(c, v.file.mimeType.startsWith("video/") || v.file.mimeType.startsWith("audio/") ? playEarlier(v) : undefined, v.version)));
+    card.older.replaceChildren(
+      fold(`${n} comment${n === 1 ? "" : "s"} on earlier versions`, card.olderOpen, () => {
+        card.olderOpen = !card.olderOpen;
+        drawCard(card, conversationId);
+      }),
+      list
+    );
+  } else card.older.replaceChildren();
+  if (earlier.length > 0) {
+    const n = earlier.length;
+    const button = fold(`${n} earlier version${n === 1 ? "" : "s"}`, card.earlierOpen, () => {
+      card.earlierOpen = !card.earlierOpen;
+      drawCard(card, conversationId);
+    });
+    // Built when first opened: each earlier version loads its file only then.
+    const shown = card.earlierOpen
+      ? earlier.map((v) => {
+          const block = blockOf(v, conversationId);
+          drawBlock(block, v, conversationId, false);
+          return block.element;
+        })
+      : [];
+    const list = card.earlier.querySelector<HTMLElement>(".pub-earlier-list") ?? h("div", "pub-earlier-list");
+    place(list, shown);
+    list.hidden = !card.earlierOpen;
+    place(card.earlier, [button, list]);
+  } else card.earlier.replaceChildren();
+}
+
+function cardOf(conversationId: string, name: PublishedName): Card {
+  const key = `${conversationId}\n${name.name.toLowerCase()}`;
+  let card = cards.get(key);
+  if (!card) {
+    const element = h("article", "pub-card");
+    card = { element, head: h("div", "pub-head"), latest: h("div", "pub-latest"), older: h("div", "pub-older"), earlier: h("div", "pub-earlier"), olderOpen: false, earlierOpen: false };
+    element.append(card.head, card.latest, card.older, card.earlier);
+    cards.set(key, card);
+  }
+  card.data = name;
+  return card;
+}
+
+/** The Published view of `conversationId` into `host`, updating what is shown in place. */
+export function renderPublished(host: HTMLElement, conversationId: string): void {
+  const entry = lists.get(conversationId);
+  if (!entry) void load(conversationId);
+  if (!entry || (!entry.list && !entry.error)) {
+    host.replaceChildren(h("p", "doc-note pane-pad", "Loading…"));
+    return;
+  }
+  if (entry.error) {
+    host.replaceChildren(h("p", "doc-note pane-pad", `Could not load what is published: ${entry.error}`));
+    return;
+  }
+  const list = entry.list ?? [];
+  if (list.length === 0) {
+    host.replaceChildren(h("p", "doc-note pane-pad", "Nothing published here yet. In All files, “Publish…” on a file gives it a name."));
+    return;
+  }
+  let root = roots.get(conversationId);
+  if (!root) {
+    root = h("div", "pub-list");
+    roots.set(conversationId, root);
+  }
+  const shown = list.map((name) => {
+    const card = cardOf(conversationId, name);
+    drawCard(card, conversationId);
+    return card.element;
+  });
+  place(root, shown);
+  if (host.firstElementChild !== root || host.children.length !== 1) host.replaceChildren(root);
+}

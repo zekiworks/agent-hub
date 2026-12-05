@@ -392,6 +392,31 @@ CREATE TABLE IF NOT EXISTS receipts (
   PRIMARY KEY (seq, recipient)
 );
 CREATE INDEX IF NOT EXISTS receipts_pending ON receipts(recipient) WHERE delivered_at IS NULL;
+
+-- Published files (Can #24644): a file shared in a conversation, published there under a name; publishing another file
+-- under a name already there (any case) makes it that name's next version. seq: the message that shared the file.
+CREATE TABLE IF NOT EXISTS published_files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id TEXT NOT NULL,
+  file_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  published_by TEXT NOT NULL,
+  published_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS published_files_conversation ON published_files(conversation_id);
+
+-- Comments on one published version: who, when, the text, and for video or audio the moment (ms) it is about.
+CREATE TABLE IF NOT EXISTS file_comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  published_id INTEGER NOT NULL REFERENCES published_files(id),
+  from_id TEXT NOT NULL,
+  at_ms INTEGER,
+  text TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS file_comments_published ON file_comments(published_id, id);
 `;
 
 /** Highest id an agent may get; matches the address grammar in @agent-bus/protocol. */
@@ -1627,6 +1652,8 @@ export class BusDatabase {
       this.db.query("DELETE FROM pins WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM pinned_messages WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM thread_titles WHERE conversation_id = ?1").run(conversationId);
+      this.db.query("DELETE FROM file_comments WHERE published_id IN (SELECT id FROM published_files WHERE conversation_id = ?1)").run(conversationId);
+      this.db.query("DELETE FROM published_files WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM conversation_aliases WHERE new_id = ?1").run(conversationId);
       this.db.query("DELETE FROM conversations WHERE id = ?1 AND kind = 'project'").run(conversationId);
       return n;
@@ -1759,6 +1786,24 @@ export class BusDatabase {
       }
     }
     return shared;
+  }
+
+  /** The newest sharing of file `fileId` in `conversationId`, as the Shared list counts them (voice messages are not). */
+  sharedFile(conversationId: string, fileId: string): SharedFile | undefined {
+    const rows = this.db
+      .query<{ seq: number; from_id: string; created_at: number; files_json: string; forwarded_json: string | null }, [string, string]>(
+        `SELECT seq, from_id, created_at, files_json, forwarded_json FROM messages
+         WHERE conversation_id = ?1 AND (instr(files_json, ?2) > 0 OR instr(COALESCE(forwarded_json, ''), ?2) > 0) ORDER BY seq DESC`
+      )
+      .all(conversationId, JSON.stringify(fileId));
+    for (const row of rows) {
+      const forwarded = row.forwarded_json ? parseForwarded(row.forwarded_json).files : [];
+      const file = [...parseFiles(row.files_json), ...forwarded].find((f) => f.id === fileId);
+      if (file && !(file.mimeType.startsWith("audio/") && file.name.startsWith("voice-"))) {
+        return { file, seq: row.seq, from: row.from_id, createdAt: row.created_at };
+      }
+    }
+    return undefined;
   }
 
   /** Someone pins (or unpins) a conversation for themselves, a new one last among their tabs; may they is the caller's check. */
@@ -1909,12 +1954,12 @@ export class BusDatabase {
 
   /**
    * Who wrote the latest message of `conversationId` not written by `notFrom` (a person's message answers it); the Hub's
-   * review>, stand-in> and remind> notices do not count (messages.ts UNANSWERED_NOTICES; Can #20889).
+   * review>, stand-in>, remind> and published> notices do not count (messages.ts UNANSWERED_NOTICES; Can #20889).
    */
   lastAuthorBesides(conversationId: string, notFrom: string): string | undefined {
     return this.db
       .query<{ author: string }, [string, string]>(
-        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND COALESCE(system_source, '') NOT IN ('review', 'standin', 'remind') ORDER BY seq DESC LIMIT 1"
+        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND COALESCE(system_source, '') NOT IN ('review', 'standin', 'remind', 'published') ORDER BY seq DESC LIMIT 1"
       )
       .get(conversationId, notFrom)?.author;
   }
@@ -1923,7 +1968,7 @@ export class BusDatabase {
   lastAgentAuthorBesides(conversationId: string, notFrom: string): string | undefined {
     return this.db
       .query<{ author: string }, [string, string]>(
-        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND from_kind = 'agent' AND COALESCE(system_source, '') NOT IN ('review', 'standin', 'remind') ORDER BY seq DESC LIMIT 1"
+        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND from_kind = 'agent' AND COALESCE(system_source, '') NOT IN ('review', 'standin', 'remind', 'published') ORDER BY seq DESC LIMIT 1"
       )
       .get(conversationId, notFrom)?.author;
   }

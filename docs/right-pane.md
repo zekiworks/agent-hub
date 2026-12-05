@@ -49,6 +49,30 @@ files). It updates when a file arrives. The selected file shows under the list: 
 while the list has the focus ↑ ↓ move to the previous or next file, Home and End to the first and last, and Enter goes
 into the file so the arrows scroll it; Tab reaches the file's Download and #n (its message). The open conversation's selection is kept while the pane is redrawn.
 
+Two buttons over the pane switch between **All files** (above) and **Published**.
+
+### Published
+
+Each file has **Publish…** (on its row, and beside #n over the shown file). It asks for a **Name** (✕ closes; 🎤
+dictates; the names already published here are offered); publishing a file under a name already published in the
+conversation (any case) makes it that name's next version. A published file's row shows its name and version, e.g.
+"Helpers demo v2". The **Published** view lists only the published names, newest activity (publish or comment)
+first: each shows its latest version (videos and audio play there) with its comments and a **Comment** box (Enter
+starts a new line, **Send** sends, 🎤 dictates). For a video or audio file the box has a checkbox "at 0:39", ticked
+once the player was moved, which ties the comment to that moment; a click on a comment's "at 0:39" plays that version
+from there, an earlier version in its own player. Under the latest version, "N comments on earlier versions" and "N
+earlier versions" unfold; earlier versions keep their comments and can be commented on. **Unpublish** takes one version
+out (its comments go with it; the file stays shared): its publisher or any person may.
+
+Each comment is told in the conversation by @system as `published> @can on "Helpers demo" v2 (at 0:39): …`: an agent
+that published that version is woken, a person who did is mentioned (their notification); nobody is told about their
+own comment. Agents: `op=publish` (`message_id` of the message that shared the file, `name`; `value` = the file's name
+when it shared several) and `op=comment` (`message_id` or `to`, `name`, `message`; on the latest version). API, for
+whoever may read the conversation: `GET /api/conversations/:id/published`, `POST /api/conversations/:id/published`
+`{from, fileId, name}` (the file must have been shared there), `DELETE /api/conversations/:id/published/:versionId`
+`{from}`, `POST /api/published/:versionId/comments` `{from, text, atMs?}` (`atMs` only for video and audio). Stored in
+the tables `published_files` and `file_comments`.
+
 ## Agents' own panels
 
 Agents get panels made for them. They are typed panels the Hub knows, filled by the agent with a tool

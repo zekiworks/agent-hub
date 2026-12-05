@@ -1,7 +1,7 @@
 // Loading state and messages from the server, and recording each new message (socket or POST response).
 import { registerAgentPages } from "./agentpages";
 import { answersMe, showAnswer } from "./toast";
-import type { Conversation, Message, MessagesResponse, StateResponse } from "@agent-bus/protocol";
+import { PUBLISHED_SYSTEM_SOURCE, type Conversation, type Message, type MessagesResponse, type StateResponse } from "@agent-bus/protocol";
 import { api } from "./api";
 import { showError } from "./composer";
 import { dom, nearBottom, scrollToBottom } from "./dom";
@@ -10,6 +10,7 @@ import { notify } from "./notify";
 import { appendMessage, applyEarlyReceipts, renderHeader, renderMessages, showEmpty } from "./render";
 import { navigate } from "./routing";
 import { sharedFilesChanged, sharedFilesLoaded } from "./files";
+import { publishedChanged } from "./published";
 import { renderSidebar } from "./sidebar";
 import { draftConversation, isCurrent, mergeMessages, PAGE_SIZE, state } from "./state";
 import { shownMessage } from "./text";
@@ -177,6 +178,8 @@ export function receive(message: Message, conversation: Conversation): void {
   if (!known) {
     applyEarlyReceipts(message);
     if (message.files.length > 0) sharedFilesChanged(conversation.id);
+    // A comment on a published file (@system's published> notice): the Published view shows it.
+    if (message.systemSource === PUBLISHED_SYSTEM_SOURCE) publishedChanged(conversation.id);
     if (cache) cache.messages = mergeMessages(cache.messages, [message]);
     else pending?.push(message);
   }

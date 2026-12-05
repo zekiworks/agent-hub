@@ -1009,6 +1009,256 @@ button:disabled {
   font-size: 13px;
 }
 
+/* Published files (files.ts, published.ts; Can #24644): "All files" / "Published" over the pane, "Publish…" on each
+   file, and a published file's name and version beside it. */
+.shared-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.shared-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.shared-host[hidden] {
+  display: none;
+}
+
+.shared-views {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.shared-view-btn {
+  min-height: 30px;
+  padding: 3px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.shared-view-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.shared-publish {
+  font-size: 13px;
+}
+
+.shared-published {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.publish-heading {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 17px;
+}
+
+.publish-hint,
+.publish-note {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.published-host {
+  overflow-y: auto;
+}
+
+.pub-list {
+  padding: 8px 12px 24px;
+}
+
+.pub-card {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.pub-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.pub-name {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+}
+
+.pub-head-version {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* A version's file inside the card: no pane-sized flex, a long text scrolls in its own box. */
+.pub-version .doc-view {
+  flex: none;
+  margin: 6px 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.pub-version .doc-body {
+  flex: none;
+  max-height: 50vh;
+  padding: 10px 12px;
+}
+
+.pub-version .doc-video {
+  width: 100%;
+  max-height: 50vh;
+}
+
+.doc-audio {
+  display: block;
+  width: 100%;
+}
+
+.pub-version-meta,
+.pub-comment-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.pub-version-meta {
+  margin-top: 6px;
+}
+
+.pub-comment-meta strong {
+  color: var(--text);
+}
+
+.pub-chip {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.pub-at,
+.pub-fold,
+.pub-unpublish {
+  font-size: 13px;
+}
+
+.pub-at {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.pub-comments {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pub-comments[hidden] {
+  display: none;
+}
+
+.pub-comment {
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+
+.pub-comment-text {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pub-composer {
+  margin-top: 8px;
+}
+
+.pub-label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.pub-text {
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  resize: vertical;
+}
+
+.pub-composer-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.pub-at-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  font-size: 13px;
+}
+
+.pub-status {
+  min-height: 1em;
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.pub-older,
+.pub-earlier {
+  margin-top: 6px;
+}
+
+.pub-earlier-list[hidden] {
+  display: none;
+}
+
+.pub-earlier-list > .pub-version {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
 /* Checklist: a conversation's list of tasks (checklist.ts). */
 .check-heading {
   margin: 14px 0 4px;

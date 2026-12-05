@@ -1,0 +1,218 @@
+// Published files (Can #24644): a file shared in a conversation is published there under a name; another file
+// published under the same name (any case) is its next version. Everyone who may read the conversation sees the
+// published names with their versions and comments; a comment, for a video or audio file optionally at a moment of it,
+// is told in the conversation by @system as `published> …`, waking (an agent) or mentioning (a person) the publisher.
+import {
+  formatClock,
+  PUBLISHED_SYSTEM_SOURCE,
+  SYSTEM_AGENT_ID,
+  type Conversation,
+  type FileComment,
+  type FileCommentResponse,
+  type PublishedFilesResponse,
+  type PublishedName,
+  type PublishedVersion,
+  type PublishFileResponse,
+} from "@agent-bus/protocol";
+import type { BusContext } from "./context";
+import { mayRead, type Reader } from "./conversations";
+import type { ParticipantRecord } from "./db";
+import { HttpError, readJsonObject } from "./http";
+import { recipientsFor } from "./messages";
+
+const MAX_NAME_CHARS = 80;
+const MAX_COMMENT_CHARS = 4000;
+/** Longest comment text quoted in the notice. */
+const NOTICE_TEXT_CHARS = 600;
+/** Like the Hub's other notices: an offline publisher still gets it when back within a day. */
+const NOTICE_HOLD_MS = 24 * 3600_000;
+
+interface PublishedRow {
+  id: number;
+  conversation_id: string;
+  file_id: string;
+  seq: number;
+  name: string;
+  version: number;
+  published_by: string;
+  published_at: number;
+}
+
+interface CommentRow {
+  id: number;
+  published_id: number;
+  from_id: string;
+  at_ms: number | null;
+  text: string;
+  created_at: number;
+}
+
+function commentOf(row: CommentRow): FileComment {
+  return { id: row.id, from: row.from_id, text: row.text, ...(row.at_ms === null ? {} : { atMs: row.at_ms }), createdAt: row.created_at };
+}
+
+/** `body.from` as a participant whose request this is (the writer check of every POST). */
+function writerOf(ctx: BusContext, req: Request, body: Record<string, unknown>): ParticipantRecord {
+  if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
+  const writer = ctx.hub.knownParticipant(body.from.trim().toLowerCase());
+  if (!writer) throw new HttpError(400, `Unknown participant "${body.from}"`);
+  ctx.checkWriter(req, writer);
+  return writer;
+}
+
+const readerOf = (p: ParticipantRecord): Reader => ({ id: p.id, kind: p.kind === "human" ? "human" : "agent" });
+
+export class PublishedFiles {
+  constructor(private readonly ctx: BusContext) {}
+
+  private get db() {
+    return this.ctx.db.db;
+  }
+
+  /** The conversation `id` for `reader`; 404 when it does not exist or they may not read it (as its messages). */
+  private conversation(id: string, reader: Reader) {
+    const conversation = this.ctx.db.getConversation(id);
+    if (!conversation || !mayRead(this.ctx, conversation, reader)) throw new HttpError(404, `Unknown conversation "${id}"`);
+    return conversation;
+  }
+
+  private version(row: PublishedRow, comments: FileComment[]): PublishedVersion {
+    const file = this.ctx.db.getFile(row.file_id) ?? { id: row.file_id, name: row.name, size: 0, mimeType: "application/octet-stream", sha256: "" };
+    return { id: row.id, version: row.version, file, seq: row.seq, publishedBy: row.published_by, publishedAt: row.published_at, comments };
+  }
+
+  /** Every published name of `conversationId`, newest activity (publish or comment) first. */
+  private list(conversationId: string): PublishedName[] {
+    const rows = this.db
+      .query<PublishedRow, [string]>("SELECT * FROM published_files WHERE conversation_id = ?1 ORDER BY version DESC, id DESC")
+      .all(conversationId);
+    const comments = this.db
+      .query<CommentRow, [string]>(
+        "SELECT c.* FROM file_comments c JOIN published_files p ON p.id = c.published_id WHERE p.conversation_id = ?1 ORDER BY c.id"
+      )
+      .all(conversationId);
+    const byVersion = new Map<number, FileComment[]>();
+    for (const c of comments) {
+      const list = byVersion.get(c.published_id);
+      if (list) list.push(commentOf(c));
+      else byVersion.set(c.published_id, [commentOf(c)]);
+    }
+    const byName = new Map<string, PublishedRow[]>();
+    for (const r of rows) {
+      const key = r.name.toLowerCase();
+      const list = byName.get(key);
+      if (list) list.push(r);
+      else byName.set(key, [r]);
+    }
+    return [...byName.values()]
+      .map((versions) => {
+        const out = versions.map((r) => this.version(r, byVersion.get(r.id) ?? []));
+        const lastActivityAt = Math.max(...out.flatMap((v) => [v.publishedAt, ...v.comments.map((c) => c.createdAt)]));
+        return { name: versions[0]!.name, versions: out, lastActivityAt };
+      })
+      .sort((a, b) => b.lastActivityAt - a.lastActivityAt || b.versions[0]!.id - a.versions[0]!.id);
+  }
+
+  /** GET /api/conversations/:id/published. */
+  get(conversationId: string, reader: Reader): PublishedFilesResponse {
+    return { published: this.list(this.conversation(conversationId, reader).id) };
+  }
+
+  /** POST /api/conversations/:id/published {from, fileId, name}. */
+  async publish(req: Request, conversationId: string): Promise<PublishFileResponse> {
+    const body = await readJsonObject(req);
+    const writer = writerOf(this.ctx, req, body);
+    const conversation = this.conversation(conversationId, readerOf(writer));
+    if (typeof body.fileId !== "string" || !body.fileId) throw new HttpError(400, "fileId must be a file id");
+    if (typeof body.name !== "string") throw new HttpError(400, "name must be a string");
+    const name = body.name.trim();
+    if (!name) throw new HttpError(400, "Give it a name");
+    if (/[\r\n]/.test(name)) throw new HttpError(400, "A name is one line");
+    if (name.length > MAX_NAME_CHARS) throw new HttpError(400, `A name is at most ${MAX_NAME_CHARS} characters (this one is ${name.length})`);
+    const shared = this.ctx.db.sharedFile(conversation.id, body.fileId);
+    if (!shared) throw new HttpError(400, `File "${body.fileId}" was not shared in this conversation`);
+    // Any case is the same name (in JS, not SQLite's NOCASE: that folds ASCII only, and "Ümit" is "ümit" here too).
+    const previous = this.db
+      .query<PublishedRow, [string]>("SELECT * FROM published_files WHERE conversation_id = ?1 ORDER BY version DESC")
+      .all(conversation.id)
+      .filter((r) => r.name.toLowerCase() === name.toLowerCase());
+    const again = previous.find((r) => r.file_id === shared.file.id);
+    if (again) throw new HttpError(409, `${shared.file.name} is already v${again.version} of "${again.name}"`);
+    const row = this.db
+      .query<PublishedRow, [string, string, number, string, number, string, number]>(
+        `INSERT INTO published_files (conversation_id, file_id, seq, name, version, published_by, published_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING *`
+      )
+      .get(conversation.id, shared.file.id, shared.seq, name, (previous[0]?.version ?? 0) + 1, writer.id, Date.now())!;
+    const published = this.list(conversation.id).find((p) => p.versions.some((v) => v.id === row.id))!;
+    return { published, version: published.versions.find((v) => v.id === row.id)! };
+  }
+
+  /** The published version `id` and its conversation, for `reader`; 404 when there is none they may read. */
+  private versionFor(id: number, reader: Reader): { row: PublishedRow; conversation: Conversation } {
+    const row = this.db.query<PublishedRow, [number]>("SELECT * FROM published_files WHERE id = ?1").get(id);
+    const conversation = row ? this.ctx.db.getConversation(row.conversation_id) : null;
+    if (!row || !conversation || !mayRead(this.ctx, conversation, reader)) throw new HttpError(404, `No published file ${id}`);
+    return { row, conversation };
+  }
+
+  /** DELETE /api/conversations/:id/published/:versionId {from}: its publisher or a person; its comments go with it. */
+  async unpublish(req: Request, conversationId: string, id: number): Promise<PublishedFilesResponse> {
+    const writer = writerOf(this.ctx, req, await readJsonObject(req));
+    const { row, conversation } = this.versionFor(id, readerOf(writer));
+    if (conversation.id !== this.ctx.db.getConversation(conversationId)?.id) throw new HttpError(404, `No published file ${id} in "${conversationId}"`);
+    if (writer.kind !== "human" && writer.id !== row.published_by) {
+      throw new HttpError(403, `Only @${row.published_by} (who published it) or a person unpublishes "${row.name}" v${row.version}`);
+    }
+    this.db.transaction(() => {
+      this.db.query("DELETE FROM file_comments WHERE published_id = ?1").run(id);
+      this.db.query("DELETE FROM published_files WHERE id = ?1").run(id);
+    })();
+    return { published: this.list(conversation.id) };
+  }
+
+  /**
+   * POST /api/published/:versionId/comments {from, text, atMs?}: the comment, and @system's notice of it in the
+   * conversation: `published> @can on "Intro" v2 (at 0:39): …`, waking the publisher if an agent, mentioning a person.
+   * The commenter is never woken (or mentioned) by their own comment.
+   */
+  async comment(req: Request, id: number): Promise<FileCommentResponse> {
+    const body = await readJsonObject(req);
+    const writer = writerOf(this.ctx, req, body);
+    const { row, conversation } = this.versionFor(id, readerOf(writer));
+    if (typeof body.text !== "string" || !body.text.trim()) throw new HttpError(400, "Write a comment first");
+    const text = body.text.trim();
+    if (text.length > MAX_COMMENT_CHARS) throw new HttpError(400, `A comment is at most ${MAX_COMMENT_CHARS} characters (this one is ${text.length})`);
+    let atMs: number | null = null;
+    if (body.atMs !== undefined && body.atMs !== null) {
+      if (typeof body.atMs !== "number" || !Number.isSafeInteger(body.atMs) || body.atMs < 0) throw new HttpError(400, "atMs must be a whole number of milliseconds, 0 or more");
+      const file = this.ctx.db.getFile(row.file_id);
+      if (!file || !(file.mimeType.startsWith("video/") || file.mimeType.startsWith("audio/"))) throw new HttpError(400, "A moment (atMs) is only for a video or audio file");
+      atMs = body.atMs;
+    }
+    const now = Date.now();
+    const saved = this.db
+      .query<CommentRow, [number, string, number | null, string, number]>(
+        "INSERT INTO file_comments (published_id, from_id, at_ms, text, created_at) VALUES (?1, ?2, ?3, ?4, ?5) RETURNING *"
+      )
+      .get(row.id, writer.id, atMs, text, now)!;
+    const publisher = row.published_by === writer.id ? undefined : row.published_by;
+    const said = text.length > NOTICE_TEXT_CHARS ? `${text.slice(0, NOTICE_TEXT_CHARS)}…` : text;
+    const at = atMs === null ? "" : ` (at ${formatClock(atMs)})`;
+    const recipients = recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID).map((p) => p.id);
+    const notice = this.ctx.db.insertMessage({
+      conversationId: conversation.id,
+      from: SYSTEM_AGENT_ID,
+      fromKind: "agent",
+      text: `${PUBLISHED_SYSTEM_SOURCE}> @${writer.id} on "${row.name}" v${row.version}${at}: ${said}${publisher ? ` @${publisher}` : ""}`,
+      files: [],
+      createdAt: now,
+      recipients,
+      wake: recipients.filter((r) => r === publisher),
+      systemSource: PUBLISHED_SYSTEM_SOURCE,
+      expiresAt: now + NOTICE_HOLD_MS,
+    });
+    this.ctx.hub.publishMessage(notice, this.ctx.db.getConversation(conversation.id) ?? conversation);
+    return { comment: commentOf(saved), notice };
+  }
+}

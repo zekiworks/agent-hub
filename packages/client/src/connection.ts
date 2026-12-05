@@ -15,11 +15,14 @@ import type {
   ReadResponse,
   AgentStatus,
   AgentServerFrame,
+  FileCommentResponse,
   FileRef,
   Message,
   Participant,
   PostMessageRequest,
   PostMessageResponse,
+  PublishedFilesResponse,
+  PublishFileResponse,
   ReceiptEvent,
   StateResponse,
   TasksResponse,
@@ -345,6 +348,29 @@ export class BusConnection {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ from: this.requireId(), to }),
+    });
+  }
+
+  /** The published names of a conversation, with their versions and comments (Can #24644). */
+  published(conversationId: string): Promise<PublishedFilesResponse> {
+    return this.request<PublishedFilesResponse>(`/api/conversations/${encodeURIComponent(conversationId)}/published?as=${encodeURIComponent(this.requireId())}`, { method: "GET" });
+  }
+
+  /** Publishes a file shared in the conversation as `name` (its next version when the name is published there already). */
+  publishFile(conversationId: string, fileId: string, name: string): Promise<PublishFileResponse> {
+    return this.request<PublishFileResponse>(`/api/conversations/${encodeURIComponent(conversationId)}/published`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from: this.requireId(), fileId, name }),
+    });
+  }
+
+  /** Comments on published version `versionId`; @system tells its publisher. */
+  commentFile(versionId: number, text: string): Promise<FileCommentResponse> {
+    return this.request<FileCommentResponse>(`/api/published/${versionId}/comments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from: this.requireId(), text }),
     });
   }
 

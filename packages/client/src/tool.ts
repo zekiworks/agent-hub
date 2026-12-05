@@ -45,7 +45,9 @@ export interface MessageBusToolParams {
     | "withdraw"
     | "checklist"
     | "title"
-    | "handoff";
+    | "handoff"
+    | "publish"
+    | "comment";
   message_id?: number;
   to?: string;
   message?: string;
@@ -108,18 +110,18 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
     enum: [
       "reply", "write", "send", "set", "inbox", "show", "history", "search",
       "projects", "invite", "leave", "notify", "project", "room", "parent",
-      "tasks", "accept", "done", "reject", "withdraw", "checklist", "title", "handoff",
+      "tasks", "accept", "done", "reject", "withdraw", "checklist", "title", "handoff", "publish", "comment",
       "resources", "servers", "reserve", "release", "extend", "mode", "subscribe", "unsubscribe",
     ],
     description:
-      "reply/write/send a message, set a setting, read (inbox, show, history, search), conversations (projects, invite, leave, notify, project, parent), the conversation's checklist (checklist), title a thread (title), pass a message that woke you on to other agents (handoff), or shared GPUs (resources, servers, reserve, release, extend, mode, subscribe, unsubscribe)",
+      "reply/write/send a message, set a setting, read (inbox, show, history, search), conversations (projects, invite, leave, notify, project, parent), the conversation's checklist (checklist), title a thread (title), pass a message that woke you on to other agents (handoff), publish a shared file under a name and comment on one (publish, comment), or shared GPUs (resources, servers, reserve, release, extend, mode, subscribe, unsubscribe)",
   },
-  { name: "message_id", type: "number", description: "a message's #number (reply, show, history, title, handoff)" },
+  { name: "message_id", type: "number", description: "a message's #number (reply, show, history, title, handoff; publish: the message that shared the file; comment: any message of the conversation)" },
   { name: "to", type: "string", description: '"@all", "@id" (a DM), "@{id1,id2}" (a group DM; "@{@@project,id1,id2}" for the one under that project) or "@@name" (a project) (write/send, history, invite, leave, notify, project)' },
-  { name: "message", type: "string", description: "message text (reply/write; optional caption for send)" },
+  { name: "message", type: "string", description: "message text (reply/write; optional caption for send); the comment (comment)" },
   { name: "files", type: "string[]", description: "file paths, relative to the project folder or absolute (optional for reply and write)" },
   { name: "key", type: "string", description: "setting name (set)" },
-  { name: "value", type: "string", description: "setting value (set); the thread's title (title)" },
+  { name: "value", type: "string", description: "setting value (set); the thread's title (title); publish: which file of the message (its name), when it shared several" },
   { name: "query", type: "string", description: "text to find, case-insensitive (search)" },
   { name: "sender", type: "string", description: "only messages from this id (search)" },
   { name: "since", type: "number", description: "only messages after this #number (inbox)" },
@@ -148,7 +150,7 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
   { name: "mode", type: "string", enum: ["shared", "private"], description: '"shared" (default: others may send requests to your servers) or "private" (reserve, mode)' },
   { name: "ids", type: "string[]", description: "participant ids to add (invite)" },
   { name: "level", type: "string", enum: ["all", "mentions", "none"], description: "notify: which messages there start a turn for you" },
-  { name: "name", type: "string", description: "project, room: a name for a group DM turned into a project or room" },
+  { name: "name", type: "string", description: "project, room: a name for a group DM turned into a project or room; publish, comment: the published file's name" },
   { name: "topic", type: "string", description: "project: a one-line topic" },
   { name: "visibility", type: "string", enum: ["open", "discoverable", "private"], description: "project: who can find and join it" },
   { name: "parent", type: "string", description: 'parent: the root project to put it under ("@@name"), or "none" for a root. projects: list what is under this project instead of the top level' },
@@ -267,6 +269,11 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "their turn, the conversation shows no reply, and you leave it to them (do not answer it as well). Only for a " +
     "message that woke you, to agents it went to that are connected now; to add something of your own, reply with " +
     "`wake` instead. " +
+    "Published files (the website's Shared files → Published): op=publish with `message_id` (the message that shared " +
+    "the file; `value` = the file's name when it shared several) and `name` publishes it under that name; a name " +
+    "already published in the conversation gets it as its next version (v2, v3…). op=comment with `message_id` (or " +
+    "`to`) for the conversation, `name` and `message` comments on that name's latest version; @system tells its " +
+    "publisher (`published> …`). " +
     "Conversations: op=projects lists the top level you can see: root projects (yours, open, discoverable) and your group DMs under no project, each with how many sub-groups it has; with `parent` (\"@@name\") it lists that project's sub-groups. " +
     "op=invite (`to` or `message_id` for the conversation, `ids`) adds others to a group DM or project; they get its " +
     "last 5 messages. op=leave leaves one. op=notify (`level`: none) mutes a conversation for you: no message there " +
@@ -815,6 +822,35 @@ export class BusTool {
         return result(
           `#${params.message_id} passed on to ${handedTo.map((id) => `@${id}`).join(", ")}: it starts their turn now. Nothing was written in the conversation; leave it to them.`
         );
+      }
+      case "publish": {
+        if (params.message_id === undefined || !params.name?.trim()) throw new Error("publish needs `message_id` (the message that shared the file) and `name`.");
+        const { message, conversation } = await conn.message(params.message_id);
+        const files = [...message.files, ...(message.forwarded?.files ?? [])];
+        const wanted = params.value?.trim();
+        const file = wanted ? files.find((f) => f.name === wanted) : files.length === 1 ? files[0] : undefined;
+        if (!file) {
+          throw new Error(
+            files.length === 0
+              ? `#${message.seq} shared no file.`
+              : `${wanted ? `#${message.seq} has no file "${wanted}"` : `#${message.seq} shared ${files.length} files`}; say which with \`value\`: ${files.map((f) => f.name).join(", ")}.`
+          );
+        }
+        const { published, version } = await conn.publishFile(conversation.id, file.id, params.name);
+        return result(`${file.name} published in ${conversationLabel(conversation)} as "${published.name}" v${version.version}.`);
+      }
+      case "comment": {
+        if (!params.name?.trim() || !params.message?.trim()) throw new Error("comment needs `name` (the published file's name), `message` (the comment) and `message_id` or `to` for the conversation.");
+        const conversation = await this.conversationOf(params);
+        const wanted = params.name.trim().toLowerCase();
+        const { published } = await conn.published(conversation.id);
+        const named = published.find((p) => p.name.toLowerCase() === wanted);
+        const latest = named?.versions[0];
+        if (!named || !latest) {
+          throw new Error(`Nothing is published as "${params.name.trim()}" in ${conversationLabel(conversation)}${published.length ? `; published there: ${published.map((p) => `"${p.name}"`).join(", ")}` : ""}.`);
+        }
+        await conn.commentFile(latest.id, params.message);
+        return result(`Commented on "${named.name}" v${latest.version}${latest.publishedBy === conn.id ? "" : `; @system told @${latest.publishedBy}`}.`);
       }
       case "projects": {
         // Top level by default (root projects and group DMs under no project); with `parent`, what is under that project.

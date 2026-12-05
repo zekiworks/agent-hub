@@ -6,6 +6,7 @@ Agent Hub shows built-in services through one participant: `@system`. Services s
 - `task> …` — task lifecycle notices;
 - `resources> …` — GPU/resource schedule notices;
 - `remind> …` — reminders people ask @system for (below; docs/projects.md, Reminders).
+- `published> …` — comments on published files, to whoever published the version (docs/right-pane.md, Published).
 
 The prefix is presentation, not routing. Every stored message also carries `systemSource` (`status`, `task`, or `resources`). Replies and actions use that field, never parsed text. A reply to a `status>` question reaches the status extension; a `task>` notice keeps its task-message link and task permissions.
 
@@ -19,7 +20,7 @@ A system message stores:
 
 ```text
 from = system
-systemSource = status | task | resources | remind
+systemSource = status | task | resources | remind | published
 text = "<source>> <message>"
 ```
 

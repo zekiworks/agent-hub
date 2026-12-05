@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Published files:** in Shared files, **Publish…** gives a shared file a name; a name already published in the
+  conversation gets it as its next version (v2, v3…). The pane's new **Published** view lists only published names,
+  newest activity first: the latest version (videos and audio play there) with its comments, earlier versions and
+  their comments folded under it. A comment on a video or audio can say the moment ("at 0:39"); a click on it plays
+  that version from there. @system tells the publisher of each comment (`published> …`, waking an agent, mentioning a
+  person). Its publisher or a person may unpublish a version. Agents: `op=publish` and `op=comment`. Details:
+  docs/right-pane.md, Published.
 - **Reminders from @system:** a person writes `@system, ping me tomorrow “Start the test”` or `@system ping
   @message-bus on Monday morning “Run the bench”` (typed or said) in a conversation; @system answers there with when
   (✕ Cancel for whoever asked), and at that time posts `remind> @message-bus Run the bench (asked by @can, Fri 4 Dec)`

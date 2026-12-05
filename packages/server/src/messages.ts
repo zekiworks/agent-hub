@@ -490,8 +490,8 @@ function answeredInChain(ctx: BusContext, replyToSeq: number, writer: string): s
   return author !== undefined && UNANSWERED_NOTICES.has(author) ? undefined : author;
 }
 
-/** The Hub's notices that no one answers (review.ts, standin.ts, reminders.ts): a reply to one goes to the agent before it. */
-export const UNANSWERED_NOTICES: ReadonlySet<string> = new Set(["review", "standin", "remind"]);
+/** The Hub's notices that no one answers (review.ts, standin.ts, reminders.ts, published.ts): a reply to one goes to the agent before it. */
+export const UNANSWERED_NOTICES: ReadonlySet<string> = new Set(["review", "standin", "remind", "published"]);
 
 /** An agent @mentions an agent its wake list leaves out: said, since the mention alone wakes nobody. */
 function unwokenMentions(mentioned: string[], recipients: string[], wake: string[] | undefined): string[] {

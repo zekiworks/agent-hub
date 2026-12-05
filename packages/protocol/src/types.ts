@@ -834,6 +834,70 @@ export interface SharedFilesResponse {
   files: SharedFile[];
 }
 
+/**
+ * One comment on a published version (Can #24644): who, when, the text, and for a video or audio file the moment it
+ * is about (`atMs`, from the start), which seeks that version's player.
+ */
+export interface FileComment {
+  id: number;
+  from: string;
+  text: string;
+  atMs?: number;
+  createdAt: number;
+}
+
+/** One version of a published name: a file shared in the conversation (message #`seq`), and its comments, oldest first. */
+export interface PublishedVersion {
+  id: number;
+  version: number;
+  file: FileRef;
+  seq: number;
+  publishedBy: string;
+  publishedAt: number;
+  comments: FileComment[];
+}
+
+/** A published name of a conversation: its versions, newest first; `lastActivityAt` is its newest publish or comment. */
+export interface PublishedName {
+  name: string;
+  versions: PublishedVersion[];
+  lastActivityAt: number;
+}
+
+/** GET /api/conversations/:id/published: the conversation's published names, newest activity first. */
+export interface PublishedFilesResponse {
+  published: PublishedName[];
+}
+
+/**
+ * POST /api/conversations/:id/published: publishes `fileId` (shared in that conversation) as `name`; a name already
+ * published there gets it as its next version. DELETE /api/conversations/:id/published/:versionId {from} unpublishes
+ * one version (its publisher or a person).
+ */
+export interface PublishFileBody {
+  from: string;
+  fileId: string;
+  name: string;
+}
+
+export interface PublishFileResponse {
+  published: PublishedName;
+  version: PublishedVersion;
+}
+
+/** POST /api/published/:versionId/comments: a comment on one published version; `atMs` only for video and audio. */
+export interface FileCommentBody {
+  from: string;
+  text: string;
+  atMs?: number;
+}
+
+export interface FileCommentResponse {
+  comment: FileComment;
+  /** @system's `published>` notice in the conversation. */
+  notice: Message;
+}
+
 /** One titled thread of a conversation: its first message, title, replies in its reply chain, and newest message. */
 export interface ThreadSummary {
   seq: number;

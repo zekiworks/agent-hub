@@ -219,6 +219,14 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+/** A moment in a video or audio file, from its start: "0:39", "12:05", "1:02:05". */
+export function formatClock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const ss = String(s % 60).padStart(2, "0");
+  const m = Math.floor((s % 3600) / 60);
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
 /**
  * One-line delivery status for tool results, e.g. "seen by @a; delivered to @b (not seen yet); held for @c until it
  * is back (offline or reconnecting); expired for @d (stayed offline)".

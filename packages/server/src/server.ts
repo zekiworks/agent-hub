@@ -36,6 +36,7 @@ import { postAttention } from "./attention";
 import { NeedsJudge } from "./needs";
 import { StandIn } from "./standin";
 import { Review } from "./review";
+import { PublishedFiles } from "./published";
 import { Reminders, type ReminderOptions } from "./reminders";
 import { type Brand, Website } from "./website";
 import { ExtensionRuntime } from "./extension-runtime";
@@ -228,6 +229,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const reminders = new Reminders(ctx, options.reminders);
   ctx.reminders = reminders;
   reminders.start();
+  const published = new PublishedFiles(ctx);
   const startedAt = Date.now();
 
   /** Agents offline for `forgetOfflineDays` days are forgotten (0: never). Checked at start and every hour. */
@@ -360,6 +362,16 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     }
     const sharedMatch = /^\/api\/conversations\/([^/]+)\/files$/.exec(pathname);
     if (method === "GET" && sharedMatch?.[1]) return json(getSharedFiles(ctx, decodeURIComponent(sharedMatch[1]), viewer));
+    // Published files and their comments (Can #24644).
+    const publishedMatch = /^\/api\/conversations\/([^/]+)\/published(?:\/(\d+))?$/.exec(pathname);
+    if (publishedMatch?.[1]) {
+      const id = decodeURIComponent(publishedMatch[1]);
+      if (!publishedMatch[2] && method === "GET") return json(published.get(id, viewer));
+      if (!publishedMatch[2] && method === "POST") return json(await published.publish(req, id));
+      if (publishedMatch[2] && method === "DELETE") return json(await published.unpublish(req, id, Number(publishedMatch[2])));
+    }
+    const fileCommentMatch = /^\/api\/published\/(\d+)\/comments$/.exec(pathname);
+    if (method === "POST" && fileCommentMatch?.[1]) return json(await published.comment(req, Number(fileCommentMatch[1])));
     const threadsMatch = /^\/api\/conversations\/([^/]+)\/threads$/.exec(pathname);
     if (method === "GET" && threadsMatch?.[1]) return json(getThreads(ctx, decodeURIComponent(threadsMatch[1]), url, viewer));
     const messagesMatch = /^\/api\/conversations\/([^/]+)\/messages$/.exec(pathname);

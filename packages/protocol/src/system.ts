@@ -9,3 +9,9 @@ export const SYSTEM_SOURCE_AGENT_IDS = ["status", "task", "resources"] as const;
  * time, posted as `remind> …`. The Hub writes them itself; no participant stands behind the source.
  */
 export const REMIND_SYSTEM_SOURCE = "remind";
+
+/**
+ * The source of @system's notices about comments on published files (Can #24644): `published> @can on "Intro" v2
+ * (at 0:39): …`, waking (an agent) or mentioning (a person) the version's publisher.
+ */
+export const PUBLISHED_SYSTEM_SOURCE = "published";

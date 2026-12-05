@@ -1,6 +1,6 @@
 // Two right-pane extensions: File, the viewer for an opened attachment (markdown, plain text, images, HTML pages), and
 // Shared, every file shared in the open conversation (GET /api/conversations/:id/files), newest first, with the
-// selected one shown under the list.
+// selected one shown under the list; its Published view (published.ts) shows only the files published by name.
 import { formatBytes, type FileRef, type Message, type SharedFile, type SharedFilesResponse } from "@agent-bus/protocol";
 import { api, fileUrl } from "./api";
 import { errorText, relativeTime } from "./format";
@@ -15,17 +15,19 @@ import { closePane, openPane, refreshPane, registerExtension } from "./pane";
 import { copyText } from "./render";
 import { speakFileButton } from "./speak";
 import { mentionNodes } from "./text";
+import { openPublishDialog, publishedChanged, publishedLabels, publishedOf, renderPublished } from "./published";
 
 /** Larger files are offered as a download only. */
 const MAX_VIEW_BYTES = 2 * 1024 * 1024;
 
-type ViewKind = "markdown" | "text" | "image" | "html" | "video";
+type ViewKind = "markdown" | "text" | "image" | "html" | "video" | "audio";
 
 /** How the viewer shows `file`, or undefined if it only downloads. */
 export function viewKind(file: FileRef): ViewKind | undefined {
   if (file.mimeType === "text/markdown" || /\.(md|markdown)$/i.test(file.name)) return "markdown";
   if (file.mimeType.startsWith("image/")) return "image";
   if (file.mimeType.startsWith("video/")) return "video";
+  if (file.mimeType.startsWith("audio/")) return "audio";
   if (file.mimeType === "text/html" || /\.html?$/i.test(file.name)) return "html";
   if (file.mimeType.startsWith("text/") || file.mimeType === "application/json" || /\.(txt|log|json|jsonl|csv|tsv|ya?ml|toml)$/i.test(file.name)) {
     return "text";
@@ -145,7 +147,7 @@ table{border-collapse:collapse}th,td{border:1px solid #bbb;padding:4px 8px;verti
  * which unfolds a column of the rest (share, download, PDF, the page's source); `close` adds ✕ at the end. Each view
  * loads into its own element, so one replaced before its file arrives is simply left behind.
  */
-function fileView(file: FileRef, visible: HTMLElement[], close?: () => void): HTMLElement {
+export function fileView(file: FileRef, visible: HTMLElement[], close?: () => void): HTMLElement {
   const sourceToggle = toolButton("code", "Show the page's source text");
   sourceToggle.hidden = true;
   const url = fileUrl(file.id);
@@ -208,6 +210,16 @@ function fileView(file: FileRef, visible: HTMLElement[], close?: () => void): HT
     video.src = url;
     video.title = file.name;
     content.append(video);
+    return element;
+  }
+  // Audio plays here too (published recordings, with comments "at 0:39"; Can #24644).
+  if (kind === "audio") {
+    const audio = h("audio", "doc-audio");
+    audio.controls = true;
+    audio.preload = "metadata";
+    audio.src = url;
+    audio.title = file.name;
+    content.append(audio);
     return element;
   }
   if (!kind || file.size > MAX_VIEW_BYTES) {
@@ -325,12 +337,12 @@ async function load(conversationId: string): Promise<void> {
 const chosen = new Map<string, string>();
 let preview: { id: string; element: HTMLElement } | undefined;
 
-function sharedRow(item: SharedFile, select: () => void): HTMLLIElement {
+function sharedRow(item: SharedFile, conversationId: string, select: () => void): HTMLLIElement {
   const { file } = item;
   const kind = viewKind(file);
   const li = h("li", "shared-file");
   li.setAttribute("role", "option");
-  const name = h("a", "shared-name", `${kind === "image" ? "🖼" : kind === "video" ? "🎬" : kind ? "📄" : "⬇"} ${file.name}`);
+  const name = h("a", "shared-name", `${kind === "image" ? "🖼" : kind === "video" ? "🎬" : kind === "audio" ? "🔊" : kind ? "📄" : "⬇"} ${file.name}`);
   name.href = fileUrl(file.id);
   name.download = file.name;
   name.target = "_blank";
@@ -349,12 +361,61 @@ function sharedRow(item: SharedFile, select: () => void): HTMLLIElement {
     event.stopPropagation();
     void hooks.showMessage(item.seq);
   });
+  const publish = publishButton(item, conversationId);
+  publish.tabIndex = -1;
   li.addEventListener("click", (event) => {
     if ((event.ctrlKey || event.metaKey || event.shiftKey) && (event.target as Element).closest("a")) return;
     select();
   });
-  li.append(name, h("span", "shared-meta", `${formatBytes(file.size)} · @${item.from} · ${relativeTime(item.createdAt)} · `), at);
+  li.append(name, h("span", "shared-meta", `${formatBytes(file.size)} · @${item.from} · ${relativeTime(item.createdAt)} · `), at, publish);
+  // A published file says under which name and version (Can #24644).
+  for (const label of publishedLabels(conversationId, file.id)) li.append(h("span", "shared-published", label));
   return li;
+}
+
+/** "Publish…": names the file in the conversation's Published view (published.ts). */
+function publishButton(item: SharedFile, conversationId: string): HTMLButtonElement {
+  const publish = h("button", "link-btn shared-publish", "Publish…");
+  publish.type = "button";
+  publish.title = `Publish ${item.file.name} under a name (a published name gets it as its next version)`;
+  publish.addEventListener("click", (event) => {
+    event.stopPropagation();
+    openPublishDialog(item, conversationId, () => {
+      views.set(conversationId, "published");
+      refreshPane("shared");
+    });
+  });
+  return publish;
+}
+
+/** Which view of the Shared pane each conversation shows: all its files, or only the published ones (Can #24644). */
+const views = new Map<string, "all" | "published">();
+/** Each conversation's pane: the two view buttons over the view shown, kept (a playing video goes on when redrawn). */
+const shells = new Map<string, { root: HTMLElement; all: HTMLButtonElement; published: HTMLButtonElement; allHost: HTMLElement; publishedHost: HTMLElement }>();
+
+function shellOf(conversationId: string) {
+  let shell = shells.get(conversationId);
+  if (shell) return shell;
+  const bar = h("div", "shared-views");
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "Show");
+  const button = (label: string, view: "all" | "published") => {
+    const b = h("button", "shared-view-btn", label);
+    b.type = "button";
+    b.addEventListener("click", () => {
+      views.set(conversationId, view);
+      refreshPane("shared");
+      // What others published since (a publish posts no notice) comes in now; what is shown stays meanwhile.
+      if (view === "published") publishedChanged(conversationId);
+    });
+    return b;
+  };
+  const root = h("div", "shared-shell");
+  shell = { root, all: button("All files", "all"), published: button("Published", "published"), allHost: h("div", "shared-host"), publishedHost: h("div", "shared-host published-host") };
+  bar.append(shell.all, shell.published);
+  root.append(bar, shell.allHost, shell.publishedHost);
+  shells.set(conversationId, shell);
+  return shell;
 }
 
 registerExtension({
@@ -364,19 +425,34 @@ registerExtension({
   applies: (view) => view.kind === "conversation",
   render: (body, view) => {
     if (view.kind !== "conversation") return;
-    const entry = lists.get(view.id);
-    if (!entry) void load(view.id);
+    const conversationId = view.id;
+    const shell = shellOf(conversationId);
+    if (body.firstElementChild !== shell.root || body.children.length !== 1) body.replaceChildren(shell.root);
+    const which = views.get(conversationId) ?? "all";
+    shell.all.setAttribute("aria-pressed", String(which === "all"));
+    shell.published.setAttribute("aria-pressed", String(which === "published"));
+    shell.allHost.hidden = which !== "all";
+    shell.publishedHost.hidden = which !== "published";
+    if (which === "published") {
+      renderPublished(shell.publishedHost, conversationId);
+      return;
+    }
+    const host = shell.allHost;
+    // Asked now, so the rows can say which files are published.
+    publishedOf(conversationId);
+    const entry = lists.get(conversationId);
+    if (!entry) void load(conversationId);
     if (!entry || (!entry.files && !entry.error)) {
-      body.replaceChildren(h("p", "doc-note pane-pad", "Loading…"));
+      host.replaceChildren(h("p", "doc-note pane-pad", "Loading…"));
       return;
     }
     if (entry.error) {
-      body.replaceChildren(h("p", "doc-note pane-pad", `Could not load the files: ${entry.error}`));
+      host.replaceChildren(h("p", "doc-note pane-pad", `Could not load the files: ${entry.error}`));
       return;
     }
     const files = entry.files ?? [];
     if (files.length === 0) {
-      body.replaceChildren(h("p", "doc-note pane-pad", "No files shared here yet."));
+      host.replaceChildren(h("p", "doc-note pane-pad", "No files shared here yet."));
       return;
     }
     // A list with one selected file, shown below it; the list holds the keyboard: ↑ ↓ move, Home End go to the first and
@@ -386,9 +462,8 @@ registerExtension({
     list.setAttribute("role", "listbox");
     list.setAttribute("aria-label", "Shared files: ↑ ↓ to move, Enter to read the file");
     const shown = h("div", "shared-preview");
-    const conversationId = view.id;
     const rows = files.map((item, i) =>
-      sharedRow(item, () => {
+      sharedRow(item, conversationId, () => {
         select(i);
         // A click on a row's empty part gives the list the keyboard too (not every browser does that by itself).
         list.focus({ preventScroll: true });
@@ -405,12 +480,12 @@ registerExtension({
       list.setAttribute("aria-activedescendant", (rows[i]!.id = `shared-${item.file.id}`));
       if (preview?.id !== item.file.id) {
         // The message that shared it, reachable from the keyboard here (the rows' #n are not: the list holds the arrows;
-        // codex-ui #13626).
+        // codex-ui #13626), and Publish… for the same reason.
         const source = h("button", "link-btn doc-download", `#${item.seq}`);
         source.type = "button";
         source.title = "Show the message that shared it";
         source.addEventListener("click", () => void hooks.showMessage(item.seq));
-        preview = { id: item.file.id, element: fileView(item.file, [source]) };
+        preview = { id: item.file.id, element: fileView(item.file, [source, publishButton(item, conversationId)]) };
       }
       shown.replaceChildren(preview.element);
       rows[i]!.scrollIntoView({ block: "nearest" });
@@ -429,7 +504,7 @@ registerExtension({
     list.append(...rows);
     const root = h("div", "shared-pane");
     root.append(list, shown);
-    body.replaceChildren(root);
+    host.replaceChildren(root);
     const at = files.findIndex((f) => f.file.id === chosen.get(conversationId));
     select(at >= 0 ? at : 0);
   },
