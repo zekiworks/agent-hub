@@ -195,7 +195,9 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
     // reply still goes.
     const part = typeof body.quoteText === "string" ? body.quoteText.trim() : "";
     const ofFile = original.files.some((f) => part === `📎 ${f.name}`);
-    if (part && (ofFile || plainWords(original.text).includes(plainWords(part)))) quoteText = part;
+    // A forwarded copy's words are the quoted ones (Ümit #24797: commenting on part of a forwarded message).
+    const words = plainWords(`${original.text}\n${original.forwarded?.text ?? ""}`);
+    if (part && (ofFile || words.includes(plainWords(part)))) quoteText = part;
   } else if (body.quoteText != null) throw new HttpError(400, "quoteText goes with replyToSeq");
   const hasTo = body.to !== undefined && body.to !== null;
   const hasConversation = body.conversationId !== undefined && body.conversationId !== null;

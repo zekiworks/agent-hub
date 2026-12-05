@@ -19,6 +19,7 @@ import { renderPane } from "./pane";
 import { isPinned, setMessagePinned } from "./pins";
 import { bookmarkButton, isBookmarked } from "./bookmarks";
 import { renderSpeaking, speakButton } from "./speak";
+import { offerPartReply } from "./partreply";
 import { conversationAddress, conversationTitle, participantDisplayName, projectColor, state } from "./state";
 import { conversationLink, flashMessage, markReadParts, markSelected, mentionNodes, mentionsMe, readButton, selectMessage, shownMessage, textBlocks } from "./text";
 import { PULSE_MS } from "./toast";
@@ -559,6 +560,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   }
   // A forwarded copy, under the forwarder's note (Can #12470).
   if (message.forwarded && !deleted) li.append(renderForwarded(message.forwarded));
+  if (!deleted && state.me) offerPartReply(li, message);
   // ✓ / ✕ under a review notice, or "Should have been reviewed" saved on a message without one (reviewlabels.ts).
   const graded = noticeRating(message) ?? missedReviewNote(message);
   if (graded) li.append(graded);

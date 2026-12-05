@@ -7006,3 +7006,26 @@ ul.md-list ul.md-list { list-style: circle; }
 .inbox-reason .dictate-wrap {
   flex: 1 1 100%;
 }
+
+/* "↩ Reply to this" over selected words of a message (partreply.ts; Ümit #24797). */
+.part-reply-btn {
+  position: fixed;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-raised);
+  color: var(--text);
+  font-size: 14px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.4);
+  cursor: pointer;
+}
+
+.part-reply-btn .icon {
+  width: 16px;
+  height: 16px;
+}

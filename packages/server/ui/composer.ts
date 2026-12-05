@@ -213,9 +213,9 @@ export function setReplyTo(message: Message | undefined, part?: string): void {
     li?.classList.add("msg-replying");
     // Its ⋯ row folds again: writing, the screen is for the box and what it answers (Ümit #14607).
     li?.querySelector(".msg-actions")?.classList.remove("msg-actions-open");
-    const text = (part ?? message.text).trim();
-    // A file of it (attachments.ts, "📎 name"; Ümit #20839) or one paragraph (Ümit #13981).
-    const what = part?.startsWith(FILE_PART) ? "a file of" : part ? "this paragraph of" : "";
+    const text = (part ?? (message.text || message.forwarded?.text || "")).trim();
+    // A file of it (attachments.ts, "📎 name"; Ümit #20839) or words selected in it (Ümit #13981, #24797).
+    const what = part?.startsWith(FILE_PART) ? "a file of" : part ? "part of" : "";
     dom.replyBarText.textContent = `Replying to ${what ? `${what} ` : ""}${message.from}: ${text || "(file)"}`;
     dom.input.focus();
     // The iPhone keyboard animates in after focus and repeatedly shortens the message view. Keep moving the message

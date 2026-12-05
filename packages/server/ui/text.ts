@@ -126,9 +126,10 @@ export function selectMessage(seq: number | undefined): void {
   if (li) markSelected(li);
 }
 
-/** The blocks of a message's text: its paragraphs, lists, code and quotes. */
+/** The blocks of a message's text: its paragraphs, lists, code and quotes; a forwarded copy's are its quoted text's (Ümit #24797). */
 export function textBlocks(li: HTMLElement): HTMLElement[] {
-  return [...(li.querySelector(":scope > .msg-text")?.children ?? [])] as HTMLElement[];
+  const text = li.querySelector(":scope > .msg-text") ?? li.querySelector(":scope > .msg-forwarded > .msg-forwarded-text");
+  return [...(text?.children ?? [])] as HTMLElement[];
 }
 
 /** Draws the whole-message selection frame. */
