@@ -169,6 +169,10 @@ function renderSubgroups(conv: Conversation): void {
 export function showEmpty(text: string): void {
   dom.messageList.replaceChildren();
   dom.loadEarlier.hidden = true;
+  // No thread is shown: the "‹ Back to #room › title" bar of one opened before goes (Can #25053: from a thread to a new
+  // DM, the bar stayed under the DM's name).
+  dom.threadCrumb.hidden = true;
+  dom.threadCrumb.replaceChildren();
   dom.messageEmpty.hidden = false;
   dom.messageEmpty.textContent = text;
 }
