@@ -151,7 +151,11 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   in it still answers that one.
 - **Moving a message into a thread:** my own message (or a copy I forwarded) can go into another thread of its
   conversation, titled or not. With a mouse, drag it by its frame (the hand cursor; its text still selects as before)
-  onto a thread's bar in the room; the bar under it is outlined, and Esc cancels. On a phone or from the keyboard, ⋯
+  onto a thread's bar in the room; the bar under it is outlined, and Esc cancels. With a finger (Ümit #25019), press
+  and hold its frame or name line (not its text, links, buttons or files) a moment until it lifts, then drag it: a
+  ghost of it follows the finger, the bar under the finger is outlined, the list scrolls when the finger is near its
+  top or bottom edge, and letting go on a bar moves it there (anywhere else, nothing happens); a finger that moves at
+  once still scrolls, a tap still taps. From the keyboard or on a phone, ⋯
   on the message → **Move into a thread…** lists the room's threads newest first, with a "Find a thread" box; pick
   one, then **Move**. It goes on at the end of that thread (it answers the thread's newest message written before it)
   and "Moved into "Title"" says so; its number, time, text and files stay, and nobody is notified again. Not for

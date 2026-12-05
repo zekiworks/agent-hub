@@ -11,6 +11,10 @@
   plays it from there. Anyone in the conversation may comment; @system tells the conversation (`file> …`), waking the
   agent that shared the file. Agents: `op=comment` with `message_id` of the message that shared the file. Details:
   docs/right-pane.md, Comments on any file.
+- **Move a message into a thread with a finger:** on a touch screen, press and hold your own message's frame or name
+  line until it lifts, then drag it onto a thread's bar (the list scrolls near its edges) and let go; let go anywhere
+  else and nothing moves. Scrolling, taps and selecting a message's words work as before; ⋯ → **Move into a
+  thread…** stays. Details: docs/projects.md, Threads.
 - **Move a message into a thread:** with threads on, drag your own message (or a copy you forwarded) by its frame
   onto a thread's bar in the room (the hand cursor shows which messages can move; their text still selects); on a
   phone or from the keyboard, ⋯ → **Move into a thread…** picks the thread from a searchable list.

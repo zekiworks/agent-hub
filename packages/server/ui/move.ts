@@ -1,11 +1,12 @@
 // Moving a message into a thread (Ümit #24785): my own message (or a copy I forwarded) goes on at the end of another
 // thread of its room (POST /api/messages/:seq/move). With a mouse I drag it onto a thread's bar in the room (an open
-// thread shows only its own messages, and Threads… is a modal window, so those are no places to drop on); on a phone,
-// or from the keyboard, ⋯ → "Move into a thread…" picks the thread from a list. Only messages the bus would move can be
-// dragged; the page redraws from the bus's "changed" frame.
+// thread shows only its own messages, and Threads… is a modal window, so those are no places to drop on); with a
+// finger I hold it a moment until it lifts, then drag it onto a bar (Ümit #25019); or, from the keyboard or on a phone,
+// ⋯ → "Move into a thread…" picks the thread from a list. Only messages the bus would move can be dragged; the page
+// redraws from the bus's "changed" frame.
 import type { Message, MoveMessageResponse, ThreadsResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
-import { PHONE } from "./dom";
+import { dom, PHONE } from "./dom";
 import { errorText } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
@@ -71,8 +72,10 @@ const KEEP_PRESS = ".msg-text, .msg-forwarded, .msg-files, .msg-edit, a, button,
 /**
  * A mouse can drag my movable message (`li`) by its frame: the hand cursor shows where. Pressed on its text, a link, a
  * file or a button, it is not dragged, so selecting text and opening links work as before. Esc cancels (the browser's).
+ * A finger holds it to lift it (holdToMove), on every screen with one.
  */
 export function draggableMessage(li: HTMLElement, message: Message): void {
+  holdToMove(li, message);
   if (PHONE.matches) return;
   li.draggable = true;
   li.classList.add("msg-movable");
@@ -123,6 +126,140 @@ document.addEventListener("drop", (event) => {
   endDrag();
   moveInto(message, Number(el.dataset.moveInto), el.dataset.moveName ?? "the thread").catch((error: unknown) => notice(`Not moved: ${errorText(error)}`, true));
 });
+
+// ---- A finger (Ümit #25019) ----
+
+/** How long a finger holds a message still before it lifts. */
+const HOLD_MS = 450;
+/** A finger that moves farther than this before then is scrolling (or the browser already took it to scroll). */
+const SLOP_PX = 10;
+/** A lifted message near the message list's top or bottom edge (this close) scrolls it, faster the closer. */
+const EDGE_PX = 64;
+const EDGE_SPEED_PX = 16;
+
+/** The finger on a message: waiting out the hold, then lifted with its ghost following the finger. */
+let held:
+  | { li: HTMLElement; message: Message; root: number; pointerId: number; x: number; y: number; timer: number; lifted: boolean; ghost?: HTMLElement; frame?: number }
+  | undefined;
+/** Until when a click is swallowed: the one a lifted message's release may still make. */
+let swallowClickUntil = 0;
+
+/**
+ * Touch: pressed on its frame or its name line (not its text, links, buttons or files: KEEP_PRESS) and held still for
+ * HOLD_MS, my message lifts (a shadow, a small buzz where the phone has one); dragged, a ghost of it follows the finger
+ * and the thread bar under it lights; let go on a bar it moves there, anywhere else nothing happens. Until it lifts, the
+ * finger scrolls, taps and selects text as ever: only a lifted message keeps the finger's moves from scrolling (the
+ * touchmove listener must be there, not passive, when the touch starts for the browser to let it do that).
+ */
+function holdToMove(li: HTMLElement, message: Message): void {
+  li.classList.add("msg-holdable");
+  li.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "touch" || !event.isPrimary || held) return;
+    // A finger never starts the mouse's drag (a touch screen on a computer would otherwise do both).
+    li.draggable = false;
+    if (event.target instanceof Element && event.target.closest(KEEP_PRESS)) return;
+    held = { li, message, root: currentRoot(message), pointerId: event.pointerId, x: event.clientX, y: event.clientY, timer: window.setTimeout(lift, HOLD_MS), lifted: false };
+  });
+  li.addEventListener(
+    "touchmove",
+    (event) => {
+      if (held?.lifted) event.preventDefault();
+    },
+    { passive: false }
+  );
+  // Android's long-press menu and iOS's callout stay away from a message being held.
+  li.addEventListener("contextmenu", (event) => {
+    if (held?.li === li) event.preventDefault();
+  });
+}
+
+function lift(): void {
+  if (!held) return;
+  held.lifted = true;
+  held.li.classList.add("msg-lifted");
+  held.li.style.touchAction = "none";
+  document.body.classList.add("moving-message");
+  getSelection()?.removeAllRanges();
+  navigator.vibrate?.(10);
+  const text = (held.message.text || held.message.forwarded?.text || "").replace(/\s+/g, " ").trim();
+  const ghost = h("div", "move-ghost", `#${held.message.seq}${text ? ` ${text.length > 60 ? `${text.slice(0, 60)}…` : text}` : ""}`);
+  ghost.setAttribute("aria-hidden", "true");
+  document.body.append(ghost);
+  held.ghost = ghost;
+  follow();
+  held.frame = requestAnimationFrame(edgeScroll);
+}
+
+/** The ghost above the finger (kept on screen), and the bar under the finger lit when the message can go into its thread. */
+function follow(): void {
+  if (!held?.ghost) return;
+  const left = Math.max(8, Math.min(held.x - 40, innerWidth - held.ghost.offsetWidth - 8));
+  held.ghost.style.transform = `translate(${Math.round(left)}px, ${Math.round(held.y - 64)}px)`;
+  const el = document.elementFromPoint(held.x, held.y)?.closest<HTMLElement>("[data-move-into]");
+  light(el && canGoInto(held.message, held.root, Number(el.dataset.moveInto)) ? el : undefined);
+}
+
+/** Near the list's top or bottom edge the lifted message scrolls it, every frame while it stays there. */
+function edgeScroll(): void {
+  if (!held?.lifted) return;
+  const box = dom.messageScroll.getBoundingClientRect();
+  const up = box.top + EDGE_PX - held.y;
+  const down = held.y - (box.bottom - EDGE_PX);
+  const step = up > 0 ? -Math.min(1, up / EDGE_PX) * EDGE_SPEED_PX : down > 0 ? Math.min(1, down / EDGE_PX) * EDGE_SPEED_PX : 0;
+  if (step !== 0) {
+    dom.messageScroll.scrollTop += step;
+    follow();
+  }
+  held.frame = requestAnimationFrame(edgeScroll);
+}
+
+function letGo(): void {
+  if (!held) return;
+  clearTimeout(held.timer);
+  if (held.frame !== undefined) cancelAnimationFrame(held.frame);
+  if (held.lifted) {
+    held.li.classList.remove("msg-lifted");
+    held.li.style.touchAction = "";
+    held.ghost?.remove();
+    document.body.classList.remove("moving-message");
+    light(undefined);
+    swallowClickUntil = performance.now() + 400;
+  }
+  held = undefined;
+}
+
+document.addEventListener("pointermove", (event) => {
+  if (!held || event.pointerId !== held.pointerId) return;
+  if (!held.lifted) {
+    if (Math.hypot(event.clientX - held.x, event.clientY - held.y) > SLOP_PX) letGo();
+    return;
+  }
+  held.x = event.clientX;
+  held.y = event.clientY;
+  follow();
+});
+document.addEventListener("pointerup", (event) => {
+  if (!held || event.pointerId !== held.pointerId) return;
+  const { message, lifted } = held;
+  const el = lifted ? lit : undefined;
+  letGo();
+  if (!el) return;
+  moveInto(message, Number(el.dataset.moveInto), el.dataset.moveName ?? "the thread").catch((error: unknown) => notice(`Not moved: ${errorText(error)}`, true));
+});
+// The browser took the finger (it scrolls, or a second finger zooms): no move.
+document.addEventListener("pointercancel", (event) => {
+  if (held && event.pointerId === held.pointerId) letGo();
+});
+document.addEventListener(
+  "click",
+  (event) => {
+    if (performance.now() < swallowClickUntil) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  },
+  true
+);
 
 /** "Moved into …" (or why not), briefly at the bottom. */
 function notice(text: string, failed = false): void {

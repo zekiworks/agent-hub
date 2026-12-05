@@ -3380,6 +3380,47 @@ button:disabled {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+/* A finger (move.ts; Ümit #25019): held, my message lifts; a ghost of it follows the finger, above it. Its name line
+   is not selected or offered a callout by the long press; its text still is. */
+@media (pointer: coarse) {
+  .msg-holdable > .msg-head {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+}
+.msg-lifted {
+  position: relative;
+  z-index: 2;
+  transform: scale(1.02);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 45%);
+  transition: transform 120ms ease-out, box-shadow 120ms ease-out;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.move-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  max-width: min(70vw, 320px);
+  padding: 8px 12px;
+  overflow: hidden;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--panel-raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg-lifted {
+    transition: none;
+  }
+}
 .forward-toast.move-toast-failed {
   border-color: color-mix(in srgb, var(--error) 60%, transparent);
   color: var(--error);
