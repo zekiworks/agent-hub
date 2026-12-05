@@ -1246,6 +1246,41 @@ export class BusDatabase {
       .run(root, conversationId, title, by, now);
   }
 
+  /** Whether any message of its conversation answers message `seq`. */
+  hasReplies(seq: number): boolean {
+    return (
+      this.db
+        .query<{ one: number }, [number]>(
+          "SELECT 1 AS one FROM messages m JOIN messages p ON p.seq = m.reply_to_seq WHERE m.reply_to_seq = ?1 AND m.seq > ?1 AND m.conversation_id = p.conversation_id LIMIT 1"
+        )
+        .get(seq) !== null
+    );
+  }
+
+  /**
+   * The newest message of thread `root`'s reply chain written before message `before` (the root itself at least, when
+   * it is older): where a message moved into the thread goes on, so every reply stays newer than what it answers.
+   */
+  threadMessageBefore(root: number, before: number): number | null {
+    const row = this.db
+      .query<{ seq: number | null }, [number, number]>(
+        `WITH RECURSIVE down(seq, conversation_id) AS (
+           SELECT seq, conversation_id FROM messages WHERE seq = ?1
+           UNION
+           SELECT m.seq, m.conversation_id FROM messages m JOIN down ON m.reply_to_seq = down.seq
+           WHERE m.seq > down.seq AND m.conversation_id = down.conversation_id
+         )
+         SELECT MAX(seq) AS seq FROM down WHERE seq < ?2`
+      )
+      .get(root, before);
+    return row?.seq ?? null;
+  }
+
+  /** Message `seq` now answers message `replyTo` (moved into a thread, Ümit #24785): its partial quote of the old one goes. */
+  setReplyTo(seq: number, replyTo: number): void {
+    this.db.query("UPDATE messages SET reply_to_seq = ?2, quote_text = NULL WHERE seq = ?1").run(seq, replyTo);
+  }
+
   /** Replaces message `seq`'s wake list (a handoff, Can #17876). */
   setMessageWake(seq: number, wake: readonly string[]): void {
     this.db.query("UPDATE messages SET wake_json = ?2 WHERE seq = ?1").run(seq, JSON.stringify(wake));

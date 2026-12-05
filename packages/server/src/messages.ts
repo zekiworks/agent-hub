@@ -16,6 +16,7 @@ import {
   type ForwardResponse,
   type Message,
   type MessagesResponse,
+  type MoveMessageResponse,
   type SharedFilesResponse,
   type ThreadsResponse,
   type PostMessageResponse,
@@ -708,6 +709,53 @@ function checkedTitle(value: unknown, field: string): string {
   if (/[\r\n]/.test(title)) throw new HttpError(400, "A title is one line");
   if (title.length > THREAD_TITLE_CHARS) throw new HttpError(400, `A title is at most ${THREAD_TITLE_CHARS} characters (this one is ${title.length})`);
   return title;
+}
+
+/**
+ * POST /api/messages/:seq/move {from, intoThread} (Ümit #24785): a person moves a message of theirs (one they wrote, or
+ * a copy they forwarded: its writer is its forwarder) into another thread of the same conversation, `intoThread` that
+ * thread's first message (titled or not). Only where it is in the chain changes: it now answers the thread's newest
+ * message written before it (its last one, for a message newer than the thread), so it lands at the end there; its
+ * number, time, text and files stay, and nobody is notified or woken again. A loose message's answers (agents'; a person's
+ * would make it a thread) go with it. Open pages get it in a "changed" frame.
+ */
+export async function moveMessage(ctx: BusContext, req: Request, seq: number): Promise<MoveMessageResponse> {
+  const { db } = ctx;
+  const body = await readJsonObject(req);
+  if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
+  const writer = ctx.hub.knownParticipant(body.from.trim().toLowerCase());
+  if (!writer) throw new HttpError(400, `Unknown participant "${body.from}"`);
+  ctx.checkWriter(req, writer);
+  const into = body.intoThread;
+  if (typeof into !== "number" || !Number.isSafeInteger(into) || into < 1) throw new HttpError(400, "intoThread must be a thread's first message number");
+  const message = db.getMessage(seq);
+  const conversation = message ? db.getConversation(message.conversationId) : null;
+  if (!message || !conversation || !mayRead(ctx, conversation, { id: writer.id, kind: writer.kind === "human" ? "human" : "agent" })) {
+    throw new HttpError(404, `Unknown message ${seq}`);
+  }
+  if (writer.kind !== "human") throw new HttpError(403, "Only a person moves a message into a thread");
+  if (message.from !== writer.id) {
+    const whose = message.fromKind === "agent" ? `an agent's (@${message.from})` : `@${message.from}'s`;
+    throw new HttpError(403, `#${seq} is ${whose}: you move only your own messages and the copies you forwarded`);
+  }
+  if (message.deletedAt) throw new HttpError(409, `#${seq} is deleted`);
+  if (into === seq) throw new HttpError(400, `#${seq} cannot go into itself`);
+  const target = db.getMessage(into);
+  if (!target) throw new HttpError(400, `There is no thread #${into}`);
+  if (target.conversationId !== conversation.id) throw new HttpError(400, `#${into} is in another conversation: a message moves only into a thread of its own`);
+  if (db.threadRootOf(into) !== into) throw new HttpError(400, `#${into} is not the first message of a thread`);
+  const thread = target.threadTitle ? `"${target.threadTitle}"` : `#${into}`;
+  const current = db.threadRootOf(seq);
+  if (current === into) throw new HttpError(400, `#${seq} is in the thread ${thread} already`);
+  if (current === seq) throw new HttpError(400, `#${seq} starts a thread of its own: moving it would break that thread`);
+  if (current !== null && db.hasReplies(seq)) throw new HttpError(400, `#${seq} has replies in its thread: moving it would split that thread`);
+  // A reply is always newer than what it answers (the threads are built that way).
+  const after = db.threadMessageBefore(into, seq);
+  if (after === null) throw new HttpError(400, `#${seq} was written before the thread ${thread} began: it goes only into a thread older than itself`);
+  db.setReplyTo(seq, after);
+  const moved = db.getMessage(seq) ?? message;
+  ctx.hub.messageChanged(moved, conversation);
+  return { message: moved };
 }
 
 /**

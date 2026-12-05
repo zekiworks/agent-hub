@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Move a message into a thread:** with threads on, drag your own message (or a copy you forwarded) by its frame
+  onto a thread's bar in the room (the hand cursor shows which messages can move; their text still selects); on a
+  phone or from the keyboard, ⋯ → **Move into a thread…** picks the thread from a searchable list.
+  It goes on at the end of that thread, keeping its number, time and text; nobody is notified again. Details:
+  docs/projects.md, Threads.
 - **Published files:** in Shared files, **Publish…** gives a shared file a name; a name already published in the
   conversation gets it as its next version (v2, v3…). The pane's new **Published** view lists only published names,
   newest activity first: the latest version (videos and audio play there) with its comments, earlier versions and

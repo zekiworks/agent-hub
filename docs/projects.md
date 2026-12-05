@@ -149,6 +149,14 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   its first one when needed); with threads off, its first message in the room.
 - **Writing in an open thread:** the message answers the thread's newest one, so the chain goes on; ↩ on any message
   in it still answers that one.
+- **Moving a message into a thread:** my own message (or a copy I forwarded) can go into another thread of its
+  conversation, titled or not. With a mouse, drag it by its frame (the hand cursor; its text still selects as before)
+  onto a thread's bar in the room; the bar under it is outlined, and Esc cancels. On a phone or from the keyboard, ⋯
+  on the message → **Move into a thread…** lists the room's threads newest first, with a "Find a thread" box; pick
+  one, then **Move**. It goes on at the end of that thread (it answers the thread's newest message written before it)
+  and "Moved into "Title"" says so; its number, time, text and files stay, and nobody is notified again. Not for
+  others' or agents' messages, a thread's first message, a reply others answer in its thread, or a thread begun after
+  the message; a loose message's agent answers go with it (`POST /api/messages/:seq/move {from, intoThread}`).
 - **New replies:** counted per thread in this browser from when it was first seen; opening the thread reads them.
 - **A `#n` link** to a message inside a thread opens that thread.
 - **Quotes (threads on or off):** a reply to the message shown right above it shows no quote of it; one to a paragraph

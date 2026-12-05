@@ -3291,6 +3291,30 @@ button:disabled {
 .thread-mention-dots .attention-dot {
   box-shadow: none;
 }
+
+/* Moving my message into a thread (move.ts; Ümit #24785): a hand over its frame, grabbing while pressed; its text,
+   files and edit box keep their own cursors (selecting text there is not a drag). The thread under the drag is
+   outlined. */
+.msg-movable {
+  cursor: grab;
+}
+.msg-movable:active {
+  cursor: grabbing;
+}
+.msg-movable :is(.msg-text, .msg-forwarded, .msg-files, .msg-edit) {
+  cursor: auto;
+}
+.msg-dragging {
+  opacity: 0.5;
+}
+.move-target {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.forward-toast.move-toast-failed {
+  border-color: color-mix(in srgb, var(--error) 60%, transparent);
+  color: var(--error);
+}
 .thread-count {
   font-weight: 600;
 }

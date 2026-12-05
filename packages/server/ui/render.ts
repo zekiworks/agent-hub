@@ -14,6 +14,7 @@ import { navigate, threadHash, viewHash } from "./routing";
 import { renderSidebar } from "./sidebar";
 import { ownTaskButton, renderTaskBadge } from "./inbox";
 import { forwardButton, renderForwarded, renderForwards } from "./forward";
+import { draggableMessage, movable, moveButton, moveTarget } from "./move";
 import { updateJump } from "./jump";
 import { renderPane } from "./pane";
 import { isPinned, setMessagePinned } from "./pins";
@@ -238,7 +239,7 @@ export function renderMessages(): void {
       dayKey(previous.createdAt) === day &&
       previous.from === message.from &&
       message.createdAt - previous.createdAt < 5 * 60_000;
-    const li = renderMessage(message, continued, previous?.seq);
+    const li = renderMessage(message, continued, previous?.seq, threads);
     if (threads && !inThread) threadBar(li, view.id, message, threads);
     nodes.push(li);
     previous = message;
@@ -288,7 +289,7 @@ export function appendMessage(message: Message): boolean {
   const newDay = dayKey(message.createdAt) !== dayKey(activeAt(previous, roomThreads));
   if (newDay) nodes.push(h("li", "day-divider", dayFormat.format(message.createdAt)));
   const continued = !newDay && !previousIsThread && previous.from === message.from && message.createdAt - previous.createdAt < 5 * 60_000;
-  const li = renderMessage(message, continued, previous.seq);
+  const li = renderMessage(message, continued, previous.seq, threads);
   if (threads && state.thread === undefined) threadBar(li, view.id, message, threads);
   nodes.push(li);
   lastLi.querySelector(":scope > .msg-seen")?.remove();
@@ -342,6 +343,8 @@ function threadBar(li: HTMLElement, conversationId: string, root: Message, threa
     event.stopPropagation();
     location.hash = threadHash(conversationId, root.seq);
   });
+  // A message of mine dragged onto the bar goes into this thread (Ümit #24785).
+  moveTarget(bar, root.seq, title);
   const actions = li.querySelector(":scope > .msg-actions");
   if (actions) actions.before(bar);
   else li.append(bar);
@@ -405,8 +408,11 @@ function seenLine(last: Message | undefined, li: HTMLElement | undefined): void 
   else li.append(line);
 }
 
-/** `previousSeq`: the message shown just above it; a reply to that one needs no quote (Can #14203). */
-function renderMessage(message: Message, continued: boolean, previousSeq?: number): HTMLLIElement {
+/**
+ * `previousSeq`: the message shown just above it; a reply to that one needs no quote (Can #14203). `threads`: the
+ * loaded page's, with threads on (a message of mine that may go into another thread can be moved; Ümit #24785).
+ */
+function renderMessage(message: Message, continued: boolean, previousSeq?: number, threads?: Threads): HTMLLIElement {
   const human = message.fromKind === "human";
   const li = h("li", `msg ${human ? "msg-human" : "msg-agent"}`);
   if (message.from === state.me) li.classList.add("msg-mine");
@@ -458,6 +464,9 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   const copy = quoted && !deleted ? copyButton(message) : undefined;
   // ↪ shows it to someone else (Can #12470).
   const forward = state.me && !deleted ? forwardButton(message) : undefined;
+  // Into another thread of the room (Ümit #24785): my own messages that are no thread's start.
+  const canMove = movable(message, threads);
+  const move = canMove ? moveButton(message) : undefined;
   // ☆ saves it in my own bookmarks, ★ drops it (Can #11065); a deleted one keeps its ★ so it can still be dropped here.
   const bookmark = !deleted || isBookmarked(message.seq) ? bookmarkButton(message) : undefined;
   // Take it as a task for myself, into my inbox (Can #12197); people only.
@@ -493,7 +502,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   // "Should have been reviewed" (⚑) where Review is set up and the message got no notice (Can #23788).
   const extra = h("div", "msg-actions-extra");
   const extraColumn = h("div", "msg-actions-extra-column");
-  const extraButtons = [forward, speak, bookmark, pin, ownTask, missedReviewButton(message), voiceReply, changes[0], changes[1]];
+  const extraButtons = [forward, move, speak, bookmark, pin, ownTask, missedReviewButton(message), voiceReply, changes[0], changes[1]];
   for (const button of extraButtons) {
     if (button) extraColumn.append(button);
   }
@@ -602,6 +611,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   if (ask) li.append(ask);
   // Last: on phones it is a row under the message (on wider screens it floats top right).
   li.append(actions);
+  if (canMove) draggableMessage(li, message);
   markReadParts(li, message.seq);
   if (state.selectedSeq === message.seq) markSelected(li);
   if (state.tappedSeq === message.seq) li.classList.add("msg-tapped");
