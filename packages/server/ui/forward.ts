@@ -184,7 +184,7 @@ function openForward(message: Message, file?: FileRef): void {
         b.type = "button";
         b.setAttribute("role", "radio");
         b.setAttribute("aria-checked", String(t.seq === intoThread));
-        b.append(h("span", "threads-title", `${t.seq === intoThread ? "✓ " : ""}${t.parent ? "↳ " : ""}${t.title}`), h("span", "threads-meta", `#${t.seq}`));
+        b.append(h("span", "threads-title", `${t.seq === intoThread ? "✓ " : ""}${t.title}`), h("span", "threads-meta", `#${t.seq}`));
         b.addEventListener("click", () => {
           intoThread = t.seq;
           error.hidden = true;

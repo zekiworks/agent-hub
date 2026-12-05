@@ -314,12 +314,6 @@ export interface Message {
    * a reply chain (quote.seq links) a person has replied in; its root is the chain's first message.
    */
   threadTitle?: string;
-  /**
-   * On a sub-thread's first message (Ümit #23979, #23985): the root of the thread it branches from. A sub-thread is a
-   * message inside a thread that someone made the start of a side topic, titled; it and every reply chain under it
-   * belong to the sub-thread, not to the parent thread. One level: no sub-thread inside a sub-thread.
-   */
-  threadParent?: number;
 }
 
 /** The task extension's task data on `message.ext.task`, if this is a task message. */
@@ -343,14 +337,11 @@ export interface DeleteMessageRequest {
 
 /**
  * POST /api/messages/:seq/title (Can #17615): anyone who may read the conversation titles the thread `seq` is in (its
- * root, or any message of it); a later title replaces it. One line, at most THREAD_TITLE_CHARS characters. With `sub`
- * (Ümit #23979), `seq` — a message inside a thread, not its first, not inside a sub-thread — starts a sub-thread with
- * that title (Message.threadParent); refused (400) anywhere else.
+ * root, or any message of it); a later title replaces it. One line, at most THREAD_TITLE_CHARS characters.
  */
 export interface ThreadTitleRequest {
   from: string;
   title: string;
-  sub?: boolean;
 }
 
 export const THREAD_TITLE_CHARS = 80;
@@ -849,10 +840,8 @@ export interface ThreadSummary {
   title: string;
   replies: number;
   lastAt: number;
-  /** The thread's newest message outside its sub-threads: where a message that goes on the thread answers. */
+  /** The thread's newest message: where a message that goes on the thread answers (Forward into it). */
   lastSeq: number;
-  /** A sub-thread's parent thread (its root). */
-  parent?: number;
 }
 
 /** GET /api/conversations/:id/threads: the conversation's titled threads, most recently active first (Ümit #18992). */

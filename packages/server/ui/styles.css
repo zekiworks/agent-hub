@@ -3055,17 +3055,6 @@ button:disabled {
 .thread-last {
   color: var(--muted);
 }
-/* A sub-thread's bar in its thread (Ümit #23979): the thread bar, a step smaller. */
-.thread-bar.thread-bar-sub {
-  padding: 5px 14px;
-  font-size: 14px;
-}
-/* ⑂ "Start a sub-thread here" beside ↩ is for a desktop; phones have it in ⋯ only (render.ts). */
-@media (max-width: 640px) {
-  .msg-branch-row-btn {
-    display: none;
-  }
-}
 .thread-crumb {
   display: flex;
   align-items: baseline;
@@ -3134,15 +3123,10 @@ button.thread-sep:focus-visible {
   flex: none;
   margin-left: auto;
 }
-/* On a phone the reply count gives way, so the thread's title keeps room beside "All threads"; in a sub-thread, whose
-   way back names a thread, "All threads" gives way too (› still opens the list). */
+/* On a phone the reply count gives way, so the thread's title keeps room beside "All threads". */
 @media (max-width: 640px) {
-  .thread-crumb .thread-meta,
-  .thread-crumb-sub .thread-all {
+  .thread-crumb .thread-meta {
     display: none;
-  }
-  .thread-crumb-sub .thread-back {
-    max-width: 48%;
   }
 }
 
@@ -4667,12 +4651,7 @@ ul.md-list ul.md-list { list-style: circle; }
   font-size: 16px;
 }
 
-/* Sub-threads in Threads… (Ümit #23979): under their thread, indented. */
-.threads-item-sub {
-  margin-left: 22px;
-}
-
-/* New thread's "Where" (threadlist.ts; Ümit #23986): radio rows, then the thread picker or the new room's members. */
+/* New thread's "Where" (threadlist.ts; Ümit #23986): radio rows, then the new room's members. */
 .new-thread-where,
 .new-thread-members {
   display: grid;
@@ -4682,9 +4661,7 @@ ul.md-list ul.md-list { list-style: circle; }
   border: 0;
   min-width: 0;
 }
-.new-thread-where[hidden],
-.new-thread-members[hidden],
-.new-thread-picker[hidden] {
+.new-thread-members[hidden] {
   display: none;
 }
 .new-thread-where legend,
@@ -4716,19 +4693,6 @@ ul.md-list ul.md-list { list-style: circle; }
   margin: 0;
   accent-color: var(--accent);
 }
-.new-thread-picker {
-  display: grid;
-  gap: 6px;
-  margin-left: 28px;
-}
-.new-thread-pick-list {
-  max-height: min(32vh, 260px);
-}
-.new-thread-pick.picked {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-}
 .new-thread-member-list {
   display: grid;
   gap: 4px;
@@ -4743,11 +4707,6 @@ ul.md-list ul.md-list { list-style: circle; }
   margin-left: auto;
   color: var(--muted);
   font-size: 12px;
-}
-.sub-thread-from {
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
 }
 
 .group-choices {

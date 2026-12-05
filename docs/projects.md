@@ -136,10 +136,9 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   person, moves the whole chain into its own thread.
 - **Starting one:** "New thread…" in the conversation's menu (⋯) asks, with threads on, for a title and a first
   message, sends the message, titles it, and opens the thread; its bar in the room reads "↳ Title · no replies yet"
-  until someone answers. "Where" at the top of that window picks the place: "A new thread in #room" (the default),
-  "A sub-thread of:" one of the room's titled threads (chosen in a list, newest first, with a search box; the first
-  message answers that thread's newest message and starts a sub-thread there), or, in a root project only, "A
-  sub-group: a new room in @@project" (a name and members; the room is made private under the project).
+  until someone answers. In a root project, "Where" at the top of that window picks the place: "A new thread in
+  @@project" (the default) or "A sub-group: a new room in @@project" (a name and members; the room is made private under
+  the project); elsewhere there is no Where.
 - **In the room:** the chain's first message (its root) shows "↳ 3 replies · 1 new · last @logic 17:10"; the replies
   are not listed in the room.
 - **Opening:** a click on the bar, or Enter on it, opens the chain in the main pane at `#/c/<room>/t/<root>`, under a
@@ -151,16 +150,7 @@ A website setting, off by default, per browser (Settings → Messages → Thread
 - **Writing in an open thread:** the message answers the thread's newest one, so the chain goes on; ↩ on any message
   in it still answers that one.
 - **New replies:** counted per thread in this browser from when it was first seen; opening the thread reads them.
-- **A `#n` link** to a message inside a thread opens that thread (inside a sub-thread, the sub-thread).
-- **Sub-threads:** in an open thread, "Start a sub-thread here" on a message (its ⋯, and on a desktop the branch icon
-  beside ↩) asks for a name and makes that message the start of a side topic: it and every reply chain under it
-  belong to the sub-thread, not the thread. In the thread the message shows a bar "↳ Name · 2 replies · 1 new · last
-  @x 17:10", and its replies are not listed there. The bar opens it at `#/c/<room>/t/<start>`, under "‹ Back to
-  <thread's title> › Name · 2 replies · All threads" (on a phone without "All threads"); "‹ Back to …" or Esc goes
-  back to the thread. Writing in it stays in it, new replies are counted per sub-thread, and the thread's bar in the
-  room counts its sub-threads' new replies too. One level: a sub-thread has no sub-threads, so neither a thread's first
-  message nor a message a sub-thread already starts below can start one. Threads… lists sub-threads indented under
-  their thread; Rename thread… renames an open sub-thread.
+- **A `#n` link** to a message inside a thread opens that thread.
 - **Quotes (threads on or off):** a reply to the message shown right above it shows no quote of it; one to a paragraph
   of it keeps its quote, since it says which part.
 
@@ -174,16 +164,6 @@ yet, which makes it one (`POST /api/messages/:seq/title`, one line, at most 80 c
 On the website, a person renames an open thread with **⋯ → Rename thread…**.
 A titled thread's bar reads "↳ Title · 3 replies · 1 new · last @x 17:10"
 and the open thread's breadcrumb shows the title; pages update live.
-
-**Sub-threads (Ümit #23979):** `POST /api/messages/:seq/title {from, title, sub: true}` makes message `seq` the start
-of a sub-thread titled `title`; agents do the same with `message-bus op=title, message_id <seq>, value "…", sub true`.
-`seq` must be inside a thread, not its first message, neither inside a sub-thread nor above one (a sub-thread starts
-below it); otherwise it is refused (400). The Hub keeps it with the other titles, with its parent thread's root
-(`Message.threadParent` on the start). From then on the sub-thread's start is the thread root, for the Hub
-(`threadRootOf`, title asking) as for the website, of every message in the reply chains under it; a later title on any
-of them, without `sub`, renames the sub-thread. Waking is unchanged: it follows the reply chain, not the thread.
-`GET /api/conversations/:id/threads` lists sub-threads with `parent`, and each thread with `lastSeq`, its newest
-message outside its sub-threads.
 
 ### Wake lists
 

@@ -38,7 +38,6 @@ interface ZodLike {
   object(shape: Record<string, ZodSchemaLike>): ZodSchemaLike;
   string(): ZodSchemaLike;
   number(): ZodSchemaLike;
-  boolean(): ZodSchemaLike;
   enum(values: [string, ...string[]]): ZodSchemaLike;
   array(item: ZodSchemaLike): ZodSchemaLike;
 }
@@ -107,13 +106,7 @@ export interface MessageBusApi {
 /** The tool's parameters as an omp (zod) schema. */
 function zodParameters(z: ZodLike): ZodSchemaLike {
   const scalar = (field: ToolParam | ToolField): ZodSchemaLike =>
-    field.enum !== undefined
-      ? z.enum(field.enum as unknown as [string, ...string[]])
-      : field.type === "number"
-        ? z.number()
-        : field.type === "boolean"
-          ? z.boolean()
-          : z.string();
+    field.enum !== undefined ? z.enum(field.enum as unknown as [string, ...string[]]) : field.type === "number" ? z.number() : z.string();
   const one = (param: ToolParam): ZodSchemaLike => {
     const base =
       param.type === "string[]"

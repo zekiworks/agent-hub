@@ -671,12 +671,11 @@ export async function changeMessage(ctx: BusContext, req: Request, seq: number, 
 }
 
 /**
- * POST /api/messages/:seq/title {from, title, sub?} (Can #17615): anyone who may read its conversation titles the thread
+ * POST /api/messages/:seq/title {from, title} (Can #17615): anyone who may read its conversation titles the thread
  * message `seq` is in (`seq` its root or any reply in it); a later title replaces it. A person may also title a reply
  * chain that is no thread yet, its first message alone included: that makes it one (Ümit #19573, "New thread…"), as a
- * person's reply would. With `sub` (Ümit #23979, #23985), `seq` starts a sub-thread of the thread it is in: it must be
- * inside a thread, not the thread's first message, neither inside a sub-thread nor above one (one level). The root, as
- * it is now, goes to the viewers in a "changed" frame, so open pages show the title at once.
+ * person's reply would. The root, as it is now, goes to the viewers in a "changed" frame, so open pages show the
+ * title at once.
  */
 export async function titleThread(ctx: BusContext, req: Request, seq: number): Promise<{ message: Message }> {
   const body = await readJsonObject(req);
@@ -689,25 +688,10 @@ export async function titleThread(ctx: BusContext, req: Request, seq: number): P
   if (!message || !conversation || !mayRead(ctx, conversation, { id: writer.id, kind: writer.kind === "human" ? "human" : "agent" })) {
     throw new HttpError(404, `Unknown message ${seq}`);
   }
-  if (body.sub !== undefined && typeof body.sub !== "boolean") throw new HttpError(400, "sub must be true or false");
   const title = checkedTitle(body.title, "title");
-  let root: number | null;
-  let parent: number | undefined;
-  if (body.sub) {
-    const sub = ctx.db.subThreadOf(seq);
-    if (sub === seq) throw new HttpError(400, `#${seq} starts a sub-thread already; title it without sub to rename it`);
-    if (sub !== null) throw new HttpError(400, `#${seq} is inside sub-thread #${sub}; a sub-thread has no sub-threads`);
-    parent = ctx.db.chainThreadOf(seq) ?? undefined;
-    if (parent === undefined) throw new HttpError(400, `#${seq} is not inside a thread; a sub-thread starts at a message inside one`);
-    if (parent === seq) throw new HttpError(400, `#${seq} is a thread's first message; a sub-thread starts at a message inside the thread`);
-    const below = ctx.db.subThreadBelow(seq);
-    if (below !== null) throw new HttpError(400, `Sub-thread #${below} starts below #${seq}; a sub-thread has no sub-threads`);
-    root = seq;
-  } else {
-    root = ctx.db.threadRootOf(seq) ?? (writer.kind === "human" ? ctx.db.chainRootOf(seq) : null);
-  }
+  const root = ctx.db.threadRootOf(seq) ?? (writer.kind === "human" ? ctx.db.chainRootOf(seq) : null);
   if (root === null) throw new HttpError(409, `#${seq} is not in a thread (a reply chain a person has replied in or titled)`);
-  ctx.db.setThreadTitle(conversation.id, root, title, writer.id, Date.now(), parent);
+  ctx.db.setThreadTitle(conversation.id, root, title, writer.id);
   const titled = ctx.db.getMessage(root);
   if (!titled) throw new HttpError(404, `Unknown message ${root}`);
   ctx.hub.messageChanged(titled, conversation);
@@ -790,7 +774,7 @@ export async function handOffMessage(ctx: BusContext, req: Request, seq: number)
  * note. A participant who may read the conversation without being in it gets the copy too: a mention there would not
  * reach them. With `threadTitle`, a person's copy in a conversation starts a thread there with that title; with
  * `intoThread` (a titled thread's first message in that conversation) the copy goes on at the end of that thread
- * instead, answering its newest message outside its sub-threads (Ümit #24235). A person may also forward into the
+ * instead, answering its newest message (Ümit #24235). A person may also forward into the
  * message's own conversation (Ümit #23843: move a message into a thread of the same room; #23912: the name is never
  * required); an agent may not. The message records the forward (Message.forwards), which its readers see.
  */

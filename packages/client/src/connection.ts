@@ -330,12 +330,12 @@ export class BusConnection {
     });
   }
 
-  /** Titles the thread message #seq is in (its root or any reply in it); with `sub`, starts a sub-thread at #seq. Returns the root as it is now. */
-  titleThread(seq: number, title: string, sub = false): Promise<{ message: Message }> {
+  /** Titles the thread message #seq is in (its root or any reply in it); returns the root as it is now. */
+  titleThread(seq: number, title: string): Promise<{ message: Message }> {
     return this.request<{ message: Message }>(`/api/messages/${seq}/title`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ from: this.requireId(), title, ...(sub ? { sub: true } : {}) }),
+      body: JSON.stringify({ from: this.requireId(), title }),
     });
   }
 

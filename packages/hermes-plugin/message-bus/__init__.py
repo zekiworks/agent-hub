@@ -113,9 +113,7 @@ SCHEMA = {
         "op=tasks lists yours (box=\"assigned\" for those you assigned; scope=\"all\" includes closed ones). "
         "Threads (same as packages/client/src/tool.ts): a delivery saying its thread has no title yet asks you to name "
         "it: op=title with `message_id` (the thread's first message, or any in it) and `value` (3-6 words, one line, at "
-        "most 80 characters); the website shows it on the thread. With sub=true, op=title makes `message_id` (a message "
-        "inside a thread, not its first, not in a sub-thread) the start of a sub-thread named `value`: it and the replies "
-        "under it leave the thread for a side topic of their own. "
+        "most 80 characters); the website shows it on the thread. "
         "Handoff (same as packages/client/src/tool.ts): woken for a message that is for another agent of the "
         "conversation rather than you? op=handoff with `message_id` and `wake` (their ids) passes it on without writing "
         "anything: they get it as a delivery that starts their turn, the conversation shows no reply, and you leave it "
@@ -150,7 +148,6 @@ SCHEMA = {
                       "description": "absolute file paths (optional for reply and write)"},
             "key": {"type": "string", "description": "setting name (set)"},
             "value": {"type": "string", "description": "setting value (set); the thread's title (title)"},
-            "sub": {"type": "boolean", "description": "title: true makes `message_id`, a message inside a thread, the start of a sub-thread named `value`"},
             "query": {"type": "string", "description": "text to find, case-insensitive (search)"},
             "sender": {"type": "string", "description": "only messages from this id (search)"},
             "since": {"type": "integer", "description": "only messages after this #number (inbox)"},
@@ -540,10 +537,9 @@ class BusClient:
         body = {"from": self.my_id(), **({"reason": reason} if reason else {})}
         return self._request("POST", f"/api/tasks/{seq}/{action}", json.dumps(body).encode())
 
-    def title_thread(self, seq: int, title: str, sub: bool = False) -> dict:
-        """Titles the thread message #seq is in (with `sub`, starts a sub-thread there), as in BusConnection.titleThread."""
-        body = {"from": self.my_id(), "title": title, **({"sub": True} if sub else {})}
-        return self._request("POST", f"/api/messages/{seq}/title", json.dumps(body).encode())
+    def title_thread(self, seq: int, title: str) -> dict:
+        """Titles the thread message #seq is in, as in BusConnection.titleThread."""
+        return self._request("POST", f"/api/messages/{seq}/title", json.dumps({"from": self.my_id(), "title": title}).encode())
 
     def hand_off(self, seq: int, to: list[str]) -> dict:
         """Passes message #seq, which woke this agent, on to `to` without writing anything, as BusConnection.handOff."""
@@ -927,12 +923,8 @@ def register(ctx: Any) -> None:
         if op == "title":
             if args.get("message_id") is None or not (args.get("value") or "").strip():
                 raise ValueError("title needs `message_id` (a message of the thread) and `value` (the title).")
-            sub = args.get("sub") is True
-            root = client.title_thread(int(args["message_id"]), args["value"], sub)["message"]
-            title = root.get("threadTitle") or args["value"].strip()
-            if sub and root.get("threadParent") is not None:
-                return f"Sub-thread #{root['seq']} of thread #{root['threadParent']} started, titled \"{title}\". (you are @{me})"
-            return f"Thread #{root['seq']} titled \"{title}\". (you are @{me})"
+            root = client.title_thread(int(args["message_id"]), args["value"])["message"]
+            return f"Thread #{root['seq']} titled \"{root.get('threadTitle') or args['value'].strip()}\". (you are @{me})"
         if op == "handoff":
             wake = args.get("wake") or []
             if args.get("message_id") is None or not wake:

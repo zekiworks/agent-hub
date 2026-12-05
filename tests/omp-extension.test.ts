@@ -27,7 +27,7 @@ class FakeOmp {
   constructor(readonly cwd: string, readonly kind: "main" | "sub" = "main") {
     const chain = { optional: () => chain, describe: () => chain };
     const api: MessageBusApi = {
-      zod: { object: () => chain, string: () => chain, number: () => chain, boolean: () => chain, enum: () => chain, array: () => chain },
+      zod: { object: () => chain, string: () => chain, number: () => chain, enum: () => chain, array: () => chain },
       on: ((event: string, handler: (event: never, ctx: MessageBusContext) => void) => {
         this.handlers.set(event, handler);
       }) as MessageBusApi["on"],

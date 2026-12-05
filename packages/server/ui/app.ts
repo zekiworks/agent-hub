@@ -214,15 +214,12 @@ async function showMessage(seq: number): Promise<void> {
     applyView(view);
   }
   await loadEarlierUntil(id, seq);
-  // With threads on, a message folded into a thread opens that thread (a sub-thread's, the sub-thread); a room message,
-  // the room (Can #14203).
+  // With threads on, a message folded into a thread opens that thread; a room message, the room (Can #14203).
   const cache = state.caches.get(id);
   if (threadsOn() && cache?.messages.some((m) => m.seq === seq)) {
-    const threads = threadsOf(cache.messages);
-    const root = threads.rootOf.get(seq) ?? seq;
-    // A reply is only in its thread; a root is in the room (a sub-thread's start, in its parent thread), and in its own
-    // thread when that is open.
-    const want = root !== seq ? root : state.thread === seq ? seq : threads.parentOf.get(seq);
+    const root = threadsOf(cache.messages).rootOf.get(seq) ?? seq;
+    // A reply is only in its thread; a root is in the room, and in its own thread when that is open.
+    const want = root !== seq ? root : state.thread === seq ? seq : undefined;
     if (want !== state.thread) {
       history.pushState(null, "", want === undefined ? viewHash({ kind: "conversation", id }) : threadHash(id, want));
       applyView({ kind: "conversation", id });
