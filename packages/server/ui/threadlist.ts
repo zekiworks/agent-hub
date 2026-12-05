@@ -227,7 +227,9 @@ export function newThread(conv: Conversation): void {
     }
     const body = text.value.trim() || name;
     start.disabled = true;
-    note.textContent = now === "group" ? "Creating…" : "Starting…";
+    // "Starting…" goes on the button, not the red line below (Ümit #24999: no red text, not even for a moment).
+    note.textContent = "";
+    start.textContent = now === "group" ? "Creating…" : "Starting…";
     void (async () => {
       try {
         const fileIds: string[] = [];
@@ -250,6 +252,7 @@ export function newThread(conv: Conversation): void {
           ? `The first message is posted (#${sent.message.seq}), but the title was not set: ${errorText(error)} Start thread again sets it without posting the message twice.`
           : `Not ${now === "group" ? "created" : "started"}: ${errorText(error)}`;
         start.disabled = false;
+        showWhere();
       }
     })();
   });
