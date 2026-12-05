@@ -145,7 +145,6 @@ export const dom = {
   tabRow: el<HTMLElement>("tab-row"),
   toolsBtn: el<HTMLButtonElement>("tools-btn"),
   toolsMenu: el<HTMLDivElement>("tools-menu"),
-  launchers: el<HTMLSpanElement>("launchers"),
   gotoBtn: el<HTMLButtonElement>("goto-btn"),
   reportBtn: el<HTMLButtonElement>("report-btn"),
 };

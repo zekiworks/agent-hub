@@ -634,19 +634,10 @@ button:disabled {
   right: 0;
 }
 
-/* Global Workspace items' buttons (GPUs) and ✉: lit while theirs is open. */
-.launcher-btn.active,
+/* Global Workspace items' buttons (✉): lit while theirs is open. */
 .inbox-topbtn.active {
   color: var(--accent);
   border-color: var(--accent);
-}
-
-/* The top bar's launchers (agentpages.ts): a row as tall as the band, so an open one can run down as a tab. */
-.launchers {
-  display: flex;
-  align-self: stretch;
-  align-items: center;
-  gap: 14px;
 }
 
 /* The open global item reads as a tab (#10696, Can and Ümit): its top-bar entry runs down to the bottom of the band and
@@ -654,7 +645,6 @@ button:disabled {
  * on the tab's top, square corners (Can #11392: no rounded tabs). Follows ‹ › (the class goes with the item); gone when
  * an entity's tools are shown. Desktop only: on phones the Workspace's heading names it. */
 @media (min-width: 1101px) {
-  .app.ws-global .launcher-btn.active,
   .app.ws-global .inbox-topbtn.active {
     position: relative;
     z-index: 1;
@@ -5719,7 +5709,7 @@ ul.md-list ul.md-list { list-style: circle; }
     min-height: 44px;
   }
 
-  /* ✉, ☆, Settings, Tools, the launchers and the account in the phone's top bar: a thumb's size. */
+  /* ✉, ☆, Settings, Tools and the account in the phone's top bar: a thumb's size. */
   .inbox-topbtn {
     min-width: 44px;
     min-height: 44px;

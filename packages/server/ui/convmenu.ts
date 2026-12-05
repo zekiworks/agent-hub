@@ -4,6 +4,7 @@
 import type { Conversation, ConversationResponse, NotifyLevel, Participant, ProjectVisibility, ReviewModel, ReviewSettings, ReviewSettingsResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { askText, closeWindowButton } from "./dialogs";
+import { launcherItems } from "./agentpages";
 import { dom, PHONE } from "./dom";
 import { errorText } from "./format";
 import { h } from "./html";
@@ -363,11 +364,9 @@ function openNameMenu(): void {
   if (inMenu(dom.checklistBtn)) item("Pinned messages and checklist", () => dom.checklistBtn.click());
   // Named and coloured as the desktop's purple Workspace tab (Ümit #19660, #20522: on the phone it is only in here).
   if (inMenu(dom.paneBtn)) item("Workspace", () => dom.paneBtn.click()).classList.add("entry-menu-workspace");
-  // The top bar's launchers (Demos, GPUs) are on a phone's conversation list only; inside a room they are here too
-  // (Ümit #24396, #24397: "where are the demos").
-  for (const button of dom.launchers.querySelectorAll<HTMLButtonElement>(".launcher-btn")) {
-    if (button.offsetParent === null) item(button.textContent ?? "", () => button.click());
-  }
+  // Pages from Tools (Demos, GPUs): a phone shows Tools on the conversation list only, so inside a room they are
+  // here too (Ümit #24396, #24397: "where are the demos").
+  if (PHONE.matches) for (const page of launcherItems()) item(page.label, page.open);
   // Moving a tab is by dragging it (desktop); the menu's "Move this tab left / right" read as broken on a phone and
   // went (Ümit #19176).
   if (isTab(conv.id)) {

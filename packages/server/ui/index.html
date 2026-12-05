@@ -69,8 +69,8 @@
         <span id="link-status" class="link-status" data-state="connecting">connecting…</span>
       </div>
       <div class="topbar-spacer"></div>
-      <!-- Settings, Tools and the launchers are buttons with a shape (Ümit #14422: as plain words they did not look
-           tappable and were small); on a phone Settings and Tools are their icons only. -->
+      <!-- Settings and Tools are buttons with a shape (Ümit #14422: as plain words they did not look tappable and were
+           small); on a phone they are their icons only. Pages like GPUs are in Tools (agentpages.ts; Ümit #24402). -->
       <button id="settings-btn" type="button" class="inbox-topbtn topbar-btn" title="Your settings" aria-label="Settings"><span data-icon="settings"></span><span class="icon-label">Settings</span></button>
       <!-- Tools (#10101): occasional utilities in one menu (tools.ts). -->
       <div class="tools">
@@ -82,8 +82,6 @@
           <button id="report-btn" type="button" class="entry-menu-item" role="menuitem" title="Tell the agent that maintains this Hub what went wrong">Report a problem…</button>
         </div>
       </div>
-      <!-- Global Workspace items configured on this bus (agentpages.ts), e.g. GPUs. -->
-      <span id="launchers" class="launchers"></span>
       <button id="notify-btn" type="button" class="link-btn notify-btn" hidden></button>
       <!-- ✉, ☆ and the account stay together when the bar wraps on a phone. -->
       <span class="topbar-pair">

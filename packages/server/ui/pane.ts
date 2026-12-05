@@ -382,7 +382,7 @@ export function renderPane(): void {
   setVisible(extension.id);
 }
 
-/** Global buttons (✉, launchers) redraw their lit state with the Workspace. */
+/** Global buttons (✉, ☆, 🔍) redraw their lit state with the Workspace. */
 const globalListeners: Array<() => void> = [];
 export function onWorkspaceChange(listener: () => void): void {
   globalListeners.push(listener);

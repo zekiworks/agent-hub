@@ -1,7 +1,7 @@
 // Web pages the bus serves (`serve --ext NAME=URL[,launcher=LABEL|,agents=LABEL]`) in the Workspace, each in a
 // sandboxed frame. Three kinds (Can, #10206; #10211; #14261): without an option a page belongs to NAME, a tab of the
-// project @@NAME and the DM with agent NAME (compactor's board); with a launcher it is a global item opened from the
-// top bar (gpudash's dashboard as "GPUs"), no agent needed; with agents= a tab on every agent's page (the status
+// project @@NAME and the DM with agent NAME (compactor's board); with a launcher it is a global item opened from
+// Tools (gpudash's dashboard as "GPUs"), no agent needed; with agents= a tab on every agent's page (the status
 // extension's "Home"). The frame gets scripts but not the website's origin, so the page cannot read the session;
 // clipboard writes are allowed for click-to-copy.
 import { extensionUrl } from "./api";
@@ -9,11 +9,15 @@ import { setReplyTo, showError } from "./composer";
 import { dom, PHONE } from "./dom";
 import { h } from "./html";
 import { hooks } from "./hooks";
-import { closePane, globalShown, onWorkspaceChange, registerExtension, toggleGlobal } from "./pane";
+import { closePane, registerExtension, toggleGlobal } from "./pane";
 import { directAgentOf, state, type View } from "./state";
 import { fetchMessage } from "./text";
 
 const registered = new Set<string>();
+
+/** Pages with a launcher (Demos, GPUs): items of Tools, and of a room's ⋯ on a phone, where Tools is not shown. */
+const launcherPages: { label: string; open: () => void }[] = [];
+export const launcherItems = (): readonly { label: string; open: () => void }[] => launcherPages;
 
 /** `view` is the project @@name (or a draft of it) or the DM with agent `name`. */
 function belongsTo(view: View, name: string): boolean {
@@ -76,16 +80,16 @@ export function registerAgentPages(
       },
     });
     if (!launcher) continue;
-    const button = h("button", "inbox-topbtn launcher-btn", launcher);
-    button.type = "button";
-    button.title = `${launcher} in the Workspace`;
-    button.addEventListener("click", () => toggleGlobal(id));
-    dom.launchers.append(button);
-    onWorkspaceChange(() => {
-      const on = globalShown(id);
-      button.classList.toggle("active", on);
-      button.setAttribute("aria-pressed", on ? "true" : "false");
-    });
+    // In Tools, ahead of its own items, not in the top bar beside the logo (Ümit #24402: Demos and GPUs had nothing
+    // to do there).
+    const open = () => toggleGlobal(id);
+    launcherPages.push({ label: launcher, open });
+    const item = h("button", "entry-menu-item", launcher);
+    item.type = "button";
+    item.setAttribute("role", "menuitem");
+    item.title = `${launcher} in the Workspace`;
+    item.addEventListener("click", open);
+    dom.toolsMenu.insertBefore(item, dom.toolsMenu.querySelector("#goto-btn"));
   }
 }
 
