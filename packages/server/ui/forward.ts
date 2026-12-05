@@ -144,9 +144,10 @@ function openForward(message: Message, file?: FileRef): void {
     row.append(input, ` ${text}`);
     return { row, input };
   };
-  const inRoom = radio("room", "In the room");
-  const asNew = radio("new", "As a new thread");
-  const intoOld = radio("existing", "Into an existing thread");
+  // Short names, as Ümit asked (#24976, #24982).
+  const inRoom = radio("room", "Choose room");
+  const asNew = radio("new", "New thread");
+  const intoOld = radio("existing", "Existing thread");
   const threadTitle = h("input", "forward-thread-title");
   threadTitle.type = "text";
   threadTitle.autocomplete = "off";
