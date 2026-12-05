@@ -341,6 +341,8 @@ function openNameMenu(): void {
   // (Can #22484); it keeps any of them the header does not show at that width (Antigravity #22486).
   const inMenu = (button: HTMLElement) => !button.hidden && (PHONE.matches || button.offsetParent === null);
   if (inMenu(dom.convSettingsBtn)) item("People and agents, settings…", () => dom.convSettingsBtn.click());
+  // Files (the header's paperclip, Ümit #25012) where a folded header or the keyboard hides it.
+  if (!dom.convFilesBtn.hidden && dom.convFilesBtn.offsetParent === null) item("Files", () => dom.convFilesBtn.click());
   // Search has its own 🔍 right beside ⋯ (Can #20107); a phone's header has no room for it, so there it is in here
   // (Ümit #20477: the phone had lost searching a conversation when the item left this menu). Named just "Search" (Ümit
   // #20537): it opens the whole Search, set to this conversation, where All conversations is one tap away.

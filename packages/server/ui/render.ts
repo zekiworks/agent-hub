@@ -57,6 +57,7 @@ export function renderHeader(): void {
   dom.subgroupsPanel.hidden = true;
   dom.convParent.hidden = true;
   dom.convSettingsBtn.hidden = true;
+  dom.convFilesBtn.hidden = true;
   if (view.kind === "draft") {
     const displayNames = nameList(view.to.map(participantDisplayName));
     const title = view.project !== undefined ? `@@${view.project}` : displayNames;
@@ -87,6 +88,8 @@ export function renderHeader(): void {
     dom.convMenuBtn.setAttribute("aria-haspopup", "dialog");
     dom.convMenuBtn.setAttribute("aria-label", `${dom.convTitle.textContent}: start a new thread`);
   }
+  // Files beside it, in every conversation: its Shared files, by day (Ümit #25012; files.ts).
+  dom.convFilesBtn.hidden = false;
   // "Parent: @@reading" beside the name, a link to it (Can #11791), where the conversation is under a project I can see.
   const parent = conv.parentId ? state.conversations.get(conv.parentId) : undefined;
   if (parent) {

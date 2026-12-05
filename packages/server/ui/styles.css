@@ -1009,6 +1009,32 @@ button:disabled {
   font-size: 13px;
 }
 
+/* The header's Files (Ümit #25012): the list under a heading per day, each file with its type first. */
+.shared-day {
+  position: sticky;
+  top: -4px;
+  z-index: 1;
+  padding: 8px 16px 4px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.shared-type {
+  flex: none;
+  min-width: 3.2em;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+
 /* Published files (files.ts, published.ts; Can #24644): "All files" / "Published" over the pane, "Publish…" on each
    file, and a published file's name and version beside it. */
 .shared-shell {
@@ -2678,8 +2704,9 @@ button:disabled {
   min-width: 0;
   margin: 0;
   display: grid;
-  /* The gear's column is kept where a conversation has none (#all, DMs), so 🔍 and ⋯ stay in the same place there. */
-  grid-template-columns: minmax(0, 1fr) 44px;
+  /* The gear's column is kept where a conversation has none (#all, DMs), so 🔍 and ⋯ stay in the same place there;
+     Files (the paperclip, Ümit #25012) is in every conversation, after it. */
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
   align-items: center;
   font-size: 18px;
   font-weight: 650;
@@ -2789,6 +2816,17 @@ button:disabled {
 
 .conv-settings-btn[hidden] {
   display: none;
+}
+
+/* Files, the paperclip after the gear (files.ts; Ümit #25012): the gear's look, in a column of its own. */
+.conv-title-wrap > .conv-settings-btn {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.conv-title-wrap > .conv-files-btn {
+  grid-column: 3;
+  grid-row: 1;
 }
 
 /* The settings' last part, deleting (convmenu.ts): with no heading over it (Can #20165), its warning keeps a gap from
@@ -5764,9 +5802,9 @@ ul.md-list ul.md-list { list-style: circle; }
     min-height: 44px;
   }
 
-  /* ⋯ right after the name and the gear, at the row's end, as "Menu ▾" was; the gear's column fits its thumb size. */
+  /* ⋯ right after the name, the gear and Files, at the row's end, as "Menu ▾" was; their columns fit their thumb size. */
   .conv-title-wrap {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
   }
 
   .conv-bar .conv-more-btn {
@@ -5866,6 +5904,7 @@ ul.md-list ul.md-list { list-style: circle; }
   .header-folded #conv-search-btn,
   .header-folded .tab-row,
   .header-folded #conv-settings-btn,
+  .header-folded #conv-files-btn,
   .header-folded #checklist-btn,
   .header-folded #pane-btn,
   .header-folded #details-btn,
@@ -6863,6 +6902,7 @@ ul.md-list ul.md-list { list-style: circle; }
   .keyboard-up #details-btn,
   .keyboard-up #conv-search-btn,
   .keyboard-up #conv-settings-btn,
+  .keyboard-up #conv-files-btn,
   .keyboard-up #fold-btn,
   .keyboard-up .conv-parent,
   .keyboard-up .conv-subtitle,

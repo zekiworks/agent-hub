@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Files in every conversation:** a paperclip **Files** beside ⚙ in the conversation's header (phones too) opens
+  its Shared files in the Workspace: every PDF, Markdown file, image and video shared there, newest first under a
+  heading per day (Today, Yesterday, Thu 3 Dec), each with its type, name, who shared it and the time. Details:
+  docs/right-pane.md, Shared files.
 - **Move a message into a thread:** with threads on, drag your own message (or a copy you forwarded) by its frame
   onto a thread's bar in the room (the hand cursor shows which messages can move; their text still selects); on a
   phone or from the keyboard, ⋯ → **Move into a thread…** picks the thread from a searchable list.

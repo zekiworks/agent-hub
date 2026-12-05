@@ -1,21 +1,23 @@
-// Two right-pane extensions: File, the viewer for an opened attachment (markdown, plain text, images, HTML pages), and
-// Shared, every file shared in the open conversation (GET /api/conversations/:id/files), newest first, with the
-// selected one shown under the list; its Published view (published.ts) shows only the files published by name.
+// Two right-pane extensions: File, the viewer for an opened attachment (markdown, plain text, images), and
+// Shared, every file shared in the open conversation (GET /api/conversations/:id/files), newest first under a heading
+// per day, with the selected one shown under the list; its Published view (published.ts) shows only the files
+// published by name. The header's Files (the paperclip beside ⚙; Ümit #25012) opens Shared directly.
 import { formatBytes, type FileRef, type Message, type SharedFile, type SharedFilesResponse } from "@agent-bus/protocol";
 import { api, fileUrl } from "./api";
-import { errorText, relativeTime } from "./format";
+import { dayKey, dayLabel, errorText, fullFormat, timeFormat } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon, type IconName } from "./icons";
 import { FILE_PART, setReplyTo } from "./composer";
 import { startVoiceReply } from "./voice";
-import { PHONE } from "./dom";
+import { dom, PHONE } from "./dom";
 import { renderMarkdown } from "./markdown";
 import { closePane, openPane, refreshPane, registerExtension } from "./pane";
 import { copyText } from "./render";
 import { speakFileButton } from "./speak";
 import { mentionNodes } from "./text";
 import { openPublishDialog, publishedChanged, publishedLabels, publishedOf, renderPublished } from "./published";
+import { state } from "./state";
 
 /** Larger files are offered as a download only. */
 const MAX_VIEW_BYTES = 2 * 1024 * 1024;
@@ -337,12 +339,20 @@ async function load(conversationId: string): Promise<void> {
 const chosen = new Map<string, string>();
 let preview: { id: string; element: HTMLElement } | undefined;
 
+/** What kind of file it is, short: its extension ("PDF", "MD", "MP4"), else its type's ("PNG" from image/png). */
+function typeLabel(file: FileRef): string {
+  const ext = /\.([a-z0-9]{1,5})$/i.exec(file.name)?.[1];
+  return (ext ?? file.mimeType.split("/")[1]?.split(/[+;.-]/)[0] ?? "file").toUpperCase();
+}
+
+/** A row of the list: the file's type, name, who shared it and at what time (its day is the heading above), size, #n. */
 function sharedRow(item: SharedFile, conversationId: string, select: () => void): HTMLLIElement {
   const { file } = item;
-  const kind = viewKind(file);
   const li = h("li", "shared-file");
   li.setAttribute("role", "option");
-  const name = h("a", "shared-name", `${kind === "image" ? "🖼" : kind === "video" ? "🎬" : kind === "audio" ? "🔊" : kind ? "📄" : "⬇"} ${file.name}`);
+  const type = h("span", "shared-type", typeLabel(file));
+  type.title = file.mimeType;
+  const name = h("a", "shared-name", file.name);
   name.href = fileUrl(file.id);
   name.download = file.name;
   name.target = "_blank";
@@ -367,7 +377,12 @@ function sharedRow(item: SharedFile, conversationId: string, select: () => void)
     if ((event.ctrlKey || event.metaKey || event.shiftKey) && (event.target as Element).closest("a")) return;
     select();
   });
-  li.append(name, h("span", "shared-meta", `${formatBytes(file.size)} · @${item.from} · ${relativeTime(item.createdAt)} · `), at, publish);
+  const time = h("time", "shared-time", timeFormat.format(item.createdAt));
+  time.dateTime = new Date(item.createdAt).toISOString();
+  time.title = fullFormat.format(item.createdAt);
+  const meta = h("span", "shared-meta");
+  meta.append(`@${item.from} · `, time, ` · ${formatBytes(file.size)} · `);
+  li.append(type, name, meta, at, publish);
   // A published file says under which name and version (Can #24644).
   for (const label of publishedLabels(conversationId, file.id)) li.append(h("span", "shared-published", label));
   return li;
@@ -455,12 +470,13 @@ registerExtension({
       host.replaceChildren(h("p", "doc-note pane-pad", "No files shared here yet."));
       return;
     }
-    // A list with one selected file, shown below it; the list holds the keyboard: ↑ ↓ move, Home End go to the first and
-    // last, Enter goes into the file (Can #13619, codex-ui #13620). Other keys and the file's own scrolling are untouched.
+    // A list with one selected file, shown below it, under a heading per day ("Today", "Yesterday", "Thu 3 Dec"; Ümit
+    // #25012); the list holds the keyboard: ↑ ↓ move, Home End go to the first and last, Enter goes into the file (Can
+    // #13619, codex-ui #13620). Other keys and the file's own scrolling are untouched.
     const list = h("ul", "shared-list");
     list.tabIndex = 0;
     list.setAttribute("role", "listbox");
-    list.setAttribute("aria-label", "Shared files: ↑ ↓ to move, Enter to read the file");
+    list.setAttribute("aria-label", "Shared files by day: ↑ ↓ to move, Enter to read the file");
     const shown = h("div", "shared-preview");
     const rows = files.map((item, i) =>
       sharedRow(item, conversationId, () => {
@@ -501,11 +517,27 @@ registerExtension({
         shown.querySelector<HTMLElement>(".doc-body")?.focus();
       }
     });
-    list.append(...rows);
+    let day = "";
+    rows.forEach((row, i) => {
+      const at = files[i]!.createdAt;
+      if (dayKey(at) !== day) {
+        day = dayKey(at);
+        const heading = h("li", "shared-day", dayLabel(at));
+        heading.setAttribute("role", "presentation");
+        list.append(heading);
+      }
+      list.append(row);
+    });
     const root = h("div", "shared-pane");
     root.append(list, shown);
     host.replaceChildren(root);
     const at = files.findIndex((f) => f.file.id === chosen.get(conversationId));
     select(at >= 0 ? at : 0);
   },
+});
+
+// The header's Files: this conversation's Shared files, all of them (not Published), in the Workspace.
+dom.convFilesBtn.addEventListener("click", () => {
+  if (state.view.kind === "conversation") views.set(state.view.id, "all");
+  openPane("shared");
 });

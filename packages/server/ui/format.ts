@@ -68,6 +68,16 @@ export function dayKey(ts: number): string {
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
+const shortDayFormat = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short" });
+
+/** A day as a heading: "Today", "Yesterday", "Thu 3 Dec" (with the year when it is not this year's). */
+export function dayLabel(ts: number): string {
+  const now = new Date();
+  if (dayKey(ts) === dayKey(now.getTime())) return "Today";
+  if (dayKey(ts) === dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime())) return "Yesterday";
+  return new Date(ts).getFullYear() === now.getFullYear() ? shortDayFormat.format(ts) : dayFormat.format(ts);
+}
+
 export function relativeTime(ts: number): string {
   const diff = Date.now() - ts;
   if (diff < 60_000) return "just now";
