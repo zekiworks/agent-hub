@@ -2,7 +2,7 @@ import type { FileRef } from "@agent-bus/protocol";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { uploadFile } from "./send";
-import { chosenMicrophone, keyboardDown, MIME_TYPES, microphoneError, reportRefusal, spokenWords, tapStillActive, transcribe } from "./voice";
+import { chosenMicrophone, keyboardDown, LAST_WORDS_MS, MIME_TYPES, microphoneError, reportRefusal, spokenWords, tapStillActive, transcribe } from "./voice";
 
 /** While talking: the recorder hands over its audio this often, and the words so far are asked for this often. */
 const LIVE_SLICE_MS = 500;
@@ -86,6 +86,31 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
   let stream: MediaStream | undefined;
   /** Her words while she talks, written into the box between its text before and after the cursor. */
   let live: { before: string; after: string; words: string; language?: string } | undefined;
+  /** The last words are being written out: the box stays read-only until they are in. */
+  let writing = false;
+  /** Its window's Send was pressed while she talked or the last words were on their way: it goes once they are in. */
+  let submitWhenIn = false;
+  let form: HTMLFormElement | null = null;
+  // The box was editable again before its last words came: Send went with the words so far, then the last words wrote
+  // them back and she sent them again (Ümit #24432/#24433, #24454: "it disappears and it comes back"). Send now waits.
+  const holdSubmit = (event: Event): void => {
+    if (!recorder && !writing) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    submitWhenIn = true;
+    note.textContent = "Writing out your last words… it goes as soon as they are in.";
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+  };
+  /** The box is hers again; true when Send was pressed meanwhile. */
+  const unlock = (): boolean => {
+    field.readOnly = false;
+    writing = false;
+    form?.removeEventListener("submit", holdSubmit, { capture: true });
+    form = null;
+    const go = submitWhenIn;
+    submitWhenIn = false;
+    return go;
+  };
   const idle = (): void => {
     setIcon(button, "mic");
     button.classList.remove("recording", "writing");
@@ -144,6 +169,9 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     const at = field.selectionStart ?? field.value.length;
     live = { before: field.value.slice(0, at), after: field.value.slice(field.selectionEnd ?? at), words: "" };
     field.readOnly = true;
+    submitWhenIn = false;
+    form = field.closest("form");
+    form?.addEventListener("submit", holdSubmit, { capture: true });
     rec.start(LIVE_SLICE_MS);
     void writeLive(rec, chunks);
     button.classList.add("recording");
@@ -186,7 +214,7 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     showBar(false);
     stopTracks();
     recorder = undefined;
-    field.readOnly = false;
+    writing = true;
     /** Back to the box as it was: no words from this recording. */
     const undo = (): void => {
       if (live) live.words = "";
@@ -194,11 +222,13 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
       live = undefined;
     };
     if (dropped || !wrap.isConnected) {
+      unlock();
       undo();
       idle();
       return;
     }
     if (blob.size < 1000) {
+      unlock();
       undo();
       idle();
       note.textContent = "Nothing was recorded: the microphone gave no sound.";
@@ -217,13 +247,15 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
         const ref = await uploadFile(new File([blob], `voice-${stamp}.${ext}`, { type: blob.type }));
         kept(ref);
         said = (await transcribe(ref.id))?.trim();
-      } else said = (await spokenWords(blob, 60_000, false, live?.language))?.words;
+      } else said = (await spokenWords(blob, LAST_WORDS_MS, false, live?.language))?.words;
     } catch {
       said = undefined;
     }
     idle();
+    const sending = form;
+    const submit = unlock();
     if (said === undefined) {
-      // The words so far stay; only the end may be missing.
+      // The words so far stay; only the end may be missing. Not sent: she checks it first.
       note.textContent = live?.words
         ? "The last words could not be written out (this Hub's speech-to-text did not answer): check the end."
         : "Could not write it out: this Hub's speech-to-text did not answer. Type it instead.";
@@ -240,6 +272,7 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     show();
     live = undefined;
     field.focus();
+    if (submit) sending?.requestSubmit();
   };
 
   button.addEventListener("click", () => {

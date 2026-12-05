@@ -62,7 +62,7 @@ export function updateComposerState(): void {
     dom.holdBarText.textContent = `${offline.map((id) => `@${id}`).join(", ")} ${offline.length > 1 ? "are" : "is"} offline: your message waits for ${offline.length > 1 ? "them" : "it"},`;
   }
   const hasContent = dom.input.value.trim().length > 0 || state.staged.length > 0;
-  dom.sendBtn.disabled = state.sending || !state.me || (!hasContent && !state.voiceLatched);
+  dom.sendBtn.disabled = state.sending || !state.me || (!hasContent && !state.voiceLatched && !state.voiceFinishing);
   setIcon(dom.sendBtn, "send");
   const sendName = state.sending ? "Sending" : state.voiceLatched ? "Send the voice message" : "Send";
   dom.sendBtn.setAttribute("aria-label", sendName);

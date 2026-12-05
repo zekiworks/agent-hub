@@ -5531,16 +5531,20 @@ ul.md-list ul.md-list { list-style: circle; }
     overflow-wrap: anywhere;
   }
 
+  /* A little bigger, and easier to hit (Ümit #24435, #24451: "a tiny bit bigger"); the 99+ badge keeps its own size,
+     and a long room name still shortens beside it. */
   .back-btn {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     flex: none;
-    padding: 4px 8px;
+    min-width: 52px;
+    min-height: 48px;
+    padding: 4px 8px 4px 4px;
     border: 0;
     background: transparent;
     color: var(--text);
-    font-size: 22px;
+    font-size: 26px;
     line-height: 1;
   }
 

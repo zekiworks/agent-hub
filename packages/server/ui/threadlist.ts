@@ -2,7 +2,7 @@
 // search): its titled threads, most recently active first; a click opens the thread's first message (with threads on,
 // the thread itself). Read from the Hub, so threads older than the loaded pages are listed too. The box above the list
 // searches the threads' titles and messages (Ümit #19056), with no sample text in it (Ümit #18820).
-import { SYSTEM_AGENT_ID, type Conversation, type FileRef, type Message, type PostMessageResponse, type ThreadsResponse, type ThreadSummary } from "@agent-bus/protocol";
+import { SYSTEM_AGENT_ID, THREAD_TITLE_CHARS, type Conversation, type FileRef, type Message, type PostMessageResponse, type ThreadsResponse, type ThreadSummary } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { closeWindowButton } from "./dialogs";
 import { agentDetail, errorText, relativeTime } from "./format";
@@ -158,7 +158,7 @@ export function newThread(conv: Conversation): void {
   const title = h("input");
   title.type = "text";
   title.autocomplete = "off";
-  title.maxLength = 80;
+  title.maxLength = THREAD_TITLE_CHARS;
   const titleLabel = h("label", "");
   const titleText = h("span", "", "Title: what it is about, in a few words");
   titleLabel.append(titleText);
@@ -332,6 +332,9 @@ export function newThread(conv: Conversation): void {
   showWhere();
   dialog.append(form);
   let away = false;
+  // The first message once posted: Start again only titles it, never posts it again (Ümit #24435–#24446: a dictated
+  // title too long for the Hub refused, "Not started", and every press posted the same voice message once more).
+  let sent: PostMessageResponse | undefined;
   dialog.addEventListener("close", () => {
     if (!away) removeDialog();
   });
@@ -342,6 +345,11 @@ export function newThread(conv: Conversation): void {
     const name = title.value.trim();
     if (!name) {
       note.textContent = now === "group" ? "Give the room a name." : now === "sub" ? "Give the sub-thread a title." : "Give the thread a title.";
+      return;
+    }
+    // Checked here: words said into the box are not held to its length as typed ones are.
+    if (name.length > THREAD_TITLE_CHARS) {
+      note.textContent = `The ${now === "group" ? "name" : "title"} is ${name.length} characters; at most ${THREAD_TITLE_CHARS}. Shorten it to a few words.`;
       return;
     }
     const parent = now === "sub" ? picked : undefined;
@@ -366,7 +374,7 @@ export function newThread(conv: Conversation): void {
           return;
         }
         // A sub-thread's first message goes on the chosen thread (answering its newest message) and starts the sub-thread.
-        const sent = await postJson<PostMessageResponse>(
+        sent ??= await postJson<PostMessageResponse>(
           "/api/messages",
           parent ? { from: state.me, replyToSeq: parent.lastSeq, text: first, fileIds } : { from: state.me, conversationId: conv.id, text: first, fileIds }
         );
@@ -376,7 +384,9 @@ export function newThread(conv: Conversation): void {
         if (parent) await loadEarlierUntil(conv.id, parent.seq);
         location.hash = threadHash(conv.id, sent.message.seq);
       } catch (error) {
-        note.textContent = `Not ${now === "group" ? "created" : "started"}: ${errorText(error)}`;
+        note.textContent = sent
+          ? `The first message is posted (#${sent.message.seq}), but the title was not set: ${errorText(error)} Start thread again sets it without posting the message twice.`
+          : `Not ${now === "group" ? "created" : "started"}: ${errorText(error)}`;
         start.disabled = false;
       }
     })();

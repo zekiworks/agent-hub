@@ -95,6 +95,8 @@ const INTO_BOX_KEY = "agent-bus.voiceIntoBox";
 /** While writing into the box: the recorder hands over its audio this often, and the words are asked for this often. */
 const LIVE_SLICE_MS = 500;
 const LIVE_EVERY_MS = 1000;
+/** At most this long for the last words; the box is locked meanwhile (Ümit #24424–#24429: a minute on a loaded Hub). */
+export const LAST_WORDS_MS = 20_000;
 
 export function chosenMicrophone(): string {
   return localStorage.getItem(MIC_KEY) ?? "";
@@ -286,10 +288,12 @@ let opening = false;
 let openingAt = 0;
 /** The 🎤 button is pressed right now. */
 let held = false;
+/** ➤ was pressed meanwhile: the box is sent as soon as they are in (Ümit #24425, #24426: "I push, push, push"). */
+let sendWhenIn = false;
 
 /** A recording is on, or the microphone is opening: the page must not reload now. */
 export function recordingNow(): boolean {
-  return recording !== undefined || opening || held;
+  return recording !== undefined || opening || held || state.voiceFinishing;
 }
 
 /** Recorded time so far (pauses excluded). */
@@ -392,6 +396,8 @@ function tick(rec: Recording): void {
 
 async function start(target?: { view: View; chosen: Chosen }, afresh = false): Promise<void> {
   if (recording || opening || state.sending || !state.me) return;
+  // A second recording now would write into the box the first one's last words are still on their way to.
+  if (state.voiceFinishing) return void showStatus("Writing out your last words… a moment, then 🎤 again.");
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
     showError("This browser cannot record audio here (it needs https and microphone access).");
     return;
@@ -501,6 +507,11 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
     const r = rec;
     recorder.addEventListener("dataavailable", (event) => {
       if (event.data.size > 0) r.chunks.push(event.data);
+    });
+    // iOS ends the microphone by itself now and then (a call, Siri, the app in the background): the recorder stops
+    // with it. Ended as if ➤ was pressed, so what was said is kept and the box does not stay locked.
+    recorder.addEventListener("stop", () => {
+      if (recording === r) void stop(false);
     });
     // Recording from the first moment, so no sound can be cut off; the silence before it costs nothing. Written into
     // the box, the audio comes in slices so the words so far can be asked for while she talks.
@@ -612,9 +623,13 @@ async function stop(cancel: boolean): Promise<void> {
   // The box stays read-only until the last words are in (finishIntoBox): ➤ meanwhile sent the words so far, then the
   // last words wrote them back and she sent them again (Ümit #22806: #22804 and #22805, 4 s apart).
   if (rec.intoBox) dom.inputWrap.classList.remove("into-box");
-  const stopped = new Promise<void>((resolve) => rec.recorder.addEventListener("stop", () => resolve(), { once: true }));
-  rec.recorder.stop();
-  await stopped;
+  // Stopped already when iOS ended the microphone (the listener in start): waiting for its "stop" again hung for good,
+  // and with it the read-only box (Ümit #24424: "the keyboard doesn't appear", #24429).
+  if (rec.recorder.state !== "inactive") {
+    const stopped = new Promise<void>((resolve) => rec.recorder.addEventListener("stop", () => resolve(), { once: true }));
+    rec.recorder.stop();
+    await Promise.race([stopped, new Promise((resolve) => setTimeout(resolve, 3000))]);
+  }
   // Nothing came out of the recorder (a microphone that gave no sound: Ümit #19582, #19583 sent 5-byte files): say so,
   // send nothing, and open the microphone afresh next time.
   const bytes = rec.chunks.reduce((n, chunk) => n + chunk.size, 0);
@@ -711,7 +726,10 @@ function showInBox(box: IntoBox): void {
   dom.input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-/** Stopped: the whole recording's words go in the box to fix and send; nothing is sent. Cancelled: the box as it was. */
+/**
+ * Stopped: the whole recording's words go in the box to fix and send; nothing is sent, unless ➤ was pressed while they
+ * were being written out. Cancelled: the box as it was.
+ */
 async function finishIntoBox(rec: Recording, cancel: boolean): Promise<void> {
   const box = rec.intoBox;
   if (!box) return;
@@ -719,9 +737,17 @@ async function finishIntoBox(rec: Recording, cancel: boolean): Promise<void> {
     dom.input.readOnly = false;
     return showInBox({ ...box, words: "" });
   }
+  state.voiceFinishing = true;
+  updateComposerState();
+  sendWhenIn = false;
   showStatus("Writing out your last words…");
-  const said = await liveWords(new Blob(rec.chunks, { type: rec.recorder.mimeType || "audio/webm" }), 60_000, false, box.language);
+  // Bounded: on a loaded Hub the last words took a minute and the box stayed locked all that time (Ümit #24424–#24429);
+  // the words so far stay in the box if they do not come.
+  const said = await liveWords(new Blob(rec.chunks, { type: rec.recorder.mimeType || "audio/webm" }), LAST_WORDS_MS, false, box.language);
   const words = said?.words;
+  const sendNow = sendWhenIn;
+  state.voiceFinishing = false;
+  sendWhenIn = false;
   hideStatus();
   if (words !== undefined) box.words = words;
   dom.input.readOnly = false;
@@ -730,10 +756,11 @@ async function finishIntoBox(rec: Recording, cancel: boolean): Promise<void> {
   if (words === undefined) {
     showError(
       box.words
-        ? "The last words could not be written out (this Hub's speech-to-text did not answer): check the end before sending."
+        ? "The last words could not be written out (this Hub's speech-to-text did not answer in time): check the end, then ➤."
         : "Nothing could be written out: this Hub's speech-to-text did not answer. Type it, or say it again."
     );
-  } else if (words === "") showStatus("No speech was recognized.");
+  } else if (sendNow) dom.composer.requestSubmit(dom.sendBtn);
+  else if (words === "") showStatus("No speech was recognized.");
 }
 
 /**
@@ -1074,14 +1101,19 @@ export function startVoiceReply(view: View, reply: Message, part?: string): void
 }
 // Send during a recording sends the recording (capture: before send.ts sends the typed text). While the microphone is
 // still opening there is no recording yet: Send then sent the waiting screenshot alone, and the voice message after it
-// went alone too (Ümit #21201, #21204, #21215). It waits instead, and says so.
+// went alone too (Ümit #21201, #21204, #21215). It waits instead, and says so. While the last words of a recording into
+// the box are written out, Send did nothing at all (Ümit #24425: "I push, push, push"): it now sends them once they are in.
 dom.composer.addEventListener(
   "submit",
   (event) => {
-    if (!recording && !opening) return;
+    if (!recording && !opening && !state.voiceFinishing) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (recording) return void stop(false);
+    if (state.voiceFinishing) {
+      sendWhenIn = true;
+      return showStatus("Writing out your last words… ➤ sends them as soon as they are in.");
+    }
     showStatus("The microphone is still opening: nothing was sent. Speak once the timer runs, then press ➤.");
     reportVoice(`➤ pressed while the microphone was still opening, ${Date.now() - openingAt} ms after 🎤.`);
   },

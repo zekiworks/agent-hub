@@ -93,6 +93,8 @@ export const state = {
   sending: false,
   /** A voice recording started with a click is running: Send sends it (voice.ts). */
   voiceLatched: false,
+  /** The last words of a recording into the box are being written out: ➤ stays pressable and sends them once in. */
+  voiceFinishing: false,
   mention: { open: false, start: 0, items: [] as MentionCandidate[], index: 0 },
 };
 
