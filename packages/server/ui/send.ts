@@ -170,7 +170,7 @@ dom.composer.addEventListener("submit", (event) => {
 // iPhone Safari sometimes consumes the synthetic click when the focused textarea keeps the keyboard open, especially
 // after a pasted screenshot changes the composer. Use its native touch lifecycle: keep focus on touchstart, then submit
 // exactly once on touchend if the finger is still over Send (Ümit #13345, #15089, #16153). Mouse/keyboard use the form.
-const TOUCH = window.matchMedia("(hover: none) and (pointer: coarse)");
+export const TOUCH = window.matchMedia("(hover: none) and (pointer: coarse)");
 let touchingSend = false;
 dom.sendBtn.addEventListener(
   "touchstart",

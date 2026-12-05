@@ -16,7 +16,7 @@ import { dictated } from "./dictate";
 import { isBookmarked } from "./bookmarks";
 import { icon, setIcon, type IconName } from "./icons";
 import { pastedName } from "./composer";
-import { uploadFile } from "./send";
+import { TOUCH, uploadFile } from "./send";
 import { suggestions } from "./suggest";
 import { createRoom } from "./group";
 
@@ -182,6 +182,13 @@ export function newThread(conv: Conversation): void {
     gone.abort();
   };
   suggestions(text, { conversation: () => conv.id, placeChip: (chip, dismiss) => start.before(chip, dismiss), signal: gone.signal });
+  // Enter in the first message starts the thread, as in the message box; Shift+Enter is a new line, and so is return on
+  // a phone's keyboard, as there (Ümit #25180: only the Start thread button started it).
+  text.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || TOUCH.matches) return;
+    event.preventDefault();
+    form.requestSubmit();
+  });
   // ✕ at the top right closes, as in Threads… (Ümit #21678: no Cancel button).
   const close = h("button", "link-btn dialog-x", "✕");
   close.type = "button";
