@@ -5490,8 +5490,8 @@ ul.md-list ul.md-list { list-style: circle; }
     overflow-wrap: anywhere;
   }
 
-  /* A little bigger, and easier to hit (Ümit #24435, #24451: "a tiny bit bigger"); the 99+ badge keeps its own size,
-     and a long room name still shortens beside it. */
+  /* An arrow icon, not the "←" character: the character drew a hairline that still looked small at 26 px (Ümit #24435,
+     #24451, #24532). The 99+ badge keeps its own size, and a long room name still shortens beside it. */
   .back-btn {
     display: inline-flex;
     align-items: center;
@@ -5503,8 +5503,13 @@ ul.md-list ul.md-list { list-style: circle; }
     border: 0;
     background: transparent;
     color: var(--text);
-    font-size: 26px;
     line-height: 1;
+  }
+
+  .back-btn .icon {
+    width: 28px;
+    height: 28px;
+    stroke-width: 2.5;
   }
 
   .badge-for-me {
