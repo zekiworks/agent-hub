@@ -4094,6 +4094,11 @@ ul.md-list ul.md-list { list-style: circle; }
   width: 16px;
   height: 16px;
 }
+/* Share… on a file's row (attachments.ts; Ümit #25022): fetched, waiting for the tap that opens the share sheet. */
+.file-send-btn.file-share-ready {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 
 
 .msg-file.msg-image,

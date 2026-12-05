@@ -60,6 +60,22 @@ function htmlView(text: string, toggle: HTMLButtonElement): HTMLElement[] {
   return [frame, source];
 }
 
+/**
+ * A link to `file` dragged out of the page (Ümit #25022) gives the file itself: Chrome and Edge save it where it is
+ * dropped (the desktop, a folder, another app) from "DownloadURL"; other browsers and apps take its address. The
+ * address carries the person's file key, as the link does.
+ */
+export function dragOut(link: HTMLAnchorElement, file: FileRef): void {
+  link.addEventListener("dragstart", (event) => {
+    if (!event.dataTransfer) return;
+    const url = new URL(link.href, location.href).href;
+    // "type:name:url": a colon in the name would end it early.
+    event.dataTransfer.setData("DownloadURL", `${file.mimeType}:${file.name.replace(/:/g, "_")}:${url}`);
+    event.dataTransfer.setData("text/uri-list", url);
+    event.dataTransfer.effectAllowed = "copy";
+  });
+}
+
 // ---- File: the viewer ----
 
 /** The file open in the viewer, and its content element (kept, so switching tabs keeps its scroll position). */
@@ -162,6 +178,7 @@ export function fileView(file: FileRef, visible: HTMLElement[], close?: () => vo
   download.rel = "noopener";
   download.title = "Download the file";
   download.setAttribute("aria-label", "Download the file");
+  dragOut(download, file);
   const title = h("span", "doc-title", `${file.name} · ${formatBytes(file.size)}`);
   title.title = file.name;
   const content = h("div", "doc-body msg-text");
@@ -371,6 +388,7 @@ function sharedRow(item: SharedFileEntry, conversationId: string, select: () => 
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
     event.preventDefault();
   });
+  dragOut(name, file);
   const at = h("button", "link-btn shared-at", `#${item.seq}`);
   at.type = "button";
   at.tabIndex = -1;

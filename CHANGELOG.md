@@ -15,6 +15,10 @@
   line until it lifts, then drag it onto a thread's bar (the list scrolls near its edges) and let go; let go anywhere
   else and nothing moves. Scrolling, taps and selecting a message's words work as before; ⋯ → **Move into a
   thread…** stays. Details: docs/projects.md, Threads.
+- **A file out of the Hub:** drag a file's name (under a message, in Files, or Download over a shown file) to the
+  desktop or another app and the file itself goes there (Chrome and Edge save it). On a phone, Share… beside a
+  file's ↩ 🎤 ↪ opens the share sheet with the file (Save Video, AirDrop, another app), or downloads it where the
+  browser cannot share it. Dragging a file never moves its message.
 - **Move a message into a thread:** with threads on, drag your own message (or a copy you forwarded) by its frame
   onto a thread's bar in the room (the hand cursor shows which messages can move; their text still selects); on a
   phone or from the keyboard, ⋯ → **Move into a thread…** picks the thread from a searchable list.

@@ -51,6 +51,10 @@ shows exactly what the reader may read; no new storage. Voice messages are left 
 files). It updates when a file arrives. The selected file shows under the list: a click selects one, and
 while the list has the focus ↑ ↓ move to the previous or next file, Home and End to the first and last, and Enter goes
 into the file so the arrows scroll it; Tab reaches the file's Download and #n (its message). The open conversation's selection is kept while the pane is redrawn.
+A file's name (in a message, in this list, or Download over the shown file) can be dragged out of the page to the
+desktop, a folder or another app, which gets the file itself (Chrome and Edge save it; others take its address).
+On a phone each file under a message has Share… beside ↩ 🎤 ↪: the phone's share sheet with the file (Save Video,
+AirDrop, another app), or a download where the browser cannot share it (Ümit #25022).
 
 ### Comments on any file
 
