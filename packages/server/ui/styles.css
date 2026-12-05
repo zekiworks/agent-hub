@@ -5637,8 +5637,9 @@ ul.md-list ul.md-list { list-style: circle; }
 
   /* A sheet with the grip on top: pull the line up for a taller box, down for a shorter one. */
   .composer {
-    /* More room at the bottom: the box sat right above Safari's address bar, and thumbs landed on it (Ümit, 16 Nov). */
-    padding: 0 8px 14px;
+    /* More room at the bottom: the box sat right above Safari's address bar, and thumbs landed on it (Ümit, 16 Nov);
+       and off the screen's edges and the Home Screen app's home bar (Ümit #24455, #24456: "too close to the edge"). */
+    padding: 0 12px 24px;
     border-top: 1px solid var(--border);
     border-radius: 14px 14px 0 0;
     background: var(--panel-raised);
