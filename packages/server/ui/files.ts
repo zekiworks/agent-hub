@@ -2,8 +2,8 @@
 // Shared, every file shared in the open conversation (GET /api/conversations/:id/files), newest first under a heading
 // per day, with the selected one shown under the list; its Published view (published.ts) shows only the files
 // published by name. The header's Files (the paperclip beside ⚙; Ümit #25012) opens Shared directly.
-import { formatBytes, type FileRef, type Message, type SharedFile, type SharedFilesResponse } from "@agent-bus/protocol";
-import { api, fileUrl } from "./api";
+import { formatBytes, type FileRef, type Message, type SharedFile, type SharedFileEntry, type SharedFilesResponse } from "@agent-bus/protocol";
+import { api, fileUrl, postJson } from "./api";
 import { dayKey, dayLabel, errorText, fullFormat, timeFormat } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
@@ -16,7 +16,7 @@ import { closePane, openPane, refreshPane, registerExtension } from "./pane";
 import { copyText } from "./render";
 import { speakFileButton } from "./speak";
 import { mentionNodes } from "./text";
-import { openPublishDialog, publishedChanged, publishedLabels, publishedOf, renderPublished } from "./published";
+import { commentBox, commentItem, openPublishDialog, playFrom, publishedChanged, publishedLabels, publishedOf, renderPublished } from "./published";
 import { state } from "./state";
 
 /** Larger files are offered as a download only. */
@@ -298,13 +298,18 @@ registerExtension({
 
 // ---- Shared: the files of the open conversation ----
 
-/** Lists per conversation (no entry: not asked yet; neither files nor error: loading, as request `load`). */
-const lists = new Map<string, { load: number; files?: SharedFile[]; error?: string }>();
+/**
+ * Lists per conversation (no entry: not asked yet; neither files nor error: loading, as request `load`; `stale`: to be
+ * fetched again, shown meanwhile, so a playing video goes on and a comment being written keeps its box).
+ */
+const lists = new Map<string, { load: number; files?: SharedFileEntry[]; error?: string; stale?: boolean }>();
 let loads = 0;
 
-/** A message with files arrived in `conversationId`: its list is fetched again when shown. */
+/** A message with files, or a comment on one, arrived in `conversationId`: its list is fetched again when shown. */
 export function sharedFilesChanged(conversationId: string): void {
-  lists.delete(conversationId);
+  const entry = lists.get(conversationId);
+  if (entry?.files) lists.set(conversationId, { ...entry, stale: true });
+  else lists.delete(conversationId);
   refreshPane("shared");
 }
 
@@ -322,8 +327,8 @@ export function sharedFilesLoaded(conversationId: string, messages: readonly Mes
 
 async function load(conversationId: string): Promise<void> {
   const mine = ++loads;
-  lists.set(conversationId, { load: mine });
-  let result: { files?: SharedFile[]; error?: string };
+  lists.set(conversationId, { load: mine, files: lists.get(conversationId)?.files });
+  let result: { files?: SharedFileEntry[]; error?: string };
   try {
     result = { files: (await api<SharedFilesResponse>(`/api/conversations/${encodeURIComponent(conversationId)}/files`)).files };
   } catch (error) {
@@ -335,9 +340,12 @@ async function load(conversationId: string): Promise<void> {
   refreshPane("shared");
 }
 
-/** The file selected in each conversation's Shared list (its id), and the preview last built (kept: no reload on redraw). */
+/**
+ * The file selected in each conversation's Shared list (its id), and the preview last built (kept: no reload on
+ * redraw): the file, its comments and a comment box (Ümit #25020), the box kept with what is being written.
+ */
 const chosen = new Map<string, string>();
-let preview: { id: string; element: HTMLElement } | undefined;
+let preview: { id: string; element: HTMLElement; comments: HTMLElement; media: HTMLMediaElement | null } | undefined;
 
 /** What kind of file it is, short: its extension ("PDF", "MD", "MP4"), else its type's ("PNG" from image/png). */
 function typeLabel(file: FileRef): string {
@@ -346,7 +354,7 @@ function typeLabel(file: FileRef): string {
 }
 
 /** A row of the list: the file's type, name, who shared it and at what time (its day is the heading above), size, #n. */
-function sharedRow(item: SharedFile, conversationId: string, select: () => void): HTMLLIElement {
+function sharedRow(item: SharedFileEntry, conversationId: string, select: () => void): HTMLLIElement {
   const { file } = item;
   const li = h("li", "shared-file");
   li.setAttribute("role", "option");
@@ -383,6 +391,8 @@ function sharedRow(item: SharedFile, conversationId: string, select: () => void)
   const meta = h("span", "shared-meta");
   meta.append(`@${item.from} · `, time, ` · ${formatBytes(file.size)} · `);
   li.append(type, name, meta, at, publish);
+  const n = item.comments.length;
+  if (n > 0) li.append(h("span", "shared-comment-count", `${n} comment${n === 1 ? "" : "s"}`));
   // A published file says under which name and version (Can #24644).
   for (const label of publishedLabels(conversationId, file.id)) li.append(h("span", "shared-published", label));
   return li;
@@ -456,7 +466,7 @@ registerExtension({
     // Asked now, so the rows can say which files are published.
     publishedOf(conversationId);
     const entry = lists.get(conversationId);
-    if (!entry) void load(conversationId);
+    if (!entry || entry.stale) void load(conversationId);
     if (!entry || (!entry.files && !entry.error)) {
       host.replaceChildren(h("p", "doc-note pane-pad", "Loading…"));
       return;
@@ -494,15 +504,34 @@ registerExtension({
         row.setAttribute("aria-selected", String(j === i));
       });
       list.setAttribute("aria-activedescendant", (rows[i]!.id = `shared-${item.file.id}`));
-      if (preview?.id !== item.file.id) {
+      const key = `${conversationId}/${item.file.id}`;
+      if (preview?.id !== key) {
         // The message that shared it, reachable from the keyboard here (the rows' #n are not: the list holds the arrows;
         // codex-ui #13626), and Publish… for the same reason.
         const source = h("button", "link-btn doc-download", `#${item.seq}`);
         source.type = "button";
         source.title = "Show the message that shared it";
         source.addEventListener("click", () => void hooks.showMessage(item.seq));
-        preview = { id: item.file.id, element: fileView(item.file, [source, publishButton(item, conversationId)]) };
+        const view = fileView(item.file, [source, publishButton(item, conversationId)]);
+        const media = view.querySelector<HTMLMediaElement>("video, audio");
+        // Its comments and a box for one (Ümit #25020), under the file; "at 0:03" plays the file shown above from there.
+        const comments = h("ol", "pub-comments");
+        const section = h("section", "shared-comments");
+        section.setAttribute("aria-label", `Comments on ${item.file.name}`);
+        section.append(
+          comments,
+          commentBox(`file-${item.file.id}`, media, async (comment) => {
+            await postJson(`/api/conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(item.file.id)}/comments`, { from: state.me, ...comment });
+            sharedFilesChanged(conversationId);
+          })
+        );
+        const element = h("div", "shared-shown");
+        element.append(view, section);
+        preview = { id: key, element, comments, media };
       }
+      const { media } = preview;
+      preview.comments.replaceChildren(...item.comments.map((c) => commentItem(c, media ? (ms) => playFrom(media, ms) : undefined)));
+      preview.comments.hidden = item.comments.length === 0;
       shown.replaceChildren(preview.element);
       rows[i]!.scrollIntoView({ block: "nearest" });
     };

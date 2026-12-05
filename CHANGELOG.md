@@ -6,6 +6,11 @@
   its Shared files in the Workspace: every PDF, Markdown file, image and video shared there, newest first under a
   heading per day (Today, Yesterday, Thu 3 Dec), each with its type, name, who shared it and the time. Details:
   docs/right-pane.md, Shared files.
+- **Comments on every shared file:** in Files (Shared files), the file shown has its comments and a **Comment** box,
+  as published files have: who, when, the text, and for a video or audio "at 0:03" from its player, a click on which
+  plays it from there. Anyone in the conversation may comment; @system tells the conversation (`file> …`), waking the
+  agent that shared the file. Agents: `op=comment` with `message_id` of the message that shared the file. Details:
+  docs/right-pane.md, Comments on any file.
 - **Move a message into a thread:** with threads on, drag your own message (or a copy you forwarded) by its frame
   onto a thread's bar in the room (the hand cursor shows which messages can move; their text still selects); on a
   phone or from the keyboard, ⋯ → **Move into a thread…** picks the thread from a searchable list.

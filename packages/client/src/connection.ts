@@ -374,6 +374,15 @@ export class BusConnection {
     });
   }
 
+  /** Comments on file `fileId` shared in `conversationId` (Ümit #25020); @system tells the agent that shared it. */
+  commentSharedFile(conversationId: string, fileId: string, text: string): Promise<FileCommentResponse> {
+    return this.request<FileCommentResponse>(`/api/conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(fileId)}/comments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from: this.requireId(), text }),
+    });
+  }
+
   /** Runs one action supplied by an extension manifest. */
   extensionAction(name: string, seq: number, action: string, input: Record<string, string | undefined> = {}): Promise<{ message: Message }> {
     return this.request<{ message: Message }>(`/api/ext/${encodeURIComponent(name)}/actions/${encodeURIComponent(action)}`, {

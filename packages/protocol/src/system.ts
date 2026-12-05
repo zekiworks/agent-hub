@@ -15,3 +15,9 @@ export const REMIND_SYSTEM_SOURCE = "remind";
  * (at 0:39): …`, waking (an agent) or mentioning (a person) the version's publisher.
  */
 export const PUBLISHED_SYSTEM_SOURCE = "published";
+
+/**
+ * The source of @system's notices about comments on shared files (Ümit #25020): `file> @umit on clip.mp4 #12 (at
+ * 0:03): …`, waking the agent that shared the file (never a person, never the commenter).
+ */
+export const FILE_SYSTEM_SOURCE = "file";

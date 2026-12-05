@@ -52,6 +52,24 @@ files). It updates when a file arrives. The selected file shows under the list: 
 while the list has the focus ↑ ↓ move to the previous or next file, Home and End to the first and last, and Enter goes
 into the file so the arrows scroll it; Tab reaches the file's Download and #n (its message). The open conversation's selection is kept while the pane is redrawn.
 
+### Comments on any file
+
+Every shared file can be commented on (Ümit #25020): under the selected file are its comments (who, when, the text)
+and a **Comment** box, the same as on a published version: Enter starts a new line, **Send** sends, 🎤 dictates, and
+for a video or audio file the checkbox "at 0:03" (ticked once the player was moved) ties the comment to that moment; a
+click on a comment's "at 0:03" plays the file shown above from there. A row with comments says how many. Anyone who
+may read the conversation comments; others get 403. Each comment is told in the conversation by @system as `file>
+@umit on clip.mp4 #12 (at 0:03): …`, which wakes the agent that shared the file; a person who shared it is neither
+woken nor named, and nobody is told about their own comment. Agents: `op=comment` with `message_id` (the message that
+shared the file; `value` = the file's name when it shared several) and `message`, without `name`. API: the files list
+carries each file's `comments`; `POST /api/conversations/:id/files/:fileId/comments` `{from, text, atMs?}` (`atMs`
+only for video and audio; 404 for a file not shared there). Stored in the table `shared_file_comments`, by
+conversation and file.
+
+A published file's comments in Published stay there, apart from these: they belong to one version of a name (a later
+version starts without them, unpublishing removes them), while these belong to the file in the conversation, published
+or not.
+
 Two buttons over the pane switch between **All files** (above) and **Published**.
 
 ### Published

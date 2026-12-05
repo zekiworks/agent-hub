@@ -180,7 +180,8 @@ function atMark(ms: number, play: () => void, where = ""): HTMLButtonElement {
   return at;
 }
 
-function commentItem(comment: FileComment, play: ((ms: number) => void) | undefined, version?: number): HTMLLIElement {
+/** One comment: who, when (a published version's comment under a later one: its version), "at 0:39" playing from there. */
+export function commentItem(comment: FileComment, play: ((ms: number) => void) | undefined, version?: number): HTMLLIElement {
   const li = h("li", "pub-comment");
   const meta = h("div", "pub-comment-meta");
   meta.append(h("strong", "", `@${comment.from}`), timeOf(comment.createdAt));
@@ -190,11 +191,25 @@ function commentItem(comment: FileComment, play: ((ms: number) => void) | undefi
   return li;
 }
 
-/** The comment box of `version`: labelled, Enter a new line, Send; for video and audio "at m:ss" from its player. */
-function composer(version: PublishedVersion, media: HTMLMediaElement | null, conversationId: string): HTMLElement {
+/** Plays `media` from `ms`, brought into view (a comment's "at 0:39"). */
+export function playFrom(media: HTMLMediaElement, ms: number): void {
+  const go = () => {
+    media.currentTime = ms / 1000;
+    void media.play().catch(() => undefined);
+  };
+  if (media.readyState >= 1) go();
+  else media.addEventListener("loadedmetadata", go, { once: true });
+  media.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+/**
+ * A comment box (a published version's, a shared file's: Ümit #25020): labelled, Enter a new line, Send, 🎤; for video
+ * and audio "at m:ss" from its player. `post` sends what was written and has the list fetched again.
+ */
+export function commentBox(id: string, media: HTMLMediaElement | null, post: (comment: { text: string; atMs?: number }) => Promise<void>): HTMLElement {
   const box = h("div", "pub-composer");
   const text = h("textarea", "pub-text");
-  text.id = `pub-comment-${version.id}`;
+  text.id = `comment-${id}`;
   text.rows = 2;
   text.maxLength = 4000;
   const label = h("label", "pub-label", "Comment");
@@ -234,11 +249,10 @@ function composer(version: PublishedVersion, media: HTMLMediaElement | null, con
     const atMs = media && at?.checked ? Math.round(media.currentTime * 1000) : undefined;
     void (async () => {
       try {
-        await postJson(`/api/published/${version.id}/comments`, { from: state.me, text: said, ...(atMs === undefined ? {} : { atMs }) });
+        await post({ text: said, ...(atMs === undefined ? {} : { atMs }) });
         text.value = "";
         touched = false;
         status.textContent = "Sent.";
-        publishedChanged(conversationId);
       } catch (error) {
         status.textContent = `Not sent: ${errorText(error)}`;
       } finally {
@@ -262,7 +276,15 @@ function blockOf(version: PublishedVersion, conversationId: string): Block {
   const meta = h("div", "pub-version-meta");
   const comments = h("ol", "pub-comments");
   const element = h("div", "pub-version");
-  element.append(meta, view, comments, composer(version, media, conversationId));
+  element.append(
+    meta,
+    view,
+    comments,
+    commentBox(`pub-${version.id}`, media, async (comment) => {
+      await postJson(`/api/published/${version.id}/comments`, { from: state.me, ...comment });
+      publishedChanged(conversationId);
+    })
+  );
   block = {
     element,
     meta,
@@ -270,14 +292,7 @@ function blockOf(version: PublishedVersion, conversationId: string): Block {
     media,
     armed: false,
     seek: (ms) => {
-      if (!media) return;
-      const go = () => {
-        media.currentTime = ms / 1000;
-        void media.play().catch(() => undefined);
-      };
-      if (media.readyState >= 1) go();
-      else media.addEventListener("loadedmetadata", go, { once: true });
-      media.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      if (media) playFrom(media, ms);
     },
   };
   blocks.set(version.id, block);

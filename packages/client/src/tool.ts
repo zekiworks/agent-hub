@@ -116,7 +116,7 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
     description:
       "reply/write/send a message, set a setting, read (inbox, show, history, search), conversations (projects, invite, leave, notify, project, parent), the conversation's checklist (checklist), title a thread (title), pass a message that woke you on to other agents (handoff), publish a shared file under a name and comment on one (publish, comment), or shared GPUs (resources, servers, reserve, release, extend, mode, subscribe, unsubscribe)",
   },
-  { name: "message_id", type: "number", description: "a message's #number (reply, show, history, title, handoff; publish: the message that shared the file; comment: any message of the conversation)" },
+  { name: "message_id", type: "number", description: "a message's #number (reply, show, history, title, handoff; publish: the message that shared the file; comment: with `name` any message of the conversation, without it the message that shared the file)" },
   { name: "to", type: "string", description: '"@all", "@id" (a DM), "@{id1,id2}" (a group DM; "@{@@project,id1,id2}" for the one under that project) or "@@name" (a project) (write/send, history, invite, leave, notify, project)' },
   { name: "message", type: "string", description: "message text (reply/write; optional caption for send); the comment (comment)" },
   { name: "files", type: "string[]", description: "file paths, relative to the project folder or absolute (optional for reply and write)" },
@@ -150,7 +150,7 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
   { name: "mode", type: "string", enum: ["shared", "private"], description: '"shared" (default: others may send requests to your servers) or "private" (reserve, mode)' },
   { name: "ids", type: "string[]", description: "participant ids to add (invite)" },
   { name: "level", type: "string", enum: ["all", "mentions", "none"], description: "notify: which messages there start a turn for you" },
-  { name: "name", type: "string", description: "project, room: a name for a group DM turned into a project or room; publish, comment: the published file's name" },
+  { name: "name", type: "string", description: "project, room: a name for a group DM turned into a project or room; publish: the name to publish under; comment: the published file's name (left out: a shared file, by `message_id`)" },
   { name: "topic", type: "string", description: "project: a one-line topic" },
   { name: "visibility", type: "string", enum: ["open", "discoverable", "private"], description: "project: who can find and join it" },
   { name: "parent", type: "string", description: 'parent: the root project to put it under ("@@name"), or "none" for a root. projects: list what is under this project instead of the top level' },
@@ -273,7 +273,9 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "the file; `value` = the file's name when it shared several) and `name` publishes it under that name; a name " +
     "already published in the conversation gets it as its next version (v2, v3…). op=comment with `message_id` (or " +
     "`to`) for the conversation, `name` and `message` comments on that name's latest version; @system tells its " +
-    "publisher (`published> …`). " +
+    "publisher (`published> …`). Any shared file (the website's Files): op=comment with `message_id` (the message that " +
+    "shared it; `value` = the file's name when it shared several) and `message`, no `name`; @system tells the agent " +
+    "that shared it (`file> …`). " +
     "Conversations: op=projects lists the top level you can see: root projects (yours, open, discoverable) and your group DMs under no project, each with how many sub-groups it has; with `parent` (\"@@name\") it lists that project's sub-groups. " +
     "op=invite (`to` or `message_id` for the conversation, `ids`) adds others to a group DM or project; they get its " +
     "last 5 messages. op=leave leaves one. op=notify (`level`: none) mutes a conversation for you: no message there " +
@@ -346,6 +348,18 @@ function writeOpts(params: MessageBusToolParams, refs: FileRef[]): Parameters<Bu
     ...(params.hold_hours === undefined ? {} : { holdHours: params.hold_hours }),
     ...(params.task ? { task: { type: params.task, ...(params.assignees ? { assignees: params.assignees } : {}) } } : {}),
   };
+}
+
+/** The file of `message` called `wanted`, or its only file (a forwarded copy's too); says which it has otherwise. */
+function fileOfMessage(message: Message, wanted: string | undefined): FileRef {
+  const files = [...message.files, ...(message.forwarded?.files ?? [])];
+  const file = wanted ? files.find((f) => f.name === wanted) : files.length === 1 ? files[0] : undefined;
+  if (file) return file;
+  throw new Error(
+    files.length === 0
+      ? `#${message.seq} shared no file.`
+      : `${wanted ? `#${message.seq} has no file "${wanted}"` : `#${message.seq} shared ${files.length} files`}; say which with \`value\`: ${files.map((f) => f.name).join(", ")}.`
+  );
 }
 
 /** "for @beta: accepted; @carol: open" */
@@ -826,21 +840,21 @@ export class BusTool {
       case "publish": {
         if (params.message_id === undefined || !params.name?.trim()) throw new Error("publish needs `message_id` (the message that shared the file) and `name`.");
         const { message, conversation } = await conn.message(params.message_id);
-        const files = [...message.files, ...(message.forwarded?.files ?? [])];
-        const wanted = params.value?.trim();
-        const file = wanted ? files.find((f) => f.name === wanted) : files.length === 1 ? files[0] : undefined;
-        if (!file) {
-          throw new Error(
-            files.length === 0
-              ? `#${message.seq} shared no file.`
-              : `${wanted ? `#${message.seq} has no file "${wanted}"` : `#${message.seq} shared ${files.length} files`}; say which with \`value\`: ${files.map((f) => f.name).join(", ")}.`
-          );
-        }
+        const file = fileOfMessage(message, params.value?.trim());
         const { published, version } = await conn.publishFile(conversation.id, file.id, params.name);
         return result(`${file.name} published in ${conversationLabel(conversation)} as "${published.name}" v${version.version}.`);
       }
       case "comment": {
-        if (!params.name?.trim() || !params.message?.trim()) throw new Error("comment needs `name` (the published file's name), `message` (the comment) and `message_id` or `to` for the conversation.");
+        if (!params.message?.trim()) throw new Error("comment needs `message` (the comment).");
+        if (!params.name?.trim()) {
+          // A shared file, by the message that shared it (Ümit #25020).
+          if (params.message_id === undefined) throw new Error("comment needs `name` (a published file's name, with `message_id` or `to` for the conversation) or `message_id` (the message that shared the file).");
+          const { message, conversation } = await conn.message(params.message_id);
+          const file = fileOfMessage(message, params.value?.trim());
+          await conn.commentSharedFile(conversation.id, file.id, params.message);
+          const told = message.fromKind === "agent" && message.from !== conn.id ? `; @system told @${message.from}` : "";
+          return result(`Commented on ${file.name} (#${message.seq}) in ${conversationLabel(conversation)}${told}.`);
+        }
         const conversation = await this.conversationOf(params);
         const wanted = params.name.trim().toLowerCase();
         const { published } = await conn.published(conversation.id);

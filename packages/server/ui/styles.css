@@ -1035,6 +1035,37 @@ button:disabled {
   text-align: center;
 }
 
+/* The file shown and its comments (files.ts; Ümit #25020) scroll together under the list, as a published version's
+   card does: a long text keeps its own scrolling box, a video its whole player with its controls. */
+.shared-shown {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.shared-shown > .doc-view {
+  flex: none;
+}
+
+.shared-shown .doc-body {
+  flex: none;
+  max-height: 60vh;
+}
+
+.shared-shown .doc-video {
+  max-height: 50vh;
+}
+
+.shared-comments {
+  padding: 4px 16px 16px;
+  border-top: 1px solid var(--border);
+}
+
+.shared-comment-count {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 /* Published files (files.ts, published.ts; Can #24644): "All files" / "Published" over the pane, "Publish…" on each
    file, and a published file's name and version beside it. */
 .shared-shell {

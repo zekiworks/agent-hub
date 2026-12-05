@@ -39,6 +39,7 @@ const ID_COLUMNS: Array<[table: string, column: string]> = [
   ["files", "uploaded_by"],
   ["published_files", "published_by"],
   ["file_comments", "from_id"],
+  ["shared_file_comments", "from_id"],
   ["receipts", "recipient"],
   ["reservations", "holder"],
   ["reservations", "created_by"],

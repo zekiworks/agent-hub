@@ -51,8 +51,8 @@ function commentOf(row: CommentRow): FileComment {
   return { id: row.id, from: row.from_id, text: row.text, ...(row.at_ms === null ? {} : { atMs: row.at_ms }), createdAt: row.created_at };
 }
 
-/** `body.from` as a participant whose request this is (the writer check of every POST). */
-function writerOf(ctx: BusContext, req: Request, body: Record<string, unknown>): ParticipantRecord {
+/** `body.from` as a participant whose request this is (the writer check of every POST; shared files' comments too). */
+export function writerOf(ctx: BusContext, req: Request, body: Record<string, unknown>): ParticipantRecord {
   if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
   const writer = ctx.hub.knownParticipant(body.from.trim().toLowerCase());
   if (!writer) throw new HttpError(400, `Unknown participant "${body.from}"`);
@@ -60,7 +60,21 @@ function writerOf(ctx: BusContext, req: Request, body: Record<string, unknown>):
   return writer;
 }
 
-const readerOf = (p: ParticipantRecord): Reader => ({ id: p.id, kind: p.kind === "human" ? "human" : "agent" });
+export const readerOf = (p: ParticipantRecord): Reader => ({ id: p.id, kind: p.kind === "human" ? "human" : "agent" });
+
+/** A comment's text and moment from `body`, checked: some text, not too long; a moment only on a video or audio `file`. */
+export function commentInput(body: Record<string, unknown>, file: { mimeType: string } | null): { text: string; atMs: number | null } {
+  if (typeof body.text !== "string" || !body.text.trim()) throw new HttpError(400, "Write a comment first");
+  const text = body.text.trim();
+  if (text.length > MAX_COMMENT_CHARS) throw new HttpError(400, `A comment is at most ${MAX_COMMENT_CHARS} characters (this one is ${text.length})`);
+  if (body.atMs === undefined || body.atMs === null) return { text, atMs: null };
+  if (typeof body.atMs !== "number" || !Number.isSafeInteger(body.atMs) || body.atMs < 0) throw new HttpError(400, "atMs must be a whole number of milliseconds, 0 or more");
+  if (!file || !(file.mimeType.startsWith("video/") || file.mimeType.startsWith("audio/"))) throw new HttpError(400, "A moment (atMs) is only for a video or audio file");
+  return { text, atMs: body.atMs };
+}
+
+/** A comment as its notice quotes it: shortened when long. */
+export const noticeText = (text: string): string => (text.length > NOTICE_TEXT_CHARS ? `${text.slice(0, NOTICE_TEXT_CHARS)}…` : text);
 
 export class PublishedFiles {
   constructor(private readonly ctx: BusContext) {}
@@ -180,16 +194,8 @@ export class PublishedFiles {
     const body = await readJsonObject(req);
     const writer = writerOf(this.ctx, req, body);
     const { row, conversation } = this.versionFor(id, readerOf(writer));
-    if (typeof body.text !== "string" || !body.text.trim()) throw new HttpError(400, "Write a comment first");
-    const text = body.text.trim();
-    if (text.length > MAX_COMMENT_CHARS) throw new HttpError(400, `A comment is at most ${MAX_COMMENT_CHARS} characters (this one is ${text.length})`);
-    let atMs: number | null = null;
-    if (body.atMs !== undefined && body.atMs !== null) {
-      if (typeof body.atMs !== "number" || !Number.isSafeInteger(body.atMs) || body.atMs < 0) throw new HttpError(400, "atMs must be a whole number of milliseconds, 0 or more");
-      const file = this.ctx.db.getFile(row.file_id);
-      if (!file || !(file.mimeType.startsWith("video/") || file.mimeType.startsWith("audio/"))) throw new HttpError(400, "A moment (atMs) is only for a video or audio file");
-      atMs = body.atMs;
-    }
+    const { text, atMs } = commentInput(body, this.ctx.db.getFile(row.file_id));
+    const said = noticeText(text);
     const now = Date.now();
     const saved = this.db
       .query<CommentRow, [number, string, number | null, string, number]>(
@@ -197,7 +203,6 @@ export class PublishedFiles {
       )
       .get(row.id, writer.id, atMs, text, now)!;
     const publisher = row.published_by === writer.id ? undefined : row.published_by;
-    const said = text.length > NOTICE_TEXT_CHARS ? `${text.slice(0, NOTICE_TEXT_CHARS)}…` : text;
     const at = atMs === null ? "" : ` (at ${formatClock(atMs)})`;
     const recipients = recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID).map((p) => p.id);
     const notice = this.ctx.db.insertMessage({

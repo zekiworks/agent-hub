@@ -843,17 +843,22 @@ export interface SharedFile {
   createdAt: number;
 }
 
-/**
- * GET /api/conversations/:id/files: the files shared there, newest first (the right pane's Shared list). Voice
- * messages are left out: they are messages, not shared files.
- */
-export interface SharedFilesResponse {
-  files: SharedFile[];
+/** A shared file as the Shared list has it: with its comments in that conversation, oldest first (Ümit #25020). */
+export interface SharedFileEntry extends SharedFile {
+  comments: FileComment[];
 }
 
 /**
- * One comment on a published version (Can #24644): who, when, the text, and for a video or audio file the moment it
- * is about (`atMs`, from the start), which seeks that version's player.
+ * GET /api/conversations/:id/files: the files shared there, newest first (the right pane's Shared list), each with its
+ * comments. Voice messages are left out: they are messages, not shared files.
+ */
+export interface SharedFilesResponse {
+  files: SharedFileEntry[];
+}
+
+/**
+ * One comment on a published version (Can #24644) or on a shared file (Ümit #25020): who, when, the text, and for a
+ * video or audio file the moment it is about (`atMs`, from the start), which seeks its player.
  */
 export interface FileComment {
   id: number;
@@ -902,7 +907,10 @@ export interface PublishFileResponse {
   version: PublishedVersion;
 }
 
-/** POST /api/published/:versionId/comments: a comment on one published version; `atMs` only for video and audio. */
+/**
+ * POST /api/published/:versionId/comments: a comment on one published version; POST
+ * /api/conversations/:id/files/:fileId/comments: on a file shared there (Ümit #25020). `atMs` only for video and audio.
+ */
 export interface FileCommentBody {
   from: string;
   text: string;
@@ -911,7 +919,7 @@ export interface FileCommentBody {
 
 export interface FileCommentResponse {
   comment: FileComment;
-  /** @system's `published>` notice in the conversation. */
+  /** @system's notice in the conversation: `published> …` for a published version, `file> …` for a shared file. */
   notice: Message;
 }
 

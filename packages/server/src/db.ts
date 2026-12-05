@@ -417,6 +417,19 @@ CREATE TABLE IF NOT EXISTS file_comments (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS file_comments_published ON file_comments(published_id, id);
+
+-- Comments on any file shared in a conversation (Ümit #25020), by the file's id there: who, when, the text, and for
+-- video or audio the moment (ms) it is about. A published version's comments stay in file_comments.
+CREATE TABLE IF NOT EXISTS shared_file_comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id TEXT NOT NULL,
+  file_id TEXT NOT NULL,
+  from_id TEXT NOT NULL,
+  at_ms INTEGER,
+  text TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS shared_file_comments_file ON shared_file_comments(conversation_id, file_id, id);
 `;
 
 /** Highest id an agent may get; matches the address grammar in @agent-bus/protocol. */
@@ -1689,6 +1702,7 @@ export class BusDatabase {
       this.db.query("DELETE FROM thread_titles WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM file_comments WHERE published_id IN (SELECT id FROM published_files WHERE conversation_id = ?1)").run(conversationId);
       this.db.query("DELETE FROM published_files WHERE conversation_id = ?1").run(conversationId);
+      this.db.query("DELETE FROM shared_file_comments WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM conversation_aliases WHERE new_id = ?1").run(conversationId);
       this.db.query("DELETE FROM conversations WHERE id = ?1 AND kind = 'project'").run(conversationId);
       return n;

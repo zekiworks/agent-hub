@@ -23,7 +23,7 @@ import { CORS_HEADERS, errorResponse, HttpError, json, nonEmptyParam, readJsonOb
 import type { SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
-import { changeMessage, forwardMessage, getMessageReceipts, getMessages, getSharedFiles, getThreads, handOffMessage, MAX_RECEIPT_WAIT_MS, moveMessage, postBookmark, postMessage, postOwnTask, postTabs, titleThread } from "./messages";
+import { changeMessage, forwardMessage, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_RECEIPT_WAIT_MS, moveMessage, postBookmark, postMessage, postOwnTask, postTabs, titleThread } from "./messages";
 import { getHistory, getInbox, getSearch } from "./reading";
 import { ScheduleService } from "./schedule-routes";
 import { ScheduleExtension } from "./schedule-extension";
@@ -37,6 +37,7 @@ import { NeedsJudge } from "./needs";
 import { StandIn } from "./standin";
 import { Review } from "./review";
 import { PublishedFiles } from "./published";
+import { SharedFiles } from "./shared-files";
 import { Reminders, type ReminderOptions } from "./reminders";
 import { type Brand, Website } from "./website";
 import { ExtensionRuntime } from "./extension-runtime";
@@ -230,6 +231,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   ctx.reminders = reminders;
   reminders.start();
   const published = new PublishedFiles(ctx);
+  const sharedFiles = new SharedFiles(ctx);
   const startedAt = Date.now();
 
   /** Agents offline for `forgetOfflineDays` days are forgotten (0: never). Checked at start and every hour. */
@@ -361,7 +363,12 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       if (action === "pin" && method === "POST") return json(await pinChecklist(ctx, req, id));
     }
     const sharedMatch = /^\/api\/conversations\/([^/]+)\/files$/.exec(pathname);
-    if (method === "GET" && sharedMatch?.[1]) return json(getSharedFiles(ctx, decodeURIComponent(sharedMatch[1]), viewer));
+    if (method === "GET" && sharedMatch?.[1]) return json(sharedFiles.get(decodeURIComponent(sharedMatch[1]), viewer));
+    // Comments on any shared file (Ümit #25020).
+    const sharedCommentMatch = /^\/api\/conversations\/([^/]+)\/files\/([^/]+)\/comments$/.exec(pathname);
+    if (method === "POST" && sharedCommentMatch?.[1] && sharedCommentMatch[2]) {
+      return json(await sharedFiles.comment(req, decodeURIComponent(sharedCommentMatch[1]), decodeURIComponent(sharedCommentMatch[2])));
+    }
     // Published files and their comments (Can #24644).
     const publishedMatch = /^\/api\/conversations\/([^/]+)\/published(?:\/(\d+))?$/.exec(pathname);
     if (publishedMatch?.[1]) {
