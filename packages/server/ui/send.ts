@@ -156,7 +156,9 @@ async function send(): Promise<void> {
     state.sending = false;
     renderStaged();
     updateComposerState();
-    if (place() === sentFrom) dom.input.focus();
+    // Not on a phone: focused from code, the box got no keyboard, and tapping the already-focused box brought none
+    // either (Ümit #24465: "after I send, I can't type"). A keyboard that was up stays up (the touch handlers below).
+    if (place() === sentFrom && !TOUCH.matches) dom.input.focus();
   }
 }
 

@@ -2,7 +2,7 @@ import type { FileRef } from "@agent-bus/protocol";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { uploadFile } from "./send";
-import { chosenMicrophone, keyboardDown, LAST_WORDS_MS, MIME_TYPES, microphoneError, reportRefusal, spokenWords, tapStillActive, transcribe } from "./voice";
+import { chosenMicrophone, keyboardDown, LAST_WORDS_MS, MIME_TYPES, microphoneError, PHONE_TOUCH, reportRefusal, spokenWords, tapStillActive, transcribe } from "./voice";
 
 /** While talking: the recorder hands over its audio this often, and the words so far are asked for this often. */
 const LIVE_SLICE_MS = 500;
@@ -271,7 +271,9 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     if (live) live.words = said;
     show();
     live = undefined;
-    field.focus();
+    // On a phone the box is left unfocused: focused from code it gets no keyboard, and a tap then brought none (Ümit #24465).
+    if (PHONE_TOUCH.matches) field.blur();
+    else field.focus();
     if (submit) sending?.requestSubmit();
   };
 

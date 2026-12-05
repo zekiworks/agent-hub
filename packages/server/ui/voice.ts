@@ -752,7 +752,9 @@ async function finishIntoBox(rec: Recording, cancel: boolean): Promise<void> {
   if (words !== undefined) box.words = words;
   dom.input.readOnly = false;
   showInBox(box);
-  dom.input.focus();
+  // On a phone the box is left unfocused: focused from code it gets no keyboard, and a tap then brought none (Ümit #24465).
+  if (PHONE_TOUCH.matches) dom.input.blur();
+  else dom.input.focus();
   if (words === undefined) {
     showError(
       box.words
