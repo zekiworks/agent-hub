@@ -451,8 +451,10 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   const actions = h("div", "msg-actions");
   const deleted = !!message.deletedAt;
   const speak = message.text && !deleted ? speakButton(message) : undefined;
-  const read = message.text && !deleted ? readButton(message.seq) : undefined;
-  const copy = message.text && !deleted ? copyButton(message) : undefined;
+  // A forwarded copy has no text of its own, only the quoted one (Ümit #24795): it is copied and marked read like any.
+  const quoted = message.text || message.forwarded?.text;
+  const read = quoted && !deleted ? readButton(message.seq) : undefined;
+  const copy = quoted && !deleted ? copyButton(message) : undefined;
   // ↪ shows it to someone else (Can #12470).
   const forward = state.me && !deleted ? forwardButton(message) : undefined;
   // ☆ saves it in my own bookmarks, ★ drops it (Can #11065); a deleted one keeps its ★ so it can still be dropped here.
@@ -809,8 +811,9 @@ function renderQuote(quote: Quote): HTMLButtonElement {
 /** ⧉ copies the whole message as shown (without Markdown signs or controls), matching the whole-message frame and Reply. */
 function copyButton(message: Message): HTMLButtonElement {
   return copier("copy", "Copy the whole message", () => {
-    const shown = actionsOwner(message)?.querySelector<HTMLElement>(".msg-text");
-    if (!shown) return message.text;
+    const owner = actionsOwner(message);
+    const shown = owner?.querySelector<HTMLElement>(".msg-text") ?? owner?.querySelector<HTMLElement>(".msg-forwarded-text");
+    if (!shown) return message.text || message.forwarded?.text || "";
     const clean = shown.cloneNode(true) as HTMLElement;
     for (const button of clean.querySelectorAll("button")) button.remove();
     // `innerText` preserves rendered paragraph/list/code line breaks only while connected; keep the clone off-screen.
