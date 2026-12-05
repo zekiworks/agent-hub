@@ -34,7 +34,8 @@ export function checkTickets(schedule: ResourcesResponse, ids: string[]): Ticket
 
 /** The environment a ticketed command runs with. */
 export function ticketEnv(tickets: Ticket[], base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const gpus = tickets.filter((t) => t.resource.kind === "gpu").map((t) => t.resource.uuid as string);
+  // One id per GPU: two bookings on the same card would list it twice, and CUDA then sees no GPU at all.
+  const gpus = [...new Set(tickets.filter((t) => t.resource.kind === "gpu").map((t) => t.resource.uuid as string))];
   const reservation = tickets.map((t) => t.reservation.id).join(",");
   const env: NodeJS.ProcessEnv = { ...base, AGENT_HUB_RESERVATION: reservation, AGENT_BUS_RESERVATION: reservation };
   // Only the reserved GPUs are visible to CUDA; with no GPU ticket, none are.

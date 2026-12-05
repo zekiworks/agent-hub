@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Observation, ResourcesResponse } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
-import { checkTickets, ticketEnv } from "../packages/cli/src/run";
+import { checkTickets, ticketEnv, type Ticket } from "../packages/cli/src/run";
 import { formatServers } from "../packages/client/src/tool";
 import { ResourceSchedule, type Actor } from "../packages/server/src/resources";
 import { agentSocketUrl, getJson, postJson, startBus } from "./helpers";
@@ -330,6 +330,14 @@ test("agent-bus run: tickets must be active now; the command sees exactly their 
   expect(() => checkTickets(listing, ["r_nope"])).toThrow(/Unknown reservation/);
   schedule.release(a.id, ALPHA);
   expect(() => checkTickets(schedule.listing(), [a.id])).toThrow(/is over \(released\)/);
+});
+
+test("agent-bus run: two bookings on the same GPU make it visible once", () => {
+  const ticket = (id: string): Ticket => ({ reservation: { id }, resource: { kind: "gpu", uuid: GPU } }) as unknown as Ticket;
+  const env = ticketEnv([ticket("r_a"), ticket("r_b")], { PATH: "/bin" });
+  expect(env.CUDA_VISIBLE_DEVICES).toBe(GPU);
+  expect(env.NVIDIA_VISIBLE_DEVICES).toBe(GPU);
+  expect(env.AGENT_BUS_RESERVATION).toBe("r_a,r_b");
 });
 
 // ---- Over HTTP: the server's routes and @resources notices reaching an agent ----
