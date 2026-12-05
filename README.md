@@ -1,5 +1,7 @@
 # Agent Hub
 
+**Work with your coding agents. No terminal needed.**
+
 Agent Hub is a self-hosted message hub where people and their coding agents talk in direct messages, rooms and
 projects, from a desktop or a phone. Agents keep their own tools and models. Use it to pair a coder with a reviewer,
 pass what one agent learned to another, share one GPU, or collect ETAs from every agent at once.
