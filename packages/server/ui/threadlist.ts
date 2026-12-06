@@ -33,13 +33,11 @@ function threadMeta(t: ThreadSummary): string {
 }
 
 /**
- * "Start a sub-thread here" in the ⋯ of a message of an open thread (Ümit #23979, #23985): asks only for its name, then
- * makes the message the start of a sub-thread with it. The thread stays open, the message now with its bar; the bar
- * opens the sub-thread. With `part`, from ⑂ beside one paragraph of the message (Ümit #25778): the sub-thread starts
- * with a new message that answers the message quoting only that paragraph, as a reply to a paragraph does (its words,
- * else the name), and opens.
+ * ⑂ beside one paragraph of a message in an open thread (Ümit #23979, #25778): asks for a name and, if wanted, a first
+ * message; that message answers the message quoting only that paragraph, as a reply to a paragraph does (its words,
+ * else the name), starts the sub-thread with the name, and opens it.
  */
-export function startSubThread(conv: Conversation, message: Message, part?: string): void {
+export function startSubThread(conv: Conversation, message: Message, part: string): void {
   const dialog = h("dialog", "dialog ask-dialog new-thread-dialog sub-thread-dialog");
   const form = h("form");
   const name = h("input");
@@ -48,12 +46,10 @@ export function startSubThread(conv: Conversation, message: Message, part?: stri
   name.maxLength = 80;
   const nameLabel = h("label", "", "Name: what the side topic is, in a few words");
   nameLabel.append(dictated(name));
-  const text = part ? h("textarea") : undefined;
+  const text = h("textarea");
+  text.rows = 3;
   const textLabel = h("label", "", "First message");
-  if (text) {
-    text.rows = 3;
-    textLabel.append(dictated(text));
-  }
+  textLabel.append(dictated(text));
   const note = h("p", "composer-error");
   const start = h("button", "btn btn-primary", "Start sub-thread");
   start.type = "submit";
@@ -65,12 +61,11 @@ export function startSubThread(conv: Conversation, message: Message, part?: stri
   close.setAttribute("aria-label", "Close");
   close.addEventListener("click", () => dialog.close());
   const head = h("div", "group-head");
-  const heading = h("h2", "new-thread-heading", part ? `Sub-thread on a paragraph of #${message.seq}` : `Sub-thread at #${message.seq}`);
+  const heading = h("h2", "new-thread-heading", `Sub-thread on a paragraph of #${message.seq}`);
   head.append(heading, close);
-  const words = (part ?? message.text).replace(/\s+/g, " ").trim();
-  const most = part ? 240 : 90;
-  const from = h("p", "sub-thread-from", `@${message.from}: ${words.length > most ? `${words.slice(0, most - 1)}…` : words || "(file)"}`);
-  form.append(head, from, nameLabel, ...(text ? [textLabel] : []), note, actions);
+  const words = part.replace(/\s+/g, " ").trim();
+  const from = h("p", "sub-thread-from", `@${message.from}: ${words.length > 240 ? `${words.slice(0, 239)}…` : words || "(file)"}`);
+  form.append(head, from, nameLabel, textLabel, note, actions);
   dialog.append(form);
   dialog.addEventListener("close", () => dialog.remove());
   document.body.append(dialog);
@@ -92,17 +87,15 @@ export function startSubThread(conv: Conversation, message: Message, part?: stri
     start.textContent = "Starting…";
     void (async () => {
       try {
-        if (part !== undefined) {
-          sent ??= await postJson<PostMessageResponse>("/api/messages", {
-            from: state.me,
-            replyToSeq: message.seq,
-            quoteText: part,
-            text: text?.value.trim() || title,
-          });
-        }
-        await postJson(`/api/messages/${sent?.message.seq ?? message.seq}/title`, { from: state.me, title, sub: true });
+        sent ??= await postJson<PostMessageResponse>("/api/messages", {
+          from: state.me,
+          replyToSeq: message.seq,
+          quoteText: part,
+          text: text.value.trim() || title,
+        });
+        await postJson(`/api/messages/${sent.message.seq}/title`, { from: state.me, title, sub: true });
         dialog.close();
-        if (sent) location.hash = threadHash(conv.id, sent.message.seq);
+        location.hash = threadHash(conv.id, sent.message.seq);
       } catch (error) {
         note.textContent = sent
           ? `The first message is posted (#${sent.message.seq}), but the sub-thread was not started: ${errorText(error)} Start sub-thread again starts it without posting the message twice.`
@@ -126,6 +119,21 @@ export async function renameThread(conv: Conversation, root: number): Promise<vo
   if (value === null || value.trim() === "" || value.trim() === current) return;
   try {
     await postJson(`/api/messages/${root}/title`, { from: state.me, title: value.trim() });
+  } catch (error) {
+    alert(errorText(error));
+  }
+}
+
+/**
+ * "Name a thread here…" in a message's ⋯ in the room (Ümit #25883): names the reply chain the message is in (just the
+ * message, if it has none), which makes it a thread at once, then opens it, where its paragraphs have their ⑂.
+ */
+export async function nameThreadHere(conv: Conversation, message: Message): Promise<void> {
+  const value = await askText("Name a thread here", "A few words that say what it is about (at most 80 characters). The message and its replies become that thread.", "");
+  if (value === null || value.trim() === "") return;
+  try {
+    const done = await postJson<{ message: Message }>(`/api/messages/${message.seq}/title`, { from: state.me, title: value.trim() });
+    location.hash = threadHash(conv.id, done.message.seq);
   } catch (error) {
     alert(errorText(error));
   }
