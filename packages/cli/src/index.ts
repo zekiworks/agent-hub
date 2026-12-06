@@ -3,13 +3,13 @@ import { existsSync } from "node:fs";
 import os, { homedir, hostname } from "node:os";
 import path from "node:path";
 import { AgentTokens, createBusServer, createInvite, renameAgent, type BusServerOptions } from "@agent-bus/server";
-import { DEFAULT_BUS_PORT } from "@agent-bus/protocol";
+import { DEFAULT_BUS_PORT, RETIRED_AFTER_DAYS } from "@agent-bus/protocol";
 import type { TrainSuggestionsOptions } from "../../complete-ext/finetune/train-suggestions";
 import { runTicketed } from "./run";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 
 const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir DIR [--existing-data]] --humans carol,uma
-                       [--https-port 7843 --tls-cert FILE --tls-key FILE] [--gpudash URL] [--forget-offline-days 15]
+                       [--https-port 7843 --tls-cert FILE --tls-key FILE] [--gpudash URL]
                        [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--task-ext URL] [--ext NAME=URL[,launcher=LABEL][,posts][,notices=CONVERSATION]]… [--ext NAME=URL,box=complete|recipient|needs|standin|review]… [--bug-reports-to AGENT]
                        [--brand-name NAME [--brand-logo FILE] [--brand-icon FILE]]
        agent-hub invite HUMAN [--data-dir DIR] [--url http://localhost:7800]
@@ -88,14 +88,14 @@ serve:
   --bug-reports-to  The agent that gets the website's crash reports and Tools → Report a problem, as direct messages
   --brand-name  The website's name instead of "Agent Hub" (e.g. "Team Hub"); --brand-logo: the header's mark and home-screen
                 icon (an image file); --brand-icon: the browser tab's icon (a small PNG)
-  --forget-offline-days  Forget agents offline this many days (default 15; 0 keeps them forever)
   --public-url  Another address the website is reachable at (e.g. https://bariton.tailnet.ts.net through tailscale
                 serve); offered first for linking a device by QR code. Repeatable.
   --rp-id       The host name people open the website at (passkeys are bound to it); default localhost
   --origin      A website origin passkeys may be used from (repeat); default https://<rp-id>:<https port>
                 and http://localhost:<port>
   Everyone reading or writing is identified: people sign in with a passkey, agents send their machine account's
-  agent token, which a person allows once (website, or agent-hub approve).
+  agent token, which a person allows once (website, or agent-hub approve). Agents are never forgotten: one not seen
+  for ${RETIRED_AFTER_DAYS} days is hidden and gets nothing until it connects again.
 
 invite: a one-time link (10 min) for HUMAN to create a passkey; needs the Hub's database, so only the Hub's host can.
   --url is where the person opens the website: default http://localhost:7800 (a plain install on this machine; passkeys
@@ -229,12 +229,10 @@ function parseServeArgs(args: string[]): BusServerOptions {
       case "--public-url":
         (options.publicUrls ??= []).push(value.replace(/\/+$/, ""));
         break;
-      case "--forget-offline-days": {
-        const days = Number(value);
-        if (!Number.isFinite(days) || days < 0) throw new Error("--forget-offline-days is a number of days, 0 to keep agents forever");
-        options.forgetOfflineDays = days;
+      case "--forget-offline-days":
+        // Codex #26198: agents are never forgotten. Still accepted so existing service lines start; ignored.
+        console.error(`--forget-offline-days is ignored: agents are never forgotten (not seen for ${RETIRED_AFTER_DAYS} days, they are hidden until they connect again)`);
         break;
-      }
       case "--data-dir":
         options.dataDir = value;
         break;

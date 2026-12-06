@@ -1741,35 +1741,64 @@ describe("agent tokens", () => {
 });
 
 describe("agents offline for a long time", () => {
-  test("are forgotten after forgetOfflineDays (default 15): record and pending receipts go, their messages stay; 0 keeps them", async () => {
+  test("are never forgotten (Codex #26198): 16 days unseen, an agent is kept, retired, with its messages; back as it was", async () => {
+    const viewer = await connectViewer();
     const old = await joinPath("/tmp/x/old");
-    const recent = await joinPath("/tmp/x/recent");
+    expect((await setSetting("old", "all", "wake")).status).toBe(200);
     const wrote = await send({ from: "old", to: "@carol", text: "my last words" });
-    await send({ from: "recent", to: "@carol", text: "still around" });
+    const room = await send({ from: "carol", to: "@@ops", text: "@old welcome", addMentioned: true });
+    expect((await old.client.take("deliver")).message.seq).toBe(room.message.seq);
+    old.client.send({ type: "ack", seq: room.message.seq });
+    expect(await viewer.take("receipt")).toMatchObject({ seq: room.message.seq, to: "old" });
+    await leave(viewer);
     await leave(old.client);
-    await leave(recent.client);
+    // Held for it (a week) while it is merely offline.
+    const held = await send({ from: "carol", conversationId: wrote.conversation.id, text: "for when you are back", holdHours: 168 });
     await bus.stop();
     const raw = new Database(path.join(dataDir, "message-bus.sqlite"));
-    const day = 24 * 3600_000;
-    raw.query("UPDATE participants SET last_seen_at = ?2 WHERE id = ?1").run("old", Date.now() - 16 * day);
-    raw.query("UPDATE participants SET last_seen_at = ?2 WHERE id = ?1").run("recent", Date.now() - 14 * day);
-    raw.query("INSERT INTO receipts (seq, recipient, delivered_at) VALUES (?1, 'old', NULL)").run(wrote.message.seq);
+    raw.query("UPDATE participants SET last_seen_at = ?2 WHERE id = ?1").run("old", Date.now() - 16 * 24 * 3600_000);
     raw.close();
-    const agentIds = joinedAgentIds;
 
-    bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"], forgetOfflineDays: 0 });
-    expect(await agentIds()).toEqual(["old", "recent"]);
+    // After a restart (where a Hub before Codex #26198 forgot it): still there, retired, with its settings, messages
+    // and receipts.
+    bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"] });
+    expect(await joinedAgentIds()).toEqual(["old"]);
+    expect((await state("carol")).participants.find((p) => p.id === "old")).toMatchObject({ retired: true, settings: { all: "wake" } });
+    const message = async (seq: number): Promise<Message> => (await getJson<{ message: Message }>(bus, `/api/messages/${seq}`, "carol")).message;
+    expect((await message(wrote.message.seq)).text).toBe("my last words");
+    expect((await message(room.message.seq)).receipts).toEqual([{ to: "old", deliveredAt: expect.any(Number), seenAt: null }]);
+    expect((await message(held.message.seq)).receipts.map((r) => r.to)).toEqual(["old"]);
+    // Nothing is held for it while it is away; its DM is still open to write in.
+    const away = await send({ from: "carol", conversationId: room.conversation.id, text: "while you were away" });
+    expect(away.message.receipts).toEqual([]);
+    expect((await send({ from: "carol", conversationId: wrote.conversation.id, text: "still there?" })).message.receipts).toEqual([]);
+
+    // Back with the same id, room and settings; the first thing it gets is written after it came back.
+    const back = await joinPath("/tmp/x/old");
+    expect(back.id).toBe("old");
+    const after = await state("carol");
+    const participant = after.participants.find((p) => p.id === "old");
+    expect(participant?.retired).toBeUndefined();
+    expect(participant?.settings.all).toBe("wake");
+    expect(after.conversations.find((c) => c.id === room.conversation.id)?.members).toContain("old");
+    const welcome = await send({ from: "carol", conversationId: room.conversation.id, text: "welcome back" });
+    expect(welcome.message.receipts.map((r) => r.to)).toEqual(["old"]);
+    expect((await back.client.take("deliver")).message.seq).toBe(welcome.message.seq);
+  });
+
+  test("a DM with an agent a Hub before Codex #26198 forgot (no record left) refuses: nothing can be held for it", async () => {
+    const gone = await joinPath("/tmp/x/gone");
+    const wrote = await send({ from: "gone", to: "@carol", text: "my last words" });
+    await leave(gone.client);
     await bus.stop();
+    const raw = new Database(path.join(dataDir, "message-bus.sqlite"));
+    raw.query("DELETE FROM participants WHERE id = 'gone'").run();
+    raw.close();
 
     bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"] });
-    expect(await agentIds()).toEqual(["recent"]);
-    const kept = await getJson<{ message: Message }>(bus, `/api/messages/${wrote.message.seq}`, "carol");
-    expect(kept.message.text).toBe("my last words");
-    expect(kept.message.receipts.map((r) => r.to)).toEqual([]);
-    // Its conversation is still there, but nobody can write to the forgotten agent.
     const reply = await post({ from: "carol", conversationId: wrote.conversation.id, text: "hello?" });
     expect(reply.status).toBe(409);
-    expect(await errorOf(reply)).toContain("@old is no longer on the bus");
+    expect(await errorOf(reply)).toBe("@gone is no longer on the bus. Nothing was sent.");
   });
 });
 

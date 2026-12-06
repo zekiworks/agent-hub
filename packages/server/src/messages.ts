@@ -290,10 +290,11 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
     }
   }
   if (conversation.kind !== "all") {
-    // Agents forgotten after a long time offline cannot be held for: they have no record to come back to.
+    // Members without a record cannot be held for: agents a Hub before Codex #26198 forgot after 15 days offline (now
+    // agents are never forgotten; RETIRED_AFTER_DAYS only hides them), people no longer configured.
     const gone = conversation.members.filter((id) => !hub.knownParticipant(id));
     if (gone.length > 0 && conversation.kind === "dm") {
-      throw new HttpError(409, `@${gone[0]} is no longer on the bus (forgotten after a long time offline). Nothing was sent.`);
+      throw new HttpError(409, `@${gone[0]} is no longer on the bus. Nothing was sent.`);
     }
   }
   if (conversation.archived) {

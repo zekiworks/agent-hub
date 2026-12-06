@@ -1,11 +1,10 @@
 // Agents and viewers on their sockets (join after the machine account's token is approved, backlog, acks and seen,
-// status, live output), the routes that approve agent tokens, agent settings, and forgetting agents that stay offline.
+// status, live output), the routes that approve agent tokens, and agent settings.
 import {
   baseAgentId,
   isJsonObject,
   RESOURCES_AGENT_ID,
   SYSTEM_AGENT_ID,
-  SYSTEM_SOURCE_AGENT_IDS,
   type ActivityEvent,
   type AgentIdentity,
   type AgentSettings,
@@ -374,14 +373,4 @@ export async function postDisplayName(ctx: BusContext, req: Request, id: string)
   ctx.db.setSettings(participant.id, settings);
   ctx.hub.broadcastParticipants();
   return { participant: ctx.hub.toParticipant({ ...participant, settings }) };
-}
-
-/** Forgets agents offline for more than `days` days (0: never): their participant record and pending receipts. */
-export function forgetOfflineAgents(ctx: BusContext, days: number): void {
-  if (days <= 0) return;
-  const keep = new Set([...ctx.hub.onlineAgentIds(), RESOURCES_AGENT_ID, SYSTEM_AGENT_ID, ...SYSTEM_SOURCE_AGENT_IDS]);
-  const gone = ctx.db.forgetAgentsSeenBefore(Date.now() - days * 24 * 3600_000, keep);
-  if (gone.length === 0) return;
-  console.log(`forgot agents offline for more than ${days} days: ${gone.join(", ")}`);
-  ctx.hub.broadcastParticipants();
 }

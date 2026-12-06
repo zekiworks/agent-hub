@@ -983,26 +983,6 @@ export class BusDatabase {
   }
 
   /**
-   * Agents last seen before `before` (offline since then): their participant row (settings, status) and the receipts
-   * addressed to them are deleted. Messages they wrote and their conversations stay, so history reads the same; if
-   * the folder joins again it gets an id by the usual rule (the same one when the name is still free).
-   */
-  forgetAgentsSeenBefore(before: number, keep: ReadonlySet<string>): string[] {
-    return this.db.transaction((): string[] => {
-      const ids = this.db
-        .query<{ id: string }, [number]>("SELECT id FROM participants WHERE kind = 'agent' AND last_seen_at < ?1")
-        .all(before)
-        .map((r) => r.id)
-        .filter((id) => !keep.has(id));
-      for (const id of ids) {
-        this.db.query("DELETE FROM receipts WHERE recipient = ?1").run(id);
-        this.db.query("DELETE FROM participants WHERE id = ?1").run(id);
-      }
-      return ids;
-    })();
-  }
-
-  /**
    * Finds or creates the agent for `identity` run by `harness`. The harness is part of the identity: Claude Code and
    * Codex in one folder are two agents. A row for the same folder (or name) without a harness (older databases) is
    * taken over by the first harness that joins. A new agent takes its folder name (or name) if free; if another

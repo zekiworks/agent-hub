@@ -12,7 +12,7 @@ import {
   type StateResponse,
 } from "@agent-bus/protocol";
 import { AgentTokens } from "./agent-tokens";
-import { forgetOfflineAgents, handleAgentTokens, postDisplayName, postSetting, socketHandlers } from "./agents";
+import { handleAgentTokens, postDisplayName, postSetting, socketHandlers } from "./agents";
 import { HumanAuth } from "./auth";
 import { handleAuth } from "./auth-routes";
 import { BusContext, tokenHash } from "./context";
@@ -102,8 +102,6 @@ export interface BusServerOptions {
   taskExtension?: string;
   /** This bus's name and pictures on the website (`--brand-name "Team Hub" --brand-logo FILE --brand-icon FILE`). */
   brand?: Brand;
-  /** Agents offline for this many days are forgotten (participant record and their pending receipts). 0: never. Default 15. */
-  forgetOfflineDays?: number;
   /** Projects and group DMs quiet this many days, pinned by nobody, are archived (Can, 15 Nov). 0: never. Default 3. */
   archiveIdleDays?: number;
   /**
@@ -233,11 +231,6 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const published = new PublishedFiles(ctx);
   const sharedFiles = new SharedFiles(ctx);
   const startedAt = Date.now();
-
-  /** Agents offline for `forgetOfflineDays` days are forgotten (0: never). Checked at start and every hour. */
-  const forgetOfflineDays = options.forgetOfflineDays ?? 15;
-  forgetOfflineAgents(ctx, forgetOfflineDays);
-  const forgetTimer = setInterval(() => forgetOfflineAgents(ctx, forgetOfflineDays), 3600_000);
 
   /** Quiet, unpinned projects and group DMs are archived: checked at start and every hour. */
   const archiveIdleDays = options.archiveIdleDays ?? 3;
@@ -606,7 +599,6 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       needs?.stop();
       schedule?.stop();
       reminders.stop();
-      clearInterval(forgetTimer);
       clearInterval(archiveTimer);
       clearInterval(settleTimer);
       clearInterval(expiryTimer);

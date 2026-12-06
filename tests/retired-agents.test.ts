@@ -90,16 +90,17 @@ async function disconnect(who: TestAgent): Promise<void> {
   viewer.close();
 }
 
-/** Moves `id`'s last seen a day past RETIRED_AFTER_DAYS, as if it had left that long ago. */
-function backdate(id: string): void {
+/** Moves `id`'s last seen `days` back, as if it had left that long ago. */
+function backdate(id: string, days: number): void {
   const db = new Database(bus.dbPath);
-  db.query("UPDATE participants SET last_seen_at = ?2 WHERE id = ?1").run(id, Date.now() - (RETIRED_AFTER_DAYS + 1) * 24 * 3600_000);
+  db.query("UPDATE participants SET last_seen_at = ?2 WHERE id = ?1").run(id, Date.now() - days * 24 * 3600_000);
   db.close();
 }
 
 const receivers = (res: PostMessageResponse): string[] => res.message.receipts.map((r) => r.to).sort();
 
-test("a retired agent gets no message at all, is marked in /api/state, and comes back as it was without a backlog", async () => {
+// A day past RETIRED_AFTER_DAYS, and 16 days: past the 15 after which a Hub before Codex #26198 forgot an agent.
+test.each([RETIRED_AFTER_DAYS + 1, 16])("a retired agent (away %i days) gets no message at all, is marked in /api/state, and comes back as it was without a backlog", async (days) => {
   const old = await agent("old");
   const fresh = await agent("fresh");
   // A room with both (the person adds whom they name), so neither is forgotten as idle when it logs off.
@@ -111,7 +112,7 @@ test("a retired agent gets no message at all, is marked in /api/state, and comes
   // Held for it while it is merely offline (a week's hold), then it retires.
   const before = await send({ from: "carol", to: `@${old.id}`, text: "for when you are back", holdHours: 168 });
   expect(receivers(before)).toEqual([old.id]);
-  backdate(old.id);
+  backdate(old.id, days);
 
   expect((await participant(old.id))?.retired).toBe(true);
   expect((await participant(fresh.id))?.retired).toBeUndefined();
