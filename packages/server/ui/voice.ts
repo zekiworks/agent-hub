@@ -616,6 +616,9 @@ async function stop(cancel: boolean): Promise<void> {
   const rec = recording;
   if (!rec) return;
   recording = undefined;
+  // ➤ pressed to end a recording into the box: its words go out as soon as they are in (finishIntoBox).
+  const sendAfter = sendWhenIn;
+  sendWhenIn = false;
   cancelAnimationFrame(rec.frame);
   const duration = recordedMs(rec);
   setLatched(false);
@@ -655,7 +658,7 @@ async function stop(cancel: boolean): Promise<void> {
   }
   keepWarm(rec.stream);
   void rec.audio.close();
-  if (rec.intoBox) return finishIntoBox(rec, cancel || duration < MIN_RECORDING_MS);
+  if (rec.intoBox) return finishIntoBox(rec, cancel || duration < MIN_RECORDING_MS, sendAfter);
   if (cancel) return;
   if (duration < MIN_RECORDING_MS) return showStatus("Too short: click 🎤, speak, then press Send.");
   const type = rec.recorder.mimeType || rec.chunks[0]?.type || "audio/webm";
@@ -727,10 +730,10 @@ function showInBox(box: IntoBox): void {
 }
 
 /**
- * Stopped: the whole recording's words go in the box to fix and send; nothing is sent, unless ➤ was pressed while they
- * were being written out. Cancelled: the box as it was.
+ * Stopped: the whole recording's words go in the box to fix and send; nothing is sent, unless ➤ ended the recording
+ * (`sendAfter`) or was pressed while they were being written out. Cancelled: the box as it was.
  */
-async function finishIntoBox(rec: Recording, cancel: boolean): Promise<void> {
+async function finishIntoBox(rec: Recording, cancel: boolean, sendAfter = false): Promise<void> {
   const box = rec.intoBox;
   if (!box) return;
   if (cancel) {
@@ -739,8 +742,8 @@ async function finishIntoBox(rec: Recording, cancel: boolean): Promise<void> {
   }
   state.voiceFinishing = true;
   updateComposerState();
-  sendWhenIn = false;
-  showStatus("Writing out your last words…");
+  sendWhenIn = sendAfter;
+  showStatus(sendAfter ? "Writing out your last words… ➤ sends them as soon as they are in." : "Writing out your last words…");
   // Bounded: on a loaded Hub the last words took a minute and the box stayed locked all that time (Ümit #24424–#24429);
   // the words so far stay in the box if they do not come.
   const said = await liveWords(new Blob(rec.chunks, { type: rec.recorder.mimeType || "audio/webm" }), LAST_WORDS_MS, false, box.language);
@@ -1111,7 +1114,12 @@ dom.composer.addEventListener(
     if (!recording && !opening && !state.voiceFinishing) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (recording) return void stop(false);
+    // ➤ during a recording into the box ends it and sends its words once they are written out: pressing ➤ again
+    // after "Writing out your last words…" was needed before (Ümit #25808).
+    if (recording) {
+      if (recording.intoBox) sendWhenIn = true;
+      return void stop(false);
+    }
     if (state.voiceFinishing) {
       sendWhenIn = true;
       return showStatus("Writing out your last words… ➤ sends them as soon as they are in.");
