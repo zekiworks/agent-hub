@@ -1056,8 +1056,10 @@ button:disabled {
   max-height: 50vh;
 }
 
+/* Room under the comment box: on a phone the Home Screen app's home bar sat on it; less at the sides so the box is
+   wider (Ümit #25449, #25450). */
 .shared-comments {
-  padding: 4px 16px 16px;
+  padding: 4px 8px calc(28px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--border);
 }
 
@@ -1299,9 +1301,10 @@ button:disabled {
   font-size: 13px;
 }
 
+/* Three lines tall, the pane's full width (Ümit #25449: "very very narrow"). */
 .pub-text {
   width: 100%;
-  min-height: 56px;
+  min-height: 84px;
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -1318,6 +1321,13 @@ button:disabled {
   justify-content: flex-end;
   gap: 12px;
   margin-top: 6px;
+}
+
+/* Send as small as the box's other controls (Ümit #25449: it was twice their size). */
+.pub-send {
+  min-height: 34px;
+  padding: 5px 14px;
+  font-size: 14px;
 }
 
 .pub-at-check {
