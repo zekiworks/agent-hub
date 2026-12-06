@@ -15,7 +15,7 @@ import { conversationAddress, conversationTitle, participantDisplayName, state }
 import { mentionNodes, refLink, shownMessage } from "./text";
 import { noteAttention } from "./attention";
 import { dictated } from "./dictate";
-import { nestedThreads } from "./threads";
+import { nestedThreads } from "./nestedthreads";
 
 /**
  * At most this many choices are listed; the search narrows them. Rooms, projects and groups come first and the list is

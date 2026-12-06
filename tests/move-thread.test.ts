@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { FileRef, MessagesResponse, MoveThreadResponse, PostMessageResponse, SharedFilesResponse, ThreadsResponse } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
+import { nestedThreads } from "../packages/server/ui/nestedthreads";
 import { busFetch, getJson, postJson, startBus } from "./helpers";
 
 let dataDir = "";
@@ -114,4 +115,35 @@ test("not a thread's first message, the same room, a DM: 400", async () => {
   expect(await toDm.text()).toContain("direct message");
   // Nothing moved.
   expect((await getJson<ThreadsResponse>(bus, `/api/conversations/${lab}/threads`, "carol")).threads.map((t) => t.seq)).toEqual([root.message.seq]);
+});
+
+test("a thread's sub-threads move with it, still under it; a sub-thread alone does not move", async () => {
+  const { lab, small, root } = await rooms();
+  const side = await send({ from: "carol", replyToSeq: root.message.seq, text: "which mic?" });
+  expect((await postJson(bus, `/api/messages/${side.message.seq}/title`, { from: "carol", title: "Mic setup", sub: true })).status).toBe(200);
+  const under = await send({ from: "uma", replyToSeq: side.message.seq, text: "the usb one" });
+
+  const alone = await move(side.message.seq, "carol", small);
+  expect(alone.status).toBe(400);
+  expect(await alone.text()).toContain("Move the whole thread instead");
+
+  const res = await move(root.message.seq, "carol", small);
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as MoveThreadResponse;
+  expect(body.moved).toBe(5);
+  expect(body.note.text).toBe(`moved> @carol moved the thread "Voice testing" #${root.message.seq} (5 messages) to #small`);
+
+  const there = (await getJson<MessagesResponse>(bus, `/api/conversations/${small}/messages`, "dan")).messages;
+  expect(there.find((m) => m.seq === side.message.seq)).toMatchObject({ conversationId: small, threadTitle: "Mic setup", threadParent: root.message.seq });
+  expect(there.find((m) => m.seq === under.message.seq)).toMatchObject({ conversationId: small, quote: { seq: side.message.seq } });
+  const threads = (await getJson<ThreadsResponse>(bus, `/api/conversations/${small}/threads`, "dan")).threads;
+  // Threads… of the new room: the sub-thread right under its thread, indented.
+  expect(nestedThreads(threads).map(({ thread, sub }) => [thread.seq, thread.title, sub])).toEqual([
+    [root.message.seq, "Voice testing", false],
+    [side.message.seq, "Mic setup", true],
+  ]);
+  expect(threads.find((t) => t.seq === side.message.seq)).toMatchObject({ parent: root.message.seq, replies: 1 });
+  expect((await getJson<ThreadsResponse>(bus, `/api/conversations/${lab}/threads`, "carol")).threads).toEqual([]);
+  const here = (await getJson<MessagesResponse>(bus, `/api/conversations/${lab}/messages`, "carol")).messages;
+  expect(here.some((m) => m.seq === side.message.seq || m.seq === under.message.seq)).toBe(false);
 });

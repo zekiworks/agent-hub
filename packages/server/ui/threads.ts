@@ -126,23 +126,6 @@ export function activeAt(message: Message, threads: Threads | undefined): number
   return (foldsThread(message, threads) ? threads?.latest.get(message.seq)?.createdAt : undefined) ?? message.createdAt;
 }
 
-/**
- * Threads as a list shows them (Threads…, Forward's "Existing thread", "Move into a thread…"; Ümit #23979, #25702):
- * in the list's order, each sub-thread right under its thread (`sub`: indented, ↳); one whose thread is not listed
- * stands on its own, still marked.
- */
-export function nestedThreads<T extends { seq: number; parent?: number }>(threads: readonly T[]): { thread: T; sub: boolean }[] {
-  const listed = new Set(threads.map((t) => t.seq));
-  const under = new Map<number, T[]>();
-  for (const t of threads) {
-    if (t.parent !== undefined && listed.has(t.parent)) (under.get(t.parent) ?? under.set(t.parent, []).get(t.parent)!).push(t);
-  }
-  return threads.flatMap((t) => {
-    if (t.parent !== undefined) return listed.has(t.parent) ? [] : [{ thread: t, sub: true }];
-    return [{ thread: t, sub: false }, ...(under.get(t.seq) ?? []).map((s) => ({ thread: s, sub: true }))];
-  });
-}
-
 function readMarks(): Record<string, Record<string, number>> {
   try {
     return JSON.parse(localStorage.getItem(READ_KEY) ?? "{}") as Record<string, Record<string, number>>;

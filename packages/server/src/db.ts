@@ -1350,7 +1350,8 @@ export class BusDatabase {
 
   /**
    * Moves thread `root` (its first message and every reply in its chain, as threadRootOf walks it) to conversation `to`
-   * (Ümit #25686), in one transaction: numbers, times, text, files, quotes and receipts stay. Its title and pinned
+   * (Ümit #25686), in one transaction: numbers, times, text, files, quotes and receipts stay. Its sub-threads (Ümit
+   * #23979) are in that chain, so their messages go too, and its title and theirs (parent_root kept) and pinned
    * messages go with it, and so do the comments on its files that are no longer shared where it was. Returns the moved
    * numbers, oldest first. Callers check who may and that `root` is a thread's first message.
    */
@@ -1371,7 +1372,7 @@ export class BusDatabase {
       if (from === undefined || from === to) return [];
       const seqs = JSON.stringify(rows.map((r) => r.seq));
       this.db.query("UPDATE messages SET conversation_id = ?2 WHERE seq IN (SELECT value FROM json_each(?1))").run(seqs, to);
-      this.db.query("UPDATE thread_titles SET conversation_id = ?2 WHERE root_seq = ?1").run(root, to);
+      this.db.query("UPDATE thread_titles SET conversation_id = ?2 WHERE root_seq IN (SELECT value FROM json_each(?1))").run(seqs, to);
       this.db.query("UPDATE pinned_messages SET conversation_id = ?2 WHERE seq IN (SELECT value FROM json_each(?1))").run(seqs, to);
       const fileIds = new Set(
         rows.flatMap((r) => [...parseFiles(r.files_json), ...(r.forwarded_json ? parseForwarded(r.forwarded_json).files : [])].map((f) => f.id))

@@ -11,7 +11,8 @@ import { errorText } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { state } from "./state";
-import { nestedThreads, threadsOf, type Threads } from "./threads";
+import { nestedThreads } from "./nestedthreads";
+import { threadsOf, type Threads } from "./threads";
 
 /** The dragged message's own type on the drag, so a drop on the message box or elsewhere takes no text from it. */
 const MOVE_TYPE = "application/x-agent-hub-move";

@@ -338,8 +338,10 @@ function openNameMenu(): void {
   const thread = openThread();
   if (thread !== undefined) {
     item("Rename thread…", () => void renameThread(conv, thread));
-    // The thread and its replies to another room I am in (Ümit #25686).
-    item("Move thread to another room…", () => moveThread(conv, thread));
+    // The thread, its replies and its sub-threads to another room I am in (Ümit #25686). A sub-thread moves only with
+    // its thread (the Hub refuses it alone), so an open sub-thread has no such entry.
+    const sub = state.caches.get(conv.id)?.messages.find((m) => m.seq === thread)?.threadParent !== undefined;
+    if (!sub) item("Move thread to another room…", () => moveThread(conv, thread));
   }
   // The gear remains the direct way to add people and agents or change room settings (Ümit #16151); the name's menu
   // leads to the same window, first, on a phone: a folded header or the keyboard hides the gear there (Ümit #18353).

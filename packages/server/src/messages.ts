@@ -766,8 +766,9 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
 /**
  * POST /api/messages/:seq/move-thread {from, toConversationId} (Ümit #25686): a person in both rooms moves thread `seq`
  * (its first message, titled or answered) to another room, project or group: the first message and every reply in its
- * chain, with their numbers, times, text, files, quotes and receipts, and its title. Only the new room's members read it
- * from then on. @system leaves a one-line `moved>` note where it was, waking and notifying nobody. Open pages of both
+ * chain, its sub-threads included, with their numbers, times, text, files, quotes and receipts, and its title and its
+ * sub-threads'. A sub-thread does not move on its own (400): it stays under its thread. Only the new room's members read
+ * it from then on. @system leaves a one-line `moved>` note where it was, waking and notifying nobody. Open pages of both
  * get each moved message in a "changed" frame: the old room's drop it, the new room's take it.
  */
 export async function moveThread(ctx: BusContext, req: Request, seq: number): Promise<MoveThreadResponse> {
@@ -785,6 +786,7 @@ export async function moveThread(ctx: BusContext, req: Request, seq: number): Pr
   }
   if (writer.kind !== "human") throw new HttpError(403, "Only a person moves a thread");
   if (source.kind !== "all" && !source.members.includes(writer.id)) throw new HttpError(403, `You are not in ${conversationLabel(source)}: only its members move its threads`);
+  if (root.threadParent !== undefined) throw new HttpError(400, `#${seq} is a sub-thread of #${root.threadParent}: Move the whole thread instead`);
   if (db.chainRootOf(seq) !== seq || (db.threadRootOf(seq) !== seq && !db.hasReplies(seq))) {
     throw new HttpError(400, `#${seq} is not the first message of a thread: open the thread and move it from its ⋯ menu`);
   }

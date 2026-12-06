@@ -164,10 +164,12 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   the message; a loose message's agent answers go with it (`POST /api/messages/:seq/move {from, intoThread}`).
 - **Moving a thread to another room:** in an open thread, ⋯ → **Move thread to another room…** lists the rooms,
   projects and groups I am in, newest first, with a search box; pick one, then **Move thread**. The thread's first
-  message and all its replies move there with their numbers, times, files and title, and only that room's members see
-  it from then on; the room it left keeps a line from @system (`moved> @umit moved the thread "Title" #12 (4 messages)
-  to #small-models`) that notifies nobody, and the thread opens in its new room. Only for someone in both rooms, and
-  not into a DM (`POST /api/messages/:seq/move-thread {from, toConversationId}`).
+  message and all its replies move there with their numbers, times, files and title, its sub-threads too (still under
+  it, with their names), and only that room's members see it from then on; the room it left keeps a line from @system
+  (`moved> @umit moved the thread "Title" #12 (4 messages) to #small-models`, its sub-threads' messages counted) that
+  notifies nobody, and the thread opens in its new room. Only for someone in both rooms, and not into a DM. A
+  sub-thread moves only with its thread: an open sub-thread's ⋯ has no **Move thread to another room…**, and the Hub
+  answers 400 "Move the whole thread instead" (`POST /api/messages/:seq/move-thread {from, toConversationId}`).
 - **New replies:** counted per thread in this browser from when it was first seen; opening the thread reads them.
 - **A `#n` link** to a message inside a thread opens that thread (inside a sub-thread, the sub-thread).
 - **Sub-threads:** in an open thread, **Start a sub-thread here** (the branch icon) in a message's ⋯ asks for a name

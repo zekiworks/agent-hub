@@ -58,7 +58,7 @@ export function moveThread(conv: Conversation, root: number): void {
   close.addEventListener("click", () => dialog.close());
   const head = h("div", "group-head");
   head.append(h("h2", "", title ? `Move "${title}"` : `Move thread #${root}`), close);
-  const hint = h("p", "dialog-hint", "The thread and its replies move to the room you pick; only that room's members will see it.");
+  const hint = h("p", "dialog-hint", "The thread, its replies and its sub-threads move to the room you pick; only that room's members will see it.");
   const search = h("input", "forward-search");
   search.type = "search";
   search.setAttribute("aria-label", "Move to");
