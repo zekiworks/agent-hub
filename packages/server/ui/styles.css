@@ -5203,8 +5203,8 @@ ul.md-list ul.md-list { list-style: circle; }
   font-size: 13px;
 }
 /* ⑂ beside each paragraph of a message in an open thread (render.ts paragraphBranches; Ümit #25778): in a right margin
-   the text keeps for it, by the paragraph's first line; shown when the message's buttons are (hover, or the tapped
-   message on a phone). */
+   the text keeps for it, by the paragraph's first line; one at a time, the paragraph's under the mouse, or the tapped
+   paragraph of the tapped message on a phone (Ümit #25933). */
 .para-branches {
   position: relative;
   padding-right: 30px;
@@ -5234,11 +5234,16 @@ ul.md-list ul.md-list { list-style: circle; }
   border-color: var(--accent);
   color: var(--accent);
 }
-.msg.msg-hovered .para-branch-btn,
-.msg.msg-tapped .para-branch-btn,
+.msg.msg-hovered :hover > .para-branch-btn,
 .para-branch-btn:focus-visible {
   opacity: 1;
   pointer-events: auto;
+}
+@media (hover: none) {
+  .para-tapped > .para-branch-btn {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .alt-down .msg.msg-hovered .para-branch-btn:not(:focus-visible) {
   opacity: 0;

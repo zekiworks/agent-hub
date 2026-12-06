@@ -448,10 +448,10 @@ let branchFrom: number | undefined;
 
 /**
  * ⑂ beside each paragraph (list, code, quote) of a message in an open thread (Ümit #25778): starts a sub-thread on that
- * paragraph alone, its first message quoting it as a reply to a paragraph does. One per paragraph, also when there is
- * only one, and none in the visible row (Ümit #25702: two read as a mistake); the whole message's is in ⋯. First in
- * its block, so it sits by the paragraph's first line, in the text's right margin (styles.css): shown while a mouse
- * moves over the message, on a phone on the tapped message.
+ * paragraph alone, its first message quoting it as a reply to a paragraph does. None in ⋯ or the visible row (Ümit
+ * #25702, #25878). First in its block, so it sits by the paragraph's first line, in the text's right margin
+ * (styles.css). Only one shows at a time, the paragraph's under the mouse, on a phone the tapped one (Ümit #25933: all
+ * of a long message's at once read as four icons for one paragraph).
  */
 function paragraphBranches(li: HTMLElement, message: Message): void {
   const blocks = textBlocks(li).filter((block) => block.textContent?.trim());
@@ -468,6 +468,12 @@ function paragraphBranches(li: HTMLElement, message: Message): void {
       if (conv && part) startSubThread(conv, message, part);
     });
     block.prepend(button);
+    // A phone shows the tapped paragraph's ⑂ (styles.css); a second tap on it hides it again.
+    block.addEventListener("click", () => {
+      const was = block.classList.contains("para-tapped");
+      for (const other of dom.messageList.querySelectorAll(".para-tapped")) other.classList.remove("para-tapped");
+      if (!was) block.classList.add("para-tapped");
+    });
   });
   if (blocks.length > 0) blocks[0]!.parentElement!.classList.add("para-branches");
 }

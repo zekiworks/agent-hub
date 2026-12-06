@@ -173,8 +173,8 @@ A website setting, off by default, per browser (Settings → Messages → Thread
 - **New replies:** counted per thread in this browser from when it was first seen; opening the thread reads them.
 - **A `#n` link** to a message inside a thread opens that thread (inside a sub-thread, the sub-thread).
 - **Sub-threads:** each paragraph (list, code block, quote) of a message in an open thread has one branch icon of its
-  own in the text's right margin (Ümit #25778), shown while the mouse moves over the message or, on a phone, on the
-  tapped message; it is the only way to start one from a message (Ümit #25702, #25878: none in ⋯). It asks for a name
+  own in the text's right margin (Ümit #25778), one at a time: the paragraph's under the mouse or, on a phone, the
+  tapped paragraph's (Ümit #25933); it is the only way to start one from a message (Ümit #25702, #25878: none in ⋯). It asks for a name
   and, if wanted, a first message (else the name is it), posts that message as a reply quoting only that paragraph,
   as a reply to a paragraph does, makes it the start of a sub-thread and opens it. New thread's Where "A sub-thread
   of:" starts one on a whole thread. In the thread the start shows a bar "↳ Name · 2 replies · 1 new · last @x
