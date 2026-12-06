@@ -10,10 +10,10 @@ coding tools the same 30 real programming jobs, on the same AI model, so that on
 | Claude Opus 5.5: Claude Code 2.1.312 vs OMP 19.4.4 | 17 | 1 | 1 | 11 | 18 vs 18 of 30 |
 | GPT-6.2 Astra: Codex CLI 0.169.0 vs OMP 19.4.4 | 18 | 3 | 1 | 8 | 21 vs 19 of 30 |
 
-- **OMP solves about as many jobs as both.** It tied Claude Code and was two jobs behind Codex. With 30 jobs a gap
-  of two is within chance: the 95% range of the difference is −10.9 to +10.9 points against Claude Code and −7.6 to
+- **On these 30 jobs OMP tied Claude Code 18–18 and finished two behind Codex, 19–21.** With 30 jobs neither result
+  settles the question; real differences either way remain possible: the 95% range of the difference is −10.9 to +10.9 points against Claude Code and −7.6 to
   +20.6 points against Codex (paired, Newcombe; exact McNemar p = 1.0 and 0.63). Neither comparison picks a winner.
-- **OMP used fewer tokens; time was close.** Median input tokens per job: OMP 2.58M vs Claude Code 3.97M, OMP 0.99M
+- **OMP had a shorter median job time and used fewer input tokens in both pairs.** Median input tokens per job: OMP 2.58M vs Claude Code 3.97M, OMP 0.99M
   vs Codex 1.18M. Median time over all 30 jobs: OMP 10.0 vs Claude Code 12.7 minutes, OMP 5.1 vs Codex 7.1; on the
   jobs both sides solved it was about even (OMP 22.0 vs 20.7, 5.4 vs 5.7).
 - **Refusals:** Claude Opus 5.5 refused two jobs (one biology, one security) in both tools, so both count as failed
@@ -32,7 +32,8 @@ not be placed next to that index.
   limit.
 - **Runner:** Harbor 0.28.0, Terminal-Bench's own runner, with its built-in Claude Code and Codex
   agents and an OMP agent of ours.
-- **Accounts:** each pair used one subscription login for both sides; no API keys, no per-call cost.
+- **Accounts:** each pair used one subscription login for both sides; no API keys and no extra charge, so this test
+  does not compare what the tools cost.
 - **Reruns:** an attempt that failed for a reason outside the agent (a machine restart, a runner bug) was run once
   more; the first valid attempt counts. Refusals count as failures.
 - **When:** 5–6 December 2026.
