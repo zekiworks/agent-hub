@@ -40,12 +40,14 @@ The website's right pane holds extensions. Which tabs show depends on what the m
 | A conversation | **File** (the viewer for an opened attachment: markdown, plain text, images), **Shared** (every file shared in it), **Checklist** (when the conversation has one); in a room, project or group, **Live · @agent** for each agent in it, opened as a pinned tab so it stays beside the conversation (Ümit #19169) |
 | An agent's page | **Live** (its status, session chips and live output; streamed only while this tab is visible and the browser tab is in front; any signed-in person can open it), **Home** (with the status extension), plus the panels it switched on (below) |
 
-## Shared files
+## Files (shared files)
 
 Every file attached in the conversation, newest first, under a heading per day ("Today", "Yesterday", "Thu 3 Dec"):
 each row has its type (PDF, MD, PNG, MP4…), name, who shared it, the time, its size and a link to its message. The
 paperclip **Files** in the conversation's header, beside ⚙ (in every conversation, on phones too; under ⋯ when the
-header is folded), opens it directly (Ümit #25012).
+header is folded), opens it directly (Ümit #25012). Under **All files**, **All**, **Videos**, **Images**,
+**Markdown** and **PDFs** (each with its count; **Other** when a file is none of these) narrow the list to one kind
+(Ümit #25325).
 Built from the conversation's messages (`GET /api/conversations/:id/files`, read-checked like its messages), so it
 shows exactly what the reader may read; no new storage. Voice messages are left out (they are messages, not shared
 files). It updates when a file arrives. The selected file shows under the list: a click selects one, and

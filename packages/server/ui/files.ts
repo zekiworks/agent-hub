@@ -433,8 +433,20 @@ function publishButton(item: SharedFile, conversationId: string): HTMLButtonElem
 
 /** Which view of the Shared pane each conversation shows: all its files, or only the published ones (Can #24644). */
 const views = new Map<string, "all" | "published">();
+/**
+ * One place for every kind of file (Ümit #25325, Codex's naming #25344): the pane is called Files, and All files can
+ * be narrowed to one kind; the demo videos are under Videos. "Other" shows only when some file is none of the four.
+ */
+type Kind = "all" | "video" | "image" | "markdown" | "pdf" | "other";
+const KINDS: Array<[Kind, string]> = [["all", "All"], ["video", "Videos"], ["image", "Images"], ["markdown", "Markdown"], ["pdf", "PDFs"], ["other", "Other"]];
+const kinds = new Map<string, Kind>();
+function kindOf(file: FileRef): Exclude<Kind, "all"> {
+  if (file.mimeType === "application/pdf" || /\.pdf$/i.test(file.name)) return "pdf";
+  const view = viewKind(file);
+  return view === "video" || view === "image" || view === "markdown" ? view : "other";
+}
 /** Each conversation's pane: the two view buttons over the view shown, kept (a playing video goes on when redrawn). */
-const shells = new Map<string, { root: HTMLElement; all: HTMLButtonElement; published: HTMLButtonElement; allHost: HTMLElement; publishedHost: HTMLElement }>();
+const shells = new Map<string, { root: HTMLElement; all: HTMLButtonElement; published: HTMLButtonElement; kinds: HTMLElement; allHost: HTMLElement; publishedHost: HTMLElement }>();
 
 function shellOf(conversationId: string) {
   let shell = shells.get(conversationId);
@@ -454,9 +466,12 @@ function shellOf(conversationId: string) {
     return b;
   };
   const root = h("div", "shared-shell");
-  shell = { root, all: button("All files", "all"), published: button("Published", "published"), allHost: h("div", "shared-host"), publishedHost: h("div", "shared-host published-host") };
+  const kindBar = h("div", "shared-kinds");
+  kindBar.setAttribute("role", "group");
+  kindBar.setAttribute("aria-label", "Kind of file");
+  shell = { root, all: button("All files", "all"), published: button("Published", "published"), kinds: kindBar, allHost: h("div", "shared-host"), publishedHost: h("div", "shared-host published-host") };
   bar.append(shell.all, shell.published);
-  root.append(bar, shell.allHost, shell.publishedHost);
+  root.append(bar, kindBar, shell.allHost, shell.publishedHost);
   shells.set(conversationId, shell);
   return shell;
 }
@@ -464,7 +479,7 @@ function shellOf(conversationId: string) {
 registerExtension({
   id: "shared",
   order: 20,
-  title: () => "Shared files",
+  title: () => "Files",
   applies: (view) => view.kind === "conversation",
   render: (body, view) => {
     if (view.kind !== "conversation") return;
@@ -475,6 +490,7 @@ registerExtension({
     shell.all.setAttribute("aria-pressed", String(which === "all"));
     shell.published.setAttribute("aria-pressed", String(which === "published"));
     shell.allHost.hidden = which !== "all";
+    shell.kinds.hidden = which !== "all";
     shell.publishedHost.hidden = which !== "published";
     if (which === "published") {
       renderPublished(shell.publishedHost, conversationId);
@@ -493,18 +509,38 @@ registerExtension({
       host.replaceChildren(h("p", "doc-note pane-pad", `Could not load the files: ${entry.error}`));
       return;
     }
-    const files = entry.files ?? [];
-    if (files.length === 0) {
+    const everything = entry.files ?? [];
+    if (everything.length === 0) {
+      shell.kinds.hidden = true;
       host.replaceChildren(h("p", "doc-note pane-pad", "No files shared here yet."));
       return;
     }
+    // The kinds present, each with its count; the chosen one narrows the list (back to All if none of it is left).
+    const counts = new Map<Kind, number>([["all", everything.length]]);
+    for (const f of everything) counts.set(kindOf(f.file), (counts.get(kindOf(f.file)) ?? 0) + 1);
+    let kind = kinds.get(conversationId) ?? "all";
+    if (!counts.get(kind)) kind = "all";
+    shell.kinds.replaceChildren(
+      ...KINDS.filter(([k]) => k !== "other" || counts.get("other")).map(([k, label]) => {
+        const b = h("button", "shared-kind-btn", `${label} ${counts.get(k) ?? 0}`);
+        b.type = "button";
+        b.disabled = !counts.get(k);
+        b.setAttribute("aria-pressed", String(k === kind));
+        b.addEventListener("click", () => {
+          kinds.set(conversationId, k);
+          refreshPane("shared");
+        });
+        return b;
+      })
+    );
+    const files = kind === "all" ? everything : everything.filter((f) => kindOf(f.file) === kind);
     // A list with one selected file, shown below it, under a heading per day ("Today", "Yesterday", "Thu 3 Dec"; Ümit
     // #25012); the list holds the keyboard: ↑ ↓ move, Home End go to the first and last, Enter goes into the file (Can
     // #13619, codex-ui #13620). Other keys and the file's own scrolling are untouched.
     const list = h("ul", "shared-list");
     list.tabIndex = 0;
     list.setAttribute("role", "listbox");
-    list.setAttribute("aria-label", "Shared files by day: ↑ ↓ to move, Enter to read the file");
+    list.setAttribute("aria-label", "Files by day: ↑ ↓ to move, Enter to read the file");
     const shown = h("div", "shared-preview");
     const rows = files.map((item, i) =>
       sharedRow(item, conversationId, () => {
