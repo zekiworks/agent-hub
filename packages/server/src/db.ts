@@ -126,6 +126,7 @@ interface ReceiptRow {
   delivered_at: number | null;
   seen_at: number | null;
   session: number | null;
+  expired_at: number | null;
 }
 
 interface ParticipantRow {
@@ -603,6 +604,11 @@ export class BusDatabase {
     const receiptColumns = this.db.query<{ name: string }, []>("PRAGMA table_info(receipts)").all();
     if (!receiptColumns.some((c) => c.name === "seen_at")) {
       this.db.exec("ALTER TABLE receipts ADD COLUMN seen_at INTEGER");
+    }
+    // Databases created before a retired agent's held messages expired when it came back (Can #26173) lack the column
+    // (null: its message's hold decides).
+    if (!receiptColumns.some((c) => c.name === "expired_at")) {
+      this.db.exec("ALTER TABLE receipts ADD COLUMN expired_at INTEGER");
     }
     // Databases created before reply quotes lack the column.
     const messageColumns = this.db.query<{ name: string }, []>("PRAGMA table_info(messages)").all();
@@ -2134,7 +2140,7 @@ export class BusDatabase {
     const bySeq = new Map<number, Receipt[]>();
     const receiptRows = this.db
       .query<ReceiptRow, [string]>(
-        `SELECT seq, recipient, delivered_at, seen_at, session FROM receipts
+        `SELECT seq, recipient, delivered_at, seen_at, session, expired_at FROM receipts
          WHERE seq IN (SELECT value FROM json_each(?1)) ORDER BY recipient`
       )
       .all(JSON.stringify(rows.map((r) => r.seq)));
@@ -2143,7 +2149,7 @@ export class BusDatabase {
     for (const r of receiptRows) {
       let list = bySeq.get(r.seq);
       if (!list) bySeq.set(r.seq, (list = []));
-      const expired = r.delivered_at === null && (expiry.get(r.seq) ?? Infinity) <= now;
+      const expired = r.delivered_at === null && (r.expired_at !== null || (expiry.get(r.seq) ?? Infinity) <= now);
       list.push({
         to: r.recipient,
         ...(r.session === null ? {} : { session: r.session }),
@@ -2253,7 +2259,7 @@ export class BusDatabase {
           .query<MessageRow, [string, number, number, number]>(
             `SELECT m.* FROM messages m JOIN receipts r ON r.seq = m.seq AND r.recipient = ?1
              WHERE m.seq > ?2 AND r.seen_at IS NULL
-               AND (r.delivered_at IS NOT NULL OR COALESCE(m.expires_at, m.created_at + ${DEFAULT_HOLD_MS}) > ?4)
+               AND (r.delivered_at IS NOT NULL OR r.expired_at IS NULL AND COALESCE(m.expires_at, m.created_at + ${DEFAULT_HOLD_MS}) > ?4)
              ORDER BY m.seq ASC LIMIT ?3`
           )
           .all(agentId, sinceSeq, limit, Date.now())
@@ -2322,7 +2328,7 @@ export class BusDatabase {
       .query<MessageRow, [number, string, string, number, number, number]>(
         `SELECT * FROM messages
          WHERE from_id != ?2 AND deleted_at IS NULL AND seq > ?6 AND (
-           seq IN (SELECT seq FROM receipts WHERE recipient = ?2 AND delivered_at IS NULL)
+           seq IN (SELECT seq FROM receipts WHERE recipient = ?2 AND delivered_at IS NULL AND expired_at IS NULL)
            AND COALESCE(expires_at, created_at + ${DEFAULT_HOLD_MS}) > ?5
            OR (seq > ?1
              AND NOT EXISTS (SELECT 1 FROM receipts r WHERE r.seq = messages.seq)
@@ -2339,11 +2345,32 @@ export class BusDatabase {
     return this.db
       .query<{ seq: number; conversation_id: string; from_id: string; recipient: string }, [number, number]>(
         `SELECT m.seq, m.conversation_id, m.from_id, r.recipient FROM receipts r JOIN messages m ON m.seq = r.seq
-         WHERE r.delivered_at IS NULL AND COALESCE(m.expires_at, m.created_at + ${DEFAULT_HOLD_MS}) > ?1
+         WHERE r.delivered_at IS NULL AND r.expired_at IS NULL AND COALESCE(m.expires_at, m.created_at + ${DEFAULT_HOLD_MS}) > ?1
            AND COALESCE(m.expires_at, m.created_at + ${DEFAULT_HOLD_MS}) <= ?2`
       )
       .all(after, upTo)
       .map((r) => ({ seq: r.seq, conversationId: r.conversation_id, from: r.from_id, to: r.recipient }));
+  }
+
+  /**
+   * A retired agent joins again (Can #26173: back "minus a backlog"): what is still held for it expires now, as if its
+   * hold had run out, and nothing written before now (not even from before receipts) is handed to it later. Returns the
+   * receipts that expired, for their writers and the website (`announceExpired`).
+   */
+  expireHeldFor(agentId: string, now = Date.now()): Array<{ seq: number; conversationId: string; from: string; to: string }> {
+    return this.db.transaction(() => {
+      const held = this.db
+        .query<{ seq: number; conversation_id: string; from_id: string }, [string, number]>(
+          `SELECT m.seq, m.conversation_id, m.from_id FROM receipts r JOIN messages m ON m.seq = r.seq
+           WHERE r.recipient = ?1 AND r.delivered_at IS NULL AND r.expired_at IS NULL
+             AND COALESCE(m.expires_at, m.created_at + ${DEFAULT_HOLD_MS}) > ?2`
+        )
+        .all(agentId, now);
+      const expire = this.db.query("UPDATE receipts SET expired_at = ?3 WHERE seq = ?1 AND recipient = ?2");
+      for (const h of held) expire.run(h.seq, agentId, now);
+      this.ackDelivered(agentId, this.maxSeq());
+      return held.map((h) => ({ seq: h.seq, conversationId: h.conversation_id, from: h.from_id, to: agentId }));
+    })();
   }
 
   insertFile(file: FileRef, uploadedBy: string, now = Date.now()): void {

@@ -97,8 +97,13 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
     }
     const { participant, isNew } = joined;
     // Back after being retired (Can #26173: "a no-op for them minus a backlog"): what was held for it before it retired
-    // (a hold of up to a week) is not handed over; it gets what is written from now on.
-    const wasRetired = !isNew && hub.isRetired({ ...participant, lastSeenAt: joined.seenBefore });
+    // (a hold of up to a week) expires now, as when a hold runs out, so no later connection hands it over either; it
+    // gets what is written from now on.
+    let deliveredSeq = participant.deliveredSeq;
+    if (!isNew && hub.isRetired({ ...participant, lastSeenAt: joined.seenBefore })) {
+      hub.announceExpired(db.expireHeldFor(participant.id));
+      deliveredSeq = db.maxSeq();
+    }
     // An agent id belongs to the first approved token that joins as it.
     const bound = db.agentTokenHash(participant.id);
     if (bound !== null && bound !== data.tokenHash) {
@@ -124,12 +129,12 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
 
     sendFrame(ws, { type: "joined", id: participant.id, session: data.sessionNo, participants: hub.listParticipants() });
     if (hub.isWatched(participant.id)) sendFrame(ws, { type: "watch", on: true });
-    if (!isNew && !othersLive && !wasRetired) {
+    if (!isNew && !othersLive) {
       const conversations = new Map<string, Conversation>();
       // All of it, oldest first, a page at a time (personal-assistant #22194: a 12-hour absence left 40 held messages
       // behind when only the newest 100 were handed over).
       for (let fromSeq = 0; ; ) {
-        const page = db.backlogFor(participant.id, participant.deliveredSeq, BACKLOG_LIMIT, fromSeq);
+        const page = db.backlogFor(participant.id, deliveredSeq, BACKLOG_LIMIT, fromSeq);
         for (const message of page) {
           let conversation = conversations.get(message.conversationId);
           if (!conversation) {

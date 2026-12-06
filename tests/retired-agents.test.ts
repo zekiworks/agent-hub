@@ -6,7 +6,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { RETIRED_AFTER_DAYS, type Participant, type PostMessageResponse, type ViewerServerFrame } from "@agent-bus/protocol";
+import { RETIRED_AFTER_DAYS, type Message, type Participant, type PostMessageResponse, type ViewerServerFrame } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
 import { getJson, postJson, startBus, viewerSocket } from "./helpers";
@@ -149,5 +149,27 @@ test.each([RETIRED_AFTER_DAYS + 1, 16])("a retired agent (away %i days) gets no 
   expect((await participant(old.id))?.retired).toBeUndefined();
   const again = await send({ from: "carol", conversationId: room.conversation.id, text: `@${old.id} welcome back` });
   expect(receivers(again)).toEqual([fresh.id, old.id]);
+  expect((await back.next()).message.seq).toBe(again.message.seq);
+});
+
+test("a retired agent that comes back and leaves at once still gets nothing held from before; the writer sees it expired", async () => {
+  const old = await agent("old");
+  const room = await send({ from: "carol", to: "@@ops", text: `@${old.id} welcome`, addMentioned: true });
+  await old.next();
+  await disconnect(old);
+  const before = await send({ from: "carol", to: `@${old.id}`, text: "for when you are back", holdHours: 168 });
+  expect(receivers(before)).toEqual([old.id]);
+  backdate(old.id, 4);
+
+  // Back for a moment, then gone again before anything new reaches it, and back once more.
+  const brief = await agent("old");
+  expect(brief.id).toBe(old.id);
+  await disconnect(brief);
+  const back = await agent("old");
+
+  const held = (await getJson<{ message: Message }>(bus, `/api/messages/${before.message.seq}`, "carol")).message;
+  expect(held.receipts).toEqual([{ to: old.id, deliveredAt: null, seenAt: null, expired: true }]);
+  const again = await send({ from: "carol", conversationId: room.conversation.id, text: `@${old.id} welcome back` });
+  expect(receivers(again)).toEqual([old.id]);
   expect((await back.next()).message.seq).toBe(again.message.seq);
 });

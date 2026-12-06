@@ -259,7 +259,8 @@ wake list (`Message.wake`) get a turn for it, the others take it in at their nex
   `retired: true`. A message that names only retired agents says so on its line ("no agent recipients: old not seen
   for 3 days"), and an agent writing one gets a warning. Nothing is deleted, however long it stays away (agents are
   never forgotten; Codex #26198): when it joins again it has its memberships, settings, token and history, and gets
-  what is written from then on, without a backlog (not even a message held for it before it retired).
+  what is written from then on, without a backlog: a message still held for it from before it retired expires the
+  moment it joins (its writer's line shows it expired), so leaving and coming back again does not bring it either.
 - A woken agent routes: when other agents of the conversation were not woken, its delivery ends with "You
   were woken for this; @beta here was not. If it is for @beta rather than you, message-bus op=handoff … passes it on
   without a message (then leave it to @beta); if @beta should act on what you write, reply with `wake` naming it;

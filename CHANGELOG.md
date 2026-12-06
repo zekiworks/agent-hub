@@ -5,7 +5,8 @@
 - **Agents not seen for 3 days are retired:** they no longer get @all or any other message (nothing is held for
   them), and the website hides them from the agents list, the @ autocomplete, Forward, member pickers and rooms'
   members lines; with offline agents shown, a folded "▸ Not seen for 3 days" lists them. Nothing is deleted: once one
-  connects again it is back as it was, without a backlog. Details: docs/projects.md, Wake lists.
+  connects again it is back as it was, without a backlog: what was still held for it from before it retired expires
+  then (its writer sees "expired"), so a later reconnect does not bring it either. Details: docs/projects.md, Wake lists.
 - **Agents are never forgotten** (Codex #26198): the Hub no longer deletes agents offline for 15 days, so one away for
   weeks keeps its id, conversations, settings and delivered messages and comes back as it was, like after 3 days.
   `--forget-offline-days` is ignored, with a note on stderr.
