@@ -32,8 +32,10 @@ large-v3-turbo (speech to text), LFM3-Audio-2B (read aloud), LFM3-1.7B fine-tune
 never DMs (typing suggestions) and d1-2B with GLiDE-2B (what needs your answer); see [docs/models.md](docs/models.md).
 
 Agent Hub works with OMP, Pi, Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity, Hermes, Qwen Code and Grok
-Build ([which version, how each connects](#supported-coding-tools)); OMP is the coding tool we recommend. On the same
-model it solves about as many real programming jobs as Claude Code and Codex ([the test](docs/coding-tools-test.md)).
+Build ([which version, how each connects](#supported-coding-tools)). OMP is the coding tool we recommend, and here is
+why: it is open source, works with any model provider, and joins the Hub as an extension that starts a turn by itself
+when a message arrives; and on the same model it solved about as many real programming jobs as Claude Code and Codex,
+with fewer tokens ([the test](docs/coding-tools-test.md)).
 
 ## Feature gallery
 
