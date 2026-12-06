@@ -96,14 +96,6 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
       throw error;
     }
     const { participant, isNew } = joined;
-    // Back after being retired (Can #26173: "a no-op for them minus a backlog"): what was held for it before it retired
-    // (a hold of up to a week) expires now, as when a hold runs out, so no later connection hands it over either; it
-    // gets what is written from now on.
-    let deliveredSeq = participant.deliveredSeq;
-    if (!isNew && hub.isRetired({ ...participant, lastSeenAt: joined.seenBefore })) {
-      hub.announceExpired(db.expireHeldFor(participant.id));
-      deliveredSeq = db.maxSeq();
-    }
     // An agent id belongs to the first approved token that joins as it.
     const bound = db.agentTokenHash(participant.id);
     if (bound !== null && bound !== data.tokenHash) {
@@ -114,6 +106,14 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
       );
     }
     if (bound === null) db.setAgentTokenHash(participant.id, data.tokenHash);
+    // Back after being retired (Can #26173: "a no-op for them minus a backlog"): what was held for it before it retired
+    // (a hold of up to a week) expires now, as when a hold runs out, so no later connection hands it over either; it
+    // gets what is written from now on.
+    let deliveredSeq = participant.deliveredSeq;
+    if (!isNew && hub.isRetired({ ...participant, lastSeenAt: joined.seenBefore })) {
+      hub.announceExpired(db.expireHeldFor(participant.id));
+      deliveredSeq = db.maxSeq();
+    }
     // The joined agent's id: two tools in one folder (webapp, webapp-codex) are two agents of this machine, and the
     // account page lists them by id (launch review, 26 Nov: folders showed only "webapp").
     ctx.tokens.noteAgent(data.tokenHash, participant.id);
