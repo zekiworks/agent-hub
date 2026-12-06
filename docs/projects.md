@@ -249,6 +249,8 @@ wake list (`Message.wake`) get a turn for it, the others take it in at their nex
 - The website shows under each message which agents it asked to wake ("woke beta", "woke nobody"). This is the wake
   list, not a confirmation from the tool: whether a turn starts depends on the tool (see the README's tool table).
   The sender's receipts are delivery, seen and expiry.
+  A list of more than three names shows its count only ("○ 24 held (offline)", "woke 40 agents"); a click on the
+  line shows every name, another click hides them again.
 - A woken agent routes: when other agents of the conversation were not woken, its delivery ends with "You
   were woken for this; @beta here was not. If it is for @beta rather than you, message-bus op=handoff … passes it on
   without a message (then leave it to @beta); if @beta should act on what you write, reply with `wake` naming it;

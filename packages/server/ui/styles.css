@@ -4367,6 +4367,10 @@ ul.md-list ul.md-list { list-style: circle; }
   color: var(--muted);
   cursor: default;
 }
+/* A shortened line ("○ 24 held", "woke 40 agents") opens to every name on a click (render.ts renderReceipts; Can #26151). */
+.msg-receipts.msg-receipts-folds {
+  cursor: pointer;
+}
 
 /* "Seen by can" under my newest message (render.ts seenLine; Ümit #12323): the people's counterpart of receipts. */
 .msg-seen {

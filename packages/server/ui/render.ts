@@ -798,8 +798,14 @@ dom.messageScroll.addEventListener("scroll", () => pointedMessage?.isConnected &
  * "✓" once every agent recipient has it (seen or not: seen is not shown, it took too much room in groups). Otherwise
  * what is still open: "✓ 3 · ○ waiting: @a · ○ held: @b (offline) · ✕ expired: @c". Names and times are in the
  * tooltip. Null when there are no agent recipients. A receipt not delivered yet is "held" while its agent is offline,
- * "waiting" while it is online.
+ * "waiting" while it is online. A list of more than RECEIPT_NAMES names shows its count only ("○ 24 held (offline)",
+ * "woke 40 agents"); a click on the line shows the names, another hides them (Can #26151: an @all message's line ran
+ * to eight rows).
  */
+const RECEIPT_NAMES = 3;
+/** Messages whose receipt line shows every name (clicked open); kept across redraws. */
+const openReceipts = new Set<number>();
+
 function renderReceipts(message: Message): HTMLDivElement | null {
   const { receipts } = message;
   if (receipts.length === 0) return null;
@@ -813,21 +819,52 @@ function renderReceipts(message: Message): HTMLDivElement | null {
   el.dataset.receipts = String(message.seq);
   // A message sent to one session of an agent names it (`alpha-2`).
   const label = (r: (typeof receipts)[number]) => (r.session === undefined ? r.to : `${r.to}-${r.session}`);
-  const names = (list: typeof receipts) => list.map(label).join(", ");
-  el.textContent =
-    delivered.length === receipts.length
-      ? "✓"
-      : [
-          delivered.length ? `✓ ${delivered.length}` : "",
-          waiting.length ? `○ waiting: ${names(waiting)}` : "",
-          held.length ? `○ held: ${names(held)} (offline)` : "",
-          expired.length ? `✕ expired: ${names(expired)}` : "",
-        ]
-          .filter(Boolean)
-          .join(" · ");
-  // Whom it started a turn for (Can, 15 Nov: wake lists); the other agents take it in at their next turn.
-  // Renamed agents show their name here too, as in the sidebar and the title (Opus launch review, 26 Nov).
-  if (message.wake) el.textContent += message.wake.length > 0 ? ` · woke ${message.wake.map(participantDisplayName).join(", ")}` : " · woke nobody";
+  const woken = message.wake?.map(participantDisplayName);
+  const line = (all: boolean): string => {
+    const many = (list: readonly string[]) => !all && list.length > RECEIPT_NAMES;
+    // `mark` "○"/"✕", `word` "held": "○ held: @a, @b" or, for many, "○ 24 held".
+    const part = (list: typeof receipts, mark: string, word: string, after = "") => {
+      if (list.length === 0) return "";
+      const ids = list.map(label);
+      return many(ids) ? `${mark} ${ids.length} ${word}${after}` : `${mark} ${word}: ${ids.join(", ")}${after}`;
+    };
+    let text =
+      delivered.length === receipts.length
+        ? "✓"
+        : [delivered.length ? `✓ ${delivered.length}` : "", part(waiting, "○", "waiting"), part(held, "○", "held", " (offline)"), part(expired, "✕", "expired")]
+            .filter(Boolean)
+            .join(" · ");
+    // Whom it started a turn for (Can, 15 Nov: wake lists); the other agents take it in at their next turn.
+    // Renamed agents show their name here too, as in the sidebar and the title (Opus launch review, 26 Nov).
+    if (woken) text += woken.length === 0 ? " · woke nobody" : many(woken) ? ` · woke ${woken.length} agents` : ` · woke ${woken.join(", ")}`;
+    return text;
+  };
+  const short = line(false);
+  const full = line(true);
+  el.textContent = openReceipts.has(message.seq) ? full : short;
+  if (short !== full) {
+    el.classList.add("msg-receipts-folds");
+    el.tabIndex = 0;
+    el.setAttribute("role", "button");
+    el.setAttribute("aria-expanded", String(openReceipts.has(message.seq)));
+    const toggle = () => {
+      const open = !openReceipts.has(message.seq);
+      if (open) openReceipts.add(message.seq);
+      else openReceipts.delete(message.seq);
+      el.textContent = open ? full : short;
+      el.setAttribute("aria-expanded", String(open));
+    };
+    el.addEventListener("click", (event) => {
+      // Not also a tap on the message (its row of buttons on a phone).
+      event.stopPropagation();
+      toggle();
+    });
+    el.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      toggle();
+    });
+  }
   el.title = receipts
     .map((r) =>
       r.deliveredAt !== null
