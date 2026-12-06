@@ -22,7 +22,7 @@ import { bookmarkButton, isBookmarked } from "./bookmarks";
 import { renderSpeaking, speakButton } from "./speak";
 import { offerPartReply } from "./partreply";
 import { conversationAddress, conversationTitle, participantDisplayName, projectColor, state } from "./state";
-import { conversationLink, flashMessage, markReadParts, markSelected, mentionNodes, mentionsMe, readButton, selectMessage, shownMessage, textBlocks } from "./text";
+import { conversationLink, flashMessage, markReadParts, markSelected, mentionNodes, mentionsMe, readButton, selectMessage, shownMessage } from "./text";
 import { PULSE_MS } from "./toast";
 import { noteAttention } from "./attention";
 import { inlinedFiles, markInlined, placeInlined } from "./inline";
@@ -225,8 +225,17 @@ export function renderMessages(): void {
   }
   renderCrumb(view.id, inThread ? shown[0] : undefined, threads, cache.messages);
   dom.loadEarlier.hidden = !cache.hasEarlier || !!inThread;
-  // In a thread (not a sub-thread: one level), each message's paragraphs can start a sub-thread (Ümit #23979, #25778).
+  // In a thread (not a sub-thread: one level), each message but its first can start a sub-thread (Ümit #23979), except
+  // those a sub-thread already starts below.
   branchFrom = inThread && threads && !threads.parentOf.has(state.thread!) ? state.thread : undefined;
+  aboveSubs.clear();
+  if (branchFrom !== undefined && threads) {
+    const bySeq = new Map(cache.messages.map((m) => [m.seq, m]));
+    for (const [start, parent] of threads.parentOf) {
+      if (parent !== branchFrom) continue;
+      for (let up = bySeq.get(start)?.quote?.seq; up !== undefined && up !== branchFrom && !aboveSubs.has(up); up = bySeq.get(up)?.quote?.seq) aboveSubs.add(up);
+    }
+  }
 
   const nodes: HTMLElement[] = [];
   let lastDay = "";
@@ -445,38 +454,8 @@ function seenLine(last: Message | undefined, li: HTMLElement | undefined): void 
 
 /** The open thread whose messages may start sub-threads (Ümit #23979), set as the list is drawn; undefined elsewhere. */
 let branchFrom: number | undefined;
-
-/**
- * ⑂ beside each paragraph (list, code, quote) of a message in an open thread (Ümit #25778): starts a sub-thread on that
- * paragraph alone, its first message quoting it as a reply to a paragraph does. None in ⋯ or the visible row (Ümit
- * #25702, #25878). First in its block, so it sits by the paragraph's first line, in the text's right margin
- * (styles.css). Only one shows at a time, the paragraph's under the mouse, on a phone the tapped one (Ümit #25933: all
- * of a long message's at once read as four icons for one paragraph).
- */
-function paragraphBranches(li: HTMLElement, message: Message): void {
-  const blocks = textBlocks(li).filter((block) => block.textContent?.trim());
-  blocks.forEach((block, index) => {
-    const button = h("button", "para-branch-btn");
-    setIcon(button, "git-branch");
-    button.type = "button";
-    button.title = "Start a sub-thread on this paragraph (it quotes it)";
-    button.setAttribute("aria-label", `Start a sub-thread on paragraph ${index + 1} of message #${message.seq}`);
-    button.addEventListener("click", () => {
-      // As shown (connected, so a list's items keep their breaks): the words the Hub finds in the message.
-      const part = block.innerText.replace(/\s+/g, " ").trim();
-      const conv = state.conversations.get(message.conversationId);
-      if (conv && part) startSubThread(conv, message, part);
-    });
-    block.prepend(button);
-    // A phone shows the tapped paragraph's ⑂ (styles.css); a second tap on it hides it again.
-    block.addEventListener("click", () => {
-      const was = block.classList.contains("para-tapped");
-      for (const other of dom.messageList.querySelectorAll(".para-tapped")) other.classList.remove("para-tapped");
-      if (!was) block.classList.add("para-tapped");
-    });
-  });
-  if (blocks.length > 0) blocks[0]!.parentElement!.classList.add("para-branches");
-}
+/** Its messages a sub-thread starts below (up its reply chain): none of them starts one (one level). */
+const aboveSubs = new Set<number>();
 
 /**
  * `previousSeq`: the message shown just above it; a reply to that one needs no quote (Can #14203). `threads`: the
@@ -567,10 +546,25 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
       startVoiceReply({ kind: "conversation", id: message.conversationId }, message);
     });
   }
-  // No ⑂ in ⋯: each paragraph has its own (paragraphBranches), and with ⋯ open the two sat side by side (Ümit #25702,
-  // #25878). A sub-thread on the whole message: New thread → "A sub-thread of:".
+  // Starts a sub-thread at this message (Ümit #23979): in an open thread, on its messages but its first, and not on a
+  // sub-thread's start. In ⋯ only, its one place (Ümit #25702, #25942: no ⑂ beside paragraphs or in the visible row).
+  const branchable =
+    !deleted && !!state.me && branchFrom !== undefined && message.seq !== branchFrom && message.threadParent === undefined && !aboveSubs.has(message.seq);
+  const branch = branchable ? h("button", "msg-action-btn msg-branch-btn") : undefined;
+  if (branch) {
+    setIcon(branch, "git-branch");
+    branch.type = "button";
+    branch.title = "Start a sub-thread here";
+    branch.setAttribute("aria-label", `Start a sub-thread at message #${message.seq}`);
+    branch.addEventListener("click", () => {
+      actions.classList.remove("msg-actions-open");
+      overflow.setAttribute("aria-expanded", "false");
+      const conv = state.conversations.get(message.conversationId);
+      if (conv) startSubThread(conv, message);
+    });
+  }
   // In the room, an untitled message's ⋯ names a thread there (Ümit #25883: she found neither a name nor a ⑂ on a reply
-  // in the room): its reply chain becomes that thread, which then opens with its ⑂.
+  // in the room): its reply chain becomes that thread, which then opens.
   const nameable = !!threads && state.thread === undefined && !deleted && !!state.me && !message.threadTitle && message.threadParent === undefined;
   const nameIt = nameable ? h("button", "msg-action-btn msg-name-thread-btn") : undefined;
   if (nameIt) {
@@ -590,7 +584,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   // "Should have been reviewed" (⚑) where Review is set up and the message got no notice (Can #23788).
   const extra = h("div", "msg-actions-extra");
   const extraColumn = h("div", "msg-actions-extra-column");
-  const extraButtons = [forward, move, nameIt, speak, bookmark, pin, ownTask, missedReviewButton(message), voiceReply, changes[0], changes[1]];
+  const extraButtons = [forward, move, branch, nameIt, speak, bookmark, pin, ownTask, missedReviewButton(message), voiceReply, changes[0], changes[1]];
   for (const button of extraButtons) {
     if (button) extraColumn.append(button);
   }
@@ -657,11 +651,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   }
   // A forwarded copy, under the forwarder's note (Can #12470).
   if (message.forwarded && !deleted) li.append(renderForwarded(message.forwarded));
-  if (!deleted && state.me) {
-    offerPartReply(li, message);
-    // Its paragraphs can start sub-threads in an open thread, but not a sub-thread's start (its replies are in it).
-    if (branchFrom !== undefined && message.threadParent === undefined) paragraphBranches(li, message);
-  }
+  if (!deleted && state.me) offerPartReply(li, message);
   // ✓ / ✕ under a review notice, or "Should have been reviewed" saved on a message without one (reviewlabels.ts).
   const graded = noticeRating(message) ?? missedReviewNote(message);
   if (graded) li.append(graded);

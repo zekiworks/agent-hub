@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- **Sub-threads are back:** with threads on, each paragraph of a message in an open thread has one branch icon
-  beside it (the only one: none in ⋯); it starts a side topic with a reply quoting just that paragraph, with its own
-  bar "↳ Name · 2 replies" in the thread and "‹ Back to <thread>" above it.
+- **Sub-threads are back:** with threads on, in an open thread, ⋯ → **Start a sub-thread here** on a message asks
+  for a name and makes that message the start of a side topic, with its own bar "↳ Name · 2 replies" in the thread
+  and "‹ Back to <thread>" above it; that ⋯ entry is its only place (no branch icon beside paragraphs).
 - **Name a thread here…** in a message's ⋯ in the room: the message's reply chain becomes a thread with that name and
   opens.
   New thread's Where offers "A sub-thread of:" again; Threads…, Forward's "Existing thread" and Move into a thread…
