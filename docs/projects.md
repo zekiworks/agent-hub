@@ -174,13 +174,18 @@ A website setting, off by default, per browser (Settings → Messages → Thread
 - **A `#n` link** to a message inside a thread opens that thread (inside a sub-thread, the sub-thread).
 - **Sub-threads:** in an open thread, **Start a sub-thread here** (the branch icon) in a message's ⋯ asks for a name
   and makes that message the start of a side topic: it and every reply chain under it belong to the sub-thread, not
-  the thread. That ⋯ entry is the only one per message (Ümit #25702): nothing beside ↩ in the visible row, nothing
-  per paragraph or over selected words. In the thread the message shows a bar "↳ Name · 2 replies · 1 new · last
-  @x 17:10", and its replies are not listed there. The bar opens it at `#/c/<room>/t/<start>`, under "‹ Back to
-  <thread's title> › Name ✎ · 2 replies · All threads" (on a phone without "All threads"); "‹ Back to …" or Esc goes
-  back to the thread, and the name's ✎ renames the sub-thread. Writing in it stays in it, new replies are counted per
-  sub-thread, and the thread's bar in the room counts its sub-threads' new replies too. One level: a sub-thread has no
-  sub-threads, so neither a thread's first message nor a message a sub-thread already starts below can start one.
+  the thread. That ⋯ entry is the only one for the whole message (Ümit #25702): nothing beside ↩ in the visible row.
+  Each paragraph (list, code block, quote) of a message in the open thread also has one branch icon of its own in the
+  text's right margin (Ümit #25778), shown while the mouse moves over the message or, on a phone, on the tapped
+  message: it asks for a name and, if wanted, a first message (else the name is it), posts that message as a reply
+  quoting only that paragraph, as a reply to a paragraph does, makes it the start of a sub-thread and opens it. A
+  sub-thread's start has none (its replies are in the sub-thread). In the thread the message shows a bar "↳ Name ·
+  2 replies · 1 new · last @x 17:10", and its replies are not listed there. The bar opens it at
+  `#/c/<room>/t/<start>`, under "‹ Back to <thread's title> › Name ✎ · 2 replies · All threads" (on a phone without
+  "All threads"); "‹ Back to …" or Esc goes back to the thread, and the name's ✎ renames the sub-thread. Writing in it
+  stays in it, new replies are counted per sub-thread, and the thread's bar in the room counts its sub-threads' new
+  replies too. One level: a sub-thread has no sub-threads, so neither a thread's first message nor a message a
+  sub-thread already starts below can start one (whole); their paragraphs can.
   Threads…, Forward's "Existing thread" list and **Move into a thread…** list sub-threads indented under their thread
   ("↳ Name"); a message moved or forwarded into a thread goes on at the end of the thread's own messages, not into one
   of its sub-threads, and one dragged onto a sub-thread's bar in the open thread goes into that sub-thread.

@@ -4,7 +4,9 @@
 
 - **Sub-threads are back:** with threads on, in an open thread, ⋯ → **Start a sub-thread here** on a message asks
   for a name and makes that message the start of a side topic, with its own bar "↳ Name · 2 replies" in the thread
-  and "‹ Back to <thread>" above it; that ⋯ entry is now the only way per message (no second branch icon beside ↩).
+  and "‹ Back to <thread>" above it; that ⋯ entry is the only one for the whole message (no second branch icon beside
+  ↩). Each paragraph of a message in the open thread has one branch icon beside it too: the sub-thread starts with a
+  reply quoting just that paragraph.
   New thread's Where offers "A sub-thread of:" again; Threads…, Forward's "Existing thread" and Move into a thread…
   list sub-threads indented under their thread. Agents: `op=title` with `sub: true`. Details: docs/projects.md, Threads.
 - **Move a thread to another room:** in an open thread, ⋯ → **Move thread to another room…** picks one of your rooms,

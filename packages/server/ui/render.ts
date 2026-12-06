@@ -458,6 +458,32 @@ let branchFrom: number | undefined;
 const aboveSubs = new Set<number>();
 
 /**
+ * ⑂ beside each paragraph (list, code, quote) of a message in an open thread (Ümit #25778): starts a sub-thread on that
+ * paragraph alone, its first message quoting it as a reply to a paragraph does. One per paragraph, also when there is
+ * only one, and none in the visible row (Ümit #25702: two read as a mistake); the whole message's is in ⋯. First in
+ * its block, so it sits by the paragraph's first line, in the text's right margin (styles.css): shown while a mouse
+ * moves over the message, on a phone on the tapped message.
+ */
+function paragraphBranches(li: HTMLElement, message: Message): void {
+  const blocks = textBlocks(li).filter((block) => block.textContent?.trim());
+  blocks.forEach((block, index) => {
+    const button = h("button", "para-branch-btn");
+    setIcon(button, "git-branch");
+    button.type = "button";
+    button.title = "Start a sub-thread on this paragraph (it quotes it)";
+    button.setAttribute("aria-label", `Start a sub-thread on paragraph ${index + 1} of message #${message.seq}`);
+    button.addEventListener("click", () => {
+      // As shown (connected, so a list's items keep their breaks): the words the Hub finds in the message.
+      const part = block.innerText.replace(/\s+/g, " ").trim();
+      const conv = state.conversations.get(message.conversationId);
+      if (conv && part) startSubThread(conv, message, part);
+    });
+    block.prepend(button);
+  });
+  if (blocks.length > 0) blocks[0]!.parentElement!.classList.add("para-branches");
+}
+
+/**
  * `previousSeq`: the message shown just above it; a reply to that one needs no quote (Can #14203). `threads`: the
  * loaded page's, with threads on (a message of mine that may go into another thread can be moved; Ümit #24785).
  */
@@ -547,7 +573,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     });
   }
   // Starts a sub-thread at this message (Ümit #23979): in an open thread, on its messages but its first, and not on a
-  // sub-thread's start. One way per message, in ⋯ only (Ümit #25702: a second ⑂ in the visible row read as two).
+  // sub-thread's start. In ⋯ only for the whole message (Ümit #25702: a second ⑂ in the visible row read as two); each
+  // paragraph has its own ⑂ beside it (paragraphBranches).
   const branchable =
     !deleted && !!state.me && branchFrom !== undefined && message.seq !== branchFrom && message.threadParent === undefined && !aboveSubs.has(message.seq);
   const branch = branchable ? h("button", "msg-action-btn msg-branch-btn") : undefined;
@@ -635,7 +662,11 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   }
   // A forwarded copy, under the forwarder's note (Can #12470).
   if (message.forwarded && !deleted) li.append(renderForwarded(message.forwarded));
-  if (!deleted && state.me) offerPartReply(li, message);
+  if (!deleted && state.me) {
+    offerPartReply(li, message);
+    // Its paragraphs can start sub-threads in an open thread, but not a sub-thread's start (its replies are in it).
+    if (branchFrom !== undefined && message.threadParent === undefined) paragraphBranches(li, message);
+  }
   // ✓ / ✕ under a review notice, or "Should have been reviewed" saved on a message without one (reviewlabels.ts).
   const graded = noticeRating(message) ?? missedReviewNote(message);
   if (graded) li.append(graded);
