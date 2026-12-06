@@ -1,5 +1,5 @@
 // The main pane: header and messages (with quotes, receipts, attachments), and renderAll.
-import { senderLabel, type Conversation, type FileRef, type Message, type Quote, type ReceiptEvent } from "@agent-bus/protocol";
+import { mentionedIds, RETIRED_AFTER_DAYS, senderLabel, type Conversation, type FileRef, type Message, type Quote, type ReceiptEvent } from "@agent-bus/protocol";
 import { renderFile } from "./attachments";
 import { BRAND } from "./brand";
 import { setReplyTo, updateComposerState } from "./composer";
@@ -21,7 +21,7 @@ import { isPinned, setMessagePinned } from "./pins";
 import { bookmarkButton, isBookmarked } from "./bookmarks";
 import { renderSpeaking, speakButton } from "./speak";
 import { offerPartReply } from "./partreply";
-import { conversationAddress, conversationTitle, participantDisplayName, projectColor, state } from "./state";
+import { conversationAddress, conversationTitle, listedMembers, participantDisplayName, projectColor, state } from "./state";
 import { conversationLink, flashMessage, markReadParts, markSelected, mentionNodes, mentionsMe, readButton, selectMessage, shownMessage } from "./text";
 import { PULSE_MS } from "./toast";
 import { noteAttention } from "./attention";
@@ -77,7 +77,7 @@ export function renderHeader(): void {
     return;
   }
   const title = conversationTitle(conv);
-  setConvTitle(title, conv.kind === "all" ? "Everyone" : `Members: ${nameList(conv.members.map(participantDisplayName))}`);
+  setConvTitle(title, conv.kind === "all" ? "Everyone" : `Members: ${nameList(listedMembers(conv).map(participantDisplayName))}`);
   // The title in the text colour (#10099): a project's colour is its band in the list and the Workspace's shared tint.
   setTitleBase(`${title} · ${BRAND}`);
   setNameMenu("tab");
@@ -97,7 +97,7 @@ export function renderHeader(): void {
     dom.convParent.hidden = false;
   }
   if (conv.kind === "all") {
-    dom.convSubtitle.textContent = "Everyone. Every agent receives what is written here.";
+    dom.convSubtitle.textContent = `Everyone. Every agent seen in the last ${RETIRED_AFTER_DAYS} days receives what is written here.`;
   } else {
     const member = conv.members.includes(state.me);
     const membership = member
@@ -808,13 +808,23 @@ const openReceipts = new Set<number>();
 
 function renderReceipts(message: Message): HTMLDivElement | null {
   const { receipts } = message;
-  if (receipts.length === 0) return null;
+  // Agents it names (@mentions; a DM's or group DM's members) that were retired when it was written, not seen for
+  // RETIRED_AFTER_DAYS before it and not since, and got no receipt: it was not sent to them (Can #26173: "make clear
+  // nobody got it").
+  const conv = state.conversations.get(message.conversationId);
+  const named = new Set([...mentionedIds(message.text), ...(conv && conv.kind !== "all" && conv.kind !== "project" ? conv.members : [])]);
+  const retiredBefore = message.createdAt - RETIRED_AFTER_DAYS * 24 * 3600_000;
+  const skipped = state.participants
+    .filter((p) => p.retired && p.id !== message.from && named.has(p.id) && p.lastSeenAt < retiredBefore && !receipts.some((r) => r.to === p.id))
+    .map((p) => p.id);
+  if (receipts.length === 0 && skipped.length === 0) return null;
   const offline = (to: string) => state.participants.find((p) => p.id === to)?.online !== true;
   const delivered = receipts.filter((r) => r.deliveredAt !== null);
   const expired = receipts.filter((r) => r.deliveredAt === null && r.expired === true);
   const held = receipts.filter((r) => r.deliveredAt === null && r.expired !== true && offline(r.to));
   const waiting = receipts.filter((r) => r.deliveredAt === null && r.expired !== true && !offline(r.to));
-  const status = waiting.length + held.length > 0 ? "receipts-pending" : expired.length > 0 ? "receipts-expired" : "receipts-delivered";
+  const status =
+    waiting.length + held.length > 0 ? "receipts-pending" : expired.length > 0 || receipts.length === 0 ? "receipts-expired" : "receipts-delivered";
   const el = h("div", `msg-receipts ${status}`);
   el.dataset.receipts = String(message.seq);
   // A message sent to one session of an agent names it (`alpha-2`).
@@ -829,14 +839,20 @@ function renderReceipts(message: Message): HTMLDivElement | null {
       return many(ids) ? `${mark} ${ids.length} ${word}${after}` : `${mark} ${word}: ${ids.join(", ")}${after}`;
     };
     let text =
-      delivered.length === receipts.length
-        ? "✓"
-        : [delivered.length ? `✓ ${delivered.length}` : "", part(waiting, "○", "waiting"), part(held, "○", "held", " (offline)"), part(expired, "✕", "expired")]
-            .filter(Boolean)
-            .join(" · ");
+      receipts.length === 0
+        ? "no agent recipients"
+        : delivered.length === receipts.length
+          ? "✓"
+          : [delivered.length ? `✓ ${delivered.length}` : "", part(waiting, "○", "waiting"), part(held, "○", "held", " (offline)"), part(expired, "✕", "expired")]
+              .filter(Boolean)
+              .join(" · ");
+    if (skipped.length > 0) {
+      const ids = skipped.map(participantDisplayName);
+      text += `${receipts.length === 0 ? ":" : " ·"} ${many(ids) ? `${ids.length} agents` : ids.join(", ")} not seen for ${RETIRED_AFTER_DAYS} days`;
+    }
     // Whom it started a turn for (Can, 15 Nov: wake lists); the other agents take it in at their next turn.
     // Renamed agents show their name here too, as in the sidebar and the title (Opus launch review, 26 Nov).
-    if (woken) text += woken.length === 0 ? " · woke nobody" : many(woken) ? ` · woke ${woken.length} agents` : ` · woke ${woken.join(", ")}`;
+    if (woken && receipts.length > 0) text += woken.length === 0 ? " · woke nobody" : many(woken) ? ` · woke ${woken.length} agents` : ` · woke ${woken.join(", ")}`;
     return text;
   };
   const short = line(false);
@@ -874,7 +890,10 @@ function renderReceipts(message: Message): HTMLDivElement | null {
           : `${label(r)}: not delivered yet; held until ${fullFormat.format(message.expiresAt)}`
     )
     .join("\n");
-  if (message.wake) el.title += "\nWoken (a turn now): " + (message.wake.join(", ") || "nobody; the agents read it at their next turn");
+  for (const id of skipped) {
+    el.title += `${el.title ? "\n" : ""}${id}: not sent; not seen for ${RETIRED_AFTER_DAYS} days when this was written (nothing is held for it until it connects again)`;
+  }
+  if (message.wake && receipts.length > 0) el.title += "\nWoken (a turn now): " + (message.wake.join(", ") || "nobody; the agents read it at their next turn");
   return el;
 }
 

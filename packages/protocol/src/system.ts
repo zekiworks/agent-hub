@@ -27,3 +27,12 @@ export const FILE_SYSTEM_SOURCE = "file";
  * messages) to #small-models`, waking and notifying nobody.
  */
 export const MOVED_SYSTEM_SOURCE = "moved";
+
+/**
+ * Agents not seen for this many days are retired (Can #26164: under an @all the receipt line listed ~40 agents, most
+ * of them folders where a tool once started; Can #26173): hidden from the website's lists and no recipient of any
+ * message, so nothing is held for them. Nothing is deleted: once one joins again it is as it was (memberships,
+ * settings, token, history) and gets what is written from then on. One number for the Hub and the website: change it
+ * here.
+ */
+export const RETIRED_AFTER_DAYS = 3;

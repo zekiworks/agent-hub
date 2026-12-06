@@ -1,5 +1,5 @@
 // The message box: its state, size, reply bar and staged files. Sending is send.ts.
-import { formatBytes, mentionedIds, type Message } from "@agent-bus/protocol";
+import { formatBytes, mentionedIds, RETIRED_AFTER_DAYS, type Message } from "@agent-bus/protocol";
 import { dom, nearBottom, PHONE, scrollToBottom, showInView } from "./dom";
 import { nameList } from "./format";
 import { h } from "./html";
@@ -21,20 +21,18 @@ export function hideError(): void {
  * Offline agents the message being written is for: it is held until they are back. In a DM (or a new message) that is
  * every offline recipient; in a room, project or group only an offline agent the draft names (@id) or answers (the
  * message replied to is its): a room member who sleeps but is not addressed only reads the message later anyway, and a
- * standing "@x is offline" under the box said nothing she could act on (Ümit #18332).
+ * standing "@x is offline" under the box said nothing she could act on (Ümit #18332). Retired ones (not seen for
+ * RETIRED_AFTER_DAYS) apart: nothing is held for them (Can #26173).
  */
-function offlineRecipients(): string[] {
+function offlineRecipients(): { held: string[]; retired: string[] } {
   const view = state.view;
   const conv = view.kind === "conversation" ? state.conversations.get(view.id) : undefined;
   const members = view.kind === "draft" ? view.to : (conv?.members ?? []);
-  const offline = members.filter((id) => {
-    const p = state.participants.find((x) => x.id === id);
-    return p?.kind === "agent" && !p.online;
-  });
-  if (view.kind === "draft" || conv?.kind === "dm") return offline;
   const named = new Set(mentionedIds(dom.input.value));
   if (state.replyTo) named.add(state.replyTo.from);
-  return offline.filter((id) => named.has(id));
+  const everyone = view.kind === "draft" || conv?.kind === "dm";
+  const offline = state.participants.filter((p) => p.kind === "agent" && !p.online && members.includes(p.id) && (everyone || named.has(p.id)));
+  return { held: offline.filter((p) => !p.retired).map((p) => p.id), retired: offline.filter((p) => p.retired).map((p) => p.id) };
 }
 
 /** Hours to hold the next message for offline agents (the box's "kept for" choice), or undefined for the default. */
@@ -49,14 +47,17 @@ export function updateComposerState(): void {
   const view0 = state.view;
   const open = view0.kind === "conversation" ? state.conversations.get(view0.id) : undefined;
   const alone = !!open && open.kind !== "all" && open.members.every((id) => id === state.me);
-  dom.nobodyBar.hidden = !alone;
+  const { held: offline, retired } = offlineRecipients();
+  dom.nobodyBar.hidden = !alone && retired.length === 0;
   if (open && alone) {
     // Short, without the name, so it never fills a phone's screen with the keyboard up (codex-ui #11719).
     const what = open.kind === "project" ? (open.room ? "room" : "project") : open.kind === "group" ? "group" : "conversation";
     const add = open.kind === "project" || open.kind === "group" ? " Add people with the gear ⚙ next to its name." : "";
     dom.nobodyBar.textContent = `Only you are in this ${what}: a message here reaches no one.${add}`;
+  } else if (retired.length > 0) {
+    const them = retired.length > 1 ? "they get" : "it gets";
+    dom.nobodyBar.textContent = `${retired.map((id) => `@${id}`).join(", ")} not seen for ${RETIRED_AFTER_DAYS} days: ${them} no messages until back.`;
   }
-  const offline = offlineRecipients();
   dom.holdBar.hidden = offline.length === 0;
   if (offline.length > 0) {
     dom.holdBarText.textContent = `${offline.map((id) => `@${id}`).join(", ")} ${offline.length > 1 ? "are" : "is"} offline: your message waits for ${offline.length > 1 ? "them" : "it"},`;

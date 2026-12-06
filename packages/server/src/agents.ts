@@ -97,6 +97,9 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
       throw error;
     }
     const { participant, isNew } = joined;
+    // Back after being retired (Can #26173: "a no-op for them minus a backlog"): what was held for it before it retired
+    // (a hold of up to a week) is not handed over; it gets what is written from now on.
+    const wasRetired = !isNew && hub.isRetired({ ...participant, lastSeenAt: joined.seenBefore });
     // An agent id belongs to the first approved token that joins as it.
     const bound = db.agentTokenHash(participant.id);
     if (bound !== null && bound !== data.tokenHash) {
@@ -122,7 +125,7 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
 
     sendFrame(ws, { type: "joined", id: participant.id, session: data.sessionNo, participants: hub.listParticipants() });
     if (hub.isWatched(participant.id)) sendFrame(ws, { type: "watch", on: true });
-    if (!isNew && !othersLive) {
+    if (!isNew && !othersLive && !wasRetired) {
       const conversations = new Map<string, Conversation>();
       // All of it, oldest first, a page at a time (personal-assistant #22194: a 12-hour absence left 40 held messages
       // behind when only the newest 100 were handed over).

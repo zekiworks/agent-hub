@@ -73,6 +73,8 @@ export interface JoinResult {
   participant: ParticipantRecord;
   /** True when this (host, path|name) had never joined before. */
   isNew: boolean;
+  /** When it was last seen before this join (now for a new one): a retired agent comes back without backlog. */
+  seenBefore: number;
 }
 
 /** An agent joined from a folder whose agent was renamed (and moved) by `agent-bus rename-agent`. */
@@ -1055,6 +1057,7 @@ export class BusDatabase {
         return {
           participant: toParticipant({ ...existing, last_seen_at: now, harness: harness ?? existing.harness, host: identity.host }),
           isNew: false,
+          seenBefore: existing.last_seen_at,
         };
       }
 
@@ -1085,7 +1088,7 @@ export class BusDatabase {
         );
       const created = this.getParticipant(id);
       if (!created) throw new Error(`Failed to create participant ${id}`);
-      return { participant: created, isNew: true };
+      return { participant: created, isNew: true, seenBefore: now };
     })();
   }
 

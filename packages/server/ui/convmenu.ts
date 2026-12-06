@@ -491,7 +491,7 @@ function render(consumed: string[] = []): void {
     search.setAttribute("aria-controls", choices.id);
     const picked = h("div", "member-picked");
     const candidates = state.participants
-      .filter((p) => !conv.members.includes(p.id) && p.id !== "system")
+      .filter((p) => !conv.members.includes(p.id) && p.id !== "system" && !p.retired)
       .sort((a, b) => Number(b.kind === "human") - Number(a.kind === "human") || Number(b.online) - Number(a.online) || a.id.localeCompare(b.id));
     const addBtn = button("Add", () => {
       const ids = [...picking.ids];

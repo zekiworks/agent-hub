@@ -6,6 +6,8 @@ export const UNREAD_ONLY_KEY = "agent-bus.unreadOnly";
 const SYSTEM_SOURCES = new Set<string>(SYSTEM_SOURCE_AGENT_IDS);
 /** Show offline agents and the conversations with them (off by default, to keep the list to who is working now). */
 export const INCLUDE_OFFLINE_KEY = "agent-bus.includeOffline";
+/** Also list the agents not seen for RETIRED_AFTER_DAYS (off by default; Can #26164). */
+export const SHOW_RETIRED_KEY = "agent-bus.showRetired";
 
 /** Messages per page fetched from a conversation. */
 export const PAGE_SIZE = 100;
@@ -96,12 +98,24 @@ export const state = {
   /** The last words of a recording into the box are being written out: ➤ stays pressable and sends them once in. */
   voiceFinishing: false,
   mention: { open: false, start: 0, items: [] as MentionCandidate[], index: 0 },
+  /** The sidebar also lists the agents not seen for RETIRED_AFTER_DAYS (Can #26164). Remembered in this browser. */
+  showRetired: localStorage.getItem(SHOW_RETIRED_KEY) === "1",
 };
 
-export function agents(): Participant[] {
+/**
+ * The agents, online first. Without `withRetired`, not those not seen for RETIRED_AFTER_DAYS (Can #26164, #26173):
+ * they get no messages, so the @ autocomplete, Forward and the member pickers leave them out; the sidebar lists them
+ * only under "Not seen for N days".
+ */
+export function agents(withRetired = false): Participant[] {
   return state.participants
-    .filter((p) => p.kind === "agent")
+    .filter((p) => p.kind === "agent" && (withRetired || !p.retired))
     .sort((a, b) => Number(b.online) - Number(a.online) || a.id.localeCompare(b.id));
+}
+
+/** A room's, project's or group's members as its members line shows them: without retired agents (Can #26164). */
+export function listedMembers(conv: Conversation): string[] {
+  return conv.kind === "dm" ? conv.members : conv.members.filter((id) => !state.participants.some((p) => p.id === id && p.retired === true));
 }
 
 /**
@@ -243,7 +257,7 @@ export function directAgentOf(view: View): string | undefined {
   if (view.kind === "draft") return view.to.length === 1 ? view.to[0] : undefined;
   const conv = state.conversations.get(view.id);
   if (!conv || conv.kind === "all" || conv.kind === "project") return undefined;
-  const agentIds = new Set(agents().map((a) => a.id));
+  const agentIds = new Set(agents(true).map((a) => a.id));
   const convAgents = conv.members.filter((id) => agentIds.has(id));
   return convAgents.length === 1 ? convAgents[0] : undefined;
 }

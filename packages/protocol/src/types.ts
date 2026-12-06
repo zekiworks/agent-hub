@@ -79,6 +79,11 @@ export interface Participant {
    * Such an agent is reported offline (`online: false`) until it has stayed connected for that window.
    */
   connectionError?: string;
+  /**
+   * Agents offline and not seen for RETIRED_AFTER_DAYS (Can #26164, #26173): hidden from the website's lists and no
+   * recipient of any message; nothing deleted, and back as it was once it joins again.
+   */
+  retired?: true;
 }
 
 /** One live session of an agent. */

@@ -6,6 +6,7 @@ import {
   mentionedIds,
   MOVED_SYSTEM_SOURCE,
   RESOURCES_AGENT_ID,
+  RETIRED_AFTER_DAYS,
   SYSTEM_AGENT_ID,
   SYSTEM_SOURCE_AGENT_IDS,
   titledLabel,
@@ -101,15 +102,35 @@ export function mentionedParticipants(ctx: BusContext, text: string): string[] {
  * Agents a new message goes to: every agent for `all`, else the conversation's agents; never the writer. @system is the
  * Hub's own notice sender, not an agent that reads: it gets no @all broadcasts (they showed it among the receipts and
  * the wake list); in its own DMs it stays a member, which routes replies to the notice's source.
+ *
+ * Never a retired agent (not seen for RETIRED_AFTER_DAYS; Can #26164, #26173): nothing is held for it, not even a
+ * message that names it or its DM. It keeps its memberships and history, and gets what is written once it is back.
  */
 export function recipientsFor(ctx: BusContext, conversation: Conversation, writerId: string): ParticipantRecord[] {
+  const now = Date.now();
   return (
     conversation.kind === "all"
       ? ctx.db.listAgents().filter((p) => p.id !== SYSTEM_AGENT_ID)
       : conversation.members
           .map((id) => ctx.db.getParticipant(id))
           .filter((p): p is ParticipantRecord => p !== null && p.kind === "agent")
-  ).filter((p) => p.id !== writerId);
+  ).filter((p) => p.id !== writerId && !ctx.hub.isRetired(p, now));
+}
+
+/**
+ * The retired agents `writer`'s message names (its @mentions, its wake list, the other members of a DM or group DM):
+ * they did not get it (recipientsFor), so an agent writer is told (Can #26173: "make clear nobody got it").
+ */
+function retiredNamed(ctx: BusContext, writer: ParticipantRecord, conversation: Conversation, text: string, wake: unknown): string[] {
+  const ids = new Set([
+    ...mentionedParticipants(ctx, text),
+    ...(Array.isArray(wake) ? wake.filter((id): id is string => typeof id === "string").map((id) => id.trim().replace(/^@/, "").toLowerCase()) : []),
+    ...(conversation.kind === "dm" || conversation.kind === "group" ? conversation.members : []),
+  ]);
+  return [...ids].filter((id) => {
+    const p = id === writer.id ? null : ctx.db.getParticipant(ctx.db.renamedTo(id) ?? id);
+    return p !== null && ctx.hub.isRetired(p);
+  });
 }
 
 /**
@@ -399,7 +420,15 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
   const response: PostMessageResponse = { message, conversation: updated };
   await ctx.extensions?.posted(response);
   const warnings =
-    writer.kind === "agent" ? [...unreadableRefs(ctx, text, updated), ...unwokenMentions(mentionedParticipants(ctx, text), recipients, wake)] : [];
+    writer.kind === "agent"
+      ? [
+          ...unreadableRefs(ctx, text, updated),
+          ...unwokenMentions(mentionedParticipants(ctx, text), recipients, wake),
+          ...retiredNamed(ctx, writer, updated, text, body.wake).map(
+            (id) => `@${id} was not seen for ${RETIRED_AFTER_DAYS} days: it gets nothing until it connects again, so it did not get this message`
+          ),
+        ]
+      : [];
   return { ...response, ...(warnings.length > 0 ? { warnings } : {}) };
 }
 
@@ -446,6 +475,8 @@ function wakeList(
   }
   if (given === undefined || given === null) return selfReplyWake.length > 0 ? selfReplyWake : undefined;
   if (!Array.isArray(given) || !given.every((id) => typeof id === "string")) throw new HttpError(400, "wake must be a list of agent ids");
+  // A retired agent of the conversation (Can #26173) is no recipient: left out of the wake list, not refused; the
+  // writer is warned (retiredNamed).
   const wake = [
     ...new Set(
       given
@@ -453,7 +484,10 @@ function wakeList(
         .filter(Boolean)
         .map((id: string) => ctx.db.renamedTo(id) ?? id)
     ),
-  ];
+  ].filter((id) => {
+    const p = recipients.includes(id) ? null : ctx.db.getParticipant(id);
+    return p === null || !ctx.hub.isRetired(p) || (conversation.kind !== "all" && !conversation.members.includes(id));
+  });
   const outside = wake.filter((id) => !recipients.includes(id));
   if (outside.length > 0) {
     throw new HttpError(

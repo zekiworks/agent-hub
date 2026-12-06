@@ -1,5 +1,5 @@
 // The sidebar: agents (a row is my DM with it), mentions, projects and group DMs, their filters and toggles.
-import type { Conversation, Participant } from "@agent-bus/protocol";
+import { RETIRED_AFTER_DAYS, type Conversation, type Participant } from "@agent-bus/protocol";
 import { askText } from "./dialogs";
 import { dom } from "./dom";
 import { postJson } from "./api";
@@ -31,6 +31,8 @@ import {
   state,
   participantDisplayName,
   UNREAD_ONLY_KEY,
+  listedMembers,
+  SHOW_RETIRED_KEY,
 } from "./state";
 
 /** How long an agent that went offline stays in the agent list (dimmed) when offline agents are hidden. */
@@ -205,6 +207,7 @@ function conversationItem(conv: Conversation): HTMLLIElement {
   if (pinnedByMe(conv)) title.prepend(icon("pin", true));
   // Second line (Can #10855, codex-ui #10856): no room type or privacy, that is for the room's details. A named room or
   // project shows its address, so two similar names stay apart (#10623); then its topic, if it has one, and the members.
+  const members = listedMembers(conv);
   const parts =
     conv.kind === "all"
       ? ["everyone"]
@@ -213,7 +216,7 @@ function conversationItem(conv: Conversation): HTMLLIElement {
         : [
             ...(conv.kind === "project" && conv.title ? [conversationAddress(conv) ?? ""] : []),
             ...(conv.kind === "project" && conv.topic ? [conv.topic] : []),
-            `${conv.members.length} member${conv.members.length === 1 ? "" : "s"}`,
+            `${members.length} member${members.length === 1 ? "" : "s"}`,
           ];
   if (conv.kind !== "all" && !conv.members.includes(state.me)) parts.push("you're not in it");
   if (conv.archived) parts.push("archived");
@@ -247,7 +250,9 @@ function conversationItem(conv: Conversation): HTMLLIElement {
   }
   // The whole name first: a long one is cut off in the list (Can #10852).
   button.title =
-    conv.kind === "all" ? "#all: delivered to every agent" : `${conversationTitle(conv)}\nMembers: ${nameList(conv.members.map(participantDisplayName))}`;
+    conv.kind === "all"
+      ? `#all: delivered to every agent seen in the last ${RETIRED_AFTER_DAYS} days`
+      : `${conversationTitle(conv)}\nMembers: ${nameList(members.map(participantDisplayName))}`;
   button.addEventListener("click", () => navigate({ kind: "conversation", id: conv.id }));
   li.append(button);
   if (conv.kind === "project" || conv.kind === "group") li.append(entryMenuButton(conv));
@@ -574,70 +579,88 @@ function renderAgentList(): void {
   // otherwise blink in and out and shift every row below it.
   const recent = Date.now() - RECENTLY_SEEN_MS;
   const list = state.includeOffline ? all : all.filter((a) => a.online || a.lastSeenAt > recent || a.id === currentDirectAgent());
+  // Agents not seen for RETIRED_AFTER_DAYS (Can #26164, #26173) get no messages; with offline agents shown, they are
+  // folded under them like Other projects, out of the count.
+  const retired = state.includeOffline ? agents(true).filter((a) => a.retired) : [];
+  const shownRetired = state.showRetired ? retired : [];
   // The built-in system agent has no host: counting it made one-machine Hubs show every host (launch demos, 26 Nov).
-  const hosts = new Set(list.filter((a) => a.harness !== "system").map((a) => a.host ?? ""));
+  const hosts = new Set([...list, ...shownRetired].filter((a) => a.harness !== "system").map((a) => a.host ?? ""));
   const showHost = hosts.size > 1;
   const active = currentDirectAgent();
   const online = all.filter((a) => a.online).length;
   dom.agentCount.textContent = all.length > 0 ? `${online}/${all.length} online` : "";
-  if (list.length === 0) {
-    dom.agentList.replaceChildren(h("li", "side-empty", all.length === 0 ? "No agents have joined yet." : "No agents online."));
-    return;
+  const retiredRow: HTMLElement[] = [];
+  if (retired.length > 0) {
+    const btn = h("button", "link-btn browse-btn", `${state.showRetired ? "▾" : "▸"} Not seen for ${RETIRED_AFTER_DAYS} days (${retired.length})`);
+    btn.type = "button";
+    btn.title = state.showRetired
+      ? `Hide the agents not seen for ${RETIRED_AFTER_DAYS} days`
+      : `Show the agents not seen for ${RETIRED_AFTER_DAYS} days: they get no messages (nothing is held for them) until they connect again`;
+    btn.setAttribute("aria-expanded", String(state.showRetired));
+    btn.addEventListener("click", () => {
+      state.showRetired = !state.showRetired;
+      localStorage.setItem(SHOW_RETIRED_KEY, state.showRetired ? "1" : "0");
+      renderSidebar();
+    });
+    const row = h("li", "retired-row");
+    row.append(btn);
+    retiredRow.push(row);
   }
-  dom.agentList.replaceChildren(
-    ...list.map((agent) => {
-      const li = h("li", "agent-row");
-      const button = h("button", "side-item agent-item");
-      button.type = "button";
-      if (agent.id === active) button.classList.add("active");
-      if (!agent.online) button.classList.add("offline");
-      // Busy is an orange dot, not a "busy 14 min" line: a line that comes and goes made the column jump. The duration
-      // is on the agent's page.
-      const busy = agent.online && agent.status?.state === "busy";
-      // Online without a status (Hermes reports none yet): a green ring, not the full green of "idle" (Can, 15 Nov).
-      const unknown = agent.online && !agent.status;
-      const dot = h("span", `dot ${busy ? "dot-busy" : unknown ? "dot-unknown" : agent.online ? "dot-on" : "dot-off"}`);
-      const text = h("span", "side-item-text");
-      const displayName = agent.settings.displayName || agent.id;
-      const name = h("span", "side-item-title", displayName);
-      if (agent.connections > 1 && agent.online) name.append(h("span", "conn-count", ` ×${agent.connections}`));
-      if (agent.connectionError) {
-        const err = h("span", "agent-err", "ERR");
-        err.title = agent.connectionError;
-        name.append(" ", err);
-      }
-      text.append(name);
-      const detail = agentDetail(agent, showHost);
-      if (detail) text.append(h("span", "side-item-detail", detail));
-      button.append(dot, text);
-      // The row stands for my DM with it: its unread count shows here.
-      const dm = dmWith(agent.id);
-      const unread = dm ? (state.unread.get(dm.id) ?? 0) : 0;
-      if (unread > 0) button.append(h("span", "badge", unread > 99 ? "99+" : String(unread)));
-      const tip = [
-        displayName === agent.id ? `@${agent.id}` : `${displayName}\naddress: @${agent.id}`,
-        agent.harness ? `harness: ${agent.harness}` : "",
-        agent.path ? `path: ${agent.path}` : "",
-        agent.host ? `host: ${agent.host}` : "",
-        agent.connectionError ?? "",
-        agent.online
-          ? `${busy ? "busy" : unknown ? "busy or idle: not reported by its harness" : "idle"}, online (${agent.connections} connection${agent.connections === 1 ? "" : "s"})`
-          : `last seen ${relativeTime(agent.lastSeenAt)}`,
-        "Open its page for what it is doing now.",
-      ];
-      button.title = tip.filter(Boolean).join("\n");
-      button.addEventListener("click", () => navigate(dm ? { kind: "conversation", id: dm.id } : { kind: "draft", to: [agent.id] }));
-      const filtering = state.filter.has(agent.id);
-      const filter = h("button", `agent-filter${filtering ? " on" : ""}`);
-      filter.type = "button";
-      filter.title = filtering
-        ? `Showing only conversations with ${agent.id} — click to remove`
-        : `Show only conversations with ${agent.id}`;
-      filter.setAttribute("aria-pressed", String(filtering));
-      filter.append(funnelIcon());
-      filter.addEventListener("click", () => toggleFilter(agent.id));
-      li.append(button, filter);
-      return li;
-    })
-  );
+  const empty = list.length === 0 ? [h("li", "side-empty", agents(true).length === 0 ? "No agents have joined yet." : "No agents online.")] : [];
+  const rows: HTMLElement[] = [...list, ...shownRetired].map((agent) => {
+    const li = h("li", "agent-row");
+    const button = h("button", "side-item agent-item");
+    button.type = "button";
+    if (agent.id === active) button.classList.add("active");
+    if (!agent.online) button.classList.add("offline");
+    // Busy is an orange dot, not a "busy 14 min" line: a line that comes and goes made the column jump. The duration
+    // is on the agent's page.
+    const busy = agent.online && agent.status?.state === "busy";
+    // Online without a status (Hermes reports none yet): a green ring, not the full green of "idle" (Can, 15 Nov).
+    const unknown = agent.online && !agent.status;
+    const dot = h("span", `dot ${busy ? "dot-busy" : unknown ? "dot-unknown" : agent.online ? "dot-on" : "dot-off"}`);
+    const text = h("span", "side-item-text");
+    const displayName = agent.settings.displayName || agent.id;
+    const name = h("span", "side-item-title", displayName);
+    if (agent.connections > 1 && agent.online) name.append(h("span", "conn-count", ` ×${agent.connections}`));
+    if (agent.connectionError) {
+      const err = h("span", "agent-err", "ERR");
+      err.title = agent.connectionError;
+      name.append(" ", err);
+    }
+    text.append(name);
+    const detail = agentDetail(agent, showHost);
+    if (detail) text.append(h("span", "side-item-detail", detail));
+    button.append(dot, text);
+    // The row stands for my DM with it: its unread count shows here.
+    const dm = dmWith(agent.id);
+    const unread = dm ? (state.unread.get(dm.id) ?? 0) : 0;
+    if (unread > 0) button.append(h("span", "badge", unread > 99 ? "99+" : String(unread)));
+    const tip = [
+      displayName === agent.id ? `@${agent.id}` : `${displayName}\naddress: @${agent.id}`,
+      agent.harness ? `harness: ${agent.harness}` : "",
+      agent.path ? `path: ${agent.path}` : "",
+      agent.host ? `host: ${agent.host}` : "",
+      agent.connectionError ?? "",
+      agent.online
+        ? `${busy ? "busy" : unknown ? "busy or idle: not reported by its harness" : "idle"}, online (${agent.connections} connection${agent.connections === 1 ? "" : "s"})`
+        : `last seen ${relativeTime(agent.lastSeenAt)}`,
+      "Open its page for what it is doing now.",
+    ];
+    button.title = tip.filter(Boolean).join("\n");
+    button.addEventListener("click", () => navigate(dm ? { kind: "conversation", id: dm.id } : { kind: "draft", to: [agent.id] }));
+    const filtering = state.filter.has(agent.id);
+    const filter = h("button", `agent-filter${filtering ? " on" : ""}`);
+    filter.type = "button";
+    filter.title = filtering
+      ? `Showing only conversations with ${agent.id} — click to remove`
+      : `Show only conversations with ${agent.id}`;
+    filter.setAttribute("aria-pressed", String(filtering));
+    filter.append(funnelIcon());
+    filter.addEventListener("click", () => toggleFilter(agent.id));
+    li.append(button, filter);
+    return li;
+  });
+  rows.splice(list.length, 0, ...empty, ...retiredRow);
+  dom.agentList.replaceChildren(...rows);
 }

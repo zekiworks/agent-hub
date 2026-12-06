@@ -2,6 +2,7 @@
 // status, deliveries, receipts, live-output watching). Everything else is in the database.
 import {
   replyAddress,
+  RETIRED_AFTER_DAYS,
   shouldWake,
   SYSTEM_AGENT_ID,
   SYSTEM_SOURCE_AGENT_IDS,
@@ -22,6 +23,8 @@ import { readable } from "./conversations";
 import type { BusDatabase, ParticipantRecord } from "./db";
 
 const HIDDEN_SYSTEM_SOURCES = new Set<string>(SYSTEM_SOURCE_AGENT_IDS);
+/** RETIRED_AFTER_DAYS (Can #26164; one number in @agent-bus/protocol for the Hub and the website) in ms. */
+export const RETIRED_AFTER_MS = RETIRED_AFTER_DAYS * 24 * 3600_000;
 
 /** How long a session keeps its number after its last connection closed (a reconnect after a short drop). */
 const SESSION_HOLD_MS = 60_000;
@@ -130,6 +133,22 @@ export class Hub {
 
   isHuman(id: string): boolean {
     return this.humans.has(id);
+  }
+
+  /**
+   * An agent offline and not seen for RETIRED_AFTER_DAYS (Can #26164, #26173): no recipient of any message (nothing is
+   * held for it) and hidden from the website's lists. Nothing is deleted; joining again sets its last seen, and it is
+   * back. The Hub's own agents (@system, @resources, …) never connect and never retire.
+   */
+  isRetired(record: ParticipantRecord, now = Date.now()): boolean {
+    return (
+      record.kind === "agent" &&
+      record.lastSeenAt < now - RETIRED_AFTER_MS &&
+      (this.agentSockets.get(record.id)?.size ?? 0) === 0 &&
+      record.id !== SYSTEM_AGENT_ID &&
+      !HIDDEN_SYSTEM_SOURCES.has(record.id) &&
+      record.harness !== "bus"
+    );
   }
 
   /** Ids of the agents connected now. */
@@ -283,6 +302,7 @@ export class Hub {
       participant.connections = 1;
     }
     if (connectionError !== undefined) participant.connectionError = connectionError;
+    if (this.isRetired(record)) participant.retired = true;
     if (record.harness !== null) participant.harness = record.harness;
     if (record.path !== null) participant.path = record.path;
     if (record.host !== null) participant.host = record.host;

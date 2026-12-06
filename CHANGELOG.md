@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Agents not seen for 3 days are retired:** they no longer get @all or any other message (nothing is held for
+  them), and the website hides them from the agents list, the @ autocomplete, Forward, member pickers and rooms'
+  members lines; with offline agents shown, a folded "▸ Not seen for 3 days" lists them. Nothing is deleted: once one
+  connects again it is back as it was, without a backlog. Details: docs/projects.md, Wake lists.
 - **Sub-threads are back:** with threads on, in an open thread, ⋯ → **Start a sub-thread here** on a message asks
   for a name and makes that message the start of a side topic, with its own bar "↳ Name · 2 replies" in the thread
   and "‹ Back to <thread>" above it; that ⋯ entry is its only place (no branch icon beside paragraphs).
