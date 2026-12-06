@@ -372,6 +372,20 @@ export interface MoveMessageResponse {
   message: Message;
 }
 
+/** POST /api/messages/:seq/move-thread (Ümit #25686): a person moves thread `seq` (its first message) to another room. */
+export interface MoveThreadRequest {
+  from: string;
+  toConversationId: string;
+}
+
+/** The thread's first message and the conversation it is in now, how many messages moved, and @system's note left behind. */
+export interface MoveThreadResponse {
+  message: Message;
+  conversation: Conversation;
+  moved: number;
+  note: Message;
+}
+
 /** A copy of a forwarded message as it was when forwarded (Message.forwarded; Can #12470). */
 export interface ForwardedMessage {
   seq: number;
@@ -542,7 +556,11 @@ export type ViewerServerFrame =
   | { type: "checklist"; conversationId: string }
   /** A task's state changed: the message as it is now (its `task`). */
   | { type: "task"; message: Message; conversation: Conversation }
-  /** A message was edited or deleted by its writer, or its thread was titled (root): the message as it is now (replies quoting it refresh too). */
+  /**
+   * A message was edited or deleted by its writer, or its thread was titled (root): the message as it is now (replies
+   * quoting it refresh too). Its thread moved to another room (Ümit #25686): `conversation` is the old room, where it
+   * goes, while `message.conversationId` names the new one, where the same frame brings it.
+   */
   | { type: "changed"; message: Message; conversation: Conversation }
   /** The viewer's own bookmarks changed (another of their pages, or this one): the list as it is now. */
   | { type: "bookmarks"; bookmarks: Bookmark[] }

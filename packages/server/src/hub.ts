@@ -543,9 +543,14 @@ export class Hub {
       if (!recipient) continue;
       this.deliver(this.deliveryTargets(to, session), message, conversation, recipient);
     }
+    this.showMessage(message, conversation);
+    this.onMessage?.(message, conversation);
+  }
+
+  /** Shows a new message to the viewers only: no agent gets it, nobody is notified (@system's moved> note, Ümit #25686). */
+  showMessage(message: Message, conversation: Conversation): void {
     const viewerFrame = JSON.stringify({ type: "message", message, conversation } satisfies ViewerServerFrame);
     for (const ws of this.viewersOf(conversation)) ws.send(viewerFrame);
-    this.onMessage?.(message, conversation);
   }
 
   /**

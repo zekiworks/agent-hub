@@ -7,6 +7,9 @@
   and "‹ Back to <thread>" above it; that ⋯ entry is now the only way per message (no second branch icon beside ↩).
   New thread's Where offers "A sub-thread of:" again; Threads…, Forward's "Existing thread" and Move into a thread…
   list sub-threads indented under their thread. Agents: `op=title` with `sub: true`. Details: docs/projects.md, Threads.
+- **Move a thread to another room:** in an open thread, ⋯ → **Move thread to another room…** picks one of your rooms,
+  projects or groups; the thread and its replies move there (numbers, files and title kept) and a quiet line from
+  @system says where it went. Details: docs/projects.md, Threads.
 - **Files in every conversation:** a paperclip **Files** beside ⚙ in the conversation's header (phones too) opens
   its Shared files in the Workspace: every PDF, Markdown file, image and video shared there, newest first under a
   heading per day (Today, Yesterday, Thu 3 Dec), each with its type, name, who shared it and the time. Details:

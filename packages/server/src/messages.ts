@@ -4,6 +4,7 @@ import {
   ALL_CONVERSATION_ID,
   conversationLabel,
   mentionedIds,
+  MOVED_SYSTEM_SOURCE,
   RESOURCES_AGENT_ID,
   SYSTEM_AGENT_ID,
   SYSTEM_SOURCE_AGENT_IDS,
@@ -17,6 +18,7 @@ import {
   type Message,
   type MessagesResponse,
   type MoveMessageResponse,
+  type MoveThreadResponse,
   type ThreadsResponse,
   type PostMessageResponse,
   type Receipt,
@@ -759,6 +761,72 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
   const moved = db.getMessage(seq) ?? message;
   ctx.hub.messageChanged(moved, conversation);
   return { message: moved };
+}
+
+/**
+ * POST /api/messages/:seq/move-thread {from, toConversationId} (Ümit #25686): a person in both rooms moves thread `seq`
+ * (its first message, titled or answered) to another room, project or group: the first message and every reply in its
+ * chain, with their numbers, times, text, files, quotes and receipts, and its title. Only the new room's members read it
+ * from then on. @system leaves a one-line `moved>` note where it was, waking and notifying nobody. Open pages of both
+ * get each moved message in a "changed" frame: the old room's drop it, the new room's take it.
+ */
+export async function moveThread(ctx: BusContext, req: Request, seq: number): Promise<MoveThreadResponse> {
+  const { db, hub } = ctx;
+  const body = await readJsonObject(req);
+  if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
+  const writer = hub.knownParticipant(body.from.trim().toLowerCase());
+  if (!writer) throw new HttpError(400, `Unknown participant "${body.from}"`);
+  ctx.checkWriter(req, writer);
+  if (typeof body.toConversationId !== "string" || body.toConversationId.trim() === "") throw new HttpError(400, "toConversationId must be a conversation id");
+  const root = db.getMessage(seq);
+  const source = root ? db.getConversation(root.conversationId) : null;
+  if (!root || !source || !mayRead(ctx, source, { id: writer.id, kind: writer.kind === "human" ? "human" : "agent" })) {
+    throw new HttpError(404, `Unknown message ${seq}`);
+  }
+  if (writer.kind !== "human") throw new HttpError(403, "Only a person moves a thread");
+  if (source.kind !== "all" && !source.members.includes(writer.id)) throw new HttpError(403, `You are not in ${conversationLabel(source)}: only its members move its threads`);
+  if (db.chainRootOf(seq) !== seq || (db.threadRootOf(seq) !== seq && !db.hasReplies(seq))) {
+    throw new HttpError(400, `#${seq} is not the first message of a thread: open the thread and move it from its ⋯ menu`);
+  }
+  const target = db.getConversation(body.toConversationId.trim());
+  if (!target) throw new HttpError(404, `Unknown conversation "${body.toConversationId}"`);
+  if (target.id === source.id) throw new HttpError(400, `The thread is in ${conversationLabel(source)} already: pick another room`);
+  if (target.kind !== "group" && target.kind !== "project") {
+    throw new HttpError(400, `A thread moves only to a room, project or group, not to ${target.kind === "dm" ? "a direct message" : "@all"}`);
+  }
+  if (!target.members.includes(writer.id)) throw new HttpError(403, "You are not a member of that room: a thread moves only to a room you are in");
+  const label = conversationLabel(target);
+  const title = root.threadTitle ? `"${root.threadTitle}" #${seq}` : `#${seq}`;
+  const now = Date.now();
+  const { moved, note } = db.db.transaction(() => {
+    const moved = db.moveThread(seq, target.id);
+    const note = db.insertMessage({
+      conversationId: source.id,
+      from: SYSTEM_AGENT_ID,
+      fromKind: "agent",
+      text: `${MOVED_SYSTEM_SOURCE}> @${writer.id} moved the thread ${title} (${moved.length} message${moved.length === 1 ? "" : "s"}) to ${label}`,
+      files: [],
+      createdAt: now,
+      recipients: [],
+      wake: [],
+      systemSource: MOVED_SYSTEM_SOURCE,
+      expiresAt: now + NOTICE_HOLD_MS,
+    });
+    return { moved, note };
+  })();
+  const from = db.getConversation(source.id) ?? source;
+  const to = db.getConversation(target.id) ?? target;
+  for (const n of moved) {
+    const message = db.getMessage(n);
+    if (!message) continue;
+    hub.messageChanged(message, from);
+    hub.messageChanged(message, to);
+  }
+  // Shown, not delivered: no agent is woken and nobody is notified (publishMessage would push to the @mentioned mover).
+  hub.showMessage(note, from);
+  // Pinned messages, titles and the rooms' order in the list changed with it.
+  hub.conversationsChanged();
+  return { message: db.getMessage(seq) ?? root, conversation: to, moved: moved.length, note };
 }
 
 /**

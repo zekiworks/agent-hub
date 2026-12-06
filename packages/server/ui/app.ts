@@ -26,7 +26,7 @@ import "./send";
 import "./convmenu";
 import { checklistChanged } from "./checklist";
 import { ownTasksChanged, refreshInbox, refreshWaiting } from "./inbox";
-import "./files";
+import { sharedFilesChanged } from "./files";
 import "./column";
 import "./settings";
 import "./suggest";
@@ -39,7 +39,7 @@ import "./voice";
 import "./attention";
 import { renderSidebar } from "./sidebar";
 import { connectViewer, setLinkStatus } from "./socket";
-import { draftConversation, isCurrent, state, type View } from "./state";
+import { draftConversation, isCurrent, mergeMessages, state, type View } from "./state";
 import { flashMessage, fetchMessage, forgetFetched, selectMessage, shownMessage } from "./text";
 import { closePane, refreshPane } from "./pane";
 import { clearAnswersFor } from "./toast";
@@ -141,7 +141,9 @@ function taskChanged(message: Message, conversation: Conversation): void {
 /**
  * A message was edited or deleted by its writer (Ümit #10890), or its thread titled (Can #17615): shown as it is now,
  * and the replies quoting it quote the new text (an empty quote with no files reads "message deleted"). A reply to one
- * paragraph keeps its quote: the bus keeps that part as it was.
+ * paragraph keeps its quote: the bus keeps that part as it was. Its thread moved to another room (Ümit #25686): it
+ * leaves the old room's messages and joins the new one's, where it falls among those loaded (older ones come with the
+ * earlier pages).
  */
 function messageChanged(message: Message, conversation: Conversation): void {
   // A bookmark or #number tooltip of it asks the bus again (it fetched the old text).
@@ -149,6 +151,18 @@ function messageChanged(message: Message, conversation: Conversation): void {
   if (state.bookmarks.some((b) => b.seq === message.seq)) refreshPane("bookmarks");
   const cache = state.caches.get(conversation.id);
   if (!cache) return;
+  const here = cache.messages.some((m) => m.seq === message.seq);
+  if (message.conversationId !== conversation.id) {
+    if (!here) return;
+    cache.messages = cache.messages.filter((m) => m.seq !== message.seq);
+    if (message.files.length > 0) sharedFilesChanged(conversation.id);
+    if (isCurrent(conversation.id)) renderMessages();
+    return;
+  }
+  if (!here && (!cache.hasEarlier || (cache.messages[0]?.seq ?? 0) < message.seq)) {
+    cache.messages = mergeMessages(cache.messages, [message]);
+    if (message.files.length > 0) sharedFilesChanged(conversation.id);
+  }
   const quote = message.text.length > QUOTE_TEXT_CHARS ? `${message.text.slice(0, QUOTE_TEXT_CHARS - 1)}…` : message.text;
   cache.messages = cache.messages.map((m) =>
     m.seq === message.seq

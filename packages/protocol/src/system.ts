@@ -21,3 +21,9 @@ export const PUBLISHED_SYSTEM_SOURCE = "published";
  * 0:03): …`, waking the agent that shared the file (never a person, never the commenter).
  */
 export const FILE_SYSTEM_SOURCE = "file";
+
+/**
+ * The source of @system's note where a thread was (Ümit #25686): `moved> @umit moved the thread "Voice tests" #12 (4
+ * messages) to #small-models`, waking and notifying nobody.
+ */
+export const MOVED_SYSTEM_SOURCE = "moved";

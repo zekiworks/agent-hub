@@ -1348,6 +1348,42 @@ export class BusDatabase {
     this.db.query("UPDATE messages SET reply_to_seq = ?2, quote_text = NULL WHERE seq = ?1").run(seq, replyTo);
   }
 
+  /**
+   * Moves thread `root` (its first message and every reply in its chain, as threadRootOf walks it) to conversation `to`
+   * (Ümit #25686), in one transaction: numbers, times, text, files, quotes and receipts stay. Its title and pinned
+   * messages go with it, and so do the comments on its files that are no longer shared where it was. Returns the moved
+   * numbers, oldest first. Callers check who may and that `root` is a thread's first message.
+   */
+  moveThread(root: number, to: string): number[] {
+    return this.db.transaction((): number[] => {
+      const rows = this.db
+        .query<{ seq: number; conversation_id: string; files_json: string; forwarded_json: string | null; created_at: number }, [number]>(
+          `WITH RECURSIVE down(seq, conversation_id) AS (
+             SELECT seq, conversation_id FROM messages WHERE seq = ?1
+             UNION
+             SELECT m.seq, m.conversation_id FROM messages m JOIN down ON m.reply_to_seq = down.seq
+             WHERE m.seq > down.seq AND m.conversation_id = down.conversation_id
+           )
+           SELECT m.seq, m.conversation_id, m.files_json, m.forwarded_json, m.created_at FROM down JOIN messages m ON m.seq = down.seq ORDER BY m.seq`
+        )
+        .all(root);
+      const from = rows[0]?.conversation_id;
+      if (from === undefined || from === to) return [];
+      const seqs = JSON.stringify(rows.map((r) => r.seq));
+      this.db.query("UPDATE messages SET conversation_id = ?2 WHERE seq IN (SELECT value FROM json_each(?1))").run(seqs, to);
+      this.db.query("UPDATE thread_titles SET conversation_id = ?2 WHERE root_seq = ?1").run(root, to);
+      this.db.query("UPDATE pinned_messages SET conversation_id = ?2 WHERE seq IN (SELECT value FROM json_each(?1))").run(seqs, to);
+      const fileIds = new Set(
+        rows.flatMap((r) => [...parseFiles(r.files_json), ...(r.forwarded_json ? parseForwarded(r.forwarded_json).files : [])].map((f) => f.id))
+      );
+      const moveComments = this.db.query("UPDATE shared_file_comments SET conversation_id = ?3 WHERE conversation_id = ?1 AND file_id = ?2");
+      for (const id of fileIds) if (!this.sharedFile(from, id)) moveComments.run(from, id, to);
+      const newest = Math.max(...rows.map((r) => r.created_at));
+      this.db.query("UPDATE conversations SET last_message_at = MAX(last_message_at, ?2) WHERE id = ?1").run(to, newest);
+      return rows.map((r) => r.seq);
+    })();
+  }
+
   /** Replaces message `seq`'s wake list (a handoff, Can #17876). */
   setMessageWake(seq: number, wake: readonly string[]): void {
     this.db.query("UPDATE messages SET wake_json = ?2 WHERE seq = ?1").run(seq, JSON.stringify(wake));

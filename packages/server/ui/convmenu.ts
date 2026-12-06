@@ -18,6 +18,7 @@ import { isTab, setTab } from "./tabs";
 import { newThread, renameThread, showThreads } from "./threadlist";
 import { KINDS, openFiles } from "./files";
 import { openThread, threadsOn } from "./threads";
+import { moveThread } from "./movethread";
 
 const NOTIFY: Array<[NotifyLevel, string]> = [
   ["all", "All messages"],
@@ -335,7 +336,11 @@ function openNameMenu(): void {
   const agent = directAgent(conv);
   if (agent) item("Rename agent…", () => void renameAgent(agent));
   const thread = openThread();
-  if (thread !== undefined) item("Rename thread…", () => void renameThread(conv, thread));
+  if (thread !== undefined) {
+    item("Rename thread…", () => void renameThread(conv, thread));
+    // The thread and its replies to another room I am in (Ümit #25686).
+    item("Move thread to another room…", () => moveThread(conv, thread));
+  }
   // The gear remains the direct way to add people and agents or change room settings (Ümit #16151); the name's menu
   // leads to the same window, first, on a phone: a folded header or the keyboard hides the gear there (Ümit #18353).
   // On a wider screen, Settings, the 📌 and the Workspace tab are in the header itself, so the menu leaves them out
