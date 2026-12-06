@@ -16,6 +16,7 @@ import { renderSidebar } from "./sidebar";
 import { conversationAddress, conversationTitle, participantDisplayName, state } from "./state";
 import { isTab, setTab } from "./tabs";
 import { newThread, renameThread, showThreads } from "./threadlist";
+import { KINDS, openFiles } from "./files";
 import { openThread, threadsOn } from "./threads";
 
 const NOTIFY: Array<[NotifyLevel, string]> = [
@@ -341,8 +342,26 @@ function openNameMenu(): void {
   // (Can #22484); it keeps any of them the header does not show at that width (Antigravity #22486).
   const inMenu = (button: HTMLElement) => !button.hidden && (PHONE.matches || button.offsetParent === null);
   if (inMenu(dom.convSettingsBtn)) item("People and agents, settings…", () => dom.convSettingsBtn.click());
-  // Files (the header's paperclip, Ümit #25012) where a folded header or the keyboard hides it.
-  if (!dom.convFilesBtn.hidden && dom.convFilesBtn.offsetParent === null) item("Files", () => dom.convFilesBtn.click());
+  // Files (the header's paperclip, Ümit #25012), in every ⋯ (Ümit #25439: where Demos was): it unfolds All, Videos,
+  // Images, Markdown and PDFs in place, and each opens Files set to that kind.
+  const files = h("button", "entry-menu-item entry-menu-files", "Files ▸");
+  files.type = "button";
+  files.setAttribute("role", "menuitem");
+  files.setAttribute("aria-expanded", "false");
+  menu.append(files);
+  const kindItems = KINDS.filter(([k]) => k !== "other").map(([kind, label]) => {
+    const b = item(kind === "all" ? "All files" : label, () => openFiles(kind));
+    b.classList.add("entry-menu-sub");
+    b.hidden = true;
+    return b;
+  });
+  files.addEventListener("click", () => {
+    const open = files.getAttribute("aria-expanded") !== "true";
+    files.setAttribute("aria-expanded", String(open));
+    files.textContent = open ? "Files ▾" : "Files ▸";
+    for (const b of kindItems) b.hidden = !open;
+    if (open) kindItems[0]?.focus();
+  });
   // Search has its own 🔍 right beside ⋯ (Can #20107); a phone's header has no room for it, so there it is in here
   // (Ümit #20477: the phone had lost searching a conversation when the item left this menu). Named just "Search" (Ümit
   // #20537): it opens the whole Search, set to this conversation, where All conversations is one tap away.

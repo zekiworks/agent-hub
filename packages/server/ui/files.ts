@@ -437,8 +437,8 @@ const views = new Map<string, "all" | "published">();
  * One place for every kind of file (Ümit #25325, Codex's naming #25344): the pane is called Files, and All files can
  * be narrowed to one kind; the demo videos are under Videos. "Other" shows only when some file is none of the four.
  */
-type Kind = "all" | "video" | "image" | "markdown" | "pdf" | "other";
-const KINDS: Array<[Kind, string]> = [["all", "All"], ["video", "Videos"], ["image", "Images"], ["markdown", "Markdown"], ["pdf", "PDFs"], ["other", "Other"]];
+export type Kind = "all" | "video" | "image" | "markdown" | "pdf" | "other";
+export const KINDS: Array<[Kind, string]> = [["all", "All"], ["video", "Videos"], ["image", "Images"], ["markdown", "Markdown"], ["pdf", "PDFs"], ["other", "Other"]];
 const kinds = new Map<string, Kind>();
 function kindOf(file: FileRef): Exclude<Kind, "all"> {
   if (file.mimeType === "application/pdf" || /\.pdf$/i.test(file.name)) return "pdf";
@@ -619,8 +619,15 @@ registerExtension({
   },
 });
 
-// The header's Files: this conversation's Shared files, all of them (not Published), in the Workspace.
-dom.convFilesBtn.addEventListener("click", () => {
-  if (state.view.kind === "conversation") views.set(state.view.id, "all");
+/** Files for the open conversation in the Workspace, all its files (not Published), narrowed to `kind` if given. */
+export function openFiles(kind: Kind = "all"): void {
+  if (state.view.kind === "conversation") {
+    views.set(state.view.id, "all");
+    kinds.set(state.view.id, kind);
+  }
   openPane("shared");
-});
+  refreshPane("shared");
+}
+
+// The header's Files: this conversation's Shared files, all of them (not Published), in the Workspace.
+dom.convFilesBtn.addEventListener("click", () => openFiles());

@@ -5589,6 +5589,15 @@ ul.md-list ul.md-list { list-style: circle; }
   font-weight: 700;
 }
 
+/* Files ▸ in the ⋯ menu unfolds the kinds under it, indented (convmenu.ts; Ümit #25439). */
+.entry-menu-item.entry-menu-sub {
+  padding-left: 32px;
+}
+
+.entry-menu-item.entry-menu-sub[hidden] {
+  display: none;
+}
+
 /* Rename in the ⋯ menu (sidebar.ts renameIn): the field, then Cancel and Save. */
 .entry-menu.entry-menu-form {
   width: 220px;
