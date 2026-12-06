@@ -228,3 +228,17 @@ test("a person's title makes a thread at once, before any reply (New thread…; 
   expect((await title(answer.message.seq, alpha.id, "Launch plan for Friday")).status).toBe(200);
   expect(await list()).toEqual([[first.message.seq, "Launch plan for Friday", 1]]);
 });
+
+test("an agent titles a chain it started, then opens a sub-thread under it (Ümit #25765, compactor #25829)", async () => {
+  const alpha = await agent("alpha");
+  const beta = await agent("beta");
+  const report = await send({ from: alpha.id, to: `@{carol,${beta.id}}`, text: "Graphs upgrade: smoke bank built", wake: [] });
+  const smoke = await send({ from: alpha.id, replyToSeq: report.message.seq, text: "Small models: Bolt E4B 61%", wake: [] });
+  // Only its writer may make it a thread; another agent still may not.
+  expect((await title(report.message.seq, beta.id, "Graphs upgrade")).status).toBe(409);
+  expect((await title(report.message.seq, alpha.id, "Graphs upgrade")).status).toBe(200);
+  const sub = await postJson(bus, `/api/messages/${smoke.message.seq}/title`, { from: alpha.id, title: "Small models", sub: true });
+  expect(sub.status).toBe(200);
+  const { threads } = await getJson<ThreadsResponse>(bus, `/api/conversations/${report.conversation.id}/threads`, "carol");
+  expect(threads.map((t) => [t.seq, t.title])).toContainEqual([report.message.seq, "Graphs upgrade"]);
+});

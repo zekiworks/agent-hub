@@ -188,7 +188,7 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   of it keeps its quote, since it says which part.
 
 **Titles:** the Hub applies the same rule (reply links up to the first message, a person has replied in or titled
-the chain) and keeps one title per thread, on its root message (`Message.threadTitle`). Until a thread has a title,
+the chain; an agent may also title a chain it started itself, to open a thread for its own report, Ümit #25765) and keeps one title per thread, on its root message (`Message.threadTitle`). Until a thread has a title,
 every delivery in it that wakes a connected agent asks that agent, in one line, to name the thread (3-6 words) with
 `message-bus op=title, message_id <root>, value "…"` (older untitled threads are asked at their next waking message
 too). A message that wakes several agents asks only one of them. `message_id` may be any message of
