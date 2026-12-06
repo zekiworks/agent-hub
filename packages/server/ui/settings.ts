@@ -379,8 +379,9 @@ function micModeSetting(): HTMLElement {
     h(
       "p",
       "dialog-hint",
-      "While you talk the box is read-only; press ➤ (or 🎤 again) to stop, fix the words, then press ➤. Replies by " +
-        "voice from a notification banner stay voice messages. Only this browser."
+      // ➤ during the recording sends once the last words are in (57758f6, Ümit #25808); 🎤 only stops.
+      "While you talk the box is read-only. ➤ stops and sends the words once they are written out; 🎤 again stops so " +
+        "you can fix them first, then ➤. Replies by voice from a notification banner stay voice messages. Only this browser."
     )
   );
   return section;
