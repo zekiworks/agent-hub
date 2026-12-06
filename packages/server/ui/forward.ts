@@ -15,6 +15,7 @@ import { conversationAddress, conversationTitle, participantDisplayName, state }
 import { mentionNodes, refLink, shownMessage } from "./text";
 import { noteAttention } from "./attention";
 import { dictated } from "./dictate";
+import { nestedThreads } from "./threads";
 
 /**
  * At most this many choices are listed; the search narrows them. Rooms, projects and groups come first and the list is
@@ -179,13 +180,14 @@ function openForward(message: Message, file?: FileRef): void {
       threadList.replaceChildren(h("p", "dialog-hint", threads.length === 0 ? "No titled threads there yet." : "No thread by that name."));
       return;
     }
+    // Sub-threads under their thread, indented, as in Threads… (Ümit #25702).
     threadList.replaceChildren(
-      ...shown.map((t) => {
-        const b = h("button", `threads-item${t.seq === intoThread ? " picked" : ""}`);
+      ...nestedThreads(shown).map(({ thread: t, sub }) => {
+        const b = h("button", `threads-item${sub ? " threads-item-sub" : ""}${t.seq === intoThread ? " picked" : ""}`);
         b.type = "button";
         b.setAttribute("role", "radio");
         b.setAttribute("aria-checked", String(t.seq === intoThread));
-        b.append(h("span", "threads-title", `${t.seq === intoThread ? "✓ " : ""}${t.title}`), h("span", "threads-meta", `#${t.seq}`));
+        b.append(h("span", "threads-title", `${t.seq === intoThread ? "✓ " : ""}${sub ? "↳ " : ""}${t.title}`), h("span", "threads-meta", `#${t.seq}`));
         b.addEventListener("click", () => {
           intoThread = t.seq;
           error.hidden = true;

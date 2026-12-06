@@ -27,8 +27,8 @@ import { PULSE_MS } from "./toast";
 import { noteAttention } from "./attention";
 import { inlinedFiles, markInlined, placeInlined } from "./inline";
 import { loadThreadStart } from "./loading";
-import { activeAt, displayed, markThreadRead, newReplies, threadsOn, type Threads } from "./threads";
-import { renameThread, showThreads } from "./threadlist";
+import { activeAt, displayed, foldsThread, markThreadRead, newReplies, threadsOn, type Threads } from "./threads";
+import { renameThread, showThreads, startSubThread } from "./threadlist";
 import { startVoiceReply } from "./voice";
 import { missedReviewButton, missedReviewNote, noticeRating } from "./reviewlabels";
 import { reminderRow } from "./reminders";
@@ -223,17 +223,28 @@ export function renderMessages(): void {
     history.replaceState(null, "", viewHash(view));
     state.thread = undefined;
   }
-  renderCrumb(view.id, inThread ? shown[0] : undefined, threads);
+  renderCrumb(view.id, inThread ? shown[0] : undefined, threads, cache.messages);
   dom.loadEarlier.hidden = !cache.hasEarlier || !!inThread;
+  // In a thread (not a sub-thread: one level), each message but its first can start a sub-thread (Ümit #23979), except
+  // those a sub-thread already starts below.
+  branchFrom = inThread && threads && !threads.parentOf.has(state.thread!) ? state.thread : undefined;
+  aboveSubs.clear();
+  if (branchFrom !== undefined && threads) {
+    const bySeq = new Map(cache.messages.map((m) => [m.seq, m]));
+    for (const [start, parent] of threads.parentOf) {
+      if (parent !== branchFrom) continue;
+      for (let up = bySeq.get(start)?.quote?.seq; up !== undefined && up !== branchFrom && !aboveSubs.has(up); up = bySeq.get(up)?.quote?.seq) aboveSubs.add(up);
+    }
+  }
 
   const nodes: HTMLElement[] = [];
   let lastDay = "";
   let previous: Message | undefined;
-  // In the room a thread sits at its newest reply: its day is that reply's, and it starts a block of its own.
-  const roomThreads = threads && !inThread ? threads : undefined;
-  const isThread = (m: Message) => (roomThreads?.replies.get(m.seq)?.length ?? 0) > 0;
+  // A thread folded under its first message (in the room; a sub-thread in its thread) sits at its newest reply: its day
+  // is that reply's, and it starts a block of its own.
+  const isThread = (m: Message) => foldsThread(m, threads);
   for (const message of shown) {
-    const at = activeAt(message, roomThreads);
+    const at = activeAt(message, threads);
     const day = dayKey(at);
     if (day !== lastDay) {
       nodes.push(h("li", "day-divider", dayFormat.format(at)));
@@ -247,7 +258,7 @@ export function renderMessages(): void {
       previous.from === message.from &&
       message.createdAt - previous.createdAt < 5 * 60_000;
     const li = renderMessage(message, continued, previous?.seq, threads);
-    if (threads && !inThread) threadBar(li, view.id, message, threads);
+    if (threads && (!inThread || threads.parentOf.get(message.seq) === state.thread)) threadBar(li, view.id, message, threads);
     nodes.push(li);
     previous = message;
   }
@@ -255,7 +266,8 @@ export function renderMessages(): void {
   const last = shown.at(-1);
   seenLine(last && !isThread(last) ? last : undefined, nodes.at(-1));
   dom.messageList.replaceChildren(...nodes);
-  if (inThread) markThreadRead(view.id, shown[0]!.seq, shown.at(-1)!.seq);
+  // Read up to the thread's own newest message (its sub-threads are read when opened).
+  if (inThread) markThreadRead(view.id, state.thread!, threads?.replies.get(state.thread!)?.at(-1)?.seq ?? state.thread!);
   renderSpeaking();
   updateJump();
 }
@@ -291,9 +303,8 @@ export function appendMessage(message: Message): boolean {
   if (!previous || !lastLi || Number(lastLi.dataset.seq) !== previous.seq) return false;
   const nodes: HTMLElement[] = [];
   // The message above may be a thread moved down to its newest reply: its day and block are that reply's.
-  const roomThreads = threads && state.thread === undefined ? threads : undefined;
-  const previousIsThread = (roomThreads?.replies.get(previous.seq)?.length ?? 0) > 0;
-  const newDay = dayKey(message.createdAt) !== dayKey(activeAt(previous, roomThreads));
+  const previousIsThread = foldsThread(previous, threads);
+  const newDay = dayKey(message.createdAt) !== dayKey(activeAt(previous, threads));
   if (newDay) nodes.push(h("li", "day-divider", dayFormat.format(message.createdAt)));
   const continued = !newDay && !previousIsThread && previous.from === message.from && message.createdAt - previous.createdAt < 5 * 60_000;
   const li = renderMessage(message, continued, previous.seq, threads);
@@ -304,7 +315,7 @@ export function appendMessage(message: Message): boolean {
   dom.messageList.append(...nodes);
   if (threads && state.thread !== undefined) {
     markThreadRead(view.id, state.thread, message.seq);
-    renderCrumb(view.id, shown[0], threads);
+    renderCrumb(view.id, shown[0], threads, messages);
   }
   renderSpeaking();
   updateJump();
@@ -312,8 +323,9 @@ export function appendMessage(message: Message): boolean {
 }
 
 /**
- * A thread root's bar in the room: its title when it has one (Can #17615), how many replies, how many new, who wrote
- * last; a click or Enter opens it. A thread with unread replies that mention me gets a thick white-yellow border and
+ * A thread root's bar in the room, or a sub-thread's in its thread (Ümit #23979): its title when it has one (Can
+ * #17615), how many replies, how many new, who wrote last; a click or Enter opens it. In the room a thread's new replies
+ * include those in its sub-threads. A thread with unread replies that mention me gets a thick white-yellow border and
  * the sidebar's two red dots after its title (Can #20744).
  */
 function threadBar(li: HTMLElement, conversationId: string, root: Message, threads: Threads): void {
@@ -322,11 +334,15 @@ function threadBar(li: HTMLElement, conversationId: string, root: Message, threa
   const title = root.threadTitle;
   // A thread started with "New thread…" has its bar before anyone answers, so it shows in the room (Ümit #19573).
   if (replies.length === 0 && !title) return;
+  const sub = threads.parentOf.has(root.seq);
   const unseen = newReplies(conversationId, root.seq, replies);
+  for (const [start, parent] of threads.parentOf) {
+    if (parent === root.seq) unseen.push(...newReplies(conversationId, start, threads.replies.get(start) ?? []));
+  }
   const fresh = unseen.length;
   const forMe = unseen.filter((m) => mentionsMe(m.text)).length;
-  const last = replies.at(-1);
-  const bar = h("button", `thread-bar${fresh > 0 ? " thread-bar-new" : ""}${forMe > 0 ? " thread-bar-mention" : ""}`);
+  const last = threads.latest.get(root.seq);
+  const bar = h("button", `thread-bar${sub ? " thread-bar-sub" : ""}${fresh > 0 ? " thread-bar-new" : ""}${forMe > 0 ? " thread-bar-mention" : ""}`);
   bar.type = "button";
   const count = replies.length === 0 ? "no replies yet" : `${replies.length} ${replies.length === 1 ? "reply" : "replies"}`;
   const dots: HTMLElement[] = [];
@@ -344,8 +360,9 @@ function threadBar(li: HTMLElement, conversationId: string, root: Message, threa
     ...(last ? [h("span", "thread-last", `last @${last.from} ${timeFormat.format(last.createdAt)}`)] : [])
   );
   const what = `${title ? ` "${title}"` : ""}: ${count}${fresh > 0 ? `, ${fresh} new` : ""}${forMe > 0 ? `, ${forMe} mentioning you` : ""}`;
-  bar.title = `Open the thread${what}`;
-  bar.setAttribute("aria-label", `Open the thread of #${root.seq}${what}`);
+  const kind = sub ? "sub-thread" : "thread";
+  bar.title = `Open the ${kind}${what}`;
+  bar.setAttribute("aria-label", `Open the ${kind} of #${root.seq}${what}`);
   bar.addEventListener("click", (event) => {
     event.stopPropagation();
     location.hash = threadHash(conversationId, root.seq);
@@ -357,21 +374,36 @@ function threadBar(li: HTMLElement, conversationId: string, root: Message, threa
   else li.append(bar);
 }
 
-/** Above an open thread: "‹ #room › its title" (Can #17615), else "thread of @x: …"; the room a click (or Enter) away (Can #14203). */
-function renderCrumb(conversationId: string, root: Message | undefined, threads: Threads | undefined): void {
+/** "Thread of @x: its first words", for a thread with no title. */
+function untitledName(root: Message): string {
+  const words = root.text.replace(/\s+/g, " ").trim();
+  return `Thread of @${root.from}: ${words.length > 60 ? `${words.slice(0, 59)}…` : words || "(file)"}`;
+}
+
+/**
+ * Above an open thread: "‹ Back to #room › its title" (Can #17615), else "thread of @x: …"; the room a click (or Enter)
+ * away (Can #14203). Above a sub-thread (Ümit #23979): "‹ Back to <its thread's title> › its title", back to the thread.
+ */
+function renderCrumb(conversationId: string, root: Message | undefined, threads: Threads | undefined, messages: readonly Message[]): void {
   dom.threadCrumb.hidden = !root;
   if (!root) return dom.threadCrumb.replaceChildren();
   const conv = state.conversations.get(conversationId);
+  const parentSeq = threads?.parentOf.get(root.seq);
+  const parent = parentSeq === undefined ? undefined : messages.find((m) => m.seq === parentSeq);
+  dom.threadCrumb.classList.toggle("thread-crumb-sub", !!parent);
   // A button that reads as one: "‹ Back to #room" (Ümit #14688, #14705: the lilac name alone was not found).
-  const back = h("button", "thread-back", `‹ Back to ${conv ? conversationTitle(conv) : "the room"}`);
+  const back = h(
+    "button",
+    "thread-back",
+    `‹ Back to ${parent ? (parent.threadTitle ?? untitledName(parent)) : conv ? conversationTitle(conv) : "the room"}`
+  );
   back.type = "button";
-  back.title = "Back to the room (Esc)";
+  back.title = parent ? "Back to the thread (Esc)" : "Back to the room (Esc)";
   back.addEventListener("click", () => {
-    location.hash = viewHash({ kind: "conversation", id: conversationId });
+    location.hash = parent ? threadHash(conversationId, parent.seq) : viewHash({ kind: "conversation", id: conversationId });
   });
-  const words = root.text.replace(/\s+/g, " ").trim();
   const n = threads?.replies.get(root.seq)?.length ?? 0;
-  const start = `Thread of @${root.from}: ${words.length > 60 ? `${words.slice(0, 59)}…` : words || "(file)"}`;
+  const start = untitledName(root);
   // The name is a button with ✎: one tap renames the thread, or names it when it has none yet (Ümit #25049: she could
   // not find how to name or rename one; ⋯ "Rename thread…" stays).
   const title = h("button", "thread-title");
@@ -400,8 +432,8 @@ export function updateSeenLine(): void {
   const li = last ? dom.messageList.querySelector<HTMLElement>(`:scope > .msg[data-seq="${last.seq}"]`) : null;
   if (!last || !li) return;
   li.querySelector(":scope > .msg-seen")?.remove();
-  // A thread moved to the bottom of the room is not my newest message.
-  if (state.thread === undefined && (shown?.threads?.replies.get(last.seq)?.length ?? 0) > 0) return;
+  // A thread moved to the bottom of the room (a sub-thread, of its thread) is not my newest message.
+  if (foldsThread(last, shown?.threads)) return;
   seenLine(last, li);
 }
 
@@ -419,6 +451,11 @@ function seenLine(last: Message | undefined, li: HTMLElement | undefined): void 
   if (actions) actions.before(line);
   else li.append(line);
 }
+
+/** The open thread whose messages may start sub-threads (Ümit #23979), set as the list is drawn; undefined elsewhere. */
+let branchFrom: number | undefined;
+/** Its messages a sub-thread starts below (up its reply chain): none of them starts one (one level). */
+const aboveSubs = new Set<number>();
 
 /**
  * `previousSeq`: the message shown just above it; a reply to that one needs no quote (Can #14203). `threads`: the
@@ -509,12 +546,29 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
       startVoiceReply({ kind: "conversation", id: message.conversationId }, message);
     });
   }
+  // Starts a sub-thread at this message (Ümit #23979): in an open thread, on its messages but its first, and not on a
+  // sub-thread's start. One way per message, in ⋯ only (Ümit #25702: a second ⑂ in the visible row read as two).
+  const branchable =
+    !deleted && !!state.me && branchFrom !== undefined && message.seq !== branchFrom && message.threadParent === undefined && !aboveSubs.has(message.seq);
+  const branch = branchable ? h("button", "msg-action-btn msg-branch-btn") : undefined;
+  if (branch) {
+    setIcon(branch, "git-branch");
+    branch.type = "button";
+    branch.title = "Start a sub-thread here";
+    branch.setAttribute("aria-label", `Start a sub-thread at message #${message.seq}`);
+    branch.addEventListener("click", () => {
+      actions.classList.remove("msg-actions-open");
+      overflow.setAttribute("aria-expanded", "false");
+      const conv = state.conversations.get(message.conversationId);
+      if (conv) startSubThread(conv, message);
+    });
+  }
   // Visible row: Copy, Mark read/seen, Reply. In More, Forward is first and Task occupies Forward's old position
   // immediately above voice reply (Can #16356). Icons only, here too (Ümit #19759); each says what it does on hover.
   // "Should have been reviewed" (⚑) where Review is set up and the message got no notice (Can #23788).
   const extra = h("div", "msg-actions-extra");
   const extraColumn = h("div", "msg-actions-extra-column");
-  const extraButtons = [forward, move, speak, bookmark, pin, ownTask, missedReviewButton(message), voiceReply, changes[0], changes[1]];
+  const extraButtons = [forward, move, branch, speak, bookmark, pin, ownTask, missedReviewButton(message), voiceReply, changes[0], changes[1]];
   for (const button of extraButtons) {
     if (button) extraColumn.append(button);
   }

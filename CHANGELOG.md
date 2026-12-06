@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Sub-threads are back:** with threads on, in an open thread, ⋯ → **Start a sub-thread here** on a message asks
+  for a name and makes that message the start of a side topic, with its own bar "↳ Name · 2 replies" in the thread
+  and "‹ Back to <thread>" above it; that ⋯ entry is now the only way per message (no second branch icon beside ↩).
+  New thread's Where offers "A sub-thread of:" again; Threads…, Forward's "Existing thread" and Move into a thread…
+  list sub-threads indented under their thread. Agents: `op=title` with `sub: true`. Details: docs/projects.md, Threads.
 - **Files in every conversation:** a paperclip **Files** beside ⚙ in the conversation's header (phones too) opens
   its Shared files in the Workspace: every PDF, Markdown file, image and video shared there, newest first under a
   heading per day (Today, Yesterday, Thu 3 Dec), each with its type, name, who shared it and the time. Details:

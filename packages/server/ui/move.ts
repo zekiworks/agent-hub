@@ -1,6 +1,6 @@
 // Moving a message into a thread (Ümit #24785): my own message (or a copy I forwarded) goes on at the end of another
-// thread of its room (POST /api/messages/:seq/move). With a mouse I drag it onto a thread's bar in the room (an open
-// thread shows only its own messages, and Threads… is a modal window, so those are no places to drop on); with a
+// thread of its room (POST /api/messages/:seq/move). With a mouse I drag it onto a thread's bar in the room, or onto a
+// sub-thread's bar in its open thread (Threads… is a modal window, so no place to drop on); with a
 // finger I hold it a moment until it lifts, then drag it onto a bar (Ümit #25019); or, from the keyboard or on a phone,
 // ⋯ → "Move into a thread…" picks the thread from a list. Only messages the bus would move can be dragged; the page
 // redraws from the bus's "changed" frame.
@@ -11,7 +11,7 @@ import { errorText } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { state } from "./state";
-import { threadsOf, type Threads } from "./threads";
+import { nestedThreads, threadsOf, type Threads } from "./threads";
 
 /** The dragged message's own type on the drag, so a drop on the message box or elsewhere takes no text from it. */
 const MOVE_TYPE = "application/x-agent-hub-move";
@@ -284,15 +284,20 @@ interface Choice {
   label: string;
   lastSeq: number;
   replies: number;
+  /** A sub-thread's thread (Ümit #23979): listed under it. */
+  parent?: number;
 }
 
 /**
- * The room's threads, newest first: its titled ones (from the bus, the whole room) and the untitled ones on the loaded
- * page, without the one the message is in and those begun after it (`later` counts them).
+ * The room's threads, newest first, each sub-thread under its thread: its titled ones (from the bus, the whole room)
+ * and the untitled ones on the loaded page, without the one the message is in and those begun after it (`later` counts
+ * them).
  */
 async function choicesFor(message: Message): Promise<{ choices: Choice[]; later: number }> {
   const { threads } = await api<ThreadsResponse>(`/api/conversations/${encodeURIComponent(message.conversationId)}/threads`);
-  const all = new Map<number, Choice>(threads.map((t) => [t.seq, { seq: t.seq, title: t.title, label: t.title, lastSeq: t.lastSeq, replies: t.replies }]));
+  const all = new Map<number, Choice>(
+    threads.map((t) => [t.seq, { seq: t.seq, title: t.title, label: t.title, lastSeq: t.lastSeq, replies: t.replies, parent: t.parent }])
+  );
   const messages = state.caches.get(message.conversationId)?.messages ?? [];
   const loaded = threadsOf(messages);
   for (const [root, replies] of loaded.replies) {
@@ -300,7 +305,7 @@ async function choicesFor(message: Message): Promise<{ choices: Choice[]; later:
     const first = messages.find((m) => m.seq === root);
     const words = (first?.text ?? "").replace(/\s+/g, " ").trim();
     const label = `Thread of @${first?.from ?? "?"}: ${words.length > 60 ? `${words.slice(0, 59)}…` : words || "(file)"}`;
-    all.set(root, { seq: root, title: first?.threadTitle, label, lastSeq: replies.at(-1)?.seq ?? root, replies: replies.length });
+    all.set(root, { seq: root, title: first?.threadTitle, label, lastSeq: replies.at(-1)?.seq ?? root, replies: replies.length, parent: loaded.parentOf.get(root) });
   }
   const root = loaded.rootOf.get(message.seq) ?? message.seq;
   const sorted = [...all.values()].filter((c) => c.seq !== root && c.seq !== message.seq).sort((a, b) => b.lastSeq - a.lastSeq);
@@ -348,9 +353,10 @@ function openMove(message: Message): void {
 
   let choices: Choice[] = [];
   let picked: Choice | undefined;
-  const shown = (): Choice[] => {
+  // The search's matches, each sub-thread under its thread, indented, as in Threads… (Ümit #25702).
+  const shown = (): { thread: Choice; sub: boolean }[] => {
     const q = filter.value.trim().toLowerCase();
-    return choices.filter((c) => !q || c.label.toLowerCase().includes(q));
+    return nestedThreads(choices.filter((c) => !q || c.label.toLowerCase().includes(q)));
   };
   const draw = (): void => {
     const now = shown();
@@ -359,13 +365,16 @@ function openMove(message: Message): void {
       return;
     }
     list.replaceChildren(
-      ...now.map((c) => {
+      ...now.map(({ thread: c, sub }) => {
         const on = c.seq === picked?.seq;
-        const b = h("button", `threads-item${on ? " picked" : ""}`);
+        const b = h("button", `threads-item${sub ? " threads-item-sub" : ""}${on ? " picked" : ""}`);
         b.type = "button";
         b.setAttribute("role", "radio");
         b.setAttribute("aria-checked", String(on));
-        b.append(h("span", "threads-title", `${on ? "✓ " : ""}${c.label}`), h("span", "threads-meta", `#${c.seq} · ${c.replies === 1 ? "1 reply" : `${c.replies} replies`}`));
+        b.append(
+          h("span", "threads-title", `${on ? "✓ " : ""}${sub ? "↳ " : ""}${c.label}`),
+          h("span", "threads-meta", `#${c.seq} · ${c.replies === 1 ? "1 reply" : `${c.replies} replies`}`)
+        );
         b.addEventListener("click", () => {
           picked = c;
           error.hidden = true;
@@ -402,8 +411,9 @@ function openMove(message: Message): void {
   filter.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.isComposing) return;
     event.preventDefault();
-    const first = shown()[0];
-    if (picked && shown().some((c) => c.seq === picked?.seq)) void go();
+    const now = shown();
+    const first = now[0]?.thread;
+    if (picked && now.some(({ thread }) => thread.seq === picked?.seq)) void go();
     else if (first) {
       picked = first;
       draw();
