@@ -8,6 +8,7 @@ import { api, postJson } from "./api";
 import { dictated } from "./dictate";
 import { errorText, fullFormat, relativeTime } from "./format";
 import { fileView } from "./files";
+import { sendFileButton } from "./forward";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { refreshPane } from "./pane";
@@ -203,11 +204,11 @@ export function playFrom(media: HTMLMediaElement, ms: number): void {
 }
 
 /**
- * A comment box (a published version's, a shared file's: Ümit #25020): labelled, Enter a new line, Send, 🎤; for video
+ * A comment box (a published version's, a shared file's: Ümit #25020): Enter a new line, Post comment, 🎤; for video
  * and audio "at m:ss" from its player. `post` sends what was written and has the list fetched again.
  */
 export function commentBox(id: string, media: HTMLMediaElement | null, post: (comment: { text: string; atMs?: number }) => Promise<void>): HTMLElement {
-  const box = h("div", "pub-composer");
+  const box = h("form", "pub-composer");
   const text = h("textarea", "pub-text");
   text.id = `comment-${id}`;
   text.rows = 2;
@@ -233,12 +234,14 @@ export function commentBox(id: string, media: HTMLMediaElement | null, post: (co
     at.addEventListener("change", () => (touched = true));
     row.append(mark);
   }
-  const send = h("button", "btn btn-primary pub-send", "Send");
-  send.type = "button";
+  const send = h("button", "btn btn-primary pub-send", "Post comment");
+  send.type = "submit";
   const status = h("p", "pub-status");
   status.setAttribute("role", "status");
   row.append(send);
-  send.addEventListener("click", () => {
+  box.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (send.disabled) return;
     const said = text.value.trim();
     if (!said) {
       status.textContent = "Write a comment first.";
@@ -271,7 +274,9 @@ function blockOf(version: PublishedVersion, conversationId: string): Block {
   source.type = "button";
   source.title = "Show the message that shared it";
   source.addEventListener("click", () => void hooks.showMessage(version.seq));
-  const view = fileView(version.file, [source]);
+  const visible = [source];
+  if (state.me) visible.push(sendFileButton(version.file, { seq: version.seq, conversationId }, "Send in Hub"));
+  const view = fileView(version.file, visible);
   const media = view.querySelector<HTMLMediaElement>("video, audio");
   const meta = h("div", "pub-version-meta");
   const comments = h("ol", "pub-comments");

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Send in Hub** on an open file, including in Published, sends just that file after you choose a person, agent or
+  room. **Share to another app** and **Download a copy** are separate. **Post comment** waits for dictation to finish.
+- Phone answer banners show a shorter preview and keep ✕ reachable when space is tight.
 - Picking a room from Conversations or its parent room opens at the newest message, even if you last read farther up.
   Returning from a thread still takes you back to where you were reading.
 - **Agents not seen for 3 days are retired:** they no longer get @all or any other message (nothing is held for

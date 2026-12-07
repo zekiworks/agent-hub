@@ -47,17 +47,17 @@ function writableAddress(conv: Conversation): string | undefined {
   return `@{${[...(conv.parentName ? [`@@${conv.parentName}`] : []), ...others].join(",")}}`;
 }
 
-/**
- * The conversations I can write to, the message's own first (as a new thread there: Ümit #23843 moved a message into a
- * new thread of its room), then newest first; then people and agents (the @ autocomplete's, without @all).
- */
-function choices(message: Message): Choice[] {
+/** The source needed to send an attachment without loading its original message. */
+type ForwardSource = Pick<Message, "seq" | "conversationId">;
+
+/** File sends put direct recipients first; whole-message forwards keep rooms first. */
+function choices(message: ForwardSource, file: boolean): Choice[] {
   const people = mentionCandidates()
     .filter((c) => c.id !== "all")
     // A renamed agent by its name too ("Trainer (@ml-train)"), as everywhere else on the page.
     .map((c) => {
       const name = participantDisplayName(c.id);
-      return { to: c.id, label: name === c.id ? c.label : `${name} (@${c.id})`, hint: c.hint };
+      return { to: c.id, label: name === c.id ? c.label : `${name} (@${c.id})`, hint: file ? `Direct message · ${c.hint}` : c.hint };
     });
   const places = Array.from(state.conversations.values())
     .sort((a, b) => b.lastMessageAt - a.lastMessageAt)
@@ -71,11 +71,12 @@ function choices(message: Message): Choice[] {
     });
   // Its own room after the other places: with nothing picked, Forward goes to the first one in the list, and a copy
   // in the room it came from is never what that means.
-  return [...places.filter((c) => !c.here), ...places.filter((c) => c.here), ...people];
+  const rooms = [...places.filter((c) => !c.here), ...places.filter((c) => c.here)];
+  return file ? [...people, ...rooms] : [...rooms, ...people];
 }
 
 /** The open dialog's message (or one of its files, sent alone), choices, the highlighted one and the picked ones. */
-let current: { message: Message; file?: FileRef; all: Choice[]; shown: Choice[]; index: number; picked: Choice[] } | undefined;
+let current: { message: ForwardSource; file?: FileRef; all: Choice[]; shown: Choice[]; index: number; picked: Choice[] } | undefined;
 
 /** The address a new message takes for `choice`: people and agents by @id, places as they are. */
 function messageAddress(choice: Choice): string {
@@ -91,11 +92,13 @@ function isPlace(choice: Choice): boolean {
  * Forwards `message`, or with `file` sends just that attachment as a new message to the chosen place, with the note as
  * its text (Ümit #20484: a message with two videos could only be forwarded whole, text and all).
  */
-function openForward(message: Message, file?: FileRef): void {
+function openForward(source: ForwardSource | Message, file?: FileRef): void {
   if (!state.me) return;
-  const all = choices(message);
-  current = { message, file, all, shown: all.slice(0, MAX_CHOICES), index: 0, picked: [] };
+  const all = choices(source, !!file);
+  current = { message: source, file, all, shown: all.slice(0, MAX_CHOICES), index: 0, picked: [] };
   const dialog = dom.forwardDialog;
+  const title = file ? "Send in Agent Hub" : `Forward #${source.seq}`;
+  dialog.setAttribute("aria-label", title);
   // Nothing written inside the boxes (Ümit #23845, #23912): each has its name above it. Off as far as the browser
   // allows: the phone's own word suggestions crowded the list (Ümit #23912).
   const search = h("input", "forward-search");
@@ -225,16 +228,20 @@ function openForward(message: Message, file?: FileRef): void {
   send.type = "button";
   const actions = h("div", "dialog-actions");
   actions.append(send);
-  // A copy without a note is previewed by the copy's text.
-  const text = (message.text || message.forwarded?.text || "").replace(/\s+/g, " ").trim();
-  const preview = file ? file.name : text || [...message.files, ...(message.forwarded?.files ?? [])].map((f) => f.name).join(", ");
+  let preview = file ? `Choose who gets ${file.name} (#${source.seq}).` : "";
+  if (!file && "text" in source) {
+    // A copy without a note is previewed by the copy's text.
+    const text = (source.text || source.forwarded?.text || "").replace(/\s+/g, " ").trim();
+    const excerpt = text || [...source.files, ...(source.forwarded?.files ?? [])].map((f) => f.name).join(", ");
+    preview = `@${source.from}: ${excerpt.length > 120 ? `${excerpt.slice(0, 119)}…` : excerpt || "(no text)"}`;
+  }
   // Several at once (Ümit #20899): a tap picks or unpicks; the picked wait as chips above the box.
   const pickedRow = h("div", "member-picked forward-picked");
   const head = h("div", "group-head");
-  head.append(h("h2", "", file ? `Send ${file.name}` : `Forward #${message.seq}`), close);
+  head.append(h("h2", "", title), close);
   dialog.replaceChildren(
     head,
-    h("p", "dialog-hint forward-preview", file ? `From #${message.seq} @${message.from}: ${file.name}` : `@${message.from}: ${preview.length > 120 ? `${preview.slice(0, 119)}…` : preview || "(no text)"}`),
+    h("p", "dialog-hint forward-preview", preview),
     pickedRow,
     toRow,
     list,
@@ -249,12 +256,13 @@ function openForward(message: Message, file?: FileRef): void {
     if (!current) return;
     current.picked = isPicked(choice) ? current.picked.filter((c) => c.to !== choice.to) : [...current.picked, choice];
   };
-  /** Who it goes to: the picked ones; with none picked, the highlighted one, as before. */
+  /** A file never goes to a highlighted destination until it is explicitly picked. */
   const targets = (): Choice[] => {
     if (!current) return [];
     const highlighted = current.shown[current.index];
-    return current.picked.length > 0 ? [...current.picked] : highlighted ? [highlighted] : [];
+    return current.picked.length > 0 ? current.picked : !file && highlighted ? [highlighted] : [];
   };
+  let forwarding = false;
   const draw = (): void => {
     if (!current) return;
     const { shown, index, picked } = current;
@@ -285,6 +293,7 @@ function openForward(message: Message, file?: FileRef): void {
     );
     pickedRow.hidden = picked.length === 0;
     send.textContent = `${file ? "Send" : "Forward"}${picked.length > 1 ? ` to ${picked.length}` : ""}`;
+    send.disabled = forwarding || (!!file && picked.length === 0);
     if (shown.length === 0) {
       list.replaceChildren(h("li", "forward-empty", "Nobody and nothing by that name."));
       search.removeAttribute("aria-activedescendant");
@@ -312,7 +321,6 @@ function openForward(message: Message, file?: FileRef): void {
 
   // One forward at a time: Enter in the search or the note while one is on its way must not send it again
   // (codex-ui #12869: a disabled button did not stop the keys).
-  let forwarding = false;
   const forward = async (): Promise<void> => {
     if (forwarding || !current) return;
     const going = targets();
@@ -368,10 +376,9 @@ function openForward(message: Message, file?: FileRef): void {
     } catch (err) {
       error.textContent = `${done.length > 0 ? `Sent to ${done.join(", ")}; ` : ""}${errorText(err)}`;
       error.hidden = false;
-      send.disabled = false;
-      draw();
     } finally {
       forwarding = false;
+      if (dialog.open) draw();
     }
   };
 
@@ -451,12 +458,12 @@ export function forwardButton(message: Message): HTMLButtonElement {
 }
 
 /** Beside one attachment: send just that file to a person, an agent or a conversation (Ümit #20484). */
-export function sendFileButton(file: FileRef, message: Message): HTMLButtonElement {
-  const button = h("button", "file-send-btn");
-  setIcon(button, "forward");
+export function sendFileButton(file: FileRef, message: ForwardSource, label?: string): HTMLButtonElement {
+  const button = h("button", label ? "msg-action-btn doc-tool doc-send-in-hub" : "file-send-btn");
+  setIcon(button, "forward", label);
   button.type = "button";
-  button.title = `Send ${file.name} on its own to a person, an agent or a conversation`;
-  button.setAttribute("aria-label", `Send ${file.name}`);
+  button.title = `Send ${file.name} on its own to a person, an agent or a conversation in Agent Hub`;
+  if (!label) button.setAttribute("aria-label", `Send ${file.name}`);
   button.addEventListener("click", (event) => {
     event.stopPropagation();
     openForward(message, file);

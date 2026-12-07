@@ -32,8 +32,8 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
   const note = h("span", "dictate-note");
   note.setAttribute("role", "status");
   // While recording, a bar under the box as in the message box (Ümit #21675): the red dot and how long so far, ⏸/▶ to
-  // pause, 🗑 to throw it away, ➤ to write it into the box (Ümit #21964: a second tap on the microphone was not
-  // obvious; the recording stayed red). The microphone again does the same as ➤.
+  // pause, 🗑 to throw it away, and ✓ to finish writing into the box without sending. Tapping 🎤 again also finishes.
+  // The form's own Send or Post button can stop and submit once the final words arrive.
   const bar = h("span", "dictate-bar");
   bar.hidden = true;
   const dot = h("span", "dictate-dot", "●");
@@ -47,8 +47,8 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
   trash.setAttribute("aria-label", trash.title);
   const done = h("button", "dictate-ctl dictate-done");
   done.type = "button";
-  setIcon(done, "send");
-  done.title = "Done: write it into the box";
+  setIcon(done, "check");
+  done.title = "Finish dictating without sending";
   done.setAttribute("aria-label", done.title);
   bar.append(dot, time, pause, trash, done);
   wrap.append(field, button, bar, note);

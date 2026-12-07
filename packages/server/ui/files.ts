@@ -4,6 +4,7 @@
 // published by name. The header's Files (the paperclip beside ⚙; Ümit #25012) opens Shared directly.
 import { formatBytes, type FileRef, type Message, type SharedFile, type SharedFileEntry, type SharedFilesResponse } from "@agent-bus/protocol";
 import { api, fileUrl, postJson } from "./api";
+import { sendFileButton } from "./forward";
 import { dayKey, dayLabel, errorText, fullFormat, timeFormat } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
@@ -116,6 +117,7 @@ function shareButton(file: FileRef, url: string): HTMLButtonElement | undefined 
   const probe = new File([], file.name, { type: file.mimeType });
   if (typeof navigator.share !== "function" || !navigator.canShare?.({ files: [probe] })) return undefined;
   const button = toolButton("share", "Share the file with another app");
+  setIcon(button, "share", "Share to another app");
   button.disabled = true;
   let shared: File | undefined;
   void fetch(url)
@@ -161,23 +163,21 @@ table{border-collapse:collapse}th,td{border:1px solid #bbb;padding:4px 8px;verti
 
 /**
  * A view of `file`: a head over its content, loaded now. The head is laid out like a message's buttons (Ümit #20803):
- * icons only, side by side (copy and read aloud once the text is in — Ümit #19494 — then `visible`, e.g. ↩), and ⋯,
- * which unfolds a column of the rest (share, download, PDF, the page's source); `close` adds ✕ at the end. Each view
- * loads into its own element, so one replaced before its file arrives is simply left behind.
+ * icons and short labels (copy and read aloud once the text is in — Ümit #19494 — then `visible`, e.g. ↩), and ⋯,
+ * which unfolds the other actions (share outside Hub, download, PDF, the page's source); `close` adds ✕ at the end.
+ * The content loads into its own element, so one replaced before its file arrives is left behind.
  */
 export function fileView(file: FileRef, visible: HTMLElement[], close?: () => void): HTMLElement {
   const sourceToggle = toolButton("code", "Show the page's source text");
   sourceToggle.hidden = true;
   const url = fileUrl(file.id);
   const download = h("a", "msg-action-btn doc-tool");
-  setIcon(download, "download");
+  setIcon(download, "download", "Download a copy");
   download.href = url;
   download.download = file.name;
-  // Never in place: in an iPhone Home Screen app that leaves the app for a preview with no way back (Ümit #20475).
-  download.target = "_blank";
-  download.rel = "noopener";
-  download.title = "Download the file";
-  download.setAttribute("aria-label", "Download the file");
+  // The same-origin response is an attachment; don't open a separate blank tab to download it (Ümit #26442).
+  download.title = "Download a copy to your device";
+  download.setAttribute("aria-label", "Download a copy");
   dragOut(download, file);
   const title = h("span", "doc-title", `${file.name} · ${formatBytes(file.size)}`);
   title.title = file.name;
@@ -196,7 +196,7 @@ export function fileView(file: FileRef, visible: HTMLElement[], close?: () => vo
   column.append(download, sourceToggle);
   const overflow = h("button", "msg-action-btn msg-overflow-btn doc-tool", "⋯");
   overflow.type = "button";
-  overflow.title = "More: share, download, PDF";
+  overflow.title = "More file actions";
   overflow.setAttribute("aria-label", "More buttons for the file");
   overflow.setAttribute("aria-expanded", "false");
   overflow.addEventListener("click", (event) => {
@@ -291,7 +291,7 @@ export function openFile(file: FileRef, message?: Message): void {
       if (PHONE.matches) closePane();
       startVoiceReply({ kind: "conversation", id: message.conversationId }, message, part);
     });
-    visible.push(reply, voice);
+    visible.push(reply, voice, sendFileButton(file, message, "Send in Hub"));
   }
   opened = {
     file,
@@ -566,7 +566,9 @@ registerExtension({
         source.type = "button";
         source.title = "Show the message that shared it";
         source.addEventListener("click", () => void hooks.showMessage(item.seq));
-        const view = fileView(item.file, [source, publishButton(item, conversationId)]);
+        const visible = [source, publishButton(item, conversationId)];
+        if (state.me) visible.splice(1, 0, sendFileButton(item.file, { seq: item.seq, conversationId }, "Send in Hub"));
+        const view = fileView(item.file, visible);
         const media = view.querySelector<HTMLMediaElement>("video, audio");
         // Its comments and a box for one (Ümit #25020), under the file; "at 0:03" plays the file shown above from there.
         const comments = h("ol", "pub-comments");

@@ -835,6 +835,13 @@ button:disabled {
   box-shadow: none;
 }
 
+.doc-tools .doc-send-in-hub,
+.doc-more-column > .msg-action-btn {
+  gap: 6px;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+
 /* The file's ⋯ (files.ts; Ümit #20803): as on a message, it unfolds a column of icons under it (share, download, PDF,
    source), over the file's text. */
 .doc-more {
@@ -884,12 +891,21 @@ button:disabled {
 /* On a phone the name takes its own row, so the icons do not cut it to a few letters. */
 @media (max-width: 640px) {
   .doc-head {
+    position: relative;
     flex-wrap: wrap;
     row-gap: 8px;
   }
 
   .doc-title {
     flex-basis: 100%;
+  }
+
+  .doc-more {
+    position: static;
+  }
+
+  .doc-more-column {
+    right: 8px;
   }
 
   .doc-tools .msg-action-btn {
@@ -6749,14 +6765,13 @@ ul.md-list ul.md-list { list-style: circle; }
  * the space between them. */
 .answer-toasts {
   position: fixed;
-  top: 150px;
-  right: 16px;
+  /* toast.ts keeps the stack in the visual viewport, including when the keyboard is up or the page is zoomed. */
   z-index: 60;
   display: flex;
   flex-direction: column;
   gap: 6px;
   width: min(380px, calc(100vw - 32px));
-  max-height: calc(100dvh - 310px);
+  overscroll-behavior: contain;
   overflow-y: auto;
   pointer-events: none;
 }
@@ -6918,7 +6933,7 @@ ul.md-list ul.md-list { list-style: circle; }
    (codex-ui #10866); a tap opens the message. Its buttons keep their own pointer, the reply box its text cursor. */
 .answer-toast {
   cursor: grab;
-  touch-action: none;
+  touch-action: pan-y;
   -webkit-user-select: none;
   user-select: none;
 }
@@ -6943,8 +6958,17 @@ ul.md-list ul.md-list { list-style: circle; }
   padding-left: 8px;
 }
 
+.answer-toasts .answer-toast-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: inherit;
+  border-radius: inherit;
+}
+
 .answer-toast-grip {
   flex: none;
+  touch-action: none;
   color: var(--muted);
   font-size: 16px;
   line-height: 1;
@@ -7011,7 +7035,7 @@ ul.md-list ul.md-list { list-style: circle; }
   -webkit-line-clamp: unset;
 }
 
-/* Too little room above the message box (the phone keyboard is up): who wrote where, one line, ✕ (toast.ts fit). */
+/* Very short viewport (e.g. the phone keyboard is up): who wrote where, one line, ✕ (toast.ts). */
 .answer-toasts-tight .answer-toast-row {
   display: none;
 }
@@ -7021,14 +7045,16 @@ ul.md-list ul.md-list { list-style: circle; }
   -webkit-line-clamp: 1;
 }
 
-/* Phones: across the screen just below the conversation's two-row header (it ends at ~101 px) and ending above the
- * message box (~210 px tall), so ←, the title, ⓘ and the pin stay free; ✕ stays 44×44. */
+/* Keep a compact preview on phones with More for the rest and room to reach the close control. */
 @media (max-width: 640px) {
   .answer-toasts {
-    top: 108px;
-    right: 8px;
-    width: calc(100vw - 16px);
-    max-height: calc(100dvh - 330px);
+    width: min(320px, calc(100vw - 16px));
+  }
+  .answer-toasts .answer-toast-text:not(.expanded) {
+    -webkit-line-clamp: 2;
+  }
+  .answer-toasts-tight .answer-toast-text:not(.expanded) {
+    -webkit-line-clamp: 1;
   }
 }
 

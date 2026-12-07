@@ -52,7 +52,10 @@ Built from the conversation's messages (`GET /api/conversations/:id/files`, read
 shows exactly what the reader may read; no new storage. Voice messages are left out (they are messages, not shared
 files). It updates when a file arrives. The selected file shows under the list: a click selects one, and
 while the list has the focus ↑ ↓ move to the previous or next file, Home and End to the first and last, and Enter goes
-into the file so the arrows scroll it; Tab reaches the file's Download and #n (its message). The open conversation's selection is kept while the pane is redrawn.
+into the file so the arrows scroll it. The open conversation's selection is kept while the pane is redrawn.
+For an opened file, **Send in Hub** sends just that file after you pick a person (a DM), agent or room and confirm.
+It works in **Published** too. In the file's ⋯, **Share to another app** opens the device's share sheet, while
+**Download a copy** saves the file; neither sends a Hub message.
 A file's name (in a message, in this list, or Download over the shown file) can be dragged out of the page to the
 desktop, a folder or another app, which gets the file itself (Chrome and Edge save it; others take its address).
 On a phone each file under a message has Share… beside ↩ 🎤 ↪: the phone's share sheet with the file (Save Video,
@@ -61,8 +64,9 @@ AirDrop, another app), or a download where the browser cannot share it (Ümit #2
 ### Comments on any file
 
 Every shared file can be commented on (Ümit #25020): under the selected file are its comments (who, when, the text)
-and a **Comment** box, the same as on a published version: Enter starts a new line, **Send** sends, 🎤 dictates, and
-for a video or audio file the checkbox "at 0:03" (ticked once the player was moved) ties the comment to that moment; a
+and a **Comment** box, the same as on a published version: Enter starts a new line, 🎤 dictates, ✓ stops to let you
+edit, and **Post comment** sends. If you press **Post comment** during dictation, it waits for the final words and
+posts once. For a video or audio file the checkbox "at 0:03" (ticked once the player was moved) ties the comment to that moment; a
 click on a comment's "at 0:03" plays the file shown above from there. A row with comments says how many. Anyone who
 may read the conversation comments; others get 403. Each comment is told in the conversation by @system as `file>
 @umit on clip.mp4 #12 (at 0:03): …`, which wakes the agent that shared the file; a person who shared it is neither
@@ -85,7 +89,7 @@ dictates; the names already published here are offered); publishing a file under
 conversation (any case) makes it that name's next version. A published file's row shows its name and version, e.g.
 "Helpers demo v2". The **Published** view lists only the published names, newest activity (publish or comment)
 first: each shows its latest version (videos and audio play there) with its comments and a **Comment** box (Enter
-starts a new line, **Send** sends, 🎤 dictates). For a video or audio file the box has a checkbox "at 0:39", ticked
+starts a new line, **Post comment** sends, 🎤 dictates). For a video or audio file the box has a checkbox "at 0:39", ticked
 once the player was moved, which ties the comment to that moment; a click on a comment's "at 0:39" plays that version
 from there, an earlier version in its own player. Under the latest version, "N comments on earlier versions" and "N
 earlier versions" unfold; earlier versions keep their comments and can be commented on. **Unpublish** takes one version

@@ -54,48 +54,28 @@ function savedPosition(): Position | undefined {
   return undefined;
 }
 
-/** Puts the banners at `position`, kept inside the screen and above the message box; undefined: the default place. */
+/** Fit even a moved or expanded stack inside the visual viewport, so ✕ remains reachable. */
 function place(position: Position | undefined): void {
   if (!box) return;
-  if (!position) {
-    box.style.left = box.style.top = box.style.right = box.style.maxHeight = "";
-    return fit();
-  }
-  // The visible part of the page: on phones the keyboard shrinks only the visual viewport (codex-ui #10841).
   const vv = window.visualViewport;
   const top = vv?.offsetTop ?? 0;
-  const bottom = vv ? vv.offsetTop + vv.height : innerHeight;
+  const height = vv?.height ?? innerHeight;
+  const bottom = top + height;
   const left = vv?.offsetLeft ?? 0;
-  const right = vv ? vv.offsetLeft + vv.width : innerWidth;
+  const right = left + (vv?.width ?? innerWidth);
   const composerTop = dom.composer.getBoundingClientRect().top || bottom;
-  // All the height between the top and the message box, not the default place's cap (codex-ui #10843: in landscape
-  // that left 80 px); longer text scrolls inside, so More, Reset position and ✕ stay reachable.
-  box.style.maxHeight = `${Math.max(80, Math.min(bottom, composerTop) - top - 16)}px`;
+  // If the keyboard leaves almost no room above the composer, at least the 44 px close control can still fit.
+  const limit = Math.max(Math.min(bottom, top + 60), Math.min(bottom, composerTop));
+  const phone = PHONE.matches;
+  const room = Math.max(0, Math.min(phone ? 260 : 420, limit - top - 16));
+  box.style.maxWidth = `${Math.max(0, right - left - 16)}px`;
+  box.style.maxHeight = `${room}px`;
+  box.classList.toggle("answer-toasts-tight", room < 140);
   const r = box.getBoundingClientRect();
   const maxX = Math.max(left + 8, right - r.width - 8);
-  const maxY = Math.max(top + 8, Math.min(bottom, composerTop) - r.height - 8);
-  box.style.left = `${Math.round(Math.min(Math.max(position.x, left + 8), maxX))}px`;
-  box.style.top = `${Math.round(Math.min(Math.max(position.y, top + 8), maxY))}px`;
-  box.style.right = "auto";
-  fit();
-}
-
-/**
- * With the phone keyboard up there is often no room for a whole banner above the message box: it was cut to a strip,
- * its text half shown and its buttons gone (Ümit #18110). Then the banners show only who wrote where, one line of the
- * text and ✕, whole; a tap still opens the message. They grow back when the room returns (keyboard closed).
- * "No room" is also the banner being cut by its own height limit: on an iPhone with the keyboard up the visible part
- * of the page and the page's own coordinates disagree, so the room measured above can say it fits while the limit
- * still cuts it in the middle of a line (Ümit #18836).
- */
-function fit(): void {
-  if (!box) return;
-  box.classList.remove("answer-toasts-tight");
-  const vv = window.visualViewport;
-  const bottom = vv ? vv.offsetTop + vv.height : innerHeight;
-  const composerTop = dom.composer.getBoundingClientRect().top || bottom;
-  const room = Math.min(bottom, composerTop) - box.getBoundingClientRect().top - 8;
-  if (box.scrollHeight > room || box.scrollHeight > box.clientHeight + 1) box.classList.add("answer-toasts-tight");
+  const maxY = Math.max(top + 8, limit - r.height - 8);
+  box.style.left = `${Math.round(Math.min(Math.max(position?.x ?? maxX, left + 8), maxX))}px`;
+  box.style.top = `${Math.round(Math.min(Math.max(position?.y ?? top + (phone ? 108 : 150), top + 8), maxY))}px`;
 }
 
 /**
@@ -191,7 +171,7 @@ export function showAnswer(message: Message, conversation: Conversation): void {
   };
   // The header row: a visible grip, who/where, and ✕ (codex-ui #10866: the grip says it moves).
   const head = h("div", "answer-toast-head");
-  toast.title = "Drag to move these notifications; click to open the message";
+  toast.title = "Drag the grip to move these notifications; tap to open the message";
   const where = `↩ @${message.from} in ${conversationTitle(conversation)}${count > 1 ? ` · ${count} new` : ""}`;
   head.append(h("span", "answer-toast-grip", "⠿"), h("span", "answer-toast-where", where));
   makeHandle(toast, activate);
@@ -213,6 +193,7 @@ export function showAnswer(message: Message, conversation: Conversation): void {
     event.stopPropagation();
     toast.remove();
   });
+  tapOnTouchEnd(dismiss);
   toast.append(head, open);
   box.append(toast);
   const row = h("div", "answer-toast-row");
