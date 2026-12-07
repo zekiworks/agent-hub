@@ -253,7 +253,7 @@ function conversationItem(conv: Conversation): HTMLLIElement {
     conv.kind === "all"
       ? `#all: delivered to every agent seen in the last ${RETIRED_AFTER_DAYS} days`
       : `${conversationTitle(conv)}\nMembers: ${nameList(members.map(participantDisplayName))}`;
-  button.addEventListener("click", () => navigate({ kind: "conversation", id: conv.id }));
+  button.addEventListener("click", () => navigate({ kind: "conversation", id: conv.id }, conv.kind !== "dm"));
   li.append(button);
   if (conv.kind === "project" || conv.kind === "group") li.append(entryMenuButton(conv));
   return li;

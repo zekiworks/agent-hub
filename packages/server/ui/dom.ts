@@ -198,6 +198,14 @@ export function scrollToBottom(): void {
 // where those left it, a couple of messages above the newest (Can #14268). A message jumped to stays centred.
 // Scroll events come only when scrollTop moves, so content growing under a still view does not end the following.
 let following = true;
+
+/** Deliberately leave an older message and follow the newest one. */
+export function jumpToLatest(): void {
+  held = undefined;
+  following = true;
+  scrollToBottom();
+}
+
 dom.messageScroll.addEventListener(
   "scroll",
   () => {

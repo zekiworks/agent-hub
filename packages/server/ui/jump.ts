@@ -1,5 +1,5 @@
 // "↓": back to the newest message, shown while the list is scrolled up (Ümit, 15 Nov: like ChatGPT).
-import { dom, scrollToBottom } from "./dom";
+import { dom, jumpToLatest } from "./dom";
 
 /** Shown once the newest message is this far below the visible part (px): a little scrolling keeps it away. */
 const SHOW_BELOW_PX = 300;
@@ -12,6 +12,6 @@ export function updateJump(): void {
 
 dom.messageScroll.addEventListener("scroll", updateJump, { passive: true });
 dom.jumpBtn.addEventListener("click", () => {
-  scrollToBottom();
+  jumpToLatest();
   updateJump();
 });

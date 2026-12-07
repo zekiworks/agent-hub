@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Picking a room from Conversations or its parent room opens at the newest message, even if you last read farther up.
+  Returning from a thread still takes you back to where you were reading.
 - **Agents not seen for 3 days are retired:** they no longer get @all or any other message (nothing is held for
   them), and the website hides them from the agents list, the @ autocomplete, Forward, member pickers and rooms'
   members lines; with offline agents shown, a folded "▸ Not seen for 3 days" lists them. Nothing is deleted: once one

@@ -5,7 +5,7 @@ import { reportProblem, reportStartRetries, startCrashLog } from "./crashlog";
 import { bookmarksChanged } from "./bookmarks";
 import { tabsChanged } from "./tabs";
 import { hideError, moveStaged, resetComposerHeight, setReplyTo, showError, updateComposerState } from "./composer";
-import { dom, nearBottom, PHONE, scrollToBottom } from "./dom";
+import { dom, jumpToLatest, nearBottom, PHONE, scrollToBottom } from "./dom";
 import { rememberAddress, restoreAddress, takeDraftLink } from "./compose";
 import { loadDraft } from "./drafts";
 import { errorText } from "./format";
@@ -19,7 +19,7 @@ import { closeMention, updateMention } from "./mentions";
 import { setDetails, setPhoneList, wasOnPhoneList } from "./phones";
 import { askProfile } from "./profile";
 import { applyReceipt, pulseUnread, renderAll, renderMessages, showEmpty, updateSeenLine } from "./render";
-import { navigate, parseHash, parseThread, threadHash, viewHash } from "./routing";
+import { navigate, parseHash, parseThread, takeLatestEntry, threadHash, viewHash } from "./routing";
 import { threadsOf, threadsOn } from "./threads";
 import "./commands";
 import "./send";
@@ -71,6 +71,7 @@ const readingAt = new Map<string, number>();
 const placeKey = (view: View, thread: number | undefined): string => `${viewHash(view)}${thread === undefined ? "" : `/t/${thread}`}`;
 
 function applyView(view: View): void {
+  const latest = takeLatestEntry();
   const resolved = resolveView(view);
   if (resolved !== view) {
     history.replaceState(null, "", viewHash(resolved));
@@ -108,8 +109,11 @@ function applyView(view: View): void {
   // "/", so every reopen showed #all).
   if (state.me && resolved.kind === "conversation") localStorage.setItem(`${LAST_PLACE_KEY}.${state.me}`, location.hash || viewHash(resolved));
   renderAll();
-  if (changed) {
-    loadDraft();
+  if (changed) loadDraft();
+  if (latest) {
+    readingAt.delete(placeKey(resolved, thread));
+    jumpToLatest();
+  } else if (changed) {
     const at = resolved.kind === "conversation" && state.caches.has(resolved.id) ? readingAt.get(placeKey(resolved, thread)) : undefined;
     if (at === undefined) scrollToBottom();
     else dom.messageScroll.scrollTop = at;

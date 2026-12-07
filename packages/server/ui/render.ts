@@ -157,7 +157,7 @@ function renderSubgroups(conv: Conversation): void {
       const li = h("li");
       const link = h("button", "link-btn subgroup-link", conversationTitle(child));
       link.type = "button";
-      link.addEventListener("click", () => navigate({ kind: "conversation", id: child.id }));
+      link.addEventListener("click", () => navigate({ kind: "conversation", id: child.id }, true));
       // A group DM's title already names its members.
       const description =
         child.kind === "project" ? (child.topic ?? `${child.visibility ?? "open"} ${child.room ? "room" : "project"}`) : `group DM · ${child.members.length} members`;
