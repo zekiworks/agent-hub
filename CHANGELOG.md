@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Videos in Files and Published also load only on **Play video** or a comment timestamp. **Share to another app**
+  downloads only the chosen file, not every file on the page.
 - Chat videos load only when you press **Play video**; opening or scrolling a conversation does not start them.
 - **Send in Hub** on an open file, including in Published, sends just that file after you choose a person, agent or
   room. **Share to another app** and **Download a copy** are separate. **Post comment** waits for dictation to finish.

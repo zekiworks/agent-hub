@@ -5,6 +5,7 @@
 // that mark plays that version from there, an earlier version's own player too (Codex #24647).
 import { formatClock, type FileComment, type PublishedFilesResponse, type PublishedName, type PublishedVersion, type SharedFile } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
+import { openVideo } from "./deferred-video";
 import { dictated } from "./dictate";
 import { errorText, fullFormat, relativeTime } from "./format";
 import { fileView } from "./files";
@@ -194,12 +195,11 @@ export function commentItem(comment: FileComment, play: ((ms: number) => void) |
 
 /** Plays `media` from `ms`, brought into view (a comment's "at 0:39"). */
 export function playFrom(media: HTMLMediaElement, ms: number): void {
-  const go = () => {
-    media.currentTime = ms / 1000;
-    void media.play().catch(() => undefined);
-  };
-  if (media.readyState >= 1) go();
-  else media.addEventListener("loadedmetadata", go, { once: true });
+  openVideo(media);
+  const seek = () => { media.currentTime = ms / 1000; };
+  if (media.readyState >= 1) seek();
+  else media.addEventListener("loadedmetadata", seek, { once: true });
+  void media.play().catch(() => undefined);
   media.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 

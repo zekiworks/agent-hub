@@ -6675,8 +6675,8 @@ ul.md-list ul.md-list { list-style: circle; }
   height: 40px;
 }
 
-/* A video attachment plays in its message (attachments.ts; Ümit #20475), its file row below for downloading. */
-.msg-video-play {
+/* Play is a single tap in chat and Files, with no video requests before that tap. */
+.video-play {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -6684,6 +6684,7 @@ ul.md-list ul.md-list { list-style: circle; }
   margin-bottom: 4px;
 }
 
+/* A video attachment plays in its message, with its file row below for downloading. */
 .msg-video-player {
   display: block;
   width: min(480px, 100%);

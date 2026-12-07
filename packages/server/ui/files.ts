@@ -4,6 +4,8 @@
 // published by name. The header's Files (the paperclip beside ⚙; Ümit #25012) opens Shared directly.
 import { formatBytes, type FileRef, type Message, type SharedFile, type SharedFileEntry, type SharedFilesResponse } from "@agent-bus/protocol";
 import { api, fileUrl, postJson } from "./api";
+import { deferredVideo } from "./deferred-video";
+import { shareFileButton } from "./file-share";
 import { sendFileButton } from "./forward";
 import { dayKey, dayLabel, errorText, fullFormat, timeFormat } from "./format";
 import { hooks } from "./hooks";
@@ -107,37 +109,6 @@ function copyButton(text: string): HTMLButtonElement {
   return button;
 }
 
-/**
- * Share: the device's own share sheet (iPhone, Android, Safari and Edge on desktops), with the file itself, so it
- * goes to Mail, Messages, Files or another app (Ümit #19492). Never its link: that carries the person's file key.
- * Shown only where the browser can share a file of this kind; Download stays for everything else. The file is fetched
- * when the view opens: Safari opens the sheet only straight from the tap, not after waiting for a download.
- */
-function shareButton(file: FileRef, url: string): HTMLButtonElement | undefined {
-  const probe = new File([], file.name, { type: file.mimeType });
-  if (typeof navigator.share !== "function" || !navigator.canShare?.({ files: [probe] })) return undefined;
-  const button = toolButton("share", "Share the file with another app");
-  setIcon(button, "share", "Share to another app");
-  button.disabled = true;
-  let shared: File | undefined;
-  void fetch(url)
-    .then(async (res) => {
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      shared = new File([await res.blob()], file.name, { type: file.mimeType });
-      button.disabled = false;
-    })
-    .catch(() => {
-      button.title = "Could not load the file to share it; use Download";
-    });
-  button.addEventListener("click", () => {
-    if (!shared) return;
-    navigator.share({ files: [shared], title: file.name }).catch((error: unknown) => {
-      // Closing the share sheet is not an error.
-      if (!(error instanceof DOMException && error.name === "AbortError")) alert(`Could not share ${file.name}: ${errorText(error)}`);
-    });
-  });
-  return button;
-}
 
 /**
  * PDF (Ümit #20484, #20774): the file as shown here, Markdown rendered, on a printable page of its own that opens the
@@ -191,7 +162,7 @@ export function fileView(file: FileRef, visible: HTMLElement[], close?: () => vo
   // ⋯ and its column, as on a message (render.ts): Share (it fetches the file itself), Download, then PDF or Source.
   const more = h("span", "doc-more");
   const column = h("span", "doc-more-column");
-  const share = shareButton(file, url);
+  const share = shareFileButton(file, url, "viewer");
   if (share) column.append(share);
   column.append(download, sourceToggle);
   const overflow = h("button", "msg-action-btn msg-overflow-btn doc-tool", "⋯");
@@ -220,15 +191,9 @@ export function fileView(file: FileRef, visible: HTMLElement[], close?: () => vo
   element.append(head, content);
 
   const kind = viewKind(file);
-  // A video streams (the Hub answers range requests), so its size does not matter.
+  // A video streams using range requests, starting only when played (Can #26475).
   if (kind === "video") {
-    const video = h("video", "doc-video");
-    video.controls = true;
-    video.playsInline = true;
-    video.preload = "metadata";
-    video.src = url;
-    video.title = file.name;
-    content.append(video);
+    content.append(...deferredVideo(file.name, url, "doc-video"));
     return element;
   }
   // Audio plays here too (published recordings, with comments "at 0:39"; Can #24644).

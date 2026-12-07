@@ -2,10 +2,11 @@
 import { formatBytes, type FileRef, type Message } from "@agent-bus/protocol";
 import { fileUrl } from "./api";
 import { FILE_PART, setReplyTo } from "./composer";
+import { deferredVideo } from "./deferred-video";
 import { dom, PHONE } from "./dom";
+import { shareFileButton } from "./file-share";
 import { h } from "./html";
 import { dragOut, openFile, viewKind } from "./files";
-import { errorText } from "./format";
 import { sendFileButton } from "./forward";
 import { setIcon, type IconName } from "./icons";
 import { startVoiceReply } from "./voice";
@@ -43,58 +44,6 @@ function fileReplyButtons(file: FileRef, message: Message, readable: boolean): H
   ];
 }
 
-/** Opens `url` as a download of `name` (never in place: a Home Screen app is not left; Ümit #20475). */
-function download(url: string, name: string): void {
-  const a = h("a");
-  a.href = url;
-  a.download = name;
-  a.target = "_blank";
-  a.rel = "noopener";
-  a.click();
-}
-
-/**
- * Share… on a file's row (Ümit #25022): the phone's share sheet with the file itself (iOS: Save Video, AirDrop, another
- * app). The file is fetched on the first tap; when that took longer than the browser lets a tap open the sheet, the
- * button says so and the next tap shares at once. Where the browser cannot share such a file, it downloads it. Only
- * where there is a share sheet or a phone: a computer without one has the download link already.
- */
-function shareFileButton(file: FileRef, url: string): HTMLButtonElement | undefined {
-  if (typeof navigator.share !== "function" && !PHONE.matches) return undefined;
-  let ready: File | undefined;
-  const share = async (shared: File) => {
-    try {
-      await navigator.share({ files: [shared], title: file.name });
-      ready = undefined;
-      button.title = `Share ${file.name} with another app`;
-    } catch (error) {
-      // Closing the sheet is not an error; a tap that waited for the download may no longer open it: the next one does.
-      if (error instanceof DOMException && error.name === "AbortError") return;
-      if (error instanceof DOMException && error.name === "NotAllowedError") {
-        button.title = `${file.name} is ready: tap Share again`;
-        button.classList.add("file-share-ready");
-        return;
-      }
-      alert(`Could not share ${file.name}: ${errorText(error)}`);
-    }
-  };
-  const button = fileButton("share", `Share ${file.name} with another app`, `Share ${file.name}`, () => {
-    const probe = new File([], file.name, { type: file.mimeType });
-    if (typeof navigator.share !== "function" || !navigator.canShare?.({ files: [probe] })) return download(url, file.name);
-    button.classList.remove("file-share-ready");
-    if (ready) return void share(ready);
-    button.disabled = true;
-    void fetch(url)
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        ready = new File([await res.blob()], file.name, { type: file.mimeType });
-        await share(ready);
-      })
-      .catch((error: unknown) => alert(`Could not get ${file.name} to share it: ${errorText(error)}`))
-      .finally(() => (button.disabled = false));
-  });
-  return button;
-}
 
 /** One attachment; with `message`, its row also offers to send this file on its own (Ümit #20484). */
 export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
@@ -139,28 +88,12 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
   dragOut(link, file);
   row.append(link, h("span", "file-size", formatBytes(file.size)));
   if (message) row.append(...fileReplyButtons(file, message, readable), sendFileButton(file, message));
-  const share = shareFileButton(file, url);
+  const share = shareFileButton(file, url, "row");
   if (share) row.append(share);
   // Only Play opens a player: browsers otherwise fetch metadata for many videos at once (Can #26454).
   if (file.mimeType.startsWith("video/")) {
     li.classList.add("msg-video");
-    const play = h("button", "btn msg-video-play");
-    play.type = "button";
-    setIcon(play, "play", "Play video");
-    play.setAttribute("aria-label", `Play video: ${file.name}`);
-    play.addEventListener("click", (event) => {
-      event.stopPropagation();
-      const video = h("video", "msg-video-player");
-      video.controls = true;
-      video.playsInline = true;
-      video.title = file.name;
-      video.src = url;
-      const focused = document.activeElement === play;
-      play.replaceWith(video);
-      if (focused) video.focus({ preventScroll: true });
-      void video.play().catch(() => undefined);
-    });
-    li.append(play);
+    li.append(...deferredVideo(file.name, url, "msg-video-player"));
   }
   if (file.mimeType.startsWith("image/")) {
     li.classList.add("msg-image");

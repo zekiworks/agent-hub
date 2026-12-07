@@ -55,7 +55,9 @@ while the list has the focus ↑ ↓ move to the previous or next file, Home and
 into the file so the arrows scroll it. The open conversation's selection is kept while the pane is redrawn.
 For an opened file, **Send in Hub** sends just that file after you pick a person (a DM), agent or room and confirm.
 It works in **Published** too. In the file's ⋯, **Share to another app** opens the device's share sheet, while
-**Download a copy** saves the file; neither sends a Hub message.
+**Download a copy** saves the file; neither sends a Hub message. Share fetches only the file you choose. If your device
+shows **Ready — tap Share again**, tap it once more to open the share sheet.
+Videos in Files and Published load only when you press **Play video** or jump to a timestamp in a comment.
 A file's name (in a message, in this list, or Download over the shown file) can be dragged out of the page to the
 desktop, a folder or another app, which gets the file itself (Chrome and Edge save it; others take its address).
 On a phone each file under a message has Share… beside ↩ 🎤 ↪: the phone's share sheet with the file (Save Video,
