@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Copy the text** is available as soon as a Markdown or text file opens, even while it loads.
 - Type `#` in the message box to pick a room by address or title. With Threads on, clicking `#all` opens **New thread**; ⋯ still opens the menu.
 - Videos in Files and Published also load only on **Play video** or a comment timestamp. **Share to another app**
   downloads only the chosen file, not every file on the page.

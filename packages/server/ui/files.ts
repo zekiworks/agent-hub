@@ -94,17 +94,53 @@ function toolButton(name: IconName, title: string): HTMLButtonElement {
   return button;
 }
 
-/** Copies the file's text; ✓ (or ✕ when the browser refused) for a moment. */
-function copyButton(text: string): HTMLButtonElement {
-  const button = toolButton("copy", "Copy the text");
+/** Copy is available while the viewer loads; the click starts the clipboard write before Safari loses the gesture. */
+function copyButton(text: Promise<string>): HTMLButtonElement {
+  const label = "Copy the text";
+  const button = toolButton("copy", label);
+  button.classList.add("doc-copy");
+  const show = (icon: IconName, title: string, visible?: string): void => {
+    setIcon(button, icon, visible);
+    button.title = title;
+    button.setAttribute("aria-label", title);
+  };
+  let ready: string | undefined;
+  let reset: ReturnType<typeof setTimeout> | undefined;
+  let copying = false;
+  void text.then((value) => { ready = value; }, () => {
+    button.disabled = true;
+    show("x", "The file did not load, so there is no text to copy");
+  });
   button.addEventListener("click", async () => {
-    const copied = await copyText(text);
-    setIcon(button, copied ? "check" : "x");
-    button.title = copied ? "Copied" : "Not copied: select the text and copy it";
-    setTimeout(() => {
-      setIcon(button, "copy");
-      button.title = "Copy the text";
-    }, 1500);
+    if (copying) return;
+    copying = true;
+    clearTimeout(reset);
+    const value = ready;
+    let copied = false;
+    if (value === undefined) {
+      show("copy", "Copying the text when the file loads", "Copying…");
+      let write: Promise<boolean> | undefined;
+      if (navigator.clipboard?.write && typeof ClipboardItem === "function") {
+        const data = text.then((value) => new Blob([value], { type: "text/plain" }));
+        // A browser rejecting the clipboard request early may never consume the file promise.
+        void data.catch(() => undefined);
+        try {
+          write = navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]).then(() => true, () => false);
+        } catch {
+          // Some browsers don't accept a promise inside a clipboard item; use the next click after loading.
+        }
+      }
+      await text.catch(() => undefined);
+      if (write) copied = await write;
+    } else copied = await copyText(value);
+    copying = false;
+    if (button.disabled) return;
+    if (value === undefined && !copied) {
+      show("copy", "File ready: tap Copy again", "Copy now");
+      return;
+    }
+    show(copied ? "check" : "x", copied ? "Copied" : "Not copied: select the text and copy it");
+    reset = setTimeout(() => show("copy", label), 1500);
   });
   return button;
 }
@@ -133,8 +169,8 @@ table{border-collapse:collapse}th,td{border:1px solid #bbb;padding:4px 8px;verti
 }
 
 /**
- * A view of `file`: a head over its content, loaded now. The head is laid out like a message's buttons (Ümit #20803):
- * icons and short labels (copy and read aloud once the text is in — Ümit #19494 — then `visible`, e.g. ↩), and ⋯,
+ * A view of `file`: a head over its content, loaded now. The head has Copy for text before it loads, Read aloud when
+ * it arrives (Ümit #19494, #26705), then the `visible` actions, e.g. ↩, and ⋯,
  * which unfolds the other actions (share outside Hub, download, PDF, the page's source); `close` adds ✕ at the end.
  * The content loads into its own element, so one replaced before its file arrives is left behind.
  */
@@ -218,22 +254,25 @@ export function fileView(file: FileRef, visible: HTMLElement[], close?: () => vo
     return element;
   }
   content.append(h("p", "doc-note", "Loading…"));
-  void (async () => {
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const text = await res.text();
-      content.replaceChildren(
-        ...(kind === "markdown" ? renderMarkdown(text, mentionNodes) : kind === "html" ? htmlView(text, sourceToggle) : [h("pre", "doc-text", text)])
-      );
-      // An HTML page's words are inside its sandboxed frame: copy gives its source, and it is not read aloud.
-      tools.prepend(copyButton(text), ...(kind === "html" ? [] : [speakFileButton(file.id, file.name, content, text)]));
-      if (kind !== "html") download.after(pdfButton(file, content));
-      content.scrollTop = 0;
-    } catch (error) {
-      content.replaceChildren(h("p", "doc-note", `Could not load ${file.name}: ${errorText(error)}`));
+  const loadText = fetch(url).then((res) => {
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.text();
+  });
+  const copy = copyButton(loadText);
+  tools.prepend(copy);
+  void loadText.then((text) => {
+    content.replaceChildren(
+      ...(kind === "markdown" ? renderMarkdown(text, mentionNodes) : kind === "html" ? htmlView(text, sourceToggle) : [h("pre", "doc-text", text)])
+    );
+    // An HTML page's words are inside its sandboxed frame: copy gives its source, and it is not read aloud.
+    if (kind !== "html") {
+      copy.after(speakFileButton(file.id, file.name, content, text));
+      download.after(pdfButton(file, content));
     }
-  })();
+    content.scrollTop = 0;
+  }).catch((error) => {
+    content.replaceChildren(h("p", "doc-note", `Could not load ${file.name}: ${errorText(error)}`));
+  });
   return element;
 }
 

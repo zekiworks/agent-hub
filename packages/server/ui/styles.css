@@ -836,6 +836,7 @@ button:disabled {
 }
 
 .doc-tools .doc-send-in-hub,
+.doc-tools .doc-copy:has(.icon-label),
 .doc-more-column > .msg-action-btn {
   gap: 6px;
   padding-inline: 8px;

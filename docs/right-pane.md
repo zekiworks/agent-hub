@@ -57,6 +57,8 @@ For an opened file, **Send in Hub** sends just that file after you pick a person
 It works in **Published** too. In the file's ⋯, **Share to another app** opens the device's share sheet, while
 **Download a copy** saves the file; neither sends a Hub message. Share fetches only the file you choose. If your device
 shows **Ready — tap Share again**, tap it once more to open the share sheet.
+On a text or Markdown file, you can press **Copy the text** while the file is loading. If your browser needs a
+second tap, the button changes to **Copy now** when the text is ready.
 Videos in Files and Published load only when you press **Play video** or jump to a timestamp in a comment.
 A file's name (in a message, in this list, or Download over the shown file) can be dragged out of the page to the
 desktop, a folder or another app, which gets the file itself (Chrome and Edge save it; others take its address).
