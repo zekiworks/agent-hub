@@ -81,10 +81,9 @@ export function renderHeader(): void {
   // The title in the text colour (#10099): a project's colour is its band in the list and the Workspace's shared tint.
   setTitleBase(`${title} · ${BRAND}`);
   setNameMenu("tab");
-  // ⚙ beside the name: a room's, project's or group's settings (Ümit #12288), not behind the name's menu. The name
-  // starts a new thread there when threads are on (Ümit #20766, #20770; convmenu.ts).
+  // ⚙ opens room, project and group settings. With threads on, the name starts a new thread outside DMs.
   dom.convSettingsBtn.hidden = conv.kind !== "group" && conv.kind !== "project";
-  if (!dom.convSettingsBtn.hidden && threadsOn()) {
+  if (conv.kind !== "dm" && threadsOn()) {
     dom.convMenuBtn.setAttribute("aria-haspopup", "dialog");
     dom.convMenuBtn.setAttribute("aria-label", `${dom.convTitle.textContent}: start a new thread`);
   }
@@ -124,7 +123,7 @@ export function renderHeader(): void {
 /**
  * The conversation's menu: ⋯ right of 🔍 (Can #20107), on every conversation but a draft: its tab (Can #11480), and
  * more for rooms, projects and groups (`what` says what). The name opens it where it starts no new thread
- * (DMs, #all, threads off; Ümit #20766); a draft's name is plain text, and on a phone a tap unfolds a long one (phones.ts).
+ * (DMs or threads off); a draft's name is plain text, and on a phone a tap unfolds a long one (phones.ts).
  */
 function setNameMenu(what: string | undefined): void {
   dom.convMenuBtn.classList.toggle("no-menu", !what);

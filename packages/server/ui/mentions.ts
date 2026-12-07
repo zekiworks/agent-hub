@@ -1,4 +1,5 @@
-// The @ autocomplete of the message box.
+// Person and room completion in the message box.
+import { ALL_CONVERSATION_ID } from "@agent-bus/protocol";
 import { autosize, updateComposerState } from "./composer";
 import { dom } from "./dom";
 import { saveDraft } from "./drafts";
@@ -26,6 +27,23 @@ export function mentionCandidates(): MentionCandidate[] {
   return out;
 }
 
+const matchKey = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+function roomCandidates(prefix: string): MentionCandidate[] {
+  const out: MentionCandidate[] = [];
+  // A numeric # reference is a message number, not a room.
+  if (/^\d+$/.test(prefix)) return out;
+  if ("all".startsWith(prefix) && state.conversations.has(ALL_CONVERSATION_ID)) out.push({ id: "all", label: "#all", hint: "everyone’s room" });
+  const key = matchKey(prefix);
+  for (const room of state.conversations.values()) {
+    if (room.kind !== "project" || !room.room || !room.name) continue;
+    if (!room.name.startsWith(prefix) && !(key && room.title && matchKey(room.title).startsWith(key))) continue;
+    out.push({ id: room.name, label: `#${room.name}`, hint: room.title || "room" });
+    if (out.length === MAX_MENTIONS) break;
+  }
+  return out;
+}
+
 export function updateMention(): void {
   const caret = dom.input.selectionStart;
   if (caret === null || caret !== dom.input.selectionEnd) {
@@ -33,23 +51,25 @@ export function updateMention(): void {
     return;
   }
   const before = dom.input.value.slice(0, caret);
-  const match = /(^|[\s({,])@([a-z0-9_-]*(?:@[a-z0-9_-]*)?)$/i.exec(before);
+  const match = /(?:^|[\s({,])(?:@([a-z0-9_-]*(?:@[a-z0-9_-]*)?)|#([a-z0-9_-]*))$/i.exec(before);
   if (!match) {
     closeMention();
     return;
   }
-  const prefix = (match[2] ?? "").toLowerCase();
-  const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const items = mentionCandidates()
-    .filter((c) => c.id.startsWith(prefix) || (c.name !== undefined && key(prefix) !== "" && key(c.name).startsWith(key(prefix))))
-    .slice(0, MAX_MENTIONS);
+  const prefix = (match[1] ?? match[2] ?? "").toLowerCase();
+  const key = matchKey(prefix);
+  const items = match[2] !== undefined
+    ? roomCandidates(prefix)
+    : mentionCandidates()
+        .filter((c) => c.id.startsWith(prefix) || (key !== "" && c.name !== undefined && matchKey(c.name).startsWith(key)))
+        .slice(0, MAX_MENTIONS);
   if (items.length === 0) {
     closeMention();
     return;
   }
   const start = caret - prefix.length - 1;
-  const previousId = state.mention.open ? state.mention.items[state.mention.index]?.id : undefined;
-  const keep = previousId ? items.findIndex((c) => c.id === previousId) : -1;
+  const previous = state.mention.open ? state.mention.items[state.mention.index]?.label : undefined;
+  const keep = previous ? items.findIndex((c) => c.label === previous) : -1;
   state.mention = { open: true, start, items, index: keep >= 0 ? keep : 0 };
   renderMention();
 }
@@ -83,7 +103,7 @@ export function closeMention(): void {
 function insertMention(item: MentionCandidate): void {
   const caret = dom.input.selectionStart ?? dom.input.value.length;
   const value = dom.input.value;
-  const insert = `@${item.id} `;
+  const insert = `${item.label} `;
   dom.input.value = value.slice(0, state.mention.start) + insert + value.slice(caret);
   const pos = state.mention.start + insert.length;
   dom.input.setSelectionRange(pos, pos);

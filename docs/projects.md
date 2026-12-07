@@ -121,7 +121,8 @@ A room is a project addressed only as `#name`: the way sub-work is made, optiona
   the ⋯ menu (`POST …/remove {from, id}`); people leave by themselves. The agent stops getting its messages.
 - **Parents:** projects only, one level; a room is never a parent. A project's Sub-groups panel lists its rooms; the
   sidebar lists your rooms with your projects.
-- **In text:** `#name` links to the room when it exists; other `#words` stay plain.
+- **In text:** type `#` in the message box to choose a room by address or title. It inserts the room's `#address`,
+  which becomes a link, not an agent mention. Numeric `#123` is still a message reference; other `#words` stay plain.
 - **Sidebar:** a Rooms section under Agents and People: your pinned rooms, `#all` (everyone's room; `#all`
   is another way to write `@all`), then your other rooms. Every project, room and group entry has a ⋯ menu with Pin
   (first in its section, kept per person) and, for members, Archive.
@@ -134,9 +135,9 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   loaded (a reply to an older message is its own start). It folds only once a person has replied in it or titled it
   (the decision is the person's): an agent answering stays in the room; a person's reply to it, or a title from a
   person, moves the whole chain into its own thread.
-- **Starting one:** "New thread…" in the conversation's menu (⋯) asks, with threads on, for a title and a first
-  message, sends the message, titles it, and opens the thread; its bar in the room reads "↳ Title · no replies yet"
-  until someone answers. "Where" at the top of that window picks the place: "A new thread in #room" (the default),
+- **Starting one:** with threads on, click the conversation name in a room (including `#all`), project or group, or
+  choose "New thread…" in ⋯. Give it a title and optionally a first message. It opens at once; its bar in the room reads
+  "↳ Title · no replies yet" until someone answers. "Where" at the top picks the place: "A new thread in #room" (the default),
   "A sub-thread of:" one of the room's titled threads (chosen in a list, newest first, with a search box; the first
   message answers that thread's newest message and starts a sub-thread there), or, in a root project only, "A
   sub-group: a new room in @@project" (a name and members; the room is made private under the project).
