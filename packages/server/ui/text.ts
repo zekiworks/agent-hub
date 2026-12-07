@@ -5,6 +5,7 @@ import { dom, holdInView, showInView } from "./dom";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { icon, setIcon } from "./icons";
+import { navigate, viewHash } from "./routing";
 import { conversationTitle, state } from "./state";
 import { noteAttention } from "./attention";
 
@@ -72,7 +73,13 @@ function namedConversation(name: string, room: boolean): Conversation | undefine
 export function conversationLink(conv: Conversation): HTMLAnchorElement {
   const label = conv.kind === "all" ? "#all" : conv.room ? `#${conv.name}` : `@@${conv.name}`;
   const a = h("a", "msg-ref", label);
-  a.href = `#/c/${encodeURIComponent(conv.id)}`;
+  const view = { kind: "conversation" as const, id: conv.id };
+  a.href = viewHash(view);
+  a.addEventListener("click", (event) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(view);
+  });
   a.title =
     conv.kind === "all"
       ? "Everyone's room"

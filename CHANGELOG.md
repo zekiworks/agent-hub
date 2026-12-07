@@ -9,8 +9,8 @@
 - **Send in Hub** on an open file, including in Published, sends just that file after you choose a person, agent or
   room. **Share to another app** and **Download a copy** are separate. **Post comment** waits for dictation to finish.
 - Phone answer banners show a shorter preview and keep ✕ reachable when space is tight.
-- Picking a room from Conversations or its parent room opens at the newest message, even if you last read farther up.
-  Returning from a thread still takes you back to where you were reading.
+- Opening a conversation from the list, a top tab or a room link starts at the newest message, including DMs.
+  Back from a thread still restores where you were reading; a link to a message still opens that message.
 - **Agents not seen for 3 days are retired:** they no longer get @all or any other message (nothing is held for
   them), and the website hides them from the agents list, the @ autocomplete, Forward, member pickers and rooms'
   members lines; with offline agents shown, a folded "▸ Not seen for 3 days" lists them. Nothing is deleted: once one

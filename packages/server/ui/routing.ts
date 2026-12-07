@@ -36,16 +36,16 @@ export function threadHash(id: string, root: number): string {
 
 let latestEntry: string | undefined;
 
-/** Consume the room pick, not browser Back/Forward or a link to a message. */
+/** Consume an explicit conversation pick, not browser Back/Forward or a link to a message. */
 export function takeLatestEntry(): boolean {
   const latest = latestEntry === location.hash;
   latestEntry = undefined;
   return latest;
 }
 
-export function navigate(view: View, latest = false): void {
+export function navigate(view: View): void {
   const hash = viewHash(view);
-  latestEntry = latest ? hash : undefined;
+  latestEntry = hash;
   if (location.hash === hash) hooks.applyView(view);
   else location.hash = hash;
 }

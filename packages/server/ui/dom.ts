@@ -167,6 +167,7 @@ export function showInView(el: HTMLElement, behavior: ScrollBehavior = "auto"): 
 
 export function holdInView(seq: number): void {
   held = { seq, until: performance.now() + 3000 };
+  following = false;
 }
 
 function heldMessage(): HTMLElement | undefined {
@@ -189,15 +190,21 @@ export function nearBottom(): boolean {
 export function scrollToBottom(): void {
   const el = heldMessage();
   if (el) showInView(el);
-  else dom.messageScroll.scrollTop = dom.messageScroll.scrollHeight;
+  else {
+    const s = dom.messageScroll;
+    followedHeight = s.scrollHeight;
+    followedViewport = s.clientHeight;
+    s.scrollTop = followedHeight;
+  }
 }
 
 // Following the newest message: true while the view is at the bottom, false once I scroll away. Whatever makes the
 // list taller afterwards (pictures and /inline images loading, an inlined file, the "Seen by" line, text rewrapping
 // when the Workspace opens) or the view shorter (the message box growing) keeps it there; before, the view stayed
 // where those left it, a couple of messages above the newest (Can #14268). A message jumped to stays centred.
-// Scroll events come only when scrollTop moves, so content growing under a still view does not end the following.
 let following = true;
+let followedHeight = 0;
+let followedViewport = 0;
 
 /** Deliberately leave an older message and follow the newest one. */
 export function jumpToLatest(): void {
@@ -206,11 +213,27 @@ export function jumpToLatest(): void {
   scrollToBottom();
 }
 
+/** Browser history and thread Back deliberately leave the latest position. */
+export function restoreReadingPosition(at: number): void {
+  held = undefined;
+  following = false;
+  dom.messageScroll.scrollTop = at;
+}
+
 dom.messageScroll.addEventListener(
   "scroll",
   () => {
     const s = dom.messageScroll;
-    following = s.scrollHeight - s.scrollTop - s.clientHeight < 80;
+    if (heldMessage()) return;
+    const height = s.scrollHeight;
+    const viewport = s.clientHeight;
+    // Layout can itself move scrollTop before the resize observer runs. Don't mistake that for scrolling up.
+    if (following && (height !== followedHeight || viewport !== followedViewport)) return;
+    following = height - s.scrollTop - viewport < 80;
+    if (following) {
+      followedHeight = height;
+      followedViewport = viewport;
+    }
   },
   { passive: true }
 );

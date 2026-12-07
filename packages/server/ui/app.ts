@@ -5,7 +5,7 @@ import { reportProblem, reportStartRetries, startCrashLog } from "./crashlog";
 import { bookmarksChanged } from "./bookmarks";
 import { tabsChanged } from "./tabs";
 import { hideError, moveStaged, resetComposerHeight, setReplyTo, showError, updateComposerState } from "./composer";
-import { dom, jumpToLatest, nearBottom, PHONE, scrollToBottom } from "./dom";
+import { dom, jumpToLatest, nearBottom, PHONE, restoreReadingPosition } from "./dom";
 import { rememberAddress, restoreAddress, takeDraftLink } from "./compose";
 import { loadDraft } from "./drafts";
 import { errorText } from "./format";
@@ -61,10 +61,9 @@ function resolveView(view: View): View {
   return existing ? { kind: "conversation", id: existing.id } : view;
 }
 
-/**
- * Where I was reading in each conversation I left scrolled up (Can #11480: switching tabs back and forth keeps the
- * place); left at the bottom, it opens at the newest message as before. This page only.
- */
+// Back from a thread or in browser history restores this page's own scroll position. Explicitly picking a conversation
+// opens it at the newest message instead. Don't let the browser restore the shared scroll container a second time.
+history.scrollRestoration = "manual";
 const readingAt = new Map<string, number>();
 
 /** The place a view is kept under in readingAt: the conversation, or one thread of it. */
@@ -110,13 +109,12 @@ function applyView(view: View): void {
   if (state.me && resolved.kind === "conversation") localStorage.setItem(`${LAST_PLACE_KEY}.${state.me}`, location.hash || viewHash(resolved));
   renderAll();
   if (changed) loadDraft();
-  if (latest) {
-    readingAt.delete(placeKey(resolved, thread));
-    jumpToLatest();
-  } else if (changed) {
-    const at = resolved.kind === "conversation" && state.caches.has(resolved.id) ? readingAt.get(placeKey(resolved, thread)) : undefined;
-    if (at === undefined) scrollToBottom();
-    else dom.messageScroll.scrollTop = at;
+  if (latest || changed) {
+    const key = placeKey(resolved, thread);
+    if (latest) readingAt.delete(key);
+    const at = !latest && resolved.kind === "conversation" && state.caches.has(resolved.id) ? readingAt.get(key) : undefined;
+    if (at === undefined) jumpToLatest();
+    else restoreReadingPosition(at);
   }
 }
 
