@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Chat videos load only when you press **Play video**; opening or scrolling a conversation does not start them.
 - **Send in Hub** on an open file, including in Published, sends just that file after you choose a person, agent or
   room. **Share to another app** and **Download a copy** are separate. **Post comment** waits for dictation to finish.
 - Phone answer banners show a shorter preview and keep ✕ reachable when space is tight.

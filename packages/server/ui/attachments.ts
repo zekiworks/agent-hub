@@ -141,16 +141,26 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
   if (message) row.append(...fileReplyButtons(file, message, readable), sendFileButton(file, message));
   const share = shareFileButton(file, url);
   if (share) row.append(share);
-  // Videos play here, like voice messages (Ümit #20475); the row below still downloads them.
+  // Only Play opens a player: browsers otherwise fetch metadata for many videos at once (Can #26454).
   if (file.mimeType.startsWith("video/")) {
     li.classList.add("msg-video");
-    const video = h("video", "msg-video-player");
-    video.controls = true;
-    video.playsInline = true;
-    video.preload = "metadata";
-    loadNearView(video, url);
-    video.title = file.name;
-    li.append(video);
+    const play = h("button", "btn msg-video-play");
+    play.type = "button";
+    setIcon(play, "play", "Play video");
+    play.setAttribute("aria-label", `Play video: ${file.name}`);
+    play.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const video = h("video", "msg-video-player");
+      video.controls = true;
+      video.playsInline = true;
+      video.title = file.name;
+      video.src = url;
+      const focused = document.activeElement === play;
+      play.replaceWith(video);
+      if (focused) video.focus({ preventScroll: true });
+      void video.play().catch(() => undefined);
+    });
+    li.append(play);
   }
   if (file.mimeType.startsWith("image/")) {
     li.classList.add("msg-image");
@@ -180,10 +190,8 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
 }
 
 /**
- * Gives a player its file only once it comes near the screen. Safari keeps a media player for every audio and video
- * that has a source, and a long thread held them all at once: #agent hub's chain from #21256 had 18 videos and dozens
- * of voice messages, and Safari ended the page on opening it (Ümit #22924, #22925 on a Mac; #21353, #21370 on her
- * iPhone in the same thread).
+ * Gives an audio player its file once it comes near the screen. Safari keeps media players with sources in memory,
+ * and a long thread with dozens of them can end the page (Ümit #22924, #22925). Chat video opens only on Play.
  */
 function loadNearView(media: HTMLMediaElement, url: string): void {
   mediaUrls.set(media, url);

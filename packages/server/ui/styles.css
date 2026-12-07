@@ -6676,6 +6676,14 @@ ul.md-list ul.md-list { list-style: circle; }
 }
 
 /* A video attachment plays in its message (attachments.ts; Ümit #20475), its file row below for downloading. */
+.msg-video-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  margin-bottom: 4px;
+}
+
 .msg-video-player {
   display: block;
   width: min(480px, 100%);
