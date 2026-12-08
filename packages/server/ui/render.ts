@@ -264,11 +264,32 @@ export function renderMessages(): void {
   // "Seen by" belongs under my newest message; a thread moved to the bottom is not that.
   const last = shown.at(-1);
   seenLine(last && !isThread(last) ? last : undefined, nodes.at(-1));
+  for (const [key, file] of playersInUse()) {
+    const [seq, id] = key.split("/");
+    nodes.find((n) => n.dataset.seq === seq)?.querySelector(`.msg-file[data-file="${CSS.escape(id!)}"]`)?.replaceWith(file);
+  }
   dom.messageList.replaceChildren(...nodes);
   // Read up to the thread's own newest message (its sub-threads are read when opened).
   if (inThread) markThreadRead(view.id, state.thread!, threads?.replies.get(state.thread!)?.at(-1)?.seq ?? state.thread!);
   renderSpeaking();
   updateJump();
+}
+
+/**
+ * The attachments whose player someone started (a video, a voice message), by message and file. A redraw moves them
+ * into the redrawn list instead of new, stopped ones: a reply moving a thread down redraws the whole room, and stopped
+ * the video being watched (Ümit #27450: a demo cut off when another message came). Moved within one task, a playing
+ * element never counts as having left the page, so it plays on.
+ */
+function playersInUse(): Map<string, HTMLElement> {
+  const kept = new Map<string, HTMLElement>();
+  for (const media of dom.messageList.querySelectorAll<HTMLMediaElement>(".msg-file > video, .msg-file > audio")) {
+    if (media.paused && media.currentTime === 0) continue;
+    const file = media.parentElement!;
+    const seq = file.closest<HTMLElement>(".msg")?.dataset.seq;
+    if (seq && file.dataset.file) kept.set(`${seq}/${file.dataset.file}`, file);
+  }
+  return kept;
 }
 
 /**

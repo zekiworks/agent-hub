@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A video or voice message you are playing in a conversation goes on when another message arrives; before, a new
+  message could stop it. An Agent Hub update also waits until nothing is playing before it reloads the page.
 - Every message and every shared or published file shows its date and time together ("8 Dec, 16:19"; the year
   too when it is not this year), not only the time. Inbox cards, search results and thread bars do the same.
 - In **Forward**, the **Forward** button stays at the bottom of the window while you pick an existing thread, and

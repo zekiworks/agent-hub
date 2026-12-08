@@ -49,6 +49,7 @@ function fileReplyButtons(file: FileRef, message: Message, readable: boolean): H
 export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
   const url = fileUrl(file.id);
   const li = h("li", "msg-file");
+  li.dataset.file = file.id;
   // Voice messages (and other audio): a player, not a file to download.
   if (file.mimeType.startsWith("audio/")) {
     li.classList.add("msg-audio");
