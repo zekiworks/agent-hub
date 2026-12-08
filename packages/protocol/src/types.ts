@@ -911,6 +911,8 @@ export interface FileComment {
   createdAt: number;
   /** @system's notice of it in the conversation (`published> …`, `file> …`): what Reply and Forward act on. */
   noticeSeq?: number;
+  /** When its writer last changed the text (shown as "edited", as on a message). */
+  editedAt?: number;
 }
 
 /** One version of a published name: a file shared in the conversation (message #`seq`), and its comments, oldest first. */
@@ -974,6 +976,14 @@ export interface FileCommentResponse {
  */
 export interface DeleteFileCommentResponse {
   deleted: number;
+}
+
+/**
+ * PUT /api/conversations/:id/files/:fileId/comments/:commentId and PUT /api/published/:versionId/comments/:commentId,
+ * body {from, text} (Ümit #27784): its writer changes a comment's text; its @system notice is changed with it.
+ */
+export interface EditFileCommentResponse {
+  comment: FileComment;
 }
 
 /** One titled thread of a conversation: its first message, title, replies in its reply chain, and newest message. */

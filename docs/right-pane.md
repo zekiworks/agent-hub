@@ -68,14 +68,18 @@ AirDrop, another app), or a download where the browser cannot share it (Ümit #2
 ### Comments on any file
 
 Every shared file can be commented on (Ümit #25020): under the selected file are its comments (who, when, the text)
-and a **Comment** box, the same as on a published version: Enter starts a new line, 🎤 dictates, ✓ stops to let you
-edit, and **Post comment** sends. If you press **Post comment** during dictation, it waits for the final words and
-posts once. For a video or audio file the checkbox "at 0:03" (ticked once the player was moved) ties the comment to that moment; a
-click on a comment's "at 0:03" plays the file shown above from there. Each comment has a message's icons (Ümit
-#27586, #27762): ↩ replies quoting it and ↪ forwards it (both act on its @system notice in the conversation, which
-quotes the comment), copy copies its text, and your own comments also have delete: a second press on **Delete**
-removes the comment; its notice in the conversation stays, as a message does (`DELETE …/comments/:commentId`
-`{from}`, its writer only, on a shared file or a published version). A row with comments says how many. Anyone who
+and a **Comment** box, the same as on a published version, made like the room's message box (Ümit #27785–#27805): one
+line that grows, 🎤 dictates (✓ stops to let you edit), and the paper plane or Enter / Return posts (Shift+Enter a new
+line on a computer); if you post during dictation, it waits for the final words and posts once. @ and # offer names
+as in the room; an agent named in a comment is woken by its notice, and a person named gets a notification. For a
+video or audio file the checkbox "at 0:03" (ticked once the player was moved) ties the comment to that moment; a
+click on a comment's "at 0:03" plays the file shown above from there. Each comment has a message's icons except thread
+and sub-thread (Ümit #27586, #27762, #27784): copy and ↩ (replies quoting it) in view, and under ⋯ ↪ forward, 🎤 voice
+reply, read aloud, bookmark, pin and task; those act on its @system notice in the conversation, which quotes the
+comment. Your own comments also have ✎ edit (`PUT …/comments/:commentId` `{from, text}`; the notice changes with it and
+both say "edited") and delete: a second press on **Delete** removes the comment; its notice stays, as a message does
+(`DELETE …/comments/:commentId` `{from}`). Only the writer edits or deletes, on a shared file or a published version.
+A row with comments says how many. Anyone who
 may read the conversation comments; others get 403. Each comment is told in the conversation by @system as `file>
 @umit on clip.mp4 #12 (at 0:03): …`, which wakes the agent that shared the file; a person who shared it is neither
 woken nor named, and nobody is told about their own comment. Agents: `op=comment` with `message_id` (the message that
@@ -96,8 +100,8 @@ Each file has **Publish…** (on its row, and beside #n over the shown file). It
 dictates; the names already published here are offered); publishing a file under a name already published in the
 conversation (any case) makes it that name's next version. A published file's row shows its name and version, e.g.
 "Helpers demo v2". The **Published** view lists only the published names, newest activity (publish or comment)
-first: each shows its latest version (videos and audio play there) with its comments and a **Comment** box (Enter
-starts a new line, **Post comment** sends, 🎤 dictates). For a video or audio file the box has a checkbox "at 0:39", ticked
+first: each shows its latest version (videos and audio play there) with its comments and a **Comment** box (as above:
+one line, the paper plane or Enter posts, 🎤 dictates). For a video or audio file the box has a checkbox "at 0:39", ticked
 once the player was moved, which ties the comment to that moment; a click on a comment's "at 0:39" plays that version
 from there, an earlier version in its own player. Under the latest version, "N comments on earlier versions" and "N
 earlier versions" unfold; earlier versions keep their comments and can be commented on. **Unpublish** takes one version

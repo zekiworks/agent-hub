@@ -1021,7 +1021,7 @@ function messageNumberButton(message: Message): HTMLButtonElement {
 }
 
 /** 📌 on a message: pinned (filled, "Unpin") or not; the header's pin and the Pinned list follow (#10757). */
-function pinButton(message: Message): HTMLButtonElement {
+export function pinButton(message: Message): HTMLButtonElement {
   const pinned = isPinned(message);
   const button = h("button", `msg-action-btn msg-pin-btn${pinned ? " pinned" : ""}`);
   button.append(icon("pin", pinned));

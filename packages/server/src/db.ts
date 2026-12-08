@@ -692,10 +692,12 @@ export class BusDatabase {
       this.db.exec("ALTER TABLE thread_titles ADD COLUMN parent_root INTEGER");
     }
     // Comments from before they kept their @system notice's number (Ümit #27762: forward or answer a comment, as a
-    // message): the notice was written in the same moment, so it is found by its conversation, source and time.
+    // message): the notice was written in the same moment, so it is found by its conversation, source and time. And
+    // from before a comment could be edited (Ümit #27784).
     for (const table of ["file_comments", "shared_file_comments"]) {
-      if (this.db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some((c) => c.name === "notice_seq")) continue;
-      this.db.exec(`ALTER TABLE ${table} ADD COLUMN notice_seq INTEGER`);
+      const columns = this.db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
+      if (!columns.some((c) => c.name === "notice_seq")) this.db.exec(`ALTER TABLE ${table} ADD COLUMN notice_seq INTEGER`);
+      if (!columns.some((c) => c.name === "edited_at")) this.db.exec(`ALTER TABLE ${table} ADD COLUMN edited_at INTEGER`);
     }
     this.db.exec(`
       UPDATE file_comments SET notice_seq = (

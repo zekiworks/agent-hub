@@ -5,6 +5,7 @@
 // that mark plays that version from there, an earlier version's own player too (Codex #24647).
 import { formatClock, type FileComment, type Message, type PublishedFilesResponse, type PublishedName, type PublishedVersion, type SharedFile } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
+import { bookmarkButton } from "./bookmarks";
 import { openVideo } from "./deferred-video";
 import { dictated } from "./dictate";
 import { dateTime, errorText, fullFormat } from "./format";
@@ -14,10 +15,14 @@ import { PHONE } from "./dom";
 import { openForward, sendFileButton } from "./forward";
 import { hooks } from "./hooks";
 import { h } from "./html";
-import { setIcon } from "./icons";
+import { setIcon, type IconName } from "./icons";
+import { ownTaskButton } from "./inbox";
+import { mentionsIn } from "./mentions";
 import { closePane, refreshPane } from "./pane";
-import { copyText } from "./render";
+import { copyText, pinButton } from "./render";
+import { speakFileButton } from "./speak";
 import { state } from "./state";
+import { startVoiceReply } from "./voice";
 
 /** Published names per conversation (no entry: not asked yet; neither list nor error: loading, as request `load`). */
 const lists = new Map<string, { load: number; list?: PublishedName[]; error?: string }>();
@@ -193,7 +198,7 @@ export interface CommentActions {
   changed: () => void;
 }
 
-function actionButton(icon: "reply" | "forward" | "copy" | "trash" | "check" | "x", title: string): HTMLButtonElement {
+function actionButton(icon: IconName, title: string): HTMLButtonElement {
   const b = h("button", "msg-action-btn pub-comment-btn");
   b.type = "button";
   setIcon(b, icon);
@@ -209,9 +214,10 @@ async function noticeOf(conversationId: string, seq: number): Promise<Message> {
 
 /**
  * One comment: who, when (a published version's comment under a later one: its version), "at 0:39" playing from there,
- * and the icons a message has (Ümit #27586, #27762): reply to it and forward it (both act on its @system notice in the
- * conversation, which quotes the comment and the file), copy its text, and for one's own, delete it after a second
- * press. Only the writer deletes a comment, as with a message.
+ * and a message's icons (Ümit #27586, #27762, #27784; not thread or sub-thread): copy and reply in view, and under ⋯
+ * forward, a voice reply, read aloud, bookmark, pin, take it as a task, and on one's own edit and delete. Those that act
+ * on a message act on its @system notice in the conversation, which quotes the comment and the file. Only the writer
+ * edits or deletes a comment, as with a message.
  */
 export function commentItem(comment: FileComment, play: ((ms: number) => void) | undefined, version?: number, on?: CommentActions): HTMLLIElement {
   const li = h("li", "pub-comment");
@@ -219,10 +225,25 @@ export function commentItem(comment: FileComment, play: ((ms: number) => void) |
   meta.append(h("strong", "", `@${comment.from}`), timeOf(comment.createdAt));
   if (version !== undefined) meta.append(h("span", "pub-chip", `v${version}`));
   if (comment.atMs !== undefined && play) meta.append(atMark(comment.atMs, () => play(comment.atMs!), version === undefined ? "" : ` v${version}`));
+  if (comment.editedAt !== undefined) {
+    const edited = h("span", "pub-edited", "edited");
+    edited.title = `Edited ${fullFormat.format(comment.editedAt)}`;
+    meta.append(edited);
+  }
+  const text = h("p", "pub-comment-text", comment.text);
   const tools = h("span", "pub-comment-tools");
+  const copy = actionButton("copy", "Copy the comment");
+  copy.addEventListener("click", async () => {
+    setIcon(copy, (await copyText(comment.text)) ? "check" : "x");
+    setTimeout(() => setIcon(copy, "copy"), 1500);
+  });
+  tools.append(copy);
+  const more = h("span", "pub-comment-more");
+  more.hidden = true;
   const seq = comment.noticeSeq;
   if (on && seq !== undefined && state.me) {
-    const viaNotice = (button: HTMLButtonElement, icon: "reply" | "forward", act: (notice: Message) => void) =>
+    /** Runs `act` on the notice; a failure shows on the button. */
+    const viaNotice = (button: HTMLButtonElement, icon: IconName, act: (notice: Message) => void) =>
       button.addEventListener("click", async () => {
         try {
           act(await noticeOf(on.conversationId, seq));
@@ -237,17 +258,21 @@ export function commentItem(comment: FileComment, play: ((ms: number) => void) |
       if (PHONE.matches) closePane();
       setReplyTo(notice);
     });
+    tools.append(reply);
     const forward = actionButton("forward", "Forward the comment to a person, an agent or a conversation");
     viaNotice(forward, "forward", (notice) => openForward(notice));
-    tools.append(reply, forward);
+    const voice = actionButton("mic", "Record a voice reply to the comment");
+    viaNotice(voice, "mic", (notice) => {
+      if (PHONE.matches) closePane();
+      startVoiceReply({ kind: "conversation", id: on.conversationId }, notice);
+    });
+    more.append(forward, voice, speakFileButton(`comment-${on.path}`, `@${comment.from}'s comment`, text, comment.text), ownTaskButton(seq));
+  } else {
+    more.append(speakFileButton(`comment-${comment.id}`, `@${comment.from}'s comment`, text, comment.text));
   }
-  const copy = actionButton("copy", "Copy the comment");
-  copy.addEventListener("click", async () => {
-    setIcon(copy, (await copyText(comment.text)) ? "check" : "x");
-    setTimeout(() => setIcon(copy, "copy"), 1500);
-  });
-  tools.append(copy);
   if (on && comment.from === state.me) {
+    const edit = actionButton("pencil", "Edit your comment");
+    edit.addEventListener("click", () => editComment(li, text, comment, on));
     const del = actionButton("trash", "Delete your comment");
     del.addEventListener("click", () => {
       const ask = h("span", "pub-comment-ask", "Delete your comment?");
@@ -272,11 +297,74 @@ export function commentItem(comment: FileComment, play: ((ms: number) => void) |
       tools.replaceWith(ask);
       no.focus();
     });
-    tools.append(del);
+    more.append(edit, del);
   }
+  // ⋯ unfolds the rest, as on a message; bookmark and pin need the notice itself, so they come with the first unfold.
+  const overflow = h("button", "msg-action-btn pub-comment-btn pub-comment-overflow", "⋯");
+  overflow.type = "button";
+  overflow.title = "More comment actions";
+  overflow.setAttribute("aria-label", overflow.title);
+  overflow.setAttribute("aria-expanded", "false");
+  let filled = false;
+  overflow.addEventListener("click", async () => {
+    more.hidden = !more.hidden;
+    overflow.setAttribute("aria-expanded", String(!more.hidden));
+    if (more.hidden || filled || !on || seq === undefined || !state.me) return;
+    filled = true;
+    try {
+      const notice = await noticeOf(on.conversationId, seq);
+      more.insertBefore(bookmarkButton(notice), more.children[3] ?? null);
+      if (state.conversations.get(on.conversationId)?.members.includes(state.me)) more.insertBefore(pinButton(notice), more.children[4] ?? null);
+    } catch {
+      filled = false;
+    }
+  });
+  tools.append(overflow, more);
   meta.append(tools);
-  li.append(meta, h("p", "pub-comment-text", comment.text));
+  li.append(meta, text);
   return li;
+}
+
+/** ✎ on one's own comment: its text in a box, Save puts it (the notice in the conversation changes with it), Cancel. */
+function editComment(li: HTMLLIElement, shown: HTMLElement, comment: FileComment, on: CommentActions): void {
+  if (li.querySelector(".pub-comment-edit")) return;
+  const form = h("form", "pub-comment-edit");
+  const box = h("textarea", "pub-text");
+  box.value = comment.text;
+  box.rows = 2;
+  box.maxLength = 4000;
+  box.setAttribute("aria-label", "Your comment");
+  const save = h("button", "btn btn-primary", "Save");
+  save.type = "submit";
+  const cancel = h("button", "btn", "Cancel");
+  cancel.type = "button";
+  const status = h("span", "pub-status");
+  const row = h("div", "pub-edit-row");
+  row.append(status, cancel, save);
+  form.append(box, row);
+  cancel.addEventListener("click", () => form.replaceWith(shown));
+  box.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") form.replaceWith(shown);
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const said = box.value.trim();
+    if (!said || said === comment.text) {
+      form.replaceWith(shown);
+      return;
+    }
+    save.disabled = true;
+    try {
+      await api(on.path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from: state.me, text: said }) });
+      on.changed();
+    } catch (error) {
+      status.textContent = `Not saved: ${errorText(error)}`;
+      save.disabled = false;
+    }
+  });
+  shown.replaceWith(form);
+  box.focus();
+  box.setSelectionRange(box.value.length, box.value.length);
 }
 
 /** Plays `media` from `ms`, brought into view (a comment's "at 0:39"). */
@@ -290,17 +378,26 @@ export function playFrom(media: HTMLMediaElement, ms: number): void {
 }
 
 /**
- * A comment box (a published version's, a shared file's: Ümit #25020): Enter a new line, Post comment, 🎤; for video
- * and audio "at m:ss" from its player. `post` sends what was written and has the list fetched again.
+ * A comment box (a published version's, a shared file's: Ümit #25020), made like the room's message box (Ümit #27785,
+ * #27789, #27790): one line that grows as you write, 🎤 and the paper plane inside its frame, no "Post comment" words;
+ * Enter or Return posts, on a phone too (Ümit #27805; Shift+Enter a new line on a computer); @ and # complete as in
+ * the room (Ümit #27788), and an agent named in it is woken. For video and audio "at m:ss" from its player under it.
+ * `post` sends what was written and has the list fetched again.
  */
 export function commentBox(id: string, media: HTMLMediaElement | null, post: (comment: { text: string; atMs?: number }) => Promise<void>): HTMLElement {
   const box = h("form", "pub-composer");
   const text = h("textarea", "pub-text");
   text.id = `comment-${id}`;
-  text.rows = 2;
+  text.rows = 1;
   text.maxLength = 4000;
-  const label = h("label", "pub-label", "Comment");
-  label.htmlFor = text.id;
+  text.setAttribute("aria-label", "Comment");
+  const grow = () => {
+    text.style.height = "auto";
+    text.style.height = `${Math.min(text.scrollHeight + 2, 160)}px`;
+  };
+  // Its @/# menu sits in the frame and takes ↑ ↓ Enter Tab Escape first, so it is wired before Enter posts.
+  const frame = h("div", "pub-composer-box");
+  mentionsIn(text, frame);
   const row = h("div", "pub-composer-row");
   let at: HTMLInputElement | undefined;
   let touched = false;
@@ -320,11 +417,22 @@ export function commentBox(id: string, media: HTMLMediaElement | null, post: (co
     at.addEventListener("change", () => (touched = true));
     row.append(mark);
   }
-  const send = h("button", "btn btn-primary pub-send", "Post comment");
+  const send = h("button", "send-btn pub-send");
   send.type = "submit";
+  setIcon(send, "send");
+  send.title = "Post comment";
+  send.setAttribute("aria-label", send.title);
   const status = h("p", "pub-status");
   status.setAttribute("role", "status");
-  row.append(send);
+  row.append(status);
+  text.addEventListener("input", grow);
+  text.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented) return;
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      box.requestSubmit();
+    }
+  });
   box.addEventListener("submit", (event) => {
     event.preventDefault();
     if (send.disabled) return;
@@ -340,6 +448,7 @@ export function commentBox(id: string, media: HTMLMediaElement | null, post: (co
       try {
         await post({ text: said, ...(atMs === undefined ? {} : { atMs }) });
         text.value = "";
+        grow();
         touched = false;
         status.textContent = "Sent.";
       } catch (error) {
@@ -349,7 +458,8 @@ export function commentBox(id: string, media: HTMLMediaElement | null, post: (co
       }
     })();
   });
-  box.append(label, dictated(text), row, status);
+  frame.append(dictated(text), send);
+  box.append(frame, row);
   return box;
 }
 

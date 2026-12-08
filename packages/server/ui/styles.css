@@ -1283,6 +1283,35 @@ button:disabled {
 .pub-comment-btn {
   min-width: 28px;
   min-height: 26px;
+  line-height: 1;
+}
+
+/* What ⋯ unfolds on a comment (Ümit #27784): the rest of a message's icons, on the same line, wrapping when narrow. */
+.pub-comment-more {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pub-comment-more[hidden] {
+  display: none;
+}
+
+.pub-edited {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.pub-comment-edit {
+  margin-top: 4px;
+}
+
+.pub-edit-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
 }
 
 .pub-chip {
@@ -1336,10 +1365,10 @@ button:disabled {
   font-size: 13px;
 }
 
-/* Three lines tall, the pane's full width (Ümit #25449: "very very narrow"). */
+/* An own comment being edited: two lines, the pane's full width. */
 .pub-text {
   width: 100%;
-  min-height: 84px;
+  min-height: 56px;
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -1350,19 +1379,57 @@ button:disabled {
   resize: vertical;
 }
 
+/* The comment box, made like the room's message box (Ümit #27785, #27790: it was big and tall on a computer): one line
+   in a frame that grows as you write, 🎤 and the paper plane inside it; the @ menu opens above it. */
+.pub-composer-box {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 4px 4px 4px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--input);
+}
+
+.pub-composer-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.pub-composer-box > .dictate-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.pub-composer-box .pub-text {
+  min-height: 36px;
+  max-height: 160px;
+  border: 0;
+  background: transparent;
+  resize: none;
+}
+
+.pub-composer-box .pub-text:focus {
+  outline: none;
+}
+
 .pub-composer-row {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   gap: 12px;
-  margin-top: 6px;
+  margin-top: 4px;
 }
 
-/* Send as small as the box's other controls (Ümit #25449: it was twice their size). */
+.pub-composer-row:empty {
+  display: none;
+}
+
+/* The paper plane, as the room's Send, the size of the box's 🎤. */
 .pub-send {
-  min-height: 34px;
-  padding: 5px 14px;
-  font-size: 14px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
 }
 
 .pub-at-check {

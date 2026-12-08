@@ -15,7 +15,7 @@ import { setIcon } from "./icons";
 import { applyActivity, syncWatch } from "./live";
 import { knownUntil, loadEarlierUntil, loadMessages, loadState, missedBanners, receive } from "./loading";
 import { loadAgentRequests } from "./machines";
-import { closeMention, updateMention } from "./mentions";
+import { closeMention, refreshMention } from "./mentions";
 import { setDetails, setPhoneList, wasOnPhoneList } from "./phones";
 import { askProfile } from "./profile";
 import { applyReceipt, pulseUnread, renderAll, renderMessages, showEmpty, updateSeenLine } from "./render";
@@ -271,7 +271,7 @@ function handleFrame(frame: ViewerServerFrame): void {
       state.participants = frame.participants;
       if (namesChanged) renderAll();
       else renderSidebar();
-      if (state.mention.open) updateMention();
+      refreshMention();
       // Who is offline changes the "kept for" choice under the box.
       updateComposerState();
       break;

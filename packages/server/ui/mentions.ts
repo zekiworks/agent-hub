@@ -1,4 +1,4 @@
-// Person and room completion in the message box.
+// Person and room completion in the message box, and in any other box given it (a file comment's: Ümit #27788).
 import { ALL_CONVERSATION_ID } from "@agent-bus/protocol";
 import { autosize, updateComposerState } from "./composer";
 import { dom } from "./dom";
@@ -44,13 +44,39 @@ function roomCandidates(prefix: string): MentionCandidate[] {
   return out;
 }
 
-export function updateMention(): void {
-  const caret = dom.input.selectionStart;
-  if (caret === null || caret !== dom.input.selectionEnd) {
+/** A box with @/# completion: its text field, the menu above it, and what else to do once a name is put in. */
+interface MentionField {
+  input: HTMLTextAreaElement;
+  menu: HTMLUListElement;
+  inserted: () => void;
+}
+
+let composerField: MentionField | undefined;
+/** The room's message box: a name put in is also its draft. */
+const composer = (): MentionField =>
+  (composerField ??= {
+    input: dom.input,
+    menu: dom.mentionMenu,
+    inserted: () => {
+      autosize();
+      saveDraft(state.view, dom.input.value);
+      updateComposerState();
+    },
+  });
+/** The box whose menu is open (or was last). */
+let field: MentionField | undefined;
+
+/** The menu for the message box (no `target`) or `target`, from the text before its caret. */
+export function updateMention(target: MentionField = composer()): void {
+  if (field && field !== target) closeMention();
+  field = target;
+  const { input } = target;
+  const caret = input.selectionStart;
+  if (caret === null || caret !== input.selectionEnd) {
     closeMention();
     return;
   }
-  const before = dom.input.value.slice(0, caret);
+  const before = input.value.slice(0, caret);
   const match = /(?:^|[\s({,])(?:@([a-z0-9_-]*(?:@[a-z0-9_-]*)?)|#([a-z0-9_-]*))$/i.exec(before);
   if (!match) {
     closeMention();
@@ -74,10 +100,36 @@ export function updateMention(): void {
   renderMention();
 }
 
+/** The open menu again, with the names as they are now (agents renamed, come online). */
+export function refreshMention(): void {
+  if (state.mention.open && field) updateMention(field);
+}
+
+/**
+ * @/# completion for `input` (Ümit #27788: a file comment's box offered no names), as in the message box: the menu
+ * goes into `container` above the box; ↑ ↓ choose, Enter or Tab puts the name in, Escape closes.
+ */
+export function mentionsIn(input: HTMLTextAreaElement, container: HTMLElement): void {
+  const menu = h("ul", "mention-menu");
+  menu.setAttribute("role", "listbox");
+  menu.hidden = true;
+  container.prepend(menu);
+  const own: MentionField = { input, menu, inserted: () => input.dispatchEvent(new Event("input", { bubbles: true })) };
+  input.addEventListener("input", () => updateMention(own));
+  input.addEventListener("click", () => updateMention(own));
+  input.addEventListener("blur", () => {
+    if (field === own) closeMention();
+  });
+  input.addEventListener("keydown", (event) => {
+    if (state.mention.open && field === own) handleMentionKey(event);
+  });
+}
+
 function renderMention(): void {
+  if (!field) return;
   const { items, index } = state.mention;
-  dom.mentionMenu.hidden = false;
-  dom.mentionMenu.replaceChildren(
+  field.menu.hidden = false;
+  field.menu.replaceChildren(
     ...items.map((item, i) => {
       const li = h("li", i === index ? "mention-item selected" : "mention-item");
       li.setAttribute("role", "option");
@@ -96,22 +148,24 @@ function renderMention(): void {
 export function closeMention(): void {
   if (!state.mention.open) return;
   state.mention = { open: false, start: 0, items: [], index: 0 };
-  dom.mentionMenu.hidden = true;
-  dom.mentionMenu.replaceChildren();
+  if (!field) return;
+  field.menu.hidden = true;
+  field.menu.replaceChildren();
 }
 
 function insertMention(item: MentionCandidate): void {
-  const caret = dom.input.selectionStart ?? dom.input.value.length;
-  const value = dom.input.value;
+  if (!field) return;
+  const { input } = field;
+  const caret = input.selectionStart ?? input.value.length;
+  const value = input.value;
   const insert = `${item.label} `;
-  dom.input.value = value.slice(0, state.mention.start) + insert + value.slice(caret);
+  input.value = value.slice(0, state.mention.start) + insert + value.slice(caret);
   const pos = state.mention.start + insert.length;
-  dom.input.setSelectionRange(pos, pos);
+  input.setSelectionRange(pos, pos);
+  const done = field;
   closeMention();
-  autosize();
-  saveDraft(state.view, dom.input.value);
-  updateComposerState();
-  dom.input.focus();
+  done.inserted();
+  input.focus();
 }
 
 /** Returns true when the key was consumed by the menu. */

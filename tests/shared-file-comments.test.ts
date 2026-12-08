@@ -177,3 +177,36 @@ test("only its writer deletes a comment; the others and its notice stay (Ümit #
   const { messages } = await getJson<{ messages: { text: string }[] }>(b, `/api/conversations/${id}/messages`, "can");
   expect(messages.some((m) => m.text.includes("Cut the intro"))).toBe(true);
 });
+
+test("only its writer edits a comment; its notice changes with it, marked edited (Ümit #27784)", async () => {
+  const { b, id } = await group();
+  const clip = await share(b, id, "worker", "clip.mp4", "video/mp4");
+  const mine = await ok<FileCommentResponse>(comment(b, id, clip.file.id, { from: "umit", text: "Cut the intro", atMs: 2_000 }));
+  const edit = (commentId: number, from: string, text: string, as = from) =>
+    busFetch(b, `/api/conversations/${id}/files/${clip.file.id}/comments/${commentId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from, text }) }, as);
+  expect((await edit(mine.comment.id, "can", "Not mine")).status).toBe(403);
+  expect((await edit(mine.comment.id, "umit", "Hijacked", "can")).status).toBe(403);
+  expect((await edit(mine.comment.id, "umit", "   ")).status).toBe(400);
+  expect((await edit(mine.comment.id, "ana", "Outsider")).status).toBe(404);
+  const saved = await ok<{ comment: { text: string; editedAt?: number; atMs?: number } }>(edit(mine.comment.id, "umit", "Cut the first 3 seconds"));
+  expect(saved.comment).toMatchObject({ text: "Cut the first 3 seconds", atMs: 2_000 });
+  expect(saved.comment.editedAt).toBeNumber();
+  const { files } = await getJson<SharedFilesResponse>(b, `/api/conversations/${id}/files`, "can");
+  expect(files.find((f) => f.file.id === clip.file.id)?.comments.map((c) => c.text)).toEqual(["Cut the first 3 seconds"]);
+  const { messages } = await getJson<{ messages: { seq: number; text: string; editedAt?: number }[] }>(b, `/api/conversations/${id}/messages`, "can");
+  const notice = messages.find((m) => m.seq === mine.notice.seq)!;
+  expect(notice.text).toBe(`file> @umit on clip.mp4 #${clip.seq} (at 0:02): Cut the first 3 seconds @worker`);
+  expect(notice.editedAt).toBeNumber();
+});
+
+test("a comment that names an agent wakes it, besides the one that shared the file (Ümit #27788)", async () => {
+  const { b, id } = await group();
+  const notes = await share(b, id, "umit", "notes.md", "text/markdown");
+  const named = await ok<FileCommentResponse>(comment(b, id, notes.file.id, { from: "can", text: "@helper, check line 3" }));
+  expect(named.notice.wake).toEqual(["helper"]);
+  const toHelper = await deliveries(helper, [named.notice.seq]);
+  expect(toHelper.find((f) => f.message.seq === named.notice.seq)?.wake).toBe(true);
+  // Naming oneself wakes nobody.
+  const self = await ok<FileCommentResponse>(comment(b, id, notes.file.id, { from: "helper", text: "@helper noted" }));
+  expect(self.notice.wake).toEqual([]);
+});

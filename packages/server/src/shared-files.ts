@@ -8,6 +8,7 @@ import {
   formatClock,
   SYSTEM_AGENT_ID,
   type DeleteFileCommentResponse,
+  type EditFileCommentResponse,
   type FileComment,
   type FileCommentResponse,
   type SharedFilesResponse,
@@ -16,7 +17,7 @@ import type { BusContext } from "./context";
 import { mayRead, type Reader } from "./conversations";
 import { HttpError, readJsonObject } from "./http";
 import { recipientsFor } from "./messages";
-import { commentInput, noticeText, readerOf, writerOf } from "./published";
+import { commentInput, commentWake, editInput, noticeText, readerOf, writerOf } from "./published";
 
 /** Most files listed per conversation. */
 const MAX_SHARED_FILES = 500;
@@ -32,6 +33,7 @@ interface CommentRow {
   text: string;
   created_at: number;
   notice_seq: number | null;
+  edited_at: number | null;
 }
 
 function commentOf(row: CommentRow): FileComment {
@@ -42,7 +44,14 @@ function commentOf(row: CommentRow): FileComment {
     ...(row.at_ms === null ? {} : { atMs: row.at_ms }),
     createdAt: row.created_at,
     ...(row.notice_seq === null ? {} : { noticeSeq: row.notice_seq }),
+    ...(row.edited_at === null ? {} : { editedAt: row.edited_at }),
   };
+}
+
+/** `file> @umit on clip.mp4 #12 (at 0:03): …`, naming the agent that shared it when that agent is woken. */
+function noticeOf(writer: string, shared: { file: { name: string }; seq: number }, atMs: number | null, said: string, sharer: string | undefined): string {
+  const at = atMs === null ? "" : ` (at ${formatClock(atMs)})`;
+  return `${FILE_SYSTEM_SOURCE}> @${writer} on ${shared.file.name} #${shared.seq}${at}: ${said}${sharer ? ` @${sharer}` : ""}`;
 }
 
 export class SharedFiles {
@@ -85,24 +94,55 @@ export class SharedFiles {
       )
       .get(conversation.id, shared.file.id, writer.id, atMs, text, now)!;
     const recipients = recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID).map((p) => p.id);
-    // Only an agent that shared it is woken; recipients are the conversation's agents, so a person never is.
+    // The agent that shared it is woken, and any agent the comment names; recipients are the conversation's agents, so
+    // a person never is.
     const sharer = shared.from !== writer.id && recipients.includes(shared.from) ? shared.from : undefined;
-    const at = atMs === null ? "" : ` (at ${formatClock(atMs)})`;
     const notice = this.ctx.db.insertMessage({
       conversationId: conversation.id,
       from: SYSTEM_AGENT_ID,
       fromKind: "agent",
-      text: `${FILE_SYSTEM_SOURCE}> @${writer.id} on ${shared.file.name} #${shared.seq}${at}: ${noticeText(text)}${sharer ? ` @${sharer}` : ""}`,
+      text: noticeOf(writer.id, shared, atMs, noticeText(text), sharer),
       files: [],
       createdAt: now,
       recipients,
-      wake: sharer ? [sharer] : [],
+      wake: commentWake(recipients, text, writer.id, sharer),
       systemSource: FILE_SYSTEM_SOURCE,
       expiresAt: now + NOTICE_HOLD_MS,
     });
     this.ctx.db.db.query("UPDATE shared_file_comments SET notice_seq = ?1 WHERE id = ?2").run(notice.seq, saved.id);
     this.ctx.hub.publishMessage(notice, this.ctx.db.getConversation(conversation.id) ?? conversation);
     return { comment: commentOf({ ...saved, notice_seq: notice.seq }), notice };
+  }
+
+  /**
+   * PUT /api/conversations/:id/files/:fileId/comments/:commentId {from, text} (Ümit #27784): its writer changes the
+   * text; its `file>` notice is changed with it (marked edited), waking nobody again. 404 for a comment not on that
+   * file there or one the writer may not read, 403 for someone else's.
+   */
+  async editComment(req: Request, conversationId: string, fileId: string, commentId: number): Promise<EditFileCommentResponse> {
+    const body = await readJsonObject(req);
+    const writer = writerOf(this.ctx, req, body);
+    const conversation = this.ctx.db.getConversation(conversationId);
+    if (!conversation || !mayRead(this.ctx, conversation, readerOf(writer))) throw new HttpError(404, `Unknown conversation "${conversationId}"`);
+    const comment = this.ctx.db.db
+      .query<CommentRow, [number, string, string]>("SELECT * FROM shared_file_comments WHERE id = ?1 AND conversation_id = ?2 AND file_id = ?3")
+      .get(commentId, conversation.id, fileId);
+    const shared = comment ? this.ctx.db.sharedFile(conversation.id, fileId) : null;
+    if (!comment || !shared) throw new HttpError(404, `No comment ${commentId} on that file here`);
+    const text = editInput(comment, writer, body);
+    const now = Date.now();
+    const saved = this.ctx.db.db
+      .query<CommentRow, [string, number, number]>("UPDATE shared_file_comments SET text = ?1, edited_at = ?2 WHERE id = ?3 RETURNING *")
+      .get(text, now, commentId)!;
+    if (saved.notice_seq !== null) {
+      const notice = this.ctx.db.getMessage(saved.notice_seq);
+      // The notice names the sharer only if it did when posted (an agent of the conversation, not the writer).
+      const sharer = notice && shared.from !== writer.id && notice.text.endsWith(` @${shared.from}`) ? shared.from : undefined;
+      this.ctx.db.editMessage(saved.notice_seq, noticeOf(writer.id, shared, saved.at_ms, noticeText(text), sharer), now);
+      const changed = this.ctx.db.getMessage(saved.notice_seq);
+      if (changed) this.ctx.hub.messageChanged(changed, conversation);
+    }
+    return { comment: commentOf(saved) };
   }
 
   /**

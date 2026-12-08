@@ -4,10 +4,12 @@
 // is told in the conversation by @system as `published> …`, waking (an agent) or mentioning (a person) the publisher.
 import {
   formatClock,
+  mentionedIds,
   PUBLISHED_SYSTEM_SOURCE,
   SYSTEM_AGENT_ID,
   type Conversation,
   type DeleteFileCommentResponse,
+  type EditFileCommentResponse,
   type FileComment,
   type FileCommentResponse,
   type PublishedFilesResponse,
@@ -47,6 +49,7 @@ interface CommentRow {
   text: string;
   created_at: number;
   notice_seq: number | null;
+  edited_at: number | null;
 }
 
 function commentOf(row: CommentRow): FileComment {
@@ -57,6 +60,7 @@ function commentOf(row: CommentRow): FileComment {
     ...(row.at_ms === null ? {} : { atMs: row.at_ms }),
     createdAt: row.created_at,
     ...(row.notice_seq === null ? {} : { noticeSeq: row.notice_seq }),
+    ...(row.edited_at === null ? {} : { editedAt: row.edited_at }),
   };
 }
 
@@ -84,6 +88,22 @@ export function commentInput(body: Record<string, unknown>, file: { mimeType: st
 
 /** A comment as its notice quotes it: shortened when long. */
 export const noticeText = (text: string): string => (text.length > NOTICE_TEXT_CHARS ? `${text.slice(0, NOTICE_TEXT_CHARS)}…` : text);
+
+/**
+ * Who a comment's notice wakes: whoever the file's owner wakes (`owner`, if not the writer), and the agents the comment
+ * @mentions (Ümit #27788: "@message-bus" in a comment reached nobody), never the writer. `recipients` are the
+ * conversation's agents, so a person is never woken, as with any notice.
+ */
+export function commentWake(recipients: string[], text: string, writer: string, owner: string | undefined): string[] {
+  const named = new Set(mentionedIds(text));
+  return recipients.filter((r) => r !== writer && (r === owner || named.has(r)));
+}
+
+/** The editor's check for PUT …/comments/:commentId {from, text}: its writer only; the new text as a new comment's. */
+export function editInput(comment: { from_id: string }, writer: ParticipantRecord, body: Record<string, unknown>): string {
+  if (comment.from_id !== writer.id) throw new HttpError(403, `Only @${comment.from_id} edits their comment`);
+  return commentInput({ text: body.text }, null).text;
+}
 
 export class PublishedFiles {
   constructor(private readonly ctx: BusContext) {}
@@ -212,23 +232,53 @@ export class PublishedFiles {
       )
       .get(row.id, writer.id, atMs, text, now)!;
     const publisher = row.published_by === writer.id ? undefined : row.published_by;
-    const at = atMs === null ? "" : ` (at ${formatClock(atMs)})`;
     const recipients = recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID).map((p) => p.id);
     const notice = this.ctx.db.insertMessage({
       conversationId: conversation.id,
       from: SYSTEM_AGENT_ID,
       fromKind: "agent",
-      text: `${PUBLISHED_SYSTEM_SOURCE}> @${writer.id} on "${row.name}" v${row.version}${at}: ${said}${publisher ? ` @${publisher}` : ""}`,
+      text: this.noticeOf(writer.id, row, atMs, said),
       files: [],
       createdAt: now,
       recipients,
-      wake: recipients.filter((r) => r === publisher),
+      wake: commentWake(recipients, text, writer.id, publisher),
       systemSource: PUBLISHED_SYSTEM_SOURCE,
       expiresAt: now + NOTICE_HOLD_MS,
     });
     this.db.query("UPDATE file_comments SET notice_seq = ?1 WHERE id = ?2").run(notice.seq, saved.id);
     this.ctx.hub.publishMessage(notice, this.ctx.db.getConversation(conversation.id) ?? conversation);
     return { comment: commentOf({ ...saved, notice_seq: notice.seq }), notice };
+  }
+
+  /** `published> @can on "Intro" v2 (at 0:39): …`, naming the publisher unless it is the writer. */
+  private noticeOf(writer: string, row: PublishedRow, atMs: number | null, said: string): string {
+    const publisher = row.published_by === writer ? undefined : row.published_by;
+    const at = atMs === null ? "" : ` (at ${formatClock(atMs)})`;
+    return `${PUBLISHED_SYSTEM_SOURCE}> @${writer} on "${row.name}" v${row.version}${at}: ${said}${publisher ? ` @${publisher}` : ""}`;
+  }
+
+  /**
+   * PUT /api/published/:versionId/comments/:commentId {from, text} (Ümit #27784: a comment has a message's ✎): its
+   * writer changes the text; its notice in the conversation is changed with it (marked edited), waking nobody again.
+   * 404 for a comment not on that version or one the writer may not read, 403 for someone else's.
+   */
+  async editComment(req: Request, id: number, commentId: number): Promise<EditFileCommentResponse> {
+    const body = await readJsonObject(req);
+    const writer = writerOf(this.ctx, req, body);
+    const { row, conversation } = this.versionFor(id, readerOf(writer));
+    const comment = this.db.query<CommentRow, [number, number]>("SELECT * FROM file_comments WHERE id = ?1 AND published_id = ?2").get(commentId, id);
+    if (!comment) throw new HttpError(404, `No comment ${commentId} on published file ${id}`);
+    const text = editInput(comment, writer, body);
+    const now = Date.now();
+    const saved = this.db
+      .query<CommentRow, [string, number, number]>("UPDATE file_comments SET text = ?1, edited_at = ?2 WHERE id = ?3 RETURNING *")
+      .get(text, now, commentId)!;
+    if (saved.notice_seq !== null) {
+      this.ctx.db.editMessage(saved.notice_seq, this.noticeOf(writer.id, row, saved.at_ms, noticeText(text)), now);
+      const notice = this.ctx.db.getMessage(saved.notice_seq);
+      if (notice) this.ctx.hub.messageChanged(notice, conversation);
+    }
+    return { comment: commentOf(saved) };
   }
 
   /**
