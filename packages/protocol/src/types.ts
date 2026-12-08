@@ -909,6 +909,8 @@ export interface FileComment {
   text: string;
   atMs?: number;
   createdAt: number;
+  /** @system's notice of it in the conversation (`published> …`, `file> …`): what Reply and Forward act on. */
+  noticeSeq?: number;
 }
 
 /** One version of a published name: a file shared in the conversation (message #`seq`), and its comments, oldest first. */

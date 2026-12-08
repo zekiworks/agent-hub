@@ -15,7 +15,9 @@ export function openVideo(media: HTMLMediaElement): void {
 export function deferredVideo(name: string, url: string, playerClass: string): [HTMLButtonElement, HTMLVideoElement] {
   const play = h("button", "btn video-play");
   play.type = "button";
-  setIcon(play, "play", "Play video");
+  // The ▷ alone, as on a player (Ümit #27763: the words "Play video" were not needed).
+  setIcon(play, "play");
+  play.title = "Play video";
   play.setAttribute("aria-label", `Play video: ${name}`);
   const video = h("video", playerClass);
   video.hidden = true;

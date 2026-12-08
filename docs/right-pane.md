@@ -53,13 +53,13 @@ shows exactly what the reader may read; no new storage. Voice messages are left 
 files). It updates when a file arrives. The selected file shows under the list: a click selects one, and
 while the list has the focus ↑ ↓ move to the previous or next file, Home and End to the first and last, and Enter goes
 into the file so the arrows scroll it. The open conversation's selection is kept while the pane is redrawn.
-For an opened file, **Send in Hub** sends just that file after you pick a person (a DM), agent or room and confirm.
+For an opened file, ↪ (**Send in Hub**) sends just that file after you pick a person (a DM), agent or room and confirm.
 It works in **Published** too. In the file's ⋯, **Share to another app** opens the device's share sheet, while
 **Download a copy** saves the file; neither sends a Hub message. Share fetches only the file you choose. If your device
 shows **Ready — tap Share again**, tap it once more to open the share sheet.
 On a text or Markdown file, you can press **Copy the text** while the file is loading. If your browser needs a
 second tap, the button changes to **Copy now** when the text is ready.
-Videos in Files and Published load only when you press **Play video** or jump to a timestamp in a comment.
+Videos in Files and Published load only when you press ▷ (**Play video**) or jump to a timestamp in a comment.
 A file's name (in a message, in this list, or Download over the shown file) can be dragged out of the page to the
 desktop, a folder or another app, which gets the file itself (Chrome and Edge save it; others take its address).
 On a phone each file under a message has Share… beside ↩ 🎤 ↪: the phone's share sheet with the file (Save Video,
@@ -71,10 +71,11 @@ Every shared file can be commented on (Ümit #25020): under the selected file ar
 and a **Comment** box, the same as on a published version: Enter starts a new line, 🎤 dictates, ✓ stops to let you
 edit, and **Post comment** sends. If you press **Post comment** during dictation, it waits for the final words and
 posts once. For a video or audio file the checkbox "at 0:03" (ticked once the player was moved) ties the comment to that moment; a
-click on a comment's "at 0:03" plays the file shown above from there. Each comment has a copy icon, and your own
-comments also a delete icon: a second press on **Delete** removes the comment; its notice in the conversation stays, as
-a message does (Ümit #27586; `DELETE …/comments/:commentId` `{from}`, its writer only, on a shared file or a
-published version). A row with comments says how many. Anyone who
+click on a comment's "at 0:03" plays the file shown above from there. Each comment has a message's icons (Ümit
+#27586, #27762): ↩ replies quoting it and ↪ forwards it (both act on its @system notice in the conversation, which
+quotes the comment), copy copies its text, and your own comments also have delete: a second press on **Delete**
+removes the comment; its notice in the conversation stays, as a message does (`DELETE …/comments/:commentId`
+`{from}`, its writer only, on a shared file or a published version). A row with comments says how many. Anyone who
 may read the conversation comments; others get 403. Each comment is told in the conversation by @system as `file>
 @umit on clip.mp4 #12 (at 0:03): …`, which wakes the agent that shared the file; a person who shared it is neither
 woken nor named, and nobody is told about their own comment. Agents: `op=comment` with `message_id` (the message that

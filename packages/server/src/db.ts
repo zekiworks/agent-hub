@@ -691,6 +691,24 @@ export class BusDatabase {
     if (!this.db.query<{ name: string }, []>("PRAGMA table_info(thread_titles)").all().some((c) => c.name === "parent_root")) {
       this.db.exec("ALTER TABLE thread_titles ADD COLUMN parent_root INTEGER");
     }
+    // Comments from before they kept their @system notice's number (Ümit #27762: forward or answer a comment, as a
+    // message): the notice was written in the same moment, so it is found by its conversation, source and time.
+    for (const table of ["file_comments", "shared_file_comments"]) {
+      if (this.db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some((c) => c.name === "notice_seq")) continue;
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN notice_seq INTEGER`);
+    }
+    this.db.exec(`
+      UPDATE file_comments SET notice_seq = (
+        SELECT m.seq FROM messages m JOIN published_files p ON p.id = file_comments.published_id
+        WHERE m.conversation_id = p.conversation_id AND m.from_id = 'system' AND m.system_source = 'published' AND m.created_at = file_comments.created_at
+        ORDER BY m.seq LIMIT 1
+      ) WHERE notice_seq IS NULL;
+      UPDATE shared_file_comments SET notice_seq = (
+        SELECT m.seq FROM messages m
+        WHERE m.conversation_id = shared_file_comments.conversation_id AND m.from_id = 'system' AND m.system_source = 'file' AND m.created_at = shared_file_comments.created_at
+        ORDER BY m.seq LIMIT 1
+      ) WHERE notice_seq IS NULL;
+    `);
     this.seed(humans, now);
     this.migrateToProjects(now);
     // Checklists from before owners and assignees (15 Nov): their last publisher owns them, nobody is assigned yet.

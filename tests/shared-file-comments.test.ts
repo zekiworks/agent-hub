@@ -119,6 +119,24 @@ test("a file a person shared: an agent's comment wakes nobody and names nobody",
   expect(files[0]!.comments).toHaveLength(1);
 });
 
+test("a comment knows its @system notice, for Reply and Forward; one made before that finds it again (Ümit #27762)", async () => {
+  const { b, id } = await group();
+  const notes = await share(b, id, "umit", "notes.md", "text/markdown");
+  const made = await ok<FileCommentResponse>(comment(b, id, notes.file.id, { from: "can", text: "Line 3 is wrong" }));
+  expect(made.comment.noticeSeq).toBe(made.notice.seq);
+  const listed = async (h: BusServerHandle) => (await getJson<SharedFilesResponse>(h, `/api/conversations/${id}/files`, "umit")).files[0]!.comments[0]!.noticeSeq;
+  expect(await listed(b)).toBe(made.notice.seq);
+  // A database from before: the comment without the number; the Hub finds its notice by conversation, source and time.
+  await b.stop();
+  const { Database } = await import("bun:sqlite");
+  const db = new Database(path.join(dataDir, "message-bus.sqlite"));
+  db.exec("UPDATE shared_file_comments SET notice_seq = NULL");
+  db.close();
+  const again = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["can", "umit", "ana"] });
+  bus = again;
+  expect(await listed(again)).toBe(made.notice.seq);
+});
+
 test("only members comment: 403 for others, 404 for a file not shared there or an unknown conversation", async () => {
   const { b, id } = await group();
   const clip = await share(b, id, "worker", "clip.mp4", "video/mp4");

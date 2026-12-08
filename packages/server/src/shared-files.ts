@@ -31,10 +31,18 @@ interface CommentRow {
   at_ms: number | null;
   text: string;
   created_at: number;
+  notice_seq: number | null;
 }
 
 function commentOf(row: CommentRow): FileComment {
-  return { id: row.id, from: row.from_id, text: row.text, ...(row.at_ms === null ? {} : { atMs: row.at_ms }), createdAt: row.created_at };
+  return {
+    id: row.id,
+    from: row.from_id,
+    text: row.text,
+    ...(row.at_ms === null ? {} : { atMs: row.at_ms }),
+    createdAt: row.created_at,
+    ...(row.notice_seq === null ? {} : { noticeSeq: row.notice_seq }),
+  };
 }
 
 export class SharedFiles {
@@ -92,8 +100,9 @@ export class SharedFiles {
       systemSource: FILE_SYSTEM_SOURCE,
       expiresAt: now + NOTICE_HOLD_MS,
     });
+    this.ctx.db.db.query("UPDATE shared_file_comments SET notice_seq = ?1 WHERE id = ?2").run(notice.seq, saved.id);
     this.ctx.hub.publishMessage(notice, this.ctx.db.getConversation(conversation.id) ?? conversation);
-    return { comment: commentOf(saved), notice };
+    return { comment: commentOf({ ...saved, notice_seq: notice.seq }), notice };
   }
 
   /**

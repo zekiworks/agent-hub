@@ -295,7 +295,7 @@ export function openFile(file: FileRef, message?: Message): void {
       if (PHONE.matches) closePane();
       startVoiceReply({ kind: "conversation", id: message.conversationId }, message, part);
     });
-    visible.push(reply, voice, sendFileButton(file, message, "Send in Hub"));
+    visible.push(reply, voice, sendFileButton(file, message, true));
   }
   opened = {
     file,
@@ -571,7 +571,7 @@ registerExtension({
         source.title = "Show the message that shared it";
         source.addEventListener("click", () => void hooks.showMessage(item.seq));
         const visible = [source, publishButton(item, conversationId)];
-        if (state.me) visible.splice(1, 0, sendFileButton(item.file, { seq: item.seq, conversationId }, "Send in Hub"));
+        if (state.me) visible.splice(1, 0, sendFileButton(item.file, { seq: item.seq, conversationId }, true));
         const view = fileView(item.file, visible);
         const media = view.querySelector<HTMLMediaElement>("video, audio");
         // Its comments and a box for one (Ümit #25020), under the file; "at 0:03" plays the file shown above from there.
@@ -593,7 +593,11 @@ registerExtension({
       const commentsPath = `/api/conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(item.file.id)}/comments`;
       preview.comments.replaceChildren(
         ...item.comments.map((c) =>
-          commentItem(c, media ? (ms) => playFrom(media, ms) : undefined, undefined, { path: `${commentsPath}/${c.id}`, changed: () => sharedFilesChanged(conversationId) })
+          commentItem(c, media ? (ms) => playFrom(media, ms) : undefined, undefined, {
+            conversationId,
+            path: `${commentsPath}/${c.id}`,
+            changed: () => sharedFilesChanged(conversationId),
+          })
         )
       );
       preview.comments.hidden = item.comments.length === 0;

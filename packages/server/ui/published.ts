@@ -3,17 +3,19 @@
 // names, newest activity first: each one's latest version (videos and audio play there) with its comments, the earlier
 // versions folded under it. A comment on a video or audio file may say the moment it is about ("at 0:39"); a click on
 // that mark plays that version from there, an earlier version's own player too (Codex #24647).
-import { formatClock, type FileComment, type PublishedFilesResponse, type PublishedName, type PublishedVersion, type SharedFile } from "@agent-bus/protocol";
+import { formatClock, type FileComment, type Message, type PublishedFilesResponse, type PublishedName, type PublishedVersion, type SharedFile } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { openVideo } from "./deferred-video";
 import { dictated } from "./dictate";
 import { dateTime, errorText, fullFormat } from "./format";
 import { fileView } from "./files";
-import { sendFileButton } from "./forward";
+import { setReplyTo } from "./composer";
+import { PHONE } from "./dom";
+import { openForward, sendFileButton } from "./forward";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon } from "./icons";
-import { refreshPane } from "./pane";
+import { closePane, refreshPane } from "./pane";
 import { copyText } from "./render";
 import { state } from "./state";
 
@@ -184,13 +186,14 @@ function atMark(ms: number, play: () => void, where = ""): HTMLButtonElement {
   return at;
 }
 
-/** Where a comment is deleted, and what to fetch again after (a shared file's list, or Published). */
-export interface CommentDelete {
+/** A comment's conversation, where it is deleted, and what to fetch again after (a shared file's list, or Published). */
+export interface CommentActions {
+  conversationId: string;
   path: string;
   changed: () => void;
 }
 
-function actionButton(icon: "copy" | "trash" | "check" | "x", title: string): HTMLButtonElement {
+function actionButton(icon: "reply" | "forward" | "copy" | "trash" | "check" | "x", title: string): HTMLButtonElement {
   const b = h("button", "msg-action-btn pub-comment-btn");
   b.type = "button";
   setIcon(b, icon);
@@ -199,24 +202,52 @@ function actionButton(icon: "copy" | "trash" | "check" | "x", title: string): HT
   return b;
 }
 
+/** @system's notice of a comment, the message Reply and Forward act on: from the conversation's cache, else fetched. */
+async function noticeOf(conversationId: string, seq: number): Promise<Message> {
+  return state.caches.get(conversationId)?.messages.find((m) => m.seq === seq) ?? (await api<{ message: Message }>(`/api/messages/${seq}`)).message;
+}
+
 /**
  * One comment: who, when (a published version's comment under a later one: its version), "at 0:39" playing from there,
- * and the icons a message has (Ümit #27586): copy its text, and for one's own, delete it after a second press.
+ * and the icons a message has (Ümit #27586, #27762): reply to it and forward it (both act on its @system notice in the
+ * conversation, which quotes the comment and the file), copy its text, and for one's own, delete it after a second
+ * press. Only the writer deletes a comment, as with a message.
  */
-export function commentItem(comment: FileComment, play: ((ms: number) => void) | undefined, version?: number, remove?: CommentDelete): HTMLLIElement {
+export function commentItem(comment: FileComment, play: ((ms: number) => void) | undefined, version?: number, on?: CommentActions): HTMLLIElement {
   const li = h("li", "pub-comment");
   const meta = h("div", "pub-comment-meta");
   meta.append(h("strong", "", `@${comment.from}`), timeOf(comment.createdAt));
   if (version !== undefined) meta.append(h("span", "pub-chip", `v${version}`));
   if (comment.atMs !== undefined && play) meta.append(atMark(comment.atMs, () => play(comment.atMs!), version === undefined ? "" : ` v${version}`));
   const tools = h("span", "pub-comment-tools");
+  const seq = comment.noticeSeq;
+  if (on && seq !== undefined && state.me) {
+    const viaNotice = (button: HTMLButtonElement, icon: "reply" | "forward", act: (notice: Message) => void) =>
+      button.addEventListener("click", async () => {
+        try {
+          act(await noticeOf(on.conversationId, seq));
+        } catch (error) {
+          setIcon(button, "x");
+          button.title = `Could not open the comment: ${errorText(error)}`;
+          setTimeout(() => setIcon(button, icon), 1500);
+        }
+      });
+    const reply = actionButton("reply", "Reply to the comment (quotes it)");
+    viaNotice(reply, "reply", (notice) => {
+      if (PHONE.matches) closePane();
+      setReplyTo(notice);
+    });
+    const forward = actionButton("forward", "Forward the comment to a person, an agent or a conversation");
+    viaNotice(forward, "forward", (notice) => openForward(notice));
+    tools.append(reply, forward);
+  }
   const copy = actionButton("copy", "Copy the comment");
   copy.addEventListener("click", async () => {
     setIcon(copy, (await copyText(comment.text)) ? "check" : "x");
     setTimeout(() => setIcon(copy, "copy"), 1500);
   });
   tools.append(copy);
-  if (remove && comment.from === state.me) {
+  if (on && comment.from === state.me) {
     const del = actionButton("trash", "Delete your comment");
     del.addEventListener("click", () => {
       const ask = h("span", "pub-comment-ask", "Delete your comment?");
@@ -229,8 +260,8 @@ export function commentItem(comment: FileComment, play: ((ms: number) => void) |
         yes.disabled = true;
         yes.textContent = "Deleting…";
         try {
-          await api(remove.path, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from: state.me }) });
-          remove.changed();
+          await api(on.path, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from: state.me }) });
+          on.changed();
         } catch (error) {
           ask.firstChild!.textContent = `Not deleted: ${errorText(error)}`;
           yes.disabled = false;
@@ -330,7 +361,7 @@ function blockOf(version: PublishedVersion, conversationId: string): Block {
   source.title = "Show the message that shared it";
   source.addEventListener("click", () => void hooks.showMessage(version.seq));
   const visible = [source];
-  if (state.me) visible.push(sendFileButton(version.file, { seq: version.seq, conversationId }, "Send in Hub"));
+  if (state.me) visible.push(sendFileButton(version.file, { seq: version.seq, conversationId }, true));
   const view = fileView(version.file, visible);
   const media = view.querySelector<HTMLMediaElement>("video, audio");
   const meta = h("div", "pub-version-meta");
@@ -396,7 +427,7 @@ function drawBlock(block: Block, version: PublishedVersion, conversationId: stri
     timeOf(version.publishedAt),
     unpublish
   );
-  const removeOf = (c: FileComment) => ({ path: `/api/published/${version.id}/comments/${c.id}`, changed: () => publishedChanged(conversationId) });
+  const removeOf = (c: FileComment) => ({ conversationId, path: `/api/published/${version.id}/comments/${c.id}`, changed: () => publishedChanged(conversationId) });
   block.comments.replaceChildren(...version.comments.map((c) => commentItem(c, block.media ? block.seek : undefined, undefined, removeOf(c))));
   block.comments.hidden = version.comments.length === 0;
 }
@@ -441,6 +472,7 @@ function drawCard(card: Card, conversationId: string): void {
     list.append(
       ...olderComments.map(({ c, v }) =>
         commentItem(c, v.file.mimeType.startsWith("video/") || v.file.mimeType.startsWith("audio/") ? playEarlier(v) : undefined, v.version, {
+          conversationId,
           path: `/api/published/${v.id}/comments/${c.id}`,
           changed: () => publishedChanged(conversationId),
         })

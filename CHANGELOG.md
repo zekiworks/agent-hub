@@ -5,7 +5,8 @@
 - A video you are watching in a conversation goes on when Agent Hub restarts for an update; the conversation stays on
   screen while it reconnects instead of going blank, and you stay where you were reading. Older messages you had
   loaded stay, the messages missed meanwhile are filled in, and a refresh that fails keeps the list and tries again.
-- Comments on files (shared or published) have a copy icon, and your own also a delete icon.
+- Comments on files (shared or published) have the icons a message has: reply (quotes it), forward, copy, and on your
+  own also delete. **Send in Hub** and **Play video** are now icons alone (their names show on hover).
 - A sub-thread that has grown too big can become a thread of its own: in the open sub-thread, ⋯ → **Make it a thread
   of its own**. ⋯ → **Move thread to another room…** now also works on a sub-thread and moves it alone.
 - In a narrow window (under 1100 px), ↩ on a file under a message only starts the reply; it no longer opens the file

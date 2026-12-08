@@ -835,7 +835,6 @@ button:disabled {
   box-shadow: none;
 }
 
-.doc-tools .doc-send-in-hub,
 .doc-tools .doc-copy:has(.icon-label),
 .doc-more-column > .msg-action-btn {
   gap: 6px;
@@ -6735,11 +6734,12 @@ ul.md-list ul.md-list { list-style: circle; }
   height: 40px;
 }
 
-/* Play is a single tap in chat and Files, with no video requests before that tap. */
+/* Play is a single tap in chat and Files, with no video requests before that tap: the ▷ alone (Ümit #27763). */
 .video-play {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  min-width: 44px;
   min-height: 40px;
   margin-bottom: 4px;
 }

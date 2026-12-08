@@ -98,7 +98,7 @@ function isPlace(choice: Choice): boolean {
  * Forwards `message`, or with `file` sends just that attachment as a new message to the chosen place, with the note as
  * its text (Ümit #20484: a message with two videos could only be forwarded whole, text and all).
  */
-function openForward(source: ForwardSource | Message, file?: FileRef): void {
+export function openForward(source: ForwardSource | Message, file?: FileRef): void {
   if (!state.me) return;
   const all = choices(source, !!file);
   const shown = all.slice(0, MAX_CHOICES);
@@ -464,13 +464,17 @@ export function forwardButton(message: Message): HTMLButtonElement {
   return button;
 }
 
-/** Beside one attachment: send just that file to a person, an agent or a conversation (Ümit #20484). */
-export function sendFileButton(file: FileRef, message: ForwardSource, label?: string): HTMLButtonElement {
-  const button = h("button", label ? "msg-action-btn doc-tool doc-send-in-hub" : "file-send-btn");
-  setIcon(button, "forward", label);
+/**
+ * Beside one attachment: send just that file to a person, an agent or a conversation (Ümit #20484). `tool`: the
+ * opened file's and Published's icon row; the icon alone, as its neighbours (Ümit #27763: the "Send in Hub" words made
+ * it a wide tab).
+ */
+export function sendFileButton(file: FileRef, message: ForwardSource, tool = false): HTMLButtonElement {
+  const button = h("button", tool ? "msg-action-btn doc-tool doc-send-in-hub" : "file-send-btn");
+  setIcon(button, "forward");
   button.type = "button";
   button.title = `Send ${file.name} on its own to a person, an agent or a conversation in Agent Hub`;
-  if (!label) button.setAttribute("aria-label", `Send ${file.name}`);
+  button.setAttribute("aria-label", `Send ${file.name} in Agent Hub`);
   button.addEventListener("click", (event) => {
     event.stopPropagation();
     openForward(message, file);
