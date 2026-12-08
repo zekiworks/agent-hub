@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- In a narrow window (under 1100 px), ↩ on a file under a message only starts the reply; it no longer opens the file
+  under the conversation, which squeezed the messages out and left the message box sitting on the file's text.
 - A video or voice message you are playing in a conversation goes on when another message arrives; before, a new
   message could stop it. An Agent Hub update also waits until nothing is playing before it reloads the page.
 - Every message and every shared or published file shows its date and time together ("8 Dec, 16:19"; the year

@@ -152,6 +152,11 @@ export const dom = {
 
 /** The phone layout of styles.css (one screen at a time: the conversation list or a conversation). */
 export const PHONE = window.matchMedia("(max-width: 640px)");
+/**
+ * A desktop window under 1100 px: the Workspace sits under the conversation instead of beside it (styles.css, pane.ts;
+ * Can #14926).
+ */
+export const STACKED = window.matchMedia("(min-width: 641px) and (max-width: 1100px)");
 
 /**
  * A message I was just taken to (a link, a banner, search): for a few seconds the view keeps it in the middle instead

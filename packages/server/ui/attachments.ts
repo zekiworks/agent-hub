@@ -3,7 +3,7 @@ import { formatBytes, type FileRef, type Message } from "@agent-bus/protocol";
 import { fileUrl } from "./api";
 import { FILE_PART, setReplyTo } from "./composer";
 import { deferredVideo } from "./deferred-video";
-import { dom, PHONE } from "./dom";
+import { dom, PHONE, STACKED } from "./dom";
 import { shareFileButton } from "./file-share";
 import { h } from "./html";
 import { dragOut, openFile, viewKind } from "./files";
@@ -27,15 +27,17 @@ function fileButton(icon: IconName, title: string, label: string, act: () => voi
 
 /**
  * Each file of a message answered on its own (Ümit #20774, #20839: several scripts or videos in one message, each to be
- * reviewed apart): ↩ starts a typed reply, 🎤 a voice reply, each quoting only "📎 <its name>". On a computer ↩ also
- * opens a readable file on the right, so it stays in view while the reply is written; on a phone the pane would cover
- * the message box, so ↩ only starts the reply.
+ * reviewed apart): ↩ starts a typed reply, 🎤 a voice reply, each quoting only "📎 <its name>". With the Workspace
+ * beside the conversation, ↩ also opens a readable file on the right, so it stays in view while the reply is written.
+ * On a phone the pane would cover the message box; in a narrow window the Workspace opens under the conversation and
+ * squeezed its messages out, leaving the message box right on top of the file's text (Ümit #27574). There ↩ only
+ * starts the reply.
  */
 function fileReplyButtons(file: FileRef, message: Message, readable: boolean): HTMLButtonElement[] {
   const part = `${FILE_PART}${file.name}`;
   return [
     fileButton("reply", `Reply to ${file.name} (your reply quotes only this file)`, `Reply to ${file.name}`, () => {
-      if (readable && !PHONE.matches) openFile(file, message);
+      if (readable && !PHONE.matches && !STACKED.matches) openFile(file, message);
       setReplyTo(message, part);
     }),
     fileButton("mic", `Record a voice reply to ${file.name}`, `Record a voice reply to ${file.name}`, () =>

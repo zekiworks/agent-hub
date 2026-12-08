@@ -5,7 +5,7 @@
 // where the new one has none, it says so). Pinned tabs keep what they show, across conversations and reloads, in
 // this browser. ✕ on a tab closes it; ✕ at the top hides the Workspace and keeps the pinned tabs. While the tab shown
 // is about the conversation on the left, both headers share one tint (#10122).
-import { dom } from "./dom";
+import { dom, STACKED } from "./dom";
 import { h } from "./html";
 import { agents, conversationAddress, conversationTitle, directAgentOf, dmWith, hasProjectColor, participantDisplayName, projectColor, state, type View } from "./state";
 import { setPhoneList } from "./phones";
@@ -567,9 +567,8 @@ function resetWidth(): void {
 const savedWidth = Number(localStorage.getItem(WIDTH_KEY));
 if (savedWidth > 0) setWidth(savedWidth);
 
-// A desktop window under 1100 px puts the Workspace under the conversation (styles.css; Can #14926): there the same
-// divider sets its height, kept per browser apart from the width.
-const STACKED = window.matchMedia("(min-width: 641px) and (max-width: 1100px)");
+// In a desktop window under 1100 px (STACKED) the Workspace sits under the conversation (styles.css; Can #14926): there
+// the same divider sets its height, kept per browser apart from the width.
 const HEIGHT_KEY = "agent-bus.workspaceHeight";
 const MIN_HEIGHT = 160;
 /** The conversation above keeps at least this much (its message box must stay usable). */
