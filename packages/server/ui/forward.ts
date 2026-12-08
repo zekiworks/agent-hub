@@ -69,10 +69,16 @@ function choices(message: ForwardSource, file: boolean): Choice[] {
       // The address under a name ("Model Research", "@@model-research"); a bare address says what it is.
       return [{ to, label: title, hint: title !== to ? to : c.kind === "project" && !c.room ? "project" : "room", conv: c.id }];
     });
-  // Its own room after the other places: with nothing picked, Forward goes to the first one in the list, and a copy
-  // in the room it came from is never what that means.
-  const rooms = [...places.filter((c) => !c.here), ...places.filter((c) => c.here)];
-  return file ? [...people, ...rooms] : [...rooms, ...people];
+  // Its own room first, where it is found (Ümit #27371: below every other room it looked missing), but never the
+  // default: with nothing picked, Forward goes to the highlighted one, which starts after it (firstIndex).
+  const here = places.filter((c) => c.here);
+  const rooms = places.filter((c) => !c.here);
+  return file ? [...here, ...people, ...rooms] : [...here, ...rooms, ...people];
+}
+
+/** The row highlighted when the list opens or is reset: the first one that is not the message's own room. */
+function firstIndex(shown: Choice[]): number {
+  return shown[0]?.here && shown.length > 1 ? 1 : 0;
 }
 
 /** The open dialog's message (or one of its files, sent alone), choices, the highlighted one and the picked ones. */
@@ -95,7 +101,8 @@ function isPlace(choice: Choice): boolean {
 function openForward(source: ForwardSource | Message, file?: FileRef): void {
   if (!state.me) return;
   const all = choices(source, !!file);
-  current = { message: source, file, all, shown: all.slice(0, MAX_CHOICES), index: 0, picked: [] };
+  const shown = all.slice(0, MAX_CHOICES);
+  current = { message: source, file, all, shown, index: firstIndex(shown), picked: [] };
   const dialog = dom.forwardDialog;
   const title = file ? "Send in Agent Hub" : `Forward #${source.seq}`;
   dialog.setAttribute("aria-label", title);
@@ -388,7 +395,7 @@ function openForward(source: ForwardSource | Message, file?: FileRef): void {
     current.shown = current.all
       .filter((c) => !q || c.to.toLowerCase().includes(q) || c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q))
       .slice(0, MAX_CHOICES);
-    current.index = 0;
+    current.index = firstIndex(current.shown);
     draw();
   });
   search.addEventListener("keydown", (event) => {
@@ -403,7 +410,7 @@ function openForward(source: ForwardSource | Message, file?: FileRef): void {
         toggle(highlighted);
         search.value = "";
         current.shown = current.all.slice(0, MAX_CHOICES);
-        current.index = 0;
+        current.index = firstIndex(current.shown);
       } else void forward();
     } else return;
     event.preventDefault();
