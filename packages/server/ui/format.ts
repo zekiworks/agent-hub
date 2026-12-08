@@ -54,7 +54,23 @@ export function agentDetail(agent: Participant, showHost: boolean): string {
   return parts.join(" · ");
 }
 
-export const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const dateTimeFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const dateTimeYearFormat = new Intl.DateTimeFormat(undefined, {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+/**
+ * A message's or a file's stamp: date and time together, "8 Dec, 16:19" ("8 Dec 2025, 16:19" in another year).
+ * A time alone left the day to the divider far above, and a file row said nothing of it (Ümit #27437).
+ */
+export function dateTime(ts: number): string {
+  return (new Date(ts).getFullYear() === new Date().getFullYear() ? dateTimeFormat : dateTimeYearFormat).format(ts);
+}
 export const dayFormat = new Intl.DateTimeFormat(undefined, {
   weekday: "short",
   day: "numeric",

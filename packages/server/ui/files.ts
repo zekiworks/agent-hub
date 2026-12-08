@@ -7,7 +7,7 @@ import { api, fileUrl, postJson } from "./api";
 import { deferredVideo } from "./deferred-video";
 import { shareFileButton } from "./file-share";
 import { sendFileButton } from "./forward";
-import { dayKey, dayLabel, errorText, fullFormat, timeFormat } from "./format";
+import { dateTime, dayKey, dayLabel, errorText, fullFormat } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon, type IconName } from "./icons";
@@ -407,7 +407,7 @@ function sharedRow(item: SharedFileEntry, conversationId: string, select: () => 
     if ((event.ctrlKey || event.metaKey || event.shiftKey) && (event.target as Element).closest("a")) return;
     select();
   });
-  const time = h("time", "shared-time", timeFormat.format(item.createdAt));
+  const time = h("time", "shared-time", dateTime(item.createdAt));
   time.dateTime = new Date(item.createdAt).toISOString();
   time.title = fullFormat.format(item.createdAt);
   const meta = h("span", "shared-meta");

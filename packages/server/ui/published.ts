@@ -7,7 +7,7 @@ import { formatClock, type FileComment, type PublishedFilesResponse, type Publis
 import { api, postJson } from "./api";
 import { openVideo } from "./deferred-video";
 import { dictated } from "./dictate";
-import { errorText, fullFormat, relativeTime } from "./format";
+import { dateTime, errorText, fullFormat } from "./format";
 import { fileView } from "./files";
 import { sendFileButton } from "./forward";
 import { hooks } from "./hooks";
@@ -167,7 +167,7 @@ const cards = new Map<string, Card>();
 const roots = new Map<string, HTMLElement>();
 
 const timeOf = (at: number): HTMLElement => {
-  const time = h("time", "pub-when", relativeTime(at));
+  const time = h("time", "pub-when", dateTime(at));
   time.dateTime = new Date(at).toISOString();
   time.title = fullFormat.format(at);
   return time;

@@ -7,7 +7,7 @@
 import { matchText, searchQuery, type Conversation, type Message, type ReadResponse, type SearchMatch } from "@agent-bus/protocol";
 import { api } from "./api";
 import { dom, PHONE } from "./dom";
-import { errorText, relativeTime } from "./format";
+import { dateTime, errorText } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { closePane, globalShown, onWorkspaceChange, registerExtension, toggleGlobal } from "./pane";
@@ -145,7 +145,7 @@ function renderResults(): void {
       const button = h("button", "search-hit");
       button.type = "button";
       button.append(
-        h("span", "search-hit-title", `@${message.from}${conv ? ` · ${conversationTitle(conv)}` : ""} · #${message.seq} · ${relativeTime(message.createdAt)}`),
+        h("span", "search-hit-title", `@${message.from}${conv ? ` · ${conversationTitle(conv)}` : ""} · #${message.seq} · ${dateTime(message.createdAt)}`),
         excerpt(message.text || (message.files.length > 0 ? `(${message.files.map((f) => f.name).join(", ")})` : ""), q)
       );
       button.addEventListener("click", () => {

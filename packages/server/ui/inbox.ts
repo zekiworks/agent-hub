@@ -8,7 +8,7 @@ import type { Conversation, Message, NeedsResponse, OwnTask, Task, TasksResponse
 import { api, postJson } from "./api";
 import { setReplyTo } from "./composer";
 import { dom, PHONE } from "./dom";
-import { errorText, relativeTime } from "./format";
+import { dateTime, errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { icon, setIcon } from "./icons";
@@ -263,7 +263,7 @@ function waitingCard(item: NeedsResponse["items"][number], byId: Map<string, Con
   const head = h("div", "inbox-head");
   head.append(modelMarks(verdicts), ...mentionNodes(` #${message.seq} from @${message.from}`));
   if (conversation) head.append(inWhere(conversation));
-  head.append(h("span", "inbox-when", ` · ${relativeTime(message.createdAt)}`));
+  head.append(h("span", "inbox-when", ` · ${dateTime(message.createdAt)}`));
   const text = h("div", "inbox-text");
   text.append(...inline(message.text.length > 600 ? `${message.text.slice(0, 599)}…` : message.text));
   const actions = h("div", "inbox-actions needs-actions");
@@ -414,7 +414,7 @@ function renderCard(message: Message, conversation: Conversation | undefined): H
   head.append(h("span", `task-label task-type-${task.type}`, LABEL[task.type]));
   head.append(...mentionNodes(` #${message.seq} from @${message.from}`));
   if (conversation) head.append(inWhere(conversation));
-  head.append(h("span", "inbox-when", ` · ${relativeTime(message.createdAt)}`));
+  head.append(h("span", "inbox-when", ` · ${dateTime(message.createdAt)}`));
   const text = h("div", "inbox-text");
   text.append(...inline(message.text.length > 600 ? `${message.text.slice(0, 599)}…` : message.text));
   const actions = h("div", "inbox-actions");

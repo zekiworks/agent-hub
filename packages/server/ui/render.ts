@@ -4,7 +4,7 @@ import { renderFile } from "./attachments";
 import { BRAND } from "./brand";
 import { setReplyTo, updateComposerState } from "./composer";
 import { dom, PHONE } from "./dom";
-import { dayFormat, dayKey, errorText, fullFormat, nameList, timeFormat } from "./format";
+import { dateTime, dayFormat, dayKey, errorText, fullFormat, nameList } from "./format";
 import { changeButtons, deleteQuestion, editBox } from "./edit";
 import { h } from "./html";
 import { icon, setIcon, type IconName } from "./icons";
@@ -356,7 +356,7 @@ function threadBar(li: HTMLElement, conversationId: string, root: Message, threa
       ? [h("span", "thread-count", `↳ ${title}`), ...dots, h("span", "thread-last", count)]
       : [h("span", "thread-count", `↳ ${count}`), ...dots]),
     ...(fresh > 0 ? [h("span", "thread-new", `${fresh} new`)] : []),
-    ...(last ? [h("span", "thread-last", `last @${last.from} ${timeFormat.format(last.createdAt)}`)] : [])
+    ...(last ? [h("span", "thread-last", `last @${last.from} ${dateTime(last.createdAt)}`)] : [])
   );
   const what = `${title ? ` "${title}"` : ""}: ${count}${fresh > 0 ? `, ${fresh} new` : ""}${forMe > 0 ? `, ${forMe} mentioning you` : ""}`;
   const kind = sub ? "sub-thread" : "thread";
@@ -490,7 +490,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     badge.title = "Written without signing in: anyone on the LAN could have written this";
     head.append(badge);
   }
-  const time = h("time", "msg-time", timeFormat.format(message.createdAt));
+  const time = h("time", "msg-time", dateTime(message.createdAt));
   time.dateTime = new Date(message.createdAt).toISOString();
   time.title = fullFormat.format(message.createdAt);
   head.append(messageNumberButton(message), time);

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Every message and every shared or published file shows its date and time together ("8 Dec, 16:19"; the year
+  too when it is not this year), not only the time. Inbox cards, search results and thread bars do the same.
 - In **Forward**, the **Forward** button stays at the bottom of the window while you pick an existing thread, and
   the thread list is short again, so you no longer scroll down to send.
 - In **Forward** and **Send in Agent Hub**, the room the message is in comes first in the list, marked "this room",
