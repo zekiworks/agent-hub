@@ -259,6 +259,19 @@ function hideRefPreview(owner?: HTMLAnchorElement): void {
   refPreview = refPreviewOwner = undefined;
 }
 
+// The card is placed once beside its "#n". When the pointer goes without a pointerleave (iPhone Mirroring, a list
+// re-rendered under it), it stayed over the conversation with nothing to close it (Ümit #27006): any press, scroll,
+// Escape or hidden page closes it.
+function closeRefPreview(): void {
+  if (refPreview || refPreviewOwner) hideRefPreview();
+}
+document.addEventListener("pointerdown", closeRefPreview, true);
+document.addEventListener("scroll", closeRefPreview, true);
+document.addEventListener("visibilitychange", closeRefPreview);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeRefPreview();
+});
+
 /** Keeps the hover card beside its reference and inside the visual viewport. */
 function placeRefPreview(anchor: HTMLAnchorElement, preview: HTMLElement): void {
   const link = anchor.getBoundingClientRect();
