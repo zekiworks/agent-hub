@@ -20,6 +20,7 @@ import {
   type MessagesResponse,
   type MoveMessageResponse,
   type MoveThreadResponse,
+  type OwnThreadResponse,
   type ThreadsResponse,
   type PostMessageResponse,
   type Receipt,
@@ -805,9 +806,10 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
  * POST /api/messages/:seq/move-thread {from, toConversationId} (Ümit #25686): a person in both rooms moves thread `seq`
  * (its first message, titled or answered) to another room, project or group: the first message and every reply in its
  * chain, its sub-threads included, with their numbers, times, text, files, quotes and receipts, and its title and its
- * sub-threads'. A sub-thread does not move on its own (400): it stays under its thread. Only the new room's members read
- * it from then on. @system leaves a one-line `moved>` note where it was, waking and notifying nobody. Open pages of both
- * get each moved message in a "changed" frame: the old room's drop it, the new room's take it.
+ * sub-threads'. A sub-thread's start moves it alone (Ümit #27583): it leaves its thread first (see ownThread) and
+ * arrives as a thread of its own. Only the new room's members read it from then on. @system leaves a one-line `moved>`
+ * note where it was, waking and notifying nobody. Open pages of both get each moved message in a "changed" frame: the
+ * old room's drop it, the new room's take it.
  */
 export async function moveThread(ctx: BusContext, req: Request, seq: number): Promise<MoveThreadResponse> {
   const { db, hub } = ctx;
@@ -824,8 +826,8 @@ export async function moveThread(ctx: BusContext, req: Request, seq: number): Pr
   }
   if (writer.kind !== "human") throw new HttpError(403, "Only a person moves a thread");
   if (source.kind !== "all" && !source.members.includes(writer.id)) throw new HttpError(403, `You are not in ${conversationLabel(source)}: only its members move its threads`);
-  if (root.threadParent !== undefined) throw new HttpError(400, `#${seq} is a sub-thread of #${root.threadParent}: Move the whole thread instead`);
-  if (db.chainRootOf(seq) !== seq || (db.threadRootOf(seq) !== seq && !db.hasReplies(seq))) {
+  const sub = root.threadParent !== undefined;
+  if (!sub && (db.chainRootOf(seq) !== seq || (db.threadRootOf(seq) !== seq && !db.hasReplies(seq)))) {
     throw new HttpError(400, `#${seq} is not the first message of a thread: open the thread and move it from its ⋯ menu`);
   }
   const target = db.getConversation(body.toConversationId.trim());
@@ -839,12 +841,14 @@ export async function moveThread(ctx: BusContext, req: Request, seq: number): Pr
   const title = root.threadTitle ? `"${root.threadTitle}" #${seq}` : `#${seq}`;
   const now = Date.now();
   const { moved, note } = db.db.transaction(() => {
+    // Its start answered a message of the thread it leaves; that quote would show the old room's text in the new one.
+    if (sub) db.detachSubThread(seq);
     const moved = db.moveThread(seq, target.id);
     const note = db.insertMessage({
       conversationId: source.id,
       from: SYSTEM_AGENT_ID,
       fromKind: "agent",
-      text: `${MOVED_SYSTEM_SOURCE}> @${writer.id} moved the thread ${title} (${moved.length} message${moved.length === 1 ? "" : "s"}) to ${label}`,
+      text: `${MOVED_SYSTEM_SOURCE}> @${writer.id} moved the ${sub ? "sub-thread" : "thread"} ${title} (${moved.length} message${moved.length === 1 ? "" : "s"}) to ${label}`,
       files: [],
       createdAt: now,
       recipients: [],
@@ -867,6 +871,53 @@ export async function moveThread(ctx: BusContext, req: Request, seq: number): Pr
   // Pinned messages, titles and the rooms' order in the list changed with it.
   hub.conversationsChanged();
   return { message: db.getMessage(seq) ?? root, conversation: to, moved: moved.length, note };
+}
+
+/**
+ * POST /api/messages/:seq/own-thread {from} (Ümit #27583: a sub-thread grown too big for its thread): a person in the
+ * room makes sub-thread `seq` (its start) a thread of its own there. Its start stops answering the message of the thread
+ * it branched from (the quote goes), so it and its replies become one titled thread of the room, under the same title
+ * and numbers; the thread it left keeps everything else. @system leaves a one-line `moved>` note in the room, waking and
+ * notifying nobody; open pages get the start in a "changed" frame and work the threads out again.
+ */
+export async function ownThread(ctx: BusContext, req: Request, seq: number): Promise<OwnThreadResponse> {
+  const { db, hub } = ctx;
+  const body = await readJsonObject(req);
+  if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
+  const writer = hub.knownParticipant(body.from.trim().toLowerCase());
+  if (!writer) throw new HttpError(400, `Unknown participant "${body.from}"`);
+  ctx.checkWriter(req, writer);
+  const start = db.getMessage(seq);
+  const conversation = start ? db.getConversation(start.conversationId) : null;
+  if (!start || !conversation || !mayRead(ctx, conversation, { id: writer.id, kind: writer.kind === "human" ? "human" : "agent" })) {
+    throw new HttpError(404, `Unknown message ${seq}`);
+  }
+  if (writer.kind !== "human") throw new HttpError(403, "Only a person makes a sub-thread a thread of its own");
+  if (conversation.kind !== "all" && !conversation.members.includes(writer.id)) {
+    throw new HttpError(403, `You are not in ${conversationLabel(conversation)}: only its members change its threads`);
+  }
+  if (start.threadParent === undefined) throw new HttpError(400, `#${seq} does not start a sub-thread`);
+  const now = Date.now();
+  const note = db.db.transaction(() => {
+    db.detachSubThread(seq);
+    return db.insertMessage({
+      conversationId: conversation.id,
+      from: SYSTEM_AGENT_ID,
+      fromKind: "agent",
+      text: `${MOVED_SYSTEM_SOURCE}> @${writer.id} made the sub-thread "${start.threadTitle}" #${seq} a thread of its own`,
+      files: [],
+      createdAt: now,
+      recipients: [],
+      wake: [],
+      systemSource: MOVED_SYSTEM_SOURCE,
+      expiresAt: now + NOTICE_HOLD_MS,
+    });
+  })();
+  const message = db.getMessage(seq) ?? start;
+  hub.messageChanged(message, conversation);
+  // Shown, not delivered, as moveThread's note.
+  hub.showMessage(note, conversation);
+  return { message, note };
 }
 
 /**

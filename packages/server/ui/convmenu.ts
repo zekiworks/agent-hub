@@ -15,7 +15,7 @@ import { navigate } from "./routing";
 import { renderSidebar } from "./sidebar";
 import { conversationAddress, conversationTitle, participantDisplayName, state } from "./state";
 import { isTab, setTab } from "./tabs";
-import { newThread, renameThread, showThreads } from "./threadlist";
+import { makeOwnThread, newThread, renameThread, showThreads } from "./threadlist";
 import { KINDS, openFiles } from "./files";
 import { openThread, threadsOn } from "./threads";
 import { moveThread } from "./movethread";
@@ -338,10 +338,11 @@ function openNameMenu(): void {
   const thread = openThread();
   if (thread !== undefined) {
     item("Rename thread…", () => void renameThread(conv, thread));
-    // The thread, its replies and its sub-threads to another room I am in (Ümit #25686). A sub-thread moves only with
-    // its thread (the Hub refuses it alone), so an open sub-thread has no such entry.
+    // The thread, its replies and its sub-threads to another room I am in (Ümit #25686). An open sub-thread can also
+    // leave its thread, here or to another room, as a thread of its own (Ümit #27583: one grown too big for its thread).
     const sub = state.caches.get(conv.id)?.messages.find((m) => m.seq === thread)?.threadParent !== undefined;
-    if (!sub) item("Move thread to another room…", () => moveThread(conv, thread));
+    if (sub) item("Make it a thread of its own", () => void makeOwnThread(conv, thread));
+    item("Move thread to another room…", () => moveThread(conv, thread));
   }
   // The gear remains the direct way to add people and agents or change room settings (Ümit #16151); the name's menu
   // leads to the same window, first, on a phone: a folded header or the keyboard hides the gear there (Ümit #18353).

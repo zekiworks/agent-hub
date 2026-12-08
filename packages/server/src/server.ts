@@ -23,7 +23,7 @@ import { CORS_HEADERS, errorResponse, HttpError, json, nonEmptyParam, readJsonOb
 import type { SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
-import { changeMessage, forwardMessage, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, postBookmark, postMessage, postOwnTask, postTabs, titleThread } from "./messages";
+import { changeMessage, forwardMessage, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, ownThread, postBookmark, postMessage, postOwnTask, postTabs, titleThread } from "./messages";
 import { getHistory, getInbox, getSearch } from "./reading";
 import { ScheduleService } from "./schedule-routes";
 import { ScheduleExtension } from "./schedule-extension";
@@ -417,6 +417,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     // A person moves a whole thread to another room they are in (Ümit #25686).
     const moveThreadMatch = /^\/api\/messages\/(\d+)\/move-thread$/.exec(pathname);
     if (method === "POST" && moveThreadMatch?.[1]) return json(await moveThread(ctx, req, Number(moveThreadMatch[1])));
+    const ownThreadMatch = /^\/api\/messages\/(\d+)\/own-thread$/.exec(pathname);
+    if (method === "POST" && ownThreadMatch?.[1]) return json(await ownThread(ctx, req, Number(ownThreadMatch[1])));
     const handoffMatch = /^\/api\/messages\/(\d+)\/handoff$/.exec(pathname);
     if (method === "POST" && handoffMatch?.[1]) return json(await handOffMessage(ctx, req, Number(handoffMatch[1])));
     if (method === "POST" && pathname === "/api/files") return json(await postFile(ctx, req, url));

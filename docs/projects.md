@@ -168,9 +168,14 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   message and all its replies move there with their numbers, times, files and title, its sub-threads too (still under
   it, with their names), and only that room's members see it from then on; the room it left keeps a line from @system
   (`moved> @umit moved the thread "Title" #12 (4 messages) to #small-models`, its sub-threads' messages counted) that
-  notifies nobody, and the thread opens in its new room. Only for someone in both rooms, and not into a DM. A
-  sub-thread moves only with its thread: an open sub-thread's ⋯ has no **Move thread to another room…**, and the Hub
-  answers 400 "Move the whole thread instead" (`POST /api/messages/:seq/move-thread {from, toConversationId}`).
+  notifies nobody, and the thread opens in its new room. Only for someone in both rooms, and not into a DM. An open
+  sub-thread's ⋯ has the same entry: the sub-thread alone moves and arrives as a thread of its own (`moved> @umit moved
+  the sub-thread …`; Ümit #27583) (`POST /api/messages/:seq/move-thread {from, toConversationId}`).
+- **A sub-thread as a thread of its own:** when a sub-thread has grown too big for its thread, its ⋯ → **Make it a
+  thread of its own** turns it into a thread of the same room, with its name, numbers and replies; its first message no
+  longer quotes the thread's message it branched from, and @system notes it in the room (`moved> @umit made the
+  sub-thread "Small models" #27101 a thread of its own`) without notifying anyone (Ümit #27583;
+  `POST /api/messages/:seq/own-thread {from}`, a person in the room).
 - **New replies:** counted per thread in this browser from when it was first seen; opening the thread reads them.
 - **A `#n` link** to a message inside a thread opens that thread (inside a sub-thread, the sub-thread).
 - **Sub-threads:** in an open thread, **Start a sub-thread here** (the branch icon) in a message's ⋯ asks for a name

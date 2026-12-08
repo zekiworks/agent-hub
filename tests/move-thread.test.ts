@@ -117,15 +117,11 @@ test("not a thread's first message, the same room, a DM: 400", async () => {
   expect((await getJson<ThreadsResponse>(bus, `/api/conversations/${lab}/threads`, "carol")).threads.map((t) => t.seq)).toEqual([root.message.seq]);
 });
 
-test("a thread's sub-threads move with it, still under it; a sub-thread alone does not move", async () => {
+test("a thread's sub-threads move with it, still under it", async () => {
   const { lab, small, root } = await rooms();
   const side = await send({ from: "carol", replyToSeq: root.message.seq, text: "which mic?" });
   expect((await postJson(bus, `/api/messages/${side.message.seq}/title`, { from: "carol", title: "Mic setup", sub: true })).status).toBe(200);
   const under = await send({ from: "uma", replyToSeq: side.message.seq, text: "the usb one" });
-
-  const alone = await move(side.message.seq, "carol", small);
-  expect(alone.status).toBe(400);
-  expect(await alone.text()).toContain("Move the whole thread instead");
 
   const res = await move(root.message.seq, "carol", small);
   expect(res.status).toBe(200);
@@ -146,4 +142,63 @@ test("a thread's sub-threads move with it, still under it; a sub-thread alone do
   expect((await getJson<ThreadsResponse>(bus, `/api/conversations/${lab}/threads`, "carol")).threads).toEqual([]);
   const here = (await getJson<MessagesResponse>(bus, `/api/conversations/${lab}/messages`, "carol")).messages;
   expect(here.some((m) => m.seq === side.message.seq || m.seq === under.message.seq)).toBe(false);
+});
+
+/** #lab's "Voice testing" with carol's sub-thread "Mic setup" (its start and uma's answer) and a later reply in the thread. */
+async function withSub(): Promise<{ lab: string; small: string; root: number; side: number; under: number; later: number }> {
+  const { lab, small, root, replies } = await rooms();
+  const side = await send({ from: "carol", replyToSeq: root.message.seq, text: "which mic?" });
+  expect((await postJson(bus, `/api/messages/${side.message.seq}/title`, { from: "carol", title: "Mic setup", sub: true })).status).toBe(200);
+  const under = await send({ from: "uma", replyToSeq: side.message.seq, text: "the usb one" });
+  const later = await send({ from: "uma", replyToSeq: replies[1]!.message.seq, text: "back to voices" });
+  return { lab, small, root: root.message.seq, side: side.message.seq, under: under.message.seq, later: later.message.seq };
+}
+
+test("a sub-thread made a thread of its own: same room, name and numbers, no longer under its thread (Ümit #27583)", async () => {
+  const { lab, root, side, under, later } = await withSub();
+  expect((await postJson(bus, `/api/messages/${side}/own-thread`, { from: "uma" })).status).toBe(200);
+
+  const threads = (await getJson<ThreadsResponse>(bus, `/api/conversations/${lab}/threads`, "carol")).threads;
+  expect(threads.find((t) => t.seq === side)).toMatchObject({ title: "Mic setup", replies: 1 });
+  expect(threads.find((t) => t.seq === side)?.parent).toBeUndefined();
+  // The thread it left keeps its own replies, the later one included.
+  expect(threads.find((t) => t.seq === root)).toMatchObject({ title: "Voice testing", lastSeq: later });
+  const messages = (await getJson<MessagesResponse>(bus, `/api/conversations/${lab}/messages`, "carol")).messages;
+  const start = messages.find((m) => m.seq === side)!;
+  expect(start.threadParent).toBeUndefined();
+  expect(start.quote).toBeUndefined();
+  expect(messages.find((m) => m.seq === under)?.quote?.seq).toBe(side);
+  expect(messages.at(-1)?.text).toBe(`moved> @uma made the sub-thread "Mic setup" #${side} a thread of its own`);
+
+  // Once a thread, it is no sub-thread to make into one again; a thread's own first message never was.
+  for (const seq of [side, root]) {
+    const again = await postJson(bus, `/api/messages/${seq}/own-thread`, { from: "carol" });
+    expect(again.status).toBe(400);
+  }
+  // dan may read the open room but is not in it: only its members change its threads.
+  expect((await postJson(bus, `/api/messages/${side}/own-thread`, { from: "dan" })).status).toBe(403);
+});
+
+test("a sub-thread alone moves to another room as a thread of its own, without its old room's quote", async () => {
+  const { lab, small, root, side, under, later } = await withSub();
+  const res = await move(side, "carol", small);
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as MoveThreadResponse;
+  expect(body.moved).toBe(2);
+  expect(body.note.text).toBe(`moved> @carol moved the sub-thread "Mic setup" #${side} (2 messages) to #small`);
+
+  const there = (await getJson<MessagesResponse>(bus, `/api/conversations/${small}/messages`, "dan")).messages;
+  const start = there.find((m) => m.seq === side)!;
+  expect(start).toMatchObject({ conversationId: small, threadTitle: "Mic setup" });
+  expect(start.threadParent).toBeUndefined();
+  expect(start.quote).toBeUndefined();
+  expect(there.find((m) => m.seq === under)?.quote?.seq).toBe(side);
+  const threads = (await getJson<ThreadsResponse>(bus, `/api/conversations/${small}/threads`, "dan")).threads;
+  expect(threads.map((t) => [t.seq, t.title, t.parent])).toEqual([[side, "Mic setup", undefined]]);
+  // The thread stays in #lab with the rest of its replies.
+  const here = (await getJson<MessagesResponse>(bus, `/api/conversations/${lab}/messages`, "carol")).messages.map((m) => m.seq);
+  expect(here).toContain(root);
+  expect(here).toContain(later);
+  expect(here).not.toContain(side);
+  expect(here).not.toContain(under);
 });

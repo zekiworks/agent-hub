@@ -93,6 +93,20 @@ export function startSubThread(conv: Conversation, message: Message): void {
 }
 
 /**
+ * "Make it a thread of its own" in an open sub-thread's ⋯ (Ümit #27583): it leaves its thread and shows in the room as
+ * a thread with the same name, numbers and replies (POST /api/messages/:seq/own-thread). It stays open meanwhile.
+ */
+export async function makeOwnThread(conv: Conversation, start: number): Promise<void> {
+  const title = state.caches.get(conv.id)?.messages.find((m) => m.seq === start)?.threadTitle ?? `#${start}`;
+  if (!confirm(`Make "${title}" a thread of its own? It leaves its thread and shows in ${conversationTitle(conv)} as a thread with the same name.`)) return;
+  try {
+    await postJson(`/api/messages/${start}/own-thread`, { from: state.me });
+  } catch (error) {
+    alert(errorText(error));
+  }
+}
+
+/**
  * A person renames a thread (Ümit #19745), from ⋯ "Rename thread…" or by tapping its name above the open thread (Ümit
  * #25049: she could not find how to name one); the Hub sends the new title to every open page.
  */

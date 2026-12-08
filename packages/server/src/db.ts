@@ -1338,6 +1338,15 @@ export class BusDatabase {
   }
 
   /**
+   * Sub-thread `seq` leaves its thread (Ümit #27583): no longer a sub-thread (its title stays), and its start no longer
+   * answers the thread's message it branched from, so its replies chain up to it alone.
+   */
+  detachSubThread(seq: number): void {
+    this.db.query("UPDATE thread_titles SET parent_root = NULL WHERE root_seq = ?1").run(seq);
+    this.db.query("UPDATE messages SET reply_to_seq = NULL, quote_text = NULL WHERE seq = ?1").run(seq);
+  }
+
+  /**
    * Moves thread `root` (its first message and every reply in its chain, as threadRootOf walks it) to conversation `to`
    * (Ümit #25686), in one transaction: numbers, times, text, files, quotes and receipts stay. Its sub-threads (Ümit
    * #23979) are in that chain, so their messages go too, and its title and theirs (parent_root kept) and pinned

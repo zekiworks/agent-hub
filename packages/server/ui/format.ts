@@ -55,21 +55,17 @@ export function agentDetail(agent: Participant, showHost: boolean): string {
 }
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
-const dateTimeFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-const dateTimeYearFormat = new Intl.DateTimeFormat(undefined, {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
+const numericDate = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "numeric", day: "numeric" });
+const clockFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
 /**
- * A message's or a file's stamp: date and time together, "8 Dec, 16:19" ("8 Dec 2025, 16:19" in another year).
- * A time alone left the day to the divider far above, and a file row said nothing of it (Ümit #27437).
+ * A message's or a file's stamp: date and time together, written as WhatsApp does (Ümit #27585): "12/8/2026 at 4:00pm"
+ * in a US browser, the date's order and the 12- or 24-hour clock following the browser's language ("8.12.2026 at
+ * 16:00" in a German one). A time alone left the day to the divider far above (Ümit #27437).
  */
 export function dateTime(ts: number): string {
-  return (new Date(ts).getFullYear() === new Date().getFullYear() ? dateTimeFormat : dateTimeYearFormat).format(ts);
+  const clock = clockFormat.format(ts).replace(/\s*([ap])\.?\s*m\.?$/i, (_, half: string) => `${half.toLowerCase()}m`);
+  return `${numericDate.format(ts)} at ${clock}`;
 }
 export const dayFormat = new Intl.DateTimeFormat(undefined, {
   weekday: "short",

@@ -391,6 +391,17 @@ export interface MoveThreadResponse {
   note: Message;
 }
 
+/** POST /api/messages/:seq/own-thread (Ümit #27583): a person makes sub-thread `seq` (its start) a thread of its own. */
+export interface OwnThreadRequest {
+  from: string;
+}
+
+/** The start, now a thread's first message, and @system's note in the room. */
+export interface OwnThreadResponse {
+  message: Message;
+  note: Message;
+}
+
 /** A copy of a forwarded message as it was when forwarded (Message.forwarded; Can #12470). */
 export interface ForwardedMessage {
   seq: number;

@@ -2,12 +2,15 @@
 
 ## Unreleased
 
+- A sub-thread that has grown too big can become a thread of its own: in the open sub-thread, ⋯ → **Make it a thread
+  of its own**. ⋯ → **Move thread to another room…** now also works on a sub-thread and moves it alone.
 - In a narrow window (under 1100 px), ↩ on a file under a message only starts the reply; it no longer opens the file
   under the conversation, which squeezed the messages out and left the message box sitting on the file's text.
 - A video or voice message you are playing in a conversation goes on when another message arrives; before, a new
   message could stop it. An Agent Hub update also waits until nothing is playing before it reloads the page.
-- Every message and every shared or published file shows its date and time together ("8 Dec, 16:19"; the year
-  too when it is not this year), not only the time. Inbox cards, search results and thread bars do the same.
+- Every message and every shared or published file shows its date and time together, written as WhatsApp does:
+  "12/8/2026 at 4:00pm" (the order and the clock follow your browser's language). Inbox cards, search results and
+  thread bars do the same.
 - In **Forward**, the **Forward** button stays at the bottom of the window while you pick an existing thread, and
   the thread list is short again, so you no longer scroll down to send.
 - In **Forward** and **Send in Agent Hub**, the room the message is in comes first in the list, marked "this room",
