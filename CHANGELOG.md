@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- In **Forward**, the **Forward** button stays at the bottom of the window while you pick an existing thread, and
+  the thread list is short again, so you no longer scroll down to send.
 - In **Forward** and **Send in Agent Hub**, the room the message is in comes first in the list, marked "this room",
   instead of after every other room. It is never picked unless you tap it.
 - On a phone, a shared file shows its whole name, including the type (.md, .json, .png); its size and buttons move

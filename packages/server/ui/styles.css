@@ -3728,8 +3728,14 @@ button.thread-sep:focus-visible {
   gap: 6px;
   margin-left: 24px;
 }
-.forward-thread-list {
-  max-height: 200px;
+/* `.threads-list` further down (60vh) won over the plain class, so the list grew to most of the screen and pushed
+   Forward off it (Ümit #27420). */
+.forward-where-box .forward-thread-list {
+  max-height: min(200px, 30vh);
+}
+/* A row scrolled into view stops above the Forward bar that stays at the bottom edge, not under it. */
+.forward-dialog {
+  scroll-padding-bottom: 80px;
 }
 .forward-thread-list .threads-item.picked {
   background: var(--hover);
@@ -3844,6 +3850,13 @@ button.thread-sep:focus-visible {
   .forward-dialog .dialog-actions .btn {
     flex: 1;
     min-height: 44px;
+  }
+
+  /* The phone sheet's padding is 16 px, not 22. */
+  .dialog.forward-dialog .dialog-actions {
+    bottom: -16px;
+    margin: 0 -16px -16px;
+    padding: 12px 16px calc(env(safe-area-inset-bottom, 0px) + 16px);
   }
 
   .forward-toast {
@@ -5288,8 +5301,11 @@ ul.md-list ul.md-list { list-style: circle; }
 }
 
 /* New room / group (group.ts): its buttons stay at the dialog's bottom edge while the participant list and the fields
- * scroll, so a phone with the keyboard open still shows them (codex-ui #10771: they started 200 px below at 360×400). */
-#group-dialog .dialog-actions {
+ * scroll, so a phone with the keyboard open still shows them (codex-ui #10771: they started 200 px below at 360×400).
+ * Forward too: with Existing thread open its list pushed Forward below the edge, and picking a thread meant scrolling
+ * the dialog down to reach it (Ümit #27420). */
+#group-dialog .dialog-actions,
+.forward-dialog .dialog-actions {
   position: sticky;
   bottom: -22px; /* the dialog's padding */
   margin: 0 -22px -22px;
