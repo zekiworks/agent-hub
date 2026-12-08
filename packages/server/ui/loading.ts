@@ -67,7 +67,11 @@ export function missedBanners(conv: Conversation, messages: readonly Message[], 
  *  5 ms; a request the phone left hanging kept the room marked as loading, which blocked every retry). */
 const LOAD_TIMEOUT_MS = 20_000;
 
-export async function loadMessages(conversationId: string): Promise<void> {
+/**
+ * The newest page of `conversationId`, merged with live frames. With `fresh` (a reconnect), the page replaces what was
+ * cached instead of joining it: the old list stayed on screen meanwhile, but may have a gap before the new page.
+ */
+export async function loadMessages(conversationId: string, fresh = false): Promise<void> {
   if (state.loading.has(conversationId)) return;
   // This load's own list of live frames: a reconnect drops it (resync), and a load that ends after that is ignored.
   const pending: Message[] = [];
@@ -80,7 +84,7 @@ export async function loadMessages(conversationId: string): Promise<void> {
     );
     if (!mine()) return;
     // Live frames that arrived while loading are kept alongside the page.
-    const live = [...pending, ...(state.caches.get(conversationId)?.messages ?? [])];
+    const live = fresh ? pending : [...pending, ...(state.caches.get(conversationId)?.messages ?? [])];
     state.caches.set(conversationId, {
       messages: mergeMessages(res.messages, live),
       hasEarlier: res.messages.length >= PAGE_SIZE,
@@ -88,8 +92,10 @@ export async function loadMessages(conversationId: string): Promise<void> {
     sharedFilesLoaded(conversationId, res.messages);
     noteKnown(res.messages);
     if (isCurrent(conversationId)) {
+      // Reading further up (a video, Ümit #27598) stays where it is when the page only refreshes.
+      const follow = !fresh || nearBottom();
       renderMessages();
-      scrollToBottom();
+      if (follow) scrollToBottom();
     }
   } catch (err) {
     if (mine() && isCurrent(conversationId)) {

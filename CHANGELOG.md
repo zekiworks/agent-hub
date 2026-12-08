@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A video you are watching in a conversation goes on when Agent Hub restarts for an update; the conversation stays on
+  screen while it reconnects instead of going blank, and you stay where you were reading.
 - Comments on files (shared or published) have a copy icon, and your own also a delete icon.
 - A sub-thread that has grown too big can become a thread of its own: in the open sub-thread, ⋯ → **Make it a thread
   of its own**. ⋯ → **Move thread to another room…** now also works on a sub-thread and moves it alone.

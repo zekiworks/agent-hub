@@ -336,7 +336,11 @@ function handleFrame(frame: ViewerServerFrame): void {
   }
 }
 
-/** After a reconnect: refresh state and drop message caches (they may have gaps); banners for what came meanwhile. */
+/**
+ * After a reconnect: refresh state and drop message caches (they may have gaps); banners for what came meanwhile. The
+ * open room keeps its list on screen until its fresh page replaces it: emptied to "Loading…", it stopped the video
+ * being watched each time the Hub restarted for an update (Ümit #27598); the redraw keeps a started player.
+ */
 async function resync(): Promise<void> {
   const after = knownUntil();
   await loadAuth().catch(() => undefined);
@@ -347,11 +351,15 @@ async function resync(): Promise<void> {
     setLinkStatus("offline", `state refresh failed: ${errorText(err)}`);
     return;
   }
+  const open = state.view.kind === "conversation" ? state.view.id : undefined;
+  const shownNow = open === undefined ? undefined : state.caches.get(open);
   state.caches.clear();
   // A load started before the reconnect may never finish (a phone's request across a Hub restart, Ümit #21572):
   // forget it, so the open room loads afresh now instead of waiting on it.
   state.loading.clear();
+  if (open !== undefined && shownNow) state.caches.set(open, shownNow);
   applyView(state.view);
+  if (open !== undefined && shownNow) void loadMessages(open, true);
   // Answers to me that came while the page was stopped or offline get their banners now (Ümit #19579).
   const shown = { n: 0 };
   await refreshUnread((conv, messages) => missedBanners(conv, messages, after, shown));
