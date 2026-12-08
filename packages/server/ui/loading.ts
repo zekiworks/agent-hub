@@ -67,38 +67,73 @@ export function missedBanners(conv: Conversation, messages: readonly Message[], 
  *  5 ms; a request the phone left hanging kept the room marked as loading, which blocked every retry). */
 const LOAD_TIMEOUT_MS = 20_000;
 
+/** How far back a refresh after a reconnect fetches to join its newest page to the list still on screen. */
+const MAX_GAP_PAGES = 10;
+/** A failed refresh tries again this often, after this long each time, while the list stays on screen. */
+const REFRESH_TRIES = 3;
+const REFRESH_RETRY_MS = 5_000;
+
 /**
- * The newest page of `conversationId`, merged with live frames. With `fresh` (a reconnect), the page replaces what was
- * cached instead of joining it: the old list stayed on screen meanwhile, but may have a gap before the new page.
+ * The newest page of `conversationId`, merged with what is cached and with live frames. With `refresh` (after a
+ * reconnect, Ümit #27598) the list stays on screen meanwhile, so a playing video goes on, and the page is joined to it:
+ * the missed messages in between are fetched (up to MAX_GAP_PAGES pages; Codex #27603: a video further up vanished
+ * with the older messages). Only a gap still open after that drops the older part. A refresh that fails keeps the
+ * list and tries again, instead of emptying the room.
  */
-export async function loadMessages(conversationId: string, fresh = false): Promise<void> {
+export async function loadMessages(conversationId: string, refresh = false, tries = REFRESH_TRIES): Promise<void> {
   if (state.loading.has(conversationId)) return;
   // This load's own list of live frames: a reconnect drops it (resync), and a load that ends after that is ignored.
   const pending: Message[] = [];
   state.loading.set(conversationId, pending);
   const mine = () => state.loading.get(conversationId) === pending;
-  try {
-    const res = await api<MessagesResponse>(
-      `/api/conversations/${encodeURIComponent(conversationId)}/messages?limit=${PAGE_SIZE}`,
+  const page = (before?: number) =>
+    api<MessagesResponse>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/messages?${before === undefined ? "" : `beforeSeq=${before}&`}limit=${PAGE_SIZE}`,
       { signal: AbortSignal.timeout(LOAD_TIMEOUT_MS) }
     );
+  const keptUntil = refresh ? state.caches.get(conversationId)?.messages.at(-1)?.seq : undefined;
+  try {
+    let fetched = (await page()).messages;
+    let earlier = fetched.length >= PAGE_SIZE;
+    // Back to the newest message still on screen; `joined` once nothing between is missing.
+    let joined = keptUntil === undefined || !earlier || fetched[0]!.seq <= keptUntil;
+    for (let n = 0; !joined && n < MAX_GAP_PAGES && mine(); n++) {
+      const older = (await page(fetched[0]!.seq)).messages;
+      fetched = mergeMessages(older, fetched);
+      earlier = older.length >= PAGE_SIZE;
+      joined = !earlier || older.length === 0 || fetched[0]!.seq <= keptUntil!;
+    }
     if (!mine()) return;
-    // Live frames that arrived while loading are kept alongside the page.
-    const live = fresh ? pending : [...pending, ...(state.caches.get(conversationId)?.messages ?? [])];
+    const cache = state.caches.get(conversationId);
+    // Live frames that arrived while loading are kept alongside the page: those in `pending`, and, during a refresh,
+    // those added to the list on screen (Codex #27603: a message delivered meanwhile vanished when the page came).
+    const kept = !cache ? [] : !refresh || joined ? cache.messages : cache.messages.filter((m) => m.seq > keptUntil!);
     state.caches.set(conversationId, {
-      messages: mergeMessages(res.messages, live),
-      hasEarlier: res.messages.length >= PAGE_SIZE,
+      messages: mergeMessages(fetched, [...pending, ...kept]),
+      // Joined to the kept list, what lies before it is as unknown as it was.
+      hasEarlier: refresh && joined && cache ? cache.hasEarlier : earlier,
     });
-    sharedFilesLoaded(conversationId, res.messages);
-    noteKnown(res.messages);
+    sharedFilesLoaded(conversationId, fetched);
+    noteKnown(fetched);
     if (isCurrent(conversationId)) {
       // Reading further up (a video, Ümit #27598) stays where it is when the page only refreshes.
-      const follow = !fresh || nearBottom();
+      const follow = !refresh || nearBottom();
       renderMessages();
       if (follow) scrollToBottom();
     }
   } catch (err) {
-    if (mine() && isCurrent(conversationId)) {
+    if (!mine()) return;
+    if (refresh && state.caches.has(conversationId)) {
+      // The list stays as it was; the newest messages come with the next try.
+      if (isCurrent(conversationId)) {
+        showError(`Could not refresh the messages: ${errorText(err)}.${tries > 1 ? " Trying again…" : " Open the room again to retry."}`);
+      }
+      if (tries > 1) {
+        setTimeout(() => {
+          if (!state.loading.has(conversationId)) void loadMessages(conversationId, true, tries - 1);
+        }, REFRESH_RETRY_MS);
+      }
+    } else if (isCurrent(conversationId)) {
       showEmpty(`Could not load messages: ${errorText(err)}. Open the room again to retry.`);
     }
   } finally {
