@@ -4171,6 +4171,30 @@ ul.md-list ul.md-list { list-style: circle; }
   color: var(--accent);
 }
 
+/* On a phone, ↩ 🎤 ↪ and Share left a file's name a dozen letters, so its type (md, json, png) was cut off
+   (Ümit #27016). The card takes the message's width: the whole name on the first line, its size and buttons on the
+   next. */
+@media (max-width: 640px) {
+  .msg-file {
+    width: 100%;
+  }
+
+  .file-row {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+    row-gap: 0;
+  }
+
+  .file-link {
+    flex: 1 1 100%;
+  }
+
+  .file-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 
 .msg-file.msg-image,
 .msg-file.msg-video {

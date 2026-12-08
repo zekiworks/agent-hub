@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On a phone, a shared file shows its whole name, including the type (.md, .json, .png); its size and buttons move
+  to the line below.
 - The preview card of a `#123` message link closes when you tap, scroll or press Escape; it no longer stays stuck
   over the conversation.
 - **Copy the text** is available as soon as a Markdown or text file opens, even while it loads.
