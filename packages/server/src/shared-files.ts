@@ -7,6 +7,7 @@ import {
   FILE_SYSTEM_SOURCE,
   formatClock,
   SYSTEM_AGENT_ID,
+  type DeleteFileCommentResponse,
   type FileComment,
   type FileCommentResponse,
   type SharedFilesResponse,
@@ -93,5 +94,23 @@ export class SharedFiles {
     });
     this.ctx.hub.publishMessage(notice, this.ctx.db.getConversation(conversation.id) ?? conversation);
     return { comment: commentOf(saved), notice };
+  }
+
+  /**
+   * DELETE /api/conversations/:id/files/:fileId/comments/:commentId {from} (Ümit #27586): the comment's writer deletes
+   * it; 404 for a comment not on that file there or one the writer may not read, 403 for someone else's. Its `file>`
+   * notice in the conversation stays, as a message does.
+   */
+  async deleteComment(req: Request, conversationId: string, fileId: string, commentId: number): Promise<DeleteFileCommentResponse> {
+    const writer = writerOf(this.ctx, req, await readJsonObject(req));
+    const conversation = this.ctx.db.getConversation(conversationId);
+    if (!conversation || !mayRead(this.ctx, conversation, readerOf(writer))) throw new HttpError(404, `Unknown conversation "${conversationId}"`);
+    const comment = this.ctx.db.db
+      .query<CommentRow, [number, string, string]>("SELECT * FROM shared_file_comments WHERE id = ?1 AND conversation_id = ?2 AND file_id = ?3")
+      .get(commentId, conversation.id, fileId);
+    if (!comment) throw new HttpError(404, `No comment ${commentId} on that file here`);
+    if (comment.from_id !== writer.id) throw new HttpError(403, `Only @${comment.from_id} deletes their comment`);
+    this.ctx.db.db.query("DELETE FROM shared_file_comments WHERE id = ?1").run(commentId);
+    return { deleted: commentId };
   }
 }

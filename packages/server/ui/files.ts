@@ -590,7 +590,12 @@ registerExtension({
         preview = { id: key, element, comments, media };
       }
       const { media } = preview;
-      preview.comments.replaceChildren(...item.comments.map((c) => commentItem(c, media ? (ms) => playFrom(media, ms) : undefined)));
+      const commentsPath = `/api/conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(item.file.id)}/comments`;
+      preview.comments.replaceChildren(
+        ...item.comments.map((c) =>
+          commentItem(c, media ? (ms) => playFrom(media, ms) : undefined, undefined, { path: `${commentsPath}/${c.id}`, changed: () => sharedFilesChanged(conversationId) })
+        )
+      );
       preview.comments.hidden = item.comments.length === 0;
       shown.replaceChildren(preview.element);
       rows[i]!.scrollIntoView({ block: "nearest" });

@@ -1267,6 +1267,25 @@ button:disabled {
   color: var(--text);
 }
 
+/* A comment's icons, as a message has (Ümit #27586): at the end of its meta line; the delete question in their place. */
+.pub-comment-tools,
+.pub-comment-ask {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.pub-comment-ask {
+  gap: 6px;
+  color: var(--text);
+}
+
+.pub-comment-btn {
+  min-width: 28px;
+  min-height: 26px;
+}
+
 .pub-chip {
   padding: 0 6px;
   border-radius: 4px;

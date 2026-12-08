@@ -362,6 +362,11 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     if (method === "POST" && sharedCommentMatch?.[1] && sharedCommentMatch[2]) {
       return json(await sharedFiles.comment(req, decodeURIComponent(sharedCommentMatch[1]), decodeURIComponent(sharedCommentMatch[2])));
     }
+    // Its writer deletes a comment (Ümit #27586).
+    const sharedCommentOne = /^\/api\/conversations\/([^/]+)\/files\/([^/]+)\/comments\/(\d+)$/.exec(pathname);
+    if (method === "DELETE" && sharedCommentOne?.[1] && sharedCommentOne[2] && sharedCommentOne[3]) {
+      return json(await sharedFiles.deleteComment(req, decodeURIComponent(sharedCommentOne[1]), decodeURIComponent(sharedCommentOne[2]), Number(sharedCommentOne[3])));
+    }
     // Published files and their comments (Can #24644).
     const publishedMatch = /^\/api\/conversations\/([^/]+)\/published(?:\/(\d+))?$/.exec(pathname);
     if (publishedMatch?.[1]) {
@@ -372,6 +377,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     }
     const fileCommentMatch = /^\/api\/published\/(\d+)\/comments$/.exec(pathname);
     if (method === "POST" && fileCommentMatch?.[1]) return json(await published.comment(req, Number(fileCommentMatch[1])));
+    const fileCommentOne = /^\/api\/published\/(\d+)\/comments\/(\d+)$/.exec(pathname);
+    if (method === "DELETE" && fileCommentOne?.[1] && fileCommentOne[2]) return json(await published.deleteComment(req, Number(fileCommentOne[1]), Number(fileCommentOne[2])));
     const threadsMatch = /^\/api\/conversations\/([^/]+)\/threads$/.exec(pathname);
     if (method === "GET" && threadsMatch?.[1]) return json(getThreads(ctx, decodeURIComponent(threadsMatch[1]), url, viewer));
     const messagesMatch = /^\/api\/conversations\/([^/]+)\/messages$/.exec(pathname);

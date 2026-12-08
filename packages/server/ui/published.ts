@@ -12,7 +12,9 @@ import { fileView } from "./files";
 import { sendFileButton } from "./forward";
 import { hooks } from "./hooks";
 import { h } from "./html";
+import { setIcon } from "./icons";
 import { refreshPane } from "./pane";
+import { copyText } from "./render";
 import { state } from "./state";
 
 /** Published names per conversation (no entry: not asked yet; neither list nor error: loading, as request `load`). */
@@ -182,13 +184,66 @@ function atMark(ms: number, play: () => void, where = ""): HTMLButtonElement {
   return at;
 }
 
-/** One comment: who, when (a published version's comment under a later one: its version), "at 0:39" playing from there. */
-export function commentItem(comment: FileComment, play: ((ms: number) => void) | undefined, version?: number): HTMLLIElement {
+/** Where a comment is deleted, and what to fetch again after (a shared file's list, or Published). */
+export interface CommentDelete {
+  path: string;
+  changed: () => void;
+}
+
+function actionButton(icon: "copy" | "trash" | "check" | "x", title: string): HTMLButtonElement {
+  const b = h("button", "msg-action-btn pub-comment-btn");
+  b.type = "button";
+  setIcon(b, icon);
+  b.title = title;
+  b.setAttribute("aria-label", title);
+  return b;
+}
+
+/**
+ * One comment: who, when (a published version's comment under a later one: its version), "at 0:39" playing from there,
+ * and the icons a message has (Ümit #27586): copy its text, and for one's own, delete it after a second press.
+ */
+export function commentItem(comment: FileComment, play: ((ms: number) => void) | undefined, version?: number, remove?: CommentDelete): HTMLLIElement {
   const li = h("li", "pub-comment");
   const meta = h("div", "pub-comment-meta");
   meta.append(h("strong", "", `@${comment.from}`), timeOf(comment.createdAt));
   if (version !== undefined) meta.append(h("span", "pub-chip", `v${version}`));
   if (comment.atMs !== undefined && play) meta.append(atMark(comment.atMs, () => play(comment.atMs!), version === undefined ? "" : ` v${version}`));
+  const tools = h("span", "pub-comment-tools");
+  const copy = actionButton("copy", "Copy the comment");
+  copy.addEventListener("click", async () => {
+    setIcon(copy, (await copyText(comment.text)) ? "check" : "x");
+    setTimeout(() => setIcon(copy, "copy"), 1500);
+  });
+  tools.append(copy);
+  if (remove && comment.from === state.me) {
+    const del = actionButton("trash", "Delete your comment");
+    del.addEventListener("click", () => {
+      const ask = h("span", "pub-comment-ask", "Delete your comment?");
+      const yes = h("button", "btn btn-danger", "Delete");
+      yes.type = "button";
+      const no = h("button", "btn", "Cancel");
+      no.type = "button";
+      no.addEventListener("click", () => ask.replaceWith(tools));
+      yes.addEventListener("click", async () => {
+        yes.disabled = true;
+        yes.textContent = "Deleting…";
+        try {
+          await api(remove.path, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from: state.me }) });
+          remove.changed();
+        } catch (error) {
+          ask.firstChild!.textContent = `Not deleted: ${errorText(error)}`;
+          yes.disabled = false;
+          yes.textContent = "Delete";
+        }
+      });
+      ask.append(yes, no);
+      tools.replaceWith(ask);
+      no.focus();
+    });
+    tools.append(del);
+  }
+  meta.append(tools);
   li.append(meta, h("p", "pub-comment-text", comment.text));
   return li;
 }
@@ -341,7 +396,8 @@ function drawBlock(block: Block, version: PublishedVersion, conversationId: stri
     timeOf(version.publishedAt),
     unpublish
   );
-  block.comments.replaceChildren(...version.comments.map((c) => commentItem(c, block.media ? block.seek : undefined)));
+  const removeOf = (c: FileComment) => ({ path: `/api/published/${version.id}/comments/${c.id}`, changed: () => publishedChanged(conversationId) });
+  block.comments.replaceChildren(...version.comments.map((c) => commentItem(c, block.media ? block.seek : undefined, undefined, removeOf(c))));
   block.comments.hidden = version.comments.length === 0;
 }
 
@@ -382,7 +438,14 @@ function drawCard(card: Card, conversationId: string): void {
     const n = olderComments.length;
     const list = h("ol", "pub-comments pub-older-comments");
     list.hidden = !card.olderOpen;
-    list.append(...olderComments.map(({ c, v }) => commentItem(c, v.file.mimeType.startsWith("video/") || v.file.mimeType.startsWith("audio/") ? playEarlier(v) : undefined, v.version)));
+    list.append(
+      ...olderComments.map(({ c, v }) =>
+        commentItem(c, v.file.mimeType.startsWith("video/") || v.file.mimeType.startsWith("audio/") ? playEarlier(v) : undefined, v.version, {
+          path: `/api/published/${v.id}/comments/${c.id}`,
+          changed: () => publishedChanged(conversationId),
+        })
+      )
+    );
     card.older.replaceChildren(
       fold(`${n} comment${n === 1 ? "" : "s"} on earlier versions`, card.olderOpen, () => {
         card.olderOpen = !card.olderOpen;

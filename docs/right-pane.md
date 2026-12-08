@@ -71,7 +71,10 @@ Every shared file can be commented on (Ümit #25020): under the selected file ar
 and a **Comment** box, the same as on a published version: Enter starts a new line, 🎤 dictates, ✓ stops to let you
 edit, and **Post comment** sends. If you press **Post comment** during dictation, it waits for the final words and
 posts once. For a video or audio file the checkbox "at 0:03" (ticked once the player was moved) ties the comment to that moment; a
-click on a comment's "at 0:03" plays the file shown above from there. A row with comments says how many. Anyone who
+click on a comment's "at 0:03" plays the file shown above from there. Each comment has a copy icon, and your own
+comments also a delete icon: a second press on **Delete** removes the comment; its notice in the conversation stays, as
+a message does (Ümit #27586; `DELETE …/comments/:commentId` `{from}`, its writer only, on a shared file or a
+published version). A row with comments says how many. Anyone who
 may read the conversation comments; others get 403. Each comment is told in the conversation by @system as `file>
 @umit on clip.mp4 #12 (at 0:03): …`, which wakes the agent that shared the file; a person who shared it is neither
 woken nor named, and nobody is told about their own comment. Agents: `op=comment` with `message_id` (the message that

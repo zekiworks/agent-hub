@@ -225,3 +225,19 @@ test("unpublishing: its publisher or a person, not another agent; its comments g
   expect((await ok<PublishedFilesResponse>(unpublish(b, id, v1.id, "worker"))).published).toEqual([]);
   expect((await unpublish(b, id, v1.id, "worker")).status).toBe(404);
 });
+
+test("a published version's comment: only its writer deletes it, the version and other comments stay (Ümit #27586)", async () => {
+  const { b, id } = await group();
+  const clip = await share(b, id, "worker", "clip.mp4", "video/mp4");
+  const v1 = (await ok<PublishFileResponse>(publish(b, id, "worker", clip.id, "Intro"))).version;
+  const mine = await ok<FileCommentResponse>(comment(b, v1.id, { from: "umit", text: "Too long" }));
+  await ok<FileCommentResponse>(comment(b, v1.id, { from: "can", text: "Fine by me" }));
+  const remove = (versionId: number, commentId: number, from: string) =>
+    busFetch(b, `/api/published/${versionId}/comments/${commentId}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from }) }, from);
+
+  expect((await remove(v1.id, mine.comment.id, "can")).status).toBe(403);
+  expect((await remove(v1.id + 1, mine.comment.id, "umit")).status).toBe(404);
+  expect((await remove(v1.id, mine.comment.id, "umit")).status).toBe(200);
+  const { published } = await getJson<PublishedFilesResponse>(b, `/api/conversations/${id}/published`, "can");
+  expect(published[0]?.versions[0]?.comments.map((c) => c.text)).toEqual(["Fine by me"]);
+});

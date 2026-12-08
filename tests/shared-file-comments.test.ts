@@ -137,3 +137,25 @@ test("only members comment: 403 for others, 404 for a file not shared there or a
   const { files } = await getJson<SharedFilesResponse>(b, `/api/conversations/${id}/files`, "can");
   expect(files.every((f) => f.comments.length === 0)).toBe(true);
 });
+
+test("only its writer deletes a comment; the others and its notice stay (Ümit #27586)", async () => {
+  const { b, id } = await group();
+  const clip = await share(b, id, "worker", "clip.mp4", "video/mp4");
+  const mine = await ok<FileCommentResponse>(comment(b, id, clip.file.id, { from: "umit", text: "Cut the intro" }));
+  const theirs = await ok<FileCommentResponse>(comment(b, id, clip.file.id, { from: "can", text: "Agreed" }));
+  const remove = (commentId: number, from: string, as = from, fileId = clip.file.id) =>
+    busFetch(b, `/api/conversations/${id}/files/${fileId}/comments/${commentId}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from }) }, as);
+
+  expect((await remove(theirs.comment.id, "umit")).status).toBe(403);
+  expect((await remove(mine.comment.id, "umit", "umit", "other-file")).status).toBe(404);
+  expect((await remove(mine.comment.id, "ana")).status).toBe(404);
+  // A person deletes only as herself.
+  expect((await remove(mine.comment.id, "umit", "can")).status).toBe(403);
+  expect((await remove(mine.comment.id, "umit")).status).toBe(200);
+  expect((await remove(mine.comment.id, "umit")).status).toBe(404);
+
+  const { files } = await getJson<SharedFilesResponse>(b, `/api/conversations/${id}/files`, "can");
+  expect(files.find((f) => f.file.id === clip.file.id)?.comments.map((c) => c.text)).toEqual(["Agreed"]);
+  const { messages } = await getJson<{ messages: { text: string }[] }>(b, `/api/conversations/${id}/messages`, "can");
+  expect(messages.some((m) => m.text.includes("Cut the intro"))).toBe(true);
+});

@@ -966,6 +966,14 @@ export interface FileCommentResponse {
   notice: Message;
 }
 
+/**
+ * DELETE /api/conversations/:id/files/:fileId/comments/:commentId and DELETE /api/published/:versionId/comments/:commentId,
+ * body {from} (Ümit #27586): its writer deletes a comment; its @system notice stays.
+ */
+export interface DeleteFileCommentResponse {
+  deleted: number;
+}
+
 /** One titled thread of a conversation: its first message, title, replies in its reply chain, and newest message. */
 export interface ThreadSummary {
   seq: number;

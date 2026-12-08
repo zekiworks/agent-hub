@@ -7,6 +7,7 @@ import {
   PUBLISHED_SYSTEM_SOURCE,
   SYSTEM_AGENT_ID,
   type Conversation,
+  type DeleteFileCommentResponse,
   type FileComment,
   type FileCommentResponse,
   type PublishedFilesResponse,
@@ -219,5 +220,20 @@ export class PublishedFiles {
     });
     this.ctx.hub.publishMessage(notice, this.ctx.db.getConversation(conversation.id) ?? conversation);
     return { comment: commentOf(saved), notice };
+  }
+
+  /**
+   * DELETE /api/published/:versionId/comments/:commentId {from} (Ümit #27586): the comment's writer deletes it; 404 for
+   * a comment not on that version or one the writer may not read, 403 for someone else's. Its notice in the
+   * conversation stays, as a message does.
+   */
+  async deleteComment(req: Request, id: number, commentId: number): Promise<DeleteFileCommentResponse> {
+    const writer = writerOf(this.ctx, req, await readJsonObject(req));
+    this.versionFor(id, readerOf(writer));
+    const comment = this.db.query<CommentRow, [number, number]>("SELECT * FROM file_comments WHERE id = ?1 AND published_id = ?2").get(commentId, id);
+    if (!comment) throw new HttpError(404, `No comment ${commentId} on published file ${id}`);
+    if (comment.from_id !== writer.id) throw new HttpError(403, `Only @${comment.from_id} deletes their comment`);
+    this.db.query("DELETE FROM file_comments WHERE id = ?1").run(commentId);
+    return { deleted: commentId };
   }
 }

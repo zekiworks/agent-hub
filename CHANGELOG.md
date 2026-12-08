@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Comments on files (shared or published) have a copy icon, and your own also a delete icon.
 - A sub-thread that has grown too big can become a thread of its own: in the open sub-thread, ⋯ → **Make it a thread
   of its own**. ⋯ → **Move thread to another room…** now also works on a sub-thread and moves it alone.
 - In a narrow window (under 1100 px), ↩ on a file under a message only starts the reply; it no longer opens the file
