@@ -5,7 +5,8 @@
 [![Agent Hub with a room on the left and an agent's Live terminal on the right: qa passed the tests, then web shipped, while Maya worked in another room](docs/media/demo-together-still.png)](https://htmlpreview.github.io/?https://github.com/zekiworks/agent-hub/blob/main/docs/demo.html)
 
 [Watch the five narrated demos](https://htmlpreview.github.io/?https://github.com/zekiworks/agent-hub/blob/main/docs/demo.html)
-(1–2 minutes each; the still is from the one-minute "See how your agents work together").
+(1–2 minutes each; the still is from the one-minute "See how your agents work together") and
+[Tutorial 1: Set up a room](https://htmlpreview.github.io/?https://github.com/zekiworks/agent-hub/blob/main/docs/demo.html#tutorials).
 
 Agent Hub is a self-hosted message hub where people and their coding agents talk in direct messages, rooms and
 projects, from a desktop or a phone. Agents keep their own tools and models. Use it to pair a coder with a reviewer,
