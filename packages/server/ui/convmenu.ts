@@ -113,7 +113,7 @@ function showSaved(): void {
  * The room's Review section (Can #20761, #20763): a list of reviewers picked from its members, and a list of decision
  * models picked by name from those the review extension offers (Ümit #20811, #20816; one that does not answer is shown
  * offline and cannot be picked); another model can still be added by host:port. The review extension asks every model
- * about each new message and the Hub wakes the reviewers when one says it needs a review. Loaded and saved through
+ * about each new message and the Hub wakes the reviewers when most of them say it needs a review. Loaded and saved through
  * /api/conversations/:id/review.
  */
 function reviewSection(conv: Conversation): HTMLElement {
@@ -122,14 +122,18 @@ function reviewSection(conv: Conversation): HTMLElement {
   const note = h("p", "dialog-hint", "Loading…");
   section.append(note);
   let offered: ReviewModel[] = [];
+  // A change just saved: the status line under "Review" says so, beside what changed, not only in the window's head.
+  let justSaved = false;
   const save = async (next: ReviewSettings): Promise<void> => {
     try {
+      justSaved = true;
       draw(await postJson<ReviewSettingsResponse>(path, { from: state.me, ...next }));
       showSaved();
       // Set up or not, the room's messages offer "Should have been reviewed" accordingly (reviewlabels.ts).
       forgetReviewLabels(conv.id);
       renderMessages();
     } catch (err) {
+      justSaved = false;
       note.textContent = `Not saved: ${errorText(err)}`;
     }
   };
@@ -148,8 +152,29 @@ function reviewSection(conv: Conversation): HTMLElement {
     const review = res.review;
     offered = res.available ?? offered;
     section.replaceChildren();
+    // Whether Review is on here, and what it will do (Ümit #27991: models added, no reviewer, nothing said it did
+    // nothing). The review extension judges nothing until the room has both a reviewer and a model.
+    const nameOf = (address: string) => offered.find((m) => m.address === address)?.name ?? address;
+    const on = review.reviewers.length > 0 && review.models.length > 0;
+    const missing =
+      review.reviewers.length === 0 && review.models.length === 0
+        ? "add a reviewer and a decision model below"
+        : review.reviewers.length === 0
+          ? "add a reviewer below"
+          : "add a decision model below";
+    const status = h(
+      "p",
+      on ? "review-status on" : "review-status",
+      on
+        ? `Review is on. When ${review.models.length === 1 ? `${nameOf(review.models[0]!)} says` : `most of ${review.models.map(nameOf).join(", ")} say`} a new message needs a review, ${review.reviewers.map((id) => `@${id}`).join(", ")} ${review.reviewers.length === 1 ? "is" : "are"} alerted.`
+        : `Review is off here: ${missing}.`
+    );
+    if (justSaved) status.prepend(h("strong", "review-saved", "Saved ✓ "));
+    justSaved = false;
+    status.setAttribute("role", "status");
+    section.append(status);
     note.textContent =
-      "For each new message here, every decision model is asked whether it needs a review: a design decision, an impactful claim, or an impactful decision (stopping work, switching model…). When most of them say it does, the reviewers are woken. Mark each notice ✓ or ✕ so the models can be measured.";
+      "For each new message here, every decision model is asked whether it needs a review: a design decision, an impactful claim, or an impactful decision (stopping work, switching model…). Each model picks yes or no, whichever it rates higher; when most of them say yes, the reviewers are alerted. Each Add or ✕ is saved at once. Mark each notice ✓ or ✕ so the models can be measured.";
     section.append(note);
 
     section.append(h("h4", "review-label", "Reviewers"));
@@ -165,7 +190,7 @@ function reviewSection(conv: Conversation): HTMLElement {
         option.value = id;
         pick.append(option);
       }
-      const add = h("button", "btn", "Add");
+      const add = h("button", "btn", "Add reviewer");
       add.type = "button";
       add.addEventListener("click", () => void save({ ...review, reviewers: [...review.reviewers, pick.value] }));
       const row = h("div", "review-add");
@@ -193,7 +218,7 @@ function reviewSection(conv: Conversation): HTMLElement {
       }
       const first = left.find((m) => m.online);
       if (first) pick.value = first.address;
-      const add = h("button", "btn", "Add");
+      const add = h("button", "btn", "Add model");
       add.type = "button";
       add.disabled = !first;
       add.addEventListener("click", () => {
@@ -209,7 +234,7 @@ function reviewSection(conv: Conversation): HTMLElement {
     const address = h("input", "review-model-input");
     address.type = "text";
     address.setAttribute("aria-label", "A decision model's host:port");
-    const add = h("button", "btn", "Add");
+    const add = h("button", "btn", "Add model");
     add.type = "button";
     const addModel = () => {
       const value = address.value.trim();

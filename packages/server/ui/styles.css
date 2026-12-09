@@ -5448,6 +5448,20 @@ ul.md-list ul.md-list { list-style: circle; }
 .review-settings {
   margin: 0 0 12px;
 }
+/* Whether Review is on in the room and what it does, first in its section (convmenu.ts; Ümit #27991). */
+.review-status {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--warning);
+  border-radius: 6px;
+  color: var(--text);
+}
+.review-status.on {
+  border-color: var(--success);
+}
+.review-saved {
+  color: var(--success);
+}
 .review-label {
   margin: 12px 0 4px;
   font-size: 14px;

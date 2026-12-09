@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A room's **Review** settings now say first whether Review is on there and what it will do ("Review is on. When most
+  of d1-2B, d1-Omni-2B say a new message needs a review, @codex is alerted."), or what is still missing ("Review is off
+  here: add a reviewer below."). The buttons say **Add reviewer** and **Add model**, and "Saved ✓" shows beside the
+  change, since each one is saved at once.
 - A video you are watching in a conversation goes on when Agent Hub restarts for an update; the conversation stays on
   screen while it reconnects instead of going blank, and you stay where you were reading. Older messages you had
   loaded stay, the messages missed meanwhile are filled in, and a refresh that fails keeps the list and tries again.
