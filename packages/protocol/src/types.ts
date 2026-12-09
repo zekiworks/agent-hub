@@ -574,6 +574,11 @@ export type ViewerServerFrame =
   | { type: "conversations" }
   /** A conversation's checklist changed (GET /api/conversations/:id/checklist has it). */
   | { type: "checklist"; conversationId: string }
+  /**
+   * Something was published or unpublished in a conversation (GET /api/conversations/:id/published has the list): an
+   * open Files → Published fetches it again (Ümit #28568: it kept the versions it had when it was opened).
+   */
+  | { type: "published"; conversationId: string }
   /** A task's state changed: the message as it is now (its `task`). */
   | { type: "task"; message: Message; conversation: Conversation }
   /**

@@ -187,6 +187,7 @@ export class PublishedFiles {
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING *`
       )
       .get(conversation.id, shared.file.id, shared.seq, name, (previous[0]?.version ?? 0) + 1, writer.id, Date.now())!;
+    this.ctx.hub.publishedChanged(conversation);
     const published = this.list(conversation.id).find((p) => p.versions.some((v) => v.id === row.id))!;
     return { published, version: published.versions.find((v) => v.id === row.id)! };
   }
@@ -211,6 +212,7 @@ export class PublishedFiles {
       this.db.query("DELETE FROM file_comments WHERE published_id = ?1").run(id);
       this.db.query("DELETE FROM published_files WHERE id = ?1").run(id);
     })();
+    this.ctx.hub.publishedChanged(conversation);
     return { published: this.list(conversation.id) };
   }
 

@@ -27,6 +27,7 @@ import "./convmenu";
 import { checklistChanged } from "./checklist";
 import { ownTasksChanged, refreshInbox, refreshWaiting } from "./inbox";
 import { sharedFilesChanged } from "./files";
+import { publishedChanged } from "./published";
 import "./column";
 import "./settings";
 import "./suggest";
@@ -310,6 +311,9 @@ function handleFrame(frame: ViewerServerFrame): void {
       break;
     case "checklist":
       checklistChanged(frame.conversationId);
+      break;
+    case "published":
+      publishedChanged(frame.conversationId);
       break;
     case "conversations":
       // Members, notifications or a project's settings changed somewhere.

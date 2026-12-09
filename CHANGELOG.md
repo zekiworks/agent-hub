@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- An open Files → Published now shows a new version as soon as it is published (or unpublished), from anyone; before,
+  it kept the versions it had when it was opened until it was opened again.
 - On a phone, holding a finger on a picture in a message no longer brings up the phone's picture preview or selects the
   picture, which could leave the Home Screen app stuck until it was closed. A tap still opens the picture large.
 - 🎤 under a message (Record a voice reply) follows the 🎤 setting: with "Writes my words into the box" on, it starts a

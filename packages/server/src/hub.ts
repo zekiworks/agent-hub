@@ -365,6 +365,12 @@ export class Hub {
     for (const ws of this.viewersOf(conversation)) ws.send(frame);
   }
 
+  /** Something was published or unpublished in a conversation: its viewers fetch the Published list again. */
+  publishedChanged(conversation: Conversation): void {
+    const frame = JSON.stringify({ type: "published", conversationId: conversation.id } satisfies ViewerServerFrame);
+    for (const ws of this.viewersOf(conversation)) ws.send(frame);
+  }
+
   conversationsChanged(): void {
     if (this.conversationsTimer || this.viewers.size === 0) return;
     this.conversationsTimer = setTimeout(() => {
