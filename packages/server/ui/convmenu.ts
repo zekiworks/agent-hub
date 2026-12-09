@@ -362,15 +362,6 @@ function openNameMenu(): void {
   };
   const agent = directAgent(conv);
   if (agent) item("Rename agent…", () => void renameAgent(agent));
-  const thread = openThread();
-  if (thread !== undefined) {
-    item("Rename thread…", () => void renameThread(conv, thread));
-    // The thread, its replies and its sub-threads to another room I am in (Ümit #25686). An open sub-thread can also
-    // leave its thread, here or to another room, as a thread of its own (Ümit #27583: one grown too big for its thread).
-    const sub = state.caches.get(conv.id)?.messages.find((m) => m.seq === thread)?.threadParent !== undefined;
-    if (sub) item("Make it a thread of its own", () => void makeOwnThread(conv, thread));
-    item("Move thread to another room…", () => moveThread(conv, thread));
-  }
   // The gear remains the direct way to add people and agents or change room settings (Ümit #16151); the name's menu
   // leads to the same window, first, on a phone: a folded header or the keyboard hides the gear there (Ümit #18353).
   // On a wider screen, Settings, the 📌 and the Workspace tab are in the header itself, so the menu leaves them out
@@ -405,6 +396,16 @@ function openNameMenu(): void {
   item("Threads…", () => showThreads(conv));
   // Start a thread on purpose (Ümit #19506, #19573); with threads off it would only be a message in the room.
   if (threadsOn()) item("New thread…", () => newThread(conv));
+  // The open thread's own items after Threads… and New thread…, so the top of ⋯ is the same in every room (Ümit #28041).
+  const thread = openThread();
+  if (thread !== undefined) {
+    item("Rename thread…", () => void renameThread(conv, thread));
+    // The thread, its replies and its sub-threads to another room I am in (Ümit #25686). An open sub-thread can also
+    // leave its thread, here or to another room, as a thread of its own (Ümit #27583: one grown too big for its thread).
+    const sub = state.caches.get(conv.id)?.messages.find((m) => m.seq === thread)?.threadParent !== undefined;
+    if (sub) item("Make it a thread of its own", () => void makeOwnThread(conv, thread));
+    item("Move thread to another room…", () => moveThread(conv, thread));
+  }
   if (inMenu(dom.checklistBtn)) item("Pinned messages and checklist", () => dom.checklistBtn.click());
   // Named and coloured as the desktop's purple Workspace tab (Ümit #19660, #20522: on the phone it is only in here).
   if (inMenu(dom.paneBtn)) item("Workspace", () => dom.paneBtn.click()).classList.add("entry-menu-workspace");

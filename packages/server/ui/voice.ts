@@ -5,7 +5,7 @@
 // player (attachments.ts).
 import type { Message, TranscriptResponse } from "@agent-bus/protocol";
 import { api } from "./api";
-import { hideError, showError, stagedFor, unstage, updateComposerState } from "./composer";
+import { hideError, setReplyTo, showError, stagedFor, unstage, updateComposerState } from "./composer";
 import { reportVoice } from "./crashlog";
 import { dom } from "./dom";
 import { errorText, nameList } from "./format";
@@ -1098,10 +1098,20 @@ setIcon(dom.voicePause, "pause");
  * from wherever you are. It records in the message box's panel ("0:04 → #room"), started by a click: Send sends it,
  * 🗑 or Esc drops it.
  */
-/** Records a voice reply to `reply`; with `part`, the reply quotes only that (e.g. one of its files, Ümit #20839). */
+/**
+ * Records a voice reply to `reply`; with `part`, the reply quotes only that (e.g. one of its files, Ümit #20839). With
+ * "Writes my words into the box" on and the reply in the conversation on screen, it is a typed reply written while she
+ * talks instead, as 🎤 in the box does, so she sees her words and their corrections (Ümit #28041). A banner's reply to
+ * another conversation stays a voice message.
+ */
 export function startVoiceReply(view: View, reply: Message, part?: string): void {
   if (recording || opening) return;
   held = false;
+  if (voiceIntoBox() && view.kind === "conversation" && state.view.kind === "conversation" && view.id === state.view.id) {
+    setReplyTo(reply, part);
+    void start();
+    return;
+  }
   void start({ view, chosen: { reply, item: undefined, ...(part ? { part } : {}) } });
 }
 // Send during a recording sends the recording (capture: before send.ts sends the typed text). While the microphone is

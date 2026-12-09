@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- 🎤 under a message (Record a voice reply) follows the 🎤 setting: with "Writes my words into the box" on, it starts a
+  reply to that message and writes your words into the box while you talk, corrections included, as 🎤 in the box does.
+  A banner's reply to another room is still a voice message.
+- Inside a thread, ⋯ shows **Rename thread…** and **Move thread to another room…** after Threads… and New thread…, so the
+  top of the menu is the same in every room.
 - **Highlights and emoji on paragraphs.** Select words in a message: beside **↩ Reply to this**, 🖍 highlights them and
   🙂 puts an emoji on their paragraph (👍 ❤️ 😊 😂 🎉 🙌 🌟 🪷 👀 🙏 ✅ ❌). Everyone who reads the message sees both, with
   who did it on hover, and nobody is woken. Tap an emoji under a paragraph to add yours or take it back; select highlighted
