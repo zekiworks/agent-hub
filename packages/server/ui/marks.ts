@@ -16,14 +16,14 @@ export const REACTIONS_CLASS = "para-reactions";
 const tappedParts = new Map<number, number>();
 
 /**
- * Words last selected in each message, and when: the row's 🖍 marks those instead of the whole paragraph (Ümit #28140,
- * #28141: a phone drops the selection when a button is tapped, so it is kept here as it is made).
+ * Words last selected in each message, which place of them, and when: the row's 🖍 marks those instead of the whole
+ * paragraph (Ümit #28140, #28141: a phone drops the selection when a button is tapped, so it is kept here as it is made).
  */
-const selectedWords = new Map<number, { text: string; at: number }>();
+const selectedWords = new Map<number, { text: string; nth: number; at: number }>();
 const SELECTION_KEPT_MS = 30_000;
 
-export function noteSelectedWords(seq: number, text: string): void {
-  selectedWords.set(seq, { text: normalized(text), at: Date.now() });
+export function noteSelectedWords(seq: number, text: string, nth: number): void {
+  selectedWords.set(seq, { text: normalized(text), nth, at: Date.now() });
 }
 
 /** The text a message's paragraphs are in: its own, or a forwarded copy's quoted text. */
@@ -60,8 +60,8 @@ export function react(message: Message, part: number, emoji: string, on: boolean
   return send("/api/reactions", { seq: message.seq, part, emoji, on });
 }
 
-export function highlight(message: Message, text: string, on: boolean): Promise<void> {
-  return send("/api/highlights", { seq: message.seq, text: normalized(text), on });
+export function highlight(message: Message, text: string, on: boolean, nth = 0): Promise<void> {
+  return send("/api/highlights", { seq: message.seq, text: normalized(text), on, ...(nth > 0 ? { nth } : {}) });
 }
 
 let picker: HTMLElement | undefined;
@@ -139,24 +139,34 @@ export function highlightButton(message: Message): HTMLButtonElement {
     const chosen = selectedWords.get(message.seq);
     selectedWords.delete(message.seq);
     const li = button.closest<HTMLElement>(".msg");
+    if (chosen && Date.now() - chosen.at < SELECTION_KEPT_MS) {
+      const same = (message.highlights ?? []).some((x) => x.text === chosen.text && (x.nth ?? 0) === chosen.nth);
+      void highlight(message, chosen.text, !same, chosen.nth);
+      return;
+    }
     const block = li ? textBlocks(li)[tappedParts.get(message.seq) ?? 0] : undefined;
+    if (!li || !block) return;
     // innerText, not textContent: list items and lines count as spaces, as in a selection of the same words.
-    const words = chosen && Date.now() - chosen.at < SELECTION_KEPT_MS ? chosen.text : block ? normalized(block.innerText) : "";
+    const words = normalized(block.innerText);
     if (!words) return;
-    const inIt = (message.highlights ?? []).filter((x) => words.includes(x.text) || x.text.includes(words));
-    if (inIt.length > 0) for (const x of new Set(inIt.map((x) => x.text))) void highlight(message, x, false);
-    else void highlight(message, words, true);
+    const inIt = (message.highlights ?? []).filter((x) => words.includes(x.text));
+    if (inIt.length > 0) for (const x of inIt) void highlight(message, x.text, false, x.nth ?? 0);
+    else {
+      const whole = document.createRange();
+      whole.selectNodeContents(block);
+      void highlight(message, words, true, placeOf(li, whole, words));
+    }
   });
   return button;
 }
 
 /**
- * Wraps the first place `wanted` (spaces run together) appears in `root`'s text in a <mark>; a paragraph break
- * counts as a space, as it does in a selection of words.
+ * The text of a message as one line of words, spaces run together, a paragraph or list break counting as a space (as
+ * in a selection of words), with the text node and offset each character came from.
  */
-function markText(root: HTMLElement, wanted: string, title: string): void {
+function flatten(root: HTMLElement): { flat: string; at: Array<[Text, number]> } {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) => (node.parentElement?.closest(`.${REACTIONS_CLASS}, mark.msg-highlight`) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    acceptNode: (node) => (node.parentElement?.closest(`.${REACTIONS_CLASS}`) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   });
   let flat = "";
   const at: Array<[Text, number]> = [];
@@ -185,8 +195,38 @@ function markText(root: HTMLElement, wanted: string, title: string): void {
       at.push([node, i]);
     }
   }
-  const start = flat.indexOf(wanted);
-  if (start < 0 || wanted.length === 0) return;
+  return { flat, at };
+}
+
+/** Where each place of `wanted` starts in `flat`, first first. */
+function placesIn(flat: string, wanted: string): number[] {
+  const starts: number[] = [];
+  for (let i = flat.indexOf(wanted); i >= 0 && wanted.length > 0; i = flat.indexOf(wanted, i + 1)) starts.push(i);
+  return starts;
+}
+
+/**
+ * Which place of `text` in message `li` the selection `range` is (Ümit #28144: the same word earlier in the message got
+ * the mark): the one starting nearest the range's start. 0 when it cannot tell.
+ */
+export function placeOf(li: HTMLElement, range: Range, text: string): number {
+  const root = textRoot(li);
+  if (!root) return 0;
+  const { flat, at } = flatten(root);
+  const start = at.findIndex(([node, i]) => range.isPointInRange(node, i));
+  const starts = placesIn(flat, normalized(text));
+  if (start < 0 || starts.length === 0) return 0;
+  let best = 0;
+  for (let n = 1; n < starts.length; n += 1) if (Math.abs(starts[n]! - start) < Math.abs(starts[best]! - start)) best = n;
+  return best;
+}
+
+/** Wraps place `nth` of `wanted` (the first when there is no such place) in `root`'s text in a <mark>. */
+function markText(root: HTMLElement, wanted: string, nth: number, title: string): void {
+  const { flat, at } = flatten(root);
+  const starts = placesIn(flat, wanted);
+  const start = starts[nth] ?? starts[0];
+  if (start === undefined) return;
   const ranges = new Map<Text, [number, number]>();
   for (let k = start; k < start + wanted.length; k += 1) {
     const [node, i] = at[k]!;
@@ -201,6 +241,7 @@ function markText(root: HTMLElement, wanted: string, title: string): void {
     const mark = h("mark", "msg-highlight");
     mark.title = title;
     mark.dataset.text = wanted;
+    mark.dataset.nth = String(nth);
     piece.replaceWith(mark);
     mark.append(piece);
   }
@@ -210,9 +251,14 @@ function markText(root: HTMLElement, wanted: string, title: string): void {
 export function drawMarks(li: HTMLElement, message: Message): void {
   const root = textRoot(li);
   if (!root || message.deletedAt) return;
-  const byText = new Map<string, string[]>();
-  for (const x of message.highlights ?? []) byText.set(x.text, [...(byText.get(x.text) ?? []), x.from]);
-  for (const [text, from] of byText) markText(root, text, `Highlighted by ${names(from)}`);
+  const byPlace = new Map<string, { text: string; nth: number; from: string[] }>();
+  for (const x of message.highlights ?? []) {
+    const key = `${x.nth ?? 0} ${x.text}`;
+    const seen = byPlace.get(key);
+    if (seen) seen.from.push(x.from);
+    else byPlace.set(key, { text: x.text, nth: x.nth ?? 0, from: [x.from] });
+  }
+  for (const { text, nth, from } of byPlace.values()) markText(root, text, nth, `Highlighted by ${names(from)}`);
   const blocks = textBlocks(li);
   const parts = new Map<number, NonNullable<Message["reactions"]>>();
   for (const r of message.reactions ?? []) {

@@ -734,20 +734,25 @@ export interface ReactionRequest {
   on: boolean;
 }
 
-/** Words of a message someone highlighted (Ümit #27997, #28007): everyone who reads the message sees them marked. */
+/**
+ * Words of a message someone highlighted (Ümit #27997, #28007): everyone who reads the message sees them marked. `nth`:
+ * which place of those words in the message, counting from 0 (absent: the first; Ümit #28144).
+ */
 export interface Highlight {
   text: string;
+  nth?: number;
   from: string;
 }
 
 /**
- * POST /api/highlights: marks (`on`) words of message `seq` (they must be in its text), or takes the mark off, by
- * anyone who reads it. Nobody is woken. The answer is the message as it is now.
+ * POST /api/highlights: marks (`on`) the `nth` place (default the first) of words of message `seq`, or takes that mark
+ * off, by anyone who reads it. Nobody is woken. The answer is the message as it is now.
  */
 export interface HighlightRequest {
   from: string;
   seq: number;
   text: string;
+  nth?: number;
   on: boolean;
 }
 

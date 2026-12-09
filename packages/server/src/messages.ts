@@ -1137,7 +1137,7 @@ export async function postReaction(ctx: BusContext, req: Request): Promise<{ mes
 const HIGHLIGHT_CHARS = 2000;
 
 /**
- * POST /api/highlights {from, seq, text, on} (Ümit #27997, #28007): words of a message highlighted by anyone who
+ * POST /api/highlights {from, seq, text, nth?, on} (Ümit #27997, #28007, #28144): words of a message highlighted by anyone who
  * reads it, for everyone who reads it; `on` false takes that highlight off, whoever made it. Nobody is woken.
  */
 export async function postHighlight(ctx: BusContext, req: Request): Promise<{ message: Message }> {
@@ -1146,7 +1146,9 @@ export async function postHighlight(ctx: BusContext, req: Request): Promise<{ me
   const text = typeof body.text === "string" ? body.text.replace(/\s+/g, " ").trim() : "";
   if (!text) throw new HttpError(400, "text must be the words to highlight");
   if (text.length > HIGHLIGHT_CHARS) throw new HttpError(400, `At most ${HIGHLIGHT_CHARS} characters are highlighted at once`);
-  ctx.db.setHighlight(message.seq, text, who.id, on);
+  const nth = body.nth === undefined ? 0 : body.nth;
+  if (typeof nth !== "number" || !Number.isSafeInteger(nth) || nth < 0 || nth > 10_000) throw new HttpError(400, "nth must be a place number from 0");
+  ctx.db.setHighlight(message.seq, text, nth, who.id, on);
   return remarked(ctx, message.seq, conversation);
 }
 

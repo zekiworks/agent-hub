@@ -70,6 +70,19 @@ test("highlighted words are kept with spaces run together, shown to every reader
   expect((await listed(id, "carol", seq)).highlights).toBeUndefined();
 });
 
+test("the same words twice: the place marked is kept, and taking one off leaves the other (Ümit #28144)", async () => {
+  const { id, seq } = await lab();
+  await postJson(bus, "/api/highlights", { from: "uma", seq, text: "paragraph", on: true });
+  await postJson(bus, "/api/highlights", { from: "uma", seq, text: "paragraph", nth: 1, on: true });
+  expect((await listed(id, "carol", seq)).highlights).toEqual([
+    { text: "paragraph", from: "uma" },
+    { text: "paragraph", nth: 1, from: "uma" },
+  ]);
+  expect((await postJson(bus, "/api/highlights", { from: "uma", seq, text: "paragraph", nth: -1, on: true })).status).toBe(400);
+  await postJson(bus, "/api/highlights", { from: "carol", seq, text: "paragraph", on: false });
+  expect((await listed(id, "carol", seq)).highlights).toEqual([{ text: "paragraph", nth: 1, from: "uma" }]);
+});
+
 test("marking wakes nobody: no new message, no delivery", async () => {
   const { id, seq } = await lab();
   const before = (await getJson<MessagesResponse>(bus, `/api/conversations/${id}/messages`, "carol")).messages.length;

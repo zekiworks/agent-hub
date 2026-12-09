@@ -7,7 +7,7 @@ import { setReplyTo } from "./composer";
 import { h } from "./html";
 import { dom } from "./dom";
 import { setIcon, type IconName } from "./icons";
-import { highlight, normalized, noteSelectedWords, openPicker, partOf } from "./marks";
+import { highlight, normalized, noteSelectedWords, openPicker, partOf, placeOf } from "./marks";
 
 const owners = new WeakMap<HTMLElement, Message>();
 let bar: HTMLElement | undefined;
@@ -48,14 +48,18 @@ function update(): void {
   const li = body?.closest<HTMLElement>(".msg");
   const message = li ? owners.get(li) : undefined;
   if (!body || !li || !message || message.deletedAt) return hide();
-  noteSelectedWords(message.seq, text);
+  // Which place of these words in the message was selected (Ümit #28144), for the bar's and the row's 🖍.
+  const nth = placeOf(li, range, text);
+  noteSelectedWords(message.seq, text, nth);
   const done = () => {
     getSelection()?.removeAllRanges();
     hide();
   };
-  // Inside a highlight, 🖍 takes it off; elsewhere it highlights the selected words.
+  // Inside a highlight, 🖍 takes that one off; elsewhere it highlights the selected words.
   const start = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
-  const marked = start?.closest<HTMLElement>("mark.msg-highlight")?.dataset.text;
+  const markEl = start?.closest<HTMLElement>("mark.msg-highlight");
+  const marked = markEl?.dataset.text;
+  const markedNth = Number(markEl?.dataset.nth ?? 0);
   const part = Math.max(0, partOf(li, range.startContainer));
   hide();
   bar = h("div", "part-reply-bar");
@@ -70,7 +74,7 @@ function update(): void {
       "",
       marked ? "Take this highlight off, for everyone here" : "Highlight these words, for everyone here",
       () => {
-        void highlight(message, marked ?? text, !marked);
+        void (marked ? highlight(message, marked, false, markedNth) : highlight(message, text, true, nth));
         done();
       }
     ),

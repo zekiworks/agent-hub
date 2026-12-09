@@ -321,13 +321,15 @@ CREATE TABLE IF NOT EXISTS reactions (
   PRIMARY KEY (seq, part, emoji, participant_id)
 );
 
--- Words of a message someone highlighted (Ümit #27997, #28007): everyone who reads it sees them marked.
+-- Words of a message someone highlighted (Ümit #27997, #28007): everyone who reads it sees them marked. \`nth\`: which
+-- place of those words in the message, from 0 (Ümit #28144: the same word earlier in the message got the mark).
 CREATE TABLE IF NOT EXISTS highlights (
   seq INTEGER NOT NULL,
   text TEXT NOT NULL,
+  nth INTEGER NOT NULL DEFAULT 0,
   participant_id TEXT NOT NULL,
   at INTEGER NOT NULL,
-  PRIMARY KEY (seq, text, participant_id)
+  PRIMARY KEY (seq, text, nth, participant_id)
 );
 
 -- A person's own bookmarks (Can #11065): messages saved for themselves; nobody else sees them.
@@ -732,6 +734,16 @@ export class BusDatabase {
         ORDER BY m.seq LIMIT 1
       ) WHERE notice_seq IS NULL;
     `);
+    // Highlights from before they named which place of their words they mark (Ümit #28144): the first, as drawn then.
+    if (!this.db.query<{ name: string }, []>("PRAGMA table_info(highlights)").all().some((c) => c.name === "nth")) {
+      this.db.exec(`
+        CREATE TABLE highlights_nth (seq INTEGER NOT NULL, text TEXT NOT NULL, nth INTEGER NOT NULL DEFAULT 0,
+          participant_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (seq, text, nth, participant_id));
+        INSERT INTO highlights_nth (seq, text, nth, participant_id, at) SELECT seq, text, 0, participant_id, at FROM highlights;
+        DROP TABLE highlights;
+        ALTER TABLE highlights_nth RENAME TO highlights;
+      `);
+    }
     this.seed(humans, now);
     this.migrateToProjects(now);
     // Checklists from before owners and assignees (15 Nov): their last publisher owns them, nobody is assigned yet.
@@ -1451,10 +1463,16 @@ export class BusDatabase {
     } else this.db.query("DELETE FROM reactions WHERE seq = ?1 AND part = ?2 AND emoji = ?3 AND participant_id = ?4").run(seq, part, emoji, participantId);
   }
 
-  /** Marks (or unmarks) words `text` of message `seq` as highlighted by `participantId` (Ümit #27997, #28007). */
-  setHighlight(seq: number, text: string, participantId: string, on: boolean, now = Date.now()): void {
-    if (on) this.db.query("INSERT OR IGNORE INTO highlights (seq, text, participant_id, at) VALUES (?1, ?2, ?3, ?4)").run(seq, text, participantId, now);
-    else this.db.query("DELETE FROM highlights WHERE seq = ?1 AND text = ?2").run(seq, text);
+  /**
+   * Marks (or unmarks) the `nth` place of words `text` in message `seq` as highlighted by `participantId` (Ümit #27997,
+   * #28007, #28144); unmarking takes that place's mark off, whoever made it.
+   */
+  setHighlight(seq: number, text: string, nth: number, participantId: string, on: boolean, now = Date.now()): void {
+    if (on) {
+      this.db
+        .query("INSERT OR IGNORE INTO highlights (seq, text, nth, participant_id, at) VALUES (?1, ?2, ?3, ?4, ?5)")
+        .run(seq, text, nth, participantId, now);
+    } else this.db.query("DELETE FROM highlights WHERE seq = ?1 AND text = ?2 AND nth = ?3").run(seq, text, nth);
   }
 
   /** `participantId`'s own tasks (Can #12197): open ones newest first, then done ones, latest done first. */
@@ -2261,13 +2279,13 @@ export class BusDatabase {
     }
     const highlights = new Map<number, Highlight[]>();
     for (const r of this.db
-      .query<{ seq: number; text: string; participant_id: string }, [string]>(
-        "SELECT seq, text, participant_id FROM highlights WHERE seq IN (SELECT value FROM json_each(?1)) ORDER BY at, rowid"
+      .query<{ seq: number; text: string; nth: number; participant_id: string }, [string]>(
+        "SELECT seq, text, nth, participant_id FROM highlights WHERE seq IN (SELECT value FROM json_each(?1)) ORDER BY at, rowid"
       )
       .all(seqs)) {
       let list = highlights.get(r.seq);
       if (!list) highlights.set(r.seq, (list = []));
-      list.push({ text: r.text, from: r.participant_id });
+      list.push({ text: r.text, ...(r.nth > 0 ? { nth: r.nth } : {}), from: r.participant_id });
     }
     return rows.map((row) => {
       const message = toMessage(
