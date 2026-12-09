@@ -5,6 +5,7 @@
 import type { Message } from "@agent-bus/protocol";
 import { setReplyTo } from "./composer";
 import { h } from "./html";
+import { dom } from "./dom";
 import { setIcon, type IconName } from "./icons";
 import { highlight, normalized, openPicker, partOf } from "./marks";
 
@@ -78,15 +79,20 @@ function update(): void {
   document.body.append(bar);
   const rect = range.getBoundingClientRect();
   const width = bar.offsetWidth;
+  // On a touch screen the phone's own Copy / Look Up / Translate menu sits right above or right below the words,
+  // wherever it finds room, and covered the bar either way (Ümit #28006, #28068). There the bar stays away from the
+  // words: centred just above the message box, or at the top of the messages when the words are right above the box.
+  if (COARSE.matches) {
+    const above = dom.composer.getBoundingClientRect().top;
+    const bottom = above > 0 && above < window.innerHeight ? above : window.innerHeight;
+    let top = bottom - bar.offsetHeight - 10;
+    // The phone's menu, about 50 px, can sit under the words: the bar keeps clear of that too.
+    if (top < rect.bottom + 70) top = Math.max(8, dom.messageScroll.getBoundingClientRect().top + 10);
+    Object.assign(bar.style, { left: `${Math.max(8, (window.innerWidth - width) / 2)}px`, top: `${top}px` });
+    return;
+  }
   const left = Math.min(Math.max(8, rect.left + rect.width / 2 - width / 2), window.innerWidth - width - 8);
-  // On a touch screen the phone's own Copy / Translate menu sits above the words and covered it (Ümit #28006): there
-  // it goes below them, clear of the selection handles.
-  const top = COARSE.matches
-    ? Math.min(rect.bottom + 20, window.innerHeight - bar.offsetHeight - 8)
-    : rect.top > 52
-      ? rect.top - 44
-      : rect.bottom + 8;
-  Object.assign(bar.style, { left: `${left}px`, top: `${top}px` });
+  Object.assign(bar.style, { left: `${left}px`, top: `${rect.top > 52 ? rect.top - 44 : rect.bottom + 8}px` });
 }
 
 document.addEventListener("selectionchange", () => {
