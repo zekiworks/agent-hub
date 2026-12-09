@@ -20,6 +20,7 @@ import { renderPane } from "./pane";
 import { isPinned, setMessagePinned } from "./pins";
 import { bookmarkButton, isBookmarked } from "./bookmarks";
 import { renderSpeaking, speakButton } from "./speak";
+import { drawMarks, highlightButton, noteTappedPart, reactButton } from "./marks";
 import { offerPartReply } from "./partreply";
 import { conversationAddress, conversationTitle, listedMembers, participantDisplayName, projectColor, state } from "./state";
 import { conversationLink, flashMessage, markReadParts, markSelected, mentionNodes, mentionsMe, readButton, selectMessage, shownMessage } from "./text";
@@ -637,6 +638,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   });
   if (copy) actions.append(copy);
   if (read) actions.append(read);
+  // 🙂 and 🖍 for the paragraph tapped (Ümit #27997, #28009: on a phone, selecting words brings the phone's own menu).
+  if (!deleted && state.me && message.text) actions.append(reactButton(message), highlightButton(message));
   if (!deleted) actions.append(replyBtn);
   if (extraColumn.childElementCount > 0) actions.append(overflow, extra);
   li.addEventListener("mouseenter", () => {
@@ -645,6 +648,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   });
   li.addEventListener("click", (event) => {
     if ((event.target as Element).closest("a, button, audio, img, input, textarea, summary, .msg-edit, .msg-delete-ask")) return;
+    noteTappedPart(li, message.seq, event.target);
     // Selecting text inside it is not a click on it.
     if (String(getSelection() ?? "").trim()) return;
     // Selection keeps a navigation target visible and, on phones, identifies whose actions are open. The whole-message
@@ -714,6 +718,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   // Last: on phones it is a row under the message (on wider screens it floats top right).
   li.append(actions);
   if (canMove) draggableMessage(li, message);
+  drawMarks(li, message);
   markReadParts(li, message.seq);
   if (state.selectedSeq === message.seq) markSelected(li);
   if (state.tappedSeq === message.seq) li.classList.add("msg-tapped");

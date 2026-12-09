@@ -297,6 +297,10 @@ export interface Message {
    * the text they got (a delivery cannot be taken back), those it reaches later get the new one.
    */
   editedAt?: number;
+  /** Emoji people put on its paragraphs (Ümit #27997), by paragraph then emoji; everyone who reads it sees them. */
+  reactions?: Reaction[];
+  /** Words of it people highlighted (Ümit #27997, #28007), in the order marked; everyone who reads it sees them. */
+  highlights?: Highlight[];
   /**
    * Its writer deleted it (Ümit #10890): text and files are gone, the row stays so replies and #numbers still point
    * somewhere. Agents that already received it keep their copy; it is no longer handed to those that had not.
@@ -706,6 +710,50 @@ export interface ReminderCancelResponse {
 export interface Bookmark {
   seq: number;
   at: number;
+}
+
+/** The emoji a paragraph of a message can get (Ümit #27997; #28007, #28013: a lotus and a smiling face). */
+export const REACTION_EMOJIS = ["👍", "❤️", "😊", "😂", "🎉", "🙌", "🌟", "🪷", "👀", "🙏", "✅", "❌"] as const;
+
+/** One emoji on one paragraph of a message (Ümit #27997): `part` counts its paragraphs from 0; `from`, who put it, first first. */
+export interface Reaction {
+  part: number;
+  emoji: string;
+  from: string[];
+}
+
+/**
+ * POST /api/reactions: puts (`on`) or takes back an emoji on paragraph `part` of message `seq`, by anyone who reads
+ * it. Nobody is woken; the message's readers see it change. The answer is the message as it is now.
+ */
+export interface ReactionRequest {
+  from: string;
+  seq: number;
+  part: number;
+  emoji: string;
+  on: boolean;
+}
+
+/** Words of a message someone highlighted (Ümit #27997, #28007): everyone who reads the message sees them marked. */
+export interface Highlight {
+  text: string;
+  from: string;
+}
+
+/**
+ * POST /api/highlights: marks (`on`) words of message `seq` (they must be in its text), or takes the mark off, by
+ * anyone who reads it. Nobody is woken. The answer is the message as it is now.
+ */
+export interface HighlightRequest {
+  from: string;
+  seq: number;
+  text: string;
+  on: boolean;
+}
+
+/** The answer of POST /api/reactions and /api/highlights. */
+export interface MessageMarkResponse {
+  message: Message;
 }
 
 /** POST /api/bookmarks: a person saves (or drops) a message they can read in their own list. */

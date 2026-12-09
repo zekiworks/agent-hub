@@ -1,15 +1,27 @@
 // "Close window" at the bottom of every dialog (Can, 15 Nov), besides ✕ and Esc. Dialogs drawn once get it here;
-// those drawn afresh each time they open (settings.ts, convmenu.ts) add it in their render.
+// those drawn afresh each time they open (settings.ts, convmenu.ts) add it in their render. A settings window's says
+// "Save" (Ümit #28000): its choices are saved as they are made, and Save also applies text typed but not yet set.
 import { dom } from "./dom";
 import { h } from "./html";
 import { dictated } from "./dictate";
 
-/** A "Close window" row for the bottom of `dialog`. */
-export function closeWindowButton(dialog: HTMLDialogElement): HTMLDivElement {
+/**
+ * The row at the bottom of `dialog`: "Close window", or with `save` a "Save" that runs it first and closes only when
+ * it returns true (false: something was not saved, and the window says what).
+ */
+export function closeWindowButton(dialog: HTMLDialogElement, save?: () => Promise<boolean> | boolean): HTMLDivElement {
   const row = h("div", "dialog-actions close-window-row");
-  const button = h("button", "btn close-window", "Close window");
+  const button = h("button", save ? "btn btn-primary close-window" : "btn close-window", save ? "Save" : "Close window");
   button.type = "button";
-  button.addEventListener("click", () => dialog.close());
+  button.addEventListener("click", async () => {
+    if (save) {
+      button.disabled = true;
+      const saved = await save();
+      button.disabled = false;
+      if (!saved) return;
+    }
+    dialog.close();
+  });
   row.append(button);
   return row;
 }

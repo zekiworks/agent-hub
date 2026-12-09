@@ -23,7 +23,7 @@ import { CORS_HEADERS, errorResponse, HttpError, json, nonEmptyParam, readJsonOb
 import type { SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
-import { changeMessage, forwardMessage, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, ownThread, postBookmark, postMessage, postOwnTask, postTabs, titleThread } from "./messages";
+import { changeMessage, forwardMessage, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, ownThread, postBookmark, postHighlight, postMessage, postOwnTask, postReaction, postTabs, titleThread } from "./messages";
 import { getHistory, getInbox, getSearch } from "./reading";
 import { ScheduleService } from "./schedule-routes";
 import { ScheduleExtension } from "./schedule-extension";
@@ -402,6 +402,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     }
     if (method === "POST" && pathname === "/api/messages") return json(await postMessage(ctx, req));
     if (method === "POST" && pathname === "/api/bookmarks") return json(await postBookmark(ctx, req));
+    // Emoji on a paragraph and highlighted words, for everyone who reads the message (Ümit #27997, #28007).
+    if (method === "POST" && pathname === "/api/reactions") return json(await postReaction(ctx, req));
+    if (method === "POST" && pathname === "/api/highlights") return json(await postHighlight(ctx, req));
     if (method === "POST" && pathname === "/api/own-tasks") return json(await postOwnTask(ctx, req));
     if (method === "POST" && pathname === "/api/tabs") return json(await postTabs(ctx, req));
     // The person who asked @system for a reminder takes it back (Can #24370).

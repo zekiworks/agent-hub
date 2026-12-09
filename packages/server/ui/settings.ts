@@ -65,7 +65,7 @@ function render(): void {
     voiceRecordingSetting(),
     routingSetting(),
     suggestionSetting(),
-    closeWindowButton(dom.settingsDialog)
+    closeWindowButton(dom.settingsDialog, () => true)
   );
 }
 

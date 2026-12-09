@@ -7441,25 +7441,118 @@ ul.md-list ul.md-list { list-style: circle; }
   flex: 1 1 100%;
 }
 
-/* "↩ Reply to this" over selected words of a message (partreply.ts; Ümit #24797). */
-.part-reply-btn {
+/* "↩ Reply to this", 🖍 and 🙂 over selected words of a message (partreply.ts; Ümit #24797, #27997). */
+.part-reply-bar {
   position: fixed;
   z-index: 60;
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 6px 12px;
+  gap: 4px;
+  padding: 4px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--panel-raised);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.4);
+}
+
+.part-reply-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 40px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   color: var(--text);
   font-size: 14px;
-  box-shadow: 0 6px 18px rgb(0 0 0 / 0.4);
   cursor: pointer;
+}
+
+.part-reply-btn:hover {
+  background: var(--hover);
 }
 
 .part-reply-btn .icon {
   width: 16px;
   height: 16px;
+}
+
+/* The emoji to put on a paragraph (marks.ts; Ümit #27997, #28007). */
+.emoji-picker {
+  position: fixed;
+  z-index: 61;
+  display: grid;
+  grid-template-columns: repeat(6, 40px);
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-raised);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.4);
+}
+
+.emoji-pick {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.emoji-pick:hover,
+.emoji-pick:focus-visible {
+  background: var(--hover);
+}
+
+.emoji-pick.mine {
+  background: var(--accent-soft);
+}
+
+/* Emoji under a paragraph, with how many put each; mine stand out (marks.ts). */
+.para-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 2px 0 6px;
+}
+
+.reaction {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.reaction.mine {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.reaction-add {
+  color: var(--muted);
+}
+
+.reaction-add .icon {
+  width: 15px;
+  height: 15px;
+}
+
+/* Highlighted words, for everyone who reads the message (marks.ts). */
+mark.msg-highlight {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: rgb(250 204 21 / 0.35);
+  color: inherit;
 }

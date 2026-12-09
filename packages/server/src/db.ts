@@ -22,6 +22,8 @@ import {
   type Message,
   type MessageForward,
   type Receipt,
+  type Reaction,
+  type Highlight,
   type NotifyLevel,
   type ParticipantKind,
   type PinnedMessage,
@@ -307,6 +309,25 @@ CREATE TABLE IF NOT EXISTS thread_titles (
   asked_to TEXT,
   asked_seq INTEGER,
   parent_root INTEGER
+);
+
+-- Emoji on a paragraph of a message (Ümit #27997): \`part\` counts its paragraphs from 0. Everyone who reads it sees them.
+CREATE TABLE IF NOT EXISTS reactions (
+  seq INTEGER NOT NULL,
+  part INTEGER NOT NULL,
+  emoji TEXT NOT NULL,
+  participant_id TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (seq, part, emoji, participant_id)
+);
+
+-- Words of a message someone highlighted (Ümit #27997, #28007): everyone who reads it sees them marked.
+CREATE TABLE IF NOT EXISTS highlights (
+  seq INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  participant_id TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (seq, text, participant_id)
 );
 
 -- A person's own bookmarks (Can #11065): messages saved for themselves; nobody else sees them.
@@ -1421,6 +1442,21 @@ export class BusDatabase {
     else this.db.query("DELETE FROM bookmarks WHERE participant_id = ?1 AND seq = ?2").run(participantId, seq);
   }
 
+  /** Puts (or takes back) `participantId`'s `emoji` on paragraph `part` of message `seq` (Ümit #27997). */
+  setReaction(seq: number, part: number, emoji: string, participantId: string, on: boolean, now = Date.now()): void {
+    if (on) {
+      this.db
+        .query("INSERT OR IGNORE INTO reactions (seq, part, emoji, participant_id, at) VALUES (?1, ?2, ?3, ?4, ?5)")
+        .run(seq, part, emoji, participantId, now);
+    } else this.db.query("DELETE FROM reactions WHERE seq = ?1 AND part = ?2 AND emoji = ?3 AND participant_id = ?4").run(seq, part, emoji, participantId);
+  }
+
+  /** Marks (or unmarks) words `text` of message `seq` as highlighted by `participantId` (Ümit #27997, #28007). */
+  setHighlight(seq: number, text: string, participantId: string, on: boolean, now = Date.now()): void {
+    if (on) this.db.query("INSERT OR IGNORE INTO highlights (seq, text, participant_id, at) VALUES (?1, ?2, ?3, ?4)").run(seq, text, participantId, now);
+    else this.db.query("DELETE FROM highlights WHERE seq = ?1 AND text = ?2").run(seq, text);
+  }
+
   /** `participantId`'s own tasks (Can #12197): open ones newest first, then done ones, latest done first. */
   ownTasksOf(participantId: string): OwnTask[] {
     return this.db
@@ -2209,15 +2245,43 @@ export class BusDatabase {
         .all(JSON.stringify(rows.map((r) => r.seq)))
         .map((t): [number, { title: string; parent: number | null }] => [t.root_seq, { title: t.title, parent: t.parent_root }])
     );
-    return rows.map((row) =>
-      toMessage(
+    // Emoji on its paragraphs and highlighted words (Ümit #27997): one query each for the batch.
+    const seqs = JSON.stringify(rows.map((r) => r.seq));
+    const reactions = new Map<number, Reaction[]>();
+    for (const r of this.db
+      .query<{ seq: number; part: number; emoji: string; participant_id: string }, [string]>(
+        "SELECT seq, part, emoji, participant_id FROM reactions WHERE seq IN (SELECT value FROM json_each(?1)) ORDER BY part, at, rowid"
+      )
+      .all(seqs)) {
+      let list = reactions.get(r.seq);
+      if (!list) reactions.set(r.seq, (list = []));
+      const same = list.find((x) => x.part === r.part && x.emoji === r.emoji);
+      if (same) same.from.push(r.participant_id);
+      else list.push({ part: r.part, emoji: r.emoji, from: [r.participant_id] });
+    }
+    const highlights = new Map<number, Highlight[]>();
+    for (const r of this.db
+      .query<{ seq: number; text: string; participant_id: string }, [string]>(
+        "SELECT seq, text, participant_id FROM highlights WHERE seq IN (SELECT value FROM json_each(?1)) ORDER BY at, rowid"
+      )
+      .all(seqs)) {
+      let list = highlights.get(r.seq);
+      if (!list) highlights.set(r.seq, (list = []));
+      list.push({ text: r.text, from: r.participant_id });
+    }
+    return rows.map((row) => {
+      const message = toMessage(
         row,
         bySeq.get(row.seq) ?? [],
         partOf(row.reply_to_seq === null ? undefined : quotes.get(row.reply_to_seq), row.quote_text),
         forwards.get(row.seq),
         threads.get(row.seq)
-      )
-    );
+      );
+      if (message.deletedAt) return message;
+      const r = reactions.get(row.seq);
+      const hl = highlights.get(row.seq);
+      return { ...message, ...(r ? { reactions: r } : {}), ...(hl ? { highlights: hl } : {}) };
+    });
   }
 
   /** `by` forwarded message `seq` to `to` ("@b", "#room"; Can #12470). Callers check who may. */

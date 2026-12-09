@@ -69,9 +69,9 @@ async function renameAgent(agent: Participant): Promise<void> {
 /**
  * Does `action`; the dialog is drawn again after it. `consumed` names the fields this action used up (they start
  * empty or from the new state); every other field keeps what was typed in it (Can #12939: removing a member wiped
- * the room name being typed).
+ * the room name being typed). True when it was saved.
  */
-async function act(conv: Conversation, action: string, body: Record<string, unknown>, consumed: string[] = []): Promise<void> {
+async function act(conv: Conversation, action: string, body: Record<string, unknown>, consumed: string[] = []): Promise<boolean> {
   const error = dom.convDialog.querySelector<HTMLElement>(".composer-error");
   try {
     if (error) error.hidden = true;
@@ -81,16 +81,18 @@ async function act(conv: Conversation, action: string, body: Record<string, unkn
     if (action === "leave" || action === "delete") {
       dom.convDialog.close();
       navigate({ kind: "conversation", id: "all" });
-      return;
+      return true;
     }
     renderAll();
     render(consumed);
     showSaved();
+    return true;
   } catch (err) {
     if (error) {
       error.textContent = errorText(err);
       error.hidden = false;
     }
+    return false;
   }
 }
 
@@ -480,6 +482,8 @@ function render(consumed: string[] = []): void {
   if (address && address !== conversationTitle(conv)) title.append(" ", h("span", "conv-dialog-address", address));
   head.append(title, close);
   const body: HTMLElement[] = [head];
+  // A room's or project's typed name, topic and address, set by Save (Ümit #28000); none in other conversations.
+  let applyTyped: (() => Promise<boolean>) | undefined;
 
   body.push(h("h3", "", `Members (${conv.members.length})`));
   // Each member; agents get ✕ to take them out (Ümit, 16 Nov), for a person who is in it.
@@ -704,6 +708,27 @@ function render(consumed: string[] = []): void {
         h("p", "dialog-hint", `Address: how links and agents reach it (${conv.room ? "#" : "@@"}${conv.name}). Rarely changed.`),
         row4b
       );
+      // Save at the bottom (Ümit #28000) also sets what was typed here but not yet set with its own button.
+      applyTyped = async () => {
+        const changes: Record<string, unknown> = {};
+        const used: string[] = [];
+        if (topic.value.trim() !== (conv.topic ?? "")) {
+          changes.topic = topic.value;
+          used.push("topic");
+        }
+        if (title.value.trim() !== (conv.title ?? "")) {
+          changes.title = title.value;
+          used.push("title");
+        }
+        const next = address.value.trim().replace(/^[#@]+/, "").toLowerCase();
+        if (next && next !== conv.name) {
+          const now = conv.room ? "#" : "@@";
+          if (!confirm(`Change the address ${now}${conv.name} to ${now}${next}? Old ${now}${conv.name} links and agents' notes stop working.`)) return false;
+          changes.name = next;
+          used.push("address");
+        }
+        return used.length === 0 || (await act(conv, "project", changes, used));
+      };
       // Room ↔ project (Can, 15 Nov): only the address changes; a project with something under it stays a project.
       const hasChildren = Array.from(state.conversations.values()).some((c) => c.parentId === conv.id);
       if (conv.room) {
@@ -762,7 +787,7 @@ function render(consumed: string[] = []): void {
   const error = h("div", "composer-error");
   error.setAttribute("role", "alert");
   error.hidden = true;
-  body.push(error, closeWindowButton(dom.convDialog));
+  body.push(error, closeWindowButton(dom.convDialog, async () => (applyTyped ? await applyTyped() : true)));
   dom.convDialog.replaceChildren(...body);
   for (const el of dom.convDialog.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-keep]")) {
     const value = el.dataset.keep ? before.get(el.dataset.keep) : undefined;

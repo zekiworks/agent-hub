@@ -6,6 +6,7 @@ import {
   mentionedIds,
   MOVED_SYSTEM_SOURCE,
   RESOURCES_AGENT_ID,
+  REACTION_EMOJIS,
   RETIRED_AFTER_DAYS,
   SYSTEM_AGENT_ID,
   SYSTEM_SOURCE_AGENT_IDS,
@@ -1092,6 +1093,61 @@ export async function postTabs(ctx: BusContext, req: Request): Promise<{ tabs: s
   const tabs = ctx.db.tabsOf(who.id);
   if (who.kind === "human") ctx.hub.tabsChanged(who.id, tabs);
   return { tabs };
+}
+
+/** The message `seq` for `body.from` to mark (Ümit #27997): one they can read and that is not deleted. */
+function markable(ctx: BusContext, req: Request, body: Record<string, unknown>): { who: ParticipantRecord; message: Message; conversation: Conversation; on: boolean } {
+  if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
+  const who = ctx.hub.knownParticipant(body.from.trim().toLowerCase());
+  if (!who) throw new HttpError(400, `Unknown participant "${body.from}"`);
+  ctx.checkWriter(req, who);
+  if (typeof body.seq !== "number" || !Number.isSafeInteger(body.seq)) throw new HttpError(400, "seq must be a message number");
+  if (typeof body.on !== "boolean") throw new HttpError(400, "on must be true or false");
+  const message = ctx.db.getMessage(body.seq);
+  const conversation = message ? ctx.db.getConversation(message.conversationId) : null;
+  if (!message || !conversation || !mayRead(ctx, conversation, { id: who.id, kind: who.kind })) throw new HttpError(404, `Unknown message ${body.seq}`);
+  if (message.deletedAt) throw new HttpError(400, `#${message.seq} was deleted`);
+  return { who, message, conversation, on: body.on };
+}
+
+/** The message as it is now, shown to its readers; wakes nobody. */
+function remarked(ctx: BusContext, seq: number, conversation: Conversation): { message: Message } {
+  const message = ctx.db.getMessage(seq);
+  if (!message) throw new HttpError(404, `Unknown message ${seq}`);
+  ctx.hub.messageChanged(message, conversation);
+  return { message };
+}
+
+/**
+ * POST /api/reactions {from, seq, part, emoji, on} (Ümit #27997): an emoji from REACTION_EMOJIS on paragraph `part`
+ * of a message, by anyone who reads it, or taken back. Everyone who reads the message sees it; nobody is woken.
+ */
+export async function postReaction(ctx: BusContext, req: Request): Promise<{ message: Message }> {
+  const body = await readJsonObject(req);
+  const { who, message, conversation, on } = markable(ctx, req, body);
+  if (typeof body.part !== "number" || !Number.isSafeInteger(body.part) || body.part < 0 || body.part > 500) throw new HttpError(400, "part must be a paragraph number");
+  if (typeof body.emoji !== "string" || !(REACTION_EMOJIS as readonly string[]).includes(body.emoji)) {
+    throw new HttpError(400, `emoji must be one of ${REACTION_EMOJIS.join(" ")}`);
+  }
+  ctx.db.setReaction(message.seq, body.part, body.emoji, who.id, on);
+  return remarked(ctx, message.seq, conversation);
+}
+
+/** At most this many characters of a message highlighted at once. */
+const HIGHLIGHT_CHARS = 2000;
+
+/**
+ * POST /api/highlights {from, seq, text, on} (Ümit #27997, #28007): words of a message highlighted by anyone who
+ * reads it, for everyone who reads it; `on` false takes that highlight off, whoever made it. Nobody is woken.
+ */
+export async function postHighlight(ctx: BusContext, req: Request): Promise<{ message: Message }> {
+  const body = await readJsonObject(req);
+  const { who, message, conversation, on } = markable(ctx, req, body);
+  const text = typeof body.text === "string" ? body.text.replace(/\s+/g, " ").trim() : "";
+  if (!text) throw new HttpError(400, "text must be the words to highlight");
+  if (text.length > HIGHLIGHT_CHARS) throw new HttpError(400, `At most ${HIGHLIGHT_CHARS} characters are highlighted at once`);
+  ctx.db.setHighlight(message.seq, text, who.id, on);
+  return remarked(ctx, message.seq, conversation);
 }
 
 /**
