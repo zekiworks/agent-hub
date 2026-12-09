@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A file dropped, pasted or picked into the message box lights up above the box as it arrives, so you see it took;
+  dropping the same file again doesn't attach it twice.
+
 ## 1.1.0 (2026-12-09)
 
 Details: [docs/releases/v1.1.0.md](docs/releases/v1.1.0.md).

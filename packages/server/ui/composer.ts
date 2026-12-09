@@ -262,13 +262,14 @@ dom.replyCancel.addEventListener("click", () => setReplyTo(undefined));
 /** Object URLs of the staged image previews currently shown; revoked on every re-render. */
 let stagedPreviewUrls: string[] = [];
 
-export function renderStaged(): void {
+/** The staged files, above the box; those in `arrived` (just added, or dropped again) light up for a moment. */
+export function renderStaged(arrived: ReadonlySet<File> = new Set()): void {
   for (const url of stagedPreviewUrls) URL.revokeObjectURL(url);
   stagedPreviewUrls = [];
   dom.stagedFiles.hidden = state.staged.length === 0;
   dom.stagedFiles.replaceChildren(
     ...state.staged.map((file, index) => {
-      const li = h("li", "staged-file");
+      const li = h("li", arrived.has(file) ? "staged-file arrived" : "staged-file");
       if (file.type.startsWith("image/")) {
         const url = URL.createObjectURL(file);
         stagedPreviewUrls.push(url);
@@ -293,9 +294,24 @@ export function renderStaged(): void {
   );
 }
 
+/** The same file again (same name, size and date): Ümit dropped a file twice, seeing nothing, and sent it twice (#28625). */
+const sameFile = (a: File, b: File) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+
+/**
+ * Puts files in the box. Each one lights up as it arrives, so a drop or paste visibly took (Ümit #28625: a dropped file
+ * showed nothing she noticed); one already there is not added twice, it lights up again instead.
+ */
 function stageFiles(files: Iterable<File>): void {
-  for (const file of files) state.staged.push(file);
-  renderStaged();
+  const arrived = new Set<File>();
+  for (const file of files) {
+    const there = state.staged.find((f) => sameFile(f, file));
+    if (there) arrived.add(there);
+    else {
+      state.staged.push(file);
+      arrived.add(file);
+    }
+  }
+  renderStaged(arrived);
   updateComposerState();
   dom.input.focus();
 }

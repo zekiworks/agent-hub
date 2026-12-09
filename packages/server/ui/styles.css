@@ -4725,6 +4725,21 @@ ul.md-list ul.md-list { list-style: circle; }
   font-size: 13px;
 }
 
+/* A file just put in the box (dropped, pasted or picked) lights up for a moment (Ümit #28625: a drop seemed to do nothing). */
+.staged-file.arrived {
+  animation: staged-arrive 1.6s ease-out;
+}
+
+@keyframes staged-arrive {
+  0%,
+  35% {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
 .staged-file:has(.staged-preview) {
   border-radius: 8px;
   padding-left: 4px;
