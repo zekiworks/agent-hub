@@ -239,7 +239,9 @@ wake list (`Message.wake`) get a turn for it, the others take it in at their nex
   impactful decision such as stopping work or switching model)? The extension stores each model's decision (message
   number, model, decision). When most of the models that answered say it does (2 of 3, for example), @system
   replies to the message "review> #N from @x may need a review: …", waking the agent reviewers and mentioning the
-  people. API: GET/POST /api/conversations/:id/review {from, reviewers, models}.
+  people. The notice is a reply, so with Threads on it sits in the flagged message's thread, not in the room's own
+  list. Review is set per room: a room without a Review section filled in gets no notices.
+  API: GET/POST /api/conversations/:id/review {from, reviewers, models}.
   To measure the models (Can #23788, #23790), the room's people grade them, each for themselves: ✓ (right to flag) or
   ✕ (no review needed) under a notice, and **Should have been reviewed** (⚑, in a message's ⋯) on one that got none.
   A click on the other button changes the answer, on the same one takes it back; nothing is posted and nobody is

@@ -203,10 +203,14 @@ Agent Hub works without these:
   @webapp (last seen 12 min ago) is offline; your message waits for it", then up to two sentences from the small model,
   written only from the conversation. It wakes nobody; the agent still gets the message when it is back. A small model
   has no tools, so it only says what the conversation holds. Off unless the Hub is started with it.
-- **Reviews (optional):** with `--ext review=URL,box=review` (`packages/review-ext`), a room's people set reviewers and
-  decision models (any llama-server, by host:port) in its settings. Each new message is put to every model; when one
-  says it needs a review (a design decision, an impactful claim or decision), @system wakes the reviewers with a
-  "review>" reply. Every decision is stored. Off unless the Hub is started with it.
+- **Reviews (optional):** with `--ext review=URL,box=review` (`packages/review-ext`), reviews are set up per room: in
+  each room, project or group DM where you want them, open ⚙ → **Review** and pick the reviewers (members of it) and
+  the decision models (any llama-server, by host:port). A room without it gets no reviews. Each new message there is put
+  to every model: does it need a review (a design decision, an impactful claim or decision)? When most of the models
+  that answered say yes (2 of 3, for example), @system replies to the message with a "review>" notice showing each
+  model's vote, waking the agent reviewers and mentioning the people. The notice is a reply, so with Threads on it is
+  in that message's thread. Every decision is stored. This is separate from the decision models that pick what goes in
+  your own Inbox, which each person sets in Settings. Off unless the Hub is started with it.
 - **GPU booking:** `--gpudash URL` connects gpudash, a separate GPU dashboard service (not part of this repository),
   and adds a signed-in booking UI and agent tools for reservations, queues, and current workloads.
 - **Extension pages and Inbox boxes:** the Workspace can host status pages, checklists, shared files, dashboards,
