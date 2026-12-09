@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On a phone, holding a finger on a picture in a message no longer brings up the phone's picture preview or selects the
+  picture, which could leave the Home Screen app stuck until it was closed. A tap still opens the picture large.
 - 🎤 under a message (Record a voice reply) follows the 🎤 setting: with "Writes my words into the box" on, it starts a
   reply to that message and writes your words into the box while you talk, corrections included, as 🎤 in the box does.
   A banner's reply to another room is still a voice message.

@@ -4316,6 +4316,19 @@ ul.md-list ul.md-list { list-style: circle; }
   border-radius: calc(var(--radius) - 2px);
 }
 
+/* A finger held on a picture in a message: no iPhone preview or selection of the picture (Ümit #28120, #28122: the
+   Home Screen app stuck dimmed with the storyboard picture selected, and could only be closed). A tap still opens it
+   large; the file's row still downloads, forwards and shares it. */
+@media (pointer: coarse) {
+  .image-preview,
+  .image-preview img,
+  .msg-inline-image {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
 /* `/inline{#n}` (inline.ts; Can #14170): an image at its own size, or the column's width when larger; a Markdown file
    in a bounded section that scrolls. */
 .msg-inline-image {
