@@ -13,8 +13,9 @@
   🙂 puts an emoji on their paragraph (👍 ❤️ 😊 😂 🎉 🙌 🌟 🪷 👀 🙏 ✅ ❌). Everyone who reads the message sees both, with
   who did it on hover, and nobody is woken. Tap an emoji under a paragraph to add yours or take it back; select highlighted
   words to take the highlight off. On a phone, whose own Copy / Look Up menu sits right above or below selected words, the
-  bar stays clear of them, centred just above the message box (or at the top of the messages when the words are near
-  the box), and the message's row has 🙂 and 🖍 for the paragraph you tapped. API: `POST /api/reactions {from, seq, part,
+  bar stays clear of them, centred just above the message box (or just above the phone's menu when the words are near
+  the box); drag it by ⠿ and it stays where you put it. The message's row has 🙂 for the paragraph you tapped and 🖍
+  for the words you just selected (else that paragraph). API: `POST /api/reactions {from, seq, part,
   emoji, on}`, `POST /api/highlights {from, seq, text, on}`.
 - The settings windows (Settings, and a room's or group's settings) end with **Save** instead of **Close window**.
   Choices there were already saved as made; Save also sets a room's name, topic or address typed but not yet set.

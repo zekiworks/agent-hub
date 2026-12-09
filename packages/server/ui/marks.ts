@@ -15,6 +15,17 @@ export const REACTIONS_CLASS = "para-reactions";
 /** The paragraph of each message last tapped or clicked, for the row's 🙂 and 🖍. */
 const tappedParts = new Map<number, number>();
 
+/**
+ * Words last selected in each message, and when: the row's 🖍 marks those instead of the whole paragraph (Ümit #28140,
+ * #28141: a phone drops the selection when a button is tapped, so it is kept here as it is made).
+ */
+const selectedWords = new Map<number, { text: string; at: number }>();
+const SELECTION_KEPT_MS = 30_000;
+
+export function noteSelectedWords(seq: number, text: string): void {
+  selectedWords.set(seq, { text: normalized(text), at: Date.now() });
+}
+
 /** The text a message's paragraphs are in: its own, or a forwarded copy's quoted text. */
 function textRoot(li: HTMLElement): HTMLElement | null {
   return li.querySelector<HTMLElement>(":scope > .msg-text") ?? li.querySelector<HTMLElement>(":scope > .msg-forwarded > .msg-forwarded-text");
@@ -121,18 +132,20 @@ export function highlightButton(message: Message): HTMLButtonElement {
   const button = h("button", "msg-action-btn msg-highlight-btn");
   button.type = "button";
   setIcon(button, "highlighter");
-  button.title = "Highlight the paragraph you tapped, for everyone here (again: take it off)";
-  button.setAttribute("aria-label", `Highlight a paragraph of message #${message.seq}`);
+  button.title = "Highlight the words you selected, or else the paragraph you tapped, for everyone here (again: take it off)";
+  button.setAttribute("aria-label", `Highlight in message #${message.seq}`);
   button.addEventListener("click", (event) => {
     event.stopPropagation();
+    const chosen = selectedWords.get(message.seq);
+    selectedWords.delete(message.seq);
     const li = button.closest<HTMLElement>(".msg");
     const block = li ? textBlocks(li)[tappedParts.get(message.seq) ?? 0] : undefined;
-    if (!block) return;
     // innerText, not textContent: list items and lines count as spaces, as in a selection of the same words.
-    const words = normalized(block.innerText);
-    const inIt = (message.highlights ?? []).filter((x) => words.includes(x.text));
+    const words = chosen && Date.now() - chosen.at < SELECTION_KEPT_MS ? chosen.text : block ? normalized(block.innerText) : "";
+    if (!words) return;
+    const inIt = (message.highlights ?? []).filter((x) => words.includes(x.text) || x.text.includes(words));
     if (inIt.length > 0) for (const x of new Set(inIt.map((x) => x.text))) void highlight(message, x, false);
-    else if (words) void highlight(message, words, true);
+    else void highlight(message, words, true);
   });
   return button;
 }

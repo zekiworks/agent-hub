@@ -7467,6 +7467,19 @@ ul.md-list ul.md-list { list-style: circle; }
   box-shadow: 0 6px 18px rgb(0 0 0 / 0.4);
 }
 
+/* ⠿ drags the bar elsewhere (partreply.ts; Ümit #28139). */
+.part-reply-grip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  color: var(--muted);
+  font-size: 18px;
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .part-reply-btn {
   display: inline-flex;
   align-items: center;

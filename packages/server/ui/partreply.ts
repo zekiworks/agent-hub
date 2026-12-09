@@ -7,7 +7,7 @@ import { setReplyTo } from "./composer";
 import { h } from "./html";
 import { dom } from "./dom";
 import { setIcon, type IconName } from "./icons";
-import { highlight, normalized, openPicker, partOf } from "./marks";
+import { highlight, normalized, noteSelectedWords, openPicker, partOf } from "./marks";
 
 const owners = new WeakMap<HTMLElement, Message>();
 let bar: HTMLElement | undefined;
@@ -48,6 +48,7 @@ function update(): void {
   const li = body?.closest<HTMLElement>(".msg");
   const message = li ? owners.get(li) : undefined;
   if (!body || !li || !message || message.deletedAt) return hide();
+  noteSelectedWords(message.seq, text);
   const done = () => {
     getSelection()?.removeAllRanges();
     hide();
@@ -58,6 +59,7 @@ function update(): void {
   const part = Math.max(0, partOf(li, range.startContainer));
   hide();
   bar = h("div", "part-reply-bar");
+  bar.append(grip(bar));
   bar.append(
     tool("reply", "Reply to this", "Reply to the selected words only (the reply quotes them)", () => {
       setReplyTo(message, text);
@@ -81,18 +83,79 @@ function update(): void {
   const width = bar.offsetWidth;
   // On a touch screen the phone's own Copy / Look Up / Translate menu sits right above or right below the words,
   // wherever it finds room, and covered the bar either way (Ümit #28006, #28068). There the bar stays away from the
-  // words: centred just above the message box, or at the top of the messages when the words are right above the box.
+  // words: centred just above the message box, or just above the phone's menu when the words are right above the box;
+  // ⠿ drags it anywhere else, and it stays there.
   if (COARSE.matches) {
+    // Where she last dragged it (Ümit #28139), kept on screen.
+    const saved = placed();
+    if (saved) {
+      Object.assign(bar.style, {
+        left: `${Math.min(Math.max(8, saved.left), window.innerWidth - width - 8)}px`,
+        top: `${Math.min(Math.max(8, saved.top), window.innerHeight - bar.offsetHeight - 8)}px`,
+      });
+      return;
+    }
     const above = dom.composer.getBoundingClientRect().top;
     const bottom = above > 0 && above < window.innerHeight ? above : window.innerHeight;
     let top = bottom - bar.offsetHeight - 10;
-    // The phone's menu, about 50 px, can sit under the words: the bar keeps clear of that too.
-    if (top < rect.bottom + 70) top = Math.max(8, dom.messageScroll.getBoundingClientRect().top + 10);
+    // Words right above the box: the phone's menu then sits above them (about 60 px), so the bar goes just above that
+    // menu, not to the far top of the messages (Ümit #28142: "too high").
+    if (top < rect.bottom + 12) top = Math.max(dom.messageScroll.getBoundingClientRect().top + 8, rect.top - 64 - bar.offsetHeight - 8);
     Object.assign(bar.style, { left: `${Math.max(8, (window.innerWidth - width) / 2)}px`, top: `${top}px` });
     return;
   }
   const left = Math.min(Math.max(8, rect.left + rect.width / 2 - width / 2), window.innerWidth - width - 8);
   Object.assign(bar.style, { left: `${left}px`, top: `${rect.top > 52 ? rect.top - 44 : rect.bottom + 8}px` });
+}
+
+/** Where the bar was last dragged to on this device (touch screens), or none. */
+const PLACE_KEY = "agent-bus.selectionBar";
+function placed(): { left: number; top: number } | undefined {
+  try {
+    const at = JSON.parse(localStorage.getItem(PLACE_KEY) ?? "null") as { left?: unknown; top?: unknown } | null;
+    return at && typeof at.left === "number" && typeof at.top === "number" ? { left: at.left, top: at.top } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * ⠿ at the bar's start: a finger or mouse drags the bar elsewhere, and on a touch screen it comes back there next time
+ * (Ümit #28139: it sat over the message's own buttons). Pressing it keeps the selected words selected.
+ */
+function grip(owner: HTMLElement): HTMLElement {
+  const handle = h("span", "part-reply-grip", "⠿");
+  handle.title = "Drag to move this bar";
+  handle.setAttribute("aria-hidden", "true");
+  let from: { x: number; y: number; left: number; top: number } | undefined;
+  handle.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    const box = owner.getBoundingClientRect();
+    from = { x: event.clientX, y: event.clientY, left: box.left, top: box.top };
+    // Keeps the moves coming when the finger slides off the grip; a browser that refuses just sends fewer.
+    try {
+      handle.setPointerCapture(event.pointerId);
+    } catch {
+      // nothing to undo
+    }
+  });
+  handle.addEventListener("pointermove", (event) => {
+    if (!from) return;
+    const left = Math.min(Math.max(8, from.left + event.clientX - from.x), window.innerWidth - owner.offsetWidth - 8);
+    const top = Math.min(Math.max(8, from.top + event.clientY - from.y), window.innerHeight - owner.offsetHeight - 8);
+    Object.assign(owner.style, { left: `${left}px`, top: `${top}px` });
+  });
+  const drop = () => {
+    if (!from) return;
+    from = undefined;
+    if (COARSE.matches) {
+      const box = owner.getBoundingClientRect();
+      localStorage.setItem(PLACE_KEY, JSON.stringify({ left: Math.round(box.left), top: Math.round(box.top) }));
+    }
+  };
+  handle.addEventListener("pointerup", drop);
+  handle.addEventListener("pointercancel", drop);
+  return handle;
 }
 
 document.addEventListener("selectionchange", () => {
