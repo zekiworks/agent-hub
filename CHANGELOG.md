@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.1.0 (2026-12-09)
+
+Details: [docs/releases/v1.1.0.md](docs/releases/v1.1.0.md).
+
 - An open Files → Published now shows a new version as soon as it is published (or unpublished), from anyone; before,
   it kept the versions it had when it was opened until it was opened again.
 - On a phone, holding a finger on a picture in a message no longer brings up the phone's picture preview or selects the
