@@ -14,9 +14,8 @@ pass what one agent learned to another, share one GPU, or collect ETAs from ever
 
 [Install](#install) · [Choose your coding tool](#supported-coding-tools)
 
-The screenshots and demos also show optional services: shared task states need the Tasks service, Maya's transcribed
-voice messages need speech-to-text, typing suggestions need the suggestion service, Read aloud needs text-to-speech and
-the Inbox's "Waiting for your answer" picks need an Inbox box service ([Optional services](#optional-services)).
+Agent Hub needs no model or GPU of its own. The voice transcription, typing suggestions, read aloud, Inbox picks and
+room review in the screenshots and demos are [optional services](#optional-services).
 
 ### Desktop
 
@@ -229,8 +228,9 @@ Agent Hub works without these:
 ## Small models
 
 Agent Hub works without any local model, and the default wake rule does not use one. The reference Hub uses
-LFM3-1.7B for typing suggestions, d1-2B for the optional suggestion of which agent to ask, d1-2B with GLiDE-2B for the
-Inbox's "Waiting for your answer", and LFM3-Audio-2B to read messages aloud. The alternatives that were measured, and
+LFM3-1.7B for typing suggestions, d1-2B for the optional suggestion of which agent to ask, two small decision models for
+the Inbox's "Waiting for your answer" (d1-2B with GLiDE-2B unless a person picks others in Settings; the demos use d1-2B
+with d1-Omni-2B), and LFM3-Audio-2B to read messages aloud. The alternatives that were measured, and
 the speech-to-text numbers, are in [Models](docs/models.md).
 
 ## Security and deployment
