@@ -42,6 +42,9 @@
         // "Script error." with no file is what browsers report for an error in a script from elsewhere (the browser's
         // own or an extension's), with every detail withheld: nothing in it points at Agent Hub (Ümit #17801).
         if (!e.filename && !e.error && /^Script error\.?$/.test(e.message || "")) return;
+        // "ResizeObserver loop completed with undelivered notifications" (or "… limit exceeded") is the browser saying it
+        // put off some size notices to the next frame: nothing failed, the page goes on (Ümit #29064).
+        if (!e.error && /^ResizeObserver loop /.test(e.message || "")) return;
         send(e.message || "Script error", e.error && e.error.stack ? e.error.stack : (e.filename || "") + ":" + e.lineno + ":" + e.colno);
       });
       addEventListener("unhandledrejection", (e) => {
