@@ -439,7 +439,7 @@ describe("delivery", () => {
     expect(made.message.wake).toEqual([]);
     const named = await postJson(bus, `/api/conversations/${made.conversation.id}/project`, { from: "carol", visibility: "private", title: "Build" });
     expect(named.status).toBe(200);
-    const added = await postJson(bus, `/api/conversations/${made.conversation.id}/members`, { from: "carol", ids: ["alpha", "beta"] });
+    const added = await postJson(bus, `/api/conversations/${made.conversation.id}/members`, { from: "carol", ids: ["alpha", "beta"], opening: made.message.seq });
     expect(added.status).toBe(200);
     expect((await alpha.client.take("deliver")).wake).toBe(true);
     expect((await beta.client.take("deliver")).wake).toBe(false);
@@ -451,6 +451,22 @@ describe("delivery", () => {
     // Naming nobody there still wakes all its agents: the room was started with them.
     const open = await send({ from: "carol", conversationId: made.conversation.id, text: "ready when you are" });
     expect(open.message.wake?.toSorted()).toEqual(["alpha", "beta"]);
+    await alpha.client.take("deliver");
+    await beta.client.take("deliver");
+    await alpha.client.take("deliver");
+    // A reviewer added later gets the history quietly, even when the call names the opening (Codex #28932); a new task
+    // naming it is its one turn.
+    const gamma = await joinPath("/tmp/x/gamma");
+    const later = await postJson(bus, `/api/conversations/${made.conversation.id}/members`, { from: "carol", ids: ["gamma"], opening: made.message.seq });
+    expect(later.status).toBe(200);
+    const task = await send({ from: "carol", conversationId: made.conversation.id, text: "@gamma please review alpha's fix" });
+    expect(task.message.wake).toEqual(["gamma"]);
+    const woke: number[] = [];
+    for (let f = await gamma.client.take("deliver"); ; f = await gamma.client.take("deliver")) {
+      if (f.wake) woke.push(f.message.seq);
+      if (f.message.seq === task.message.seq) break;
+    }
+    expect(woke).toEqual([task.message.seq]);
   });
 
   test("when another person wrote last, a person's message naming nobody wakes the last agent who wrote (Can #13604)", async () => {

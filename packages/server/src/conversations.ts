@@ -21,7 +21,7 @@ import {
 import type { BusContext } from "./context";
 import type { ParticipantRecord } from "./db";
 import { HttpError, readJsonObject } from "./http";
-import { answeredBy, openingWake } from "./messages";
+import { openingWake } from "./messages";
 
 /** Earlier messages an agent added to a conversation gets before anything new. */
 export const JOIN_CONTEXT_MESSAGES = 5;
@@ -73,12 +73,13 @@ export function canSee(ctx: BusContext, conversation: Conversation, reader: { id
 
 /**
  * Adds `ids` (known participants) to a group DM or project; agents among them first get its last messages as
- * context. Returns the updated conversation; viewers are told. Where only one person has written so far (a room just
- * made: its first message creates it, its members come next), that opening message wakes the agents it would have
- * woken had they been there (openingWake): the one it names, else all of them. Before, it reached them as context only,
- * and the coder named in it never started (Ümit #28929).
+ * context. Returns the updated conversation; viewers are told. With `opening` (New room's own call, ui/group.ts: the
+ * first message makes the room, its members come next), that message wakes the agents it would have woken had they
+ * been there (openingWake): the one it names, else all of them. Before, it reached them as context only, and the coder
+ * named in it never started (Ümit #28929). Only then: added later, an agent gets the history quietly, never a turn on
+ * someone's old message (Codex #28932).
  */
-export function addMembers(ctx: BusContext, conversation: Conversation, ids: readonly string[]): Conversation {
+export function addMembers(ctx: BusContext, conversation: Conversation, ids: readonly string[], opening?: { seq: number; by: string }): Conversation {
   const { db, hub } = ctx;
   if (conversation.kind !== "group" && conversation.kind !== "project") {
     throw new HttpError(400, "Only group DMs and projects take new members: start a group DM (@{a,b}) or a project (@@name)");
@@ -98,18 +99,19 @@ export function addMembers(ctx: BusContext, conversation: Conversation, ids: rea
   for (const p of newcomers) {
     if (p.kind !== "agent") continue;
     const earlier = db.addContextReceipts(updated.id, p.id, JOIN_CONTEXT_MESSAGES);
-    const opening = earlier.at(-1);
+    // The opening is the room's one message so far, written by the person adding them.
+    const first = earlier.length === 1 ? earlier[0] : undefined;
     if (
       opening &&
-      !opening.systemSource &&
-      hub.isHuman(opening.from) &&
-      answeredBy(ctx, updated.id, opening.from) === undefined &&
-      !opening.wake?.includes(p.id) &&
-      openingWake(ctx, opening.text, agents).includes(p.id)
+      first?.seq === opening.seq &&
+      first.from === opening.by &&
+      !first.systemSource &&
+      !first.wake?.includes(p.id) &&
+      openingWake(ctx, first.text, agents).includes(p.id)
     ) {
-      db.setMessageWake(opening.seq, [...(opening.wake ?? []), p.id]);
-      const woken = db.getMessage(opening.seq) ?? opening;
-      earlier[earlier.length - 1] = woken;
+      db.setMessageWake(first.seq, [...(first.wake ?? []), p.id]);
+      const woken = db.getMessage(first.seq) ?? first;
+      earlier[0] = woken;
       hub.messageChanged(woken, updated);
     }
     for (const message of earlier) hub.deliver(hub.deliveryTargets(p.id), message, updated, p);
@@ -190,12 +192,16 @@ export async function handleConversationRoute(
   const { db } = ctx;
   switch (action) {
     case "members": {
-      const { conversation } = memberRequest(ctx, req, body, id);
+      const { writer, conversation } = memberRequest(ctx, req, body, id);
       const ids = (body as Partial<AddMembersRequest>).ids;
       if (!Array.isArray(ids) || ids.length === 0 || !ids.every((v): v is string => typeof v === "string")) {
         throw new HttpError(400, "ids must be a non-empty array of participant ids");
       }
-      return { conversation: addMembers(ctx, conversation, ids.map((v) => v.trim().replace(/^@/, "").toLowerCase())) };
+      const opening = (body as Partial<AddMembersRequest>).opening;
+      if (opening !== undefined && (typeof opening !== "number" || !Number.isSafeInteger(opening))) throw new HttpError(400, "opening must be a message number");
+      return {
+        conversation: addMembers(ctx, conversation, ids.map((v) => v.trim().replace(/^@/, "").toLowerCase()), opening === undefined ? undefined : { seq: opening, by: writer.id }),
+      };
     }
     case "leave": {
       const { writer, conversation } = memberRequest(ctx, req, body, id);

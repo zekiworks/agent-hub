@@ -110,7 +110,8 @@ export async function createRoom(title: string, text: string, members: readonly 
     postJson<ConversationResponse>(`/api/conversations/${encodeURIComponent(id)}/${what}`, { from: state.me, ...body });
   // Name and privacy first, so agents added next get the room's first message with its name (codex-ui #10727).
   await action("project", { visibility: "private", title });
-  if (members.length > 0) await action("members", { ids: members });
+  // The first message wakes the agents it names now they are here (opening; Ümit #28929).
+  if (members.length > 0) await action("members", { ids: members, opening: res.message.seq });
   if (parent) await action("parent", { parent });
   return id;
 }

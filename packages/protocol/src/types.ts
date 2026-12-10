@@ -1138,10 +1138,15 @@ export interface PostMessageResponse {
   warnings?: string[];
 }
 
-/** POST /api/conversations/:id/members: a member adds `ids` to its group DM or project. */
+/**
+ * POST /api/conversations/:id/members: a member adds `ids` to its group DM or project. `opening`: New room's first
+ * message, sent just before by the same person as the room's only message; the agents added wake for it as if they had
+ * been there (the one it names, else all; Ümit #28929). Without it, added agents get the history quietly.
+ */
 export interface AddMembersRequest {
   from: string;
   ids: string[];
+  opening?: number;
 }
 
 /** POST /api/conversations/:id/leave */
