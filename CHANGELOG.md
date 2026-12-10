@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A new room's first message wakes the agent it names, as soon as that agent is added to the room. Before, it reached
+  the agents only as context, so the coder you asked never started. Until someone else writes there, a message that
+  names an agent wakes only that agent, not every agent in the room.
 - In Agent Hub added to an iPhone's Home Screen, tapping a file's name or Download no longer opens the system's file
   screen, which had no way back; it opens the share sheet instead (Save to Files, Save Video, WhatsApp…). The ▶ still
   plays a video in the conversation.

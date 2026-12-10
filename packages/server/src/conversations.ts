@@ -21,6 +21,7 @@ import {
 import type { BusContext } from "./context";
 import type { ParticipantRecord } from "./db";
 import { HttpError, readJsonObject } from "./http";
+import { answeredBy, openingWake } from "./messages";
 
 /** Earlier messages an agent added to a conversation gets before anything new. */
 export const JOIN_CONTEXT_MESSAGES = 5;
@@ -72,7 +73,10 @@ export function canSee(ctx: BusContext, conversation: Conversation, reader: { id
 
 /**
  * Adds `ids` (known participants) to a group DM or project; agents among them first get its last messages as
- * context. Returns the updated conversation; viewers are told.
+ * context. Returns the updated conversation; viewers are told. Where only one person has written so far (a room just
+ * made: its first message creates it, its members come next), that opening message wakes the agents it would have
+ * woken had they been there (openingWake): the one it names, else all of them. Before, it reached them as context only,
+ * and the coder named in it never started (Ümit #28929).
  */
 export function addMembers(ctx: BusContext, conversation: Conversation, ids: readonly string[]): Conversation {
   const { db, hub } = ctx;
@@ -90,11 +94,25 @@ export function addMembers(ctx: BusContext, conversation: Conversation, ids: rea
   }
   for (const p of newcomers) db.addMember(conversation.id, p.id);
   const updated = db.getConversation(conversation.id) ?? conversation;
+  const agents = updated.members.filter((id) => !hub.isHuman(id) && id !== SYSTEM_AGENT_ID);
   for (const p of newcomers) {
     if (p.kind !== "agent") continue;
-    for (const earlier of db.addContextReceipts(updated.id, p.id, JOIN_CONTEXT_MESSAGES)) {
-      hub.deliver(hub.deliveryTargets(p.id), earlier, updated, p);
+    const earlier = db.addContextReceipts(updated.id, p.id, JOIN_CONTEXT_MESSAGES);
+    const opening = earlier.at(-1);
+    if (
+      opening &&
+      !opening.systemSource &&
+      hub.isHuman(opening.from) &&
+      answeredBy(ctx, updated.id, opening.from) === undefined &&
+      !opening.wake?.includes(p.id) &&
+      openingWake(ctx, opening.text, agents).includes(p.id)
+    ) {
+      db.setMessageWake(opening.seq, [...(opening.wake ?? []), p.id]);
+      const woken = db.getMessage(opening.seq) ?? opening;
+      earlier[earlier.length - 1] = woken;
+      hub.messageChanged(woken, updated);
     }
+    for (const message of earlier) hub.deliver(hub.deliveryTargets(p.id), message, updated, p);
   }
   if (newcomers.length > 0) hub.conversationsChanged();
   return updated;

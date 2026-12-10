@@ -431,6 +431,28 @@ describe("delivery", () => {
     expect((await beta.client.take("deliver")).wake).toBe(true);
   });
 
+  test("a new room's opening message wakes the agent it names once the agents are added; the next names only it (Ümit #28929)", async () => {
+    const alpha = await joinPath("/tmp/x/alpha");
+    const beta = await joinPath("/tmp/x/beta");
+    // New room: the first message makes it, its agents come next (ui/group.ts createRoom).
+    const made = await send({ from: "carol", to: "#build", text: "@alpha, please fix the empty-email bug." });
+    expect(made.message.wake).toEqual([]);
+    const named = await postJson(bus, `/api/conversations/${made.conversation.id}/project`, { from: "carol", visibility: "private", title: "Build" });
+    expect(named.status).toBe(200);
+    const added = await postJson(bus, `/api/conversations/${made.conversation.id}/members`, { from: "carol", ids: ["alpha", "beta"] });
+    expect(added.status).toBe(200);
+    expect((await alpha.client.take("deliver")).wake).toBe(true);
+    expect((await beta.client.take("deliver")).wake).toBe(false);
+    const stored = await getJson<MessagesResponse>(bus, `/api/conversations/${made.conversation.id}/messages`, "carol");
+    expect(stored.messages.find((m) => m.seq === made.message.seq)?.wake).toEqual(["alpha"]);
+    // Nobody else has written yet, but she names alpha: only alpha.
+    const next = await send({ from: "carol", conversationId: made.conversation.id, text: "@alpha also trim spaces" });
+    expect(next.message.wake).toEqual(["alpha"]);
+    // Naming nobody there still wakes all its agents: the room was started with them.
+    const open = await send({ from: "carol", conversationId: made.conversation.id, text: "ready when you are" });
+    expect(open.message.wake?.toSorted()).toEqual(["alpha", "beta"]);
+  });
+
   test("when another person wrote last, a person's message naming nobody wakes the last agent who wrote (Can #13604)", async () => {
     const alpha = await joinPath("/tmp/x/alpha");
     const beta = await joinPath("/tmp/x/beta");

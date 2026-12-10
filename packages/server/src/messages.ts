@@ -439,7 +439,7 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
  * The agents a message wakes (Can, 15 Nov): one agent, the best placed, decides who acts next. A person's: in a DM, its
  * agent. Elsewhere the agents it @mentions, plus the agent it answers (the author of the message replied to, else
  * `answeredBy`) when it mentions none or calls in an agent new to the conversation (who lacks the context the answered
- * one has); where nobody else has written yet, all its agents. An agent's: the agent it replies to (replyToSeq) and its
+ * one has); where nobody else has written yet, those it names, else all its agents (openingWake). An agent's: the agent it replies to (replyToSeq) and its
  * list, members only; list left out (an older tool): undefined, the old rule.
  */
 function wakeList(
@@ -468,7 +468,7 @@ function wakeList(
       replyToSeq !== undefined
         ? (answeredInChain(ctx, replyToSeq, writer.id) ?? answeredBy(ctx, conversation.id, writer.id))
         : answeredBy(ctx, conversation.id, writer.id);
-    if (answered === undefined) return includeSelfReplyWake(recipients); // a conversation started with them: they are meant
+    if (answered === undefined) return includeSelfReplyWake(openingWake(ctx, text, recipients)); // a conversation started with them
     // "@all" in a person's text wakes every agent of the conversation (Can, 15 Nov).
     if (mentionedIds(text).includes(ALL_CONVERSATION_ID)) return includeSelfReplyWake(recipients);
     const named = mentionedParticipants(ctx, text);
@@ -500,6 +500,18 @@ function wakeList(
   }
   const repliedTo = repliedAuthor;
   return includeSelfReplyWake(repliedTo && recipients.includes(repliedTo) && !wake.includes(repliedTo) ? [repliedTo, ...wake] : wake);
+}
+
+/**
+ * Whom a person's message wakes where nobody else has written yet: the agents it names, else all of `agents` (the
+ * conversation was started with them; "@all" wakes all). Naming the coder in a new room woke the reviewer too
+ * (Ümit #28929: one opening instruction should give the coder one turn, and the reviewer one only when asked).
+ */
+export function openingWake(ctx: BusContext, text: string, agents: readonly string[]): string[] {
+  if (mentionedIds(text).includes(ALL_CONVERSATION_ID)) return [...agents];
+  const named = mentionedParticipants(ctx, text);
+  const mentioned = agents.filter((id) => named.includes(id));
+  return mentioned.length > 0 ? mentioned : [...agents];
 }
 
 /**
