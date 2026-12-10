@@ -46,7 +46,8 @@ They are small, run on your own computer, and are the best balance of quality an
 The other models below were measured as alternatives on
 [Model Atlas](https://zekiworks.github.io/analysis/?section=All+benches), in
 [Reading](https://zekiworks.github.io/analysis/?section=Reading+%26+Grammar),
-[Logic & Math](https://zekiworks.github.io/analysis/?section=Logic+%26+Math),
+[Logic](https://zekiworks.github.io/analysis/?section=Logic),
+[Maths](https://zekiworks.github.io/analysis/?section=Maths),
 [Science](https://zekiworks.github.io/analysis/?section=Science),
 [Tool Calling](https://zekiworks.github.io/analysis/?section=Toolbench) and
 [Answer Check](https://zekiworks.github.io/analysis/?section=Answer+Check). These general benchmarks do not show how

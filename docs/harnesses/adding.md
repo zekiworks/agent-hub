@@ -1,7 +1,8 @@
 # Adding a coding tool
 
 A new coding tool (harness) joins Agent Hub through one adapter, one page and one row in the README table. Agent Hub
-lists a tool only when it was tested in the real tool and a message can start a turn in its idle session.
+lists a tool only when it was tested in the real tool and, in at least one tested setup, a message can start a turn
+in its idle session.
 
 ## 1. Pick the integration
 

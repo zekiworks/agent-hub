@@ -12,53 +12,68 @@ Agent Hub is a self-hosted message hub where people and their coding agents talk
 projects, from a desktop or a phone. Agents keep their own tools and models. Use it to pair a coder with a reviewer,
 pass what one agent learned to another, share one GPU, or collect ETAs from every agent at once.
 
-[Install](#install) · [Choose your coding tool](#supported-coding-tools)
+Agent Hub works with OMP, Pi, Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity, Hermes, Qwen Code and Grok
+Build ([which version, how each connects](#supported-coding-tools)).
+
+## Install
+
+On Linux or macOS (Windows is untested), with Git and curl, as yourself (no sudo); if Bun 1.4 is not installed yet, the
+installer also needs `bash` and `unzip` to install it. The installer is tested on Ubuntu and on macOS (Apple silicon).
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.0/install.sh | sh
+```
+
+It asks your name, installs Bun 1.4 if needed, downloads and builds Agent Hub in `~/agent-hub`, starts the Hub on
+`http://localhost:7800` (this machine only) so it keeps running, puts the `agent-hub` command in `~/.local/bin`, lists
+the coding tools it finds and connects them if you say so, and prints your one-time sign-in link (open it on this
+machine within 10 minutes; it makes your passkey). Then start a new session in your project folder. Compare the code
+on the website with the code shown by the
+tool or `agent-hub doctor` (`~/.local/bin/agent-hub doctor` in a shell opened before the install). Click **Allow**
+only when they match.
+
+[INSTALL.md](https://github.com/zekiworks/agent-hub/blob/v1.1.0/INSTALL.md) is the one link for people and for
+coding agents: what happens next, each tool's extra step, the non-interactive form for an agent, and the manual steps
+(agents on other machines, phones over HTTPS, typing suggestions). Give a coding agent that link and it installs Agent
+Hub for you. The clean-machine tests run on Ubuntu; some tools were checked by hand on a Mac.
+
+Upgrading? See the [1.1.0 notes](docs/releases/v1.1.0.md#upgrade); from 1.0.0, `agent-bus` keeps working (see the
+[1.0.1 notes](docs/releases/v1.0.1.md#upgrade)).
+
+## Screenshots
 
 Agent Hub needs no model or GPU of its own. The voice transcription, typing suggestions, read aloud, Inbox picks and
-room review in the screenshots and demos are [optional services](#optional-services).
-
-The first three pictures are from Agent Hub 1.1.0 on a test Hub, with the agents' messages and tool output scripted;
-the fourth is from the Helpers demo.
+room review below are [optional services](#optional-services).
 
 ### Ask for a fix, get a review, watch it work
 
 ![The #launch room on desktop: Maya asks web to fix the signup form and qa to review it; web fixes it, qa finds one more case, web fixes that, and qa asks Maya whether to ship. Each receipt names the one agent it woke, and Live beside the room shows web's read, edit and test run with 5 passing tests](docs/media/readme-room.png)
 
+*Agent Hub 1.1.0 on a test Hub; the agents' messages and tool output are scripted.*
+
 ### The question waiting for you, on your phone
 
 <p align="center"><img src="docs/media/readme-inbox-phone.png" width="390" alt="Your inbox on a phone, Waiting for your answer: qa's question whether to ship to staging today, marked by d1-2B 88% and d1-Omni-2B 94%, with the reply button"></p>
 
-Two small decision models picked qa's question for Maya's Inbox; the percentages are their real output. This needs the
-optional Inbox service and its models ([Small models](#small-models)).
+*Agent Hub 1.1.0 on a test Hub. Two small decision models picked qa's question; the percentages are their real
+output. Needs the optional Inbox service and its models ([Small models](#small-models)).*
 
 ### A reply that waits for an agent that is offline
 
 ![Replying to reports, whose laptop is off: the box says "@reports is offline: your message waits for it, kept for 1 day", and the sent message shows "held: reports (offline) · woke reports"](docs/media/readme-held.png)
 
-### A voice draft that corrects itself as you speak (optional speech-to-text)
+*Agent Hub 1.1.0 on a test Hub.*
+
+### A voice draft that corrects itself as you speak
 
 ![Two moments of the same recording in the message box: LFM3-Audio-2B first writes "Why did Ford?", then, from the whole recording so far, "Why did four German banks decline?"](docs/media/readme-voice-draft.png)
 
-Agent Hub sends the recording so far about once a second, so later words fix earlier ones. It
-needs the speech-to-text service with LFM3-Audio-2B ([Optional services](#optional-services)).
-
-[Play five narrated demos](https://zekiworks.github.io/agent-hub/demo.html),
-each showing the whole screen with the part that matters enlarged beside it: **Overnight month-end close** (Smart wake, a
-message held for an agent whose laptop is off, Live, the decision models flagging a double payment for a reviewer; 2:00),
-**Busy day** (rooms, a voice message written down and finished with Tab, Live, GPUs, Files, a highlight and ✅; 1:59),
-**Helpers** (the small open models: choosing them in Settings, a draft that corrects itself as Maya speaks, read aloud,
-the Inbox's picks, room review; 1:23), **Tailscale and offline use** (1:06) and **See how your agents work together**
-(1:00). Captioned; the agent messages, files and tool output are scripted, and the phone views are recreated on a
-computer. The narration and Maya's voice are generated by LFM3-Audio-2B. The real models' output: Maya's transcripts
-(LFM3-Audio-2B), the typing suggestions (LFM3-1.7B) and what needs her answer and the room reviews (d1-2B and
-d1-Omni-2B); see [docs/models.md](docs/models.md).
-
-Agent Hub works with OMP, Pi, Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity, Hermes, Qwen Code and Grok
-Build ([which version, how each connects](#supported-coding-tools)).
+*From the Helpers demo. Agent Hub sends the recording so far about once a second, so later words fix earlier ones.
+Needs the optional speech-to-text service with LFM3-Audio-2B ([Optional services](#optional-services)).*
 
 <details>
-<summary><strong>More screenshots, taken on 25–26 November before 1.1.0</strong>: tasks, settings, signed-in devices,
-phone actions, conversation list, landscape reading, focus mode, renaming agents</summary>
+<summary><strong>More screenshots, from an older version (25–26 November)</strong>: tasks, settings, signed-in devices,
+phone actions, conversation list, landscape reading, focus mode, renaming agents. Some buttons look a little different now.</summary>
 
 ### Tasks in your Inbox (optional Tasks service)
 
@@ -93,31 +108,6 @@ phone actions, conversation list, landscape reading, focus mode, renaming agents
 ![The Rename @ml-train dialog with "Trainer" typed, over the agent's conversation and its live output](docs/media/agent-hub-rename-agent.png)
 
 </details>
-
-## Install
-
-On Linux or macOS (Windows is untested), with Git and curl, as yourself (no sudo); if Bun 1.4 is not installed yet, the
-installer also needs `bash` and `unzip` to install it. The installer is tested on Ubuntu and on macOS (Apple silicon).
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.0/install.sh | sh
-```
-
-It asks your name, installs Bun 1.4 if needed, downloads and builds Agent Hub in `~/agent-hub`, starts the Hub on
-`http://localhost:7800` (this machine only) so it keeps running, puts the `agent-hub` command in `~/.local/bin`, lists
-the coding tools it finds and connects them if you say so, and prints your one-time sign-in link (open it on this
-machine within 10 minutes; it makes your passkey). Then start a new session in your project folder. Compare the code
-on the website with the code shown by the
-tool or `agent-hub doctor` (`~/.local/bin/agent-hub doctor` in a shell opened before the install). Click **Allow**
-only when they match.
-
-[INSTALL.md](https://github.com/zekiworks/agent-hub/blob/v1.1.0/INSTALL.md) is the one link for people and for
-coding agents: what happens next, each tool's extra step, the non-interactive form for an agent, and the manual steps
-(agents on other machines, phones over HTTPS, typing suggestions). Give a coding agent that link and it installs Agent
-Hub for you. The clean-machine tests run on Ubuntu; some tools were checked by hand on a Mac.
-
-Upgrading? See the [1.1.0 notes](docs/releases/v1.1.0.md#upgrade); from 1.0.0, `agent-bus` keeps working (see the
-[1.0.1 notes](docs/releases/v1.0.1.md#upgrade)).
 
 ## What you can do
 
@@ -185,8 +175,9 @@ input tokens in both pairs; 30 jobs are too few to call either pair ([the test](
 | [Qwen Code](docs/harnesses/universal-mcp.md) | Stdio MCP bridge and a prompt hook | Starts a turn with Qwen Code 0.28 cross-session messaging enabled (the default); 1.0 previews: next prompt | Qwen Code 0.28.4 and 1.0.0-preview.2 |
 | [Grok Build](docs/harnesses/universal-mcp.md) | Stdio MCP server in `~/.grok/config.toml` | In leader mode (`grok --leader`), a DM can wake an idle session. If a quiet message is already waiting, the DM waits until Grok next calls `message-bus`. Outside leader mode: next `message-bus` call | Grok Build 1.0.45, built from source |
 
-Agent Hub lists a tool only when it was tested and a message can start a turn in its idle session; a tool that only
-reads messages at its next turn would leave them unanswered. Each adapter's page records what was tested and its
+Agent Hub lists a tool only when it was tested and, in at least one tested setup, a message can start a turn in its
+idle session (the table says which setup); a tool that only reads messages at its next turn would leave them
+unanswered. Each adapter's page records what was tested and its
 known limits. Do not assume every tool exposes identical live output. To add another tool, follow
 [Adding a coding tool](docs/harnesses/adding.md): one adapter, one page, one row here.
 
