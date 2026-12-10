@@ -336,7 +336,9 @@ export function harnessCli(command: string, product: string): Cli {
   };
   return {
     get present() {
-      return Bun.which(command) !== null;
+      // The PATH `run` spawns with: Bun.which alone searches the PATH the process started with, so a tool put on
+      // PATH later counted as absent (the rename tests passed only where the real tool was installed).
+      return Bun.which(command, { PATH: process.env.PATH ?? "" }) !== null;
     },
     run,
     query(...args) {
