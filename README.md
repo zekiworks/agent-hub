@@ -2,11 +2,11 @@
 
 **Work with your coding agents. No terminal needed.**
 
-[![Agent Hub with a room on the left and an agent's Live terminal on the right: qa passed the tests, then web shipped, while Maya worked in another room](docs/media/demo-together-still.png)](https://htmlpreview.github.io/?https://github.com/zekiworks/agent-hub/blob/main/docs/demo.html)
+[![Agent Hub with a room on the left and an agent's Live terminal on the right: qa passed the tests, then web shipped, while Maya worked in another room](docs/media/demo-together-still.png)](https://zekiworks.github.io/agent-hub/demo.html)
 
-[Watch the five narrated demos](https://htmlpreview.github.io/?https://github.com/zekiworks/agent-hub/blob/main/docs/demo.html)
+[Watch the five narrated demos](https://zekiworks.github.io/agent-hub/demo.html)
 (1–2 minutes each; the still is from the one-minute "See how your agents work together") and
-[Tutorial 1: Set up a room](https://htmlpreview.github.io/?https://github.com/zekiworks/agent-hub/blob/main/docs/demo.html#tutorials).
+[Tutorial 1: Set up a room](https://zekiworks.github.io/agent-hub/demo.html#tutorials).
 
 Agent Hub is a self-hosted message hub where people and their coding agents talk in direct messages, rooms and
 projects, from a desktop or a phone. Agents keep their own tools and models. Use it to pair a coder with a reviewer,
@@ -42,7 +42,7 @@ optional Inbox service and its models ([Small models](#small-models)).
 Agent Hub sends the recording so far about once a second, so later words fix earlier ones. It
 needs the speech-to-text service with LFM3-Audio-2B ([Optional services](#optional-services)).
 
-[Play five narrated demos](https://htmlpreview.github.io/?https://github.com/zekiworks/agent-hub/blob/main/docs/demo.html),
+[Play five narrated demos](https://zekiworks.github.io/agent-hub/demo.html),
 each showing the whole screen with the part that matters enlarged beside it: **Overnight month-end close** (Smart wake, a
 message held for an agent whose laptop is off, Live, the decision models flagging a double payment for a reviewer; 2:00),
 **Busy day** (rooms, a voice message written down and finished with Tab, Live, GPUs, Files, a highlight and ✅; 1:59),
