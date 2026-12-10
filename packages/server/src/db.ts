@@ -471,6 +471,7 @@ function parseSettings(json: string): AgentSettings {
   const needsInbox = typeof parsed.needsInbox === "boolean" ? parsed.needsInbox : undefined;
   const needsTraining = parsed.needsTraining === true ? true : undefined;
   const needsModels = Array.isArray(parsed.needsModels) && parsed.needsModels.every((m) => typeof m === "string") ? (parsed.needsModels as string[]) : undefined;
+  const threads = typeof parsed.threads === "boolean" ? parsed.threads : undefined;
   return {
     all,
     ...(displayName ? { displayName } : {}),
@@ -479,6 +480,7 @@ function parseSettings(json: string): AgentSettings {
     ...(needsInbox !== undefined ? { needsInbox } : {}),
     ...(needsTraining ? { needsTraining } : {}),
     ...(needsModels ? { needsModels } : {}),
+    ...(threads !== undefined ? { threads } : {}),
   };
 }
 

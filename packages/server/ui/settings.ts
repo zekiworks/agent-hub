@@ -419,7 +419,7 @@ function routingSetting(): HTMLElement {
   return section;
 }
 
-/** Threads (Can #14203): reply chains as child conversations of the room; this browser only. */
+/** Threads (Can #14203): reply chains as child conversations of the room; for this person in every browser (Ümit #28999). */
 function threadsSetting(): HTMLElement {
   const box = h("input");
   box.type = "checkbox";
@@ -440,7 +440,7 @@ function threadsSetting(): HTMLElement {
       "dialog-hint",
       "A message with replies shows \"↳ 3 replies\" in the conversation; a click opens the chain on its own, under a way " +
         "back to the conversation (or Esc). Writing there answers the chain. Built from the messages the page has loaded. " +
-        "Only this browser."
+        "The same in every browser you sign in from."
     )
   );
   return wrap;

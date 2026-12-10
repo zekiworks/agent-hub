@@ -1,23 +1,45 @@
 // Threads (Can #14203, codex-ui #14204): with threads on, a chain of messages joined by replies is a child conversation
 // of the room. The room shows the chain's first message (its root) with a bar "↳ 3 replies · 1 new"; a click (or Enter)
-// opens the chain in the main pane, under a breadcrumb back to the room (#/c/<room>/t/<root>). Off by default, per
-// browser. Built from the messages the page has loaded: a reply whose message is older than those is its own root.
+// opens the chain in the main pane, under a breadcrumb back to the room (#/c/<room>/t/<root>). Off by default; on or
+// off for the person in every browser they use (Ümit #28999). Built from the messages the page has loaded: a reply
+// whose message is older than those is its own root.
 import type { Message } from "@agent-bus/protocol";
+import { postJson } from "./api";
 import { threadHash } from "./routing";
 import { state } from "./state";
 
+/** This browser's copy of the choice: used before the Hub's state arrives, and for someone who never chose since. */
 const THREADS_KEY = "agent-bus.threads";
 /** The newest reply I saw in each thread, by conversation and root: the replies after it are new. */
 const READ_KEY = "agent-bus.threadRead";
 const SINCE_KEY = "agent-bus.threadsSince";
 
+/** Whether a browser's own "on", from before the setting followed the person, was already sent to the Hub. */
+let carried = false;
+
+/**
+ * The person's choice, saved on the Hub, so a new browser shows threads too (Ümit #28999: none in Chrome away from
+ * home, with threads on in Safari). Before they ever chose there, this browser's own choice; an "on" from it is carried
+ * to the Hub once, so their other browsers follow.
+ */
 export function threadsOn(): boolean {
-  return localStorage.getItem(THREADS_KEY) === "1";
+  const local = localStorage.getItem(THREADS_KEY) === "1";
+  const mine = state.me ? state.participants.find((p) => p.id === state.me)?.settings.threads : undefined;
+  if (mine !== undefined) return mine;
+  if (local && state.me && !carried) {
+    carried = true;
+    void postJson("/api/settings", { from: state.me, key: "threads", value: true }).catch(() => (carried = false));
+  }
+  return local;
 }
 
 export function setThreadsOn(on: boolean): void {
   localStorage.setItem(THREADS_KEY, on ? "1" : "0");
   if (on) localStorage.setItem(SINCE_KEY, String(Date.now()));
+  // Shown at once here; the Hub's copy follows, and the person's other browsers with it.
+  const me = state.participants.find((p) => p.id === state.me);
+  if (me) me.settings = { ...me.settings, threads: on };
+  if (state.me) void postJson("/api/settings", { from: state.me, key: "threads", value: on });
 }
 
 /** When threads were turned on here: replies older than that, in a thread never opened, count as read. */

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Threads on or off now follows you to every browser you sign in from. It was a setting of each browser, so a new one
+  (Chrome on the phone, away from home) showed no threads and no sub-thread button until you turned it on there too.
 - The first message of a room made with **+ Room** wakes the agent it names among those picked there. Before, it
   reached them only as context, so the coder you asked never started. An agent added later still gets earlier
   messages quietly. Until someone else writes in a room, a message that names an agent wakes only that agent, not

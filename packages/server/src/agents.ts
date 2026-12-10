@@ -341,8 +341,11 @@ export async function postSetting(ctx: BusContext, req: Request): Promise<{ part
     ) {
       // Which decision models judge this person's Inbox (Ümit #20878); applies to messages judged from now on.
       settings = { ...participant.settings, needsModels: [...new Set(body.value as string[])] };
+    } else if (body.key === "threads" && typeof body.value === "boolean") {
+      // Threads on or off for this person in every browser (Ümit #28999).
+      settings = { ...participant.settings, threads: body.value };
     } else {
-      throw new HttpError(400, "People settings: englishSpeech, voiceLanguage, boolean needsInbox or needsTraining, or needsModels (a list of model names)");
+      throw new HttpError(400, "People settings: englishSpeech, voiceLanguage, boolean needsInbox, needsTraining or threads, or needsModels (a list of model names)");
     }
     ctx.db.setSettings(participant.id, settings);
     ctx.hub.broadcastParticipants();

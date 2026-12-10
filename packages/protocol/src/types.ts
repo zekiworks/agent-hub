@@ -41,6 +41,12 @@ export interface AgentSettings {
    * #20878). Absent: the extension's default (d1 and glide).
    */
   needsModels?: string[];
+  /**
+   * People: whether reply chains show as threads (Can #14203), the same in every browser they sign in from. It was a
+   * setting of each browser, so a new one (Chrome on the iPhone, away from home) showed no threads (Ümit #28999,
+   * #29001). Absent: what this browser had, else off.
+   */
+  threads?: boolean;
 }
 
 export const DEFAULT_AGENT_SETTINGS: AgentSettings = { all: "quiet" };

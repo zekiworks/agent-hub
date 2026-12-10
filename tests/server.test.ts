@@ -1505,6 +1505,17 @@ describe("backlog", () => {
 });
 
 describe("http", () => {
+  test("Threads on or off is kept for the person, so every browser of theirs gets it (Ümit #28999)", async () => {
+    const threadsOf = async (who: string) => (await getJson<StateResponse>(bus, "/api/state", who)).participants.find((p) => p.id === who)?.settings.threads;
+    expect(await threadsOf("carol")).toBeUndefined();
+    expect((await setSetting("carol", "threads", true)).status).toBe(200);
+    expect(await threadsOf("carol")).toBe(true);
+    expect(await threadsOf("uma")).toBeUndefined();
+    expect((await setSetting("carol", "threads", "yes")).status).toBe(400);
+    expect((await setSetting("carol", "threads", false)).status).toBe(200);
+    expect(await threadsOf("carol")).toBe(false);
+  });
+
   test("files round-trip and are attached to delivered messages", async () => {
     const alpha = await joinPath("/tmp/x/alpha");
     const bytes = new Uint8Array(300_000);
