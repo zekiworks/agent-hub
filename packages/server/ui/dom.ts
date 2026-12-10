@@ -158,6 +158,11 @@ export const PHONE = window.matchMedia("(max-width: 640px)");
  */
 export const STACKED = window.matchMedia("(min-width: 641px) and (max-width: 1100px)");
 
+/** Whether this page runs as an app added to the Home Screen (or the Dock): no browser bar, so no Back button. */
+export function homeScreenApp(): boolean {
+  return window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
+}
+
 /**
  * A message I was just taken to (a link, a banner, search): for a few seconds the view keeps it in the middle instead
  * of following the bottom. Pictures loading under it, and the first load of the conversation, pulled the view back

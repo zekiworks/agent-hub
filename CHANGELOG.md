@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- In Agent Hub added to an iPhone's Home Screen, tapping a file's name or Download no longer opens the system's file
+  screen, which had no way back; it opens the share sheet instead (Save to Files, Save Video, WhatsApp…). The ▶ still
+  plays a video in the conversation.
 - A file dropped, pasted or picked into the message box lights up above the box as it arrives, so you see it took;
   dropping the same file again doesn't attach it twice.
 

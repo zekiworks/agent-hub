@@ -3,8 +3,8 @@ import { formatBytes, type FileRef, type Message } from "@agent-bus/protocol";
 import { fileUrl } from "./api";
 import { FILE_PART, setReplyTo } from "./composer";
 import { deferredVideo } from "./deferred-video";
-import { dom, PHONE, STACKED } from "./dom";
-import { shareFileButton } from "./file-share";
+import { dom, homeScreenApp, PHONE, STACKED } from "./dom";
+import { keepInApp, shareFileButton } from "./file-share";
 import { h } from "./html";
 import { dragOut, openFile, viewKind } from "./files";
 import { sendFileButton } from "./forward";
@@ -67,8 +67,6 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
   const link = h("a", "file-link");
   link.href = url;
   link.download = file.name;
-  // A new browsing context, never this page: on an iPhone Home Screen app a file opened in place replaces the app
-  // with the system's file preview, which has no way back (Ümit #20475: a video left the app "frozen" until a reload).
   link.target = "_blank";
   link.rel = "noopener";
   link.title = `${file.mimeType}\nsha256 ${file.sha256}`;
@@ -93,6 +91,7 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
   if (message) row.append(...fileReplyButtons(file, message, readable), sendFileButton(file, message));
   const share = shareFileButton(file, url, "row");
   if (share) row.append(share);
+  keepInApp(link, () => share?.click());
   // Only Play opens a player: browsers otherwise fetch metadata for many videos at once (Can #26454).
   if (file.mimeType.startsWith("video/")) {
     li.classList.add("msg-video");
@@ -165,6 +164,9 @@ function openLightbox(images: Array<{ file: FileRef; url: string }>, index: numb
   if (!dom.lightbox.open) dom.lightbox.showModal();
 }
 
+let lightboxShare: HTMLButtonElement | undefined;
+keepInApp(dom.lightboxDownload, () => lightboxShare?.click());
+
 function showLightboxImage(index: number): void {
   const image = lightboxImages[index];
   if (!image) return;
@@ -177,6 +179,13 @@ function showLightboxImage(index: number): void {
   dom.lightboxName.textContent = `${position}${file.name} · ${formatBytes(file.size)}`;
   dom.lightboxDownload.href = url;
   dom.lightboxDownload.download = file.name;
+  // In a Home Screen app Download hands the picture to the share sheet (keepInApp): a hidden Share button holds it.
+  lightboxShare?.remove();
+  lightboxShare = homeScreenApp() ? shareFileButton(file, url, "viewer") : undefined;
+  if (lightboxShare) {
+    lightboxShare.hidden = true;
+    dom.lightboxDownload.before(lightboxShare);
+  }
   // Previous / Next for this message's images (Can #10845): disabled at the ends, never on to another message.
   dom.lightboxPrev.hidden = dom.lightboxNext.hidden = !several;
   // A focused button that turns off drops the focus out of the viewer (at once, as it is disabled): the other one takes it.

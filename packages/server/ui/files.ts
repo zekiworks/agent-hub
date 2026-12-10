@@ -5,7 +5,7 @@
 import { formatBytes, type FileRef, type Message, type SharedFile, type SharedFileEntry, type SharedFilesResponse } from "@agent-bus/protocol";
 import { api, fileUrl, postJson } from "./api";
 import { deferredVideo } from "./deferred-video";
-import { shareFileButton } from "./file-share";
+import { keepInApp, shareFileButton } from "./file-share";
 import { sendFileButton } from "./forward";
 import { dateTime, dayKey, dayLabel, errorText, fullFormat } from "./format";
 import { hooks } from "./hooks";
@@ -200,6 +200,7 @@ export function fileView(file: FileRef, visible: HTMLElement[], close?: () => vo
   const column = h("span", "doc-more-column");
   const share = shareFileButton(file, url, "viewer");
   if (share) column.append(share);
+  keepInApp(download, () => share?.click());
   column.append(download, sourceToggle);
   const overflow = h("button", "msg-action-btn msg-overflow-btn doc-tool", "⋯");
   overflow.type = "button";

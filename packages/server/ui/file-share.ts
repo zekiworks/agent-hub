@@ -1,5 +1,5 @@
 import type { FileRef } from "@agent-bus/protocol";
-import { PHONE } from "./dom";
+import { homeScreenApp, PHONE } from "./dom";
 import { errorText } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
@@ -59,4 +59,18 @@ export function shareFileButton(file: FileRef, url: string, surface: "row" | "vi
     }
   });
   return button;
+}
+
+/**
+ * In a Home Screen app a link to a file must never open: the file replaces the app with the system's file screen, which
+ * has no Close or Back (Ümit #20475, #28898; a new tab does not help, the app keeps its own address in place). There a
+ * tap hands the file to `share` instead, the share sheet with Save to Files, Save Video and the other apps. Elsewhere,
+ * and for a link whose own click handler already acts (a readable file opening on the right), nothing changes.
+ */
+export function keepInApp(link: HTMLAnchorElement, share: () => void): void {
+  link.addEventListener("click", (event) => {
+    if (event.defaultPrevented || !homeScreenApp()) return;
+    event.preventDefault();
+    share();
+  });
 }
