@@ -541,11 +541,12 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
   // silent (Ümit #22673: 10 minutes with "muted true", then a 5-byte file). So does one that is not muted but whose
   // recording holds pure digital silence (Ümit #21654, #22651, #29778: the line under the timer stayed flat while she
   // talked). The meter alone cannot say that (#19594: it once read zero over recordings that had her voice), so the
-  // first seconds of the recording itself are decoded: silent there too, nothing is lost by starting afresh.
-  // Either is opened afresh once, by itself; the same again, the person is told what helps.
+  // recording itself is decoded, all of it, with the recorder paused meanwhile (pausedAndSilent): silent there too,
+  // nothing is lost by starting afresh. Either is opened afresh once, by itself; the same again, the person is told
+  // what helps. Paused or stopped by her meanwhile, it is hers again.
   const track = rec.stream.getAudioTracks()[0];
-  const silent = !confirmed && !track?.muted && (await recordedSoFarIsSilent(rec));
-  if (recording !== rec) return;
+  const silent = !confirmed && !track?.muted && (await pausedAndSilent(rec.recorder, rec.chunks, () => recording === rec && !rec.pausedAt));
+  if (recording !== rec || rec.pausedAt) return;
   if (!confirmed && (track?.muted || silent)) {
     await stop(true);
     for (const t of rec.stream.getTracks()) t.stop();
@@ -796,18 +797,27 @@ async function recordingIsSilent(file: File): Promise<boolean> {
 export const SILENT_MICROPHONE =
   "The microphone sends no sound at all, twice in a row: the iPhone is holding it back. Close Agent Hub fully (swipe it away in the app switcher), open it again, then tap 🎤.";
 
-/** Whether `chunks` (a recording's first slices, from its start) decode to pure silence; nothing decodable is not. */
+/** Whether `chunks` (a recording's slices, from its start) decode to pure silence; nothing decodable is not. */
 export async function chunksAreSilent(chunks: Blob[], type: string): Promise<boolean> {
-  return chunks.length > 0 && recordingIsSilent(new File(chunks, "first-seconds", { type }));
+  return chunks.length > 0 && recordingIsSilent(new File(chunks, "recorded-so-far", { type }));
 }
 
-/** Whether what `rec` recorded so far is pure silence: its recorder hands over what it holds, then that is decoded. */
-async function recordedSoFarIsSilent(rec: Recording): Promise<boolean> {
-  if (rec.recorder.state !== "recording") return false;
-  const handed = new Promise<void>((resolve) => rec.recorder.addEventListener("dataavailable", () => resolve(), { once: true }));
-  rec.recorder.requestData();
+/**
+ * Whether everything `recorder` recorded so far is pure silence. It is paused for the check and hands over what it
+ * holds, so no sound can come in after the decoded part (Codex #29785: words starting at the check, in a slice not yet
+ * handed over, were dropped with the silence before them). Sound, or nothing decodable, and it records on (when
+ * `mayResume` says nobody else paused or stopped it meanwhile); silent, it stays paused for the caller to drop.
+ */
+export async function pausedAndSilent(recorder: MediaRecorder, chunks: Blob[], mayResume: () => boolean): Promise<boolean> {
+  if (recorder.state !== "recording") return false;
+  recorder.pause();
+  const handed = new Promise<void>((resolve) => recorder.addEventListener("dataavailable", () => resolve(), { once: true }));
+  recorder.requestData();
   await Promise.race([handed, new Promise((resolve) => setTimeout(resolve, 1000))]);
-  return chunksAreSilent(rec.chunks, rec.recorder.mimeType || "audio/webm");
+  const silent = await chunksAreSilent(chunks, recorder.mimeType || "audio/webm");
+  // Read again after the waits: stopped meanwhile, there is nothing to resume.
+  if (!silent && (recorder.state as RecordingState) === "paused" && mayResume()) recorder.resume();
+  return silent;
 }
 
 /** A silent recording: say so, keep it, and offer to send it anyway or discard it. */

@@ -3,7 +3,7 @@ import { h } from "./html";
 import { setIcon } from "./icons";
 import { uploadFile } from "./send";
 import { reportVoice } from "./crashlog";
-import { chosenMicrophone, chunksAreSilent, keyboardDown, LAST_WORDS_MS, MIME_TYPES, microphoneError, PHONE_TOUCH, reportRefusal, SILENT_MICROPHONE, spokenWords, tapStillActive, transcribe } from "./voice";
+import { chosenMicrophone, keyboardDown, LAST_WORDS_MS, MIME_TYPES, microphoneError, pausedAndSilent, PHONE_TOUCH, reportRefusal, SILENT_MICROPHONE, spokenWords, tapStillActive, transcribe } from "./voice";
 
 /** While talking: the recorder hands over its audio this often, and the words so far are asked for this often. */
 const LIVE_SLICE_MS = 500;
@@ -186,16 +186,18 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
   };
 
   /**
-   * After the first seconds: when what was recorded decodes to pure silence (the iPhone handing over a microphone that
-   * gives nothing, Ümit #29779 in the New thread window), the recording is dropped (nothing was in it) and the microphone
-   * opened afresh once; the same again, she is told what helps. Sound, or nothing decodable yet, goes on as it is.
+   * After the first seconds: when all that was recorded decodes to pure silence (the iPhone handing over a microphone
+   * that gives nothing, Ümit #29779 in the New thread window), the recording is dropped (nothing was in it) and the
+   * microphone opened afresh once; the same again, she is told what helps. The recorder is paused for the check, so
+   * words starting meanwhile are not dropped with it (pausedAndSilent, Codex #29785). Sound, or nothing decodable, and
+   * it goes on; paused (⏸) or stopped by her meanwhile, it is left to her.
    */
   const checkFirstSeconds = async (rec: MediaRecorder, chunks: Blob[], afresh: boolean): Promise<void> => {
     await new Promise((resolve) => setTimeout(resolve, FIRST_SECONDS_MS));
-    if (recorder !== rec || rec.state !== "recording") return;
-    if (!(await chunksAreSilent(chunks, rec.mimeType || "audio/webm"))) return;
-    // Stopped or replaced while decoding (the state is read again after the wait).
-    if (recorder !== rec || (rec.state as RecordingState) === "inactive") return;
+    if (recorder !== rec) return;
+    const untouched = (): boolean => recorder === rec && !dot.classList.contains("paused");
+    if (!(await pausedAndSilent(rec, chunks, untouched))) return;
+    if (!untouched() || rec.state === "inactive") return;
     dropped = true;
     rec.addEventListener(
       "stop",
