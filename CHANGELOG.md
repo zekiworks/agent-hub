@@ -2,9 +2,17 @@
 
 ## Unreleased
 
-- With threads on, a room loads enough to show 30 things, a thread counting as one (Can #29900): before, it loaded the
-  newest 100 messages, and in a room where those were all one thread it showed a single bar.
-  `GET /api/conversations/:id/messages` takes `items` for that. Message pages are gzipped when large.
+## 1.1.5 (2026-12-12)
+
+Details: [docs/releases/v1.1.5.md](docs/releases/v1.1.5.md).
+
+- **With threads on, a room loads a thread's replies only when it is opened** (Can #29900, #29928). A room loads the
+  newest 30 things it shows: messages in no thread, and each thread as its first message with what its bar says (title,
+  replies, who wrote last, whether any reply is unread or mentions you). Before, it loaded the newest 100 messages; in
+  #demos those were all in one thread, and the room showed a single bar. #demos now opens with 14 KB instead of 133.
+- A thread's bar says "new" when any reply is unread, not how many (Can #29935).
+- `GET /api/conversations/:id/messages?items=N` (`before` for the page before) and
+  `GET /api/conversations/:id/threads/:seq/messages` (a whole reply chain). Large message pages are gzipped.
 
 ## 1.1.4 (2026-12-12)
 

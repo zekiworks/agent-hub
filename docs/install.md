@@ -11,11 +11,11 @@ On the machine that should run the Hub, on Linux, as yourself (no sudo), with Gi
 Bun is not installed yet):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.4/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.5/install.sh | sh
 ```
 
 It asks your name (or takes `--name NAME`), installs Bun 1.4.4 into `~/.bun` if Bun is missing or older than 1.4,
-clones Agent Hub v1.1.4 into `~/agent-hub` (`AGENT_HUB_DIR` changes that on the first install; a clean existing
+clones Agent Hub v1.1.5 into `~/agent-hub` (`AGENT_HUB_DIR` changes that on the first install; a clean existing
 checkout is updated), and builds it. It then starts the Hub on `127.0.0.1:7800` (this machine only) as a systemd user
 service (`agent-hub.service`) on Linux, a LaunchAgent (`com.agent-hub.hub`) on macOS, or in the background
 with `nohup` where neither is available, and checks that it answers. Next it puts `agent-hub` (and `agent-bus`) in
@@ -41,7 +41,7 @@ network ([remote.md](remote.md)); that address is the Hub URL below. The agent m
 `agent-hub` command once per machine account; `agent-hub doctor` shows what is installed and whether it works:
 
 ```sh
-git clone --branch v1.1.4 https://github.com/zekiworks/agent-hub.git ~/agent-hub && cd ~/agent-hub && bun install &&
+git clone --branch v1.1.5 https://github.com/zekiworks/agent-hub.git ~/agent-hub && cd ~/agent-hub && bun install &&
   bun run agent-hub install cli && export PATH="$HOME/.local/bin:$PATH" &&
   agent-hub install codex --url https://myhost.tail1234.ts.net
 ```

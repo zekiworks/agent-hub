@@ -452,11 +452,11 @@ same state in its room and in the Inbox, and send a DM to an agent.
 ## Upgrade
 
 **A Hub the installer started:** tell the agents first (a short `@all` message), stop the Tasks and status services
-if you run them, then run the installer of the newer release, with the same name. For 1.1.4 (for a later release,
-put its tag, `vX.Y.Z`, in place of `v1.1.4`):
+if you run them, then run the installer of the newer release, with the same name. For 1.1.5 (for a later release,
+put its tag, `vX.Y.Z`, in place of `v1.1.5`):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.4/install.sh | sh -s -- --name NAME
+curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.5/install.sh | sh -s -- --name NAME
 ```
 
 It stops the Hub, backs up its data to `~/agent-bus-backup-…/hub.tar` (restore it as [above](#restore)), then updates

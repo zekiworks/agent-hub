@@ -1,6 +1,6 @@
 {
   "name": "@agent-bus/antigravity-plugin",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "private": true,
   "type": "module",
   "description": "Antigravity plugin: an MCP server daemon (bus agents per workspace folder, the message-bus tool) and lifecycle hooks. Install with `agent-hub install antigravity`."
