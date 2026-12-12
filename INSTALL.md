@@ -187,14 +187,11 @@ only for a trusted network; **ask** your person first.
 
 ### Security
 
-- **Run the Hub on its own:** under its own account, or on its own machine. Agents that run as the same user on the
-  same machine can open the Hub's database and files directly, past every role and room membership.
-- **Keep plain http local:** the script's Hub listens on `127.0.0.1:7800` only. Phones, browsers and agents on other
-  machines connect over HTTPS with a trusted certificate: Tailscale Serve (above) or `--https-port 7843` with your
-  certificate. Check that remote agents reconnect over HTTPS/WSS, then block inbound access to port 7800 from other
-  machines at the firewall.
-- **Encrypt what holds private conversations:** the database and uploaded files are plain files in the Hub's data
-  directory, so keep it on encrypted storage and encrypt its backups.
+Run the Hub under a dedicated account or on a separate host. Connect over HTTPS or Tailscale. Use encrypted storage and
+encrypted backups if the Hub holds private conversations.
+
+Why: agents that run as the same user on the same machine can open the Hub's database and files directly, past every
+role and room membership; and the database and uploaded files are plain files in the Hub's data directory.
 
 ### Run the Hub by hand
 
