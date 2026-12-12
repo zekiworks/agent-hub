@@ -541,7 +541,7 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
   // silent (Ümit #22673: 10 minutes with "muted true", then a 5-byte file). So does one that is not muted but whose
   // recording holds pure digital silence (Ümit #21654, #22651, #29778: the line under the timer stayed flat while she
   // talked). The meter alone cannot say that (#19594: it once read zero over recordings that had her voice), so the
-  // recording itself is decoded, all of it, with the recorder paused meanwhile (pausedAndSilent): silent there too,
+  // recording itself is decoded, all of it, the recorder paused only for suspected silence (pausedAndSilent): silent,
   // nothing is lost by starting afresh. Either is opened afresh once, by itself; the same again, the person is told
   // what helps. Paused or stopped by her meanwhile, it is hers again.
   const track = rec.stream.getAudioTracks()[0];
@@ -803,21 +803,32 @@ export async function chunksAreSilent(chunks: Blob[], type: string): Promise<boo
 }
 
 /**
- * Whether everything `recorder` recorded so far is pure silence. It is paused for the check and hands over what it
- * holds, so no sound can come in after the decoded part (Codex #29785: words starting at the check, in a slice not yet
- * handed over, were dropped with the silence before them). Sound, or nothing decodable, and it records on (when
- * `mayResume` says nobody else paused or stopped it meanwhile); silent, it stays paused for the caller to drop.
+ * Whether everything `recorder` recorded so far is pure silence, without costing a word said meanwhile.
+ * First the slices already handed over are decoded while it records on: any sound there (or nothing decodable), and
+ * it is not silence, with no pause at all (Codex #29788: a pause during speech lost the words inside it). Only
+ * suspected silence is checked again, paused, after it hands over the rest, so nothing can come in after the decoded
+ * part (Codex #29785). The rest not handed over within a second is unverified: it records on, nothing dropped.
+ * Not silent, it resumes when `mayResume` says nobody else paused or stopped it meanwhile; silent, it stays paused for
+ * the caller to drop.
  */
 export async function pausedAndSilent(recorder: MediaRecorder, chunks: Blob[], mayResume: () => boolean): Promise<boolean> {
+  const type = recorder.mimeType || "audio/webm";
+  // The message box records without slices: nothing is handed over before the flush below (its meter asked for this).
+  if (chunks.length > 0 && !(await chunksAreSilent([...chunks], type))) return false;
   if (recorder.state !== "recording") return false;
   recorder.pause();
-  const handed = new Promise<void>((resolve) => recorder.addEventListener("dataavailable", () => resolve(), { once: true }));
+  const resume = (): false => {
+    // Read again after the waits: stopped meanwhile, there is nothing to resume.
+    if ((recorder.state as RecordingState) === "paused" && mayResume()) recorder.resume();
+    return false;
+  };
+  const handed = new Promise<boolean>((resolve) => recorder.addEventListener("dataavailable", () => resolve(true), { once: true }));
   recorder.requestData();
-  await Promise.race([handed, new Promise((resolve) => setTimeout(resolve, 1000))]);
-  const silent = await chunksAreSilent(chunks, recorder.mimeType || "audio/webm");
-  // Read again after the waits: stopped meanwhile, there is nothing to resume.
-  if (!silent && (recorder.state as RecordingState) === "paused" && mayResume()) recorder.resume();
-  return silent;
+  if (!(await Promise.race([handed, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1000))]))) return resume();
+  // A slice the recorder's own timer handed over just before can come first; the requested one follows at once.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  if (!(await chunksAreSilent(chunks, type))) return resume();
+  return true;
 }
 
 /** A silent recording: say so, keep it, and offer to send it anyway or discard it. */

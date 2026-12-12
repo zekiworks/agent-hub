@@ -188,8 +188,9 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
   /**
    * After the first seconds: when all that was recorded decodes to pure silence (the iPhone handing over a microphone
    * that gives nothing, Ümit #29779 in the New thread window), the recording is dropped (nothing was in it) and the
-   * microphone opened afresh once; the same again, she is told what helps. The recorder is paused for the check, so
-   * words starting meanwhile are not dropped with it (pausedAndSilent, Codex #29785). Sound, or nothing decodable, and
+   * microphone opened afresh once; the same again, she is told what helps. Speech already recorded ends the check with
+   * no pause; only suspected silence pauses the recorder, so words starting meanwhile are not dropped with it
+   * (pausedAndSilent, Codex #29785, #29788). Sound, or nothing decodable, and
    * it goes on; paused (⏸) or stopped by her meanwhile, it is left to her.
    */
   const checkFirstSeconds = async (rec: MediaRecorder, chunks: Blob[], afresh: boolean): Promise<void> => {
