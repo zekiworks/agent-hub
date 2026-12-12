@@ -2,11 +2,14 @@ import type { FileRef } from "@agent-bus/protocol";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { uploadFile } from "./send";
-import { chosenMicrophone, keyboardDown, LAST_WORDS_MS, MIME_TYPES, microphoneError, PHONE_TOUCH, reportRefusal, spokenWords, tapStillActive, transcribe } from "./voice";
+import { reportVoice } from "./crashlog";
+import { chosenMicrophone, chunksAreSilent, keyboardDown, LAST_WORDS_MS, MIME_TYPES, microphoneError, PHONE_TOUCH, reportRefusal, SILENT_MICROPHONE, spokenWords, tapStillActive, transcribe } from "./voice";
 
 /** While talking: the recorder hands over its audio this often, and the words so far are asked for this often. */
 const LIVE_SLICE_MS = 500;
 const LIVE_EVERY_MS = 1000;
+/** How long a box's recording runs before its first seconds are checked for pure silence (as the message box's). */
+const FIRST_SECONDS_MS = 3000;
 /**
  * The longest a box's recording runs, as the message box's (voice.ts): then it stops and writes itself in. Without it a
  * recording left running grew past 11 minutes, and its live words, asked every few seconds for the whole of it, held
@@ -138,7 +141,7 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
 
   /** The microphone is being opened: a second tap must not open another one. */
   let opening = false;
-  const start = async (): Promise<void> => {
+  const start = async (afresh = false): Promise<void> => {
     note.textContent = "Opening the microphone…";
     dropped = false;
     opening = true;
@@ -174,11 +177,39 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     form?.addEventListener("submit", holdSubmit, { capture: true });
     rec.start(LIVE_SLICE_MS);
     void writeLive(rec, chunks);
+    void checkFirstSeconds(rec, chunks, afresh);
     button.classList.add("recording");
     button.title = "Stop, and write what you said into the box";
     button.setAttribute("aria-label", button.title);
     note.textContent = "";
     showBar(true);
+  };
+
+  /**
+   * After the first seconds: when what was recorded decodes to pure silence (the iPhone handing over a microphone that
+   * gives nothing, Ümit #29779 in the New thread window), the recording is dropped (nothing was in it) and the microphone
+   * opened afresh once; the same again, she is told what helps. Sound, or nothing decodable yet, goes on as it is.
+   */
+  const checkFirstSeconds = async (rec: MediaRecorder, chunks: Blob[], afresh: boolean): Promise<void> => {
+    await new Promise((resolve) => setTimeout(resolve, FIRST_SECONDS_MS));
+    if (recorder !== rec || rec.state !== "recording") return;
+    if (!(await chunksAreSilent(chunks, rec.mimeType || "audio/webm"))) return;
+    // Stopped or replaced while decoding (the state is read again after the wait).
+    if (recorder !== rec || (rec.state as RecordingState) === "inactive") return;
+    dropped = true;
+    rec.addEventListener(
+      "stop",
+      () => {
+        if (!afresh) {
+          void start(true);
+          return;
+        }
+        reportVoice(`a box's 🎤: the first seconds recorded were pure silence twice in a row: told to reopen the app.`);
+        note.textContent = SILENT_MICROPHONE;
+      },
+      { once: true }
+    );
+    rec.stop();
   };
 
   /** Asks for the words so far about every second while `rec` records, one request at a time. */

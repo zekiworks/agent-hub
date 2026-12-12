@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- When the microphone gives pure silence (an iPhone now and then hands one over that sends nothing), Agent Hub notices
+  in the first 3 seconds, by decoding what was recorded, not only from the level line, and opens it afresh once; the
+  same again, it says so and what helps. In the message box and in the boxes' 🎤 (New thread's title and first message).
 - Back and forward buttons at the start of the conversation bar, in the same place in every room, project, DM and
   thread; on phones, swipe sideways over the messages (right goes back, left forward). They follow the browser's own
   history, so a Home Screen app, which has no Back, gets one.

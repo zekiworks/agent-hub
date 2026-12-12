@@ -538,17 +538,27 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
   // A cancel (or a new recording) meanwhile: this one's panel state is no longer its to change (codex-ui #12868).
   if (recording !== rec) return;
   // A muted microphone never sends anything: iOS now and then hands the page a muted track, and the recording ran on
-  // silent (Ümit #22673: 10 minutes with "muted true", then a 5-byte file). It is opened afresh once, by itself;
-  // muted again, the person is told what helps.
+  // silent (Ümit #22673: 10 minutes with "muted true", then a 5-byte file). So does one that is not muted but whose
+  // recording holds pure digital silence (Ümit #21654, #22651, #29778: the line under the timer stayed flat while she
+  // talked). The meter alone cannot say that (#19594: it once read zero over recordings that had her voice), so the
+  // first seconds of the recording itself are decoded: silent there too, nothing is lost by starting afresh.
+  // Either is opened afresh once, by itself; the same again, the person is told what helps.
   const track = rec.stream.getAudioTracks()[0];
-  if (!confirmed && track?.muted) {
+  const silent = !confirmed && !track?.muted && (await recordedSoFarIsSilent(rec));
+  if (recording !== rec) return;
+  if (!confirmed && (track?.muted || silent)) {
     await stop(true);
     for (const t of rec.stream.getTracks()) t.stop();
     opened.delete(rec.stream);
     if (!afresh) return start(target, true);
-    reportVoice(`microphone muted twice in a row ("${track.label}"): told to reopen the app.`);
-    // A phone or FaceTime call keeps the microphone for itself (Ümit #22787/#22788: her screenshot showed a call running).
-    showError("The iPhone is not giving Agent Hub the microphone (it reports it muted). On a phone or FaceTime call, the call keeps it: try again after the call. Otherwise close Agent Hub fully (swipe it away in the app switcher), open it again, then tap 🎤.");
+    if (track?.muted) {
+      reportVoice(`microphone muted twice in a row ("${track.label}"): told to reopen the app.`);
+      // A phone or FaceTime call keeps the microphone for itself (Ümit #22787/#22788: her screenshot showed a call running).
+      showError("The iPhone is not giving Agent Hub the microphone (it reports it muted). On a phone or FaceTime call, the call keeps it: try again after the call. Otherwise close Agent Hub fully (swipe it away in the app switcher), open it again, then tap 🎤.");
+    } else {
+      reportVoice(`the first seconds recorded were pure silence twice in a row ("${track?.label ?? "no track"}"): told to reopen the app.`);
+      showError(SILENT_MICROPHONE);
+    }
     return;
   }
   dom.voiceRec.classList.remove("waiting");
@@ -780,6 +790,24 @@ async function recordingIsSilent(file: File): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** What she is told when the microphone gave pure silence twice in a row (the message box and the boxes' 🎤 alike). */
+export const SILENT_MICROPHONE =
+  "The microphone sends no sound at all, twice in a row: the iPhone is holding it back. Close Agent Hub fully (swipe it away in the app switcher), open it again, then tap 🎤.";
+
+/** Whether `chunks` (a recording's first slices, from its start) decode to pure silence; nothing decodable is not. */
+export async function chunksAreSilent(chunks: Blob[], type: string): Promise<boolean> {
+  return chunks.length > 0 && recordingIsSilent(new File(chunks, "first-seconds", { type }));
+}
+
+/** Whether what `rec` recorded so far is pure silence: its recorder hands over what it holds, then that is decoded. */
+async function recordedSoFarIsSilent(rec: Recording): Promise<boolean> {
+  if (rec.recorder.state !== "recording") return false;
+  const handed = new Promise<void>((resolve) => rec.recorder.addEventListener("dataavailable", () => resolve(), { once: true }));
+  rec.recorder.requestData();
+  await Promise.race([handed, new Promise((resolve) => setTimeout(resolve, 1000))]);
+  return chunksAreSilent(rec.chunks, rec.recorder.mimeType || "audio/webm");
 }
 
 /** A silent recording: say so, keep it, and offer to send it anyway or discard it. */
