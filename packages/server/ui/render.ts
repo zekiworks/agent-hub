@@ -28,8 +28,8 @@ import { conversationLink, flashMessage, markReadParts, markSelected, mentionNod
 import { PULSE_MS } from "./toast";
 import { noteAttention } from "./attention";
 import { inlinedFiles, markInlined, placeInlined } from "./inline";
-import { loadThreadStart } from "./loading";
-import { activeAt, displayed, foldsThread, markThreadRead, newReplies, threadsOn, type Threads } from "./threads";
+import { chainLoaded, loadChain, loadMessages, loadThreadStart } from "./loading";
+import { activeAt, displayed, foldsThread, knownSubThreads, markThreadRead, threadsOn, unreadIn, type Threads } from "./threads";
 import { nameThreadHere, renameThread, showThreads, startSubThread } from "./threadlist";
 import { startVoiceReply } from "./voice";
 import { missedReviewButton, missedReviewNote, noticeRating } from "./reviewlabels";
@@ -197,9 +197,26 @@ export function renderMessages(): void {
     showEmpty("Loading…");
     return;
   }
+  // Loaded with threads the other way round (turned on or off since, here or in another browser): loaded again.
+  if (!!cache.folded !== threadsOn() && !state.loading.has(view.id)) {
+    state.caches.delete(view.id);
+    void loadMessages(view.id);
+    showEmpty("Loading…");
+    return;
+  }
   if (cache.messages.length === 0) {
     showEmpty("No messages yet.");
     return;
+  }
+  // An open thread whose messages are not loaded (with threads on a room loads only a thread's first message, Can
+  // #29928): its whole reply chain first.
+  if (cache.folded && state.thread !== undefined && !cache.chains?.has(state.thread)) {
+    const opened = cache.messages.find((m) => m.seq === state.thread);
+    if (!opened || !chainLoaded(view.id, opened)) {
+      void loadChain(view.id, state.thread);
+      showEmpty("Loading the thread…");
+      return;
+    }
   }
   dom.messageEmpty.hidden = true;
   let { shown, threads } = displayed(cache.messages);
@@ -360,40 +377,47 @@ export function appendMessage(message: Message): boolean {
 function threadBar(li: HTMLElement, conversationId: string, root: Message, threads: Threads): void {
   li.querySelector(":scope > .thread-bar")?.remove();
   const replies = threads.replies.get(root.seq) ?? [];
-  // A reply standing in for a thread that starts before what is loaded: that thread's title, size and address, as the
-  // Hub named them, with the replies since then (Can #29795: untitled, and only the loaded replies counted).
+  // What the Hub said of it: with threads on a room loads only a thread's first message (Can #29928), or a reply stands
+  // in for a thread that starts before what is loaded (Can #29795). Replies loaded since add to that.
+  const info = threads.info.get(root.seq);
   const start = threads.starts.get(root.seq);
-  const title = start ? start.title : root.threadTitle;
-  const total = start ? start.replies + replies.filter((m) => m.seq > start.lastSeq).length : replies.length;
-  const opens = start?.seq ?? root.seq;
+  const title = start ? start.title : (root.threadTitle ?? info?.title);
+  const since = info ? replies.filter((m) => m.seq > info.lastSeq) : replies;
+  const total = (info?.replies ?? 0) + since.length;
+  const opens = info?.seq ?? root.seq;
   // A thread started with "New thread…" has its bar before anyone answers, so it shows in the room (Ümit #19573).
   if (total === 0 && !title && !start) return;
   const sub = threads.parentOf.has(root.seq);
-  const unseen = newReplies(conversationId, opens, replies);
-  for (const [start, parent] of threads.parentOf) {
-    if (parent === root.seq) unseen.push(...newReplies(conversationId, start, threads.replies.get(start) ?? []));
+  // Whether any reply is unread, not how many (Can #29935); in the room a thread's sub-threads count too.
+  const unread = [unreadIn(conversationId, opens, info, since)];
+  const subs = new Set([...threads.parentOf].filter(([, parent]) => parent === root.seq).map(([s]) => s));
+  for (const s of knownSubThreads(opens)) subs.add(s.seq);
+  for (const s of subs) {
+    const subInfo = threads.info.get(s) ?? knownSubThreads(opens).find((k) => k.seq === s);
+    const loaded = threads.replies.get(s) ?? [];
+    unread.push(unreadIn(conversationId, s, subInfo, subInfo ? loaded.filter((m) => m.seq > subInfo.lastSeq) : loaded));
   }
-  const fresh = unseen.length;
-  const forMe = unseen.filter((m) => mentionsMe(m.text)).length;
+  const fresh = unread.some((u) => u.any);
+  const forMe = unread.some((u) => u.forMe);
   const last = threads.latest.get(root.seq);
-  const bar = h("button", `thread-bar${sub ? " thread-bar-sub" : ""}${fresh > 0 ? " thread-bar-new" : ""}${forMe > 0 ? " thread-bar-mention" : ""}`);
+  const bar = h("button", `thread-bar${sub ? " thread-bar-sub" : ""}${fresh ? " thread-bar-new" : ""}${forMe ? " thread-bar-mention" : ""}`);
   bar.type = "button";
   const count = total === 0 ? "no replies yet" : `${total} ${total === 1 ? "reply" : "replies"}`;
   const dots: HTMLElement[] = [];
-  if (forMe > 0) {
+  if (forMe) {
     const pair = h("span", "attention-dots thread-mention-dots");
     pair.append(h("span", "attention-dot"), h("span", "attention-dot"));
-    pair.title = forMe === 1 ? "A new reply here mentions you" : `${forMe} new replies here mention you`;
+    pair.title = "A new reply here mentions you";
     dots.push(pair);
   }
   bar.append(
     ...(title
       ? [h("span", "thread-count", `↳ ${title}`), ...dots, h("span", "thread-last", count)]
       : [h("span", "thread-count", `↳ ${count}`), ...dots]),
-    ...(fresh > 0 ? [h("span", "thread-new", `${fresh} new`)] : []),
+    ...(fresh ? [h("span", "thread-new", "new")] : []),
     ...(last ? [h("span", "thread-last", `last @${last.from} ${dateTime(last.createdAt)}`)] : [])
   );
-  const what = `${title ? ` "${title}"` : ""}: ${count}${fresh > 0 ? `, ${fresh} new` : ""}${forMe > 0 ? `, ${forMe} mentioning you` : ""}`;
+  const what = `${title ? ` "${title}"` : ""}: ${count}${fresh ? ", new replies" : ""}${forMe ? ", one mentioning you" : ""}`;
   const kind = sub ? "sub-thread" : "thread";
   bar.title = `Open the ${kind}${what}`;
   bar.setAttribute("aria-label", `Open the ${kind} of #${opens}${what}`);

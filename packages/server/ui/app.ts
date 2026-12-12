@@ -13,7 +13,7 @@ import "./group";
 import { hooks } from "./hooks";
 import { setIcon } from "./icons";
 import { applyActivity, applyLiveDenied, syncWatch } from "./live";
-import { knownUntil, loadEarlierUntil, loadMessages, loadState, missedBanners, receive } from "./loading";
+import { knownUntil, loadChain, loadEarlierUntil, loadMessages, loadState, missedBanners, receive } from "./loading";
 import { loadAgentRequests } from "./machines";
 import { closeMention, refreshMention } from "./mentions";
 import { setDetails, setPhoneList, wasOnPhoneList } from "./phones";
@@ -218,13 +218,14 @@ async function showMessage(seq: number): Promise<void> {
   if (PHONE.matches) closePane();
   const here = shownMessage(seq);
   if (here) return flashMessage(here);
-  let id: string;
+  let found: Awaited<ReturnType<typeof fetchMessage>>;
   try {
-    id = (await fetchMessage(seq)).conversation.id;
+    found = await fetchMessage(seq);
   } catch (err) {
     showError(`Message #${seq}: ${errorText(err)}`);
     return;
   }
+  const id = found.conversation.id;
   if (!state.caches.has(id)) await loadMessages(id);
   if (!isCurrent(id)) {
     const view: View = { kind: "conversation", id };
@@ -232,6 +233,8 @@ async function showMessage(seq: number): Promise<void> {
     applyView(view);
   }
   await loadEarlierUntil(id, seq);
+  // With threads on a room loads only a thread's first message (Can #29928): a reply comes with its whole thread.
+  if (threadsOn() && found.message.threadId !== undefined && !state.caches.get(id)?.messages.some((m) => m.seq === seq)) await loadChain(id, seq);
   // With threads on, a message folded into a thread opens that thread (a sub-thread's, the sub-thread); a room message,
   // the room (Can #14203).
   const cache = state.caches.get(id);

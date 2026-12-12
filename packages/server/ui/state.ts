@@ -20,8 +20,14 @@ export type View = { kind: "conversation"; id: string } | { kind: "draft"; to: s
 
 interface MessageCache {
   messages: Message[];
-  /** More messages exist before the first loaded one. */
+  /** More messages exist before the first loaded one (with threads on: more of what the room shows). */
   hasEarlier: boolean;
+  /** Loaded with threads on (by what the room shows, Can #29928); a cache loaded the other way is loaded again. */
+  folded?: boolean;
+  /** With threads on: the `before` of the page before the loaded ones (MessagesResponse.before). */
+  before?: number;
+  /** With threads on: the reply chains (by first message) loaded whole, because their thread was opened. */
+  chains?: Set<number>;
 }
 
 export interface MentionCandidate {

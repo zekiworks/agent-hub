@@ -2507,6 +2507,59 @@ export class BusDatabase {
   }
 
   /**
+   * What a room shows with threads on (Can #29928): a thread (a reply chain a person replied in or titled: threadRootOf's
+   * rule) as its first message, active at its newest message, sub-threads' included; any other message as itself. The
+   * newest `limit` of them active before `before` (or overall): their messages ascending by seq, when each was last
+   * active, and which of them start threads.
+   */
+  roomItems(conversationId: string, before: number | null, limit: number): { messages: Message[]; active: Map<number, number>; threads: number[] } {
+    const items = this.db
+      .query<{ seq: number; active: number; thread: number }, [string, number, number]>(
+        `WITH chains AS (
+           SELECT thread_id AS root, MAX(seq) AS active, MAX(from_kind = 'human' AND seq != thread_id) AS replied
+           FROM messages WHERE conversation_id = ?1 GROUP BY thread_id
+         ),
+         threads AS (
+           SELECT root, active FROM chains c
+           WHERE replied OR EXISTS (SELECT 1 FROM thread_titles t WHERE t.root_seq = c.root AND t.title IS NOT NULL)
+         )
+         SELECT seq, seq AS active, 0 AS thread FROM messages
+         WHERE conversation_id = ?1 AND seq < ?2 AND thread_id NOT IN (SELECT root FROM threads)
+         UNION ALL
+         SELECT root, active, 1 FROM threads WHERE active < ?2
+         ORDER BY active DESC LIMIT ?3`
+      )
+      .all(conversationId, before ?? Number.MAX_SAFE_INTEGER, limit);
+    const rows = this.db
+      .query<MessageRow, [string]>("SELECT * FROM messages WHERE seq IN (SELECT value FROM json_each(?1)) ORDER BY seq ASC")
+      .all(JSON.stringify(items.map((i) => i.seq)));
+    return {
+      messages: this.withReceipts(rows),
+      active: new Map(items.map((i) => [i.seq, i.active])),
+      threads: items.filter((i) => i.thread === 1).map((i) => i.seq),
+    };
+  }
+
+  /** Every message of the reply chain message `seq` is in, its sub-threads' included, ascending: a thread being opened. */
+  chainMessages(seq: number): Message[] {
+    const rows = this.db
+      .query<MessageRow, [number]>("SELECT * FROM messages WHERE thread_id = (SELECT thread_id FROM messages WHERE seq = ?1) ORDER BY seq ASC")
+      .all(seq);
+    return this.withReceipts(rows);
+  }
+
+  /** The replies of the chains starting at `roots` (their first messages left out), ascending: what their bars show. */
+  chainReplies(roots: readonly number[]): Array<{ seq: number; root: number; from: string; at: number; knots: number[]; text: string }> {
+    return this.db
+      .query<{ seq: number; thread_id: number; from_id: string; created_at: number; thread_knots: string | null; text: string }, [string]>(
+        `SELECT seq, thread_id, from_id, created_at, thread_knots, text FROM messages
+         WHERE thread_id IN (SELECT value FROM json_each(?1)) AND seq != thread_id ORDER BY seq ASC`
+      )
+      .all(JSON.stringify(roots))
+      .map((r) => ({ seq: r.seq, root: r.thread_id, from: r.from_id, at: r.created_at, knots: r.thread_knots ? (JSON.parse(r.thread_knots) as number[]) : [], text: r.text }));
+  }
+
+  /**
    * Messages sent to `agentId` (it has a receipt for them) with `seq > sinceSeq`.
    * Normal Inbox reads return the newest page; a prompt hook asks for the oldest unseen page so a backlog over the
    * page limit drains instead of stranding its older messages.

@@ -8,6 +8,7 @@ import type { Message, ThreadInfo } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { threadHash } from "./routing";
 import { state } from "./state";
+import { mentionsMe } from "./text";
 
 /** This browser's copy of the choice: used before the Hub's state arrives, and for someone who never chose since. */
 const THREADS_KEY = "agent-bus.threads";
@@ -15,12 +16,17 @@ const THREADS_KEY = "agent-bus.threads";
 const READ_KEY = "agent-bus.threadRead";
 const SINCE_KEY = "agent-bus.threadsSince";
 
-/** What the Hub said of threads whose first message is older than what was loaded with them, by that message. */
+/** What the Hub said of threads (MessagesResponse.threads): their bars, without their replies loaded. By first message. */
 const knownThreads = new Map<number, ThreadInfo>();
 
-/** Keeps what a page of messages said of the threads it does not show the start of. */
+/** Keeps what a page of messages said of its threads. */
 export function noteThreads(threads: readonly ThreadInfo[] | undefined): void {
   for (const thread of threads ?? []) knownThreads.set(thread.seq, thread);
+}
+
+/** The sub-threads of thread `root` the Hub has told of (its bar in the room shows their unread replies too). */
+export function knownSubThreads(root: number): ThreadInfo[] {
+  return [...knownThreads.values()].filter((t) => t.parent === root);
 }
 
 /** Whether a browser's own "on", from before the setting followed the person, was already sent to the Hub. */
@@ -65,20 +71,25 @@ export function openThread(): number | undefined {
   return threadsOn() ? state.thread : undefined;
 }
 
+/** A thread's newest message, as far as its place in the room and its bar need it. */
+export type ThreadActivity = Pick<Message, "seq" | "from" | "createdAt">;
+
 export interface Threads {
   /** Each message's root (itself when it answers nothing loaded); in a sub-thread, its start (the start's own too). */
   rootOf: Map<number, number>;
-  /** Each root's replies, oldest first. A thread's own: a sub-thread's start is one, the messages under it are not. */
+  /** Each root's loaded replies, oldest first. A thread's own: a sub-thread's start is one, the messages under it are not. */
   replies: Map<number, Message[]>;
   /** Each sub-thread's start → its parent thread's root (Ümit #23979); the start is listed in the parent thread. */
   parentOf: Map<number, number>;
   /** Each thread's (and sub-thread's) newest message, its sub-threads' included: where it sits among the others. */
-  latest: Map<number, Message>;
+  latest: Map<number, ThreadActivity>;
   /**
    * Messages standing in for a thread (or sub-thread) whose first message is not loaded: that thread, as the Hub named
    * it. Its bar carries that thread's title, size and address.
    */
   starts: Map<number, ThreadInfo>;
+  /** What the Hub said of each listed thread (Can #29928: its replies are loaded only once it is opened), by its root. */
+  info: Map<number, ThreadInfo>;
 }
 
 /**
@@ -93,7 +104,7 @@ export function threadsOf(messages: readonly Message[]): Threads {
   const rootOf = new Map(messages.map((m) => [m.seq, m.seq]));
   const replies = new Map<number, Message[]>();
   const parentOf = new Map<number, number>();
-  const latest = new Map<number, Message>();
+  const latest = new Map<number, ThreadActivity>();
   const starts = new Map<number, ThreadInfo>();
   const chains = new Map<number, Message[]>();
   for (const m of messages) if (m.threadId !== undefined) (chains.get(m.threadId) ?? chains.set(m.threadId, []).get(m.threadId)!).push(m);
@@ -105,8 +116,9 @@ export function threadsOf(messages: readonly Message[]): Threads {
   };
   for (const [root, chain] of chains) {
     const first = loaded.get(root);
-    const named = first ? undefined : knownThreads.get(root);
-    if (!first?.threadTitle && !named && !chain.some((m) => m.fromKind === "human" || m.threadParent !== undefined)) continue;
+    const known = knownThreads.get(root);
+    if (!first?.threadTitle && !known && !chain.some((m) => m.fromKind === "human" || m.threadParent !== undefined)) continue;
+    const named = first ? undefined : known;
     const own: Message[] = [];
     const subs = new Map<number, Message[]>();
     for (const m of chain) {
@@ -138,7 +150,17 @@ export function threadsOf(messages: readonly Message[]): Threads {
       fold(subHead, list.filter((m) => m.seq !== subHead));
     }
   }
-  return { rootOf, replies, parentOf, latest, starts };
+  // Threads whose replies are not loaded (a room with threads on loads only their first messages): as the Hub said.
+  const info = new Map<number, ThreadInfo>();
+  for (const [head, start] of starts) info.set(head, start);
+  for (const m of messages) {
+    const known = knownThreads.get(m.seq);
+    if (!known || (m.threadId !== undefined && known.parent === undefined)) continue;
+    info.set(m.seq, known);
+    const mark = known.latest;
+    if (mark && (latest.get(m.seq)?.seq ?? 0) < mark.seq) latest.set(m.seq, { seq: mark.seq, from: mark.from, createdAt: mark.at });
+  }
+  return { rootOf, replies, parentOf, latest, starts, info };
 }
 
 /**
@@ -177,14 +199,19 @@ function readMarks(): Record<string, Record<string, number>> {
 }
 
 /**
- * Replies in thread `root` I have not seen (not mine): those after the last one I saw in it, or, in a thread never
- * opened, those that came after threads were turned on. Drawing its bar marks nothing read (codex-ui #14246: the first
- * reply that made a thread showed "0 new").
+ * Whether thread `root` has a reply I have not seen (not mine), and one that mentions me (Can #29935: whether, not how
+ * many): after the last one I saw in it, or, in a thread never opened, after threads were turned on. From what the Hub
+ * said of it (`info`) and its replies loaded since (`loaded`). Drawing its bar marks nothing read (codex-ui #14246).
  */
-export function newReplies(conversationId: string, root: number, replies: readonly Message[]): Message[] {
+export function unreadIn(conversationId: string, root: number, info: ThreadInfo | undefined, loaded: readonly Message[]): { any: boolean; forMe: boolean } {
   const seen = readMarks()[conversationId]?.[root];
   const since = seen === undefined ? threadsSince() : 0;
-  return replies.filter((m) => m.from !== state.me && (seen === undefined ? m.createdAt > since : m.seq > seen));
+  const after = (seq: number, at: number) => (seen === undefined ? at > since : seq > seen);
+  const fresh = loaded.filter((m) => m.from !== state.me && after(m.seq, m.createdAt));
+  return {
+    any: (!!info?.unread && after(info.unread.seq, info.unread.at)) || fresh.length > 0,
+    forMe: (!!info?.mention && after(info.mention.seq, info.mention.at)) || fresh.some((m) => mentionsMe(m.text)),
+  };
 }
 
 export function markThreadRead(conversationId: string, root: number, seq: number): void {

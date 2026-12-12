@@ -23,7 +23,7 @@ import { CORS_HEADERS, errorResponse, HttpError, json, largeJson, nonEmptyParam,
 import { redactActivity, type SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
-import { changeMessage, forwardMessage, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, ownThread, postBookmark, postHighlight, postMessage, postOwnTask, postReaction, postTabs, titleThread } from "./messages";
+import { changeMessage, forwardMessage, getChainMessages, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, ownThread, postBookmark, postHighlight, postMessage, postOwnTask, postReaction, postTabs, titleThread } from "./messages";
 import { getHistory, getInbox, getSearch } from "./reading";
 import { ScheduleService } from "./schedule-routes";
 import { ScheduleExtension } from "./schedule-extension";
@@ -398,6 +398,10 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     const fileCommentOne = /^\/api\/published\/(\d+)\/comments\/(\d+)$/.exec(pathname);
     if (method === "PUT" && fileCommentOne?.[1] && fileCommentOne[2]) return json(await published.editComment(req, Number(fileCommentOne[1]), Number(fileCommentOne[2])));
     if (method === "DELETE" && fileCommentOne?.[1] && fileCommentOne[2]) return json(await published.deleteComment(req, Number(fileCommentOne[1]), Number(fileCommentOne[2])));
+    const chainMatch = /^\/api\/conversations\/([^/]+)\/threads\/(\d+)\/messages$/.exec(pathname);
+    if (method === "GET" && chainMatch?.[1] && chainMatch[2]) {
+      return largeJson(req, getChainMessages(ctx, decodeURIComponent(chainMatch[1]), Number(chainMatch[2]), viewer));
+    }
     const threadsMatch = /^\/api\/conversations\/([^/]+)\/threads$/.exec(pathname);
     if (method === "GET" && threadsMatch?.[1]) return json(getThreads(ctx, decodeURIComponent(threadsMatch[1]), url, viewer));
     const messagesMatch = /^\/api\/conversations\/([^/]+)\/messages$/.exec(pathname);

@@ -9,7 +9,7 @@ import type { Message, MessagesResponse, PostMessageResponse, ThreadsResponse, V
 import type { BusServerHandle } from "@agent-bus/server";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
 import { BusTool, formatDelivery } from "../packages/client/src/tool";
-import { getJson, postJson, startBus, viewerSocket } from "./helpers";
+import { busFetch, getJson, postJson, startBus, viewerSocket } from "./helpers";
 
 let dataDir = "";
 let bus: BusServerHandle;
@@ -294,26 +294,40 @@ test("a page of messages names the thread of a reply whose start is older than t
   expect((await getJson<MessagesResponse>(bus, path, "carol")).threads).toBeUndefined();
 });
 
-test("with items a page counts a thread as one room item, not its messages (Can #29900)", async () => {
-  const first = await send({ from: "carol", to: "#launch", text: "morning" });
+test("with items a room page holds each thread's first message and its bar, its replies when opened (Can #29928)", async () => {
+  const alpha = await agent("alpha");
+  const first = await send({ from: "carol", to: `@${alpha.id}`, text: "morning" });
   const room = first.conversation.id;
   const early = [first];
   for (const text of ["agenda", "coffee"]) early.push(await send({ from: "carol", conversationId: room, text }));
   const root = await send({ from: "carol", conversationId: room, text: "launch plan" });
   expect((await title(root.message.seq, "carol", "Launch plan")).status).toBe(200);
-  const replies: number[] = [];
-  let last = root;
-  for (let i = 1; i <= 6; i++) {
-    last = await send({ from: "carol", replyToSeq: last.message.seq, text: `step ${i}` });
-    replies.push(last.message.seq);
-  }
-  const path = `/api/conversations/${room}/messages?limit=3`;
-  // By messages: the newest three are all in the thread, one item in the room.
-  expect((await getJson<MessagesResponse>(bus, path, "carol")).messages.map((m) => m.seq)).toEqual(replies.slice(3));
-  // By room items: back to three of them (the thread, "coffee", "agenda"), with every message between, no gap.
-  const folded = await getJson<MessagesResponse>(bus, `${path}&items=3`, "carol");
-  expect(folded.messages.map((m) => m.seq)).toEqual([early[1]!.message.seq, early[2]!.message.seq, root.message.seq, ...replies]);
-  // The next page goes on before it, down to the room's start.
-  const before = await getJson<MessagesResponse>(bus, `${path}&items=3&beforeSeq=${early[1]!.message.seq}`, "carol");
+  const a = await send({ from: "carol", replyToSeq: root.message.seq, text: "step 1" });
+  const b = await send({ from: alpha.id, replyToSeq: a.message.seq, text: "@carol checked", wake: [] });
+  const c = await send({ from: "carol", replyToSeq: root.message.seq, text: "side topic" });
+  expect((await postJson(bus, `/api/messages/${c.message.seq}/title`, { from: "carol", title: "Side", sub: true })).status).toBe(200);
+  const d = await send({ from: alpha.id, replyToSeq: c.message.seq, text: "noted", wake: [] });
+  const mark = (r: PostMessageResponse) => ({ seq: r.message.seq, from: r.message.from, at: r.message.createdAt });
+
+  // The newest three things the room shows: the thread (active at its sub-thread's reply), "coffee", "agenda". Of the
+  // thread only its first message, with what its bar and its sub-thread's say, for carol.
+  const path = `/api/conversations/${room}/messages?items=3`;
+  const page = await getJson<MessagesResponse>(bus, path, "carol");
+  expect(page.messages.map((m) => m.seq)).toEqual([early[1]!.message.seq, early[2]!.message.seq, root.message.seq]);
+  expect(page.threads).toEqual([
+    { seq: root.message.seq, title: "Launch plan", replies: 3, lastSeq: c.message.seq, latest: mark(d), unread: mark(b), mention: mark(b) },
+    { seq: c.message.seq, title: "Side", parent: root.message.seq, replies: 1, lastSeq: d.message.seq, latest: mark(d), unread: mark(d) },
+  ]);
+  expect(page.before).toBe(early[1]!.message.seq);
+  // The page before it goes down to the room's start.
+  const before = await getJson<MessagesResponse>(bus, `${path}&before=${page.before}`, "carol");
   expect(before.messages.map((m) => m.seq)).toEqual([first.message.seq]);
+  expect(before.before).toBeUndefined();
+  // Opened, from any of its messages: the whole reply chain, its sub-thread's included.
+  const chain = [root, a, b, c, d].map((r) => r.message.seq);
+  for (const seq of [root.message.seq, c.message.seq]) {
+    const opened = await getJson<MessagesResponse>(bus, `/api/conversations/${room}/threads/${seq}/messages`, "carol");
+    expect(opened.messages.map((m) => m.seq)).toEqual(chain);
+  }
+  expect((await busFetch(bus, `/api/conversations/${room}/threads/${first.message.seq + 10_000}/messages`, {}, "carol")).status).toBe(404);
 });

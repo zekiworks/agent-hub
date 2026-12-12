@@ -19,11 +19,39 @@ import { isForMe, isUrgent, markRead, viewingNow } from "./unread";
 import { noteUiVersion } from "./update";
 
 /**
- * With threads on, a page goes back far enough for ROOM_ITEMS things the room shows, a thread counting as one (Can
- * #29900: #demos' newest 100 messages were all one thread); still fetched PAGE_SIZE messages at a time.
+ * With threads on, a page holds this many things the room shows (Can #29928): messages in no thread, and each thread as
+ * its first message with the summary its bar needs; a thread's replies load when it is opened (loadChain).
  */
 const ROOM_ITEMS = 30;
-const fold = (): string => (threadsOn() ? `&items=${ROOM_ITEMS}` : "");
+
+interface Page {
+  messages: Message[];
+  /** More lies before it. */
+  earlier: boolean;
+  /** What to ask for the page before it: a message number, or with threads on the Hub's `before`. */
+  cursor?: number;
+}
+
+/** The page of conversation `id` before `cursor` (the newest without one): by what the room shows with threads on. */
+async function fetchPage(id: string, cursor?: number, signal?: AbortSignal): Promise<Page> {
+  const folded = threadsOn();
+  const at = cursor === undefined ? "" : folded ? `&before=${cursor}` : `&beforeSeq=${cursor}`;
+  const res = await api<MessagesResponse>(
+    `/api/conversations/${encodeURIComponent(id)}/messages?${folded ? `items=${ROOM_ITEMS}` : `limit=${PAGE_SIZE}`}${at}`,
+    signal ? { signal } : {}
+  );
+  noteThreads(res.threads);
+  if (folded) return { messages: res.messages, earlier: res.before !== undefined, ...(res.before === undefined ? {} : { cursor: res.before }) };
+  const first = res.messages[0]?.seq;
+  return { messages: res.messages, earlier: res.messages.length >= PAGE_SIZE, ...(first === undefined ? {} : { cursor: first }) };
+}
+
+/** Where the page before conversation `id`'s loaded ones starts, or undefined at its start. */
+function earlierCursor(id: string): number | undefined {
+  const cache = state.caches.get(id);
+  if (!cache?.hasEarlier) return undefined;
+  return cache.folded ? cache.before : cache.messages[0]?.seq;
+}
 
 export async function loadState(): Promise<void> {
   const res = await api<StateResponse>("/api/state");
@@ -95,35 +123,31 @@ export async function loadMessages(conversationId: string, refresh = false, trie
   const pending: Message[] = [];
   state.loading.set(conversationId, pending);
   const mine = () => state.loading.get(conversationId) === pending;
-  const page = (before?: number) =>
-    api<MessagesResponse>(
-      `/api/conversations/${encodeURIComponent(conversationId)}/messages?${before === undefined ? "" : `beforeSeq=${before}&`}limit=${PAGE_SIZE}${fold()}`,
-      { signal: AbortSignal.timeout(LOAD_TIMEOUT_MS) }
-    ).then((res) => {
-      noteThreads(res.threads);
-      return res;
-    });
   const keptUntil = refresh ? state.caches.get(conversationId)?.messages.at(-1)?.seq : undefined;
+  const folded = threadsOn();
   try {
-    let fetched = (await page()).messages;
-    let earlier = fetched.length >= PAGE_SIZE;
+    let page = await fetchPage(conversationId, undefined, AbortSignal.timeout(LOAD_TIMEOUT_MS));
+    let fetched = page.messages;
     // Back to the newest message still on screen; `joined` once nothing between is missing.
-    let joined = keptUntil === undefined || !earlier || fetched[0]!.seq <= keptUntil;
+    let joined = keptUntil === undefined || !page.earlier || page.cursor! <= keptUntil;
     for (let n = 0; !joined && n < MAX_GAP_PAGES && mine(); n++) {
-      const older = (await page(fetched[0]!.seq)).messages;
-      fetched = mergeMessages(older, fetched);
-      earlier = older.length >= PAGE_SIZE;
-      joined = !earlier || older.length === 0 || fetched[0]!.seq <= keptUntil!;
+      page = await fetchPage(conversationId, page.cursor, AbortSignal.timeout(LOAD_TIMEOUT_MS));
+      fetched = mergeMessages(page.messages, fetched);
+      joined = !page.earlier || page.messages.length === 0 || page.cursor! <= keptUntil!;
     }
     if (!mine()) return;
     const cache = state.caches.get(conversationId);
     // Live frames that arrived while loading are kept alongside the page: those in `pending`, and, during a refresh,
     // those added to the list on screen (Codex #27603: a message delivered meanwhile vanished when the page came).
-    const kept = !cache ? [] : !refresh || joined ? cache.messages : cache.messages.filter((m) => m.seq > keptUntil!);
+    const kept = !cache || cache.folded !== folded ? [] : !refresh || joined ? cache.messages : cache.messages.filter((m) => m.seq > keptUntil!);
+    // Joined to the kept list, what lies before it is as unknown as it was. Opened threads load afresh: messages in
+    // them may have been missed meanwhile.
+    const keepEarlier = refresh && joined && cache && cache.folded === folded;
     state.caches.set(conversationId, {
       messages: mergeMessages(fetched, [...pending, ...kept]),
-      // Joined to the kept list, what lies before it is as unknown as it was.
-      hasEarlier: refresh && joined && cache ? cache.hasEarlier : earlier,
+      hasEarlier: keepEarlier ? cache.hasEarlier : page.earlier,
+      folded,
+      ...(keepEarlier ? (cache.before === undefined ? {} : { before: cache.before }) : page.cursor === undefined ? {} : { before: page.cursor }),
     });
     sharedFilesLoaded(conversationId, fetched);
     noteKnown(fetched);
@@ -157,17 +181,15 @@ export async function loadEarlier(): Promise<void> {
   if (state.view.kind !== "conversation") return;
   const id = state.view.id;
   const cache = state.caches.get(id);
-  const first = cache?.messages[0];
-  if (!cache || !first) return;
+  const cursor = earlierCursor(id);
+  if (!cache || cursor === undefined) return;
   dom.loadEarlierBtn.disabled = true;
   try {
-    const res = await api<MessagesResponse>(
-      `/api/conversations/${encodeURIComponent(id)}/messages?beforeSeq=${first.seq}&limit=${PAGE_SIZE}${fold()}`
-    );
+    const page = await fetchPage(id, cursor);
     const previousHeight = dom.messageScroll.scrollHeight;
-    noteThreads(res.threads);
-    cache.messages = mergeMessages(res.messages, cache.messages);
-    cache.hasEarlier = res.messages.length >= PAGE_SIZE;
+    cache.messages = mergeMessages(page.messages, cache.messages);
+    cache.hasEarlier = page.earlier;
+    cache.before = page.cursor;
     if (isCurrent(id)) {
       renderMessages();
       dom.messageScroll.scrollTop += dom.messageScroll.scrollHeight - previousHeight;
@@ -182,7 +204,8 @@ export async function loadEarlier(): Promise<void> {
 /**
  * Earlier pages of conversation `id` until message `seq` is among them (or there are none), then one render. Jumping to
  * an old message used to re-render the whole room after every page: eight pages of a busy room froze a phone for many
- * seconds (Ümit #16715).
+ * seconds (Ümit #16715). With threads on that loads `seq` if the room shows it (a thread's first message, or a message
+ * in none); a reply in a thread comes with its thread (loadChain).
  */
 export async function loadEarlierUntil(id: string, seq: number): Promise<void> {
   const cache = state.caches.get(id);
@@ -191,16 +214,14 @@ export async function loadEarlierUntil(id: string, seq: number): Promise<void> {
   let fetched = false;
   try {
     for (;;) {
-      const first = cache.messages[0];
-      if (!first || first.seq <= seq || !cache.hasEarlier || !isCurrent(id)) break;
-      const res = await api<MessagesResponse>(
-        `/api/conversations/${encodeURIComponent(id)}/messages?beforeSeq=${first.seq}&limit=${PAGE_SIZE}`
-      );
-      noteThreads(res.threads);
-      cache.messages = mergeMessages(res.messages, cache.messages);
-      cache.hasEarlier = res.messages.length >= PAGE_SIZE;
+      const cursor = earlierCursor(id);
+      if (cursor === undefined || cursor <= seq || cache.messages.some((m) => m.seq === seq) || !isCurrent(id)) break;
+      const page = await fetchPage(id, cursor);
+      cache.messages = mergeMessages(page.messages, cache.messages);
+      cache.hasEarlier = page.earlier;
+      cache.before = page.cursor;
       fetched = true;
-      if (res.messages.length === 0) break;
+      if (page.messages.length === 0) break;
     }
   } catch (err) {
     showError(`Could not load earlier messages: ${errorText(err)}`);
@@ -217,6 +238,42 @@ export function loadThreadStart(id: string, seq: number): void {
   if (threadStarts.has(key)) return;
   threadStarts.add(key);
   void loadEarlierUntil(id, seq).finally(() => threadStarts.delete(key));
+}
+
+/**
+ * The whole reply chain of message `seq` (its thread and sub-threads), once at a time: a thread opened in a room that
+ * loaded only its first message (Can #29928). Then the room is drawn again. A chain that cannot be loaded counts as
+ * loaded, so the room falls back to its own view instead of asking again.
+ */
+const chainLoads = new Map<string, Promise<void>>();
+export function loadChain(id: string, seq: number): Promise<void> {
+  const key = `${id}:${seq}`;
+  const running = chainLoads.get(key);
+  if (running) return running;
+  const load = api<MessagesResponse>(`/api/conversations/${encodeURIComponent(id)}/threads/${seq}/messages`)
+    .then((res) => {
+      const cache = state.caches.get(id);
+      if (!cache) return;
+      cache.messages = mergeMessages(cache.messages, res.messages);
+      (cache.chains ??= new Set()).add(res.messages[0]?.seq ?? seq);
+    })
+    .catch((err: unknown) => {
+      const cache = state.caches.get(id);
+      if (cache) (cache.chains ??= new Set()).add(seq);
+      showError(`Could not load the thread: ${errorText(err)}`);
+    })
+    .finally(() => {
+      chainLoads.delete(key);
+      if (isCurrent(id)) renderMessages();
+    });
+  chainLoads.set(key, load);
+  return load;
+}
+
+/** Whether the reply chain of loaded message `message` is loaded whole (threads off: everything loaded counts). */
+export function chainLoaded(id: string, message: Message): boolean {
+  const cache = state.caches.get(id);
+  return !cache?.folded || !!cache.chains?.has(message.threadId ?? message.seq);
 }
 
 dom.loadEarlierBtn.addEventListener("click", () => void loadEarlier());

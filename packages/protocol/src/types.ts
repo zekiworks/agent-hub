@@ -847,13 +847,23 @@ export interface MessagesResponse {
   /** Ascending by seq. */
   messages: Message[];
   /**
-   * The threads of the page's messages whose first message is older than the page: their title and size (Can #29795:
-   * the room drew such a thread untitled, with only the loaded replies counted, until its start was loaded).
+   * Without `items`: the threads of the page's messages whose first message is older than the page (Can #29795).
+   * With `items` (a room with threads on, Can #29928): every thread the page holds the first message of, and their
+   * sub-threads, so the room draws their bars without loading their replies.
    */
   threads?: ThreadInfo[];
+  /** With `items`: what to send as `before` for the page before this one; absent at the room's start. */
+  before?: number;
 }
 
-/** A thread (or sub-thread) whose first message a page does not hold (MessagesResponse.threads). */
+/** A message of a thread as its bar needs it (ThreadInfo). */
+export interface ThreadMark {
+  seq: number;
+  from: string;
+  at: number;
+}
+
+/** A thread (or sub-thread) as its bar shows it, without its replies (MessagesResponse.threads). */
 export interface ThreadInfo {
   /** Its first message. */
   seq: number;
@@ -864,6 +874,12 @@ export interface ThreadInfo {
   lastSeq: number;
   /** A sub-thread's parent thread. */
   parent?: number;
+  /** Its newest message, its sub-threads' included: where it sits in the room, and "last @x" on its bar. */
+  latest?: ThreadMark;
+  /** Its newest reply (not its sub-threads') by someone other than the reader: unread when after their mark. */
+  unread?: ThreadMark;
+  /** Its newest reply (not its sub-threads') by someone else that mentions the reader. */
+  mention?: ThreadMark;
 }
 
 /**

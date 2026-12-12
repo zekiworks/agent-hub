@@ -23,7 +23,7 @@ const MOVE_TYPE = "application/x-agent-hub-move";
  */
 export function movable(message: Message, threads: Threads | undefined): boolean {
   if (!threads || !state.me || message.from !== state.me || message.deletedAt) return false;
-  if (message.threadTitle || threads.replies.has(message.seq)) return false;
+  if (message.threadTitle || threads.replies.has(message.seq) || threads.info.has(message.seq)) return false;
   const root = threads.rootOf.get(message.seq) ?? message.seq;
   return root === message.seq || !threads.replies.get(root)?.some((m) => m.quote?.seq === message.seq);
 }
@@ -301,12 +301,17 @@ async function choicesFor(message: Message): Promise<{ choices: Choice[]; later:
   );
   const messages = state.caches.get(message.conversationId)?.messages ?? [];
   const loaded = threadsOf(messages);
-  for (const [root, replies] of loaded.replies) {
+  // The room's untitled threads too, as far as loaded or summarized (Can #29928: a thread's replies load when opened).
+  for (const root of new Set([...loaded.replies.keys(), ...loaded.info.keys()])) {
     if (all.has(root)) continue;
+    const replies = loaded.replies.get(root) ?? [];
+    const info = loaded.info.get(root);
+    const since = info ? replies.filter((m) => m.seq > info.lastSeq) : replies;
     const first = messages.find((m) => m.seq === root);
     const words = (first?.text ?? "").replace(/\s+/g, " ").trim();
     const label = `Thread of @${first?.from ?? "?"}: ${words.length > 60 ? `${words.slice(0, 59)}…` : words || "(file)"}`;
-    all.set(root, { seq: root, title: first?.threadTitle, label, lastSeq: replies.at(-1)?.seq ?? root, replies: replies.length, parent: loaded.parentOf.get(root) });
+    const lastSeq = since.at(-1)?.seq ?? info?.lastSeq ?? root;
+    all.set(root, { seq: root, title: first?.threadTitle, label, lastSeq, replies: (info?.replies ?? 0) + since.length, parent: loaded.parentOf.get(root) ?? info?.parent });
   }
   const root = loaded.rootOf.get(message.seq) ?? message.seq;
   const sorted = [...all.values()].filter((c) => c.seq !== root && c.seq !== message.seq).sort((a, b) => b.lastSeq - a.lastSeq);

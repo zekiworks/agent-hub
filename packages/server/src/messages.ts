@@ -51,8 +51,6 @@ export function withoutOwnName(text: string, id: string): string {
 export const MAX_RECEIPT_WAIT_MS = 30_000;
 const DEFAULT_PAGE = 100;
 const MAX_PAGE = 500;
-/** The most messages a page counted by room items holds (Can #29900): a room that is one long thread still answers fast. */
-const MAX_FOLDED_PAGE = 2_000;
 
 /** Text as words only, lowercased: a link's address and the markdown marks dropped, so the shown text matches its source. */
 function plainWords(text: string): string {
@@ -641,43 +639,68 @@ export function getMessages(
     }
     return value;
   };
-  const beforeSeq = parseIntParam("beforeSeq");
   const limit = Math.min(parseIntParam("limit") ?? DEFAULT_PAGE, MAX_PAGE);
-  // `items`: back far enough for that many room items, a thread counting as one, in pages of `limit` messages (Can
-  // #29900: #demos' newest 100 messages were all in one thread, so the room showed one bar).
+  // `items`: a room with threads on (Can #29900, #29928): what it shows, a thread as its first message with a summary
+  // for its bar, newest activity first; the thread's replies load when it is opened (getChainMessages).
   const items = parseIntParam("items");
-  const messages =
-    items === null
-      ? ctx.db.listMessages(conversation.id, beforeSeq, limit)
-      : roomItemsPage(ctx, conversation.id, beforeSeq, limit, Math.min(items, MAX_PAGE));
+  if (items !== null) {
+    const page = ctx.db.roomItems(conversation.id, parseIntParam("before"), Math.min(items, MAX_PAGE));
+    const threads = threadSummaries(ctx, page.threads, reader.id);
+    const before = page.active.size < Math.min(items, MAX_PAGE) ? undefined : Math.min(...page.active.values());
+    return { messages: page.messages, ...(threads.length > 0 ? { threads } : {}), ...(before === undefined ? {} : { before }) };
+  }
+  const messages = ctx.db.listMessages(conversation.id, parseIntParam("beforeSeq"), limit);
   const threads = offPageThreads(ctx, messages);
   return { messages, ...(threads.length > 0 ? { threads } : {}) };
 }
 
 /**
- * The newest messages before `beforeSeq`, `limit` at a time, back far enough for `items` room items (a thread, or a
- * message in none), up to MAX_FOLDED_PAGE messages; ascending, with no gap. Only the last of them can be short, so
- * fewer than `limit` messages still means the room's start.
+ * The bars of the threads starting at `roots` and of their sub-threads, for `reader` (Can #29928, #29935: whether any
+ * reply is unread, not how many): size, newest message, and the newest reply by someone else and the newest that
+ * mentions the reader. The reader's read marks stay in their browser, which compares.
  */
-function roomItemsPage(ctx: BusContext, conversationId: string, beforeSeq: number | null, limit: number, items: number): Message[] {
-  const pages: Message[][] = [];
-  const shown = new Set<number>();
-  const threadOf = new Map<number, boolean>();
-  let before = beforeSeq;
-  for (let total = 0; shown.size < items && total < MAX_FOLDED_PAGE; ) {
-    const page = ctx.db.listMessages(conversationId, before, limit);
-    pages.unshift(page);
-    total += page.length;
-    for (const m of page) {
-      const root = m.threadId ?? m.seq;
-      let thread = threadOf.get(root);
-      if (thread === undefined) threadOf.set(root, (thread = ctx.db.chainThreadOf(root) !== null));
-      shown.add(thread ? root : m.seq);
+function threadSummaries(ctx: BusContext, roots: readonly number[], reader: string): ThreadInfo[] {
+  if (roots.length === 0) return [];
+  const infos = new Map<number, ThreadInfo>();
+  const info = (seq: number, parent?: number): ThreadInfo => {
+    let found = infos.get(seq);
+    if (!found) {
+      const title = ctx.db.threadTitleOf(seq)?.title;
+      found = { seq, ...(title ? { title } : {}), replies: 0, lastSeq: seq, ...(parent === undefined ? {} : { parent }) };
+      infos.set(seq, found);
     }
-    if (page.length < limit) break;
-    before = page[0]!.seq;
+    return found;
+  };
+  for (const root of roots) info(root);
+  for (const reply of ctx.db.chainReplies(roots)) {
+    const knot = reply.knots.at(-1);
+    const mark = { seq: reply.seq, from: reply.from, at: reply.at };
+    // A sub-thread's start is a reply in its thread (and starts the sub-thread); what is under it is the sub-thread's.
+    const scope = knot === undefined || knot === reply.seq ? reply.root : knot;
+    const own = info(scope, scope === reply.root ? undefined : reply.root);
+    if (knot === reply.seq) info(knot, reply.root);
+    own.replies++;
+    own.lastSeq = reply.seq;
+    own.latest = mark;
+    info(reply.root).latest = mark;
+    if (reply.from === reader) continue;
+    own.unread = mark;
+    if (mentionedIds(reply.text).includes(reader)) own.mention = mark;
   }
-  return pages.flat();
+  return [...infos.values()];
+}
+
+/** GET /api/conversations/:id/threads/:seq/messages: the whole reply chain of message `seq`, when its thread opens. */
+export function getChainMessages(ctx: BusContext, conversationId: string, seq: number, reader: Reader): MessagesResponse {
+  const conversation = ctx.db.getConversation(conversationId);
+  if (!conversation || !mayRead(ctx, conversation, reader)) {
+    throw new HttpError(404, `Unknown conversation "${conversationId}"`);
+  }
+  const messages = ctx.db.chainMessages(seq);
+  if (!messages.some((m) => m.seq === seq && m.conversationId === conversation.id)) {
+    throw new HttpError(404, `#${seq} is not in this conversation`);
+  }
+  return { messages };
 }
 
 /**

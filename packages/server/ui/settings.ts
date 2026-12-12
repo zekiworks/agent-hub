@@ -426,8 +426,6 @@ function threadsSetting(): HTMLElement {
   box.checked = threadsOn();
   box.addEventListener("change", () => {
     setThreadsOn(box.checked);
-    // Rooms loaded by messages hold too few of what a room with threads shows (Can #29900): loaded afresh by that.
-    if (box.checked) state.caches.clear();
     // The room as it is shown changes now; an open thread closes when they go off.
     if (!box.checked && state.thread !== undefined && state.view.kind === "conversation") location.hash = `#/c/${encodeURIComponent(state.view.id)}`;
     else hooks.applyView(state.view);
