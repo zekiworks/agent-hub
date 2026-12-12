@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- A message longer than 150 characters shows its first 100, then "(more)"; opened, it ends with "(less)" (Can #29979).
-  The message stays where it is on screen either way.
+- A message longer than 1,546 characters shows its first 773, then "(more)"; opened, it ends with "(less)" (Can #29979,
+  #29988). The message stays where it is on screen either way.
 
 ## 1.1.5 (2026-12-12)
 

@@ -1196,9 +1196,12 @@ function renderText(text: string, files: FileRef[], seq: number): HTMLDivElement
   return body;
 }
 
-/** A message whose text, as shown, is longer than this shows only its first SHORT_TEXT characters (Can #29979). */
-const LONG_TEXT = 150;
-const SHORT_TEXT = 100;
+/**
+ * A message whose text, as shown, is longer than LONG_TEXT shows only its first SHORT_TEXT characters (Can #29979).
+ * Can #29988: SHORT_TEXT is the length of the message above his (#29985, 773 characters), LONG_TEXT twice that.
+ */
+const SHORT_TEXT = 773;
+const LONG_TEXT = 2 * SHORT_TEXT;
 /** Long messages opened with "(more)" while this page is open. */
 const openedTexts = new Set<number>();
 
