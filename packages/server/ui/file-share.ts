@@ -46,7 +46,9 @@ export function shareFileButton(file: FileRef, url: string, surface: "row" | "vi
         if (!button.isConnected) return;
         ready = new File([blob], file.name, { type: file.mimeType });
       }
-      await navigator.share({ files: [ready], title: file.name });
+      // The file alone: with a title as well, the iPhone's Copy puts the name on the clipboard as a second item, so a
+      // paste gave two things (in Agent Hub's box only the name), and other apps got the file twice (Ümit #28637, #29419).
+      await navigator.share({ files: [ready] });
       ready = undefined;
     } catch (error) {
       if (!(ready && error instanceof DOMException && error.name === "NotAllowedError")) {

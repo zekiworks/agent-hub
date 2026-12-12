@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Share** on a file hands the file alone to the other app. It also sent the file's name, so Copy in the iPhone's share
+  sheet gave two items: pasting showed the picture twice, or only its name in Agent Hub's message box.
 - Threads on or off now follows you to every browser you sign in from. It was a setting of each browser, so a new one
   (Chrome on the phone, away from home) showed no threads and no sub-thread button until you turned it on there too.
 - The first message of a room made with **+ Room** wakes the agent it names among those picked there. Before, it
