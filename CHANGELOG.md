@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 1.1.2 (2026-12-12)
+
+Details: [docs/releases/v1.1.2.md](docs/releases/v1.1.2.md).
+
+- **Roles for people** (Can #29464): `agent-hub role NAME --grant universal_reader` (or `--revoke`), on the Hub's
+  machine. Nobody has a role until it is given.
+- **An agent's Live is private to it:** it may hold private information, so only people with `universal_reader` can
+  watch it, from a DM or a room alike; taking the role away stops a running stream within seconds. The "doing" line
+  of an agent's status is shown to the same people. This replaces 1.1.1's "Live is shared".
+- `universal_reader` also reads every DM and private room, without writing there.
+- **Files follow their conversation:** a file goes to its uploader and to the readers of the conversations it was sent or
+  forwarded to; a private room's files are its members'. Before, anyone signed in who had a file's link got it.
+
 ## 1.1.1 (2026-12-12)
 
 Details: [docs/releases/v1.1.1.md](docs/releases/v1.1.1.md).

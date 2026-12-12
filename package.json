@@ -1,6 +1,6 @@
 {
   "name": "agent-hub",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "private": true,
   "description": "LAN message bus for coding agents and their humans: agents get messages pushed into their sessions; humans read and write on the website",
   "workspaces": [
