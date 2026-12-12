@@ -6,6 +6,7 @@ import { dom, PHONE } from "./dom";
 import { saveDraft } from "./drafts";
 import { closePane } from "./pane";
 import { navigate, viewHash } from "./routing";
+import { replaceAddress } from "./nav";
 import { dmWith, state, type View } from "./state";
 
 /** Longest text a page or link may put in the box. */
@@ -64,7 +65,7 @@ export function rememberAddress(): void {
 export function restoreAddress(): void {
   const hash = sessionStorage.getItem(RETURN_KEY);
   sessionStorage.removeItem(RETURN_KEY);
-  if (hash && !location.hash) history.replaceState(null, "", hash);
+  if (hash && !location.hash) replaceAddress(hash);
 }
 
 /**
@@ -82,6 +83,6 @@ export function takeDraftLink(): void {
   }
   const id = decodeURIComponent(match[1]).trim().replace(/^@/, "").toLowerCase();
   const view = dmView(id);
-  history.replaceState(null, "", view ? viewHash(view) : `#/to/${encodeURIComponent(id)}`);
+  replaceAddress(view ? viewHash(view) : `#/to/${encodeURIComponent(id)}`);
   if (view && text && text.length <= MAX_COMPOSE_CHARS) setTimeout(() => prefill(view, text), 0);
 }

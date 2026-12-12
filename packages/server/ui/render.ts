@@ -11,6 +11,7 @@ import { icon, setIcon, type IconName } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { setTitleBase } from "./notify";
 import { navigate, threadHash, viewHash } from "./routing";
+import { replaceAddress } from "./nav";
 import { renderSidebar } from "./sidebar";
 import { ownTaskButton, renderTaskBadge } from "./inbox";
 import { forwardButton, renderForwarded, renderForwards } from "./forward";
@@ -208,7 +209,7 @@ export function renderMessages(): void {
   const chainStart = threads && state.thread !== undefined ? threads.rootOf.get(state.thread) : undefined;
   if (chainStart !== undefined && chainStart !== state.thread) {
     state.thread = chainStart;
-    history.replaceState(null, "", threadHash(view.id, chainStart));
+    replaceAddress(threadHash(view.id, chainStart));
     ({ shown, threads } = displayed(cache.messages));
   }
   const inThread = threads && state.thread !== undefined && shown[0]?.seq === state.thread;
@@ -220,7 +221,7 @@ export function renderMessages(): void {
   }
   // An address naming a thread that is not here (not loaded, or not a thread): the room.
   if (threads && state.thread !== undefined && !inThread) {
-    history.replaceState(null, "", viewHash(view));
+    replaceAddress(viewHash(view));
     state.thread = undefined;
   }
   renderCrumb(view.id, inThread ? shown[0] : undefined, threads, cache.messages);

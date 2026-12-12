@@ -2884,6 +2884,31 @@ button:disabled {
   gap: 6px 8px;
 }
 
+/* Back and forward (nav.ts; Can #29742): first in the bar, a gap before the name, so they stay put whatever is open.
+   Phones swipe over the messages instead. */
+.nav-btns {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  margin-right: 10px;
+}
+.nav-btns .nav-btn {
+  width: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.nav-btns .nav-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+@media (max-width: 640px) {
+  .nav-btns {
+    display: none;
+  }
+}
+
 /* The name and, on rooms, projects and groups, the gear beside it. The gear keeps one place whatever the name's length
    (Ümit #19577 on the phone, #19643 on the desktop): the name takes the free width and wraps onto a second line when
    long, rather than pushing it along; a room's "Parent: @@project" is its own line under the name. */
@@ -3453,7 +3478,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 4px;
+  gap: 2px;
   overflow: hidden;
 }
 .msg-actions-open .msg-actions-extra {
@@ -3461,8 +3486,15 @@ button:disabled {
   opacity: 1;
   pointer-events: auto;
 }
+/* Open, the column is one solid panel: the message's text no longer shows between and beside its buttons, which share
+   the message's own colour (Ümit #29743, #29744). */
 .msg-actions-open .msg-actions-extra-column {
-  padding-top: 4px;
+  margin-top: 4px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.45);
   overflow: visible;
 }
 .msg-actions-extra .msg-action-btn {

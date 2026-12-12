@@ -20,6 +20,7 @@ import { setDetails, setPhoneList, wasOnPhoneList } from "./phones";
 import { askProfile } from "./profile";
 import { applyReceipt, pulseUnread, renderAll, renderMessages, showEmpty, updateSeenLine } from "./render";
 import { navigate, parseHash, parseThread, takeLatestEntry, threadHash, viewHash } from "./routing";
+import { pushAddress, replaceAddress } from "./nav";
 import { threadsOf, threadsOn } from "./threads";
 import "./commands";
 import "./send";
@@ -74,7 +75,7 @@ function applyView(view: View): void {
   const latest = takeLatestEntry();
   const resolved = resolveView(view);
   if (resolved !== view) {
-    history.replaceState(null, "", viewHash(resolved));
+    replaceAddress(viewHash(resolved));
   }
   // A thread of the conversation (threads.ts; Can #14203): its own place, so the room's is kept for coming back.
   const thread = resolved.kind === "conversation" ? parseThread() : undefined;
@@ -125,7 +126,7 @@ const LAST_PLACE_KEY = "agent-bus.lastPlace";
 function restoreLastPlace(): void {
   if (location.hash || !state.me) return;
   const last = localStorage.getItem(`${LAST_PLACE_KEY}.${state.me}`);
-  if (last && /^#\/c\/[^/]+(\/t\/\d+)?$/.test(last)) history.replaceState(null, "", last);
+  if (last && /^#\/c\/[^/]+(\/t\/\d+)?$/.test(last)) replaceAddress(last);
 }
 
 /** A task's state changed: the conversation shows the message as it is now, and the inbox refreshes. */
@@ -184,7 +185,7 @@ function messageChanged(message: Message, conversation: Conversation): void {
 function takeMessageLink(): number | undefined {
   const match = /^#\/m\/#?(\d{1,9})$/.exec(location.hash);
   if (!match?.[1]) return undefined;
-  history.replaceState(null, "", "#/c/all");
+  replaceAddress("#/c/all");
   return Number(match[1]);
 }
 
@@ -227,7 +228,7 @@ async function showMessage(seq: number): Promise<void> {
   if (!state.caches.has(id)) await loadMessages(id);
   if (!isCurrent(id)) {
     const view: View = { kind: "conversation", id };
-    history.pushState(null, "", viewHash(view));
+    pushAddress(viewHash(view));
     applyView(view);
   }
   await loadEarlierUntil(id, seq);
@@ -241,7 +242,7 @@ async function showMessage(seq: number): Promise<void> {
     // thread when that is open.
     const want = root !== seq ? root : state.thread === seq ? seq : threads.parentOf.get(seq);
     if (want !== state.thread) {
-      history.pushState(null, "", want === undefined ? viewHash({ kind: "conversation", id }) : threadHash(id, want));
+      pushAddress(want === undefined ? viewHash({ kind: "conversation", id }) : threadHash(id, want));
       applyView({ kind: "conversation", id });
     }
   }

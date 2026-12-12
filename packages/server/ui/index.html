@@ -175,6 +175,9 @@
       <div class="conv-header">
         <div class="conv-bar">
           <button id="back-btn" type="button" class="back-btn" title="Conversations" aria-label="Conversations"><span data-icon="arrow-left"></span><span id="back-badge" class="badge" hidden></span></button>
+          <!-- Back and forward through what this pane showed (nav.ts; Can #29742): first in the bar, so they keep one place
+               in every room, project, DM and thread. Phones swipe instead. -->
+          <span class="nav-btns" role="group" aria-label="Back and forward"><button id="nav-back-btn" type="button" class="icon-btn nav-btn" title="Back" aria-label="Back" disabled><span data-icon="chevron-left"></span></button><button id="nav-forward-btn" type="button" class="icon-btn nav-btn" title="Forward" aria-label="Forward" disabled><span data-icon="chevron-right"></span></button></span>
           <!-- The name, and the gear beside it opening the settings of a room, project or group: members and adding people
                first (Ümit #12287, #12288; the name starts a new thread, Ümit #20766). Then the pin, then 🔍, then ⋯, the
                conversation's menu (Can #20107, #20134; in DMs and #all the name opens it), then Workspace, a purple tab at

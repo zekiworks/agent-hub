@@ -57,6 +57,8 @@ export const dom = {
   attachBtn: el<HTMLButtonElement>("attach-btn"),
   backBtn: el<HTMLButtonElement>("back-btn"),
   backBadge: el<HTMLSpanElement>("back-badge"),
+  navBackBtn: el<HTMLButtonElement>("nav-back-btn"),
+  navForwardBtn: el<HTMLButtonElement>("nav-forward-btn"),
   detailsBtn: el<HTMLButtonElement>("details-btn"),
   foldBtn: el<HTMLButtonElement>("fold-btn"),
   fileInput: el<HTMLInputElement>("file-input"),

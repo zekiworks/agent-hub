@@ -10,6 +10,7 @@ import { h } from "./html";
 import { hooks } from "./hooks";
 import { loadEarlierUntil, loadMessages } from "./loading";
 import { threadHash, viewHash } from "./routing";
+import { pushAddress, replaceAddress } from "./nav";
 import { conversationAddress, conversationTitle, state, type View } from "./state";
 
 interface Place {
@@ -35,10 +36,10 @@ async function openMoved(id: string, root: number): Promise<void> {
   state.caches.delete(id);
   await loadMessages(id);
   const view: View = { kind: "conversation", id };
-  history.pushState(null, "", viewHash(view));
+  pushAddress(viewHash(view));
   hooks.applyView(view);
   await loadEarlierUntil(id, root);
-  history.replaceState(null, "", threadHash(id, root));
+  replaceAddress(threadHash(id, root));
   hooks.applyView(view);
 }
 

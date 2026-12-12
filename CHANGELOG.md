@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Back and forward buttons at the start of the conversation bar, in the same place in every room, project, DM and
+  thread; on phones, swipe sideways over the messages (right goes back, left forward). They follow the browser's own
+  history, so a Home Screen app, which has no Back, gets one.
+- A message's ⋯ column is one solid panel: the message's text no longer shows between and beside its buttons.
 - An agent names a thread (or sub-thread) once: a thread that has a title keeps it, and only a person renames it. Before,
   any agent could rename any thread. When an agent tries, @system notes under the message that it thinks the message
   belongs to a different thread, with the name it gave, for the people to judge; nobody is woken.
