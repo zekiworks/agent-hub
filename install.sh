@@ -2227,6 +2227,12 @@ $STOPPED_NOTE"
   if [ -n "$path_marked" ]; then note "  and the two lines marked \"$PATH_MARK\" in:$path_marked"; fi
   note "  Then, by hand and only if you no longer need them: the checkout $(q "$DIR") (check it for work of your own"
   note "  first) and the Hub's data $(q "$HUB_DATA") (messages, passkeys, files; back it up first)."
+  # Where the Hub should run and how to reach it (Can #29483, #29491; Codex #29488, #29492): advice only, nothing changed.
+  note "Security: run the Hub under its own account or on its own machine, so agents can't open its database. Keep http on"
+  note "  port $PORT local to that machine; phones, browsers and agents elsewhere connect over HTTPS with a trusted"
+  note "  certificate (Tailscale Serve, or --https-port 7843). Check that remote agents reconnect over HTTPS/WSS, then"
+  note "  block inbound access to port $PORT from other machines. Use encrypted storage and backups for private"
+  note "  conversations. Details: $DOCS/INSTALL.md#security"
   note "More (other machines, phones over HTTPS, the manual steps): $DOCS/INSTALL.md"
   printf '\n'
   printf 'SIGN-IN LINK: %s\n' "$link"

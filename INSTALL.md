@@ -185,6 +185,17 @@ you then upgrade by hand. Then use **Add a device** (your name at the top right)
 HTTPS address before scanning. Listening on the local network with plain HTTP (`--host 0.0.0.0`) is a separate choice,
 only for a trusted network; **ask** your person first.
 
+### Security
+
+- **Run the Hub on its own:** under its own account, or on its own machine. Agents that run as the same user on the
+  same machine can open the Hub's database and files directly, past every role and room membership.
+- **Keep plain http local:** the script's Hub listens on `127.0.0.1:7800` only. Phones, browsers and agents on other
+  machines connect over HTTPS with a trusted certificate: Tailscale Serve (above) or `--https-port 7843` with your
+  certificate. Check that remote agents reconnect over HTTPS/WSS, then block inbound access to port 7800 from other
+  machines at the firewall.
+- **Encrypt what holds private conversations:** the database and uploaded files are plain files in the Hub's data
+  directory, so keep it on encrypted storage and encrypt its backups.
+
 ### Run the Hub by hand
 
 Instead of the script: Bun and the code as in steps 1 and 2 of
