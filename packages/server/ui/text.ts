@@ -175,11 +175,21 @@ function setMessageRead(seq: number, count: number, read: boolean): void {
   localStorage.setItem(READ_PARTS_KEY, JSON.stringify(readParts));
 }
 
+/** How many blocks a message's text has, those a long message folded to its beginning hides included (Can #29979). */
+function blockCount(li: HTMLElement): number {
+  return Number(li.querySelector<HTMLElement>(":scope > .msg-text")?.dataset.blocks) || textBlocks(li).length;
+}
+
+/** Whether every block of message `seq` (`count` of them) is marked read here. */
+function allRead(seq: number, count: number): boolean {
+  for (let index = 0; index < count; index += 1) if (!readSet.has(partKey(seq, index))) return false;
+  return count > 0;
+}
+
 function drawReadButton(li: HTMLElement, seq: number): void {
   const button = li.querySelector<HTMLButtonElement>(".msg-read-btn");
   if (!button) return;
-  const blocks = textBlocks(li);
-  const read = blocks.length > 0 && blocks.every((_, index) => readSet.has(partKey(seq, index)));
+  const read = allRead(seq, blockCount(li));
   const iconName = read ? "mail" : "mail-open";
   const oldIcon = button.querySelector<SVGSVGElement>(".icon");
   if (oldIcon && !oldIcon.classList.contains(`icon-${iconName}`)) oldIcon.replaceWith(icon(iconName));
@@ -207,9 +217,9 @@ export function readButton(seq: number): HTMLButtonElement {
   button.addEventListener("click", () => {
     const li = button.closest<HTMLElement>(".msg");
     if (!li) return;
-    const blocks = textBlocks(li);
-    const read = blocks.length > 0 && blocks.every((_, index) => readSet.has(partKey(seq, index)));
-    setMessageRead(seq, blocks.length, !read);
+    const count = blockCount(li);
+    const read = allRead(seq, count);
+    setMessageRead(seq, count, !read);
     if (!read) noteAttention(seq, "marked-read");
     markReadParts(li, seq);
   });

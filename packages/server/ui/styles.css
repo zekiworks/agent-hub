@@ -2722,6 +2722,14 @@ button:disabled {
   text-decoration: underline;
 }
 
+/* "(more)" and "(less)" in a long message's text (Can #29979): a link in the line, the text's size. */
+.msg-text-toggle {
+  padding: 0;
+  font-size: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
 /* ---- Main pane ---- */
 
 .main {

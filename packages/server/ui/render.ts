@@ -3,7 +3,7 @@ import { mentionedIds, RETIRED_AFTER_DAYS, senderLabel, type Conversation, type 
 import { renderFile } from "./attachments";
 import { BRAND } from "./brand";
 import { setReplyTo, updateComposerState } from "./composer";
-import { dom, PHONE } from "./dom";
+import { dom, PHONE, restoreReadingPosition } from "./dom";
 import { dateTime, dayFormat, dayKey, errorText, fullFormat, nameList } from "./format";
 import { changeButtons, deleteQuestion, editBox } from "./edit";
 import { h } from "./html";
@@ -708,7 +708,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   } else {
     const box = editBox(message);
     if (box) li.append(box);
-    else if (message.text) li.append(renderText(message.text, message.files));
+    else if (message.text) li.append(renderText(message.text, message.files, message.seq));
   }
   // A forwarded copy, under the forwarder's note (Can #12470).
   if (message.forwarded && !deleted) li.append(renderForwarded(message.forwarded));
@@ -1187,10 +1187,72 @@ function copier(name: IconName, title: string, text: () => string, visibleLabel?
   return button;
 }
 
-function renderText(text: string, files: FileRef[]): HTMLDivElement {
+function renderText(text: string, files: FileRef[], seq: number): HTMLDivElement {
   const body = h("div", "msg-text");
   const inline = files.length > 0 && text.includes("/inline");
   body.append(...renderMarkdown(inline ? markInlined(text, files) : text, mentionNodes));
   if (inline) placeInlined(body, files);
+  foldLongText(body, seq);
   return body;
+}
+
+/** A message whose text, as shown, is longer than this shows only its first SHORT_TEXT characters (Can #29979). */
+const LONG_TEXT = 150;
+const SHORT_TEXT = 100;
+/** Long messages opened with "(more)" while this page is open. */
+const openedTexts = new Set<number>();
+
+/**
+ * A long message's text cut to its first SHORT_TEXT characters, at a word, with "(more)" after them; opened, "(less)"
+ * at its end folds it again (Can #29979). The message keeps its place on screen either way. Blocks hidden meanwhile
+ * still count when the message is marked read (`data-blocks`, text.ts).
+ */
+function foldLongText(body: HTMLElement, seq: number): void {
+  if ((body.textContent ?? "").length <= LONG_TEXT) return;
+  body.dataset.blocks = String(body.children.length);
+  const open = openedTexts.has(seq);
+  const toggle = h("button", "link-btn msg-text-toggle", open ? "(less)" : "(more)");
+  toggle.type = "button";
+  toggle.title = open ? "Show only the beginning" : "Show the whole message";
+  toggle.setAttribute("aria-expanded", String(open));
+  // Where the message starts on screen stays put: the view stops following the bottom, which would pull an opened
+  // last message up to its end.
+  toggle.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (open) openedTexts.delete(seq);
+    else openedTexts.add(seq);
+    const top = body.closest(".msg")?.getBoundingClientRect().top;
+    renderMessages();
+    const again = dom.messageList.querySelector<HTMLElement>(`.msg[data-seq="${seq}"]`);
+    if (again && top !== undefined) restoreReadingPosition(dom.messageScroll.scrollTop + again.getBoundingClientRect().top - top);
+  });
+  const cut = open ? null : cutText(body, SHORT_TEXT);
+  const block = cut?.parentElement?.closest(".md-p, .md-h, li, td, th, pre, blockquote");
+  (block && body.contains(block) ? block : lastBlock(body)).append(" ", toggle);
+}
+
+/** Cuts `root`'s text after `limit` characters (back to the end of a word when one is near), "…" after; the rest goes. */
+function cutText(root: HTMLElement, limit: number): Text | null {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let left = limit;
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    if (node.data.length < left) {
+      left -= node.data.length;
+      continue;
+    }
+    let piece = node.data.slice(0, left);
+    const space = piece.search(/\s\S*$/);
+    if (space > 0 && space > left - 20) piece = piece.slice(0, space);
+    node.data = `${piece.trimEnd()}…`;
+    for (let n: Node = node; n !== root && n.parentNode; n = n.parentNode) while (n.nextSibling) n.nextSibling.remove();
+    return node;
+  }
+  return null;
+}
+
+/** The innermost last paragraph or list item of a message's text (markdown.ts), where "(less)" goes; else the text. */
+function lastBlock(body: HTMLElement): Element {
+  let target: Element = body;
+  for (let last = target.lastElementChild; last?.matches(".md-p, ul, ol, li, blockquote"); last = target.lastElementChild) target = last;
+  return target;
 }
