@@ -81,6 +81,16 @@ CREATE TABLE IF NOT EXISTS auth_roles (
   granted_at INTEGER NOT NULL,
   PRIMARY KEY (human, role)
 );
+CREATE TABLE IF NOT EXISTS auth_agent_keys (
+  key_hash TEXT PRIMARY KEY,
+  agent TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS auth_delegates (
+  agent TEXT PRIMARY KEY,
+  human TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
 `;
 
 const hash = (token: string): string => createHash("sha256").update(token).digest("hex");
@@ -99,7 +109,49 @@ export function createInvite(db: Database, human: string, now = Date.now()): str
   return t;
 }
 
-/** `human`'s roles (Can #29464), none by default. */
+/**
+ * A key that names one agent when it reads (Can #29509): sent as `X-Agent-Key` beside its machine's agent token, it lets
+ * that agent, and not the machine's other agents, use its role or the access of the person it acts for. Replaces the
+ * agent's earlier keys; shown once. Agents running as one OS user can still read each other's files: the key separates
+ * them on the Hub, not on their machine.
+ */
+export function issueAgentKey(db: Database, agent: string, now = Date.now()): string {
+  ensureAuthSchema(db);
+  const t = token();
+  db.query("DELETE FROM auth_agent_keys WHERE agent = ?1").run(agent);
+  db.query("INSERT INTO auth_agent_keys (key_hash, agent, created_at) VALUES (?1, ?2, ?3)").run(hash(t), agent, now);
+  return t;
+}
+
+/** Ends `agent`'s keys: it reads as its machine's token again. */
+export function revokeAgentKeys(db: Database, agent: string): void {
+  ensureAuthSchema(db);
+  db.query("DELETE FROM auth_agent_keys WHERE agent = ?1").run(agent);
+}
+
+/** Whether `agent` has a key now. */
+export function hasAgentKey(db: Database, agent: string): boolean {
+  ensureAuthSchema(db);
+  return db.query("SELECT 1 FROM auth_agent_keys WHERE agent = ?1").get(agent) !== null;
+}
+
+/**
+ * `agent` acts for `human` (Can #29509: "assign ali as my agent so it inherits my access"): it reads what that person
+ * reads now, their role included; it still writes as itself. `human` undefined ends it.
+ */
+export function setDelegate(db: Database, agent: string, human: string | undefined, now = Date.now()): void {
+  ensureAuthSchema(db);
+  if (human === undefined) db.query("DELETE FROM auth_delegates WHERE agent = ?1").run(agent);
+  else db.query("INSERT OR REPLACE INTO auth_delegates (agent, human, created_at) VALUES (?1, ?2, ?3)").run(agent, human, now);
+}
+
+/** The person `agent` acts for, if any. */
+export function delegateOf(db: Database, agent: string): string | undefined {
+  ensureAuthSchema(db);
+  return db.query<{ human: string }, [string]>("SELECT human FROM auth_delegates WHERE agent = ?1").get(agent)?.human;
+}
+
+/** `id`'s roles (Can #29464; a person's, or an agent's since Can #29509), none by default. */
 export function rolesOf(db: Database, human: string): HumanRole[] {
   ensureAuthSchema(db);
   const held = db.query<{ role: string }, [string]>("SELECT role FROM auth_roles WHERE human = ?1").all(human).map((r) => r.role);
@@ -421,9 +473,29 @@ export class HumanAuth {
     if (result.changes === 0) throw new AuthError(404, "No such device of yours");
   }
 
-  /** Whether `human` holds `role` now. */
-  hasRole(human: string, role: HumanRole): boolean {
-    return this.db.query("SELECT 1 FROM auth_roles WHERE human = ?1 AND role = ?2").get(human, role) !== null;
+  /** Whether `id` (a person or an agent) holds `role` now. */
+  hasRole(id: string, role: HumanRole): boolean {
+    return this.db.query("SELECT 1 FROM auth_roles WHERE human = ?1 AND role = ?2").get(id, role) !== null;
+  }
+
+  /** The agent an `X-Agent-Key` names, while the key is current. */
+  agentOfKey(key: string): string | undefined {
+    return this.db.query<{ agent: string }, [string]>("SELECT agent FROM auth_agent_keys WHERE key_hash = ?1").get(hash(key))?.agent;
+  }
+
+  /** The person `agent` acts for now, if any (setDelegate). */
+  delegateOf(agent: string): string | undefined {
+    return delegateOf(this.db, agent);
+  }
+
+  /**
+   * What `agent` reads beyond an agent's own conversations: everything with its own universal_reader; else the person it
+   * acts for (and their universal_reader). Resolved on every read, so a change takes effect at once.
+   */
+  agentReach(agent: string): { universal: boolean; forHuman?: { id: string; universal: boolean } } {
+    const own = this.hasRole(agent, "universal_reader");
+    const human = this.delegateOf(agent);
+    return { universal: own, ...(human === undefined ? {} : { forHuman: { id: human, universal: this.hasRole(human, "universal_reader") } }) };
   }
 
   enrolled(): string[] {

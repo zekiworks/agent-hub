@@ -625,7 +625,8 @@ export type ViewerServerFrame =
  * (`agentId: null` stops): the session it names, else the agent's most recently active session.
  */
 export type ViewerClientFrame =
-  | { type: "auth"; session?: string; agentToken?: string }
+  /** `agentKey` (with `agentToken`): one agent of the machine, for its role or the person it acts for (Can #29509). */
+  | { type: "auth"; session?: string; agentToken?: string; agentKey?: string }
   | { type: "watch"; agentId: string | null; session?: number }
   /**
    * The page is in front (or not), sent on change and every 30 s while in front: the bus sends no phone notification
@@ -1244,7 +1245,8 @@ export interface TranscriptResponse {
 export type BoxRole = "complete" | "recipient" | "needs" | "standin" | "review";
 
 /**
- * Roles a person's login can hold (Can #29464), given on the Hub's machine with `agent-hub role NAME --grant ROLE`.
+ * Roles a person's login, or an agent, can hold (Can #29464, #29509), given on the Hub's machine with
+ * `agent-hub role NAME --grant ROLE`.
  * `universal_reader`: reads any data source whatever its owner; today that is every agent's Live, which is otherwise
  * private to its agent.
  */

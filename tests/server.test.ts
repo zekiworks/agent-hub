@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isJsonObject, mentionedIds, slugFromTitle, SYSTEM_AGENT_ID, titledLabel } from "@agent-bus/protocol";
-import { setRole } from "../packages/server/src/auth";
+import { issueAgentKey, setDelegate, setRole } from "../packages/server/src/auth";
 import { BusDatabase } from "../packages/server/src/db";
 import type {
   AgentServerFrame,
@@ -499,6 +499,86 @@ describe("private data and universal_reader (Can #29469, #29473)", () => {
     expect(await status()).toBe(404);
     setReader("carol", true);
     expect(await status()).toBe(200);
+  });
+
+  /** Changes the Hub's database as `agent-hub role` does; returns what `change` returned (a key). */
+  function onHub<T>(change: (raw: Database) => T): T {
+    const raw = new Database(path.join(dataDir, "message-bus.sqlite"));
+    try {
+      return change(raw);
+    } finally {
+      raw.close();
+    }
+  }
+  const asAgent = (key?: string): Record<string, string> => ({ ...identity(bus), ...(key ? { "X-Agent-Key": key } : {}) });
+  /** An agent on another machine (its own approved token): this machine's token does not read its DMs. */
+  async function elsewhere(projectPath: string): Promise<{ client: Client; id: string }> {
+    const token = crypto.randomUUID();
+    bus.approveAgentToken(token);
+    return joinAgent({ host: "h2", harness: "omp", path: projectPath, token });
+  }
+  const readStatus = async (conversationId: string, headers: Record<string, string>) =>
+    (await fetch(`${bus.url}/api/conversations/${conversationId}/messages`, { headers })).status;
+
+  test("an agent holds universal_reader through its own key; another agent of the same machine gets nothing (Can #29509)", async () => {
+    const alpha = await joinPath("/tmp/x/alpha");
+    await joinPath("/tmp/x/beta");
+    const gamma = await elsewhere("/tmp/x/gamma");
+    const dm = await send({ from: "uma", to: `@${gamma.id}`, text: "between uma and gamma" });
+    const key = onHub((raw) => {
+      setRole(raw, alpha.id, "universal_reader", true);
+      return issueAgentKey(raw, alpha.id);
+    });
+    expect(await readStatus(dm.conversation.id, asAgent(key))).toBe(200);
+    // The machine's token alone, or naming another of its agents: what agents read, not uma's DM.
+    expect(await readStatus(dm.conversation.id, asAgent())).toBe(404);
+    expect((await fetch(`${bus.url}/api/conversations/${dm.conversation.id}/messages?as=beta`, { headers: asAgent() })).status).toBe(404);
+    expect(await readStatus(dm.conversation.id, asAgent("made-up"))).toBe(401);
+
+    // Live: with its key it watches; the same machine's token alone is refused.
+    const keyed = await Client.connect(wsUrl("/ws/viewer"), asAgent(key));
+    const plain = await Client.connect(wsUrl("/ws/viewer"), asAgent());
+    clients.push(keyed, plain);
+    plain.send({ type: "watch", agentId: gamma.id });
+    expect((await plain.take("live-denied")).agentId).toBe(gamma.id);
+    keyed.send({ type: "watch", agentId: gamma.id });
+    expect((await gamma.client.take("watch")).on).toBe(true);
+  });
+
+  test("an agent acting for a person reads what that person reads, now; ending it or their role ends it (Can #29509)", async () => {
+    const ali = await joinPath("/tmp/x/ali");
+    const gamma = await elsewhere("/tmp/x/gamma");
+    const carols = await send({ from: "carol", to: `@${gamma.id}`, text: "carol's own DM" });
+    const umas = await send({ from: "uma", to: `@${gamma.id}`, text: "uma's DM" });
+    const key = onHub((raw) => {
+      setDelegate(raw, ali.id, "carol");
+      return issueAgentKey(raw, ali.id);
+    });
+    expect(await readStatus(carols.conversation.id, asAgent(key))).toBe(200);
+    expect(await readStatus(umas.conversation.id, asAgent(key))).toBe(404);
+    const viewer = await Client.connect(wsUrl("/ws/viewer"), asAgent(key));
+    clients.push(viewer);
+    viewer.send({ type: "watch", agentId: gamma.id });
+    expect((await viewer.take("live-denied")).agentId).toBe(gamma.id);
+
+    // carol gets universal_reader: so does ali, at once.
+    setReader("carol", true);
+    expect(await readStatus(umas.conversation.id, asAgent(key))).toBe(200);
+    viewer.send({ type: "watch", agentId: gamma.id });
+    expect((await gamma.client.take("watch")).on).toBe(true);
+    // Taken from carol: ali's Live stops within the Hub's 2 s check.
+    setReader("carol", false);
+    expect((await viewer.take("live-denied")).agentId).toBe(gamma.id);
+    // Not acting for carol any more: back to an agent's own reach.
+    onHub((raw) => setDelegate(raw, ali.id, undefined));
+    expect(await readStatus(carols.conversation.id, asAgent(key))).toBe(404);
+    // ali writes as itself, never as carol.
+    const wrote = await fetch(`${bus.url}/api/messages`, {
+      method: "POST",
+      headers: { ...asAgent(key), "Content-Type": "application/json" },
+      body: JSON.stringify({ from: "carol", conversationId: carols.conversation.id, text: "as carol" }),
+    });
+    expect(wrote.status).toBe(401);
   });
 });
 

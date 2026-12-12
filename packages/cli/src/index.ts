@@ -2,7 +2,20 @@ import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import os, { homedir, hostname } from "node:os";
 import path from "node:path";
-import { AgentTokens, createBusServer, createInvite, renameAgent, rolesOf, setRole, type BusServerOptions } from "@agent-bus/server";
+import {
+  AgentTokens,
+  createBusServer,
+  createInvite,
+  delegateOf,
+  hasAgentKey,
+  issueAgentKey,
+  renameAgent,
+  revokeAgentKeys,
+  rolesOf,
+  setDelegate,
+  setRole,
+  type BusServerOptions,
+} from "@agent-bus/server";
 import { DEFAULT_BUS_PORT, HUMAN_ROLES, RETIRED_AFTER_DAYS } from "@agent-bus/protocol";
 import type { TrainSuggestionsOptions } from "../../complete-ext/finetune/train-suggestions";
 import { runTicketed } from "./run";
@@ -13,7 +26,7 @@ const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir
                        [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--task-ext URL] [--ext NAME=URL[,launcher=LABEL][,posts][,notices=CONVERSATION]]… [--ext NAME=URL,box=complete|recipient|needs|standin|review]… [--bug-reports-to AGENT]
                        [--brand-name NAME [--brand-logo FILE] [--brand-icon FILE]]
        agent-hub invite HUMAN [--data-dir DIR] [--url http://localhost:7800]
-       agent-hub role HUMAN [--grant ROLE | --revoke ROLE] [--data-dir DIR]
+       agent-hub role NAME [--grant ROLE | --revoke ROLE] [--for HUMAN | --for none] [--new-key] [--data-dir DIR]
        agent-hub agents [--data-dir DIR]
        agent-hub approve|deny CODE [--data-dir DIR]
        agent-hub reset-agent AGENT [--data-dir DIR]
@@ -98,9 +111,12 @@ serve:
   agent token, which a person allows once (website, or agent-hub approve). Agents are never forgotten: one not seen
   for ${RETIRED_AFTER_DAYS} days is hidden and gets nothing until it connects again.
 
-role: lists HUMAN's roles, or gives (--grant) or takes away (--revoke) one; needs the Hub's database, so only the
-  Hub's host can. A running Hub applies it within seconds. universal_reader reads any data source whatever its owner:
-  today, every agent's Live, which is otherwise private to its agent.
+role: lists a person's or an agent's roles, or gives (--grant) or takes away (--revoke) one; needs the Hub's database,
+  so only the Hub's host can. A running Hub applies it within seconds. universal_reader reads any data source whatever
+  its owner: every agent's Live and every conversation, read only. For an agent, --for HUMAN makes it act for that
+  person: it reads what they read, their role included (--for none ends it). An agent with a role or a person gets a key,
+  shown once (--new-key replaces it): it sends the key as X-Agent-Key beside its machine's agent token, so the machine's
+  other agents don't get its access on the Hub.
 
 invite: a one-time link (10 min) for HUMAN to create a passkey; needs the Hub's database, so only the Hub's host can.
   --url is where the person opens the website: default http://localhost:7800 (a plain install on this machine; passkeys
@@ -549,32 +565,61 @@ function runInvite(args: string[]): number {
   return 0;
 }
 
-/** `agent-hub role HUMAN [--grant ROLE | --revoke ROLE]` (Can #29464): lists, gives or takes away a person's role. */
+/**
+ * `agent-hub role NAME [--grant ROLE | --revoke ROLE] [--for HUMAN | --for none] [--new-key]` (Can #29464, #29509):
+ * lists, gives or takes away a person's or an agent's role; makes an agent act for a person. An agent that gains access
+ * this way gets a key (shown once) naming it alone; one left with none loses its key.
+ */
 function runRole(args: string[]): number {
   let dataDir = defaultDataDir();
-  let human: string | undefined;
+  let id: string | undefined;
   let change: { role: string; on: boolean } | undefined;
+  let forHuman: string | null | undefined;
+  let newKey = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? "";
     if (arg === "--data-dir") dataDir = args[++i] ?? "";
     else if (arg === "--grant" || arg === "--revoke") {
       if (change) throw new Error("Give one of --grant or --revoke");
       change = { role: args[++i] ?? "", on: arg === "--grant" };
-    } else if (arg.startsWith("--")) throw new Error(`Unknown option "${arg}"`);
-    else human = arg.replace(/^@/, "").toLowerCase();
+    } else if (arg === "--for") {
+      const value = (args[++i] ?? "").replace(/^@/, "").toLowerCase();
+      if (!value) throw new Error("--for needs a person's id, or none");
+      forHuman = value === "none" ? null : value;
+    } else if (arg === "--new-key") newKey = true;
+    else if (arg.startsWith("--")) throw new Error(`Unknown option "${arg}"`);
+    else id = arg.replace(/^@/, "").toLowerCase();
   }
-  if (!human) throw new Error("Give the person's id, e.g. agent-hub role can --grant universal_reader");
+  if (!id) throw new Error("Give a person's or an agent's id, e.g. agent-hub role can --grant universal_reader");
   const db = openBusDatabase(dataDir);
   try {
-    const known = db.query("SELECT 1 FROM participants WHERE id = ?1 AND kind = 'human'").get(human) !== null;
-    if (!known) throw new Error(`@${human} is not a person on this Hub`);
+    const kind = db.query<{ kind: string }, [string]>("SELECT kind FROM participants WHERE id = ?1").get(id)?.kind;
+    if (kind !== "human" && kind !== "agent") throw new Error(`@${id} is not a person or an agent on this Hub`);
+    if (forHuman !== undefined && kind !== "agent") throw new Error("--for is for agents: an agent acts for a person");
+    if (newKey && kind !== "agent") throw new Error("--new-key is for agents; people sign in with passkeys");
+    if (typeof forHuman === "string" && db.query("SELECT 1 FROM participants WHERE id = ?1 AND kind = 'human'").get(forHuman) === null) {
+      throw new Error(`@${forHuman} is not a person on this Hub`);
+    }
     if (change) {
       const role = HUMAN_ROLES.find((r) => r === change.role);
       if (!role) throw new Error(`Unknown role "${change.role}": the roles are ${HUMAN_ROLES.join(", ")}`);
-      setRole(db, human, role, change.on);
+      setRole(db, id, role, change.on);
     }
-    const roles = rolesOf(db, human);
-    console.log(`${human}: ${roles.length > 0 ? roles.join(", ") : "no roles"}`);
+    if (forHuman !== undefined) setDelegate(db, id, forHuman ?? undefined);
+    const roles = rolesOf(db, id);
+    const actsFor = kind === "agent" ? delegateOf(db, id) : undefined;
+    console.log(`${id}: ${roles.length > 0 ? roles.join(", ") : "no roles"}${actsFor ? `; acts for ${actsFor}` : ""}`);
+    if (kind === "agent") {
+      const reaches = roles.length > 0 || actsFor !== undefined;
+      if (!reaches) {
+        if (hasAgentKey(db, id)) console.log(`${id}'s key no longer works.`);
+        revokeAgentKeys(db, id);
+      } else if (newKey || !hasAgentKey(db, id)) {
+        const key = issueAgentKey(db, id);
+        console.log(`Key for ${id}, shown once: ${key}`);
+        console.log(`It sends it as X-Agent-Key beside its machine's agent token (X-Agent-Token); without it, it reads as any agent.`);
+      }
+    }
   } finally {
     db.close();
   }

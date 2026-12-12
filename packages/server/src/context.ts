@@ -15,7 +15,8 @@ export function tokenHash(token: string): string {
 }
 
 /** Who a request comes from: a signed-in person, or an agent whose machine account's token is approved. */
-export type Reader = { kind: "human"; id: string } | { kind: "agent"; tokenHash: string };
+/** `agent`: the one agent its `X-Agent-Key` names (bound to this token), when it sent one (Can #29509). */
+export type Reader = { kind: "human"; id: string } | { kind: "agent"; tokenHash: string; agent?: string };
 
 export class BusContext {
   readonly hub: Hub;
@@ -45,6 +46,13 @@ export class BusContext {
     const hash = tokenHash(token);
     if (!this.tokens.isApproved(hash)) return undefined;
     this.tokens.touch(hash);
+    const key = req.headers.get("x-agent-key");
+    if (key) {
+      const agent = this.auth.agentOfKey(key);
+      // A key works only beside the token of the machine its agent joined from.
+      if (agent === undefined || this.db.agentTokenHash(agent) !== hash) return undefined;
+      return { kind: "agent", tokenHash: hash, agent };
+    }
     return { kind: "agent", tokenHash: hash };
   }
 

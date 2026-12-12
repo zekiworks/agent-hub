@@ -46,9 +46,9 @@ export function readable(
   reader: { id: string; kind: "agent" | "human"; universal?: boolean },
   isHuman: (id: string) => boolean
 ): boolean {
-  // A person with universal_reader reads every conversation, DMs and private rooms included (Can #29473); reading only:
-  // writes check the writer, never this flag.
-  if (reader.universal === true && reader.kind === "human") return true;
+  // universal_reader reads every conversation, DMs and private rooms included (Can #29473), a person or an agent
+  // (#29509); reading only: writes check the writer, never this flag.
+  if (reader.universal === true) return true;
   if (conversation.kind === "all" || conversation.members.includes(reader.id)) return true;
   if (conversation.kind === "project" && conversation.visibility === "open") return true;
   return reader.kind === "human" && !conversation.members.some(isHuman);
@@ -59,10 +59,22 @@ export function readable(
  * `all`: agents asking for every conversation (scope=all, or a token without an agent) also read other agents'
  * conversations, never a person's (docs/projects.md).
  */
-export type Reader = { id: string; kind: "agent" | "human"; all?: boolean; tokenHash?: string; universal?: boolean };
+/**
+ * `universal`: holds universal_reader (Can #29464, #29473), reads every conversation. `forHuman`: an agent acting for a
+ * person (Can #29509) also reads what that person reads, their role included. Both only ever widen reading.
+ */
+export type Reader = {
+  id: string;
+  kind: "agent" | "human";
+  all?: boolean;
+  tokenHash?: string;
+  universal?: boolean;
+  forHuman?: { id: string; universal: boolean };
+};
 
 export function mayRead(ctx: BusContext, conversation: Conversation, reader: Reader): boolean {
   if (canRead(ctx, conversation, reader)) return true;
+  if (reader.forHuman && canRead(ctx, conversation, { id: reader.forHuman.id, kind: "human", universal: reader.forHuman.universal })) return true;
   // A token that did not say which of its agents reads (clients from before projects) reads what any of them may:
   // agents on one machine share its token and can already write as one another.
   if (reader.tokenHash && conversation.members.some((id) => ctx.db.agentTokenHash(id) === reader.tokenHash)) return true;

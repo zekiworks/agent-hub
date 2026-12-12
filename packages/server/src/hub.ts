@@ -71,6 +71,9 @@ export type SocketData =
       human?: string;
       /** Their session token, checked again while they watch Live: signing out ends the stream (Codex #29466). */
       session?: string;
+      /** The one agent an agent key named (Can #29509), and that key, checked again while it watches Live. */
+      agent?: string;
+      agentKey?: string;
       /** Agent whose live output this viewer watches, and which session (undefined: its most recently active one). */
       watching?: string;
       watchingSession?: number;
@@ -492,7 +495,9 @@ export class Hub {
         ws.data.kind === "viewer" &&
         readable(
           conversation,
-          ws.data.human ? { id: ws.data.human, kind: "human", universal: this.mayReadPrivate(ws) } : { id: "", kind: "agent" },
+          ws.data.human
+            ? { id: ws.data.human, kind: "human", universal: this.mayReadPrivate(ws) }
+            : { id: ws.data.agent ?? "", kind: "agent", universal: ws.data.agent !== undefined && this.mayReadPrivate(ws) },
           (id) => this.isHuman(id)
         )
     );

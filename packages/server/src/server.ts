@@ -296,7 +296,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     let viewer: Reader =
       reader.kind === "human"
         ? { id: reader.id, kind: "human", ...(auth.hasRole(reader.id, "universal_reader") ? { universal: true } : {}) }
-        : { id: "", kind: "agent", all: true, tokenHash: reader.tokenHash };
+        : reader.agent !== undefined
+          ? { id: reader.agent, kind: "agent", tokenHash: reader.tokenHash, ...auth.agentReach(reader.agent) }
+          : { id: "", kind: "agent", all: true, tokenHash: reader.tokenHash };
     const as = url.searchParams.get("as");
     if (reader.kind === "agent" && as) {
       const agent = ctx.hub.knownParticipant(as.trim().toLowerCase());
@@ -558,10 +560,12 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
           // Scripts may sign in with headers here; browsers cannot, and send an `auth` frame first.
           const reader = ctx.readerOf(req);
           const bearer = /^Bearer (\S+)$/.exec(req.headers.get("authorization") ?? "")?.[1];
+          const agentKey = req.headers.get("x-agent-key") ?? undefined;
           const viewer: SocketData = {
             kind: "viewer",
             signedIn: reader !== undefined,
             ...(reader?.kind === "human" ? { human: reader.id, ...(bearer ? { session: bearer } : {}) } : {}),
+            ...(reader?.kind === "agent" && reader.agent !== undefined && agentKey ? { agent: reader.agent, agentKey } : {}),
           };
           if (srv.upgrade(req, { data: viewer })) return undefined;
           return json({ error: "Expected a WebSocket upgrade" }, 400);

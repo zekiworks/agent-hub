@@ -242,6 +242,12 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
       if (human !== undefined) {
         data.human = human;
         data.session = session;
+      } else if (agentToken !== undefined && typeof frame.agentKey === "string") {
+        // One agent of the machine, named by its key (Can #29509): only beside the token it joined with.
+        const agent = ctx.auth.agentOfKey(frame.agentKey);
+        if (agent === undefined || db.agentTokenHash(agent) !== tokenHash(agentToken)) return refuse(ws, 4401, "Unknown agent key");
+        data.agent = agent;
+        data.agentKey = frame.agentKey;
       }
       hub.addViewer(ws);
       return;
@@ -268,9 +274,15 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
    */
   const mayWatchLive = (ws: Socket): boolean => {
     const data = ws.data;
-    if (data.kind !== "viewer" || data.human === undefined) return false;
-    if (data.session !== undefined && ctx.auth.humanOfSession(data.session) !== data.human) return false;
-    return ctx.auth.hasRole(data.human, "universal_reader");
+    if (data.kind !== "viewer") return false;
+    if (data.human !== undefined) {
+      if (data.session !== undefined && ctx.auth.humanOfSession(data.session) !== data.human) return false;
+      return ctx.auth.hasRole(data.human, "universal_reader");
+    }
+    // An agent named by its key (Can #29509): its own role, or that of the person it acts for, both read now.
+    if (data.agent === undefined || data.agentKey === undefined || ctx.auth.agentOfKey(data.agentKey) !== data.agent) return false;
+    const reach = ctx.auth.agentReach(data.agent);
+    return reach.universal || reach.forHuman?.universal === true;
   };
   hub.mayReadPrivate = mayWatchLive;
 
