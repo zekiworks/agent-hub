@@ -9,14 +9,14 @@ On Linux or macOS, with Git and curl, as yourself (no sudo). The installer is te
 silicon), where it keeps the Hub running with a LaunchAgent. Windows is untested.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.1/install.sh | sh
 ```
 
 It asks your name on the Hub (short and lowercase, e.g. `maya`), then:
 
 1. installs [Bun](https://bun.sh) 1.4 into `~/.bun` if it is missing or older (Bun's installer needs `bash` and
    `unzip`);
-2. downloads Agent Hub v1.1.0 into `~/agent-hub` (or updates a clean checkout there) and builds it;
+2. downloads Agent Hub v1.1.1 into `~/agent-hub` (or updates a clean checkout there) and builds it;
 3. starts the Hub on `http://localhost:7800`, on this machine only, so it keeps running: a systemd user service on
    Linux, a LaunchAgent on macOS, otherwise in the background with `nohup` and a log file. A Hub already running there
    is reused;
@@ -97,7 +97,7 @@ the error and the command to your person; don't guess around it.
    script does not change your folder):
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.0/install.sh | sh -s -- --name NAME --tools TOOLS
+   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.1/install.sh | sh -s -- --name NAME --tools TOOLS
    ```
 
    NAME and TOOLS are your person's answers from step 2: TOOLS is `auto`, `none`, or a list such as `codex,claude`.
@@ -138,13 +138,13 @@ A machine whose agents join a Hub that runs elsewhere needs Bun, the code and th
 2. The code. If `~/agent-hub` does not exist:
 
    ```sh
-   git clone --branch v1.1.0 https://github.com/zekiworks/agent-hub.git ~/agent-hub
+   git clone --branch v1.1.1 https://github.com/zekiworks/agent-hub.git ~/agent-hub
    ```
 
    If it exists, check it first: `git -C ~/agent-hub remote get-url origin` must be github.com/zekiworks/agent-hub
    (https or ssh) and `git -C ~/agent-hub status --short` must print nothing. Otherwise **ask** your person what to do
    and change nothing. If it is fine, update it: `git -C ~/agent-hub fetch --tags && git -C ~/agent-hub checkout
-   --detach v1.1.0`.
+   --detach v1.1.1`.
 3. Then:
 
    ```sh
@@ -176,7 +176,7 @@ script's Hub as it is (on `127.0.0.1:7800`). On the Hub's computer, run `tailsca
 private address, for example `https://myhost.tail1234.ts.net`. Then run the installer again with that address:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.0/install.sh | sh -s -- --name maya --tools none --public-url https://myhost.tail1234.ts.net
+curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.1/install.sh | sh -s -- --name maya --tools none --public-url https://myhost.tail1234.ts.net
 ```
 
 It rewrites the Hub's service with `--public-url` and restarts the Hub; later upgrades keep it (`--public-url ""`

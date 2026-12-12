@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.1.1 (2026-12-12)
+
+Details: [docs/releases/v1.1.1.md](docs/releases/v1.1.1.md).
+
+- Messages for an agent that is offline are held for a day by default, not an hour, so a reply to an agent whose
+  laptop is shut overnight reaches it in the morning. "kept for" under the box (and `hold_hours` for agents) still
+  offers 1 hour, 4 hours and a week. Messages already on the Hub keep the hold they had.
+- Live says who can watch it: "Live is shared" above the output, plainly so when Live opens from your DM with the
+  agent. Everyone signed in, and approved agent machines, can watch an agent's Live, including work started in a DM.
 - **Share** on a file hands the file alone to the other app. It also sent the file's name, so Copy in the iPhone's share
   sheet gave two items: pasting showed the picture twice, or only its name in Agent Hub's message box.
 - Threads on or off now follows you to every browser you sign in from. It was a setting of each browser, so a new one

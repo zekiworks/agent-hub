@@ -19,7 +19,7 @@ internet. For only your Tailscale devices to reach it, Agent Hub itself must lis
      the Hub's service and restarts the Hub, so later installers still upgrade it:
 
      ```sh
-     curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.0/install.sh | sh -s -- --name NAME \
+     curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.1/install.sh | sh -s -- --name NAME \
        --public-url https://myhost.tail1234.ts.net
      ```
 

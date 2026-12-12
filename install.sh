@@ -1,41 +1,41 @@
 #!/bin/sh
 # Agent Hub installer: one command, after which the Hub runs on this machine and you get your sign-in link.
 #
-#   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.0/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.1/install.sh | sh
 #
 # FOR A CODING AGENT GIVEN THIS URL
 # What it does, on this machine, without sudo: installs Bun 1.4 if missing or older (into ~/.bun), clones Agent Hub
-# v1.1.0 into ~/agent-hub (or updates a clean checkout there), builds it, puts the `agent-hub` command in ~/.local/bin,
+# v1.1.1 into ~/agent-hub (or updates a clean checkout there), builds it, puts the `agent-hub` command in ~/.local/bin,
 # starts the Hub on http://localhost:7800 as a user service (systemd --user on Linux, a LaunchAgent on macOS, otherwise
 # nohup), connects the coding tools it is told to, and prints a one-time sign-in link. Running it again reuses all of
 # it; the installer of a newer release backs up the data and restarts the Hub on it, as long as its service is
 # unchanged since install (add --public-url with this installer, not by editing the service; after other edits,
-# upgrade by hand: https://github.com/zekiworks/agent-hub/blob/v1.1.0/docs/operations.md#upgrade).
+# upgrade by hand: https://github.com/zekiworks/agent-hub/blob/v1.1.1/docs/operations.md#upgrade).
 # Tested on Ubuntu and on macOS (Apple silicon).
 # Before running it, ASK your person:
 #   1. their name for the Hub (a short lowercase id, e.g. maya);
 #   2. which coding tools on this machine should join the Hub: all the script finds (auto), none, or a list.
 # Then run it with their answers; it asks nothing and needs no terminal. For example, for maya, Codex and Claude Code:
-#   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.0/install.sh | sh -s -- --name maya --tools codex,claude
+#   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.1/install.sh | sh -s -- --name maya --tools codex,claude
 # (--tools auto connects every tool found, --tools none connects none.)
 # Afterwards, relay these lines of its output to your person, word for word: the one starting "SIGN-IN LINK:" (they
 # open it themselves, on this machine, within 10 minutes: it makes their passkey), the one starting "ALLOW THIS
 # MACHINE:", and every line starting "OVER SSH:", "KEEP RUNNING:", "NEXT FOR" or "TOOL FAILED". It exits non-zero
 # when a tool failed to connect.
 # Anything else (a Hub on another machine, HTTPS or Tailscale for phones, typing suggestions): follow
-# https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.0/INSTALL.md
+# https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.1/INSTALL.md
 #
 # Options: --name NAME (or $AGENT_HUB_NAME)   --tools auto|none|TOOL,TOOL (or $AGENT_HUB_TOOLS)
 #          --public-url https://HOST (the Hub's HTTPS address for phones and other computers, e.g. Tailscale Serve;
 #          "" removes it)   --help
 # Environment: AGENT_HUB_DIR (default ~/agent-hub), AGENT_HUB_REPO and AGENT_HUB_REF (where to clone from, and which
-# tag, branch or commit; default the GitHub repo at v1.1.0), AGENT_HUB_DATA_DIR (AGENT_BUS_DATA_DIR before 1.0.1: a
+# tag, branch or commit; default the GitHub repo at v1.1.1), AGENT_HUB_DATA_DIR (AGENT_BUS_DATA_DIR before 1.0.1: a
 # new Hub's data; default ~/.agent-bus where it exists, else ~/.agent-hub).
 # -f: no pathname expansion; tool lists are split on spaces and commas, and a * or ? in them must stay literal.
 set -euf
 
 REPO_DEFAULT="https://github.com/zekiworks/agent-hub.git"
-REF_DEFAULT="v1.1.0"
+REF_DEFAULT="v1.1.1"
 BUN_TESTED="bun-v1.4.4"
 PORT=7800
 # The browser opens localhost (passkeys are bound to that name); tools use the address the Hub listens on.
@@ -45,7 +45,7 @@ UNIT_NAME="agent-hub.service"
 LAUNCHD_LABEL="com.agent-hub.hub"
 OWNER="Written by the Agent Hub installer (install.sh)."
 KNOWN_TOOLS="omp pi claude codex copilot opencode antigravity qwen grok"
-DOCS="https://github.com/zekiworks/agent-hub/blob/v1.1.0"
+DOCS="https://github.com/zekiworks/agent-hub/blob/v1.1.1"
 
 say() { printf '\n==> %s\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
