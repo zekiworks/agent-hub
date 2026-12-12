@@ -293,3 +293,27 @@ test("a page of messages names the thread of a reply whose start is older than t
   // Everything loaded, nothing is left to name.
   expect((await getJson<MessagesResponse>(bus, path, "carol")).threads).toBeUndefined();
 });
+
+test("with items a page counts a thread as one room item, not its messages (Can #29900)", async () => {
+  const first = await send({ from: "carol", to: "#launch", text: "morning" });
+  const room = first.conversation.id;
+  const early = [first];
+  for (const text of ["agenda", "coffee"]) early.push(await send({ from: "carol", conversationId: room, text }));
+  const root = await send({ from: "carol", conversationId: room, text: "launch plan" });
+  expect((await title(root.message.seq, "carol", "Launch plan")).status).toBe(200);
+  const replies: number[] = [];
+  let last = root;
+  for (let i = 1; i <= 6; i++) {
+    last = await send({ from: "carol", replyToSeq: last.message.seq, text: `step ${i}` });
+    replies.push(last.message.seq);
+  }
+  const path = `/api/conversations/${room}/messages?limit=3`;
+  // By messages: the newest three are all in the thread, one item in the room.
+  expect((await getJson<MessagesResponse>(bus, path, "carol")).messages.map((m) => m.seq)).toEqual(replies.slice(3));
+  // By room items: back to three of them (the thread, "coffee", "agenda"), with every message between, no gap.
+  const folded = await getJson<MessagesResponse>(bus, `${path}&items=3`, "carol");
+  expect(folded.messages.map((m) => m.seq)).toEqual([early[1]!.message.seq, early[2]!.message.seq, root.message.seq, ...replies]);
+  // The next page goes on before it, down to the room's start.
+  const before = await getJson<MessagesResponse>(bus, `${path}&items=3&beforeSeq=${early[1]!.message.seq}`, "carol");
+  expect(before.messages.map((m) => m.seq)).toEqual([first.message.seq]);
+});

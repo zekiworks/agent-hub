@@ -51,6 +51,8 @@ export function withoutOwnName(text: string, id: string): string {
 export const MAX_RECEIPT_WAIT_MS = 30_000;
 const DEFAULT_PAGE = 100;
 const MAX_PAGE = 500;
+/** The most messages a page counted by room items holds (Can #29900): a room that is one long thread still answers fast. */
+const MAX_FOLDED_PAGE = 2_000;
 
 /** Text as words only, lowercased: a link's address and the markdown marks dropped, so the shown text matches its source. */
 function plainWords(text: string): string {
@@ -641,9 +643,41 @@ export function getMessages(
   };
   const beforeSeq = parseIntParam("beforeSeq");
   const limit = Math.min(parseIntParam("limit") ?? DEFAULT_PAGE, MAX_PAGE);
-  const messages = ctx.db.listMessages(conversation.id, beforeSeq, limit);
+  // `items`: back far enough for that many room items, a thread counting as one, in pages of `limit` messages (Can
+  // #29900: #demos' newest 100 messages were all in one thread, so the room showed one bar).
+  const items = parseIntParam("items");
+  const messages =
+    items === null
+      ? ctx.db.listMessages(conversation.id, beforeSeq, limit)
+      : roomItemsPage(ctx, conversation.id, beforeSeq, limit, Math.min(items, MAX_PAGE));
   const threads = offPageThreads(ctx, messages);
   return { messages, ...(threads.length > 0 ? { threads } : {}) };
+}
+
+/**
+ * The newest messages before `beforeSeq`, `limit` at a time, back far enough for `items` room items (a thread, or a
+ * message in none), up to MAX_FOLDED_PAGE messages; ascending, with no gap. Only the last of them can be short, so
+ * fewer than `limit` messages still means the room's start.
+ */
+function roomItemsPage(ctx: BusContext, conversationId: string, beforeSeq: number | null, limit: number, items: number): Message[] {
+  const pages: Message[][] = [];
+  const shown = new Set<number>();
+  const threadOf = new Map<number, boolean>();
+  let before = beforeSeq;
+  for (let total = 0; shown.size < items && total < MAX_FOLDED_PAGE; ) {
+    const page = ctx.db.listMessages(conversationId, before, limit);
+    pages.unshift(page);
+    total += page.length;
+    for (const m of page) {
+      const root = m.threadId ?? m.seq;
+      let thread = threadOf.get(root);
+      if (thread === undefined) threadOf.set(root, (thread = ctx.db.chainThreadOf(root) !== null));
+      shown.add(thread ? root : m.seq);
+    }
+    if (page.length < limit) break;
+    before = page[0]!.seq;
+  }
+  return pages.flat();
 }
 
 /**

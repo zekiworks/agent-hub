@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- With threads on, a room loads enough to show 30 things, a thread counting as one (Can #29900): before, it loaded the
+  newest 100 messages, and in a room where those were all one thread it showed a single bar.
+  `GET /api/conversations/:id/messages` takes `items` for that. Message pages are gzipped when large.
+
 ## 1.1.4 (2026-12-12)
 
 Details: [docs/releases/v1.1.4.md](docs/releases/v1.1.4.md).

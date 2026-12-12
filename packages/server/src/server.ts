@@ -19,7 +19,7 @@ import { BusContext, tokenHash } from "./context";
 import { canSee, handleConversationRoute, mayRead, type Reader } from "./conversations";
 import { BusDatabase } from "./db";
 import { getFile, MAX_FILE_BYTES, postFile, transcribeAudio, transcribeFile } from "./files";
-import { CORS_HEADERS, errorResponse, HttpError, json, nonEmptyParam, readJsonObject } from "./http";
+import { CORS_HEADERS, errorResponse, HttpError, json, largeJson, nonEmptyParam, readJsonObject } from "./http";
 import { redactActivity, type SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
@@ -402,7 +402,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     if (method === "GET" && threadsMatch?.[1]) return json(getThreads(ctx, decodeURIComponent(threadsMatch[1]), url, viewer));
     const messagesMatch = /^\/api\/conversations\/([^/]+)\/messages$/.exec(pathname);
     if (method === "GET" && messagesMatch?.[1]) {
-      return json(getMessages(ctx, decodeURIComponent(messagesMatch[1]), url, viewer));
+      return largeJson(req, getMessages(ctx, decodeURIComponent(messagesMatch[1]), url, viewer));
     }
     const reviewMatch = /^\/api\/conversations\/([^/]+)\/review$/.exec(pathname);
     if (review && reviewMatch?.[1] && (method === "GET" || method === "POST")) {

@@ -14,9 +14,16 @@ import { publishedChanged } from "./published";
 import { renderSidebar } from "./sidebar";
 import { draftConversation, isCurrent, mergeMessages, PAGE_SIZE, state } from "./state";
 import { shownMessage } from "./text";
-import { noteThreads } from "./threads";
+import { noteThreads, threadsOn } from "./threads";
 import { isForMe, isUrgent, markRead, viewingNow } from "./unread";
 import { noteUiVersion } from "./update";
+
+/**
+ * With threads on, a page goes back far enough for ROOM_ITEMS things the room shows, a thread counting as one (Can
+ * #29900: #demos' newest 100 messages were all one thread); still fetched PAGE_SIZE messages at a time.
+ */
+const ROOM_ITEMS = 30;
+const fold = (): string => (threadsOn() ? `&items=${ROOM_ITEMS}` : "");
 
 export async function loadState(): Promise<void> {
   const res = await api<StateResponse>("/api/state");
@@ -90,7 +97,7 @@ export async function loadMessages(conversationId: string, refresh = false, trie
   const mine = () => state.loading.get(conversationId) === pending;
   const page = (before?: number) =>
     api<MessagesResponse>(
-      `/api/conversations/${encodeURIComponent(conversationId)}/messages?${before === undefined ? "" : `beforeSeq=${before}&`}limit=${PAGE_SIZE}`,
+      `/api/conversations/${encodeURIComponent(conversationId)}/messages?${before === undefined ? "" : `beforeSeq=${before}&`}limit=${PAGE_SIZE}${fold()}`,
       { signal: AbortSignal.timeout(LOAD_TIMEOUT_MS) }
     ).then((res) => {
       noteThreads(res.threads);
@@ -155,7 +162,7 @@ export async function loadEarlier(): Promise<void> {
   dom.loadEarlierBtn.disabled = true;
   try {
     const res = await api<MessagesResponse>(
-      `/api/conversations/${encodeURIComponent(id)}/messages?beforeSeq=${first.seq}&limit=${PAGE_SIZE}`
+      `/api/conversations/${encodeURIComponent(id)}/messages?beforeSeq=${first.seq}&limit=${PAGE_SIZE}${fold()}`
     );
     const previousHeight = dom.messageScroll.scrollHeight;
     noteThreads(res.threads);

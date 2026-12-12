@@ -25,6 +25,26 @@ export function json(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: CORS_HEADERS });
 }
 
+/** Bodies at least this long are gzipped for a client that takes it. */
+const GZIP_FROM_BYTES = 16 * 1024;
+
+/**
+ * `json` for a large answer, gzipped when `req` accepts it: a room's page of messages is hundreds of KB and about a
+ * seventh of that gzipped, which a phone away from home feels (Can #29900).
+ */
+export function largeJson(req: Request, body: unknown): Response {
+  const text = JSON.stringify(body);
+  const gzip = text.length >= GZIP_FROM_BYTES && /\bgzip\b/.test(req.headers.get("accept-encoding") ?? "");
+  return new Response(gzip ? Bun.gzipSync(Buffer.from(text)) : text, {
+    headers: {
+      ...CORS_HEADERS,
+      "Content-Type": "application/json;charset=utf-8",
+      Vary: "Accept-Encoding",
+      ...(gzip ? { "Content-Encoding": "gzip" } : {}),
+    },
+  });
+}
+
 /** An /api/ request's failure as its response: `{error}` with the status of a known error, else 500 (logged). */
 export function errorResponse(error: unknown): Response {
   if (error instanceof HttpError) return json({ error: error.message, ...error.extra }, error.status);
