@@ -101,11 +101,26 @@ export function threadsOf(messages: readonly Message[]): Threads {
     rootOf.set(m.seq, root);
     if (root !== m.seq) (replies.get(root) ?? replies.set(root, []).get(root)!).push(m);
   }
-  // A chain whose first loaded message answers one not loaded: in the thread the Hub named, if it named one.
+  // A chain whose first loaded message answers one not loaded: in the thread the Hub named, if it named one. Several
+  // such chains of one thread (replies to different older messages of it) are one thread here: the oldest stands in
+  // for its start, the others are its replies (Can #29795: #demos showed three bars of "unscripted demo").
   const starts = new Map<number, ThreadStart>();
+  const standIn = new Map<number, number>();
   for (const m of messages) {
     const start = m.quote && !loaded.has(m.quote.seq) && rootOf.get(m.seq) === m.seq ? knownStarts.get(m.seq) : undefined;
-    if (start && start.root !== m.seq) starts.set(m.seq, start);
+    if (!start || start.root === m.seq) continue;
+    const first = standIn.get(start.root);
+    if (first === undefined) {
+      standIn.set(start.root, m.seq);
+      starts.set(m.seq, start);
+      continue;
+    }
+    const moved = [m, ...(replies.get(m.seq) ?? [])];
+    replies.delete(m.seq);
+    for (const r of moved) rootOf.set(r.seq, first);
+    const into = [...(replies.get(first) ?? []), ...moved].sort((a, b) => a.seq - b.seq);
+    replies.set(first, into);
+    parent.set(m.seq, first);
   }
   for (const [root, chain] of replies) {
     if (titled.has(root) || starts.has(root) || chain.some((m) => m.fromKind === "human" || m.threadParent !== undefined)) continue;
