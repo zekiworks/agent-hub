@@ -36,16 +36,19 @@ const TITLE_MAX = 80;
  * every conversation without a person in it (agents' DMs and groups, for oversight; the website hides them behind
  * a switch).
  */
-export function canRead(ctx: BusContext, conversation: Conversation, reader: { id: string; kind: "agent" | "human" }): boolean {
+export function canRead(ctx: BusContext, conversation: Conversation, reader: { id: string; kind: "agent" | "human"; universal?: boolean }): boolean {
   return readable(conversation, reader, (id) => ctx.hub.isHuman(id));
 }
 
 /** `canRead` without the context (the hub filters its viewer broadcasts with it). */
 export function readable(
   conversation: Pick<Conversation, "kind" | "members" | "visibility">,
-  reader: { id: string; kind: "agent" | "human" },
+  reader: { id: string; kind: "agent" | "human"; universal?: boolean },
   isHuman: (id: string) => boolean
 ): boolean {
+  // A person with universal_reader reads every conversation, DMs and private rooms included (Can #29473); reading only:
+  // writes check the writer, never this flag.
+  if (reader.universal === true && reader.kind === "human") return true;
   if (conversation.kind === "all" || conversation.members.includes(reader.id)) return true;
   if (conversation.kind === "project" && conversation.visibility === "open") return true;
   return reader.kind === "human" && !conversation.members.some(isHuman);
@@ -56,7 +59,7 @@ export function readable(
  * `all`: agents asking for every conversation (scope=all, or a token without an agent) also read other agents'
  * conversations, never a person's (docs/projects.md).
  */
-export type Reader = { id: string; kind: "agent" | "human"; all?: boolean; tokenHash?: string };
+export type Reader = { id: string; kind: "agent" | "human"; all?: boolean; tokenHash?: string; universal?: boolean };
 
 export function mayRead(ctx: BusContext, conversation: Conversation, reader: Reader): boolean {
   if (canRead(ctx, conversation, reader)) return true;
@@ -67,7 +70,7 @@ export function mayRead(ctx: BusContext, conversation: Conversation, reader: Rea
 }
 
 /** Whether `reader` may see that `conversation` exists: what it may read, plus discoverable projects (name, topic, members). */
-export function canSee(ctx: BusContext, conversation: Conversation, reader: { id: string; kind: "agent" | "human" }): boolean {
+export function canSee(ctx: BusContext, conversation: Conversation, reader: { id: string; kind: "agent" | "human"; universal?: boolean }): boolean {
   return canRead(ctx, conversation, reader) || (conversation.kind === "project" && conversation.visibility === "discoverable");
 }
 

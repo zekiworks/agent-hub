@@ -42,14 +42,30 @@ export function holdHours(): number | undefined {
   return hours === 24 ? undefined : hours;
 }
 
+/**
+ * The open conversation is someone else's, shown only because I hold universal_reader (Can #29473: their DM or private
+ * room): I read it, I don't write in it. The Hub refuses such a message anyway; the box says so first.
+ */
+export function readOnlyHere(): boolean {
+  const view = state.view;
+  const open = view.kind === "conversation" ? state.conversations.get(view.id) : undefined;
+  if (!open || !state.me || open.kind === "all" || open.members.includes(state.me)) return false;
+  if (open.kind === "project" && open.visibility === "open") return false;
+  const human = (id: string) => state.participants.some((p) => p.id === id && p.kind === "human");
+  return open.kind === "dm" || open.members.some(human);
+}
+
 export function updateComposerState(): void {
   // Nobody else in the open conversation (they all left): a message there reaches no one (Can, 14 Nov).
   const view0 = state.view;
   const open = view0.kind === "conversation" ? state.conversations.get(view0.id) : undefined;
   const alone = !!open && open.kind !== "all" && open.members.every((id) => id === state.me);
+  const readOnly = readOnlyHere();
   const { held: offline, retired } = offlineRecipients();
-  dom.nobodyBar.hidden = !alone && retired.length === 0;
-  if (open && alone) {
+  dom.nobodyBar.hidden = !alone && !readOnly && retired.length === 0;
+  if (readOnly) {
+    dom.nobodyBar.textContent = "You can read this because you have the universal_reader role. Only its members write here.";
+  } else if (open && alone) {
     // Short, without the name, so it never fills a phone's screen with the keyboard up (codex-ui #11719).
     const what = open.kind === "project" ? (open.room ? "room" : "project") : open.kind === "group" ? "group" : "conversation";
     const add = open.kind === "project" || open.kind === "group" ? " Add people with the gear ⚙ next to its name." : "";
@@ -63,7 +79,7 @@ export function updateComposerState(): void {
     dom.holdBarText.textContent = `${offline.map((id) => `@${id}`).join(", ")} ${offline.length > 1 ? "are" : "is"} offline: your message waits for ${offline.length > 1 ? "them" : "it"},`;
   }
   const hasContent = dom.input.value.trim().length > 0 || state.staged.length > 0;
-  dom.sendBtn.disabled = state.sending || !state.me || (!hasContent && !state.voiceLatched && !state.voiceFinishing);
+  dom.sendBtn.disabled = state.sending || !state.me || readOnly || (!hasContent && !state.voiceLatched && !state.voiceFinishing);
   setIcon(dom.sendBtn, "send");
   const sendName = state.sending ? "Sending" : state.voiceLatched ? "Send the voice message" : "Send";
   dom.sendBtn.setAttribute("aria-label", sendName);

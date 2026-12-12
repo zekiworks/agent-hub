@@ -111,10 +111,10 @@ const tokenIdOf = (token: string): string => new Bun.CryptoHasher("sha256").upda
 
 test("every read route needs a session or an approved agent token (401 otherwise); health and auth state stay open", async () => {
   await agent("alpha").take("joined");
-  // In @all, which every reader may read: this test is about identification, not about who reads what.
-  const { message } = (await (await postJson(bus, "/api/messages", { from: "carol", to: "@all", text: "hi" })).json()) as PostMessageResponse;
+  // In @all, which every reader may read (its file too): this test is about identification, not about who reads what.
   const upload = await busFetch(bus, "/api/files?from=carol&name=a.txt", { method: "POST", body: "abc" }, "carol");
   const { file } = (await upload.json()) as { file: FileRef };
+  const { message } = (await (await postJson(bus, "/api/messages", { from: "carol", to: "@all", text: "hi", fileIds: [file.id] })).json()) as PostMessageResponse;
   // The reading routes name their reader (for=, from=): each identity reads as itself.
   const routes = (who: string) => [
     "/api/state",

@@ -1,8 +1,10 @@
 // A bus for tests where everyone is identified, as on a real bus: this test run's agent token (the shared client's
 // `agentToken()`, in a temp file per run: tests/setup.ts) is approved, and the configured humans get sessions.
+import { Database } from "bun:sqlite";
 import path from "node:path";
 import { createBusServer, type BusServerHandle, type BusServerOptions } from "@agent-bus/server";
 import { agentToken } from "../packages/client/src/connection";
+import { setRole } from "../packages/server/src/auth";
 
 /** The agent token every test client sends (raw sockets pass it as `token`); approved on buses from `startBus`. */
 export const TEST_TOKEN = agentToken();
@@ -54,6 +56,19 @@ export function postJson(bus: BusServerHandle, route: string, body: unknown): Pr
 export function viewerSocket(bus: BusServerHandle, human?: string): WebSocket {
   const as = human ?? sessions.get(bus)?.keys().next().value;
   return new WebSocket(`${bus.url.replace(/^http/, "ws")}/ws/viewer`, { headers: identity(bus, as) } as never);
+}
+
+/**
+ * A viewer socket of a person who holds universal_reader (given first, as `agent-hub role` does): an agent's Live and
+ * its "doing" line are only for them (Can #29464). For tests about what an adapter streams, not about who may watch.
+ */
+export function liveViewerSocket(bus: BusServerHandle, human?: string): WebSocket {
+  const as = human ?? sessions.get(bus)?.keys().next().value;
+  if (as === undefined) throw new Error("No person on this bus to watch Live");
+  const db = new Database(path.join(bus.dataDir, "message-bus.sqlite"));
+  setRole(db, as, "universal_reader", true);
+  db.close();
+  return viewerSocket(bus, as);
 }
 
 /** `/ws/agent?…` with the test agent token (unless `query` names its own `token`). */

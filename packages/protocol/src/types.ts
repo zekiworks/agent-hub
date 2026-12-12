@@ -608,6 +608,11 @@ export type ViewerServerFrame =
   | ExpiredFrame
   /** Live output of the agent this viewer watches. */
   | { type: "activity"; agentId: string; events: ActivityEvent[]; replay?: boolean }
+  /**
+   * This viewer may not watch `agentId`'s live output: it needs the universal_reader role (Can #29464). Sent for a refused
+   * watch, and when the role or the session ends while it watches (its output stops at once).
+   */
+  | { type: "live-denied"; agentId: string }
   /** The schedule changed (GET /api/resources has the new state). */
   | { type: "resources" }
   /** Agent tokens changed: a new request to join, or one allowed, denied or revoked (GET /api/agent-tokens). */
@@ -675,6 +680,8 @@ export interface StateResponse {
    * same set the list shows first ("Pin to the top").
    */
   tabs?: string[];
+  /** The signed-in person's roles (HUMAN_ROLES); none by default. */
+  roles?: HumanRole[];
 }
 
 /** POST /api/tabs: a person puts their tabs in a new order (every id one of their pins). */
@@ -1235,6 +1242,14 @@ export interface TranscriptResponse {
  * asked about every new message there: when one of the models says it needs a review, the bus wakes the reviewers.
  */
 export type BoxRole = "complete" | "recipient" | "needs" | "standin" | "review";
+
+/**
+ * Roles a person's login can hold (Can #29464), given on the Hub's machine with `agent-hub role NAME --grant ROLE`.
+ * `universal_reader`: reads any data source whatever its owner; today that is every agent's Live, which is otherwise
+ * private to its agent.
+ */
+export const HUMAN_ROLES = ["universal_reader"] as const;
+export type HumanRole = (typeof HUMAN_ROLES)[number];
 
 /** A room's review settings, kept by the "review" extension: who reviews, and the decision models ("host:port"). */
 export interface ReviewSettings {

@@ -69,6 +69,8 @@ export type SocketData =
       signedIn: boolean;
       /** The person signed in, if a person (an agent token sees only what agents may read). */
       human?: string;
+      /** Their session token, checked again while they watch Live: signing out ends the stream (Codex #29466). */
+      session?: string;
       /** Agent whose live output this viewer watches, and which session (undefined: its most recently active one). */
       watching?: string;
       watchingSession?: number;
@@ -77,6 +79,18 @@ export type SocketData =
     };
 
 export type Socket = Bun.ServerWebSocket<SocketData>;
+
+/**
+ * `participants` without the "doing" line of agents' status: it is written from the agent's work and may hold private
+ * human information, so like Live it is only for universal_reader (Can #29471). State, tool and times stay.
+ */
+export function redactActivity(participants: Participant[]): Participant[] {
+  return participants.map((p) => {
+    if (p.status?.activity === undefined) return p;
+    const { activity: _, ...status } = p.status;
+    return { ...p, status };
+  });
+}
 
 export function sendFrame(ws: Socket, frame: AgentServerFrame | ViewerServerFrame): void {
   ws.send(JSON.stringify(frame));
@@ -324,12 +338,34 @@ export class Hub {
       .sort((a, b) => Number(b.online) - Number(a.online) || a.id.localeCompare(b.id));
   }
 
-  broadcastParticipants(): void {
-    const frame = JSON.stringify({ type: "participants", participants: this.listParticipants() });
-    for (const sockets of this.agentSockets.values()) {
-      for (const ws of sockets) ws.send(frame);
+  /**
+   * Whether a page may read what can hold private human information: an agent's Live and the "doing" line of its status
+   * (Can #29464, #29471). Set by the socket handlers (agents.ts): a signed-in person with universal_reader.
+   */
+  mayReadPrivate: (viewer: Socket) => boolean = () => false;
+
+  /** The participants frame with status activity lines (agents, universal readers) and without (other people). */
+  private participantFrames(): { full: string; redacted: string } {
+    const participants = this.listParticipants();
+    return {
+      full: JSON.stringify({ type: "participants", participants }),
+      redacted: JSON.stringify({ type: "participants", participants: redactActivity(participants) }),
+    };
+  }
+
+  private sendParticipants(viewers: Iterable<Socket>, frames = this.participantFrames()): void {
+    for (const ws of viewers) {
+      const person = ws.data.kind === "viewer" && ws.data.human !== undefined;
+      ws.send(!person || this.mayReadPrivate(ws) ? frames.full : frames.redacted);
     }
-    for (const ws of this.viewers) ws.send(frame);
+  }
+
+  broadcastParticipants(): void {
+    const frames = this.participantFrames();
+    for (const sockets of this.agentSockets.values()) {
+      for (const ws of sockets) ws.send(frames.full);
+    }
+    this.sendParticipants(this.viewers, frames);
   }
 
   /** Status and waiting counts change often; viewers get them coalesced, agents not at all. */
@@ -337,8 +373,7 @@ export class Hub {
     if (this.viewerParticipantsTimer || this.viewers.size === 0) return;
     this.viewerParticipantsTimer = setTimeout(() => {
       this.viewerParticipantsTimer = undefined;
-      const frame = JSON.stringify({ type: "participants", participants: this.listParticipants() });
-      for (const ws of this.viewers) ws.send(frame);
+      this.sendParticipants(this.viewers);
     }, 250);
   }
 
@@ -455,7 +490,11 @@ export class Hub {
     return [...this.viewers].filter(
       (ws) =>
         ws.data.kind === "viewer" &&
-        readable(conversation, ws.data.human ? { id: ws.data.human, kind: "human" } : { id: "", kind: "agent" }, (id) => this.isHuman(id))
+        readable(
+          conversation,
+          ws.data.human ? { id: ws.data.human, kind: "human", universal: this.mayReadPrivate(ws) } : { id: "", kind: "agent" },
+          (id) => this.isHuman(id)
+        )
     );
   }
 
@@ -518,7 +557,7 @@ export class Hub {
 
   addViewer(ws: Socket): void {
     this.viewers.add(ws);
-    sendFrame(ws, { type: "participants", participants: this.listParticipants() });
+    this.sendParticipants([ws]);
   }
 
   removeViewer(ws: Socket): void {
@@ -673,6 +712,11 @@ export class Hub {
 
   isWatched(agentId: string): boolean {
     return this.watchers.has(agentId);
+  }
+
+  /** Every viewer watching some agent's live output now. */
+  liveViewers(): Socket[] {
+    return [...this.watchers.values()].flatMap((set) => [...set]);
   }
 
   private sendToAgent(agentId: string, frame: AgentServerFrame): void {

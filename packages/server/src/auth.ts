@@ -3,6 +3,7 @@
 // cookie: browsers send cookies to every port of a host, so a cookie would also reach other services on the bus's
 // host name. Every person reading or writing on the bus is signed in; their messages carry `verified`.
 import type { Database } from "bun:sqlite";
+import { HUMAN_ROLES, type HumanRole } from "@agent-bus/protocol";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   b64url,
@@ -74,6 +75,12 @@ CREATE TABLE IF NOT EXISTS auth_links (
 CREATE TABLE IF NOT EXISTS auth_secret (
   secret TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS auth_roles (
+  human TEXT NOT NULL,
+  role TEXT NOT NULL,
+  granted_at INTEGER NOT NULL,
+  PRIMARY KEY (human, role)
+);
 `;
 
 const hash = (token: string): string => createHash("sha256").update(token).digest("hex");
@@ -90,6 +97,23 @@ export function createInvite(db: Database, human: string, now = Date.now()): str
   const t = token();
   db.query("INSERT INTO auth_invites (token_hash, human, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)").run(hash(t), human, now, now + INVITE_MS);
   return t;
+}
+
+/** `human`'s roles (Can #29464), none by default. */
+export function rolesOf(db: Database, human: string): HumanRole[] {
+  ensureAuthSchema(db);
+  const held = db.query<{ role: string }, [string]>("SELECT role FROM auth_roles WHERE human = ?1").all(human).map((r) => r.role);
+  return HUMAN_ROLES.filter((role) => held.includes(role));
+}
+
+/**
+ * Gives `human` `role` (`on`) or takes it away. Only someone with the Hub's database can: `agent-hub role`, on the Hub's
+ * machine, as `agent-hub invite`. A running Hub applies it within seconds (a revoked reader's Live stops).
+ */
+export function setRole(db: Database, human: string, role: HumanRole, on: boolean, now = Date.now()): void {
+  ensureAuthSchema(db);
+  if (on) db.query("INSERT OR IGNORE INTO auth_roles (human, role, granted_at) VALUES (?1, ?2, ?3)").run(human, role, now);
+  else db.query("DELETE FROM auth_roles WHERE human = ?1 AND role = ?2").run(human, role);
 }
 
 export interface AuthOptions {
@@ -318,12 +342,17 @@ export class HumanAuth {
 
   /** Whether `key` is a file key this bus made, not expired, for a human who still has a session. */
   checkFileKey(key: string): boolean {
+    return this.humanOfFileKey(key) !== undefined;
+  }
+
+  /** The person a file key was made for, while it is valid and they are still signed in somewhere. */
+  humanOfFileKey(key: string): string | undefined {
     const [expires, human, signature] = key.split(".");
-    if (!expires || !human || !signature || Number(expires) < this.now()) return false;
+    if (!expires || !human || !signature || Number(expires) < this.now()) return undefined;
     const expected = Buffer.from(this.sign(`${expires}.${human}`));
     const given = Buffer.from(signature);
-    if (expected.length !== given.length || !timingSafeEqual(expected, given)) return false;
-    return this.db.query("SELECT 1 FROM auth_sessions WHERE human = ?1 AND expires_at > ?2").get(human, this.now()) !== null;
+    if (expected.length !== given.length || !timingSafeEqual(expected, given)) return undefined;
+    return this.db.query("SELECT 1 FROM auth_sessions WHERE human = ?1 AND expires_at > ?2").get(human, this.now()) !== null ? human : undefined;
   }
 
   private sign(text: string): string {
@@ -390,6 +419,11 @@ export class HumanAuth {
     if (!/^[0-9a-f]{12}$/.test(id)) throw new AuthError(400, "Not a session id");
     const result = this.db.query("DELETE FROM auth_sessions WHERE human = ?1 AND substr(token_hash, 1, 12) = ?2").run(human, id);
     if (result.changes === 0) throw new AuthError(404, "No such device of yours");
+  }
+
+  /** Whether `human` holds `role` now. */
+  hasRole(human: string, role: HumanRole): boolean {
+    return this.db.query("SELECT 1 FROM auth_roles WHERE human = ?1 AND role = ?2").get(human, role) !== null;
   }
 
   enrolled(): string[] {

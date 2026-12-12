@@ -14,14 +14,14 @@ const NO_STREAM_AFTER_MS = 3000;
 
 /** The extension's own elements: the status list, who can watch, then the live output under a small head. */
 const info = h("div", "live-info");
-/** Live is not private (docs/operations.md#access-defaults); said where it opens, most plainly from a DM (Ümit #29450). */
-const shared = h("p", "live-shared");
+/** Live may hold private information, so it is only for universal_reader (Can #29464, #29471); said where it opens. */
+const privacy = h("p", "live-shared", "Live may contain private information. Only people with the universal_reader role can view it.");
 const outputNote = h("span", "agent-output-note");
 const outputHead = h("div", "agent-output-head");
 outputHead.append(h("span", "", "Live output"), outputNote);
 const output = h("div", "agent-output");
 const root = h("div", "live-pane pane-pad");
-root.append(info, shared, outputHead, output);
+root.append(info, privacy, outputHead, output);
 
 const live = {
   /** The Live tab is visible (pane open on it). */
@@ -33,6 +33,8 @@ const live = {
   replayed: false,
   silentTimer: undefined as Timer | undefined,
   silent: false,
+  /** The Hub refused this agent's Live (no universal_reader, or the role or session ended while watching). */
+  denied: null as string | null,
 };
 
 /** The session picked on an agent's page: its live output is shown and messages go to it (else: the latest). */
@@ -82,12 +84,9 @@ function pageAgent() {
   return agentOf(paneView());
 }
 
-/** Who can watch `agentId`'s Live: everyone on this Hub, which matters most when the work starts in a private DM. */
-function sharedNote(agentId: string): string {
-  const fromDm = state.view.kind === "conversation" && directAgentOf(state.view) === agentId;
-  return fromDm
-    ? "Live is shared: what you ask in this DM, and the agent's work on it, shows here to everyone signed in to this Hub and to approved agent machines."
-    : "Live is shared: everyone signed in to this Hub, and approved agent machines, can watch it, including work started in a private DM.";
+/** Whether I may watch Live: the Hub checks too, and stops the stream if the role goes (live-denied). */
+function liveReader(): boolean {
+  return state.roles.includes("universal_reader");
 }
 
 /** Draws the status of the agent whose page is open (called on every sidebar redraw: status changes live). */
@@ -129,16 +128,15 @@ export function renderLive(): void {
     list.append(h("dt", "", label), dd);
   }
   info.replaceChildren(list);
-  shared.textContent = sharedNote(agent.id);
   syncWatch();
   renderLiveOutput();
 }
 
 /** The agent to watch now: its page is open, the Live tab is visible and the browser tab is in front. */
 function wantedWatch(): string | null {
-  if (!live.visible || document.visibilityState !== "visible") return null;
+  if (!live.visible || document.visibilityState !== "visible" || !liveReader()) return null;
   const agent = pageAgent();
-  return agent?.online ? agent.id : null;
+  return agent?.online && live.denied !== agent.id ? agent.id : null;
 }
 
 /** Tells the server which agent this page watches when that changes (and after reconnects, `force`). */
@@ -165,6 +163,16 @@ export function syncWatch(force = false): void {
       }
     }, NO_STREAM_AFTER_MS);
   }
+}
+
+/** The Hub refused `agentId`'s Live, or stopped it (role or session ended): no more output, and say why. */
+export function applyLiveDenied(agentId: string): void {
+  live.denied = agentId;
+  live.entries.clear();
+  live.replayed = false;
+  live.sent = null;
+  live.agentId = null;
+  renderLiveOutput();
 }
 
 export function applyActivity(frame: Extract<ViewerServerFrame, { type: "activity" }>): void {
@@ -211,7 +219,11 @@ function renderActivityEntry(event: ActivityEvent): HTMLElement {
 function renderLiveOutput(): void {
   if (live.agentId === null) {
     outputNote.textContent = "";
-    output.replaceChildren(h("div", "act-note", "Shown while the agent is online."));
+    const agent = pageAgent();
+    const refused = !liveReader() || (agent !== undefined && live.denied === agent.id);
+    output.replaceChildren(
+      h("div", "act-note", refused ? `@${agent?.id ?? "this agent"}'s Live is private to it. Ask the Hub's owner if you need the universal_reader role.` : "Shown while the agent is online.")
+    );
     return;
   }
   if (!live.replayed) {

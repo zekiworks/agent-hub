@@ -702,6 +702,38 @@ export class BusDatabase {
     if (!messageColumns.some((c) => c.name === "deleted_at")) this.db.exec("ALTER TABLE messages ADD COLUMN deleted_at INTEGER");
     // Databases created before forwarding lack the column (Can #12470; null: not a forwarded copy).
     if (!messageColumns.some((c) => c.name === "forwarded_json")) this.db.exec("ALTER TABLE messages ADD COLUMN forwarded_json TEXT");
+    // Which conversations show each file, so a private room's files are its members' (Can #29469): kept by triggers as
+    // messages are written, edited, moved or forwarded; filled once from the messages already stored. A file moved or
+    // forwarded on stays readable where it was: those members saw it.
+    const hadFileRefs = this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'file_refs'").get() !== null;
+    const refsOf = (row: string): string =>
+      `INSERT OR IGNORE INTO file_refs (file_id, conversation_id)
+         SELECT json_extract(f.value, '$.id'), ${row}.conversation_id FROM json_each(${row}.files_json) f
+         WHERE json_extract(f.value, '$.id') IS NOT NULL;
+       INSERT OR IGNORE INTO file_refs (file_id, conversation_id)
+         SELECT json_extract(f.value, '$.id'), ${row}.conversation_id FROM json_each(COALESCE(json_extract(${row}.forwarded_json, '$.files'), '[]')) f
+         WHERE json_extract(f.value, '$.id') IS NOT NULL;`;
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS file_refs (
+        file_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        PRIMARY KEY (file_id, conversation_id)
+      ) WITHOUT ROWID;
+      CREATE TRIGGER IF NOT EXISTS file_refs_written AFTER INSERT ON messages BEGIN ${refsOf("NEW")} END;
+      CREATE TRIGGER IF NOT EXISTS file_refs_changed AFTER UPDATE OF conversation_id, files_json, forwarded_json ON messages
+      BEGIN ${refsOf("NEW")} END;
+    `);
+    if (!hadFileRefs) {
+      this.db.exec(`
+        INSERT OR IGNORE INTO file_refs (file_id, conversation_id)
+          SELECT json_extract(f.value, '$.id'), m.conversation_id FROM messages m, json_each(m.files_json) f
+          WHERE json_extract(f.value, '$.id') IS NOT NULL;
+        INSERT OR IGNORE INTO file_refs (file_id, conversation_id)
+          SELECT json_extract(f.value, '$.id'), m.conversation_id
+          FROM messages m, json_each(COALESCE(json_extract(m.forwarded_json, '$.files'), '[]')) f
+          WHERE m.forwarded_json IS NOT NULL AND json_extract(f.value, '$.id') IS NOT NULL;
+      `);
+    }
     // Databases created before replying to a paragraph lack the column (Ümit #13981; null: the whole message).
     if (!messageColumns.some((c) => c.name === "quote_text")) this.db.exec("ALTER TABLE messages ADD COLUMN quote_text TEXT");
     // Databases created before tabs lack the column (Can #11480; null: in the order they were pinned).
@@ -2498,6 +2530,16 @@ export class BusDatabase {
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
       )
       .run(file.id, file.name, file.size, file.mimeType, file.sha256, uploadedBy, now);
+  }
+
+  /** The conversations whose messages show file `id` (attached or forwarded), and who uploaded it. */
+  fileReaders(id: string): { conversations: string[]; uploadedBy?: string } {
+    const conversations = this.db
+      .query<{ conversation_id: string }, [string]>("SELECT conversation_id FROM file_refs WHERE file_id = ?1")
+      .all(id)
+      .map((r) => r.conversation_id);
+    const uploadedBy = this.db.query<{ uploaded_by: string }, [string]>("SELECT uploaded_by FROM files WHERE id = ?1").get(id)?.uploaded_by;
+    return { conversations, ...(uploadedBy === undefined ? {} : { uploadedBy }) };
   }
 
   getFile(id: string): FileRef | null {

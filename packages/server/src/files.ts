@@ -3,6 +3,7 @@ import { existsSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { FileRef, TranscriptResponse } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
+import { mayRead, type Reader } from "./conversations";
 import { CORS_HEADERS, HttpError, nonEmptyParam } from "./http";
 
 export const MAX_FILE_BYTES = 200 * 1024 * 1024;
@@ -53,7 +54,23 @@ export async function postFile(ctx: BusContext, req: Request, url: URL): Promise
   return { file };
 }
 
-export function getFile(ctx: BusContext, fileId: string): Response {
+/**
+ * Whether `reader` may have file `fileId`: its uploader, or a reader of a conversation whose messages show it, attached
+ * or forwarded there. A private room's files are its members' (Can #29469); before, any signed-in reader who had the
+ * link got the file.
+ */
+export function mayReadFile(ctx: BusContext, fileId: string, reader: Reader): boolean {
+  const { conversations, uploadedBy } = ctx.db.fileReaders(fileId);
+  if (uploadedBy !== undefined && uploadedBy === reader.id) return true;
+  return conversations.some((id) => {
+    const conversation = ctx.db.getConversation(id);
+    return conversation !== null && mayRead(ctx, conversation, reader);
+  });
+}
+
+/** GET /api/files/:id for `reader`; a file they may not have is as unknown as a missing one (404). */
+export function getFile(ctx: BusContext, fileId: string, reader: Reader): Response {
+  if (!mayReadFile(ctx, fileId, reader)) throw new HttpError(404, `Unknown file "${fileId}"`);
   const file = ctx.db.getFile(fileId);
   const blobPath = path.join(ctx.filesDir, fileId);
   if (!file || !existsSync(blobPath)) throw new HttpError(404, `Unknown file "${fileId}"`);
@@ -79,10 +96,12 @@ export async function transcribeFile(
   ctx: BusContext,
   fileId: string,
   sttUrl: string | undefined,
-  /** The person asking: their englishSpeech setting picks who writes English. */
-  asker?: string
+  /** Who asks: only a reader of the file gets its words; a person's englishSpeech setting picks who writes English. */
+  reader: Reader
 ): Promise<TranscriptResponse> {
   if (!sttUrl) throw new HttpError(503, "This Hub has no speech-to-text service (serve --stt-url)");
+  if (!mayReadFile(ctx, fileId, reader)) throw new HttpError(404, `Unknown file "${fileId}"`);
+  const asker = reader.kind === "human" ? reader.id : undefined;
   const file = ctx.db.getFile(fileId);
   const blobPath = path.join(ctx.filesDir, fileId);
   if (!file || !existsSync(blobPath)) throw new HttpError(404, `Unknown file "${fileId}"`);

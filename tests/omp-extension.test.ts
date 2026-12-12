@@ -10,7 +10,7 @@ import messageBus, {
   type MessageBusToolParams,
 } from "../packages/omp-extension/src/index";
 import { hubHome } from "../packages/protocol/src/home";
-import { agentSocketUrl, busFetch, getJson, postJson, startBus, startTaskExtension, type TaskExtension, viewerSocket } from "./helpers";
+import { agentSocketUrl, busFetch, getJson, postJson, startBus, startTaskExtension, type TaskExtension, liveViewerSocket } from "./helpers";
 
 type Injected =
   | { via: "user"; content: string; deliverAs?: string }
@@ -149,7 +149,7 @@ async function rawAgent(folder: string) {
 async function startHub(taskExtension?: string): Promise<void> {
   bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"], ...(taskExtension ? { taskExtension } : {}) });
   process.env.AGENT_HUB_URL = bus.url;
-  viewer = viewerSocket(bus);
+  viewer = liveViewerSocket(bus);
   viewer.addEventListener("message", (e) => {
     const frame = JSON.parse(String(e.data)) as ViewerServerFrame;
     if (frame.type !== "participants") return;
@@ -324,7 +324,7 @@ test("a delivery is reported seen when its text reaches the model, not when it i
   expect((await receiptOf(0)).seenAt).toBeNull();
 
   // The turn ends, the follow-up is dequeued into the next request: seen.
-  const viewer = viewerSocket(bus);
+  const viewer = liveViewerSocket(bus);
   sockets.push(viewer);
   const seenFrame = Promise.withResolvers<{ seenAt: number | null }>();
   viewer.addEventListener("message", (e) => {
@@ -540,7 +540,7 @@ test("live output streams only while someone watches the agent's page: replay fi
   alpha.emit("tool_execution_start", { toolCallId: "t1", toolName: "bash", args: { command: "tail -n 5 app.log" }, intent: "Reading the log" });
   alpha.emit("tool_execution_end", { toolCallId: "t1", result: { content: [{ type: "text", text: "all good" }] } });
 
-  const watcher = viewerSocket(bus);
+  const watcher = liveViewerSocket(bus);
   sockets.push(watcher);
   const frames: Array<Extract<ViewerServerFrame, { type: "activity" }>> = [];
   let waiter: { until: () => boolean; resolve: () => void } | undefined;

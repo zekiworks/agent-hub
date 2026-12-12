@@ -16,7 +16,7 @@ import { tokenId } from "./agent-tokens";
 import { AgentRenamedError } from "./db";
 import { tokenHash, type BusContext } from "./context";
 import { HttpError, json, readJsonObject } from "./http";
-import { sendFrame, type Socket, type SocketData } from "./hub";
+import { redactActivity, sendFrame, type Socket, type SocketData } from "./hub";
 
 const BACKLOG_LIMIT = 100;
 const SETTING_VALUES = ["wake", "quiet"] as const;
@@ -44,6 +44,8 @@ export interface AgentSockets {
   settle(hash: string): void;
   /** `settle` for every token with waiting or connected sockets. */
   settleAll(): void;
+  /** Stops the Live of every viewer no longer allowed it (role taken away, signed out); run every few seconds. */
+  recheckLive(): void;
 }
 
 
@@ -237,7 +239,10 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
       if (!ok) return refuse(ws, 4401, "Sign in (passkey, /auth) or send an approved agent token");
       data.signedIn = true;
       const human = session !== undefined ? ctx.auth.humanOfSession(session) : undefined;
-      if (human !== undefined) data.human = human;
+      if (human !== undefined) {
+        data.human = human;
+        data.session = session;
+      }
       hub.addViewer(ws);
       return;
     }
@@ -249,8 +254,25 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
     if (frame.type !== "watch") return;
     const agentId = typeof frame.agentId === "string" && frame.agentId !== "" ? frame.agentId : undefined;
     const session = typeof frame.session === "number" && Number.isSafeInteger(frame.session) && frame.session > 0 ? frame.session : undefined;
+    if (agentId !== undefined && !mayWatchLive(ws)) {
+      hub.setWatching(ws, undefined);
+      sendFrame(ws, { type: "live-denied", agentId });
+      return;
+    }
     hub.setWatching(ws, agentId, session);
   };
+
+  /**
+   * An agent's Live is private to it (Can #29464): a viewer watches only as a signed-in person holding universal_reader,
+   * whose session is still current. An agent token is no person and holds no role.
+   */
+  const mayWatchLive = (ws: Socket): boolean => {
+    const data = ws.data;
+    if (data.kind !== "viewer" || data.human === undefined) return false;
+    if (data.session !== undefined && ctx.auth.humanOfSession(data.session) !== data.human) return false;
+    return ctx.auth.hasRole(data.human, "universal_reader");
+  };
+  hub.mayReadPrivate = mayWatchLive;
 
   const handleClose = (ws: Socket): void => {
     const data = ws.data;
@@ -291,6 +313,14 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
     settle,
     settleAll() {
       for (const hash of new Set([...hub.pendingTokenHashes(), ...hub.connectedTokenHashes()])) settle(hash);
+    },
+    recheckLive() {
+      for (const ws of hub.liveViewers()) {
+        if (ws.data.kind !== "viewer" || mayWatchLive(ws)) continue;
+        const agentId = ws.data.watching;
+        hub.setWatching(ws, undefined);
+        if (agentId !== undefined) sendFrame(ws, { type: "live-denied", agentId });
+      }
     },
   };
 }
@@ -350,7 +380,7 @@ export async function postSetting(ctx: BusContext, req: Request): Promise<{ part
     ctx.db.setSettings(participant.id, settings);
     ctx.hub.broadcastParticipants();
     if (needsChanged) ctx.hub.needsChanged(participant.id);
-    return { participant: ctx.hub.toParticipant({ ...participant, settings }) };
+    return { participant: redactActivity([ctx.hub.toParticipant({ ...participant, settings })])[0]! };
   }
   if (body.key !== "all") {
     throw new HttpError(400, `Unknown setting "${String(body.key)}". Valid keys: all`);
@@ -365,7 +395,7 @@ export async function postSetting(ctx: BusContext, req: Request): Promise<{ part
   const settings: AgentSettings = { ...participant.settings, all: value };
   ctx.db.setSettings(participant.id, settings);
   ctx.hub.broadcastParticipants();
-  return { participant: ctx.hub.toParticipant({ ...participant, settings }) };
+  return { participant: redactActivity([ctx.hub.toParticipant({ ...participant, settings })])[0]! };
 }
 
 /** POST /api/participants/:id/display-name: a signed-in person's UI label; the stable address never changes. */
@@ -380,5 +410,5 @@ export async function postDisplayName(ctx: BusContext, req: Request, id: string)
   const settings: AgentSettings = value ? { ...rest, displayName: value } : rest;
   ctx.db.setSettings(participant.id, settings);
   ctx.hub.broadcastParticipants();
-  return { participant: ctx.hub.toParticipant({ ...participant, settings }) };
+  return { participant: redactActivity([ctx.hub.toParticipant({ ...participant, settings })])[0]! };
 }

@@ -8,7 +8,7 @@ import { Reopen } from "../packages/codex-plugin/src/reopen";
 import { McpServer, startAdapter, type AdapterOptions } from "../packages/codex-plugin/src/server";
 import { CodexSession, HOOK_TOOL, type HookInput } from "../packages/codex-plugin/src/session";
 import { lastThread } from "../packages/codex-plugin/src/startup";
-import { getJson, postJson, startBus, viewerSocket } from "./helpers";
+import { getJson, postJson, startBus, liveViewerSocket } from "./helpers";
 
 let dataDir = "";
 let bus: BusServerHandle;
@@ -142,7 +142,7 @@ test("by default a viewer receives only the bound Codex chat's visible items, th
     process.env.CODEX_HOME = dataDir;
     session = new CodexSession(folder("alpha"), bus.url);
     await session.waitForStartup();
-    viewer = viewerSocket(bus);
+    viewer = liveViewerSocket(bus);
     const frames: Extract<ViewerServerFrame, { type: "activity" }>[] = [];
     viewer.addEventListener("message", (m) => {
       const f = JSON.parse(String(m.data)) as ViewerServerFrame;

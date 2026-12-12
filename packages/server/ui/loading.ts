@@ -23,6 +23,7 @@ export async function loadState(): Promise<void> {
   state.participants = res.participants;
   state.conversations = new Map(res.conversations.map((c) => [c.id, c]));
   state.bookmarks = res.bookmarks ?? [];
+  state.roles = res.roles ?? [];
   state.ownTasks = res.ownTasks ?? [];
   state.tabs = res.tabs ?? [];
   state.boxes = res.boxes ?? {};

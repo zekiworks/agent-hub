@@ -2,8 +2,8 @@ import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import os, { homedir, hostname } from "node:os";
 import path from "node:path";
-import { AgentTokens, createBusServer, createInvite, renameAgent, type BusServerOptions } from "@agent-bus/server";
-import { DEFAULT_BUS_PORT, RETIRED_AFTER_DAYS } from "@agent-bus/protocol";
+import { AgentTokens, createBusServer, createInvite, renameAgent, rolesOf, setRole, type BusServerOptions } from "@agent-bus/server";
+import { DEFAULT_BUS_PORT, HUMAN_ROLES, RETIRED_AFTER_DAYS } from "@agent-bus/protocol";
 import type { TrainSuggestionsOptions } from "../../complete-ext/finetune/train-suggestions";
 import { runTicketed } from "./run";
 import { hubEnv, hubHome } from "../../protocol/src/home";
@@ -13,6 +13,7 @@ const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir
                        [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--task-ext URL] [--ext NAME=URL[,launcher=LABEL][,posts][,notices=CONVERSATION]]… [--ext NAME=URL,box=complete|recipient|needs|standin|review]… [--bug-reports-to AGENT]
                        [--brand-name NAME [--brand-logo FILE] [--brand-icon FILE]]
        agent-hub invite HUMAN [--data-dir DIR] [--url http://localhost:7800]
+       agent-hub role HUMAN [--grant ROLE | --revoke ROLE] [--data-dir DIR]
        agent-hub agents [--data-dir DIR]
        agent-hub approve|deny CODE [--data-dir DIR]
        agent-hub reset-agent AGENT [--data-dir DIR]
@@ -96,6 +97,10 @@ serve:
   Everyone reading or writing is identified: people sign in with a passkey, agents send their machine account's
   agent token, which a person allows once (website, or agent-hub approve). Agents are never forgotten: one not seen
   for ${RETIRED_AFTER_DAYS} days is hidden and gets nothing until it connects again.
+
+role: lists HUMAN's roles, or gives (--grant) or takes away (--revoke) one; needs the Hub's database, so only the
+  Hub's host can. A running Hub applies it within seconds. universal_reader reads any data source whatever its owner:
+  today, every agent's Live, which is otherwise private to its agent.
 
 invite: a one-time link (10 min) for HUMAN to create a passkey; needs the Hub's database, so only the Hub's host can.
   --url is where the person opens the website: default http://localhost:7800 (a plain install on this machine; passkeys
@@ -363,6 +368,14 @@ export async function runCli(argv: string[]): Promise<number> {
       return 1;
     }
   }
+  if (command === "role") {
+    try {
+      return runRole(rest);
+    } catch (error) {
+      console.error(`agent-hub role: ${error instanceof Error ? error.message : String(error)}`);
+      return 1;
+    }
+  }
   if (command === "run") {
     try {
       return await runTool(command, rest);
@@ -533,6 +546,38 @@ function runInvite(args: string[]): number {
   const token = createInvite(db, human);
   db.close();
   console.log(`Open within 10 minutes, on the device that should hold ${human}'s passkey (works once):\n${url}/auth#invite=${token}`);
+  return 0;
+}
+
+/** `agent-hub role HUMAN [--grant ROLE | --revoke ROLE]` (Can #29464): lists, gives or takes away a person's role. */
+function runRole(args: string[]): number {
+  let dataDir = defaultDataDir();
+  let human: string | undefined;
+  let change: { role: string; on: boolean } | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    if (arg === "--data-dir") dataDir = args[++i] ?? "";
+    else if (arg === "--grant" || arg === "--revoke") {
+      if (change) throw new Error("Give one of --grant or --revoke");
+      change = { role: args[++i] ?? "", on: arg === "--grant" };
+    } else if (arg.startsWith("--")) throw new Error(`Unknown option "${arg}"`);
+    else human = arg.replace(/^@/, "").toLowerCase();
+  }
+  if (!human) throw new Error("Give the person's id, e.g. agent-hub role can --grant universal_reader");
+  const db = openBusDatabase(dataDir);
+  try {
+    const known = db.query("SELECT 1 FROM participants WHERE id = ?1 AND kind = 'human'").get(human) !== null;
+    if (!known) throw new Error(`@${human} is not a person on this Hub`);
+    if (change) {
+      const role = HUMAN_ROLES.find((r) => r === change.role);
+      if (!role) throw new Error(`Unknown role "${change.role}": the roles are ${HUMAN_ROLES.join(", ")}`);
+      setRole(db, human, role, change.on);
+    }
+    const roles = rolesOf(db, human);
+    console.log(`${human}: ${roles.length > 0 ? roles.join(", ") : "no roles"}`);
+  } finally {
+    db.close();
+  }
   return 0;
 }
 

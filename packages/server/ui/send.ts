@@ -10,7 +10,7 @@ import {
   type PostMessageResponse,
 } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
-import { autosize, hideError, holdHours, renderStaged, setReplyTo, showError, unstage, updateComposerState } from "./composer";
+import { autosize, hideError, holdHours, readOnlyHere, renderStaged, setReplyTo, showError, unstage, updateComposerState } from "./composer";
 import { dom, PHONE } from "./dom";
 import { draftThread, readDraft, saveDraft } from "./drafts";
 import { errorText } from "./format";
@@ -110,7 +110,7 @@ export async function postToView(view: View, text: string, fileIds: string[], ch
 
 async function send(): Promise<void> {
   // Read-only while 🎤 writes into it: what is there is not her message yet (voice.ts finishIntoBox; Ümit #22806).
-  if (state.sending || !state.me || dom.input.readOnly) return;
+  if (state.sending || !state.me || dom.input.readOnly || readOnlyHere()) return;
   browsing = undefined;
   const text = dom.input.value;
   if (!text.trim() && state.staged.length === 0) return;

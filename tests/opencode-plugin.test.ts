@@ -8,7 +8,7 @@ import plugin, { type Context } from "../packages/opencode-plugin/src/index";
 import * as installer from "../packages/opencode-plugin/scripts/install";
 import { harness } from "../packages/cli/src/harnesses";
 import type { MessageBusToolParams } from "../packages/client/src/tool";
-import { getJson, postJson, startBus, viewerSocket } from "./helpers";
+import { getJson, postJson, startBus, liveViewerSocket } from "./helpers";
 
 type Hook = (event: never) => void | Promise<void>;
 type Info = Awaited<ReturnType<Context["session"]["get"]>>;
@@ -283,7 +283,7 @@ test("status and live output report tools, text and reasoning without model turn
   server.event("session.reasoning.ended", "s1", { assistantMessageID: "a1", ordinal: 1, text: "Thinking" });
   server.event("session.execution.succeeded", "s1");
   await until(async () => (await active("alpha")).status?.state === "idle");
-  const watcher = viewerSocket(bus);
+  const watcher = liveViewerSocket(bus);
   sockets.push(watcher);
   const frames: Array<Extract<ViewerServerFrame, { type: "activity" }>> = [];
   watcher.addEventListener("message", (event) => {

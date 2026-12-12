@@ -9,7 +9,7 @@ import messageBus, {
   type MessageBusContext,
   type MessageBusToolParams,
 } from "../packages/pi-extension/src/index";
-import { agentSocketUrl, getJson, postJson, startBus, viewerSocket } from "./helpers";
+import { agentSocketUrl, getJson, postJson, startBus, liveViewerSocket } from "./helpers";
 
 interface Injected {
   content: string;
@@ -144,7 +144,7 @@ beforeEach(async () => {
   bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"] });
   process.env.AGENT_HUB_URL = bus.url;
   process.env.AGENT_HUB_JOIN_FROM_TMP = "1"; // fake projects live under the temp dir
-  viewer = viewerSocket(bus);
+  viewer = liveViewerSocket(bus);
   viewer.addEventListener("message", (e) => {
     const frame = JSON.parse(String(e.data)) as ViewerServerFrame;
     if (frame.type !== "participants") return;
@@ -251,7 +251,7 @@ test("live output shows bus deliveries (custom messages) and model text while wa
   alpha.emit("message_start", { message: { role: "custom", customType: "other", content: "not ours", timestamp: 2 } });
   alpha.emit("message_end", { message: { role: "assistant", content: [{ type: "text", text: "hello" }], timestamp: 3 } });
 
-  const watcher = viewerSocket(bus);
+  const watcher = liveViewerSocket(bus);
   sockets.push(watcher);
   const replay = Promise.withResolvers<Extract<ViewerServerFrame, { type: "activity" }>>();
   watcher.addEventListener("message", (e) => {

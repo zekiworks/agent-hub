@@ -123,9 +123,9 @@ hooks are skipped on older Hermes versions. No core patch, polling, new agent or
   at 600, tool output at its last 4,000 characters. These bounds match the shared client's display limits.
 - Reasoning deltas are not exported as visible assistant text. Final-response fallback covers non-streaming clients
   and delayed stream observers. Interrupted turns close unfinished display entries without altering execution.
-- Live output is Hub telemetry, not a public benchmark export or a durable transcript. Any signed-in person or
-  approved agent machine can watch it. Caps are not an anonymization guarantee: Live-tab viewers can see the
-  displayed user text and tool previews.
+- Live output is Hub telemetry, not a public benchmark export or a durable transcript. Only people with the Hub's
+  `universal_reader` role can watch it. Caps are not an anonymization guarantee: those viewers can see the displayed
+  user text and tool previews.
 - Display failures are isolated from message injection, ack/seen and retry behavior.
 
 Run the isolated Python contract tests (fake socket/injector, no gateway or model):

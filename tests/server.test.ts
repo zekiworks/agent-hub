@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isJsonObject, mentionedIds, slugFromTitle, SYSTEM_AGENT_ID, titledLabel } from "@agent-bus/protocol";
+import { setRole } from "../packages/server/src/auth";
 import { BusDatabase } from "../packages/server/src/db";
 import type {
   AgentServerFrame,
@@ -181,6 +182,18 @@ async function connectViewer(): Promise<Client> {
   const viewer = await Client.connect(wsUrl("/ws/viewer"), identity(bus, "carol"));
   clients.push(viewer);
   return viewer;
+}
+
+/** Gives `human` universal_reader, or takes it away, as `agent-hub role` does: straight in the Hub's database. */
+function setReader(human: string, on: boolean): void {
+  const raw = new Database(path.join(dataDir, "message-bus.sqlite"));
+  setRole(raw, human, "universal_reader", on);
+  raw.close();
+}
+
+/** Waits (up to 3 s) until `ready` holds. */
+async function waitFor(ready: () => Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 60 && !(await ready()); i++) await Bun.sleep(50);
 }
 
 /** The conversation a /api/conversations/:id/… answer carries (400 etc. throw with the bus's error). */
@@ -385,6 +398,7 @@ describe("sessions and harnesses", () => {
   test("a viewer gets the live output of the most recently active session, or the one it names", async () => {
     const one = await session("/tmp/x/alpha", "k1");
     const two = await session("/tmp/x/alpha", "k2");
+    setReader("carol", true);
     const viewer = await connectViewer();
     await viewer.take("participants");
     viewer.send({ type: "watch", agentId: "alpha" });
@@ -401,6 +415,90 @@ describe("sessions and harnesses", () => {
     two.client.send(entry("two again"));
     const named = await viewer.take("activity");
     expect(named.events.map((e) => (e.kind === "user" ? e.text : ""))).toEqual(["one again"]);
+  });
+
+  test("an agent's Live is private: refused without universal_reader, streamed with it, stopped when it is taken away (Can #29464)", async () => {
+    const alpha = await joinPath("/tmp/x/alpha");
+    const viewer = await connectViewer();
+    await viewer.take("participants");
+    viewer.send({ type: "watch", agentId: alpha.id });
+    expect(await viewer.take("live-denied")).toEqual({ type: "live-denied", agentId: alpha.id });
+    // An approved agent machine is no person and holds no role.
+    const machine = await Client.connect(wsUrl("/ws/viewer"), identity(bus));
+    clients.push(machine);
+    machine.send({ type: "watch", agentId: alpha.id });
+    expect((await machine.take("live-denied")).agentId).toBe(alpha.id);
+    expect(alpha.client.queued("watch")).toBe(0);
+
+    setReader("carol", true);
+    viewer.send({ type: "watch", agentId: alpha.id });
+    expect((await alpha.client.take("watch")).on).toBe(true);
+    alpha.client.send({ type: "activity", events: [{ id: "a1", at: Date.now(), kind: "user", text: "carol's private notes" }] });
+    expect((await viewer.take("activity")).events).toHaveLength(1);
+
+    // Taken away while it streams: the Hub stops it within its 2 s check and tells the agent nobody watches.
+    setReader("carol", false);
+    expect((await viewer.take("live-denied")).agentId).toBe(alpha.id);
+    expect((await alpha.client.take("watch")).on).toBe(false);
+    alpha.client.send({ type: "activity", events: [{ id: "a2", at: Date.now(), kind: "user", text: "more" }] });
+    await Bun.sleep(200);
+    expect(viewer.queued("activity")).toBe(0);
+  });
+
+  test("an agent's \"doing\" line reaches only universal_reader (Can #29471)", async () => {
+    const alpha = await joinPath("/tmp/x/alpha");
+    alpha.client.send({ type: "status", status: { state: "busy", since: Date.now(), tool: "bash", activity: "Reading uma's notes" } });
+    const status = async () => (await state("carol")).participants.find((p) => p.id === alpha.id)?.status;
+    await waitFor(async () => (await status())?.state === "busy");
+    expect(await status()).toMatchObject({ state: "busy", tool: "bash" });
+    expect((await status())?.activity).toBeUndefined();
+    setReader("carol", true);
+    expect((await status())?.activity).toBe("Reading uma's notes");
+    expect((await state("carol")).roles).toEqual(["universal_reader"]);
+    expect((await state("uma")).roles).toEqual([]);
+  });
+});
+
+describe("private data and universal_reader (Can #29469, #29473)", () => {
+  async function upload(from: string, name: string): Promise<string> {
+    const res = await busFetch(bus, `/api/files?from=${from}&name=${name}`, { method: "POST", body: "secret text" }, from);
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { file: { id: string } }).file.id;
+  }
+  const fileStatus = async (id: string, as: string) => (await busFetch(bus, `/api/files/${id}`, {}, as)).status;
+
+  test("a group's files and messages are its members'; universal_reader reads them and writes nothing there", async () => {
+    const alpha = await joinPath("/tmp/x/alpha");
+    const id = await upload("uma", "plan.txt");
+    // Uploaded, not attached yet: only the uploader has it.
+    expect(await fileStatus(id, "uma")).toBe(200);
+    expect(await fileStatus(id, "carol")).toBe(404);
+    const group = await send({ from: "uma", to: `@{uma,${alpha.id}}`, text: "the plan", fileIds: [id] });
+    expect(await fileStatus(id, "carol")).toBe(404);
+    const messages = async () => (await busFetch(bus, `/api/conversations/${group.conversation.id}/messages`, {}, "carol")).status;
+    expect(await messages()).toBe(404);
+
+    setReader("carol", true);
+    expect(await fileStatus(id, "carol")).toBe(200);
+    expect(await messages()).toBe(200);
+    expect((await state("carol")).conversations.some((c) => c.id === group.conversation.id)).toBe(true);
+    const write = await post({ from: "carol", conversationId: group.conversation.id, text: "reading only" });
+    expect(write.status).toBe(404);
+    setReader("carol", false);
+
+    // Forwarded on, a file is shared with the new conversation's members too.
+    const fwd = await postJson(bus, `/api/messages/${group.message.seq}/forward`, { from: "uma", to: "@carol" });
+    expect(fwd.status).toBe(200);
+    expect(await fileStatus(id, "carol")).toBe(200);
+  });
+
+  test("a DM between a person and an agent is theirs: another person reads it only with universal_reader", async () => {
+    const alpha = await joinPath("/tmp/x/alpha");
+    const dm = await send({ from: "uma", to: `@${alpha.id}`, text: "between us" });
+    const status = async () => (await busFetch(bus, `/api/conversations/${dm.conversation.id}/messages`, {}, "carol")).status;
+    expect(await status()).toBe(404);
+    setReader("carol", true);
+    expect(await status()).toBe(200);
   });
 });
 
@@ -1556,7 +1654,9 @@ describe("http", () => {
     expect(file.mimeType).toBe("application/x-test");
     expect(file.name).toBe("report ü.bin");
 
-    const download = await busFetch(bus, `/api/files/${file.id}`);
+    // Not attached anywhere yet: its uploader has it, an agent machine does not (Can #29469).
+    expect((await busFetch(bus, `/api/files/${file.id}`)).status).toBe(404);
+    const download = await busFetch(bus, `/api/files/${file.id}`, {}, "carol");
     expect(download.headers.get("content-type")).toBe("application/x-test");
     expect(download.headers.get("content-disposition")).toBe(
       `attachment; filename*=UTF-8''${encodeURIComponent("report ü.bin")}`
@@ -1567,6 +1667,8 @@ describe("http", () => {
     expect(sent.message.files).toEqual([file]);
     const frame = await alpha.client.take("deliver");
     expect(frame.message.files).toEqual([file]);
+    // Attached in alpha's DM: alpha's machine gets it now.
+    expect(new Uint8Array(await (await busFetch(bus, `/api/files/${file.id}`)).arrayBuffer())).toEqual(bytes);
 
     expect((await post({ from: "carol", to: "@alpha", text: "x", fileIds: ["f_missing"] })).status).toBe(400);
     expect((await busFetch(bus, "/api/files/f_missing")).status).toBe(404);

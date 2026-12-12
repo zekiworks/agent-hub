@@ -12,7 +12,7 @@ import { errorText } from "./format";
 import "./group";
 import { hooks } from "./hooks";
 import { setIcon } from "./icons";
-import { applyActivity, syncWatch } from "./live";
+import { applyActivity, applyLiveDenied, syncWatch } from "./live";
 import { knownUntil, loadEarlierUntil, loadMessages, loadState, missedBanners, receive } from "./loading";
 import { loadAgentRequests } from "./machines";
 import { closeMention, refreshMention } from "./mentions";
@@ -329,6 +329,9 @@ function handleFrame(frame: ViewerServerFrame): void {
       break;
     case "activity":
       applyActivity(frame);
+      break;
+    case "live-denied":
+      applyLiveDenied(frame.agentId);
       break;
     case "agent-tokens":
       void loadAgentRequests();

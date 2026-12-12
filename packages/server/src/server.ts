@@ -13,14 +13,14 @@ import {
 } from "@agent-bus/protocol";
 import { AgentTokens } from "./agent-tokens";
 import { handleAgentTokens, postDisplayName, postSetting, socketHandlers } from "./agents";
-import { HumanAuth } from "./auth";
+import { HumanAuth, rolesOf } from "./auth";
 import { handleAuth } from "./auth-routes";
 import { BusContext, tokenHash } from "./context";
 import { canSee, handleConversationRoute, mayRead, type Reader } from "./conversations";
 import { BusDatabase } from "./db";
 import { getFile, MAX_FILE_BYTES, postFile, transcribeAudio, transcribeFile } from "./files";
 import { CORS_HEADERS, errorResponse, HttpError, json, nonEmptyParam, readJsonObject } from "./http";
-import type { SocketData } from "./hub";
+import { redactActivity, type SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
 import { changeMessage, forwardMessage, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, ownThread, postBookmark, postHighlight, postMessage, postOwnTask, postReaction, postTabs, titleThread } from "./messages";
@@ -251,7 +251,11 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const website = new Website(options.brand);
   const sockets = socketHandlers(ctx);
   // Decisions made on the host (`agent-bus approve`, `deny`) reach the waiting and connected agents within seconds.
-  const settleTimer = setInterval(() => sockets.settleAll(), 2000);
+  // Roles given or taken on the host (`agent-hub role`) and sign-outs reach Live viewers within the same seconds.
+  const settleTimer = setInterval(() => {
+    sockets.settleAll();
+    sockets.recheckLive();
+  }, 2000);
   // Messages held for offline agents expire: their writers and the website are told within EXPIRY_CHECK_MS.
   let expiryCheckedAt = Date.now();
   const expiryTimer = setInterval(() => {
@@ -282,11 +286,17 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     // File links on the website carry a key instead of the session header (an <img> cannot send one).
     const fileMatch = /^\/api\/files\/([^/]+)$/.exec(pathname);
     const fileKey = url.searchParams.get("k");
-    if (method === "GET" && fileMatch?.[1] && fileKey && auth.checkFileKey(fileKey)) return getFile(ctx, decodeURIComponent(fileMatch[1]));
+    const keyHuman = method === "GET" && fileMatch?.[1] && fileKey ? auth.humanOfFileKey(fileKey) : undefined;
+    if (keyHuman !== undefined) {
+      const universal = auth.hasRole(keyHuman, "universal_reader");
+      return getFile(ctx, decodeURIComponent(fileMatch![1]!), { id: keyHuman, kind: "human", ...(universal ? { universal } : {}) });
+    }
     const reader = ctx.requireReader(req);
     // People read as themselves; an agent token reads what agents may (see canRead), or as one of its agents (`as`).
     let viewer: Reader =
-      reader.kind === "human" ? { id: reader.id, kind: "human" } : { id: "", kind: "agent", all: true, tokenHash: reader.tokenHash };
+      reader.kind === "human"
+        ? { id: reader.id, kind: "human", ...(auth.hasRole(reader.id, "universal_reader") ? { universal: true } : {}) }
+        : { id: "", kind: "agent", all: true, tokenHash: reader.tokenHash };
     const as = url.searchParams.get("as");
     if (reader.kind === "agent" && as) {
       const agent = ctx.hub.knownParticipant(as.trim().toLowerCase());
@@ -303,7 +313,10 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         // there: pins are for those who read it (Can #11054: everyone's Pinned list is built from this).
         .map((c) => (mayRead(ctx, c, viewer) ? c : { ...c, preview: true as const, pinnedMessages: undefined }));
       const state: StateResponse = {
-        participants: ctx.hub.listParticipants(),
+        // Agents' "doing" lines: for agents (they get them on their own sockets too), and among people only for
+        // universal_reader (Can #29471), as on the viewer socket (hub.ts, redactActivity).
+        participants:
+          viewer.kind === "agent" || viewer.universal === true ? ctx.hub.listParticipants() : redactActivity(ctx.hub.listParticipants()),
         conversations,
         humans,
         ...(options.extensions && Object.keys(options.extensions).length > 0 ? { extensions: Object.keys(options.extensions) } : {}),
@@ -315,7 +328,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         ...(extensions ? { commands: await extensions.commands().catch(() => []) } : {}),
         uiVersion: website.version(),
         // A person's own bookmarks (Can #11065), tasks (Can #12197) and tabs (Can #11480): theirs alone, in their own state.
-        ...(viewer.kind === "human" ? { bookmarks: db.bookmarksOf(viewer.id), ownTasks: db.ownTasksOf(viewer.id), tabs: db.tabsOf(viewer.id) } : {}),
+        ...(viewer.kind === "human"
+          ? { bookmarks: db.bookmarksOf(viewer.id), ownTasks: db.ownTasksOf(viewer.id), tabs: db.tabsOf(viewer.id), roles: rolesOf(db.db, viewer.id) }
+          : {}),
       };
       return json(state);
     }
@@ -434,9 +449,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     const handoffMatch = /^\/api\/messages\/(\d+)\/handoff$/.exec(pathname);
     if (method === "POST" && handoffMatch?.[1]) return json(await handOffMessage(ctx, req, Number(handoffMatch[1])));
     if (method === "POST" && pathname === "/api/files") return json(await postFile(ctx, req, url));
-    if (method === "GET" && fileMatch?.[1]) return getFile(ctx, decodeURIComponent(fileMatch[1]));
+    if (method === "GET" && fileMatch?.[1]) return getFile(ctx, decodeURIComponent(fileMatch[1]), viewer);
     const transcriptMatch = /^\/api\/files\/([^/]+)\/transcript$/.exec(pathname);
-    if (method === "POST" && transcriptMatch?.[1]) return json(await transcribeFile(ctx, decodeURIComponent(transcriptMatch[1]), options.sttUrl, viewer.kind === "human" ? viewer.id : undefined));
+    if (method === "POST" && transcriptMatch?.[1]) return json(await transcribeFile(ctx, decodeURIComponent(transcriptMatch[1]), options.sttUrl, viewer));
     if (method === "POST" && pathname === "/api/transcribe") {
       if (viewer.kind !== "human") throw new HttpError(403, "Only a signed-in person's box is written from speech");
       return json(await transcribeAudio(ctx, req, url, options.sttUrl, viewer.id));
@@ -542,7 +557,12 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         if (pathname === "/ws/viewer") {
           // Scripts may sign in with headers here; browsers cannot, and send an `auth` frame first.
           const reader = ctx.readerOf(req);
-          const viewer: SocketData = { kind: "viewer", signedIn: reader !== undefined, ...(reader?.kind === "human" ? { human: reader.id } : {}) };
+          const bearer = /^Bearer (\S+)$/.exec(req.headers.get("authorization") ?? "")?.[1];
+          const viewer: SocketData = {
+            kind: "viewer",
+            signedIn: reader !== undefined,
+            ...(reader?.kind === "human" ? { human: reader.id, ...(bearer ? { session: bearer } : {}) } : {}),
+          };
           if (srv.upgrade(req, { data: viewer })) return undefined;
           return json({ error: "Expected a WebSocket upgrade" }, 400);
         }
