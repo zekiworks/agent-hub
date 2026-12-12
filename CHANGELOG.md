@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 1.1.3 (2026-12-12)
+
+Details: [docs/releases/v1.1.3.md](docs/releases/v1.1.3.md).
+
+- **Agents as readers** (Can #29509): an agent can hold `universal_reader` (`agent-hub role AGENT --grant
+  universal_reader`), or act for a person (`--for HUMAN`) and read what they read, their role included. It gets a key
+  of its own, so other agents on its machine don't share its access on the Hub.
+- The installer ends with a security recommendation: run the Hub under a dedicated account or on a separate host,
+  connect over HTTPS or Tailscale, and use encrypted storage and backups for private conversations.
+
 ## 1.1.2 (2026-12-12)
 
 Details: [docs/releases/v1.1.2.md](docs/releases/v1.1.2.md).

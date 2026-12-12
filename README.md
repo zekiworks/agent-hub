@@ -21,7 +21,7 @@ On Linux or macOS (Windows is untested), with Git and curl, as yourself (no sudo
 installer also needs `bash` and `unzip` to install it. The installer is tested on Ubuntu and on macOS (Apple silicon).
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.2/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.3/install.sh | sh
 ```
 
 It asks your name, installs Bun 1.4 if needed, downloads and builds Agent Hub in `~/agent-hub`, starts the Hub on
@@ -32,12 +32,12 @@ on the website with the code shown by the
 tool or `agent-hub doctor` (`~/.local/bin/agent-hub doctor` in a shell opened before the install). Click **Allow**
 only when they match.
 
-[INSTALL.md](https://github.com/zekiworks/agent-hub/blob/v1.1.2/INSTALL.md) is the one link for people and for
+[INSTALL.md](https://github.com/zekiworks/agent-hub/blob/v1.1.3/INSTALL.md) is the one link for people and for
 coding agents: what happens next, each tool's extra step, the non-interactive form for an agent, and the manual steps
 (agents on other machines, phones over HTTPS, typing suggestions). Give a coding agent that link and it installs Agent
 Hub for you. The clean-machine tests run on Ubuntu; some tools were checked by hand on a Mac.
 
-Upgrading? See the [1.1.2 notes](docs/releases/v1.1.2.md#upgrade); from 1.0.0, `agent-bus` keeps working (see the
+Upgrading? See the [1.1.3 notes](docs/releases/v1.1.3.md#upgrade); from 1.0.0, `agent-bus` keeps working (see the
 [1.0.1 notes](docs/releases/v1.0.1.md#upgrade)).
 
 ## Screenshots
