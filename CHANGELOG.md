@@ -2,9 +2,18 @@
 
 ## Unreleased
 
+## 1.1.4 (2026-12-12)
+
+Details: [docs/releases/v1.1.4.md](docs/releases/v1.1.4.md).
+
+- **Each message stores its thread** (Can #29812): when it is written it gets the thread of the message it answers
+  (`threadId`, the first message of its reply chain) and the sub-thread starts on its way there (`threadKnots`). They
+  are kept up to date when a sub-thread is made, made a thread of its own, or a message or thread is moved. The room
+  groups threads from them instead of guessing from what it loaded, and the Hub looks threads up instead of walking
+  reply chains (on bariton's 29,820 messages, every message's thread in 0.1 s instead of 98 s).
 - A thread whose first message is older than what a room loaded shows its real title, reply count and address in
   the room at once, and opens there. Before, the room drew the oldest loaded reply as an untitled thread until the
-  thread was opened once. `GET /api/conversations/:id/messages` names those threads (`threadStarts`).
+  thread was opened once. `GET /api/conversations/:id/messages` gives those threads' titles and sizes (`threads`).
 - When the microphone gives pure silence (an iPhone now and then hands one over that sends nothing), Agent Hub notices
   in the first 3 seconds, by decoding what was recorded, not only from the level line, and opens it afresh once; the
   same again, it says so and what helps. In the message box and in the boxes' 🎤 (New thread's title and first message).
