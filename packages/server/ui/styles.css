@@ -2362,6 +2362,17 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
+/* Who can watch Live (live.ts; Ümit #29450): a plain line above the output, not a warning to dismiss. */
+.live-shared {
+  margin: 10px 0 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--warning);
+  border-radius: 4px;
+  background: var(--hover);
+  font-size: 13px;
+  color: var(--text);
+}
+
 .agent-output-head {
   display: flex;
   align-items: center;

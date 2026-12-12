@@ -39,7 +39,7 @@ function offlineRecipients(): { held: string[]; retired: string[] } {
 export function holdHours(): number | undefined {
   if (dom.holdBar.hidden) return undefined;
   const hours = Number(dom.holdSelect.value);
-  return hours === 1 ? undefined : hours;
+  return hours === 24 ? undefined : hours;
 }
 
 export function updateComposerState(): void {

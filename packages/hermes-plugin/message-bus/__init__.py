@@ -171,7 +171,7 @@ SCHEMA = {
                     "description": "tasks: \"mine\" (default: assigned to you) or \"assigned\" (written by you)"},
             "hold_hours": {"type": "number",
                            "description": "reply/write: how long the Hub keeps it for recipients that are offline, in hours "
-                                          "(default 1, at most 168); after that it expires for them"},
+                                          "(default 24, at most 168); after that it expires for them"},
             "base": {"type": "integer", "description": "checklist: the version you read (0 when there is no list yet); required with `ops`, `tick` or `untick`"},
             "ops": {"type": "array", "description": "checklist: changes applied together on version `base`, all or none",
                     "items": {"type": "object", "required": ["op"], "properties": {

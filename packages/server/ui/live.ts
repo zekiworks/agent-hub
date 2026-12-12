@@ -12,14 +12,16 @@ import { mentionNodes } from "./text";
 /** If the agent sends no replay within this long, its session predates live output. */
 const NO_STREAM_AFTER_MS = 3000;
 
-/** The extension's own elements: the status list, then the live output under a small head. */
+/** The extension's own elements: the status list, who can watch, then the live output under a small head. */
 const info = h("div", "live-info");
+/** Live is not private (docs/operations.md#access-defaults); said where it opens, most plainly from a DM (Ümit #29450). */
+const shared = h("p", "live-shared");
 const outputNote = h("span", "agent-output-note");
 const outputHead = h("div", "agent-output-head");
 outputHead.append(h("span", "", "Live output"), outputNote);
 const output = h("div", "agent-output");
 const root = h("div", "live-pane pane-pad");
-root.append(info, outputHead, output);
+root.append(info, shared, outputHead, output);
 
 const live = {
   /** The Live tab is visible (pane open on it). */
@@ -80,6 +82,14 @@ function pageAgent() {
   return agentOf(paneView());
 }
 
+/** Who can watch `agentId`'s Live: everyone on this Hub, which matters most when the work starts in a private DM. */
+function sharedNote(agentId: string): string {
+  const fromDm = state.view.kind === "conversation" && directAgentOf(state.view) === agentId;
+  return fromDm
+    ? "Live is shared: what you ask in this DM, and the agent's work on it, shows here to everyone signed in to this Hub and to approved agent machines."
+    : "Live is shared: everyone signed in to this Hub, and approved agent machines, can watch it, including work started in a private DM.";
+}
+
 /** Draws the status of the agent whose page is open (called on every sidebar redraw: status changes live). */
 export function renderLive(): void {
   const agent = pageAgent();
@@ -119,6 +129,7 @@ export function renderLive(): void {
     list.append(h("dt", "", label), dd);
   }
   info.replaceChildren(list);
+  shared.textContent = sharedNote(agent.id);
   syncWatch();
   renderLiveOutput();
 }

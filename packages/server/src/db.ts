@@ -536,12 +536,17 @@ function toParticipant(row: ParticipantRow): ParticipantRecord {
   };
 }
 
-/** How long a message is held for offline recipients unless its writer chose otherwise. */
-export const DEFAULT_HOLD_MS = 3600_000;
+/**
+ * How long a message is held for offline recipients unless its writer chose otherwise: a day, so a reply to an agent
+ * whose laptop is shut overnight still reaches it in the morning (Ümit #28994, #29450; until 1.1.1 an hour).
+ */
+export const DEFAULT_HOLD_MS = 24 * 3600_000;
+/** Messages saved before holding (no expires_at) keep the hour they had: the new default is never applied backwards. */
+const LEGACY_HOLD_MS = 3600_000;
 
 /** Until when `row` is held for offline recipients (messages from before holding: an hour after they were written). */
 function expiresAt(row: MessageRow): number {
-  return row.expires_at ?? row.created_at + DEFAULT_HOLD_MS;
+  return row.expires_at ?? row.created_at + LEGACY_HOLD_MS;
 }
 
 /** The quote of a reply to a part of a message (a paragraph; Ümit #13981): that part, not the message's beginning. */
@@ -2372,7 +2377,7 @@ export class BusDatabase {
           .query<MessageRow, [string, number, number, number]>(
             `SELECT m.* FROM messages m JOIN receipts r ON r.seq = m.seq AND r.recipient = ?1
              WHERE m.seq > ?2 AND r.seen_at IS NULL
-               AND (r.delivered_at IS NOT NULL OR r.expired_at IS NULL AND COALESCE(m.expires_at, m.created_at + ${DEFAULT_HOLD_MS}) > ?4)
+               AND (r.delivered_at IS NOT NULL OR r.expired_at IS NULL AND COALESCE(m.expires_at, m.created_at + ${LEGACY_HOLD_MS}) > ?4)
              ORDER BY m.seq ASC LIMIT ?3`
           )
           .all(agentId, sinceSeq, limit, Date.now())
@@ -2442,7 +2447,7 @@ export class BusDatabase {
         `SELECT * FROM messages
          WHERE from_id != ?2 AND deleted_at IS NULL AND seq > ?6 AND (
            seq IN (SELECT seq FROM receipts WHERE recipient = ?2 AND delivered_at IS NULL AND expired_at IS NULL)
-           AND COALESCE(expires_at, created_at + ${DEFAULT_HOLD_MS}) > ?5
+           AND COALESCE(expires_at, created_at + ${LEGACY_HOLD_MS}) > ?5
            OR (seq > ?1
              AND NOT EXISTS (SELECT 1 FROM receipts r WHERE r.seq = messages.seq)
              AND (conversation_id = ?3 OR conversation_id IN (
@@ -2458,8 +2463,8 @@ export class BusDatabase {
     return this.db
       .query<{ seq: number; conversation_id: string; from_id: string; recipient: string }, [number, number]>(
         `SELECT m.seq, m.conversation_id, m.from_id, r.recipient FROM receipts r JOIN messages m ON m.seq = r.seq
-         WHERE r.delivered_at IS NULL AND r.expired_at IS NULL AND COALESCE(m.expires_at, m.created_at + ${DEFAULT_HOLD_MS}) > ?1
-           AND COALESCE(m.expires_at, m.created_at + ${DEFAULT_HOLD_MS}) <= ?2`
+         WHERE r.delivered_at IS NULL AND r.expired_at IS NULL AND COALESCE(m.expires_at, m.created_at + ${LEGACY_HOLD_MS}) > ?1
+           AND COALESCE(m.expires_at, m.created_at + ${LEGACY_HOLD_MS}) <= ?2`
       )
       .all(after, upTo)
       .map((r) => ({ seq: r.seq, conversationId: r.conversation_id, from: r.from_id, to: r.recipient }));
@@ -2476,7 +2481,7 @@ export class BusDatabase {
         .query<{ seq: number; conversation_id: string; from_id: string }, [string, number]>(
           `SELECT m.seq, m.conversation_id, m.from_id FROM receipts r JOIN messages m ON m.seq = r.seq
            WHERE r.recipient = ?1 AND r.delivered_at IS NULL AND r.expired_at IS NULL
-             AND COALESCE(m.expires_at, m.created_at + ${DEFAULT_HOLD_MS}) > ?2`
+             AND COALESCE(m.expires_at, m.created_at + ${LEGACY_HOLD_MS}) > ?2`
         )
         .all(agentId, now);
       const expire = this.db.query("UPDATE receipts SET expired_at = ?3 WHERE seq = ?1 AND recipient = ?2");

@@ -1441,21 +1441,23 @@ describe("backlog", () => {
     expect((await alpha.client.take("deliver")).message.id).toBe(unacked.message.id);
     await leave(alpha.client);
 
-    // While it is offline, messages for it are accepted and held (an hour unless the writer chose otherwise).
+    // While it is offline, messages for it are accepted and held: a day unless the writer chose otherwise (Ümit #29450).
     const whileAway = await send({ from: "uma", to: "@all", text: "while away" });
     expect(whileAway.message.receipts.map((r) => r.to)).toEqual(["alpha", "beta"]);
     const dm = await send({ from: "beta", to: "@alpha", text: "dm while away" });
     expect(dm.message.receipts).toEqual([{ to: "alpha", deliveredAt: null, seenAt: null }]);
-    expect(dm.message.expiresAt - dm.message.createdAt).toBe(3600_000);
+    expect(dm.message.expiresAt - dm.message.createdAt).toBe(24 * 3600_000);
+    const hour = await send({ from: "beta", to: "@alpha", text: "an hour is enough", holdHours: 1 });
+    expect(hour.message.expiresAt - hour.message.createdAt).toBe(3600_000);
 
     const back = await joinPath("/tmp/x/alpha");
     const handed: string[] = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       const frame = await back.client.take("deliver");
       expect(frame.held).toBe(true);
       handed.push(frame.message.text);
     }
-    expect(handed).toEqual(["not acked", "while away", "dm while away"]);
+    expect(handed).toEqual(["not acked", "while away", "dm while away", "an hour is enough"]);
     const sentinel = await send({ from: "carol", to: "@all", text: "live again" });
     const live = await back.client.take("deliver");
     expect(live.message.id).toBe(sentinel.message.id);
@@ -1482,6 +1484,28 @@ describe("backlog", () => {
     const sentinel = await send({ from: "carol", to: "@alpha", text: "fresh" });
     expect((await back.client.take("deliver")).message.id).toBe(sentinel.message.id);
   }, 15_000); // the bus checks for expired messages every 5 s (EXPIRY_CHECK_MS): longer than Bun's 5 s default
+
+  test("messages saved before holding keep their hour: the one-day default is not applied backwards (Codex #29453)", async () => {
+    const alpha = await joinPath("/tmp/x/alpha");
+    await send({ from: "alpha", to: "@carol", text: "taking part" });
+    await leave(alpha.client);
+    const stale = await send({ from: "carol", to: "@alpha", text: "written two hours ago" });
+    const recent = await send({ from: "carol", to: "@alpha", text: "written half an hour ago" });
+    await bus.stop();
+    // As a Hub from before holding stored them: no expires_at.
+    const raw = new Database(path.join(dataDir, "message-bus.sqlite"));
+    const age = raw.query("UPDATE messages SET expires_at = NULL, created_at = ?2 WHERE seq = ?1");
+    age.run(stale.message.seq, Date.now() - 2 * 3600_000);
+    age.run(recent.message.seq, Date.now() - 30 * 60_000);
+    raw.close();
+    bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"] });
+    const back = await joinPath("/tmp/x/alpha");
+    const first = await back.client.take("deliver");
+    expect(first.message.text).toBe("written half an hour ago");
+    expect(first.held).toBe(true);
+    const sentinel = await send({ from: "carol", to: "@alpha", text: "fresh" });
+    expect((await back.client.take("deliver")).message.id).toBe(sentinel.message.id);
+  });
 
   test("a brand-new agent gets no history", async () => {
     await joinPath("/tmp/x/beta");

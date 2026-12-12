@@ -36,7 +36,7 @@ import { systemCommand } from "./reminders";
 const MAX_TEXT_LENGTH = 100_000;
 /** The longest a writer may have a message held for offline recipients. */
 const MAX_HOLD_HOURS = 168;
-/** @resources notices wait longer: a holder offline for an hour still needs to hear that its hold expired. */
+/** @resources notices are held a day: a holder offline for hours still needs to hear that its hold expired. */
 const NOTICE_HOLD_MS = 24 * 3600_000;
 
 const SYSTEM_SOURCES = new Set<string>(SYSTEM_SOURCE_AGENT_IDS);
@@ -185,7 +185,7 @@ function conversationFor(ctx: BusContext, writer: ParticipantRecord, parsed: Ret
 
 /**
  * POST /api/messages {from, to | conversationId | replyToSeq, text, fileIds?, toSession?, holdHours?}. Agents that
- * are offline get it when they come back, within `holdHours` (default 1); after that it expires for them.
+ * are offline get it when they come back, within `holdHours` (default 24); after that it expires for them.
  */
 export async function postMessage(ctx: BusContext, req: Request): Promise<PostMessageResponse> {
   return writeMessage(ctx, req, await readJsonObject(req));

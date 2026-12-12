@@ -1112,7 +1112,7 @@ export interface PostMessageRequest {
   fileIds?: string[];
   /** For a conversation with one agent: the session of that agent to reach (else its most recently active one). */
   toSession?: number;
-  /** How long to hold it for recipients that are offline, in hours (default 1, at most 168). */
+  /** How long to hold it for recipients that are offline, in hours (default 24, at most 168). */
   holdHours?: number;
   /**
    * Legacy agent task creation. The bus maps it through the task extension; new extension-native tools use a command

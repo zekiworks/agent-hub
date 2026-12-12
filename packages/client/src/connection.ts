@@ -274,7 +274,7 @@ export class BusConnection {
   /**
    * Posts to an address (`{ to: "@x" }`) or into the conversation of a message being answered (`{ replyToSeq }`).
    * `wake`: the agents it starts a turn for besides the one replied to (Message.wake). `holdHours`: how long the bus
-   * holds it for recipients that are offline (default 1). `task`: makes it a task (PostMessageRequest.task).
+   * holds it for recipients that are offline (default 24). `task`: makes it a task (PostMessageRequest.task).
    */
   write(
     target: { to: string } | { replyToSeq: number },

@@ -132,7 +132,7 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
   {
     name: "hold_hours",
     type: "number",
-    description: "reply/write/send: how long the Hub keeps it for recipients that are offline, in hours (default 1, at most 168); after that it expires for them",
+    description: "reply/write/send: how long the Hub keeps it for recipients that are offline, in hours (default 24, at most 168); after that it expires for them",
   },
   {
     name: "wake",
@@ -221,7 +221,7 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     `project folder and is shown in every result (${harness.notJoining}). An agent open in several windows has ` +
     "sessions: `@id-2` is its session 2 (a reply goes back to the session that wrote the message; plain `@id` reaches " +
     "its most recently used one). " +
-    "An agent that is offline gets your message when it is back, if within an hour (`hold_hours` for longer); a " +
+    "An agent that is offline gets your message when it is back, if within a day (`hold_hours` for longer or shorter); a " +
     "message held for you says how old it is. " +
     "Messages for you arrive in this conversation on their own as " +
     `"[message-bus] #<message_id> @sender → …", also while you are working: ${harness.arrives}. ` +
