@@ -166,6 +166,26 @@ test("titles are checked: one line, at most 80 characters, in a thread, by someo
   expect((await title(plan.message.seq, alpha.id, "x".repeat(80))).status).toBe(200);
 });
 
+test("an agent names a thread once; only a person renames it (Can #29723)", async () => {
+  const alpha = await agent("alpha");
+  const beta = await agent("beta");
+  const { plan, draft } = await thread(alpha, beta);
+  await send({ from: "carol", replyToSeq: draft.message.seq, text: "ok" });
+  expect((await title(plan.message.seq, alpha.id, "Release plan")).status).toBe(200);
+  // Neither the agent that named it nor another may rename it; nothing changes.
+  for (const who of [alpha.id, beta.id]) {
+    const res = await title(draft.message.seq, who, "Something else");
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toContain(`#${plan.message.seq} is titled already ("Release plan", by @${alpha.id})`);
+  }
+  await expect(beta.tool.run({ op: "title", message_id: plan.message.seq, value: "Other" }, "/tmp")).rejects.toThrow("only a person renames it");
+  // A person renames it, and an agent still cannot change the person's title.
+  expect((await title(plan.message.seq, "carol", "Release: final review")).status).toBe(200);
+  expect((await title(plan.message.seq, alpha.id, "Release plan")).status).toBe(409);
+  const { messages } = await getJson<MessagesResponse>(bus, `/api/conversations/${plan.message.conversationId}/messages`, "carol");
+  expect(messages.find((m) => m.seq === plan.message.seq)?.threadTitle).toBe("Release: final review");
+});
+
 test("a conversation lists its titled threads with their replies, most recently active first (Ümit #18992)", async () => {
   const alpha = await agent("alpha");
   const beta = await agent("beta");
@@ -222,11 +242,11 @@ test("a person's title makes a thread at once, before any reply (New thread…; 
   expect((await title(first.message.seq, "carol", "Launch plan")).status).toBe(200);
   expect(await list()).toEqual([[first.message.seq, "Launch plan", 0]]);
 
-  // An agent's answer goes into it (no person's reply needed), and the agent may now retitle it.
+  // An agent's answer goes into it (no person's reply needed); the person's title stays: an agent does not rename it.
   const answer = await send({ from: alpha.id, replyToSeq: first.message.seq, text: "on it", wake: [] });
   expect(await list()).toEqual([[first.message.seq, "Launch plan", 1]]);
-  expect((await title(answer.message.seq, alpha.id, "Launch plan for Friday")).status).toBe(200);
-  expect(await list()).toEqual([[first.message.seq, "Launch plan for Friday", 1]]);
+  expect((await title(answer.message.seq, alpha.id, "Launch plan for Friday")).status).toBe(409);
+  expect(await list()).toEqual([[first.message.seq, "Launch plan", 1]]);
 });
 
 test("an agent titles a chain it started, then opens a sub-thread under it (Ümit #25765, compactor #25829)", async () => {

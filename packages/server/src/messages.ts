@@ -713,7 +713,8 @@ export async function changeMessage(ctx: BusContext, req: Request, seq: number, 
 
 /**
  * POST /api/messages/:seq/title {from, title, sub?} (Can #17615): anyone who may read its conversation titles the thread
- * message `seq` is in (`seq` its root or any reply in it); a later title replaces it. A person may also title a reply
+ * message `seq` is in (`seq` its root or any reply in it); a person's later title replaces it, an agent's is refused
+ * (agents name a thread once, Can #29723). A person may also title a reply
  * chain that is no thread yet, its first message alone included: that makes it one (Ümit #19573, "New thread…"), as a
  * person's reply would. So may an agent whose own message starts that chain: a bench agent opens a thread for its
  * report and sub-threads under it (Ümit #25765, compactor #25829). With `sub` (Ümit #23979, #23985), `seq` starts a sub-thread of the thread it is in: it must be
@@ -751,6 +752,14 @@ export async function titleThread(ctx: BusContext, req: Request, seq: number): P
     root = ctx.db.threadRootOf(seq) ?? (writer.kind === "human" || own ? chain : null);
   }
   if (root === null) throw new HttpError(409, `#${seq} is not in a thread (a reply chain a person has replied in or titled, or that you started)`);
+  // An agent names a thread once; only a person renames it (Can #29723).
+  const current = writer.kind === "human" ? null : ctx.db.threadTitleOf(root);
+  if (current) {
+    throw new HttpError(
+      409,
+      `#${root} is titled already ("${current.title}"${current.setBy ? `, by @${current.setBy}` : ""}): an agent names a thread once; only a person renames it. Nothing was changed.`
+    );
+  }
   ctx.db.setThreadTitle(conversation.id, root, title, writer.id, Date.now(), parent);
   const titled = ctx.db.getMessage(root);
   if (!titled) throw new HttpError(404, `Unknown message ${root}`);

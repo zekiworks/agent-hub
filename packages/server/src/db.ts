@@ -1377,8 +1377,16 @@ export class BusDatabase {
     return root;
   }
 
+  /** Thread `root`'s title and who set it, or null while it has none. */
+  threadTitleOf(root: number): { title: string; setBy: string | null } | null {
+    const row = this.db
+      .query<{ title: string | null; set_by: string | null }, [number]>("SELECT title, set_by FROM thread_titles WHERE root_seq = ?1")
+      .get(root);
+    return row?.title ? { title: row.title, setBy: row.set_by } : null;
+  }
+
   /**
-   * Titles thread `root` of `conversationId` (a later title replaces it). With `parent`, `root` starts a sub-thread of
+   * Titles thread `root` of `conversationId` (a later title replaces it; titleThread lets only a person rename). With `parent`, `root` starts a sub-thread of
    * thread `parent` (Ümit #23979); a later title without one keeps it a sub-thread. Callers check who may and that it
    * is a thread.
    */

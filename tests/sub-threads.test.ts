@@ -186,7 +186,7 @@ test("a sub-thread starts only inside a thread, not at its first message, not in
   expect(page.messages.filter((m) => m.threadTitle).map((m) => [m.seq, m.threadTitle, m.threadParent])).toEqual([[draft.seq, "Draft review", plan.seq]]);
 });
 
-test("an agent starts and renames a sub-thread with op=title sub=true", async () => {
+test("an agent starts and names a sub-thread with op=title sub=true, once", async () => {
   const alpha = await agent("alpha");
   const beta = await agent("beta");
   const { plan, draft, reply } = await thread(alpha, beta);
@@ -199,11 +199,11 @@ test("an agent starts and renames a sub-thread with op=title sub=true", async ()
   await expect(alpha.tool.run({ op: "title", message_id: draft.seq, value: "Nope", sub: true }, "/tmp")).rejects.toThrow(
     `Sub-thread #${reply.seq} starts below #${draft.seq}`
   );
-  // Without sub, a message of the sub-thread titles the sub-thread.
+  // Without sub, a message of the sub-thread points at the sub-thread, which keeps the name it was given.
   const under = await send({ from: alpha.id, replyToSeq: reply.seq, text: "checklist below", wake: [] });
   await beta.next();
-  expect(await alpha.tool.run({ op: "title", message_id: under.message.seq, value: "Review checklist v2" }, "/tmp")).toBe(
-    `Thread #${reply.seq} titled "Review checklist v2". (you are @${alpha.id})`
+  await expect(alpha.tool.run({ op: "title", message_id: under.message.seq, value: "Review checklist v2" }, "/tmp")).rejects.toThrow(
+    `#${reply.seq} is titled already ("Review checklist", by @${alpha.id})`
   );
   expect(threadRootOf(under.message.seq)).toBe(reply.seq);
 });

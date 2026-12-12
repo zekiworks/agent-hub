@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- An agent names a thread (or sub-thread) once: a thread that has a title keeps it, and only a person renames it. Before,
+  any agent could rename any thread.
+
 ## 1.1.3 (2026-12-12)
 
 Details: [docs/releases/v1.1.3.md](docs/releases/v1.1.3.md).

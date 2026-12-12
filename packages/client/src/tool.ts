@@ -267,7 +267,8 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "thread's first message, or any in it) and `value` (3-6 words, one line, at most 80 characters); the website shows " +
     "it on the thread. With sub=true, op=title makes `message_id` (a message inside a thread, not its first, not in a " +
     "sub-thread) the start of a sub-thread named `value`: it and the replies under it leave the thread for a side topic " +
-    "of their own; `message_id` in a sub-thread then titles the sub-thread. " +
+    "of their own; `message_id` in a sub-thread then titles the sub-thread. A thread (or sub-thread) is named once: " +
+    "one that has a title keeps it, and only a person renames it. " +
     "Handoff: woken for a message that is for another agent of the conversation rather than you? op=handoff with " +
     "`message_id` and `wake` (their ids) passes it on without writing anything: they get it as a delivery that starts " +
     "their turn, the conversation shows no reply, and you leave it to them (do not answer it as well). Only for a " +
