@@ -335,6 +335,16 @@ export interface Message {
    * belong to the sub-thread, not to the parent thread. One level: no sub-thread inside a sub-thread.
    */
   threadParent?: number;
+  /**
+   * The first message of its reply chain (Can #29812): stored when it is written, copied from the message it answers,
+   * so every message of a chain points at the same one, loaded or not. Absent on that first message itself.
+   */
+  threadId?: number;
+  /**
+   * The sub-thread starts on its path, oldest first (Can #29812, "thread knots"): with one, it is in that sub-thread (a
+   * start lists itself). Absent when none.
+   */
+  threadKnots?: number[];
 }
 
 /** The task extension's task data on `message.ext.task`, if this is a task message. */
@@ -837,23 +847,23 @@ export interface MessagesResponse {
   /** Ascending by seq. */
   messages: Message[];
   /**
-   * For each message of the page that answers one older than the page: the thread it is in, when that thread starts
-   * older than the page too (Can #29795: the room drew such a message as a thread's start, untitled, until its real
-   * start was loaded).
+   * The threads of the page's messages whose first message is older than the page: their title and size (Can #29795:
+   * the room drew such a thread untitled, with only the loaded replies counted, until its start was loaded).
    */
-  threadStarts?: ThreadStart[];
+  threads?: ThreadInfo[];
 }
 
-/** The thread a message is in, as far as the page it came with does not show (MessagesResponse.threadStarts). */
-export interface ThreadStart {
-  /** The message of the page. */
+/** A thread (or sub-thread) whose first message a page does not hold (MessagesResponse.threads). */
+export interface ThreadInfo {
+  /** Its first message. */
   seq: number;
-  /** Its thread's first message (a sub-thread's, when it is in one). */
-  root: number;
   title?: string;
-  /** The thread's replies when the page was read, and the newest of them. */
+  /** Its replies when the page was read (a sub-thread's start counts in its parent, what is under it in it alone). */
   replies: number;
+  /** The newest of them. */
   lastSeq: number;
+  /** A sub-thread's parent thread. */
+  parent?: number;
 }
 
 /**

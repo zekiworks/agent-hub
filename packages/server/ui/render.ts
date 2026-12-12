@@ -365,7 +365,7 @@ function threadBar(li: HTMLElement, conversationId: string, root: Message, threa
   const start = threads.starts.get(root.seq);
   const title = start ? start.title : root.threadTitle;
   const total = start ? start.replies + replies.filter((m) => m.seq > start.lastSeq).length : replies.length;
-  const opens = start?.root ?? root.seq;
+  const opens = start?.seq ?? root.seq;
   // A thread started with "New thread…" has its bar before anyone answers, so it shows in the room (Ümit #19573).
   if (total === 0 && !title && !start) return;
   const sub = threads.parentOf.has(root.seq);

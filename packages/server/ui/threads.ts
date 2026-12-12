@@ -1,10 +1,10 @@
 // Threads (Can #14203, codex-ui #14204): with threads on, a chain of messages joined by replies is a child conversation
 // of the room. The room shows the chain's first message (its root) with a bar "↳ 3 replies · 1 new"; a click (or Enter)
 // opens the chain in the main pane, under a breadcrumb back to the room (#/c/<room>/t/<root>). Off by default; on or
-// off for the person in every browser they use (Ümit #28999). Built from the messages the page has loaded: a reply
-// whose message is older than those stands in for its thread's start, which the Hub names (MessagesResponse.threadStarts;
-// Can #29795: it showed untitled, with only the replies loaded, until the thread was opened once).
-import type { Message, ThreadStart } from "@agent-bus/protocol";
+// off for the person in every browser they use (Ümit #28999). Each message says which chain and sub-thread it is in
+// (Message.threadId, threadKnots; Can #29812); a thread whose first message is older than the page has one of its
+// loaded messages stand in for it, under the title and size the Hub gives (MessagesResponse.threads; Can #29795).
+import type { Message, ThreadInfo } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { threadHash } from "./routing";
 import { state } from "./state";
@@ -15,12 +15,12 @@ const THREADS_KEY = "agent-bus.threads";
 const READ_KEY = "agent-bus.threadRead";
 const SINCE_KEY = "agent-bus.threadsSince";
 
-/** What the Hub said of messages whose thread starts before what was loaded with them, by message. */
-const knownStarts = new Map<number, ThreadStart>();
+/** What the Hub said of threads whose first message is older than what was loaded with them, by that message. */
+const knownThreads = new Map<number, ThreadInfo>();
 
 /** Keeps what a page of messages said of the threads it does not show the start of. */
-export function noteThreadStarts(starts: readonly ThreadStart[] | undefined): void {
-  for (const start of starts ?? []) knownStarts.set(start.seq, start);
+export function noteThreads(threads: readonly ThreadInfo[] | undefined): void {
+  for (const thread of threads ?? []) knownThreads.set(thread.seq, thread);
 }
 
 /** Whether a browser's own "on", from before the setting followed the person, was already sent to the Hub. */
@@ -75,84 +75,69 @@ export interface Threads {
   /** Each thread's (and sub-thread's) newest message, its sub-threads' included: where it sits among the others. */
   latest: Map<number, Message>;
   /**
-   * Roots that are not loaded threads' first messages but replies in an older thread (their start not loaded): that
-   * thread, as the Hub named it. Its bar carries that thread's title, size and address.
+   * Messages standing in for a thread (or sub-thread) whose first message is not loaded: that thread, as the Hub named
+   * it. Its bar carries that thread's title, size and address.
    */
-  starts: Map<number, ThreadStart>;
+  starts: Map<number, ThreadInfo>;
 }
 
 /**
- * Reply chains of the loaded messages. A chain folds into a thread only once a person has replied in it (Can #14532:
- * the decision is the person's): an agent answering me stays in the room, where I see it; my reply to that answer
- * moves the whole chain into its own thread. A person titling the chain decides too: a titled first message is a
- * thread from the start (Ümit #19573, "New thread…"), so agents' answers to it go into it. Inside a thread, a titled
- * message with a parent (Message.threadParent; Ümit #23979) starts a sub-thread: it and the replies under it.
+ * Threads of the loaded messages. A chain folds into a thread only once a person has replied in it (Can #14532: the
+ * decision is the person's): an agent answering me stays in the room, where I see it; my reply to that answer moves the
+ * whole chain into its own thread. A person titling the chain decides too: a titled first message is a thread from the
+ * start (Ümit #19573, "New thread…"), so agents' answers to it go into it. Inside a thread, a titled message with a
+ * parent (Message.threadParent; Ümit #23979) starts a sub-thread: it and the replies under it (their last knot).
  */
 export function threadsOf(messages: readonly Message[]): Threads {
-  const loaded = new Set(messages.map((m) => m.seq));
-  const titled = new Set(messages.filter((m) => m.threadTitle).map((m) => m.seq));
-  const parent = new Map<number, number>();
-  for (const m of messages) if (m.quote && loaded.has(m.quote.seq) && m.quote.seq < m.seq) parent.set(m.seq, m.quote.seq);
-  const rootOf = new Map<number, number>();
+  const loaded = new Map(messages.map((m) => [m.seq, m]));
+  const rootOf = new Map(messages.map((m) => [m.seq, m.seq]));
   const replies = new Map<number, Message[]>();
-  for (const m of messages) {
-    let root = m.seq;
-    for (let p = parent.get(root); p !== undefined; p = parent.get(root)) root = rootOf.get(p) ?? p;
-    rootOf.set(m.seq, root);
-    if (root !== m.seq) (replies.get(root) ?? replies.set(root, []).get(root)!).push(m);
-  }
-  // A chain whose first loaded message answers one not loaded: in the thread the Hub named, if it named one. Several
-  // such chains of one thread (replies to different older messages of it) are one thread here: the oldest stands in
-  // for its start, the others are its replies (Can #29795: #demos showed three bars of "unscripted demo").
-  const starts = new Map<number, ThreadStart>();
-  const standIn = new Map<number, number>();
-  for (const m of messages) {
-    const start = m.quote && !loaded.has(m.quote.seq) && rootOf.get(m.seq) === m.seq ? knownStarts.get(m.seq) : undefined;
-    if (!start || start.root === m.seq) continue;
-    const first = standIn.get(start.root);
-    if (first === undefined) {
-      standIn.set(start.root, m.seq);
-      starts.set(m.seq, start);
-      continue;
-    }
-    const moved = [m, ...(replies.get(m.seq) ?? [])];
-    replies.delete(m.seq);
-    for (const r of moved) rootOf.set(r.seq, first);
-    const into = [...(replies.get(first) ?? []), ...moved].sort((a, b) => a.seq - b.seq);
-    replies.set(first, into);
-    parent.set(m.seq, first);
-  }
-  for (const [root, chain] of replies) {
-    if (titled.has(root) || starts.has(root) || chain.some((m) => m.fromKind === "human" || m.threadParent !== undefined)) continue;
-    replies.delete(root);
-    for (const m of chain) rootOf.set(m.seq, m.seq);
-  }
   const parentOf = new Map<number, number>();
   const latest = new Map<number, Message>();
-  const subReplies = new Map<number, Message[]>();
-  for (const [root, chain] of replies) {
-    latest.set(root, chain.at(-1)!);
-    if (!chain.some((m) => m.threadParent !== undefined)) continue;
+  const starts = new Map<number, ThreadInfo>();
+  const chains = new Map<number, Message[]>();
+  for (const m of messages) if (m.threadId !== undefined) (chains.get(m.threadId) ?? chains.set(m.threadId, []).get(m.threadId)!).push(m);
+  const fold = (head: number, list: Message[]): void => {
+    for (const m of list) rootOf.set(m.seq, head);
+    replies.set(head, list);
+    const last = list.at(-1);
+    if (last) latest.set(head, last);
+  };
+  for (const [root, chain] of chains) {
+    const first = loaded.get(root);
+    const named = first ? undefined : knownThreads.get(root);
+    if (!first?.threadTitle && !named && !chain.some((m) => m.fromKind === "human" || m.threadParent !== undefined)) continue;
     const own: Message[] = [];
+    const subs = new Map<number, Message[]>();
     for (const m of chain) {
-      const up = parent.get(m.seq);
-      const sub = m.threadParent !== undefined && m.threadTitle ? m.seq : up === undefined ? undefined : rootOf.get(up);
-      if (sub === undefined || sub === root) {
-        own.push(m);
-        continue;
-      }
-      rootOf.set(m.seq, sub);
-      if (sub === m.seq) {
-        parentOf.set(sub, root);
-        own.push(m);
-      } else {
-        (subReplies.get(sub) ?? subReplies.set(sub, []).get(sub)!).push(m);
-        latest.set(sub, m);
-      }
+      const knot = m.threadKnots?.at(-1);
+      if (knot === undefined || knot === m.seq) own.push(m);
+      else (subs.get(knot) ?? subs.set(knot, []).get(knot)!).push(m);
     }
-    replies.set(root, own);
+    // Its first message; one older than the page: the oldest of its own messages loaded stands in for it (Can #29795:
+    // replies to different older messages of one thread are one thread, not a bar each).
+    const head = first?.seq ?? own.find((m) => m.threadKnots === undefined)?.seq;
+    if (head !== undefined) {
+      if (named) starts.set(head, named);
+      fold(head, own.filter((m) => m.seq !== head));
+      // A sub-thread's start is listed in the thread, as the sub-thread's root.
+      for (const m of own) {
+        if (m.seq === head || m.threadKnots === undefined) continue;
+        rootOf.set(m.seq, m.seq);
+        parentOf.set(m.seq, head);
+      }
+      const newest = chain.findLast((m) => m.seq !== head);
+      if (newest) latest.set(head, newest);
+    }
+    for (const [knot, list] of subs) {
+      const start = loaded.get(knot);
+      const subHead = start ? knot : list[0]!.seq;
+      const info = start ? undefined : knownThreads.get(knot);
+      if (info) starts.set(subHead, info);
+      if (head !== undefined) parentOf.set(subHead, head);
+      fold(subHead, list.filter((m) => m.seq !== subHead));
+    }
   }
-  for (const [sub, chain] of subReplies) replies.set(sub, chain);
   return { rootOf, replies, parentOf, latest, starts };
 }
 

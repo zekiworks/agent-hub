@@ -8,6 +8,7 @@ import type { Message, MessagesResponse, PostMessageResponse, ThreadsResponse } 
 import type { BusServerHandle } from "@agent-bus/server";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
 import { BusTool } from "../packages/client/src/tool";
+import { Database } from "bun:sqlite";
 import { BusDatabase } from "../packages/server/src/db";
 import { getJson, postJson, startBus } from "./helpers";
 
@@ -119,6 +120,15 @@ test("a message inside a thread starts a sub-thread: it and the replies under it
   const page = await getJson<MessagesResponse>(bus, `/api/conversations/${plan.conversationId}/messages`, "carol");
   expect(page.messages.find((m) => m.seq === draft.seq)).toMatchObject({ threadTitle: "Draft review", threadParent: plan.seq });
   expect(page.messages.find((m) => m.seq === plan.seq)?.threadParent).toBeUndefined();
+  // Each message carries its thread (Can #29812): the plan's chain, and from the sub-thread's start down, that start.
+  const fields = (seq: number) => {
+    const m = page.messages.find((x) => x.seq === seq);
+    return [m?.threadId, m?.threadKnots];
+  };
+  expect(page.messages.map((m) => m.seq)).toContain(reply.seq);
+  expect(fields(plan.seq)).toEqual([undefined, undefined]);
+  expect(fields(draft.seq)).toEqual([plan.seq, [draft.seq]]);
+  expect(fields(reply.seq)).toEqual([plan.seq, [draft.seq]]);
 
   // The Hub's thread of each message: the sub-thread's start for it and those under it, the parent's root for the rest.
   expect(threadRootOf(reply.seq)).toBe(draft.seq);
@@ -232,4 +242,21 @@ test("a message moved into a thread goes on at the thread's own end, not into it
   expect(intoSub.status).toBe(200);
   expect(((await intoSub.json()) as { message: Message }).message.quote?.seq).toBe(inner.message.seq);
   expect(threadRootOf(loose.message.seq)).toBe(draft.seq);
+});
+
+test("a database from before stored threads gets each message's thread worked out once, at start (Can #29812)", async () => {
+  const alpha = await agent("alpha");
+  const beta = await agent("beta");
+  const { plan, draft, reply } = await thread(alpha, beta);
+  expect((await subTitle(draft.seq, "carol", "Draft review")).status).toBe(200);
+  const inner = await send({ from: "carol", replyToSeq: reply.seq, text: "and a second look" });
+  const path = `/api/conversations/${plan.conversationId}/messages`;
+  const before = (await getJson<MessagesResponse>(bus, path, "carol")).messages.map((m) => [m.seq, m.threadId, m.threadKnots]);
+  expect(before).toContainEqual([inner.message.seq, plan.seq, [draft.seq]]);
+  // As an older Hub left it: no thread fields. Opening it works them out again from the replies and sub-threads.
+  const raw = new Database(bus.dbPath);
+  raw.exec("UPDATE messages SET thread_id = NULL, thread_knots = NULL");
+  raw.close();
+  new BusDatabase(bus.dbPath, ["carol"]).close();
+  expect((await getJson<MessagesResponse>(bus, path, "carol")).messages.map((m) => [m.seq, m.threadId, m.threadKnots])).toEqual(before);
 });

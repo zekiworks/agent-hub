@@ -288,9 +288,8 @@ test("a page of messages names the thread of a reply whose start is older than t
   // The newest three: steps 4 and 5 and the room message. Step 4 answers step 3, outside the page.
   const page = await getJson<MessagesResponse>(bus, `${path}?limit=3`, "carol");
   expect(page.messages.map((m) => m.seq)).toEqual([replies[3]!.message.seq, replies[4]!.message.seq, other.message.seq]);
-  expect(page.threadStarts).toEqual([
-    { seq: replies[3]!.message.seq, root: root.message.seq, title: "Launch plan", replies: 5, lastSeq: replies[4]!.message.seq },
-  ]);
+  expect(page.threads).toEqual([{ seq: root.message.seq, title: "Launch plan", replies: 5, lastSeq: replies[4]!.message.seq }]);
+  expect(page.messages.map((m) => m.threadId)).toEqual([root.message.seq, root.message.seq, undefined]);
   // Everything loaded, nothing is left to name.
-  expect((await getJson<MessagesResponse>(bus, path, "carol")).threadStarts).toBeUndefined();
+  expect((await getJson<MessagesResponse>(bus, path, "carol")).threads).toBeUndefined();
 });

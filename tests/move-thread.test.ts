@@ -168,6 +168,11 @@ test("a sub-thread made a thread of its own: same room, name and numbers, no lon
   expect(start.threadParent).toBeUndefined();
   expect(start.quote).toBeUndefined();
   expect(messages.find((m) => m.seq === under)?.quote?.seq).toBe(side);
+  // Its stored thread follows (Can #29812): a chain of its own, no knot, for it and everything under it.
+  expect([start.threadId, start.threadKnots]).toEqual([undefined, undefined]);
+  expect(messages.find((m) => m.seq === under)).toMatchObject({ threadId: side });
+  expect(messages.find((m) => m.seq === under)?.threadKnots).toBeUndefined();
+  expect(messages.find((m) => m.seq === later)).toMatchObject({ threadId: root });
   expect(messages.at(-1)?.text).toBe(`moved> @uma made the sub-thread "Mic setup" #${side} a thread of its own`);
 
   // Once a thread, it is no sub-thread to make into one again; a thread's own first message never was.
