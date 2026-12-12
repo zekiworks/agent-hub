@@ -184,6 +184,16 @@ test("an agent names a thread once; only a person renames it (Can #29723)", asyn
   expect((await title(plan.message.seq, alpha.id, "Release plan")).status).toBe(409);
   const { messages } = await getJson<MessagesResponse>(bus, `/api/conversations/${plan.message.conversationId}/messages`, "carol");
   expect(messages.find((m) => m.seq === plan.message.seq)?.threadTitle).toBe("Release: final review");
+  // Each refused title left @system's note under the message the agent named, for the people (Can #29727); it went
+  // to nobody and woke nobody.
+  const notes = messages.filter((m) => m.systemSource === "thread");
+  expect(notes.map((m) => [m.quote?.seq, m.text])).toEqual([
+    [draft.message.seq, `thread> @${alpha.id} thinks this message belongs to a different thread: "Something else"`],
+    [draft.message.seq, `thread> @${beta.id} thinks this message belongs to a different thread: "Something else"`],
+    [plan.message.seq, `thread> @${beta.id} thinks this message belongs to a different thread: "Other"`],
+    [plan.message.seq, `thread> @${alpha.id} thinks this message belongs to a different thread: "Release plan"`],
+  ]);
+  expect(notes.every((m) => m.from === "system" && m.receipts.length === 0 && (m.wake ?? []).length === 0)).toBe(true);
 });
 
 test("a conversation lists its titled threads with their replies, most recently active first (Ümit #18992)", async () => {
@@ -242,11 +252,12 @@ test("a person's title makes a thread at once, before any reply (New thread…; 
   expect((await title(first.message.seq, "carol", "Launch plan")).status).toBe(200);
   expect(await list()).toEqual([[first.message.seq, "Launch plan", 0]]);
 
-  // An agent's answer goes into it (no person's reply needed); the person's title stays: an agent does not rename it.
+  // An agent's answer goes into it (no person's reply needed); the person's title stays: an agent does not rename it,
+  // and @system's note of its other name goes into the thread under that answer (Can #29727).
   const answer = await send({ from: alpha.id, replyToSeq: first.message.seq, text: "on it", wake: [] });
   expect(await list()).toEqual([[first.message.seq, "Launch plan", 1]]);
   expect((await title(answer.message.seq, alpha.id, "Launch plan for Friday")).status).toBe(409);
-  expect(await list()).toEqual([[first.message.seq, "Launch plan", 1]]);
+  expect(await list()).toEqual([[first.message.seq, "Launch plan", 2]]);
 });
 
 test("an agent titles a chain it started, then opens a sub-thread under it (Ümit #25765, compactor #25829)", async () => {

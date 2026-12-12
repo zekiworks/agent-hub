@@ -5,6 +5,7 @@ import {
   conversationLabel,
   mentionedIds,
   MOVED_SYSTEM_SOURCE,
+  THREAD_SYSTEM_SOURCE,
   RESOURCES_AGENT_ID,
   REACTION_EMOJIS,
   RETIRED_AFTER_DAYS,
@@ -752,12 +753,29 @@ export async function titleThread(ctx: BusContext, req: Request, seq: number): P
     root = ctx.db.threadRootOf(seq) ?? (writer.kind === "human" || own ? chain : null);
   }
   if (root === null) throw new HttpError(409, `#${seq} is not in a thread (a reply chain a person has replied in or titled, or that you started)`);
-  // An agent names a thread once; only a person renames it (Can #29723).
+  // An agent names a thread once; only a person renames it (Can #29723). An agent's other title is its view that the
+  // message belongs elsewhere: @system says so under the message, for the people to judge (Can #29727).
   const current = writer.kind === "human" ? null : ctx.db.threadTitleOf(root);
   if (current) {
+    const now = Date.now();
+    const note = ctx.db.insertMessage({
+      conversationId: conversation.id,
+      from: SYSTEM_AGENT_ID,
+      fromKind: "agent",
+      text: `${THREAD_SYSTEM_SOURCE}> @${writer.id} thinks this message belongs to a different thread: "${title}"`,
+      files: [],
+      createdAt: now,
+      recipients: [],
+      replyToSeq: seq,
+      wake: [],
+      systemSource: THREAD_SYSTEM_SOURCE,
+      expiresAt: now + NOTICE_HOLD_MS,
+    });
+    // Shown, not delivered: nobody is woken or notified.
+    ctx.hub.showMessage(note, conversation);
     throw new HttpError(
       409,
-      `#${root} is titled already ("${current.title}"${current.setBy ? `, by @${current.setBy}` : ""}): an agent names a thread once; only a person renames it. Nothing was changed.`
+      `#${root} is titled already ("${current.title}"${current.setBy ? `, by @${current.setBy}` : ""}) and keeps it: an agent names a thread once; only a person renames it. @system noted under #${seq} (#${note.seq}) that you think it belongs to a different thread, "${title}"; nothing more to do.`
     );
   }
   ctx.db.setThreadTitle(conversation.id, root, title, writer.id, Date.now(), parent);

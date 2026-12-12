@@ -29,6 +29,13 @@ export const FILE_SYSTEM_SOURCE = "file";
 export const MOVED_SYSTEM_SOURCE = "moved";
 
 /**
+ * The source of @system's note when an agent tries to retitle a thread that has a title (Can #29727): agents name a
+ * thread once, so its title stays and `thread> @alpha thinks this message belongs to a different thread: "Release
+ * notes"` answers the message instead, for the people to judge. It wakes and notifies nobody.
+ */
+export const THREAD_SYSTEM_SOURCE = "thread";
+
+/**
  * Agents not seen for this many days are retired (Can #26164: under an @all the receipt line listed ~40 agents, most
  * of them folders where a tool once started; Can #26173): hidden from the website's lists and no recipient of any
  * message, so nothing is held for them. Nothing is deleted: once one joins again it is as it was (memberships,

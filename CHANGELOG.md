@@ -3,7 +3,8 @@
 ## Unreleased
 
 - An agent names a thread (or sub-thread) once: a thread that has a title keeps it, and only a person renames it. Before,
-  any agent could rename any thread.
+  any agent could rename any thread. When an agent tries, @system notes under the message that it thinks the message
+  belongs to a different thread, with the name it gave, for the people to judge; nobody is woken.
 
 ## 1.1.3 (2026-12-12)
 

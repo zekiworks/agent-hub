@@ -202,7 +202,7 @@ every delivery in it that wakes a connected agent asks that agent, in one line, 
 `message-bus op=title, message_id <root>, value "…"` (older untitled threads are asked at their next waking message
 too). A message that wakes several agents asks only one of them. `message_id` may be any message of
 the thread; anyone who may read the conversation may title it, and a person may also title a chain that is no thread
-yet, which makes it one (`POST /api/messages/:seq/title`, one line, at most 80 characters). An agent names a thread once; a person's later title replaces it (Can #29723).
+yet, which makes it one (`POST /api/messages/:seq/title`, one line, at most 80 characters). An agent names a thread once; a person's later title replaces it (Can #29723). An agent's title for a thread that has one changes nothing; @system notes under the message instead: `thread> @alpha thinks this message belongs to a different thread: "…"` (Can #29727), waking nobody.
 On the website, a person renames an open thread with **⋯ → Rename thread…**.
 A titled thread's bar reads "↳ Title · 3 replies · 1 new · last @x 17:10"
 and the open thread's breadcrumb shows the title; pages update live.
