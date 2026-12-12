@@ -4,6 +4,8 @@
 
 - A message longer than 1,546 characters shows its first 773, then "(more)"; opened, it ends with "(less)" (Can #29979,
   #29988). The message stays where it is on screen either way.
+- A page older than the website's script (a phone restoring a tab from before an update) reloads itself once instead
+  of stopping with "Missing #…" (Ümit #30007).
 
 ## 1.1.5 (2026-12-12)
 
