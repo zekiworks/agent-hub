@@ -219,6 +219,13 @@ export function renderMessages(): void {
   if (parentSeq !== undefined && parentSeq < shown[0]!.seq && cache.hasEarlier && !cache.messages.some((m) => m.seq === parentSeq)) {
     loadThreadStart(view.id, parentSeq);
   }
+  // A thread whose start is older than what is loaded (its bar named it, Can #29795): fetched back to it, then shown.
+  const first = cache.messages[0]!.seq;
+  if (threads && state.thread !== undefined && !inThread && state.thread < first && cache.hasEarlier) {
+    loadThreadStart(view.id, state.thread);
+    showEmpty("Loading the thread…");
+    return;
+  }
   // An address naming a thread that is not here (not loaded, or not a thread): the room.
   if (threads && state.thread !== undefined && !inThread) {
     replaceAddress(viewHash(view));
@@ -353,11 +360,16 @@ export function appendMessage(message: Message): boolean {
 function threadBar(li: HTMLElement, conversationId: string, root: Message, threads: Threads): void {
   li.querySelector(":scope > .thread-bar")?.remove();
   const replies = threads.replies.get(root.seq) ?? [];
-  const title = root.threadTitle;
+  // A reply standing in for a thread that starts before what is loaded: that thread's title, size and address, as the
+  // Hub named them, with the replies since then (Can #29795: untitled, and only the loaded replies counted).
+  const start = threads.starts.get(root.seq);
+  const title = start ? start.title : root.threadTitle;
+  const total = start ? start.replies + replies.filter((m) => m.seq > start.lastSeq).length : replies.length;
+  const opens = start?.root ?? root.seq;
   // A thread started with "New thread…" has its bar before anyone answers, so it shows in the room (Ümit #19573).
-  if (replies.length === 0 && !title) return;
+  if (total === 0 && !title && !start) return;
   const sub = threads.parentOf.has(root.seq);
-  const unseen = newReplies(conversationId, root.seq, replies);
+  const unseen = newReplies(conversationId, opens, replies);
   for (const [start, parent] of threads.parentOf) {
     if (parent === root.seq) unseen.push(...newReplies(conversationId, start, threads.replies.get(start) ?? []));
   }
@@ -366,7 +378,7 @@ function threadBar(li: HTMLElement, conversationId: string, root: Message, threa
   const last = threads.latest.get(root.seq);
   const bar = h("button", `thread-bar${sub ? " thread-bar-sub" : ""}${fresh > 0 ? " thread-bar-new" : ""}${forMe > 0 ? " thread-bar-mention" : ""}`);
   bar.type = "button";
-  const count = replies.length === 0 ? "no replies yet" : `${replies.length} ${replies.length === 1 ? "reply" : "replies"}`;
+  const count = total === 0 ? "no replies yet" : `${total} ${total === 1 ? "reply" : "replies"}`;
   const dots: HTMLElement[] = [];
   if (forMe > 0) {
     const pair = h("span", "attention-dots thread-mention-dots");
@@ -384,13 +396,13 @@ function threadBar(li: HTMLElement, conversationId: string, root: Message, threa
   const what = `${title ? ` "${title}"` : ""}: ${count}${fresh > 0 ? `, ${fresh} new` : ""}${forMe > 0 ? `, ${forMe} mentioning you` : ""}`;
   const kind = sub ? "sub-thread" : "thread";
   bar.title = `Open the ${kind}${what}`;
-  bar.setAttribute("aria-label", `Open the ${kind} of #${root.seq}${what}`);
+  bar.setAttribute("aria-label", `Open the ${kind} of #${opens}${what}`);
   bar.addEventListener("click", (event) => {
     event.stopPropagation();
-    location.hash = threadHash(conversationId, root.seq);
+    location.hash = threadHash(conversationId, opens);
   });
   // A message of mine dragged onto the bar goes into this thread (Ümit #24785).
-  moveTarget(bar, root.seq, title);
+  moveTarget(bar, opens, title);
   const actions = li.querySelector(":scope > .msg-actions");
   if (actions) actions.before(bar);
   else li.append(bar);
@@ -587,7 +599,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   }
   // In the room, an untitled message's ⋯ names a thread there (Ümit #25883: she found neither a name nor a ⑂ on a reply
   // in the room): its reply chain becomes that thread, which then opens.
-  const nameable = !!threads && state.thread === undefined && !deleted && !!state.me && !message.threadTitle && message.threadParent === undefined;
+  const nameable = !!threads && state.thread === undefined && !deleted && !!state.me && !message.threadTitle && message.threadParent === undefined && !threads.starts.has(message.seq);
   const nameIt = nameable ? h("button", "msg-action-btn msg-name-thread-btn") : undefined;
   if (nameIt) {
     setIcon(nameIt, "tag");

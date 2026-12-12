@@ -836,6 +836,24 @@ export interface ParticipantStats {
 export interface MessagesResponse {
   /** Ascending by seq. */
   messages: Message[];
+  /**
+   * For each message of the page that answers one older than the page: the thread it is in, when that thread starts
+   * older than the page too (Can #29795: the room drew such a message as a thread's start, untitled, until its real
+   * start was loaded).
+   */
+  threadStarts?: ThreadStart[];
+}
+
+/** The thread a message is in, as far as the page it came with does not show (MessagesResponse.threadStarts). */
+export interface ThreadStart {
+  /** The message of the page. */
+  seq: number;
+  /** Its thread's first message (a sub-thread's, when it is in one). */
+  root: number;
+  title?: string;
+  /** The thread's replies when the page was read, and the newest of them. */
+  replies: number;
+  lastSeq: number;
 }
 
 /**

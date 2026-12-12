@@ -2,8 +2,9 @@
 // of the room. The room shows the chain's first message (its root) with a bar "↳ 3 replies · 1 new"; a click (or Enter)
 // opens the chain in the main pane, under a breadcrumb back to the room (#/c/<room>/t/<root>). Off by default; on or
 // off for the person in every browser they use (Ümit #28999). Built from the messages the page has loaded: a reply
-// whose message is older than those is its own root.
-import type { Message } from "@agent-bus/protocol";
+// whose message is older than those stands in for its thread's start, which the Hub names (MessagesResponse.threadStarts;
+// Can #29795: it showed untitled, with only the replies loaded, until the thread was opened once).
+import type { Message, ThreadStart } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { threadHash } from "./routing";
 import { state } from "./state";
@@ -13,6 +14,14 @@ const THREADS_KEY = "agent-bus.threads";
 /** The newest reply I saw in each thread, by conversation and root: the replies after it are new. */
 const READ_KEY = "agent-bus.threadRead";
 const SINCE_KEY = "agent-bus.threadsSince";
+
+/** What the Hub said of messages whose thread starts before what was loaded with them, by message. */
+const knownStarts = new Map<number, ThreadStart>();
+
+/** Keeps what a page of messages said of the threads it does not show the start of. */
+export function noteThreadStarts(starts: readonly ThreadStart[] | undefined): void {
+  for (const start of starts ?? []) knownStarts.set(start.seq, start);
+}
 
 /** Whether a browser's own "on", from before the setting followed the person, was already sent to the Hub. */
 let carried = false;
@@ -65,6 +74,11 @@ export interface Threads {
   parentOf: Map<number, number>;
   /** Each thread's (and sub-thread's) newest message, its sub-threads' included: where it sits among the others. */
   latest: Map<number, Message>;
+  /**
+   * Roots that are not loaded threads' first messages but replies in an older thread (their start not loaded): that
+   * thread, as the Hub named it. Its bar carries that thread's title, size and address.
+   */
+  starts: Map<number, ThreadStart>;
 }
 
 /**
@@ -87,8 +101,14 @@ export function threadsOf(messages: readonly Message[]): Threads {
     rootOf.set(m.seq, root);
     if (root !== m.seq) (replies.get(root) ?? replies.set(root, []).get(root)!).push(m);
   }
+  // A chain whose first loaded message answers one not loaded: in the thread the Hub named, if it named one.
+  const starts = new Map<number, ThreadStart>();
+  for (const m of messages) {
+    const start = m.quote && !loaded.has(m.quote.seq) && rootOf.get(m.seq) === m.seq ? knownStarts.get(m.seq) : undefined;
+    if (start && start.root !== m.seq) starts.set(m.seq, start);
+  }
   for (const [root, chain] of replies) {
-    if (titled.has(root) || chain.some((m) => m.fromKind === "human" || m.threadParent !== undefined)) continue;
+    if (titled.has(root) || starts.has(root) || chain.some((m) => m.fromKind === "human" || m.threadParent !== undefined)) continue;
     replies.delete(root);
     for (const m of chain) rootOf.set(m.seq, m.seq);
   }
@@ -118,7 +138,7 @@ export function threadsOf(messages: readonly Message[]): Threads {
     replies.set(root, own);
   }
   for (const [sub, chain] of subReplies) replies.set(sub, chain);
-  return { rootOf, replies, parentOf, latest };
+  return { rootOf, replies, parentOf, latest, starts };
 }
 
 /**

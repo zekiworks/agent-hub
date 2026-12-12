@@ -20,6 +20,7 @@ import {
   type ForwardResponse,
   type Message,
   type MessagesResponse,
+  type ThreadStart,
   type MoveMessageResponse,
   type MoveThreadResponse,
   type OwnThreadResponse,
@@ -640,7 +641,31 @@ export function getMessages(
   };
   const beforeSeq = parseIntParam("beforeSeq");
   const limit = Math.min(parseIntParam("limit") ?? DEFAULT_PAGE, MAX_PAGE);
-  return { messages: ctx.db.listMessages(conversation.id, beforeSeq, limit) };
+  const messages = ctx.db.listMessages(conversation.id, beforeSeq, limit);
+  const threadStarts = threadStartsOf(ctx, messages);
+  return { messages, ...(threadStarts.length > 0 ? { threadStarts } : {}) };
+}
+
+/**
+ * The threads that `page`'s messages are in where the page does not show their start: for a message answering one
+ * older than the page, its thread's first message, title and size, when that start is older than the page too (Can
+ * #29795). One lookup per such message; a page has few.
+ */
+function threadStartsOf(ctx: BusContext, page: readonly Message[]): ThreadStart[] {
+  const first = page[0]?.seq;
+  if (first === undefined) return [];
+  const starts: ThreadStart[] = [];
+  const sizes = new Map<number, { replies: number; lastSeq: number }>();
+  for (const m of page) {
+    if (m.quote === undefined || m.quote.seq >= first) continue;
+    const root = ctx.db.threadRootOf(m.seq);
+    if (root === null || root >= first) continue;
+    const size = sizes.get(root) ?? ctx.db.threadSize(root);
+    sizes.set(root, size);
+    const title = ctx.db.threadTitleOf(root)?.title;
+    starts.push({ seq: m.seq, root, ...(title ? { title } : {}), ...size });
+  }
+  return starts;
 }
 
 /**

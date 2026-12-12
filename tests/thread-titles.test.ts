@@ -273,3 +273,24 @@ test("an agent titles a chain it started, then opens a sub-thread under it (Ümi
   const { threads } = await getJson<ThreadsResponse>(bus, `/api/conversations/${report.conversation.id}/threads`, "carol");
   expect(threads.map((t) => [t.seq, t.title])).toContainEqual([report.message.seq, "Graphs upgrade"]);
 });
+
+test("a page of messages names the thread of a reply whose start is older than the page (Can #29795)", async () => {
+  const root = await send({ from: "carol", to: "#launch", text: "launch plan" });
+  expect((await title(root.message.seq, "carol", "Launch plan")).status).toBe(200);
+  const replies: PostMessageResponse[] = [];
+  let last = root;
+  for (let i = 1; i <= 5; i++) {
+    last = await send({ from: "carol", replyToSeq: last.message.seq, text: `step ${i}` });
+    replies.push(last);
+  }
+  const other = await send({ from: "carol", conversationId: root.conversation.id, text: "unrelated room message" });
+  const path = `/api/conversations/${root.conversation.id}/messages`;
+  // The newest three: steps 4 and 5 and the room message. Step 4 answers step 3, outside the page.
+  const page = await getJson<MessagesResponse>(bus, `${path}?limit=3`, "carol");
+  expect(page.messages.map((m) => m.seq)).toEqual([replies[3]!.message.seq, replies[4]!.message.seq, other.message.seq]);
+  expect(page.threadStarts).toEqual([
+    { seq: replies[3]!.message.seq, root: root.message.seq, title: "Launch plan", replies: 5, lastSeq: replies[4]!.message.seq },
+  ]);
+  // Everything loaded, nothing is left to name.
+  expect((await getJson<MessagesResponse>(bus, path, "carol")).threadStarts).toBeUndefined();
+});

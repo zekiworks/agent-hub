@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A thread whose first message is older than what a room loaded shows its real title, reply count and address in
+  the room at once, and opens there. Before, the room drew the oldest loaded reply as an untitled thread until the
+  thread was opened once. `GET /api/conversations/:id/messages` names those threads (`threadStarts`).
 - When the microphone gives pure silence (an iPhone now and then hands one over that sends nothing), Agent Hub notices
   in the first 3 seconds, by decoding what was recorded, not only from the level line, and opens it afresh once; the
   same again, it says so and what helps. In the message box and in the boxes' 🎤 (New thread's title and first message).

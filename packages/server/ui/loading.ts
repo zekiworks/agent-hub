@@ -14,6 +14,7 @@ import { publishedChanged } from "./published";
 import { renderSidebar } from "./sidebar";
 import { draftConversation, isCurrent, mergeMessages, PAGE_SIZE, state } from "./state";
 import { shownMessage } from "./text";
+import { noteThreadStarts } from "./threads";
 import { isForMe, isUrgent, markRead, viewingNow } from "./unread";
 import { noteUiVersion } from "./update";
 
@@ -91,7 +92,10 @@ export async function loadMessages(conversationId: string, refresh = false, trie
     api<MessagesResponse>(
       `/api/conversations/${encodeURIComponent(conversationId)}/messages?${before === undefined ? "" : `beforeSeq=${before}&`}limit=${PAGE_SIZE}`,
       { signal: AbortSignal.timeout(LOAD_TIMEOUT_MS) }
-    );
+    ).then((res) => {
+      noteThreadStarts(res.threadStarts);
+      return res;
+    });
   const keptUntil = refresh ? state.caches.get(conversationId)?.messages.at(-1)?.seq : undefined;
   try {
     let fetched = (await page()).messages;
@@ -154,6 +158,7 @@ export async function loadEarlier(): Promise<void> {
       `/api/conversations/${encodeURIComponent(id)}/messages?beforeSeq=${first.seq}&limit=${PAGE_SIZE}`
     );
     const previousHeight = dom.messageScroll.scrollHeight;
+    noteThreadStarts(res.threadStarts);
     cache.messages = mergeMessages(res.messages, cache.messages);
     cache.hasEarlier = res.messages.length >= PAGE_SIZE;
     if (isCurrent(id)) {
@@ -184,6 +189,7 @@ export async function loadEarlierUntil(id: string, seq: number): Promise<void> {
       const res = await api<MessagesResponse>(
         `/api/conversations/${encodeURIComponent(id)}/messages?beforeSeq=${first.seq}&limit=${PAGE_SIZE}`
       );
+      noteThreadStarts(res.threadStarts);
       cache.messages = mergeMessages(res.messages, cache.messages);
       cache.hasEarlier = res.messages.length >= PAGE_SIZE;
       fetched = true;

@@ -2041,6 +2041,29 @@ export class BusDatabase {
   }
 
   /**
+   * Thread `root`'s replies and the newest of them, as the website counts them in a thread's bar (ui/threads.ts: a
+   * deleted reply still stands there; a sub-thread inside it counts by its first message only). For one thread, titled
+   * or not.
+   */
+  threadSize(root: number): { replies: number; lastSeq: number } {
+    const row = this.db
+      .query<{ replies: number; last_seq: number | null }, [number]>(
+        `WITH RECURSIVE subs(seq) AS (
+           SELECT t.root_seq FROM thread_titles t JOIN messages r ON r.seq = ?1
+           WHERE t.conversation_id = r.conversation_id AND t.title IS NOT NULL AND t.parent_root IS NOT NULL
+         ),
+         chain(seq) AS (
+           SELECT ?1
+           UNION SELECT m.seq FROM chain c JOIN messages m ON m.reply_to_seq = c.seq
+           WHERE m.reply_to_seq IS NOT NULL AND (c.seq = ?1 OR c.seq NOT IN subs)
+         )
+         SELECT COUNT(*) AS replies, MAX(c.seq) AS last_seq FROM chain c WHERE c.seq != ?1`
+      )
+      .get(root);
+    return { replies: row?.replies ?? 0, lastSeq: row?.last_seq ?? root };
+  }
+
+  /**
    * Files shared in `conversationId`, newest first, without voice messages (audio named "voice-…"); a forwarded copy's
    * files count as shared by its forwarder (Can #12470).
    */
