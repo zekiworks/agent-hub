@@ -15,6 +15,8 @@
   button that reloads Agent Hub, so the next 🎤 can ask again without swiping the app away (Ümit #30298). If the reload
   would drop something (an open window's text or files, a message being edited, files waiting in a box), it asks
   first (codex #30301).
+- The account at the right of the top bar shows the person's display name where one is set, else the account name
+  (Ümit #30576); the account name stays in its tooltip.
 
 ## 1.1.5 (2026-12-12)
 

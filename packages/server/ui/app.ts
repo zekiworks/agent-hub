@@ -41,7 +41,7 @@ import "./voice";
 import "./attention";
 import { renderSidebar } from "./sidebar";
 import { connectViewer, setLinkStatus } from "./socket";
-import { draftConversation, isCurrent, mergeMessages, state, type View } from "./state";
+import { draftConversation, isCurrent, mergeMessages, participantDisplayName, state, type View } from "./state";
 import { flashMessage, fetchMessage, forgetFetched, selectMessage, shownMessage } from "./text";
 import { closePane, refreshPane } from "./pane";
 import { clearAnswersFor } from "./toast";
@@ -276,6 +276,7 @@ function handleFrame(frame: ViewerServerFrame): void {
       state.participants = frame.participants;
       if (namesChanged) renderAll();
       else renderSidebar();
+      drawAccount();
       refreshMention();
       // Who is offline changes the "kept for" choice under the box.
       updateComposerState();
@@ -358,6 +359,7 @@ async function resync(): Promise<void> {
   void loadAgentRequests();
   try {
     await loadState();
+    drawAccount();
   } catch (err) {
     setLinkStatus("offline", `state refresh failed: ${errorText(err)}`);
     return;
@@ -378,6 +380,9 @@ async function resync(): Promise<void> {
 
 // ---- Boot ----
 
+/** The signed-in person's account id, once known. */
+let account: string | undefined;
+
 /**
  * The signed-in human (GET /api/auth/state), or undefined; also renews the key file links carry. Everyone on the
  * bus is signed in, so without a session the page goes to the sign-in page.
@@ -386,13 +391,24 @@ async function loadAuth(): Promise<string | undefined> {
   const auth = await api<{ me: string | null; fileKey?: string }>("/api/auth/state");
   if (!auth.me) return undefined;
   setFileKey(auth.fileKey ?? "");
-  // The account, once, at the right of the top bar (Can #11389): the name, a link to passkeys, machines, sign out.
+  account = auth.me;
+  drawAccount();
+  return auth.me;
+}
+
+/**
+ * The account, once, at the right of the top bar (Can #11389): the name, a link to passkeys, machines, sign out. The
+ * person's display name where one is set, else the account name (Ümit #30576); the account name stays in the tooltip.
+ */
+function drawAccount(): void {
+  if (!account) return;
+  const shown = participantDisplayName(account);
+  const who = shown === account ? account : `${shown} (${account})`;
   dom.authLink.hidden = false;
   // A key, as on signed-in messages: a ✓ read as "sent" or "seen" (Ümit #17935).
-  setIcon(dom.authLink, "key-round", auth.me);
-  dom.authLink.title = `Signed in as ${auth.me} with a passkey: passkeys, machines on the Hub, sign out`;
-  dom.authLink.setAttribute("aria-label", `Your account: signed in as ${auth.me} (passkeys, machines on the Hub, sign out)`);
-  return auth.me;
+  setIcon(dom.authLink, "key-round", shown);
+  dom.authLink.title = `Signed in as ${who} with a passkey: passkeys, machines on the Hub, sign out`;
+  dom.authLink.setAttribute("aria-label", `Your account: signed in as ${who} (passkeys, machines on the Hub, sign out)`);
 }
 
 /** A start request that hasn't answered in this long is given up and tried again. */
@@ -428,6 +444,7 @@ async function boot(): Promise<void> {
   }
   // A signed-in browser is that human (the server refuses any other `from`).
   state.me = state.humans.includes(signedIn) ? signedIn : "";
+  drawAccount();
   localStorage.setItem(PROFILE_KEY, signedIn);
   void loadAgentRequests();
   // File keys last a day; pages stay open longer.
