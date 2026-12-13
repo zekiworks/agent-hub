@@ -9,6 +9,8 @@
 - Bookmarks shows each message the way its room does, with its buttons, under the conversation's name (Can #30205).
   Reply, Edit and Delete open the message in its room first and act there; starting a sub-thread and replying to a
   selected part stay in the room.
+- On a phone, 🎤 no longer puts the keyboard down first while the browser has yet to ask for the microphone, so the
+  question comes at once (Ümit #30275: an iPhone Home Screen app refused without asking after the keyboard went down).
 
 ## 1.1.5 (2026-12-12)
 

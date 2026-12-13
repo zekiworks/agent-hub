@@ -41,14 +41,23 @@ function typingFocus(): HTMLElement | undefined {
   return undefined;
 }
 
+/** The browser's microphone permission ("granted", "prompt", "denied"), where it tells. */
+function microphonePermission(): Promise<string> {
+  return navigator.permissions?.query({ name: "microphone" as PermissionName }).then((s) => s.state, () => "not readable") ?? Promise.resolve("no permissions API");
+}
+
 /**
  * On a phone, puts the keyboard down and waits for it before a microphone opens: with it up, an iPhone may never finish
  * opening the microphone (ce3266a). Whichever box has it, not only the one whose 🎤 was tapped (Neon R8: New thread's
  * first-message 🎤 tapped with the keyboard still up on its title box).
+ * Not while the browser has yet to ask (permission "prompt"): Ümit's runs of refusals without a question (#23592,
+ * #30152, #30275) each began with the keyboard put down before the first ask of the app's session, and iOS then refused
+ * every 🎤 until the app restarted. Its question comes over the keyboard.
  */
 export async function keyboardDown(): Promise<boolean> {
   const el = typingFocus();
   if (!el || !PHONE_TOUCH.matches) return false;
+  if ((await microphonePermission()) === "prompt") return false;
   el.blur();
   await new Promise((resolve) => setTimeout(resolve, 350));
   return true;
@@ -71,9 +80,7 @@ export function reportRefusal(err: unknown, where: string, waited: boolean, acti
   const name = err instanceof DOMException ? err.name : "";
   if (name !== "NotAllowedError" && name !== "SecurityError") return;
   const standalone = homeScreenApp();
-  const permission = navigator.permissions?.query({ name: "microphone" as PermissionName }).then((s) => s.state) ?? Promise.resolve("no permissions API");
-  void permission
-    .catch(() => "not readable")
+  void microphonePermission()
     .then((state) =>
       reportVoice(
         `microphone refused in ${where}: ${name} (${err instanceof Error ? err.message : ""}); keyboard wait ran ${waited}; ` +
