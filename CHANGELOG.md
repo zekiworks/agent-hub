@@ -6,6 +6,9 @@
   #29988). The message stays where it is on screen either way.
 - A page older than the website's script (a phone restoring a tab from before an update) reloads itself once instead
   of stopping with "Missing #…" (Ümit #30007).
+- Bookmarks shows each message the way its room does, with its buttons, under the conversation's name (Can #30205).
+  Reply, Edit and Delete open the message in its room first and act there; starting a sub-thread and replying to a
+  selected part stay in the room.
 
 ## 1.1.5 (2026-12-12)
 

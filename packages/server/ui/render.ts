@@ -7,6 +7,7 @@ import { dom, PHONE, restoreReadingPosition } from "./dom";
 import { dateTime, dayFormat, dayKey, errorText, fullFormat, nameList } from "./format";
 import { changeButtons, deleteQuestion, editBox } from "./edit";
 import { h } from "./html";
+import { hooks } from "./hooks";
 import { icon, setIcon, type IconName } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { setTitleBase } from "./notify";
@@ -518,8 +519,11 @@ const aboveSubs = new Set<number>();
 /**
  * `previousSeq`: the message shown just above it; a reply to that one needs no quote (Can #14203). `threads`: the
  * loaded page's, with threads on (a message of mine that may go into another thread can be moved; Ümit #24785).
+ * `elsewhere`: drawn outside its conversation (Bookmarks, Can #30205), with the room's buttons; those that act in the
+ * room (reply, edit, delete) open it there first, and the ones only the room offers (sub-thread, reply to a part) are
+ * left out.
  */
-function renderMessage(message: Message, continued: boolean, previousSeq?: number, threads?: Threads): HTMLLIElement {
+function renderMessage(message: Message, continued: boolean, previousSeq?: number, threads?: Threads, elsewhere = false): HTMLLIElement {
   const human = message.fromKind === "human";
   const li = h("li", `msg ${human ? "msg-human" : "msg-agent"}`);
   if (message.from === state.me) li.classList.add("msg-mine");
@@ -607,7 +611,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   // Starts a sub-thread at this message (Ümit #23979): in an open thread, on its messages but its first, and not on a
   // sub-thread's start. In ⋯ only, its one place (Ümit #25702, #25942: no ⑂ beside paragraphs or in the visible row).
   const branchable =
-    !deleted && !!state.me && branchFrom !== undefined && message.seq !== branchFrom && message.threadParent === undefined && !aboveSubs.has(message.seq);
+    !elsewhere && !deleted && !!state.me && branchFrom !== undefined && message.seq !== branchFrom && message.threadParent === undefined && !aboveSubs.has(message.seq);
   const branch = branchable ? h("button", "msg-action-btn msg-branch-btn") : undefined;
   if (branch) {
     setIcon(branch, "git-branch");
@@ -679,7 +683,9 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   if (!deleted && state.me && message.text) actions.append(reactButton(message), highlightButton(message));
   if (!deleted) actions.append(replyBtn);
   if (extraColumn.childElementCount > 0) actions.append(overflow, extra);
+  if (elsewhere) inItsRoom(actions, [replyBtn, ...changes], message.seq);
   li.addEventListener("mouseenter", () => {
+    if (elsewhere) return;
     pointedMessage = li;
     keepActionsInView(li);
   });
@@ -688,6 +694,11 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     noteTappedPart(li, message.seq, event.target);
     // Selecting text inside it is not a click on it.
     if (String(getSelection() ?? "").trim()) return;
+    // Outside the room the frame and the room's selection stay as they are; a tap on a phone shows its buttons.
+    if (elsewhere) {
+      if (PHONE.matches && li.classList.toggle("msg-tapped")) requestAnimationFrame(() => revealActions(actions));
+      return;
+    }
     // Selection keeps a navigation target visible and, on phones, identifies whose actions are open. The whole-message
     // frame is one toggle: clicking anywhere in the selected message steps out again (Can #15873).
     const again = state.selectedSeq === message.seq;
@@ -712,7 +723,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   }
   // A forwarded copy, under the forwarder's note (Can #12470).
   if (message.forwarded && !deleted) li.append(renderForwarded(message.forwarded));
-  if (!deleted && state.me) offerPartReply(li, message);
+  if (!deleted && state.me && !elsewhere) offerPartReply(li, message);
   // ✓ / ✕ under a review notice, or "Should have been reviewed" saved on a message without one (reviewlabels.ts).
   const graded = noticeRating(message) ?? missedReviewNote(message);
   if (graded) li.append(graded);
@@ -733,6 +744,10 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
       more.title = "This message's buttons";
       more.setAttribute("aria-label", `Buttons for message #${message.seq}`);
       more.addEventListener("click", () => {
+        if (elsewhere) {
+          if (li.classList.toggle("msg-tapped")) requestAnimationFrame(() => revealActions(actions));
+          return;
+        }
         const open = state.tappedSeq !== message.seq;
         selectMessage(open ? message.seq : undefined);
         tapOpen(li, message.seq, open, actions);
@@ -757,8 +772,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   if (canMove) draggableMessage(li, message);
   drawMarks(li, message);
   markReadParts(li, message.seq);
-  if (state.selectedSeq === message.seq) markSelected(li);
-  if (state.tappedSeq === message.seq) li.classList.add("msg-tapped");
+  if (!elsewhere && state.selectedSeq === message.seq) markSelected(li);
+  if (!elsewhere && state.tappedSeq === message.seq) li.classList.add("msg-tapped");
   const pulsed = pulseAt(message);
   if (pulsed !== undefined) {
     li.classList.add("msg-pulse");
@@ -766,6 +781,31 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     li.style.animationDelay = `-${Math.round(pulsed)}ms`;
   }
   return li;
+}
+
+/** A message as its room draws it, with its buttons, for a list outside the room: the Bookmarks panel (Can #30205). */
+export function renderElsewhere(message: Message): HTMLLIElement {
+  return renderMessage(message, false, undefined, undefined, true);
+}
+
+/**
+ * `buttons` of a message drawn outside its room act in the room: until the message is shown there, a click opens it
+ * there (its thread too), then does what it does. A reply is then written where it is read, and edit and delete happen
+ * in place. Caught on the way down, before the buttons' own handlers.
+ */
+function inItsRoom(actions: HTMLElement, buttons: readonly HTMLButtonElement[], seq: number): void {
+  actions.addEventListener(
+    "click",
+    (event) => {
+      const button = buttons.find((b) => b.contains(event.target as Node));
+      if (!button || shownMessage(seq)) return;
+      event.stopPropagation();
+      void hooks.showMessage(seq).then(() => {
+        if (shownMessage(seq)) button.click();
+      });
+    },
+    { capture: true }
+  );
 }
 
 /** The unread messages of the conversation just opened, and when their pulse began (set at their first drawing). */

@@ -402,6 +402,26 @@ button:disabled {
   list-style: none;
 }
 
+/* Bookmarks (Can #30205): each message as the room draws it, under a line saying where it is and when it was saved. */
+.bookmark-item {
+  padding: 6px 0 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.bookmark-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 0 4px 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.bookmark-open {
+  padding: 0;
+}
+
 .pinned-item {
   display: flex;
   flex-wrap: wrap;

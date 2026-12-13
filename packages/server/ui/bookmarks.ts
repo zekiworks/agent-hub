@@ -6,10 +6,11 @@ import { postJson } from "./api";
 import { dom, PHONE } from "./dom";
 import { errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
+import { showActionsOnHover } from "./hoveractions";
 import { h } from "./html";
 import { icon } from "./icons";
 import { closePane, globalShown, onWorkspaceChange, refreshPane, registerExtension, toggleGlobal } from "./pane";
-import { renderMessages } from "./render";
+import { renderElsewhere, renderMessages } from "./render";
 import { conversationTitle, state } from "./state";
 import { fetchMessage } from "./text";
 
@@ -63,6 +64,8 @@ registerExtension({
   scope: "global",
   title: () => (state.bookmarks.length > 0 ? `Your bookmarks · ${state.bookmarks.length}` : "Your bookmarks"),
   applies: () => !!state.me,
+  // Each bookmark as the room draws the message, with its buttons (Can #30205), under where it is and when it was
+  // saved. One I can no longer read (I left the room) says so; Remove still works.
   render: (body) => {
     const root = h("div", "pinned pane-pad");
     if (state.bookmarks.length === 0) {
@@ -70,15 +73,16 @@ registerExtension({
       body.replaceChildren(root);
       return;
     }
-    const list = h("ul", "pinned-list");
+    const list = h("div", "bookmark-list");
+    showActionsOnHover(list);
     for (const bookmark of state.bookmarks) {
-      const li = h("li", "pinned-item");
-      const button = h("button", "pinned-open");
-      button.type = "button";
-      const title = h("span", "pinned-title", `#${bookmark.seq}`);
-      const detail = h("span", "pinned-detail", `saved ${relativeTime(bookmark.at)}`);
-      button.append(title, detail);
-      button.addEventListener("click", () => open(bookmark.seq));
+      const item = h("div", "bookmark-item");
+      const where = h("div", "bookmark-where");
+      const room = h("button", "link-btn bookmark-open", `#${bookmark.seq}`);
+      room.type = "button";
+      room.title = "Open it in its conversation";
+      room.addEventListener("click", () => open(bookmark.seq));
+      const saved = h("span", "bookmark-saved", `saved ${relativeTime(bookmark.at)}`);
       const remove = h("button", "link-btn pinned-unpin", "Remove");
       remove.type = "button";
       remove.title = "Remove it from your bookmarks (the message stays where it is)";
@@ -89,20 +93,18 @@ registerExtension({
           remove.textContent = `Not removed: ${errorText(error)}`;
         });
       });
-      li.append(button, remove);
-      list.append(li);
-      // Sender, text and conversation from the bus (it may not be loaded on the left). One I can no longer read (I
-      // left the room) or that its writer deleted says so; Remove still works.
+      where.append(room, saved, remove);
+      const shown = h("ol", "message-list bookmark-message");
+      item.append(where, shown);
+      list.append(item);
+      // From the bus: it may not be loaded on the left.
       void fetchMessage(bookmark.seq).then(
         ({ message, conversation }) => {
-          const text = message.deletedAt
-            ? "(message deleted)"
-            : message.text.replace(/\s+/g, " ").trim() || (message.files.length > 0 ? `(${message.files.map((f) => f.name).join(", ")})` : "");
-          title.textContent = `@${message.from}: ${text}`;
-          detail.textContent = `${conversationTitle(state.conversations.get(conversation.id) ?? conversation)} · saved ${relativeTime(bookmark.at)}`;
+          room.textContent = conversationTitle(state.conversations.get(conversation.id) ?? conversation);
+          shown.replaceChildren(renderElsewhere(message));
         },
         (error) => {
-          title.textContent = `#${bookmark.seq} (${errorText(error)})`;
+          room.textContent = `#${bookmark.seq} (${errorText(error)})`;
         }
       );
     }

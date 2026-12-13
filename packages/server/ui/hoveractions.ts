@@ -22,20 +22,24 @@ function later(): void {
   }, HIDE_AFTER_MS);
 }
 
-dom.messageList.addEventListener("pointermove", (event) => {
-  if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
-  const msg = (event.target as Element | null)?.closest<HTMLElement>(".msg") ?? undefined;
-  if (msg !== shown) hide();
-  if (!msg || event.altKey) return;
-  shown = msg;
-  msg.classList.add("msg-hovered");
-  later();
-});
+/** Shows the buttons of the message under the mouse in `list`: the room's, and the Bookmarks panel's (Can #30205). */
+export function showActionsOnHover(list: HTMLElement): void {
+  list.addEventListener("pointermove", (event) => {
+    if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
+    const msg = (event.target as Element | null)?.closest<HTMLElement>(".msg") ?? undefined;
+    if (msg !== shown) hide();
+    if (!msg || event.altKey) return;
+    shown = msg;
+    msg.classList.add("msg-hovered");
+    later();
+  });
+  list.addEventListener("pointerleave", () => {
+    clearTimeout(timer);
+    hide();
+  });
+}
 
-dom.messageList.addEventListener("pointerleave", () => {
-  clearTimeout(timer);
-  hide();
-});
+showActionsOnHover(dom.messageList);
 
 for (const type of ["keydown", "keyup"] as const) {
   document.addEventListener(type, (event) => {
