@@ -3,7 +3,7 @@ import { h } from "./html";
 import { setIcon } from "./icons";
 import { uploadFile } from "./send";
 import { reportVoice } from "./crashlog";
-import { chosenMicrophone, keyboardDown, LAST_WORDS_MS, MIME_TYPES, microphoneError, pausedAndSilent, PHONE_TOUCH, reportRefusal, SILENT_MICROPHONE, spokenWords, tapStillActive, transcribe } from "./voice";
+import { chosenMicrophone, keyboardDown, LAST_WORDS_MS, MIME_TYPES, microphoneError, offerReload, pausedAndSilent, PHONE_TOUCH, reportRefusal, SILENT_MICROPHONE, spokenWords, tapStillActive, transcribe } from "./voice";
 
 /** While talking: the recorder hands over its audio this often, and the words so far are asked for this often. */
 const LIVE_SLICE_MS = 500;
@@ -156,6 +156,7 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     } catch (error) {
       reportRefusal(error, "a box's 🎤", waited, active);
       note.textContent = microphoneError(error);
+      offerReload(error, note);
       return;
     } finally {
       opening = false;

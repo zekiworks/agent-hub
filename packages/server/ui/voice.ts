@@ -6,7 +6,7 @@
 import type { Message, TranscriptResponse } from "@agent-bus/protocol";
 import { api } from "./api";
 import { hideError, setReplyTo, showError, stagedFor, unstage, updateComposerState } from "./composer";
-import { reportVoice } from "./crashlog";
+import { markPageClosed, reportVoice } from "./crashlog";
 import { dom, homeScreenApp } from "./dom";
 import { errorText, nameList } from "./format";
 import { h } from "./html";
@@ -87,6 +87,28 @@ export function reportRefusal(err: unknown, where: string, waited: boolean, acti
           `tap still active at the request ${active ?? "unknown"}; permission ${state}; Home Screen app ${standalone}.`
       )
     );
+}
+
+/**
+ * After a refusal without a question in a Home Screen app (permission still "prompt"), a button under the explanation
+ * that reloads the page: iOS keeps refusing without asking until the page starts afresh, and a Home Screen app has no
+ * reload of its own; before, the only way out was swiping the app away (Ümit #30298).
+ */
+export function offerReload(err: unknown, into: HTMLElement): void {
+  const name = err instanceof DOMException ? err.name : "";
+  if ((name !== "NotAllowedError" && name !== "SecurityError") || !homeScreenApp()) return;
+  const said = into.textContent;
+  void microphonePermission().then((permission) => {
+    // Gone or replaced by something else meanwhile: nothing to add to.
+    if (permission !== "prompt" || !into.isConnected || into.textContent !== said) return;
+    const button = h("button", "link-btn mic-reload", "Reload Agent Hub now and tap 🎤 again");
+    button.type = "button";
+    button.addEventListener("click", () => {
+      markPageClosed();
+      location.reload();
+    });
+    into.append(" ", button);
+  });
 }
 
 
@@ -447,6 +469,7 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
       hideStatus();
       reportRefusal(err, "the message box", waited, active);
       showError(microphoneError(err));
+      offerReload(err, dom.composerError);
       return;
     } finally {
       clearTimeout(watchdog);
