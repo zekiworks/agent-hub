@@ -361,6 +361,13 @@ export function stagedFor(place: string): File[] {
   return place === viewHash(state.view) ? [...state.staged] : [...(stagedElsewhere.get(place) ?? [])];
 }
 
+/** How many files wait in boxes, the open one's and ones left behind: lost if the page reloads. */
+export function stagedCount(): number {
+  let count = state.staged.length;
+  for (const list of stagedElsewhere.values()) count += list.length;
+  return count;
+}
+
 /** Browsers name every pasted image "image.png"; give each a distinct, dated name instead. */
 export function pastedName(file: File, index: number): File {
   if (file.name && file.name !== "image.png" && file.name !== "image.jpeg") return file;

@@ -5,7 +5,7 @@
 // player (attachments.ts).
 import type { Message, TranscriptResponse } from "@agent-bus/protocol";
 import { api } from "./api";
-import { hideError, setReplyTo, showError, stagedFor, unstage, updateComposerState } from "./composer";
+import { hideError, setReplyTo, showError, stagedCount, stagedFor, unstage, updateComposerState } from "./composer";
 import { markPageClosed, reportVoice } from "./crashlog";
 import { dom, homeScreenApp } from "./dom";
 import { errorText, nameList } from "./format";
@@ -104,11 +104,29 @@ export function offerReload(err: unknown, into: HTMLElement): void {
     const button = h("button", "link-btn mic-reload", "Reload Agent Hub now and tap 🎤 again");
     button.type = "button";
     button.addEventListener("click", () => {
+      const lost = unsavedWork();
+      if (lost.length > 0 && !confirm(`Reloading Agent Hub drops ${lost.join(" and ")}. Reload anyway? (Cancel to copy it first.)`)) return;
       markPageClosed();
       location.reload();
     });
     into.append(" ", button);
   });
+}
+
+/**
+ * What a reload would drop, in words for the person (codex #30301: New thread keeps its title, first message and files
+ * only in memory, as do the other windows, a message being edited and the files waiting in a box). The message box's
+ * text is kept (drafts.ts).
+ */
+function unsavedWork(): string[] {
+  const lost: string[] = [];
+  const fields = document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+    "dialog[open] textarea, dialog[open] input[type=text], .msg-edit textarea"
+  );
+  if ([...fields].some((field) => field.value.trim() !== "")) lost.push("what you typed in the open window or edit");
+  const files = stagedCount() + document.querySelectorAll("dialog[open] .new-thread-files > li").length;
+  if (files > 0) lost.push(files === 1 ? "1 file waiting to be sent" : `${files} files waiting to be sent`);
+  return lost;
 }
 
 

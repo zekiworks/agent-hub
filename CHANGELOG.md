@@ -12,7 +12,9 @@
 - On a phone, 🎤 no longer puts the keyboard down first while the browser has yet to ask for the microphone, so the
   question comes at once (Ümit #30275: an iPhone Home Screen app refused without asking after the keyboard went down).
 - When an iPhone Home Screen app refuses the microphone without asking, the explanation under the box ends with a
-  button that reloads Agent Hub, so the next 🎤 can ask again without swiping the app away (Ümit #30298).
+  button that reloads Agent Hub, so the next 🎤 can ask again without swiping the app away (Ümit #30298). If the reload
+  would drop something (an open window's text or files, a message being edited, files waiting in a box), it asks
+  first (codex #30301).
 
 ## 1.1.5 (2026-12-12)
 
