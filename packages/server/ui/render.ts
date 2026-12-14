@@ -1060,13 +1060,17 @@ function renderQuote(quote: Quote): HTMLButtonElement {
   return el;
 }
 
-/** ⧉ copies the whole message as shown (without Markdown signs or controls), matching the whole-message frame and Reply. */
+/**
+ * ⧉ copies the whole message as shown (without Markdown signs or controls), matching the whole-message frame and Reply.
+ * A long message folded to its beginning is copied in full, without "…" and "(more)"/"(less)" (Can #30760).
+ */
 function copyButton(message: Message): HTMLButtonElement {
   return copier("copy", "Copy the whole message", () => {
     const owner = actionsOwner(message);
     const shown = owner?.querySelector<HTMLElement>(".msg-text") ?? owner?.querySelector<HTMLElement>(".msg-forwarded-text");
     if (!shown) return message.text || message.forwarded?.text || "";
-    const clean = shown.cloneNode(true) as HTMLElement;
+    const folded = shown.classList.contains("msg-text") && message.text && shown.querySelector(".msg-text-toggle");
+    const clean = folded ? renderText(message.text, message.files, message.seq, false) : (shown.cloneNode(true) as HTMLElement);
     for (const button of clean.querySelectorAll("button")) button.remove();
     // `innerText` preserves rendered paragraph/list/code line breaks only while connected; keep the clone off-screen.
     clean.setAttribute("aria-hidden", "true");
@@ -1227,12 +1231,12 @@ function copier(name: IconName, title: string, text: () => string, visibleLabel?
   return button;
 }
 
-function renderText(text: string, files: FileRef[], seq: number): HTMLDivElement {
+function renderText(text: string, files: FileRef[], seq: number, fold = true): HTMLDivElement {
   const body = h("div", "msg-text");
   const inline = files.length > 0 && text.includes("/inline");
   body.append(...renderMarkdown(inline ? markInlined(text, files) : text, mentionNodes));
   if (inline) placeInlined(body, files);
-  foldLongText(body, seq);
+  if (fold) foldLongText(body, seq);
   return body;
 }
 

@@ -17,6 +17,7 @@
   first (codex #30301).
 - The account at the right of the top bar shows the person's display name where one is set, else the account name
   (Ümit #30576); the account name stays in its tooltip.
+- Copy on a long message folded to its beginning copies the whole message, without "…" and "(more)" (Can #30760).
 
 ## 1.1.5 (2026-12-12)
 
