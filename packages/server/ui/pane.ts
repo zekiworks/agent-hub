@@ -267,10 +267,16 @@ function subjectOf(view: View): string {
   const conv = state.conversations.get(view.id);
   if (!conv) return "";
   if (conv.kind === "dm") {
-    // A renamed agent's tab says its name, like the title and the list; @address only while it has none.
-    const other = conv.members.find((id) => id !== state.me) ?? conv.members[0] ?? "";
-    const name = participantDisplayName(other);
-    return name === other ? `@${other}` : name;
+    // A renamed agent's tab says its name, like the title and the list; @address only while it has none. Two agents'
+    // DM read by someone outside it names both (Can #30829: it said "@compactor" for compactor and neon's DM).
+    const others = conv.members.filter((id) => id !== state.me);
+    const shown = conv.members.includes(state.me) ? others.slice(0, 1) : conv.members;
+    return (shown.length > 0 ? shown : conv.members.slice(0, 1))
+      .map((id) => {
+        const name = participantDisplayName(id);
+        return name === id ? `@${id}` : name;
+      })
+      .join(", ");
   }
   return conversationAddress(conv) ?? conversationTitle(conv);
 }
@@ -368,7 +374,20 @@ export function renderPane(): void {
   // (codex-ui #12902).
   if (!global && !extension.applies(view)) {
     drawnFor.set(key, `none:${viewHash(view)}`);
-    host.replaceChildren(h("p", "doc-note pane-pad", `${subjectOf(view) || "This conversation"} has no ${extension.title()}.`));
+    // Live where the conversation has several agents: each one's Live is offered instead of "has no Live", which read
+    // as if the agents had none (Can #30829).
+    const several = extension.id === "live" ? roomAgents(view) : [];
+    if (several.length > 0) {
+      const note = h("p", "doc-note pane-pad", "Choose an agent to watch: ");
+      several.forEach((id, i) => {
+        const open = h("button", "link-btn", `Live · @${id}`);
+        open.type = "button";
+        open.addEventListener("click", () => openPinnedAbout("live", agentView(id)));
+        if (i > 0) note.append(", ");
+        note.append(open);
+      });
+      host.replaceChildren(note);
+    } else host.replaceChildren(h("p", "doc-note pane-pad", `${subjectOf(view) || "This conversation"} has no ${extension.title()}.`));
     setVisible(undefined);
     return;
   }
@@ -405,6 +424,12 @@ function roomAgents(view: View): string[] {
   return agents()
     .map((a) => a.id)
     .filter((id) => conv.members.includes(id) && id !== state.me);
+}
+
+/** The view an agent's Live is about: the reader's DM with it, or a draft to it. */
+function agentView(id: string): View {
+  const dm = dmWith(id);
+  return dm ? { kind: "conversation", id: dm.id } : { kind: "draft", to: [id] };
 }
 
 /** Opens extension `id` about `view` (not the conversation on the left) as a pinned tab, or shows the one already open. */
@@ -463,8 +488,7 @@ dom.paneBtn.addEventListener("click", (event) => {
     add(e.title(), tab, () => openPane(e.id));
   }
   for (const id of roomAgents(state.view)) {
-    const dm = dmWith(id);
-    const view: View = dm ? { kind: "conversation", id: dm.id } : { kind: "draft", to: [id] };
+    const view = agentView(id);
     const here = subjectKey({ ext: "live", view, pinned: true });
     const tab = tabs.find((t) => t.ext === "live" && t.pinned && subjectKey(t) === here);
     add(`Live · @${id}`, tab, () => openPinnedAbout("live", view), `What @${id} is doing now: its tool calls and output`);

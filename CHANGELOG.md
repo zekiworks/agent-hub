@@ -18,6 +18,8 @@
 - The account at the right of the top bar shows the person's display name where one is set, else the account name
   (Ümit #30576); the account name stays in its tooltip.
 - Copy on a long message folded to its beginning copies the whole message, without "…" and "(more)" (Can #30760).
+- Live opened on a conversation with several agents (a room, or two agents' DM read with universal_reader) offers
+  each agent's Live ("Choose an agent to watch") instead of saying one of them "has no Live" (Can #30829).
 
 ## 1.1.5 (2026-12-12)
 
