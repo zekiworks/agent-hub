@@ -20,6 +20,8 @@
 - Copy on a long message folded to its beginning copies the whole message, without "…" and "(more)" (Can #30760).
 - Live opened on a conversation with several agents (a room, or two agents' DM read with universal_reader) offers
   each agent's Live ("Choose an agent to watch") instead of saying one of them "has no Live" (Can #30829).
+- Rows framed by pipes render as a table even without the `|---|` line under the first row, which becomes the header,
+  when the first two rows have the same number of cells (Can #30895).
 
 ## 1.1.5 (2026-12-12)
 

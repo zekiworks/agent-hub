@@ -187,11 +187,15 @@ function blocks(src: string[], plain: PlainRenderer): Node[] {
       continue;
     }
 
-    if (line.includes("|") && next !== undefined && TABLE_SEP_RE.test(next)) {
+    // Rows framed by pipes with no "|---|" line under the first are a table too, the first row its header (Can #30895:
+    // agents and people often leave the separator out). Both rows need the same number of cells, at least two.
+    const framed = (row: string | undefined): row is string => row !== undefined && /^\s*\|.*\|\s*$/.test(row) && splitRow(row).length >= 2;
+    const sepless = framed(line) && framed(next) && !TABLE_SEP_RE.test(next) && splitRow(line).length === splitRow(next).length;
+    if (line.includes("|") && next !== undefined && (sepless || TABLE_SEP_RE.test(next))) {
       const start = i;
       const header = splitRow(line);
-      const aligns = splitRow(next).map((c) => (c.endsWith(":") ? (c.startsWith(":") ? "center" : "right") : ""));
-      i += 2;
+      const aligns = sepless ? [] : splitRow(next).map((c) => (c.endsWith(":") ? (c.startsWith(":") ? "center" : "right") : ""));
+      i += sepless ? 1 : 2;
       const rows: string[][] = [];
       while (i < src.length && (src[i] ?? "").includes("|") && (src[i] ?? "").trim() !== "") rows.push(splitRow(src[i++] ?? ""));
       const cell = (tag: "th" | "td", text: string, col: number): HTMLTableCellElement => {
