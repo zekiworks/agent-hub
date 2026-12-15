@@ -82,3 +82,21 @@ browserTest("pasting a copied image (its HTML and the picture, no text) attaches
   expect(await seen(page)).toEqual({ text: "", attached: true });
   await page.context().close();
 }, 30_000);
+
+browserTest("addressed iPhone prose pastes once at the cursor while links keep escapes", async () => {
+  const page = await open();
+  const box = page.getByRole("textbox", { name: /^Message/ });
+  for (const [plain, expected] of [
+    ["carol:%20we'd%20like%20to%20run%0A1.%20%C3%9Cmit", "carol: we'd like to run\n1. Ümit"],
+    ["Carol: normal text with https://example.org/a%20b", "Carol: normal text with https://example.org/a%20b"],
+    ["https://example.org/a%20b%20c", "https://example.org/a%20b%20c"],
+    ["carol:%20broken%20%FF", "carol:%20broken%20%FF"],
+    ["other:%20custom%20url", "other:%20custom%20url"],
+  ] as const) {
+    await box.fill("@review replace!");
+    await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(8, 15));
+    await paste(page, { plain });
+    expect(await seen(page)).toEqual({ text: "@review " + expected + "!", attached: false });
+  }
+  await page.context().close();
+}, 30_000);

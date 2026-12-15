@@ -469,13 +469,31 @@ function pastedTabTables(text: string): string | undefined {
   return changed ? out.join("\n") : undefined;
 }
 
+// WebKit can interpret a copied "Name: message" as a custom URL. Prefer plain
+// text and undo one layer of escaping only for prose addressed to a known name.
+function addressedPaste(data: DataTransfer | null): string | undefined {
+  const plain = data?.getData("text/plain") ?? "";
+  const text = plain || data?.getData("text/uri-list")?.trim() || "";
+  const prefix = /^([a-z][a-z0-9+.-]*):(?= |%20)/i.exec(text);
+  if (!prefix || !state.participants.some((p) => p.id.toLowerCase() === prefix[1]!.toLowerCase())) return;
+  if (text.startsWith(prefix[0] + " ")) return text;
+  if (/\s/.test(text) || !/%20.*%(?:20|0a|0d)/i.test(text)) return;
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return;
+  }
+}
+
 // Ctrl/⌘+V of an image (a screenshot) or of copied files attaches them; text pastes as usual. When the clipboard holds
 // text as well (copied from Notes, Mail or a web page, which also carry a picture of it), the text is what was meant:
 // it pastes and nothing is attached (Ümit #12591: on the iPhone the text vanished and an image was attached instead).
 // Copied tables paste as Markdown tables (pastedWithTables, else pastedTabTables).
 dom.input.addEventListener("paste", (event) => {
   const data = event.clipboardData;
-  const withTables = pastedWithTables(data?.getData("text/html") ?? "") ?? pastedTabTables(data?.getData("text/plain") ?? "");
+  const addressed = addressedPaste(data);
+  const withTables = pastedWithTables(data?.getData("text/html") ?? "") ??
+    pastedTabTables(addressed ?? data?.getData("text/plain") ?? "") ?? addressed;
   if (withTables !== undefined) {
     event.preventDefault();
     const { selectionStart: from, selectionEnd: to, value: before } = dom.input;
