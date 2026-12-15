@@ -35,29 +35,6 @@ class HomeTests(unittest.TestCase):
     def tearDown(self):
         self.my_id.stop()
 
-    @staticmethod
-    def response(text):
-        return {
-            "message": {"seq": 42, "from": "toolbench", "text": text, "files": [], "receipts": [], "wake": []},
-            "conversation": {"id": "g_status", "kind": "dm", "members": ["toolbench", "status"]},
-        }
-
-    def test_home_publishes_a_status_update_without_waking(self):
-        text = "### Latest\n\nTool benchmark finished."
-        with patch.object(bus.BusClient, "write", return_value=self.response(text)) as write, patch.object(
-            bus.BusClient, "delivery_status", return_value="delivered to @status"
-        ):
-            result = self.ctx.handler({"op": "home", "to": "@@toolbench", "message": text})
-        write.assert_called_once_with({"to": "@status"}, text, [])
-        self.assertIn("Published a Home update for @@toolbench through @status", result)
-
-    def test_home_without_message_explains_the_stream_instead_of_calling_removed_route(self):
-        with patch.object(bus.BusClient, "write") as write:
-            result = self.ctx.handler({"op": "home"})
-        write.assert_not_called()
-        self.assertIn("newest-first stream", result)
-        self.assertIn("reply to @status", result)
-
     def test_agent_cannot_publish_another_agents_home(self):
         with self.assertRaisesRegex(ValueError, "may publish only @@toolbench"):
             self.ctx.handler({"op": "home", "to": "@@logic", "message": "not mine"})

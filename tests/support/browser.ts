@@ -1,0 +1,80 @@
+// The website in a real headless browser, for tests of what a person sees and does (Can #31364). Uses a local
+// Chrome: CHROME_PATH, else Playwright's headless shell under ~/.cache/ms-playwright. Without one, `browserTest`
+// skips with a notice instead of failing on machines that never installed a browser.
+import { existsSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { test } from "bun:test";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import type { TestHub } from "./hub";
+
+function findChrome(): string | undefined {
+  if (process.env.CHROME_PATH && existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH;
+  const cache = path.join(homedir(), ".cache/ms-playwright");
+  if (!existsSync(cache)) return undefined;
+  for (const dir of readdirSync(cache).filter((d) => d.startsWith("chromium_headless_shell-")).sort().reverse()) {
+    const exe = path.join(cache, dir, "chrome-headless-shell-linux64/chrome-headless-shell");
+    if (existsSync(exe)) return exe;
+  }
+  return undefined;
+}
+
+export const chromePath = findChrome();
+if (!chromePath) console.warn("browser tests skipped: no headless Chrome (set CHROME_PATH)");
+
+/** `test`, or `test.skip` where no browser is available. */
+export const browserTest: typeof test = (chromePath ? test : test.skip) as typeof test;
+
+let shared: Browser | undefined;
+
+/** One browser per test file; closed by `closeBrowser()` in `afterAll`. */
+export async function browser(): Promise<Browser> {
+  shared ??= await chromium.launch({ executablePath: chromePath });
+  return shared;
+}
+
+export async function closeBrowser(): Promise<void> {
+  await shared?.close();
+  shared = undefined;
+}
+
+export interface OpenOptions {
+  /** Who is signed in (default "carol"). */
+  human?: string;
+  /** Hash route to open, e.g. "#/c/<id>" (default the Hub's start page). */
+  hash?: string;
+  width?: number;
+  height?: number;
+  /** A phone: touch, mobile viewport. */
+  phone?: boolean;
+}
+
+export interface OpenPage {
+  page: Page;
+  context: BrowserContext;
+  /** Uncaught errors the page threw. */
+  errors: string[];
+}
+
+/** The website as `human` in a fresh browser context, the way a signed-in person's tab starts. */
+export async function openSite(hub: TestHub, options: OpenOptions = {}): Promise<OpenPage> {
+  const human = options.human ?? "carol";
+  const context = await (await browser()).newContext({
+    viewport: { width: options.width ?? (options.phone ? 390 : 1280), height: options.height ?? (options.phone ? 844 : 900) },
+    isMobile: !!options.phone,
+    hasTouch: !!options.phone,
+  });
+  const session = hub.session(human);
+  await context.addInitScript(
+    ([s, h]) => {
+      if (s) localStorage.setItem("agent-bus.session", s);
+      localStorage.setItem("agent-bus.profile", h);
+    },
+    [session ?? "", human] as const,
+  );
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(`${hub.url}/${options.hash ?? ""}`);
+  return { page, context, errors };
+}

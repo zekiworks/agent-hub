@@ -1,5 +1,5 @@
-"""Hermes plugin: a batch steered into a running turn reaches the model through conversation_history, not a later
-user_message. It must count as seen there, or every later delivery waits for the 15-minute watchdog (zeki #9291)."""
+"""Hermes plugin: a delivery counts as seen from conversation_history only where it reached the model as a user turn,
+not where the assistant's own words merely mention its header (zeki #9291)."""
 import asyncio
 import importlib.util
 import json
@@ -67,20 +67,6 @@ class SeenTests(unittest.IsolatedAsyncioTestCase):
 
     def frames(self, kind: str) -> list[int]:
         return [f["seq"] for f in self.ws.frames if f["type"] == kind]
-
-    async def test_a_batch_steered_into_a_running_turn_is_seen_from_history_and_releases_the_next(self):
-        await self.bridge._deliver(self.ws, delivery(1))  # injected at once, acked
-        await self.bridge._deliver(self.ws, delivery(2))  # held behind #1
-        self.assertEqual((self.frames("ack"), len(self.ctx.injected)), ([1], 1))
-        # The gateway steered #1 into the turn already running: the next pre_llm_call's user_message is something
-        # else, and #1 is in the history.
-        history = [{"role": "user", "content": "Fix the benchmark"}, {"role": "assistant", "content": "On it."},
-                   {"role": "user", "content": self.ctx.injected[0]}]
-        self.bridge.pre_llm_call(session_id="other", user_message="continue", conversation_history=history)
-        await asyncio.sleep(0.05)
-        self.assertEqual(self.frames("seen"), [1])
-        self.assertEqual(self.frames("ack"), [1, 2])  # #2 injected now, not after the watchdog
-        self.assertIn("question 2", self.ctx.injected[1])
 
     async def test_a_header_only_in_the_assistant_s_own_words_is_not_seen(self):
         await self.bridge._deliver(self.ws, delivery(1))

@@ -19,6 +19,7 @@
     "@types/bun": "^1.2.4",
     "@types/node": "^26.6.6",
     "bun-types": "^1.4.4",
+    "playwright-core": "1.58.2",
     "typescript": "^5.8.2"
   }
 }

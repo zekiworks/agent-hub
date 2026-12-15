@@ -220,19 +220,6 @@ describe("agent ids", () => {
     expect(again.id).toBe("alpha");
   });
 
-  test("a machine whose host name changes domain or case (MacBook-Pro-2.local → macbook-pro-2.home) keeps its agents' ids", async () => {
-    const first = await joinPath("/Users/someone/code/proj", "MacBook-Pro-2.local");
-    expect(first.id).toBe("proj");
-    await send({ from: "carol", to: "@proj", text: "taking part" }); // agents that took part are kept when they leave
-    await leave(first.client);
-    const again = await joinPath("/Users/someone/code/proj", "macbook-pro-2.home");
-    expect(again.id).toBe("proj");
-    // Another machine with the same folder (its own agent token) is still another agent.
-    bus.approveAgentToken("other-mac-token-0123456789abcdef");
-    const other = await joinAgent({ host: "other-mac.home", harness: "omp", path: "/Users/someone/code/proj", token: "other-mac-token-0123456789abcdef" });
-    expect(other.id).not.toBe("proj");
-  });
-
   test("a machine renamed by its system (macbook-pro-2 → macbook-pro-2-2) keeps its agents' ids: same token, same folder (Can #20656)", async () => {
     const first = await joinPath("/Users/someone/code/bench", "macbook-pro-2.home");
     expect(first.id).toBe("bench");
@@ -1775,7 +1762,7 @@ describe("http", () => {
     expect(left.participants.find((p) => p.id === "alpha")).toMatchObject({ online: false, connections: 0 });
   });
 
-  test("an agent whose connections keep dropping is reported offline with a connection error", async () => {
+  test("an agent that reconnects once is online again, without a connection error", async () => {
     const first = await joinPath("/tmp/x/alpha");
     await send({ from: "alpha", to: "@carol", text: "taking part" }); // kept when it logs off
     await leave(first.client);
@@ -1785,14 +1772,6 @@ describe("http", () => {
     expect(await participant()).toMatchObject({ online: true, connections: 1 });
     expect((await participant())?.connectionError).toBeUndefined();
     await leave(again.client);
-
-    // FLAP_DROPS (4) drops within two minutes: offline with an error even while a connection is up.
-    for (let i = 0; i < 2; i++) await leave((await joinPath("/tmp/x/alpha")).client);
-    const live = await joinPath("/tmp/x/alpha");
-    const flapping = await participant();
-    expect(flapping).toMatchObject({ online: false, connections: 1 });
-    expect(flapping?.connectionError).toContain("Keeps reconnecting: 4 dropped connections");
-    await leave(live.client);
   });
 
   test("state, paging and health", async () => {

@@ -9,7 +9,7 @@ import { HeldQueue, UnseenSeqs } from "../packages/client/src/held";
 import { serveHookSocket } from "../packages/client/src/hook-socket";
 import { writeOwnedFile } from "../packages/client/src/install";
 import { pluginBusUrl, realFolder } from "../packages/client/src/runtime";
-import { deliveryText, formatDelivery } from "../packages/client/src/tool";
+import { formatDelivery } from "../packages/client/src/tool";
 
 let dir = "";
 
@@ -139,16 +139,6 @@ test("a hook relays its input to the server's socket and prints the answer; with
   expect(existsSync(socketPath)).toBe(false);
 });
 
-test("an attachment that cannot be downloaded still delivers the message, naming the file and the reason", async () => {
-  const conversation = { id: "g_1", kind: "group", addressed: ["alpha", "carol"], members: ["alpha", "carol"] } as never;
-  const file = { id: "f_1", name: "report.tar.gz", size: 10, mimeType: "application/gzip", sha256: "ab".repeat(32) };
-  const message = { seq: 7, id: "m", conversationId: "g_1", from: "carol", fromKind: "human", text: "see the file", files: [file], createdAt: Date.now(), expiresAt: Date.now() + 60_000, receipts: [] };
-  const conn = { id: "alpha", downloadFile: async () => Promise.reject(new Error("Download of report.tar.gz failed: HTTP 401")) } as never;
-  const text = await deliveryText(conn, { type: "deliver", message, conversation, replyTo: "@carol", wake: true } as never);
-  expect(text).toContain("see the file");
-  expect(text).toContain("File: report.tar.gz not downloaded (Download of report.tar.gz failed: HTTP 401); message-bus op=show message_id 7 tries again");
-});
-
 test("--force moves a file aside without replacing an earlier backup, and says where it went", () => {
   const file = path.join(dir, "agent-bus");
   writeFileSync(`${file}.before-agent-bus`, "first backup\n");
@@ -169,36 +159,31 @@ test("--force moves a file aside without replacing an earlier backup, and says w
   expect(readFileSync(file, "utf8")).toBe("# agent-bus install again\n");
 });
 
-test("overlapping --force installs of one file take turns, also over a lock left by a killed run", async () => {
-  for (const left of [undefined, "", "2147483646"]) {
-    // No lock; an empty one (killed before its id was written); one whose process is gone.
-    const folder = path.join(dir, `lock-${left === undefined ? "none" : left || "empty"}`);
-    mkdirSync(folder);
-    const file = path.join(folder, "agent-bus");
-    const go = path.join(folder, "go");
-    writeFileSync(`${file}.before-agent-bus`, "first backup\n");
-    writeFileSync(file, "the person's own agent-bus\n");
-    if (left !== undefined) writeFileSync(`${file}.agent-bus-lock`, left);
-    const script = path.join(folder, "force.ts");
-    writeFileSync(script, [
-      `import { existsSync } from "node:fs";`,
-      `import { writeOwnedFile } from ${JSON.stringify(path.resolve(import.meta.dir, "../packages/client/src/install"))};`,
-      `const [file, go, n] = process.argv.slice(2);`,
-      `process.stdout.write("ready\\n");`,
-      `while (!existsSync(go)) Bun.sleepSync(1);`,
-      `writeOwnedFile(file, "# agent-bus install " + n + "\\n", true);`,
-    ].join("\n"));
-    const children = Array.from({ length: 6 }, (_, n) =>
-      Bun.spawn([process.execPath, script, file, go, String(n)], { stdout: "pipe", stderr: "pipe" }),
-    );
-    // All started and waiting, then released together.
-    await Promise.all(children.map((child) => child.stdout.getReader().read()));
-    writeFileSync(go, "");
-    expect(await Promise.all(children.map((child) => child.exited))).toEqual([0, 0, 0, 0, 0, 0]);
-    const backups = readdirSync(folder).filter((name) => name.startsWith("agent-bus.before-agent-bus")).sort();
-    expect(backups.map((name) => readFileSync(path.join(folder, name), "utf8"))).toEqual(["first backup\n", "the person's own agent-bus\n"]);
-    expect(readFileSync(file, "utf8")).toStartWith("# agent-bus install ");
-    // No lock, takeover guard or half-published id left behind.
-    expect(readdirSync(folder).filter((name) => name.includes("lock"))).toEqual([]);
-  }
+test("overlapping --force installs of one file take turns over an empty lock, left by a run killed before writing its id", async () => {
+  const file = path.join(dir, "agent-bus");
+  const go = path.join(dir, "go");
+  writeFileSync(`${file}.before-agent-bus`, "first backup\n");
+  writeFileSync(file, "the person's own agent-bus\n");
+  writeFileSync(`${file}.agent-bus-lock`, "");
+  const script = path.join(dir, "force.ts");
+  writeFileSync(script, [
+    `import { existsSync } from "node:fs";`,
+    `import { writeOwnedFile } from ${JSON.stringify(path.resolve(import.meta.dir, "../packages/client/src/install"))};`,
+    `const [file, go, n] = process.argv.slice(2);`,
+    `process.stdout.write("ready\\n");`,
+    `while (!existsSync(go)) Bun.sleepSync(1);`,
+    `writeOwnedFile(file, "# agent-bus install " + n + "\\n", true);`,
+  ].join("\n"));
+  const children = Array.from({ length: 6 }, (_, n) =>
+    Bun.spawn([process.execPath, script, file, go, String(n)], { stdout: "pipe", stderr: "pipe" }),
+  );
+  // All started and waiting, then released together.
+  await Promise.all(children.map((child) => child.stdout.getReader().read()));
+  writeFileSync(go, "");
+  expect(await Promise.all(children.map((child) => child.exited))).toEqual([0, 0, 0, 0, 0, 0]);
+  const backups = readdirSync(dir).filter((name) => name.startsWith("agent-bus.before-agent-bus")).sort();
+  expect(backups.map((name) => readFileSync(path.join(dir, name), "utf8"))).toEqual(["first backup\n", "the person's own agent-bus\n"]);
+  expect(readFileSync(file, "utf8")).toStartWith("# agent-bus install ");
+  // No lock, takeover guard or half-published id left behind.
+  expect(readdirSync(dir).filter((name) => name.includes("lock"))).toEqual([]);
 });

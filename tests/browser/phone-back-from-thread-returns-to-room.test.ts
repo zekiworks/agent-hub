@@ -1,0 +1,75 @@
+// On a phone, ← from an open thread returns to that thread's room; ← from the room then shows the conversation list.
+import { afterAll, beforeAll, expect } from "bun:test";
+import type { Page } from "playwright-core";
+import { browserTest, closeBrowser, openSite } from "../support/browser";
+import { post, startHub, type TestHub } from "../support/hub";
+
+const ROOT = "Thread root about lunch";
+const REPLY = "Reply inside the thread";
+const OTHER = "Unrelated room message";
+
+let hub: TestHub;
+let room: string;
+let rootSeq: number;
+
+beforeAll(async () => {
+  hub = startHub({ humans: ["maya", "bob"] });
+  const first = await post(hub, "/api/messages", "maya", { from: "maya", to: "@@lunch", text: OTHER });
+  room = (first.conversation?.id ?? first.message.conversationId) as string;
+  const root = await post(hub, "/api/messages", "maya", { from: "maya", to: "@@lunch", text: ROOT });
+  rootSeq = root.message.seq as number;
+  await post(hub, "/api/messages", "maya", { from: "maya", text: REPLY, replyToSeq: rootSeq });
+});
+afterAll(async () => {
+  await closeBrowser();
+  await hub.stop();
+});
+
+const roomHash = () => `#/c/${encodeURIComponent(room)}`;
+
+/** What the phone screen shows: the conversation list, or the conversation with which messages. */
+async function screen(page: Page) {
+  const visible = async (text: string) => page.getByText(text, { exact: true }).first().isVisible();
+  return {
+    // The list shows the room as an entry; the open conversation shows it only as its title.
+    list: (await page.getByText("@@lunch", { exact: true }).filter({ visible: true }).count()) > 0 && !(await visible(ROOT)),
+    other: await visible(OTHER),
+    root: await visible(ROOT),
+    threadNav: await page.getByRole("navigation", { name: "Thread" }).isVisible(),
+    hash: await page.evaluate(() => location.hash),
+  };
+}
+
+browserTest("phone back from an open thread returns to its room, then to the list_case147", async () => {
+  const { page, context, errors } = await openSite(hub, { human: "maya", phone: true, height: 750, hash: roomHash() });
+  try {
+    // Threads are an opt-in setting of the website.
+    await page.evaluate(() => localStorage.setItem("agent-bus.threads", "1"));
+    await page.reload();
+    await page.getByText(OTHER, { exact: true }).first().waitFor({ timeout: 10_000 });
+
+    // Open the thread by its address, as a link does; it shows only the thread, with its way back above.
+    await page.evaluate((h) => (location.hash = h), `${roomHash()}/t/${rootSeq}`);
+    await page.getByRole("navigation", { name: "Thread" }).waitFor({ timeout: 10_000 });
+    await page.getByText(OTHER, { exact: true }).first().waitFor({ state: "hidden", timeout: 10_000 });
+    await page.getByText(REPLY, { exact: true }).first().waitFor({ timeout: 10_000 });
+
+    await back(page).click();
+    await page.waitForFunction(() => !location.hash.includes("/t/"), undefined, { timeout: 5_000 }).catch(() => {});
+    await page.getByText(OTHER, { exact: true }).first().waitFor({ timeout: 5_000 }).catch(() => {});
+    expect(await screen(page)).toEqual({ list: false, other: true, root: true, threadNav: false, hash: roomHash() });
+
+    // From the room, ← shows the conversation list.
+    await back(page).click();
+    await page.getByText(ROOT, { exact: true }).first().waitFor({ state: "hidden", timeout: 5_000 }).catch(() => {});
+    expect((await screen(page)).list).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 30_000);
+
+/** The ← in the conversation's bar, titled "Conversations". */
+function back(page: Page) {
+  return page.getByTitle("Conversations", { exact: true }).filter({ visible: true }).first();
+}

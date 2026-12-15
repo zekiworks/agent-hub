@@ -124,6 +124,8 @@ export class Hub {
   private readonly drops = new Map<string, number[]>();
   /** Per flapping agent: the broadcast that clears its error once the window has passed without drops. */
   private readonly flapTimers = new Map<string, Timer>();
+  /** Set by `stop()`: the sockets closing after it must not start timers that would fire on the closed database. */
+  private stopped = false;
 
   constructor(
     private readonly db: BusDatabase,
@@ -453,6 +455,7 @@ export class Hub {
 
   /** Records a dropped connection; a flapping agent's error clears by itself (one broadcast) after a quiet window. */
   private noteDrop(id: string, now: number): void {
+    if (this.stopped) return;
     const drops = this.drops.get(id) ?? [];
     drops.push(now);
     this.drops.set(id, drops);
@@ -771,6 +774,7 @@ export class Hub {
 
   /** Before the servers stop: resolves every receipt waiter and cancels the coalescing timers. */
   stop(): void {
+    this.stopped = true;
     for (const waiters of this.receiptWaiters.values()) for (const waiter of waiters) waiter.resolve();
     this.receiptWaiters.clear();
     clearTimeout(this.viewerParticipantsTimer);
