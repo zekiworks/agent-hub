@@ -67,6 +67,8 @@ export async function openSite(hub: TestHub, options: OpenOptions = {}): Promise
   const session = hub.session(human);
   await context.addInitScript(
     ([s, h]) => {
+      // Runs in every frame; a sandboxed one (an opened HTML file, an extension page) has no storage to sign in to.
+      if (window !== window.top) return;
       if (s) localStorage.setItem("agent-bus.session", s);
       localStorage.setItem("agent-bus.profile", h);
     },

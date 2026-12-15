@@ -18,7 +18,7 @@ import { h } from "./html";
 import { setIcon, type IconName } from "./icons";
 import { ownTaskButton } from "./inbox";
 import { mentionsIn } from "./mentions";
-import { closePane, refreshPane } from "./pane";
+import { closePane, refreshPane, workspaceMenuChanged } from "./pane";
 import { copyText, pinButton } from "./render";
 import { speakFileButton } from "./speak";
 import { state } from "./state";
@@ -65,12 +65,14 @@ async function load(conversationId: string): Promise<void> {
   if (lists.get(conversationId)?.load !== mine) return;
   lists.set(conversationId, { load: mine, ...result });
   refreshPane("shared");
+  workspaceMenuChanged();
 }
 
 /** A new list from a publish or unpublish answer: shown at once. */
 function setList(conversationId: string, list: PublishedName[]): void {
   lists.set(conversationId, { load: ++loads, list });
   refreshPane("shared");
+  workspaceMenuChanged();
 }
 
 /** ✕ at the top right of a dialog, as in New thread (Ümit #21678: no Cancel button). */

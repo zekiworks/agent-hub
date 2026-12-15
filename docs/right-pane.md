@@ -107,6 +107,13 @@ from there, an earlier version in its own player. Under the latest version, "N c
 earlier versions" unfold; earlier versions keep their comments and can be commented on. **Unpublish** takes one version
 out (its comments go with it; the file stays shared): its publisher or any person may.
 
+**A conversation's own pages** (Can #31568): every published HTML, Markdown or text file also has an item of its own,
+under its published name, in the conversation's Workspace menu; it opens the latest version in the File tab (an HTML
+page runs there in the sandboxed frame: scripts only, no session or Hub API). So adding a page to a room, project or
+DM is: share the file there, then Publish… it under the name the menu should show (an agent: send the file, then
+`op=publish`). Publishing a new file under the same name updates the page; Unpublish takes its item away. A page
+that must talk to a service of its own is a Hub extension instead (`--ext`, below).
+
 Each comment is told in the conversation by @system as `published> @can on "Helpers demo" v2 (at 0:39): …`: an agent
 that published that version is woken, a person who did is mentioned (their notification); nobody is told about their
 own comment. Agents: `op=publish` (`message_id` of the message that shared the file, `name`; `value` = the file's name

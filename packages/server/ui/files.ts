@@ -15,7 +15,7 @@ import { FILE_PART, setReplyTo } from "./composer";
 import { startVoiceReply } from "./voice";
 import { dom, PHONE } from "./dom";
 import { renderMarkdown } from "./markdown";
-import { closePane, openPane, refreshPane, registerExtension } from "./pane";
+import { closePane, openPane, refreshPane, registerExtension, registerMenuItems } from "./pane";
 import { copyText } from "./render";
 import { speakFileButton } from "./speak";
 import { mentionNodes } from "./text";
@@ -316,6 +316,19 @@ registerExtension({
   render: (body) => {
     if (opened && opened.element.parentElement !== body) body.replaceChildren(opened.element);
   },
+});
+
+// A conversation's own pages (Can #31568): every published HTML, Markdown or text file has an item of its own in the
+// conversation's Workspace menu, under its published name, opening its latest version in the File tab. Adding a page
+// is publishing a file there; publishing a new file under the same name updates it.
+registerMenuItems((view) => {
+  if (view.kind !== "conversation" || state.conversations.get(view.id)?.kind === "all") return [];
+  return (publishedOf(view.id) ?? []).flatMap((name) => {
+    const latest = name.versions[0];
+    const kind = latest && viewKind(latest.file);
+    if (!latest || (kind !== "html" && kind !== "markdown" && kind !== "text")) return [];
+    return [{ label: name.name, title: `${name.name}, version ${latest.version} (${latest.file.name})`, choose: () => openFile(latest.file) }];
+  });
 });
 
 // ---- Shared: the files of the open conversation ----

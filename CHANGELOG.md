@@ -22,6 +22,9 @@
   each agent's Live ("Choose an agent to watch") instead of saying one of them "has no Live" (Can #30829).
 - Rows framed by pipes render as a table even without the `|---|` line under the first row, which becomes the header,
   when the first two rows have the same number of cells (Can #30895).
+- A conversation's own pages: every HTML, Markdown or text file published in a room, project or DM (Publish… on the
+  file, or an agent's op=publish) has its own item, under its published name, in that conversation's Workspace menu,
+  opening its latest version (Can #31568). Publishing a new file under the same name updates it.
 
 ## 1.1.5 (2026-12-12)
 

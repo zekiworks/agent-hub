@@ -413,6 +413,34 @@ function menuExtensions(view: View): PaneExtension[] {
   return entityExtensions(view).filter((e) => e.id !== "pinned");
 }
 
+/** A Workspace menu item that opens something in one of the extensions' tabs (a conversation's published pages). */
+export interface WorkspaceMenuItem {
+  label: string;
+  title?: string;
+  choose(): void;
+}
+const menuItemSources: Array<(view: View) => WorkspaceMenuItem[]> = [];
+
+/** Adds items to the Workspace menu of the views `source` returns some for (Can #31568). */
+export function registerMenuItems(source: (view: View) => WorkspaceMenuItem[]): void {
+  menuItemSources.push(source);
+}
+
+function contributedItems(view: View): WorkspaceMenuItem[] {
+  return menuItemSources.flatMap((source) => source(view));
+}
+
+/**
+ * The items a source returns changed (its list arrived): the Workspace button shows or hides with them, and a menu
+ * opened before they came is drawn again with them.
+ */
+export function workspaceMenuChanged(): void {
+  renderOpenMenuButton(dom.paneBtn.dataset.shown ?? "");
+  if (!menu) return;
+  closeMenu();
+  if (!dom.paneBtn.hidden) dom.paneBtn.click();
+}
+
 /**
  * The agents of a room, project or group with more than one agent: each one's Live is offered there too, opened as a
  * pinned tab so it stays beside the room (Ümit #19169: in #agent hub she found no Live; it was only in an agent's DM).
@@ -446,7 +474,8 @@ function openPinnedAbout(id: string, view: View): void {
 }
 
 function renderOpenMenuButton(shownId: string): void {
-  dom.paneBtn.hidden = menuExtensions(state.view).length === 0 && roomAgents(state.view).length === 0;
+  dom.paneBtn.hidden =
+    menuExtensions(state.view).length === 0 && roomAgents(state.view).length === 0 && contributedItems(state.view).length === 0;
   dom.paneBtn.classList.toggle("on", shownId !== "");
   dom.paneBtn.setAttribute("aria-pressed", shownId !== "" ? "true" : "false");
   dom.paneBtn.dataset.shown = shownId;
@@ -493,6 +522,7 @@ dom.paneBtn.addEventListener("click", (event) => {
     const tab = tabs.find((t) => t.ext === "live" && t.pinned && subjectKey(t) === here);
     add(`Live · @${id}`, tab, () => openPinnedAbout("live", view), `What @${id} is doing now: its tool calls and output`);
   }
+  for (const item of contributedItems(state.view)) add(item.label, undefined, item.choose, item.title);
   if (open && active) {
     const close = h("button", "entry-menu-item ws-menu-close", "Hide Workspace");
     close.type = "button";
