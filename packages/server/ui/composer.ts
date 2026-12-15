@@ -471,9 +471,7 @@ function pastedTabTables(text: string): string | undefined {
 
 // WebKit can interpret a copied "Name: message" as a custom URL. Prefer plain
 // text and undo one layer of escaping only for prose addressed to a known name.
-function addressedPaste(data: DataTransfer | null): string | undefined {
-  const plain = data?.getData("text/plain") ?? "";
-  const text = plain || data?.getData("text/uri-list")?.trim() || "";
+function addressedPaste(text: string): string | undefined {
   const prefix = /^([a-z][a-z0-9+.-]*):(?= |%20)/i.exec(text);
   if (!prefix || !state.participants.some((p) => p.id.toLowerCase() === prefix[1]!.toLowerCase())) return;
   if (text.startsWith(prefix[0] + " ")) return text;
@@ -485,13 +483,29 @@ function addressedPaste(data: DataTransfer | null): string | undefined {
   }
 }
 
+// Some iPhone keyboards insert a URL directly, without a readable paste event.
+// Repair the actual insertion before other listeners save the draft.
+dom.input.addEventListener("input", (event) => {
+  if (event instanceof InputEvent && (event.isComposing || event.inputType.startsWith("delete") ||
+      (event.inputType === "insertText" && event.data?.length === 1))) return;
+  const box = dom.input;
+  const before = box.value.slice(0, box.selectionEnd);
+  const match = /(?:^|\s)([a-z][a-z0-9+.-]*:%20\S+)(?:\s*)$/i.exec(before);
+  if (!match?.[1]) return;
+  const original = match[1];
+  const restored = addressedPaste(original);
+  if (restored === undefined || restored === original) return;
+  const start = before.lastIndexOf(original);
+  box.setRangeText(restored, start, start + original.length, "preserve");
+}, true);
+
 // Ctrl/⌘+V of an image (a screenshot) or of copied files attaches them; text pastes as usual. When the clipboard holds
 // text as well (copied from Notes, Mail or a web page, which also carry a picture of it), the text is what was meant:
 // it pastes and nothing is attached (Ümit #12591: on the iPhone the text vanished and an image was attached instead).
 // Copied tables paste as Markdown tables (pastedWithTables, else pastedTabTables).
 dom.input.addEventListener("paste", (event) => {
   const data = event.clipboardData;
-  const addressed = addressedPaste(data);
+  const addressed = addressedPaste(data?.getData("text/plain") || data?.getData("text/uri-list")?.trim() || "");
   const withTables = pastedWithTables(data?.getData("text/html") ?? "") ??
     pastedTabTables(addressed ?? data?.getData("text/plain") ?? "") ?? addressed;
   if (withTables !== undefined) {

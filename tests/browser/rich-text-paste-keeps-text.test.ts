@@ -100,3 +100,15 @@ browserTest("addressed iPhone prose pastes once at the cursor while links keep e
   }
   await page.context().close();
 }, 30_000);
+
+browserTest("iPhone direct insertion without clipboard data restores prose after a mention", async () => {
+  const page = await open();
+  const box = page.getByRole("textbox", { name: /^Message/ });
+  await box.evaluate((el: HTMLTextAreaElement) => {
+    el.value = "@codex carol:%20drop%20the%20first%20model.%0AJust%20the%20five.";
+    el.setSelectionRange(el.value.length, el.value.length);
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: null }));
+  });
+  expect(await box.inputValue()).toBe("@codex carol: drop the first model.\nJust the five.");
+  await page.context().close();
+}, 30_000);
