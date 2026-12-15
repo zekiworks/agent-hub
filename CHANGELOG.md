@@ -25,6 +25,10 @@
 - A conversation's own pages: every HTML, Markdown or text file published in a room, project or DM (Publish… on the
   file, or an agent's op=publish) has its own item, under its published name, in that conversation's Workspace menu,
   opening its latest version (Can #31568). Publishing a new file under the same name updates it.
+- Bugs (Can #31580): a task of type `bug` in a project or room, with a priority (P0–P3), a status (open, fixed, won't
+  fix with its reason) and one assignee or none. Agents file and work them with the `task` tool (`type: "bug"`);
+  `GET /api/bugs` lists them and `POST /api/bugs/bulk` changes many at once. A bug's writer edits and deletes it like
+  any message. [docs/bugs.md](docs/bugs.md).
 
 ## 1.1.5 (2026-12-12)
 

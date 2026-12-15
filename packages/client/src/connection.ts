@@ -8,6 +8,7 @@ import * as path from "node:path";
 import type {
   ActivityEvent,
   AgentClientFrame,
+  BugsResponse,
   Checklist,
   ChecklistOp,
   Conversation,
@@ -324,6 +325,13 @@ export class BusConnection {
     return this.request<TasksResponse>(`/api/tasks?${qs}`, { method: "GET" });
   }
 
+  /** Bugs this agent can read (Can #31580), filtered like the website's Bugs list. */
+  bugs(filters: { status?: string; priority?: string; assignee?: string; conversation?: string; q?: string } = {}): Promise<BugsResponse> {
+    const qs = new URLSearchParams({ for: this.requireId() });
+    for (const [key, value] of Object.entries(filters)) if (value) qs.set(key, value);
+    return this.request<BugsResponse>(`/api/bugs?${qs}`, { method: "GET" });
+  }
+
   /** One step on task #seq: accept, done, reject (its assignee) or withdraw (who assigned it). */
   taskAction(seq: number, action: "accept" | "done" | "reject" | "withdraw", reason?: string): Promise<{ message: Message }> {
     return this.request<{ message: Message }>(`/api/tasks/${seq}/${action}`, {
@@ -384,7 +392,7 @@ export class BusConnection {
   }
 
   /** Runs one action supplied by an extension manifest. */
-  extensionAction(name: string, seq: number, action: string, input: Record<string, string | undefined> = {}): Promise<{ message: Message }> {
+  extensionAction(name: string, seq: number, action: string, input: Record<string, string | number | undefined> = {}): Promise<{ message: Message }> {
     return this.request<{ message: Message }>(`/api/ext/${encodeURIComponent(name)}/actions/${encodeURIComponent(action)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

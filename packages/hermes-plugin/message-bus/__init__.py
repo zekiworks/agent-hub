@@ -107,7 +107,7 @@ SCHEMA = {
         "op=history: the last `limit` messages of a conversation: `to` (as you would write to it) or the conversation of "
         "`message_id`. op=search: messages whose text contains `query` and/or from `sender`, newest `limit`, as one-line hits. "
         "show, history and search cover the conversations you are in (and @all); add scope=\"all\" for every conversation. "
-        "Tasks (same as packages/client/src/tool.ts): write/reply with `task` (task, approval) and `assignees` "
+        "Tasks (same as packages/client/src/tool.ts): write/reply with `task` (task, approval, bug) and `assignees` "
         "makes the message a task (its #number is the task id); its agents are woken. Approvals go to people. Assigned to "
         "you: op=accept, op=done, op=reject (`reason`) with `message_id`; op=withdraw takes back one you assigned; "
         "op=tasks lists yours (box=\"assigned\" for those you assigned; scope=\"all\" includes closed ones). "
@@ -163,11 +163,12 @@ SCHEMA = {
                      "description": "reply/write/send: agent ids of the conversation to start a turn for now, besides the "
                                     "one you reply to (always woken); default none: the others read it at their next turn. "
                                     "handoff: the agents to pass the message on to"},
-            "task": {"type": "string", "enum": ["task", "approval"],
-                     "description": "reply/write/send: make the message a task of this type for `assignees` (approvals: people only)"},
+            "task": {"type": "string", "enum": ["task", "approval", "bug"],
+                     "description": "reply/write/send: make the message a task of this type for `assignees` (approvals: people only; "
+                                    "a bug: in a project or room, at most one assignee, may be none)"},
             "assignees": {"type": "array", "items": {"type": "string"},
                           "description": "with `task`: who is to do it, members of the conversation (default: those you "
-                                         "@mention, else the other member of a DM)"},
+                                         "@mention, else the other member of a DM; a bug: only those given)"},
             "reason": {"type": "string", "description": "reject, withdraw, done: why, or what came of it"},
             "box": {"type": "string", "enum": ["mine", "assigned"],
                     "description": "tasks: \"mine\" (default: assigned to you) or \"assigned\" (written by you)"},
@@ -194,18 +195,24 @@ SCHEMA = {
 
 TASK_SCHEMA = {
     "name": "task",
-    "description": "Create, list, and act on Agent Hub tasks.",
+    "description": "Create, list, and act on Agent Hub tasks and bugs (same as packages/client/src/task-tool.ts). A bug "
+                   "(type=bug, in a project or room): done = fixed, reject = won't fix (reason starts wai, obsolete, "
+                   "not-reproducible, or duplicate #n), reopen, assign (to: one id, or none), priority.",
     "parameters": {
         "type": "object",
         "properties": {
             "op": {"type": "string", "enum": ["create", "list", "mutate"]},
+            "type": {"type": "string", "enum": ["task", "bug"]},
             "conversation": {"type": "string"},
             "to": {"type": "array", "items": {"type": "string"}},
             "text": {"type": "string"},
+            "title": {"type": "string"},
+            "priority": {"type": "string", "enum": ["P0", "P1", "P2", "P3"]},
             "box": {"type": "string", "enum": ["mine", "assigned"]},
             "state": {"type": "string", "enum": ["open", "all"]},
             "message_id": {"type": "integer"},
-            "action": {"type": "string", "enum": ["accept", "progress", "done", "reject", "cancel"]},
+            "action": {"type": "string", "enum": ["accept", "progress", "done", "reject", "cancel", "reopen", "assign", "priority"]},
+            "duplicate_of": {"type": "integer"},
             "reason": {"type": "string"},
             "note": {"type": "string"},
             "eta": {"type": "string"},
@@ -436,7 +443,20 @@ def format_delivery(frame: dict, saved_files: list[str], me: str | None = None) 
     lines.extend(forwarded_block(message, saved_files[len(own):]))
     task = message.get("task")
     mine = next((a for a in task["assignees"] if a["id"] == me), None) if task else None
-    if task and mine and mine["state"] in ("open", "accepted"):
+    bug = task.get("bug") if task else None
+    if bug:
+        status = bug["status"]
+        if status == "wontfix":
+            why = f"duplicate of #{bug.get('duplicateOf')}" if bug.get("resolution") == "duplicate" else bug.get("resolution")
+            status = f"won't fix, {why}"
+        if mine and bug["status"] == "open":
+            lines.append(f"(Bug #{message['seq']} for you ({bug['priority']}, {status}): fixed: {TOOL_NAME} op=done with "
+                         f"message_id {message['seq']}; won't fix: op=reject with a reason starting wai, obsolete, "
+                         f"not-reproducible or duplicate #n.)")
+        else:
+            who = f"assigned to @{task['assignees'][0]['id']}" if task["assignees"] else "unassigned"
+            lines.append(f"(Bug #{message['seq']} ({bug['priority']}, {status}, {who}).)")
+    elif task and mine and mine["state"] in ("open", "accepted"):
         lines.append(f"(Task #{message['seq']} for you ({task['type']}): {TOOL_NAME} op=accept, op=done or op=reject "
                      f"with message_id {message['seq']}; reason optional.)")
     elif task:
@@ -1017,12 +1037,27 @@ def register(ctx: Any) -> None:
 
     def handle_task(args: dict, **_: Any) -> str:
         op = args.get("op")
+        if op == "create" and args.get("type") == "bug":
+            if not args.get("conversation") or not (args.get("text") or "").strip():
+                raise ValueError("bug create needs conversation and text.")
+            task = {"type": "bug", "assignees": list(args.get("to") or []),
+                    **{k: args[k] for k in ("priority", "title") if args.get(k)}}
+            res = client.write({"to": args["conversation"]}, args["text"], [], task=task)
+            return f"Created bug #{res['message']['seq']}."
         if op == "create":
             if not args.get("conversation") or not args.get("to") or not (args.get("text") or "").strip():
                 raise ValueError("task create needs conversation, to and text.")
             res = client.write({"to": args["conversation"]}, args["text"], [],
                                task={"type": "task", "assignees": args["to"]})
             return f"Created task #{res['message']['seq']} for " + ", ".join(f"@{i}" for i in args["to"]) + "."
+        if op == "list" and args.get("type") == "bug":
+            query = {"for": client.my_id(), **({} if args.get("state") == "all" else {"status": "open"}),
+                     **({"assignee": "me"} if args.get("box") == "mine" else {})}
+            res = client.get("/api/bugs", query)
+            by_id = {c["id"]: c for c in res["conversations"]}
+            head = f"{len(res['messages'])} bug(s)"
+            return f"{head}." if not res["messages"] else f"{head}:\n\n" + "\n".join(
+                format_task(m, by_id.get(m["conversationId"])) for m in res["messages"])
         if op == "list":
             box = "assigned" if args.get("box") == "assigned" else "mine"
             state = "all" if args.get("state") == "all" else "open"
@@ -1034,8 +1069,13 @@ def register(ctx: Any) -> None:
         if op == "mutate":
             if args.get("message_id") is None or not args.get("action"):
                 raise ValueError("task mutate needs message_id and action.")
+            given = {k: args.get(k) for k in ("reason", "note", "eta", "duplicate_of")}
+            if args["action"] == "assign":
+                given["to"] = (args.get("to") or [""])[0]
+            if args["action"] == "priority":
+                given["priority"] = args.get("priority")
             res = client.extension_action("task", int(args["message_id"]), args["action"],
-                                          {k: args.get(k) for k in ("reason", "note", "eta")})
+                                          {k: v for k, v in given.items() if v is not None})
             return f"#{args['message_id']} {args['action']}: {task_states(res['message'])}."
         raise ValueError("task op must be create, list or mutate.")
 

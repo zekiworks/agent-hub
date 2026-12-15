@@ -1,39 +1,47 @@
 import { titledLabel } from "../../protocol/src/address";
-import type { Conversation, Message } from "../../protocol/src/types";
+import type { BugPriority, Conversation, Message } from "../../protocol/src/types";
 import type { BusConnection } from "./connection";
 
 export const TASK_TOOL_NAME = "task";
 
 export interface TaskToolParams {
   op: "create" | "list" | "mutate";
+  type?: "task" | "bug";
   conversation?: string;
   to?: string[];
   text?: string;
+  title?: string;
+  priority?: BugPriority;
   box?: "mine" | "assigned";
   state?: "open" | "all";
   message_id?: number;
-  action?: "accept" | "progress" | "done" | "reject" | "cancel";
+  action?: "accept" | "progress" | "done" | "reject" | "cancel" | "reopen" | "assign" | "priority";
   reason?: string;
+  duplicate_of?: number;
   note?: string;
   eta?: string;
 }
 
 export const TASK_TOOL_DESCRIPTION =
-  "Tasks on Agent Hub. create posts a task in a conversation; list shows tasks for you or assigned by you; mutate accepts, reports progress, finishes, rejects, or cancels a task message.";
+  "Tasks and bugs on Agent Hub. create posts a task (or, type=bug, a bug in a project or room) in a conversation; list shows tasks for you or assigned by you (type=bug: bugs); mutate accepts, reports progress, finishes, rejects, or cancels a task message. A bug: done = fixed, reject = won't fix (reason starts wai, obsolete, not-reproducible, or duplicate #n), reopen, assign (to: one id, or none), priority.";
 
 export function taskToolInputSchema(): Record<string, unknown> {
   return {
     type: "object",
     properties: {
       op: { type: "string", enum: ["create", "list", "mutate"] },
-      conversation: { type: "string", description: 'create: where to post, e.g. "@agent", "#room" or "@@project"' },
-      to: { type: "array", items: { type: "string" }, description: "create: assignee ids without @" },
-      text: { type: "string", description: "create: what to do" },
-      box: { type: "string", enum: ["mine", "assigned"], description: "list: tasks for you or assigned by you" },
+      type: { type: "string", enum: ["task", "bug"], description: "create/list: a task (default) or a bug" },
+      conversation: { type: "string", description: 'create: where to post, e.g. "@agent", "#room" or "@@project" (bugs: a project or room)' },
+      to: { type: "array", items: { type: "string" }, description: "create: assignee ids without @ (a bug: at most one, may be none); assign: the new assignee, none to unassign" },
+      text: { type: "string", description: "create: what to do; a bug: its description" },
+      title: { type: "string", description: "create, bug: its title (default: the description's first line)" },
+      priority: { type: "string", enum: ["P0", "P1", "P2", "P3"], description: "create, bug: priority (default P2); mutate priority: the new one" },
+      box: { type: "string", enum: ["mine", "assigned"], description: "list: tasks for you or assigned by you (bugs: mine = assigned to you, assigned = all)" },
       state: { type: "string", enum: ["open", "all"], description: "list: open only (default) or all" },
-      message_id: { type: "integer", description: "mutate: task message number" },
-      action: { type: "string", enum: ["accept", "progress", "done", "reject", "cancel"] },
-      reason: { type: "string", description: "reject/cancel/done: optional reason or result" },
+      message_id: { type: "integer", description: "mutate: task or bug message number" },
+      action: { type: "string", enum: ["accept", "progress", "done", "reject", "cancel", "reopen", "assign", "priority"] },
+      reason: { type: "string", description: "reject/cancel/done: optional reason or result; a bug's reject: required, starting wai, obsolete, not-reproducible, or duplicate #n" },
+      duplicate_of: { type: "integer", description: "a bug's reject as duplicate: the bug it duplicates" },
       note: { type: "string", description: "progress: required progress note" },
       eta: { type: "string", description: "progress: optional ETA" },
     },
@@ -43,15 +51,27 @@ export function taskToolInputSchema(): Record<string, unknown> {
 }
 
 function states(message: Message): string {
-  return message.task?.assignees.map((assignee) => `@${assignee.id}: ${assignee.state}${assignee.reason ? ` (${assignee.reason})` : ""}`).join("; ") ?? "";
+  const bug = message.task?.bug;
+  const assignees = message.task?.assignees.map((assignee) => `@${assignee.id}: ${assignee.state}${assignee.reason ? ` (${assignee.reason})` : ""}`).join("; ") ?? "";
+  if (!bug) return assignees;
+  const status = bug.status === "wontfix" ? `won't fix (${bug.resolution === "duplicate" ? `duplicate of #${bug.duplicateOf}` : bug.resolution})` : bug.status;
+  return `${bug.priority}, ${status}, ${message.task?.assignees[0] ? `assigned to @${message.task.assignees[0].id}` : "unassigned"}`;
 }
 
 function line(message: Message, conversation: Conversation | undefined): string {
-  const text = message.text.replace(/\s+/g, " ").trim();
+  const text = (message.task?.bug && message.threadTitle ? message.threadTitle : message.text).replace(/\s+/g, " ").trim();
   return `#${message.seq} from @${message.from} in ${conversation ? titledLabel(conversation) : message.conversationId}: ${text.length > 160 ? `${text.slice(0, 159)}…` : text} — ${states(message)}`;
 }
 
 export async function runTaskTool(conn: BusConnection, params: TaskToolParams): Promise<string> {
+  if (params.op === "create" && params.type === "bug") {
+    if (!params.conversation || !params.text?.trim()) throw new Error("bug create needs conversation and text");
+    const result = await conn.write({ to: params.conversation }, params.text, {
+      wake: [],
+      task: { type: "bug", assignees: params.to ?? [], ...(params.priority ? { priority: params.priority } : {}), ...(params.title ? { title: params.title } : {}) },
+    });
+    return `Created bug #${result.message.seq} in ${titledLabel(result.conversation)}: ${states(result.message)}.`;
+  }
   if (params.op === "create") {
     if (!params.conversation || !params.to?.length || !params.text?.trim()) throw new Error("task create needs conversation, to, and text");
     const result = await conn.write({ to: params.conversation }, params.text, {
@@ -59,6 +79,13 @@ export async function runTaskTool(conn: BusConnection, params: TaskToolParams): 
       task: { type: "task", assignees: params.to },
     });
     return `Created task #${result.message.seq} for ${params.to.map((id) => `@${id}`).join(", ")} in ${titledLabel(result.conversation)}.`;
+  }
+  if (params.op === "list" && params.type === "bug") {
+    const result = await conn.bugs({ status: params.state === "all" ? undefined : "open", assignee: params.box === "mine" ? "me" : undefined });
+    const heading = `${result.messages.length} ${params.state === "all" ? "" : "open "}bug(s)${params.box === "mine" ? " assigned to you" : ""}`;
+    if (result.messages.length === 0) return `${heading}.`;
+    const conversations = new Map(result.conversations.map((conversation) => [conversation.id, conversation]));
+    return `${heading}:\n\n${result.messages.map((message) => line(message, conversations.get(message.conversationId))).join("\n")}`;
   }
   if (params.op === "list") {
     const result = await conn.tasks(params.box ?? "mine", params.state ?? "open");
@@ -73,6 +100,9 @@ export async function runTaskTool(conn: BusConnection, params: TaskToolParams): 
       reason: params.reason,
       note: params.note,
       eta: params.eta,
+      ...(params.action === "assign" ? { to: params.to?.[0] ?? "" } : {}),
+      ...(params.action === "priority" ? { priority: params.priority } : {}),
+      ...(params.duplicate_of === undefined ? {} : { duplicate_of: params.duplicate_of }),
     });
     return `#${params.message_id} ${params.action}: ${states(result.message)}.`;
   }

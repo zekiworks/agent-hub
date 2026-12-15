@@ -17,6 +17,8 @@ reject it. The author can cancel it.
 
 The message number is the task number. For example, task `#13900` is message `#13900`.
 
+A bug is a task of type `bug` with a priority and a status of its own: [bugs.md](bugs.md).
+
 ## The four parts
 
 1. **Website** — shows the `/task` usage as a tooltip, sends the command, shows the task's state on the message, and

@@ -5,7 +5,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Database } from "bun:sqlite";
-import type { Conversation, ExtensionAnnotation, Message, Task, TaskAssignee, TasksResponse } from "@agent-bus/protocol";
+import type { BugPriority, BugResolution, Conversation, ExtensionAnnotation, Message, Task, TaskAssignee, TasksResponse } from "@agent-bus/protocol";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 
 const PORT = Number(process.env.TASK_EXT_PORT ?? 7834);
@@ -62,6 +62,11 @@ db.exec(`
     at INTEGER NOT NULL
   );
 `);
+// Bugs are listed by kind; a generated column reads it from the annotation, so older rows need no backfill.
+if (!db.query<{ name: string }, []>("PRAGMA table_xinfo(tasks)").all().some((column) => column.name === "kind")) {
+  db.exec("ALTER TABLE tasks ADD COLUMN kind TEXT GENERATED ALWAYS AS (json_extract(annotation_json, '$.data.type')) VIRTUAL");
+}
+db.exec("CREATE INDEX IF NOT EXISTS tasks_kind ON tasks(kind, updated_at DESC)");
 
 const manifest = {
   v: 1,
@@ -88,6 +93,11 @@ const manifest = {
     done: { label: "✓ Done" },
     reject: { label: "✕ Reject" },
     cancel: { label: "Cancel" },
+    fixed: { label: "Fixed" },
+    wontfix: { label: "Won't fix…" },
+    reopen: { label: "Reopen" },
+    assign: { label: "Assign…" },
+    priority: { label: "Priority…" },
   },
   tools: [
     {
@@ -97,14 +107,18 @@ const manifest = {
         type: "object",
         properties: {
           op: { type: "string", enum: ["create", "list", "mutate"] },
+          type: { type: "string", enum: ["task", "bug"] },
           conversation: { type: "string" },
           to: { type: "array", items: { type: "string" } },
           text: { type: "string" },
+          title: { type: "string" },
+          priority: { type: "string", enum: ["P0", "P1", "P2", "P3"] },
           box: { type: "string", enum: ["mine", "assigned"] },
           state: { type: "string", enum: ["open", "all"] },
           message_id: { type: "integer" },
-          action: { type: "string", enum: ["accept", "progress", "done", "reject", "cancel"] },
+          action: { type: "string", enum: ["accept", "progress", "done", "reject", "cancel", "fixed", "wontfix", "reopen", "assign", "priority"] },
           reason: { type: "string" },
+          duplicate_of: { type: "integer" },
           note: { type: "string" },
           eta: { type: "string" },
         },
@@ -139,18 +153,39 @@ interface ActionBody {
   seq: number;
   caller: Caller;
   annotation: ExtensionAnnotation;
-  input?: { reason?: string; note?: string; eta?: string };
+  /** The task's conversation as it is now (bugs: who may be assigned). */
+  conversation?: Conversation;
+  input?: { reason?: string; note?: string; eta?: string; to?: string; priority?: string; duplicate_of?: number };
 }
 
 const live = (state: TaskAssignee["state"]): boolean => state === "open" || state === "accepted";
 
+/** In a bug's `allowed`: actions every person who is a member of its conversation may run (the Hub checks membership). */
+const PEOPLE = "*people";
+const PRIORITIES: readonly BugPriority[] = ["P0", "P1", "P2", "P3"];
+const RESOLUTIONS: Record<string, BugResolution> = {
+  wai: "wai",
+  "working as intended": "wai",
+  obsolete: "obsolete",
+  "not-reproducible": "not-reproducible",
+  "not reproducible": "not-reproducible",
+  duplicate: "duplicate",
+};
+const RESOLUTION_LABEL: Record<BugResolution, string> = { wai: "working as intended", obsolete: "obsolete", "not-reproducible": "not reproducible", duplicate: "duplicate" };
+
+function fail(message: string, status = 400): never {
+  throw Object.assign(new Error(message), { status });
+}
+
 function taskData(annotation: ExtensionAnnotation): Task {
   const value = annotation.data as Partial<Task> | null;
-  if (!value || (value.type !== "task" && value.type !== "approval") || !Array.isArray(value.assignees)) throw new Error("Invalid task annotation");
+  if (!value || !["task", "approval", "bug"].includes(value.type ?? "") || !Array.isArray(value.assignees)) throw new Error("Invalid task annotation");
+  if (value.type === "bug" && !value.bug) throw new Error("Invalid bug annotation");
   return value as Task;
 }
 
 function draw(author: string, task: Task): ExtensionAnnotation {
+  if (task.type === "bug") return drawBug(author, task);
   const open = task.assignees.filter((assignee) => live(assignee.state));
   const allowed: Record<string, string[]> = {};
   for (const assignee of open) {
@@ -164,6 +199,24 @@ function draw(author: string, task: Task): ExtensionAnnotation {
     allowed,
     data: task,
   };
+}
+
+/** A bug: its reporter, its assignee and the people of its conversation may close, reopen, reassign and reprioritise it. */
+function drawBug(author: string, task: Task): ExtensionAnnotation {
+  const bug = task.bug!;
+  const assignee = task.assignees[0];
+  // "done" and "reject" are the task tool's words for Fixed and Won't fix: allowed wherever those are.
+  const shared = bug.status === "open" ? ["fixed", "done", "wontfix", "reject", "assign", "priority"] : ["reopen", "assign", "priority"];
+  const allowed: Record<string, string[]> = { [PEOPLE]: shared, [author]: shared };
+  if (assignee) {
+    const own = bug.status !== "open" ? ["read"] : assignee.state === "open" ? ["accept", "read"] : ["progress", "read"];
+    allowed[assignee.id] = [...new Set([...shared, ...own])];
+  }
+  const status =
+    bug.status === "wontfix"
+      ? `won't fix (${bug.resolution === "duplicate" && bug.duplicateOf ? `duplicate of #${bug.duplicateOf}` : RESOLUTION_LABEL[bug.resolution ?? "wai"]})`
+      : bug.status;
+  return { label: `Bug · ${bug.priority} · ${status} · ${assignee ? `@${assignee.id}` : "unassigned"}`, state: bug.status, allowed, data: task };
 }
 
 function json(value: unknown, status = 200): Response {
@@ -192,6 +245,7 @@ function command(value: Record<string, unknown>): { post: { text: string; annota
   const raw = typeof value.raw === "string" ? value.raw.trim() : "";
   if (!caller?.id || !conversation) throw new Error("Command needs caller and conversation");
   if (conversation.kind === "all") throw new Error("Tasks go to a DM, group, room or project, not @all");
+  if (value.taskType === "bug") return bugCommand(caller, conversation, raw, value);
   const words = raw.split(/\s+/).filter(Boolean);
   const assignees: string[] = [];
   const taskType = value.taskType === "approval" ? "approval" : "task";
@@ -206,6 +260,21 @@ function command(value: Record<string, unknown>): { post: { text: string; annota
   if (invalid.length > 0) throw new Error(`Task assignees must be other members of this conversation: ${invalid.map((id) => `@${id}`).join(", ")}. Nothing was sent.`);
   const task: Task = { type: taskType, assignees: assignees.map((id) => ({ id, state: "open" })) };
   return { post: { text, annotation: draw(caller.id, task), wake: assignees } };
+}
+
+/** A new bug: the text is its description as written (no leading @mentions taken as assignees); at most one assignee. */
+function bugCommand(caller: Caller, conversation: Conversation, raw: string, value: Record<string, unknown>): { post: { text: string; annotation: ExtensionAnnotation; wake: string[] } } {
+  if (conversation.kind !== "project") throw new Error("A bug goes in a project or room. Nothing was sent.");
+  if (!raw) throw new Error("Describe the bug. Nothing was sent.");
+  const given = Array.isArray(value.assignees) ? (value.assignees as unknown[]).map((id) => String(id).replace(/^@/, "").toLowerCase()).filter(Boolean) : [];
+  const assignees = [...new Set(given)];
+  if (assignees.length > 1) throw new Error("A bug has one assignee. Nothing was sent.");
+  const outsider = assignees.find((id) => !conversation.members.includes(id));
+  if (outsider) throw new Error(`@${outsider} is not a member of this conversation. Nothing was sent.`);
+  const priority = value.priority === undefined ? "P2" : value.priority;
+  if (!PRIORITIES.includes(priority as BugPriority)) throw new Error(`Priority must be one of ${PRIORITIES.join(", ")}. Nothing was sent.`);
+  const task: Task = { type: "bug", assignees: assignees.map((id) => ({ id, state: "open" })), bug: { priority: priority as BugPriority, status: "open" } };
+  return { post: { text: raw, annotation: draw(caller.id, task), wake: assignees.filter((id) => id !== caller.id) } };
 }
 
 function keepEvent(value: Record<string, unknown>): void {
@@ -240,7 +309,8 @@ function act(action: string, value: ActionBody): { annotation: ExtensionAnnotati
   }
   const note = value.input?.note?.trim();
   let notice: { text: string; wake: string[] } | undefined;
-  if (action === "cancel") {
+  if (task.type === "bug") notice = actBug(action, row, task, value, now);
+  else if (action === "cancel") {
     if (row.author !== value.caller.id) throw Object.assign(new Error(`Only @${row.author} may cancel #${value.seq}`), { status: 403 });
     const open = task.assignees.filter((assignee) => live(assignee.state));
     if (open.length === 0) throw Object.assign(new Error(`#${value.seq} is already closed`), { status: 409 });
@@ -280,6 +350,144 @@ function act(action: string, value: ActionBody): { annotation: ExtensionAnnotati
     db.query("INSERT OR IGNORE INTO task_history (seq, actor, action, note, at) VALUES (?1, ?2, ?3, ?4, ?5)").run(value.seq, value.caller.id, action, reason ?? note ?? null, now);
   })();
   return { annotation: next, ...(notice ? { notice } : {}) };
+}
+
+const statusWord = (status: string): string => (status === "wontfix" ? "won't fix" : status);
+
+/** A Won't fix reason: its resolution first ("obsolete: replaced by …", "duplicate of #12"), then any words. */
+function resolutionOf(reason: string | undefined, given: number | undefined): { resolution: BugResolution; duplicateOf?: number; rest: string } {
+  const text = (reason ?? "").trim();
+  const key = Object.keys(RESOLUTIONS)
+    .sort((a, b) => b.length - a.length)
+    .find((word) => text.toLowerCase().startsWith(word) && !/[a-z0-9]/i.test(text.charAt(word.length)));
+  if (!key) fail("Won't fix needs a reason: wai, obsolete, not-reproducible, or duplicate with the bug's number. Nothing changed.");
+  const resolution = RESOLUTIONS[key]!;
+  let rest = text.slice(key.length).replace(/^[\s:.,;-]+/, "");
+  if (resolution !== "duplicate") return { resolution, rest };
+  let duplicateOf = given;
+  const named = /^(?:of\s+)?#?(\d+)\b[\s:.,;-]*/i.exec(rest);
+  if (named) {
+    duplicateOf ??= Number(named[1]);
+    rest = rest.slice(named[0].length);
+  }
+  if (duplicateOf === undefined || !Number.isSafeInteger(duplicateOf) || duplicateOf < 1) fail("A duplicate needs the number of the bug it duplicates. Nothing changed.");
+  return { resolution, duplicateOf, rest };
+}
+
+/** A bug's action; returns its notice. The Hub has checked `allowed` (people: members of its conversation). */
+function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now: number): { text: string; wake: string[] } | undefined {
+  const bug = task.bug!;
+  const by = value.caller.id;
+  const seq = value.seq;
+  const assignee = task.assignees[0];
+  const input = value.input ?? {};
+  const reason = input.reason?.trim();
+  const others = (ids: Array<string | undefined>): string[] => [...new Set(ids.filter((id): id is string => !!id && id !== by))];
+  if (value.caller.kind !== "person" && by !== row.author && by !== assignee?.id) fail(`@${by} may not change bug #${seq}`, 403);
+  const mine = (): TaskAssignee => (assignee?.id === by ? assignee : fail(`#${seq} is not assigned to @${by}`, 403));
+  const stillOpen = (): void => {
+    if (bug.status !== "open") fail(`Bug #${seq} is already ${statusWord(bug.status)}`, 409);
+  };
+  switch (action) {
+    case "read":
+      mine().readAt ??= now;
+      return undefined;
+    case "accept": {
+      const own = mine();
+      stillOpen();
+      if (own.state === "accepted") fail(`#${seq} is already accepted`, 409);
+      Object.assign(own, { state: "accepted", at: now });
+      own.readAt ??= now;
+      return undefined;
+    }
+    case "progress": {
+      mine();
+      stillOpen();
+      const note = input.note?.trim();
+      if (!note) fail("Progress needs a note");
+      return { text: `@${by}: ${note}${input.eta ? ` (ETA ${input.eta})` : ""}`, wake: [] };
+    }
+    case "done":
+    case "fixed": {
+      stillOpen();
+      bug.status = "fixed";
+      if (assignee) Object.assign(assignee, { state: "done", at: now });
+      return { text: `✓ Fixed by @${by}.${reason ? ` ${reason}` : ""}`, wake: others([row.author]) };
+    }
+    case "reject":
+    case "wontfix": {
+      stillOpen();
+      const { resolution, duplicateOf, rest } = resolutionOf(reason, input.duplicate_of);
+      if (duplicateOf === seq) fail("A bug cannot duplicate itself. Nothing changed.");
+      bug.status = "wontfix";
+      bug.resolution = resolution;
+      if (duplicateOf === undefined) delete bug.duplicateOf;
+      else bug.duplicateOf = duplicateOf;
+      if (assignee) Object.assign(assignee, { state: "rejected", at: now, ...(reason ? { reason } : {}) });
+      const why = resolution === "duplicate" ? `duplicate of #${duplicateOf}` : RESOLUTION_LABEL[resolution];
+      return { text: `✕ Won't fix (${why}) by @${by}.${rest ? ` ${rest}` : ""}`, wake: others([row.author]) };
+    }
+    case "reopen": {
+      if (bug.status === "open") fail(`Bug #${seq} is already open`, 409);
+      bug.status = "open";
+      delete bug.resolution;
+      delete bug.duplicateOf;
+      if (assignee) {
+        assignee.state = "open";
+        delete assignee.at;
+        delete assignee.reason;
+      }
+      return { text: `Reopened by @${by}.${reason ? ` ${reason}` : ""}`, wake: others([assignee?.id]) };
+    }
+    case "assign": {
+      const to = (input.to ?? "").trim().replace(/^@/, "").toLowerCase();
+      if (to === (assignee?.id ?? "")) fail(to ? `Bug #${seq} is already assigned to @${to}` : `Bug #${seq} has no assignee`, 409);
+      const members = value.conversation?.members ?? (JSON.parse(row.conversation_json) as Conversation).members;
+      if (to && !members.includes(to)) fail(`@${to} is not a member of this conversation. Nothing changed.`);
+      const state = bug.status === "open" ? "open" : bug.status === "fixed" ? "done" : "rejected";
+      task.assignees = to ? [{ id: to, state, ...(state === "open" ? {} : { at: now }) }] : [];
+      const text = !to
+        ? `Unassigned (was @${assignee!.id}) by @${by}.`
+        : assignee
+          ? `Reassigned from @${assignee.id} to @${to} by @${by}.`
+          : `Assigned to @${to} by @${by}.`;
+      return { text, wake: bug.status === "open" ? others([to]) : [] };
+    }
+    case "priority": {
+      const priority = (input.priority ?? "").trim().toUpperCase() as BugPriority;
+      if (!PRIORITIES.includes(priority)) fail(`Priority must be one of ${PRIORITIES.join(", ")}. Nothing changed.`);
+      if (priority === bug.priority) fail(`Bug #${seq} is already ${priority}`, 409);
+      const was = bug.priority;
+      bug.priority = priority;
+      return { text: `Priority ${priority} (was ${was}), by @${by}.`, wake: [] };
+    }
+    default:
+      return fail(`Bugs have no "${action}" action`, 404);
+  }
+}
+
+/**
+ * Bug numbers for the Hub's list, highest priority first, then most recently changed. Filters: status (open, fixed,
+ * wontfix, or closed for both), priority, assignee (an id, or "none"). The Hub adds the messages and checks access.
+ */
+function bugs(value: Record<string, unknown>): { bugs: number[] } {
+  const status = typeof value.status === "string" ? value.status : "";
+  const priority = typeof value.priority === "string" ? value.priority : "";
+  const assignee = typeof value.assignee === "string" ? value.assignee : "";
+  const rows = db.query<TaskRow, []>("SELECT * FROM tasks WHERE kind = 'bug' ORDER BY updated_at DESC").all();
+  return {
+    bugs: rows
+      .map((row) => ({ seq: row.seq, task: taskData(JSON.parse(row.annotation_json) as ExtensionAnnotation) }))
+      .filter(({ task }) => {
+        const bug = task.bug!;
+        if (status && (status === "closed" ? bug.status === "open" : bug.status !== status)) return false;
+        if (priority && bug.priority !== priority) return false;
+        if (assignee === "none") return task.assignees.length === 0;
+        return !assignee || task.assignees[0]?.id === assignee;
+      })
+      .sort((a, b) => a.task.bug!.priority.localeCompare(b.task.bug!.priority))
+      .map(({ seq }) => seq),
+  };
 }
 
 function tasks(value: Record<string, unknown>): TasksResponse {
@@ -324,6 +532,7 @@ const server = Bun.serve({
         return json({ ok: true });
       }
       if (url.pathname === "/queries/tasks") return json(tasks(value));
+      if (url.pathname === "/queries/bugs") return json(bugs(value));
       const action = /^\/actions\/([a-z]+)$/.exec(url.pathname)?.[1];
       if (action) return json(act(action, value as unknown as ActionBody));
       return error("Not found", 404);

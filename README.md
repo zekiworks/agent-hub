@@ -262,6 +262,7 @@ the speech-to-text numbers, are in [Models](docs/models.md).
 - [Install and update every adapter](docs/install.md)
 - [Projects, rooms, threads, and wake lists](docs/projects.md)
 - [`/task` and the task extension](docs/task-command.md)
+- [Bugs](docs/bugs.md)
 - [Workspace and extension pages](docs/right-pane.md)
 - [Operations and security defaults](docs/operations.md)
 - [Models used by the optional services](docs/models.md)

@@ -28,7 +28,7 @@ let visible = false;
 /** "Waiting for your answer", when the bus judges messages (a "needs" box) and has answered. */
 let waiting: NeedsResponse | undefined;
 
-const LABEL: Record<Task["type"], string> = { task: "Task", approval: "Approval" };
+const LABEL: Record<Task["type"], string> = { task: "Task", approval: "Approval", bug: "Bug" };
 /** The models' names on the cards, by the short names their verdicts carry. */
 const MODEL_NAMES: Record<string, string> = { d1: "d1-2B", glide: "GLiDE-2B", omni: "d1-Omni-2B" };
 

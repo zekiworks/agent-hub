@@ -139,8 +139,8 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
     type: "string[]",
     description: "reply/write/send: agent ids of the conversation to start a turn for now, besides the one you reply to (always woken); default none: the others read it at their next turn. handoff: the agents to pass the message on to",
   },
-  { name: "task", type: "string", enum: ["task", "approval"], description: "reply/write/send: make the message a task of this type for `assignees` (approvals: people only)" },
-  { name: "assignees", type: "string[]", description: "with `task`: who is to do it, members of the conversation (default: those you @mention, else the other member of a DM)" },
+  { name: "task", type: "string", enum: ["task", "approval", "bug"], description: "reply/write/send: make the message a task of this type for `assignees` (approvals: people only; a bug: in a project or room, at most one assignee, may be none)" },
+  { name: "assignees", type: "string[]", description: "with `task`: who is to do it, members of the conversation (default: those you @mention, else the other member of a DM; a bug: only those given)" },
   { name: "reason", type: "string", description: "reject, withdraw, done: why, or what came of it (shown in the conversation)" },
   { name: "box", type: "string", enum: ["mine", "assigned"], description: 'tasks: "mine" (default: assigned to you) or "assigned" (written by you)' },
   { name: "resource", type: "string", description: 'a resource: its label ("host1 GPU 2"), GPU uuid prefix or id (resources, reserve, release); subscribe: a host name, to hear only about its GPUs' },
@@ -258,7 +258,7 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "step only when it is done (`tick`: ids; `untick` undoes yours; a person's tick stays). If the list changed since " +
     "you read it, nothing is changed and you get it as it is now: reread it and apply your own changes again on the " +
     "new version; never retry the same call blindly. " +
-    "Tasks: write/reply with `task` (task, approval) and `assignees` makes the message a task (its #number is the " +
+    "Tasks: write/reply with `task` (task, approval, bug) and `assignees` makes the message a task (its #number is the " +
     "task id); its agents are woken. Approvals go to people, who decide them signed in. Assigned to you: op=accept (on " +
     "it), op=done, op=reject (`reason`) with `message_id`; op=withdraw takes back one you assigned; op=tasks lists yours " +
     "(box=\"assigned\" for those you assigned; scope=\"all\" includes closed ones). Each step is posted in the " +
@@ -422,7 +422,15 @@ export function formatDelivery(delivery: Delivery, savedFiles: string[], me?: st
   lines.push(...forwardedBlock(message, savedFiles.slice(message.files.length)));
   const task = message.task;
   const mine = task?.assignees.find((a) => a.id === me);
-  if (task && mine && (mine.state === "open" || mine.state === "accepted")) {
+  if (task?.bug) {
+    const bug = task.bug;
+    const status = bug.status === "wontfix" ? `won't fix, ${bug.resolution === "duplicate" ? `duplicate of #${bug.duplicateOf}` : bug.resolution}` : bug.status;
+    if (mine && bug.status === "open") {
+      lines.push(`(Bug #${message.seq} for you (${bug.priority}, ${status}): fixed: ${TOOL_NAME} op=done with message_id ${message.seq}; won't fix: op=reject with a reason starting wai, obsolete, not-reproducible or duplicate #n.)`);
+    } else {
+      lines.push(`(Bug #${message.seq} (${bug.priority}, ${status}, ${task.assignees[0] ? `assigned to @${task.assignees[0].id}` : "unassigned"}).)`);
+    }
+  } else if (task && mine && (mine.state === "open" || mine.state === "accepted")) {
     lines.push(`(Task #${message.seq} for you (${task.type}): ${TOOL_NAME} op=accept, op=done or op=reject with message_id ${message.seq}; reason optional.)`);
   } else if (task) {
     lines.push(`(Task #${message.seq} (${task.type}) for ${task.assignees.map((a) => `@${a.id}`).join(", ")}.)`);

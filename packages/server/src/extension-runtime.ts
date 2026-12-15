@@ -3,6 +3,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import type {
+  BugsResponse,
   Conversation,
   ExtensionAnnotation,
   ExtensionCommand,
@@ -124,20 +125,39 @@ export class ExtensionRuntime {
     return this.keepProposal(manifest.name, person, conversation, answer.post);
   }
 
-  /** Creates a task for an agent's existing message-bus API and posts its proposal immediately. */
+  /**
+   * Creates a task from the message-bus API's `task` field and posts it at once: agents' tasks, and bugs from the
+   * website's bug form or an agent (`{type: "bug", assignees?, priority?, title?}`; Can #31580). A bug's title is
+   * returned for its thread: the given one, else the description's first line.
+   */
   async agentTask(
     writer: ParticipantRecord,
     conversation: Conversation,
     text: string,
     given: unknown
-  ): Promise<{ text: string; ext: Record<string, ExtensionAnnotation>; wake: string[] }> {
+  ): Promise<{ text: string; ext: Record<string, ExtensionAnnotation>; wake: string[]; title?: string }> {
     if (!given || typeof given !== "object" || Array.isArray(given)) throw new HttpError(400, "task must be {type?, assignees?}");
-    const value = given as { type?: unknown; assignees?: unknown };
+    const value = given as { type?: unknown; assignees?: unknown; priority?: unknown; title?: unknown };
     const taskType = value.type === undefined ? "task" : value.type;
-    if (taskType !== "task" && taskType !== "approval") throw new HttpError(400, "task type must be task or approval");
+    if (taskType !== "task" && taskType !== "approval" && taskType !== "bug") throw new HttpError(400, "task type must be task, approval or bug");
     const assignees = value.assignees;
     if (assignees !== undefined && (!Array.isArray(assignees) || !assignees.every((id) => typeof id === "string"))) {
       throw new HttpError(400, "task assignees must be participant ids");
+    }
+    if (taskType === "bug") {
+      if (value.title !== undefined && (typeof value.title !== "string" || value.title.length > 200)) throw new HttpError(400, "title must be text up to 200 characters");
+      const answer = await this.call<CommandAnswer>("/commands/task", {
+        v: 1,
+        caller: { id: writer.id, kind: writer.kind === "human" ? "person" : "agent" },
+        conversation,
+        raw: text,
+        taskType,
+        assignees: assignees ?? [],
+        ...(value.priority === undefined ? {} : { priority: value.priority }),
+      });
+      const firstLine = text.trim().split("\n")[0]!.replace(/^#+\s*/, "").trim();
+      const title = ((value.title as string | undefined)?.trim() || (firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine)).trim();
+      return { text: answer.post.text, ext: { [this.name]: answer.post.annotation }, wake: answer.post.wake ?? [], title };
     }
     // Neither given nor @mentioned first: in a DM, its other member (the message-bus tool's documented default).
     const named =
@@ -170,7 +190,11 @@ export class ExtensionRuntime {
     return { ext: { [proposal.extension]: proposal.annotation }, wake: proposal.wake ?? [] };
   }
 
-  async action(req: Request, action: string, body: Record<string, unknown>): Promise<{ message: Message }> {
+  /**
+   * Runs one action on a task message for `from`. `bulk` (the Bugs list's multi-select): the notice wakes nobody,
+   * except an agent a bug is newly assigned to (Can #31586).
+   */
+  async action(req: Request, action: string, body: Record<string, unknown>, bulk = false): Promise<{ message: Message }> {
     if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
     const writer = this.ctx.hub.knownParticipant(body.from.trim().toLowerCase());
     if (!writer) throw new HttpError(400, `Unknown participant "${body.from}"`);
@@ -179,31 +203,69 @@ export class ExtensionRuntime {
     if (!Number.isSafeInteger(seq) || seq < 1) throw new HttpError(400, "message_id must be a message number");
     const message = this.ctx.db.getMessage(seq);
     const conversation = message ? this.ctx.db.getConversation(message.conversationId) : null;
-    if (!message || !conversation || !mayRead(this.ctx, conversation, { id: writer.id, kind: writer.kind === "human" ? "human" : "agent" })) {
+    if (!message || message.deletedAt || !conversation || !mayRead(this.ctx, conversation, { id: writer.id, kind: writer.kind === "human" ? "human" : "agent" })) {
       throw new HttpError(404, `Unknown task #${seq}`);
     }
     const annotation = message.ext?.[this.name];
     if (!annotation || !taskOf(message)) throw new HttpError(400, `#${seq} is not a task`);
     const requested = action === "withdraw" ? "cancel" : action;
-    if (!(annotation.allowed[writer.id] ?? []).includes(requested)) throw new HttpError(403, `@${writer.id} may not ${requested} #${seq}`);
-    const reason = body.reason;
-    const note = body.note;
-    const eta = body.eta;
-    for (const [key, value] of Object.entries({ reason, note, eta })) {
+    // "*people": what every person who is a member of the conversation may do (a bug's close, reopen, assign…).
+    const people = writer.kind === "human" && conversation.members.includes(writer.id) ? (annotation.allowed["*people"] ?? []) : [];
+    if (![...(annotation.allowed[writer.id] ?? []), ...people].includes(requested)) throw new HttpError(403, `@${writer.id} may not ${requested} #${seq}`);
+    const { reason, note, eta, to, priority } = body;
+    for (const [key, value] of Object.entries({ reason, note, eta, to, priority })) {
       if (value !== undefined && (typeof value !== "string" || value.length > 2000)) throw new HttpError(400, `${key} must be text up to 2000 characters`);
+    }
+    const duplicateOf = body.duplicate_of;
+    if (duplicateOf !== undefined && (typeof duplicateOf !== "number" || !Number.isSafeInteger(duplicateOf) || duplicateOf < 1)) {
+      throw new HttpError(400, "duplicate_of must be a bug number");
     }
     const answer = await this.call<ActionAnswer>(`/actions/${encodeURIComponent(requested)}`, {
       v: 1,
       seq,
       caller: { id: writer.id, kind: writer.kind === "human" ? "person" : "agent", verified },
       annotation,
-      input: { reason, note, eta },
+      conversation,
+      input: { reason, note, eta, to, priority, duplicate_of: duplicateOf },
     });
     const changed = this.ctx.db.setExtension(seq, this.name, answer.annotation);
     if (!changed) throw new HttpError(404, `Unknown task #${seq}`);
     this.ctx.hub.messageChanged(changed, conversation);
-    if (answer.notice) this.postNotice(changed, conversation, answer.notice.text, answer.notice.wake ?? []);
+    if (answer.notice) {
+      const wake = bulk && requested !== "assign" ? [] : (answer.notice.wake ?? []);
+      this.postNotice(changed, conversation, answer.notice.text, wake);
+    }
     return { message: changed };
+  }
+
+  /**
+   * The bugs `viewer` can read (GET /api/bugs). The extension filters by state and orders them; the Hub drops
+   * deleted messages and those the viewer may not read, and narrows to a conversation (with its rooms) and text.
+   */
+  async bugs(
+    viewer: { id: string; kind: "human" | "agent" },
+    filters: { conversation?: string; status?: string; priority?: string; assignee?: string; q?: string }
+  ): Promise<BugsResponse> {
+    const assignee = filters.assignee === "me" ? viewer.id : filters.assignee;
+    const answer = await this.call<{ bugs: number[] }>("/queries/bugs", { v: 1, status: filters.status, priority: filters.priority, assignee });
+    const q = filters.q?.trim().toLowerCase();
+    const conversations = new Map<string, Conversation | null>();
+    const messages: Message[] = [];
+    for (const seq of answer.bugs) {
+      const message = this.ctx.db.getMessage(seq);
+      if (!message || message.deletedAt) continue;
+      if (!conversations.has(message.conversationId)) {
+        const conversation = this.ctx.db.getConversation(message.conversationId);
+        conversations.set(message.conversationId, conversation && mayRead(this.ctx, conversation, viewer) ? conversation : null);
+      }
+      const conversation = conversations.get(message.conversationId);
+      if (!conversation) continue;
+      if (filters.conversation && conversation.id !== filters.conversation && conversation.parentId !== filters.conversation) continue;
+      if (q && !`${message.threadTitle ?? ""}\n${message.text}`.toLowerCase().includes(q)) continue;
+      messages.push(message);
+    }
+    const shown = new Set(messages.map((message) => message.conversationId));
+    return { messages, conversations: [...conversations.values()].filter((c): c is Conversation => c !== null && shown.has(c.id)) };
   }
 
   async tasks(viewer: string, box: "mine" | "assigned", state: "open" | "all"): Promise<TasksResponse> {
@@ -245,8 +307,10 @@ export class ExtensionRuntime {
     this.scheduleRetry();
   }
 
+  /** Idempotent by message and edit: an edited bug's message reaches the extension again with its new text. */
   private async event(type: "posted", message: Message, conversation: Conversation, annotation: ExtensionAnnotation): Promise<void> {
-    await this.call("/events", { v: 1, id: `${type}:${message.seq}`, type, message, conversation, annotation });
+    const id = `${type}:${message.seq}${message.editedAt ? `:${message.editedAt}` : ""}`;
+    await this.call("/events", { v: 1, id, type, message, conversation, annotation });
   }
 
   private keepProposal(extension: string, caller: string, conversation: Conversation, post: CommandPost): ExtensionCommandResponse {

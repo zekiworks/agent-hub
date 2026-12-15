@@ -373,6 +373,8 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
   // Extension proposals are consumed only while their message is written. Agents' legacy task fields run the same
   // extension command and post its answer immediately.
   let extension: { ext: NonNullable<Message["ext"]>; wake: string[] } | undefined;
+  // A bug starts its own thread, titled at once (Can #31580).
+  let threadTitle: string | undefined;
   if (body.proposal !== undefined) {
     if (!ctx.extensions) throw new HttpError(503, "The task extension is not configured");
     extension = ctx.extensions.consume(body.proposal, writer.id, conversation.id);
@@ -381,6 +383,8 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
     const prepared = await ctx.extensions.agentTask(writer, conversation, text, body.task);
     extension = { ext: prepared.ext, wake: prepared.wake };
     text = prepared.text;
+    threadTitle = prepared.title;
+    if (threadTitle !== undefined && replyToSeq !== undefined) throw new HttpError(400, "A bug starts its own thread: post it without replyToSeq. Nothing was sent.");
   }
   // Every agent of the conversation (for @all, every agent): the online ones get it now, the offline ones when they are
   // back, until it expires. Only those on the wake list get a turn for it.
@@ -398,7 +402,7 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
   const assigned = extension?.wake.filter((id) => recipients.includes(id)) ?? [];
   const explicit = writer.kind === "agent" && Array.isArray(body.wake) ? (listed ?? []) : [];
   const wake = forSystem ? [] : extension ? [...new Set([...explicit, ...assigned])] : listed;
-  const message = db.insertMessage({
+  let message = db.insertMessage({
     conversationId: conversation.id,
     from: systemSource ? SYSTEM_AGENT_ID : writer.id,
     fromKind: writer.kind,
@@ -417,6 +421,10 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
     ...(systemSource ? { systemSource } : {}),
     ...(forwarded ? { forwarded } : {}),
   });
+  if (threadTitle) {
+    db.setThreadTitle(conversation.id, message.seq, threadTitle, writer.id, now);
+    message = db.getMessage(message.seq) ?? message;
+  }
   if (writer.kind === "human") db.touchParticipant(writer.id, now);
   const updated = db.getConversation(conversation.id);
   if (!updated) throw new Error(`Conversation ${conversation.id} vanished`);
@@ -766,7 +774,8 @@ export async function getMessageReceipts(
 
 /**
  * POST /api/messages/:seq/edit {from, text} and /delete {from} (Ümit #10890): only its writer, signed in as itself
- * (checkWriter). Tasks are withdrawn, not edited or deleted: their steps and inboxes refer to the text.
+ * (checkWriter). Tasks are withdrawn, not edited or deleted: their steps and inboxes refer to the text. A bug is the
+ * exception (Can #31589): its description is edited, and deleting its message deletes the bug.
  */
 export async function changeMessage(ctx: BusContext, req: Request, seq: number, action: "edit" | "delete"): Promise<{ message: Message }> {
   const body = await readJsonObject(req);
@@ -781,7 +790,7 @@ export async function changeMessage(ctx: BusContext, req: Request, seq: number, 
   }
   if (message.from !== writer.id) throw new HttpError(403, `#${seq} is @${message.from}'s; only its writer ${action}s it`);
   if (message.deletedAt) throw new HttpError(409, `#${seq} is deleted already`);
-  if (message.task) throw new HttpError(409, `#${seq} is a task: withdraw it instead`);
+  if (message.task && message.task.type !== "bug") throw new HttpError(409, `#${seq} is a task: withdraw it instead`);
   if (action === "edit") {
     if (typeof body.text !== "string") throw new HttpError(400, "text must be a string");
     const text = withDisplayNameMentions(ctx, body.text.trim());
@@ -796,6 +805,8 @@ export async function changeMessage(ctx: BusContext, req: Request, seq: number, 
   }
   const changed = ctx.db.getMessage(seq) ?? message;
   ctx.hub.messageChanged(changed, conversation);
+  // The task extension keeps a copy of a bug's message for the Inbox: give it the new text.
+  if (changed.task && action === "edit") await ctx.extensions?.posted({ message: changed, conversation });
   return { message: changed };
 }
 

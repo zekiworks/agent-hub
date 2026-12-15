@@ -218,8 +218,24 @@ export interface FileRef {
 }
 
 /** What a task asks for (Can, 15 Nov): an approval is decided by people only, signed in with a passkey. "chore" meant
- * the same as "task" and became one (Can #12827). */
-export type TaskType = "task" | "approval";
+ * the same as "task" and became one (Can #12827). A bug (Can #31580) lives in a project or room, has at most one
+ * assignee, a priority and a status of its own. */
+export type TaskType = "task" | "approval" | "bug";
+
+export type BugPriority = "P0" | "P1" | "P2" | "P3";
+export type BugStatus = "open" | "fixed" | "wontfix";
+/** Why a bug won't be fixed: working as intended, obsolete, not reproducible, or a duplicate of another bug. */
+export type BugResolution = "wai" | "obsolete" | "not-reproducible" | "duplicate";
+
+/** A bug's own fields, beside its (zero or one) assignees. */
+export interface BugFields {
+  priority: BugPriority;
+  status: BugStatus;
+  /** With status "wontfix". */
+  resolution?: BugResolution;
+  /** With resolution "duplicate": the bug this one duplicates. */
+  duplicateOf?: number;
+}
 
 /** Where one assignee is with a task. "withdrawn": its assigner took it back while it was open or accepted. */
 export type TaskState = "open" | "accepted" | "done" | "rejected" | "withdrawn";
@@ -242,6 +258,8 @@ export interface TaskAssignee {
 export interface Task {
   type: TaskType;
   assignees: TaskAssignee[];
+  /** With type "bug". */
+  bug?: BugFields;
 }
 
 /** Small display state an extension attaches to a message. The extension owns `data`; the bus enforces `allowed`. */
@@ -352,7 +370,7 @@ export function taskOf(message: Message): Task | undefined {
   const data = message.ext?.task?.data;
   if (!data || typeof data !== "object" || Array.isArray(data)) return undefined;
   const task = data as Partial<Task>;
-  return (task.type === "task" || task.type === "approval") && Array.isArray(task.assignees) ? (task as Task) : undefined;
+  return (task.type === "task" || task.type === "approval" || task.type === "bug") && Array.isArray(task.assignees) ? (task as Task) : undefined;
 }
 
 /** POST /api/messages/:seq/edit: its writer changes the text. */
@@ -994,6 +1012,21 @@ export interface TasksResponse {
   unread: number;
 }
 
+/**
+ * GET /api/bugs?conversation=&status=&priority=&assignee=&q= (Can #31580): the bugs the caller can read, each its
+ * message (title in `threadTitle`, state in `task.bug`), highest priority first, then most recently changed.
+ * `conversation` takes a project's rooms along; `assignee` is an id, "me" or "none"; `q` searches title and text.
+ */
+export interface BugsResponse {
+  messages: Message[];
+  conversations: Conversation[];
+}
+
+/** POST /api/bugs/bulk: one action on many bugs; each bug's own result. */
+export interface BulkBugsResponse {
+  results: Array<{ seq: number; ok: true } | { seq: number; ok: false; error: string }>;
+}
+
 /** A file shared in a conversation, with the message that shared it. */
 export interface SharedFile {
   file: FileRef;
@@ -1167,10 +1200,11 @@ export interface PostMessageRequest {
   /** How long to hold it for recipients that are offline, in hours (default 24, at most 168). */
   holdHours?: number;
   /**
-   * Legacy agent task creation. The bus maps it through the task extension; new extension-native tools use a command
-   * proposal directly.
+   * Makes the message a task through the task extension, posted at once (agents' tasks; bugs from the website's bug
+   * form or an agent). A bug (Can #31580) goes in a project or room, has at most one assignee, a priority (default P2)
+   * and a title for its thread (default: the text's first line).
    */
-  task?: { type?: TaskType; assignees?: string[] };
+  task?: { type?: TaskType; assignees?: string[]; priority?: BugPriority; title?: string };
   /** Short-lived extension proposal returned by POST /api/ext/:name/command. */
   proposal?: string;
   /**

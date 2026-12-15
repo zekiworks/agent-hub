@@ -7,6 +7,7 @@ import {
   slugifyId,
   SYSTEM_AGENT_ID,
   SYSTEM_SOURCE_AGENT_IDS,
+  type BulkBugsResponse,
   type HealthResponse,
   type PushKeyResponse,
   type StateResponse,
@@ -356,7 +357,48 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       }
       return json(await extensions.tasks(id, box, state));
     }
-    const taskMatch = /^\/api\/tasks\/(\d+)\/(accept|done|reject|withdraw|read)$/.exec(pathname);
+    if (method === "GET" && pathname === "/api/bugs") {
+      if (!extensions) throw new HttpError(503, "The task extension is not configured");
+      let reader: { id: string; kind: "human" | "agent" } = { id: viewer.id, kind: "human" };
+      if (viewer.kind === "agent") {
+        const agent = ctx.hub.knownParticipant(url.searchParams.get("for") ?? "");
+        if (!agent || agent.kind !== "agent") throw new HttpError(400, `Unknown agent "${url.searchParams.get("for") ?? ""}"`);
+        ctx.checkWriter(req, agent);
+        reader = { id: agent.id, kind: "agent" };
+      }
+      const filter = (name: string): string | undefined => url.searchParams.get(name) || undefined;
+      return json(
+        await extensions.bugs(reader, {
+          conversation: filter("conversation"),
+          status: filter("status"),
+          priority: filter("priority"),
+          assignee: filter("assignee"),
+          q: filter("q"),
+        })
+      );
+    }
+    if (method === "POST" && pathname === "/api/bugs/bulk") {
+      if (!extensions) throw new HttpError(503, "The task extension is not configured");
+      const { seqs, action, ...rest } = await readJsonObject(req);
+      if (!Array.isArray(seqs) || seqs.length === 0 || seqs.length > 500 || !seqs.every((seq) => Number.isSafeInteger(seq))) {
+        throw new HttpError(400, "seqs must be 1 to 500 bug numbers");
+      }
+      if (typeof action !== "string" || !/^(fixed|wontfix|reopen|assign|priority)$/.test(action)) {
+        throw new HttpError(400, "action must be fixed, wontfix, reopen, assign or priority");
+      }
+      const results: BulkBugsResponse["results"] = [];
+      for (const seq of seqs as number[]) {
+        try {
+          await extensions.action(req, action, { ...rest, message_id: seq }, true);
+          results.push({ seq, ok: true });
+        } catch (error) {
+          if (!(error instanceof HttpError)) throw error;
+          results.push({ seq, ok: false, error: error.message });
+        }
+      }
+      return json({ results } satisfies BulkBugsResponse);
+    }
+    const taskMatch = /^\/api\/tasks\/(\d+)\/(accept|done|reject|withdraw|read|fixed|wontfix|reopen|assign|priority)$/.exec(pathname);
     if (method === "POST" && taskMatch?.[1] && taskMatch[2]) {
       if (!extensions) throw new HttpError(503, "The task extension is not configured");
       const body = await readJsonObject(req);

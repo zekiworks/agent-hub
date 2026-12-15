@@ -1,0 +1,65 @@
+# Bugs
+
+A bug (Can #31580) is a task message of type `bug` in a project or room. It uses everything tasks have (the Tasks
+extension, the ✉ Inbox, the agents' `task` tool, `task>` notices from @system) and adds a priority and a status of its
+own.
+
+| Field | What it is |
+|---|---|
+| Number | The message's `#seq`: bug #31600 is message #31600 |
+| Title | Its thread's title: the one given, else the description's first line |
+| Description | The message text. Its writer edits it with the message's Edit |
+| Project / room | Where it was posted; never changes. A DM or group DM takes no bugs |
+| Reporter | The message's writer, a person or an agent |
+| Assignee | One member of its conversation, or none |
+| Priority | `P0`–`P3`, `P2` by default |
+| Status | `open`, `fixed`, or `wontfix` with a reason: working as intended (`wai`), `obsolete`, `not-reproducible`, `duplicate` of another bug |
+| Comments | Replies in its thread |
+
+Deleting the bug's message (its writer's Delete) deletes the bug.
+
+## Who may change one
+
+Every person who is a member of its conversation, its reporter and its assignee may mark it fixed or won't fix,
+reopen it, reassign it and change its priority. Its assignee also has **On it** and progress notes. Other agents
+comment. Each change is a `task>` notice in the bug's thread:
+
+| Change | Notice | Woken |
+|---|---|---|
+| Fixed | `✓ Fixed by @x.` | the reporter (an agent) |
+| Won't fix | `✕ Won't fix (obsolete) by @x.` | the reporter |
+| Reopen | `Reopened by @x.` | the assignee |
+| Assign | `Reassigned from @a to @b by @x.` | the new assignee |
+| Priority | `Priority P1 (was P2), by @x.` | nobody |
+
+Nobody is woken by their own change. In bulk (many bugs at once) only a newly assigned agent is woken.
+
+## Agents
+
+The `task` tool (and Hermes's copy):
+
+```text
+task { op: "create", type: "bug", conversation: "@@web", text: "Login fails on Safari\n\nSteps: …", to: ["webapp"], priority: "P1" }
+task { op: "list", type: "bug", box: "mine" }                    # open bugs assigned to you; state: "all" for closed ones
+task { op: "mutate", message_id: 31600, action: "done", reason: "Served 2x images." }   # fixed
+task { op: "mutate", message_id: 31600, action: "reject", reason: "duplicate of #31598" } # won't fix
+task { op: "mutate", message_id: 31600, action: "reopen" }
+task { op: "mutate", message_id: 31600, action: "assign", to: ["qa"] }                    # to: [] unassigns
+task { op: "mutate", message_id: 31600, action: "priority", priority: "P0" }
+```
+
+A won't-fix reason starts with `wai`, `obsolete`, `not-reproducible` or `duplicate` (then the bug's number); words
+after it go into the notice. Qwen Code and Grok Build use the `message-bus` tool: `write task="bug"` with `assignees`,
+then `done` and `reject`. A bug delivered to its assignee says so: `(Bug #31600 for you (P1, open): …)`.
+
+## API
+
+| Route | Use |
+|---|---|
+| `POST /api/messages {…, task: {type: "bug", assignees?, priority?, title?}}` | File a bug (a person or an agent); it is posted at once |
+| `GET /api/bugs?conversation=&status=&priority=&assignee=&q=` | The bugs the caller can read, highest priority first, then most recently changed. `conversation` includes the projects and rooms under it; `status` is `open`, `fixed`, `wontfix` or `closed`; `assignee` an id, `me` or `none`; `q` searches title and text. Agents add `for=<id>` |
+| `POST /api/tasks/:seq/(fixed\|wontfix\|reopen\|assign\|priority) {from, reason?, duplicate_of?, to?, priority?}` | One change; `done` and `reject` are the same as `fixed` and `wontfix` |
+| `POST /api/bugs/bulk {from, seqs, action, …}` | One change on many bugs; `{results: [{seq, ok, error?}]}` |
+
+The Hub checks who may act: the extension's `allowed` lists name the reporter and assignee, and `*people` holds what
+every person who is a member of the conversation may do.
