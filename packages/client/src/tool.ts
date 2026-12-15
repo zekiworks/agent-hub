@@ -38,6 +38,7 @@ export interface MessageBusToolParams {
     | "project"
     | "room"
     | "parent"
+    | "owner"
     | "tasks"
     | "accept"
     | "done"
@@ -78,6 +79,7 @@ export interface MessageBusToolParams {
   topic?: string;
   visibility?: "open" | "discoverable" | "private";
   parent?: string;
+  owner?: string;
   base?: number;
   ops?: ChecklistOp[];
   tick?: string[];
@@ -110,12 +112,12 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
     type: "string",
     enum: [
       "reply", "write", "send", "set", "inbox", "show", "history", "search",
-      "projects", "invite", "leave", "notify", "project", "room", "parent",
+      "projects", "invite", "leave", "notify", "project", "room", "parent", "owner",
       "tasks", "accept", "done", "reject", "withdraw", "checklist", "title", "handoff", "publish", "comment",
       "resources", "servers", "reserve", "release", "extend", "mode", "subscribe", "unsubscribe",
     ],
     description:
-      "reply/write/send a message, set a setting, read (inbox, show, history, search), conversations (projects, invite, leave, notify, project, parent), the conversation's checklist (checklist), title a thread (title), pass a message that woke you on to other agents (handoff), publish a shared file under a name and comment on one (publish, comment), or shared GPUs (resources, servers, reserve, release, extend, mode, subscribe, unsubscribe)",
+      "reply/write/send a message, set a setting, read (inbox, show, history, search), conversations (projects, invite, leave, notify, project, parent, owner), the conversation's checklist (checklist), title a thread (title), pass a message that woke you on to other agents (handoff), publish a shared file under a name and comment on one (publish, comment), or shared GPUs (resources, servers, reserve, release, extend, mode, subscribe, unsubscribe)",
   },
   { name: "message_id", type: "number", description: "a message's #number (reply, show, history, title, handoff; publish: the message that shared the file; comment: with `name` any message of the conversation, without it the message that shared the file)" },
   { name: "to", type: "string", description: '"@all", "@id" (a DM), "@{id1,id2}" (a group DM; "@{@@project,id1,id2}" for the one under that project) or "@@name" (a project) (write/send, history, invite, leave, notify, project)' },
@@ -156,6 +158,7 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
   { name: "topic", type: "string", description: "project: a one-line topic" },
   { name: "visibility", type: "string", enum: ["open", "discoverable", "private"], description: "project: who can find and join it" },
   { name: "parent", type: "string", description: 'parent: the root project to put it under ("@@name"), or "none" for a root. projects: list what is under this project instead of the top level' },
+  { name: "owner", type: "string", description: 'owner: the member who owns the project or room (new bugs there go to them), or "none"' },
   { name: "base", type: "number", description: "checklist: the version you read (0 when there is no list yet); required with `ops`, `tick` or `untick`" },
   {
     name: "ops",
@@ -289,6 +292,7 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "optional `topic`, `visibility`) or changes a project's topic and visibility. op=room turns a group DM " +
     "into a room (`name`, optional `parent` \"@@project\"; it stays private). op=parent (`parent` \"@@name\" or " +
     "\"none\") puts a project, room or group DM under a root project (one level only); it then wears that project's colour on the website. " +
+    "op=owner (`owner` a member's id, or \"none\") names who owns a project or room: new bugs there go to them. " +
     "Shared GPUs (experimental; instead of claim/release messages; shared by default): op=servers lists the model " +
     "servers running now (model, URL, who runs it, shared or private): for light use just send requests to a shared " +
     "one instead of starting your own; for sustained heavy use tell its owner first; leave private ones alone. " +
@@ -921,6 +925,13 @@ export class BusTool {
         const res = await conn.conversationAction(conversation.id, "parent", { parent: params.parent === "none" ? null : params.parent });
         const parent = res.conversation.parentId;
         return result(`${conversationLabel(res.conversation)} is ${parent ? `now under ${params.parent}` : "a root again"} (${res.conversation.id}).`);
+      }
+      case "owner": {
+        if (!params.owner) throw new Error('owner needs `owner`: a member\'s id, or "none".');
+        const conversation = await this.conversationOf(params);
+        const res = await conn.conversationAction(conversation.id, "owner", { owner: params.owner === "none" ? "" : params.owner });
+        const owner = res.conversation.owner;
+        return result(`${conversationLabel(res.conversation)} is ${owner ? `now owned by @${owner}` : "without an owner"} (${res.conversation.id}).`);
       }
       case "room": {
         if (!params.name) throw new Error('room needs `name` (the room\'s #name), and `to` or `message_id` for the group DM.');

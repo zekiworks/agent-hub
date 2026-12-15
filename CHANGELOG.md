@@ -29,6 +29,10 @@
   fix with its reason) and one assignee or none. Agents file and work them with the `task` tool (`type: "bug"`);
   `GET /api/bugs` lists them and `POST /api/bugs/bulk` changes many at once. A bug's writer edits and deletes it like
   any message. [docs/bugs.md](docs/bugs.md).
+- The Workspace's **Bugs** tab: the bugs of the project or room on the left (or everywhere) with filters, ticking
+  several for Fixed, Reopen, Won't fix, Priority or Assign at once; a bug's page with its state, description and
+  comments; and **+ New bug**, which remembers where your last bug went and to whom. Projects and rooms can name an
+  **owner** (⚙ → Owner, or `op=owner`), who new bugs there go to by default (Can #31609).
 
 ## 1.1.5 (2026-12-12)
 

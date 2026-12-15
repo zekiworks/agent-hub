@@ -221,3 +221,12 @@ test("bulk changes give each bug its own notice and wake nobody but a newly assi
   expect((await gamma.delivery(noticeAbout(two.seq, `Assigned to @${gamma.id}`))).wake).toBe(true);
   expect((await gamma.delivery(noticeAbout(one.seq, `Reassigned from @${alpha.id}`))).wake).toBe(true);
 });
+
+test("a project's owner is one of its members, named by a member, and can be cleared", async () => {
+  const owner = (from: string, value: string) => as<{ conversation: { owner?: string } }>(from, `/api/conversations/${web}/owner`, { owner: value });
+  expect((await owner("carol", "uma")).status).toBe(400); // not a member
+  expect((await owner("uma", "carol")).status).toBe(403); // not a member either
+  expect((await owner("carol", `@${alpha.id}`)).body.conversation.owner).toBe(alpha.id);
+  expect((await alpha.connection.conversationAction(web, "owner", { owner: "carol" })).conversation.owner).toBe("carol");
+  expect((await owner("carol", "")).body.conversation).not.toHaveProperty("owner");
+});

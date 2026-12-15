@@ -338,6 +338,18 @@ export async function handleConversationRoute(
       ctx.hub.conversationsChanged();
       return { conversation: db.getConversation(conversation.id) ?? conversation };
     }
+    case "owner": {
+      // A project's or room's owner (Can #31609): one of its members, named by a member; "" or null: none.
+      const { conversation } = memberRequest(ctx, req, body, id);
+      if (conversation.kind !== "project") throw new HttpError(400, "Only projects and rooms have an owner");
+      const raw = (body as { owner?: unknown }).owner;
+      if (raw !== null && raw !== undefined && typeof raw !== "string") throw new HttpError(400, "owner must be a member's id, or empty for none");
+      const owner = typeof raw === "string" ? raw.trim().replace(/^@/, "").toLowerCase() : "";
+      if (owner && !conversation.members.includes(owner)) throw new HttpError(400, `@${owner} is not a member of ${namedAddress(conversation)}`);
+      db.setOwner(conversation.id, owner || null);
+      ctx.hub.conversationsChanged();
+      return { conversation: db.getConversation(conversation.id) ?? conversation };
+    }
     case "room": {
       // A group DM becomes a room (Can, 15 Nov): a name ("#name"), optionally a parent project; it stays private.
       const { writer, conversation } = memberRequest(ctx, req, body, id);

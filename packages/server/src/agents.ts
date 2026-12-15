@@ -386,8 +386,14 @@ export async function postSetting(ctx: BusContext, req: Request): Promise<{ part
     } else if (body.key === "threads" && typeof body.value === "boolean") {
       // Threads on or off for this person in every browser (Ümit #28999).
       settings = { ...participant.settings, threads: body.value };
+    } else if (body.key === "bugForm" && body.value && typeof body.value === "object" && !Array.isArray(body.value)) {
+      // What the Bugs form filed in and assigned to last (Can #31580): ids only, checked again when the form opens.
+      const { conversationId, assignee } = body.value as Record<string, unknown>;
+      const id = (value: unknown): string | undefined => (typeof value === "string" && value.length > 0 && value.length <= 80 ? value : undefined);
+      const bugForm = { ...(id(conversationId) ? { conversationId: id(conversationId) } : {}), ...(id(assignee) ? { assignee: id(assignee) } : {}) };
+      settings = { ...participant.settings, bugForm };
     } else {
-      throw new HttpError(400, "People settings: englishSpeech, voiceLanguage, boolean needsInbox, needsTraining or threads, or needsModels (a list of model names)");
+      throw new HttpError(400, "People settings: englishSpeech, voiceLanguage, boolean needsInbox, needsTraining or threads, needsModels (a list of model names), or bugForm");
     }
     ctx.db.setSettings(participant.id, settings);
     ctx.hub.broadcastParticipants();

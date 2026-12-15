@@ -3,6 +3,7 @@ import { QUOTE_TEXT_CHARS, type Conversation, type Message, type ViewerServerFra
 import { api, PROFILE_KEY, setFileKey } from "./api";
 import { reportProblem, reportStartRetries, startCrashLog } from "./crashlog";
 import { bookmarksChanged } from "./bookmarks";
+import { bugsChanged } from "./bugs";
 import { tabsChanged } from "./tabs";
 import { hideError, moveStaged, resetComposerHeight, setReplyTo, showError, updateComposerState } from "./composer";
 import { dom, jumpToLatest, nearBottom, PHONE, restoreReadingPosition } from "./dom";
@@ -285,6 +286,7 @@ function handleFrame(frame: ViewerServerFrame): void {
     case "message":
       receive(frame.message, frame.conversation);
       if (frame.message.task) void refreshInbox();
+      bugsChanged(frame.message);
       break;
     case "task":
       taskChanged(frame.message, frame.conversation);
@@ -292,6 +294,7 @@ function handleFrame(frame: ViewerServerFrame): void {
     case "changed":
       messageChanged(frame.message, frame.conversation);
       if (frame.message.ext?.task) void refreshInbox();
+      bugsChanged(frame.message);
       break;
     case "bookmarks":
       bookmarksChanged(frame.bookmarks);

@@ -172,6 +172,8 @@ interface ConversationRow {
   room?: number | null;
   /** The name people read (#10623); null on databases from before the column, and when the address is the name. */
   title?: string | null;
+  /** Its owner (Can #31609); null when none was named, and on databases from before the column. */
+  owner?: string | null;
 }
 
 interface MessageRow {
@@ -865,6 +867,10 @@ export class BusDatabase {
     // Databases created before project hierarchy lack the column (null: a root).
     if (!this.db.query<{ name: string }, []>("PRAGMA table_info(conversations)").all().some((c) => c.name === "parent_id")) {
       this.db.exec("ALTER TABLE conversations ADD COLUMN parent_id TEXT");
+    }
+    // Databases created before project owners lack the column (null: no owner named; Can #31609).
+    if (!this.db.query<{ name: string }, []>("PRAGMA table_info(conversations)").all().some((c) => c.name === "owner")) {
+      this.db.exec("ALTER TABLE conversations ADD COLUMN owner TEXT");
     }
     this.db.exec(
       "CREATE UNIQUE INDEX IF NOT EXISTS conversations_project_name ON conversations(name) WHERE kind = 'project'"
@@ -1737,6 +1743,7 @@ export class BusDatabase {
       ...(row.archived === 2 ? { archivedIdle: true as const } : {}),
       ...(row.parent_id ? { parentId: row.parent_id } : {}),
       ...(row.parent_id && row.parent_name ? { parentName: row.parent_name } : {}),
+      ...(row.owner ? { owner: row.owner } : {}),
       ...(Object.keys(notify).length > 0 ? { notify } : {}),
       ...(pins.length > 0 ? { pinnedBy: pins } : {}),
       ...(pinned.length > 0 ? { pinnedMessages: pinned } : {}),
@@ -1954,6 +1961,11 @@ export class BusDatabase {
 
   setParent(conversationId: string, parentId: string | null): void {
     this.db.query("UPDATE conversations SET parent_id = ?2 WHERE id = ?1").run(conversationId, parentId);
+  }
+
+  /** Names a project's or room's owner (Can #31609); null: none. */
+  setOwner(conversationId: string, owner: string | null): void {
+    this.db.query("UPDATE conversations SET owner = ?2 WHERE id = ?1 AND kind = 'project'").run(conversationId, owner);
   }
 
   /**

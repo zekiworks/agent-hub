@@ -1,0 +1,587 @@
+// Workspace tab "Bugs" (Can #31580; design with Ali, #31580–#31610): the bugs of the project or room on the left (with
+// what is under a project), or every bug the person can read. A list with filters and multi-select for bulk changes; a
+// bug's own page with its state, description and comments; and the form that files one (+). A bug is a task message
+// of type "bug" (docs/bugs.md): every change goes through the Hub's task routes, and the list follows live updates.
+import type { BugPriority, BugsResponse, BulkBugsResponse, Conversation, Message, MessagesResponse, PostMessageResponse } from "@agent-bus/protocol";
+import { api, postJson } from "./api";
+import { errorText, relativeTime } from "./format";
+import { hooks } from "./hooks";
+import { h } from "./html";
+import { renderMarkdown } from "./markdown";
+import { refreshPane, registerExtension } from "./pane";
+import { conversationTitle, hasProjectColor, projectColor, state, type View } from "./state";
+import { mentionNodes } from "./text";
+
+const PRIORITIES: BugPriority[] = ["P0", "P1", "P2", "P3"];
+const REASONS: Array<[string, string]> = [
+  ["wai", "Working as intended"],
+  ["obsolete", "Obsolete"],
+  ["not-reproducible", "Not reproducible"],
+  ["duplicate", "Duplicate of…"],
+];
+
+type Screen = { kind: "list" } | { kind: "bug"; seq: number } | { kind: "new" };
+
+let screen: Screen = { kind: "list" };
+const filters = { status: "open", priority: "", assignee: "", q: "", everywhere: false };
+const selected = new Set<number>();
+let lastClicked: number | undefined;
+/** The list as last loaded, and for which query; `loading` is the query being fetched. */
+let list: { query: string; data: BugsResponse } | undefined;
+let loading: string | undefined;
+let listError: string | undefined;
+/** A bug's page: its message and comments, as last loaded. */
+let page: { seq: number; root?: Message; replies: Message[]; error?: string } | undefined;
+/** What the last bulk change could not do, shown above the list until the next one. */
+let bulkNote: string | undefined;
+
+const projectOf = (view: View): Conversation | undefined => {
+  if (view.kind !== "conversation") return undefined;
+  const conversation = state.conversations.get(view.id);
+  return conversation?.kind === "project" ? conversation : undefined;
+};
+
+/** The query the list shows for `view`: its project or room unless "everywhere" was chosen, and the filters. */
+function queryFor(view: View): string {
+  const qs = new URLSearchParams();
+  const project = projectOf(view);
+  if (project && !filters.everywhere) qs.set("conversation", project.id);
+  if (filters.status !== "all") qs.set("status", filters.status);
+  if (filters.priority) qs.set("priority", filters.priority);
+  if (filters.assignee) qs.set("assignee", filters.assignee);
+  if (filters.q.trim()) qs.set("q", filters.q.trim());
+  return qs.toString();
+}
+
+async function load(query: string): Promise<void> {
+  loading = query;
+  try {
+    const data = await api<BugsResponse>(`/api/bugs?${query}`);
+    if (loading !== query) return;
+    list = { query, data };
+    listError = undefined;
+  } catch (error) {
+    if (loading !== query) return;
+    listError = errorText(error);
+  }
+  loading = undefined;
+  refreshPane("bugs");
+}
+
+async function loadPage(seq: number): Promise<void> {
+  const known = list?.data.messages.find((message) => message.seq === seq);
+  const conversationId = known?.conversationId ?? page?.root?.conversationId;
+  try {
+    const where = conversationId ?? (await api<{ message: Message }>(`/api/messages/${seq}`)).message.conversationId;
+    const answer = await api<MessagesResponse>(`/api/conversations/${encodeURIComponent(where)}/threads/${seq}/messages`);
+    const root = answer.messages.find((message) => message.seq === seq);
+    page = { seq, ...(root ? { root } : {}), replies: answer.messages.filter((message) => message.seq !== seq) };
+  } catch (error) {
+    page = { seq, replies: [], error: errorText(error) };
+  }
+  refreshPane("bugs");
+}
+
+/** A bug (or something said in a bug's thread) changed: the list and an open bug page follow. */
+export function bugsChanged(message: Message): void {
+  const bug = message.task?.type === "bug";
+  const onPage = page && (message.seq === page.seq || message.threadId === page.seq || message.quote?.seq === page.seq);
+  if (!bug && !onPage) return;
+  if (bug) list = list && { ...list, query: "" }; // stale: the next draw loads it again
+  if (onPage && screen.kind === "bug") void loadPage(page!.seq);
+  else refreshPane("bugs");
+}
+
+function show(next: Screen): void {
+  screen = next;
+  if (next.kind === "bug") {
+    page = { seq: next.seq, replies: [] };
+    void loadPage(next.seq);
+  }
+  refreshPane("bugs");
+}
+
+const conversationOf = (message: Message): Conversation | undefined =>
+  state.conversations.get(message.conversationId) ?? list?.data.conversations.find((c) => c.id === message.conversationId);
+
+/** What I may do to `message`: its `allowed` for me, and for every person who is a member of its conversation. */
+function mayDo(message: Message): Set<string> {
+  const annotation = message.ext?.task;
+  if (!annotation) return new Set();
+  const member = conversationOf(message)?.members.includes(state.me) ?? false;
+  return new Set([...(annotation.allowed[state.me] ?? []), ...(member ? (annotation.allowed["*people"] ?? []) : [])]);
+}
+
+function statusText(message: Message): string {
+  const bug = message.task?.bug;
+  if (!bug) return "";
+  if (bug.status === "fixed") return "Fixed";
+  if (bug.status === "open") return message.task?.assignees[0]?.state === "accepted" ? "Open · on it" : "Open";
+  const reason = bug.resolution === "duplicate" ? `duplicate of #${bug.duplicateOf}` : REASONS.find(([key]) => key === bug.resolution)?.[1].toLowerCase();
+  return `Won't fix (${reason})`;
+}
+
+const titleOf = (message: Message): string => message.threadTitle ?? message.text.split("\n")[0] ?? `#${message.seq}`;
+
+function button(label: string, onClick: () => void, className = "link-btn"): HTMLButtonElement {
+  const b = h("button", className, label);
+  b.type = "button";
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function select(label: string, options: Array<[string, string]>, value: string, onChange: (value: string) => void): HTMLSelectElement {
+  const s = h("select", "bug-select");
+  s.setAttribute("aria-label", label);
+  for (const [key, text] of options) {
+    const option = h("option", undefined, text);
+    option.value = key;
+    s.append(option);
+  }
+  s.value = value;
+  s.addEventListener("change", () => onChange(s.value));
+  return s;
+}
+
+/** One change on one bug; the page and list follow from the Hub's live update. */
+async function act(seq: number, action: string, body: Record<string, unknown> = {}): Promise<void> {
+  await postJson(`/api/tasks/${seq}/${action}`, { from: state.me, ...body });
+}
+
+/** "Won't fix…": a reason, and the duplicated bug's number for a duplicate. Calls `apply` with the request's fields. */
+function wontFixForm(onApply: (fields: { reason: string; duplicate_of?: number }) => Promise<void>): HTMLElement {
+  const form = h("form", "bug-wontfix");
+  const reason = select("Why it won't be fixed", REASONS, "wai", () => {
+    number.hidden = reason.value !== "duplicate";
+  });
+  const number = h("input", "bug-dup") as HTMLInputElement;
+  number.type = "number";
+  number.min = "1";
+  number.placeholder = "Bug #";
+  number.setAttribute("aria-label", "The bug this one duplicates");
+  number.hidden = true;
+  const note = h("span", "bug-note");
+  const apply = h("button", "link-btn", "Won't fix");
+  apply.type = "submit";
+  form.append(reason, number, apply, note);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const duplicate = reason.value === "duplicate" ? Number(number.value) : undefined;
+    if (reason.value === "duplicate" && !(duplicate && duplicate > 0)) {
+      note.textContent = "Which bug does it duplicate?";
+      return;
+    }
+    apply.disabled = true;
+    try {
+      await onApply({ reason: reason.value, ...(duplicate ? { duplicate_of: duplicate } : {}) });
+    } catch (error) {
+      note.textContent = errorText(error);
+      apply.disabled = false;
+    }
+  });
+  return form;
+}
+
+// ---- The list ----
+
+function toolbar(view: View): HTMLElement {
+  const bar = h("div", "bug-toolbar");
+  const add = button("+ New bug", () => show({ kind: "new" }), "bug-new");
+  add.title = "File a bug in a project or room";
+  bar.append(add);
+  const reload = (): void => refreshPane("bugs");
+  bar.append(
+    select("Status", [["open", "Open"], ["fixed", "Fixed"], ["wontfix", "Won't fix"], ["closed", "Closed"], ["all", "All"]], filters.status, (v) => {
+      filters.status = v;
+      reload();
+    }),
+    select("Priority", [["", "Any priority"], ...PRIORITIES.map((p): [string, string] => [p, p])], filters.priority, (v) => {
+      filters.priority = v;
+      reload();
+    }),
+    select("Assignee", [["", "Anyone"], ["me", "Assigned to me"], ["none", "Unassigned"]], filters.assignee, (v) => {
+      filters.assignee = v;
+      reload();
+    })
+  );
+  const project = projectOf(view);
+  if (project) {
+    bar.append(
+      select("Which bugs", [["here", `In ${conversationTitle(project)}`], ["everywhere", "Everywhere"]], filters.everywhere ? "everywhere" : "here", (v) => {
+        filters.everywhere = v === "everywhere";
+        reload();
+      })
+    );
+  }
+  const search = h("input", "bug-search") as HTMLInputElement;
+  search.type = "search";
+  search.placeholder = "Search titles and text";
+  search.value = filters.q;
+  search.setAttribute("aria-label", "Search bugs");
+  search.addEventListener("change", () => {
+    filters.q = search.value;
+    reload();
+  });
+  bar.append(search);
+  return bar;
+}
+
+function bulkBar(messages: Message[]): HTMLElement | undefined {
+  const seqs = messages.filter((message) => selected.has(message.seq)).map((message) => message.seq);
+  if (seqs.length === 0) return bulkNote ? h("p", "bug-note", bulkNote) : undefined;
+  const bar = h("div", "bug-bulk");
+  bar.setAttribute("role", "toolbar");
+  bar.setAttribute("aria-label", "Change the selected bugs");
+  const run = async (action: string, fields: Record<string, unknown> = {}): Promise<void> => {
+    const answer = await postJson<BulkBugsResponse>("/api/bugs/bulk", { from: state.me, seqs, action, ...fields });
+    const failed = answer.results.filter((result): result is { seq: number; ok: false; error: string } => !result.ok);
+    for (const result of answer.results) if (result.ok) selected.delete(result.seq);
+    bulkNote = failed.length > 0 ? `${failed.length} of ${seqs.length} not changed: ${failed[0]!.error}` : undefined;
+    refreshPane("bugs");
+  };
+  const safely = (action: string, fields?: Record<string, unknown>) => () => {
+    void run(action, fields).catch((error) => {
+      bulkNote = errorText(error);
+      refreshPane("bugs");
+    });
+  };
+  const assignees = [...new Set(messages.filter((m) => selected.has(m.seq)).flatMap((m) => conversationOf(m)?.members ?? []))].sort();
+  bar.append(
+    h("span", "bug-count", `${seqs.length} selected`),
+    button("Fixed", safely("fixed")),
+    button("Reopen", safely("reopen")),
+    select("Priority of the selected bugs", [["", "Priority…"], ...PRIORITIES.map((p): [string, string] => [p, p])], "", (v) => {
+      if (v) safely("priority", { priority: v })();
+    }),
+    select("Assign the selected bugs", [["", "Assign…"], ["-", "Unassigned"], ...assignees.map((id): [string, string] => [id, `@${id}`])], "", (v) => {
+      if (v) safely("assign", { to: v === "-" ? "" : v })();
+    }),
+    wontFixForm((fields) => run("wontfix", fields)),
+    button("Clear", () => {
+      selected.clear();
+      refreshPane("bugs");
+    })
+  );
+  return bar;
+}
+
+function row(message: Message, index: number, messages: Message[]): HTMLElement {
+  const conversation = conversationOf(message);
+  const bug = message.task!.bug!;
+  const item = h("li", `bug-row bug-${bug.status}`);
+  if (conversation && hasProjectColor(conversation)) item.style.setProperty("--bug-color", projectColor(conversation));
+  const box = h("input", "bug-pick") as HTMLInputElement;
+  box.type = "checkbox";
+  box.checked = selected.has(message.seq);
+  box.setAttribute("aria-label", `Select bug #${message.seq}`);
+  box.addEventListener("click", (event) => {
+    // Shift+click selects the range from the last one clicked.
+    const from = lastClicked === undefined ? -1 : messages.findIndex((m) => m.seq === lastClicked);
+    const range = event.shiftKey && from >= 0 ? messages.slice(Math.min(from, index), Math.max(from, index) + 1) : [message];
+    for (const m of range) {
+      if (box.checked) selected.add(m.seq);
+      else selected.delete(m.seq);
+    }
+    lastClicked = message.seq;
+    refreshPane("bugs");
+  });
+  const open = h("button", "bug-open");
+  open.type = "button";
+  open.append(
+    h("span", "bug-num", `#${message.seq}`),
+    h("span", "bug-title", titleOf(message)),
+    h("span", `bug-pri bug-${bug.priority.toLowerCase()}`, bug.priority),
+    h("span", "bug-status", statusText(message)),
+    h("span", "bug-who", message.task!.assignees[0] ? `@${message.task!.assignees[0].id}` : "unassigned"),
+    h("span", "bug-where", conversation ? conversationTitle(conversation) : ""),
+    h("span", "bug-when", relativeTime(message.createdAt))
+  );
+  open.addEventListener("click", () => show({ kind: "bug", seq: message.seq }));
+  item.append(box, open);
+  return item;
+}
+
+function drawList(body: HTMLElement, view: View): void {
+  const query = queryFor(view);
+  if (list?.query !== query && loading !== query) void load(query);
+  const root = h("div", "bugs pane-pad");
+  root.append(toolbar(view));
+  const messages = list?.query === query || (list && loading === query) ? list.data.messages : [];
+  for (const seq of [...selected]) if (!messages.some((message) => message.seq === seq)) selected.delete(seq);
+  const bulk = bulkBar(messages);
+  if (bulk) root.append(bulk);
+  if (listError) root.append(h("p", "bug-note", `The bugs could not be loaded: ${listError}`));
+  else if (!list) root.append(h("p", "bug-note", "Loading…"));
+  else if (messages.length === 0) root.append(h("p", "bug-note", "No bugs here."));
+  else {
+    const all = h("input", "bug-pick") as HTMLInputElement;
+    all.type = "checkbox";
+    all.checked = messages.every((message) => selected.has(message.seq));
+    all.setAttribute("aria-label", "Select every bug shown");
+    all.addEventListener("change", () => {
+      for (const message of messages) {
+        if (all.checked) selected.add(message.seq);
+        else selected.delete(message.seq);
+      }
+      refreshPane("bugs");
+    });
+    const head = h("label", "bug-all");
+    head.append(all, document.createTextNode(` ${messages.length} bug${messages.length === 1 ? "" : "s"}`));
+    const ul = h("ul", "bug-list");
+    messages.forEach((message, index) => ul.append(row(message, index, messages)));
+    root.append(head, ul);
+  }
+  body.replaceChildren(root);
+}
+
+// ---- One bug ----
+
+function drawBug(body: HTMLElement, seq: number): void {
+  const root = h("div", "bugs bug-page pane-pad");
+  root.append(button("← Bugs", () => show({ kind: "list" }), "link-btn bug-back"));
+  const message = page?.seq === seq ? page.root : undefined;
+  if (!message) {
+    root.append(h("p", "bug-note", page?.error ? `Bug #${seq} could not be loaded: ${page.error}` : "Loading…"));
+    body.replaceChildren(root);
+    return;
+  }
+  if (message.deletedAt || !message.task?.bug) {
+    root.append(h("p", "bug-note", `#${seq} is no longer a bug: its message was deleted.`));
+    body.replaceChildren(root);
+    return;
+  }
+  const bug = message.task.bug;
+  const conversation = conversationOf(message);
+  const allowed = mayDo(message);
+  const title = h("h3", "bug-heading", titleOf(message));
+  if (conversation && hasProjectColor(conversation)) root.style.setProperty("--bug-color", projectColor(conversation));
+  const meta = h("p", "bug-meta");
+  meta.append(
+    `#${seq} in ${conversation ? conversationTitle(conversation) : message.conversationId} · filed by @${message.from} ${relativeTime(message.createdAt)} · `,
+    button("Open in conversation", () => void hooks.showMessage(seq))
+  );
+  root.append(title, meta);
+
+  const controls = h("div", "bug-controls");
+  const note = h("span", "bug-note");
+  const attempt = (work: () => Promise<void>) => () => {
+    note.textContent = "";
+    void work().catch((error) => (note.textContent = errorText(error)));
+  };
+  controls.append(h("span", `bug-status bug-${bug.status}`, statusText(message)));
+  if (allowed.has("fixed")) controls.append(button("Fixed", attempt(() => act(seq, "fixed"))));
+  if (allowed.has("reopen")) controls.append(button("Reopen", attempt(() => act(seq, "reopen"))));
+  if (allowed.has("accept")) controls.append(button("On it", attempt(() => act(seq, "accept"))));
+  if (allowed.has("priority")) {
+    controls.append(select("Priority", PRIORITIES.map((p): [string, string] => [p, p]), bug.priority, (v) => attempt(() => act(seq, "priority", { priority: v }))()));
+  } else controls.append(h("span", "bug-pri", bug.priority));
+  const assignee = message.task.assignees[0]?.id ?? "";
+  if (allowed.has("assign") && conversation) {
+    const options: Array<[string, string]> = [["", "Unassigned"], ...[...conversation.members].sort().map((id): [string, string] => [id, `@${id}`])];
+    controls.append(select("Assignee", options, assignee, (v) => attempt(() => act(seq, "assign", { to: v }))()));
+  } else controls.append(h("span", "bug-who", assignee ? `@${assignee}` : "unassigned"));
+  root.append(controls);
+  if (allowed.has("wontfix")) root.append(wontFixForm((fields) => act(seq, "wontfix", fields)));
+  root.append(note);
+
+  // The description: the bug's message, edited and deleted by its writer as any message is.
+  const description = h("div", "bug-text");
+  description.append(...renderMarkdown(message.text, mentionNodes));
+  root.append(description);
+  if (message.from === state.me) {
+    const edit = button("Edit", () => {
+      const area = h("textarea", "bug-edit") as HTMLTextAreaElement;
+      area.value = message.text;
+      area.rows = Math.min(16, Math.max(4, message.text.split("\n").length + 1));
+      area.setAttribute("aria-label", "The bug's description");
+      const save = button("Save", attempt(async () => {
+        await postJson(`/api/messages/${seq}/edit`, { from: state.me, text: area.value });
+        await loadPage(seq);
+      }));
+      description.replaceChildren(area, save, button("Cancel", () => refreshPane("bugs")));
+      area.focus();
+    });
+    const remove = button("Delete", attempt(async () => {
+      if (!confirm(`Delete bug #${seq}? Its message is deleted; the replies stay.`)) return;
+      await postJson(`/api/messages/${seq}/delete`, { from: state.me });
+      show({ kind: "list" });
+    }));
+    const own = h("div", "bug-own");
+    own.append(edit, remove);
+    root.append(own);
+  }
+
+  // Comments: the thread's replies, notices from @system among them.
+  const comments = h("ol", "bug-comments");
+  comments.setAttribute("aria-label", "Comments");
+  for (const reply of page?.replies ?? []) {
+    if (reply.deletedAt) continue;
+    const item = h("li", `bug-comment${reply.from === "system" ? " bug-notice" : ""}`);
+    const text = h("div", "bug-comment-text");
+    text.append(...renderMarkdown(reply.text, mentionNodes));
+    item.append(h("div", "bug-comment-head", `@${reply.from} · ${relativeTime(reply.createdAt)}`), text);
+    comments.append(item);
+  }
+  root.append(h("h4", "bug-sub", `Comments (${comments.childElementCount})`), comments);
+  const form = h("form", "bug-reply");
+  const area = h("textarea", "bug-edit") as HTMLTextAreaElement;
+  area.rows = 3;
+  area.placeholder = "Comment on this bug";
+  area.setAttribute("aria-label", "Comment on this bug");
+  const send = h("button", "bug-new", "Comment");
+  send.type = "submit";
+  form.append(area, send);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!area.value.trim()) return;
+    send.disabled = true;
+    attempt(async () => {
+      try {
+        await postJson("/api/messages", { from: state.me, replyToSeq: seq, text: area.value });
+        await loadPage(seq);
+      } finally {
+        send.disabled = false;
+      }
+    })();
+  });
+  root.append(form);
+  body.replaceChildren(root);
+}
+
+// ---- Filing a bug ----
+
+/** Projects and top-level rooms I am a member of, and what is under them, by title. */
+function places(): { tops: Conversation[]; under: (id: string) => Conversation[] } {
+  const mine = [...state.conversations.values()].filter((c) => c.kind === "project" && c.members.includes(state.me) && !c.archived);
+  const byTitle = (a: Conversation, b: Conversation) => conversationTitle(a).localeCompare(conversationTitle(b));
+  return {
+    tops: mine.filter((c) => !c.parentId).sort(byTitle),
+    under: (id) => mine.filter((c) => c.parentId === id).sort(byTitle),
+  };
+}
+
+function drawForm(body: HTMLElement, view: View): void {
+  const root = h("div", "bugs pane-pad");
+  root.append(button("← Bugs", () => show({ kind: "list" }), "link-btn bug-back"));
+  root.append(h("h3", "bug-heading", "New bug"));
+  const { tops, under } = places();
+  if (tops.length === 0) {
+    root.append(h("p", "bug-note", "Bugs go in a project or room, and you are a member of none yet."));
+    body.replaceChildren(root);
+    return;
+  }
+  const remembered = state.participants.find((p) => p.id === state.me)?.settings.bugForm;
+  const start = state.conversations.get(remembered?.conversationId ?? "") ?? projectOf(view);
+  let projectId = start?.parentId && tops.some((c) => c.id === start.parentId) ? start.parentId : tops.find((c) => c.id === start?.id)?.id ?? tops[0]!.id;
+  let roomId = start?.parentId === projectId ? start.id : "";
+
+  const form = h("form", "bug-form");
+  const project = h("select", "bug-select") as HTMLSelectElement;
+  const room = h("select", "bug-select") as HTMLSelectElement;
+  const assignee = h("input", "bug-assignee") as HTMLInputElement;
+  const members = h("datalist") as HTMLDataListElement;
+  members.id = "bug-members";
+  assignee.setAttribute("list", members.id);
+  assignee.placeholder = "Unassigned";
+  const text = h("textarea", "bug-edit") as HTMLTextAreaElement;
+  text.rows = 6;
+  text.required = true;
+  text.placeholder = "What goes wrong, and how to see it";
+  const more = h("details", "bug-more");
+  const title = h("input", "bug-title-input") as HTMLInputElement;
+  title.placeholder = "Title (default: the first line)";
+  const priority = select("Priority", PRIORITIES.map((p): [string, string] => [p, p]), "P2", () => {});
+  more.append(h("summary", undefined, "More"), labelled("Title", title), labelled("Priority", priority));
+  const note = h("p", "bug-note");
+  const create = h("button", "bug-new", "Create");
+  create.type = "submit";
+
+  const target = (): Conversation | undefined => state.conversations.get(roomId || projectId);
+  /** The owner of where the bug goes: the room's, else its project's (Can #31609). */
+  const owner = (): string | undefined => {
+    const where = target();
+    const fallback = where?.owner ?? (where?.parentId ? state.conversations.get(where.parentId)?.owner : undefined);
+    return fallback && where?.members.includes(fallback) ? fallback : undefined;
+  };
+  const fill = (): void => {
+    project.replaceChildren(...tops.map((c) => option(c.id, conversationTitle(c))));
+    project.value = projectId;
+    const rooms = under(projectId);
+    room.replaceChildren(option("", "— none: in the project itself"), ...rooms.map((c) => option(c.id, conversationTitle(c))));
+    room.value = rooms.some((c) => c.id === roomId) ? roomId : "";
+    roomId = room.value;
+    room.disabled = rooms.length === 0;
+    const where = target();
+    members.replaceChildren(...[...(where?.members ?? [])].sort().map((id) => option(id, `@${id}`)));
+    // A remembered or typed assignee who is no member here gives way to the owner, else nobody.
+    if (!where?.members.includes(assignee.value.replace(/^@/, ""))) assignee.value = owner() ?? "";
+  };
+  assignee.value = remembered?.assignee ?? "";
+  fill();
+  project.addEventListener("change", () => {
+    projectId = project.value;
+    roomId = "";
+    fill();
+  });
+  room.addEventListener("change", () => {
+    roomId = room.value;
+    fill();
+  });
+
+  form.append(labelled("Project", project), labelled("Room", room), labelled("Assignee", assignee), members, labelled("Description", text), more, create, note);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const where = target();
+    const who = assignee.value.trim().replace(/^@/, "");
+    if (!where) return;
+    if (who && !where.members.includes(who)) {
+      note.textContent = `@${who} is not a member of ${conversationTitle(where)}.`;
+      return;
+    }
+    create.disabled = true;
+    try {
+      const posted = await postJson<PostMessageResponse>("/api/messages", {
+        from: state.me,
+        conversationId: where.id,
+        text: text.value,
+        task: { type: "bug", assignees: who ? [who] : [], priority: priority.value, ...(title.value.trim() ? { title: title.value.trim() } : {}) },
+      });
+      await postJson("/api/settings", { from: state.me, key: "bugForm", value: { conversationId: where.id, ...(who ? { assignee: who } : {}) } });
+      show({ kind: "bug", seq: posted.message.seq });
+    } catch (error) {
+      note.textContent = errorText(error);
+      create.disabled = false;
+    }
+  });
+  root.append(form);
+  body.replaceChildren(root);
+  text.focus();
+}
+
+function option(value: string, text: string): HTMLOptionElement {
+  const o = h("option", undefined, text);
+  o.value = value;
+  return o;
+}
+
+/** A form field: its name above the control, and the control named by it alone (not by the options it holds). */
+function labelled(text: string, control: HTMLElement): HTMLLabelElement {
+  const label = h("label", "bug-field");
+  control.setAttribute("aria-label", text);
+  label.append(h("span", "bug-label", text), control);
+  return label;
+}
+
+registerExtension({
+  id: "bugs",
+  order: 8,
+  title: () => "Bugs",
+  // Wherever the Hub has its task extension: a project's or room's bugs there, every bug elsewhere.
+  applies: (view) => view.kind === "conversation" && state.commands.some((command) => command.extension === "task"),
+  render: (body, view) => {
+    if (screen.kind === "bug") drawBug(body, screen.seq);
+    else if (screen.kind === "new") drawForm(body, view);
+    else drawList(body, view);
+  },
+  subject: (view) => projectOf(view)?.id ?? "everywhere",
+});

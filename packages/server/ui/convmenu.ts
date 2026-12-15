@@ -639,6 +639,13 @@ function render(consumed: string[] = []): void {
 
     body.push(h("h3", "", "Part of a project"), parentSelect(conv));
 
+    // Its owner (Can #31609): new bugs here go to them unless the person filing one picks someone.
+    if (conv.kind === "project") {
+      const owners: Array<[string, string]> = [["", "Nobody"], ...[...conv.members].sort().map((id): [string, string] => [id, `@${id}`])];
+      body.push(h("h3", "", "Owner"), h("p", "dialog-hint", "New bugs here go to the owner unless whoever files one picks someone."));
+      body.push(select(owners, conv.owner ?? "", (owner) => void act(conv, "owner", { owner })));
+    }
+
     body.push(h("h3", "", "My notifications here"));
     body.push(select(NOTIFY, conv.notify?.[state.me] ?? "all", (level) => void act(conv, "notify", { level })));
 

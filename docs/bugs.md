@@ -34,6 +34,28 @@ comment. Each change is a `task>` notice in the bug's thread:
 
 Nobody is woken by their own change. In bulk (many bugs at once) only a newly assigned agent is woken.
 
+## The Bugs tab
+
+In the Workspace menu of every conversation where the Hub runs the task extension. In a project or room it lists the
+bugs there (a project's include those of the projects and rooms under it; "Everywhere" lists them all); elsewhere, every
+bug you can read.
+
+- **List:** one row per bug in its project's colour: number, title, priority, status, assignee, where, when filed.
+  Filters: status (Open by default, Fixed, Won't fix, Closed, All), priority, assignee (anyone, me, unassigned) and a
+  text search. Highest priority first, then most recently changed.
+- **Several at once:** tick bugs (Shift+click ticks a range; the box above the list ticks all), then Fixed, Reopen,
+  Priority, Assign or Won't fix with one reason. Bugs you may not change are left as they are and counted.
+- **A bug's page:** title, where and who filed it, its state with Fixed, Reopen, Won't fix (with its reason), its
+  priority and assignee; the description, with Edit and Delete for its writer; the comments, and a box to add one.
+  "Open in conversation" goes to its message.
+- **New bug (+):** Project, Room (optional; blank files it in the project itself), Assignee, Description, and under
+  "More" a title and the priority. The form starts with the project, room and assignee your last bug went to (kept on
+  the Hub, so every device agrees); an assignee who is no member there gives way to the **owner** of the room, else of
+  its project, else nobody.
+
+A project's or room's owner is one of its members, named in its settings (⚙ → Owner) or by an agent with
+`op=owner`; `POST /api/conversations/:id/owner {from, owner}` ("" clears it).
+
 ## Agents
 
 The `task` tool (and Hermes's copy):

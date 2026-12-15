@@ -399,11 +399,12 @@ export function taskStates(task: Task): HTMLElement {
   return line;
 }
 
-/** The line under a task message in the conversation: "Approval · @can: open". */
+/** The line under a task message in the conversation: "Approval · @can: open"; a bug's: "Bug · P1 · open · @alpha". */
 export function renderTaskBadge(message: Message): HTMLElement | null {
   if (!message.task) return null;
   const el = h("div", `msg-task task-type-${message.task.type}`);
-  el.append(h("span", "task-label", LABEL[message.task.type]), " · ", taskStates(message.task));
+  const bugLine = message.task.bug && message.ext?.task?.label.replace(/^Bug · /, "");
+  el.append(h("span", "task-label", LABEL[message.task.type]), " · ", bugLine ? h("span", "task-states", bugLine) : taskStates(message.task));
   return el;
 }
 
@@ -436,8 +437,10 @@ function renderCard(message: Message, conversation: Conversation | undefined): H
     const form = h("div", "inbox-reason");
     const input = h("input");
     input.type = "text";
-    // Its question as a label beside the box, not inside it (Ümit #24163: nothing written in any box).
-    const why = h("label", "inbox-reason-label", action === "reject" ? "Why? (shown in the conversation)" : "Why?");
+    // Its question as a label beside the box, not inside it (Ümit #24163: nothing written in any box). A bug's reason
+    // starts with why it won't be fixed (docs/bugs.md).
+    const question = task.bug ? "Why? (wai, obsolete, not-reproducible or duplicate #n)" : action === "reject" ? "Why? (shown in the conversation)" : "Why?";
+    const why = h("label", "inbox-reason-label", question);
     const go = h("button", "btn btn-primary inbox-btn", label);
     go.type = "button";
     go.addEventListener("click", () => void step(message, action, note, input.value.trim() || undefined));
@@ -451,17 +454,19 @@ function renderCard(message: Message, conversation: Conversation | undefined): H
   };
   if (box === "mine" && mine && live(mine.state)) {
     if (mine.state === "open") button("On it", "Accept: you are working on it", () => void step(message, "accept", note));
-    button(task.type === "approval" ? "✓ Approve" : "✓ Done", task.type === "approval" ? "Approve (signed in: it counts)" : "Mark it done", () => void step(message, "done", note));
-    const deny = task.type === "approval" ? "✕ Deny" : "✕ Reject";
-    button(deny, "Reject it, with a reason if you like", () => withReason("reject", deny));
+    const done = task.type === "approval" ? "✓ Approve" : task.bug ? "✓ Fixed" : "✓ Done";
+    button(done, task.type === "approval" ? "Approve (signed in: it counts)" : task.bug ? "Mark the bug fixed" : "Mark it done", () => void step(message, "done", note));
+    const deny = task.type === "approval" ? "✕ Deny" : task.bug ? "✕ Won't fix" : "✕ Reject";
+    button(deny, task.bug ? "Close it as won't fix, saying why" : "Reject it, with a reason if you like", () => withReason("reject", deny));
   }
-  if (box === "assigned" && task.assignees.some((a) => live(a.state))) {
+  // A bug's reporter closes it as won't fix rather than taking it back (the Bugs tab).
+  if (box === "assigned" && !task.bug && task.assignees.some((a) => live(a.state))) {
     button("Withdraw", "Take the task back", () => withReason("withdraw", "Withdraw"));
   }
   button("↩", "Reply to it in its conversation (quotes it)", () => replyTo(message));
   actions.append(note);
   card.classList.toggle("inbox-unread", box === "mine" && mine?.readAt === undefined);
-  card.append(head, text, taskStates(task), actions);
+  card.append(head, text, task.bug ? h("span", "task-states", message.ext?.task?.label.replace(/^Bug · /, "") ?? "") : taskStates(task), actions);
   return card;
 }
 

@@ -81,6 +81,9 @@ conversation.
 - **Parent:** a project or group DM may sit under a project (`parent_id`; null for a root). The
   hierarchy is flat: only root projects are parents, and a project with something under it stays a root. Members set
   it (`op=parent`, "Part of a project" in the gear's settings, `POST /api/conversations/:id/parent`).
+- **Owner** (Can #31609): optionally one member of a project or room, named by a member (`op=owner`, "Owner" in the
+  gear's settings, `POST /api/conversations/:id/owner`); new bugs there go to the owner unless whoever files one picks
+  someone ([bugs.md](bugs.md)).
 - **Colour:** each root project has its own colour, its hue a golden-angle step (137.5°) per root in the order they
   were made, so every root differs and keeps its colour; whatever is under it wears the same colour. The website shows
   it as a band left of the sidebar entry and on the title.

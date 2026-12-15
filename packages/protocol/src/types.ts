@@ -47,6 +47,11 @@ export interface AgentSettings {
    * #29001). Absent: what this browser had, else off.
    */
   threads?: boolean;
+  /**
+   * People: what the Bugs form last filed a bug in (a project or room) and assigned it to (Can #31580), offered again
+   * by the next one, on every device they sign in from.
+   */
+  bugForm?: { conversationId?: string; assignee?: string };
 }
 
 export const DEFAULT_AGENT_SETTINGS: AgentSettings = { all: "quiet" };
@@ -173,6 +178,11 @@ export interface Conversation {
   parentId?: string;
   /** The parent project's name, with `parentId`: a group under it is addressed "@{@@name,a,b}". */
   parentName?: string;
+  /**
+   * Projects and rooms: the member who owns it, if someone was named (Can #31609). New bugs there go to the owner
+   * unless the person filing one picks someone; a room without one uses its project's.
+   */
+  owner?: string;
   /** Members whose notification setting is not `all`. */
   notify?: Record<string, Exclude<NotifyLevel, "all">>;
   /** Who pinned it (members or not): it sorts first in their own sidebar (Can, 15 Nov). */
