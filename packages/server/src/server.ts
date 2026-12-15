@@ -9,6 +9,7 @@ import {
   SYSTEM_SOURCE_AGENT_IDS,
   type BulkBugsResponse,
   type HealthResponse,
+  type InstructionsResponse,
   type PushKeyResponse,
   type StateResponse,
 } from "@agent-bus/protocol";
@@ -24,7 +25,7 @@ import { CORS_HEADERS, errorResponse, HttpError, json, largeJson, nonEmptyParam,
 import { redactActivity, type SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
-import { changeMessage, forwardMessage, getChainMessages, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, ownThread, postBookmark, postHighlight, postMessage, postOwnTask, postReaction, postTabs, titleThread } from "./messages";
+import { changeMessage, forwardMessage, getChainMessages, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_INSTRUCTIONS, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, ownThread, postBookmark, postHighlight, postMessage, postOwnTask, postReaction, postTabs, titleThread } from "./messages";
 import { getHistory, getInbox, getSearch } from "./reading";
 import { ScheduleService } from "./schedule-routes";
 import { ScheduleExtension } from "./schedule-extension";
@@ -198,6 +199,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     ? new ExtensionRuntime(ctx, "task", options.taskExtension, path.join(dataDir, "task-extension.secret"))
     : undefined;
   ctx.extensions = extensions;
+  // A kind's first instructions for agents come from the extension that owns it (a bug's; Can #31593).
+  ctx.hub.instructionDefaults = (kind) => extensions?.instructions(kind);
   if (extensions) void extensions.start().catch((error) => console.error(`[task extension] ${error instanceof Error ? error.message : String(error)}`));
   // Notifications to people's devices while Agent Hub is closed (Ümit #13927, #13934).
   const push = new WebPush(db.db, path.join(dataDir, "push-vapid.json"), {
@@ -376,6 +379,31 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
           q: filter("q"),
         })
       );
+    }
+    // Each kind's instructions for agents (Can #31593): everyone reads them; people set them, "" goes back to the default.
+    if (pathname === "/api/instructions" && (method === "GET" || method === "POST")) {
+      if (!extensions) throw new HttpError(503, "The task extension is not configured");
+      const kinds = extensions.instructionKinds();
+      if (method === "POST") {
+        if (viewer.kind !== "human") throw new HttpError(403, "Only people set agents' instructions");
+        const { kind, text } = await readJsonObject(req);
+        if (typeof kind !== "string" || !kinds.includes(kind)) throw new HttpError(400, `kind must be one of ${kinds.join(", ")}`);
+        if (typeof text !== "string" || text.length > MAX_INSTRUCTIONS) throw new HttpError(400, `text must be up to ${MAX_INSTRUCTIONS} characters`);
+        const wanted = text.trim();
+        db.setKindInstructions(kind, wanted === "" || wanted === extensions.instructions(kind) ? null : wanted, viewer.id);
+      }
+      return json({
+        kinds: kinds.map((kind) => {
+          const set = db.kindInstructions(kind);
+          const own = extensions.instructions(kind) ?? "";
+          return { kind, text: set?.text ?? own, default: own, ...(set ? { setBy: set.setBy, setAt: set.setAt } : {}) };
+        }),
+      } satisfies InstructionsResponse);
+    }
+    const bugCommit = /^\/api\/bugs\/(\d+)\/commits$/.exec(pathname);
+    if (method === "POST" && bugCommit?.[1]) {
+      if (!extensions) throw new HttpError(503, "The task extension is not configured");
+      return json(await extensions.commit(req, Number(bugCommit[1]), await readJsonObject(req)));
     }
     if (method === "POST" && pathname === "/api/bugs/bulk") {
       if (!extensions) throw new HttpError(503, "The task extension is not configured");

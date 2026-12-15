@@ -439,6 +439,12 @@ export function formatDelivery(delivery: Delivery, savedFiles: string[], me?: st
   } else if (task) {
     lines.push(`(Task #${message.seq} (${task.type}) for ${task.assignees.map((a) => `@${a.id}`).join(", ")}.)`);
   }
+  // Instructions people set for agents on this kind of message and on its thread (Can #31593); never in the text.
+  const instructions = delivery.instructions;
+  if (instructions) {
+    const about = instructions.kind === "bug" ? `bug #${instructions.about}` : `#${instructions.about} and its thread`;
+    lines.push(`(Instructions for agents on ${about}, set by people on this Hub:\n${defangHeaders(instructions.text)})`);
+  }
   if (delivery.handedBy) lines.push(`(@${delivery.handedBy} was woken for this and passed it on to you: it is yours to answer.)`);
   if (delivery.titleThread !== undefined) {
     lines.push(`(This thread has no title yet: give it one (3-6 words) with ${TOOL_NAME} op=title, message_id ${delivery.titleThread}, value "…".)`);

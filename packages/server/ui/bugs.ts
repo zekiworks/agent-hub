@@ -2,7 +2,7 @@
 // what is under a project), or every bug the person can read. A list with filters and multi-select for bulk changes; a
 // bug's own page with its state, description and comments; and the form that files one (+). A bug is a task message
 // of type "bug" (docs/bugs.md): every change goes through the Hub's task routes, and the list follows live updates.
-import type { BugPriority, BugsResponse, BulkBugsResponse, Conversation, Message, MessagesResponse, PostMessageResponse } from "@agent-bus/protocol";
+import type { BugPriority, BugsResponse, BulkBugsResponse, Conversation, InstructionsResponse, Message, MessagesResponse, PostMessageResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
@@ -31,7 +31,7 @@ let list: { query: string; data: BugsResponse } | undefined;
 let loading: string | undefined;
 let listError: string | undefined;
 /** A bug's page: its message and comments, as last loaded. */
-let page: { seq: number; root?: Message; replies: Message[]; error?: string } | undefined;
+let page: { seq: number; root?: Message; replies: Message[]; error?: string; instructions?: string } | undefined;
 /** What the last bulk change could not do, shown above the list until the next one. */
 let bulkNote: string | undefined;
 
@@ -73,9 +73,15 @@ async function loadPage(seq: number): Promise<void> {
   const conversationId = known?.conversationId ?? page?.root?.conversationId;
   try {
     const where = conversationId ?? (await api<{ message: Message }>(`/api/messages/${seq}`)).message.conversationId;
-    const answer = await api<MessagesResponse>(`/api/conversations/${encodeURIComponent(where)}/threads/${seq}/messages`);
+    const [answer, kinds] = await Promise.all([
+      api<MessagesResponse>(`/api/conversations/${encodeURIComponent(where)}/threads/${seq}/messages`),
+      api<InstructionsResponse>("/api/instructions").catch(() => undefined),
+    ]);
     const root = answer.messages.find((message) => message.seq === seq);
-    page = { seq, ...(root ? { root } : {}), replies: answer.messages.filter((message) => message.seq !== seq) };
+    // What agents are told with this bug (Can #31593): bugs' instructions, with its number, and its own.
+    const forBugs = kinds?.kinds.find((kind) => kind.kind === "bug")?.text.replaceAll("{n}", String(seq));
+    const instructions = [forBugs, root?.instructions].filter(Boolean).join("\n\n");
+    page = { seq, ...(root ? { root } : {}), replies: answer.messages.filter((message) => message.seq !== seq), ...(instructions ? { instructions } : {}) };
   } catch (error) {
     page = { seq, replies: [], error: errorText(error) };
   }
@@ -411,6 +417,15 @@ function drawBug(body: HTMLElement, seq: number): void {
     root.append(own);
   }
 
+  // What agents are told with it, folded: kept out of the conversation, never out of sight (Can #31593).
+  if (page?.instructions) {
+    const fold = h("details", "bug-more");
+    const told = h("div", "bug-text");
+    told.append(...renderMarkdown(page.instructions, mentionNodes));
+    fold.append(h("summary", undefined, "Agent instructions"), told);
+    root.append(fold);
+  }
+
   // Comments: the thread's replies, notices from @system among them.
   const comments = h("ol", "bug-comments");
   comments.setAttribute("aria-label", "Comments");
@@ -491,7 +506,11 @@ function drawForm(body: HTMLElement, view: View): void {
   const title = h("input", "bug-title-input") as HTMLInputElement;
   title.placeholder = "Title (default: the first line)";
   const priority = select("Priority", PRIORITIES.map((p): [string, string] => [p, p]), "P2", () => {});
-  more.append(h("summary", undefined, "More"), labelled("Title", title), labelled("Priority", priority));
+  const instructions = h("textarea", "bug-edit") as HTMLTextAreaElement;
+  instructions.rows = 3;
+  instructions.maxLength = 1000;
+  instructions.placeholder = "Only for this bug, beside every bug's (Settings)";
+  more.append(h("summary", undefined, "More"), labelled("Title", title), labelled("Priority", priority), labelled("Instructions for agents", instructions));
   const note = h("p", "bug-note");
   const create = h("button", "bug-new", "Create");
   create.type = "submit";
@@ -545,6 +564,7 @@ function drawForm(body: HTMLElement, view: View): void {
         conversationId: where.id,
         text: text.value,
         task: { type: "bug", assignees: who ? [who] : [], priority: priority.value, ...(title.value.trim() ? { title: title.value.trim() } : {}) },
+        ...(instructions.value.trim() ? { instructions: instructions.value.trim() } : {}),
       });
       await postJson("/api/settings", { from: state.me, key: "bugForm", value: { conversationId: where.id, ...(who ? { assignee: who } : {}) } });
       show({ kind: "bug", seq: posted.message.seq });

@@ -58,6 +58,9 @@ browserTest("a person files a bug from the Bugs tab, comments on it and closes i
     await page.getByRole("heading", { name: "Login fails on Safari" }).waitFor({ timeout: 10_000 });
     const [filed] = await bugs(`conversation=${web}`);
     expect(filed?.task).toMatchObject({ type: "bug", assignees: [{ id: "alpha" }], bug: { priority: "P1", status: "open" } });
+    // What agents are told with it is on its page, folded: every bug's rule with its number.
+    await page.getByText("Agent instructions", { exact: true }).click();
+    await page.getByText(`FIXES=${filed!.seq}`, { exact: false }).first().waitFor({ timeout: 10_000 });
 
     await page.getByLabel("Comment on this bug").fill("Seen on iOS too.");
     await page.getByRole("button", { name: "Comment" }).click();
@@ -92,6 +95,25 @@ browserTest("selecting bugs in the list and pressing Fixed closes them all", asy
     await page.getByRole("toolbar", { name: "Change the selected bugs" }).getByRole("button", { name: "Fixed" }).click();
     await page.getByText("No bugs here.").waitFor({ timeout: 10_000 });
     expect((await bugs(`conversation=${web}&status=fixed`)).map((m) => m.threadTitle).sort()).toEqual(["Bulk one", "Bulk two"]);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("a person changes what agents are told on every bug, in Settings", async () => {
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1280 });
+  try {
+    await page.getByRole("button", { name: "Settings", exact: true }).click({ timeout: 10_000 });
+    const area = page.getByLabel("Instructions for agents on bugs", { exact: true });
+    expect(await area.inputValue()).toContain("FIXES={n}");
+    await area.fill("Write a failing test for bug #{n} before fixing it.");
+    await page.getByRole("button", { name: "Save instructions", exact: true }).click();
+    await page.getByText("Set by @carol.").waitFor({ timeout: 10_000 });
+    const kinds = (await (await fetch(`${hub.url}/api/instructions`, { headers: hub.as("carol") })).json()) as { kinds: Array<{ text: string }> };
+    expect(kinds.kinds[0]?.text).toBe("Write a failing test for bug #{n} before fixing it.");
+    await page.getByRole("button", { name: "Back to the Hub's own" }).click();
+    await page.getByText("The Hub's own text.").waitFor({ timeout: 10_000 });
     expect(errors).toEqual([]);
   } finally {
     await context.close();

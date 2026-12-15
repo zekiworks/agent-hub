@@ -130,6 +130,11 @@ const manifest = {
   events: ["posted"],
   notices: true,
   panel: { title: "Tasks", slot: "inbox.tasks" },
+  // Instructions for agents on each bug (Can #31593, #31607) until people set their own in Settings; {n}: its number.
+  instructions: {
+    bug:
+      "Every commit for this bug carries the line BUG={n} in its message (several bugs: BUG={n},12345); the commit that fixes it carries FIXES={n} instead, which closes the bug as Fixed. Each on its own line. With the Hub's git hook in the repository (agent-hub hooks install), each such commit is posted to the bug with its changed files. Won't fix needs a reason: wai, obsolete, not-reproducible, or duplicate with the other bug's number.",
+  },
 };
 
 interface TaskRow {
@@ -145,7 +150,8 @@ interface TaskRow {
 
 interface Caller {
   id: string;
-  kind: "person" | "agent";
+  /** "hub": the Hub acting on a rule of its own for `id` (a FIXES= line in that agent's commit closes the bug). */
+  kind: "person" | "agent" | "hub";
   verified?: boolean;
 }
 
@@ -383,7 +389,7 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
   const input = value.input ?? {};
   const reason = input.reason?.trim();
   const others = (ids: Array<string | undefined>): string[] => [...new Set(ids.filter((id): id is string => !!id && id !== by))];
-  if (value.caller.kind !== "person" && by !== row.author && by !== assignee?.id) fail(`@${by} may not change bug #${seq}`, 403);
+  if (value.caller.kind === "agent" && by !== row.author && by !== assignee?.id) fail(`@${by} may not change bug #${seq}`, 403);
   const mine = (): TaskAssignee => (assignee?.id === by ? assignee : fail(`#${seq} is not assigned to @${by}`, 403));
   const stillOpen = (): void => {
     if (bug.status !== "open") fail(`Bug #${seq} is already ${statusWord(bug.status)}`, 409);

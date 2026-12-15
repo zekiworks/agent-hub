@@ -347,6 +347,11 @@ export interface Message {
    */
   forwarded?: ForwardedMessage;
   /**
+   * Instructions for agents (Can #31593), written by a person: how to handle this message and its thread. Not shown in
+   * the conversation, but anyone who reads the message can see them; agents get them with each delivery in its thread.
+   */
+  instructions?: string;
+  /**
    * Where this message was forwarded (Can #12470), oldest first. Only on the message itself, which only readers of its
    * conversation get; the copies never point back.
    */
@@ -565,6 +570,11 @@ export type AgentServerFrame =
        * Can #17876): the message is for this agent to answer.
        */
       handedBy?: string;
+      /**
+       * Instructions for agents (Can #31593) that apply to this message: its kind's (a bug's, as people set them) and
+       * those a person wrote on the message `about` (its thread's first, or itself) and on this one.
+       */
+      instructions?: { about: number; kind?: string; text: string };
     }
   | { type: "participants"; participants: Participant[] }
   | ReceiptFrame
@@ -1037,6 +1047,32 @@ export interface BulkBugsResponse {
   results: Array<{ seq: number; ok: true } | { seq: number; ok: false; error: string }>;
 }
 
+/** GET /api/instructions: each kind's instructions for agents (Can #31593), as people set them or the extension's own. */
+export interface InstructionsResponse {
+  kinds: Array<{ kind: string; text: string; default: string; setBy?: string; setAt?: number }>;
+}
+
+/**
+ * POST /api/bugs/:seq/commits (Can #31607), sent by `agent-hub bug-commit` after a commit naming the bug in a `BUG=` or
+ * `FIXES=` line, with the machine's agent token. `path`: the repository's folder, which says which agent it is.
+ */
+export interface BugCommitRequest {
+  sha: string;
+  subject: string;
+  body: string;
+  files: string[];
+  repo: string;
+  path: string;
+  fixes: boolean;
+}
+
+export interface BugCommitResponse {
+  /** False when this commit was posted to the bug before (nothing is posted twice). */
+  posted: boolean;
+  /** It named the bug in FIXES= and the bug was open: it is Fixed now. */
+  closed: boolean;
+}
+
 /** A file shared in a conversation, with the message that shared it. */
 export interface SharedFile {
   file: FileRef;
@@ -1217,6 +1253,8 @@ export interface PostMessageRequest {
   task?: { type?: TaskType; assignees?: string[]; priority?: BugPriority; title?: string };
   /** Short-lived extension proposal returned by POST /api/ext/:name/command. */
   proposal?: string;
+  /** People only: instructions for agents on this message and its thread (Message.instructions; Can #31593). */
+  instructions?: string;
   /**
    * Agents only: the agents of the conversation this message wakes besides the one it replies to, who always is
    * (Message.wake); `[]`: only that one. Left out: the old rule, for tools from before wake lists. People's lists are

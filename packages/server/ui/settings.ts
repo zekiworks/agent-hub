@@ -1,6 +1,6 @@
 // The Settings dialog: a person's own settings. On the bus (POST /api/settings): who writes their English voice
 // messages as text. In this browser: whether the routing lines under messages show (#10096), and typing suggestions.
-import type { AgentSettings, NeedsModelsResponse } from "@agent-bus/protocol";
+import type { AgentSettings, InstructionsResponse, NeedsModelsResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { closeWindowButton } from "./dialogs";
 import { dom } from "./dom";
@@ -65,8 +65,59 @@ function render(): void {
     voiceRecordingSetting(),
     routingSetting(),
     suggestionSetting(),
+    instructionsSetting(),
     closeWindowButton(dom.settingsDialog, () => true)
   );
+}
+
+/**
+ * Instructions for agents (Can #31593): what agents are told with every message of a kind and every reply in its
+ * thread (a bug's), the same for everyone on this Hub. Wherever the Hub runs the task extension, which owns bugs.
+ */
+function instructionsSetting(): HTMLElement | string {
+  if (!state.commands.some((command) => command.extension === "task")) return "";
+  const section = h("div", "");
+  const names: Record<string, string> = { bug: "bugs" };
+  const draw = (answer: InstructionsResponse): void => {
+    section.replaceChildren();
+    for (const kind of answer.kinds) {
+      const area = h("textarea", "bug-edit");
+      area.rows = 5;
+      area.value = kind.text;
+      area.setAttribute("aria-label", `Instructions for agents on ${names[kind.kind] ?? kind.kind}`);
+      const note = h("p", "dialog-hint", kind.setBy ? `Set by @${kind.setBy}.` : "The Hub's own text.");
+      const save = async (text: string): Promise<void> => {
+        try {
+          draw(await postJson<InstructionsResponse>("/api/instructions", { from: state.me, kind: kind.kind, text }));
+        } catch (error) {
+          note.textContent = errorText(error);
+        }
+      };
+      const saveBtn = h("button", "link-btn", "Save instructions");
+      saveBtn.type = "button";
+      saveBtn.addEventListener("click", () => void save(area.value));
+      const reset = h("button", "link-btn", "Back to the Hub's own");
+      reset.type = "button";
+      reset.hidden = !kind.setBy;
+      reset.addEventListener("click", () => void save(""));
+      const row = h("div", "conv-row");
+      row.append(saveBtn, reset);
+      section.append(
+        h("h3", "", `Instructions for agents on ${names[kind.kind] ?? kind.kind}`),
+        h(
+          "p",
+          "dialog-hint",
+          "Agents get them with every one of these and every reply in its thread; people see them on its page. {n} stands " +
+            "for its number. The same for everyone on this Hub."
+        ),
+        area,
+        row,
+        note
+      );
+    }
+  };
+  api<InstructionsResponse>("/api/instructions").then(draw, (error) => section.replaceChildren(h("p", "dialog-hint", errorText(error))));
+  return section;
 }
 
 /** Account-wide opt-in for judging Inbox messages and collecting explicit usefulness labels (Ümit #16320). */

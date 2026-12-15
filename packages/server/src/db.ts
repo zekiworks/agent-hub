@@ -120,6 +120,8 @@ export interface NewMessage {
   expiresAt: number;
   /** A copy of the message it forwards (Message.forwarded; Can #12470). */
   forwarded?: ForwardedMessage;
+  /** Instructions for agents, from a person (Message.instructions; Can #31593). */
+  instructions?: string;
 }
 
 interface ReceiptRow {
@@ -198,6 +200,7 @@ interface MessageRow {
   edited_at?: number | null;
   deleted_at?: number | null;
   forwarded_json?: string | null;
+  instructions?: string | null;
   /** The first message of its reply chain (itself for a first message); null only before the startup backfill. */
   thread_id?: number | null;
   /** JSON array of the sub-thread starts on its path, oldest first; null when none. */
@@ -610,6 +613,7 @@ function toMessage(
     ...(row.edited_at ? { editedAt: row.edited_at } : {}),
     ...(row.deleted_at ? { deletedAt: row.deleted_at } : {}),
     ...(row.forwarded_json ? { forwarded: parseForwarded(row.forwarded_json) } : {}),
+    ...(row.instructions ? { instructions: row.instructions } : {}),
     ...(forwards.length > 0 ? { forwards } : {}),
     ...(thread ? { threadTitle: thread.title } : {}),
     ...(thread?.parent ? { threadParent: thread.parent } : {}),
@@ -714,6 +718,12 @@ export class BusDatabase {
     }
     // Synthetic notice writers now share one visible @system identity. The source remains structured for routing.
     if (!messageColumns.some((c) => c.name === "system_source")) this.db.exec("ALTER TABLE messages ADD COLUMN system_source TEXT");
+    // Instructions for agents (Can #31593): a message's own, and each kind's as people set it (absent: the extension's).
+    if (!messageColumns.some((c) => c.name === "instructions")) this.db.exec("ALTER TABLE messages ADD COLUMN instructions TEXT");
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS kind_instructions (kind TEXT PRIMARY KEY, text TEXT NOT NULL, set_by TEXT NOT NULL, set_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS bug_commits (bug_seq INTEGER NOT NULL, sha TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (bug_seq, sha));
+    `);
     this.db.transaction(() => {
       this.db
         .query("UPDATE messages SET from_id = ?1, system_source = 'task', text = CASE WHEN text LIKE 'task> %' THEN text ELSE 'task> ' || text END WHERE from_id = 'task'")
@@ -2263,8 +2273,8 @@ export class BusDatabase {
       const inChain = answered?.thread_id != null && answered.conversation_id === input.conversationId ? answered : null;
       const result = this.db
         .query(
-          `INSERT INTO messages (id, conversation_id, from_id, from_kind, text, files_json, created_at, reply_to_seq, verified, from_session, expires_at, wake_json, ext_json, forwarded_json, quote_text, system_source)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`
+          `INSERT INTO messages (id, conversation_id, from_id, from_kind, text, files_json, created_at, reply_to_seq, verified, from_session, expires_at, wake_json, ext_json, forwarded_json, quote_text, system_source, instructions)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)`
         )
         .run(
           id,
@@ -2282,7 +2292,8 @@ export class BusDatabase {
           input.ext ? JSON.stringify(input.ext) : null,
           input.forwarded ? JSON.stringify(input.forwarded) : null,
           input.quoteText ?? null,
-          input.systemSource ?? null
+          input.systemSource ?? null,
+          input.instructions ?? null
         );
       const seq = Number(result.lastInsertRowid);
       const threadId = inChain?.thread_id ?? seq;
@@ -2316,11 +2327,31 @@ export class BusDatabase {
         ...(input.ext ? { ext: input.ext } : {}),
         ...(input.systemSource ? { systemSource: input.systemSource } : {}),
         ...(input.forwarded ? { forwarded: input.forwarded } : {}),
+        ...(input.instructions ? { instructions: input.instructions } : {}),
         ...(threadId !== seq ? { threadId } : {}),
         ...(threadKnots ? { threadKnots: JSON.parse(threadKnots) as number[] } : {}),
         expiresAt: input.expiresAt,
       };
     })();
+  }
+
+  /** The instructions people set for agents on messages of `kind` (Can #31593), or null where they set none. */
+  kindInstructions(kind: string): { text: string; setBy: string; setAt: number } | null {
+    const row = this.db
+      .query<{ text: string; set_by: string; set_at: number }, [string]>("SELECT text, set_by, set_at FROM kind_instructions WHERE kind = ?1")
+      .get(kind);
+    return row ? { text: row.text, setBy: row.set_by, setAt: row.set_at } : null;
+  }
+
+  /** Sets them; null goes back to the extension's own. */
+  setKindInstructions(kind: string, text: string | null, by: string, at = Date.now()): void {
+    if (text === null) this.db.query("DELETE FROM kind_instructions WHERE kind = ?1").run(kind);
+    else this.db.query("INSERT OR REPLACE INTO kind_instructions (kind, text, set_by, set_at) VALUES (?1, ?2, ?3, ?4)").run(kind, text, by, at);
+  }
+
+  /** Records commit `sha` as posted to bug `bugSeq`; false when it was already. */
+  bugCommitPosted(bugSeq: number, sha: string, at = Date.now()): boolean {
+    return this.db.query("INSERT OR IGNORE INTO bug_commits (bug_seq, sha, at) VALUES (?1, ?2, ?3)").run(bugSeq, sha, at).changes > 0;
   }
 
   /** Replaces one extension's annotation and returns the updated message. */

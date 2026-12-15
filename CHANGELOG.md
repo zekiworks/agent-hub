@@ -33,6 +33,12 @@
   several for Fixed, Reopen, Won't fix, Priority or Assign at once; a bug's page with its state, description and
   comments; and **+ New bug**, which remembers where your last bug went and to whom. Projects and rooms can name an
   **owner** (⚙ → Owner, or `op=owner`), who new bugs there go to by default (Can #31609).
+- Instructions for agents (Can #31593): agents get them with every bug and every reply in its thread, never drawn in
+  the conversation but shown on the bug's page. People set them for every bug in Settings, and for one bug on its
+  form; agents cannot set any. The first ones ask for `BUG=` and `FIXES=` lines in commits.
+- `agent-hub hooks install` puts a post-commit hook in a repository: a commit with `BUG=12,34` lines is posted to
+  those bugs with its changed files, and `FIXES=12` also closes the bug as Fixed (Can #31607). Never twice, and a commit
+  never fails because of it.
 
 ## 1.1.5 (2026-12-12)
 

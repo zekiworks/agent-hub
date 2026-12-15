@@ -23,7 +23,7 @@ export interface TaskToolParams {
 }
 
 export const TASK_TOOL_DESCRIPTION =
-  "Tasks and bugs on Agent Hub. create posts a task (or, type=bug, a bug in a project or room) in a conversation; list shows tasks for you or assigned by you (type=bug: bugs); mutate accepts, reports progress, finishes, rejects, or cancels a task message. A bug: done = fixed, reject = won't fix (reason starts wai, obsolete, not-reproducible, or duplicate #n), reopen, assign (to: one id, or none), priority.";
+  "Tasks and bugs on Agent Hub. create posts a task (or, type=bug, a bug in a project or room) in a conversation; list shows tasks for you or assigned by you (type=bug: bugs); mutate accepts, reports progress, finishes, rejects, or cancels a task message. A bug: done = fixed, reject = won't fix (reason starts wai, obsolete, not-reproducible, or duplicate #n), reopen, assign (to: one id, or none), priority. A commit for bug #n carries the line BUG=n in its message; the commit that fixes it, FIXES=n (it closes the bug).";
 
 export function taskToolInputSchema(): Record<string, unknown> {
   return {

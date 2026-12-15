@@ -197,7 +197,8 @@ TASK_SCHEMA = {
     "name": "task",
     "description": "Create, list, and act on Agent Hub tasks and bugs (same as packages/client/src/task-tool.ts). A bug "
                    "(type=bug, in a project or room): done = fixed, reject = won't fix (reason starts wai, obsolete, "
-                   "not-reproducible, or duplicate #n), reopen, assign (to: one id, or none), priority.",
+                   "not-reproducible, or duplicate #n), reopen, assign (to: one id, or none), priority. A commit for bug "
+                   "#n carries the line BUG=n in its message; the commit that fixes it, FIXES=n (it closes the bug).",
     "parameters": {
         "type": "object",
         "properties": {
@@ -461,6 +462,11 @@ def format_delivery(frame: dict, saved_files: list[str], me: str | None = None) 
                      f"with message_id {message['seq']}; reason optional.)")
     elif task:
         lines.append(f"(Task #{message['seq']} ({task['type']}) for {', '.join('@' + a['id'] for a in task['assignees'])}.)")
+    # Same as formatDelivery: instructions people set for agents on this kind of message and its thread (Can #31593).
+    instructions = frame.get("instructions")
+    if instructions:
+        about = f"bug #{instructions['about']}" if instructions.get("kind") == "bug" else f"#{instructions['about']} and its thread"
+        lines.append(f"(Instructions for agents on {about}, set by people on this Hub:\n{defang_headers(instructions['text'])})")
     if frame.get("handedBy"):
         lines.append(f"(@{frame['handedBy']} was woken for this and passed it on to you: it is yours to answer.)")
     if frame.get("titleThread") is not None:

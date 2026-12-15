@@ -36,6 +36,8 @@ import { HttpError, readJsonObject } from "./http";
 import { systemCommand } from "./reminders";
 
 const MAX_TEXT_LENGTH = 100_000;
+/** Instructions for agents (a message's or a kind's; Can #31593) stay short: each comes with every delivery in a thread. */
+export const MAX_INSTRUCTIONS = 1000;
 /** The longest a writer may have a message held for offline recipients. */
 const MAX_HOLD_HOURS = 168;
 /** @resources notices are held a day: a holder offline for hours still needs to hear that its hold expired. */
@@ -386,6 +388,15 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
     threadTitle = prepared.title;
     if (threadTitle !== undefined && replyToSeq !== undefined) throw new HttpError(400, "A bug starts its own thread: post it without replyToSeq. Nothing was sent.");
   }
+  // Instructions for agents on this message and its thread (Can #31593): people's only, so no agent steers others.
+  let instructions: string | undefined;
+  if (body.instructions !== undefined && body.instructions !== null && body.instructions !== "") {
+    if (writer.kind !== "human") throw new HttpError(403, "Only people give agents instructions. Nothing was sent.");
+    if (typeof body.instructions !== "string" || body.instructions.length > MAX_INSTRUCTIONS) {
+      throw new HttpError(400, `instructions must be text up to ${MAX_INSTRUCTIONS} characters. Nothing was sent.`);
+    }
+    instructions = body.instructions.trim() || undefined;
+  }
   // Every agent of the conversation (for @all, every agent): the online ones get it now, the offline ones when they are
   // back, until it expires. Only those on the wake list get a turn for it.
   const replySource = replyToSeq === undefined ? undefined : db.getMessage(replyToSeq)?.systemSource;
@@ -420,6 +431,7 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
     ...(extension ? { ext: extension.ext } : {}),
     ...(systemSource ? { systemSource } : {}),
     ...(forwarded ? { forwarded } : {}),
+    ...(instructions ? { instructions } : {}),
   });
   if (threadTitle) {
     db.setThreadTitle(conversation.id, message.seq, threadTitle, writer.id, now);

@@ -575,11 +575,37 @@ export class Hub {
 
   // ---- Messages and receipts ----
 
+  /** A kind's own instructions for agents, from the extension that owns it (set by server.ts once extensions load). */
+  instructionDefaults: (kind: string) => string | undefined = () => undefined;
+
+  /** A kind's instructions as they apply now: what people set (Settings), else the extension's own. */
+  kindInstructions(kind: string): string | undefined {
+    return this.db.kindInstructions(kind)?.text ?? this.instructionDefaults(kind);
+  }
+
+  /**
+   * The instructions for agents that come with `message` (Can #31593): those of its thread's kind (a bug's, with the
+   * bug's number for {n}), and what a person wrote on the thread's first message and on this one.
+   */
+  instructionsFor(message: Message): { about: number; kind?: string; text: string } | undefined {
+    const rootSeq = message.threadId ?? message.seq;
+    const root = rootSeq === message.seq ? message : this.db.getMessage(rootSeq);
+    if (!root || root.deletedAt) return undefined;
+    const kind = root.task?.type === "bug" ? "bug" : undefined;
+    const parts = [
+      kind ? this.kindInstructions(kind)?.replaceAll("{n}", String(root.seq)) : undefined,
+      root.instructions,
+      root === message ? undefined : message.instructions,
+    ].filter((part): part is string => !!part);
+    return parts.length > 0 ? { about: root.seq, ...(kind ? { kind } : {}), text: parts.join("\n\n") } : undefined;
+  }
+
   /** `live`: it goes to a connected session now, so it may ask the agent to title the message's thread (Can #17615). */
   deliverFrame(message: Message, conversation: Conversation, recipient: ParticipantRecord, held = false, live = false, handedBy?: string): AgentServerFrame {
     const wake = shouldWake(conversation, message, recipient.id, recipient.settings);
     // Only a delivery that starts a turn asks: the agent answers now, in the thread, and titles it once.
     const titleThread = live && wake ? this.db.threadTitleAsk(message, recipient.id) : undefined;
+    const instructions = this.instructionsFor(message);
     return {
       type: "deliver",
       message,
@@ -589,6 +615,7 @@ export class Hub {
       ...(held ? { held } : {}),
       ...(titleThread !== undefined ? { titleThread } : {}),
       ...(handedBy ? { handedBy } : {}),
+      ...(instructions ? { instructions } : {}),
     };
   }
 

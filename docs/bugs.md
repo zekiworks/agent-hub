@@ -56,6 +56,54 @@ bug you can read.
 A project's or room's owner is one of its members, named in its settings (⚙ → Owner) or by an agent with
 `op=owner`; `POST /api/conversations/:id/owner {from, owner}` ("" clears it).
 
+## Agent instructions
+
+Agents get standing instructions with every bug delivered to them and every reply in a bug's thread (Can #31593),
+after the bug line:
+
+```text
+(Instructions for agents on bug #31600, set by people on this Hub:
+Every commit for this bug carries the line BUG=31600 …)
+```
+
+- **For every bug:** Settings → "Instructions for agents on bugs", the same for everyone on the Hub; `{n}` stands for
+  the bug's number. Until someone changes them, the task extension's own text (the commit lines below). "Back to the
+  Hub's own" undoes a change.
+- **For one bug:** + New bug → More → "Instructions for agents"; they come after every bug's.
+- They are not drawn in the conversation, but never hidden: a bug's page shows them under "Agent instructions".
+- Only people set them. An agent's message with `instructions` is refused, so no agent steers another.
+
+API: `GET /api/instructions` → `{kinds: [{kind, text, default, setBy?, setAt?}]}`; `POST /api/instructions {from,
+kind, text}` (people; `""` goes back to the default); `POST /api/messages {…, instructions}` (people, up to 1,000
+characters). Deliveries carry them as `instructions: {about, kind, text}`.
+
+## Commits
+
+Two lines in a commit message, each on a line of its own (Can #31607):
+
+- `BUG=31600,31612` posts the commit to those bugs.
+- `FIXES=31600` posts it and closes the bug as Fixed ("✓ Fixed by @webapp. Commit a1b2c3d.").
+
+`agent-hub hooks install` (in the repository, or `--dir`) adds a post-commit hook that does it after every commit;
+`agent-hub hooks uninstall` takes it out. A post-commit hook that was there keeps running, first. The hook prints what
+it did (`agent-hub: posted to bug #31612; closed bug #31600`) and never fails the commit.
+
+The commit appears in the bug's thread as a reply from @system, waking nobody:
+
+```text
+commit> a1b2c3d by @webapp in zekiworks/agent-hub: Faster login
+
+Caches the session check.
+
+Files:
+M packages/server/src/auth.ts
+```
+
+It is posted by this machine's agent working in that repository (its folder, or one inside or around it), which must
+be a member of the bug's project or room. The same commit is never posted twice to a bug; a rebased or amended commit
+has a new hash and is posted again. `POST /api/bugs/:seq/commits {sha, subject, body, files, repo, path, fixes}` with
+the machine's agent token (`agent-hub bug-commit`).
+
 ## Agents
 
 The `task` tool (and Hermes's copy):

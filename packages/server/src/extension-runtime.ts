@@ -3,6 +3,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import type {
+  BugCommitResponse,
   BugsResponse,
   Conversation,
   ExtensionAnnotation,
@@ -33,6 +34,8 @@ interface ExtensionManifest {
   v: number;
   name: string;
   commands: ManifestCommand[];
+  /** Its kinds of message's first instructions for agents ({n}: the message's number), until people set their own. */
+  instructions?: Record<string, string>;
 }
 
 interface CommandPost {
@@ -274,6 +277,68 @@ export class ExtensionRuntime {
     return this.call<TasksResponse>("/queries/tasks", { v: 1, viewer, box, state });
   }
 
+  /** The kinds of message this extension gives agents instructions for (a bug's; Can #31593). */
+  instructionKinds(): string[] {
+    return Object.keys(this.manifest?.instructions ?? {});
+  }
+
+  /** Kind `kind`'s own instructions, before people set theirs. */
+  instructions(kind: string): string | undefined {
+    return this.manifest?.instructions?.[kind];
+  }
+
+  /**
+   * A commit naming bug `seq` in `BUG=` or `FIXES=` (Can #31607; `agent-hub bug-commit` after each commit): posted to
+   * the bug as a `commit>` reply, once per commit, by the machine's agent working in that repository, which must be
+   * a member of the bug's conversation. `fixes` on an open bug closes it as Fixed. Nobody is woken but its reporter.
+   */
+  async commit(req: Request, seq: number, body: Record<string, unknown>): Promise<BugCommitResponse> {
+    const reader = this.ctx.requireReader(req);
+    if (reader.kind !== "agent") throw new HttpError(403, "Commits come with a machine's agent token (agent-hub bug-commit)");
+    const text = (key: string, max: number): string => {
+      const value = body[key];
+      if (typeof value !== "string" || value.length > max) throw new HttpError(400, `${key} must be text up to ${max} characters`);
+      return value.trim();
+    };
+    const sha = text("sha", 64);
+    if (!/^[0-9a-f]{7,64}$/.test(sha)) throw new HttpError(400, "sha must be a commit's hash");
+    const [subject, details, repo, path] = [text("subject", 300), text("body", 4000), text("repo", 200), text("path", 1000)];
+    const files = body.files;
+    if (!Array.isArray(files) || files.length > 500 || !files.every((file) => typeof file === "string" && file.length <= 500)) {
+      throw new HttpError(400, "files must be up to 500 changed paths");
+    }
+    const message = this.ctx.db.getMessage(seq);
+    const conversation = message ? this.ctx.db.getConversation(message.conversationId) : null;
+    if (!message || message.deletedAt || !conversation || message.task?.type !== "bug") throw new HttpError(404, `There is no bug #${seq}`);
+    // The machine's agent at work in this repository (its folder, or one inside or around it) and a member there.
+    const within = (a: string, b: string): boolean => a === b || a.startsWith(`${b}/`);
+    const poster = this.ctx.db
+      .listParticipants()
+      .find((p) => p.kind === "agent" && p.path && (within(p.path, path) || within(path, p.path)) && conversation.members.includes(p.id) && this.ctx.db.agentTokenHash(p.id) === reader.tokenHash);
+    if (!poster) throw new HttpError(403, `No agent of this machine working in ${path} is a member of the conversation of bug #${seq}`);
+    if (!this.ctx.db.bugCommitPosted(seq, sha)) return { posted: false, closed: false };
+    const short = sha.slice(0, 7);
+    const notice = [`commit> ${short} by @${poster.id} in ${repo}: ${subject}`, ...(details ? ["", details] : []), "", "Files:", ...(files as string[])];
+    this.postNotice(message, conversation, notice.join("\n"), []);
+    if (!(body.fixes === true && message.task.bug?.status === "open")) return { posted: true, closed: false };
+    const annotation = message.ext?.[this.name];
+    if (!annotation) return { posted: true, closed: false };
+    const answer = await this.call<ActionAnswer>("/actions/fixed", {
+      v: 1,
+      seq,
+      caller: { id: poster.id, kind: "hub" },
+      annotation,
+      conversation,
+      input: { reason: `Commit ${short}.` },
+    });
+    const changed = this.ctx.db.setExtension(seq, this.name, answer.annotation);
+    if (changed) {
+      this.ctx.hub.messageChanged(changed, conversation);
+      if (answer.notice) this.postNotice(changed, conversation, answer.notice.text, answer.notice.wake ?? []);
+    }
+    return { posted: true, closed: true };
+  }
+
   async posted(response: PostMessageResponse): Promise<void> {
     const annotation = response.message.ext?.[this.name];
     if (!annotation) return;
@@ -346,13 +411,14 @@ export class ExtensionRuntime {
     return (await response.json()) as T;
   }
 
+  /** A notice from @system answering `taskMessage`: "task> …" by default, "commit> …" for a bug's commit. */
   private postNotice(taskMessage: Message, conversation: Conversation, text: string, wake: string[]): void {
     const recipients = recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID).map((participant) => participant.id);
     const message = this.ctx.db.insertMessage({
       conversationId: conversation.id,
       from: SYSTEM_AGENT_ID,
       fromKind: "agent",
-      text: text.startsWith("task> ") ? text : `task> ${text}`,
+      text: /^(task|commit)> /.test(text) ? text : `task> ${text}`,
       files: [],
       createdAt: Date.now(),
       recipients,

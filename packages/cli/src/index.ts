@@ -36,6 +36,8 @@ const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir
        agent-hub uninstall HARNESS [--dir DIR]
        agent-hub doctor [--url http://HUB:7800]
        agent-hub up [--url http://HUB:7800] [--session 0] [--since-days 7] [--dry-run]
+       agent-hub hooks install|uninstall [--dir REPO] [--url http://HUB:7800]
+       agent-hub bug-commit [--url http://HUB:7800]
        agent-hub train-suggestions [--data-dir DIR] [--people carol,uma] [--gpu N | --cpu] [--test-days 4] [--model-out FILE]
                                [--llama-cpp DIR] [--python FILE] [--max-gib N] [--install-weekly] [--smoke]
                                [--corrections FILE] [--test-corrections FILE] [--test-only FILE]
@@ -54,6 +56,11 @@ install / uninstall: put this machine's HARNESS on the Hub, or take it off. HARN
   codex only: --bind-current-transcript FILE (run inside a pre-1.5 chat to seed its reopen binding).
   grok only: --leader turns on Grok's leader mode, which it needs to wake for Hub messages; --no-leader leaves it as it
   is. Without either, the installer asks on a terminal, and leaves it as it is when there is none.
+
+hooks: puts a post-commit hook in the git repository REPO (default: here), or takes it out (docs/bugs.md). After each
+  commit it runs bug-commit: a line BUG=12,34 in the commit message posts the commit (title, description, changed
+  files) to those bugs; FIXES=12 also closes the bug as Fixed. Nothing is posted twice, and a commit never fails
+  because of it. A post-commit hook already there keeps running, first.
 
 up: after a reboot, asks the Hub which agents ran on this machine (omp and pi, seen within --since-days) and opens a
   tmux window for each in its folder that resumes its last session (omp -c, pi -c), in session --session (created if
@@ -400,6 +407,14 @@ export async function runCli(argv: string[]): Promise<number> {
       return 1;
     }
   }
+  if (command === "hooks" || command === "bug-commit") {
+    try {
+      return await runHooks(command, rest);
+    } catch (error) {
+      console.error(`agent-hub ${command}: ${error instanceof Error ? error.message : String(error)}`);
+      return 1;
+    }
+  }
   if (command === "install" || command === "uninstall" || command === "doctor") {
     try {
       return await runInstall(command, rest);
@@ -624,6 +639,37 @@ function runRole(args: string[]): number {
     db.close();
   }
   return 0;
+}
+
+/** hooks install|uninstall and bug-commit (bug-commit.ts; Can #31607). */
+async function runHooks(command: "hooks" | "bug-commit", args: string[]): Promise<number> {
+  const hooks = await import("./bug-commit");
+  let url = defaultHubUrl();
+  let dir = process.cwd();
+  const words: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    const value = (): string => {
+      const v = args[++i];
+      if (v === undefined) throw new Error(`${arg} needs a value`);
+      return v;
+    };
+    if (arg === "--url") url = value().replace(/\/+$/, "");
+    else if (arg === "--dir" && command === "hooks") dir = value();
+    else if (arg.startsWith("--")) throw new Error(`Unknown option ${arg}\n\n${USAGE}`);
+    else words.push(arg);
+  }
+  if (command === "bug-commit") return hooks.bugCommit(url);
+  if (words[0] === "install") {
+    console.log(`Installed ${hooks.installHook(dir, url)}: commits with BUG= or FIXES= lines go to those bugs on ${url}.`);
+    return 0;
+  }
+  if (words[0] === "uninstall") {
+    const file = hooks.uninstallHook(dir);
+    console.log(file ? `Removed ${file}.` : "No agent-hub hook here.");
+    return 0;
+  }
+  throw new Error(`hooks install or hooks uninstall\n\n${USAGE}`);
 }
 
 async function runTool(command: "run", args: string[]): Promise<number> {
