@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BugsResponse, Message, PostMessageResponse } from "@agent-bus/protocol";
+import type { Page } from "playwright-core";
 import { startTaskExtension, type TaskExtension } from "../helpers";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
 import { connectAgent, post, startHub, type TestHub } from "../support/hub";
@@ -41,8 +42,7 @@ afterAll(async () => {
 browserTest("a person files a bug from the Bugs tab, comments on it and closes it as won't fix", async () => {
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
   try {
-    await page.getByRole("button", { name: /^Workspace/ }).click({ timeout: 10_000 });
-    await page.getByRole("menuitemcheckbox", { name: "Bugs" }).click();
+    await openBugs(page);
     await page.getByText("No bugs here.").waitFor({ timeout: 10_000 });
 
     await page.getByRole("button", { name: "+ New bug" }).click();
@@ -88,8 +88,7 @@ browserTest("selecting bugs in the list and pressing Fixed closes them all", asy
   }
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
   try {
-    await page.getByRole("button", { name: /^Workspace/ }).click({ timeout: 10_000 });
-    await page.getByRole("menuitemcheckbox", { name: "Bugs" }).click();
+    await openBugs(page);
     await page.getByText("Bulk two").waitFor({ timeout: 10_000 });
     await page.getByLabel("Select every bug shown").check();
     await page.getByRole("toolbar", { name: "Change the selected bugs" }).getByRole("button", { name: "Fixed" }).click();
@@ -127,12 +126,10 @@ browserTest("on a phone the list and a bug's page fit the screen", async () => {
     text: "A rather long bug title that has to wrap on a phone instead of running off the right edge",
     task: { type: "bug" },
   });
-  const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, phone: true });
+  // A phone starts on the list of conversations, Bugs in the rail beside it.
+  const { page, context, errors } = await openSite(hub, { phone: true });
   try {
-    // A phone keeps the Workspace in the conversation's menu (⋯).
-    await page.getByRole("button", { name: "Conversation menu" }).click({ timeout: 10_000 });
-    await page.getByRole("menuitem", { name: "Workspace" }).click();
-    await page.getByRole("menuitemcheckbox", { name: "Bugs" }).click();
+    await openBugs(page);
     const title = page.getByRole("button", { name: /A rather long bug title/ });
     await title.waitFor({ timeout: 10_000 });
     const wide = () => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
@@ -158,8 +155,7 @@ browserTest("the form starts in the room on the left, even under an archived pro
 
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${agentHub}`, width: 1400 });
   try {
-    await page.getByRole("button", { name: /^Workspace/ }).click({ timeout: 10_000 });
-    await page.getByRole("menuitemcheckbox", { name: "Bugs" }).click();
+    await openBugs(page);
     await page.getByRole("button", { name: "+ New bug" }).click();
     const projectField = page.getByLabel("Project", { exact: true });
     const roomField = page.getByLabel("Room", { exact: true });
@@ -187,8 +183,7 @@ browserTest("the form starts in the room on the left, even under an archived pro
 browserTest("a screenshot pasted into a new bug, and a file picked for a comment, go with them", async () => {
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
   try {
-    await page.getByRole("button", { name: /^Workspace/ }).click({ timeout: 10_000 });
-    await page.getByRole("menuitemcheckbox", { name: "Bugs" }).click();
+    await openBugs(page);
     await page.getByRole("button", { name: "+ New bug" }).click();
     const description = page.getByLabel("Description", { exact: true });
     await description.fill("Header overlaps the menu");
@@ -217,6 +212,42 @@ browserTest("a screenshot pasted into a new bug, and a file picked for a comment
     await page.getByRole("list", { name: "Comments" }).getByText("Trace attached.").waitFor({ timeout: 10_000 });
     const thread = (await (await fetch(`${hub.url}/api/conversations/${web}/threads/${filed!.seq}/messages`, { headers: hub.as("carol") })).json()) as { messages: Message[] };
     expect(thread.messages.find((m) => m.text === "Trace attached.")?.files.map((f) => f.name)).toEqual(["trace.txt"]);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+/** Bugs, from where it shows while the Workspace is closed (the list's row) or open (its toolbar). */
+async function openBugs(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Bugs", exact: true }).locator("visible=true").first().click({ timeout: 10_000 });
+}
+
+browserTest("the Workspace's toolbar opens Inbox, Bookmarks, Search and Bugs, each lit while it shows; the top bar has neither ✉ nor ☆", async () => {
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
+  try {
+    await page.getByRole("button", { name: /^Your inbox/ }).locator("visible=true").first().click({ timeout: 10_000 });
+    const toolbar = page.getByRole("toolbar", { name: "Inbox, bookmarks, search and bugs" });
+    await toolbar.waitFor({ timeout: 10_000 });
+    const topBar = page.locator("header");
+    expect(await topBar.getByRole("button", { name: /^Your inbox|^Your bookmarks/ }).count()).toBe(0);
+    for (const [name, sign] of [
+      ["Your bookmarks", "bookmark"],
+      ["Search", "Search"],
+      ["Bugs", "+ New bug"],
+    ] as const) {
+      const button = toolbar.getByRole("button", { name, exact: true });
+      await button.click();
+      expect(await button.getAttribute("aria-pressed")).toBe("true");
+      await page.locator("#pane-body").getByText(sign, { exact: false }).locator("visible=true").first().waitFor({ timeout: 10_000 });
+    }
+    // Bugs went from the conversation's Workspace menu to the toolbar.
+    await page.getByRole("button", { name: /^Workspace/ }).click();
+    expect(await page.getByRole("menuitemcheckbox", { name: "Bugs" }).count()).toBe(0);
+    await page.keyboard.press("Escape");
+    // Pressed again, a lit button gives the Workspace back to what it showed before.
+    await toolbar.getByRole("button", { name: "Bugs", exact: true }).click();
+    expect(await toolbar.getByRole("button", { name: "Search", exact: true }).getAttribute("aria-pressed")).toBe("true");
     expect(errors).toEqual([]);
   } finally {
     await context.close();

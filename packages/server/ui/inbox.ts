@@ -13,7 +13,7 @@ import { hooks } from "./hooks";
 import { h } from "./html";
 import { icon, setIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
-import { closePane, globalShown, onWorkspaceChange, refreshPane, registerExtension, toggleGlobal } from "./pane";
+import { closePane, onWorkspaceChange, refreshPane, registerExtension, tabShown, toggleGlobal } from "./pane";
 import { navigate, viewHash } from "./routing";
 import { conversationTitle, state } from "./state";
 import { fetchMessage, mentionNodes } from "./text";
@@ -93,9 +93,6 @@ function renderButton(): void {
     ...(answers > 0 ? [`${answers} waiting for your answer`] : []),
   ];
   btn.title = parts.length === 0 ? "Your inbox: no open tasks" : `Your inbox: ${parts.join("; ")}`;
-  dom.inboxRow.hidden = !state.me;
-  dom.inboxRowCount.textContent = open > 0 ? String(open) : "";
-  dom.inboxRow.classList.toggle("inbox-unread", counts.unread > 0);
 }
 
 // ---- My own tasks (Can #12197): a message I took as a task for myself; only I see it, the message is untouched ----
@@ -529,13 +526,11 @@ registerExtension({
 });
 
 dom.inboxBtn.addEventListener("click", () => toggleGlobal("inbox"));
-dom.inboxRow.addEventListener("click", () => toggleGlobal("inbox"));
 // ✉ and the row are lit while the Workspace shows your inbox; showing it again ends the phone's way back.
 onWorkspaceChange(() => {
-  const on = globalShown("inbox");
+  const on = tabShown("inbox");
   dom.inboxBtn.classList.toggle("active", on);
   dom.inboxBtn.setAttribute("aria-pressed", on ? "true" : "false");
-  dom.inboxRow.classList.toggle("active", on);
   if (on) dom.inboxReturn.hidden = true;
 });
 dom.inboxReturn.addEventListener("click", () => toggleGlobal("inbox"));

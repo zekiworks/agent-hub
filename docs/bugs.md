@@ -36,9 +36,9 @@ Nobody is woken by their own change. In bulk (many bugs at once) only a newly as
 
 ## The Bugs tab
 
-In the Workspace menu of every conversation where the Hub runs the task extension. In a project or room it lists the
-bugs there (a project's include those of the projects and rooms under it; "Everywhere" lists them all); elsewhere, every
-bug you can read.
+From the bug in the rail at the right edge (Can #31860), where the Hub runs the task extension. With a project or room
+on the left it lists the bugs there (a project's include those of the projects and rooms under it; "Everywhere" lists
+them all); elsewhere, every bug you can read.
 
 - **List:** one row per bug in its project's colour: number, title, priority, status, assignee, where, when filed.
   Filters: status (Open by default, Fixed, Won't fix, Closed, All), priority, assignee (anyone, me, unassigned) and a

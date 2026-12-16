@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A rail at the right edge holds Inbox, Bookmarks, Search and Bugs (Can #31860, #31862), with the Workspace open or
+  closed; the one shown joins the Workspace as its tab. ✉ and ☆ left the top bar, Inbox, Bookmarks and Search the top
+  of the list, and Bugs the Workspace menu. On a phone the rail stands beside the list and the Workspace.
 - A message longer than 1,546 characters shows its first 773, then "(more)"; opened, it ends with "(less)" (Can #29979,
   #29988). The message stays where it is on screen either way.
 - A page older than the website's script (a phone restoring a tab from before an update) reloads itself once instead

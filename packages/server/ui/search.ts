@@ -10,7 +10,7 @@ import { dom, PHONE } from "./dom";
 import { dateTime, errorText } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
-import { closePane, globalShown, onWorkspaceChange, registerExtension, toggleGlobal } from "./pane";
+import { closePane, onWorkspaceChange, registerExtension, tabShown, toggleGlobal } from "./pane";
 import { navigate } from "./routing";
 import { conversationAddress, conversationTitle, state } from "./state";
 
@@ -285,19 +285,19 @@ function renderHereLabel(): void {
 }
 
 onWorkspaceChange(() => {
-  const on = globalShown("search");
-  dom.searchRow.hidden = !state.me;
-  dom.searchRow.classList.toggle("active", on);
-  dom.searchRow.setAttribute("aria-pressed", on ? "true" : "false");
+  const on = tabShown("search");
+  dom.searchBtn.hidden = !state.me;
+  dom.searchBtn.classList.toggle("active", on);
+  dom.searchBtn.setAttribute("aria-pressed", on ? "true" : "false");
   if (on) dom.searchReturn.hidden = true;
   renderHereLabel();
 });
-dom.searchRow.addEventListener("click", () => toggleGlobal("search"));
+dom.searchBtn.addEventListener("click", () => toggleGlobal("search"));
 dom.searchReturn.addEventListener("click", () => toggleGlobal("search"));
 // 🔍 in the conversation's header (Ümit #14829, #14830): Search, set to this conversation, its threads included.
 dom.convSearchBtn.addEventListener("click", () => {
   scope = "here";
-  if (!globalShown("search")) toggleGlobal("search");
+  if (!tabShown("search")) toggleGlobal("search");
   else {
     for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="search-scope"]')) radio.checked = radio.value === "here";
     void run();

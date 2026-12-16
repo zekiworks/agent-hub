@@ -6,12 +6,13 @@ import type { BugPriority, BugsResponse, BulkBugsResponse, Conversation, Instruc
 import { api, postJson } from "./api";
 import { renderFile } from "./attachments";
 import { pastedName } from "./composer";
+import { dom } from "./dom";
 import { errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
-import { refreshPane, registerExtension } from "./pane";
+import { onWorkspaceChange, refreshPane, registerExtension, tabShown, toggleGlobal } from "./pane";
 import { uploadFile } from "./send";
 import { conversationTitle, hasProjectColor, projectColor, state, type View } from "./state";
 import { mentionNodes } from "./text";
@@ -719,7 +720,7 @@ registerExtension({
   order: 8,
   title: () => "Bugs",
   // Wherever the Hub has its task extension: a project's or room's bugs there, every bug elsewhere.
-  applies: (view) => view.kind === "conversation" && state.commands.some((command) => command.extension === "task"),
+  applies: () => hasBugs(),
   render: (body, view) => {
     if (screen.kind === "bug") drawBug(body, screen.seq);
     else if (screen.kind === "new") drawForm(body, view);
@@ -727,3 +728,16 @@ registerExtension({
   },
   subject: (view) => projectOf(view)?.id ?? "everywhere",
 });
+
+function hasBugs(): boolean {
+  return state.commands.some((command) => command.extension === "task");
+}
+
+// Bugs in the Workspace's rail (Can #31860), lit while its tab shows.
+onWorkspaceChange(() => {
+  const on = tabShown("bugs");
+  dom.bugsBtn.hidden = !state.me || !hasBugs();
+  dom.bugsBtn.classList.toggle("active", on);
+  dom.bugsBtn.setAttribute("aria-pressed", on ? "true" : "false");
+});
+dom.bugsBtn.addEventListener("click", () => toggleGlobal("bugs"));

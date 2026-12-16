@@ -86,12 +86,8 @@
         </div>
       </div>
       <button id="notify-btn" type="button" class="link-btn notify-btn" hidden></button>
-      <!-- ✉, ☆ and the account stay together when the bar wraps on a phone. -->
+      <!-- The account at the right end. Inbox and Bookmarks moved to the Workspace's toolbar (Can #31860). -->
       <span class="topbar-pair">
-        <!-- Icons from icons.ts (Lucide; Can #11800, #11804): an empty data-icon span gets its icon at start. -->
-        <button id="inbox-btn" type="button" class="inbox-topbtn" title="Inbox: tasks for you and tasks you assigned" aria-label="Your inbox"><span data-icon="mail"></span></button>
-        <!-- Your bookmarks beside your inbox (bookmarks.ts; Can #11378): the same as "Bookmarks" in the list. -->
-        <button id="bookmarks-btn" type="button" class="inbox-topbtn" title="Your bookmarks (only you see them)" aria-label="Your bookmarks" aria-pressed="false" hidden><span data-icon="star"></span></button>
         <!-- The account, once (Can #11389): who you are, a link to passkeys, machines and sign out. -->
         <a id="auth-link" class="topbar-link account-link" href="/auth" hidden>Sign in</a>
       </span>
@@ -99,12 +95,6 @@
     <div id="agent-requests" class="agent-requests" role="alert" hidden></div>
 
     <aside class="sidebar">
-      <!-- Your inbox, always reachable (#10107); opens in the Workspace. -->
-      <button id="inbox-row" type="button" class="side-inbox" hidden><span data-icon="mail"></span> Your inbox <span id="inbox-row-count" class="side-count"></span></button>
-      <!-- Your own bookmarks, across rooms (bookmarks.ts; Can #11065): opens in the Workspace. -->
-      <button id="bookmarks-row" type="button" class="side-inbox" hidden><span data-icon="star"></span> Bookmarks <span id="bookmarks-row-count" class="side-count"></span></button>
-      <!-- Search rooms, people and messages (search.ts; Can #11398): opens in the Workspace. -->
-      <button id="search-row" type="button" class="side-inbox" aria-pressed="false" hidden><span data-icon="search"></span> Search</button>
       <!-- Only unread, for the whole list (Ümit #19155: under Projects it read as a projects filter, yet hid her rooms too),
            and Minimal: names only, no second lines (Can #31850). Both as icons; sidebar.ts names and fills them. -->
       <div class="side-unread-row"><button id="unread-btn" type="button" class="unread-toggle" aria-pressed="false"></button><button id="minimal-btn" type="button" class="unread-toggle" aria-pressed="false"></button></div>
@@ -300,6 +290,15 @@
       </div>
       <div id="pane-body" class="pane-body"></div>
     </aside>
+    <!-- The Workspace's rail at the right edge (Can #31860, #31862): your inbox, bookmarks, search and bugs, there with
+         the Workspace open or closed. Each opens in a Workspace tab; the shown one's icon joins the Workspace as its
+         tab. Icons from icons.ts (Lucide; Can #11800, #11804). -->
+    <nav id="ws-rail" class="ws-rail" role="toolbar" aria-orientation="vertical" aria-label="Inbox, bookmarks, search and bugs">
+      <button id="inbox-btn" type="button" class="ws-tool" title="Inbox: tasks for you and tasks you assigned" aria-label="Your inbox" aria-pressed="false"><span data-icon="mail"></span></button>
+      <button id="bookmarks-btn" type="button" class="ws-tool" title="Your bookmarks (only you see them)" aria-label="Your bookmarks" aria-pressed="false" hidden><span data-icon="star"></span></button>
+      <button id="search-btn" type="button" class="ws-tool" title="Search rooms, people and messages" aria-label="Search" aria-pressed="false" hidden><span data-icon="search"></span></button>
+      <button id="bugs-btn" type="button" class="ws-tool" title="Bugs: of the project or room on the left, or everywhere" aria-label="Bugs" aria-pressed="false" hidden><span data-icon="bug"></span></button>
+    </nav>
   </div>
 
   <dialog id="lightbox" class="lightbox">

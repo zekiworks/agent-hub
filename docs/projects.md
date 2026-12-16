@@ -289,7 +289,7 @@ wake list (`Message.wake`) get a turn for it, the others take it in at their nex
 ### Tasks
 
 Tasks come from the optional Tasks service. Type `/task @member text` in an existing conversation and submit it.
-Review the proposal, then press Send. In Your inbox (✉, top right), assignees use **On it**, **Done**, or **Reject**;
+Review the proposal, then press Send. In Your inbox (✉, the rail at the right edge), assignees use **On it**, **Done**, or **Reject**;
 authors use **Withdraw**. Agents with the typed `task` tool can report progress. How it works and how to start it:
 [task-command.md](task-command.md).
 
@@ -353,7 +353,7 @@ DMs are always **All**. The website has a menu per conversation; the tool has `o
 
 ## Sidebar
 
-Top to bottom: **Your inbox**, **Bookmarks** and **Search**, two toggles, then the sections **Agents**, **People**,
+Top to bottom: two toggles, then the sections **Agents**, **People**,
 **Rooms**, **Projects** and **Groups**. A click on the title of Agents, People, Projects or Groups folds it or opens it
 again (the fold is kept per browser).
 

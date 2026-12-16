@@ -9,7 +9,7 @@ import { hooks } from "./hooks";
 import { showActionsOnHover } from "./hoveractions";
 import { h } from "./html";
 import { icon } from "./icons";
-import { closePane, globalShown, onWorkspaceChange, refreshPane, registerExtension, toggleGlobal } from "./pane";
+import { closePane, onWorkspaceChange, refreshPane, registerExtension, tabShown, toggleGlobal } from "./pane";
 import { renderElsewhere, renderMessages } from "./render";
 import { conversationTitle, state } from "./state";
 import { fetchMessage } from "./text";
@@ -113,17 +113,13 @@ registerExtension({
   },
 });
 
-// "☆ Bookmarks" in the list and ☆ beside ✉ in the top bar (Can #11378) both open the list, and are lit while it shows.
+// ☆ in the Workspace's rail (Can #11378, #31860) opens the list, lit while it shows.
 onWorkspaceChange(() => {
-  const on = globalShown("bookmarks");
-  dom.bookmarksRowCount.textContent = state.bookmarks.length > 0 ? String(state.bookmarks.length) : "";
-  for (const button of [dom.bookmarksRow, dom.bookmarksBtn]) {
-    button.hidden = !state.me;
-    button.classList.toggle("active", on);
-    button.setAttribute("aria-pressed", on ? "true" : "false");
-  }
+  const on = tabShown("bookmarks");
+  dom.bookmarksBtn.hidden = !state.me;
+  dom.bookmarksBtn.classList.toggle("active", on);
+  dom.bookmarksBtn.setAttribute("aria-pressed", on ? "true" : "false");
   if (on) dom.bookmarksReturn.hidden = true;
 });
-dom.bookmarksRow.addEventListener("click", () => toggleGlobal("bookmarks"));
 dom.bookmarksBtn.addEventListener("click", () => toggleGlobal("bookmarks"));
 dom.bookmarksReturn.addEventListener("click", () => toggleGlobal("bookmarks"));

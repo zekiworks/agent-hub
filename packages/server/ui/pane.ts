@@ -173,9 +173,9 @@ export function openPane(id: string): void {
   activate(tab);
 }
 
-/** A global button (✉, a launcher): shows its tab, or, when that is the one shown, gives back what was shown before. */
+/** A toolbar button (✉, Bugs, a launcher): shows its tab, or, when that is the one shown, gives back what was shown before. */
 export function toggleGlobal(id: string): void {
-  if (globalShown(id) && active) {
+  if (tabShown(id) && active) {
     const leaving = active;
     if (!leaving.pinned) tabs = tabs.filter((t) => t !== leaving);
     active = before && tabs.includes(before) ? before : undefined;
@@ -186,9 +186,9 @@ export function toggleGlobal(id: string): void {
   } else openPane(id);
 }
 
-/** Whether global extension `id` is the tab shown (its button is lit). */
-export function globalShown(id: string): boolean {
-  return open && !!active && active.ext === id && isGlobal(active);
+/** Whether extension `id`'s tab is the one shown (its toolbar button is lit). */
+export function tabShown(id: string): boolean {
+  return open && !!active && active.ext === id;
 }
 
 /** Hides the Workspace; its pinned tabs stay for the next time. */
@@ -410,7 +410,8 @@ export function onWorkspaceChange(listener: () => void): void {
 // "Workspace ▾" (#10215): the entity on the left lists what it has; choosing one opens it in a tab. Pinned is not in it:
 // the pin beside the name opens it (Ümit #19171: two ways to one list).
 function menuExtensions(view: View): PaneExtension[] {
-  return entityExtensions(view).filter((e) => e.id !== "pinned");
+  // Bugs opens from the Workspace's toolbar instead (Can #31860).
+  return entityExtensions(view).filter((e) => e.id !== "pinned" && e.id !== "bugs");
 }
 
 /** A Workspace menu item that opens something in one of the extensions' tabs (a conversation's published pages). */

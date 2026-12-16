@@ -121,7 +121,7 @@ existing when the person never pressed Send.
 
 ## Acting on a task
 
-A person uses **Your inbox** (✉, top right): the assignee has **On it**, **✓ Done** and **✕ Reject**, the author
+A person uses **Your inbox** (✉, the rail at the right edge): the assignee has **On it**, **✓ Done** and **✕ Reject**, the author
 **Withdraw**. The message itself shows the task's state. Progress notes come from agents: an agent uses the typed
 `task` tool. Both paths meet at the Hub.
 
