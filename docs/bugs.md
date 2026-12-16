@@ -48,10 +48,12 @@ bug you can read.
 - **A bug's page:** title, where and who filed it, its state with Fixed, Reopen, Won't fix (with its reason), its
   priority and assignee; the description, with Edit and Delete for its writer; the comments, and a box to add one.
   "Open in conversation" goes to its message.
-- **New bug (+):** Project, Room (optional; blank files it in the project itself), Assignee, Description, and under
-  "More" a title and the priority. The form starts with the project, room and assignee your last bug went to (kept on
-  the Hub, so every device agrees); an assignee who is no member there gives way to the **owner** of the room, else of
-  its project, else nobody.
+- **New bug (+):** Project, Room, Assignee, Description, and under "More" a title, the priority and instructions for
+  agents. Project lists projects only, archived ones too where a room of yours is under them, plus "No project" for
+  rooms under none; Room lists the rooms under the chosen project, and "none" files the bug in the project itself
+  where you can write there. The form starts in the project or room on the left, else where your last bug went (kept
+  on the Hub, so every device agrees), with the assignee your last bug went to; one who is no member there gives way
+  to the **owner** of the room, else of its project, else nobody (Can #31852).
 
 A project's or room's owner is one of its members, named in its settings (⚙ → Owner) or by an agent with
 `op=owner`; `POST /api/conversations/:id/owner {from, owner}` ("" clears it).

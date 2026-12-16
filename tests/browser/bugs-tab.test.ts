@@ -145,3 +145,41 @@ browserTest("on a phone the list and a bug's page fit the screen", async () => {
     await context.close();
   }
 }, 60_000);
+
+browserTest("the form starts in the room on the left, even under an archived project, and keeps rooms out of the Project list", async () => {
+  // #agenthub under @@hub, which went quiet and was archived; #demos, a room under no project (Can #31852).
+  const made = async (to: string): Promise<string> => (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to, text: "start" })).conversation.id;
+  const hubProject = await made("@@hub");
+  const agentHub = await made("@@agenthub");
+  const demos = await made("@@demos");
+  for (const room of [agentHub, demos]) await post(hub, `/api/conversations/${room}/room`, "carol", { from: "carol", room: true });
+  await post(hub, `/api/conversations/${agentHub}/parent`, "carol", { from: "carol", parent: hubProject });
+  await post(hub, `/api/conversations/${hubProject}/archive`, "carol", { from: "carol", archived: true });
+
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${agentHub}`, width: 1400 });
+  try {
+    await page.getByRole("button", { name: /^Workspace/ }).click({ timeout: 10_000 });
+    await page.getByRole("menuitemcheckbox", { name: "Bugs" }).click();
+    await page.getByRole("button", { name: "+ New bug" }).click();
+    const projectField = page.getByLabel("Project", { exact: true });
+    const roomField = page.getByLabel("Room", { exact: true });
+    expect(await projectField.inputValue()).toBe(hubProject);
+    expect(await roomField.inputValue()).toBe(agentHub);
+    // Rooms are chosen under Room: the Project list has projects and "No project", not #demos.
+    const projectNames = await projectField.locator("option").allTextContents();
+    expect(projectNames).toContain("No project (a room of its own)");
+    expect(projectNames.some((name) => name.includes("demos"))).toBe(false);
+    await projectField.selectOption({ label: "No project (a room of its own)" });
+    expect(await roomField.inputValue()).toBe(demos);
+
+    // Back in #agenthub, a bug filed there lands in it.
+    await projectField.selectOption(hubProject);
+    await page.getByLabel("Description", { exact: true }).fill("Room names land in the Project field");
+    await page.getByRole("button", { name: "Create" }).click();
+    await page.getByRole("heading", { name: "Room names land in the Project field" }).waitFor({ timeout: 10_000 });
+    expect((await bugs(`conversation=${agentHub}`)).map((m) => m.threadTitle)).toEqual(["Room names land in the Project field"]);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);

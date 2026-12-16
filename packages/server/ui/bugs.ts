@@ -465,13 +465,25 @@ function drawBug(body: HTMLElement, seq: number): void {
 
 // ---- Filing a bug ----
 
-/** Projects and top-level rooms I am a member of, and what is under them, by title. */
-function places(): { tops: Conversation[]; under: (id: string) => Conversation[] } {
-  const mine = [...state.conversations.values()].filter((c) => c.kind === "project" && c.members.includes(state.me) && !c.archived);
+/** Project "": no project, for the rooms that are under none. */
+const NO_PROJECT = "";
+
+/**
+ * Where I can file a bug: the projects and rooms I am a member of (an archived one only while open on the left). Projects
+ * lists the root projects among them and the projects those rooms are under, even one archived or without me (Can
+ * #31852: #agent hub's project, archived when idle, was missing, so the room could not be chosen); rooms under no
+ * project come under "No project", never in the Project list itself.
+ */
+function places(view: View): { projects: Conversation[]; canPost: (c: Conversation) => boolean; under: (id: string) => Conversation[] } {
+  const open = projectOf(view)?.id;
+  const canPost = (c: Conversation): boolean => c.kind === "project" && c.members.includes(state.me) && (!c.archived || c.id === open);
+  const all = [...state.conversations.values()];
   const byTitle = (a: Conversation, b: Conversation) => conversationTitle(a).localeCompare(conversationTitle(b));
+  const parents = new Set(all.filter((c) => canPost(c) && c.parentId).map((c) => c.parentId!));
   return {
-    tops: mine.filter((c) => !c.parentId).sort(byTitle),
-    under: (id) => mine.filter((c) => c.parentId === id).sort(byTitle),
+    projects: all.filter((c) => c.kind === "project" && !c.room && !c.parentId && (canPost(c) || parents.has(c.id))).sort(byTitle),
+    canPost,
+    under: (id) => all.filter((c) => canPost(c) && (id === NO_PROJECT ? c.room && !c.parentId : c.parentId === id)).sort(byTitle),
   };
 }
 
@@ -479,16 +491,19 @@ function drawForm(body: HTMLElement, view: View): void {
   const root = h("div", "bugs pane-pad");
   root.append(button("← Bugs", () => show({ kind: "list" }), "link-btn bug-back"));
   root.append(h("h3", "bug-heading", "New bug"));
-  const { tops, under } = places();
-  if (tops.length === 0) {
+  const { projects, canPost, under } = places(view);
+  const loose = under(NO_PROJECT);
+  if (projects.length === 0 && loose.length === 0) {
     root.append(h("p", "bug-note", "Bugs go in a project or room, and you are a member of none yet."));
     body.replaceChildren(root);
     return;
   }
   const remembered = state.participants.find((p) => p.id === state.me)?.settings.bugForm;
-  const start = state.conversations.get(remembered?.conversationId ?? "") ?? projectOf(view);
-  let projectId = start?.parentId && tops.some((c) => c.id === start.parentId) ? start.parentId : tops.find((c) => c.id === start?.id)?.id ?? tops[0]!.id;
-  let roomId = start?.parentId === projectId ? start.id : "";
+  // The project or room on the left first (Can #31852), else where the last bug went.
+  const start = [projectOf(view), state.conversations.get(remembered?.conversationId ?? "")].find((c): c is Conversation => !!c && canPost(c));
+  const first = projects[0]?.id ?? NO_PROJECT;
+  let projectId = start ? (start.parentId ?? (start.room ? NO_PROJECT : start.id)) : first;
+  let roomId = start && (start.parentId || start.room) ? start.id : "";
 
   const form = h("form", "bug-form");
   const project = h("select", "bug-select") as HTMLSelectElement;
@@ -523,14 +538,21 @@ function drawForm(body: HTMLElement, view: View): void {
     return fallback && where?.members.includes(fallback) ? fallback : undefined;
   };
   const fill = (): void => {
-    project.replaceChildren(...tops.map((c) => option(c.id, conversationTitle(c))));
+    project.replaceChildren(
+      ...projects.map((c) => option(c.id, conversationTitle(c))),
+      ...(loose.length > 0 ? [option(NO_PROJECT, "No project (a room of its own)")] : [])
+    );
     project.value = projectId;
     const rooms = under(projectId);
-    room.replaceChildren(option("", "— none: in the project itself"), ...rooms.map((c) => option(c.id, conversationTitle(c))));
-    room.value = rooms.some((c) => c.id === roomId) ? roomId : "";
+    const here = state.conversations.get(projectId);
+    // In the project itself only where I can post there; else a room is needed.
+    const itself = here && canPost(here) ? [option("", "— none: in the project itself")] : [];
+    room.replaceChildren(...itself, ...rooms.map((c) => option(c.id, conversationTitle(c))));
+    room.value = rooms.some((c) => c.id === roomId) ? roomId : itself.length > 0 ? "" : (rooms[0]?.id ?? "");
     roomId = room.value;
     room.disabled = rooms.length === 0;
     const where = target();
+    create.disabled = !where;
     members.replaceChildren(...[...(where?.members ?? [])].sort().map((id) => option(id, `@${id}`)));
     // A remembered or typed assignee who is no member here gives way to the owner, else nobody.
     if (!where?.members.includes(assignee.value.replace(/^@/, ""))) assignee.value = owner() ?? "";
