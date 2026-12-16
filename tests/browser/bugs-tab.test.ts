@@ -154,9 +154,16 @@ browserTest("on a phone the list and a bug's page fit the screen", async () => {
     await title.waitFor({ timeout: 10_000 });
     const wide = () => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     expect(await wide()).toBe(false);
+    // Finger-sized, and apart (Ümit #32436: ← Bugs and + New bug were too small and squeezed together).
+    const box = async (selector: string) => (await page.locator(selector).filter({ visible: true }).first().boundingBox())!;
+    expect((await box(".bugs .group-head .bug-new")).height).toBeGreaterThanOrEqual(44);
     await title.click();
     await page.getByRole("heading", { name: /A rather long bug title/ }).waitFor({ timeout: 10_000 });
     expect(await wide()).toBe(false);
+    const back = await box(".bug-nav .link-btn:first-child");
+    const next = await box(".bug-nav .link-btn:nth-child(2)");
+    expect(Math.min(back.height, next.height)).toBeGreaterThanOrEqual(44);
+    expect(next.x - (back.x + back.width)).toBeGreaterThanOrEqual(24);
     expect(errors).toEqual([]);
   } finally {
     await context.close();

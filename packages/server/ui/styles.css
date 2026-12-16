@@ -7961,9 +7961,33 @@ mark.msg-highlight {
 .bug-title-row .dictate-wrap {
   flex: 1;
 }
+/* ← Bugs and + New bug at a bug's top: real buttons' size, apart (Ümit #32436: too small and squeezed together). */
 .bug-nav {
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin-right: 44px;
+}
+.bug-nav .link-btn {
+  font-size: 15px;
+  min-height: 36px;
+  padding: 4px 6px;
+}
+.bugs .group-head .bug-new {
+  min-height: 36px;
+  padding: 6px 14px;
+}
+@media (max-width: 640px) {
+  /* Every link on a bug's page a finger's size there: Fixed, Won't fix, Edit, Delete… (Ümit #32436). */
+  .bugs .link-btn {
+    font-size: 15px;
+    min-height: 44px;
+  }
+  .bug-nav .link-btn,
+  .bugs .group-head .bug-new {
+    min-height: 44px;
+    font-size: 16px;
+  }
 }
 @media (max-width: 640px) {
   .bugs .bug-select,
