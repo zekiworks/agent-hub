@@ -7983,12 +7983,42 @@ mark.msg-highlight {
   display: none;
 }
 
-/* An agent's ⋯ (Can #32310: pin it as a room is pinned): in the row after its filter, not over it. */
-.agent-row .entry-btn {
-  position: static;
-  transform: none;
+/* An agent's pin (Can #32310, #32325): beside its filter, the website's own pin; filled in the accent's colour while
+   pinned, shown on hover like the filter otherwise. */
+.agent-pin {
   flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sidebar-muted);
+  opacity: 0.45;
+  cursor: pointer;
 }
-.side-list li.agent-row:has(.entry-btn) > .side-item {
-  padding-right: 8px;
+.agent-pin svg {
+  width: 14px;
+  height: 14px;
+}
+.agent-row:hover .agent-pin,
+.agent-pin:focus-visible,
+.agent-pin.on {
+  opacity: 1;
+}
+.agent-pin:hover {
+  background: var(--sidebar-hover);
+  color: var(--sidebar-text);
+}
+.agent-pin.on {
+  color: var(--accent);
+}
+@media (max-width: 640px) {
+  .agent-pin {
+    width: 44px;
+    height: 44px;
+    opacity: 0.8;
+  }
 }
