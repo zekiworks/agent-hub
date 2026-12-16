@@ -635,6 +635,12 @@ function machineName(host: string): string {
 /** How long a group DM may stay silent before the migration to projects archives it. */
 const MIGRATION_ARCHIVE_AFTER_MS = 7 * 24 * 3600_000;
 
+/**
+ * `set_by` of a thread title a model wrote (the bug form's generated title; Can #32051): not a participant, so an agent
+ * may still title the thread once, and the first agent woken in it is asked whether the title fits (Can #32056).
+ */
+export const GENERATED_TITLE_BY = "*model";
+
 export class BusDatabase {
   readonly db: Database;
   /** Each message's text folded for search (foldText), kept so a search does not fold every message again. */
@@ -1384,23 +1390,27 @@ export class BusDatabase {
    * delivery handed over again asks again); else undefined. Each ask is recorded. The caller asks only on deliveries
    * that wake an agent connected now.
    */
-  threadTitleAsk(message: Message, to: string): number | undefined {
+  threadTitleAsk(message: Message, to: string): { root: number; draft?: string } | undefined {
     const root = this.threadRootOf(message.seq);
     if (root === null) return undefined;
     const row = this.db
-      .query<{ title: string | null; asked_to: string | null; asked_seq: number | null }, [number]>(
-        "SELECT title, asked_to, asked_seq FROM thread_titles WHERE root_seq = ?1"
+      .query<{ title: string | null; set_by: string | null; asked_to: string | null; asked_seq: number | null }, [number]>(
+        "SELECT title, set_by, asked_to, asked_seq FROM thread_titles WHERE root_seq = ?1"
       )
       .get(root);
-    if (row?.title) return undefined;
-    if (row?.asked_seq === message.seq) return row.asked_to === to ? root : undefined;
+    // A title a model wrote for the bug form (Can #32051, #32056) is a draft: the first agent woken in its thread (the
+    // assignee, when it is online) is asked once whether it fits; any other title stands.
+    const draft = row?.title && row.set_by === GENERATED_TITLE_BY ? row.title : undefined;
+    if (row?.title && draft === undefined) return undefined;
+    if (row?.asked_seq === message.seq) return row.asked_to === to ? { root, ...(draft ? { draft } : {}) } : undefined;
+    if (draft !== undefined && row?.asked_seq != null) return undefined;
     this.db
       .query(
         `INSERT INTO thread_titles (root_seq, conversation_id, asked_to, asked_seq) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(root_seq) DO UPDATE SET asked_to = excluded.asked_to, asked_seq = excluded.asked_seq`
       )
       .run(root, message.conversationId, to, message.seq);
-    return root;
+    return { root, ...(draft ? { draft } : {}) };
   }
 
   /** Thread `root`'s title and who set it, or null while it has none. */

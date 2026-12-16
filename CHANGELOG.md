@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The bug form writes the title (Can #32051): a closed Title box under Assignee, filled from the description by ↻ (or
+  on Create) by a small model (`--ext title=URL,box=title`, the complete extension); when none comes the form says why
+  and opens the box. The model's title is a draft the bug's assignee is asked once to keep or replace (Can #32056).
 - Every message an agent gets says where it is (Ümit #31966): the project above its conversation, the room, the
   thread and the sub-thread with their titles, one line under the header (`(In @@web ("Web app") › #ui › thread #12
   "Release plan" › sub-thread #19 "Banner text".)`). Hermes says the same.

@@ -1,6 +1,6 @@
 // The Workspace's Bugs tab (Can #31580): a person files a bug from the form, works it on its page, and changes several
 // at once from the list, on the real website against a Hub with the real task extension.
-import { afterAll, beforeAll, expect } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -15,6 +15,9 @@ let taskExt: TaskExtension;
 let hub: TestHub;
 let close: () => void;
 let web: string;
+let titleModel: ReturnType<typeof Bun.serve>;
+/** What the Hub sent the title model (Can #32051). */
+const titleAsked: Array<{ kind: string; text: string; conversation: { id: string } }> = [];
 
 const bugs = async (query = ""): Promise<Message[]> =>
   ((await (await fetch(`${hub.url}/api/bugs?${query}`, { headers: hub.as("carol") })).json()) as BugsResponse).messages;
@@ -22,7 +25,20 @@ const bugs = async (query = ""): Promise<Message[]> =>
 beforeAll(async () => {
   dataDir = mkdtempSync(path.join(tmpdir(), "bugs-tab-"));
   taskExt = await startTaskExtension(dataDir);
-  hub = startHub({ humans: ["carol"], dataDir, taskExtension: taskExt.url });
+  // A stand-in for the title model (`--ext title=URL,box=title`, the complete extension on LFM): the description's
+  // first line, nothing for one starting "UNTITLED", and a long quoted sentence for one starting "LONG".
+  titleModel = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const body = (await req.json()) as (typeof titleAsked)[number];
+      titleAsked.push(body);
+      if (body.text.startsWith("UNTITLED")) return new Response("model down", { status: 500 });
+      if (body.text.startsWith("LONG")) return Response.json({ title: `"The search box drops every accented letter from names before it looks them up in the list."` });
+      return Response.json({ title: body.text.split("\n")[0] });
+    },
+  });
+  hub = startHub({ humans: ["carol"], dataDir, taskExtension: taskExt.url, boxes: { title: { url: `http://127.0.0.1:${titleModel.port}`, role: "title" } } });
   const alpha = await connectAgent(hub, "alpha");
   close = () => alpha.connection.close();
   web = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to: "@@web", text: "the web app" })).conversation.id;
@@ -36,6 +52,7 @@ afterAll(async () => {
   await closeBrowser();
   await hub?.stop();
   await taskExt?.stop();
+  titleModel?.stop(true);
   rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -89,7 +106,7 @@ browserTest("selecting bugs in the list and pressing Fixed closes them all", asy
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
   try {
     await openBugs(page);
-    await page.getByText("Bulk two").waitFor({ timeout: 10_000 });
+    await page.locator(".bug-title", { hasText: "Bulk two" }).waitFor({ timeout: 10_000 });
     await page.getByLabel("Select every bug shown").check();
     await page.getByRole("toolbar", { name: "Change the selected bugs" }).getByRole("button", { name: "Fixed" }).click();
     await page.getByText("No bugs here.").waitFor({ timeout: 10_000 });
@@ -253,3 +270,58 @@ browserTest("the Workspace's toolbar opens Inbox, Bookmarks, Search and Bugs, ea
     await context.close();
   }
 }, 60_000);
+
+browserTest("the bug form's title comes from the description by ↻ or on Create; when the model has none the box opens for one typed", async () => {
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
+  try {
+    await openBugs(page);
+    await page.getByText("+ New bug").click({ timeout: 10_000 });
+    const title = page.getByLabel("Title", { exact: true });
+    const generate = page.getByRole("button", { name: "Generate a title from the description" });
+    // Closed until a model wrote one (Can #32051), and saying how to get one.
+    expect(await title.isDisabled()).toBe(true);
+    expect(await title.getAttribute("placeholder")).toBe("Click the generate title button after writing the description.");
+    await generate.click();
+    await page.getByText("Write the description first.").waitFor({ timeout: 10_000 });
+    expect(await title.isDisabled()).toBe(true);
+
+    await page.getByLabel("Description", { exact: true }).fill("Search ignores accents\n\nTyping 'Umit' finds nobody named Ümit.");
+    await generate.click();
+    // It opens once the model's title is in.
+    await page.locator(".bug-title-input:enabled").waitFor({ timeout: 10_000 });
+    expect(await title.inputValue()).toBe("Search ignores accents");
+    expect(titleAsked.at(-1)).toMatchObject({ kind: "title", conversation: { id: web }, text: "Search ignores accents\n\nTyping 'Umit' finds nobody named Ümit." });
+    // The person may still change it.
+    await title.fill("Search ignores accents in names");
+    await page.getByRole("button", { name: "Create" }).click();
+    await page.getByRole("heading", { name: "Search ignores accents in names" }).waitFor({ timeout: 10_000 });
+
+    // The model has nothing: the reason, and the box open for a typed title; nothing filed until there is one.
+    await page.getByRole("button", { name: "← Bugs" }).click();
+    await page.getByText("+ New bug").click({ timeout: 10_000 });
+    await page.getByLabel("Description", { exact: true }).fill("UNTITLED: the logo blinks on reload");
+    await page.getByRole("button", { name: "Create" }).click();
+    await page.getByText(/^No title generated: .*Type one\.$/).waitFor({ timeout: 10_000 });
+    expect(await title.isDisabled()).toBe(false);
+    expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Title");
+    expect((await bugs(`conversation=${web}&q=logo`)).length).toBe(0);
+    await title.fill("Logo blinks on reload");
+    await page.getByRole("button", { name: "Create" }).click();
+    await page.getByRole("heading", { name: "Logo blinks on reload" }).waitFor({ timeout: 10_000 });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+test("a model's long title comes back on one line, cut at a word, without its quotes", async () => {
+  const res = await fetch(`${hub.url}/api/bugs/title`, {
+    method: "POST",
+    headers: { ...hub.as("carol"), "Content-Type": "application/json" },
+    body: JSON.stringify({ from: "carol", conversationId: web, text: "LONG: accents" }),
+  });
+  expect(res.status).toBe(200);
+  const { title } = (await res.json()) as { title: string };
+  expect(title).toBe("The search box drops every accented letter from names before it looks them up…");
+  expect(title.length).toBeLessThanOrEqual(80);
+});

@@ -9,6 +9,8 @@
 //   the bus passes on only one of those agents.
 // - "needs" (Ümit #14881) is not asked from here: the bus itself asks it about agents' messages (needs.ts).
 // - "standin" (Ümit #20680) neither: the bus asks it when a person's message wakes an offline agent (standin.ts).
+// - "title" (Can #32051): POST /api/bugs/title {conversationId, text}, from the bug form's ↻: BoxTitleBody (the bug's
+//   description) → {title}. The first `box=title` extension answers.
 import {
   ALL_CONVERSATION_ID,
   BOX_REPORT_OUTCOMES,
@@ -19,6 +21,8 @@ import {
   type BoxReportOutcome,
   type BoxResponse,
   type BoxRole,
+  type BoxTitleBody,
+  type BoxTitleResponse,
   type BoxUsage,
   type Conversation,
 } from "@agent-bus/protocol";
@@ -46,7 +50,7 @@ const MAX_CHECKLIST_ITEMS = 40;
  * An answer that comes later than this is no use: the person has typed on. A recipient takes longer (a model on the
  * hub's processor reads the room), and is still useful while the person finishes the sentence.
  */
-const TIMEOUT_MS: Record<Exclude<BoxRole, "needs" | "standin" | "review">, number> = { complete: 3000, recipient: 8000 };
+const TIMEOUT_MS: Record<Exclude<BoxRole, "needs" | "standin" | "review" | "title">, number> = { complete: 3000, recipient: 8000 };
 
 /** Each person's request in flight, per extension: a new one cancels it (they typed on). */
 const inFlight = new Map<string, AbortController>();
@@ -66,7 +70,7 @@ export async function postBox(
   person: string | undefined
 ): Promise<BoxResponse | BoxRecipientResponse> {
   const box = boxes[name];
-  if (!box || box.role === "needs" || box.role === "standin" || box.role === "review") throw new HttpError(404, `No box extension "${name}" on this bus`);
+  if (!box || box.role === "needs" || box.role === "standin" || box.role === "review" || box.role === "title") throw new HttpError(404, `No box extension "${name}" on this bus`);
   if (!person) throw new HttpError(403, "Only a signed-in person's message box asks a box extension");
   const body = await readJsonObject(req);
   if (typeof body.conversationId !== "string" || typeof body.text !== "string") {
@@ -128,6 +132,66 @@ export async function postBox(
     req.signal.removeEventListener("abort", cancel);
     if (inFlight.get(key) === controller) inFlight.delete(key);
   }
+}
+
+/** A title answers within this; a model that takes longer leaves the person to type one. */
+const TITLE_TIMEOUT_MS = 15_000;
+/** A description is cut to this many characters for the model; a title longer than the second is cut at a word. */
+const TITLE_DESCRIPTION_CHARS = 4000;
+const MAX_TITLE_CHARS = 80;
+
+/**
+ * POST /api/bugs/title (Can #32051): the bug form's ↻ asks the first `box=title` extension for a title of the
+ * description. Errors say why there is none, so the form can open its Title box for the person to type one.
+ */
+export async function postBugTitle(
+  ctx: BusContext,
+  req: Request,
+  boxes: Record<string, BoxExtension>,
+  person: string | undefined
+): Promise<BoxTitleResponse> {
+  if (!person) throw new HttpError(403, "Only a signed-in person asks for a bug's title");
+  const box = Object.values(boxes).find((b) => b.role === "title");
+  if (!box) throw new HttpError(503, "No model writes titles on this Hub");
+  const body = await readJsonObject(req);
+  if (typeof body.conversationId !== "string" || typeof body.text !== "string") throw new HttpError(400, "Give conversationId and text (the description)");
+  if (!body.text.trim()) throw new HttpError(400, "Write the description first");
+  const conversation = ctx.db.getConversation(body.conversationId);
+  if (!conversation || !mayRead(ctx, conversation, { id: person, kind: "human" })) {
+    throw new HttpError(404, `Unknown conversation "${body.conversationId}"`);
+  }
+  const payload: BoxTitleBody = {
+    v: 1,
+    kind: "title",
+    me: person,
+    conversation: conversationPart(conversation),
+    text: body.text.trim().slice(0, TITLE_DESCRIPTION_CHARS),
+  };
+  let answer: Record<string, unknown>;
+  try {
+    const res = await fetch(`${box.url.replace(/\/+$/, "")}/title`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.any([req.signal, AbortSignal.timeout(TITLE_TIMEOUT_MS)]),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    answer = (await res.json()) as Record<string, unknown>;
+  } catch (error) {
+    throw new HttpError(502, `The title model is not answering (${error instanceof Error ? error.message : String(error)})`);
+  }
+  const title = typeof answer.title === "string" ? shortTitle(answer.title) : "";
+  if (!title) throw new HttpError(502, "The title model had no title for this description");
+  return { title };
+}
+
+/** A title on one line of at most MAX_TITLE_CHARS, cut at a word with "…" when longer, without quotes or a final period. */
+export function shortTitle(raw: string): string {
+  const plain = raw.replace(/\s+/g, " ").trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, "").replace(/\.$/, "").trim();
+  if (plain.length <= MAX_TITLE_CHARS) return plain;
+  const cut = plain.slice(0, MAX_TITLE_CHARS - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > MAX_TITLE_CHARS / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:–—-]+$/, "")}…`;
 }
 
 export function conversationPart(conversation: Conversation): BoxCompleteBody["conversation"] {

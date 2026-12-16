@@ -577,6 +577,11 @@ export type AgentServerFrame =
        */
       titleThread?: number;
       /**
+       * With `titleThread`: the thread is titled, by a model the bug form asked (Can #32051), and this agent, the first
+       * woken in it, is asked once whether the title fits, and to give a better one if not (Can #32056).
+       */
+      titleDraft?: string;
+      /**
        * The agent that was woken for this message and passed it on to this one without writing anything (op=handoff,
        * Can #17876): the message is for this agent to answer.
        */
@@ -1266,7 +1271,7 @@ export interface PostMessageRequest {
    * form or an agent). A bug (Can #31580) goes in a project or room, has at most one assignee, a priority (default P2)
    * and a title for its thread (default: the text's first line).
    */
-  task?: { type?: TaskType; assignees?: string[]; priority?: BugPriority; title?: string };
+  task?: { type?: TaskType; assignees?: string[]; priority?: BugPriority; title?: string; titleBy?: "model" };
   /** Short-lived extension proposal returned by POST /api/ext/:name/command. */
   proposal?: string;
   /** People only: instructions for agents on this message and its thread (Message.instructions; Can #31593). */
@@ -1384,7 +1389,7 @@ export interface TranscriptResponse {
  * (Can #20761, #20763) keeps each room's reviewers and decision models (its section in the room's settings) and is
  * asked about every new message there: when one of the models says it needs a review, the bus wakes the reviewers.
  */
-export type BoxRole = "complete" | "recipient" | "needs" | "standin" | "review";
+export type BoxRole = "complete" | "recipient" | "needs" | "standin" | "review" | "title";
 
 /**
  * Roles a person's login, or an agent, can hold (Can #29464, #29509), given on the Hub's machine with
@@ -1481,6 +1486,24 @@ export interface BoxStandinBody {
 export interface BoxStandinResponse {
   text: string;
   model?: string;
+}
+
+/**
+ * POST <URL>/title to a "title" box extension (Can #32051): a bug's description, for a short title the bug form offers.
+ * The conversation is where the bug goes. The answer is BoxTitleResponse.
+ */
+export interface BoxTitleBody {
+  v: 1;
+  kind: "title";
+  /** The person filing the bug. */
+  me: string;
+  conversation: { id: string; kind: ConversationKind; name?: string; title?: string; members: string[] };
+  text: string;
+}
+
+/** A "title" extension's answer, and the Hub's to POST /api/bugs/title: the title ("" when it has none). */
+export interface BoxTitleResponse {
+  title: string;
 }
 
 /** POST /api/box/:name, from the website: the draft being typed in a conversation the person reads. */

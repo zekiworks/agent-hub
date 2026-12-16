@@ -449,7 +449,12 @@ export function formatDelivery(delivery: Delivery, savedFiles: string[], me?: st
     lines.push(`(Instructions for agents on ${about}, set by people on this Hub:\n${defangHeaders(instructions.text)})`);
   }
   if (delivery.handedBy) lines.push(`(@${delivery.handedBy} was woken for this and passed it on to you: it is yours to answer.)`);
-  if (delivery.titleThread !== undefined) {
+  if (delivery.titleThread !== undefined && delivery.titleDraft !== undefined) {
+    // The bug form's generated title (Can #32056): this agent, the first woken in the thread, judges it once.
+    lines.push(
+      `(A small model titled this thread "${defangHeaders(delivery.titleDraft)}". If that misses the point, give it a better title (3-6 words) with ${TOOL_NAME} op=title, message_id ${delivery.titleThread}, value "…"; if it fits, leave it.)`
+    );
+  } else if (delivery.titleThread !== undefined) {
     lines.push(`(This thread has no title yet: give it one (3-6 words) with ${TOOL_NAME} op=title, message_id ${delivery.titleThread}, value "…".)`);
   }
   lines.push(replyFooter(delivery));

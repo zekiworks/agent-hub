@@ -7935,3 +7935,8 @@ mark.msg-highlight {
   align-items: center;
   gap: 8px;
 }
+
+/* The bug form's title and its ↻ (Can #32051): the box takes the row. */
+.bug-title-row { display: flex; align-items: center; gap: 6px; }
+.bug-title-row .bug-title-input { flex: 1; min-width: 0; }
+.bug-title-input:disabled { opacity: 0.7; }

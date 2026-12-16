@@ -2,7 +2,7 @@
 // what is under a project), or every bug the person can read. A list with filters and multi-select for bulk changes; a
 // bug's own page with its state, description and comments; and the form that files one (+). A bug is a task message
 // of type "bug" (docs/bugs.md): every change goes through the Hub's task routes, and the list follows live updates.
-import type { BugPriority, BugsResponse, BulkBugsResponse, Conversation, InstructionsResponse, Message, MessagesResponse, PostMessageResponse } from "@agent-bus/protocol";
+import type { BoxTitleResponse, BugPriority, BugsResponse, BulkBugsResponse, Conversation, InstructionsResponse, Message, MessagesResponse, PostMessageResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { renderFile } from "./attachments";
 import { pastedName } from "./composer";
@@ -614,14 +614,27 @@ function drawForm(body: HTMLElement, view: View): void {
   text.required = true;
   text.placeholder = "What goes wrong, and how to see it";
   const more = h("details", "bug-more");
+  // The title (Can #32051): a model writes it from the description (↻, or Create when it is empty); the box opens for
+  // typing once it has, or when it cannot. Agents filing through the `task` tool still get the first line.
+  const hasModel = Object.values(state.boxes).includes("title");
   const title = h("input", "bug-title-input") as HTMLInputElement;
-  title.placeholder = "Title (default: the first line)";
+  title.maxLength = 200;
+  title.disabled = hasModel;
+  title.placeholder = hasModel ? "Click the generate title button after writing the description." : "What goes wrong, in a few words";
+  const generate = h("button", "msg-action-btn bug-generate") as HTMLButtonElement;
+  generate.type = "button";
+  generate.hidden = !hasModel;
+  generate.title = "Generate a title from the description";
+  generate.setAttribute("aria-label", generate.title);
+  setIcon(generate, "refresh");
+  const titleRow = h("div", "bug-title-row");
+  titleRow.append(title, generate);
   const priority = select("Priority", PRIORITIES.map((p): [string, string] => [p, p]), "P2", () => {});
   const instructions = h("textarea", "bug-edit") as HTMLTextAreaElement;
   instructions.rows = 3;
   instructions.maxLength = 1000;
   instructions.placeholder = "Only for this bug, beside every bug's (Settings)";
-  more.append(h("summary", undefined, "More"), labelled("Title", title), labelled("Priority", priority), labelled("Instructions for agents", instructions));
+  more.append(h("summary", undefined, "More"), labelled("Priority", priority), labelled("Instructions for agents", instructions));
   const note = h("p", "bug-note");
   const create = h("button", "bug-new", "Create");
   create.type = "submit";
@@ -668,7 +681,35 @@ function drawForm(body: HTMLElement, view: View): void {
   const files = attachments(text);
   const row = h("div", "bug-form-row");
   row.append(create, files.button);
-  form.append(labelled("Project", project), labelled("Room", room), labelled("Assignee", assignee), members, labelled("Description", text), files.list, more, row, note);
+  /** Asks the Hub's title model; on failure says why and opens the box. Whether there is a title now. */
+  const writeTitle = async (): Promise<boolean> => {
+    const where = target();
+    if (!where) return false;
+    if (!text.value.trim()) {
+      note.textContent = "Write the description first.";
+      text.focus();
+      return false;
+    }
+    generate.disabled = true;
+    note.textContent = "";
+    try {
+      title.value = (await postJson<BoxTitleResponse>("/api/bugs/title", { from: state.me, conversationId: where.id, text: text.value })).title;
+      title.dataset.generated = title.value;
+      title.disabled = false;
+      return true;
+    } catch (error) {
+      note.textContent = `No title generated: ${errorText(error)}. Type one.`;
+      title.disabled = false;
+      title.focus();
+      return false;
+    } finally {
+      generate.disabled = false;
+    }
+  };
+  generate.addEventListener("click", () => void writeTitle());
+  // Unchanged, the model's title goes as a draft: the bug's assignee is asked whether it fits (Can #32056).
+  title.addEventListener("input", () => (title.dataset.generated = ""));
+  form.append(labelled("Project", project), labelled("Room", room), labelled("Assignee", assignee), members, labelled("Title", titleRow, title), labelled("Description", text), files.list, more, row, note);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const where = target();
@@ -678,6 +719,15 @@ function drawForm(body: HTMLElement, view: View): void {
       note.textContent = `@${who} is not a member of ${conversationTitle(where)}.`;
       return;
     }
+    if (!title.value.trim()) {
+      if (title.disabled) {
+        if (!(await writeTitle())) return;
+      } else {
+        note.textContent = "Give the bug a title.";
+        title.focus();
+        return;
+      }
+    }
     create.disabled = true;
     try {
       const posted = await postJson<PostMessageResponse>("/api/messages", {
@@ -685,7 +735,13 @@ function drawForm(body: HTMLElement, view: View): void {
         conversationId: where.id,
         text: text.value,
         fileIds: await files.upload(),
-        task: { type: "bug", assignees: who ? [who] : [], priority: priority.value, ...(title.value.trim() ? { title: title.value.trim() } : {}) },
+        task: {
+          type: "bug",
+          assignees: who ? [who] : [],
+          priority: priority.value,
+          title: title.value.trim(),
+          ...(title.dataset.generated && title.dataset.generated === title.value ? { titleBy: "model" } : {}),
+        },
         ...(instructions.value.trim() ? { instructions: instructions.value.trim() } : {}),
       });
       await postJson("/api/settings", { from: state.me, key: "bugForm", value: { conversationId: where.id, ...(who ? { assignee: who } : {}) } });
@@ -707,9 +763,10 @@ function option(value: string, text: string): HTMLOptionElement {
 }
 
 /** A form field: its name above the control, and the control named by it alone (not by the options it holds). */
-function labelled(text: string, control: HTMLElement): HTMLLabelElement {
+/** `control` under its name; `named` gets the name for screen readers when the control is a row around it. */
+function labelled(text: string, control: HTMLElement, named: HTMLElement = control): HTMLLabelElement {
   const label = h("label", "bug-field");
-  control.setAttribute("aria-label", text);
+  named.setAttribute("aria-label", text);
   label.append(h("span", "bug-label", text), control);
   return label;
 }

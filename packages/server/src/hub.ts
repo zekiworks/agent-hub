@@ -625,7 +625,7 @@ export class Hub {
   deliverFrame(message: Message, conversation: Conversation, recipient: ParticipantRecord, held = false, live = false, handedBy?: string): AgentServerFrame {
     const wake = shouldWake(conversation, message, recipient.id, recipient.settings);
     // Only a delivery that starts a turn asks: the agent answers now, in the thread, and titles it once.
-    const titleThread = live && wake ? this.db.threadTitleAsk(message, recipient.id) : undefined;
+    const ask = live && wake ? this.db.threadTitleAsk(message, recipient.id) : undefined;
     const instructions = this.instructionsFor(message);
     const where = this.whereOf(message, conversation);
     return {
@@ -635,7 +635,7 @@ export class Hub {
       replyTo: replyAddress(conversation, recipient.id),
       wake,
       ...(held ? { held } : {}),
-      ...(titleThread !== undefined ? { titleThread } : {}),
+      ...(ask ? { titleThread: ask.root, ...(ask.draft ? { titleDraft: ask.draft } : {}) } : {}),
       ...(handedBy ? { handedBy } : {}),
       ...(instructions ? { instructions } : {}),
       ...(where ? { where } : {}),

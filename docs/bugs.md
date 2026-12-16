@@ -48,8 +48,13 @@ them all); elsewhere, every bug you can read.
 - **A bug's page:** title, where and who filed it, its state with Fixed, Reopen, Won't fix (with its reason), its
   priority and assignee; the description and its files (pictures shown), with Edit and Delete for its writer; the
   comments with theirs, and a box to add one, with 📎. "Open in conversation" goes to its message.
-- **New bug (+):** Project, Room, Assignee, Description, and under "More" a title, the priority and instructions for
-  agents. Project lists projects only, archived ones too where a room of yours is under them, plus "No project" for
+- **New bug (+):** Project, Room, Assignee, Title, Description, and under "More" the priority and instructions for
+  agents. The title comes from the description (Can #32051): ↻ beside the Title box, or Create with the box still
+  empty, asks the Hub's title model (`--ext title=URL,box=title`, LFM3 on bariton); the box stays closed until then.
+  When no title comes (the model is down, or the Hub has none) the form says why and opens the box for one typed. A
+  model's title left as it was is a draft: the first agent woken in the bug's thread, the assignee when it is online,
+  is asked once whether it fits and may give a better one (Can #32056); a title the person typed or changed stands.
+  Agents filing bugs with the `task` tool still get the description's first line as the title. Project lists projects only, archived ones too where a room of yours is under them, plus "No project" for
   rooms under none; Room lists the rooms under the chosen project, and "none" files the bug in the project itself
   where you can write there. The form starts in the project or room on the left, else where your last bug went (kept
   on the Hub, so every device agrees), with the assignee your last bug went to; one who is no member there gives way

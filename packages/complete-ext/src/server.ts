@@ -5,7 +5,8 @@
 //   COMPLETE_PORT=7830 COMPLETE_LLAMA_URL=http://127.0.0.1:9962 bun run packages/complete-ext/src/server.ts
 //
 // It also answers /standin (`--ext standin=http://127.0.0.1:7830,box=standin`): a short reply from the same model
-// while an agent a person wrote to is offline (Ümit #20680).
+// while an agent a person wrote to is offline (Ümit #20680), and /title (`--ext title=http://127.0.0.1:7830,box=title`):
+// a bug's title from its description, for the bug form's ↻ (Can #32051).
 //
 // The model: any llama-server model. On bariton LFM3 1.7B (BF16) again, on trial (Ümit #13060), with COMPLETE_HEAL=0;
 // SmolLM2 1.7B base (Q8_0) ran before it (Can #12912): on 12 of Can's lines it was right as often, in half the time.
@@ -18,7 +19,7 @@
 //   for the whole), so a doubtful suggestion ends early or is not shown at all.
 // Then the cut-offs for what small models do wrong: the first punctuation ends it, nothing past a speaker label, and
 // nothing copied whole from an earlier message.
-import type { BoxCompleteBody, BoxResponse, BoxStandinBody, BoxStandinResponse } from "@agent-bus/protocol";
+import type { BoxCompleteBody, BoxResponse, BoxStandinBody, BoxStandinResponse, BoxTitleBody, BoxTitleResponse } from "@agent-bus/protocol";
 
 /** Messages of the conversation in the prompt: the latest, each cut short. */
 const PROMPT_MESSAGES = 12;
@@ -195,6 +196,43 @@ export async function standIn(body: BoxStandinBody, llamaUrl: string, model: str
   return { text, model };
 }
 
+/** Two worked examples: on its own LFM3 1.7B wrote a sentence or two, with them a title (Can #32051). */
+const TITLE_EXAMPLES: Array<[string, string]> = [
+  ["The Send button stays grey after I attach a file in the phone app, so I can't send anything until I reload.", "Send button stays disabled after attaching a file"],
+  ["In dark mode the code blocks in messages are black text on a black background, unreadable.", "Code blocks unreadable in dark mode"],
+];
+
+/**
+ * A bug's title from its description (`--ext title=URL,box=title`; Can #32051), by the same llama-server's chat with
+ * thinking off: LFM3 1.7B thought for 10–20 s and twice ran out of room before answering; without it, 0.1 s. One line;
+ * the Hub cuts one that runs long.
+ */
+export async function title(body: BoxTitleBody, llamaUrl: string, signal: AbortSignal): Promise<BoxTitleResponse> {
+  if (body.v !== 1 || body.kind !== "title" || !body.text.trim()) return { title: "" };
+  const res = await fetch(`${llamaUrl.replace(/\/+$/, "")}/v1/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      messages: [
+        { role: "system", content: "Write a short title for a bug report: 3 to 8 words saying what goes wrong and where. Answer with the title only, on one line." },
+        ...TITLE_EXAMPLES.flatMap(([report, answer]) => [
+          { role: "user", content: report },
+          { role: "assistant", content: answer },
+        ]),
+        { role: "user", content: body.text },
+      ],
+      max_tokens: 32,
+      temperature: 0,
+      stop: ["\n"],
+      chat_template_kwargs: { enable_thinking: false },
+    }),
+    signal,
+  });
+  if (!res.ok) throw new Error(`llama-server answered HTTP ${res.status}`);
+  const answer = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+  return { title: (answer.choices?.[0]?.message?.content ?? "").trim() };
+}
+
 if (import.meta.main) {
   const port = Number(process.env.COMPLETE_PORT ?? 7830);
   const llamaUrl = process.env.COMPLETE_LLAMA_URL ?? "http://127.0.0.1:9962";
@@ -206,10 +244,11 @@ if (import.meta.main) {
     port,
     async fetch(req) {
       const pathname = new URL(req.url).pathname;
-      if (req.method !== "POST" || (pathname !== "/complete" && pathname !== "/standin")) {
-        return new Response("POST /complete or /standin", { status: 404 });
+      if (req.method !== "POST" || (pathname !== "/complete" && pathname !== "/standin" && pathname !== "/title")) {
+        return new Response("POST /complete, /standin or /title", { status: 404 });
       }
       try {
+        if (pathname === "/title") return Response.json(await title((await req.json()) as BoxTitleBody, llamaUrl, req.signal));
         if (pathname === "/standin") return Response.json(await standIn((await req.json()) as BoxStandinBody, llamaUrl, standinModel, req.signal));
         return Response.json(await complete((await req.json()) as BoxCompleteBody, llamaUrl, req.signal, heal));
       } catch (error) {

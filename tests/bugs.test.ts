@@ -334,3 +334,50 @@ test("a commit naming bugs in BUG= and FIXES= lines is posted to them through th
     rmSync(repo, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("a Hub without a title model says so when the bug form asks for a title", async () => {
+  const res = await fetch(`${hub.url}/api/bugs/title`, {
+    method: "POST",
+    headers: { ...hub.as("carol"), "Content-Type": "application/json" },
+    body: JSON.stringify({ from: "carol", conversationId: "nowhere", text: "Anything" }),
+  });
+  expect(res.status).toBe(503);
+  expect(((await res.json()) as { error: string }).error).toBe("No model writes titles on this Hub");
+});
+
+test("a model's title from the bug form is a draft: its assignee is asked once whether it fits and may replace it; a typed title stands", async () => {
+  // Filed from the form with the model's title unchanged (Can #32051, #32056).
+  const drafted = (
+    await as<PostMessageResponse>("carol", "/api/messages", {
+      conversationId: web,
+      text: "Typing 'Umit' finds nobody named Ümit in search.",
+      task: { type: "bug", assignees: [alpha.id], title: "Search ignores accents", titleBy: "model" },
+    })
+  ).body.message;
+  expect(drafted.threadTitle).toBe("Search ignores accents");
+  const asked = await alpha.delivery((d) => d.message.seq === drafted.seq);
+  expect(asked.titleThread).toBe(drafted.seq);
+  expect(asked.titleDraft).toBe("Search ignores accents");
+  expect(formatDelivery(asked, [], alpha.id)).toContain(
+    `(A small model titled this thread "Search ignores accents". If that misses the point, give it a better title (3-6 words) with message-bus op=title, message_id ${drafted.seq}, value "…"; if it fits, leave it.)`
+  );
+  // Asked once: the next agent woken in the thread is not.
+  const reply = (await as<PostMessageResponse>("carol", "/api/messages", { replyToSeq: drafted.seq, text: `@${beta.id} can you reproduce it?` })).body.message;
+  expect((await beta.delivery((d) => d.message.seq === reply.seq)).titleThread).toBeUndefined();
+  // The assignee may replace the model's title, which an agent may not do to anyone's title.
+  await alpha.connection.titleThread(drafted.seq, "Accented names not found");
+  expect((await alpha.connection.message(drafted.seq)).message.threadTitle).toBe("Accented names not found");
+  await expect(beta.connection.titleThread(drafted.seq, "Search is broken")).rejects.toThrow(/titled already/);
+
+  // Typed by the person: nobody is asked.
+  const typed = (
+    await as<PostMessageResponse>("carol", "/api/messages", {
+      conversationId: web,
+      text: "The logo blinks on every reload.",
+      task: { type: "bug", assignees: [alpha.id], title: "Logo blinks on reload" },
+    })
+  ).body.message;
+  expect((await alpha.delivery((d) => d.message.seq === typed.seq)).titleThread).toBeUndefined();
+  // "model" without a title, or anything else, is refused.
+  expect((await as("carol", "/api/messages", { conversationId: web, text: "x", task: { type: "bug", titleBy: "model" } })).status).toBe(400);
+});

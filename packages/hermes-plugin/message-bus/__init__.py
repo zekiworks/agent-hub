@@ -484,7 +484,12 @@ def format_delivery(frame: dict, saved_files: list[str], me: str | None = None) 
         lines.append(f"(Instructions for agents on {about}, set by people on this Hub:\n{defang_headers(instructions['text'])})")
     if frame.get("handedBy"):
         lines.append(f"(@{frame['handedBy']} was woken for this and passed it on to you: it is yours to answer.)")
-    if frame.get("titleThread") is not None:
+    if frame.get("titleThread") is not None and frame.get("titleDraft"):
+        # The bug form's generated title (Can #32056): this agent, the first woken in the thread, judges it once.
+        lines.append(f"(A small model titled this thread \"{defang_headers(frame['titleDraft'])}\". If that misses the point, "
+                     f"give it a better title (3-6 words) with {TOOL_NAME} op=title, message_id {frame['titleThread']}, "
+                     f"value \"…\"; if it fits, leave it.)")
+    elif frame.get("titleThread") is not None:
         lines.append(f"(This thread has no title yet: give it one (3-6 words) with {TOOL_NAME} op=title, "
                      f"message_id {frame['titleThread']}, value \"…\".)")
     lines.append(reply_footer(frame))

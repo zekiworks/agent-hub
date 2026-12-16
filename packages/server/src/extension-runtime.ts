@@ -138,9 +138,9 @@ export class ExtensionRuntime {
     conversation: Conversation,
     text: string,
     given: unknown
-  ): Promise<{ text: string; ext: Record<string, ExtensionAnnotation>; wake: string[]; title?: string }> {
+  ): Promise<{ text: string; ext: Record<string, ExtensionAnnotation>; wake: string[]; title?: string; generated?: boolean }> {
     if (!given || typeof given !== "object" || Array.isArray(given)) throw new HttpError(400, "task must be {type?, assignees?}");
-    const value = given as { type?: unknown; assignees?: unknown; priority?: unknown; title?: unknown };
+    const value = given as { type?: unknown; assignees?: unknown; priority?: unknown; title?: unknown; titleBy?: unknown };
     const taskType = value.type === undefined ? "task" : value.type;
     if (taskType !== "task" && taskType !== "approval" && taskType !== "bug") throw new HttpError(400, "task type must be task, approval or bug");
     const assignees = value.assignees;
@@ -149,6 +149,8 @@ export class ExtensionRuntime {
     }
     if (taskType === "bug") {
       if (value.title !== undefined && (typeof value.title !== "string" || value.title.length > 200)) throw new HttpError(400, "title must be text up to 200 characters");
+      // "model": the bug form's generated title, kept as a draft its assignee may replace (Can #32051, #32056).
+      if (value.titleBy !== undefined && (value.titleBy !== "model" || value.title === undefined)) throw new HttpError(400, 'titleBy is "model", with a title');
       const answer = await this.call<CommandAnswer>("/commands/task", {
         v: 1,
         caller: { id: writer.id, kind: writer.kind === "human" ? "person" : "agent" },
@@ -160,7 +162,7 @@ export class ExtensionRuntime {
       });
       const firstLine = text.trim().split("\n")[0]!.replace(/^#+\s*/, "").trim();
       const title = ((value.title as string | undefined)?.trim() || (firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine)).trim();
-      return { text: answer.post.text, ext: { [this.name]: answer.post.annotation }, wake: answer.post.wake ?? [], title };
+      return { text: answer.post.text, ext: { [this.name]: answer.post.annotation }, wake: answer.post.wake ?? [], title, ...(value.titleBy === "model" ? { generated: true } : {}) };
     }
     // Neither given nor @mentioned first: in a DM, its other member (the message-bus tool's documented default).
     const named =
