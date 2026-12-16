@@ -121,6 +121,11 @@ type Screen = { kind: "list" } | { kind: "bug"; seq: number } | { kind: "new"; d
 
 /** What each place shows: the Workspace's tab, and the dialog a message's ⋯ opens (Can #32103). */
 const screens: Record<PanePlace, Screen> = { pane: { kind: "list" }, dialog: { kind: "list" } };
+/**
+ * The New bug form drawn for each opening of it: drawn once, never again while it shows, so nothing typed into it is
+ * lost when a bug changes somewhere and the pane is drawn again (Ümit #32444, #32446).
+ */
+const forms = new WeakMap<Screen, Element>();
 const filters = { status: "open", priority: "", assignee: "", q: "", everywhere: false };
 const selected = new Set<number>();
 let lastClicked: number | undefined;
@@ -522,6 +527,45 @@ function drawList(body: HTMLElement, view: View, place: PanePlace): void {
 
 // ---- One bug ----
 
+/**
+ * Bug `seq`'s page into `body`. Drawn again over itself (a reply came, the bug changed), it keeps what the person is in
+ * the middle of: a comment being written, the description being edited, a Won't fix reason (Ümit #32444, #32446: every
+ * reply in the thread redrew the page and erased the typing). Those parts (`data-keep`) stay where they are, never
+ * moved, so focus and an iPhone's keyboard stay with them; the rest of the page is replaced around them.
+ */
+function placePage(body: HTMLElement, root: HTMLElement, seq: number): void {
+  root.dataset.bug = String(seq);
+  const old = body.firstElementChild;
+  if (!(old instanceof HTMLElement) || old.dataset.bug !== root.dataset.bug) {
+    body.replaceChildren(root);
+    return;
+  }
+  const next = [...root.children].map((part) => {
+    const key = part instanceof HTMLElement ? part.dataset.keep : undefined;
+    const kept = key ? [...old.children].find((o): o is HTMLElement => o instanceof HTMLElement && o.dataset.keep === key) : undefined;
+    return kept && inUse(kept) ? kept : part;
+  });
+  for (const part of [...old.children]) if (!next.includes(part)) part.remove();
+  let after: Element | undefined;
+  for (const part of next) {
+    if (part.parentElement !== old) {
+      if (after) after.after(part);
+      else old.prepend(part);
+    }
+    after = part;
+  }
+  old.className = root.className;
+  old.style.cssText = root.style.cssText;
+}
+
+/** Whether a part of a bug's page holds something the person is doing: focus, typed text, files to attach, an edit. */
+function inUse(part: HTMLElement): boolean {
+  if (part.dataset.sent) return false;
+  if (part.dataset.editing || part.contains(document.activeElement)) return true;
+  const fields = part.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("textarea, input:not([type=checkbox]):not([type=hidden]):not([type=file])");
+  return [...fields].some((field) => field.value.trim() !== "") || !!part.querySelector(".new-thread-files li");
+}
+
 function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   const page = pages.get(seq);
   const root = h("div", "bugs bug-page pane-pad");
@@ -532,12 +576,12 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   const message = page?.root;
   if (!message) {
     root.append(h("p", "bug-note", page?.error ? `Bug #${seq} could not be loaded: ${page.error}` : "Loading…"));
-    body.replaceChildren(root);
+    placePage(body, root, seq);
     return;
   }
   if (message.deletedAt || !message.task?.bug) {
     root.append(h("p", "bug-note", `#${seq} is no longer a bug: its message was deleted.`));
-    body.replaceChildren(root);
+    placePage(body, root, seq);
     return;
   }
   const bug = message.task.bug;
@@ -574,11 +618,16 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
     controls.append(select("Assignee", options, assignee, (v) => attempt(() => act(seq, "assign", { to: v }))()));
   } else controls.append(h("span", "bug-who", assignee ? `@${assignee}` : "unassigned"));
   root.append(controls);
-  if (allowed.has("wontfix")) root.append(wontFixForm((fields) => act(seq, "wontfix", fields)));
+  if (allowed.has("wontfix")) {
+    const wontfix = wontFixForm((fields) => act(seq, "wontfix", fields));
+    wontfix.dataset.keep = "wontfix";
+    root.append(wontfix);
+  }
   root.append(note);
 
   // The description: the bug's message, edited and deleted by its writer as any message is.
   const description = h("div", "bug-text");
+  description.dataset.keep = "description";
   // Filed with a title alone (Can #32317), its text is the title: not shown twice.
   const untold = message.text.trim() === titleOf(message) && message.files.length === 0;
   if (untold) description.append(h("p", "bug-note", "No description."));
@@ -592,9 +641,15 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
       area.setAttribute("aria-label", "The bug's description");
       const save = button("Save", attempt(async () => {
         await postJson(`/api/messages/${seq}/edit`, { from: state.me, text: area.value });
+        delete description.dataset.editing;
         await loadPage(seq);
       }));
-      description.replaceChildren(area, save, button("Cancel", () => refreshPane("bugs")));
+      const cancel = button("Cancel", () => {
+        delete description.dataset.editing;
+        refreshPane("bugs");
+      });
+      description.dataset.editing = "1";
+      description.replaceChildren(area, save, cancel);
       area.focus();
     });
     const remove = button("Delete", attempt(async () => {
@@ -629,6 +684,7 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   }
   root.append(h("h4", "bug-sub", `Comments (${comments.childElementCount})`), comments);
   const form = h("form", "bug-reply");
+  form.dataset.keep = "reply";
   const area = h("textarea", "bug-edit") as HTMLTextAreaElement;
   area.rows = 3;
   area.placeholder = "Comment on this bug";
@@ -646,6 +702,7 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
     attempt(async () => {
       try {
         await postJson("/api/messages", { from: state.me, replyToSeq: seq, text: area.value, fileIds: await files.upload() });
+        form.dataset.sent = "1"; // sent: the page drawn next has an empty box
         await loadPage(seq);
       } finally {
         send.disabled = false;
@@ -653,7 +710,7 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
     })();
   });
   root.append(form);
-  body.replaceChildren(root);
+  placePage(body, root, seq);
 }
 
 // ---- Filing a bug ----
@@ -681,7 +738,7 @@ function places(view: View): { projects: Conversation[]; canPost: (c: Conversati
 }
 
 /** The form that files a bug, its description starting with `draft` (a message's context, Can #32109). */
-function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): void {
+function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): HTMLElement {
   const root = h("div", "bugs pane-pad");
   // In its window ✕ closes it, as in the other windows; in the Workspace ← goes back to the list.
   if (place === "pane") root.append(button("← Bugs", () => show({ kind: "list" }, place), "link-btn bug-back"));
@@ -691,7 +748,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   if (projects.length === 0 && loose.length === 0) {
     root.append(h("p", "bug-note", "Bugs go in a project or room, and you are a member of none yet."));
     body.replaceChildren(root);
-    return;
+    return root;
   }
   const remembered = state.participants.find((p) => p.id === state.me)?.settings.bugForm;
   // The project or room on the left first (Can #31852), else where the last bug went.
@@ -856,6 +913,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   body.replaceChildren(root);
   text.value = draft;
   text.focus();
+  return root;
   text.setSelectionRange(draft.length, draft.length);
 }
 
@@ -887,7 +945,10 @@ registerExtension({
   render: (body, view, place = "pane") => {
     const screen = screens[place];
     if (screen.kind === "bug") drawBug(body, screen.seq, place);
-    else if (screen.kind === "new") drawForm(body, view, place, screen.draft);
+    else if (screen.kind === "new") {
+      if (body.firstElementChild === forms.get(screen)) return;
+      forms.set(screen, drawForm(body, view, place, screen.draft));
+    }
     else drawList(body, view, place);
   },
   // From any message's ⋯ (Can #32103, #32109): a new bug about it, starting with its number and what is selected in

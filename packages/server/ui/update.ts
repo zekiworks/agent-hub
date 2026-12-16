@@ -53,14 +53,16 @@ if (sessionStorage.getItem(UPDATED_KEY) === "1") {
 }
 
 /**
- * Nothing would be lost: no window open, no recording, nothing playing, and no one typing. Text in the message box is saved as a draft
+ * Nothing would be lost: no window open, no recording, nothing playing, no one typing, no text in another box. Text in the message box is saved as a draft
  * on every key, so a page left in the background reloads with it (Ümit #19652: her desktop app, open but not in use,
  * never took the new website); only the page someone is typing in waits.
  */
 function safeNow(): boolean {
   const typing = dom.input.value.trim() !== "" && document.hasFocus();
+  // Other boxes (a bug's comment or form, a reply in the Workspace) keep no draft: their text would be lost (Ümit #32446).
+  const unsaved = [...document.querySelectorAll("textarea")].some((box) => box !== dom.input && box.value.trim() !== "");
   const playing = [...document.querySelectorAll<HTMLMediaElement>("video, audio")].some((m) => !m.paused);
-  return !typing && !playing && !document.querySelector("dialog[open]") && !recordingNow();
+  return !typing && !unsaved && !playing && !document.querySelector("dialog[open]") && !recordingNow();
 }
 
 function reloadIfSafe(): boolean {

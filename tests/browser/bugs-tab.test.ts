@@ -493,3 +493,39 @@ browserTest("a bug filed with a title and no description: its page says so rathe
     await context.close();
   }
 }, 60_000);
+
+browserTest("what is being typed on a bug's page or in the New bug form survives the pane being drawn again", async () => {
+  const filed = async (text: string) =>
+    (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: web, text, task: { type: "bug" } })).message.seq;
+  const seq = await filed("Keep test: the page redraws under the typing");
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
+  try {
+    await openBugs(page);
+    await page.locator(".bug-title", { hasText: "Keep test: the page redraws" }).click();
+    const comment = page.getByLabel("Comment on this bug");
+    await comment.click();
+    await comment.pressSequentially("Half a sentence");
+    await comment.evaluate((box) => ((box as HTMLElement).dataset.kept = "1"));
+    // Someone answers in the bug's thread (Ümit #32444, #32446: it erased what she was typing): the page shows it…
+    await post(hub, "/api/messages", "carol", { from: "carol", replyToSeq: seq, text: "Seen it too." });
+    await page.locator(".bug-comment-text", { hasText: "Seen it too." }).waitFor({ timeout: 10_000 });
+    // …and the box typed in is the same one, with its text and the focus: an iPhone's keyboard stays open.
+    expect(await comment.inputValue()).toBe("Half a sentence");
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.kept)).toBe("1");
+    // Sent, the box is empty again.
+    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    await page.locator(".bug-comment-text", { hasText: "Half a sentence" }).waitFor({ timeout: 10_000 });
+    expect(await comment.inputValue()).toBe("");
+    // The New bug form over the list: a bug filed meanwhile redraws the list under it, never the form.
+    await page.getByRole("button", { name: "← Bugs" }).click();
+    await page.locator(".bugs .group-head .bug-new").click();
+    const description = page.getByRole("dialog", { name: "Bugs" }).getByLabel("Description", { exact: true });
+    await description.fill("Typed before another bug came");
+    await filed("Keep test: filed meanwhile");
+    await page.locator("#pane-body .bug-title", { hasText: "Keep test: filed meanwhile" }).waitFor({ timeout: 10_000 });
+    expect(await description.inputValue()).toBe("Typed before another bug came");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- What you are typing on a bug's page (a comment, an edit, a Won't fix reason) or in the New bug form is kept when a reply or another bug arrives, and a new website version waits for it (Ümit #32444, #32446).
 - On phones the Bugs pages' ← Bugs, + New bug and other links are a finger's size, ← Bugs and + New bug apart (Ümit #32436).
 - Typing in the Bugs search keeps the phone's keyboard open (Ümit #32434): only the list under the box follows the typing; the box is never drawn again.
 - A bug needs only a title (Can #32317): the description is optional, and the bug's page says "No description."
