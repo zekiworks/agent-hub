@@ -54,7 +54,7 @@ own message it is **Open bug #n's page**. The dialog is the tab itself: ← Bugs
   priority and assignee; the description and its files (pictures shown), with Edit and Delete for its writer; the
   comments with theirs, and a box to add one, with 📎. "Open in conversation" goes to its message.
 - **New bug (+):** a window over the room, as the room's settings open (Ümit #32186): Project, Room, Assignee (the
-  members by @name, or Unassigned), Title, Description, and under "More" the priority and instructions for agents;
+  members by @name, or Unassigned), Title, Description (optional when the title says it all; Can #32317), and under "More" the priority and instructions for agents;
   ✕ closes it, and once filed it shows the bug's page, which has + New bug too (Ümit #32191). Fields as in New
   room, 🎤 in Title and Description (Ümit #32186). Priorities say what they mean: P0 Urgent, P1 High, P2 Normal, P3
   Low (Ümit #32189). The title is typed or dictated, or written from the description (Can #32051): ↻ beside it, or

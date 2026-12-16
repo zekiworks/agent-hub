@@ -572,7 +572,10 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
 
   // The description: the bug's message, edited and deleted by its writer as any message is.
   const description = h("div", "bug-text");
-  description.append(...renderMarkdown(message.text, mentionNodes), ...filesOf(message));
+  // Filed with a title alone (Can #32317), its text is the title: not shown twice.
+  const untold = message.text.trim() === titleOf(message) && message.files.length === 0;
+  if (untold) description.append(h("p", "bug-note", "No description."));
+  else description.append(...renderMarkdown(message.text, mentionNodes), ...filesOf(message));
   root.append(description);
   if (message.from === state.me) {
     const edit = button("Edit", () => {
@@ -697,8 +700,8 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   const assignee = h("select", "bug-select") as HTMLSelectElement;
   const text = h("textarea", "bug-edit") as HTMLTextAreaElement;
   text.rows = 6;
-  text.required = true;
-  text.placeholder = "What goes wrong, and how to see it";
+  // Optional when the title says it all (Can #32317).
+  text.placeholder = "What goes wrong, and how to see it (optional)";
   const more = h("details", "bug-more");
   // The title (Can #32051): a model writes it from the description, with ↻ or on Create when it is empty; the person
   // may type or dictate one instead (Ümit #32186: the closed box read as broken). Two lines, as a title can run long.
@@ -808,26 +811,29 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
     const where = target();
     const who = assignee.value;
     if (!where) return;
+    // A title alone is a bug (Can #32317): its message then reads as the title. With neither, there is nothing to file;
+    // with only a description, the model writes the title from it.
     if (!title.value.trim()) {
-      if (!hasModel) {
-        titleNote.textContent = "Give the bug a title.";
+      if (!hasModel || !text.value.trim()) {
+        titleNote.textContent = text.value.trim() ? "Give the bug a title." : "Give the bug a title, or describe it and ↻.";
         title.focus();
         return;
       }
       if (!(await writeTitle())) return;
     }
+    const titleText = title.value.replace(/\s+/g, " ").trim();
     create.disabled = true;
     try {
       const posted = await postJson<PostMessageResponse>("/api/messages", {
         from: state.me,
         conversationId: where.id,
-        text: text.value,
+        text: text.value.trim() ? text.value : titleText,
         fileIds: await files.upload(),
         task: {
           type: "bug",
           assignees: who ? [who] : [],
           priority: priority.value,
-          title: title.value.replace(/\s+/g, " ").trim(),
+          title: titleText,
           ...(title.dataset.generated && title.dataset.generated === title.value ? { titleBy: "model" } : {}),
         },
         ...(instructions.value.trim() ? { instructions: instructions.value.trim() } : {}),

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A bug needs only a title (Can #32317): the description is optional, and the bug's page says "No description."
 - Agents are pinned as rooms are (Can #32310): ⋯ on an agent in the list → Pin as tab puts it among the tabs above the
   conversation and first among the agents, with 📌.
 - + New bug opens the form in a window over the room, as the room's settings do (Ümit #32186).

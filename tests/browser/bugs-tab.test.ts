@@ -457,3 +457,26 @@ browserTest("the bug list reads like Threads…: one search that follows the typ
     await context.close();
   }
 }, 60_000);
+
+browserTest("a bug filed with a title and no description: its page says so rather than repeating the title", async () => {
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
+  try {
+    await openBugs(page);
+    await page.getByText("+ New bug").click({ timeout: 10_000 });
+    const dialog = page.getByRole("dialog", { name: "Bugs" });
+    // Neither: nothing filed, and the form says what it needs.
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await dialog.getByText("Give the bug a title, or describe it and ↻.").waitFor({ timeout: 10_000 });
+    // The title alone is enough (Can #32317).
+    await dialog.getByLabel("Title", { exact: true }).fill("Tab row hides the room name");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await dialog.getByRole("heading", { name: "Tab row hides the room name" }).waitFor({ timeout: 10_000 });
+    await dialog.locator(".bug-text").getByText("No description.").waitFor({ timeout: 10_000 });
+    const [filed] = await bugs(`conversation=${web}&q=Tab row hides`);
+    expect(filed?.text).toBe("Tab row hides the room name");
+    expect(filed?.threadTitle).toBe("Tab row hides the room name");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
