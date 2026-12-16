@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The bug form (Ümit #32186, #32189, #32191): the assignee picked from the members by @name; a two-line title box to
+  type, dictate or have written from the description (↻), its errors right under it; 🎤 in the description too;
+  priorities that say what they mean (P0 Urgent … P3 Low); fields as in New room, 16 px so an iPhone no longer zooms
+  in (which pushed an answer banner's ✕ out of sight, #32182); + New bug on a bug's page. Titles are written without
+  example reports in the prompt: LFM3 had copied an example into a short report's title.
 - Every message's ⋯ files a bug about it (Can #32103, #32109): New bug in a dialog over the conversation, its
   description starting with the message's number and the words selected in it, quoted; on a bug's message, its page.
   Workspace extensions get both: `messageAction` (a ⋯ button with the message and the selection) and

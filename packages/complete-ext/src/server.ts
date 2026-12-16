@@ -196,16 +196,10 @@ export async function standIn(body: BoxStandinBody, llamaUrl: string, model: str
   return { text, model };
 }
 
-/** Two worked examples: on its own LFM3 1.7B wrote a sentence or two, with them a title (Can #32051). */
-const TITLE_EXAMPLES: Array<[string, string]> = [
-  ["The Send button stays grey after I attach a file in the phone app, so I can't send anything until I reload.", "Send button stays disabled after attaching a file"],
-  ["In dark mode the code blocks in messages are black text on a black background, unreadable.", "Code blocks unreadable in dark mode"],
-];
-
 /**
  * A bug's title from its description (`--ext title=URL,box=title`; Can #32051), by the same llama-server's chat with
  * thinking off: LFM3 1.7B thought for 10–20 s and twice ran out of room before answering; without it, 0.1 s. One line;
- * the Hub cuts one that runs long.
+ * the Hub takes off list marks and "Title:" and cuts one that runs long.
  */
 export async function title(body: BoxTitleBody, llamaUrl: string, signal: AbortSignal): Promise<BoxTitleResponse> {
   if (body.v !== 1 || body.kind !== "title" || !body.text.trim()) return { title: "" };
@@ -213,13 +207,13 @@ export async function title(body: BoxTitleBody, llamaUrl: string, signal: AbortS
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
+      // The report quoted in one message, no worked examples: LFM3 1.7B copied an example's words into the title of a
+      // short report (Ümit #32189: "title doesn't work…" came back as "Send button stuck after file attachment…").
       messages: [
-        { role: "system", content: "Write a short title for a bug report: 3 to 8 words saying what goes wrong and where. Answer with the title only, on one line." },
-        ...TITLE_EXAMPLES.flatMap(([report, answer]) => [
-          { role: "user", content: report },
-          { role: "assistant", content: answer },
-        ]),
-        { role: "user", content: body.text },
+        {
+          role: "user",
+          content: `Bug report:\n"""\n${body.text}\n"""\nWrite a short title (3 to 8 words) for this bug report, using only what it says. Reply with the title only.`,
+        },
       ],
       max_tokens: 32,
       temperature: 0,

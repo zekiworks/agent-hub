@@ -11,6 +11,7 @@ import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
+import { dictated } from "./dictate";
 import { closePaneDialog, openPaneDialog, paneDialogShows, refreshPane, registerExtension, type PanePlace } from "./pane";
 import { uploadFile } from "./send";
 import { conversationTitle, hasProjectColor, projectColor, state, type View } from "./state";
@@ -106,6 +107,9 @@ function filesOf(message: Message): HTMLElement[] {
 }
 
 const PRIORITIES: BugPriority[] = ["P0", "P1", "P2", "P3"];
+/** What each priority means, beside its name wherever one is picked (Ümit #32189: nobody knew whether P0 or P1 came first). */
+const PRIORITY_MEANING: Record<BugPriority, string> = { P0: "Urgent", P1: "High", P2: "Normal", P3: "Low" };
+const priorityOptions = (): Array<[string, string]> => PRIORITIES.map((p): [string, string] => [p, `${p} · ${PRIORITY_MEANING[p]}`]);
 const REASONS: Array<[string, string]> = [
   ["wai", "Working as intended"],
   ["obsolete", "Obsolete"],
@@ -314,7 +318,7 @@ function toolbar(view: View, place: PanePlace): HTMLElement {
       filters.status = v;
       reload();
     }),
-    select("Priority", [["", "Any priority"], ...PRIORITIES.map((p): [string, string] => [p, p])], filters.priority, (v) => {
+    select("Priority", [["", "Any priority"], ...priorityOptions()], filters.priority, (v) => {
       filters.priority = v;
       reload();
     }),
@@ -369,7 +373,7 @@ function bulkBar(messages: Message[]): HTMLElement | undefined {
     h("span", "bug-count", `${seqs.length} selected`),
     button("Fixed", safely("fixed")),
     button("Reopen", safely("reopen")),
-    select("Priority of the selected bugs", [["", "Priority…"], ...PRIORITIES.map((p): [string, string] => [p, p])], "", (v) => {
+    select("Priority of the selected bugs", [["", "Priority…"], ...priorityOptions()], "", (v) => {
       if (v) safely("priority", { priority: v })();
     }),
     select("Assign the selected bugs", [["", "Assign…"], ["-", "Unassigned"], ...assignees.map((id): [string, string] => [id, `@${id}`])], "", (v) => {
@@ -458,7 +462,10 @@ function drawList(body: HTMLElement, view: View, place: PanePlace): void {
 function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   const page = pages.get(seq);
   const root = h("div", "bugs bug-page pane-pad");
-  root.append(button("← Bugs", () => show({ kind: "list" }, place), "link-btn bug-back"));
+  // Back to the list, or straight to another new bug (Ümit #32191: after filing one there was no way back to the form).
+  const nav = h("div", "bug-nav");
+  nav.append(button("← Bugs", () => show({ kind: "list" }, place), "link-btn bug-back"), button("+ New bug", () => show({ kind: "new" }, place), "link-btn bug-back"));
+  root.append(nav);
   const message = page?.root;
   if (!message) {
     root.append(h("p", "bug-note", page?.error ? `Bug #${seq} could not be loaded: ${page.error}` : "Loading…"));
@@ -496,7 +503,7 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   if (allowed.has("reopen")) controls.append(button("Reopen", attempt(() => act(seq, "reopen"))));
   if (allowed.has("accept")) controls.append(button("On it", attempt(() => act(seq, "accept"))));
   if (allowed.has("priority")) {
-    controls.append(select("Priority", PRIORITIES.map((p): [string, string] => [p, p]), bug.priority, (v) => attempt(() => act(seq, "priority", { priority: v }))()));
+    controls.append(select("Priority", priorityOptions(), bug.priority, (v) => attempt(() => act(seq, "priority", { priority: v }))()));
   } else controls.append(h("span", "bug-pri", bug.priority));
   const assignee = message.task.assignees[0]?.id ?? "";
   if (allowed.has("assign") && conversation) {
@@ -629,23 +636,26 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   const form = h("form", "bug-form");
   const project = h("select", "bug-select") as HTMLSelectElement;
   const room = h("select", "bug-select") as HTMLSelectElement;
-  const assignee = h("input", "bug-assignee") as HTMLInputElement;
-  const members = h("datalist") as HTMLDataListElement;
-  members.id = "bug-members";
-  assignee.setAttribute("list", members.id);
-  assignee.placeholder = "Unassigned";
+  // The members by @name, picked from a list (Ümit #32186: typing a name was no way to choose).
+  const assignee = h("select", "bug-select") as HTMLSelectElement;
   const text = h("textarea", "bug-edit") as HTMLTextAreaElement;
   text.rows = 6;
   text.required = true;
   text.placeholder = "What goes wrong, and how to see it";
   const more = h("details", "bug-more");
-  // The title (Can #32051): a model writes it from the description (↻, or Create when it is empty); the box opens for
-  // typing once it has, or when it cannot. Agents filing through the `task` tool still get the first line.
+  // The title (Can #32051): a model writes it from the description, with ↻ or on Create when it is empty; the person
+  // may type or dictate one instead (Ümit #32186: the closed box read as broken). Two lines, as a title can run long.
+  // Agents filing through the `task` tool still get the first line.
   const hasModel = Object.values(state.boxes).includes("title");
-  const title = h("input", "bug-title-input") as HTMLInputElement;
+  const title = h("textarea", "bug-edit bug-title-input") as HTMLTextAreaElement;
+  title.rows = 2;
   title.maxLength = 200;
-  title.disabled = hasModel;
-  title.placeholder = hasModel ? "Click the generate title button after writing the description." : "What goes wrong, in a few words";
+  title.placeholder = hasModel ? "A few words on what goes wrong, or ↻ to write them from the description" : "A few words on what goes wrong";
+  // One line: Enter does not break it.
+  title.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") event.preventDefault();
+  });
+  const titleNote = h("p", "bug-note");
   const generate = h("button", "msg-action-btn bug-generate") as HTMLButtonElement;
   generate.type = "button";
   generate.hidden = !hasModel;
@@ -653,8 +663,8 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   generate.setAttribute("aria-label", generate.title);
   setIcon(generate, "refresh");
   const titleRow = h("div", "bug-title-row");
-  titleRow.append(title, generate);
-  const priority = select("Priority", PRIORITIES.map((p): [string, string] => [p, p]), "P2", () => {});
+  titleRow.append(dictated(title), generate);
+  const priority = select("Priority", priorityOptions(), "P2", () => {});
   const instructions = h("textarea", "bug-edit") as HTMLTextAreaElement;
   instructions.rows = 3;
   instructions.maxLength = 1000;
@@ -687,11 +697,11 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
     room.disabled = rooms.length === 0;
     const where = target();
     create.disabled = !where;
-    members.replaceChildren(...[...(where?.members ?? [])].sort().map((id) => option(id, `@${id}`)));
-    // A remembered or typed assignee who is no member here gives way to the owner, else nobody.
-    if (!where?.members.includes(assignee.value.replace(/^@/, ""))) assignee.value = owner() ?? "";
+    // A remembered or chosen assignee who is no member here gives way to the owner, else nobody.
+    const chosen = assignee.value || remembered?.assignee || "";
+    assignee.replaceChildren(option("", "Unassigned"), ...[...(where?.members ?? [])].sort().map((id) => option(id, `@${id}`)));
+    assignee.value = where?.members.includes(chosen) ? chosen : (owner() ?? "");
   };
-  assignee.value = remembered?.assignee ?? "";
   fill();
   project.addEventListener("change", () => {
     projectId = project.value;
@@ -706,25 +716,24 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   const files = attachments(text);
   const row = h("div", "bug-form-row");
   row.append(create, files.button);
-  /** Asks the Hub's title model; on failure says why and opens the box. Whether there is a title now. */
+  /** Asks the Hub's title model, saying under the title why there is none. Whether there is a title now. */
   const writeTitle = async (): Promise<boolean> => {
     const where = target();
     if (!where) return false;
     if (!text.value.trim()) {
-      note.textContent = "Write the description first.";
+      titleNote.textContent = "Write the description first, then ↻.";
       text.focus();
       return false;
     }
     generate.disabled = true;
-    note.textContent = "";
+    titleNote.textContent = "Writing a title…";
     try {
       title.value = (await postJson<BoxTitleResponse>("/api/bugs/title", { from: state.me, conversationId: where.id, text: text.value })).title;
       title.dataset.generated = title.value;
-      title.disabled = false;
+      titleNote.textContent = "";
       return true;
     } catch (error) {
-      note.textContent = `No title generated: ${errorText(error)}. Type one.`;
-      title.disabled = false;
+      titleNote.textContent = `No title came: ${errorText(error)}. Type one.`;
       title.focus();
       return false;
     } finally {
@@ -734,24 +743,21 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   generate.addEventListener("click", () => void writeTitle());
   // Unchanged, the model's title goes as a draft: the bug's assignee is asked whether it fits (Can #32056).
   title.addEventListener("input", () => (title.dataset.generated = ""));
-  form.append(labelled("Project", project), labelled("Room", room), labelled("Assignee", assignee), members, labelled("Title", titleRow, title), labelled("Description", text), files.list, more, row, note);
+  const titleField = labelled("Title", titleRow, title);
+  titleField.append(titleNote);
+  form.append(labelled("Project", project), labelled("Room", room), labelled("Assignee", assignee), titleField, labelled("Description", dictated(text), text), files.list, more, row, note);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const where = target();
-    const who = assignee.value.trim().replace(/^@/, "");
+    const who = assignee.value;
     if (!where) return;
-    if (who && !where.members.includes(who)) {
-      note.textContent = `@${who} is not a member of ${conversationTitle(where)}.`;
-      return;
-    }
     if (!title.value.trim()) {
-      if (title.disabled) {
-        if (!(await writeTitle())) return;
-      } else {
-        note.textContent = "Give the bug a title.";
+      if (!hasModel) {
+        titleNote.textContent = "Give the bug a title.";
         title.focus();
         return;
       }
+      if (!(await writeTitle())) return;
     }
     create.disabled = true;
     try {
@@ -764,7 +770,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
           type: "bug",
           assignees: who ? [who] : [],
           priority: priority.value,
-          title: title.value.trim(),
+          title: title.value.replace(/\s+/g, " ").trim(),
           ...(title.dataset.generated && title.dataset.generated === title.value ? { titleBy: "model" } : {}),
         },
         ...(instructions.value.trim() ? { instructions: instructions.value.trim() } : {}),

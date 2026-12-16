@@ -7251,6 +7251,8 @@ ul.md-list ul.md-list { list-style: circle; }
 .answer-toast-head {
   display: flex;
   flex: 1 1 100%;
+  /* Never wider than the banner, whatever the room's name: ✕ stays on it (Ümit #32182). */
+  min-width: 0;
   align-items: center;
   gap: 6px;
   min-height: 44px;
@@ -7958,4 +7960,44 @@ mark.msg-highlight {
 }
 .pane-dialog .pane-pad {
   padding: 18px 22px 22px;
+}
+
+/* The bug form's fields as New room's (Ümit #32186: "like our other windows"): 16 px, so iOS does not zoom in when one
+   is tapped (Ümit #32182: zoomed in, the page pushed an answer banner's ✕ out of sight). Phones: the same for the
+   comment box and a bug's selects. */
+.bug-form .bug-field {
+  display: grid;
+  gap: 4px;
+}
+.bug-form .bug-label {
+  font-size: 13px;
+}
+.bug-form .bug-select,
+.bug-form .bug-edit {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+.bug-form .bug-title-input {
+  resize: none;
+}
+.bug-title-row .dictate-wrap {
+  flex: 1;
+}
+.bug-nav {
+  display: flex;
+  gap: 14px;
+}
+@media (max-width: 640px) {
+  .bugs .bug-select,
+  .bugs .bug-edit,
+  .bugs .bug-search,
+  .bugs .bug-dup {
+    font-size: 16px;
+  }
 }

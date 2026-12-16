@@ -34,6 +34,7 @@ beforeAll(async () => {
       const body = (await req.json()) as (typeof titleAsked)[number];
       titleAsked.push(body);
       if (body.text.startsWith("UNTITLED")) return new Response("model down", { status: 500 });
+      if (body.text.startsWith("MARKED")) return Response.json({ title: "- **Title: Banner has no close button.**" });
       if (body.text.startsWith("LONG")) return Response.json({ title: `"The search box drops every accented letter from names before it looks them up in the list."` });
       // The first line, past the context a message's ⋯ puts first (#n, > quote; Can #32109).
       const lines = body.text.split("\n").filter((line) => line.trim() && !/^(#\d+|>)/.test(line));
@@ -273,38 +274,46 @@ browserTest("the Workspace's toolbar opens Inbox, Bookmarks, Search and Bugs, ea
   }
 }, 60_000);
 
-browserTest("the bug form's title comes from the description by ↻ or on Create; when the model has none the box opens for one typed", async () => {
+browserTest("the bug form: @ list of members, priorities that say what they mean, mics, a title typed or written from the description, and + New bug from the bug filed", async () => {
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
   try {
     await openBugs(page);
     await page.getByText("+ New bug").click({ timeout: 10_000 });
+    const form = page.locator(".bug-form");
+    // Members to pick by @name (Ümit #32186), and priorities with their meaning (Ümit #32189).
+    const assignee = page.getByLabel("Assignee", { exact: true });
+    expect(await assignee.locator("option").allTextContents()).toEqual(["Unassigned", "@alpha", "@carol"]);
+    await assignee.selectOption("carol");
+    await form.getByText("More").click();
+    expect(await page.getByLabel("Priority", { exact: true }).locator("option").allTextContents()).toEqual(["P0 · Urgent", "P1 · High", "P2 · Normal", "P3 · Low"]);
+    // A mic in the title and in the description (Ümit #32186).
+    expect(await form.locator(".dictate-wrap:has(.bug-title-input) .dictate-btn").count()).toBe(1);
+    expect(await form.locator(".dictate-wrap:has(textarea[aria-label='Description']) .dictate-btn").count()).toBe(1);
+
+    // The title is open to type in; ↻ without a description says what it needs, under the title.
     const title = page.getByLabel("Title", { exact: true });
     const generate = page.getByRole("button", { name: "Generate a title from the description" });
-    // Closed until a model wrote one (Can #32051), and saying how to get one.
-    expect(await title.isDisabled()).toBe(true);
-    expect(await title.getAttribute("placeholder")).toBe("Click the generate title button after writing the description.");
+    expect(await title.isEditable()).toBe(true);
     await generate.click();
-    await page.getByText("Write the description first.").waitFor({ timeout: 10_000 });
-    expect(await title.isDisabled()).toBe(true);
+    await form.getByText("Write the description first, then ↻.").waitFor({ timeout: 10_000 });
 
     await page.getByLabel("Description", { exact: true }).fill("Search ignores accents\n\nTyping 'Umit' finds nobody named Ümit.");
     await generate.click();
-    // It opens once the model's title is in.
-    await page.locator(".bug-title-input:enabled").waitFor({ timeout: 10_000 });
-    expect(await title.inputValue()).toBe("Search ignores accents");
+    await page.waitForFunction(() => (document.querySelector(".bug-title-input") as HTMLTextAreaElement | null)?.value === "Search ignores accents", undefined, { timeout: 10_000 });
     expect(titleAsked.at(-1)).toMatchObject({ kind: "title", conversation: { id: web }, text: "Search ignores accents\n\nTyping 'Umit' finds nobody named Ümit." });
     // The person may still change it.
     await title.fill("Search ignores accents in names");
     await page.getByRole("button", { name: "Create" }).click();
     await page.getByRole("heading", { name: "Search ignores accents in names" }).waitFor({ timeout: 10_000 });
+    const [filed] = await bugs(`conversation=${web}&q=accents`);
+    expect(filed?.task?.assignees.map((a) => a.id)).toEqual(["carol"]);
 
-    // The model has nothing: the reason, and the box open for a typed title; nothing filed until there is one.
-    await page.getByRole("button", { name: "← Bugs" }).click();
-    await page.getByText("+ New bug").click({ timeout: 10_000 });
+    // Straight on to the next bug from this one's page (Ümit #32191). The model has nothing this time: the reason under
+    // the title, and nothing filed until one is typed.
+    await page.getByRole("button", { name: "+ New bug" }).click();
     await page.getByLabel("Description", { exact: true }).fill("UNTITLED: the logo blinks on reload");
     await page.getByRole("button", { name: "Create" }).click();
-    await page.getByText(/^No title generated: .*Type one\.$/).waitFor({ timeout: 10_000 });
-    expect(await title.isDisabled()).toBe(false);
+    await form.getByText(/^No title came: .*Type one\.$/).waitFor({ timeout: 10_000 });
     expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Title");
     expect((await bugs(`conversation=${web}&q=logo`)).length).toBe(0);
     await title.fill("Logo blinks on reload");
@@ -408,3 +417,12 @@ browserTest("a bug filed from a message's ⋯ starts with its number and the wor
     await context.close();
   }
 }, 60_000);
+
+test("a model's title comes back without the list mark, bold or \"Title:\" small models put around it", async () => {
+  const res = await fetch(`${hub.url}/api/bugs/title`, {
+    method: "POST",
+    headers: { ...hub.as("carol"), "Content-Type": "application/json" },
+    body: JSON.stringify({ from: "carol", conversationId: web, text: "MARKED: no x on the banner" }),
+  });
+  expect(((await res.json()) as { title: string }).title).toBe("Banner has no close button");
+});

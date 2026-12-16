@@ -185,9 +185,20 @@ export async function postBugTitle(
   return { title };
 }
 
-/** A title on one line of at most MAX_TITLE_CHARS, cut at a word with "…" when longer, without quotes or a final period. */
+/**
+ * A title on one line of at most MAX_TITLE_CHARS, cut at a word with "…" when longer: without a list mark, bold marks,
+ * a "Title:" or "Bug:" label, quotes or a final period, which small models add (Ümit #32189).
+ */
 export function shortTitle(raw: string): string {
-  const plain = raw.replace(/\s+/g, " ").trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, "").replace(/\.$/, "").trim();
+  const plain = raw
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\*\*/g, "")
+    .replace(/^[-*•]\s+/, "")
+    .replace(/^(?:title|bug)\s*:\s*/i, "")
+    .replace(/^["'“”‘’]+|["'“”‘’]+$/g, "")
+    .replace(/\.$/, "")
+    .trim();
   if (plain.length <= MAX_TITLE_CHARS) return plain;
   const cut = plain.slice(0, MAX_TITLE_CHARS - 1);
   const space = cut.lastIndexOf(" ");
