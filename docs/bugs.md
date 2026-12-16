@@ -111,7 +111,8 @@ M packages/server/src/auth.ts
 ```
 
 It is posted by this machine's agent working in that repository (its folder, or one inside or around it), which must
-be a member of the bug's project or room. The same commit is never posted twice to a bug; a rebased or amended commit
+be a member of the bug's project or room; when there is none, by the bug's assignee if that is one of this machine's
+agents, wherever it works (Can #32079: an agent committing from a worktree outside its folder was never matched). The same commit is never posted twice to a bug; a rebased or amended commit
 has a new hash and is posted again. `POST /api/bugs/:seq/commits {sha, subject, body, files, repo, path, fixes}` with
 the machine's agent token (`agent-hub bug-commit`).
 

@@ -381,3 +381,34 @@ test("a model's title from the bug form is a draft: its assignee is asked once w
   // "model" without a title, or anything else, is refused.
   expect((await as("carol", "/api/messages", { conversationId: web, text: "x", task: { type: "bug", titleBy: "model" } })).status).toBe(400);
 });
+
+test("a FIXES= commit made outside any agent's folder closes the bug through its assignee; a bug with no assignee of this machine refuses it", async () => {
+  // The assignee (alpha) works in no folder at all; the commit is made in a repository nobody works in (Can #32079).
+  const repo = mkdtempSync(path.join(tmpdir(), "bugs-elsewhere-"));
+  const tokenFile = `${repo}-token`;
+  try {
+    const mine = await fileBug(beta, "@@web", "Avatar upload fails for PNGs", { assignees: [alpha.id] });
+    const nobodys = await fileBug(beta, "@@web", "Footer links are grey");
+    writeFileSync(tokenFile, `${TOKEN}\n`, { mode: 0o600 });
+    const env = { ...process.env, AGENT_HUB_TOKEN_FILE: tokenFile, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+    const run = async (command: string[]): Promise<{ code: number; output: string }> => {
+      const child = Bun.spawn(command, { cwd: repo, env, stdout: "pipe", stderr: "pipe" });
+      const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      return { code, output: err + out };
+    };
+    for (const args of [["init", "-q"], ["commit", "-q", "--allow-empty", "-m", `Accept PNG avatars\n\nFIXES=${mine.seq}\nBUG=${nobodys.seq}`]]) {
+      const done = await run(["git", ...args]);
+      if (done.code !== 0) throw new Error(`git ${args.join(" ")}: ${done.output}`);
+    }
+    const posted = await run(["bun", path.join(import.meta.dir, "../packages/cli/src/bin.ts"), "bug-commit", "--url", hub.url]);
+    expect(posted.output).toContain(`closed bug #${mine.seq}`);
+    expect(posted.output).toContain(`not posted to bug #${nobodys.seq}: No agent of this machine works in`);
+    const closed = (await beta.connection.bugs({ status: "fixed" })).messages.find((m) => m.seq === mine.seq);
+    expect(closed?.task?.bug?.status).toBe("fixed");
+    const comment = await beta.delivery((d) => d.message.quote?.seq === mine.seq && d.message.text.startsWith("commit> "));
+    expect(comment.message.text).toMatch(new RegExp(`^commit> [0-9a-f]{7} by @${alpha.id} in ${path.basename(repo)}: Accept PNG avatars`));
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(tokenFile, { force: true });
+  }
+}, 60_000);

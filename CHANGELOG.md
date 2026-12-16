@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A commit's FIXES= and BUG= lines reach the bug when the agent committing works outside the repository's folder
+  (a worktree, another checkout): the bug's assignee posts it, if it is one of the machine's agents (Can #32079).
 - The bug form writes the title (Can #32051): a closed Title box under Assignee, filled from the description by ↻ (or
   on Create) by a small model (`--ext title=URL,box=title`, the complete extension); when none comes the form says why
   and opens the box. The model's title is a draft the bug's assignee is asked once to keep or replace (Can #32056).

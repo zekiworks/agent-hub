@@ -312,12 +312,22 @@ export class ExtensionRuntime {
     const message = this.ctx.db.getMessage(seq);
     const conversation = message ? this.ctx.db.getConversation(message.conversationId) : null;
     if (!message || message.deletedAt || !conversation || message.task?.type !== "bug") throw new HttpError(404, `There is no bug #${seq}`);
-    // The machine's agent at work in this repository (its folder, or one inside or around it) and a member there.
+    // The machine's agent at work in this repository (its folder, or one inside or around it) and a member there; else
+    // the bug's assignee when it is one of this machine's agents. An agent often commits from a worktree or checkout
+    // outside its own folder, and none of @message-bus's commits was ever posted (Can #32079).
     const within = (a: string, b: string): boolean => a === b || a.startsWith(`${b}/`);
-    const poster = this.ctx.db
-      .listParticipants()
-      .find((p) => p.kind === "agent" && p.path && (within(p.path, path) || within(path, p.path)) && conversation.members.includes(p.id) && this.ctx.db.agentTokenHash(p.id) === reader.tokenHash);
-    if (!poster) throw new HttpError(403, `No agent of this machine working in ${path} is a member of the conversation of bug #${seq}`);
+    const ours = (id: string): boolean => this.ctx.db.agentTokenHash(id) === reader.tokenHash;
+    const assignee = message.task.assignees[0]?.id;
+    const poster =
+      this.ctx.db
+        .listParticipants()
+        .find((p) => p.kind === "agent" && p.path && (within(p.path, path) || within(path, p.path)) && conversation.members.includes(p.id) && ours(p.id)) ??
+      (assignee && conversation.members.includes(assignee) && this.ctx.db.getParticipant(assignee)?.kind === "agent" && ours(assignee)
+        ? this.ctx.db.getParticipant(assignee)
+        : null);
+    if (!poster) {
+      throw new HttpError(403, `No agent of this machine works in ${path} as a member of bug #${seq}'s conversation, and its assignee is none of this machine's agents`);
+    }
     if (!this.ctx.db.bugCommitPosted(seq, sha)) return { posted: false, closed: false };
     const short = sha.slice(0, 7);
     const notice = [`commit> ${short} by @${poster.id} in ${repo}: ${subject}`, ...(details ? ["", details] : []), "", "Files:", ...(files as string[])];
