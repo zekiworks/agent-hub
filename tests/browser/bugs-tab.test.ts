@@ -183,3 +183,42 @@ browserTest("the form starts in the room on the left, even under an archived pro
     await context.close();
   }
 }, 60_000);
+
+browserTest("a screenshot pasted into a new bug, and a file picked for a comment, go with them", async () => {
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
+  try {
+    await page.getByRole("button", { name: /^Workspace/ }).click({ timeout: 10_000 });
+    await page.getByRole("menuitemcheckbox", { name: "Bugs" }).click();
+    await page.getByRole("button", { name: "+ New bug" }).click();
+    const description = page.getByLabel("Description", { exact: true });
+    await description.fill("Header overlaps the menu");
+    // A screenshot on the clipboard, pasted into the description (Can #31855).
+    await description.evaluate((box) => {
+      const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+      const data = new DataTransfer();
+      data.items.add(new File([png], "image.png", { type: "image/png" }));
+      box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await page.getByRole("img", { name: /^pasted-.*\.png$/ }).waitFor({ timeout: 10_000 });
+    expect(await description.inputValue()).toBe("Header overlaps the menu");
+    await page.getByRole("button", { name: "Create" }).click();
+    await page.getByRole("heading", { name: "Header overlaps the menu" }).waitFor({ timeout: 10_000 });
+    const [filed] = (await bugs(`conversation=${web}&q=overlaps`)) as Message[];
+    expect(filed?.files.map((f) => [f.mimeType, f.name.startsWith("pasted-")])).toEqual([["image/png", true]]);
+    // On its page, the picture shows under the description.
+    await page.locator(".bug-text").getByRole("img").first().waitFor({ timeout: 10_000 });
+
+    // 📎 on a comment picks a file; the comment carries it.
+    const chooser = page.waitForEvent("filechooser");
+    await page.locator(".bug-reply").getByRole("button", { name: "Attach files" }).click();
+    await (await chooser).setFiles({ name: "trace.txt", mimeType: "text/plain", buffer: Buffer.from("stack trace\n") });
+    await page.getByLabel("Comment on this bug").fill("Trace attached.");
+    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    await page.getByRole("list", { name: "Comments" }).getByText("Trace attached.").waitFor({ timeout: 10_000 });
+    const thread = (await (await fetch(`${hub.url}/api/conversations/${web}/threads/${filed!.seq}/messages`, { headers: hub.as("carol") })).json()) as { messages: Message[] };
+    expect(thread.messages.find((m) => m.text === "Trace attached.")?.files.map((f) => f.name)).toEqual(["trace.txt"]);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);

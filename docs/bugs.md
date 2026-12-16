@@ -46,14 +46,18 @@ bug you can read.
 - **Several at once:** tick bugs (Shift+click ticks a range; the box above the list ticks all), then Fixed, Reopen,
   Priority, Assign or Won't fix with one reason. Bugs you may not change are left as they are and counted.
 - **A bug's page:** title, where and who filed it, its state with Fixed, Reopen, Won't fix (with its reason), its
-  priority and assignee; the description, with Edit and Delete for its writer; the comments, and a box to add one.
-  "Open in conversation" goes to its message.
+  priority and assignee; the description and its files (pictures shown), with Edit and Delete for its writer; the
+  comments with theirs, and a box to add one, with 📎. "Open in conversation" goes to its message.
 - **New bug (+):** Project, Room, Assignee, Description, and under "More" a title, the priority and instructions for
   agents. Project lists projects only, archived ones too where a room of yours is under them, plus "No project" for
   rooms under none; Room lists the rooms under the chosen project, and "none" files the bug in the project itself
   where you can write there. The form starts in the project or room on the left, else where your last bug went (kept
   on the Hub, so every device agrees), with the assignee your last bug went to; one who is no member there gives way
   to the **owner** of the room, else of its project, else nobody (Can #31852).
+
+Files go with a new bug or a comment (Can #31855): 📎 beside Create or Comment picks them, and a picture pasted or
+dropped into the box is added, as in the message box (text pastes as text). Each shows under the box, a picture as a
+preview, with ✕ to leave it out.
 
 A project's or room's owner is one of its members, named in its settings (⚙ → Owner) or by an agent with
 `op=owner`; `POST /api/conversations/:id/owner {from, owner}` ("" clears it).

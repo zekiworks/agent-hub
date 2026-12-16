@@ -7867,8 +7867,8 @@ mark.msg-highlight {
   flex-direction: column;
   gap: 8px;
 }
-.bug-reply .bug-new,
-.bug-form .bug-new {
+.bug-reply .bug-form-row,
+.bug-form .bug-form-row {
   align-self: flex-start;
 }
 .bug-field {
@@ -7897,4 +7897,10 @@ mark.msg-highlight {
   color: var(--muted);
   font-size: 0.85em;
   white-space: nowrap;
+}
+/* A bug's Create or Comment, with 📎 beside it (Can #31855). */
+.bug-form-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }

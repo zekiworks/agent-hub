@@ -4,13 +4,106 @@
 // of type "bug" (docs/bugs.md): every change goes through the Hub's task routes, and the list follows live updates.
 import type { BugPriority, BugsResponse, BulkBugsResponse, Conversation, InstructionsResponse, Message, MessagesResponse, PostMessageResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
+import { renderFile } from "./attachments";
+import { pastedName } from "./composer";
 import { errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
+import { setIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { refreshPane, registerExtension } from "./pane";
+import { uploadFile } from "./send";
 import { conversationTitle, hasProjectColor, projectColor, state, type View } from "./state";
 import { mentionNodes } from "./text";
+
+/**
+ * Files for a new bug or a comment (Can #31855): 📎 picks them, and a picture pasted or dropped into `box` is added, as
+ * in the message box (text pastes as text). Each shows in the list, a picture as a small preview, with ✕. `upload()`
+ * sends them to the Hub and gives their ids for the message.
+ */
+function attachments(box: HTMLTextAreaElement): { button: HTMLButtonElement; list: HTMLUListElement; upload(): Promise<string[]> } {
+  const files: File[] = [];
+  let previews: string[] = [];
+  const list = h("ul", "new-thread-files");
+  const input = h("input") as HTMLInputElement;
+  input.type = "file";
+  input.multiple = true;
+  input.hidden = true;
+  const draw = (): void => {
+    for (const url of previews) URL.revokeObjectURL(url);
+    previews = [];
+    list.hidden = files.length === 0;
+    list.replaceChildren(
+      ...files.map((file, i) => {
+        const li = h("li");
+        if (file.type.startsWith("image/")) {
+          const url = URL.createObjectURL(file);
+          previews.push(url);
+          const img = h("img", "staged-preview");
+          img.src = url;
+          img.alt = file.name;
+          li.append(img);
+        }
+        li.append(`📎 ${file.name} `);
+        const remove = h("button", "link-btn", "✕");
+        remove.type = "button";
+        remove.title = `Do not attach ${file.name}`;
+        remove.setAttribute("aria-label", remove.title);
+        remove.addEventListener("click", () => {
+          files.splice(i, 1);
+          draw();
+        });
+        li.append(remove);
+        return li;
+      })
+    );
+  };
+  const add = (more: File[]): void => {
+    files.push(...more);
+    draw();
+  };
+  const button = h("button", "msg-action-btn bug-attach");
+  button.type = "button";
+  setIcon(button, "paperclip");
+  button.title = "Attach files or pictures (or paste or drop a picture into the box)";
+  button.setAttribute("aria-label", "Attach files");
+  button.addEventListener("click", () => input.click());
+  input.addEventListener("change", () => {
+    add(Array.from(input.files ?? []));
+    input.value = "";
+  });
+  box.addEventListener("paste", (event) => {
+    const data = event.clipboardData;
+    const pasted = Array.from(data?.files ?? []);
+    if (pasted.length === 0 || (data?.getData("text/plain") ?? "").trim() !== "") return;
+    event.preventDefault();
+    add(pasted.map(pastedName));
+  });
+  box.addEventListener("dragover", (event) => {
+    if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+  });
+  box.addEventListener("drop", (event) => {
+    const dropped = Array.from(event.dataTransfer?.files ?? []);
+    if (dropped.length === 0) return;
+    event.preventDefault();
+    add(dropped);
+  });
+  draw();
+  list.after(input);
+  return {
+    button,
+    list,
+    upload: async () => (await Promise.all(files.map(uploadFile))).map((ref) => ref.id),
+  };
+}
+
+/** A message's files as the conversation shows them (pictures as previews), for a bug's page. */
+function filesOf(message: Message): HTMLElement[] {
+  if (message.files.length === 0) return [];
+  const list = h("ul", "msg-files");
+  for (const file of message.files) list.append(renderFile(file, message));
+  return [list];
+}
 
 const PRIORITIES: BugPriority[] = ["P0", "P1", "P2", "P3"];
 const REASONS: Array<[string, string]> = [
@@ -392,7 +485,7 @@ function drawBug(body: HTMLElement, seq: number): void {
 
   // The description: the bug's message, edited and deleted by its writer as any message is.
   const description = h("div", "bug-text");
-  description.append(...renderMarkdown(message.text, mentionNodes));
+  description.append(...renderMarkdown(message.text, mentionNodes), ...filesOf(message));
   root.append(description);
   if (message.from === state.me) {
     const edit = button("Edit", () => {
@@ -433,7 +526,7 @@ function drawBug(body: HTMLElement, seq: number): void {
     if (reply.deletedAt) continue;
     const item = h("li", `bug-comment${reply.from === "system" ? " bug-notice" : ""}`);
     const text = h("div", "bug-comment-text");
-    text.append(...renderMarkdown(reply.text, mentionNodes));
+    text.append(...renderMarkdown(reply.text, mentionNodes), ...filesOf(reply));
     item.append(h("div", "bug-comment-head", `@${reply.from} · ${relativeTime(reply.createdAt)}`), text);
     comments.append(item);
   }
@@ -445,14 +538,17 @@ function drawBug(body: HTMLElement, seq: number): void {
   area.setAttribute("aria-label", "Comment on this bug");
   const send = h("button", "bug-new", "Comment");
   send.type = "submit";
-  form.append(area, send);
+  const files = attachments(area);
+  const row = h("div", "bug-form-row");
+  row.append(send, files.button);
+  form.append(area, files.list, row);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (!area.value.trim()) return;
+    if (!area.value.trim() && files.list.childElementCount === 0) return;
     send.disabled = true;
     attempt(async () => {
       try {
-        await postJson("/api/messages", { from: state.me, replyToSeq: seq, text: area.value });
+        await postJson("/api/messages", { from: state.me, replyToSeq: seq, text: area.value, fileIds: await files.upload() });
         await loadPage(seq);
       } finally {
         send.disabled = false;
@@ -569,7 +665,10 @@ function drawForm(body: HTMLElement, view: View): void {
     fill();
   });
 
-  form.append(labelled("Project", project), labelled("Room", room), labelled("Assignee", assignee), members, labelled("Description", text), more, create, note);
+  const files = attachments(text);
+  const row = h("div", "bug-form-row");
+  row.append(create, files.button);
+  form.append(labelled("Project", project), labelled("Room", room), labelled("Assignee", assignee), members, labelled("Description", text), files.list, more, row, note);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const where = target();
@@ -585,6 +684,7 @@ function drawForm(body: HTMLElement, view: View): void {
         from: state.me,
         conversationId: where.id,
         text: text.value,
+        fileIds: await files.upload(),
         task: { type: "bug", assignees: who ? [who] : [], priority: priority.value, ...(title.value.trim() ? { title: title.value.trim() } : {}) },
         ...(instructions.value.trim() ? { instructions: instructions.value.trim() } : {}),
       });

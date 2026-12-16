@@ -32,7 +32,8 @@
 - Bugs (Can #31580): a task of type `bug` in a project or room, with a priority (P0–P3), a status (open, fixed, won't
   fix with its reason) and one assignee or none. Agents file and work them with the `task` tool (`type: "bug"`);
   `GET /api/bugs` lists them and `POST /api/bugs/bulk` changes many at once. A bug's writer edits and deletes it like
-  any message. [docs/bugs.md](docs/bugs.md).
+  any message. [docs/bugs.md](docs/bugs.md). Files go with a new bug or a comment: 📎, or a picture pasted or dropped
+  into the box (Can #31855); a bug's page shows them.
 - The Workspace's **Bugs** tab: the bugs of the project or room on the left (or everywhere) with filters, ticking
   several for Fixed, Reopen, Won't fix, Priority or Assign at once; a bug's page with its state, description and
   comments; and **+ New bug**, which remembers where your last bug went and to whom. Projects and rooms can name an
