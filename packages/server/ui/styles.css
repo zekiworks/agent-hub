@@ -693,6 +693,22 @@ button:disabled {
   color: var(--text);
 }
 
+/* An extension's own SVG (--ext …,icon=icon.svg), drawn in the button's colour like the built-in icons, or the first
+   letter of its label when it named no icon the website has (pane.ts railIcon). */
+.ws-tool .rail-icon {
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  mask: center / contain no-repeat;
+  -webkit-mask: center / contain no-repeat;
+}
+
+.ws-tool .rail-letter {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 18px;
+}
+
 .ws-tool .icon-label {
   font-size: 11px;
   font-weight: 650;
@@ -1671,19 +1687,19 @@ button:disabled {
   white-space: nowrap;
 }
 
-/* The Inbox's count under ✉: yellow with open tasks, red with some unread. */
-.ws-tool.inbox-open .icon-label,
-.ws-tool.inbox-unread .icon-label {
+/* A rail button's count under its icon (the Inbox's): yellow while something is open, red while something is unread. */
+.ws-tool.badge-open .icon-label,
+.ws-tool.badge-unread .icon-label {
   padding: 1px 5px;
   border-radius: 999px;
   color: var(--text);
 }
 
-.ws-tool.inbox-open .icon-label {
+.ws-tool.badge-open .icon-label {
   background: rgb(227 165 71 / 0.45);
 }
 
-.ws-tool.inbox-unread .icon-label {
+.ws-tool.badge-unread .icon-label {
   background: rgb(239 68 68 / 0.6);
 }
 

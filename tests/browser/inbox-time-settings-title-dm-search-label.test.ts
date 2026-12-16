@@ -54,7 +54,7 @@ afterAll(async () => {
 browserTest("inbox card time stays on one line when the card head wraps_case257", async () => {
   const { page, context } = await openSite(hub, { human: "maya", phone: true, width: 390, height: 750 });
   try {
-    const inboxButton = page.getByTitle(/^Inbox/).first();
+    const inboxButton = page.getByRole("button", { name: /^Your inbox/ }).locator("visible=true").first();
     await inboxButton.waitFor({ state: "visible", timeout: 10_000 });
     await inboxButton.click();
     const card = page.getByRole("listitem").filter({ hasText: QUESTION }).first();

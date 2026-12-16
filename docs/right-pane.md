@@ -6,17 +6,21 @@ The Workspace is the right pane of the website. It holds **Live**, **Home**, **C
 ## How an extension plugs in
 
 `packages/server/ui/pane.ts`: an extension registers `{ id, order, scope?, title(), applies(view), render(body, view),
-shown?(visible) }`. The Workspace ("like a desktop") holds tabs, one per thing opened in it,
+shown?(visible), subject?(view), rail? }`. The Workspace ("like a desktop") holds tabs, one per thing opened in it,
 named by what and whose: "Live · @webapp", "Checklist · #launch", "Your inbox". The sigil says what kind of thing it is.
 
 - **Entity extensions** (`scope` "entity", the default: Live, Home, Checklist, File, Shared, an agent's own page)
   open from the conversation's Workspace menu (the purple Workspace tab at the right end of its header; on a phone ⋯ → Workspace), which lists only those whose `applies` is true for it, or
   from their own buttons (the 📌 opens Pinned or the Checklist). Choosing one opens only that one.
 - **Global extensions** (`scope` "global": your Inbox, Bookmarks, Search, GPUs) open from the rail at the right edge
-  (✉, ☆, 🔍, and Bugs, which follows the conversation on the left; Can #31860) or a top-bar launcher (GPUs). Their
+  (✉, ☆, 🔍, and Bugs, which follows the conversation on the left; Can #31860) or from Tools (a page's launcher). Their
   button is lit while their tab is shown, and the rail's lit icon joins the Workspace as its tab; pressed again, it
   gives back the tab shown before. The rail is there with the Workspace open or closed; on a phone it stands beside
   the list of conversations and the Workspace, not beside an open conversation.
+- **Rail buttons** (Can #31868): any extension declares its own with `rail: { icon, label(), title?(), badge?() }`.
+  `icon` is one of the website's icons by name (`icons.ts`) or the address of an SVG, drawn in the rail's colour;
+  `badge` is a small count under it, `open` (yellow) or `unread` (red), as the Inbox's. The rail shows each in `order`
+  while its `applies` holds, and redraws with the Workspace; an extension whose count changes calls `renderRail()`.
 
 The tab opened last and not pinned is the passing one (in italics), one for entities and one for global items: the
 next thing opened replaces it. An entity's passing tab follows the conversation on the left (Checklist · #launch
@@ -199,12 +203,14 @@ The Home tab is an extension, `packages/status-ext`:
 ## Pages the Hub serves
 
 A service with its own web page (a GPU dashboard, a progress board) shows in the Workspace. Configured with
-`agent-hub serve --ext NAME=URL[,launcher=LABEL]` (repeatable). Without a launcher the page is an entity extension that
-belongs to NAME: a tab of the project @@NAME and of the DM with agent NAME (e.g.
-`--ext webapp=http://127.0.0.1:8899`). With one it is global: a top-bar button LABEL opens it from any
-conversation, no agent needed (e.g. `--ext gpudash=http://127.0.0.1:3420,launcher=GPUs`). The Hub lists the names in
-`GET /api/state` (`extensions`, and `launchers`: name → label) and serves each page at `/ext/NAME/KEY/…`, forwarding
-to `URL/…`:
+`agent-hub serve --ext NAME=URL[,launcher=LABEL[,icon=ICON]]` (repeatable). Without a launcher the page is an entity
+extension that belongs to NAME: a tab of the project @@NAME and of the DM with agent NAME (e.g.
+`--ext webapp=http://127.0.0.1:8899`). With one it is global, opened from any conversation by the item LABEL in Tools,
+no agent needed (e.g. `--ext gpudash=http://127.0.0.1:3420,launcher=GPUs`). With `icon=` as well it gets a button in
+the rail instead (Can #31868): ICON is one of the website's icons by name (`icon=flag`) or the path of an SVG the page
+serves (`icon=icon.svg`, fetched as `/ext/NAME/KEY/icon.svg`), drawn in the rail's colour, so a single-colour icon with
+a transparent background. The Hub lists the names in `GET /api/state` (`extensions`; `launchers`: name → label;
+`railIcons`: name → icon) and serves each page at `/ext/NAME/KEY/…`, forwarding to `URL/…`:
 
 - Signed-in people only. A frame cannot send the session header, so the key rides in the path: the signed file key
   the website already holds. It is valid for a day, and only while its person has at least one signed-in session;
@@ -235,7 +241,7 @@ to `URL/…`:
 - The pane is about 360 to 700 px wide: the page should fit narrow widths; links to its full view use
   `target="_blank"`.
 
-A GPU dashboard can run as `--ext gpudash=http://127.0.0.1:3420,launcher=GPUs`, so GPUs open from the top bar. GPU
+A GPU dashboard can run as `--ext gpudash=http://127.0.0.1:3420,launcher=GPUs`, so GPUs open from Tools. GPU
 booking is gpudash's own page: its Book, Release, +2 h and private/shared buttons book through the Hub as the person
 viewing it ([gpu-booking-extension.md](gpu-booking-extension.md)); the website has no booking window of its own (Can
 #19372).

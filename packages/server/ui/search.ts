@@ -218,6 +218,7 @@ registerExtension({
   scope: "global",
   title: () => "Search",
   applies: () => !!state.me,
+  rail: { icon: "search", label: () => "Search", title: () => "Search rooms, people and messages" },
   render: (body) => {
     const root = h("div", "search pane-pad");
     input = h("input", "search-input");
@@ -285,14 +286,9 @@ function renderHereLabel(): void {
 }
 
 onWorkspaceChange(() => {
-  const on = tabShown("search");
-  dom.searchBtn.hidden = !state.me;
-  dom.searchBtn.classList.toggle("active", on);
-  dom.searchBtn.setAttribute("aria-pressed", on ? "true" : "false");
-  if (on) dom.searchReturn.hidden = true;
+  if (tabShown("search")) dom.searchReturn.hidden = true;
   renderHereLabel();
 });
-dom.searchBtn.addEventListener("click", () => toggleGlobal("search"));
 dom.searchReturn.addEventListener("click", () => toggleGlobal("search"));
 // 🔍 in the conversation's header (Ümit #14829, #14830): Search, set to this conversation, its threads included.
 dom.convSearchBtn.addEventListener("click", () => {

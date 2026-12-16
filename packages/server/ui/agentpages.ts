@@ -1,7 +1,7 @@
 // Web pages the bus serves (`serve --ext NAME=URL[,launcher=LABEL|,agents=LABEL]`) in the Workspace, each in a
 // sandboxed frame. Three kinds (Can, #10206; #10211; #14261): without an option a page belongs to NAME, a tab of the
 // project @@NAME and the DM with agent NAME (compactor's board); with a launcher it is a global item opened from
-// Tools (gpudash's dashboard as "GPUs"), no agent needed; with agents= a tab on every agent's page (the status
+// Tools (gpudash's dashboard as "GPUs"), or with icon= from the Workspace's rail (Can #31868), no agent needed; with agents= a tab on every agent's page (the status
 // extension's "Home"). The frame gets scripts but not the website's origin, so the page cannot read the session;
 // clipboard writes are allowed for click-to-copy.
 import { extensionUrl } from "./api";
@@ -9,6 +9,7 @@ import { setReplyTo, showError } from "./composer";
 import { dom, PHONE } from "./dom";
 import { h } from "./html";
 import { hooks } from "./hooks";
+import { isIconName } from "./icons";
 import { closePane, registerExtension, toggleGlobal } from "./pane";
 import { directAgentOf, state, type View } from "./state";
 import { fetchMessage } from "./text";
@@ -45,7 +46,8 @@ function pageAgent(view: View): string | undefined {
 export function registerAgentPages(
   names: readonly string[],
   launchers: Readonly<Record<string, string>>,
-  agentTabs: Readonly<Record<string, string>>
+  agentTabs: Readonly<Record<string, string>>,
+  railIcons: Readonly<Record<string, string>>
 ): void {
   for (const name of names) {
     if (registered.has(name)) continue;
@@ -53,13 +55,18 @@ export function registerAgentPages(
     const id = `ext-${name}`;
     const launcher = launchers[name];
     const agentTab = agentTabs[name];
+    // A launcher may declare an icon for the rail (Can #31868): one of the website's, or an SVG its page serves.
+    const railIcon = launcher ? railIcons[name] : undefined;
     let frame: HTMLIFrameElement | undefined;
     let frameAgent: string | undefined;
     registerExtension({
       id,
-      // An agent tab stands first, where the Home tab used to (Can #14261).
-      order: agentTab ? -1 : 30,
+      // An agent tab stands first, where the Home tab used to (Can #14261); a rail button after the Hub's own.
+      order: agentTab ? -1 : railIcon ? 50 : 30,
       ...(launcher ? { scope: "global" as const } : {}),
+      ...(launcher && railIcon
+        ? { rail: { icon: isIconName(railIcon) ? railIcon : `${extensionUrl(name)}${railIcon}`, label: () => launcher, title: () => `${launcher} in the Workspace` } }
+        : {}),
       title: () => launcher ?? agentTab ?? name,
       applies: (view) => (launcher ? !!state.me : agentTab ? pageAgent(view) !== undefined : belongsTo(view, name)),
       render: (body, view) => {
@@ -79,7 +86,7 @@ export function registerAgentPages(
         body.replaceChildren(frame);
       },
     });
-    if (!launcher) continue;
+    if (!launcher || railIcon) continue;
     // In Tools, ahead of its own items, not in the top bar beside the logo (Ümit #24402: Demos and GPUs had nothing
     // to do there).
     const open = () => toggleGlobal(id);

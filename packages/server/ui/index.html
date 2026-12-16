@@ -290,14 +290,10 @@
       </div>
       <div id="pane-body" class="pane-body"></div>
     </aside>
-    <!-- The Workspace's rail at the right edge (Can #31860, #31862): your inbox, bookmarks, search and bugs, there with
-         the Workspace open or closed. Each opens in a Workspace tab; the shown one's icon joins the Workspace as its
-         tab. Icons from icons.ts (Lucide; Can #11800, #11804). -->
-    <nav id="ws-rail" class="ws-rail" role="toolbar" aria-orientation="vertical" aria-label="Inbox, bookmarks, search and bugs">
-      <button id="inbox-btn" type="button" class="ws-tool" title="Inbox: tasks for you and tasks you assigned" aria-label="Your inbox" aria-pressed="false"><span data-icon="mail"></span></button>
-      <button id="bookmarks-btn" type="button" class="ws-tool" title="Your bookmarks (only you see them)" aria-label="Your bookmarks" aria-pressed="false" hidden><span data-icon="star"></span></button>
-      <button id="search-btn" type="button" class="ws-tool" title="Search rooms, people and messages" aria-label="Search" aria-pressed="false" hidden><span data-icon="search"></span></button>
-      <button id="bugs-btn" type="button" class="ws-tool" title="Bugs: of the project or room on the left, or everywhere" aria-label="Bugs" aria-pressed="false" hidden><span data-icon="bug"></span></button>
+    <!-- The Workspace's rail at the right edge (Can #31860, #31862), there with the Workspace open or closed: a button
+         for each extension that declares one (pane.ts RailButton, Can #31868; Inbox, Bookmarks, Search, Bugs, a page
+         served with --ext …,launcher=…,icon=…). The shown one's icon joins the Workspace as its tab. -->
+    <nav id="ws-rail" class="ws-rail" role="toolbar" aria-orientation="vertical" aria-label="Workspace rail">
     </nav>
   </div>
 

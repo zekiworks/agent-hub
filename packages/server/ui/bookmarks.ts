@@ -64,6 +64,7 @@ registerExtension({
   scope: "global",
   title: () => (state.bookmarks.length > 0 ? `Your bookmarks · ${state.bookmarks.length}` : "Your bookmarks"),
   applies: () => !!state.me,
+  rail: { icon: "star", label: () => "Your bookmarks", title: () => "Your bookmarks (only you see them)" },
   // Each bookmark as the room draws the message, with its buttons (Can #30205), under where it is and when it was
   // saved. One I can no longer read (I left the room) says so; Remove still works.
   render: (body) => {
@@ -113,13 +114,7 @@ registerExtension({
   },
 });
 
-// ☆ in the Workspace's rail (Can #11378, #31860) opens the list, lit while it shows.
 onWorkspaceChange(() => {
-  const on = tabShown("bookmarks");
-  dom.bookmarksBtn.hidden = !state.me;
-  dom.bookmarksBtn.classList.toggle("active", on);
-  dom.bookmarksBtn.setAttribute("aria-pressed", on ? "true" : "false");
-  if (on) dom.bookmarksReturn.hidden = true;
+  if (tabShown("bookmarks")) dom.bookmarksReturn.hidden = true;
 });
-dom.bookmarksBtn.addEventListener("click", () => toggleGlobal("bookmarks"));
 dom.bookmarksReturn.addEventListener("click", () => toggleGlobal("bookmarks"));

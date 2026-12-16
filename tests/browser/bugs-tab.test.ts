@@ -227,7 +227,7 @@ browserTest("the Workspace's toolbar opens Inbox, Bookmarks, Search and Bugs, ea
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
   try {
     await page.getByRole("button", { name: /^Your inbox/ }).locator("visible=true").first().click({ timeout: 10_000 });
-    const toolbar = page.getByRole("toolbar", { name: "Inbox, bookmarks, search and bugs" });
+    const toolbar = page.getByRole("toolbar", { name: "Workspace rail" });
     await toolbar.waitFor({ timeout: 10_000 });
     const topBar = page.locator("header");
     expect(await topBar.getByRole("button", { name: /^Your inbox|^Your bookmarks/ }).count()).toBe(0);

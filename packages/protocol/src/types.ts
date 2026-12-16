@@ -711,6 +711,9 @@ export interface StateResponse {
   /** Global ones among them (#10211): name → the label of their top-bar launcher (`--ext name=url,launcher=GPUs`).
    * The others are entity extensions: a tab of @@name and of agent name's DM. */
   launchers?: Record<string, string>;
+  /** Launchers with a button in the Workspace's rail instead of an item in Tools (`--ext name=url,launcher=GPUs,icon=…`;
+   * Can #31868): name → an icon of the website's by name, or the path of an SVG the page serves (`icon.svg`). */
+  railIcons?: Record<string, string>;
   /** Box extensions (`--ext name=url,box=complete`): name → role. The website's message box asks them, not the Workspace. */
   boxes?: Record<string, BoxRole>;
   /** Among the pages, those shown on every agent's page (`--ext name=url,agents=Home`; Can #14261): name → tab label.

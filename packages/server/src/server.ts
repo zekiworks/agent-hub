@@ -83,6 +83,8 @@ export interface BusServerOptions {
   extensions?: Record<string, string>;
   /** Which of them are global, opened by a top-bar launcher: name → its label (`--ext gpudash=…,launcher=GPUs`). */
   launchers?: Record<string, string>;
+  /** Launchers with a button in the website's rail: name → icon name or the page's own SVG path (`…,icon=icon.svg`). */
+  railIcons?: Record<string, string>;
   /**
    * Pages that may POST to their own /api/… as the person viewing it (`--ext demos=…,posts`; Can #24338): the Hub adds
    * X-Bus-Viewer and X-Bus-Signature, signed with `<dataDir>/<name>-extension.secret`.
@@ -327,6 +329,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         humans,
         ...(options.extensions && Object.keys(options.extensions).length > 0 ? { extensions: Object.keys(options.extensions) } : {}),
         ...(options.launchers && Object.keys(options.launchers).length > 0 ? { launchers: options.launchers } : {}),
+        ...(options.railIcons && Object.keys(options.railIcons).length > 0 ? { railIcons: options.railIcons } : {}),
         ...(options.agentTabs && Object.keys(options.agentTabs).length > 0 ? { agentTabs: options.agentTabs } : {}),
         ...(options.boxes && Object.keys(options.boxes).length > 0
           ? { boxes: Object.fromEntries(Object.entries(options.boxes).map(([name, box]) => [name, box.role])) }

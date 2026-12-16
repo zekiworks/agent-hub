@@ -7,6 +7,7 @@
 // is about the conversation on the left, both headers share one tint (#10122).
 import { dom, STACKED } from "./dom";
 import { h } from "./html";
+import { icon, isIconName } from "./icons";
 import { agents, conversationAddress, conversationTitle, directAgentOf, dmWith, hasProjectColor, participantDisplayName, projectColor, state, type View } from "./state";
 import { setPhoneList } from "./phones";
 import { navigate, viewHash } from "./routing";
@@ -36,6 +37,22 @@ export interface PaneExtension {
    * a group with it, or a draft to it. Two tabs about the same subject are the same tab (Can #13093, #13103).
    */
   subject?(view: View): string | undefined;
+  /** Its button in the Workspace's rail at the right edge, if it has one (Can #31868); shown while `applies` holds
+   * for the view on the left, lit while its tab shows, and pressed again it gives back the tab shown before. */
+  rail?: RailButton;
+}
+
+/** A button an extension declares for the Workspace's rail (Can #31860, #31868). */
+export interface RailButton {
+  /** An icon of icons.ts by name ("mail"), or the address of an SVG the extension serves, drawn in the rail's colour.
+   * Anything else shows the label's first letter. */
+  icon: string;
+  /** Its name, for screen readers and tests, with what it holds ("Your inbox, 2 open"). */
+  label(): string;
+  /** Its tooltip (default: the label). */
+  title?(): string;
+  /** A small count under the icon: yellow while something is open, red while something is unread. */
+  badge?(): { text: string; tone: "open" | "unread" } | undefined;
 }
 
 /** A Workspace tab: extension `ext`, about `view` (a pinned entity tab), the conversation on the left (the passing
@@ -130,6 +147,64 @@ function hostOf(key: string): HTMLElement {
 export function registerExtension(extension: PaneExtension): void {
   extensions.push(extension);
   extensions.sort((a, b) => a.order - b.order);
+  if (extension.rail) renderRail();
+}
+
+/** The rail's buttons, one per extension that declares one, kept so focus and a drawn icon survive a redraw. */
+const railButtons = new Map<string, { button: HTMLButtonElement; drawn: string }>();
+
+/** Draws the rail: each declared button in `order`, shown while its extension applies, lit while its tab shows. Its
+ * extension calls this again when what the button says changes (the Inbox's count). */
+export function renderRail(): void {
+  const shown: HTMLButtonElement[] = [];
+  for (const extension of extensions) {
+    const rail = extension.rail;
+    if (!rail) continue;
+    let entry = railButtons.get(extension.id);
+    if (!entry) {
+      const button = h("button", "ws-tool");
+      button.type = "button";
+      button.addEventListener("click", () => toggleGlobal(extension.id));
+      entry = { button, drawn: "" };
+      railButtons.set(extension.id, entry);
+    }
+    const { button } = entry;
+    const label = rail.label();
+    const badge = rail.badge?.();
+    const drawn = `${rail.icon}\n${label}\n${badge?.text ?? ""}`;
+    if (entry.drawn !== drawn) {
+      entry.drawn = drawn;
+      button.replaceChildren(railIcon(rail.icon, label), ...(badge ? [h("span", "icon-label", badge.text)] : []));
+    }
+    const on = tabShown(extension.id);
+    button.hidden = !extension.applies(state.view);
+    button.dataset.ext = extension.id;
+    button.setAttribute("aria-label", label);
+    button.title = rail.title?.() ?? label;
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+    button.classList.toggle("active", on);
+    button.classList.toggle("badge-open", badge?.tone === "open");
+    button.classList.toggle("badge-unread", badge?.tone === "unread");
+    shown.push(button);
+  }
+  if (shown.some((button, i) => dom.wsRail.children[i] !== button) || dom.wsRail.childElementCount !== shown.length) {
+    dom.wsRail.replaceChildren(...shown);
+  }
+}
+
+function railIcon(name: string, label: string): Element {
+  if (isIconName(name)) return icon(name);
+  if (/^(\/|https?:)/.test(name) || /\.svg(\?|$)/.test(name)) {
+    const served = h("span", "rail-icon");
+    const url = `url("${name.replace(/["\\]/g, encodeURIComponent)}")`;
+    served.style.setProperty("mask-image", url);
+    served.style.setProperty("-webkit-mask-image", url);
+    served.setAttribute("aria-hidden", "true");
+    return served;
+  }
+  const letter = h("span", "rail-letter", [...label][0]?.toUpperCase() ?? "?");
+  letter.setAttribute("aria-hidden", "true");
+  return letter;
 }
 
 /** The entity extensions `view` has (its "Workspace ▾" menu). */
@@ -357,6 +432,7 @@ export function renderPane(): void {
   dom.app.classList.toggle("ws-global", global);
   if (linked) dom.app.style.setProperty("--ws-tint", tintOf(view));
   renderOpenMenuButton(linked && extension ? extension.id : "");
+  renderRail();
   for (const listener of globalListeners) listener();
   if (!tab || !extension) {
     dom.paneTabs.replaceChildren();

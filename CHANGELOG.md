@@ -5,6 +5,9 @@
 - A rail at the right edge holds Inbox, Bookmarks, Search and Bugs (Can #31860, #31862), with the Workspace open or
   closed; the one shown joins the Workspace as its tab. ✉ and ☆ left the top bar, Inbox, Bookmarks and Search the top
   of the list, and Bugs the Workspace menu. On a phone the rail stands beside the list and the Workspace.
+- Extensions declare their own rail button (Can #31868): the website's with `rail: { icon, label, badge }`, a page the
+  Hub serves with `--ext NAME=URL,launcher=LABEL,icon=ICON`, ICON one of the website's icons or an SVG the page serves
+  (`icon=icon.svg`). Such a page opens from the rail instead of Tools.
 - A message longer than 1,546 characters shows its first 773, then "(more)"; opened, it ends with "(less)" (Can #29979,
   #29988). The message stays where it is on screen either way.
 - A page older than the website's script (a phone restoring a tab from before an update) reloads itself once instead

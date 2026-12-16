@@ -101,7 +101,9 @@ serve:
   --task-ext    Task extension service (packages/task-ext, normally http://127.0.0.1:7834)
   --ext         A web page shown in the website's Workspace (repeatable), served at /ext/NAME/ to signed-in people only.
                 NAME=URL: a tab of the project @@NAME and of agent NAME's DM (e.g. compactor=http://127.0.0.1:8899);
-                NAME=URL,launcher=LABEL: a global item opened from the top bar (e.g. gpudash=http://127.0.0.1:3420,launcher=GPUs);
+                NAME=URL,launcher=LABEL: a global item opened from Tools (e.g. gpudash=http://127.0.0.1:3420,launcher=GPUs);
+                ,icon=ICON with launcher=: its button in the Workspace's rail instead, ICON an icon of the website's
+                  (e.g. bug, search) or the path of an SVG the page serves (e.g. icon.svg), drawn in the rail's colour;
                 NAME=URL,agents=LABEL: a tab LABEL on every agent's page, URL?agent=ID (e.g. status=http://127.0.0.1:7833,agents=Home);
                 ,posts: the page may POST to its own /api/… as the person viewing it (signed, <data dir>/NAME-extension.secret);
                 ,notices=CONVERSATION: the service may post NAME> notices from @system into that conversation (its id);
@@ -237,11 +239,21 @@ function parseServeArgs(args: string[]): BusServerOptions {
             continue;
           }
           const [key = "", label = ""] = extra.split(/=(.*)/s);
-          if (!label) throw new Error(`--ext ${name}: "${extra}" is not an option here (launcher=Label, agents=Label, posts or notices=CONVERSATION)`);
+          if (!label) throw new Error(`--ext ${name}: "${extra}" is not an option here (launcher=Label, icon=ICON, agents=Label, posts or notices=CONVERSATION)`);
           if (key === "launcher") (options.launchers ??= {})[name] = label;
+          else if (key === "icon") {
+            // An icon of the website's (a name) or an SVG the page serves (a path under its URL; Can #31868).
+            if (!/^[a-z0-9][a-z0-9-]*$/.test(label) && !/^(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9_./-]*\.svg$/.test(label)) {
+              throw new Error(`--ext ${name}: icon= takes an icon name (bug) or the path of an SVG the page serves (icon.svg), got "${label}"`);
+            }
+            (options.railIcons ??= {})[name] = label;
+          }
           else if (key === "agents") (options.agentTabs ??= {})[name] = label;
           else if (key === "notices") (options.extensionNotices ??= {})[name] = label;
-          else throw new Error(`--ext ${name}: unknown option "${extra}" (launcher=, agents=, posts, notices= or box=)`);
+          else throw new Error(`--ext ${name}: unknown option "${extra}" (launcher=, icon=, agents=, posts, notices= or box=)`);
+        }
+        if (options.railIcons?.[name] !== undefined && options.launchers?.[name] === undefined) {
+          throw new Error(`--ext ${name}: icon= goes with launcher= (a rail button opens a global item)`);
         }
         break;
       }

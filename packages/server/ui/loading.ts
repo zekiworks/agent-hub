@@ -64,7 +64,7 @@ export async function loadState(): Promise<void> {
   state.tabs = res.tabs ?? [];
   state.boxes = res.boxes ?? {};
   state.commands = res.commands ?? [];
-  registerAgentPages(res.extensions ?? [], res.launchers ?? {}, res.agentTabs ?? {});
+  registerAgentPages(res.extensions ?? [], res.launchers ?? {}, res.agentTabs ?? {}, res.railIcons ?? {});
   noteUiVersion(res.uiVersion);
 }
 

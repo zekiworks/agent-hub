@@ -71,7 +71,7 @@ browserTest("account rows keep each label with its date when they wrap on a phon
 browserTest("an Inbox card never splits the conversation name at its hyphen_case258", async () => {
   const { page, context } = await openSite(hub, { human: "maya", phone: true, width: 390, height: 750 });
   try {
-    const inboxButton = page.getByTitle(/^Inbox/).first();
+    const inboxButton = page.getByRole("button", { name: /^Your inbox/ }).locator("visible=true").first();
     await inboxButton.waitFor({ state: "visible", timeout: 10_000 });
     await inboxButton.click();
     // The card's "in #webapp-codex" (the hyphen may be shown as a non-breaking one).

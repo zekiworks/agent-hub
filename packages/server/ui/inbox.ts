@@ -11,9 +11,9 @@ import { dom, PHONE } from "./dom";
 import { dateTime, errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
-import { icon, setIcon } from "./icons";
+import { icon } from "./icons";
 import { renderMarkdown } from "./markdown";
-import { closePane, onWorkspaceChange, refreshPane, registerExtension, tabShown, toggleGlobal } from "./pane";
+import { closePane, onWorkspaceChange, refreshPane, registerExtension, renderRail, tabShown, toggleGlobal } from "./pane";
 import { navigate, viewHash } from "./routing";
 import { conversationTitle, state } from "./state";
 import { fetchMessage, mentionNodes } from "./text";
@@ -48,7 +48,7 @@ export async function refreshInbox(): Promise<void> {
   } catch {
     return; // offline: the button keeps its last state; the next frame or reload tries again
   }
-  renderButton();
+  renderRail();
   refreshPane("inbox");
   if (visible) markShownRead();
 }
@@ -70,7 +70,7 @@ export async function refreshWaiting(): Promise<void> {
   } catch {
     return;
   }
-  renderButton();
+  renderRail();
   refreshPane("inbox");
 }
 
@@ -79,20 +79,15 @@ function openTotal(): number {
   return counts.open + state.ownTasks.filter((t) => t.doneAt === undefined).length + (waiting?.items.length ?? 0);
 }
 
-function renderButton(): void {
-  const btn = dom.inboxBtn;
-  const open = openTotal();
+/** ✉'s tooltip: what is open, unread and waiting. */
+function railTitle(): string {
   const answers = waiting?.items.length ?? 0;
-  setIcon(btn, "mail", open > 0 ? String(open) : "");
-  btn.setAttribute("aria-label", open > 0 ? `Your inbox, ${open} open` : "Your inbox");
-  btn.classList.toggle("inbox-open", open > 0 && counts.unread === 0);
-  btn.classList.toggle("inbox-unread", counts.unread > 0);
-  const tasks = open - answers;
+  const tasks = openTotal() - answers;
   const parts = [
     ...(tasks > 0 ? [`${tasks} open task${tasks === 1 ? "" : "s"}${counts.unread ? `, ${counts.unread} unread` : ""}`] : []),
     ...(answers > 0 ? [`${answers} waiting for your answer`] : []),
   ];
-  btn.title = parts.length === 0 ? "Your inbox: no open tasks" : `Your inbox: ${parts.join("; ")}`;
+  return parts.length === 0 ? "Your inbox: no open tasks" : `Your inbox: ${parts.join("; ")}`;
 }
 
 // ---- My own tasks (Can #12197): a message I took as a task for myself; only I see it, the message is untouched ----
@@ -106,7 +101,7 @@ export async function setOwnTask(seq: number, taskState: "open" | "done" | "none
 /** My list as the bus has it now (my answer, or another of my pages changed it). */
 export function ownTasksChanged(ownTasks: OwnTask[]): void {
   state.ownTasks = ownTasks;
-  renderButton();
+  renderRail();
   refreshPane("inbox");
   for (const button of document.querySelectorAll<HTMLButtonElement>(".msg-owntask-btn")) drawOwnTaskButton(button);
 }
@@ -223,7 +218,7 @@ async function dismissWaiting(seq: number, reason: "read" | "needed" | "not-need
         reason === "read" ? list.filter((item) => item.message.seq !== seq) : list.map((item) => (item.message.seq === seq ? { ...item, label: reason } : item));
       waiting = { ...waiting, items: update(waiting.items), candidates: update(waiting.candidates) };
     }
-    renderButton();
+    renderRail();
     refreshPane("inbox");
   } catch (error) {
     note.textContent = `Not saved: ${errorText(error)}`;
@@ -309,7 +304,7 @@ async function clearWaiting(button: HTMLButtonElement): Promise<void> {
   try {
     await postJson("/api/needs/dismiss", { from: state.me, seqs, reason: "read" });
     waiting = { ...waiting, items: [], candidates: [] };
-    renderButton();
+    renderRail();
     refreshPane("inbox");
   } catch (error) {
     button.disabled = false;
@@ -342,7 +337,7 @@ function markShownRead(): void {
     }
   }
   counts.unread = 0;
-  renderButton();
+  renderRail();
 }
 
 /**
@@ -474,6 +469,13 @@ registerExtension({
   scope: "global",
   title: () => (openTotal() > 0 ? `Your inbox · ${openTotal()} open` : "Your inbox"),
   applies: () => !!state.me,
+  // ✉ in the rail, with the count of what is open: yellow, red while some is unread.
+  rail: {
+    icon: "mail",
+    label: () => (openTotal() > 0 ? `Your inbox, ${openTotal()} open` : "Your inbox"),
+    title: railTitle,
+    badge: () => (openTotal() > 0 ? { text: String(openTotal()), tone: counts.unread > 0 ? "unread" : "open" } : undefined),
+  },
   render: (body) => {
     const root = h("div", "inbox pane-pad");
     // A task's #number opens its message: on phones, out of the inbox and with the way back.
@@ -525,12 +527,8 @@ registerExtension({
   },
 });
 
-dom.inboxBtn.addEventListener("click", () => toggleGlobal("inbox"));
-// ✉ and the row are lit while the Workspace shows your inbox; showing it again ends the phone's way back.
+// Showing your inbox again ends the phone's way back.
 onWorkspaceChange(() => {
-  const on = tabShown("inbox");
-  dom.inboxBtn.classList.toggle("active", on);
-  dom.inboxBtn.setAttribute("aria-pressed", on ? "true" : "false");
-  if (on) dom.inboxReturn.hidden = true;
+  if (tabShown("inbox")) dom.inboxReturn.hidden = true;
 });
 dom.inboxReturn.addEventListener("click", () => toggleGlobal("inbox"));

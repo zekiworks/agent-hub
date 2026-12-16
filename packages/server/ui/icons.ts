@@ -53,6 +53,11 @@ const ICONS = {
 export type IconName = keyof typeof ICONS;
 
 /** An icon as an inline SVG, hidden from screen readers (the button around it has the name). `filled`: a set state. */
+/** Whether `name` is one of the icons above (an extension's rail button may name one; pane.ts). */
+export function isIconName(name: string): name is IconName {
+  return Object.hasOwn(ICONS, name);
+}
+
 export function icon(name: IconName, filled = false): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("class", `icon icon-${name}${filled ? " icon-filled" : ""}`);
