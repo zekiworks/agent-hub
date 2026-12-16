@@ -319,11 +319,11 @@ document.addEventListener("keydown", (event) => {
 });
 
 /** ⋯ on a project, room or group in the sidebar (Can, 15 Nov): Pin/Unpin, and for its members Rename (projects and
- * rooms; Ümit #10496) and Archive. */
-function entryMenuButton(conv: Conversation): HTMLButtonElement {
+ * rooms; Ümit #10496) and Archive; on an agent (its DM with me, `name` its name), Pin/Unpin only (Can #32310). */
+function entryMenuButton(conv: Conversation, name = conversationTitle(conv)): HTMLButtonElement {
   const btn = h("button", "entry-btn", "⋯");
   btn.type = "button";
-  btn.title = conv.kind === "project" ? `Pin, rename or archive ${conversationTitle(conv)}` : `Pin or archive ${conversationTitle(conv)}`;
+  btn.title = conv.kind === "dm" ? `Pin ${name} as a tab` : conv.kind === "project" ? `Pin, rename or archive ${name}` : `Pin or archive ${name}`;
   btn.setAttribute("aria-label", btn.title);
   btn.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -358,7 +358,8 @@ function entryMenuButton(conv: Conversation): HTMLButtonElement {
       const what = conv.room ? "room" : "project";
       item(member ? `Rename ${what}…` : `Rename ${what} (members only)`, () => renameIn(menu, conv), member ? undefined : `Only members of ${conversationTitle(conv)} rename it`);
     }
-    if (member) {
+    // Only projects, rooms and groups are archived (a DM is not).
+    if (member && conv.kind !== "dm") {
       item(conv.archived ? "Bring back (unarchive)" : "Archive", () => {
         closeEntryMenu();
         void setArchived(conv, !conv.archived);
@@ -631,7 +632,13 @@ function renderAgentList(): void {
     retiredRow.push(row);
   }
   const empty = list.length === 0 ? [h("li", "side-empty", agents(true).length === 0 ? "No agents have joined yet." : "No agents online.")] : [];
-  const rows: HTMLElement[] = [...list, ...shownRetired].map((agent) => {
+  // Pinned ones first, as pinned rooms (Can #32310): an agent is pinned through my DM with it, which is also its tab.
+  const pinnedAgent = (id: string): boolean => {
+    const dm = dmWith(id);
+    return !!dm && pinnedByMe(dm);
+  };
+  const ordered = [...list.filter((a) => pinnedAgent(a.id)), ...list.filter((a) => !pinnedAgent(a.id))];
+  const rows: HTMLElement[] = [...ordered, ...shownRetired].map((agent) => {
     const li = h("li", "agent-row");
     const button = h("button", "side-item agent-item");
     button.type = "button";
@@ -652,6 +659,7 @@ function renderAgentList(): void {
       err.title = agent.connectionError;
       name.append(" ", err);
     }
+    if (pinnedAgent(agent.id)) name.prepend(icon("pin", true));
     text.append(name);
     const detail = agentDetail(agent, showHost);
     if (detail) text.append(h("span", "side-item-detail", detail));
@@ -683,6 +691,8 @@ function renderAgentList(): void {
     filter.append(funnelIcon());
     filter.addEventListener("click", () => toggleFilter(agent.id));
     li.append(button, filter);
+    // Pin as tab, as on a room (Can #32310); an agent I have never written to has no DM to pin yet.
+    if (dm) li.append(entryMenuButton(dm, displayName));
     return li;
   });
   rows.splice(list.length, 0, ...empty, ...retiredRow);

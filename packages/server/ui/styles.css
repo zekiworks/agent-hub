@@ -7982,3 +7982,13 @@ mark.msg-highlight {
 .bug-form .bug-note:empty {
   display: none;
 }
+
+/* An agent's ⋯ (Can #32310: pin it as a room is pinned): in the row after its filter, not over it. */
+.agent-row .entry-btn {
+  position: static;
+  transform: none;
+  flex: none;
+}
+.side-list li.agent-row:has(.entry-btn) > .side-item {
+  padding-right: 8px;
+}
