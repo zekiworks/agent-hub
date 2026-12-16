@@ -31,6 +31,7 @@ import {
   state,
   participantDisplayName,
   UNREAD_ONLY_KEY,
+  MINIMAL_KEY,
   listedMembers,
   SHOW_RETIRED_KEY,
 } from "./state";
@@ -89,6 +90,7 @@ export function renderSidebar(): void {
   renderBackBadge();
   renderTabs();
   renderUnreadToggle();
+  renderMinimalToggle();
   renderOfflineToggle();
   renderConversationList();
   renderPeopleList();
@@ -138,20 +140,42 @@ dom.browseBtn.addEventListener("click", () => {
   renderSidebar();
 });
 
+/**
+ * Only unread as a closed envelope (Can #31850). On, it still says in words what it hides (Ümit #19155: rooms with
+ * nothing unread vanished unnoticed).
+ */
 function renderUnreadToggle(): void {
   dom.unreadBtn.classList.toggle("on", state.unreadOnly);
   dom.unreadBtn.setAttribute("aria-pressed", String(state.unreadOnly));
-  // Saying what it does to the whole list while on (Ümit #19155: rooms with nothing unread vanished unnoticed).
-  dom.unreadBtn.textContent = state.unreadOnly ? "Only unread is on: rooms, projects and groups with nothing new are hidden · Show all" : "Only unread";
+  setIcon(dom.unreadBtn, "mail", state.unreadOnly ? "Only unread is on: rooms, projects and groups with nothing new are hidden · Show all" : undefined);
+  dom.unreadBtn.setAttribute("aria-label", "Only unread");
   dom.unreadBtn.title = state.unreadOnly
     ? "Showing only conversations with unread messages — click to show all"
-    : "Show only conversations with unread messages";
+    : "Only unread: show only conversations with unread messages";
 }
 
 dom.unreadBtn.addEventListener("click", () => {
   state.unreadOnly = !state.unreadOnly;
   localStorage.setItem(UNREAD_ONLY_KEY, state.unreadOnly ? "1" : "0");
   renderSidebar();
+});
+
+/** Minimal (Can #31850): every entry its name only, without the second line (folder and host, members, time). */
+function renderMinimalToggle(): void {
+  dom.minimalBtn.classList.toggle("on", state.minimal);
+  dom.minimalBtn.setAttribute("aria-pressed", String(state.minimal));
+  setIcon(dom.minimalBtn, "leaf");
+  dom.minimalBtn.setAttribute("aria-label", "Minimal");
+  dom.minimalBtn.title = state.minimal
+    ? "Minimal: names only — click to show folders, hosts, members and times again"
+    : "Minimal: names only, without folders, hosts, members and times";
+  document.querySelector(".sidebar")?.classList.toggle("side-minimal", state.minimal);
+}
+
+dom.minimalBtn.addEventListener("click", () => {
+  state.minimal = !state.minimal;
+  localStorage.setItem(MINIMAL_KEY, state.minimal ? "1" : "0");
+  renderMinimalToggle();
 });
 
 function toggleFilter(agentId: string): void {

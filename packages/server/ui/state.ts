@@ -3,6 +3,8 @@ import { ALL_CONVERSATION_ID, SYSTEM_AGENT_ID, SYSTEM_SOURCE_AGENT_IDS, type Boo
 import { nameList, sortedUnique } from "./format";
 
 export const UNREAD_ONLY_KEY = "agent-bus.unreadOnly";
+/** The sidebar's entries without their second lines (folders, hosts, members, times; Can #31850). */
+export const MINIMAL_KEY = "agent-bus.minimalSidebar";
 const SYSTEM_SOURCES = new Set<string>(SYSTEM_SOURCE_AGENT_IDS);
 /** Show offline agents and the conversations with them (off by default, to keep the list to who is working now). */
 export const INCLUDE_OFFLINE_KEY = "agent-bus.includeOffline";
@@ -73,6 +75,8 @@ export const state = {
   filter: new Set<string>(),
   /** Show only conversations with unread messages (the open one stays). Remembered in this browser. */
   unreadOnly: localStorage.getItem(UNREAD_ONLY_KEY) === "1",
+  /** Names only in the sidebar (Can #31850). Remembered in this browser. */
+  minimal: localStorage.getItem(MINIMAL_KEY) === "1",
   includeOffline: localStorage.getItem(INCLUDE_OFFLINE_KEY) === "1",
   /** "Other projects" is open. */
   browsing: false,

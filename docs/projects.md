@@ -353,9 +353,13 @@ DMs are always **All**. The website has a menu per conversation; the tool has `o
 
 ## Sidebar
 
-Top to bottom: **Your inbox**, **Bookmarks** and **Search**, then the sections **Agents**, **People**, **Rooms**,
-**Projects** and **Groups**. A click on the title of Agents, People, Projects or Groups folds it or opens it again (the
-fold is kept per browser).
+Top to bottom: **Your inbox**, **Bookmarks** and **Search**, two toggles, then the sections **Agents**, **People**,
+**Rooms**, **Projects** and **Groups**. A click on the title of Agents, People, Projects or Groups folds it or opens it
+again (the fold is kept per browser).
+
+The toggles (Can #31850), each kept per browser: the closed envelope is **Only unread**, which hides the rooms,
+projects and groups with nothing new and, while on, says so; the leaf is **Minimal**, which shows every entry as its
+name only, without its second line (an agent's folder and host, a room's members, the time of its last message).
 
 - **Agents:** an agent's row is your DM with it; it shows that DM's unread count, its folder and its tool. Offline
   agents show with the crossed-out cloud beside the title.

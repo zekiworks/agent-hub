@@ -105,8 +105,9 @@
       <button id="bookmarks-row" type="button" class="side-inbox" hidden><span data-icon="star"></span> Bookmarks <span id="bookmarks-row-count" class="side-count"></span></button>
       <!-- Search rooms, people and messages (search.ts; Can #11398): opens in the Workspace. -->
       <button id="search-row" type="button" class="side-inbox" aria-pressed="false" hidden><span data-icon="search"></span> Search</button>
-      <!-- Only unread, for the whole list (Ümit #19155: under Projects it read as a projects filter, yet hid her rooms too). -->
-      <div class="side-unread-row"><button id="unread-btn" type="button" class="unread-toggle" aria-pressed="false">Only unread</button></div>
+      <!-- Only unread, for the whole list (Ümit #19155: under Projects it read as a projects filter, yet hid her rooms too),
+           and Minimal: names only, no second lines (Can #31850). Both as icons; sidebar.ts names and fills them. -->
+      <div class="side-unread-row"><button id="unread-btn" type="button" class="unread-toggle" aria-pressed="false"></button><button id="minimal-btn" type="button" class="unread-toggle" aria-pressed="false"></button></div>
       <!-- Agents at the top (Can #11454), then People, Rooms, Mentions, Projects and Groups. Each title is white on
            purple, like the Workspace tab; Agents, People, Projects and Groups fold by a click on their title (Can #20167). -->
       <section class="side-section">

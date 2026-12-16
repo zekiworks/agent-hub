@@ -2253,12 +2253,32 @@ button:disabled {
 /* "Only unread" at the top of the sidebar, for the whole list (Ümit #19155); on, it says so in full and wraps. */
 .side-unread-row {
   padding: 4px 14px 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px;
 }
 
 .side-unread-row .unread-toggle {
   max-width: 100%;
   text-align: left;
   white-space: normal;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+}
+
+.side-unread-row .unread-toggle .icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+/* Minimal (Can #31850): every entry its name only; the second line (folder and host, members, time) goes. */
+.sidebar.side-minimal .side-item-detail,
+.sidebar.side-minimal .side-item-second {
+  display: none;
 }
 
 .side-list {

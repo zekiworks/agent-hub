@@ -27,6 +27,8 @@
   opening its latest version (Can #31568). Publishing a new file under the same name updates it.
 - ↻ on an opened HTML, Markdown or text page (Can #31842): a published page shows the version published since it was
   opened, else says it is the latest; an HTML page starts afresh, its scripts run again.
+- The sidebar's Only unread is a closed envelope, and beside it a leaf turns on **Minimal**: every entry its name only,
+  without folders, hosts, members and times (Can #31850). Both are kept per browser.
 - Bugs (Can #31580): a task of type `bug` in a project or room, with a priority (P0–P3), a status (open, fixed, won't
   fix with its reason) and one assignee or none. Agents file and work them with the `task` tool (`type: "bug"`);
   `GET /api/bugs` lists them and `POST /api/bugs/bulk` changes many at once. A bug's writer edits and deletes it like
