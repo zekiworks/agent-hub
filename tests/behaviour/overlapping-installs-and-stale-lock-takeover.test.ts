@@ -123,7 +123,8 @@ async function killedAtRenameOnto(home: string, file: string, args: string[]): P
   const target = join(dry, relative(home, file));
   const seen = new Map<string, number>();
   let index: number | undefined;
-  for (const [, tid, to] of readFileSync(log, "utf8").matchAll(/^(\d+) rename\("[^"]*", "([^"]*)"/gm)) {
+  // Older strace (6.8, Ubuntu 24.04 and GitHub's runners) pads the pid with spaces; newer prints one (Can #31854).
+  for (const [, tid, to] of readFileSync(log, "utf8").matchAll(/^(\d+)\s+rename\("[^"]*", "([^"]*)"/gm)) {
     seen.set(tid!, (seen.get(tid!) ?? 0) + 1);
     if (to === target) {
       index = seen.get(tid!);
