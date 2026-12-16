@@ -434,14 +434,20 @@ browserTest("the bug list reads like Threads…: one search that follows the typ
     (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: web, text, task: { type: "bug", priority: "P0" } })).message.seq;
   await filed("List test: the close button is missing on banners");
   const closed = await filed("List test: the banner flickers when it appears");
+  // Open and not about banners: one row is left only once the list has followed the typing.
+  await filed("Export to CSV is slow");
   await post(hub, `/api/tasks/${closed}/fixed`, "carol", { from: "carol" });
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
   try {
     await openBugs(page);
     // Typed, not submitted: the list follows (Ümit #32254: find an earlier bug without knowing its title).
-    await page.getByLabel("Search the bugs: their titles and descriptions").pressSequentially("banners");
+    const search = page.getByLabel("Search the bugs: their titles and descriptions");
+    await search.evaluate((box) => ((box as HTMLElement).dataset.kept = "1"));
+    await search.pressSequentially("banners");
     const rows = page.locator(".bug-list .bug-title");
     await page.waitForFunction(() => document.querySelectorAll(".bug-list .bug-title").length === 1, undefined, { timeout: 10_000 });
+    // The box typed in is the same one, still focused: drawing it anew closed an iPhone's keyboard (Ümit #32434).
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.kept)).toBe("1");
     expect(await rows.allTextContents()).toEqual(["List test: the close button is missing on banners"]);
     // The grey line says what the priority means.
     expect(await page.locator(".bug-list .threads-meta").first().textContent()).toContain("P0 Urgent · Open");

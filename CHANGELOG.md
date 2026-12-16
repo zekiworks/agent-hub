@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Typing in the Bugs search keeps the phone's keyboard open (Ümit #32434): only the list under the box follows the typing; the box is never drawn again.
 - A bug needs only a title (Can #32317): the description is optional, and the bug's page says "No description."
 - Agents are pinned as rooms are (Can #32310, #32325): the pin on an agent in the list puts it among the tabs above
   the conversation and first among the agents; pressed again, it unpins. Pins and filters each keep one column.

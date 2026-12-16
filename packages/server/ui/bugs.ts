@@ -337,13 +337,14 @@ function toolbar(view: View, place: PanePlace): HTMLElement {
   search.value = filters.q;
   const label = h("label", "threads-filter-label", "Search the bugs: their titles and descriptions");
   label.append(search);
-  // As Threads…: the list follows the typing, a moment after it stops; the box keeps its place and focus.
+  // As Threads…: the list follows the typing, a moment after it stops. Only the list under it is drawn again
+  // (drawList), never the box: replacing the box being typed in closed an iPhone's keyboard and opened it again at
+  // every pause (Ümit #32434).
   let timer: ReturnType<typeof setTimeout> | undefined;
   search.addEventListener("input", () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
       filters.q = search.value;
-      focusSearch = true;
       reload();
     }, 250);
   });
@@ -390,17 +391,13 @@ function toolbar(view: View, place: PanePlace): HTMLElement {
   );
   more.append(h("summary", undefined, "More filters"), moreRow);
   bar.append(head, label, checks, more);
-  if (focusSearch) {
-    focusSearch = false;
-    requestAnimationFrame(() => {
-      search.focus();
-      search.setSelectionRange(search.value.length, search.value.length);
-    });
-  }
   return bar;
 }
-/** The search box had the typing when the list was drawn again: it gets it back. */
-let focusSearch = false;
+/**
+ * Each place's list head as last drawn, and for which filters (all but the search text) and view: drawn again only
+ * when those change, so the search box keeps its focus and its keyboard while the list under it follows the typing.
+ */
+const listHeads = new Map<PanePlace, { root: HTMLElement; results: HTMLElement; key: string }>();
 
 function bulkBar(messages: Message[]): HTMLElement | undefined {
   const seqs = messages.filter((message) => selected.has(message.seq)).map((message) => message.seq);
@@ -483,15 +480,25 @@ function row(message: Message, index: number, messages: Message[], place: PanePl
 function drawList(body: HTMLElement, view: View, place: PanePlace): void {
   const query = queryFor(view);
   if (list?.query !== query && loading !== query) void load(query);
-  const root = h("div", "bugs pane-pad");
-  root.append(toolbar(view, place));
+  const key = JSON.stringify([view, filters.status, filters.priority, filters.assignee, filters.everywhere]);
+  let shown = listHeads.get(place);
+  if (!shown || shown.key !== key || body.firstElementChild !== shown.root) {
+    const fresh = h("div", "bugs pane-pad");
+    const results = h("div", "bug-results");
+    fresh.append(toolbar(view, place), results);
+    body.replaceChildren(fresh);
+    shown = { root: fresh, results, key };
+    listHeads.set(place, shown);
+  }
+  const root = shown.results;
   const messages = list?.query === query || (list && loading === query) ? list.data.messages : [];
   for (const seq of [...selected]) if (!messages.some((message) => message.seq === seq)) selected.delete(seq);
+  const parts: HTMLElement[] = [];
   const bulk = bulkBar(messages);
-  if (bulk) root.append(bulk);
-  if (listError) root.append(h("p", "bug-note", `The bugs could not be loaded: ${listError}`));
-  else if (!list) root.append(h("p", "bug-note", "Loading…"));
-  else if (messages.length === 0) root.append(h("p", "bug-note", "No bugs here."));
+  if (bulk) parts.push(bulk);
+  if (listError) parts.push(h("p", "bug-note", `The bugs could not be loaded: ${listError}`));
+  else if (!list) parts.push(h("p", "bug-note", "Loading…"));
+  else if (messages.length === 0) parts.push(h("p", "bug-note", "No bugs here."));
   else {
     const all = h("input", "bug-pick") as HTMLInputElement;
     all.type = "checkbox";
@@ -508,9 +515,9 @@ function drawList(body: HTMLElement, view: View, place: PanePlace): void {
     head.append(all, document.createTextNode(` ${messages.length} bug${messages.length === 1 ? "" : "s"}`));
     const ul = h("ul", "bug-list");
     messages.forEach((message, index) => ul.append(row(message, index, messages, place)));
-    root.append(head, ul);
+    parts.push(head, ul);
   }
-  body.replaceChildren(root);
+  root.replaceChildren(...parts);
 }
 
 // ---- One bug ----
