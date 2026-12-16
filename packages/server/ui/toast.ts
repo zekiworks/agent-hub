@@ -62,7 +62,9 @@ function place(position: Position | undefined): void {
   const height = vv?.height ?? innerHeight;
   const bottom = top + height;
   const left = vv?.offsetLeft ?? 0;
-  const right = left + (vv?.width ?? innerWidth);
+  // Left of the Workspace's rail when it shows (Can #31860): its buttons stay reachable under the banners.
+  const rail = dom.wsRail.getBoundingClientRect();
+  const right = Math.min(left + (vv?.width ?? innerWidth), rail.width > 0 ? rail.left : Infinity);
   const composerTop = dom.composer.getBoundingClientRect().top || bottom;
   // If the keyboard leaves almost no room above the composer, at least the 44 px close control can still fit.
   const limit = Math.max(Math.min(bottom, top + 60), Math.min(bottom, composerTop));
