@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The Bugs list reads like Threads… (Ümit #32254): one search over titles and descriptions as you type, "Open only",
+  the other filters folded under More filters, and rows of the title over a grey line.
 - The bug form (Ümit #32186, #32189, #32191): the assignee picked from the members by @name; a two-line title box to
   type, dictate or have written from the description (↻), its errors right under it; 🎤 in the description too;
   priorities that say what they mean (P0 Urgent … P3 Low); fields as in New room, 16 px so an iPhone no longer zooms

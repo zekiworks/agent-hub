@@ -307,13 +307,64 @@ function wontFixForm(onApply: (fields: { reason: string; duplicate_of?: number }
 
 // ---- The list ----
 
+/**
+ * The list's head, as Threads… has it (Ümit #32254): the heading with + New bug, one search over titles and
+ * descriptions, "Open only" (and "Everywhere" with a project or room on the left), the rest folded under More filters.
+ */
 function toolbar(view: View, place: PanePlace): HTMLElement {
   const bar = h("div", "bug-toolbar");
+  const reload = (): void => refreshPane("bugs");
+  const project = projectOf(view);
+  const head = h("div", "group-head");
+  const heading = h("h2", "", "Bugs ");
+  if (project && !filters.everywhere) heading.append(h("span", "threads-room", conversationTitle(project)));
   const add = button("+ New bug", () => show({ kind: "new" }, place), "bug-new");
   add.title = "File a bug in a project or room";
-  bar.append(add);
-  const reload = (): void => refreshPane("bugs");
-  bar.append(
+  head.append(heading, add);
+  const search = h("input", "threads-filter") as HTMLInputElement;
+  search.type = "search";
+  search.autocomplete = "off";
+  search.value = filters.q;
+  const label = h("label", "threads-filter-label", "Search the bugs: their titles and descriptions");
+  label.append(search);
+  // As Threads…: the list follows the typing, a moment after it stops; the box keeps its place and focus.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  search.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      filters.q = search.value;
+      focusSearch = true;
+      reload();
+    }, 250);
+  });
+  const check = (text: string, checked: boolean, onChange: (on: boolean) => void): HTMLLabelElement => {
+    const box = h("input") as HTMLInputElement;
+    box.type = "checkbox";
+    box.checked = checked;
+    box.addEventListener("change", () => onChange(box.checked));
+    const l = h("label", "settings-check bug-check");
+    l.append(box, ` ${text}`);
+    return l;
+  };
+  const checks = h("div", "bug-checks");
+  checks.append(
+    check("Open only", filters.status === "open", (on) => {
+      filters.status = on ? "open" : "all";
+      reload();
+    })
+  );
+  if (project) {
+    checks.append(
+      check(`Everywhere, not only ${conversationTitle(project)}`, filters.everywhere, (on) => {
+        filters.everywhere = on;
+        reload();
+      })
+    );
+  }
+  const more = h("details", "bug-more");
+  more.open = filters.status !== "open" && filters.status !== "all" ? true : !!(filters.priority || filters.assignee);
+  const moreRow = h("div", "bug-toolbar");
+  moreRow.append(
     select("Status", [["open", "Open"], ["fixed", "Fixed"], ["wontfix", "Won't fix"], ["closed", "Closed"], ["all", "All"]], filters.status, (v) => {
       filters.status = v;
       reload();
@@ -322,32 +373,24 @@ function toolbar(view: View, place: PanePlace): HTMLElement {
       filters.priority = v;
       reload();
     }),
-    select("Assignee", [["", "Anyone"], ["me", "Assigned to me"], ["none", "Unassigned"]], filters.assignee, (v) => {
+    select("Assigned to", [["", "Anyone"], ["me", "Assigned to me"], ["none", "Unassigned"]], filters.assignee, (v) => {
       filters.assignee = v;
       reload();
     })
   );
-  const project = projectOf(view);
-  if (project) {
-    bar.append(
-      select("Which bugs", [["here", `In ${conversationTitle(project)}`], ["everywhere", "Everywhere"]], filters.everywhere ? "everywhere" : "here", (v) => {
-        filters.everywhere = v === "everywhere";
-        reload();
-      })
-    );
+  more.append(h("summary", undefined, "More filters"), moreRow);
+  bar.append(head, label, checks, more);
+  if (focusSearch) {
+    focusSearch = false;
+    requestAnimationFrame(() => {
+      search.focus();
+      search.setSelectionRange(search.value.length, search.value.length);
+    });
   }
-  const search = h("input", "bug-search") as HTMLInputElement;
-  search.type = "search";
-  search.placeholder = "Search titles and text";
-  search.value = filters.q;
-  search.setAttribute("aria-label", "Search bugs");
-  search.addEventListener("change", () => {
-    filters.q = search.value;
-    reload();
-  });
-  bar.append(search);
   return bar;
 }
+/** The search box had the typing when the list was drawn again: it gets it back. */
+let focusSearch = false;
 
 function bulkBar(messages: Message[]): HTMLElement | undefined {
   const seqs = messages.filter((message) => selected.has(message.seq)).map((message) => message.seq);
@@ -408,17 +451,20 @@ function row(message: Message, index: number, messages: Message[], place: PanePl
     lastClicked = message.seq;
     refreshPane("bugs");
   });
-  const open = h("button", "bug-open");
+  // A row of Threads…: the title over a grey line with the rest (Ümit #32254).
+  const open = h("button", "threads-item bug-open");
   open.type = "button";
-  open.append(
-    h("span", "bug-num", `#${message.seq}`),
-    h("span", "bug-title", titleOf(message)),
-    h("span", `bug-pri bug-${bug.priority.toLowerCase()}`, bug.priority),
+  const who = message.task!.assignees[0] ? `@${message.task!.assignees[0].id}` : "unassigned";
+  const where = conversation ? conversationTitle(conversation) : "";
+  const meta = h("span", "threads-meta");
+  meta.append(
+    `#${message.seq} · `,
+    h("span", `bug-pri bug-${bug.priority.toLowerCase()}`, `${bug.priority} ${PRIORITY_MEANING[bug.priority]}`),
+    ` · `,
     h("span", "bug-status", statusText(message)),
-    h("span", "bug-who", message.task!.assignees[0] ? `@${message.task!.assignees[0].id}` : "unassigned"),
-    h("span", "bug-where", conversation ? conversationTitle(conversation) : ""),
-    h("span", "bug-when", relativeTime(message.createdAt))
+    ` · ${who}${where ? ` · ${where}` : ""} · ${relativeTime(message.createdAt)}`
   );
+  open.append(h("span", "threads-title bug-title", titleOf(message)), meta);
   open.addEventListener("click", () => show({ kind: "bug", seq: message.seq }, place));
   item.append(box, open);
   return item;

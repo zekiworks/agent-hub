@@ -426,3 +426,32 @@ test("a model's title comes back without the list mark, bold or \"Title:\" small
   });
   expect(((await res.json()) as { title: string }).title).toBe("Banner has no close button");
 });
+
+browserTest("the bug list reads like Threads…: one search that follows the typing, Open only, and rows of title over a grey line", async () => {
+  const filed = async (text: string) =>
+    (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: web, text, task: { type: "bug", priority: "P0" } })).message.seq;
+  await filed("List test: the close button is missing on banners");
+  const closed = await filed("List test: the banner flickers when it appears");
+  await post(hub, `/api/tasks/${closed}/fixed`, "carol", { from: "carol" });
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
+  try {
+    await openBugs(page);
+    // Typed, not submitted: the list follows (Ümit #32254: find an earlier bug without knowing its title).
+    await page.getByLabel("Search the bugs: their titles and descriptions").pressSequentially("banners");
+    const rows = page.locator(".bug-list .bug-title");
+    await page.waitForFunction(() => document.querySelectorAll(".bug-list .bug-title").length === 1, undefined, { timeout: 10_000 });
+    expect(await rows.allTextContents()).toEqual(["List test: the close button is missing on banners"]);
+    // The grey line says what the priority means.
+    expect(await page.locator(".bug-list .threads-meta").first().textContent()).toContain("P0 Urgent · Open");
+    // Closed ones too, with Open only unticked.
+    await page.getByLabel("Search the bugs: their titles and descriptions").fill("List test");
+    await page.getByLabel("Open only").uncheck();
+    await page.waitForFunction(() => document.querySelectorAll(".bug-list .bug-title").length === 2, undefined, { timeout: 10_000 });
+    expect((await rows.allTextContents()).sort()).toEqual(["List test: the banner flickers when it appears", "List test: the close button is missing on banners"]);
+    await page.getByLabel("Open only").check();
+    await page.getByLabel("Search the bugs: their titles and descriptions").fill("");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);

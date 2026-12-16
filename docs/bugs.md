@@ -43,9 +43,11 @@ the conversation: **File a bug about this message** opens New bug with the descr
 number and, when words in it were selected, those words quoted (`#31990`, a blank line, `> the words`); on a bug's
 own message it is **Open bug #n's page**. The dialog is the tab itself: ← Bugs leads to the list there.
 
-- **List:** one row per bug in its project's colour: number, title, priority, status, assignee, where, when filed.
-  Filters: status (Open by default, Fixed, Won't fix, Closed, All), priority, assignee (anyone, me, unassigned) and a
-  text search. Highest priority first, then most recently changed.
+- **List**, as Threads… (Ümit #32254): one search box over the bugs' titles and descriptions that follows the typing,
+  "Open only" (ticked at first) and, with a project or room on the left, "Everywhere"; More filters holds status
+  (Open, Fixed, Won't fix, Closed, All), priority and who it is assigned to. Each row, in its project's colour, is the
+  title over a grey line: number, priority with its meaning, status, assignee, where, when filed. Highest priority
+  first, then most recently changed.
 - **Several at once:** tick bugs (Shift+click ticks a range; the box above the list ticks all), then Fixed, Reopen,
   Priority, Assign or Won't fix with one reason. Bugs you may not change are left as they are and counted.
 - **A bug's page:** title, where and who filed it, its state with Fixed, Reopen, Won't fix (with its reason), its

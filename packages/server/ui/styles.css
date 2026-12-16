@@ -7798,58 +7798,30 @@ mark.msg-highlight {
   margin: 0;
   padding: 0;
 }
+/* A row as in Threads… (Ümit #32254): its tick box, then the title over a grey line; the project's colour on its left. */
 .bug-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  border-left: 4px solid var(--bug-color, var(--border));
-  padding: 4px 0 4px 8px;
-  border-bottom: 1px solid var(--border);
+  gap: 6px;
+  border-left: 4px solid var(--bug-color, transparent);
+  padding-left: 6px;
 }
-.bug-open {
+.bug-row .bug-open {
   flex: 1;
   min-width: 0;
-  display: grid;
-  grid-template-columns: auto 1fr auto auto;
-  grid-template-areas: "num title pri status" ". who where when";
-  gap: 2px 8px;
-  text-align: left;
-  background: none;
-  border: none;
-  color: inherit;
-  font: inherit;
-  padding: 2px 0;
-  cursor: pointer;
-}
-.bug-open:hover .bug-title {
-  text-decoration: underline;
-}
-.bug-num {
-  grid-area: num;
-  color: var(--muted);
 }
 .bug-title {
-  grid-area: title;
   overflow-wrap: anywhere;
 }
-.bug-open .bug-pri {
-  grid-area: pri;
+.bug-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-bottom: 4px;
 }
-.bug-open .bug-status {
-  grid-area: status;
-}
-.bug-open .bug-who {
-  grid-area: who;
-  color: var(--muted);
-}
-.bug-open .bug-where {
-  grid-area: where;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.bug-open .bug-when {
-  grid-area: when;
+.bugs .group-head h2 {
+  margin: 0;
+  font-size: 18px;
 }
 .bug-pri {
   font-weight: 600;
@@ -8000,4 +7972,9 @@ mark.msg-highlight {
   .bugs .bug-dup {
     font-size: 16px;
   }
+}
+/* The list's heading and search take the whole width, as in Threads… (Ümit #32254). */
+.bug-toolbar > .group-head,
+.bug-toolbar > .threads-filter-label {
+  flex: 1 1 100%;
 }
