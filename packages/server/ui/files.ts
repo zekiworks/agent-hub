@@ -19,7 +19,7 @@ import { closePane, openPane, refreshPane, registerExtension, registerMenuItems 
 import { copyText } from "./render";
 import { speakFileButton } from "./speak";
 import { mentionNodes } from "./text";
-import { commentBox, commentItem, openPublishDialog, playFrom, publishedChanged, publishedLabels, publishedOf, renderPublished } from "./published";
+import { commentBox, commentItem, latestPublished, openPublishDialog, playFrom, publishedChanged, publishedLabels, publishedOf, renderPublished } from "./published";
 import { state } from "./state";
 
 /** Larger files are offered as a download only. */
@@ -173,8 +173,12 @@ table{border-collapse:collapse}th,td{border:1px solid #bbb;padding:4px 8px;verti
  * it arrives (Ümit #19494, #26705), then the `visible` actions, e.g. ↩, and ⋯,
  * which unfolds the other actions (share outside Hub, download, PDF, the page's source); `close` adds ✕ at the end.
  * The content loads into its own element, so one replaced before its file arrives is left behind.
+ *
+ * ↻ (Can #31842) on a page, and on Markdown or text that `newer` can update: `newer` looks for a newer version (a
+ * published name's latest) and answers true when it opened one instead; otherwise a page starts afresh, its scripts
+ * run again, and the head says it is the latest.
  */
-export function fileView(file: FileRef, visible: HTMLElement[], close?: () => void): HTMLElement {
+export function fileView(file: FileRef, visible: HTMLElement[], close?: () => void, newer?: () => Promise<boolean>): HTMLElement {
   const sourceToggle = toolButton("code", "Show the page's source text");
   sourceToggle.hidden = true;
   const url = fileUrl(file.id);
@@ -261,6 +265,32 @@ export function fileView(file: FileRef, visible: HTMLElement[], close?: () => vo
   });
   const copy = copyButton(loadText);
   tools.prepend(copy);
+  if (kind === "html" || newer) {
+    const refresh = toolButton("refresh", newer ? "Refresh: show the latest version" : "Refresh: start the page afresh");
+    const said = h("span", "doc-refreshed");
+    said.setAttribute("role", "status");
+    refresh.addEventListener("click", async () => {
+      refresh.disabled = true;
+      said.textContent = "";
+      try {
+        if (newer && (await newer())) return;
+        const frame = content.querySelector<HTMLIFrameElement>("iframe.doc-frame");
+        if (frame) {
+          const text = await loadText;
+          frame.removeAttribute("srcdoc");
+          frame.srcdoc = text;
+        }
+        said.textContent = newer ? "Latest version" : "Reloaded";
+        setTimeout(() => (said.textContent = ""), 3000);
+      } catch (error) {
+        said.textContent = `Not refreshed: ${errorText(error)}`;
+      } finally {
+        refresh.disabled = false;
+      }
+    });
+    tools.prepend(refresh);
+    title.after(said);
+  }
   void loadText.then((text) => {
     content.replaceChildren(
       ...(kind === "markdown" ? renderMarkdown(text, mentionNodes) : kind === "html" ? htmlView(text, sourceToggle) : [h("pre", "doc-text", text)])
@@ -280,9 +310,10 @@ export function fileView(file: FileRef, visible: HTMLElement[], close?: () => vo
 /**
  * Opens `file` in the pane's File tab. With `message` (the one it came with), its head has ↩ and 🎤: a typed or voice
  * reply to that message quoting only this file (Ümit #20774, #20839), while reading it; on a phone, where the pane
- * covers the message box, each closes the file first.
+ * covers the message box, each closes the file first. `latest` (a published name's newest version): ↻ opens a newer
+ * one in its place.
  */
-export function openFile(file: FileRef, message?: Message): void {
+export function openFile(file: FileRef, message?: Message, latest?: () => Promise<FileRef | undefined>): void {
   const visible: HTMLElement[] = [];
   if (message) {
     const part = `${FILE_PART}${file.name}`;
@@ -298,12 +329,25 @@ export function openFile(file: FileRef, message?: Message): void {
     });
     visible.push(reply, voice, sendFileButton(file, message, true));
   }
+  const newer = latest
+    ? async (): Promise<boolean> => {
+        const now = await latest();
+        if (!now || now.id === file.id) return false;
+        openFile(now, message, latest);
+        return true;
+      }
+    : undefined;
   opened = {
     file,
-    element: fileView(file, visible, () => {
-      opened = undefined;
-      refreshPane("file");
-    }),
+    element: fileView(
+      file,
+      visible,
+      () => {
+        opened = undefined;
+        refreshPane("file");
+      },
+      newer
+    ),
   };
   openPane("file");
 }
@@ -327,7 +371,13 @@ registerMenuItems((view) => {
     const latest = name.versions[0];
     const kind = latest && viewKind(latest.file);
     if (!latest || (kind !== "html" && kind !== "markdown" && kind !== "text")) return [];
-    return [{ label: name.name, title: `${name.name}, version ${latest.version} (${latest.file.name})`, choose: () => openFile(latest.file) }];
+    return [
+      {
+        label: name.name,
+        title: `${name.name}, version ${latest.version} (${latest.file.name})`,
+        choose: () => openFile(latest.file, undefined, async () => (await latestPublished(view.id, name.name))?.file),
+      },
+    ];
   });
 });
 

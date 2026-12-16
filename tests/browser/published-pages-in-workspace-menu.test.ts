@@ -70,3 +70,44 @@ browserTest("published pages and notes have their own Workspace menu items, open
     await context.close();
   }
 }, 30_000);
+
+browserTest("↻ on an opened published page shows the version published since, and on notes says when they are the latest", async () => {
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${dm}`, width: 1400, height: 900 });
+  try {
+    await page.getByRole("button", { name: /^Workspace/ }).click({ timeout: 10_000 });
+    await page.getByRole("menu").getByRole("menuitemcheckbox", { name: "Notes" }).click();
+    await page.getByText("Notes heading", { exact: true }).waitFor({ timeout: 10_000 });
+    const refresh = page.getByRole("button", { name: "Refresh: show the latest version" });
+    await refresh.click();
+    await page.getByRole("status").getByText("Latest version").waitFor({ timeout: 10_000 });
+
+    // Someone publishes a new version of the notes while they are open; ↻ brings it.
+    await sharePublished("notes.md", "text/markdown", "# Notes, second edition\n\nMore notes.", "Notes");
+    await refresh.click();
+    await page.getByText("Notes, second edition", { exact: true }).waitFor({ timeout: 10_000 });
+    expect(await page.getByText("Notes heading", { exact: true }).count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 30_000);
+
+browserTest("↻ on a page starts it afresh, so its scripts run again", async () => {
+  const counter = "<!doctype html><p id=n></p><script>document.getElementById('n').textContent = 'run ' + Math.random();</script>";
+  await sharePublished("counter.html", "text/html", counter, "Counter");
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${dm}`, width: 1400, height: 900 });
+  try {
+    await page.getByRole("button", { name: /^Workspace/ }).click({ timeout: 10_000 });
+    await page.getByRole("menu").getByRole("menuitemcheckbox", { name: "Counter" }).click();
+    const run = page.frameLocator("iframe[title='The attached page']").locator("#n");
+    await run.getByText(/^run /).waitFor({ timeout: 10_000 });
+    const first = await run.textContent();
+    await page.getByRole("button", { name: "Refresh: show the latest version" }).click();
+    await page.getByRole("status").getByText("Latest version").waitFor({ timeout: 10_000 });
+    // The page ran again: a different number, from a fresh run of its script.
+    await page.frameLocator("iframe[title='The attached page']").locator(`#n:not(:text-is("${first}"))`).waitFor({ timeout: 10_000 });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 30_000);

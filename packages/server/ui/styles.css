@@ -7872,3 +7872,9 @@ mark.msg-highlight {
 .bug-back {
   align-self: flex-start;
 }
+/* ↻'s answer beside the file's name (Can #31842). */
+.doc-refreshed:not(:empty) {
+  color: var(--muted);
+  font-size: 0.85em;
+  white-space: nowrap;
+}

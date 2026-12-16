@@ -112,7 +112,10 @@ under its published name, in the conversation's Workspace menu; it opens the lat
 page runs there in the sandboxed frame: scripts only, no session or Hub API). So adding a page to a room, project or
 DM is: share the file there, then Publish… it under the name the menu should show (an agent: send the file, then
 `op=publish`). Publishing a new file under the same name updates the page; Unpublish takes its item away. A page
-that must talk to a service of its own is a Hub extension instead (`--ext`, below).
+that must talk to a service of its own is a Hub extension instead (`--ext`, below). ↻ in an opened page's head (Can
+#31842) shows a version published since it was opened, else says "Latest version" and starts an HTML page afresh, its
+scripts run again. A published version's card in Shared has ↻ too, and so does any HTML file opened from a message,
+where it starts the page afresh.
 
 Each comment is told in the conversation by @system as `published> @can on "Helpers demo" v2 (at 0:39): …`: an agent
 that published that version is woken, a person who did is mentioned (their notification); nobody is told about their

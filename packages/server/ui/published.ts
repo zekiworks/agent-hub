@@ -35,6 +35,19 @@ export function publishedOf(conversationId: string): PublishedName[] | undefined
   return entry?.list;
 }
 
+/** Name `name`'s newest version in `conversationId`, asked of the Hub now (↻ on a published page; Can #31842). */
+export async function latestPublished(conversationId: string, name: string): Promise<PublishedVersion | undefined> {
+  await load(conversationId);
+  return lists.get(conversationId)?.list?.find((p) => p.name === name)?.versions[0];
+}
+
+/** Whether a version newer than `version` is published under its name now (asked of the Hub; drawn as its own card). */
+async function newerThan(conversationId: string, version: PublishedVersion): Promise<boolean> {
+  await load(conversationId);
+  const name = lists.get(conversationId)?.list?.find((p) => p.versions.some((v) => v.id === version.id));
+  return !!name && name.versions[0]!.id !== version.id;
+}
+
 /** "Intro v2" for each published version of `fileId` in the loaded list. */
 export function publishedLabels(conversationId: string, fileId: string): string[] {
   return (lists.get(conversationId)?.list ?? []).flatMap((p) => p.versions.filter((v) => v.file.id === fileId).map((v) => `${p.name} v${v.version}`));
@@ -474,7 +487,7 @@ function blockOf(version: PublishedVersion, conversationId: string): Block {
   source.addEventListener("click", () => void hooks.showMessage(version.seq));
   const visible = [source];
   if (state.me) visible.push(sendFileButton(version.file, { seq: version.seq, conversationId }, true));
-  const view = fileView(version.file, visible);
+  const view = fileView(version.file, visible, undefined, () => newerThan(conversationId, version));
   const media = view.querySelector<HTMLMediaElement>("video, audio");
   const meta = h("div", "pub-version-meta");
   const comments = h("ol", "pub-comments");
