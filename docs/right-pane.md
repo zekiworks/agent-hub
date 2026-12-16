@@ -5,8 +5,8 @@ The Workspace is the right pane of the website. It holds **Live**, **Home**, **C
 
 ## How an extension plugs in
 
-`packages/server/ui/pane.ts`: an extension registers `{ id, order, scope?, title(), applies(view), render(body, view),
-shown?(visible), subject?(view), rail? }`. The Workspace ("like a desktop") holds tabs, one per thing opened in it,
+`packages/server/ui/pane.ts`: an extension registers `{ id, order, scope?, title(), applies(view), render(body, view,
+place?), shown?(visible), subject?(view), rail?, messageAction? }`. The Workspace ("like a desktop") holds tabs, one per thing opened in it,
 named by what and whose: "Live · @webapp", "Checklist · #launch", "Your inbox". The sigil says what kind of thing it is.
 
 - **Entity extensions** (`scope` "entity", the default: Live, Home, Checklist, File, Shared, an agent's own page)
@@ -21,6 +21,12 @@ named by what and whose: "Live · @webapp", "Checklist · #launch", "Your inbox"
   `icon` is one of the website's icons by name (`icons.ts`) or the address of an SVG, drawn in the rail's colour;
   `badge` is a small count under it, `open` (yellow) or `unread` (red), as the Inbox's. The rail shows each in `order`
   while its `applies` holds, and redraws with the Workspace; an extension whose count changes calls `renderRail()`.
+- **Message actions and the dialog** (Can #32103, #32109): `messageAction: { icon, title(message), applies(message),
+  run(message, selected) }` puts a button in every message's ⋯ where it applies. `run` gets the message and the text
+  selected in it ("" for none) as its context, and usually calls `openPaneDialog(id, view)`: the extension's own
+  `render(body, view, "dialog")` in a dialog over the conversation, drawn again after `refreshPane(id)` like its tab,
+  so whatever the tab can do the dialog does too. The tab draws with `place` "pane"; an extension that keeps state
+  (what it shows) keeps it per place, so the two can show different things at once. Esc or ✕ closes the dialog.
 
 The tab opened last and not pinned is the passing one (in italics), one for entities and one for global items: the
 next thing opened replaces it. An entity's passing tab follows the conversation on the left (Checklist · #launch

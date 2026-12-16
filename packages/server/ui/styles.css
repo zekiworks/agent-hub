@@ -7940,3 +7940,22 @@ mark.msg-highlight {
 .bug-title-row { display: flex; align-items: center; gap: 6px; }
 .bug-title-row .bug-title-input { flex: 1; min-width: 0; }
 .bug-title-input:disabled { opacity: 0.7; }
+
+/* A Workspace extension in a dialog over the conversation, from a message's ⋯ (Can #32103): Bugs' page or form, a
+   little wider than its tab. */
+.pane-dialog {
+  width: min(720px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  overflow: auto;
+}
+.pane-dialog > .dialog-x {
+  position: sticky;
+  top: 8px;
+  float: right;
+  margin: 8px 12px 0 0;
+  z-index: 1;
+}
+.pane-dialog .pane-pad {
+  padding: 18px 22px 22px;
+}

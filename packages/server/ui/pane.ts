@@ -5,9 +5,10 @@
 // where the new one has none, it says so). Pinned tabs keep what they show, across conversations and reloads, in
 // this browser. ✕ on a tab closes it; ✕ at the top hides the Workspace and keeps the pinned tabs. While the tab shown
 // is about the conversation on the left, both headers share one tint (#10122).
+import type { Message } from "@agent-bus/protocol";
 import { dom, STACKED } from "./dom";
 import { h } from "./html";
-import { icon, isIconName } from "./icons";
+import { icon, isIconName, type IconName } from "./icons";
 import { agents, conversationAddress, conversationTitle, directAgentOf, dmWith, hasProjectColor, participantDisplayName, projectColor, state, type View } from "./state";
 import { setPhoneList } from "./phones";
 import { navigate, viewHash } from "./routing";
@@ -29,7 +30,7 @@ export interface PaneExtension {
    * when that view changes while it is shown, and after `refreshPane(id)`; not on tab switches or every redraw, so
    * what it shows keeps its scroll position.
    */
-  render(body: HTMLElement, view: View): void;
+  render(body: HTMLElement, view: View, place?: PanePlace): void;
   /** It became visible (true) or stopped being visible (false): e.g. Live streams only while seen. */
   shown?(visible: boolean): void;
   /**
@@ -40,6 +41,28 @@ export interface PaneExtension {
   /** Its button in the Workspace's rail at the right edge, if it has one (Can #31868); shown while `applies` holds
    * for the view on the left, lit while its tab shows, and pressed again it gives back the tab shown before. */
   rail?: RailButton;
+  /** Its button in every message's ⋯ where it applies (Can #32103, #32109), e.g. Bugs' "File a bug about this message". */
+  messageAction?: MessageAction;
+}
+
+/**
+ * Where an extension draws: its Workspace tab, or a dialog over the conversation (openPaneDialog; Can #32103). The two
+ * may show different things at once; an extension that keeps state keeps it per place.
+ */
+export type PanePlace = "pane" | "dialog";
+
+/** A button an extension puts in messages' ⋯ (Can #32103, #32109). */
+export interface MessageAction {
+  icon: IconName;
+  /** What it does, for this message: its tooltip and name. */
+  title(message: Message): string;
+  /** Whether this message's ⋯ shows it. */
+  applies(message: Message): boolean;
+  /**
+   * Pressed: the message, and the text selected in it ("" for none), its context. Usually ends in
+   * openPaneDialog(id, view), which shows the extension's own render() for the dialog.
+   */
+  run(message: Message, selected: string): void;
 }
 
 /** A button an extension declares for the Workspace's rail (Can #31860, #31868). */
@@ -334,6 +357,58 @@ function togglePin(tab: Tab): void {
 export function refreshPane(id: string): void {
   for (const tab of tabs) if (tab.ext === id) drawnFor.delete(keyOf(tab));
   renderPane();
+  if (paneDialog?.id === id) drawPaneDialog();
+}
+
+/** The extension shown in a dialog over the conversation (Can #32103), about `view`. */
+let paneDialog: { id: string; view: View; body: HTMLElement; element: HTMLDialogElement } | undefined;
+
+function drawPaneDialog(): void {
+  if (!paneDialog) return;
+  extensions.find((e) => e.id === paneDialog!.id)?.render(paneDialog.body, paneDialog.view, "dialog");
+}
+
+/**
+ * Shows extension `id` in a dialog over the conversation, about `view` (Can #32103): its own render(), told it draws
+ * in the dialog, and again after refreshPane(id), as its tab is. One at a time; Esc or ✕ closes it.
+ */
+export function openPaneDialog(id: string, view: View): void {
+  const extension = extensions.find((e) => e.id === id);
+  if (!extension) return;
+  paneDialog?.element.close();
+  const element = h("dialog", "dialog pane-dialog");
+  element.setAttribute("aria-label", extension.title());
+  const close = h("button", "link-btn dialog-x", "✕");
+  close.type = "button";
+  close.title = "Close (Esc)";
+  close.setAttribute("aria-label", "Close");
+  close.addEventListener("click", () => element.close());
+  const body = h("div", "pane-dialog-body");
+  element.append(close, body);
+  const shown = { id, view, body, element };
+  element.addEventListener("close", () => {
+    element.remove();
+    if (paneDialog === shown) paneDialog = undefined;
+  });
+  paneDialog = shown;
+  document.body.append(element);
+  drawPaneDialog();
+  element.showModal();
+}
+
+/** Closes the dialog of extension `id`, if it shows one. */
+export function closePaneDialog(id: string): void {
+  if (paneDialog?.id === id) paneDialog.element.close();
+}
+
+/** Whether extension `id` shows in the dialog now. */
+export function paneDialogShows(id: string): boolean {
+  return paneDialog?.id === id;
+}
+
+/** The extensions whose button belongs in `message`'s ⋯, in their order (Can #32109). */
+export function messageActionsFor(message: Message): Array<{ id: string; action: MessageAction }> {
+  return extensions.filter((e) => e.messageAction?.applies(message)).map((e) => ({ id: e.id, action: e.messageAction! }));
 }
 
 /** Whose a tab is, with its sigil: "@webapp", "#launch", "@@docs", "can, umit". */

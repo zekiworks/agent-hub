@@ -35,7 +35,9 @@ beforeAll(async () => {
       titleAsked.push(body);
       if (body.text.startsWith("UNTITLED")) return new Response("model down", { status: 500 });
       if (body.text.startsWith("LONG")) return Response.json({ title: `"The search box drops every accented letter from names before it looks them up in the list."` });
-      return Response.json({ title: body.text.split("\n")[0] });
+      // The first line, past the context a message's ⋯ puts first (#n, > quote; Can #32109).
+      const lines = body.text.split("\n").filter((line) => line.trim() && !/^(#\d+|>)/.test(line));
+      return Response.json({ title: lines[0] ?? body.text.split("\n")[0] });
     },
   });
   hub = startHub({ humans: ["carol"], dataDir, taskExtension: taskExt.url, boxes: { title: { url: `http://127.0.0.1:${titleModel.port}`, role: "title" } } });
@@ -325,3 +327,84 @@ test("a model's long title comes back on one line, cut at a word, without its qu
   expect(title).toBe("The search box drops every accented letter from names before it looks them up…");
   expect(title.length).toBeLessThanOrEqual(80);
 });
+
+browserTest("a bug message's ⋯ opens its page in a dialog, working as in the Workspace, beside another bug open there", async () => {
+  const filed = async (text: string) =>
+    (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: web, text, task: { type: "bug" } })).message.seq;
+  const tabBug = await filed("Dialog test: menu overlaps the logo");
+  const dialogBug = await filed("Dialog test: tooltips flicker");
+  const plain = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: web, text: "Not a bug, just a note" })).message.seq;
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
+  try {
+    // The Workspace shows one bug...
+    await openBugs(page);
+    await page.locator(".bug-title", { hasText: "Dialog test: menu overlaps the logo" }).click({ timeout: 10_000 });
+    const tab = page.locator("#pane-body");
+    await tab.getByRole("heading", { name: "Dialog test: menu overlaps the logo" }).waitFor({ timeout: 10_000 });
+    // ...and a plain message's ⋯ offers a new bug, not a page.
+    await page.locator(`.msg[data-seq="${plain}"]`).hover();
+    await page.getByRole("button", { name: `More buttons for message #${plain}` }).click();
+    await page.locator(`.msg[data-seq="${plain}"]`).getByRole("button", { name: "File a bug about this message" }).waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: `More buttons for message #${plain}` }).click();
+    // The other bug's ⋯ → Bug opens its page over the conversation (Can #32103).
+    await page.locator(`.msg[data-seq="${dialogBug}"]`).hover();
+    await page.getByRole("button", { name: `More buttons for message #${dialogBug}` }).click();
+    await page.locator(`.msg[data-seq="${dialogBug}"]`).getByRole("button", { name: `Open bug #${dialogBug}'s page` }).click();
+    const dialog = page.getByRole("dialog", { name: "Bugs" });
+    await dialog.getByRole("heading", { name: "Dialog test: tooltips flicker" }).waitFor({ timeout: 10_000 });
+    // It works there: a comment, then Fixed, each shown as the Hub has it.
+    await dialog.getByLabel("Comment on this bug").fill("Seen in Firefox as well.");
+    await dialog.getByRole("button", { name: "Comment" }).click();
+    await dialog.getByRole("list", { name: "Comments" }).getByText("Seen in Firefox as well.").waitFor({ timeout: 10_000 });
+    await dialog.getByRole("button", { name: "Fixed", exact: true }).click();
+    await dialog.locator(".bug-status.bug-fixed").waitFor({ timeout: 10_000 });
+    expect((await bugs(`conversation=${web}&status=fixed&q=tooltips`)).map((m) => m.seq)).toEqual([dialogBug]);
+    // The Workspace still shows its own bug, open.
+    expect(await tab.getByRole("heading", { name: "Dialog test: menu overlaps the logo" }).isVisible()).toBe(true);
+    expect(await tab.locator(".bug-status.bug-open").count()).toBe(1);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached", timeout: 10_000 });
+    expect(tabBug).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("a bug filed from a message's ⋯ starts with its number and the words selected in it, and is filed from the dialog", async () => {
+  const note = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: web, text: "Saving a draft twice loses the second copy." })).message.seq;
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
+  try {
+    const message = page.locator(`.msg[data-seq="${note}"]`);
+    await message.getByText("Saving a draft twice").waitFor({ timeout: 10_000 });
+    // "loses the second copy" selected in it, as a person drags over words.
+    await message.evaluate((li) => {
+      const text = li.querySelector(".msg-text");
+      const walker = document.createTreeWalker(text!, NodeFilter.SHOW_TEXT);
+      const node = walker.nextNode()!;
+      const at = node.textContent!.indexOf("loses the second copy");
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + "loses the second copy".length);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+    });
+    await message.hover();
+    await page.getByRole("button", { name: `More buttons for message #${note}` }).click();
+    await message.getByRole("button", { name: "File a bug about this message" }).click();
+    const dialog = page.getByRole("dialog", { name: "Bugs" });
+    const description = dialog.getByLabel("Description", { exact: true });
+    await description.waitFor({ timeout: 10_000 });
+    expect(await description.inputValue()).toBe(`#${note}\n\n> loses the second copy\n\n`);
+    // Filed in the room on the left, from the dialog, which then shows it.
+    await description.pressSequentially("Seen on the phone.");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    // Its title from the model, past the context lines; the Hub drops the final period.
+    await dialog.getByRole("heading", { name: "Seen on the phone", exact: true }).waitFor({ timeout: 10_000 });
+    const [filed] = (await bugs(`conversation=${web}&q=phone`)).filter((m) => m.text.startsWith(`#${note}`));
+    expect(filed?.text).toBe(`#${note}\n\n> loses the second copy\n\nSeen on the phone.`);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);

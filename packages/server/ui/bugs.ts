@@ -11,7 +11,7 @@ import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
-import { refreshPane, registerExtension } from "./pane";
+import { closePaneDialog, openPaneDialog, paneDialogShows, refreshPane, registerExtension, type PanePlace } from "./pane";
 import { uploadFile } from "./send";
 import { conversationTitle, hasProjectColor, projectColor, state, type View } from "./state";
 import { mentionNodes } from "./text";
@@ -113,9 +113,10 @@ const REASONS: Array<[string, string]> = [
   ["duplicate", "Duplicate of…"],
 ];
 
-type Screen = { kind: "list" } | { kind: "bug"; seq: number } | { kind: "new" };
+type Screen = { kind: "list" } | { kind: "bug"; seq: number } | { kind: "new"; draft?: string };
 
-let screen: Screen = { kind: "list" };
+/** What each place shows: the Workspace's tab, and the dialog a message's ⋯ opens (Can #32103). */
+const screens: Record<PanePlace, Screen> = { pane: { kind: "list" }, dialog: { kind: "list" } };
 const filters = { status: "open", priority: "", assignee: "", q: "", everywhere: false };
 const selected = new Set<number>();
 let lastClicked: number | undefined;
@@ -123,8 +124,9 @@ let lastClicked: number | undefined;
 let list: { query: string; data: BugsResponse } | undefined;
 let loading: string | undefined;
 let listError: string | undefined;
-/** A bug's page: its message and comments, as last loaded. */
-let page: { seq: number; root?: Message; replies: Message[]; error?: string; instructions?: string } | undefined;
+/** Bugs' pages, as last loaded, by number: the Workspace's and the dialog's (Can #32103) may show different bugs. */
+type Page = { seq: number; root?: Message; replies: Message[]; error?: string; instructions?: string };
+const pages = new Map<number, Page>();
 /** What the last bulk change could not do, shown above the list until the next one. */
 let bulkNote: string | undefined;
 
@@ -163,7 +165,7 @@ async function load(query: string): Promise<void> {
 
 async function loadPage(seq: number): Promise<void> {
   const known = list?.data.messages.find((message) => message.seq === seq);
-  const conversationId = known?.conversationId ?? page?.root?.conversationId;
+  const conversationId = known?.conversationId ?? pages.get(seq)?.root?.conversationId;
   try {
     const where = conversationId ?? (await api<{ message: Message }>(`/api/messages/${seq}`)).message.conversationId;
     const [answer, kinds] = await Promise.all([
@@ -174,30 +176,48 @@ async function loadPage(seq: number): Promise<void> {
     // What agents are told with this bug (Can #31593): bugs' instructions, with its number, and its own.
     const forBugs = kinds?.kinds.find((kind) => kind.kind === "bug")?.text.replaceAll("{n}", String(seq));
     const instructions = [forBugs, root?.instructions].filter(Boolean).join("\n\n");
-    page = { seq, ...(root ? { root } : {}), replies: answer.messages.filter((message) => message.seq !== seq), ...(instructions ? { instructions } : {}) };
+    pages.set(seq, { seq, ...(root ? { root } : {}), replies: answer.messages.filter((message) => message.seq !== seq), ...(instructions ? { instructions } : {}) });
   } catch (error) {
-    page = { seq, replies: [], error: errorText(error) };
+    pages.set(seq, { seq, replies: [], error: errorText(error) });
   }
   refreshPane("bugs");
 }
 
-/** A bug (or something said in a bug's thread) changed: the list and an open bug page follow. */
+/** The bugs whose pages show now, in the Workspace or the dialog; only theirs are kept. */
+function shownBugs(): number[] {
+  const places: PanePlace[] = paneDialogShows("bugs") ? ["pane", "dialog"] : ["pane"];
+  const shown = places.flatMap((place) => {
+    const screen = screens[place];
+    return screen.kind === "bug" ? [screen.seq] : [];
+  });
+  for (const seq of pages.keys()) if (!shown.includes(seq)) pages.delete(seq);
+  return shown;
+}
+
+/** A bug (or something said in a bug's thread) changed: the list and the bug pages showing follow. */
 export function bugsChanged(message: Message): void {
   const bug = message.task?.type === "bug";
-  const onPage = page && (message.seq === page.seq || message.threadId === page.seq || message.quote?.seq === page.seq);
-  if (!bug && !onPage) return;
+  const about = shownBugs().filter((seq) => message.seq === seq || message.threadId === seq || message.quote?.seq === seq);
+  if (!bug && about.length === 0) return;
   if (bug) list = list && { ...list, query: "" }; // stale: the next draw loads it again
-  if (onPage && screen.kind === "bug") void loadPage(page!.seq);
-  else refreshPane("bugs");
+  for (const seq of about) void loadPage(seq);
+  if (about.length === 0) refreshPane("bugs");
 }
 
-function show(next: Screen): void {
-  screen = next;
+function show(next: Screen, place: PanePlace): void {
+  screens[place] = next;
   if (next.kind === "bug") {
-    page = { seq: next.seq, replies: [] };
+    if (!pages.has(next.seq)) pages.set(next.seq, { seq: next.seq, replies: [] });
     void loadPage(next.seq);
   }
+  shownBugs();
   refreshPane("bugs");
+}
+
+/** A new bug's description about `message` (Can #32109): its number, then what was selected in it, quoted. */
+function contextOf(message: Message, selected: string): string {
+  const quote = selected ? `\n\n${selected.split("\n").map((line) => `> ${line}`.trimEnd()).join("\n")}` : "";
+  return `#${message.seq}${quote}\n\n`;
 }
 
 const conversationOf = (message: Message): Conversation | undefined =>
@@ -283,9 +303,9 @@ function wontFixForm(onApply: (fields: { reason: string; duplicate_of?: number }
 
 // ---- The list ----
 
-function toolbar(view: View): HTMLElement {
+function toolbar(view: View, place: PanePlace): HTMLElement {
   const bar = h("div", "bug-toolbar");
-  const add = button("+ New bug", () => show({ kind: "new" }), "bug-new");
+  const add = button("+ New bug", () => show({ kind: "new" }, place), "bug-new");
   add.title = "File a bug in a project or room";
   bar.append(add);
   const reload = (): void => refreshPane("bugs");
@@ -364,7 +384,7 @@ function bulkBar(messages: Message[]): HTMLElement | undefined {
   return bar;
 }
 
-function row(message: Message, index: number, messages: Message[]): HTMLElement {
+function row(message: Message, index: number, messages: Message[], place: PanePlace): HTMLElement {
   const conversation = conversationOf(message);
   const bug = message.task!.bug!;
   const item = h("li", `bug-row bug-${bug.status}`);
@@ -395,16 +415,16 @@ function row(message: Message, index: number, messages: Message[]): HTMLElement 
     h("span", "bug-where", conversation ? conversationTitle(conversation) : ""),
     h("span", "bug-when", relativeTime(message.createdAt))
   );
-  open.addEventListener("click", () => show({ kind: "bug", seq: message.seq }));
+  open.addEventListener("click", () => show({ kind: "bug", seq: message.seq }, place));
   item.append(box, open);
   return item;
 }
 
-function drawList(body: HTMLElement, view: View): void {
+function drawList(body: HTMLElement, view: View, place: PanePlace): void {
   const query = queryFor(view);
   if (list?.query !== query && loading !== query) void load(query);
   const root = h("div", "bugs pane-pad");
-  root.append(toolbar(view));
+  root.append(toolbar(view, place));
   const messages = list?.query === query || (list && loading === query) ? list.data.messages : [];
   for (const seq of [...selected]) if (!messages.some((message) => message.seq === seq)) selected.delete(seq);
   const bulk = bulkBar(messages);
@@ -427,7 +447,7 @@ function drawList(body: HTMLElement, view: View): void {
     const head = h("label", "bug-all");
     head.append(all, document.createTextNode(` ${messages.length} bug${messages.length === 1 ? "" : "s"}`));
     const ul = h("ul", "bug-list");
-    messages.forEach((message, index) => ul.append(row(message, index, messages)));
+    messages.forEach((message, index) => ul.append(row(message, index, messages, place)));
     root.append(head, ul);
   }
   body.replaceChildren(root);
@@ -435,10 +455,11 @@ function drawList(body: HTMLElement, view: View): void {
 
 // ---- One bug ----
 
-function drawBug(body: HTMLElement, seq: number): void {
+function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
+  const page = pages.get(seq);
   const root = h("div", "bugs bug-page pane-pad");
-  root.append(button("← Bugs", () => show({ kind: "list" }), "link-btn bug-back"));
-  const message = page?.seq === seq ? page.root : undefined;
+  root.append(button("← Bugs", () => show({ kind: "list" }, place), "link-btn bug-back"));
+  const message = page?.root;
   if (!message) {
     root.append(h("p", "bug-note", page?.error ? `Bug #${seq} could not be loaded: ${page.error}` : "Loading…"));
     body.replaceChildren(root);
@@ -457,7 +478,10 @@ function drawBug(body: HTMLElement, seq: number): void {
   const meta = h("p", "bug-meta");
   meta.append(
     `#${seq} in ${conversation ? conversationTitle(conversation) : message.conversationId} · filed by @${message.from} ${relativeTime(message.createdAt)} · `,
-    button("Open in conversation", () => void hooks.showMessage(seq))
+    button("Open in conversation", () => {
+      closePaneDialog("bugs");
+      void hooks.showMessage(seq);
+    })
   );
   root.append(title, meta);
 
@@ -503,7 +527,7 @@ function drawBug(body: HTMLElement, seq: number): void {
     const remove = button("Delete", attempt(async () => {
       if (!confirm(`Delete bug #${seq}? Its message is deleted; the replies stay.`)) return;
       await postJson(`/api/messages/${seq}/delete`, { from: state.me });
-      show({ kind: "list" });
+      show({ kind: "list" }, place);
     }));
     const own = h("div", "bug-own");
     own.append(edit, remove);
@@ -583,9 +607,10 @@ function places(view: View): { projects: Conversation[]; canPost: (c: Conversati
   };
 }
 
-function drawForm(body: HTMLElement, view: View): void {
+/** The form that files a bug, its description starting with `draft` (a message's context, Can #32109). */
+function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): void {
   const root = h("div", "bugs pane-pad");
-  root.append(button("← Bugs", () => show({ kind: "list" }), "link-btn bug-back"));
+  root.append(button("← Bugs", () => show({ kind: "list" }, place), "link-btn bug-back"));
   root.append(h("h3", "bug-heading", "New bug"));
   const { projects, canPost, under } = places(view);
   const loose = under(NO_PROJECT);
@@ -745,7 +770,7 @@ function drawForm(body: HTMLElement, view: View): void {
         ...(instructions.value.trim() ? { instructions: instructions.value.trim() } : {}),
       });
       await postJson("/api/settings", { from: state.me, key: "bugForm", value: { conversationId: where.id, ...(who ? { assignee: who } : {}) } });
-      show({ kind: "bug", seq: posted.message.seq });
+      show({ kind: "bug", seq: posted.message.seq }, place);
     } catch (error) {
       note.textContent = errorText(error);
       create.disabled = false;
@@ -753,7 +778,9 @@ function drawForm(body: HTMLElement, view: View): void {
   });
   root.append(form);
   body.replaceChildren(root);
+  text.value = draft;
   text.focus();
+  text.setSelectionRange(draft.length, draft.length);
 }
 
 function option(value: string, text: string): HTMLOptionElement {
@@ -762,8 +789,10 @@ function option(value: string, text: string): HTMLOptionElement {
   return o;
 }
 
-/** A form field: its name above the control, and the control named by it alone (not by the options it holds). */
-/** `control` under its name; `named` gets the name for screen readers when the control is a row around it. */
+/**
+ * A form field: its name above the control, and the control named by it alone (not by the options it holds); `named`
+ * gets the name instead when the control is a row around it.
+ */
 function labelled(text: string, control: HTMLElement, named: HTMLElement = control): HTMLLabelElement {
   const label = h("label", "bug-field");
   named.setAttribute("aria-label", text);
@@ -779,10 +808,24 @@ registerExtension({
   // Wherever the Hub has its task extension: a project's or room's bugs there, every bug elsewhere.
   applies: () => !!state.me && state.commands.some((command) => command.extension === "task"),
   rail: { icon: "bug", label: () => "Bugs", title: () => "Bugs: of the project or room on the left, or everywhere" },
-  render: (body, view) => {
-    if (screen.kind === "bug") drawBug(body, screen.seq);
-    else if (screen.kind === "new") drawForm(body, view);
-    else drawList(body, view);
+  render: (body, view, place = "pane") => {
+    const screen = screens[place];
+    if (screen.kind === "bug") drawBug(body, screen.seq, place);
+    else if (screen.kind === "new") drawForm(body, view, place, screen.draft);
+    else drawList(body, view, place);
+  },
+  // From any message's ⋯ (Can #32103, #32109): a new bug about it, starting with its number and what is selected in
+  // it, or a bug message's own page; either in a dialog over the conversation.
+  messageAction: {
+    icon: "bug",
+    applies: () => !!state.me && state.commands.some((command) => command.extension === "task"),
+    title: (message) => (message.task?.type === "bug" ? `Open bug #${message.seq}'s page` : "File a bug about this message"),
+    run: (message, selected) => {
+      screens.dialog = message.task?.type === "bug" ? { kind: "bug", seq: message.seq } : { kind: "new", draft: contextOf(message, selected) };
+      if (message.task?.type === "bug" && !pages.has(message.seq)) pages.set(message.seq, { seq: message.seq, replies: [] });
+      openPaneDialog("bugs", { kind: "conversation", id: message.conversationId });
+      if (message.task?.type === "bug") void loadPage(message.seq);
+    },
   },
   subject: (view) => projectOf(view)?.id ?? "everywhere",
 });

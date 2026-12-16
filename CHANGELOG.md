@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Every message's ⋯ files a bug about it (Can #32103, #32109): New bug in a dialog over the conversation, its
+  description starting with the message's number and the words selected in it, quoted; on a bug's message, its page.
+  Workspace extensions get both: `messageAction` (a ⋯ button with the message and the selection) and
+  `openPaneDialog` (their own page in a dialog).
 - A commit's FIXES= and BUG= lines reach the bug when the agent committing works outside the repository's folder
   (a worktree, another checkout): the bug's assignee posts it, if it is one of the machine's agents (Can #32079).
 - The bug form writes the title (Can #32051): a closed Title box under Assignee, filled from the description by ↻ (or

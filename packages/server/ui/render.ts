@@ -18,7 +18,7 @@ import { ownTaskButton, renderTaskBadge } from "./inbox";
 import { forwardButton, renderForwarded, renderForwards } from "./forward";
 import { draggableMessage, movable, moveButton, moveTarget } from "./move";
 import { updateJump } from "./jump";
-import { renderPane } from "./pane";
+import { messageActionsFor, renderPane } from "./pane";
 import { isPinned, setMessagePinned } from "./pins";
 import { bookmarkButton, isBookmarked } from "./bookmarks";
 import { renderSpeaking, speakButton } from "./speak";
@@ -641,12 +641,28 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
       if (conv) void nameThreadHere(conv, message);
     });
   }
+  // Extensions' buttons (Can #32103, #32109): Bugs' "File a bug about this message", with what is selected in it. The
+  // selection is taken when ⋯ is pressed too, in case pressing a button lets it go.
+  let selectedAtMenu = "";
+  const extensionButtons = deleted || !state.me ? [] : messageActionsFor(message).map(({ id, action }) => {
+    const b = h("button", `msg-action-btn msg-ext-btn msg-ext-${id}`);
+    setIcon(b, action.icon);
+    b.type = "button";
+    b.title = action.title(message);
+    b.setAttribute("aria-label", action.title(message));
+    b.addEventListener("click", () => {
+      actions.classList.remove("msg-actions-open");
+      overflow.setAttribute("aria-expanded", "false");
+      action.run(message, selectedIn(li) || selectedAtMenu);
+    });
+    return b;
+  });
   // Visible row: Copy, Mark read/seen, Reply. In More, Forward is first and Task occupies Forward's old position
   // immediately above voice reply (Can #16356). Icons only, here too (Ümit #19759); each says what it does on hover.
   // "Should have been reviewed" (⚑) where Review is set up and the message got no notice (Can #23788).
   const extra = h("div", "msg-actions-extra");
   const extraColumn = h("div", "msg-actions-extra-column");
-  const extraButtons = [forward, move, branch, nameIt, speak, bookmark, pin, ownTask, missedReviewButton(message), voiceReply, changes[0], changes[1]];
+  const extraButtons = [...extensionButtons, forward, move, branch, nameIt, speak, bookmark, pin, ownTask, missedReviewButton(message), voiceReply, changes[0], changes[1]];
   for (const button of extraButtons) {
     if (button) extraColumn.append(button);
   }
@@ -656,6 +672,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   overflow.title = "More message actions";
   overflow.setAttribute("aria-label", `More buttons for message #${message.seq}`);
   overflow.setAttribute("aria-expanded", "false");
+  overflow.addEventListener("pointerdown", () => (selectedAtMenu = selectedIn(li)));
   overflow.addEventListener("click", (event) => {
     event.stopPropagation();
     const open = actions.classList.toggle("msg-actions-open");
@@ -781,6 +798,13 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     li.style.animationDelay = `-${Math.round(pulsed)}ms`;
   }
   return li;
+}
+
+/** The text selected inside message `li`, trimmed; "" when nothing is, or the selection reaches outside it. */
+function selectedIn(li: HTMLElement): string {
+  const selection = getSelection();
+  if (!selection || selection.isCollapsed || !li.contains(selection.anchorNode) || !li.contains(selection.focusNode)) return "";
+  return selection.toString().trim();
 }
 
 /** A message as its room draws it, with its buttons, for a list outside the room: the Bookmarks panel (Can #30205). */

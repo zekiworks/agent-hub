@@ -38,7 +38,10 @@ Nobody is woken by their own change. In bulk (many bugs at once) only a newly as
 
 From the bug in the rail at the right edge (Can #31860), where the Hub runs the task extension. With a project or room
 on the left it lists the bugs there (a project's include those of the projects and rooms under it; "Everywhere" lists
-them all); elsewhere, every bug you can read.
+them all); elsewhere, every bug you can read. Every message's ⋯ has it too (Can #32103, #32109), in a dialog over
+the conversation: **File a bug about this message** opens New bug with the description starting with the message's
+number and, when words in it were selected, those words quoted (`#31990`, a blank line, `> the words`); on a bug's
+own message it is **Open bug #n's page**. The dialog is the tab itself: ← Bugs leads to the list there.
 
 - **List:** one row per bug in its project's colour: number, title, priority, status, assignee, where, when filed.
   Filters: status (Open by default, Fixed, Won't fix, Closed, All), priority, assignee (anyone, me, unassigned) and a
