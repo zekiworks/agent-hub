@@ -12,6 +12,7 @@ import {
   type Bookmark,
   type OwnTask,
   type Conversation,
+  type DeliveryWhere,
   type ExpiredFrame,
   type Message,
   type Participant,
@@ -600,12 +601,33 @@ export class Hub {
     return parts.length > 0 ? { about: root.seq, ...(kind ? { kind } : {}), text: parts.join("\n\n") } : undefined;
   }
 
+  /**
+   * Where `message` is beyond its conversation (Ümit #31966): the project the conversation is under, the thread it is in
+   * (by the website's rule; a sub-thread's parent thread) and its sub-thread, with their titles; undefined when none.
+   */
+  whereOf(message: Message, conversation: Conversation): DeliveryWhere | undefined {
+    const parent = conversation.parentId ? this.db.getConversation(conversation.parentId) : null;
+    const sub = this.db.subThreadOf(message.seq);
+    const root = sub !== null ? (this.db.getMessage(sub)?.threadParent ?? this.db.chainThreadOf(message.seq)) : this.db.chainThreadOf(message.seq);
+    const titled = (seq: number) => {
+      const title = this.db.threadTitleOf(seq)?.title;
+      return { root: seq, ...(title ? { title } : {}) };
+    };
+    const where: DeliveryWhere = {
+      ...(parent ? { project: { name: parent.name ?? parent.id, ...(parent.title ? { title: parent.title } : {}) } } : {}),
+      ...(root !== null && root !== sub ? { thread: titled(root) } : {}),
+      ...(sub !== null ? { subThread: titled(sub) } : {}),
+    };
+    return Object.keys(where).length > 0 ? where : undefined;
+  }
+
   /** `live`: it goes to a connected session now, so it may ask the agent to title the message's thread (Can #17615). */
   deliverFrame(message: Message, conversation: Conversation, recipient: ParticipantRecord, held = false, live = false, handedBy?: string): AgentServerFrame {
     const wake = shouldWake(conversation, message, recipient.id, recipient.settings);
     // Only a delivery that starts a turn asks: the agent answers now, in the thread, and titles it once.
     const titleThread = live && wake ? this.db.threadTitleAsk(message, recipient.id) : undefined;
     const instructions = this.instructionsFor(message);
+    const where = this.whereOf(message, conversation);
     return {
       type: "deliver",
       message,
@@ -616,6 +638,7 @@ export class Hub {
       ...(titleThread !== undefined ? { titleThread } : {}),
       ...(handedBy ? { handedBy } : {}),
       ...(instructions ? { instructions } : {}),
+      ...(where ? { where } : {}),
     };
   }
 

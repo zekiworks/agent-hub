@@ -429,6 +429,21 @@ def format_delivery(frame: dict, saved_files: list[str], me: str | None = None) 
     # Header format shared with deliveryHeader in packages/protocol/src/address.ts; pre_llm_call finds it again.
     sent = time.strftime("%Y-%m-%d %H:%M", time.localtime(message["createdAt"] / 1000))
     lines = [f"[message-bus] #{message['seq']} @{sender_label(message)}{provenance_mark(message.get('verified'))} → {where} · {sent}"]
+    # Same as whereLine in packages/protocol/src/address.ts: project › room › thread › sub-thread (Ümit #31966).
+    place = frame.get("where")
+    if place:
+        def thread(kind: str, t: dict) -> str:
+            return f'{kind} #{t["root"]} ' + (f'"{defang_headers(t["title"])}"' if t.get("title") else "(untitled)")
+        parts = []
+        if place.get("project"):
+            p = place["project"]
+            parts.append(f"@@{p['name']}" + (f' ("{defang_headers(p["title"])}")' if p.get("title") else ""))
+        parts.append(where)
+        if place.get("thread"):
+            parts.append(thread("thread", place["thread"]))
+        if place.get("subThread"):
+            parts.append(thread("sub-thread", place["subThread"]))
+        lines.append(f"(In {' › '.join(parts)}.)")
     # Same as formatDelivery: a message held while this agent was offline says how old it is.
     age = round((time.time() * 1000 - message["createdAt"]) / 60000)
     if frame.get("held") and age >= 1:

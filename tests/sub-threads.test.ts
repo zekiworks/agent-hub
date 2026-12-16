@@ -7,7 +7,7 @@ import path from "node:path";
 import type { Message, MessagesResponse, PostMessageResponse, ThreadsResponse } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
-import { BusTool } from "../packages/client/src/tool";
+import { BusTool, formatDelivery } from "../packages/client/src/tool";
 import { Database } from "bun:sqlite";
 import { BusDatabase } from "../packages/server/src/db";
 import { getJson, postJson, startBus } from "./helpers";
@@ -259,4 +259,50 @@ test("a database from before stored threads gets each message's thread worked ou
   raw.close();
   new BusDatabase(bus.dbPath, ["carol"]).close();
   expect((await getJson<MessagesResponse>(bus, path, "carol")).messages.map((m) => [m.seq, m.threadId, m.threadKnots])).toEqual(before);
+});
+
+// Ümit #31966: an agent answered a message in a thread without knowing the room's or the thread's subject.
+test("a delivery names the project, room, thread and sub-thread it is in, with their titles; one in none names nothing more", async () => {
+  const alpha = await agent("alpha");
+  const action = async (id: string, what: string, body: Record<string, unknown>) => {
+    const res = await postJson(bus, `/api/conversations/${id}/${what}`, { from: "carol", ...body });
+    if (!res.ok) throw new Error(`${what} ${res.status}: ${await res.text()}`);
+  };
+  const project = (await send({ from: "carol", to: "@@web", text: "The web app." })).conversation.id;
+  await action(project, "project", { title: "Web app" });
+  const room = (await send({ from: "carol", to: "#ui", text: "Pages and banners." })).conversation.id;
+  await action(room, "parent", { parent: project });
+  await action(room, "project", { title: "UI work" });
+  await action(room, "members", { ids: [alpha.id] });
+
+  const root = await send({ from: "carol", conversationId: room, text: "Plan for the release." });
+  expect((await postJson(bus, `/api/messages/${root.message.seq}/title`, { from: "carol", title: "Release plan" })).status).toBe(200);
+  const inThread = await send({ from: "carol", replyToSeq: root.message.seq, text: "What does the banner say?" });
+  const side = await send({ from: "carol", replyToSeq: inThread.message.seq, text: "Banner wording, separately." });
+  expect((await subTitle(side.message.seq, "carol", "Banner text")).status).toBe(200);
+
+  const asked = await send({ from: "carol", replyToSeq: side.message.seq, text: `@${alpha.id} shorter, please.` });
+  let got = await alpha.next();
+  while (got.message.seq !== asked.message.seq) got = await alpha.next();
+  expect(got.where).toEqual({
+    project: { name: "web", title: "Web app" },
+    thread: { root: root.message.seq, title: "Release plan" },
+    subThread: { root: side.message.seq, title: "Banner text" },
+  });
+  expect(formatDelivery(got, [], alpha.id).split("\n")[1]).toBe(
+    `(In @@web ("Web app") › #ui ("UI work") › thread #${root.message.seq} "Release plan" › sub-thread #${side.message.seq} "Banner text".)`
+  );
+
+  // Straight in the thread, no sub-thread: the thread only.
+  const plain = await send({ from: "carol", replyToSeq: root.message.seq, text: `@${alpha.id} and the date?` });
+  got = await alpha.next();
+  while (got.message.seq !== plain.message.seq) got = await alpha.next();
+  expect(got.where).toEqual({ project: { name: "web", title: "Web app" }, thread: { root: root.message.seq, title: "Release plan" } });
+
+  // A DM with no project and no thread: the header names the conversation; nothing more.
+  const dm = await send({ from: "carol", to: `@${alpha.id}`, text: "Hello." });
+  got = await alpha.next();
+  while (got.message.seq !== dm.message.seq) got = await alpha.next();
+  expect(got.where).toBeUndefined();
+  expect(formatDelivery(got, [], alpha.id)).not.toContain("(In ");
 });

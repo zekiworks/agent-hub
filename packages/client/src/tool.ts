@@ -5,7 +5,7 @@
 import { realpathSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { conversationLabel, defangHeaders, deliveryHeader, describeReceipts, formatTime, forwardedLines, parseAddress, provenanceMark, quoteLine, senderLabel, titledLabel } from "../../protocol/src/address";
+import { conversationLabel, defangHeaders, deliveryHeader, describeReceipts, formatTime, forwardedLines, parseAddress, provenanceMark, quoteLine, senderLabel, titledLabel, whereLine } from "../../protocol/src/address";
 import { RESOURCES_AGENT_ID, type Reservation, type ReservationResponse, type Resource, type ResourcesResponse } from "../../protocol/src/resources";
 import type { Checklist, ChecklistOp, Conversation, FileRef, Message, PostMessageResponse, ReadResponse, ReceiptEvent, TaskType } from "../../protocol/src/types";
 import { hubEnv, hubHome } from "../../protocol/src/home";
@@ -412,6 +412,9 @@ export function formatDelivery(delivery: Delivery, savedFiles: string[], me?: st
   const { message, conversation, replyTo } = delivery;
   const where = titledLabel(conversation);
   const lines = [deliveryHeader(message.seq, senderLabel(message), where, message.createdAt, message.verified)];
+  // Its project, thread and sub-thread with their titles (Ümit #31966), so an answer fits where it is asked.
+  const place = whereLine(conversation, delivery.where);
+  if (place) lines.push(place);
   // Held while this agent was offline: say how old it is, so an old instruction is not taken as current.
   const age = Math.round((Date.now() - message.createdAt) / 60_000);
   if (delivery.held && age >= 1) lines.push(`(Held while you were offline: written ${age} min ago, it may be out of date.)`);

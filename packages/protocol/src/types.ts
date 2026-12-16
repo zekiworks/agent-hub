@@ -547,6 +547,17 @@ export type ReceiptEvent = ReceiptFrame | ExpiredFrame;
 
 // ---- Agent connection: WS /ws/agent?host=<hostname>&harness=<omp|hermes|…>&path=<abs project path>  (or &name=<id> instead of path) ----
 
+/**
+ * Where a delivered message is beyond its conversation (Ümit #31966: agents answered a message without knowing the room
+ * and thread it was in): the project its conversation is under, the thread it is in and the sub-thread, each with its
+ * title (absent while untitled). The deliver frame carries it only when there is at least one of them.
+ */
+export interface DeliveryWhere {
+  project?: { name: string; title?: string };
+  thread?: { root: number; title?: string };
+  subThread?: { root: number; title?: string };
+}
+
 export type AgentServerFrame =
   /** `session`: this connection's session number within the agent (shown as `@id-<n>` while it has several). */
   | { type: "joined"; id: string; session: number; participants: Participant[] }
@@ -575,6 +586,8 @@ export type AgentServerFrame =
        * those a person wrote on the message `about` (its thread's first, or itself) and on this one.
        */
       instructions?: { about: number; kind?: string; text: string };
+      /** Where the message is beyond its conversation (Ümit #31966): the project above it, its thread, its sub-thread. */
+      where?: DeliveryWhere;
     }
   | { type: "participants"; participants: Participant[] }
   | ReceiptFrame

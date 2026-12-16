@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Every message an agent gets says where it is (Ümit #31966): the project above its conversation, the room, the
+  thread and the sub-thread with their titles, one line under the header (`(In @@web ("Web app") › #ui › thread #12
+  "Release plan" › sub-thread #19 "Banner text".)`). Hermes says the same.
 - A rail at the right edge holds Inbox, Bookmarks, Search and Bugs (Can #31860, #31862), with the Workspace open or
   closed; the one shown joins the Workspace as its tab. ✉ and ☆ left the top bar, Inbox, Bookmarks and Search the top
   of the list, and Bugs the Workspace menu. On a phone the rail stands beside the list and the Workspace.

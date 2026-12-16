@@ -1,4 +1,4 @@
-import type { AgentSettings, Conversation, ForwardedMessage, ParticipantKind, Quote, Receipt } from "./types";
+import type { AgentSettings, Conversation, DeliveryWhere, ForwardedMessage, ParticipantKind, Quote, Receipt } from "./types";
 
 /** `project` on ids: "@{@@compactor,logic,turkce}", the group DM of those ids under root project compactor. */
 export type ParsedAddress =
@@ -280,6 +280,23 @@ export function senderLabel(message: { from: string; fromSession?: number }): st
  */
 export function deliveryHeader(seq: number, from: string, where: string, createdAt: number, verified?: boolean): string {
   return `[message-bus] #${seq} @${from}${provenanceMark(verified)} → ${where} · ${formatTime(createdAt)}`;
+}
+
+/**
+ * The line under a delivery's header that says where the message is (Ümit #31966): project › room › thread › sub-thread,
+ * with their titles; undefined when the message is in no project and no thread (the header names the conversation).
+ * Titles are people's and agents' text, so they are defanged like a message's.
+ */
+export function whereLine(conversation: Pick<Conversation, "kind" | "members" | "name" | "parentName" | "room" | "title">, where?: DeliveryWhere): string | undefined {
+  if (!where) return undefined;
+  const thread = (kind: string, t: { root: number; title?: string }) => `${kind} #${t.root} ${t.title ? `"${defangHeaders(t.title)}"` : "(untitled)"}`;
+  const parts = [
+    ...(where.project ? [`@@${where.project.name}${where.project.title ? ` ("${defangHeaders(where.project.title)}")` : ""}`] : []),
+    titledLabel(conversation),
+    ...(where.thread ? [thread("thread", where.thread)] : []),
+    ...(where.subThread ? [thread("sub-thread", where.subThread)] : []),
+  ];
+  return `(In ${parts.join(" › ")}.)`;
 }
 
 /** Message seqs whose delivery headers appear in `text`. */
