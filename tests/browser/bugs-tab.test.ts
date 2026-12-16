@@ -93,7 +93,7 @@ browserTest("a person files a bug from the Bugs tab, comments on it and closes i
 
     // The form remembers where and to whom the last bug went.
     await page.getByRole("button", { name: "← Bugs" }).click();
-    await page.getByRole("button", { name: "+ New bug" }).click();
+    await page.getByRole("dialog", { name: "Bugs" }).getByRole("button", { name: "+ New bug" }).click();
     expect(await page.getByLabel("Project", { exact: true }).inputValue()).toBe(web);
     expect(await page.getByLabel("Assignee", { exact: true }).inputValue()).toBe("alpha");
     expect(errors).toEqual([]);
@@ -279,6 +279,8 @@ browserTest("the bug form: @ list of members, priorities that say what they mean
   try {
     await openBugs(page);
     await page.getByText("+ New bug").click({ timeout: 10_000 });
+    // In a window over the room, as the room's settings (Ümit #32186).
+    await page.getByRole("dialog", { name: "Bugs" }).getByRole("heading", { name: "New bug" }).waitFor({ timeout: 10_000 });
     const form = page.locator(".bug-form");
     // Members to pick by @name (Ümit #32186), and priorities with their meaning (Ümit #32189).
     const assignee = page.getByLabel("Assignee", { exact: true });
@@ -310,7 +312,7 @@ browserTest("the bug form: @ list of members, priorities that say what they mean
 
     // Straight on to the next bug from this one's page (Ümit #32191). The model has nothing this time: the reason under
     // the title, and nothing filed until one is typed.
-    await page.getByRole("button", { name: "+ New bug" }).click();
+    await page.getByRole("dialog", { name: "Bugs" }).getByRole("button", { name: "+ New bug" }).click();
     await page.getByLabel("Description", { exact: true }).fill("UNTITLED: the logo blinks on reload");
     await page.getByRole("button", { name: "Create" }).click();
     await form.getByText(/^No title came: .*Type one\.$/).waitFor({ timeout: 10_000 });

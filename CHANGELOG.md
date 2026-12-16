@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- + New bug opens the form in a window over the room, as the room's settings do (Ümit #32186).
 - The Bugs list reads like Threads… (Ümit #32254): one search over titles and descriptions as you type, "Open only",
   the other filters folded under More filters, and rows of the title over a grey line.
 - The bug form (Ümit #32186, #32189, #32191): the assignee picked from the members by @name; a two-line title box to

@@ -218,6 +218,16 @@ function show(next: Screen, place: PanePlace): void {
   refreshPane("bugs");
 }
 
+/**
+ * The form for a new bug in a window over the room, as the room's settings open (Ümit #32186: "like our other
+ * windows"); in that window already, it turns to the form.
+ */
+function newBug(place: PanePlace, view: View): void {
+  if (place === "dialog") return show({ kind: "new" }, "dialog");
+  screens.dialog = { kind: "new" };
+  openPaneDialog("bugs", view);
+}
+
 /** A new bug's description about `message` (Can #32109): its number, then what was selected in it, quoted. */
 function contextOf(message: Message, selected: string): string {
   const quote = selected ? `\n\n${selected.split("\n").map((line) => `> ${line}`.trimEnd()).join("\n")}` : "";
@@ -318,7 +328,7 @@ function toolbar(view: View, place: PanePlace): HTMLElement {
   const head = h("div", "group-head");
   const heading = h("h2", "", "Bugs ");
   if (project && !filters.everywhere) heading.append(h("span", "threads-room", conversationTitle(project)));
-  const add = button("+ New bug", () => show({ kind: "new" }, place), "bug-new");
+  const add = button("+ New bug", () => newBug(place, view), "bug-new");
   add.title = "File a bug in a project or room";
   head.append(heading, add);
   const search = h("input", "threads-filter") as HTMLInputElement;
@@ -365,15 +375,15 @@ function toolbar(view: View, place: PanePlace): HTMLElement {
   more.open = filters.status !== "open" && filters.status !== "all" ? true : !!(filters.priority || filters.assignee);
   const moreRow = h("div", "bug-toolbar");
   moreRow.append(
-    select("Status", [["open", "Open"], ["fixed", "Fixed"], ["wontfix", "Won't fix"], ["closed", "Closed"], ["all", "All"]], filters.status, (v) => {
+    select("Filter by status", [["open", "Open"], ["fixed", "Fixed"], ["wontfix", "Won't fix"], ["closed", "Closed"], ["all", "All"]], filters.status, (v) => {
       filters.status = v;
       reload();
     }),
-    select("Priority", [["", "Any priority"], ...priorityOptions()], filters.priority, (v) => {
+    select("Filter by priority", [["", "Any priority"], ...priorityOptions()], filters.priority, (v) => {
       filters.priority = v;
       reload();
     }),
-    select("Assigned to", [["", "Anyone"], ["me", "Assigned to me"], ["none", "Unassigned"]], filters.assignee, (v) => {
+    select("Filter by assignee", [["", "Anyone"], ["me", "Assigned to me"], ["none", "Unassigned"]], filters.assignee, (v) => {
       filters.assignee = v;
       reload();
     })
@@ -510,7 +520,7 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   const root = h("div", "bugs bug-page pane-pad");
   // Back to the list, or straight to another new bug (Ümit #32191: after filing one there was no way back to the form).
   const nav = h("div", "bug-nav");
-  nav.append(button("← Bugs", () => show({ kind: "list" }, place), "link-btn bug-back"), button("+ New bug", () => show({ kind: "new" }, place), "link-btn bug-back"));
+  nav.append(button("← Bugs", () => show({ kind: "list" }, place), "link-btn bug-back"), button("+ New bug", () => newBug(place, state.view), "link-btn bug-back"));
   root.append(nav);
   const message = page?.root;
   if (!message) {
@@ -663,7 +673,8 @@ function places(view: View): { projects: Conversation[]; canPost: (c: Conversati
 /** The form that files a bug, its description starting with `draft` (a message's context, Can #32109). */
 function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): void {
   const root = h("div", "bugs pane-pad");
-  root.append(button("← Bugs", () => show({ kind: "list" }, place), "link-btn bug-back"));
+  // In its window ✕ closes it, as in the other windows; in the Workspace ← goes back to the list.
+  if (place === "pane") root.append(button("← Bugs", () => show({ kind: "list" }, place), "link-btn bug-back"));
   root.append(h("h3", "bug-heading", "New bug"));
   const { projects, canPost, under } = places(view);
   const loose = under(NO_PROJECT);

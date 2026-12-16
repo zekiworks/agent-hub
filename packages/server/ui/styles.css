@@ -7978,3 +7978,7 @@ mark.msg-highlight {
 .bug-toolbar > .threads-filter-label {
   flex: 1 1 100%;
 }
+/* A note under a field takes no room until it says something. */
+.bug-form .bug-note:empty {
+  display: none;
+}
