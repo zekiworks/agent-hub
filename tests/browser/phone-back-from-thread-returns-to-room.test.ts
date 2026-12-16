@@ -69,7 +69,10 @@ browserTest("phone back from an open thread returns to its room, then to the lis
   }
 }, 30_000);
 
-/** The ← in the conversation's bar, titled "Conversations". */
+/**
+ * The ← in the conversation's bar, by its id, the same in every revision: its tooltip is no part of the report, and a
+ * fix that renames it ("Back") is still a fix (Can #32188, #32196).
+ */
 function back(page: Page) {
-  return page.getByTitle("Conversations", { exact: true }).filter({ visible: true }).first();
+  return page.locator("#back-btn").filter({ visible: true }).first();
 }
