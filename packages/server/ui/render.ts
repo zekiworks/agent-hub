@@ -15,6 +15,7 @@ import { navigate, threadHash, viewHash } from "./routing";
 import { replaceAddress } from "./nav";
 import { renderSidebar } from "./sidebar";
 import { ownTaskButton, renderTaskBadge } from "./inbox";
+import { linkPreviewFor } from "./linkpreview";
 import { forwardButton, renderForwarded, renderForwards } from "./forward";
 import { draggableMessage, movable, moveButton, moveTarget } from "./move";
 import { updateJump } from "./jump";
@@ -736,7 +737,13 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   } else {
     const box = editBox(message);
     if (box) li.append(box);
-    else if (message.text) li.append(renderText(message.text, message.files, message.seq));
+    else if (message.text) {
+      const text = renderText(message.text, message.files, message.seq);
+      li.append(text);
+      // The first web link's card (Can #33015).
+      const preview = state.me ? linkPreviewFor(text) : undefined;
+      if (preview) li.append(preview);
+    }
   }
   // A forwarded copy, under the forwarder's note (Can #12470).
   if (message.forwarded && !deleted) li.append(renderForwarded(message.forwarded));

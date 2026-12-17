@@ -10,6 +10,7 @@ import {
   type BulkBugsResponse,
   type HealthResponse,
   type InstructionsResponse,
+  type LinkPreviewResponse,
   type PushKeyResponse,
   type StateResponse,
 } from "@agent-bus/protocol";
@@ -43,6 +44,7 @@ import { SharedFiles } from "./shared-files";
 import { Reminders, type ReminderOptions } from "./reminders";
 import { type Brand, Website } from "./website";
 import { ExtensionRuntime } from "./extension-runtime";
+import { LinkPreviews } from "./link-preview";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 
 export interface BusServerOptions {
@@ -123,6 +125,11 @@ export interface BusServerOptions {
   reminders?: ReminderOptions;
   /** Tests only: Web Push subscriptions may point at any http(s) address, not only the browsers' push services. */
   pushAnyEndpoint?: boolean;
+  /**
+   * Link previews (Can #33015) fetch public addresses only; these hosts ("host" or "host:port") are fetched though
+   * private (tests; a team's own intranet).
+   */
+  linkPreviewHosts?: string[];
 }
 
 export interface BusServerHandle {
@@ -220,6 +227,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   // Reviews (Can #20761, #20763): the first `box=review` extension keeps rooms' reviewers and decision models.
   const reviewBox = Object.values(options.boxes ?? {}).find((box) => box.role === "review");
   const review = reviewBox ? new Review(ctx, reviewBox) : undefined;
+  // The card under a message's link (Can #33015): the Hub reads the page and serves its picture.
+  const linkPreviews = new LinkPreviews(options.linkPreviewHosts);
   ctx.hub.onMessage = (message, conversation) => {
     push.notify(message, conversation, (id) => ctx.hub.isHuman(id), (id) => ctx.hub.isLooking(id));
     needs?.onMessage(message, conversation);
@@ -297,6 +306,10 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       const universal = auth.hasRole(keyHuman, "universal_reader");
       return getFile(ctx, decodeURIComponent(fileMatch![1]!), { id: keyHuman, kind: "human", ...(universal ? { universal } : {}) });
     }
+    // A link preview's picture (Can #33015), in an <img> too: the same key.
+    if (method === "GET" && pathname === "/api/link-preview/image" && fileKey && auth.humanOfFileKey(fileKey) !== undefined) {
+      return linkPreviews.image(url.searchParams.get("url") ?? "");
+    }
     const reader = ctx.requireReader(req);
     // People read as themselves; an agent token reads what agents may (see canRead), or as one of its agents (`as`).
     let viewer: Reader =
@@ -347,6 +360,14 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     if (method === "GET" && pathname === "/api/inbox") return json(getInbox(ctx, req, url));
     if (method === "GET" && pathname === "/api/history") return json(getHistory(ctx, req, url));
     if (method === "GET" && pathname === "/api/search") return json(getSearch(ctx, req, url));
+    // Link previews (Can #33015): for signed-in people's pages; the Hub is no fetcher for agents or the open web.
+    if (method === "GET" && (pathname === "/api/link-preview" || pathname === "/api/link-preview/image")) {
+      if (viewer.kind !== "human") throw new HttpError(403, "Link previews are for people's pages");
+      const target = url.searchParams.get("url") ?? "";
+      if (!/^https?:\/\//i.test(target) || target.length > 2000) throw new HttpError(400, "url must be an http(s) address");
+      if (pathname === "/api/link-preview/image") return linkPreviews.image(target);
+      return json({ preview: await linkPreviews.preview(target) } satisfies LinkPreviewResponse);
+    }
     if (method === "GET" && pathname === "/api/stats") {
       const days = Math.min(365, Math.max(1, Number(url.searchParams.get("days")) || 7));
       return json(db.stats(Date.now() - days * 86_400_000, days));

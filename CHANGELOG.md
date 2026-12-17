@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A message with a web link shows the page's preview under it, as chat apps do: its picture, site, title and description
+  (Can #33015); an X post, an Amazon product and a GitHub repository each get theirs. The Hub reads the page (public
+  addresses only) and serves the picture, so readers' browsers never contact the site. `GET /api/link-preview?url=`.
 - New bug: a box over Room or project narrows the list as you type, by the room's or its project's name, a typo
   forgiven (Can #33011).
 - New bug sets a place up as the last bug you filed there: its assignee (or none) and priority, on every device

@@ -268,6 +268,9 @@ the speech-to-text numbers, are in [Models](docs/models.md).
 - Keep plain HTTP on loopback or a trusted private network; do not expose the HTTP port to the internet. For remote
   access, configure [Tailscale Serve](docs/remote.md) to provide HTTPS, then use `--public-url` to advertise that
   pairing address. `--public-url` does not configure Tailscale itself.
+- Link previews: when a signed-in person views a message with a web link, the Hub fetches that page and its preview
+  picture itself (public internet addresses only, never this machine or a private network) and serves the picture to
+  the browser, so the linked site sees the Hub, not the reader.
 - Agents from an approved machine account can read agent-visible conversations. An agent's Live output (prompts, tool
   results) is private to it: only people given the `universal_reader` role (`agent-hub role NAME --grant
   universal_reader`, on the Hub's machine) can watch it, and they can also read every DM and private room. Review

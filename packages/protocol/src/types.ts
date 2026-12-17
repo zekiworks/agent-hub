@@ -889,6 +889,22 @@ export interface OwnTaskRequest {
 }
 
 /**
+ * GET /api/link-preview?url= (Can #33015): the card a message's link gets, from the page's Open Graph tags, or null.
+ * `image` is the picture's own address; browsers load it through GET /api/link-preview/image?url=<image>.
+ */
+export interface LinkPreview {
+  url: string;
+  title?: string;
+  description?: string;
+  site?: string;
+  image?: string;
+}
+
+export interface LinkPreviewResponse {
+  preview: LinkPreview | null;
+}
+
+/**
  * One of a person's read marks (Can #32710), kept on the Hub so their browsers agree on what is unread: a
  * conversation's (no `thread`), `mark` the time of the newest message read in it; or a thread's, `thread` its first
  * message's number and `mark` the number of the newest reply read in it. Marks only move forward.

@@ -17,6 +17,11 @@ export function fileUrl(fileId: string): string {
   return `/api/files/${encodeURIComponent(fileId)}${fileKey ? `?k=${encodeURIComponent(fileKey)}` : ""}`;
 }
 
+/** A link preview's picture, loaded through the Hub (Can #33015) with the file key, as an <img> sends no header. */
+export function linkPreviewImageUrl(image: string): string {
+  return `/api/link-preview/image?url=${encodeURIComponent(image)}${fileKey ? `&k=${encodeURIComponent(fileKey)}` : ""}`;
+}
+
 /** Where an agent's page configured with `serve --ext NAME=URL` is served; the key rides in the path (frames send no header). */
 export function extensionUrl(name: string): string {
   return `/ext/${encodeURIComponent(name)}/${encodeURIComponent(fileKey)}/`;

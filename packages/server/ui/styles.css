@@ -4303,6 +4303,67 @@ ul.md-list ul.md-list { list-style: circle; }
   padding: 0 2px;
 }
 
+/* A link's preview under its message (linkpreview.ts; Can #33015): the page's picture beside its site, title and
+   description, a fixed height so the list does not jump when it arrives. */
+.link-preview {
+  display: flex;
+  gap: 10px;
+  max-width: min(520px, 100%);
+  height: 96px;
+  margin: 6px 0 2px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--panel);
+  color: inherit;
+  text-decoration: none;
+}
+.link-preview[hidden] {
+  display: none;
+}
+.link-preview:hover {
+  border-color: var(--accent);
+}
+.link-preview-image {
+  flex: none;
+  width: 96px;
+  height: 96px;
+  object-fit: cover;
+}
+.link-preview-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px 8px 0;
+}
+.link-preview-text:first-child {
+  padding-left: 10px;
+}
+.link-preview-site {
+  color: var(--muted);
+  font-size: 12px;
+}
+.link-preview-title,
+.link-preview-description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.link-preview-title {
+  font-weight: 650;
+  font-size: 14px;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+}
+.link-preview-description {
+  color: var(--muted);
+  font-size: 13px;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
 .msg-files {
   list-style: none;
   margin: 6px 0 2px;
