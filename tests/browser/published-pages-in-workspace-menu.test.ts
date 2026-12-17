@@ -111,3 +111,22 @@ browserTest("↻ on a page starts it afresh, so its scripts run again", async ()
     await context.close();
   }
 }, 30_000);
+
+browserTest("the File tab is named after the file it shows, not the conversation on the left", async () => {
+  // Can #32915: a file from another room read "File · @message-bus", the DM open on the left.
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${dm}`, width: 1400, height: 900 });
+  try {
+    await page.getByRole("button", { name: /^Workspace/ }).click({ timeout: 10_000 });
+    await page.getByRole("menu").getByRole("menuitemcheckbox", { name: "Notes" }).click();
+    const tab = page.locator(".pane-tabs .tab-open", { hasText: /^File/ });
+    await tab.waitFor({ timeout: 10_000 });
+    expect(await tab.innerText()).toBe("File · notes.md");
+    // Another conversation on the left: the tab still shows, and still says which file.
+    await page.goto(`${hub.url}/#/c/all`);
+    await page.locator(".pane-tabs .tab-open", { hasText: /^File/ }).waitFor({ timeout: 10_000 });
+    expect(await page.locator(".pane-tabs .tab-open", { hasText: /^File/ }).innerText()).toBe("File · notes.md");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 30_000);

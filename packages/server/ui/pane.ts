@@ -38,6 +38,11 @@ export interface PaneExtension {
    * a group with it, or a draft to it. Two tabs about the same subject are the same tab (Can #13093, #13103).
    */
   subject?(view: View): string | undefined;
+  /**
+   * Its tab's label, when what the tab shows is not about the conversation on the left: File shows one file, wherever
+   * it came from (Can #32915: "File · @message-bus" over BugBench.html from #bugbench). Default: "<title> · <subject>".
+   */
+  label?(): string;
   /** Its button in the Workspace's rail at the right edge, if it has one (Can #31868); shown while `applies` holds
    * for the view on the left, lit while its tab shows, and pressed again it gives back the tab shown before. */
   rail?: RailButton;
@@ -434,6 +439,7 @@ function subjectOf(view: View): string {
 function labelOf(tab: Tab): string {
   const extension = extensionOf(tab);
   if (!extension) return tab.ext;
+  if (extension.label) return extension.label();
   return isGlobal(tab) ? extension.title() : `${extension.title()} · ${subjectOf(viewOf(tab))}`;
 }
 

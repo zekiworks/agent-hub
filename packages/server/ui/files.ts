@@ -356,6 +356,8 @@ registerExtension({
   id: "file",
   order: 10,
   title: () => "File",
+  // The file it shows, not the conversation on the left: the file may come from another room (Can #32915).
+  label: () => (opened ? `File · ${opened.file.name}` : "File"),
   applies: () => opened !== undefined,
   render: (body) => {
     if (opened && opened.element.parentElement !== body) body.replaceChildren(opened.element);
