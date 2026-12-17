@@ -66,8 +66,6 @@ function versioned(url: string, file: string | undefined): string {
 }
 
 export class Website {
-  /** Scripts bundled from `ui/`, by asset, with the source time they were bundled at. */
-  private readonly bundled = new Map<string, { mtime: number; code: string }>();
 
   /**
    * The brand pictures' addresses carry the start of their content's hash: they are cached for a day, so a new logo
@@ -92,42 +90,53 @@ export class Website {
 
   /** The response to GET `pathname` when it is a page or one of its files; undefined otherwise. */
   serve(pathname: string, headers?: Headers): Promise<Response> | undefined {
-    if (pathname === "/" || pathname === "/index.html") return this.asset("index.html");
-    if (pathname === "/auth") return this.asset("auth.html");
-    if (pathname === "/manifest.webmanifest") return this.asset("manifest.webmanifest");
+    if (pathname === "/" || pathname === "/index.html") return this.asset("index.html", headers);
+    if (pathname === "/auth") return this.asset("auth.html", headers);
+    if (pathname === "/manifest.webmanifest") return this.asset("manifest.webmanifest", headers);
     // Browsers also ask /favicon.ico on their own (Safari for its tab and favourites icons): the same leaves, or the
     // brand's icon (Ümit #13273).
-    if (pathname === "/favicon.ico") return this.brand?.icon ? this.brandImage(this.brand.icon) : this.asset("logo-64.png");
+    if (pathname === "/favicon.ico") return this.brand?.icon ? this.brandImage(this.brand.icon) : this.asset("logo-64.png", headers);
     if (pathname === "/brand/logo" || pathname === "/brand/icon") return this.brandImage(pathname === "/brand/logo" ? this.brand?.logo : this.brand?.icon);
-    if (WORD_LISTS.has(pathname.slice(1))) return Promise.resolve(this.wordList(pathname.slice(1), headers));
-    if (/^\/[a-z0-9-]+\.(js|css|html|svg|png)$/.test(pathname)) return this.asset(pathname.slice(1));
+    if (WORD_LISTS.has(pathname.slice(1))) return this.wordList(pathname.slice(1), headers);
+    if (/^\/[a-z0-9-]+\.(js|css|html|svg|png)$/.test(pathname)) return this.asset(pathname.slice(1), headers);
     return undefined;
   }
 
-  /** Word lists, gzipped once per version: about 1.2 MB each, 0.5 MB on the wire. */
-  private readonly wordLists = new Map<string, { mtime: number; etag: string; plain: Uint8Array<ArrayBuffer>; gzipped: Uint8Array<ArrayBuffer> }>();
-
   /**
-   * A word list (ui/words.ts): gzipped when the browser takes that, and "not modified" when it has this version
-   * already, so a page load costs nothing after the first.
+   * Each file as sent, once per version of it: its ETag, and gzipped when it is text. Every page load asks again
+   * ("no-cache") and gets "not modified" when it has this version, so a reopen costs nothing; a first load takes the
+   * script at about a quarter of its size (Can #32618: over a congested line the website, 0.8 MB unpacked on every
+   * open, took ages to load).
    */
-  private wordList(name: string, headers?: Headers): Response {
+  private readonly prepared = new Map<string, { version: number; etag: string; plain: Uint8Array<ArrayBuffer>; gzipped?: Uint8Array<ArrayBuffer> }>();
+
+  private async prepare(key: string, version: number, compress: boolean, make: () => Promise<Uint8Array<ArrayBuffer>>) {
+    let entry = this.prepared.get(key);
+    if (!entry || entry.version !== version) {
+      const plain = await make();
+      const etag = `"${new Bun.CryptoHasher("sha256").update(plain).digest("hex").slice(0, 16)}"`;
+      entry = { version, etag, plain, ...(compress ? { gzipped: Bun.gzipSync(plain) } : {}) };
+      this.prepared.set(key, entry);
+    }
+    return entry;
+  }
+
+  /** `entry` as the request asks: "not modified" when it names this version, gzipped when it takes that. */
+  private send(entry: { etag: string; plain: Uint8Array<ArrayBuffer>; gzipped?: Uint8Array<ArrayBuffer> }, type: string, headers?: Headers): Response {
+    const common = { "Content-Type": type, ETag: entry.etag, "Cache-Control": "no-cache", Vary: "Accept-Encoding" };
+    const known = (headers?.get("if-none-match") ?? "").split(",").map((tag) => tag.trim().replace(/^W\//, ""));
+    if (known.includes(entry.etag)) return new Response(null, { status: 304, headers: common });
+    const gzip = !!entry.gzipped && /\bgzip\b/.test(headers?.get("accept-encoding") ?? "");
+    return new Response(gzip ? entry.gzipped : entry.plain, { headers: { ...common, ...(gzip ? { "Content-Encoding": "gzip" } : {}) } });
+  }
+
+  /** A word list (ui/words.ts): the same, so a page load costs nothing after the first. */
+  private async wordList(name: string, headers?: Headers): Promise<Response> {
     const file = path.join(uiDir, name);
     const changed = mtime(file);
     if (changed < 0) return new Response("Not found", { status: 404 });
-    let list = this.wordLists.get(name);
-    if (!list || list.mtime !== changed) {
-      const plain = new Uint8Array(readFileSync(file));
-      const etag = `"${new Bun.CryptoHasher("sha256").update(plain).digest("hex").slice(0, 16)}"`;
-      list = { mtime: changed, etag, plain, gzipped: Bun.gzipSync(plain) };
-      this.wordLists.set(name, list);
-    }
-    const common = { ETag: list.etag, "Cache-Control": "no-cache", Vary: "Accept-Encoding" };
-    if (headers?.get("if-none-match") === list.etag) return new Response(null, { status: 304, headers: common });
-    const gzip = /\bgzip\b/.test(headers?.get("accept-encoding") ?? "");
-    return new Response(gzip ? list.gzipped : list.plain, {
-      headers: { ...common, "Content-Type": "text/plain; charset=utf-8", ...(gzip ? { "Content-Encoding": "gzip" } : {}) },
-    });
+    const entry = await this.prepare(name, changed, true, async () => new Uint8Array(readFileSync(file)));
+    return this.send(entry, "text/plain; charset=utf-8", headers);
   }
 
   private async brandImage(file: string | undefined): Promise<Response> {
@@ -164,32 +173,33 @@ export class Website {
     return out;
   }
 
-  private async asset(asset: string): Promise<Response> {
+  private async asset(asset: string, headers?: Headers): Promise<Response> {
     const spec = UI_ASSETS[asset];
     if (!spec) return new Response("Not found", { status: 404 });
     const sourcePath = path.join(uiDir, spec.source);
     const builtPath = path.join(publicDir, asset);
     const changed = sourceMtime(spec.source);
-    const headers = { "Content-Type": spec.type, "Cache-Control": "no-cache" };
-    const fresh = existsSync(builtPath) && statSync(builtPath).mtimeMs >= changed;
-    if (asset.endsWith(".html")) {
-      if (!fresh && changed < 0) return json({ error: `Website asset ${asset} not found` }, 404);
-      return new Response(this.branded(await Bun.file(fresh ? builtPath : sourcePath).text()), { headers });
-    }
-    if (fresh) return new Response(Bun.file(builtPath), { headers });
-    if (changed < 0) return json({ error: `Website asset ${asset} not found` }, 404);
-    if (!spec.source.endsWith(".ts")) return new Response(Bun.file(sourcePath), { headers });
-    let cached = this.bundled.get(asset);
-    if (!cached || cached.mtime !== changed) {
+    const built = mtime(builtPath);
+    const fresh = built >= 0 && built >= changed;
+    if (!fresh && changed < 0) return json({ error: `Website asset ${asset} not found` }, 404);
+    const text = !spec.type.startsWith("image/png");
+    const from = fresh ? builtPath : sourcePath;
+    let failed: string | undefined;
+    const entry = await this.prepare(asset, fresh ? built : changed, text, async () => {
+      if (asset.endsWith(".html")) return new TextEncoder().encode(this.branded(await Bun.file(from).text()));
+      if (fresh || !spec.source.endsWith(".ts")) return new Uint8Array(await Bun.file(from).arrayBuffer());
       const result = await Bun.build({ entrypoints: [sourcePath], target: "browser", format: "esm" });
       const output = result.outputs[0];
       if (!result.success || !output) {
-        const detail = result.logs.map((log) => log.message).join("; ");
-        return json({ error: `Failed to bundle the website: ${detail}` }, 500);
+        failed = result.logs.map((log) => log.message).join("; ");
+        throw new Error(failed);
       }
-      cached = { mtime: changed, code: await output.text() };
-      this.bundled.set(asset, cached);
-    }
-    return new Response(cached.code, { headers });
+      return new Uint8Array(await output.arrayBuffer());
+    }).catch((error: unknown) => {
+      if (failed === undefined) throw error;
+      return undefined;
+    });
+    if (!entry) return json({ error: `Failed to bundle the website: ${failed}` }, 500);
+    return this.send(entry, spec.type, headers);
   }
 }

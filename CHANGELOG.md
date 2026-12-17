@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The website loads faster over a slow line (Can #32618): its page, script and styles are sent gzipped (the script about a quarter of its size), and a reopen downloads nothing when the version is unchanged.
 - Bugs read plainer (Ümit #32521, #32525, #32527, #32528): one Room or project list in New bug; Won't fix… beside Fixed opens a chooser of reasons in plain words, then Close as won't fix (Ümit #32554); "Changes here are saved as soon as you make them." under the controls, and Send comment pressed with nothing written says so (Ümit #32553, #32558); a priority or assignee changed on a bug's page says ✓ Saved; no explanations inside the boxes, beside their labels instead.
 - What you are typing on a bug's page (a comment, an edit, a Won't fix reason) or in the New bug form is kept when a reply or another bug arrives, and a new website version waits for it (Ümit #32444, #32446).
 - On phones the Bugs pages' ← Bugs, + New bug and other links are a finger's size, ← Bugs and + New bug apart (Ümit #32436).
