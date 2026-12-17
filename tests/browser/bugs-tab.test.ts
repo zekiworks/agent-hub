@@ -543,3 +543,29 @@ browserTest("what is being typed on a bug's page or in the New bug form survives
     await context.close();
   }
 }, 60_000);
+
+browserTest("a project archived for being idle takes a bug without a room", async () => {
+  // Ümit #32684: all her projects had gone idle, so the form offered rooms only. The Hub archives a quiet project as
+  // idle (archived = 2), and a person's message brings it back.
+  const made = await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to: "@@quietproject", text: "start" });
+  const quiet = made.conversation.id;
+  const { Database } = await import("bun:sqlite");
+  const db = new Database(path.join(dataDir, "message-bus.sqlite"));
+  db.query("UPDATE conversations SET archived = 2 WHERE id = ?1").run(quiet);
+  db.close();
+
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
+  try {
+    await openBugs(page);
+    await page.getByRole("button", { name: "+ New bug" }).click();
+    const where = page.getByRole("dialog", { name: "Bugs" }).getByLabel("Room or project", { exact: true });
+    await where.selectOption({ label: "@@quietproject (no room)" });
+    await page.getByRole("dialog", { name: "Bugs" }).getByLabel("Description", { exact: true }).fill("Filed in a quiet project, no room");
+    await page.getByRole("dialog", { name: "Bugs" }).getByRole("button", { name: "Create" }).click();
+    await page.getByRole("heading", { name: "Filed in a quiet project, no room" }).waitFor({ timeout: 10_000 });
+    expect((await bugs(`conversation=${quiet}`)).map((m) => m.conversationId)).toEqual([quiet]);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);

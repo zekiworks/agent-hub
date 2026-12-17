@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New bug offers a project with "(no room)" also when it was archived for being idle; filing there brings it back (Ümit #32684).
 - An answer banner starts over the conversation, left of an open Workspace, not over it (Ümit #32658).
 - A bug filed with a title alone says "No description." in a plain line, not in a frame that looked like an empty box, and its writer gets "Add a description" (Ümit #32645).
 - Every large Hub answer goes gzipped to a browser that takes it, the start's state too (Ümit #32630): the app draws sooner over a slow line.

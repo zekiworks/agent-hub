@@ -776,7 +776,9 @@ const NO_PROJECT = "";
  */
 function places(view: View): { projects: Conversation[]; canPost: (c: Conversation) => boolean; under: (id: string) => Conversation[] } {
   const open = projectOf(view)?.id;
-  const canPost = (c: Conversation): boolean => c.kind === "project" && c.members.includes(state.me) && (!c.archived || c.id === open);
+  // Archived for being idle is no bar: a person's message brings it back (Ümit #32684: all her projects were idle, so
+  // none could take a bug without a room). Archived by hand, only while open on the left.
+  const canPost = (c: Conversation): boolean => c.kind === "project" && c.members.includes(state.me) && (!c.archived || !!c.archivedIdle || c.id === open);
   const all = [...state.conversations.values()];
   const byTitle = (a: Conversation, b: Conversation) => conversationTitle(a).localeCompare(conversationTitle(b));
   const parents = new Set(all.filter((c) => canPost(c) && c.parentId).map((c) => c.parentId!));
@@ -818,7 +820,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   whereBox.append(
     ...(loose.length > 0 ? [group("Rooms", loose.map((c) => option(c.id, conversationTitle(c))))] : []),
     ...projects
-      .map((p) => group(`In ${conversationTitle(p)}`, [...(canPost(p) ? [option(p.id, `${conversationTitle(p)} itself`)] : []), ...under(p.id).map((c) => option(c.id, conversationTitle(c)))]))
+      .map((p) => group(`In ${conversationTitle(p)}`, [...(canPost(p) ? [option(p.id, `${conversationTitle(p)} (no room)`)] : []), ...under(p.id).map((c) => option(c.id, conversationTitle(c)))]))
       .filter((g) => g.childElementCount > 0)
   );
   whereBox.value = start?.id ?? whereBox.options[0]?.value ?? "";
