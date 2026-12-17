@@ -430,6 +430,10 @@ browserTest("a bug filed from a message's ⋯ starts with its number and the wor
     await dialog.getByRole("button", { name: "Create" }).click();
     // Its title from the model, past the context lines; the Hub drops the final period.
     await dialog.getByRole("heading", { name: "Seen on the phone", exact: true }).waitFor({ timeout: 10_000 });
+    // It says it was filed (Can #32715: the window turned to the bug's page as if the form had opened again), then
+    // the line goes.
+    await dialog.getByText("✓ Created", { exact: false }).waitFor({ timeout: 2_000 });
+    await dialog.getByText("✓ Created", { exact: false }).waitFor({ state: "detached", timeout: 10_000 });
     const [filed] = (await bugs(`conversation=${web}&q=phone`)).filter((m) => m.text.startsWith(`#${note}`));
     expect(filed?.text).toBe(`#${note}\n\n> loses the second copy\n\nSeen on the phone.`);
     expect(errors).toEqual([]);

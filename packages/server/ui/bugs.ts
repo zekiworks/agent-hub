@@ -142,6 +142,12 @@ type Page = { seq: number; root?: Message; replies: Message[]; error?: string; i
 const pages = new Map<number, Page>();
 /** "✓ Saved: …" under a bug's controls after a change made there, until the next one (Ümit #32528). */
 const savedNotes = new Map<number, string>();
+/**
+ * Bugs just filed here, until when their page says "✓ Created" (Can #32715: after Create the window showed the new
+ * bug's page with nothing saying it was filed, as if the form had opened again).
+ */
+const created = new Map<number, number>();
+const CREATED_MS = 6000;
 /** What the last bulk change could not do, shown above the list until the next one. */
 let bulkNote: string | undefined;
 
@@ -611,6 +617,10 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   const allowed = mayDo(message);
   const title = h("h3", "bug-heading", titleOf(message));
   if (conversation && hasProjectColor(conversation)) root.style.setProperty("--bug-color", projectColor(conversation));
+  if ((created.get(seq) ?? 0) > Date.now()) {
+    const who = message.task.assignees[0]?.id;
+    root.append(h("p", "bug-created", `✓ Created${who ? ` and assigned to @${who}` : ""}`));
+  }
   const meta = h("p", "bug-meta");
   meta.append(
     `#${seq} in ${conversation ? conversationTitle(conversation) : message.conversationId} · filed by @${message.from} ${relativeTime(message.createdAt)} · `,
@@ -942,7 +952,13 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
         ...(instructions.value.trim() ? { instructions: instructions.value.trim() } : {}),
       });
       await postJson("/api/settings", { from: state.me, key: "bugForm", value: { conversationId: where.id, ...(who ? { assignee: who } : {}) } });
-      show({ kind: "bug", seq: posted.message.seq }, place);
+      const seq = posted.message.seq;
+      created.set(seq, Date.now() + CREATED_MS);
+      setTimeout(() => {
+        created.delete(seq);
+        refreshPane("bugs");
+      }, CREATED_MS);
+      show({ kind: "bug", seq }, place);
     } catch (error) {
       note.textContent = errorText(error);
       create.disabled = false;

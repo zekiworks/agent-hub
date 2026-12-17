@@ -7842,6 +7842,14 @@ mark.msg-highlight {
 .bug-page {
   border-left: 4px solid var(--bug-color, transparent);
 }
+.bug-created {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--success) 20%, transparent);
+  color: var(--success);
+  font-weight: 600;
+}
 .bug-heading {
   margin: 0;
   overflow-wrap: anywhere;
