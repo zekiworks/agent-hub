@@ -19,7 +19,7 @@ import { markAnsweredRead } from "./threads";
 import { markRead } from "./unread";
 import { noteAttention } from "./attention";
 import { startVoiceReply } from "./voice";
-import { closePane } from "./pane";
+import { closePane, onWorkspaceChange } from "./pane";
 import { dictated } from "./dictate";
 
 let box: HTMLElement | undefined;
@@ -76,7 +76,12 @@ function place(position: Position | undefined): void {
   const r = box.getBoundingClientRect();
   const maxX = Math.max(left + 8, right - r.width - 8);
   const maxY = Math.max(top + 8, limit - r.height - 8);
-  box.style.left = `${Math.round(Math.min(Math.max(position?.x ?? maxX, left + 8), maxX))}px`;
+  // Unmoved, the banners sit over the conversation, left of a Workspace open beside it (Ümit #32658: over it, they hid
+  // the right side of the page). Moved there by hand, they stay.
+  const pane = dom.pane.getBoundingClientRect();
+  const beside = pane.width > 0 && pane.left > dom.main.getBoundingClientRect().left + 200;
+  const startX = beside ? Math.max(left + 8, Math.min(maxX, pane.left - r.width - 8)) : maxX;
+  box.style.left = `${Math.round(Math.min(Math.max(position?.x ?? startX, left + 8), maxX))}px`;
   box.style.top = `${Math.round(Math.min(Math.max(position?.y ?? top + (phone ? 108 : 150), top + 8), maxY))}px`;
 }
 
@@ -142,6 +147,8 @@ function swallowClickAt(x: number, y: number): void {
 
 // Rotation, a resized window, or the phone keyboard opening: the moved banners are fitted into what is visible again.
 window.addEventListener("resize", () => place(savedPosition()));
+// The Workspace opening or closing moves where the banners start.
+onWorkspaceChange(() => place(savedPosition()));
 window.visualViewport?.addEventListener("resize", () => place(savedPosition()));
 
 export function showAnswer(message: Message, conversation: Conversation): void {
