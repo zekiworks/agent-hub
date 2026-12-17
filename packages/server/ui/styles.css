@@ -8055,3 +8055,8 @@ mark.msg-highlight {
   color: var(--muted);
   font-weight: normal;
 }
+/* A bug filed with a title alone: "No description." as a plain line, no frame (Ümit #32645). */
+.bug-text.bug-text-none {
+  border: 0;
+  padding: 0;
+}

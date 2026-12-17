@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A bug filed with a title alone says "No description." in a plain line, not in a frame that looked like an empty box, and its writer gets "Add a description" (Ümit #32645).
 - Every large Hub answer goes gzipped to a browser that takes it, the start's state too (Ümit #32630): the app draws sooner over a slow line.
 - The website loads faster over a slow line (Can #32618): its page, script and styles are sent gzipped (the script about a quarter of its size), and a reopen downloads nothing when the version is unchanged.
 - Bugs read plainer (Ümit #32521, #32525, #32527, #32528): one Room or project list in New bug; Won't fix… beside Fixed opens a chooser of reasons in plain words, then Close as won't fix (Ümit #32554); "Changes here are saved as soon as you make them." under the controls, and Send comment pressed with nothing written says so (Ümit #32553, #32558); a priority or assignee changed on a bug's page says ✓ Saved; no explanations inside the boxes, beside their labels instead.

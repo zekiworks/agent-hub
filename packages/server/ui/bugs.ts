@@ -668,16 +668,21 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   description.dataset.keep = "description";
   // Filed with a title alone (Can #32317), its text is the title: not shown twice.
   const untold = message.text.trim() === titleOf(message) && message.files.length === 0;
-  if (untold) description.append(h("p", "bug-note", "No description."));
+  // Said in a plain grey line, not in the description's frame (Ümit #32645: the framed line read as an empty box).
+  if (untold) {
+    description.classList.add("bug-text-none");
+    description.append(h("p", "bug-note", "No description."));
+  }
   else description.append(...renderMarkdown(message.text, mentionNodes), ...filesOf(message));
   root.append(description);
   if (message.from === state.me) {
-    const edit = button("Edit", () => {
+    const edit = button(untold ? "Add a description" : "Edit", () => {
       const area = h("textarea", "bug-edit") as HTMLTextAreaElement;
-      area.value = message.text;
+      area.value = untold ? "" : message.text;
       area.rows = Math.min(16, Math.max(4, message.text.split("\n").length + 1));
       area.setAttribute("aria-label", "The bug's description");
       const save = button("Save", attempt(async () => {
+        if (!area.value.trim()) return;
         await postJson(`/api/messages/${seq}/edit`, { from: state.me, text: area.value });
         delete description.dataset.editing;
         await loadPage(seq);
@@ -687,6 +692,7 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
         refreshPane("bugs");
       });
       description.dataset.editing = "1";
+      description.classList.remove("bug-text-none");
       description.replaceChildren(area, save, cancel);
       area.focus();
     });

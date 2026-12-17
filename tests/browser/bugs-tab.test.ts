@@ -496,6 +496,9 @@ browserTest("a bug filed with a title and no description: its page says so rathe
     await dialog.getByRole("button", { name: "Create" }).click();
     await dialog.getByRole("heading", { name: "Tab row hides the room name" }).waitFor({ timeout: 10_000 });
     await dialog.locator(".bug-text").getByText("No description.").waitFor({ timeout: 10_000 });
+    // A plain line, not a framed box that reads as an empty text field (Ümit #32645).
+    expect(await dialog.locator(".bug-text", { hasText: "No description." }).evaluate((box) => getComputedStyle(box).borderTopStyle)).toBe("none");
+    expect(await dialog.getByRole("button", { name: "Add a description" }).count()).toBe(1);
     const [filed] = await bugs(`conversation=${web}&q=Tab row hides`);
     expect(filed?.text).toBe("Tab row hides the room name");
     expect(filed?.threadTitle).toBe("Tab row hides the room name");
