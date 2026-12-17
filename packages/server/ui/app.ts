@@ -424,10 +424,33 @@ function within<T>(work: Promise<T>, ms: number): Promise<T> {
   return Promise.race([work, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`no answer within ${ms / 1000} s`)), ms))]);
 }
 
+/**
+ * The wait before start try `attempt + 1`: short at first, then longer (0.5, 1, 2, 4, 8, 15 s), and over at once when
+ * the browser says it is online again or the app comes to the front. A Home Screen app waking on an iPhone has no
+ * network for a few seconds while its VPN (Tailscale) comes back (Ümit #33112: 5 tries 2, 4, 6 and 8 s apart, 20 s).
+ */
+function retryPause(attempt: number): Promise<void> {
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      window.removeEventListener("online", done);
+      document.removeEventListener("visibilitychange", visible);
+      resolve();
+    };
+    const visible = (): void => {
+      if (document.visibilityState === "visible") done();
+    };
+    const timer = setTimeout(done, Math.min(500 * 2 ** (attempt - 1), 15_000));
+    window.addEventListener("online", done);
+    document.addEventListener("visibilitychange", visible);
+  });
+}
+
 async function boot(): Promise<void> {
   // The start keeps trying instead of waiting forever or saying "Reload": a Home Screen app has no reload button, and
   // a request that never answered left Ümit's phone on an empty page until she restarted it (#17267, #17433).
   let signedIn: string | undefined;
+  const startedAt = Date.now();
   let lastError = "";
   for (let attempt = 1; ; attempt += 1) {
     try {
@@ -438,14 +461,14 @@ async function boot(): Promise<void> {
         return;
       }
       await within(loadState(), START_TRY_MS);
-      if (attempt > 1) reportStartRetries(attempt, lastError);
+      if (attempt > 1) reportStartRetries(attempt, lastError, Math.round((Date.now() - startedAt) / 1000));
       break;
     } catch (err) {
       lastError = errorText(err);
       setLinkStatus("offline", "server unreachable");
       showEmpty(`Connecting to Agent Hub… (${lastError}; trying again, attempt ${attempt + 1})`);
       startCrashLog();
-      await new Promise((resolve) => setTimeout(resolve, Math.min(2_000 * attempt, 15_000)));
+      await retryPause(attempt);
     }
   }
   // A signed-in browser is that human (the server refuses any other `from`).

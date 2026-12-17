@@ -32,8 +32,8 @@ function report(kind: Kind, text: string, stack?: string): Promise<{ sent: boole
 }
 
 /** The start needed more than one try to reach the Hub: sent once it got through, with the last failure. */
-export function reportStartRetries(attempts: number, lastError: string): void {
-  void report("start", `The app needed ${attempts} tries to reach the Hub when it opened. Last failure: ${lastError}.`).catch(() => undefined);
+export function reportStartRetries(attempts: number, lastError: string, seconds: number): void {
+  void report("start", `The app needed ${attempts} tries (${seconds} s) to reach the Hub when it opened. Last failure: ${lastError}.`).catch(() => undefined);
 }
 
 /** Called once the app has drawn something (its first view, or "Connecting…"): the watchdog in index.html stops waiting. */
