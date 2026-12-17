@@ -13,7 +13,7 @@ import {
   type Participant,
 } from "@agent-bus/protocol";
 import { tokenId } from "./agent-tokens";
-import { AgentRenamedError } from "./db";
+import { AgentRenamedError, parseBugForm } from "./db";
 import { tokenHash, type BusContext } from "./context";
 import { HttpError, json, readJsonObject } from "./http";
 import { redactActivity, sendFrame, type Socket, type SocketData } from "./hub";
@@ -386,12 +386,11 @@ export async function postSetting(ctx: BusContext, req: Request): Promise<{ part
     } else if (body.key === "threads" && typeof body.value === "boolean") {
       // Threads on or off for this person in every browser (Ümit #28999).
       settings = { ...participant.settings, threads: body.value };
-    } else if (body.key === "bugForm" && body.value && typeof body.value === "object" && !Array.isArray(body.value)) {
-      // What the Bugs form filed in and assigned to last (Can #31580): ids only, checked again when the form opens.
-      const { conversationId, assignee } = body.value as Record<string, unknown>;
-      const id = (value: unknown): string | undefined => (typeof value === "string" && value.length > 0 && value.length <= 80 ? value : undefined);
-      const bugForm = { ...(id(conversationId) ? { conversationId: id(conversationId) } : {}), ...(id(assignee) ? { assignee: id(assignee) } : {}) };
-      settings = { ...participant.settings, bugForm };
+    } else if (body.key === "bugForm" && isJsonObject(body.value)) {
+      // What the Bugs form filed in and assigned to last (Can #31580), and per place how the last bug there was set up
+      // (Can #33012); db.ts's parseBugForm keeps what is well formed.
+      const bugForm = parseBugForm(body.value);
+      settings = { ...participant.settings, ...(bugForm ? { bugForm } : {}) };
     } else {
       throw new HttpError(400, "People settings: englishSpeech, voiceLanguage, boolean needsInbox, needsTraining or threads, needsModels (a list of model names), or bugForm");
     }

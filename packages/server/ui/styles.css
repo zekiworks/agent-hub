@@ -7984,6 +7984,11 @@ mark.msg-highlight {
   display: grid;
   gap: 4px;
 }
+/* Room or project: the filter box over its list (Can #33011). */
+.bug-form .bug-place {
+  display: grid;
+  gap: 6px;
+}
 .bug-form .bug-label {
   font-size: 13px;
 }

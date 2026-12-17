@@ -7,6 +7,7 @@ import path from "node:path";
 import { Database } from "bun:sqlite";
 import type { BugPriority, BugResolution, Conversation, ExtensionAnnotation, Message, Task, TaskAssignee, TasksResponse } from "@agent-bus/protocol";
 import { hubEnv, hubHome } from "../../protocol/src/home";
+import { BUG_PRIORITIES as PRIORITIES } from "../../protocol/src/types";
 
 const PORT = Number(process.env.TASK_EXT_PORT ?? 7834);
 const DATA = hubEnv("DATA_DIR") ?? hubHome();
@@ -168,7 +169,6 @@ const live = (state: TaskAssignee["state"]): boolean => state === "open" || stat
 
 /** In a bug's `allowed`: actions every person who is a member of its conversation may run (the Hub checks membership). */
 const PEOPLE = "*people";
-const PRIORITIES: readonly BugPriority[] = ["P0", "P1", "P2", "P3"];
 const RESOLUTIONS: Record<string, BugResolution> = {
   wai: "wai",
   "working as intended": "wai",

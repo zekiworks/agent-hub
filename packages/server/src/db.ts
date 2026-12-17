@@ -7,6 +7,7 @@ import {
   type SearchMatch,
   baseAgentId,
   canonicalAddress,
+  BUG_PRIORITIES,
   DEFAULT_AGENT_SETTINGS,
   isJsonObject,
   qualifiedAgentId,
@@ -28,6 +29,7 @@ import {
   type ParticipantKind,
   type PinnedMessage,
   type Bookmark,
+  type BugFormRoom,
   type OwnTask,
   type ReadMark,
   type ReadMarks,
@@ -472,6 +474,33 @@ CREATE INDEX IF NOT EXISTS shared_file_comments_file ON shared_file_comments(con
 /** Highest id an agent may get; matches the address grammar in @agent-bus/protocol. */
 const MAX_ID_LENGTH = 48;
 
+/** How many places the Bugs form remembers the last assignee and priority for (Can #33012); the newest are kept. */
+const BUG_FORM_ROOMS = 200;
+
+/**
+ * A person's Bugs form memory as stored or sent (Can #31580, #33012): where the last bug went and to whom, and per
+ * place the last bug's assignee and priority there, the newest BUG_FORM_ROOMS places. Ids only, checked again when the
+ * form opens; anything malformed is left out.
+ */
+export function parseBugForm(value: unknown): AgentSettings["bugForm"] | undefined {
+  if (!isJsonObject(value)) return undefined;
+  const id = (v: unknown): string | undefined => (typeof v === "string" && v.length > 0 && v.length <= 80 ? v : undefined);
+  const rooms: Record<string, BugFormRoom> = {};
+  if (isJsonObject(value.rooms)) {
+    for (const [room, setup] of Object.entries(value.rooms).slice(-BUG_FORM_ROOMS)) {
+      if (!id(room) || !isJsonObject(setup)) continue;
+      const priority = BUG_PRIORITIES.find((p) => p === setup.priority);
+      rooms[room] = { ...(id(setup.assignee) ? { assignee: id(setup.assignee) } : {}), ...(priority ? { priority } : {}) };
+    }
+  }
+  const form = {
+    ...(id(value.conversationId) ? { conversationId: id(value.conversationId) } : {}),
+    ...(id(value.assignee) ? { assignee: id(value.assignee) } : {}),
+    ...(Object.keys(rooms).length > 0 ? { rooms } : {}),
+  };
+  return Object.keys(form).length > 0 ? form : undefined;
+}
+
 function parseSettings(json: string): AgentSettings {
   const parsed: unknown = JSON.parse(json);
   if (!isJsonObject(parsed)) return { ...DEFAULT_AGENT_SETTINGS };
@@ -483,6 +512,8 @@ function parseSettings(json: string): AgentSettings {
   const needsTraining = parsed.needsTraining === true ? true : undefined;
   const needsModels = Array.isArray(parsed.needsModels) && parsed.needsModels.every((m) => typeof m === "string") ? (parsed.needsModels as string[]) : undefined;
   const threads = typeof parsed.threads === "boolean" ? parsed.threads : undefined;
+  // Kept since #31580 but dropped here on every read, so the form forgot it as soon as the page reloaded (Can #33012).
+  const bugForm = parseBugForm(parsed.bugForm);
   return {
     all,
     ...(displayName ? { displayName } : {}),
@@ -492,6 +523,7 @@ function parseSettings(json: string): AgentSettings {
     ...(needsTraining ? { needsTraining } : {}),
     ...(needsModels ? { needsModels } : {}),
     ...(threads !== undefined ? { threads } : {}),
+    ...(bugForm ? { bugForm } : {}),
   };
 }
 

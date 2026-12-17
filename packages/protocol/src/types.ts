@@ -49,9 +49,16 @@ export interface AgentSettings {
   threads?: boolean;
   /**
    * People: what the Bugs form last filed a bug in (a project or room) and assigned it to (Can #31580), offered again
-   * by the next one, on every device they sign in from.
+   * by the next one, on every device they sign in from; and per place, the assignee and priority of the last bug filed
+   * there (Can #33012), offered again when the form is set to that place.
    */
-  bugForm?: { conversationId?: string; assignee?: string };
+  bugForm?: { conversationId?: string; assignee?: string; rooms?: Record<string, BugFormRoom> };
+}
+
+/** The last bug filed in one project or room (Can #33012): its assignee (none: unassigned) and priority. */
+export interface BugFormRoom {
+  assignee?: string;
+  priority?: BugPriority;
 }
 
 export const DEFAULT_AGENT_SETTINGS: AgentSettings = { all: "quiet" };
@@ -233,6 +240,8 @@ export interface FileRef {
 export type TaskType = "task" | "approval" | "bug";
 
 export type BugPriority = "P0" | "P1" | "P2" | "P3";
+/** Every priority, most urgent first. */
+export const BUG_PRIORITIES: readonly BugPriority[] = ["P0", "P1", "P2", "P3"];
 export type BugStatus = "open" | "fixed" | "wontfix";
 /** Why a bug won't be fixed: working as intended, obsolete, not reproducible, or a duplicate of another bug. */
 export type BugResolution = "wai" | "obsolete" | "not-reproducible" | "duplicate";

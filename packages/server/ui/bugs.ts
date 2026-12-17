@@ -2,7 +2,7 @@
 // what is under a project), or every bug the person can read. A list with filters and multi-select for bulk changes; a
 // bug's own page with its state, description and comments; and the form that files one (+). A bug is a task message
 // of type "bug" (docs/bugs.md): every change goes through the Hub's task routes, and the list follows live updates.
-import type { BoxTitleResponse, BugPriority, BugsResponse, BulkBugsResponse, Conversation, InstructionsResponse, Message, MessagesResponse, PostMessageResponse } from "@agent-bus/protocol";
+import { matchText, searchQuery, type BoxTitleResponse, type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { renderFile } from "./attachments";
 import { pastedName } from "./composer";
@@ -827,13 +827,35 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
     g.append(...options);
     return g;
   };
-  whereBox.append(
-    ...(loose.length > 0 ? [group("Rooms", loose.map((c) => option(c.id, conversationTitle(c))))] : []),
-    ...projects
-      .map((p) => group(`In ${conversationTitle(p)}`, [...(canPost(p) ? [option(p.id, `${conversationTitle(p)} (no room)`)] : []), ...under(p.id).map((c) => option(c.id, conversationTitle(c)))]))
-      .filter((g) => g.childElementCount > 0)
-  );
+  const groups: Array<{ label: string; places: Array<[id: string, text: string]> }> = [
+    ...(loose.length > 0 ? [{ label: "Rooms", places: loose.map((c): [string, string] => [c.id, conversationTitle(c)]) }] : []),
+    ...projects.map((p) => ({
+      label: `In ${conversationTitle(p)}`,
+      places: [...(canPost(p) ? [[p.id, `${conversationTitle(p)} (no room)`] as [string, string]] : []), ...under(p.id).map((c): [string, string] => [c.id, conversationTitle(c)])],
+    })),
+  ].filter((g) => g.places.length > 0);
+  // A box that narrows the list as you type (Can #33011: the list is long), as search matches: by the room's name or
+  // its project's, a typo forgiven. The chosen one stays chosen while it still matches; else the first that does.
+  const placeFilter = h("input", "bug-edit bug-place-filter") as HTMLInputElement;
+  placeFilter.type = "search";
+  placeFilter.autocomplete = "off";
+  placeFilter.spellcheck = false;
+  placeFilter.setAttribute("aria-label", "Filter the rooms and projects");
+  const drawPlaces = (): void => {
+    const wanted = placeFilter.value.trim() ? searchQuery(placeFilter.value) : undefined;
+    const was = whereBox.value;
+    const shown = groups
+      .map((g) => group(g.label, g.places.filter(([, text]) => !wanted || !!matchText(`${g.label} ${text}`, wanted)).map(([id, text]) => option(id, text))))
+      .filter((g) => g.childElementCount > 0);
+    const none = option("", "Nothing matches");
+    none.disabled = true;
+    whereBox.replaceChildren(...(shown.length > 0 ? shown : [none]));
+    whereBox.value = [...whereBox.options].some((o) => o.value === was && !o.disabled) ? was : (shown[0]?.querySelector("option")?.value ?? "");
+  };
+  drawPlaces();
   whereBox.value = start?.id ?? whereBox.options[0]?.value ?? "";
+  const whereField = h("div", "bug-place");
+  whereField.append(placeFilter, whereBox);
   // The members by @name, picked from a list (Ümit #32186: typing a name was no way to choose).
   const assignee = h("select", "bug-select") as HTMLSelectElement;
   const text = h("textarea", "bug-edit") as HTMLTextAreaElement;
@@ -878,13 +900,27 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   const fill = (): void => {
     const where = target();
     create.disabled = !where;
-    // A remembered or chosen assignee who is no member here gives way to the owner, else nobody.
-    const chosen = assignee.value || remembered?.assignee || "";
+    // The last bug filed here, as it was set up (Can #33012): its assignee (or none) and priority. Elsewhere a
+    // remembered or chosen assignee who is no member here gives way to the owner, else nobody.
+    const last = where ? remembered?.rooms?.[where.id] : undefined;
+    const chosen = last ? (last.assignee ?? "") : assignee.value || remembered?.assignee || "";
     assignee.replaceChildren(option("", "Unassigned"), ...[...(where?.members ?? [])].sort().map((id) => option(id, `@${id}`)));
-    assignee.value = where?.members.includes(chosen) ? chosen : (owner() ?? "");
+    assignee.value = where?.members.includes(chosen) ? chosen : last && !chosen ? "" : (owner() ?? "");
+    if (last?.priority) priority.value = last.priority;
   };
   fill();
   whereBox.addEventListener("change", fill);
+  placeFilter.addEventListener("input", () => {
+    const was = whereBox.value;
+    drawPlaces();
+    if (whereBox.value !== was) fill();
+  });
+  // Enter in the filter goes on to the list, rather than filing the bug from a half-typed name.
+  placeFilter.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    whereBox.focus();
+  });
 
   const files = attachments(text);
   const row = h("div", "bug-form-row");
@@ -918,7 +954,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   title.addEventListener("input", () => (title.dataset.generated = ""));
   const titleField = labelled("Title", titleRow, title, hasModel ? "a few words, or ↻ to write them from the description" : "a few words on what goes wrong");
   titleField.append(titleNote);
-  form.append(labelled("Room or project", whereBox), labelled("Assignee", assignee), titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, more, row, note);
+  form.append(labelled("Room or project", whereField, whereBox, "type to narrow the list"), labelled("Assignee", assignee), titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, more, row, note);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const where = target();
@@ -951,7 +987,14 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
         },
         ...(instructions.value.trim() ? { instructions: instructions.value.trim() } : {}),
       });
-      await postJson("/api/settings", { from: state.me, key: "bugForm", value: { conversationId: where.id, ...(who ? { assignee: who } : {}) } });
+      // Where it went and how it was set up, that place's setup moved to the newest (the Hub keeps the newest 200).
+      // Kept here at once too: the next form may open before the Hub's word on it arrives.
+      const { [where.id]: _, ...rooms } = remembered?.rooms ?? {};
+      const setup = { ...(who ? { assignee: who } : {}), priority: priority.value as BugPriority };
+      const bugForm = { conversationId: where.id, ...(who ? { assignee: who } : {}), rooms: { ...rooms, [where.id]: setup } };
+      const me = state.participants.find((p) => p.id === state.me);
+      if (me) me.settings = { ...me.settings, bugForm };
+      await postJson("/api/settings", { from: state.me, key: "bugForm", value: bugForm });
       const seq = posted.message.seq;
       created.set(seq, Date.now() + CREATED_MS);
       setTimeout(() => {

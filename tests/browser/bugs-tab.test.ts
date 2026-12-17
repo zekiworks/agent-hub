@@ -15,6 +15,7 @@ let taskExt: TaskExtension;
 let hub: TestHub;
 let close: () => void;
 let web: string;
+let alpha: Awaited<ReturnType<typeof connectAgent>>;
 let titleModel: ReturnType<typeof Bun.serve>;
 /** What the Hub sent the title model (Can #32051). */
 const titleAsked: Array<{ kind: string; text: string; conversation: { id: string } }> = [];
@@ -42,7 +43,7 @@ beforeAll(async () => {
     },
   });
   hub = startHub({ humans: ["carol"], dataDir, taskExtension: taskExt.url, boxes: { title: { url: `http://127.0.0.1:${titleModel.port}`, role: "title" } } });
-  const alpha = await connectAgent(hub, "alpha");
+  alpha = await connectAgent(hub, "alpha");
   close = () => alpha.connection.close();
   web = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to: "@@web", text: "the web app" })).conversation.id;
   await alpha.connection.write({ to: "@@web" }, "here", { wake: [] });
@@ -250,6 +251,91 @@ browserTest("the form starts in the room on the left, even under an archived pro
     await page.getByRole("button", { name: "Create" }).click();
     await page.getByRole("heading", { name: "Room names land in the Project field" }).waitFor({ timeout: 10_000 });
     expect((await bugs(`conversation=${agentHub}`)).map((m) => m.threadTitle)).toEqual(["Room names land in the Project field"]);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+
+browserTest("a box over Room or project narrows its list as you type, keeping a choice that still matches", async () => {
+  // Can #33011: with every room and project in one list, finding one meant scrolling.
+  const made = async (to: string): Promise<string> => (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to, text: "start" })).conversation.id;
+  const payments = await made("@@payments");
+  const checkout = await made("@@checkout-flow");
+  await post(hub, `/api/conversations/${checkout}/room`, "carol", { from: "carol", room: true });
+  await post(hub, `/api/conversations/${checkout}/parent`, "carol", { from: "carol", parent: payments });
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
+  try {
+    await openBugs(page);
+    await page.getByRole("button", { name: "+ New bug" }).click();
+    const where = page.getByLabel("Room or project", { exact: true });
+    const filter = page.getByLabel("Filter the rooms and projects");
+    const offered = () => where.evaluate((select) => [...(select as HTMLSelectElement).options].map((o) => o.value));
+    expect(await where.inputValue()).toBe(web);
+    expect((await offered()).length).toBeGreaterThan(2);
+    // A room by its name, a typo forgiven; the room on the left no longer matches, so the first match is chosen.
+    await filter.pressSequentially("chekout");
+    expect(await offered()).toEqual([checkout]);
+    expect(await where.inputValue()).toBe(checkout);
+    // By its project's name too: the project itself and its room.
+    await filter.fill("");
+    await filter.pressSequentially("payments");
+    expect(await offered()).toEqual(expect.arrayContaining([payments, checkout]));
+    // Enter goes to the list; it files nothing.
+    await filter.press("Enter");
+    expect(await where.evaluate((select) => document.activeElement === select)).toBe(true);
+    expect(await page.getByRole("heading", { name: "New bug" }).count()).toBe(1);
+    // Nothing matching: nothing chosen, and Create waits.
+    await filter.fill("zzzz qqqq");
+    await filter.dispatchEvent("input");
+    expect(await where.evaluate((select) => (select as HTMLSelectElement).options[0]?.textContent)).toBe("Nothing matches");
+    expect(await page.getByRole("button", { name: "Create" }).isDisabled()).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("the form sets a place up as the last bug filed there: its assignee, or none, and its priority", async () => {
+  // Can #33012: each new bug in a room had to be set up again. A project of its own, owned by alpha.
+  const memo = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to: "@@memo", text: "start" })).conversation.id;
+  await alpha.connection.write({ to: "@@memo" }, "here", { wake: [] });
+  await post(hub, `/api/conversations/${memo}/owner`, "carol", { from: "carol", owner: alpha.id });
+  const other = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to: "@@elsewhere", text: "start" })).conversation.id;
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${memo}`, width: 1400 });
+  try {
+    await openBugs(page);
+    await page.getByRole("button", { name: "+ New bug" }).click();
+    const where = page.getByLabel("Room or project", { exact: true });
+    const assignee = page.getByLabel("Assignee", { exact: true });
+    const priority = page.getByLabel("Priority", { exact: true });
+    // First time in @@memo: its owner, and P2.
+    expect(await assignee.inputValue()).toBe(alpha.id);
+    await assignee.selectOption("");
+    await page.getByText("More", { exact: true }).click();
+    await priority.selectOption("P1");
+    await page.getByLabel("Title", { exact: true }).fill("Remembered setup");
+    await page.getByRole("button", { name: "Create" }).click();
+    await page.getByRole("heading", { name: "Remembered setup" }).waitFor({ timeout: 10_000 });
+
+    // The next bug: @@memo comes back unassigned and at P1, also after a visit to another place.
+    await page.getByRole("dialog", { name: "Bugs" }).getByRole("button", { name: "+ New bug" }).click();
+    await where.waitFor({ timeout: 10_000 });
+    expect(await where.inputValue()).toBe(memo);
+    expect(await assignee.inputValue()).toBe("");
+    expect(await priority.inputValue()).toBe("P1");
+    await where.selectOption(other);
+    await where.selectOption(memo);
+    expect(await assignee.inputValue()).toBe("");
+    expect(await priority.inputValue()).toBe("P1");
+    // Kept on the Hub: the same after a reload.
+    await page.reload();
+    await openBugs(page);
+    await page.getByRole("button", { name: "+ New bug" }).click();
+    await where.waitFor({ timeout: 10_000 });
+    expect(await assignee.inputValue()).toBe("");
+    expect(await priority.inputValue()).toBe("P1");
     expect(errors).toEqual([]);
   } finally {
     await context.close();

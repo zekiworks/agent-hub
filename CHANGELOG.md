@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- New bug: a box over Room or project narrows the list as you type, by the room's or its project's name, a typo
+  forgiven (Can #33011).
+- New bug sets a place up as the last bug you filed there: its assignee (or none) and priority, on every device
+  (Can #33012). Where your last bug went and to whom is kept on the Hub now too: it was forgotten at each reload.
 - Your browsers agree on what is unread (Can #32710): how far you read in each conversation and thread is kept on
   the Hub, so what you read on the desktop is no longer counted as unread on your phone. Reading in one browser clears
   the count in the others at once; each browser carries what it read before this version to the Hub once.
