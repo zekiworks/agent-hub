@@ -38,7 +38,7 @@ export interface AgentSettings {
   needsTraining?: boolean;
   /**
    * People: the decision models that judge their Inbox, by the needs extension's names ("d1", "glide", "omni"; Ümit
-   * #20878). Absent: the extension's default (d1 and glide).
+   * #20878). Absent: the extension's default (d1 and omni, those of them it offers).
    */
   needsModels?: string[];
   /**

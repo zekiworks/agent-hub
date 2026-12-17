@@ -25,8 +25,8 @@ LFM3-Audio gets 55% of words wrong and Granite Speech has no Turkish, so Turkish
 ## Small models
 
 The reference Hub uses **LFM3-1.7B** for typing suggestions, **d1-2B** for the optional suggestion of which agent to
-ask, **d1-2B with GLiDE-2B** for the Inbox's "Waiting for your answer" picks, and **LFM3-Audio-2B** to read messages
-aloud.
+ask, **d1-2B with d1-Omni-2B** for the Inbox's "Waiting for your answer" picks (GLiDE-2B is a choice beside them), and
+**LFM3-Audio-2B** to read messages aloud.
 
 ### Why these models
 
@@ -40,8 +40,8 @@ They are small, run on your own computer, and are the best balance of quality an
   times on 100 read sentences (FLEURS: 0.4 s vs 1.5 s per recording, with nearly the same accuracy, table above) and
   about twice on 230 accented, conversational clips (EdAcc: 1.03 s vs 1.92 s median, 19.6% vs 17.1% wrong words). The
   same model reads messages aloud on your own computer (about 1.4 GB).
-- **Inbox picks, d1-2B with GLiDE-2B.** When d1-2B says an agent's message needs you, it is right 87% of the time
-  (300 agent messages, untrained).
+- **Inbox picks, d1-2B with d1-Omni-2B.** GLiDE-2B can be offered beside them (`ASK_GLIDE_URL`). When d1-2B says an
+  agent's message needs you, it is right 87% of the time (300 agent messages, untrained).
 
 The other models below were measured as alternatives on
 [Model Atlas](https://zekiworks.github.io/analysis/?section=All+benches), in
@@ -72,8 +72,8 @@ shared-room messages)
 | Aion 1.0 Instruct | Microsoft | [microsoft/Aion-1.0-Instruct-2.3B](https://huggingface.co/microsoft/Aion-1.0-Instruct-2.3B) |
 | Nemotron-Labs-Sigma-3B-instruct | NVIDIA | [nvidia/Nemotron-Labs-Sigma-3B-instruct](https://huggingface.co/nvidia/Nemotron-Labs-Sigma-3B-instruct) |
 
-**Small decision models measured on Model Atlas** (agent suggestion and Inbox picks; in use: d1-2B, and GLiDE-2B for
-the Inbox)
+**Small decision models measured on Model Atlas** (agent suggestion and Inbox picks; in use: d1-2B, and d1-Omni-2B
+for the Inbox)
 
 | Model | Maker | Hugging Face |
 |---|---|---|

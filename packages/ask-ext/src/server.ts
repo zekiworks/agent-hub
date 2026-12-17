@@ -2,14 +2,14 @@
 // (`serve --ext ask=http://127.0.0.1:7832,box=recipient`) posts a BoxRecipientBody to /recipient; this answers the one
 // agent to offer ("Ask @webapp") or null, from one question to a System One decision model (src/decide.ts).
 // The same service answers the bus's "needs" box (`--ext needs=http://127.0.0.1:7832,box=needs`, Ümit #14881): POST
-// /needs with a BoxNeedsBody asks d1-2B and GLiDE-2B whether an agent's message needs the person (src/needs.ts).
+// /needs with a BoxNeedsBody asks d1-2B and d1-Omni-2B whether an agent's message needs the person (src/needs.ts).
 //
-//   ASK_PORT=7832 ASK_DECIDE_URL=http://127.0.0.1:9963 ASK_GLIDE_URL=http://127.0.0.1:9966 ASK_MIN_CONFIDENCE=0.5 \
+//   ASK_PORT=7832 ASK_DECIDE_URL=http://127.0.0.1:9963 ASK_OMNI_URL=http://127.0.0.1:9967 ASK_MIN_CONFIDENCE=0.5 \
 //     bun run packages/ask-ext/src/server.ts
 //
 // The models: LiquidAI d1-2B (BF16, or Q8_0 on a CPU without BF16) in llama-server, port 9963 (scripts/setup.sh), and
-// fastino GLiDE-2B on the CPU, port 9966 (agent-bus-needs-glide.service). GLiDE answers the same API and can stand in
-// for d1 through ASK_DECIDE_URL.
+// d1-Omni-2B in llama-server, port 9967. fastino GLiDE-2B (ASK_GLIDE_URL) is a choice a Hub may offer beside them; it
+// answers the same API and can stand in for d1 through ASK_DECIDE_URL.
 import type { BoxRecipientBody, BoxRecipientResponse } from "@agent-bus/protocol";
 import { decisionRequest, isRecord, readDecision } from "./decide";
 import { isNeedsBody, needsVerdicts, type NeedsModel } from "./needs";
@@ -20,8 +20,8 @@ const TIMEOUT_MS = 3000;
 export interface AskConfig {
   /** The System One server's base URL (d1-2B). */
   decideUrl: string;
-  /** GLiDE-2B's System One server, asked beside d1 by /needs. */
-  glideUrl: string;
+  /** GLiDE-2B's System One server, offered to people who choose it; none when unset (Ümit #32797: a choice, not used). */
+  glideUrl?: string;
   /** d1-Omni-2B's System One server, offered to people who choose it (Ümit #20878); none when unset. */
   omniUrl?: string;
   /** Below this probability of its choice, the model's agent is not offered. */
@@ -32,13 +32,13 @@ export interface AskConfig {
 export function needsModels(config: AskConfig): NeedsModel[] {
   return [
     { name: "d1", label: "d1-2B", url: config.decideUrl },
-    { name: "glide", label: "GLiDE-2B", url: config.glideUrl },
     ...(config.omniUrl ? [{ name: "omni", label: "d1-Omni-2B", url: config.omniUrl }] : []),
+    ...(config.glideUrl ? [{ name: "glide", label: "GLiDE-2B", url: config.glideUrl }] : []),
   ];
 }
 
-/** Asked when a person has not chosen (the Inbox's models before people could choose). */
-const DEFAULT_NEEDS_MODELS = ["d1", "glide"];
+/** Asked when a person has not chosen, those of them offered (Ümit #32796: d1-2B and d1-Omni-2B, no more GLiDE). */
+const DEFAULT_NEEDS_MODELS = ["d1", "omni"];
 
 /** The models /needs asks for one body: the person's choice among the offered ones, else the default. */
 export function modelsFor(models: NeedsModel[], chosen: unknown): NeedsModel[] {
@@ -133,7 +133,7 @@ if (import.meta.main) {
   const port = Number(process.env.ASK_PORT ?? 7832);
   const config: AskConfig = {
     decideUrl: process.env.ASK_DECIDE_URL ?? "http://127.0.0.1:9963",
-    glideUrl: process.env.ASK_GLIDE_URL ?? "http://127.0.0.1:9966",
+    ...(process.env.ASK_GLIDE_URL ? { glideUrl: process.env.ASK_GLIDE_URL } : {}),
     ...(process.env.ASK_OMNI_URL ? { omniUrl: process.env.ASK_OMNI_URL } : {}),
     minConfidence: Number(process.env.ASK_MIN_CONFIDENCE ?? 0.5),
   };
@@ -141,7 +141,7 @@ if (import.meta.main) {
   Bun.serve({
     hostname: "127.0.0.1",
     port,
-    // GLiDE on the CPU may queue behind other requests: /needs waits up to a minute per model.
+    // A model on the CPU may queue behind other requests: /needs waits up to a minute per model.
     idleTimeout: 120,
     async fetch(req) {
       const path = new URL(req.url).pathname;

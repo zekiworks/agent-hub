@@ -5,7 +5,7 @@ import type { BoxNeedsBody } from "@agent-bus/protocol";
 import { decisionRequest, readDecision } from "../packages/ask-ext/src/decide";
 import { hubRoom, launchRoom } from "../packages/ask-ext/src/fixtures";
 import { isNeedsBody, itemOf, LIVE_PHRASING, requestFor } from "../packages/ask-ext/src/needs";
-import { handleNeeds, isRecipientBody } from "../packages/ask-ext/src/server";
+import { handleNeeds, isRecipientBody, modelsFor, needsModels } from "../packages/ask-ext/src/server";
 
 test("one choice question whose options are exactly the room's agents and none", () => {
   const request = decisionRequest(launchRoom("Did both Safari tests pass after the fix?"));
@@ -85,7 +85,7 @@ test("only a version 1 recipient body is taken", () => {
   expect(isRecipientBody({ ...body, draft: {} })).toBe(false);
 });
 
-// ---- POST /needs (Ümit #14881): the "needs you" question, phrasing b, to d1-2B and GLiDE at once ----
+// ---- POST /needs (Ümit #14881): the "needs you" question, phrasing b, to d1-2B and d1-Omni-2B at once ----
 
 const needsBody: BoxNeedsBody = {
   v: 1,
@@ -135,7 +135,7 @@ test("POST /needs asks every model the same question; each verdict uses the 0.5 
       },
     });
   const d1 = model(0.72);
-  const glide = model(0.31);
+  const omni = model(0.31);
   const broken = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("no", { status: 500 }) });
   try {
     const ask = (models: Array<{ name: string; port: number | undefined }>) =>
@@ -143,15 +143,28 @@ test("POST /needs asks every model the same question; each verdict uses the 0.5 
         new Request("http://x/needs", { method: "POST", body: JSON.stringify(needsBody) }),
         models.map((m) => ({ name: m.name, url: `http://127.0.0.1:${m.port}` }))
       );
-    const res = await ask([{ name: "d1", port: d1.port }, { name: "glide", port: glide.port }]);
-    expect(await res.json()).toEqual({ verdicts: { d1: { needs: true, p: 0.72 }, glide: { needs: false, p: 0.31 } } });
+    const res = await ask([{ name: "d1", port: d1.port }, { name: "omni", port: omni.port }]);
+    expect(await res.json()).toEqual({ verdicts: { d1: { needs: true, p: 0.72 }, omni: { needs: false, p: 0.31 } } });
     expect(seen).toHaveLength(2);
     expect(seen[0]).toEqual(seen[1]);
-    const failing = await (await ask([{ name: "d1", port: d1.port }, { name: "glide", port: broken.port }])).json();
-    expect(failing).toEqual({ verdicts: { d1: { needs: true, p: 0.72 }, glide: { error: "HTTP 500" } } });
+    const failing = await (await ask([{ name: "d1", port: d1.port }, { name: "omni", port: broken.port }])).json();
+    expect(failing).toEqual({ verdicts: { d1: { needs: true, p: 0.72 }, omni: { error: "HTTP 500" } } });
     const bad = await handleNeeds(new Request("http://x/needs", { method: "POST", body: "{}" }), []);
     expect(bad.status).toBe(400);
   } finally {
-    for (const s of [d1, glide, broken]) s.stop(true);
+    for (const s of [d1, omni, broken]) s.stop(true);
   }
+});
+
+test("GLiDE-2B is offered only where ASK_GLIDE_URL names it; without a choice a person gets d1-2B and d1-Omni-2B", () => {
+  // Ümit #32796, #32797: GLiDE is out of the reference Hub, a choice a Hub may still offer.
+  const names = (config: Parameters<typeof needsModels>[0]) => needsModels(config).map((m) => m.name);
+  const base = { decideUrl: "http://d1", omniUrl: "http://omni", minConfidence: 0.5 };
+  expect(names(base)).toEqual(["d1", "omni"]);
+  expect(names({ ...base, glideUrl: "http://glide" })).toEqual(["d1", "omni", "glide"]);
+  const offered = needsModels({ ...base, glideUrl: "http://glide" });
+  expect(modelsFor(offered, undefined).map((m) => m.name)).toEqual(["d1", "omni"]);
+  expect(modelsFor(offered, ["glide"]).map((m) => m.name)).toEqual(["glide"]);
+  // A person who chose GLiDE on a Hub that no longer offers it keeps the rest of their choice.
+  expect(modelsFor(needsModels(base), ["glide", "omni", "d1"]).map((m) => m.name)).toEqual(["d1", "omni"]);
 });

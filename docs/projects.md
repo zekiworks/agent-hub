@@ -300,7 +300,7 @@ authors use **Withdraw**. Agents with the typed `task` tool can report progress.
 
 - **Waiting for your answer**, first in the Inbox's "For me" when the Hub has a `--ext NAME=URL,box=needs`
   extension and you are listed in `attention-people.txt`: agents' messages of the last 7 days that a decision model
-  (d1-2B, GLiDE-2B) marked as needing you, until you write in that conversation or press "Not needed". Each card says
+  (d1-2B, d1-Omni-2B) marked as needing you, until you write in that conversation or press "Not needed". Each card says
   which model picked it; ✉ counts them too. The Hub asks the extension in the background for every agent message in
   your conversations (and, at its start, those of the last 3 days not yet judged) and keeps both verdicts.
   API: GET /api/needs?from=; POST /api/needs/dismiss {from, seq}.

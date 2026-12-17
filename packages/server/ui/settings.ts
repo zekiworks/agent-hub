@@ -203,7 +203,7 @@ function trainingChoice(): HTMLElement {
 function modelChoice(): HTMLElement {
   const wrap = h("div", "needs-model-choice");
   const note = h("p", "dialog-hint", "");
-  const chosen = new Set(state.participants.find((p) => p.id === state.me)?.settings.needsModels ?? ["d1", "glide"]);
+  const chosen = new Set(state.participants.find((p) => p.id === state.me)?.settings.needsModels ?? ["d1", "omni"]);
   void api<NeedsModelsResponse>("/api/needs/models")
     .then(({ models }) => {
       if (models.length === 0) return;
