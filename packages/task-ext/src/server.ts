@@ -341,8 +341,10 @@ function act(action: string, value: ActionBody): { annotation: ExtensionAnnotati
       mine.at = now;
       mine.readAt ??= now;
       if (reason) mine.reason = reason;
+      // An approval's notice in its buttons' words (Ümit #32718: Maya taps ✓ Approve; "Done by @maya" read oddly).
+      const [yes, no] = task.type === "approval" ? ["Approved", "Denied"] : ["Done", "Rejected"];
       notice = {
-        text: action === "done" ? `✓ Done by @${value.caller.id}.${reason ? ` ${reason}` : ""}` : `✕ Rejected by @${value.caller.id}.${reason ? ` ${reason}` : ""}`,
+        text: action === "done" ? `✓ ${yes} by @${value.caller.id}.${reason ? ` ${reason}` : ""}` : `✕ ${no} by @${value.caller.id}.${reason ? ` ${reason}` : ""}`,
         wake: [row.author],
       };
     }

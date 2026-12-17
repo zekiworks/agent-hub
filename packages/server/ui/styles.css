@@ -7931,15 +7931,40 @@ mark.msg-highlight {
   padding: 0;
   overflow: auto;
 }
+/* The ✕ over the page's top right corner, in the same grid cell as the page rather than floated: beside a float, a
+   bug's page (a flex box, which keeps clear of floats) lost the ✕'s width all the way down (Ümit #32718: on a phone the
+   text stopped 56 px short of the window's right edge). */
+.pane-dialog[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pane-dialog > .dialog-x,
+.pane-dialog > .pane-dialog-body {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
 .pane-dialog > .dialog-x {
   position: sticky;
   top: 8px;
-  float: right;
+  justify-self: end;
+  align-self: start;
   margin: 8px 12px 0 0;
   z-index: 1;
 }
+/* Phones: the window starts at the same place whatever it shows (Ümit #32718: centred, a long bug page's window rose
+   over the room's name while a short one's sat below it). */
+@media (max-width: 640px) {
+  .pane-dialog {
+    margin-top: 16px;
+    max-height: calc(100dvh - 32px);
+  }
+}
 .pane-dialog .pane-pad {
   padding: 18px 22px 22px;
+}
+/* The list's head keeps clear of the window's ✕, as a bug page's links do. */
+.pane-dialog .bugs .group-head {
+  margin-right: 36px;
 }
 
 /* The bug form's fields as New room's (Ümit #32186: "like our other windows"): 16 px, so iOS does not zoom in when one

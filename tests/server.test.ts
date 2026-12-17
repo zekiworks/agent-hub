@@ -1178,7 +1178,7 @@ describe("delivery", () => {
     expect(await tasks("carol")).toMatchObject({ open: 1, unread: 0 });
     expect((await act(ask.message.seq, "reject", "carol", "keep it until Monday")).status).toBe(200);
     const denied = await alpha.client.take("deliver");
-    expect([denied.message.text, denied.wake]).toEqual(["task> ✕ Rejected by @carol. keep it until Monday", true]);
+    expect([denied.message.text, denied.wake]).toEqual(["task> ✕ Denied by @carol. keep it until Monday", true]);
     expect((await tasks(alpha.id, "assigned", "all")).messages[0]?.task?.assignees[0]).toMatchObject({ state: "rejected", reason: "keep it until Monday" });
 
     // The assigner withdraws an open task: its agent assignees are told and woken.

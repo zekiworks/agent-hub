@@ -181,6 +181,44 @@ browserTest("on a phone the list and a bug's page fit the screen", async () => {
   }
 }, 60_000);
 
+browserTest("on a phone a bug's window starts at the same place, long page or short, and its page has the window's width", async () => {
+  const filed = async (title: string, text: string): Promise<number> =>
+    (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: web, text, task: { type: "bug", title } })).message.seq;
+  const short = await filed("Short page", "One line.");
+  const long = await filed("Long page", Array.from({ length: 40 }, (_, i) => `Step ${i + 1} of how to see it.`).join("\n\n"));
+  const { page, context, errors } = await openSite(hub, { phone: true, hash: `#/c/${web}` });
+  try {
+    const dialog = page.getByRole("dialog", { name: "Bugs" });
+    const open = async (seq: number, title: string) => {
+      const message = page.locator(`.msg[data-seq="${seq}"]`);
+      await message.scrollIntoViewIfNeeded({ timeout: 10_000 });
+      await message.click();
+      await page.getByRole("button", { name: `More buttons for message #${seq}` }).click();
+      await message.getByRole("button", { name: `Open bug #${seq}'s page` }).click();
+      await dialog.getByRole("heading", { name: title }).waitFor({ timeout: 10_000 });
+      return (await dialog.boundingBox())!;
+    };
+    // Ümit #32718: centred, a long page's window rose over the room's name while a short one's sat below it; and the
+    // ✕, floated, kept a bug's page 56 px short of the window's right edge all the way down.
+    const shortBox = await open(short, "Short page");
+    const text = (await dialog.locator(".bug-text").first().boundingBox())!;
+    expect(shortBox.x + shortBox.width - (text.x + text.width)).toBeLessThanOrEqual(30);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    const longBox = await open(long, "Long page");
+    expect(longBox.height).toBeGreaterThan(shortBox.height);
+    expect(longBox.y).toBe(shortBox.y);
+    // The list's + New bug clear of the ✕ above it.
+    await dialog.getByRole("button", { name: "← Bugs" }).click();
+    const add = (await dialog.locator(".group-head .bug-new").boundingBox())!;
+    const x = (await dialog.getByRole("button", { name: "Close" }).boundingBox())!;
+    expect(add.x + add.width <= x.x || add.y >= x.y + x.height).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
 browserTest("the form starts in the room on the left, even under an archived project, and offers every room in one list", async () => {
   // #agenthub under @@hub, which went quiet and was archived; #demos, a room under no project (Can #31852).
   const made = async (to: string): Promise<string> => (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to, text: "start" })).conversation.id;

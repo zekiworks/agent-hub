@@ -384,8 +384,10 @@ export function taskStates(task: Task): HTMLElement {
   const line = h("span", "task-states");
   task.assignees.forEach((a, i) => {
     if (i > 0) line.append(" · ");
-    const chip = h("span", `task-state task-${a.state}`, `@${a.id}: ${a.state}${a.reason ? ` (${a.reason})` : ""}`);
-    if (a.at) chip.title = `${a.state} ${relativeTime(a.at)}${a.verified ? " · signed in" : ""}`;
+    // An approval's in its buttons' words, ✓ Approve and ✕ Deny (Ümit #32718).
+    const word = task.type === "approval" ? (({ done: "approved", rejected: "denied" }) as Record<string, string>)[a.state] ?? a.state : a.state;
+    const chip = h("span", `task-state task-${a.state}`, `@${a.id}: ${word}${a.reason ? ` (${a.reason})` : ""}`);
+    if (a.at) chip.title = `${word} ${relativeTime(a.at)}${a.verified ? " · signed in" : ""}`;
     line.append(chip);
   });
   return line;
