@@ -24,6 +24,9 @@ installer also needs `bash` and `unzip` to install it. The installer is tested o
 curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.1.5/install.sh | sh
 ```
 
+This installs 1.1.5. The rail at the right edge and Bugs, shown in the first screenshots below, arrive in 1.2.0, which
+is not released yet.
+
 It asks your name, installs Bun 1.4 if needed, downloads and builds Agent Hub in `~/agent-hub`, starts the Hub on
 `http://localhost:7800` (this machine only) so it keeps running, puts the `agent-hub` command in `~/.local/bin`, lists
 the coding tools it finds and connects them if you say so, and prints your one-time sign-in link (open it on this
