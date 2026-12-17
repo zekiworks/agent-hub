@@ -611,8 +611,11 @@ function renderAgentList(): void {
   const hosts = new Set([...list, ...shownRetired].filter((a) => a.harness !== "system").map((a) => a.host ?? ""));
   const showHost = hosts.size > 1;
   const active = currentDirectAgent();
-  const online = all.filter((a) => a.online).length;
-  dom.agentCount.textContent = all.length > 0 ? `${online}/${all.length} online` : "";
+  // The built-in system agent is not one of the person's agents (film 1, Ümit #32806: with Tasks on it is online, and
+  // "2/5 online" said two agents were up while only Qwen was): out of the count, and listed after the others.
+  const counted = all.filter((a) => a.harness !== "system");
+  const online = counted.filter((a) => a.online).length;
+  dom.agentCount.textContent = counted.length > 0 ? `${online}/${counted.length} online` : "";
   const retiredRow: HTMLElement[] = [];
   if (retired.length > 0) {
     const btn = h("button", "link-btn browse-btn", `${state.showRetired ? "▾" : "▸"} Not seen for ${RETIRED_AFTER_DAYS} days (${retired.length})`);
@@ -636,7 +639,9 @@ function renderAgentList(): void {
     const dm = dmWith(id);
     return !!dm && pinnedByMe(dm);
   };
-  const ordered = [...list.filter((a) => pinnedAgent(a.id)), ...list.filter((a) => !pinnedAgent(a.id))];
+  const system = (a: Participant): boolean => a.harness === "system";
+  const mine = list.filter((a) => !system(a));
+  const ordered = [...mine.filter((a) => pinnedAgent(a.id)), ...mine.filter((a) => !pinnedAgent(a.id)), ...list.filter(system)];
   const rows: HTMLElement[] = [...ordered, ...shownRetired].map((agent) => {
     const li = h("li", "agent-row");
     const button = h("button", "side-item agent-item");
