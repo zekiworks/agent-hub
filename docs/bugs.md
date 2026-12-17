@@ -50,7 +50,7 @@ own message it is **Open bug #n's page**. The dialog is the tab itself: ← Bugs
   first, then most recently changed.
 - **Several at once:** tick bugs (Shift+click ticks a range; the box above the list ticks all), then Fixed, Reopen,
   Priority, Assign or Won't fix with one reason. Bugs you may not change are left as they are and counted.
-- **A bug's page:** title, where and who filed it, its state with Fixed, Reopen, Won't fix (with its reason: not a bug, no longer relevant, can't make it happen, same as another bug; Ümit #32527), its
+- **A bug's page:** title, where and who filed it, its state with Fixed, Reopen, Won't fix… (it opens a chooser: not a bug, no longer relevant, can't make it happen, same as another bug; Ümit #32527, #32554), and a line saying changes there are saved at once (Ümit #32553), its
   priority and assignee; the description and its files (pictures shown), with Edit and Delete for its writer; the
   comments with theirs, and a box to add one, with 📎. "Open in conversation" goes to its message.
 - **New bug (+):** a window over the room, as the room's settings open (Ümit #32186): Room or project, Assignee (the

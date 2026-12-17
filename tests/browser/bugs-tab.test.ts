@@ -83,16 +83,22 @@ browserTest("a person files a bug from the Bugs tab, comments on it and closes i
     await page.getByText(`FIXES=${filed!.seq}`, { exact: false }).first().waitFor({ timeout: 10_000 });
 
     await page.getByLabel("Comment on this bug").fill("Seen on iOS too.");
-    await page.getByRole("button", { name: "Comment" }).click();
+    await page.getByRole("button", { name: "Send comment" }).click();
     await page.getByRole("list", { name: "Comments" }).getByText("Seen on iOS too.").waitFor({ timeout: 10_000 });
 
     // A priority changed on the page is saved at once, and the page says so (Ümit #32528).
     await page.getByLabel("Priority", { exact: true }).selectOption("P0");
     await page.getByText("✓ Saved: priority P0 · Urgent").waitFor({ timeout: 10_000 });
+    // Send comment pressed to "save" it, with nothing written, says it is saved already (Ümit #32558).
+    await page.getByRole("button", { name: "Send comment" }).click();
+    await page.getByText("Nothing written yet. Status, priority and assignee are already saved.").waitFor({ timeout: 10_000 });
     expect((await bugs(`conversation=${web}`))[0]?.task?.bug?.priority).toBe("P0");
 
+    // Won't fix… opens its chooser only when pressed (Ümit #32554).
+    expect(await page.getByLabel("Why it won't be fixed").isVisible()).toBe(false);
+    await page.getByRole("button", { name: "Won't fix…" }).click();
     await page.getByLabel("Why it won't be fixed").selectOption("obsolete");
-    await page.getByRole("button", { name: "Won't fix" }).click();
+    await page.getByRole("button", { name: "Close as won't fix" }).click();
     await page.getByText("Won't fix (obsolete)").first().waitFor({ timeout: 10_000 });
     expect((await bugs(`conversation=${web}&status=closed`)).map((m) => m.task?.bug?.resolution)).toEqual(["obsolete"]);
 
@@ -240,7 +246,7 @@ browserTest("a screenshot pasted into a new bug, and a file picked for a comment
     await page.locator(".bug-reply").getByRole("button", { name: "Attach files" }).click();
     await (await chooser).setFiles({ name: "trace.txt", mimeType: "text/plain", buffer: Buffer.from("stack trace\n") });
     await page.getByLabel("Comment on this bug").fill("Trace attached.");
-    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    await page.getByRole("button", { name: "Send comment", exact: true }).click();
     await page.getByRole("list", { name: "Comments" }).getByText("Trace attached.").waitFor({ timeout: 10_000 });
     const thread = (await (await fetch(`${hub.url}/api/conversations/${web}/threads/${filed!.seq}/messages`, { headers: hub.as("carol") })).json()) as { messages: Message[] };
     expect(thread.messages.find((m) => m.text === "Trace attached.")?.files.map((f) => f.name)).toEqual(["trace.txt"]);
@@ -377,7 +383,7 @@ browserTest("a bug message's ⋯ opens its page in a dialog, working as in the W
     await dialog.getByRole("heading", { name: "Dialog test: tooltips flicker" }).waitFor({ timeout: 10_000 });
     // It works there: a comment, then Fixed, each shown as the Hub has it.
     await dialog.getByLabel("Comment on this bug").fill("Seen in Firefox as well.");
-    await dialog.getByRole("button", { name: "Comment" }).click();
+    await dialog.getByRole("button", { name: "Send comment" }).click();
     await dialog.getByRole("list", { name: "Comments" }).getByText("Seen in Firefox as well.").waitFor({ timeout: 10_000 });
     await dialog.getByRole("button", { name: "Fixed", exact: true }).click();
     await dialog.locator(".bug-status.bug-fixed").waitFor({ timeout: 10_000 });
@@ -518,7 +524,7 @@ browserTest("what is being typed on a bug's page or in the New bug form survives
     expect(await comment.inputValue()).toBe("Half a sentence");
     expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.kept)).toBe("1");
     // Sent, the box is empty again.
-    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    await page.getByRole("button", { name: "Send comment", exact: true }).click();
     await page.locator(".bug-comment-text", { hasText: "Half a sentence" }).waitFor({ timeout: 10_000 });
     expect(await comment.inputValue()).toBe("");
     // The New bug form over the list: a bug filed meanwhile redraws the list under it, never the form.

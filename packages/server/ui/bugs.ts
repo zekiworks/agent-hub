@@ -292,9 +292,14 @@ async function act(seq: number, action: string, body: Record<string, unknown> = 
   await postJson(`/api/tasks/${seq}/${action}`, { from: state.me, ...body });
 }
 
-/** "Won't fix…": a reason, and the duplicated bug's number for a duplicate. Calls `apply` with the request's fields. */
-function wontFixForm(onApply: (fields: { reason: string; duplicate_of?: number }) => Promise<void>): HTMLElement {
+/**
+ * "Won't fix…": a button, and the chooser it opens under it: why (and the duplicated bug's number), then "Close as
+ * won't fix" or Cancel. Ümit #32554: a row always there, "Close it without a fix, because: [reason] Won't fix", read as
+ * a menu she had to fill in. Calls `onApply` with the request's fields.
+ */
+function wontFixForm(onApply: (fields: { reason: string; duplicate_of?: number }) => Promise<void>): { open: HTMLButtonElement; form: HTMLElement } {
   const form = h("form", "bug-wontfix");
+  form.hidden = true;
   const reason = select("Why it won't be fixed", REASONS.map(([key, offered]): [string, string] => [key, offered]), "wai", () => {
     number.hidden = reason.value !== "duplicate";
   });
@@ -305,9 +310,19 @@ function wontFixForm(onApply: (fields: { reason: string; duplicate_of?: number }
   number.setAttribute("aria-label", "The bug this one duplicates");
   number.hidden = true;
   const note = h("span", "bug-note");
-  const apply = h("button", "link-btn", "Won't fix");
+  const apply = h("button", "bug-new", "Close as won't fix") as HTMLButtonElement;
   apply.type = "submit";
-  form.append(h("span", "bug-why", "Close it without a fix, because:"), reason, number, apply, note);
+  const shut = (): void => {
+    form.hidden = true;
+    delete form.dataset.editing;
+  };
+  const cancel = button("Cancel", shut);
+  const open = button("Won't fix…", () => {
+    form.hidden = false;
+    form.dataset.editing = "1"; // open, it stays open when the page is drawn again
+    reason.focus();
+  });
+  form.append(labelled("Why it won't be fixed", reason), number, apply, cancel, note);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const duplicate = reason.value === "duplicate" ? Number(number.value) : undefined;
@@ -318,12 +333,13 @@ function wontFixForm(onApply: (fields: { reason: string; duplicate_of?: number }
     apply.disabled = true;
     try {
       await onApply({ reason: reason.value, ...(duplicate ? { duplicate_of: duplicate } : {}) });
+      shut();
     } catch (error) {
       note.textContent = errorText(error);
       apply.disabled = false;
     }
   });
-  return form;
+  return { open, form };
 }
 
 // ---- The list ----
@@ -440,7 +456,7 @@ function bulkBar(messages: Message[]): HTMLElement | undefined {
     select("Assign the selected bugs", [["", "Assign…"], ["-", "Unassigned"], ...assignees.map((id): [string, string] => [id, `@${id}`])], "", (v) => {
       if (v) safely("assign", { to: v === "-" ? "" : v })();
     }),
-    wontFixForm((fields) => run("wontfix", fields)),
+    ...Object.values(wontFixForm((fields) => run("wontfix", fields))),
     button("Clear", () => {
       selected.clear();
       refreshPane("bugs");
@@ -622,6 +638,8 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   };
   controls.append(h("span", `bug-status bug-${bug.status}`, statusText(message)));
   if (allowed.has("fixed")) controls.append(button("Fixed", attempt(() => act(seq, "fixed"))));
+  const wontfix = allowed.has("wontfix") ? wontFixForm((fields) => act(seq, "wontfix", fields)) : undefined;
+  if (wontfix) controls.append(wontfix.open);
   if (allowed.has("reopen")) controls.append(button("Reopen", attempt(() => act(seq, "reopen"))));
   if (allowed.has("accept")) controls.append(button("On it", attempt(() => act(seq, "accept"))));
   if (allowed.has("priority")) {
@@ -637,10 +655,11 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
     controls.append(labelled("Assignee", who));
   } else controls.append(h("span", "bug-who", assignee ? `@${assignee}` : "unassigned"));
   root.append(controls);
-  if (allowed.has("wontfix")) {
-    const wontfix = wontFixForm((fields) => act(seq, "wontfix", fields));
-    wontfix.dataset.keep = "wontfix";
-    root.append(wontfix);
+  // Ümit #32528, #32553: after changing the priority she looked for a way to save it and found only Comment.
+  if (allowed.has("priority") || allowed.has("assign")) root.append(h("p", "bug-hint", "Changes here are saved as soon as you make them."));
+  if (wontfix) {
+    wontfix.form.dataset.keep = "wontfix";
+    root.append(wontfix.form);
   }
   root.append(note);
 
@@ -707,15 +726,22 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   const area = h("textarea", "bug-edit") as HTMLTextAreaElement;
   area.rows = 3;
   area.setAttribute("aria-label", "Comment on this bug");
-  const send = h("button", "bug-new", "Comment");
+  // "Send comment", not "Comment": it sends what is in the box, nothing else (Ümit #32558: after setting P0 she pressed
+  // Comment to save it). Pressed with nothing written, it says the changes above are already saved.
+  const send = h("button", "bug-new", "Send comment");
   send.type = "submit";
   const files = attachments(area);
   const row = h("div", "bug-form-row");
-  row.append(send, files.button);
+  const empty = h("span", "bug-note");
+  row.append(send, files.button, empty);
   form.append(labelled("Comment on this bug", area), files.list, row);
+  area.addEventListener("input", () => (empty.textContent = ""));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (!area.value.trim() && files.list.childElementCount === 0) return;
+    if (!area.value.trim() && files.list.childElementCount === 0) {
+      empty.textContent = "Nothing written yet. Status, priority and assignee are already saved.";
+      return;
+    }
     send.disabled = true;
     attempt(async () => {
       try {
