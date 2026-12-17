@@ -8046,3 +8046,12 @@ mark.msg-highlight {
     opacity: 0.8;
   }
 }
+/* What the Won't fix row does, before its reason (Ümit #32527). */
+.bug-why {
+  color: var(--muted);
+}
+/* What a field wants, beside its label rather than inside the box (Ümit #32521). */
+.bug-hint {
+  color: var(--muted);
+  font-weight: normal;
+}

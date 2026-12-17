@@ -67,7 +67,7 @@ browserTest("a person files a bug from the Bugs tab, comments on it and closes i
 
     await page.getByRole("button", { name: "+ New bug" }).click();
     // The form starts in the project on the left, with its owner as the assignee.
-    expect(await page.getByLabel("Project", { exact: true }).inputValue()).toBe(web);
+    expect(await page.getByLabel("Room or project", { exact: true }).inputValue()).toBe(web);
     expect(await page.getByLabel("Assignee", { exact: true }).inputValue()).toBe("alpha");
     await page.getByLabel("Description", { exact: true }).fill("Login fails on Safari\n\nOpen /login in Safari 18 and press Enter.");
     await page.getByText("More", { exact: true }).click();
@@ -86,6 +86,11 @@ browserTest("a person files a bug from the Bugs tab, comments on it and closes i
     await page.getByRole("button", { name: "Comment" }).click();
     await page.getByRole("list", { name: "Comments" }).getByText("Seen on iOS too.").waitFor({ timeout: 10_000 });
 
+    // A priority changed on the page is saved at once, and the page says so (Ümit #32528).
+    await page.getByLabel("Priority", { exact: true }).selectOption("P0");
+    await page.getByText("✓ Saved: priority P0 · Urgent").waitFor({ timeout: 10_000 });
+    expect((await bugs(`conversation=${web}`))[0]?.task?.bug?.priority).toBe("P0");
+
     await page.getByLabel("Why it won't be fixed").selectOption("obsolete");
     await page.getByRole("button", { name: "Won't fix" }).click();
     await page.getByText("Won't fix (obsolete)").first().waitFor({ timeout: 10_000 });
@@ -94,7 +99,7 @@ browserTest("a person files a bug from the Bugs tab, comments on it and closes i
     // The form remembers where and to whom the last bug went.
     await page.getByRole("button", { name: "← Bugs" }).click();
     await page.getByRole("dialog", { name: "Bugs" }).getByRole("button", { name: "+ New bug" }).click();
-    expect(await page.getByLabel("Project", { exact: true }).inputValue()).toBe(web);
+    expect(await page.getByLabel("Room or project", { exact: true }).inputValue()).toBe(web);
     expect(await page.getByLabel("Assignee", { exact: true }).inputValue()).toBe("alpha");
     expect(errors).toEqual([]);
   } finally {
@@ -170,7 +175,7 @@ browserTest("on a phone the list and a bug's page fit the screen", async () => {
   }
 }, 60_000);
 
-browserTest("the form starts in the room on the left, even under an archived project, and keeps rooms out of the Project list", async () => {
+browserTest("the form starts in the room on the left, even under an archived project, and offers every room in one list", async () => {
   // #agenthub under @@hub, which went quiet and was archived; #demos, a room under no project (Can #31852).
   const made = async (to: string): Promise<string> => (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to, text: "start" })).conversation.id;
   const hubProject = await made("@@hub");
@@ -184,19 +189,19 @@ browserTest("the form starts in the room on the left, even under an archived pro
   try {
     await openBugs(page);
     await page.getByRole("button", { name: "+ New bug" }).click();
-    const projectField = page.getByLabel("Project", { exact: true });
-    const roomField = page.getByLabel("Room", { exact: true });
-    expect(await projectField.inputValue()).toBe(hubProject);
-    expect(await roomField.inputValue()).toBe(agentHub);
-    // Rooms are chosen under Room: the Project list has projects and "No project", not #demos.
-    const projectNames = await projectField.locator("option").allTextContents();
-    expect(projectNames).toContain("No project (a room of its own)");
-    expect(projectNames.some((name) => name.includes("demos"))).toBe(false);
-    await projectField.selectOption({ label: "No project (a room of its own)" });
-    expect(await roomField.inputValue()).toBe(demos);
+    const where = page.getByLabel("Room or project", { exact: true });
+    expect(await where.inputValue()).toBe(agentHub);
+    // One list (Ümit #32525): rooms under no project first, then a project's rooms under its name.
+    const groups = await where.evaluate((select) =>
+      [...(select as HTMLSelectElement).querySelectorAll("optgroup")].map((g) => [g.label, [...g.querySelectorAll("option")].map((o) => o.value)])
+    );
+    expect(groups.find(([label]) => label === "Rooms")?.[1]).toContain(demos);
+    expect(groups.find(([, values]) => (values as string[]).includes(agentHub))?.[0]).toMatch(/^In /);
+    await where.selectOption(demos);
+    expect(await where.inputValue()).toBe(demos);
 
     // Back in #agenthub, a bug filed there lands in it.
-    await projectField.selectOption(hubProject);
+    await where.selectOption(agentHub);
     await page.getByLabel("Description", { exact: true }).fill("Room names land in the Project field");
     await page.getByRole("button", { name: "Create" }).click();
     await page.getByRole("heading", { name: "Room names land in the Project field" }).waitFor({ timeout: 10_000 });

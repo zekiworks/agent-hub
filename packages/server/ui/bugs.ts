@@ -110,11 +110,15 @@ const PRIORITIES: BugPriority[] = ["P0", "P1", "P2", "P3"];
 /** What each priority means, beside its name wherever one is picked (Ümit #32189: nobody knew whether P0 or P1 came first). */
 const PRIORITY_MEANING: Record<BugPriority, string> = { P0: "Urgent", P1: "High", P2: "Normal", P3: "Low" };
 const priorityOptions = (): Array<[string, string]> => PRIORITIES.map((p): [string, string] => [p, `${p} · ${PRIORITY_MEANING[p]}`]);
-const REASONS: Array<[string, string]> = [
-  ["wai", "Working as intended"],
-  ["obsolete", "Obsolete"],
-  ["not-reproducible", "Not reproducible"],
-  ["duplicate", "Duplicate of…"],
+/**
+ * Why a bug won't be fixed: as the Won't fix row offers it, and the words its state shows after "Won't fix" (Ümit
+ * #32527: "Working as intended" beside Won't fix did not say what it was).
+ */
+const REASONS: Array<[string, string, string]> = [
+  ["wai", "Not a bug: it works as intended", "works as intended"],
+  ["obsolete", "No longer relevant", "obsolete"],
+  ["not-reproducible", "Can't make it happen", "not reproducible"],
+  ["duplicate", "Same as another bug…", "duplicate"],
 ];
 
 type Screen = { kind: "list" } | { kind: "bug"; seq: number } | { kind: "new"; draft?: string };
@@ -136,6 +140,8 @@ let listError: string | undefined;
 /** Bugs' pages, as last loaded, by number: the Workspace's and the dialog's (Can #32103) may show different bugs. */
 type Page = { seq: number; root?: Message; replies: Message[]; error?: string; instructions?: string };
 const pages = new Map<number, Page>();
+/** "✓ Saved: …" under a bug's controls after a change made there, until the next one (Ümit #32528). */
+const savedNotes = new Map<number, string>();
 /** What the last bulk change could not do, shown above the list until the next one. */
 let bulkNote: string | undefined;
 
@@ -255,7 +261,7 @@ function statusText(message: Message): string {
   if (!bug) return "";
   if (bug.status === "fixed") return "Fixed";
   if (bug.status === "open") return message.task?.assignees[0]?.state === "accepted" ? "Open · on it" : "Open";
-  const reason = bug.resolution === "duplicate" ? `duplicate of #${bug.duplicateOf}` : REASONS.find(([key]) => key === bug.resolution)?.[1].toLowerCase();
+  const reason = bug.resolution === "duplicate" ? `duplicate of #${bug.duplicateOf}` : REASONS.find(([key]) => key === bug.resolution)?.[2];
   return `Won't fix (${reason})`;
 }
 
@@ -289,7 +295,7 @@ async function act(seq: number, action: string, body: Record<string, unknown> = 
 /** "Won't fix…": a reason, and the duplicated bug's number for a duplicate. Calls `apply` with the request's fields. */
 function wontFixForm(onApply: (fields: { reason: string; duplicate_of?: number }) => Promise<void>): HTMLElement {
   const form = h("form", "bug-wontfix");
-  const reason = select("Why it won't be fixed", REASONS, "wai", () => {
+  const reason = select("Why it won't be fixed", REASONS.map(([key, offered]): [string, string] => [key, offered]), "wai", () => {
     number.hidden = reason.value !== "duplicate";
   });
   const number = h("input", "bug-dup") as HTMLInputElement;
@@ -301,7 +307,7 @@ function wontFixForm(onApply: (fields: { reason: string; duplicate_of?: number }
   const note = h("span", "bug-note");
   const apply = h("button", "link-btn", "Won't fix");
   apply.type = "submit";
-  form.append(reason, number, apply, note);
+  form.append(h("span", "bug-why", "Close it without a fix, because:"), reason, number, apply, note);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const duplicate = reason.value === "duplicate" ? Number(number.value) : undefined;
@@ -600,22 +606,35 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   root.append(title, meta);
 
   const controls = h("div", "bug-controls");
-  const note = h("span", "bug-note");
-  const attempt = (work: () => Promise<void>) => () => {
+  const note = h("span", "bug-note", savedNotes.get(seq) ?? "");
+  // A change here is saved at once; the page says so (Ümit #32528: after changing the priority she looked for a way
+  // to send it, and found only Comment).
+  const attempt = (work: () => Promise<void>, saved?: string) => () => {
     note.textContent = "";
-    void work().catch((error) => (note.textContent = errorText(error)));
+    savedNotes.delete(seq);
+    void work()
+      .then(() => {
+        if (!saved) return;
+        savedNotes.set(seq, saved);
+        refreshPane("bugs");
+      })
+      .catch((error) => (note.textContent = errorText(error)));
   };
   controls.append(h("span", `bug-status bug-${bug.status}`, statusText(message)));
   if (allowed.has("fixed")) controls.append(button("Fixed", attempt(() => act(seq, "fixed"))));
   if (allowed.has("reopen")) controls.append(button("Reopen", attempt(() => act(seq, "reopen"))));
   if (allowed.has("accept")) controls.append(button("On it", attempt(() => act(seq, "accept"))));
   if (allowed.has("priority")) {
-    controls.append(select("Priority", priorityOptions(), bug.priority, (v) => attempt(() => act(seq, "priority", { priority: v }))()));
+    const priority = select("Priority", priorityOptions(), bug.priority, (v) =>
+      attempt(() => act(seq, "priority", { priority: v }), `✓ Saved: priority ${v} · ${PRIORITY_MEANING[v as BugPriority]}`)()
+    );
+    controls.append(labelled("Priority", priority));
   } else controls.append(h("span", "bug-pri", bug.priority));
   const assignee = message.task.assignees[0]?.id ?? "";
   if (allowed.has("assign") && conversation) {
     const options: Array<[string, string]> = [["", "Unassigned"], ...[...conversation.members].sort().map((id): [string, string] => [id, `@${id}`])];
-    controls.append(select("Assignee", options, assignee, (v) => attempt(() => act(seq, "assign", { to: v }))()));
+    const who = select("Assignee", options, assignee, (v) => attempt(() => act(seq, "assign", { to: v }), v ? `✓ Saved: assigned to @${v}` : "✓ Saved: unassigned")());
+    controls.append(labelled("Assignee", who));
   } else controls.append(h("span", "bug-who", assignee ? `@${assignee}` : "unassigned"));
   root.append(controls);
   if (allowed.has("wontfix")) {
@@ -687,14 +706,13 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   form.dataset.keep = "reply";
   const area = h("textarea", "bug-edit") as HTMLTextAreaElement;
   area.rows = 3;
-  area.placeholder = "Comment on this bug";
   area.setAttribute("aria-label", "Comment on this bug");
   const send = h("button", "bug-new", "Comment");
   send.type = "submit";
   const files = attachments(area);
   const row = h("div", "bug-form-row");
   row.append(send, files.button);
-  form.append(area, files.list, row);
+  form.append(labelled("Comment on this bug", area), files.list, row);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (!area.value.trim() && files.list.childElementCount === 0) return;
@@ -753,19 +771,29 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   const remembered = state.participants.find((p) => p.id === state.me)?.settings.bugForm;
   // The project or room on the left first (Can #31852), else where the last bug went.
   const start = [projectOf(view), state.conversations.get(remembered?.conversationId ?? "")].find((c): c is Conversation => !!c && canPost(c));
-  const first = projects[0]?.id ?? NO_PROJECT;
-  let projectId = start ? (start.parentId ?? (start.room ? NO_PROJECT : start.id)) : first;
-  let roomId = start && (start.parentId || start.room) ? start.id : "";
 
   const form = h("form", "bug-form");
-  const project = h("select", "bug-select") as HTMLSelectElement;
-  const room = h("select", "bug-select") as HTMLSelectElement;
+  // Every place a bug can go in one list (Ümit #32525: a Project field of agents' names and "No project (a room of its
+  // own)" said nothing, and a room took two fields to reach): rooms under no project first, then each project's own
+  // places under its name.
+  const whereBox = h("select", "bug-select") as HTMLSelectElement;
+  const group = (label: string, options: HTMLOptionElement[]): HTMLOptGroupElement => {
+    const g = document.createElement("optgroup");
+    g.label = label;
+    g.append(...options);
+    return g;
+  };
+  whereBox.append(
+    ...(loose.length > 0 ? [group("Rooms", loose.map((c) => option(c.id, conversationTitle(c))))] : []),
+    ...projects
+      .map((p) => group(`In ${conversationTitle(p)}`, [...(canPost(p) ? [option(p.id, `${conversationTitle(p)} itself`)] : []), ...under(p.id).map((c) => option(c.id, conversationTitle(c)))]))
+      .filter((g) => g.childElementCount > 0)
+  );
+  whereBox.value = start?.id ?? whereBox.options[0]?.value ?? "";
   // The members by @name, picked from a list (Ümit #32186: typing a name was no way to choose).
   const assignee = h("select", "bug-select") as HTMLSelectElement;
   const text = h("textarea", "bug-edit") as HTMLTextAreaElement;
   text.rows = 6;
-  // Optional when the title says it all (Can #32317).
-  text.placeholder = "What goes wrong, and how to see it (optional)";
   const more = h("details", "bug-more");
   // The title (Can #32051): a model writes it from the description, with ↻ or on Create when it is empty; the person
   // may type or dictate one instead (Ümit #32186: the closed box read as broken). Two lines, as a title can run long.
@@ -774,7 +802,6 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   const title = h("textarea", "bug-edit bug-title-input") as HTMLTextAreaElement;
   title.rows = 2;
   title.maxLength = 200;
-  title.placeholder = hasModel ? "A few words on what goes wrong, or ↻ to write them from the description" : "A few words on what goes wrong";
   // One line: Enter does not break it.
   title.addEventListener("keydown", (event) => {
     if (event.key === "Enter") event.preventDefault();
@@ -792,13 +819,12 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   const instructions = h("textarea", "bug-edit") as HTMLTextAreaElement;
   instructions.rows = 3;
   instructions.maxLength = 1000;
-  instructions.placeholder = "Only for this bug, beside every bug's (Settings)";
-  more.append(h("summary", undefined, "More"), labelled("Priority", priority), labelled("Instructions for agents", instructions));
+  more.append(h("summary", undefined, "More"), labelled("Priority", priority), labelled("Instructions for agents", instructions, instructions, "only for this bug, beside every bug's in Settings"));
   const note = h("p", "bug-note");
   const create = h("button", "bug-new", "Create");
   create.type = "submit";
 
-  const target = (): Conversation | undefined => state.conversations.get(roomId || projectId);
+  const target = (): Conversation | undefined => state.conversations.get(whereBox.value);
   /** The owner of where the bug goes: the room's, else its project's (Can #31609). */
   const owner = (): string | undefined => {
     const where = target();
@@ -806,19 +832,6 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
     return fallback && where?.members.includes(fallback) ? fallback : undefined;
   };
   const fill = (): void => {
-    project.replaceChildren(
-      ...projects.map((c) => option(c.id, conversationTitle(c))),
-      ...(loose.length > 0 ? [option(NO_PROJECT, "No project (a room of its own)")] : [])
-    );
-    project.value = projectId;
-    const rooms = under(projectId);
-    const here = state.conversations.get(projectId);
-    // In the project itself only where I can post there; else a room is needed.
-    const itself = here && canPost(here) ? [option("", "— none: in the project itself")] : [];
-    room.replaceChildren(...itself, ...rooms.map((c) => option(c.id, conversationTitle(c))));
-    room.value = rooms.some((c) => c.id === roomId) ? roomId : itself.length > 0 ? "" : (rooms[0]?.id ?? "");
-    roomId = room.value;
-    room.disabled = rooms.length === 0;
     const where = target();
     create.disabled = !where;
     // A remembered or chosen assignee who is no member here gives way to the owner, else nobody.
@@ -827,15 +840,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
     assignee.value = where?.members.includes(chosen) ? chosen : (owner() ?? "");
   };
   fill();
-  project.addEventListener("change", () => {
-    projectId = project.value;
-    roomId = "";
-    fill();
-  });
-  room.addEventListener("change", () => {
-    roomId = room.value;
-    fill();
-  });
+  whereBox.addEventListener("change", fill);
 
   const files = attachments(text);
   const row = h("div", "bug-form-row");
@@ -867,9 +872,9 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   generate.addEventListener("click", () => void writeTitle());
   // Unchanged, the model's title goes as a draft: the bug's assignee is asked whether it fits (Can #32056).
   title.addEventListener("input", () => (title.dataset.generated = ""));
-  const titleField = labelled("Title", titleRow, title);
+  const titleField = labelled("Title", titleRow, title, hasModel ? "a few words, or ↻ to write them from the description" : "a few words on what goes wrong");
   titleField.append(titleNote);
-  form.append(labelled("Project", project), labelled("Room", room), labelled("Assignee", assignee), titleField, labelled("Description", dictated(text), text), files.list, more, row, note);
+  form.append(labelled("Room or project", whereBox), labelled("Assignee", assignee), titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, more, row, note);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const where = target();
@@ -927,10 +932,16 @@ function option(value: string, text: string): HTMLOptionElement {
  * A form field: its name above the control, and the control named by it alone (not by the options it holds); `named`
  * gets the name instead when the control is a row around it.
  */
-function labelled(text: string, control: HTMLElement, named: HTMLElement = control): HTMLLabelElement {
+/**
+ * `control` under its label `text`, with `hint` beside the label: no explanation goes inside a box (Ümit #32521,
+ * #32531: grey text in the boxes read as text already there).
+ */
+function labelled(text: string, control: HTMLElement, named: HTMLElement = control, hint?: string): HTMLLabelElement {
   const label = h("label", "bug-field");
   named.setAttribute("aria-label", text);
-  label.append(h("span", "bug-label", text), control);
+  const head = h("span", "bug-label", text);
+  if (hint) head.append(h("span", "bug-hint", ` · ${hint}`));
+  label.append(head, control);
   return label;
 }
 

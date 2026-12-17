@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Bugs read plainer (Ümit #32521, #32525, #32527, #32528): one Room or project list in New bug; Won't fix says "Close it without a fix, because:" with reasons in plain words; a priority or assignee changed on a bug's page says ✓ Saved; no explanations inside the boxes, beside their labels instead.
 - What you are typing on a bug's page (a comment, an edit, a Won't fix reason) or in the New bug form is kept when a reply or another bug arrives, and a new website version waits for it (Ümit #32444, #32446).
 - On phones the Bugs pages' ← Bugs, + New bug and other links are a finger's size, ← Bugs and + New bug apart (Ümit #32436).
 - Typing in the Bugs search keeps the phone's keyboard open (Ümit #32434): only the list under the box follows the typing; the box is never drawn again.

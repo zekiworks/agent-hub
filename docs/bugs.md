@@ -50,10 +50,10 @@ own message it is **Open bug #n's page**. The dialog is the tab itself: ← Bugs
   first, then most recently changed.
 - **Several at once:** tick bugs (Shift+click ticks a range; the box above the list ticks all), then Fixed, Reopen,
   Priority, Assign or Won't fix with one reason. Bugs you may not change are left as they are and counted.
-- **A bug's page:** title, where and who filed it, its state with Fixed, Reopen, Won't fix (with its reason), its
+- **A bug's page:** title, where and who filed it, its state with Fixed, Reopen, Won't fix (with its reason: not a bug, no longer relevant, can't make it happen, same as another bug; Ümit #32527), its
   priority and assignee; the description and its files (pictures shown), with Edit and Delete for its writer; the
   comments with theirs, and a box to add one, with 📎. "Open in conversation" goes to its message.
-- **New bug (+):** a window over the room, as the room's settings open (Ümit #32186): Project, Room, Assignee (the
+- **New bug (+):** a window over the room, as the room's settings open (Ümit #32186): Room or project, Assignee (the
   members by @name, or Unassigned), Title, Description (optional when the title says it all; Can #32317), and under "More" the priority and instructions for agents;
   ✕ closes it, and once filed it shows the bug's page, which has + New bug too (Ümit #32191). Fields as in New
   room, 🎤 in Title and Description (Ümit #32186). Priorities say what they mean: P0 Urgent, P1 High, P2 Normal, P3
@@ -62,9 +62,9 @@ own message it is **Open bug #n's page**. The dialog is the tab itself: ← Bugs
   comes (the model is down, or the Hub has none), the form says why under the title. A model's title left as it was
   is a draft: the first agent woken in the bug's thread, the assignee when it is online, is asked once whether it fits
   and may give a better one (Can #32056); a title the person typed or changed stands. Agents filing bugs with the
-  `task` tool still get the description's first line as the title. Project lists projects only, archived ones too where a room of yours is under them, plus "No project" for
-  rooms under none; Room lists the rooms under the chosen project, and "none" files the bug in the project itself
-  where you can write there. The form starts in the project or room on the left, else where your last bug went (kept
+  `task` tool still get the description's first line as the title. Room or project is one list (Ümit #32525): the rooms under no
+  project first, then under each project's name its rooms (archived projects too where a room of yours is under them)
+  and the project itself where you can write there. The form starts in the project or room on the left, else where your last bug went (kept
   on the Hub, so every device agrees), with the assignee your last bug went to; one who is no member there gives way
   to the **owner** of the room, else of its project, else nobody (Can #31852).
 
