@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (2026-12-17)
 
+Details: [docs/releases/v1.2.0.md](docs/releases/v1.2.0.md).
+
+- After Create, a new bug's page says "✓ Created" (and to whom it went) for six seconds (Can #32715).
+- The Bugs window has its full width beside its ✕, and on phones starts at the top whatever it shows (Ümit #32718).
+- An approval's notice and line say Approved and Denied, the words of its buttons, not Done and Rejected (Ümit #32718).
 - New bug offers a project with "(no room)" also when it was archived for being idle; filing there brings it back (Ümit #32684).
 - An answer banner starts over the conversation, left of an open Workspace, not over it (Ümit #32658).
 - A bug filed with a title alone says "No description." in a plain line, not in a frame that looked like an empty box, and its writer gets "Add a description" (Ümit #32645).
