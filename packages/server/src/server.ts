@@ -21,7 +21,7 @@ import { BusContext, tokenHash } from "./context";
 import { canSee, handleConversationRoute, mayRead, type Reader } from "./conversations";
 import { BusDatabase } from "./db";
 import { getFile, MAX_FILE_BYTES, postFile, transcribeAudio, transcribeFile } from "./files";
-import { CORS_HEADERS, errorResponse, HttpError, json, largeJson, nonEmptyParam, readJsonObject } from "./http";
+import { CORS_HEADERS, errorResponse, gzipLarge, HttpError, json, nonEmptyParam, readJsonObject } from "./http";
 import { redactActivity, type SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
@@ -476,13 +476,13 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     if (method === "DELETE" && fileCommentOne?.[1] && fileCommentOne[2]) return json(await published.deleteComment(req, Number(fileCommentOne[1]), Number(fileCommentOne[2])));
     const chainMatch = /^\/api\/conversations\/([^/]+)\/threads\/(\d+)\/messages$/.exec(pathname);
     if (method === "GET" && chainMatch?.[1] && chainMatch[2]) {
-      return largeJson(req, getChainMessages(ctx, decodeURIComponent(chainMatch[1]), Number(chainMatch[2]), viewer));
+      return json(getChainMessages(ctx, decodeURIComponent(chainMatch[1]), Number(chainMatch[2]), viewer));
     }
     const threadsMatch = /^\/api\/conversations\/([^/]+)\/threads$/.exec(pathname);
     if (method === "GET" && threadsMatch?.[1]) return json(getThreads(ctx, decodeURIComponent(threadsMatch[1]), url, viewer));
     const messagesMatch = /^\/api\/conversations\/([^/]+)\/messages$/.exec(pathname);
     if (method === "GET" && messagesMatch?.[1]) {
-      return largeJson(req, getMessages(ctx, decodeURIComponent(messagesMatch[1]), url, viewer));
+      return json(getMessages(ctx, decodeURIComponent(messagesMatch[1]), url, viewer));
     }
     const reviewMatch = /^\/api\/conversations\/([^/]+)\/review$/.exec(pathname);
     if (review && reviewMatch?.[1] && (method === "GET" || method === "POST")) {
@@ -663,7 +663,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         }
         if (pathname.startsWith("/api/")) {
           try {
-            return await handleApi(req, url);
+            return await gzipLarge(req, await handleApi(req, url));
           } catch (error) {
             const res = errorResponse(error);
             // Sign-in failures are invisible otherwise (they happen on someone's phone): the journal keeps why.

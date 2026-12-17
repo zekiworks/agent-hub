@@ -29,20 +29,20 @@ export function json(body: unknown, status = 200): Response {
 const GZIP_FROM_BYTES = 16 * 1024;
 
 /**
- * `json` for a large answer, gzipped when `req` accepts it: a room's page of messages is hundreds of KB and about a
- * seventh of that gzipped, which a phone away from home feels (Can #29900).
+ * An /api/ answer as sent: JSON of at least GZIP_FROM_BYTES gzipped for a client that takes it. A room's page of
+ * messages is hundreds of KB and about a seventh of that gzipped, which a phone away from home feels (Can #29900);
+ * the start's state and a thread's messages are as large (Ümit #32630: over a lossy line the app drew nothing for 20 s).
  */
-export function largeJson(req: Request, body: unknown): Response {
-  const text = JSON.stringify(body);
-  const gzip = text.length >= GZIP_FROM_BYTES && /\bgzip\b/.test(req.headers.get("accept-encoding") ?? "");
-  return new Response(gzip ? Bun.gzipSync(Buffer.from(text)) : text, {
-    headers: {
-      ...CORS_HEADERS,
-      "Content-Type": "application/json;charset=utf-8",
-      Vary: "Accept-Encoding",
-      ...(gzip ? { "Content-Encoding": "gzip" } : {}),
-    },
-  });
+export async function gzipLarge(req: Request, res: Response): Promise<Response> {
+  if (res.headers.has("content-encoding") || !(res.headers.get("content-type") ?? "").includes("json")) return res;
+  if (!/\bgzip\b/.test(req.headers.get("accept-encoding") ?? "")) return res;
+  const body = new Uint8Array(await res.arrayBuffer());
+  const headers = new Headers(res.headers);
+  headers.set("Vary", "Accept-Encoding");
+  if (body.length < GZIP_FROM_BYTES) return new Response(body, { status: res.status, headers });
+  headers.set("Content-Encoding", "gzip");
+  headers.delete("content-length");
+  return new Response(Bun.gzipSync(body), { status: res.status, headers });
 }
 
 /** An /api/ request's failure as its response: `{error}` with the status of a known error, else 500 (logged). */
