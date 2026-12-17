@@ -4,7 +4,7 @@
 // off for the person in every browser they use (Ümit #28999). Each message says which chain and sub-thread it is in
 // (Message.threadId, threadKnots; Can #29812); a thread whose first message is older than the page has one of its
 // loaded messages stand in for it, under the title and size the Hub gives (MessagesResponse.threads; Can #29795).
-import type { Message, ThreadInfo } from "@agent-bus/protocol";
+import type { Message, ReadMark, ThreadInfo } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { threadHash } from "./routing";
 import { state } from "./state";
@@ -190,6 +190,7 @@ export function activeAt(message: Message, threads: Threads | undefined): number
   return (foldsThread(message, threads) ? threads?.latest.get(message.seq)?.createdAt : undefined) ?? message.createdAt;
 }
 
+/** This browser's thread marks: conversation id → thread root → the newest reply read. */
 function readMarks(): Record<string, Record<string, number>> {
   try {
     return JSON.parse(localStorage.getItem(READ_KEY) ?? "{}") as Record<string, Record<string, number>>;
@@ -198,13 +199,20 @@ function readMarks(): Record<string, Record<string, number>> {
   }
 }
 
+/** The newest reply I read in thread `root`: this browser's mark or the Hub's (Can #32710), whichever is further. */
+function seenIn(conversationId: string, root: number): number | undefined {
+  const local = readMarks()[conversationId]?.[root];
+  const hub = state.readMarks.threads[conversationId]?.[root];
+  return local === undefined ? hub : hub === undefined ? local : Math.max(local, hub);
+}
+
 /**
  * Whether thread `root` has a reply I have not seen (not mine), and one that mentions me (Can #29935: whether, not how
  * many): after the last one I saw in it, or, in a thread never opened, after threads were turned on. From what the Hub
  * said of it (`info`) and its replies loaded since (`loaded`). Drawing its bar marks nothing read (codex-ui #14246).
  */
 export function unreadIn(conversationId: string, root: number, info: ThreadInfo | undefined, loaded: readonly Message[]): { any: boolean; forMe: boolean } {
-  const seen = readMarks()[conversationId]?.[root];
+  const seen = seenIn(conversationId, root);
   const since = seen === undefined ? threadsSince() : 0;
   const after = (seq: number, at: number) => (seen === undefined ? at > since : seq > seen);
   const fresh = loaded.filter((m) => m.from !== state.me && after(m.seq, m.createdAt));
@@ -214,12 +222,37 @@ export function unreadIn(conversationId: string, root: number, info: ThreadInfo 
   };
 }
 
+/** Thread `root` read up to reply `seq`: here, and on the Hub for my other browsers (Can #32710). */
 export function markThreadRead(conversationId: string, root: number, seq: number): void {
   const marks = readMarks();
   const conv = (marks[conversationId] ??= {});
-  if ((conv[root] ?? 0) >= seq) return;
-  conv[root] = seq;
-  localStorage.setItem(READ_KEY, JSON.stringify(marks));
+  if ((conv[root] ?? 0) < seq) {
+    conv[root] = seq;
+    localStorage.setItem(READ_KEY, JSON.stringify(marks));
+  }
+  const hub = (state.readMarks.threads[conversationId] ??= {});
+  if ((hub[root] ?? 0) >= seq || !state.me) return;
+  hub[root] = seq;
+  void postJson("/api/read", { from: state.me, marks: [{ conversationId, thread: root, mark: seq }] satisfies ReadMark[] }).catch(() => undefined);
+}
+
+/** Thread `root` read up to `seq` in another of my browsers; whether that is further than this one had read. */
+export function raiseThreadMark(conversationId: string, root: number, seq: number): boolean {
+  const before = seenIn(conversationId, root) ?? 0;
+  const hub = (state.readMarks.threads[conversationId] ??= {});
+  hub[root] = Math.max(seq, hub[root] ?? 0);
+  return seq > before;
+}
+
+/** The thread marks this browser has beyond the Hub's, to carry there once per load (Can #32710). */
+export function carriedThreadMarks(): ReadMark[] {
+  return Object.entries(readMarks()).flatMap(([conversationId, roots]) =>
+    state.conversations.has(conversationId)
+      ? Object.entries(roots)
+          .filter(([root, seq]) => seq > (state.readMarks.threads[conversationId]?.[root] ?? 0))
+          .map(([root, seq]) => ({ conversationId, thread: Number(root), mark: seq }))
+      : []
+  );
 }
 
 /**

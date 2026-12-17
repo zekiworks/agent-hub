@@ -29,6 +29,8 @@ import {
   type PinnedMessage,
   type Bookmark,
   type OwnTask,
+  type ReadMark,
+  type ReadMarks,
   type ProjectVisibility,
   type Quote,
   type Checklist,
@@ -729,6 +731,9 @@ export class BusDatabase {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS kind_instructions (kind TEXT PRIMARY KEY, text TEXT NOT NULL, set_by TEXT NOT NULL, set_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS bug_commits (bug_seq INTEGER NOT NULL, sha TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (bug_seq, sha));
+      -- A person's read marks (Can #32710): thread 0 is the conversation's (mark: the newest message read's time), else
+      -- a thread's first message (mark: the newest reply read's number). Theirs alone; their browsers agree by them.
+      CREATE TABLE IF NOT EXISTS read_marks (participant_id TEXT NOT NULL, conversation_id TEXT NOT NULL, thread INTEGER NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY (participant_id, conversation_id, thread));
     `);
     this.db.transaction(() => {
       this.db
@@ -1637,6 +1642,27 @@ export class BusDatabase {
       .run(participantId, seq, taskState === "done" ? now : null);
   }
 
+  /** `participantId`'s read marks (Can #32710). */
+  readMarksOf(participantId: string): ReadMarks {
+    const out: ReadMarks = { conversations: {}, threads: {} };
+    for (const r of this.db
+      .query<{ conversation_id: string; thread: number; mark: number }, [string]>("SELECT conversation_id, thread, mark FROM read_marks WHERE participant_id = ?1")
+      .all(participantId)) {
+      if (r.thread === 0) out.conversations[r.conversation_id] = r.mark;
+      else (out.threads[r.conversation_id] ??= {})[r.thread] = r.mark;
+    }
+    return out;
+  }
+
+  /** Moves `participantId`'s read marks forward, never back; the ones that moved. */
+  raiseReadMarks(participantId: string, marks: readonly ReadMark[]): ReadMark[] {
+    const raise = this.db.query(
+      `INSERT INTO read_marks (participant_id, conversation_id, thread, mark) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT (participant_id, conversation_id, thread) DO UPDATE SET mark = excluded.mark WHERE excluded.mark > read_marks.mark`
+    );
+    return this.db.transaction(() => marks.filter((m) => raise.run(participantId, m.conversationId, m.thread ?? 0, m.mark).changes > 0))();
+  }
+
   /** Keeps `model`'s verdict on message `seq` for `person` (Ümit #14881); false when it already had one (kept as it was). */
   addNeedsVerdict(person: string, seq: number, model: string, needs: boolean, p: number, at = Date.now()): boolean {
     return (
@@ -1999,6 +2025,7 @@ export class BusDatabase {
       this.db.query("DELETE FROM receipts WHERE seq IN (SELECT seq FROM messages WHERE conversation_id = ?1)").run(conversationId);
       this.db.query("DELETE FROM bookmarks WHERE seq IN (SELECT seq FROM messages WHERE conversation_id = ?1)").run(conversationId);
       this.db.query("DELETE FROM own_tasks WHERE seq IN (SELECT seq FROM messages WHERE conversation_id = ?1)").run(conversationId);
+      this.db.query("DELETE FROM read_marks WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM needs_verdicts WHERE seq IN (SELECT seq FROM messages WHERE conversation_id = ?1)").run(conversationId);
       this.db.query("DELETE FROM needs_dismissed WHERE seq IN (SELECT seq FROM messages WHERE conversation_id = ?1)").run(conversationId);
       this.db.query("DELETE FROM needs_labels WHERE seq IN (SELECT seq FROM messages WHERE conversation_id = ?1)").run(conversationId);

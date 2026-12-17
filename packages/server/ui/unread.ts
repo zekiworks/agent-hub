@@ -1,13 +1,20 @@
 // Unread counts per conversation (from per-profile read markers), and which unread messages are for me.
-import { isJsonObject, type Conversation, type Message, type MessagesResponse } from "@agent-bus/protocol";
+import { isJsonObject, type Conversation, type Message, type MessagesResponse, type ReadMark } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
+import { renderMessages } from "./render";
 import { renderSidebar } from "./sidebar";
 import { isCurrent, PAGE_SIZE, state } from "./state";
 import { mentionsMe } from "./text";
+import { carriedThreadMarks, raiseThreadMark } from "./threads";
 
 /** Per-profile read markers: conversation id → createdAt of the newest message read; "*" = first visit. */
 const READ_KEY_PREFIX = "agent-bus.read.";
 
+/**
+ * This browser's read markers, raised to the Hub's (Can #32710: each browser kept its own, and a phone counted as
+ * unread everything read on the desktop since). What this browser read beyond the Hub's marks goes to the Hub, once
+ * per load, so the person's other browsers catch up with it too.
+ */
 export function loadReadMarkers(): void {
   try {
     const raw: unknown = JSON.parse(localStorage.getItem(READ_KEY_PREFIX + state.me) ?? "{}");
@@ -15,10 +22,31 @@ export function loadReadMarkers(): void {
   } catch {
     state.readAt = {};
   }
+  const hub = state.readMarks.conversations;
+  const ahead: ReadMark[] = Object.entries(state.readAt)
+    .filter(([id, at]) => id !== "*" && at > (hub[id] ?? 0) && state.conversations.has(id))
+    .map(([conversationId, mark]) => ({ conversationId, mark }));
+  adoptHubMarks();
+  sendReadMarks([...ahead, ...carriedThreadMarks()]);
+}
+
+/** The Hub's read marks raised into this browser's (after the state loads again, on a reconnect). */
+function adoptHubMarks(): void {
+  for (const [id, at] of Object.entries(state.readMarks.conversations)) if (at > (state.readAt[id] ?? 0)) state.readAt[id] = at;
+  saveReadMarkers();
+}
+
+export function sendReadMarks(marks: ReadMark[]): void {
+  if (marks.length > 0 && state.me) void postJson("/api/read", { from: state.me, marks }).catch(() => undefined);
 }
 
 function saveReadMarkers(): void {
   localStorage.setItem(READ_KEY_PREFIX + state.me, JSON.stringify(state.readAt));
+}
+
+/** Messages in `conversationId` after this time are unread: its marker, else the first visit's. */
+export function readSince(conversationId: string): number {
+  return state.readAt[conversationId] ?? state.readAt["*"] ?? 0;
 }
 
 /** The conversation is open and the tab is visible. */
@@ -40,6 +68,73 @@ export function markRead(conversationId: string): void {
   if ((state.readAt[conversationId] ?? 0) >= conv.lastMessageAt) return;
   state.readAt[conversationId] = conv.lastMessageAt;
   saveReadMarkers();
+  if ((state.readMarks.conversations[conversationId] ?? 0) >= conv.lastMessageAt) return;
+  state.readMarks.conversations[conversationId] = conv.lastMessageAt;
+  sendReadMarks([{ conversationId, mark: conv.lastMessageAt }]);
+}
+
+/**
+ * I read further in another of my browsers (Can #32710): a conversation read to its end there has nothing unread
+ * here; one read partly is counted again; a thread's bar stops saying "new".
+ */
+export function readMarksChanged(marks: readonly ReadMark[]): void {
+  let sidebar = false;
+  let threads = false;
+  for (const m of marks) {
+    if (m.thread !== undefined) {
+      if (raiseThreadMark(m.conversationId, m.thread, m.mark) && isCurrent(m.conversationId)) threads = true;
+      continue;
+    }
+    state.readMarks.conversations[m.conversationId] = Math.max(m.mark, state.readMarks.conversations[m.conversationId] ?? 0);
+    if (m.mark <= (state.readAt[m.conversationId] ?? 0)) continue;
+    state.readAt[m.conversationId] = m.mark;
+    const conv = state.conversations.get(m.conversationId);
+    if (!conv || !state.unread.has(conv.id)) continue;
+    if (m.mark >= conv.lastMessageAt) {
+      state.unread.delete(conv.id);
+      state.attention.delete(conv.id);
+      state.urgent.delete(conv.id);
+      sidebar = true;
+    } else void recount(conv);
+  }
+  saveReadMarkers();
+  if (sidebar) renderSidebar();
+  if (threads) renderMessages();
+}
+
+type Counts = { conv: Conversation; unread: number; attention: number; urgent: number };
+
+/** `conv`'s unread messages, from its newest page; `onPage` sees that page. */
+async function count(conv: Conversation, onPage?: (conv: Conversation, messages: readonly Message[]) => void): Promise<Counts> {
+  const res = await api<MessagesResponse>(`/api/conversations/${encodeURIComponent(conv.id)}/messages?limit=${PAGE_SIZE}`);
+  const fresh = res.messages.filter((m) => m.createdAt > readSince(conv.id) && m.from !== state.me);
+  onPage?.(conv, res.messages);
+  return {
+    conv,
+    unread: fresh.length,
+    attention: fresh.filter((m) => isForMe(m, conv)).length,
+    urgent: fresh.filter((m) => isUrgent(m, conv)).length,
+  };
+}
+
+function setCounts({ conv, unread, attention, urgent }: Counts): void {
+  for (const [map, n] of [[state.unread, unread], [state.attention, attention], [state.urgent, urgent]] as const) {
+    if (n > 0) map.set(conv.id, n);
+    else map.delete(conv.id);
+  }
+}
+
+/** One conversation counted again, read partly in another of my browsers. */
+async function recount(conv: Conversation): Promise<void> {
+  const generation = refreshGeneration;
+  try {
+    const counts = await count(conv);
+    if (generation !== refreshGeneration) return;
+    setCounts(counts);
+    renderSidebar();
+  } catch {
+    // Counted again at the next reconnect.
+  }
 }
 
 /** Messages that get the red dot: they mention me, or I am a member of their conversation. */
@@ -60,37 +155,20 @@ let refreshGeneration = 0;
 
 /**
  * Recomputes unread counts from the read markers (on boot, reconnect and profile switch). Conversations
- * without a marker count from the first visit; on the very first visit everything existing is read. `onPage` sees each
- * conversation's freshly loaded newest page (a reconnect shows banners from it for what came while the page was away).
+ * without a marker count from the first visit, so on the very first visit everything existing is read. `onPage` sees
+ * each conversation's freshly loaded newest page (a reconnect shows banners from it for what came while the page was
+ * away).
  */
 export async function refreshUnread(onPage?: (conv: Conversation, messages: readonly Message[]) => void): Promise<void> {
   if (!state.me) return;
   const generation = ++refreshGeneration;
-  const firstVisit = state.readAt["*"];
-  if (firstVisit === undefined) {
-    state.readAt["*"] = Date.now();
-    for (const conv of state.conversations.values()) state.readAt[conv.id] = conv.lastMessageAt;
-    saveReadMarkers();
-  }
-  const since = (conv: Conversation): number => state.readAt[conv.id] ?? state.readAt["*"] ?? 0;
-  const stale = [...state.conversations.values()].filter((c) => c.lastMessageAt > since(c) && !viewingNow(c.id));
-  let counts: Array<{ conv: Conversation; unread: number; attention: number; urgent: number }>;
+  // Only the first visit's time: marking every conversation read here would carry "all read" to my other browsers.
+  state.readAt["*"] ??= Date.now();
+  adoptHubMarks();
+  const stale = [...state.conversations.values()].filter((c) => c.lastMessageAt > readSince(c.id) && !viewingNow(c.id));
+  let counts: Counts[];
   try {
-    counts = await Promise.all(
-      stale.map(async (conv) => {
-        const res = await api<MessagesResponse>(
-          `/api/conversations/${encodeURIComponent(conv.id)}/messages?limit=${PAGE_SIZE}`
-        );
-        const fresh = res.messages.filter((m) => m.createdAt > since(conv) && m.from !== state.me);
-        onPage?.(conv, res.messages);
-        return {
-          conv,
-          unread: fresh.length,
-          attention: fresh.filter((m) => isForMe(m, conv)).length,
-          urgent: fresh.filter((m) => isUrgent(m, conv)).length,
-        };
-      })
-    );
+    counts = await Promise.all(stale.map((conv) => count(conv, onPage)));
   } catch {
     // The network dropped mid-refresh (Can #18026: "Load failed" as the Home Screen app woke on an iPhone): the counts
     // stay as they were, and the next reconnect refreshes them. Not a crash.
@@ -100,11 +178,7 @@ export async function refreshUnread(onPage?: (conv: Conversation, messages: read
   state.unread.clear();
   state.attention.clear();
   state.urgent.clear();
-  for (const { conv, unread, attention, urgent } of counts) {
-    if (unread > 0) state.unread.set(conv.id, unread);
-    if (attention > 0) state.attention.set(conv.id, attention);
-    if (urgent > 0) state.urgent.set(conv.id, urgent);
-  }
+  for (const c of counts) setCounts(c);
   if (state.view.kind === "conversation" && viewingNow(state.view.id)) markRead(state.view.id);
   renderSidebar();
 }

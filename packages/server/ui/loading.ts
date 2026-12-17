@@ -61,6 +61,7 @@ export async function loadState(): Promise<void> {
   state.bookmarks = res.bookmarks ?? [];
   state.roles = res.roles ?? [];
   state.ownTasks = res.ownTasks ?? [];
+  state.readMarks = res.readMarks ?? { conversations: {}, threads: {} };
   state.tabs = res.tabs ?? [];
   state.boxes = res.boxes ?? {};
   state.commands = res.commands ?? [];

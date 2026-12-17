@@ -14,6 +14,7 @@ import {
   titledLabel,
   type Bookmark,
   type OwnTask,
+  type ReadMark,
   type Conversation,
   type FileRef,
   type ForwardedMessage,
@@ -1353,4 +1354,37 @@ export async function postOwnTask(ctx: BusContext, req: Request): Promise<{ ownT
   const ownTasks = ctx.db.ownTasksOf(who.id);
   ctx.hub.ownTasksChanged(who.id, ownTasks);
   return { ownTasks };
+}
+
+/** At most this many read marks in one POST /api/read: a browser carrying its own marks to the Hub sends them all. */
+const MAX_READ_MARKS = 20_000;
+
+/**
+ * POST /api/read (Can #32710): a person read further in a conversation or thread; their other browsers follow. Marks
+ * of conversations they cannot read (gone, or never theirs) are left out, not refused: a browser's old marks may name
+ * such conversations.
+ */
+export async function postRead(ctx: BusContext, req: Request): Promise<{ moved: number }> {
+  const body = await readJsonObject(req);
+  if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
+  const who = ctx.hub.knownParticipant(body.from.trim().toLowerCase());
+  if (!who) throw new HttpError(400, `Unknown participant "${body.from}"`);
+  if (who.kind !== "human") throw new HttpError(403, "Read marks are people's");
+  ctx.checkWriter(req, who);
+  if (!Array.isArray(body.marks) || body.marks.length > MAX_READ_MARKS) throw new HttpError(400, `marks must be a list of at most ${MAX_READ_MARKS}`);
+  const readable = new Map<string, boolean>();
+  const marks: ReadMark[] = [];
+  for (const m of body.marks as unknown[]) {
+    const { conversationId, thread, mark } = (m ?? {}) as Record<string, unknown>;
+    if (typeof conversationId !== "string" || !Number.isSafeInteger(mark) || (mark as number) <= 0) throw new HttpError(400, "each mark needs conversationId and a positive mark");
+    if (thread !== undefined && (!Number.isSafeInteger(thread) || (thread as number) <= 0)) throw new HttpError(400, "thread must be a message number");
+    if (!readable.has(conversationId)) {
+      const conversation = ctx.db.getConversation(conversationId);
+      readable.set(conversationId, !!conversation && conversation.id === conversationId && mayRead(ctx, conversation, { id: who.id, kind: "human" }));
+    }
+    if (readable.get(conversationId)) marks.push({ conversationId, ...(thread !== undefined ? { thread: thread as number } : {}), mark: mark as number });
+  }
+  const moved = ctx.db.raiseReadMarks(who.id, marks);
+  if (moved.length > 0) ctx.hub.readChanged(who.id, moved);
+  return { moved: moved.length };
 }

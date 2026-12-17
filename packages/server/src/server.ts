@@ -25,7 +25,7 @@ import { CORS_HEADERS, errorResponse, gzipLarge, HttpError, json, nonEmptyParam,
 import { redactActivity, type SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
-import { changeMessage, forwardMessage, getChainMessages, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_INSTRUCTIONS, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, ownThread, postBookmark, postHighlight, postMessage, postOwnTask, postReaction, postTabs, titleThread } from "./messages";
+import { changeMessage, forwardMessage, getChainMessages, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_INSTRUCTIONS, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, ownThread, postBookmark, postHighlight, postMessage, postOwnTask, postReaction, postRead, postTabs, titleThread } from "./messages";
 import { getHistory, getInbox, getSearch } from "./reading";
 import { ScheduleService } from "./schedule-routes";
 import { ScheduleExtension } from "./schedule-extension";
@@ -336,9 +336,10 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
           : {}),
         ...(extensions ? { commands: await extensions.commands().catch(() => []) } : {}),
         uiVersion: website.version(),
-        // A person's own bookmarks (Can #11065), tasks (Can #12197) and tabs (Can #11480): theirs alone, in their own state.
+        // A person's own bookmarks (Can #11065), tasks (Can #12197), read marks (Can #32710) and tabs (Can #11480): theirs
+        // alone, in their own state.
         ...(viewer.kind === "human"
-          ? { bookmarks: db.bookmarksOf(viewer.id), ownTasks: db.ownTasksOf(viewer.id), tabs: db.tabsOf(viewer.id), roles: rolesOf(db.db, viewer.id) }
+          ? { bookmarks: db.bookmarksOf(viewer.id), ownTasks: db.ownTasksOf(viewer.id), readMarks: db.readMarksOf(viewer.id), tabs: db.tabsOf(viewer.id), roles: rolesOf(db.db, viewer.id) }
           : {}),
       };
       return json(state);
@@ -503,6 +504,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     if (method === "POST" && pathname === "/api/reactions") return json(await postReaction(ctx, req));
     if (method === "POST" && pathname === "/api/highlights") return json(await postHighlight(ctx, req));
     if (method === "POST" && pathname === "/api/own-tasks") return json(await postOwnTask(ctx, req));
+    // How far the person read, so their browsers agree on what is unread (Can #32710).
+    if (method === "POST" && pathname === "/api/read") return json(await postRead(ctx, req));
     if (method === "POST" && pathname === "/api/tabs") return json(await postTabs(ctx, req));
     // The person who asked @system for a reminder takes it back (Can #24370).
     const reminderMatch = /^\/api\/reminders\/(\d+)\/cancel$/.exec(pathname);

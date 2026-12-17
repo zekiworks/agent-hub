@@ -46,7 +46,7 @@ import { draftConversation, isCurrent, mergeMessages, participantDisplayName, st
 import { flashMessage, fetchMessage, forgetFetched, selectMessage, shownMessage } from "./text";
 import { closePane, refreshPane } from "./pane";
 import { clearAnswersFor } from "./toast";
-import { loadReadMarkers, markRead, refreshUnread } from "./unread";
+import { loadReadMarkers, markRead, readMarksChanged, readSince, refreshUnread } from "./unread";
 
 // Esc outside a text field steps out of the message I am in (Ümit #11622).
 document.addEventListener("keydown", (event) => {
@@ -91,7 +91,7 @@ function applyView(view: View): void {
   state.thread = thread;
   if (resolved.kind === "conversation") {
     // What was unread pulses once as I arrive, and its banners fade with it (Can #11976).
-    if (changed && (state.unread.get(resolved.id) ?? 0) > 0) pulseUnread(resolved.id, state.readAt[resolved.id] ?? 0);
+    if (changed && (state.unread.get(resolved.id) ?? 0) > 0) pulseUnread(resolved.id, readSince(resolved.id));
     markRead(resolved.id);
     clearAnswersFor(resolved.id);
     if (!state.caches.has(resolved.id)) void loadMessages(resolved.id);
@@ -298,6 +298,9 @@ function handleFrame(frame: ViewerServerFrame): void {
       break;
     case "bookmarks":
       bookmarksChanged(frame.bookmarks);
+      break;
+    case "read":
+      readMarksChanged(frame.marks);
       break;
     case "ownTasks":
       ownTasksChanged(frame.ownTasks);

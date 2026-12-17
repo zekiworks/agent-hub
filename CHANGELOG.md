@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Your browsers agree on what is unread (Can #32710): how far you read in each conversation and thread is kept on
+  the Hub, so what you read on the desktop is no longer counted as unread on your phone. Reading in one browser clears
+  the count in the others at once; each browser carries what it read before this version to the Hub once.
+  `POST /api/read`, and `readMarks` in `GET /api/state`.
+- Forward lists rooms, then people, then agents, each under its heading, and says "To · a room, a person or an agent"
+  (Ümit #32729: people seemed not offered).
+
 ## 1.2.0 (2026-12-17)
 
 Details: [docs/releases/v1.2.0.md](docs/releases/v1.2.0.md).

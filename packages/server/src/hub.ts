@@ -11,6 +11,7 @@ import {
   type AgentStatus,
   type Bookmark,
   type OwnTask,
+  type ReadMark,
   type Conversation,
   type DeliveryWhere,
   type ExpiredFrame,
@@ -708,6 +709,12 @@ export class Hub {
   /** `human`'s own tasks changed (Can #12197): only their own open pages hear of it. */
   ownTasksChanged(human: string, ownTasks: OwnTask[]): void {
     const frame = JSON.stringify({ type: "ownTasks", ownTasks } satisfies ViewerServerFrame);
+    for (const ws of this.viewers) if (ws.data.kind === "viewer" && ws.data.human === human) ws.send(frame);
+  }
+
+  /** `human` read further (Can #32710): their open pages, on every device, follow. */
+  readChanged(human: string, marks: ReadMark[]): void {
+    const frame = JSON.stringify({ type: "read", marks } satisfies ViewerServerFrame);
     for (const ws of this.viewers) if (ws.data.kind === "viewer" && ws.data.human === human) ws.send(frame);
   }
 

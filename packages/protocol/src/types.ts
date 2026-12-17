@@ -663,6 +663,8 @@ export type ViewerServerFrame =
   | { type: "bookmarks"; bookmarks: Bookmark[] }
   /** The viewer's own tasks changed (another of their pages, or this one): the list as it is now. */
   | { type: "ownTasks"; ownTasks: OwnTask[] }
+  /** The viewer read further in another of their pages (Can #32710): the read marks that moved, as they are now. */
+  | { type: "read"; marks: ReadMark[] }
   /** A person saw a conversation up to `at` (POST /api/conversations/:id/seen): its other members show "Seen". */
   | { type: "seen"; conversationId: string; participant: string; at: number }
   /** The viewer's own tab order changed (another of their pages, or this one). */
@@ -745,6 +747,8 @@ export interface StateResponse {
   bookmarks?: Bookmark[];
   /** The signed-in person's own tasks (Can #12197): messages they took as a task for themselves. */
   ownTasks?: OwnTask[];
+  /** The signed-in person's read marks (Can #32710): how far they read, the same in each of their browsers. */
+  readMarks?: ReadMarks;
   /**
    * The signed-in person's tabs (Can #11463, #11480): the conversations they pinned, in their order. Theirs alone; the
    * same set the list shows first ("Pin to the top").
@@ -873,6 +877,29 @@ export interface OwnTaskRequest {
   from: string;
   seq: number;
   state: "open" | "done" | "none";
+}
+
+/**
+ * One of a person's read marks (Can #32710), kept on the Hub so their browsers agree on what is unread: a
+ * conversation's (no `thread`), `mark` the time of the newest message read in it; or a thread's, `thread` its first
+ * message's number and `mark` the number of the newest reply read in it. Marks only move forward.
+ */
+export interface ReadMark {
+  conversationId: string;
+  thread?: number;
+  mark: number;
+}
+
+/** A person's read marks, as GET /api/state gives them: conversation id → time; conversation id → thread → number. */
+export interface ReadMarks {
+  conversations: Record<string, number>;
+  threads: Record<string, Record<string, number>>;
+}
+
+/** POST /api/read: a person read further (a mark lower than the Hub's is kept as it was). */
+export interface ReadRequest {
+  from: string;
+  marks: ReadMark[];
 }
 
 /**

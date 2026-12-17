@@ -1,5 +1,5 @@
 // The page's shared mutable state (one object, read and written by every module) and the queries over it.
-import { ALL_CONVERSATION_ID, SYSTEM_AGENT_ID, SYSTEM_SOURCE_AGENT_IDS, type Bookmark, type BoxRole, type Conversation, type ExtensionCommand, type HumanRole, type Message, type OwnTask, type Participant } from "@agent-bus/protocol";
+import { ALL_CONVERSATION_ID, SYSTEM_AGENT_ID, SYSTEM_SOURCE_AGENT_IDS, type Bookmark, type BoxRole, type Conversation, type ExtensionCommand, type HumanRole, type Message, type OwnTask, type Participant, type ReadMarks } from "@agent-bus/protocol";
 import { nameList, sortedUnique } from "./format";
 
 export const UNREAD_ONLY_KEY = "agent-bus.unreadOnly";
@@ -57,6 +57,8 @@ export const state = {
   roles: [] as HumanRole[],
   /** My own tasks (Can #12197): messages I took as a task for myself; open first. The bus keeps them, only I see them. */
   ownTasks: [] as OwnTask[],
+  /** My read marks as the Hub keeps them (Can #32710), raised as I read in any of my browsers. */
+  readMarks: { conversations: {}, threads: {} } as ReadMarks,
   /** My tabs (Can #11480): conversations I pinned, in my order; the bus keeps them, only I see them. */
   tabs: [] as string[],
   /** The bus's box extensions (`--ext name=url,box=complete`): name → role (suggest.ts asks a "complete" one). */
