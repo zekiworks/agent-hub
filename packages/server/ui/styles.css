@@ -3979,6 +3979,16 @@ button.thread-sep:focus-visible {
   white-space: nowrap;
 }
 
+/* Rooms, People and Agents in the forward list (Ümit #32729). */
+.forward-group {
+  padding: 8px 10px 2px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
 .forward-hint,
 .forward-empty {
   overflow: hidden;

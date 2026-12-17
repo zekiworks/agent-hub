@@ -26,12 +26,14 @@ const MAX_CHOICES = 150;
 
 /**
  * A place a message can be forwarded to: `to` is what the bus takes ("can", "#room", "@{a,b}"); `conv` is a place's
- * conversation id (its threads are offered); `here` marks the message's own conversation (Ümit #23843).
+ * conversation id (its threads are offered); `here` marks the message's own conversation (Ümit #23843). `group` is the
+ * heading it is listed under (Ümit #32729: with rooms first and no headings, people and agents seemed not offered).
  */
 interface Choice {
   to: string;
   label: string;
   hint: string;
+  group: "Rooms" | "People" | "Agents";
   conv?: string;
   here?: true;
 }
@@ -50,35 +52,40 @@ function writableAddress(conv: Conversation): string | undefined {
 /** The source needed to send an attachment without loading its original message. */
 type ForwardSource = Pick<Message, "seq" | "conversationId">;
 
-/** File sends put direct recipients first; whole-message forwards keep rooms first. */
+/**
+ * Rooms, then people, then agents, each under its heading; a file sent alone goes to people and agents first. A
+ * message's own room leads the rooms.
+ */
 function choices(message: ForwardSource, file: boolean): Choice[] {
-  const people = mentionCandidates()
-    .filter((c) => c.id !== "all")
-    // A renamed agent by its name too ("Trainer (@ml-train)"), as everywhere else on the page.
-    .map((c) => {
-      const name = participantDisplayName(c.id);
-      return { to: c.id, label: name === c.id ? c.label : `${name} (@${c.id})`, hint: file ? `Direct message · ${c.hint}` : c.hint };
-    });
+  const candidates = mentionCandidates().filter((c) => c.id !== "all");
+  const direct = (group: "People" | "Agents"): Choice[] =>
+    candidates
+      .filter((c) => state.humans.includes(c.id) === (group === "People"))
+      // A renamed agent by its name too ("Trainer (@ml-train)"), as everywhere else on the page.
+      .map((c) => {
+        const name = participantDisplayName(c.id);
+        return { to: c.id, label: name === c.id ? c.label : `${name} (@${c.id})`, hint: file ? `Direct message · ${c.hint}` : c.hint, group };
+      });
   const places = Array.from(state.conversations.values())
     .sort((a, b) => b.lastMessageAt - a.lastMessageAt)
     .flatMap((c): Choice[] => {
       const to = writableAddress(c);
       if (!to) return [];
       const title = conversationTitle(c);
-      if (c.id === message.conversationId) return [{ to, label: title, hint: "this room", conv: c.id, here: true }];
+      if (c.id === message.conversationId) return [{ to, label: title, hint: "this room", group: "Rooms", conv: c.id, here: true }];
       // The address under a name ("Model Research", "@@model-research"); a bare address says what it is.
-      return [{ to, label: title, hint: title !== to ? to : c.kind === "project" && !c.room ? "project" : "room", conv: c.id }];
+      return [{ to, label: title, hint: title !== to ? to : c.kind === "project" && !c.room ? "project" : "room", group: "Rooms", conv: c.id }];
     });
   // Its own room first, where it is found (Ümit #27371: below every other room it looked missing), but never the
   // default: with nothing picked, Forward goes to the highlighted one, which starts after it (firstIndex).
-  const here = places.filter((c) => c.here);
-  const rooms = places.filter((c) => !c.here);
-  return file ? [...here, ...people, ...rooms] : [...here, ...rooms, ...people];
+  const rooms = [...places.filter((c) => c.here), ...places.filter((c) => !c.here)];
+  return file ? [...direct("People"), ...direct("Agents"), ...rooms] : [...rooms, ...direct("People"), ...direct("Agents")];
 }
 
 /** The row highlighted when the list opens or is reset: the first one that is not the message's own room. */
 function firstIndex(shown: Choice[]): number {
-  return shown[0]?.here && shown.length > 1 ? 1 : 0;
+  const at = shown.findIndex((c) => !c.here);
+  return at < 0 ? 0 : at;
 }
 
 /** The open dialog's message (or one of its files, sent alone), choices, the highlighted one and the picked ones. */
@@ -118,8 +125,11 @@ export function openForward(source: ForwardSource | Message, file?: FileRef): vo
   search.setAttribute("autocorrect", "off");
   search.autocapitalize = "off";
   search.spellcheck = false;
-  const toRow = h("label", "forward-thread", "To");
-  toRow.append(search);
+  // What it takes, beside its name (Ümit #32729: the list opens on rooms, and people and agents seemed not offered).
+  const toRow = h("label", "forward-thread");
+  const toHead = h("span", "", "To");
+  toHead.append(h("span", "forward-hint", " · a room, a person or an agent"));
+  toRow.append(toHead, search);
   const list = h("ul", "forward-choices");
   list.id = "forward-choices";
   list.setAttribute("role", "listbox");
@@ -306,24 +316,30 @@ export function openForward(source: ForwardSource | Message, file?: FileRef): vo
       search.removeAttribute("aria-activedescendant");
       return;
     }
-    list.replaceChildren(
-      ...shown.map((choice, i) => {
-        const on = isPicked(choice);
-        const li = h("li", `forward-choice${i === index ? " selected" : ""}${on ? " picked" : ""}`);
-        li.id = `forward-choice-${i}`;
-        li.setAttribute("role", "option");
-        li.setAttribute("aria-selected", String(on));
-        li.append(h("span", "forward-label", `${on ? "✓ " : ""}${choice.label}`), h("span", "forward-hint", choice.hint));
-        li.addEventListener("click", () => {
-          if (current) current.index = i;
-          toggle(choice);
-          draw();
-        });
-        return li;
-      })
-    );
+    // Each group under its heading, which is no option: the arrows and the highlight count options only.
+    const rows: HTMLElement[] = [];
+    shown.forEach((choice, i) => {
+      if (choice.group !== shown[i - 1]?.group) {
+        const heading = h("li", "forward-group", choice.group);
+        heading.setAttribute("role", "presentation");
+        rows.push(heading);
+      }
+      const on = isPicked(choice);
+      const li = h("li", `forward-choice${i === index ? " selected" : ""}${on ? " picked" : ""}`);
+      li.id = `forward-choice-${i}`;
+      li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", String(on));
+      li.append(h("span", "forward-label", `${on ? "✓ " : ""}${choice.label}`), h("span", "forward-hint", choice.hint));
+      li.addEventListener("click", () => {
+        if (current) current.index = i;
+        toggle(choice);
+        draw();
+      });
+      rows.push(li);
+    });
+    list.replaceChildren(...rows);
     search.setAttribute("aria-activedescendant", `forward-choice-${index}`);
-    list.children[index]?.scrollIntoView({ block: "nearest" });
+    list.querySelector(`#forward-choice-${index}`)?.scrollIntoView({ block: "nearest" });
   };
 
   // One forward at a time: Enter in the search or the note while one is on its way must not send it again
