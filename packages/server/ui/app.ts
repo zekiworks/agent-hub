@@ -14,7 +14,7 @@ import "./group";
 import { hooks } from "./hooks";
 import { setIcon } from "./icons";
 import { applyActivity, applyLiveDenied, setLiveAgents, syncWatch } from "./live";
-import { knownUntil, loadChain, loadEarlierUntil, loadMessages, loadState, missedBanners, receive } from "./loading";
+import { knownUntil, loadChain, loadEarlierUntil, loadMessages, loadState, missedBanners, movedDuringLoad, receive } from "./loading";
 import { loadAgentRequests } from "./machines";
 import { closeMention, refreshMention } from "./mentions";
 import { setDetails, setPhoneList, wasOnPhoneList } from "./phones";
@@ -95,6 +95,8 @@ function applyView(view: View): void {
     markRead(resolved.id);
     clearAnswersFor(resolved.id);
     if (!state.caches.has(resolved.id)) void loadMessages(resolved.id);
+    // Back to a room kept through a reconnect (Ümit #33906): shown as it was, joined to what came meanwhile.
+    else if (state.stale.has(resolved.id)) void loadMessages(resolved.id, true);
   }
   if (changed) {
     resetComposerHeight();
@@ -154,6 +156,8 @@ function messageChanged(message: Message, conversation: Conversation): void {
   // A bookmark or #number tooltip of it asks the bus again (it fetched the old text).
   forgetFetched(message.seq);
   if (state.bookmarks.some((b) => b.seq === message.seq)) refreshPane("bookmarks");
+  // A load of the room under way: a message moved out must not come back with its page, nor stay out moved back in.
+  movedDuringLoad(conversation.id, message.seq, message.conversationId !== conversation.id);
   const cache = state.caches.get(conversation.id);
   if (!cache) return;
   const here = cache.messages.some((m) => m.seq === message.seq);
@@ -227,7 +231,9 @@ async function showMessage(seq: number): Promise<void> {
     return;
   }
   const id = found.conversation.id;
+  // A room kept through a reconnect first fetches what it missed: the message may be among it (Codex #33922).
   if (!state.caches.has(id)) await loadMessages(id);
+  else if (state.stale.has(id)) await loadMessages(id, true);
   if (!isCurrent(id)) {
     const view: View = { kind: "conversation", id };
     pushAddress(viewHash(view));
@@ -363,13 +369,25 @@ function handleFrame(frame: ViewerServerFrame): void {
 }
 
 /**
- * After a reconnect: refresh state and drop message caches (they may have gaps); banners for what came meanwhile. The
- * open room keeps its list on screen until its fresh page replaces it: emptied to "Loading…", it stopped the video
- * being watched each time the Hub restarted for an update (Ümit #27598); the redraw keeps a started player.
+ * After a reconnect: refresh state; banners for what came meanwhile. Every room keeps its list (it may have a gap): the
+ * open one fetches what it missed now, the others when they are opened. Emptied to "Loading…", the open room stopped
+ * the video being watched each time the Hub restarted for an update (Ümit #27598); the others came back blank and
+ * reloaded on a phone over Tailscale, whose connection comes back after every few seconds away (Ümit #33906).
  */
 async function resync(): Promise<void> {
   const after = knownUntil();
+  // Marked at once, before anything is awaited (Codex #33921).
+  for (const id of state.caches.keys()) state.stale.add(id);
+  // A load started before the reconnect may never finish (a phone's request across a Hub restart, Ümit #21572):
+  // forget it, so the open room loads afresh now instead of waiting on it.
+  state.loading.clear();
+  const before = account;
   await loadAuth().catch(() => undefined);
+  // Another person signed in meanwhile: nothing of the last one's rooms stays.
+  if (account !== before) {
+    state.caches.clear();
+    state.stale.clear();
+  }
   void loadAgentRequests();
   try {
     await loadState();
@@ -378,15 +396,15 @@ async function resync(): Promise<void> {
     setLinkStatus("offline", `state refresh failed: ${errorText(err)}`);
     return;
   }
-  const open = state.view.kind === "conversation" ? state.view.id : undefined;
-  const shownNow = open === undefined ? undefined : state.caches.get(open);
-  state.caches.clear();
-  // A load started before the reconnect may never finish (a phone's request across a Hub restart, Ümit #21572):
-  // forget it, so the open room loads afresh now instead of waiting on it.
-  state.loading.clear();
-  if (open !== undefined && shownNow) state.caches.set(open, shownNow);
+  // A room I may no longer read (taken out of it while away) keeps nothing (Codex #33921).
+  for (const id of [...state.caches.keys()]) {
+    const conversation = state.conversations.get(id);
+    if (conversation && !conversation.preview) continue;
+    state.caches.delete(id);
+    state.stale.delete(id);
+  }
+  // The open room fetches what it missed through applyView (it is stale now).
   applyView(state.view);
-  if (open !== undefined && shownNow) void loadMessages(open, true);
   // Answers to me that came while the page was stopped or offline get their banners now (Ümit #19579).
   const shown = { n: 0 };
   await refreshUnread((conv, messages) => missedBanners(conv, messages, after, shown));

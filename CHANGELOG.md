@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- After the connection comes back (on a phone, after every few seconds in another app), every room keeps the messages
+  it showed and brings them up to date when it is opened again; before, every room but the open one came back
+  blank and reloaded (Ümit #33906).
 - Live without reading every private conversation (Ümit #33597): `agent-hub live NAME --grant AGENT` (or
   `--grant-machine` for every agent of a machine account) lets a person watch that agent's Live and see its "doing" line,
   and nothing more; before, only `universal_reader`, which also reads every DM and private room, could. A running Hub

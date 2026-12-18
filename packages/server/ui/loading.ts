@@ -108,7 +108,7 @@ export function missedBanners(conv: Conversation, messages: readonly Message[], 
  *  5 ms; a request the phone left hanging kept the room marked as loading, which blocked every retry). */
 const LOAD_TIMEOUT_MS = 20_000;
 
-/** How far back a refresh after a reconnect fetches to join its newest page to the list still on screen. */
+/** How far back a refresh after a reconnect fetches to cover the list still on screen. */
 const MAX_GAP_PAGES = 10;
 /** A failed refresh tries again this often, after this long each time, while the list stays on screen. */
 const REFRESH_TRIES = 3;
@@ -116,43 +116,76 @@ const REFRESH_RETRY_MS = 5_000;
 
 /**
  * The newest page of `conversationId`, merged with what is cached and with live frames. With `refresh` (after a
- * reconnect, Ümit #27598) the list stays on screen meanwhile, so a playing video goes on, and the page is joined to it:
- * the missed messages in between are fetched (up to MAX_GAP_PAGES pages; Codex #27603: a video further up vanished
- * with the older messages). Only a gap still open after that drops the older part. A refresh that fails keeps the
- * list and tries again, instead of emptying the room.
+ * reconnect, Ümit #27598) the list stays on screen meanwhile, so a playing video goes on, and is fetched again back to
+ * its oldest message (up to MAX_GAP_PAGES pages; Codex #27603: a video further up vanished with the older messages):
+ * what it shows then is the room as it is now, with the messages missed meanwhile and without those deleted or moved
+ * away (Codex #33921, #33926). Only an older part still out of reach after that is dropped. A refresh that fails keeps
+ * the list and tries again, instead of emptying the room.
  */
-export async function loadMessages(conversationId: string, refresh = false, tries = REFRESH_TRIES): Promise<void> {
-  if (state.loading.has(conversationId)) return;
+export function loadMessages(conversationId: string, refresh = false, tries = REFRESH_TRIES): Promise<void> {
+  // One load of a room at a time; asked again meanwhile, the answer is that load's (a jump to a message waits for it).
+  if (state.loading.has(conversationId)) return inFlight.get(conversationId) ?? Promise.resolve();
+  const load = loadOnce(conversationId, refresh, tries);
+  inFlight.set(conversationId, load);
+  void load.finally(() => {
+    if (inFlight.get(conversationId) === load) inFlight.delete(conversationId);
+  });
+  return load;
+}
+
+/** The load of each room under way (loadMessages). */
+const inFlight = new Map<string, Promise<void>>();
+
+/** Messages moved out of a room while its load is under way (movedDuringLoad), by room. */
+const goneDuring = new Map<string, Set<number>>();
+
+/**
+ * Message `seq` moved out of room `conversationId` (`away`) or into it, as a live frame said. A page that load fetches
+ * before the move must not bring it back once the frame took it out (Codex #33931).
+ */
+export function movedDuringLoad(conversationId: string, seq: number, away: boolean): void {
+  const gone = goneDuring.get(conversationId);
+  if (away) gone?.add(seq);
+  else gone?.delete(seq);
+}
+
+async function loadOnce(conversationId: string, refresh: boolean, tries: number): Promise<void> {
   // This load's own list of live frames: a reconnect drops it (resync), and a load that ends after that is ignored.
   const pending: Message[] = [];
   state.loading.set(conversationId, pending);
   const mine = () => state.loading.get(conversationId) === pending;
-  const keptUntil = refresh ? state.caches.get(conversationId)?.messages.at(-1)?.seq : undefined;
+  const gone = new Set<number>();
+  goneDuring.set(conversationId, gone);
+  const here = (list: Message[]) => (gone.size === 0 ? list : list.filter((m) => !gone.has(m.seq)));
   const folded = threadsOn();
+  // Back to the oldest message the list holds: nothing of it stays unchecked (a missed message, an edit, a deletion,
+  // a thread moved away). Taken now: live messages that come meanwhile are newer.
+  const held = state.caches.get(conversationId);
+  const heldFrom = refresh && held?.folded === folded ? held.messages[0]?.seq : undefined;
+  // What the list held as this load began: an entry replaced or added since came live meanwhile and wins over the page.
+  const before = new Set(held?.messages ?? []);
   try {
     let page = await fetchPage(conversationId, undefined, AbortSignal.timeout(LOAD_TIMEOUT_MS));
     let fetched = page.messages;
-    // Back to the newest message still on screen; `joined` once nothing between is missing.
-    let joined = keptUntil === undefined || !page.earlier || page.cursor! <= keptUntil;
-    for (let n = 0; !joined && n < MAX_GAP_PAGES && mine(); n++) {
+    let covered = heldFrom === undefined || !page.earlier || page.cursor! <= heldFrom;
+    for (let n = 0; !covered && n < MAX_GAP_PAGES && mine(); n++) {
       page = await fetchPage(conversationId, page.cursor, AbortSignal.timeout(LOAD_TIMEOUT_MS));
       fetched = mergeMessages(page.messages, fetched);
-      joined = !page.earlier || page.messages.length === 0 || page.cursor! <= keptUntil!;
+      covered = !page.earlier || page.messages.length === 0 || page.cursor! <= heldFrom!;
     }
     if (!mine()) return;
     const cache = state.caches.get(conversationId);
-    // Live frames that arrived while loading are kept alongside the page: those in `pending`, and, during a refresh,
-    // those added to the list on screen (Codex #27603: a message delivered meanwhile vanished when the page came).
-    const kept = !cache || cache.folded !== folded ? [] : !refresh || joined ? cache.messages : cache.messages.filter((m) => m.seq > keptUntil!);
-    // Joined to the kept list, what lies before it is as unknown as it was. Opened threads load afresh: messages in
-    // them may have been missed meanwhile.
-    const keepEarlier = refresh && joined && cache && cache.folded === folded;
+    // Live frames that arrived while loading are kept over the page: those in `pending`, and, during a refresh, those
+    // added to the list on screen (Codex #27603: a message delivered meanwhile vanished when the page came). A refresh
+    // keeps nothing else of the list: the pages fetched are the room now. Opened threads load afresh.
+    const kept = !cache || cache.folded !== folded ? [] : refresh ? cache.messages.filter((m) => !before.has(m)) : cache.messages;
     state.caches.set(conversationId, {
-      messages: mergeMessages(fetched, [...pending, ...kept]),
-      hasEarlier: keepEarlier ? cache.hasEarlier : page.earlier,
+      messages: mergeMessages(here(fetched), [...here(pending), ...kept]),
+      hasEarlier: page.earlier,
       folded,
-      ...(keepEarlier ? (cache.before === undefined ? {} : { before: cache.before }) : page.cursor === undefined ? {} : { before: page.cursor }),
+      ...(page.cursor === undefined ? {} : { before: page.cursor }),
     });
+    state.stale.delete(conversationId);
     sharedFilesLoaded(conversationId, fetched);
     noteKnown(fetched);
     if (isCurrent(conversationId)) {
@@ -178,6 +211,7 @@ export async function loadMessages(conversationId: string, refresh = false, trie
     }
   } finally {
     if (mine()) state.loading.delete(conversationId);
+    if (goneDuring.get(conversationId) === gone) goneDuring.delete(conversationId);
   }
 }
 

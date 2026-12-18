@@ -68,6 +68,11 @@ export const state = {
   /** Slash commands supplied by configured extension manifests. */
   commands: [] as ExtensionCommand[],
   caches: new Map<string, MessageCache>(),
+  /**
+   * Rooms whose list may be out of date after the connection was down (Ümit #33906). Kept on screen; the room fetches
+   * its list again when it is opened, and drops this then.
+   */
+  stale: new Set<string>(),
   /** Conversations whose first page is being fetched → live messages received meanwhile. */
   loading: new Map<string, Message[]>(),
   unread: new Map<string, number>(),
