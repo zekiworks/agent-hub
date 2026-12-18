@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BugsResponse, Message, PostMessageResponse } from "@agent-bus/protocol";
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { startTaskExtension, type TaskExtension } from "../helpers";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
 import { connectAgent, post, startHub, type TestHub } from "../support/hub";
@@ -17,6 +17,16 @@ let close: () => void;
 let web: string;
 let alpha: Awaited<ReturnType<typeof connectAgent>>;
 let titleModel: ReturnType<typeof Bun.serve>;
+/** New bug's Room or project, a list of places to pick from (Ümit #33341): the chosen one, those offered, a pick. */
+const placePicker = (scope: Page | Locator) => {
+  const list = scope.getByRole("radiogroup", { name: "Room or project" });
+  return {
+    list,
+    value: async () => (await list.getByRole("radio", { checked: true }).getAttribute("data-id")) ?? "",
+    offered: () => list.getByRole("radio").evaluateAll((radios) => radios.map((r) => (r as HTMLElement).dataset.id ?? "")),
+    choose: (id: string) => list.locator(`[data-id="${id}"]`).click(),
+  };
+};
 /** What the Hub sent the title model (Can #32051). */
 const titleAsked: Array<{ kind: string; text: string; conversation: { id: string } }> = [];
 
@@ -68,7 +78,7 @@ browserTest("a person files a bug from the Bugs tab, comments on it and closes i
 
     await page.getByRole("button", { name: "+ New bug" }).click();
     // The form starts in the project on the left, with its owner as the assignee.
-    expect(await page.getByLabel("Room or project", { exact: true }).inputValue()).toBe(web);
+    expect(await placePicker(page).value()).toBe(web);
     expect(await page.getByLabel("Assignee", { exact: true }).inputValue()).toBe("alpha");
     await page.getByLabel("Description", { exact: true }).fill("Login fails on Safari\n\nOpen /login in Safari 18 and press Enter.");
     await page.getByLabel("Priority", { exact: true }).selectOption("P1");
@@ -105,7 +115,7 @@ browserTest("a person files a bug from the Bugs tab, comments on it and closes i
     // The form remembers where and to whom the last bug went.
     await page.getByRole("button", { name: "← Bugs" }).click();
     await page.getByRole("dialog", { name: "Bugs" }).getByRole("button", { name: "+ New bug" }).click();
-    expect(await page.getByLabel("Room or project", { exact: true }).inputValue()).toBe(web);
+    expect(await placePicker(page).value()).toBe(web);
     expect(await page.getByLabel("Assignee", { exact: true }).inputValue()).toBe("alpha");
     expect(errors).toEqual([]);
   } finally {
@@ -233,19 +243,21 @@ browserTest("the form starts in the room on the left, even under an archived pro
   try {
     await openBugs(page);
     await page.getByRole("button", { name: "+ New bug" }).click();
-    const where = page.getByLabel("Room or project", { exact: true });
-    expect(await where.inputValue()).toBe(agentHub);
-    // One list (Ümit #32525): rooms under no project first, then a project's rooms under its name.
-    const groups = await where.evaluate((select) =>
-      [...(select as HTMLSelectElement).querySelectorAll("optgroup")].map((g) => [g.label, [...g.querySelectorAll("option")].map((o) => o.value)])
-    );
-    expect(groups.find(([label]) => label === "Rooms")?.[1]).toContain(demos);
-    expect(groups.find(([, values]) => (values as string[]).includes(agentHub))?.[0]).toMatch(/^In /);
-    await where.selectOption(demos);
-    expect(await where.inputValue()).toBe(demos);
+    const where = placePicker(page);
+    expect(await where.value()).toBe(agentHub);
+    // One list (Ümit #32525) of the active places only, by name and nothing else (Ümit #33348): the archived project is
+    // not in it, its room is, and no place carries "(no room)" or a project's heading.
+    const offered = await where.offered();
+    expect(offered).toEqual(expect.arrayContaining([agentHub, demos]));
+    expect(offered).not.toContain(hubProject);
+    const names = await where.list.getByRole("radio").allTextContents();
+    expect(names).toEqual([...names].sort((a, b) => a.replace(/^[#@]+/, "").localeCompare(b.replace(/^[#@]+/, ""), undefined, { sensitivity: "base" })));
+    expect(names.some((n) => n.includes("(no room)"))).toBe(false);
+    await where.choose(demos);
+    expect(await where.value()).toBe(demos);
 
     // Back in #agenthub, a bug filed there lands in it.
-    await where.selectOption(agentHub);
+    await where.choose(agentHub);
     await page.getByLabel("Description", { exact: true }).fill("Room names land in the Project field");
     await page.getByRole("button", { name: "Create" }).click();
     await page.getByRole("heading", { name: "Room names land in the Project field" }).waitFor({ timeout: 10_000 });
@@ -265,9 +277,8 @@ browserTest("a box over Room or project narrows its list as you type, keeping a 
   try {
     await openBugs(short.page);
     await short.page.getByRole("button", { name: "+ New bug" }).click();
-    const places = await short.page.getByLabel("Room or project", { exact: true }).evaluate((select) => (select as HTMLSelectElement).options.length);
-    expect(places).toBeLessThan(8);
-    expect(await short.page.getByLabel("Find a room or project").count()).toBe(0);
+    expect((await placePicker(short.page).offered()).length).toBeLessThan(8);
+    expect(await short.page.getByLabel("Search the rooms and projects").count()).toBe(0);
   } finally {
     await short.context.close();
   }
@@ -280,28 +291,30 @@ browserTest("a box over Room or project narrows its list as you type, keeping a 
   try {
     await openBugs(page);
     await page.getByRole("button", { name: "+ New bug" }).click();
-    const where = page.getByLabel("Room or project", { exact: true });
-    const filter = page.getByLabel("Find a room or project");
-    expect(await filter.getAttribute("placeholder")).toBe("Find a room or project");
-    const offered = () => where.evaluate((select) => [...(select as HTMLSelectElement).options].map((o) => o.value));
-    expect(await where.inputValue()).toBe(web);
+    const where = placePicker(page);
+    const offered = where.offered;
+    // A search box as the other windows' (Ümit #33341): nothing written in it.
+    const filter = page.getByRole("searchbox", { name: "Search the rooms and projects" });
+    expect(await filter.getAttribute("placeholder")).toBeNull();
+    expect(await where.value()).toBe(web);
     expect((await offered()).length).toBeGreaterThan(2);
     // A room by its name, a typo forgiven; the room on the left no longer matches, so the first match is chosen.
     await filter.pressSequentially("chekout");
     expect(await offered()).toEqual([checkout]);
-    expect(await where.inputValue()).toBe(checkout);
+    expect(await where.value()).toBe(checkout);
     // By its project's name too: the project itself and its room.
     await filter.fill("");
     await filter.pressSequentially("payments");
     expect(await offered()).toEqual(expect.arrayContaining([payments, checkout]));
     // Enter goes to the list; it files nothing.
     await filter.press("Enter");
-    expect(await where.evaluate((select) => document.activeElement === select)).toBe(true);
+    expect(await where.list.getByRole("radio", { checked: true }).evaluate((radio) => document.activeElement === radio)).toBe(true);
     expect(await page.getByRole("heading", { name: "New bug" }).count()).toBe(1);
     // Nothing matching: nothing chosen, and Create waits.
     await filter.fill("zzzz qqqq");
     await filter.dispatchEvent("input");
-    expect(await where.evaluate((select) => (select as HTMLSelectElement).options[0]?.textContent)).toBe("Nothing matches");
+    expect(await offered()).toEqual([]);
+    await where.list.getByText("No room or project has all those words.").waitFor({ timeout: 10_000 });
     expect(await page.getByRole("button", { name: "Create" }).isDisabled()).toBe(true);
     expect(errors).toEqual([]);
   } finally {
@@ -319,7 +332,7 @@ browserTest("the form sets a place up as the last bug filed there: its assignee,
   try {
     await openBugs(page);
     await page.getByRole("button", { name: "+ New bug" }).click();
-    const where = page.getByLabel("Room or project", { exact: true });
+    const where = placePicker(page);
     const assignee = page.getByLabel("Assignee", { exact: true });
     const priority = page.getByLabel("Priority", { exact: true });
     // First time in @@memo: its owner, and P2.
@@ -332,19 +345,19 @@ browserTest("the form sets a place up as the last bug filed there: its assignee,
 
     // The next bug: @@memo comes back unassigned and at P1, also after a visit to another place.
     await page.getByRole("dialog", { name: "Bugs" }).getByRole("button", { name: "+ New bug" }).click();
-    await where.waitFor({ timeout: 10_000 });
-    expect(await where.inputValue()).toBe(memo);
+    await where.list.waitFor({ timeout: 10_000 });
+    expect(await where.value()).toBe(memo);
     expect(await assignee.inputValue()).toBe("");
     expect(await priority.inputValue()).toBe("P1");
-    await where.selectOption(other);
-    await where.selectOption(memo);
+    await where.choose(other);
+    await where.choose(memo);
     expect(await assignee.inputValue()).toBe("");
     expect(await priority.inputValue()).toBe("P1");
     // Kept on the Hub: the same after a reload.
     await page.reload();
     await openBugs(page);
     await page.getByRole("button", { name: "+ New bug" }).click();
-    await where.waitFor({ timeout: 10_000 });
+    await where.list.waitFor({ timeout: 10_000 });
     expect(await assignee.inputValue()).toBe("");
     expect(await priority.inputValue()).toBe("P1");
     expect(errors).toEqual([]);
@@ -687,9 +700,9 @@ browserTest("what is being typed on a bug's page or in the New bug form survives
   }
 }, 60_000);
 
-browserTest("a project archived for being idle takes a bug without a room", async () => {
-  // Ümit #32684: all her projects had gone idle, so the form offered rooms only. The Hub archives a quiet project as
-  // idle (archived = 2), and a person's message brings it back.
+browserTest("a project archived for being idle is offered only while open on the left, and then takes a bug", async () => {
+  // Ümit #32684: all her projects had gone idle, so none could take a bug. The Hub archives a quiet project as idle
+  // (archived = 2), and a person's message brings it back. Ümit #33348: the list holds the active places only.
   const made = await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to: "@@quietproject", text: "start" });
   const quiet = made.conversation.id;
   const { Database } = await import("bun:sqlite");
@@ -697,12 +710,21 @@ browserTest("a project archived for being idle takes a bug without a room", asyn
   db.query("UPDATE conversations SET archived = 2 WHERE id = ?1").run(quiet);
   db.close();
 
-  const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
+  const elsewhere = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
+  try {
+    await openBugs(elsewhere.page);
+    await elsewhere.page.getByRole("button", { name: "+ New bug" }).click();
+    const offered = await placePicker(elsewhere.page.getByRole("dialog", { name: "Bugs" })).offered();
+    expect(offered).toContain(web);
+    expect(offered).not.toContain(quiet);
+  } finally {
+    await elsewhere.context.close();
+  }
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${quiet}`, width: 1400 });
   try {
     await openBugs(page);
     await page.getByRole("button", { name: "+ New bug" }).click();
-    const where = page.getByRole("dialog", { name: "Bugs" }).getByLabel("Room or project", { exact: true });
-    await where.selectOption({ label: "@@quietproject (no room)" });
+    expect(await placePicker(page.getByRole("dialog", { name: "Bugs" })).value()).toBe(quiet);
     await page.getByRole("dialog", { name: "Bugs" }).getByLabel("Description", { exact: true }).fill("Filed in a quiet project, no room");
     await page.getByRole("dialog", { name: "Bugs" }).getByRole("button", { name: "Create" }).click();
     await page.getByRole("heading", { name: "Filed in a quiet project, no room" }).waitFor({ timeout: 10_000 });
