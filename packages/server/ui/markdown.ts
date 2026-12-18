@@ -26,6 +26,11 @@ const INLINE_RE = new RegExp(
     /~~(?=\S)([\s\S]*?\S)~~/.source, // 8 strike
     /(?<![\w*])\*(?=[^\s*])([\s\S]*?[^\s*])\*(?![\w*])/.source, // 9 italic
     /(?<![\w_])_(?=[^\s_])([\s\S]*?[^\s_])_(?![\w_])/.source, // 10 italic
+    // 11 a web address written without https:// (Can #33321: "amazon.de/-/en/…" stayed plain text), as chat apps link
+    // them: "www.…", or a domain with a path. Not inside a path or an email, and not a file name before a slash
+    // ("Node.js/Bun", "notes.md/").
+    /(?<![\w@./:-])((?:www\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+|[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.(?!(?:js|ts|md|py|sh|rs|pl|rb|go|txt|json|html|css|yml|yaml|toml|log|lock)\/)[A-Za-z]{2,24}(?=\/))(?:\/(?:[^\s<>()]*[^\s<>().,;:!?'"])?)?)/
+      .source,
   ].join("|"),
   "g"
 );
@@ -99,6 +104,8 @@ function inline(text: string, plain: PlainRenderer): Node[] {
       out.push(el("strong", "", inline(m[6] ?? m[7] ?? "", plain)));
     } else if (m[8] !== undefined) {
       out.push(el("del", "", inline(m[8], plain)));
+    } else if (m[11] !== undefined) {
+      out.push(link(`https://${m[11]}`, [document.createTextNode(m[11])]));
     } else {
       out.push(el("em", "", inline(m[9] ?? m[10] ?? "", plain)));
     }
