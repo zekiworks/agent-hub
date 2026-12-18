@@ -158,7 +158,11 @@ test("a message most models flag wakes the reviewers; one flag out of three, oth
   const flagged = await send(b, { from: "webapp", conversationId: id, text: "Switching the eval to the new model for all runs.", wake: [] });
   const notice = await noticeFor(b, id, flagged.message.seq);
   // A decision model is named with its probability of "review"; a chat model, which gives none, by name (Ümit #20877).
-  expect(notice?.text).toBe(`review> #${flagged.message.seq} from @webapp may need a review: judge-a, judge-c 80% said so (2 of 3); judge-b 25% said no.`);
+  // The woken reviewers are asked to answer, not only told (Ümit #33693: none did).
+  expect(notice?.text).toBe(
+    `review> #${flagged.message.seq} from @webapp may need a review: judge-a, judge-c 80% said so (2 of 3); judge-b 25% said no. ` +
+      `${notice?.wake?.map((id) => `@${id}`).join(", ")}: you review this room. Read #${flagged.message.seq} and reply to it with your review, one line if nothing needs to change.`
+  );
   expect(notice?.wake?.sort()).toEqual(["codex", "neon"]);
 
   const routine = await send(b, { from: "webapp", conversationId: id, text: "Tests are green again.", wake: [] });

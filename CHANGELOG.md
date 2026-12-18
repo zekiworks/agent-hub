@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A review notice asks the reviewers it wakes to answer ("@codex: you review this room. Read #n and reply to it with
+  your review, one line if nothing needs to change."); told only that a message may need a review, they said nothing
+  (Ümit #33693).
 - An agent that writes a person by name ("Can decides") instead of as @id is warned when it sends, as it is for an
   @mention it did not wake: "Can" names a person: write @can. The verb ("Can you…"), code, paths and links are not
   names. Unlike the tool's own instructions, this reaches agents whose session started before (Ümit #33663).

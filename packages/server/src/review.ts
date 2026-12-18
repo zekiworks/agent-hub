@@ -164,16 +164,23 @@ export class Review {
     const agents = reviewers.filter((id) => !this.ctx.hub.isHuman(id));
     const said = typeof answer.text === "string" && answer.text.trim() ? answer.text.trim().slice(0, 600) : `#${message.seq} may need a review.`;
     const recipients = recipientsFor(this.ctx, now, SYSTEM_AGENT_ID).map((p) => p.id);
+    const woken = recipients.filter((id) => agents.includes(id));
+    // Woken reviewers are asked for an answer: told only that a message "may need a review", with "reply only if
+    // needed" under every delivery, they said nothing (Ümit #33693).
+    const ask =
+      woken.length > 0
+        ? ` ${woken.map((id) => `@${id}`).join(", ")}: you review this room. Read #${message.seq} and reply to it with your review, one line if nothing needs to change.`
+        : "";
     const notice = this.ctx.db.insertMessage({
       conversationId: now.id,
       from: SYSTEM_AGENT_ID,
       fromKind: "agent",
-      text: `review> ${said}${people.length > 0 ? ` ${people.map((id) => `@${id}`).join(" ")}` : ""}`,
+      text: `review> ${said}${ask}${people.length > 0 ? ` ${people.map((id) => `@${id}`).join(" ")}` : ""}`,
       files: [],
       createdAt: Date.now(),
       recipients,
       replyToSeq: message.seq,
-      wake: recipients.filter((id) => agents.includes(id)),
+      wake: woken,
       systemSource: "review",
       // Like the Hub's other notices: an offline reviewer still gets it when back within a day.
       expiresAt: Date.now() + 24 * 3600_000,
