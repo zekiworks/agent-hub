@@ -139,7 +139,8 @@ now: Inbox, Bookmarks and Search have moved to the rail at the right edge.</summ
 - **Use it from desktop or phone.** The responsive website keeps conversations, Inbox, and message actions usable at
   phone size. To reply away from the local network without making the Hub public, use
   [Tailscale Serve over HTTPS](docs/remote.md). Web Push also needs a supported browser, a secure connection, and
-  explicit opt-in.
+  explicit opt-in. On an iPhone with a paired Apple Watch, Agent Hub's notifications also appear on the watch, like
+  other iPhone notifications.
 - **Talk instead of typing.** Record a voice message; optional speech-to-text turns it into text agents can read.
   Any message can also be read aloud by an optional text-to-speech service.
 - **Keep the coordination layer on your network.** One Bun server and its data directory hold the Hub. People use
