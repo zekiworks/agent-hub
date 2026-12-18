@@ -777,6 +777,8 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
 
 /** Project "": no project, for the rooms that are under none. */
 const NO_PROJECT = "";
+/** New bug offers "Find a room or project" over its list from this many places on; a shorter list is read at a glance. */
+const PLACE_FILTER_FROM = 8;
 
 /**
  * Where I can file a bug: the projects and rooms I am a member of (an archived one only while open on the left). Projects
@@ -836,11 +838,14 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   ].filter((g) => g.places.length > 0);
   // A box that narrows the list as you type (Can #33011: the list is long), as search matches: by the room's name or
   // its project's, a typo forgiven. The chosen one stays chosen while it still matches; else the first that does.
+  // It says what it is in the box itself, and is there only for a list long enough to need it (Ümit #33310: "type to
+  // narrow the list" beside the label, over an empty box, did not say why it was there).
   const placeFilter = h("input", "bug-edit bug-place-filter") as HTMLInputElement;
   placeFilter.type = "search";
   placeFilter.autocomplete = "off";
   placeFilter.spellcheck = false;
-  placeFilter.setAttribute("aria-label", "Filter the rooms and projects");
+  placeFilter.placeholder = "Find a room or project";
+  placeFilter.setAttribute("aria-label", "Find a room or project");
   const drawPlaces = (): void => {
     const wanted = placeFilter.value.trim() ? searchQuery(placeFilter.value) : undefined;
     const was = whereBox.value;
@@ -855,7 +860,8 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   drawPlaces();
   whereBox.value = start?.id ?? whereBox.options[0]?.value ?? "";
   const whereField = h("div", "bug-place");
-  whereField.append(placeFilter, whereBox);
+  const placeCount = groups.reduce((n, g) => n + g.places.length, 0);
+  whereField.append(...(placeCount >= PLACE_FILTER_FROM ? [placeFilter] : []), whereBox);
   // The members by @name, picked from a list (Ümit #32186: typing a name was no way to choose).
   const assignee = h("select", "bug-select") as HTMLSelectElement;
   const text = h("textarea", "bug-edit") as HTMLTextAreaElement;
@@ -954,7 +960,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   title.addEventListener("input", () => (title.dataset.generated = ""));
   const titleField = labelled("Title", titleRow, title, hasModel ? "a few words, or ↻ to write them from the description" : "a few words on what goes wrong");
   titleField.append(titleNote);
-  form.append(labelled("Room or project", whereField, whereBox, "type to narrow the list"), labelled("Assignee", assignee), titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, more, row, note);
+  form.append(labelled("Room or project", whereField, whereBox), labelled("Assignee", assignee), titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, more, row, note);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const where = target();

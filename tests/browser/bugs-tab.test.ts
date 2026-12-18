@@ -261,16 +261,29 @@ browserTest("the form starts in the room on the left, even under an archived pro
 browserTest("a box over Room or project narrows its list as you type, keeping a choice that still matches", async () => {
   // Can #33011: with every room and project in one list, finding one meant scrolling.
   const made = async (to: string): Promise<string> => (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to, text: "start" })).conversation.id;
+  // A short list has no box over it (Ümit #33310: a box with no evident use was unclear).
+  const short = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
+  try {
+    await openBugs(short.page);
+    await short.page.getByRole("button", { name: "+ New bug" }).click();
+    const places = await short.page.getByLabel("Room or project", { exact: true }).evaluate((select) => (select as HTMLSelectElement).options.length);
+    expect(places).toBeLessThan(8);
+    expect(await short.page.getByLabel("Find a room or project").count()).toBe(0);
+  } finally {
+    await short.context.close();
+  }
   const payments = await made("@@payments");
   const checkout = await made("@@checkout-flow");
   await post(hub, `/api/conversations/${checkout}/room`, "carol", { from: "carol", room: true });
   await post(hub, `/api/conversations/${checkout}/parent`, "carol", { from: "carol", parent: payments });
+  for (let i = 1; i <= 8; i++) await made(`@@team-${i}`);
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
   try {
     await openBugs(page);
     await page.getByRole("button", { name: "+ New bug" }).click();
     const where = page.getByLabel("Room or project", { exact: true });
-    const filter = page.getByLabel("Filter the rooms and projects");
+    const filter = page.getByLabel("Find a room or project");
+    expect(await filter.getAttribute("placeholder")).toBe("Find a room or project");
     const offered = () => where.evaluate((select) => [...(select as HTMLSelectElement).options].map((o) => o.value));
     expect(await where.inputValue()).toBe(web);
     expect((await offered()).length).toBeGreaterThan(2);
