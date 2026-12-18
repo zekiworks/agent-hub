@@ -110,15 +110,25 @@ export class WebPush {
     const where = conversation.kind === "dm" ? "" : ` · ${conversation.kind === "project" && conversation.title ? conversation.title : conversationLabel(conversation)}`;
     const files = message.files.length > 0 ? ` [${message.files.map((f) => f.name).join(", ")}]` : "";
     const text = plainText(`${message.text}${files}`);
-    const payload: PushPayload = {
-      title: `@${message.from}${where}`,
-      body: text.length > BODY_CHARS ? `${text.slice(0, BODY_CHARS - 1)}…` : text,
-      // ?n=: the page notes it was opened from a notification (ui/attention.ts); &task: a task's tap opens it in the
-      // Inbox, with its buttons (Ümit #33337).
-      url: `/?n=${message.seq}${taskOf(message) ? "&task=1" : ""}#/c/${conversation.id}`,
-      // One per message: Safari replaces a notification with the same tag silently, so a second message in the same
-      // conversation came with no banner at all (Ümit #14070).
-      tag: `${conversation.id}-${message.seq}`,
+    const task = taskOf(message);
+    /**
+     * Each person's: a task's address names whom it is for (`for`: the page asks someone else signed in there to sign
+     * in as them first), and an open approval of theirs offers Approve… and Deny… (Ümit #33337, Codex #33413): each
+     * opens the approval with that choice ready, to confirm in the signed-in app. The notification alone decides nothing.
+     */
+    const payloadFor = (id: string): PushPayload => {
+      const open = task?.type === "approval" && task.assignees.some((a) => a.id === id && (a.state === "open" || a.state === "accepted"));
+      return {
+        title: `@${message.from}${where}`,
+        body: text.length > BODY_CHARS ? `${text.slice(0, BODY_CHARS - 1)}…` : text,
+        // ?n=: the page notes it was opened from a notification (ui/attention.ts); &task: a task's tap opens it in its
+        // window, with its buttons (Ümit #33337).
+        url: `/?n=${message.seq}${task ? `&task=1&for=${encodeURIComponent(id)}` : ""}#/c/${conversation.id}`,
+        // One per message: Safari replaces a notification with the same tag silently, so a second message in the same
+        // conversation came with no banner at all (Ümit #14070).
+        tag: `${conversation.id}-${message.seq}`,
+        ...(open ? { actions: [{ action: "approve", title: "✓ Approve…" }, { action: "deny", title: "✕ Deny…" }] } : {}),
+      };
     };
     const deliver = (to: string[]): void => {
       if (to.length === 0) return;
@@ -126,7 +136,7 @@ export class WebPush {
         .query<SubscriptionRow, []>("SELECT * FROM push_subscriptions")
         .all()
         .filter((row) => to.includes(row.human));
-      for (const row of rows) void this.send(row, payload).catch(() => undefined);
+      for (const row of rows) void this.send(row, payloadFor(row.human)).catch(() => undefined);
     };
     const waiting = people.filter((id) => looking(id));
     deliver(people.filter((id) => !waiting.includes(id)));

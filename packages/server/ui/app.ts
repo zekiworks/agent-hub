@@ -1,6 +1,6 @@
 // The conversations page (index.html): wires the modules together, routes between views and boots.
 import { QUOTE_TEXT_CHARS, type Conversation, type Message, type ViewerServerFrame } from "@agent-bus/protocol";
-import { api, PROFILE_KEY, setFileKey } from "./api";
+import { api, PROFILE_KEY, SESSION_KEY, setFileKey } from "./api";
 import { reportProblem, reportStartRetries, startCrashLog } from "./crashlog";
 import { bookmarksChanged } from "./bookmarks";
 import { bugsChanged } from "./bugs";
@@ -27,7 +27,7 @@ import "./commands";
 import "./send";
 import "./convmenu";
 import { checklistChanged } from "./checklist";
-import { openTask, ownTasksChanged, refreshInbox, refreshWaiting } from "./inbox";
+import { openTask, ownTasksChanged, refreshInbox, refreshWaiting, taskTapOf } from "./inbox";
 import { sharedFilesChanged } from "./files";
 import { publishedChanged } from "./published";
 import "./column";
@@ -490,6 +490,10 @@ async function boot(): Promise<void> {
     onFrame: handleFrame,
   });
   restoreAddress();
+  // A task's notification meant for someone else than who is signed in here (Codex #33418): its room is neither opened
+  // nor marked read; openTask below says whom it is for.
+  const foreign = taskTapOf(new URL(location.href));
+  if (foreign?.tap.for !== undefined && foreign.tap.for !== state.me) history.replaceState(history.state, "", location.pathname + location.search);
   // Only a reload goes back to the list it was on (Ümit #11664); a link or an address typed in opens its conversation.
   const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
   const reloaded = navigation?.type === "reload";
@@ -512,15 +516,20 @@ async function boot(): Promise<void> {
     void refreshInbox();
     // Opened by a task's notification (?task, push.ts): the task itself, in the Inbox (Ümit #33337); once.
     const opened = new URL(location.href);
-    const taskSeq = Number(opened.searchParams.get("n"));
-    if (taskSeq && opened.searchParams.has("task")) {
-      opened.searchParams.delete("task");
+    const tapped = taskTapOf(opened);
+    if (tapped) {
+      for (const key of ["task", "for", "decide"]) opened.searchParams.delete(key);
       history.replaceState(history.state, "", opened.href);
-      void openTask(taskSeq);
+      void openTask(tapped.seq, tapped.tap);
     }
   }
 }
 
 void boot();
+// Signed out, or in as someone else, in another tab (they share the session): this tab starts again as that person,
+// rather than showing one person's conversations while acting as the other (Codex #33418).
+window.addEventListener("storage", (event) => {
+  if (event.key === SESSION_KEY) location.reload();
+});
 // Keeps "n min ago" labels in the sidebar current.
 setInterval(renderSidebar, 60_000);

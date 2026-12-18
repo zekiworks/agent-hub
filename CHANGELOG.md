@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- An approval's notification has Approve… and Deny… where the system shows such buttons (Android, desktops): each opens
+  the approval with that choice ready, and you press it in the signed-in app to decide (Ümit #33337). Tapped where
+  someone else is signed in, it shows only whom it is for.
 - Tapping the notification of an approval or task assigned to you opens it in a window of its own, with ✓ Approve and
   ✕ Deny, above whatever is open (Ümit #33337). Decided meanwhile, it shows the outcome; signed out, it opens once
   you are signed in.

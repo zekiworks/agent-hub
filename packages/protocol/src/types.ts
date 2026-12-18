@@ -1758,4 +1758,9 @@ export interface PushPayload {
   url: string;
   /** One per message (Safari replaces a notification with the same tag without showing it; Ümit #14070). */
   tag: string;
+  /**
+   * An open approval's, for its assignee (Ümit #33337): buttons on the notification where the system shows them
+   * (Android, desktops). Each opens the approval with that choice ready, to confirm; never decides by itself.
+   */
+  actions?: Array<{ action: "approve" | "deny"; title: string }>;
 }

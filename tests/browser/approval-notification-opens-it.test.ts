@@ -21,6 +21,10 @@ let older: number;
 let newer: number;
 let third: number;
 let mentionOnly: number;
+let ship: number;
+let drop: number;
+let both: number;
+let lounge: string;
 /** A long request whose condition comes at its end. */
 const LONG = `May I migrate the billing tables? ${"Each table is copied, checked row by row and swapped in. ".repeat(14)}Only if CI is green on main.`;
 
@@ -36,6 +40,10 @@ beforeAll(async () => {
   newer = (await alpha.connection.write({ to: "@@ops" }, "@maya May I rotate the keys?", { wake: [], task: { type: "approval" } })).message.seq;
   third = (await alpha.connection.write({ to: "@@ops" }, `@maya ${LONG}`, { wake: [], task: { type: "approval" } })).message.seq;
   mentionOnly = (await alpha.connection.write({ to: "@@ops" }, "@bob May I drain node 3? @maya for your information", { wake: [], task: { type: "approval" } })).message.seq;
+  ship = (await alpha.connection.write({ to: "@@ops" }, "@maya May I ship 3.1?", { wake: [], task: { type: "approval" } })).message.seq;
+  drop = (await alpha.connection.write({ to: "@@ops" }, "@maya May I drop the old index?", { wake: [], task: { type: "approval" } })).message.seq;
+  both = (await alpha.connection.write({ to: "@@ops" }, "@maya @bob May I reboot the router?", { wake: [], task: { type: "approval" } })).message.seq;
+  lounge = (await post<PostMessageResponse>(hub, "/api/messages", "bob", { from: "bob", to: "@@lounge", text: "start" })).conversation.id;
   // 200 newer tasks of someone else: a list of the Hub's latest tasks no longer reaches Maya's two.
   for (let i = 0; i < 200; i++) await alpha.connection.write({ to: "@@ops" }, `@bob chore ${i}`, { wake: [], task: { type: "task" } });
 }, 60_000);
@@ -49,8 +57,8 @@ afterAll(async () => {
 });
 
 const taskWindow = (page: Page, seq: number) => page.getByRole("dialog", { name: `Approval #${seq}` });
-const tap = (page: Page, seq: number) =>
-  page.evaluate((url) => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "open", url } })), `${hub.url}/?n=${seq}&task=1#/c/${room}`);
+const tap = (page: Page, seq: number, extra = "") =>
+  page.evaluate((url) => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "open", url } })), `${hub.url}/?n=${seq}&task=1${extra}#/c/${room}`);
 
 /** The element is inside the page's viewport (isVisible alone is true off screen too). */
 async function inViewport(page: Page, selector: ReturnType<Page["getByRole"]>): Promise<boolean> {
@@ -163,6 +171,92 @@ browserTest("a new tap closes the window of the one before, and a slow answer fo
     expect(await taskWindow(page, third).count()).toBe(1);
     await taskWindow(page, third).getByRole("button", { name: "Close window" }).click();
     expect(await box.inputValue()).toBe("a draft of mine");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("Approve… and Deny… on a notification open the approval with that choice ready; only pressing it decides", async () => {
+  const state = async (seq: number) =>
+    ((await (await fetch(`${hub.url}/api/messages/${seq}`, { headers: hub.as("maya") })).json()) as { message: { task: { assignees: Array<{ state: string }> } } }).message.task.assignees[0]!.state;
+  // Approve… from a closed page: ✓ Approve marked and said so; nothing decided yet; the address forgets the tap.
+  const { page, context, errors } = await openSite(hub, { human: "maya", hash: `?n=${ship}&task=1&for=maya&decide=approve#/c/${room}`, width: 1400 });
+  try {
+    const window = taskWindow(page, ship);
+    await window.getByText("From the notification: ✓ Approve. Read it, then press ✓ Approve to decide.").waitFor({ timeout: 10_000 });
+    expect(await window.locator(".task-ready").textContent()).toBe("✓ Approve");
+    expect(await page.evaluate(() => location.search)).toBe(`?n=${ship}`);
+    await Bun.sleep(500);
+    expect(await state(ship)).toBe("open");
+    await window.getByRole("button", { name: "✓ Approve" }).click();
+    await window.getByText("@maya: approved").waitFor({ timeout: 10_000 });
+
+    // Deny… on an open page: the reason is open and its final ✕ Deny marked; nothing denied until it is pressed.
+    await tap(page, drop, "&for=maya&decide=deny");
+    const deny = taskWindow(page, drop);
+    await deny.getByText("From the notification: ✕ Deny. Say why if you like, then press ✕ Deny to decide.").waitFor({ timeout: 10_000 });
+    expect(await deny.locator(".inbox-reason .task-ready").textContent()).toBe("✕ Deny");
+    expect(await state(drop)).toBe("open");
+    await deny.locator(".inbox-reason").getByRole("textbox").fill("not before the backup");
+    await deny.locator(".inbox-reason .task-ready").click();
+    await deny.getByText("@maya: denied (not before the backup)").waitFor({ timeout: 10_000 });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+
+  // Bob signed in where Maya's notification was tapped: nothing of it, only whom it is for.
+  const bob = await openSite(hub, { human: "bob", hash: `?n=${older}&task=1&for=maya&decide=approve#/c/${room}`, width: 1400 });
+  try {
+    const window = bob.page.getByRole("dialog", { name: `Task #${older}` });
+    await window.getByText("This is for @maya").waitFor({ timeout: 10_000 });
+    expect(await bob.page.evaluate(() => location.hash)).not.toContain(room);
+    expect(await window.getByText("May I restart the queue?").count()).toBe(0);
+    expect(await window.getByRole("button", { name: "✓ Approve" }).count()).toBe(0);
+    expect(bob.errors).toEqual([]);
+  } finally {
+    await bob.context.close();
+  }
+}, 60_000);
+
+browserTest("Maya's tap where Bob is signed in shows only whom it is for: no room, no fetch, no buttons, even if both are asked", async () => {
+  const context = await (await browser()).newContext({ viewport: { width: 1400, height: 900 } });
+  try {
+    // Maya's tab, then Bob signs in in another tab of the same browser: Maya's tab starts again as Bob.
+    await context.addInitScript((s) => {
+      if (!localStorage.getItem("agent-bus.session")) localStorage.setItem("agent-bus.session", s);
+    }, hub.session("maya") ?? "");
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(`${hub.url}/#/c/${room}`);
+    const started = () => page.waitForFunction(() => (window as { agentHubStarted?: boolean }).agentHubStarted === true, undefined, { timeout: 10_000 });
+    await started();
+    const other = await context.newPage();
+    await other.goto(`${hub.url}/auth`);
+    const restarted = page.waitForEvent("load");
+    await other.evaluate((s) => localStorage.setItem("agent-bus.session", s), hub.session("bob") ?? "");
+    await restarted;
+    await started();
+    await other.close();
+    expect(await page.evaluate(() => fetch("/api/auth/state", { headers: { Authorization: `Bearer ${localStorage.getItem("agent-bus.session")}` } }).then((r) => r.json()))).toMatchObject({ me: "bob" });
+    await page.evaluate((id) => (location.hash = `#/c/${id}`), lounge);
+    await Bun.sleep(500);
+    const asked: string[] = [];
+    page.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    // A tap of Maya's on an approval asked of both: Bob's page stays in his room and fetches nothing of it.
+    await page.evaluate(
+      (url) => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "open", url } })),
+      `${hub.url}/?n=${both}&task=1&for=maya&decide=approve#/c/${room}`
+    );
+    const window = page.getByRole("dialog", { name: `Task #${both}` });
+    await window.getByText("This is for @maya").waitFor({ timeout: 10_000 });
+    await Bun.sleep(500);
+    expect(await page.evaluate(() => location.hash)).toBe(`#/c/${lounge}`);
+    expect(asked.filter((p) => p === `/api/messages/${both}` || p.startsWith(`/api/conversations/${room}`))).toEqual([]);
+    expect(await window.getByText("May I reboot the router?").count()).toBe(0);
+    expect(await window.getByRole("button", { name: "✓ Approve" }).count()).toBe(0);
     expect(errors).toEqual([]);
   } finally {
     await context.close();

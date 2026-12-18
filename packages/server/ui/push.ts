@@ -4,7 +4,8 @@
 import type { PushKeyResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { noteAttention } from "./attention";
-import { openTask } from "./inbox";
+import { openTask, taskTapOf } from "./inbox";
+import { state } from "./state";
 
 /** This device is subscribed: the page's own notifications (notify.ts) step aside so nothing shows twice. */
 const PUSH_KEY = "agent-bus.push";
@@ -37,10 +38,13 @@ if ("serviceWorker" in navigator) {
     if (data?.type !== "open" || !data.url) return;
     const url = new URL(data.url);
     const seq = Number(url.searchParams.get("n"));
+    // A task's: the approval itself, with its buttons (Ümit #33337), and the choice its Approve… or Deny… made. For
+    // someone else than who is signed in here: only whom it is for; its room is not opened (Codex #33418).
+    const tapped = taskTapOf(url);
+    if (tapped?.tap.for !== undefined && tapped.tap.for !== state.me) return void openTask(tapped.seq, tapped.tap);
     if (seq) noteAttention(seq, "notification");
     location.hash = url.hash;
-    // A task's: the approval itself, with its buttons (Ümit #33337).
-    if (seq && url.searchParams.has("task")) void openTask(seq);
+    if (tapped) void openTask(tapped.seq, tapped.tap);
   });
 }
 

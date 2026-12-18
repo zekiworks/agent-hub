@@ -59,32 +59,80 @@ let taskWindow: HTMLDialogElement | undefined;
 /** Bumped by every tap: an answer for an earlier one is dropped (Codex #33407: taps A then B could end on A). */
 let taskTaps = 0;
 
+/** What a notification's tap brings with the task: whom it is for, and the choice its Approve… or Deny… made. */
+export interface TaskTap {
+  for?: string;
+  decide?: "approve" | "deny";
+}
+
+/** A notification's address (?n=…&task[&for=…][&decide=…], push.ts and sw.js): its task and tap, else undefined. */
+export function taskTapOf(url: URL): { seq: number; tap: TaskTap } | undefined {
+  const seq = Number(url.searchParams.get("n"));
+  if (!seq || !url.searchParams.has("task")) return undefined;
+  const who = url.searchParams.get("for");
+  const decide = url.searchParams.get("decide");
+  return { seq, tap: { ...(who ? { for: who } : {}), ...(decide === "approve" || decide === "deny" ? { decide } : {}) } };
+}
+
+/** Task tap `seq`'s window: its title, what it holds; it replaces the window of an earlier tap. */
+function showTaskWindow(label: string, title: string, ...content: Node[]): HTMLDialogElement {
+  const dialog = h("dialog", "dialog ask-dialog task-window") as HTMLDialogElement;
+  dialog.setAttribute("aria-label", label);
+  // Focus on the heading, not a button (Codex #33418: Enter must not decide what an address asked for).
+  const heading = h("h2", "", title);
+  heading.tabIndex = -1;
+  heading.autofocus = true;
+  dialog.append(heading, ...content, closeWindowButton(dialog));
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    if (taskWindow === dialog) taskWindow = undefined;
+  });
+  document.body.append(dialog);
+  taskWindow = dialog;
+  dialog.showModal();
+  return dialog;
+}
+
 /**
  * Task `seq` in a window of its own (a notification's tap; Ümit #33337, Codex #33345, #33403): its card as the Inbox
  * draws it, whole, with its buttons while it is mine and open, else its outcome. Fetched as it is now, by its number,
  * so no list's length leaves it out; above whatever window is open (a draft there stays). Not mine: its message
  * instead. The window of an earlier tap closes at once, before the new one is known.
+ *
+ * `tap.for`: whom the notification was for; someone else signed in here sees nothing of it, only to sign in as them
+ * (Codex #33413). `tap.decide`: Approve… or Deny… on the notification: that button is ready, Deny's reason open, and
+ * the person presses it to decide; nothing is sent by opening.
  */
-export async function openTask(seq: number): Promise<void> {
-  const tap = ++taskTaps;
+export async function openTask(seq: number, tap: TaskTap = {}): Promise<void> {
+  const mine = ++taskTaps;
   taskWindow?.close();
+  if (tap.for !== undefined && tap.for !== state.me) {
+    showTaskWindow(
+      `Task #${seq}`,
+      `This is for @${tap.for}`,
+      h("p", "check-note", `You are signed in here as @${state.me}. Sign in as @${tap.for} to see it and decide it (your name at the top right ▸ Sign out on this browser, then sign in).`)
+    );
+    return;
+  }
   let found: { message: Message; conversation: Conversation } | undefined;
   try {
     found = await api<{ message: Message; conversation: Conversation }>(`/api/messages/${seq}`);
   } catch {
     found = undefined;
   }
-  if (tap !== taskTaps) return;
+  if (mine !== taskTaps) return;
   const task = found?.message.task;
   if (!found || !task?.assignees.some((a) => a.id === state.me)) {
     void hooks.showMessage(seq);
     return;
   }
   const { conversation } = found;
-  const dialog = h("dialog", "dialog ask-dialog task-window") as HTMLDialogElement;
-  dialog.setAttribute("aria-label", `${LABEL[task.type]} #${seq}`);
   const list = h("ul", "inbox-list");
+  const chosen = h("p", "check-note task-chosen");
+  chosen.hidden = true;
+  const dialog = showTaskWindow(`${LABEL[task.type]} #${seq}`, `${LABEL[task.type]} for you`, chosen, list);
   const draw = (message: Message): void => {
+    chosen.hidden = true;
     list.replaceChildren(
       renderCard(message, conversation, {
         as: "mine",
@@ -100,14 +148,23 @@ export async function openTask(seq: number): Promise<void> {
     );
   };
   draw(found.message);
-  dialog.append(h("h2", "", `${LABEL[task.type]} for you`), list, closeWindowButton(dialog));
-  dialog.addEventListener("close", () => {
-    dialog.remove();
-    if (taskWindow === dialog) taskWindow = undefined;
-  });
-  document.body.append(dialog);
-  taskWindow = dialog;
-  dialog.showModal();
+  // The choice from the notification, ready and not made: Approve marked; Deny's reason open, its final Deny marked.
+  const buttons = [...list.querySelectorAll<HTMLButtonElement>(".inbox-actions button")];
+  const approve = buttons.find((b) => b.textContent === "✓ Approve");
+  const deny = buttons.find((b) => b.textContent === "✕ Deny");
+  if (tap.decide === "approve" && approve) {
+    approve.classList.add("task-ready");
+    chosen.textContent = "From the notification: ✓ Approve. Read it, then press ✓ Approve to decide.";
+    chosen.hidden = false;
+  } else if (tap.decide === "deny" && deny) {
+    // One Deny to press: the reason's own; the card's comes back if the reason is cancelled.
+    deny.click();
+    deny.hidden = true;
+    list.querySelector(".inbox-reason .btn-primary")?.classList.add("task-ready");
+    list.querySelector(".inbox-reason .btn:not(.btn-primary)")?.addEventListener("click", () => (deny.hidden = false));
+    chosen.textContent = "From the notification: ✕ Deny. Say why if you like, then press ✕ Deny to decide.";
+    chosen.hidden = false;
+  }
 }
 
 /** "Waiting for your answer" from the bus; nothing when it has no needs box. */

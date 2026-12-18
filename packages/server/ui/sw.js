@@ -6,7 +6,7 @@ self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
 self.addEventListener("push", (event) => {
-  /** @type {{title?: string, body?: string, url?: string, tag?: string}} */
+  /** @type {{title?: string, body?: string, url?: string, tag?: string, actions?: Array<{action: string, title: string}>}} */
   let data = {};
   try {
     data = event.data ? event.data.json() : {};
@@ -22,13 +22,19 @@ self.addEventListener("push", (event) => {
       icon: "/logo-180.png?v=2",
       badge: "/logo-64.png?v=2",
       data: { url: data.url || "/" },
+      // An open approval's Approve… and Deny… (Ümit #33337): each only opens it with that choice ready (below).
+      ...(Array.isArray(data.actions) ? { actions: data.actions } : {}),
     })
   );
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = new URL(event.notification.data?.url || "/", self.location.origin).href;
+  const target = new URL(event.notification.data?.url || "/", self.location.origin);
+  // Approve… or Deny…: the approval opens with that choice ready, to confirm there (Codex #33413: the notification
+  // alone decides nothing).
+  if (event.action === "approve" || event.action === "deny") target.searchParams.set("decide", event.action);
+  const url = target.href;
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
