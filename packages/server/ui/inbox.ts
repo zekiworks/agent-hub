@@ -4,7 +4,7 @@
 // posted in the conversation as a reply to the task by the bus.
 // "Waiting for your answer" (Ümit #14881) comes first under "For me" when the bus has a needs box: agents' messages a
 // decision model (d1-2B, GLiDE-2B) marked as needing you, until you write there, mark it read, or say "Not needed".
-import type { ApprovalEvidenceStatus, Conversation, Message, NeedsResponse, OwnTask, Task, TasksResponse } from "@agent-bus/protocol";
+import type { ApprovalEvidenceStatus, CommitReview, Conversation, Message, NeedsResponse, OwnTask, ReviewStanding, Task, TasksResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { setReplyTo } from "./composer";
 import { dom, PHONE } from "./dom";
@@ -479,7 +479,11 @@ function replyTo(message: Message): void {
 async function step(message: Message, action: "accept" | "done" | "reject" | "withdraw", note: HTMLElement, reason?: string, after?: () => void): Promise<void> {
   note.textContent = "…";
   try {
-    await postJson(`/api/tasks/${message.seq}/${action}`, { from: state.me, ...(reason ? { reason } : {}) });
+    // An approval tied to a commit is decided on the verdicts its own card last showed (Codex #33439, #33450, #33467);
+    // denied before its card had checked, what was shown is not known.
+    const actions = note.closest<HTMLElement>(".inbox-actions");
+    const seen = (action === "done" || action === "reject") && actions ? shownRevisions.get(actions) : undefined;
+    await postJson(`/api/tasks/${message.seq}/${action}`, { from: state.me, ...(reason ? { reason } : {}), ...(seen === undefined ? {} : { review_revision: seen }) });
     await refreshInbox();
     after?.();
   } catch (error) {
@@ -614,9 +618,12 @@ function renderEvidence(message: Message, actions: HTMLElement): HTMLElement {
     line(`Commit reported to the Hub by @${receipt.by}${receipt.tool ? ` (${receipt.tool})` : ""} ${relativeTime(receipt.at)}.`),
     evidence.tests
       ? line(`Tests: ${evidence.tests.passed} passed, ${evidence.tests.failed} failed, reported by @${evidence.reportedBy}: `, h("code", "", evidence.tests.command))
-      : line("No tests reported."),
-    line("No independent review recorded.")
+      : line("No tests reported.")
   );
+  const reviews = h("div", "task-evidence-reviews");
+  reviews.setAttribute("aria-live", "polite");
+  reviews.append(line("No independent review recorded."));
+  panel.append(reviews);
   const status = line("Checking for a newer commit…");
   status.classList.add("task-evidence-status");
   panel.append(status);
@@ -625,12 +632,17 @@ function renderEvidence(message: Message, actions: HTMLElement): HTMLElement {
   // Each check holds ✓ Approve until it says this very commit is still the newest; an answer to an earlier check is
   // dropped (Codex #33433: a late "fresh" must not hide a newer commit).
   let asked = 0;
+  // The verdicts first shown: one given since is marked new, so a change while the card is open is seen.
+  let opened: number | undefined;
   const check = (): void => {
     const mine = ++asked;
     approve()?.setAttribute("disabled", "");
     void api<ApprovalEvidenceStatus>(`/api/tasks/${message.seq}/evidence`).then(
       (now) => {
         if (mine !== asked) return;
+        shownRevisions.set(actions, now.reviewRevision);
+        opened ??= now.reviewRevision;
+        drawReviews(reviews, now, opened);
         if (!now.stale && now.latest?.sha === evidence.commit) {
           status.hidden = true;
           approve()?.removeAttribute("disabled");
@@ -655,6 +667,44 @@ function renderEvidence(message: Message, actions: HTMLElement): HTMLElement {
   checks.set(panel, check);
   check();
   return panel;
+}
+
+/** The verdicts revision each card (its actions) last showed: its ✓ Approve sends it back. */
+const shownRevisions = new WeakMap<HTMLElement, number>();
+
+const STANDING: Record<ReviewStanding, string> = {
+  person: "a person",
+  "other-machine": "an agent of another machine",
+  "shared-credential": "an agent on the same machine credential, or one the Hub cannot tell apart: not independent",
+  requester: "the requester: not counted",
+};
+
+const independent = (review: CommitReview): boolean => review.standing === "person" || review.standing === "other-machine";
+
+/**
+ * The verdicts on the approved commit (Codex #33439): changes requested first, each with its reviewer, how independent
+ * the Hub can tell it is, when, and its reason; one given after the approval was last decided says so, and one given
+ * since the card showed revision `opened` is marked new. Then each decision, with the verdicts as they stood then.
+ */
+function drawReviews(box: HTMLElement, now: ApprovalEvidenceStatus, opened: number): void {
+  const ordered = [...now.reviews].sort((a, b) => Number(a.verdict === "approved") - Number(b.verdict === "approved") || b.id - a.id);
+  box.replaceChildren(
+    ...(now.reviews.some(independent) ? [] : [h("p", "task-evidence-line", "No independent review recorded.")]),
+    ...ordered.map((r) => {
+      const p = h("p", `task-evidence-line task-review task-review-${r.verdict}${r.id > opened ? " task-review-new" : ""}`);
+      p.append(
+        ...(r.id > opened ? [h("em", "", "New: ")] : []),
+        h("strong", "", r.verdict === "approved" ? "✓ Review approved" : "✕ Review: changes requested"),
+        ` by @${r.by} (${STANDING[r.standing]}), ${relativeTime(r.at)}${r.afterDecision ? ", after the decision" : ""}${r.reason ? `: ${r.reason}` : "."}`
+      );
+      return p;
+    }),
+    ...now.decisions.map((d) => {
+      const then = d.reviews?.map((r) => `${r.verdict === "approved" ? "✓" : "✕"} @${r.by} (${STANDING[r.standing]})${r.reason ? `: ${r.reason}` : ""}`);
+      const seeing = !then ? "the reviews shown are not known" : then.length === 0 ? "seeing no review" : `seeing ${then.join("; ")}`;
+      return h("p", "task-evidence-line task-decision", `@${d.by} ${d.action === "done" ? "approved" : "denied"} ${relativeTime(d.at)}, ${seeing}.`);
+    })
+  );
 }
 
 /** Each evidence card's check; a card gone from the page goes with it. */

@@ -1,5 +1,5 @@
 // The conversations page (index.html): wires the modules together, routes between views and boots.
-import { QUOTE_TEXT_CHARS, type Conversation, type Message, type ViewerServerFrame } from "@agent-bus/protocol";
+import { QUOTE_TEXT_CHARS, SYSTEM_AGENT_ID, type Conversation, type Message, type ViewerServerFrame } from "@agent-bus/protocol";
 import { api, PROFILE_KEY, SESSION_KEY, setFileKey } from "./api";
 import { reportProblem, reportStartRetries, startCrashLog } from "./crashlog";
 import { bookmarksChanged } from "./bookmarks";
@@ -290,8 +290,9 @@ function handleFrame(frame: ViewerServerFrame): void {
       receive(frame.message, frame.conversation);
       if (frame.message.task) void refreshInbox();
       bugsChanged(frame.message);
-      // A commit reported to a bug (its commit> notice, a reply to it): approvals tied to that bug check again.
-      if (frame.message.text.startsWith("commit> ") && frame.message.quote) refreshEvidence(frame.message.quote.seq);
+      // A commit reported to a bug, or a verdict on one (their commit> and review> notices, replies to the bug):
+      // approvals tied to that bug check again.
+      if (frame.message.from === SYSTEM_AGENT_ID && /^(commit|review)> /.test(frame.message.text) && frame.message.quote) refreshEvidence(frame.message.quote.seq);
       break;
     case "task":
       taskChanged(frame.message, frame.conversation);

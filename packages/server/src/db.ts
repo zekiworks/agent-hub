@@ -6,6 +6,9 @@ import {
   searchQuery,
   type SearchMatch,
   type CommitReceipt,
+  type ApprovalDecision,
+  type CommitReview,
+  type ReviewVerdict,
   baseAgentId,
   canonicalAddress,
   BUG_PRIORITIES,
@@ -87,6 +90,9 @@ export interface JoinResult {
 }
 
 /** An agent joined from a folder whose agent was renamed (and moved) by `agent-bus rename-agent`. */
+/** A verdict as kept: with the reviewer's bindings when it was given (`credential`: a token hash, never sent out). */
+export type StoredReview = Omit<CommitReview, "standing" | "afterDecision"> & { posterShared: boolean; credential: string | null };
+
 export class AgentRenamedError extends Error {
   constructor(
     readonly oldId: string,
@@ -776,6 +782,19 @@ export class BusDatabase {
       CREATE TABLE IF NOT EXISTS bug_commits (bug_seq INTEGER NOT NULL, repo TEXT NOT NULL DEFAULT '', sha TEXT NOT NULL, at INTEGER NOT NULL, poster TEXT, tool TEXT, PRIMARY KEY (bug_seq, repo, sha));
       -- A person's read marks (Can #32710): thread 0 is the conversation's (mark: the newest message read's time), else
       -- a thread's first message (mark: the newest reply read's number). Theirs alone; their browsers agree by them.
+      -- Verdicts on a commit of a bug (Codex #33439): events, never changed; the latest per reviewer is theirs now. With
+      -- an agent's bindings when it gave it (Codex #33450): the hash of the token it was bound to (never returned), and
+      -- whether the commit's poster shared it or was bound to none.
+      CREATE TABLE IF NOT EXISTS commit_reviews (id INTEGER PRIMARY KEY AUTOINCREMENT, bug_seq INTEGER NOT NULL, repo TEXT NOT NULL,
+        sha TEXT NOT NULL, reviewer TEXT NOT NULL, kind TEXT NOT NULL, verdict TEXT NOT NULL, reason TEXT, at INTEGER NOT NULL,
+        poster_shared INTEGER NOT NULL DEFAULT 0, credential TEXT);
+      -- Each decision on an approval tied to a commit, by whom, and the verdicts as they stood then (Codex #33450).
+      CREATE TABLE IF NOT EXISTS approval_decisions (id INTEGER PRIMARY KEY AUTOINCREMENT, approval_seq INTEGER NOT NULL,
+        decider TEXT NOT NULL, action TEXT NOT NULL, revision INTEGER NOT NULL, shown INTEGER, reviews_json TEXT, at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS approval_decisions_seq ON approval_decisions(approval_seq, id);
+      -- Who asked an approval tied to a commit, as bound when they asked (Codex #33467): the hash of an agent's token,
+      -- never returned; null for a person or an agent bound to none.
+      CREATE TABLE IF NOT EXISTS approval_requesters (approval_seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, credential TEXT);
       CREATE TABLE IF NOT EXISTS read_marks (participant_id TEXT NOT NULL, conversation_id TEXT NOT NULL, thread INTEGER NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY (participant_id, conversation_id, thread));
     `);
     // A commit's receipt as reported (Ümit #33337, Codex #33424, #33431): its repository, who reported it and with which
@@ -2473,6 +2492,97 @@ export class BusDatabase {
     return this.db
       .query<CommitReceipt, [number, string, string]>("SELECT sha, repo, poster AS by, tool, at FROM bug_commits WHERE bug_seq = ?1 AND repo = ?2 AND sha = ?3")
       .get(bugSeq, repo, sha) ?? undefined;
+  }
+
+  /**
+   * Records a verdict on commit `sha` of `repo` of bug `bugSeq`, with the reviewer's bindings then (`credential`, the
+   * hash of an agent's token; `posterShared`); undefined when it repeats the reviewer's current one (same verdict and reason), its id
+   * otherwise.
+   */
+  addCommitReview(
+    review: { bug: number; repo: string; sha: string; reviewer: string; kind: "human" | "agent"; verdict: ReviewVerdict; reason?: string; posterShared: boolean; credential: string | null },
+    at = Date.now()
+  ): number | undefined {
+    const current = this.commitReviews(review.bug, review.repo, review.sha).find((r) => r.by === review.reviewer);
+    if (current && current.verdict === review.verdict && (current.reason ?? "") === (review.reason ?? "")) return undefined;
+    return Number(
+      this.db
+        .query("INSERT INTO commit_reviews (bug_seq, repo, sha, reviewer, kind, verdict, reason, at, poster_shared, credential) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)")
+        .run(review.bug, review.repo, review.sha, review.reviewer, review.kind, review.verdict, review.reason ?? null, at, review.posterShared ? 1 : 0, review.credential)
+        .lastInsertRowid
+    );
+  }
+
+  /**
+   * The current verdict of each reviewer of commit `sha` of `repo` of bug `bugSeq`, newest first; with `upTo`, as they
+   * stood at that revision.
+   */
+  commitReviews(bugSeq: number, repo: string, sha: string, upTo = Number.MAX_SAFE_INTEGER): StoredReview[] {
+    return this.db
+      .query<
+        { id: number; reviewer: string; kind: "human" | "agent"; verdict: ReviewVerdict; reason: string | null; at: number; poster_shared: number; credential: string | null },
+        [number, string, string, number]
+      >(
+        `SELECT r.id, r.reviewer, r.kind, r.verdict, r.reason, r.at, r.poster_shared, r.credential FROM commit_reviews r
+         WHERE r.bug_seq = ?1 AND r.repo = ?2 AND r.sha = ?3
+           AND r.id = (SELECT MAX(o.id) FROM commit_reviews o
+                       WHERE o.bug_seq = r.bug_seq AND o.repo = r.repo AND o.sha = r.sha AND o.reviewer = r.reviewer AND o.id <= ?4)
+         ORDER BY r.id DESC`
+      )
+      .all(bugSeq, repo, sha, upTo)
+      .map((r) => ({
+        id: r.id,
+        by: r.reviewer,
+        kind: r.kind,
+        verdict: r.verdict,
+        ...(r.reason ? { reason: r.reason } : {}),
+        at: r.at,
+        posterShared: r.poster_shared === 1,
+        credential: r.credential,
+      }));
+  }
+
+  /** The newest verdict event on that commit (0: none): what an approval must have seen. */
+  reviewRevision(bugSeq: number, repo: string, sha: string): number {
+    return this.db.query<{ id: number | null }, [number, string, string]>("SELECT MAX(id) AS id FROM commit_reviews WHERE bug_seq = ?1 AND repo = ?2 AND sha = ?3").get(bugSeq, repo, sha)?.id ?? 0;
+  }
+
+  /**
+   * Keeps a decision on approval `approvalSeq` taken at review revision `revision`, with the verdicts its decider was
+   * shown (as at revision `shown`); without those, what they were shown is not known.
+   */
+  addApprovalDecision(
+    decision: { approval: number; by: string; action: "done" | "reject"; revision: number; shown?: number; reviews?: CommitReview[] },
+    at = Date.now()
+  ): void {
+    this.db
+      .query("INSERT INTO approval_decisions (approval_seq, decider, action, revision, shown, reviews_json, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+      .run(decision.approval, decision.by, decision.action, decision.revision, decision.shown ?? null, decision.reviews ? JSON.stringify(decision.reviews) : null, at);
+  }
+
+  /** The decisions on approval `approvalSeq`, oldest first, with the review revision each was taken at. */
+  approvalDecisions(approvalSeq: number): Array<ApprovalDecision & { revision: number }> {
+    return this.db
+      .query<{ decider: string; action: "done" | "reject"; revision: number; reviews_json: string | null; at: number }, [number]>(
+        "SELECT decider, action, revision, reviews_json, at FROM approval_decisions WHERE approval_seq = ?1 ORDER BY id"
+      )
+      .all(approvalSeq)
+      .map((r) => ({
+        by: r.decider,
+        action: r.action,
+        at: r.at,
+        revision: r.revision,
+        ...(r.reviews_json === null ? {} : { reviews: JSON.parse(r.reviews_json) as CommitReview[] }),
+      }));
+  }
+
+  /** Keeps who asked approval `approvalSeq` as bound then (`credential`: an agent's token hash). */
+  setApprovalRequester(approvalSeq: number, kind: "human" | "agent", credential: string | null): void {
+    this.db.query("INSERT OR IGNORE INTO approval_requesters (approval_seq, kind, credential) VALUES (?1, ?2, ?3)").run(approvalSeq, kind, credential);
+  }
+
+  approvalRequester(approvalSeq: number): { kind: "human" | "agent"; credential: string | null } | undefined {
+    return this.db.query<{ kind: "human" | "agent"; credential: string | null }, [number]>("SELECT kind, credential FROM approval_requesters WHERE approval_seq = ?1").get(approvalSeq) ?? undefined;
   }
 
   /** The newest commit of `repo` reported to bug `bugSeq` (receipt order), if any. */

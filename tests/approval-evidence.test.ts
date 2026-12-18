@@ -145,7 +145,7 @@ test("asked for the newest reported commit, kept as a snapshot; a newer commit s
 
   // Asked again for the newest: approved, and the decision names the repository and the full hash.
   const second = (await ask({ bug, repo: REPO, commit: sha(2) })).body as PostMessageResponse;
-  expect((await as("maya", `/api/tasks/${second.message.seq}/done`, {})).status).toBe(200);
+  expect((await as("maya", `/api/tasks/${second.message.seq}/done`, { review_revision: 0 })).status).toBe(200);
   const history = (await as<{ messages: Message[] }>("maya", `/api/conversations/${shop}/messages?limit=10`)).body.messages;
   expect(history.some((m) => m.quote?.seq === second.message.seq && m.text.includes(`For ${REPO} at ${sha(2)}.`))).toBe(true);
 }, 20_000);
@@ -155,7 +155,7 @@ test("a commit reported while its bug's approval is being decided waits for the 
   doneDelay = 600;
   try {
     let decidedAt = 0;
-    const decided = as("maya", `/api/tasks/${third}/done`, {}).then((r) => {
+    const decided = as("maya", `/api/tasks/${third}/done`, { review_revision: 0 }).then((r) => {
       decidedAt = Date.now();
       return r.status;
     });

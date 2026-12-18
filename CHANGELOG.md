@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- A commit reported to a bug can be reviewed (Ümit #33337, Codex #33439): a person, or an agent of the bug's
+  conversation other than the one that reported it, approves it or requests changes, with a reason (`message-bus` tool
+  `op=review`; `POST /api/bugs/:seq/reviews`). The approval's card lists each reviewer's latest verdict, changes
+  requested first, and says whether the reviewer is a person, an agent of another machine, an agent on the same machine
+  credential, or the requester (not counted). Changes requested do not block ✓ Approve, but a verdict given while the
+  card was open must be shown on that card before its ✓ counts. Each decision keeps the verdicts it was made on, shown
+  on the card and named in its notice.
 - An approval can be tied to one commit of a bug (Ümit #33337): the agent names the bug, the repository, the full hash
   the commit hook reported, and the tests it ran. Its card shows each line with its source and that no independent
   review is recorded yet; a newer commit reported to the bug takes its ✓ Approve away, and the Hub refuses it, until it

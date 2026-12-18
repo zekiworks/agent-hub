@@ -44,6 +44,7 @@ export interface MessageBusToolParams {
     | "done"
     | "reject"
     | "withdraw"
+    | "review"
     | "checklist"
     | "title"
     | "handoff"
@@ -70,6 +71,7 @@ export interface MessageBusToolParams {
   tests_command?: string;
   tests_passed?: number;
   tests_failed?: number;
+  verdict?: "approved" | "changes";
   reason?: string;
   box?: "mine" | "assigned";
   resource?: string;
@@ -119,11 +121,11 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
     enum: [
       "reply", "write", "send", "set", "inbox", "show", "history", "search",
       "projects", "invite", "leave", "notify", "project", "room", "parent", "owner",
-      "tasks", "accept", "done", "reject", "withdraw", "checklist", "title", "handoff", "publish", "comment",
+      "tasks", "accept", "done", "reject", "withdraw", "review", "checklist", "title", "handoff", "publish", "comment",
       "resources", "servers", "reserve", "release", "extend", "mode", "subscribe", "unsubscribe",
     ],
     description:
-      "reply/write/send a message, set a setting, read (inbox, show, history, search), conversations (projects, invite, leave, notify, project, parent, owner), the conversation's checklist (checklist), title a thread (title), pass a message that woke you on to other agents (handoff), publish a shared file under a name and comment on one (publish, comment), or shared GPUs (resources, servers, reserve, release, extend, mode, subscribe, unsubscribe)",
+      "reply/write/send a message, set a setting, read (inbox, show, history, search), conversations (projects, invite, leave, notify, project, parent, owner), the conversation's checklist (checklist), a verdict on a bug's commit (review), title a thread (title), pass a message that woke you on to other agents (handoff), publish a shared file under a name and comment on one (publish, comment), or shared GPUs (resources, servers, reserve, release, extend, mode, subscribe, unsubscribe)",
   },
   { name: "message_id", type: "number", description: "a message's #number (reply, show, history, title, handoff; publish: the message that shared the file; comment: with `name` any message of the conversation, without it the message that shared the file)" },
   { name: "to", type: "string", description: '"@all", "@id" (a DM), "@{id1,id2}" (a group DM; "@{@@project,id1,id2}" for the one under that project) or "@@name" (a project) (write/send, history, invite, leave, notify, project)' },
@@ -155,6 +157,7 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
   { name: "tests_command", type: "string", description: "with `bug`: the test command you ran on that commit" },
   { name: "tests_passed", type: "number", description: "with `tests_command`: how many passed" },
   { name: "tests_failed", type: "number", description: "with `tests_command`: how many failed" },
+  { name: "verdict", type: "string", enum: ["approved", "changes"], description: 'review: your verdict on `commit` of `repo` reported to bug `message_id`: "approved" or "changes" (requested; say which in `reason`)' },
   { name: "reason", type: "string", description: "reject, withdraw, done: why, or what came of it (shown in the conversation)" },
   { name: "box", type: "string", enum: ["mine", "assigned"], description: 'tasks: "mine" (default: assigned to you) or "assigned" (written by you)' },
   { name: "resource", type: "string", description: 'a resource: its label ("host1 GPU 2"), GPU uuid prefix or id (resources, reserve, release); subscribe: a host name, to hear only about its GPUs' },
@@ -277,7 +280,9 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "task id); its agents are woken. Approvals go to people, who decide them signed in. An approval of a commit names " +
     "it: `bug`, `repo` and `commit` (the full hash the hook reported to that bug), and the tests you ran (`tests_command`, " +
     "`tests_passed`, `tests_failed`); it is approved for that commit alone, and a newer commit reported to the bug means " +
-    "asking again. Act on such an approval only while your HEAD is exactly that commit; otherwise ask again. Assigned " +
+    "asking again. Act on such an approval only while your HEAD is exactly that commit; otherwise ask again. A verdict " +
+    "on a commit reported to a bug (not your own): op=review with `message_id` (the bug), `repo`, `commit`, `verdict` " +
+    "(approved or changes) and `reason`. Assigned " +
     "to you: op=accept (on " +
     "it), op=done, op=reject (`reason`) with `message_id`; op=withdraw takes back one you assigned; op=tasks lists yours " +
     "(box=\"assigned\" for those you assigned; scope=\"all\" includes closed ones). Each step is posted in the " +
@@ -892,6 +897,17 @@ export class BusTool {
         if (params.message_id === undefined) throw new Error(`${params.op} needs \`message_id\` (the task's #number).`);
         const res = await conn.taskAction(params.message_id, params.op, params.reason);
         return result(`#${params.message_id} ${params.op === "accept" ? "accepted" : params.op === "done" ? "done" : params.op === "reject" ? "rejected" : "withdrawn"}; the conversation got the step as a reply. ${taskStates(res.message)}`);
+      }
+      case "review": {
+        if (params.message_id === undefined || !params.repo || !params.commit || !params.verdict) {
+          throw new Error("review needs `message_id` (the bug), `repo`, `commit` (the full hash reported to it) and `verdict`.");
+        }
+        const res = await conn.reviewCommit(params.message_id, { repo: params.repo, commit: params.commit, verdict: params.verdict, ...(params.reason ? { reason: params.reason } : {}) });
+        return result(
+          res.posted
+            ? `Your verdict (${params.verdict === "approved" ? "approved" : "changes requested"}) on ${params.commit.slice(0, 12)} is posted to bug #${params.message_id}.`
+            : `That is already your verdict on ${params.commit.slice(0, 12)}; nothing was posted.`
+        );
       }
       case "title": {
         if (params.message_id === undefined || !params.value?.trim()) throw new Error("title needs `message_id` (a message of the thread) and `value` (the title).");

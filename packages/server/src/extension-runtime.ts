@@ -5,6 +5,9 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import type {
   ApprovalEvidence,
   ApprovalEvidenceStatus,
+  BugReviewResponse,
+  CommitReview,
+  ReviewStanding,
   BugCommitResponse,
   BugsResponse,
   Conversation,
@@ -18,7 +21,7 @@ import type {
 } from "@agent-bus/protocol";
 import { SYSTEM_AGENT_ID, taskOf } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
-import type { ParticipantRecord } from "./db";
+import type { ParticipantRecord, StoredReview } from "./db";
 import { mayRead } from "./conversations";
 import { HttpError } from "./http";
 import { recipientsFor } from "./messages";
@@ -78,6 +81,18 @@ export function secretAt(file: string): string {
 }
 
 /** One configured HTTP extension. The first implementation configures `task`; the transport is extension-neutral. */
+const STANDING_NOTE: Record<ReviewStanding, string> = {
+  person: "a person",
+  "other-machine": "another machine",
+  "shared-credential": "same machine credential, not independent",
+  requester: "the requester, not counted",
+};
+
+/** A verdict in a decision notice: "✕ @owl (another machine)". */
+function reviewSummary(review: CommitReview): string {
+  return `${review.verdict === "approved" ? "✓" : "✕"} @${review.by} (${STANDING_NOTE[review.standing]})`;
+}
+
 export class ExtensionRuntime {
   private manifest: ExtensionManifest | undefined;
   private readonly proposals = new Map<string, Proposal>();
@@ -269,6 +284,13 @@ export class ExtensionRuntime {
     }
   }
 
+  /** An approval tied to a commit was posted as #seq: keeps who asked as bound now (Codex #33467). */
+  noteRequester(seq: number, ext: Record<string, ExtensionAnnotation>, writer: { id: string; kind: string }): void {
+    if (!(ext[this.name]?.data as Partial<Task> | undefined)?.evidence) return;
+    const human = writer.kind === "human";
+    this.ctx.db.setApprovalRequester(seq, human ? "human" : "agent", human ? null : this.ctx.db.agentTokenHash(writer.id));
+  }
+
   /**
    * GET /api/tasks/:seq/evidence: for an approval tied to a commit, the newest commit of its repository reported to its
    * bug now, and whether that is another than the one asked for (then it cannot be approved: ask again).
@@ -280,7 +302,91 @@ export class ExtensionRuntime {
     const evidence = taskOf(message)?.evidence;
     if (!evidence) throw new HttpError(404, `#${seq} is not an approval tied to a commit`);
     const latest = this.ctx.db.latestBugCommit(evidence.bug, evidence.repo) ?? null;
-    return { latest, stale: !!latest && latest.sha !== evidence.commit };
+    const decisions = this.ctx.db.approvalDecisions(seq);
+    const last = decisions.at(-1)?.revision;
+    const reviews = this.reviewsOf(seq, evidence).map((review) => (last !== undefined && review.id > last ? { ...review, afterDecision: true } : review));
+    return {
+      latest,
+      stale: !!latest && latest.sha !== evidence.commit,
+      reviews,
+      reviewRevision: this.ctx.db.reviewRevision(evidence.bug, evidence.repo, evidence.commit),
+      decisions: decisions.map(({ revision: _, ...decision }) => decision),
+    };
+  }
+
+  /** The verdicts on approval #seq's commit (as they stood at revision `upTo`), each with its standing for it. */
+  private reviewsOf(seq: number, evidence: ApprovalEvidence, upTo?: number): CommitReview[] {
+    const requester = this.ctx.db.approvalRequester(seq);
+    return this.ctx.db
+      .commitReviews(evidence.bug, evidence.repo, evidence.commit, upTo)
+      .map(({ posterShared: _, credential: __, ...review }, i, all) => ({ ...review, standing: this.standing(all[i]!, evidence, requester) }));
+  }
+
+  /**
+   * How independent a verdict on an approval's commit is, as far as the Hub can tell (Codex #33439, #33450): the
+   * requester's own is not counted; a person's is independent; an agent's is only when, by its binding when it gave it,
+   * it shared no token with the commit's poster, nor with the requester as bound when they asked (a person, or an agent
+   * bound to another token). Not known (a requester bound to none, an approval asked before this was kept) is not
+   * independent; nor are different ids on one credential. Later bindings change none of it.
+   */
+  private standing(review: StoredReview, evidence: ApprovalEvidence, requester: { kind: "human" | "agent"; credential: string | null } | undefined): ReviewStanding {
+    if (review.by === evidence.reportedBy) return "requester";
+    if (review.kind === "human") return "person";
+    if (review.posterShared || review.credential === null || !requester) return "shared-credential";
+    if (requester.kind === "human") return "other-machine";
+    return requester.credential === null || requester.credential === review.credential ? "shared-credential" : "other-machine";
+  }
+
+  /**
+   * POST /api/bugs/:seq/reviews (Ümit #33337, Codex #33439): a reviewer's verdict on one commit reported to bug `seq`,
+   * by its full hash in exactly that repository: approved, or changes requested. The reviewer is the writer: a signed-in
+   * person, or an agent bound to its machine's token; a member of the bug's conversation; not the commit's poster. Kept as
+   * an event; the same verdict again posts nothing. Posted in the bug's thread, waking the commit's poster.
+   */
+  async review(req: Request, seq: number, body: Record<string, unknown>): Promise<BugReviewResponse> {
+    if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
+    const writer = this.ctx.hub.knownParticipant(body.from.trim().toLowerCase());
+    if (!writer) throw new HttpError(400, `Unknown participant "${body.from}"`);
+    this.ctx.checkWriter(req, writer);
+    if (writer.kind === "agent" && this.ctx.db.agentTokenHash(writer.id) === null) {
+      throw new HttpError(403, `@${writer.id} is bound to no machine's token: a verdict needs one`);
+    }
+    const verdict = body.verdict;
+    if (verdict !== "approved" && verdict !== "changes") throw new HttpError(400, 'verdict must be "approved" or "changes"');
+    const reason = body.reason;
+    if (reason !== undefined && (typeof reason !== "string" || reason.length > 2000)) throw new HttpError(400, "reason must be text up to 2000 characters");
+    const repo = typeof body.repo === "string" ? body.repo.trim() : "";
+    const commit = body.commit;
+    if (!repo || typeof commit !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) throw new HttpError(400, "repo and commit (the full hash) are needed");
+    const message = this.ctx.db.getMessage(seq);
+    const conversation = message ? this.ctx.db.getConversation(message.conversationId) : null;
+    if (!message || message.deletedAt || !conversation || message.task?.type !== "bug") throw new HttpError(404, `There is no bug #${seq}`);
+    if (!conversation.members.includes(writer.id)) throw new HttpError(403, `@${writer.id} is no member of bug #${seq}'s conversation`);
+    const receipt = this.ctx.db.bugCommitReceipt(seq, repo, commit);
+    if (!receipt) throw new HttpError(409, `${commit} of ${repo} is not reported to bug #${seq}`);
+    if (receipt.by === writer.id) throw new HttpError(403, `@${writer.id} reported that commit: a verdict on it must come from someone else`);
+    const note = typeof reason === "string" && reason.trim() ? reason.trim() : undefined;
+    return this.withBugLock(seq, async () => {
+      // An agent's bindings now, kept with its verdict: rebinding later does not change what it was.
+      const credential = writer.kind === "agent" ? this.ctx.db.agentTokenHash(writer.id) : null;
+      const poster = this.ctx.db.agentTokenHash(receipt.by);
+      const posterShared = credential !== null && (poster === null || poster === credential);
+      const id = this.ctx.db.addCommitReview({
+        bug: seq,
+        repo,
+        sha: commit,
+        reviewer: writer.id,
+        kind: writer.kind === "human" ? "human" : "agent",
+        verdict,
+        ...(note ? { reason: note } : {}),
+        posterShared,
+        credential,
+      });
+      if (id === undefined) return { posted: false };
+      const head = verdict === "approved" ? `review> ✓ Approved by @${writer.id}` : `review> ✕ Changes requested by @${writer.id}`;
+      this.postNotice(message, conversation, `${head} for ${repo} at ${commit}.${note ? `\n\n${note}` : ""}`, [receipt.by]);
+      return { posted: true };
+    });
   }
 
   /** Consumes a reviewed human proposal while its message is written. */
@@ -324,7 +430,7 @@ export class ExtensionRuntime {
     if (duplicateOf !== undefined && (typeof duplicateOf !== "number" || !Number.isSafeInteger(duplicateOf) || duplicateOf < 1)) {
       throw new HttpError(400, "duplicate_of must be a bug number");
     }
-    const run = async (): Promise<{ message: Message }> => {
+    const run = async (reviewsLine?: string): Promise<{ message: Message }> => {
       const answer = await this.call<ActionAnswer>(`/actions/${encodeURIComponent(requested)}`, {
         v: 1,
         seq,
@@ -339,7 +445,7 @@ export class ExtensionRuntime {
       if (answer.notice) {
         const wake = bulk && requested !== "assign" ? [] : (answer.notice.wake ?? []);
         // An approval tied to a commit is decided for that commit alone: the notice names it in full.
-        const tied = evidence && (requested === "done" || requested === "reject") ? `\nFor ${evidence.repo} at ${evidence.commit}.` : "";
+        const tied = evidence && (requested === "done" || requested === "reject") ? `\nFor ${evidence.repo} at ${evidence.commit}.${reviewsLine ? ` ${reviewsLine}` : ""}` : "";
         this.postNotice(changed, conversation, `${answer.notice.text}${tied}`, wake);
       }
       return { message: changed };
@@ -347,13 +453,30 @@ export class ExtensionRuntime {
     // Approving one tied to a commit (Codex #33424, #33427): alone among the bug's receipts, and only while no newer
     // commit of its repository was reported to the bug; else it must be asked again.
     const evidence = taskOf(message)?.evidence;
-    if (!evidence || requested !== "done") return run();
+    if (!evidence || (requested !== "done" && requested !== "reject")) return run();
+    const shown = body.review_revision;
+    if (shown !== undefined && (typeof shown !== "number" || !Number.isSafeInteger(shown) || shown < 0)) throw new HttpError(400, "review_revision must be a revision number");
     return this.withBugLock(evidence.bug, async () => {
-      const latest = this.ctx.db.latestBugCommit(evidence.bug, evidence.repo);
-      if (latest && latest.sha !== evidence.commit) {
-        throw new HttpError(409, `A newer commit was reported to bug #${evidence.bug} since this was asked: ${evidence.commit.slice(0, 12)} → ${latest.sha.slice(0, 12)}. Ask again for ${latest.sha}.`);
+      const revision = this.ctx.db.reviewRevision(evidence.bug, evidence.repo, evidence.commit);
+      if (shown !== undefined && shown > revision) throw new HttpError(400, `review_revision ${shown} is newer than the reviews of ${evidence.commit.slice(0, 12)}`);
+      if (requested === "done") {
+        const latest = this.ctx.db.latestBugCommit(evidence.bug, evidence.repo);
+        if (latest && latest.sha !== evidence.commit) {
+          throw new HttpError(409, `A newer commit was reported to bug #${evidence.bug} since this was asked: ${evidence.commit.slice(0, 12)} → ${latest.sha.slice(0, 12)}. Ask again for ${latest.sha}.`);
+        }
+        // The verdicts the person saw (the page sends their revision; an agent may): a verdict given meanwhile must be
+        // seen first (Codex #33439), not a veto.
+        if ((writer.kind === "human" || shown !== undefined) && shown !== revision) {
+          throw new HttpError(409, `A review of ${evidence.commit.slice(0, 12)} was given since you looked. Look at it again, then decide.`);
+        }
       }
-      return run();
+      // Each decision keeps the verdicts its decider was shown (Codex #33450, #33467): as they stood at the revision it
+      // sends; a denial is never held up, and without one what was shown is not known. Its notice names them.
+      const seen = shown === undefined ? undefined : this.reviewsOf(seq, evidence, shown);
+      const line = !seen ? "Reviews seen: not known." : seen.length === 0 ? "No review seen." : `Reviews seen: ${seen.map(reviewSummary).join(", ")}.`;
+      const decided = await run(line);
+      this.ctx.db.addApprovalDecision({ approval: seq, by: writer.id, action: requested, revision, ...(seen ? { shown, reviews: seen } : {}) });
+      return decided;
     });
   }
 
@@ -539,14 +662,17 @@ export class ExtensionRuntime {
     return (await response.json()) as T;
   }
 
-  /** A notice from @system answering `taskMessage`: "task> …" by default, "commit> …" for a bug's commit. */
+  /**
+   * A notice from @system answering `taskMessage`: "task> …" by default, "commit> …" for a bug's commit, "review> …"
+   * for a verdict on one (a notice only: verdicts count from the Hub's record, never from text).
+   */
   private postNotice(taskMessage: Message, conversation: Conversation, text: string, wake: string[]): void {
     const recipients = recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID).map((participant) => participant.id);
     const message = this.ctx.db.insertMessage({
       conversationId: conversation.id,
       from: SYSTEM_AGENT_ID,
       fromKind: "agent",
-      text: /^(task|commit)> /.test(text) ? text : `task> ${text}`,
+      text: /^(task|commit|review)> /.test(text) ? text : `task> ${text}`,
       files: [],
       createdAt: Date.now(),
       recipients,

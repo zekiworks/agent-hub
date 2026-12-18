@@ -1803,6 +1803,12 @@ button:disabled {
   word-break: break-all;
   cursor: pointer;
 }
+.task-review-approved strong {
+  color: var(--success, #46a758);
+}
+.task-review-changes strong {
+  color: var(--error);
+}
 .task-evidence.task-evidence-stale {
   border-left-color: var(--error);
 }

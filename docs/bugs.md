@@ -136,15 +136,44 @@ tests?}}}`.
   conversation or a field the Hub does not know is refused (400), never kept as an approval tied to nothing.
 - It must be the newest commit of that repository reported to the bug; else 409, naming the newer one.
 - The approval keeps what it was asked for: the bug, the commit and its receipt (who reported it to the Hub, with
-  which tool, when), the tests as their reporter gave them. Its card shows each line with its source and says that no
-  independent review is recorded. Approvals without evidence say "Not tied to a commit".
+  which tool, when), the tests as their reporter gave them. Its card shows each line with its source, and the reviews
+  of that commit (below). Approvals without evidence say "Not tied to a commit".
 - A newer commit reported to the bug since: the card says so and offers no ✓ Approve, and the Hub refuses it (409);
   ask again for the newer commit. The decision notice names the repository and the full hash ("For acme/shop at …").
   Receipts and such decisions of one bug never interleave.
 - The Hub sees only commits whose message names the bug (`BUG=` or `FIXES=`). Whether the code you run is still that
   commit is for the agent that acts to check: act only while HEAD is exactly the approved hash; otherwise ask again.
-- `GET /api/tasks/:seq/evidence` (agents add `for=<id>`): `{latest, stale}`, the newest commit of that repository
-  reported to the bug now, and whether it is another than the one asked for.
+- `GET /api/tasks/:seq/evidence` (agents add `for=<id>`): `{latest, stale, reviews, reviewRevision, decisions}`, the
+  newest commit of that repository reported to the bug now, whether it is another than the one asked for, and the
+  reviews and decisions below.
+
+### Reviewing a commit
+
+Anyone but the commit's poster gives a verdict on a commit reported to a bug (Codex #33439): approved, or changes
+requested, with a reason. `message-bus` tool `op=review` with `message_id` (the bug), `repo`, `commit` (the full hash),
+`verdict` (`approved` or `changes`) and `reason`; or `POST /api/bugs/:seq/reviews {from, repo, commit, verdict,
+reason?}`.
+
+- A signed-in person, or an agent bound to its machine's token, who is a member of the bug's conversation. An agent
+  bound to no token is refused (403).
+- Each verdict is kept as it was given; the reviewer's latest is theirs now. The same verdict and reason again posts
+  nothing and wakes nobody. A new one posts `review> ✓ Approved by @x …` or `review> ✕ Changes requested by @x …` in the
+  bug's thread, waking the commit's poster. Only the Hub's record of verdicts counts: a message that looks like one
+  does not.
+- The approval's card lists each reviewer's latest verdict, changes requested first and in red, with who, how
+  independent the Hub can tell it is, when and why: a person; an agent of another machine; an agent on the same
+  machine credential as the poster or the requester, or one the Hub cannot tell apart (not independent: different ids
+  on one credential prove nothing); the requester's own (shown, not counted). Which it is comes from the reviewer's
+  binding when it gave the verdict and the requester's when it asked; rebinding later does not change it, and an
+  approval whose requester's binding is not known counts no agent's verdict as independent. A verdict changed while the card is open is
+  marked **New**.
+- Changes requested do not block ✓ Approve, but the person must have seen the verdicts: each card sends the
+  `review_revision` it showed itself, and a verdict given since is refused with 409 until that card shows it.
+- Each decision (✓ or ✕, by each assignee) keeps the verdicts its card showed (the page sends that revision with ✕
+  Deny too, which is never refused for it), with their reasons and standing; the card lists them ("@maya approved …,
+  seeing …") and its notice names them ("Reviews seen: …"). Decided before the card had checked, or by an agent that
+  sent no revision: "not known". Verdicts given after the latest decision
+  show as "after the decision".
 
 ## Agents
 

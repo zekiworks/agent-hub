@@ -322,10 +322,67 @@ export interface ApprovalEvidenceRequest {
   tests?: { command: string; passed: number; failed: number };
 }
 
-/** GET /api/tasks/:seq/evidence: the newest commit of the same repository reported to the bug now, and whether it is another. */
+/** A reviewer's verdict on one commit of a bug (Ümit #33337, Codex #33439): approved, or changes requested. */
+export type ReviewVerdict = "approved" | "changes";
+
+/**
+ * How independent a verdict is, as far as the Hub can tell (Codex #33439, #33450): a person's; an agent of another
+ * machine credential than the commit's poster and the approval's requester; an agent on the same credential as one of
+ * them, or one the Hub cannot tell apart (not independent); or the requester's own (shown, not counted). From the
+ * bindings when the verdict was given, never a credential itself.
+ */
+export type ReviewStanding = "person" | "other-machine" | "shared-credential" | "requester";
+
+/** One verdict event, never changed: the latest per reviewer is theirs now. */
+export interface CommitReview {
+  id: number;
+  by: string;
+  kind: "human" | "agent";
+  verdict: ReviewVerdict;
+  reason?: string;
+  at: number;
+  standing: ReviewStanding;
+  /** Given after the approval's latest decision. */
+  afterDecision?: boolean;
+}
+
+/** POST /api/bugs/:seq/reviews: a verdict on the commit `commit` of `repo` reported to bug `seq`. */
+export interface BugReviewRequest {
+  from: string;
+  repo: string;
+  commit: string;
+  verdict: ReviewVerdict;
+  reason?: string;
+}
+
+export interface BugReviewResponse {
+  /** False when it repeats the reviewer's current verdict (nothing posted, nobody woken). */
+  posted: boolean;
+}
+
+/**
+ * A decision on an approval tied to a commit (Codex #33450, #33467): by whom, which, when, and the verdicts its decider
+ * was shown; absent when that is not known (decided before its card had checked, or by an agent that did not say).
+ */
+export interface ApprovalDecision {
+  by: string;
+  action: "done" | "reject";
+  at: number;
+  reviews?: CommitReview[];
+}
+
+/**
+ * GET /api/tasks/:seq/evidence: the newest commit of the same repository reported to the bug now, and whether it is
+ * another; the verdicts on the approved commit, latest per reviewer; and their revision, which an approval sends back
+ * (`review_revision`) so a verdict given meanwhile is seen before it counts.
+ */
 export interface ApprovalEvidenceStatus {
   latest: CommitReceipt | null;
   stale: boolean;
+  reviews: CommitReview[];
+  reviewRevision: number;
+  /** Each decision taken on it, oldest first. */
+  decisions: ApprovalDecision[];
 }
 
 /** Small display state an extension attaches to a message. The extension owns `data`; the bus enforces `allowed`. */

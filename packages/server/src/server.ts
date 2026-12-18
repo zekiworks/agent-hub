@@ -451,6 +451,11 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         }),
       } satisfies InstructionsResponse);
     }
+    const bugReview = /^\/api\/bugs\/(\d+)\/reviews$/.exec(pathname);
+    if (method === "POST" && bugReview?.[1]) {
+      if (!extensions) throw new HttpError(503, "The task extension is not configured");
+      return json(await extensions.review(req, Number(bugReview[1]), await readJsonObject(req)));
+    }
     const bugCommit = /^\/api\/bugs\/(\d+)\/commits$/.exec(pathname);
     if (method === "POST" && bugCommit?.[1]) {
       if (!extensions) throw new HttpError(503, "The task extension is not configured");

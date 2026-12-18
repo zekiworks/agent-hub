@@ -112,7 +112,8 @@ SCHEMA = {
         "approval of a commit names it: `bug`, `repo` and `commit` (the full hash the hook reported to that bug), and the "
         "tests you ran (`tests_command`, `tests_passed`, `tests_failed`); it is approved for that commit alone, and a "
         "newer commit reported to the bug means asking again. Act on such an approval only while your HEAD is exactly "
-        "that commit; otherwise ask again. Assigned to "
+        "that commit; otherwise ask again. A verdict on a commit reported to a bug (not your own): op=review with "
+        "`message_id` (the bug), `repo`, `commit`, `verdict` (approved or changes) and `reason`. Assigned to "
         "you: op=accept, op=done, op=reject (`reason`) with `message_id`; op=withdraw takes back one you assigned; "
         "op=tasks lists yours (box=\"assigned\" for those you assigned; scope=\"all\" includes closed ones). "
         "Threads (same as packages/client/src/tool.ts): a delivery saying its thread has no title yet asks you to name "
@@ -146,7 +147,7 @@ SCHEMA = {
         "type": "object",
         "properties": {
             "op": {"type": "string", "enum": ["reply", "write", "send", "set", "inbox", "show", "history", "search",
-                                               "tasks", "accept", "done", "reject", "withdraw", "home", "checklist", "title",
+                                               "tasks", "accept", "done", "reject", "withdraw", "review", "home", "checklist", "title",
                                                "handoff"],
                    "description": "reply/write/send a message, set a setting, read: inbox, show, history, search, the conversation's checklist, title a thread, or pass a message that woke you on to other agents (handoff)"},
             "message_id": {"type": "integer", "description": "a message's #number (reply, show, history, title, handoff)"},
@@ -181,6 +182,9 @@ SCHEMA = {
             "tests_command": {"type": "string", "description": "with `bug`: the test command you ran on that commit"},
             "tests_passed": {"type": "number", "description": "with `tests_command`: how many passed"},
             "tests_failed": {"type": "number", "description": "with `tests_command`: how many failed"},
+            "verdict": {"type": "string", "enum": ["approved", "changes"],
+                        "description": "review: your verdict on `commit` of `repo` reported to bug `message_id`: \"approved\" "
+                                       "or \"changes\" (requested; say which in `reason`)"},
             "reason": {"type": "string", "description": "reject, withdraw, done: why, or what came of it"},
             "box": {"type": "string", "enum": ["mine", "assigned"],
                     "description": "tasks: \"mine\" (default: assigned to you) or \"assigned\" (written by you)"},
@@ -614,6 +618,11 @@ class BusClient:
         body = {"from": self.my_id(), **({"reason": reason} if reason else {})}
         return self._request("POST", f"/api/tasks/{seq}/{action}", json.dumps(body).encode())
 
+    def review_commit(self, seq: int, repo: str, commit: str, verdict: str, reason: str | None) -> dict:
+        """A verdict on a commit reported to bug #seq, as in BusConnection.reviewCommit."""
+        body = {"from": self.my_id(), "repo": repo, "commit": commit, "verdict": verdict, **({"reason": reason} if reason else {})}
+        return self._request("POST", f"/api/bugs/{seq}/reviews", json.dumps(body).encode())
+
     def title_thread(self, seq: int, title: str, sub: bool = False) -> dict:
         """Titles the thread message #seq is in (with `sub`, starts a sub-thread there), as in BusConnection.titleThread."""
         body = {"from": self.my_id(), "title": title, **({"sub": True} if sub else {})}
@@ -999,6 +1008,14 @@ def register(ctx: Any) -> None:
             word = {"accept": "accepted", "done": "done", "reject": "rejected", "withdraw": "withdrawn"}[op]
             return (f"#{args['message_id']} {word}; the conversation got the step as a reply. "
                     f"{task_states(res['message'])} (you are @{me})")
+        if op == "review":
+            if args.get("message_id") is None or not args.get("repo") or not args.get("commit") or not args.get("verdict"):
+                raise ValueError("review needs `message_id` (the bug), `repo`, `commit` (the full hash reported to it) and `verdict`.")
+            res = client.review_commit(int(args["message_id"]), args["repo"], args["commit"], args["verdict"], args.get("reason"))
+            word = "approved" if args["verdict"] == "approved" else "changes requested"
+            if not res.get("posted"):
+                return f"That is already your verdict on {args['commit'][:12]}; nothing was posted. (you are @{me})"
+            return f"Your verdict ({word}) on {args['commit'][:12]} is posted to bug #{args['message_id']}. (you are @{me})"
         if op == "title":
             if args.get("message_id") is None or not (args.get("value") or "").strip():
                 raise ValueError("title needs `message_id` (a message of the thread) and `value` (the title).")

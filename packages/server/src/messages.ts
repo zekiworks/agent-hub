@@ -440,6 +440,8 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
     ...(forwarded ? { forwarded } : {}),
     ...(instructions ? { instructions } : {}),
   });
+  // Who asked an approval tied to a commit, as bound now (Codex #33467): nothing awaited since the insert.
+  if (extension) ctx.extensions?.noteRequester(message.seq, extension.ext, writer);
   if (threadTitle) {
     db.setThreadTitle(conversation.id, message.seq, threadTitle, titleBy ?? writer.id, now);
     message = db.getMessage(message.seq) ?? message;
