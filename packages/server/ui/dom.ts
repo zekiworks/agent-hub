@@ -91,6 +91,7 @@ export const dom = {
   lightboxImg: el<HTMLImageElement>("lightbox-img"),
   lightboxName: el<HTMLSpanElement>("lightbox-name"),
   lightboxDownload: el<HTMLAnchorElement>("lightbox-download"),
+  lightboxCopy: el<HTMLButtonElement>("lightbox-copy"),
   lightboxHint: el<HTMLSpanElement>("lightbox-hint"),
   lightboxPrev: el<HTMLButtonElement>("lightbox-prev"),
   lightboxNext: el<HTMLButtonElement>("lightbox-next"),

@@ -9,6 +9,7 @@ import { h } from "./html";
 import { dragOut, openFile, viewKind } from "./files";
 import { sendFileButton } from "./forward";
 import { setIcon, type IconName } from "./icons";
+import { copyImage, copyImageButton, canCopyImages, showCopied } from "./image-copy";
 import { startVoiceReply } from "./voice";
 
 /** A small icon button on a file's row. */
@@ -99,6 +100,9 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
   }
   if (file.mimeType.startsWith("image/")) {
     li.classList.add("msg-image");
+    // One click copies the picture (Ümit #33314).
+    const copy = copyImageButton(file, url);
+    if (copy) row.append(copy);
     const preview = h("button", "image-preview");
     preview.type = "button";
     preview.title = "Click to view full size";
@@ -109,6 +113,7 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
     // Formats the browser cannot show (e.g. HEIC) stay a plain download.
     img.addEventListener("error", () => {
       preview.remove();
+      copy?.remove();
       li.classList.remove("msg-image");
     });
     preview.append(img);
@@ -179,6 +184,7 @@ function showLightboxImage(index: number): void {
   dom.lightboxName.textContent = `${position}${file.name} · ${formatBytes(file.size)}`;
   dom.lightboxDownload.href = url;
   dom.lightboxDownload.download = file.name;
+  dom.lightboxCopy.hidden = !canCopyImages();
   // In a Home Screen app Download hands the picture to the share sheet (keepInApp): a hidden Share button holds it.
   lightboxShare?.remove();
   lightboxShare = homeScreenApp() ? shareFileButton(file, url, "viewer") : undefined;
@@ -214,6 +220,20 @@ for (const [button, step] of [
     showLightboxImage(lightboxIndex + step);
   });
 }
+
+// Copy puts the picture shown on the clipboard (Ümit #33314).
+dom.lightboxCopy.addEventListener("click", async (event) => {
+  event.stopPropagation();
+  const image = lightboxImages[lightboxIndex];
+  if (!image) return;
+  const copied = await copyImage(image.url);
+  dom.lightboxCopy.textContent = copied ? "Copied" : "Not copied";
+  showCopied(dom.lightboxCopy, copied, () => {
+    dom.lightboxCopy.textContent = "Copy";
+    dom.lightboxCopy.title = "Copy the picture";
+    dom.lightboxCopy.setAttribute("aria-label", "Copy the picture");
+  });
+});
 
 // Any other click closes it, except on the download link.
 dom.lightbox.addEventListener("click", (event) => {

@@ -3509,12 +3509,16 @@ button:disabled {
 .msg-copy-label {
   display: none;
 }
-.msg-copy-btn.copy-confirmed {
+.msg-copy-btn.copy-confirmed,
+.file-copy-btn.copy-confirmed,
+#lightbox-copy.copy-confirmed {
   border-color: var(--success);
   background: color-mix(in srgb, var(--success) 18%, var(--panel-raised));
   color: var(--success);
 }
-.msg-copy-btn.copy-failed {
+.msg-copy-btn.copy-failed,
+.file-copy-btn.copy-failed,
+#lightbox-copy.copy-failed {
   border-color: var(--error);
   color: var(--error);
 }
