@@ -5,6 +5,7 @@ import {
   matchText,
   searchQuery,
   type SearchMatch,
+  type CommitReceipt,
   baseAgentId,
   canonicalAddress,
   BUG_PRIORITIES,
@@ -772,11 +773,29 @@ export class BusDatabase {
     if (!messageColumns.some((c) => c.name === "instructions")) this.db.exec("ALTER TABLE messages ADD COLUMN instructions TEXT");
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS kind_instructions (kind TEXT PRIMARY KEY, text TEXT NOT NULL, set_by TEXT NOT NULL, set_at INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS bug_commits (bug_seq INTEGER NOT NULL, sha TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (bug_seq, sha));
+      CREATE TABLE IF NOT EXISTS bug_commits (bug_seq INTEGER NOT NULL, repo TEXT NOT NULL DEFAULT '', sha TEXT NOT NULL, at INTEGER NOT NULL, poster TEXT, tool TEXT, PRIMARY KEY (bug_seq, repo, sha));
       -- A person's read marks (Can #32710): thread 0 is the conversation's (mark: the newest message read's time), else
       -- a thread's first message (mark: the newest reply read's number). Theirs alone; their browsers agree by them.
       CREATE TABLE IF NOT EXISTS read_marks (participant_id TEXT NOT NULL, conversation_id TEXT NOT NULL, thread INTEGER NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY (participant_id, conversation_id, thread));
     `);
+    // A commit's receipt as reported (Ümit #33337, Codex #33424, #33431): its repository, who reported it and with which
+    // tool; one per bug, repository and hash (the same hash reported in a fork is another receipt); the rowid orders
+    // receipts. Rows from before keep their order with repository "" and tie no approval.
+    const commitColumns = this.db.query<{ name: string; pk: number }, []>("PRAGMA table_info(bug_commits)").all();
+    if (!commitColumns.some((c) => c.name === "repo" && c.pk > 0)) {
+      const has = (name: string) => commitColumns.some((c) => c.name === name);
+      this.db.transaction(() => {
+        this.db.exec(`
+          CREATE TABLE bug_commits_new (bug_seq INTEGER NOT NULL, repo TEXT NOT NULL DEFAULT '', sha TEXT NOT NULL, at INTEGER NOT NULL,
+            poster TEXT, tool TEXT, PRIMARY KEY (bug_seq, repo, sha));
+          INSERT OR IGNORE INTO bug_commits_new (bug_seq, repo, sha, at, poster, tool)
+            SELECT bug_seq, ${has("repo") ? "COALESCE(repo, '')" : "''"}, sha, at, ${has("poster") ? "poster" : "NULL"}, ${has("tool") ? "tool" : "NULL"}
+            FROM bug_commits ORDER BY rowid;
+          DROP TABLE bug_commits;
+          ALTER TABLE bug_commits_new RENAME TO bug_commits;
+        `);
+      })();
+    }
     this.db.transaction(() => {
       this.db
         .query("UPDATE messages SET from_id = ?1, system_source = 'task', text = CASE WHEN text LIKE 'task> %' THEN text ELSE 'task> ' || text END WHERE from_id = 'task'")
@@ -2440,9 +2459,27 @@ export class BusDatabase {
     else this.db.query("INSERT OR REPLACE INTO kind_instructions (kind, text, set_by, set_at) VALUES (?1, ?2, ?3, ?4)").run(kind, text, by, at);
   }
 
-  /** Records commit `sha` as posted to bug `bugSeq`; false when it was already. */
-  bugCommitPosted(bugSeq: number, sha: string, at = Date.now()): boolean {
-    return this.db.query("INSERT OR IGNORE INTO bug_commits (bug_seq, sha, at) VALUES (?1, ?2, ?3)").run(bugSeq, sha, at).changes > 0;
+  /** Records commit `sha` of `repo` as posted to bug `bugSeq` by `poster` with `tool`; false when it was already. */
+  bugCommitPosted(bugSeq: number, sha: string, receipt: { repo: string; poster: string; tool: string | null }, at = Date.now()): boolean {
+    return (
+      this.db
+        .query("INSERT OR IGNORE INTO bug_commits (bug_seq, sha, at, repo, poster, tool) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+        .run(bugSeq, sha, at, receipt.repo, receipt.poster, receipt.tool).changes > 0
+    );
+  }
+
+  /** Bug `bugSeq`'s receipt of exactly `sha` in exactly `repo`, if any. */
+  bugCommitReceipt(bugSeq: number, repo: string, sha: string): CommitReceipt | undefined {
+    return this.db
+      .query<CommitReceipt, [number, string, string]>("SELECT sha, repo, poster AS by, tool, at FROM bug_commits WHERE bug_seq = ?1 AND repo = ?2 AND sha = ?3")
+      .get(bugSeq, repo, sha) ?? undefined;
+  }
+
+  /** The newest commit of `repo` reported to bug `bugSeq` (receipt order), if any. */
+  latestBugCommit(bugSeq: number, repo: string): CommitReceipt | undefined {
+    return this.db
+      .query<CommitReceipt, [number, string]>("SELECT sha, repo, poster AS by, tool, at FROM bug_commits WHERE bug_seq = ?1 AND repo = ?2 ORDER BY rowid DESC LIMIT 1")
+      .get(bugSeq, repo) ?? undefined;
   }
 
   /** Replaces one extension's annotation and returns the updated message. */

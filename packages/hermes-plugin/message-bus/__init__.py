@@ -108,7 +108,11 @@ SCHEMA = {
         "`message_id`. op=search: messages whose text contains `query` and/or from `sender`, newest `limit`, as one-line hits. "
         "show, history and search cover the conversations you are in (and @all); add scope=\"all\" for every conversation. "
         "Tasks (same as packages/client/src/tool.ts): write/reply with `task` (task, approval, bug) and `assignees` "
-        "makes the message a task (its #number is the task id); its agents are woken. Approvals go to people. Assigned to "
+        "makes the message a task (its #number is the task id); its agents are woken. Approvals go to people. An "
+        "approval of a commit names it: `bug`, `repo` and `commit` (the full hash the hook reported to that bug), and the "
+        "tests you ran (`tests_command`, `tests_passed`, `tests_failed`); it is approved for that commit alone, and a "
+        "newer commit reported to the bug means asking again. Act on such an approval only while your HEAD is exactly "
+        "that commit; otherwise ask again. Assigned to "
         "you: op=accept, op=done, op=reject (`reason`) with `message_id`; op=withdraw takes back one you assigned; "
         "op=tasks lists yours (box=\"assigned\" for those you assigned; scope=\"all\" includes closed ones). "
         "Threads (same as packages/client/src/tool.ts): a delivery saying its thread has no title yet asks you to name "
@@ -169,6 +173,14 @@ SCHEMA = {
             "assignees": {"type": "array", "items": {"type": "string"},
                           "description": "with `task`: who is to do it, members of the conversation (default: those you "
                                          "@mention, else the other member of a DM; a bug: only those given)"},
+            "bug": {"type": "number", "description": "with task=approval: the bug (#number, in this conversation) whose "
+                                                     "commit is to be approved; with `repo` and `commit`"},
+            "repo": {"type": "string", "description": "with `bug`: the repository as the commit hook names it (owner/name)"},
+            "commit": {"type": "string", "description": "with `bug`: the full commit hash (40 hex digits) reported to the "
+                                                        "bug by the hook; the approval is for that commit alone"},
+            "tests_command": {"type": "string", "description": "with `bug`: the test command you ran on that commit"},
+            "tests_passed": {"type": "number", "description": "with `tests_command`: how many passed"},
+            "tests_failed": {"type": "number", "description": "with `tests_command`: how many failed"},
             "reason": {"type": "string", "description": "reject, withdraw, done: why, or what came of it"},
             "box": {"type": "string", "enum": ["mine", "assigned"],
                     "description": "tasks: \"mine\" (default: assigned to you) or \"assigned\" (written by you)"},
@@ -399,10 +411,24 @@ def describe_receipts(receipts: list[dict]) -> str:
 
 
 def task_of(args: dict) -> dict | None:
-    """The `task` of a write from the tool's arguments (PostMessageRequest.task)."""
+    """The `task` of a write from the tool's arguments (PostMessageRequest.task), with an approval's evidence
+    (`bug`, `repo`, `commit`, tests; as packages/client/src/tool.ts evidenceOf)."""
     if not args.get("task"):
         return None
-    return {"type": args["task"], **({"assignees": list(args["assignees"])} if args.get("assignees") else {})}
+    task = {"type": args["task"], **({"assignees": list(args["assignees"])} if args.get("assignees") else {})}
+    tied = [k for k in ("bug", "repo", "commit") if args.get(k) is not None]
+    tested = [k for k in ("tests_command", "tests_passed", "tests_failed") if args.get(k) is not None]
+    if not tied and not tested:
+        return task
+    if len(tied) != 3:
+        raise ValueError("An approval tied to a commit needs `bug`, `repo` and `commit` together.")
+    if tested and len(tested) != 3:
+        raise ValueError("Tests need `tests_command`, `tests_passed` and `tests_failed` together.")
+    # As given: the Hub checks them strictly (a fractional count or bug number is refused there, not rounded here).
+    evidence = {"bug": args["bug"], "repo": args["repo"], "commit": args["commit"]}
+    if tested:
+        evidence["tests"] = {"command": args["tests_command"], "passed": args["tests_passed"], "failed": args["tests_failed"]}
+    return {**task, "evidence": evidence}
 
 
 def task_states(message: dict) -> str:

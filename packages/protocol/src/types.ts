@@ -285,6 +285,47 @@ export interface Task {
   assignees: TaskAssignee[];
   /** With type "bug". */
   bug?: BugFields;
+  /** An approval tied to one commit (Ümit #33337): what it is asked for, as the Hub had it when it was asked. */
+  evidence?: ApprovalEvidence;
+}
+
+/** A commit as reported to a bug (`agent-hub bug-commit`): who reported it to the Hub, with which tool, and when. */
+export interface CommitReceipt {
+  sha: string;
+  repo: string;
+  by: string;
+  tool: string | null;
+  at: number;
+}
+
+/**
+ * What an approval tied to a commit is asked for (Ümit #33337, Codex #33424): the bug, the repository and the full
+ * commit hash, the commit's receipt on the bug when it was asked, and the tests as their reporter gave them. A snapshot,
+ * never changed; whether a newer commit has been reported since is asked separately (ApprovalEvidenceStatus).
+ */
+export interface ApprovalEvidence {
+  bug: number;
+  repo: string;
+  commit: string;
+  receipt: CommitReceipt;
+  tests?: { command: string; passed: number; failed: number };
+  /** Who asked, and so reported the tests. */
+  reportedBy: string;
+}
+
+/** What PostMessageRequest.task.evidence gives: the Hub checks it and keeps ApprovalEvidence. */
+export interface ApprovalEvidenceRequest {
+  bug: number;
+  repo: string;
+  /** The full hash, 40 (or 64) hex digits. */
+  commit: string;
+  tests?: { command: string; passed: number; failed: number };
+}
+
+/** GET /api/tasks/:seq/evidence: the newest commit of the same repository reported to the bug now, and whether it is another. */
+export interface ApprovalEvidenceStatus {
+  latest: CommitReceipt | null;
+  stale: boolean;
 }
 
 /** Small display state an extension attaches to a message. The extension owns `data`; the bus enforces `allowed`. */
@@ -1338,7 +1379,7 @@ export interface PostMessageRequest {
    * form or an agent). A bug (Can #31580) goes in a project or room, has at most one assignee, a priority (default P2)
    * and a title for its thread (default: the text's first line).
    */
-  task?: { type?: TaskType; assignees?: string[]; priority?: BugPriority; title?: string; titleBy?: "model" };
+  task?: { type?: TaskType; assignees?: string[]; priority?: BugPriority; title?: string; titleBy?: "model"; evidence?: ApprovalEvidenceRequest };
   /** Short-lived extension proposal returned by POST /api/ext/:name/command. */
   proposal?: string;
   /** People only: instructions for agents on this message and its thread (Message.instructions; Can #31593). */

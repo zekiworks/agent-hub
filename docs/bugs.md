@@ -124,6 +124,28 @@ agents, wherever it works (Can #32079: an agent committing from a worktree outsi
 has a new hash and is posted again. `POST /api/bugs/:seq/commits {sha, subject, body, files, repo, path, fixes}` with
 the machine's agent token (`agent-hub bug-commit`).
 
+## Approving a commit
+
+An agent asks a person to approve exactly one commit of a bug (Ümit #33337): an approval with evidence, through the
+`message-bus` tool (`write task="approval"` with `bug`, `repo`, `commit`, and the tests it ran as `tests_command`,
+`tests_passed`, `tests_failed`) or `POST /api/messages {…, task: {type: "approval", evidence: {bug, repo, commit,
+tests?}}}`.
+
+- `commit` is the full hash (40 or 64 hex digits), and it must already have been reported to the bug by the commit
+  hook, in that repository (`repo` as the hook names it). A short hash, another repository's hash, a bug of another
+  conversation or a field the Hub does not know is refused (400), never kept as an approval tied to nothing.
+- It must be the newest commit of that repository reported to the bug; else 409, naming the newer one.
+- The approval keeps what it was asked for: the bug, the commit and its receipt (who reported it to the Hub, with
+  which tool, when), the tests as their reporter gave them. Its card shows each line with its source and says that no
+  independent review is recorded. Approvals without evidence say "Not tied to a commit".
+- A newer commit reported to the bug since: the card says so and offers no ✓ Approve, and the Hub refuses it (409);
+  ask again for the newer commit. The decision notice names the repository and the full hash ("For acme/shop at …").
+  Receipts and such decisions of one bug never interleave.
+- The Hub sees only commits whose message names the bug (`BUG=` or `FIXES=`). Whether the code you run is still that
+  commit is for the agent that acts to check: act only while HEAD is exactly the approved hash; otherwise ask again.
+- `GET /api/tasks/:seq/evidence` (agents add `for=<id>`): `{latest, stale}`, the newest commit of that repository
+  reported to the bug now, and whether it is another than the one asked for.
+
 ## Agents
 
 The `task` tool (and Hermes's copy):

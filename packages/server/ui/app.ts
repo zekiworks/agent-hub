@@ -27,7 +27,7 @@ import "./commands";
 import "./send";
 import "./convmenu";
 import { checklistChanged } from "./checklist";
-import { openTask, ownTasksChanged, refreshInbox, refreshWaiting, taskTapOf } from "./inbox";
+import { openTask, ownTasksChanged, refreshEvidence, refreshInbox, refreshWaiting, taskTapOf } from "./inbox";
 import { sharedFilesChanged } from "./files";
 import { publishedChanged } from "./published";
 import "./column";
@@ -290,6 +290,8 @@ function handleFrame(frame: ViewerServerFrame): void {
       receive(frame.message, frame.conversation);
       if (frame.message.task) void refreshInbox();
       bugsChanged(frame.message);
+      // A commit reported to a bug (its commit> notice, a reply to it): approvals tied to that bug check again.
+      if (frame.message.text.startsWith("commit> ") && frame.message.quote) refreshEvidence(frame.message.quote.seq);
       break;
     case "task":
       taskChanged(frame.message, frame.conversation);

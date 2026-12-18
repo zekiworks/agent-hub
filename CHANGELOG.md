@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- An approval can be tied to one commit of a bug (Ümit #33337): the agent names the bug, the repository, the full hash
+  the commit hook reported, and the tests it ran. Its card shows each line with its source and that no independent
+  review is recorded yet; a newer commit reported to the bug takes its ✓ Approve away, and the Hub refuses it, until it
+  is asked again. The decision names the commit. Approvals without evidence say "Not tied to a commit". The
+  `message-bus` tool (and Hermes's) take `bug`, `repo`, `commit` and `tests_*`; `GET /api/tasks/:seq/evidence`.
 - An approval's notification has Approve… and Deny… where the system shows such buttons (Android, desktops): each opens
   the approval with that choice ready, and you press it in the signed-in app to decide (Ümit #33337). Tapped where
   someone else is signed in, it shows only whom it is for.

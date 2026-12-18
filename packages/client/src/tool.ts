@@ -7,7 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { conversationLabel, defangHeaders, deliveryHeader, describeReceipts, formatTime, forwardedLines, parseAddress, provenanceMark, quoteLine, senderLabel, titledLabel, whereLine } from "../../protocol/src/address";
 import { RESOURCES_AGENT_ID, type Reservation, type ReservationResponse, type Resource, type ResourcesResponse } from "../../protocol/src/resources";
-import type { Checklist, ChecklistOp, Conversation, FileRef, Message, PostMessageResponse, ReadResponse, ReceiptEvent, TaskType } from "../../protocol/src/types";
+import type { ApprovalEvidenceRequest, Checklist, ChecklistOp, Conversation, FileRef, Message, PostMessageResponse, ReadResponse, ReceiptEvent, TaskType } from "../../protocol/src/types";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 import type { BusConnection, Delivery } from "./connection";
 
@@ -64,6 +64,12 @@ export interface MessageBusToolParams {
   wake?: string[];
   task?: TaskType;
   assignees?: string[];
+  bug?: number;
+  repo?: string;
+  commit?: string;
+  tests_command?: string;
+  tests_passed?: number;
+  tests_failed?: number;
   reason?: string;
   box?: "mine" | "assigned";
   resource?: string;
@@ -143,6 +149,12 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
   },
   { name: "task", type: "string", enum: ["task", "approval", "bug"], description: "reply/write/send: make the message a task of this type for `assignees` (approvals: people only; a bug: in a project or room, at most one assignee, may be none)" },
   { name: "assignees", type: "string[]", description: "with `task`: who is to do it, members of the conversation (default: those you @mention, else the other member of a DM; a bug: only those given)" },
+  { name: "bug", type: "number", description: "with task=approval: the bug (#number, in this conversation) whose commit is to be approved; with `repo` and `commit`" },
+  { name: "repo", type: "string", description: "with `bug`: the repository as the commit hook names it (owner/name from the origin remote)" },
+  { name: "commit", type: "string", description: "with `bug`: the full commit hash (40 hex digits) reported to the bug by the hook; the approval is for that commit alone" },
+  { name: "tests_command", type: "string", description: "with `bug`: the test command you ran on that commit" },
+  { name: "tests_passed", type: "number", description: "with `tests_command`: how many passed" },
+  { name: "tests_failed", type: "number", description: "with `tests_command`: how many failed" },
   { name: "reason", type: "string", description: "reject, withdraw, done: why, or what came of it (shown in the conversation)" },
   { name: "box", type: "string", enum: ["mine", "assigned"], description: 'tasks: "mine" (default: assigned to you) or "assigned" (written by you)' },
   { name: "resource", type: "string", description: 'a resource: its label ("host1 GPU 2"), GPU uuid prefix or id (resources, reserve, release); subscribe: a host name, to hear only about its GPUs' },
@@ -262,7 +274,11 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "you read it, nothing is changed and you get it as it is now: reread it and apply your own changes again on the " +
     "new version; never retry the same call blindly. " +
     "Tasks: write/reply with `task` (task, approval, bug) and `assignees` makes the message a task (its #number is the " +
-    "task id); its agents are woken. Approvals go to people, who decide them signed in. Assigned to you: op=accept (on " +
+    "task id); its agents are woken. Approvals go to people, who decide them signed in. An approval of a commit names " +
+    "it: `bug`, `repo` and `commit` (the full hash the hook reported to that bug), and the tests you ran (`tests_command`, " +
+    "`tests_passed`, `tests_failed`); it is approved for that commit alone, and a newer commit reported to the bug means " +
+    "asking again. Act on such an approval only while your HEAD is exactly that commit; otherwise ask again. Assigned " +
+    "to you: op=accept (on " +
     "it), op=done, op=reject (`reason`) with `message_id`; op=withdraw takes back one you assigned; op=tasks lists yours " +
     "(box=\"assigned\" for those you assigned; scope=\"all\" includes closed ones). Each step is posted in the " +
     "conversation as a reply to the task and wakes who assigned it. " +
@@ -356,7 +372,27 @@ function writeOpts(params: MessageBusToolParams, refs: FileRef[]): Parameters<Bu
     wake: params.wake ?? [],
     fileIds: refs.map((r) => r.id),
     ...(params.hold_hours === undefined ? {} : { holdHours: params.hold_hours }),
-    ...(params.task ? { task: { type: params.task, ...(params.assignees ? { assignees: params.assignees } : {}) } } : {}),
+    ...(params.task ? { task: { type: params.task, ...(params.assignees ? { assignees: params.assignees } : {}), ...evidenceOf(params) } } : {}),
+  };
+}
+
+/**
+ * An approval's evidence from the tool's arguments (Ümit #33337): `bug`, `repo` and `commit` together, `tests_*` with
+ * them; given in part, an error rather than an approval tied to nothing.
+ */
+function evidenceOf(params: MessageBusToolParams): { evidence?: ApprovalEvidenceRequest } {
+  const tied = [params.bug, params.repo, params.commit].filter((v) => v !== undefined).length;
+  const tested = [params.tests_command, params.tests_passed, params.tests_failed].filter((v) => v !== undefined).length;
+  if (tied === 0 && tested === 0) return {};
+  if (tied !== 3) throw new Error("An approval tied to a commit needs `bug`, `repo` and `commit` together.");
+  if (tested !== 0 && tested !== 3) throw new Error("Tests need `tests_command`, `tests_passed` and `tests_failed` together.");
+  return {
+    evidence: {
+      bug: params.bug!,
+      repo: params.repo!,
+      commit: params.commit!,
+      ...(tested === 3 ? { tests: { command: params.tests_command!, passed: params.tests_passed!, failed: params.tests_failed! } } : {}),
+    },
   };
 }
 

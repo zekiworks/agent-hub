@@ -1776,6 +1776,36 @@ button:disabled {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+/* The task window's heading takes the focus (not a decision button) without a ring around it. */
+.task-window h2:focus {
+  outline: none;
+}
+/* What an approval is asked for (Ümit #33337): each line with its source. */
+.task-evidence {
+  display: grid;
+  gap: 2px;
+  margin: 4px 0;
+  padding: 6px 8px;
+  border-left: 3px solid var(--border);
+  font-size: 13px;
+  color: var(--muted);
+}
+.task-evidence-line {
+  margin: 0;
+}
+.task-evidence-sha {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-family: ui-monospace, monospace;
+  word-break: break-all;
+  cursor: pointer;
+}
+.task-evidence.task-evidence-stale {
+  border-left-color: var(--error);
+}
 .inbox-item.inbox-unread {
   box-shadow: inset 3px 0 0 var(--error);
   padding-left: 8px;

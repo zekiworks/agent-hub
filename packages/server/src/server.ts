@@ -398,6 +398,19 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       }
       return json(await extensions.tasks(id, box, state));
     }
+    // An approval tied to a commit: whether a newer commit was reported to its bug since (Ümit #33337).
+    const evidenceMatch = method === "GET" ? /^\/api\/tasks\/(\d+)\/evidence$/.exec(pathname) : null;
+    if (evidenceMatch) {
+      if (!extensions) throw new HttpError(503, "The task extension is not configured");
+      let reader: { id: string; kind: "human" | "agent" } = { id: viewer.id, kind: "human" };
+      if (viewer.kind === "agent") {
+        const agent = ctx.hub.knownParticipant(url.searchParams.get("for") ?? "");
+        if (!agent || agent.kind !== "agent") throw new HttpError(400, `Unknown agent "${url.searchParams.get("for") ?? ""}"`);
+        ctx.checkWriter(req, agent);
+        reader = { id: agent.id, kind: "agent" };
+      }
+      return json(extensions.evidenceStatus(reader, Number(evidenceMatch[1])));
+    }
     if (method === "GET" && pathname === "/api/bugs") {
       if (!extensions) throw new HttpError(503, "The task extension is not configured");
       let reader: { id: string; kind: "human" | "agent" } = { id: viewer.id, kind: "human" };

@@ -4,7 +4,7 @@
 // posted in the conversation as a reply to the task by the bus.
 // "Waiting for your answer" (Ümit #14881) comes first under "For me" when the bus has a needs box: agents' messages a
 // decision model (d1-2B, GLiDE-2B) marked as needing you, until you write there, mark it read, or say "Not needed".
-import type { Conversation, Message, NeedsResponse, OwnTask, Task, TasksResponse } from "@agent-bus/protocol";
+import type { ApprovalEvidenceStatus, Conversation, Message, NeedsResponse, OwnTask, Task, TasksResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { setReplyTo } from "./composer";
 import { dom, PHONE } from "./dom";
@@ -484,6 +484,8 @@ async function step(message: Message, action: "accept" | "done" | "reject" | "wi
     after?.();
   } catch (error) {
     note.textContent = `Not saved: ${errorText(error)}`;
+    // Refused for a newer commit (409): its card learns of it at once.
+    if (message.task?.evidence) refreshEvidence(message.task.evidence.bug);
   }
 }
 
@@ -582,8 +584,97 @@ function renderCard(message: Message, conversation: Conversation | undefined, op
   });
   actions.append(note);
   card.classList.toggle("inbox-unread", as === "mine" && mine?.readAt === undefined);
-  card.append(head, text, task.bug ? h("span", "task-states", message.ext?.task?.label.replace(/^Bug · /, "") ?? "") : taskStates(task), actions);
+  const states = task.bug ? h("span", "task-states", message.ext?.task?.label.replace(/^Bug · /, "") ?? "") : taskStates(task);
+  card.append(head, text, ...(task.type === "approval" ? [renderEvidence(message, actions)] : []), states, actions);
   return card;
+}
+
+/**
+ * What an approval is asked for (Ümit #33337, Codex #33424, #33427, #33431), each line with its source: the bug and
+ * commit as reported to the Hub, the tests as their reporter gave them, and that no independent review is recorded.
+ * One without evidence says it is tied to no commit. Its ✓ Approve waits until the Hub says no newer commit was
+ * reported to the bug; with one, the card says so and offers no ✓ Approve (the Hub refuses it too). Checked again on
+ * each commit reported to the bug and on a refusal.
+ */
+function renderEvidence(message: Message, actions: HTMLElement): HTMLElement {
+  const evidence = message.task?.evidence;
+  const panel = h("div", "task-evidence");
+  if (!evidence) {
+    panel.append(h("p", "task-evidence-line", "Not tied to a commit."));
+    return panel;
+  }
+  const line = (...parts: Array<string | Node>): HTMLElement => {
+    const p = h("p", "task-evidence-line");
+    p.append(...parts);
+    return p;
+  };
+  const { receipt } = evidence;
+  panel.append(
+    line(...mentionNodes(`Bug #${evidence.bug} · commit `), hash(evidence.commit), ` in ${evidence.repo}`),
+    line(`Commit reported to the Hub by @${receipt.by}${receipt.tool ? ` (${receipt.tool})` : ""} ${relativeTime(receipt.at)}.`),
+    evidence.tests
+      ? line(`Tests: ${evidence.tests.passed} passed, ${evidence.tests.failed} failed, reported by @${evidence.reportedBy}: `, h("code", "", evidence.tests.command))
+      : line("No tests reported."),
+    line("No independent review recorded.")
+  );
+  const status = line("Checking for a newer commit…");
+  status.classList.add("task-evidence-status");
+  panel.append(status);
+  panel.dataset.bug = String(evidence.bug);
+  const approve = (): HTMLButtonElement | undefined => [...actions.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "✓ Approve");
+  // Each check holds ✓ Approve until it says this very commit is still the newest; an answer to an earlier check is
+  // dropped (Codex #33433: a late "fresh" must not hide a newer commit).
+  let asked = 0;
+  const check = (): void => {
+    const mine = ++asked;
+    approve()?.setAttribute("disabled", "");
+    void api<ApprovalEvidenceStatus>(`/api/tasks/${message.seq}/evidence`).then(
+      (now) => {
+        if (mine !== asked) return;
+        if (!now.stale && now.latest?.sha === evidence.commit) {
+          status.hidden = true;
+          approve()?.removeAttribute("disabled");
+          return;
+        }
+        status.hidden = false;
+        if (now.latest) status.replaceChildren("Newer commit reported: ", hash(now.latest.sha), ` by @${now.latest.by}. Ask again for it.`);
+        else status.textContent = "Its commit is no longer reported to the bug. Ask again.";
+        panel.classList.add("task-evidence-stale");
+        approve()?.remove();
+        // A notification's "press ✓ Approve" no longer holds.
+        const prompt = panel.closest(".task-window")?.querySelector<HTMLElement>(".task-chosen");
+        if (prompt?.textContent?.includes("✓ Approve")) prompt.hidden = true;
+      },
+      () => {
+        if (mine !== asked) return;
+        status.hidden = false;
+        status.textContent = "Not checked for a newer commit (offline?); ✓ Approve waits until it is.";
+      }
+    );
+  };
+  checks.set(panel, check);
+  check();
+  return panel;
+}
+
+/** Each evidence card's check; a card gone from the page goes with it. */
+const checks = new WeakMap<HTMLElement, () => void>();
+
+/** A commit reported to bug `bug` (its commit> notice), or a refusal: the cards on the page tied to it check again. */
+export function refreshEvidence(bug: number): void {
+  for (const panel of document.querySelectorAll<HTMLElement>(`.task-evidence[data-bug="${bug}"]`)) checks.get(panel)?.();
+}
+
+/** A commit's hash: its first 12 digits; a tap (or Enter) shows the whole of it, and again the short form. */
+function hash(sha: string): HTMLButtonElement {
+  const code = h("button", "task-evidence-sha", sha.slice(0, 12)) as HTMLButtonElement;
+  code.type = "button";
+  code.title = sha;
+  code.setAttribute("aria-label", `Commit ${sha}`);
+  code.addEventListener("click", () => {
+    code.textContent = code.textContent === sha ? sha.slice(0, 12) : sha;
+  });
+  return code;
 }
 
 registerExtension({

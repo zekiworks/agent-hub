@@ -264,7 +264,9 @@ function command(value: Record<string, unknown>): { post: { text: string; annota
   if (!text) throw new Error("What should they do? Add task text after the member. Nothing was sent.");
   const invalid = assignees.filter((id) => id === caller.id || !conversation.members.includes(id));
   if (invalid.length > 0) throw new Error(`Task assignees must be other members of this conversation: ${invalid.map((id) => `@${id}`).join(", ")}. Nothing was sent.`);
-  const task: Task = { type: taskType, assignees: assignees.map((id) => ({ id, state: "open" })) };
+  // An approval tied to a commit (Ümit #33337): the Hub checked it; kept as given, a snapshot that never changes.
+  const evidence = taskType === "approval" && value.evidence && typeof value.evidence === "object" ? (value.evidence as Task["evidence"]) : undefined;
+  const task: Task = { type: taskType, assignees: assignees.map((id) => ({ id, state: "open" })), ...(evidence ? { evidence } : {}) };
   return { post: { text, annotation: draw(caller.id, task), wake: assignees } };
 }
 

@@ -417,6 +417,9 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
   const assigned = extension?.wake.filter((id) => recipients.includes(id)) ?? [];
   const explicit = writer.kind === "agent" && Array.isArray(body.wake) ? (listed ?? []) : [];
   const wake = forSystem ? [] : extension ? [...new Set([...explicit, ...assigned])] : listed;
+  // An approval tied to a commit that a newer commit superseded while it was prepared is not posted (Codex #33431);
+  // nothing is awaited from here to the insert, so no receipt lands in between.
+  if (extension) ctx.extensions?.assertFresh(extension.ext);
   let message = db.insertMessage({
     conversationId: conversation.id,
     from: systemSource ? SYSTEM_AGENT_ID : writer.id,

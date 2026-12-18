@@ -3,6 +3,8 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import type {
+  ApprovalEvidence,
+  ApprovalEvidenceStatus,
   BugCommitResponse,
   BugsResponse,
   Conversation,
@@ -140,13 +142,14 @@ export class ExtensionRuntime {
     given: unknown
   ): Promise<{ text: string; ext: Record<string, ExtensionAnnotation>; wake: string[]; title?: string; generated?: boolean }> {
     if (!given || typeof given !== "object" || Array.isArray(given)) throw new HttpError(400, "task must be {type?, assignees?}");
-    const value = given as { type?: unknown; assignees?: unknown; priority?: unknown; title?: unknown; titleBy?: unknown };
+    const value = given as { type?: unknown; assignees?: unknown; priority?: unknown; title?: unknown; titleBy?: unknown; evidence?: unknown };
     const taskType = value.type === undefined ? "task" : value.type;
     if (taskType !== "task" && taskType !== "approval" && taskType !== "bug") throw new HttpError(400, "task type must be task, approval or bug");
     const assignees = value.assignees;
     if (assignees !== undefined && (!Array.isArray(assignees) || !assignees.every((id) => typeof id === "string"))) {
       throw new HttpError(400, "task assignees must be participant ids");
     }
+    if (value.evidence !== undefined && taskType !== "approval") throw new HttpError(400, "evidence goes with an approval");
     if (taskType === "bug") {
       if (value.title !== undefined && (typeof value.title !== "string" || value.title.length > 200)) throw new HttpError(400, "title must be text up to 200 characters");
       // "model": the bug form's generated title, kept as a draft its assignee may replace (Can #32051, #32056).
@@ -169,19 +172,115 @@ export class ExtensionRuntime {
       (assignees as string[] | undefined) ??
       (conversation.kind === "dm" && !text.trimStart().startsWith("@") ? conversation.members.filter((id) => id !== writer.id) : undefined);
     const raw = `${named?.map((id) => `@${id.replace(/^@/, "")}`).join(" ") ?? ""} ${text}`.trim();
+    const evidence = value.evidence === undefined ? undefined : this.evidenceFor(value.evidence, writer, conversation);
     const answer = await this.call<CommandAnswer>("/commands/task", {
       v: 1,
       caller: { id: writer.id, kind: "agent" },
       conversation,
       raw,
       taskType,
+      ...(evidence ? { evidence } : {}),
     });
+    // An approval tied to a commit only as the extension keeps it: an older one that drops the evidence would make it a
+    // plain approval, decided without its binding (Codex #33431). Nothing is sent then.
+    const kept = answer.post.annotation.data as Partial<Task> | undefined;
+    if (evidence && (kept?.type !== "approval" || JSON.stringify(kept.evidence) !== JSON.stringify(evidence))) {
+      throw new HttpError(502, `${this.name} did not keep the approval's evidence (an older version?); nothing was sent`);
+    }
     // Checked on the extension's answer: its assignees come from `assignees` and from the text's leading @mentions.
-    const assigned = (answer.post.annotation.data as Partial<Task> | undefined)?.assignees ?? [];
+    const assigned = kept?.assignees ?? [];
     if (taskType === "approval" && assigned.some((assignee) => !this.ctx.humans.includes(assignee.id))) {
       throw new HttpError(400, "approvals may be assigned only to people");
     }
     return { text: answer.post.text, ext: { [this.name]: answer.post.annotation }, wake: answer.post.wake ?? [] };
+  }
+
+  /**
+   * The evidence of an approval tied to a commit (Ümit #33337, Codex #33424), checked: its bug is a bug of this
+   * conversation, and its commit, by its full hash in exactly that repository, was reported to the bug and is the
+   * newest reported there. Malformed: 400, never an approval without it. Not reported yet, or since superseded: 409.
+   */
+  private evidenceFor(given: unknown, writer: ParticipantRecord, conversation: Conversation): ApprovalEvidence {
+    const bad = (why: string): never => {
+      throw new HttpError(400, `evidence: ${why}`);
+    };
+    if (!given || typeof given !== "object" || Array.isArray(given)) bad("give {bug, repo, commit, tests?}");
+    const value = given as Record<string, unknown>;
+    const extra = Object.keys(value).filter((key) => !["bug", "repo", "commit", "tests"].includes(key));
+    if (extra.length > 0) bad(`unknown ${extra.join(", ")}`);
+    const bug = value.bug;
+    if (typeof bug !== "number" || !Number.isSafeInteger(bug) || bug < 1) bad("bug must be a bug's number");
+    const repo = value.repo;
+    if (typeof repo !== "string" || !repo.trim() || repo.length > 200) bad("repo must be the repository, as the commit hook names it");
+    const commit = value.commit;
+    if (typeof commit !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) bad("commit must be the full hash (40 or 64 hex digits)");
+    let tests: ApprovalEvidence["tests"];
+    if (value.tests !== undefined) {
+      const t = value.tests as Record<string, unknown> | null;
+      const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+      if (!t || typeof t !== "object" || typeof t.command !== "string" || !t.command.trim() || t.command.length > 500 || !count(t.passed) || !count(t.failed)) {
+        bad("tests must be {command, passed, failed}");
+      }
+      tests = { command: (t!.command as string).trim(), passed: t!.passed as number, failed: t!.failed as number };
+    }
+    const bugMessage = this.ctx.db.getMessage(bug as number);
+    if (!bugMessage || bugMessage.deletedAt || bugMessage.task?.type !== "bug" || bugMessage.conversationId !== conversation.id) {
+      throw new HttpError(400, `evidence: #${bug} is no bug of this conversation`);
+    }
+    const receipt = this.ctx.db.bugCommitReceipt(bug as number, (repo as string).trim(), commit as string);
+    if (!receipt) {
+      throw new HttpError(409, `${commit} of ${repo} is not reported to bug #${bug} yet: commit with BUG=${bug} (or FIXES=${bug}) and the agent-hub hook, then ask`);
+    }
+    const latest = this.ctx.db.latestBugCommit(bug as number, receipt.repo);
+    if (latest && latest.sha !== receipt.sha) {
+      throw new HttpError(409, `A newer commit of ${receipt.repo} was reported to bug #${bug} since ${receipt.sha.slice(0, 12)}: ${latest.sha}. Ask for that one.`);
+    }
+    return { bug: bug as number, repo: receipt.repo, commit: receipt.sha, receipt, ...(tests ? { tests } : {}), reportedBy: writer.id };
+  }
+
+  /** Runs `work` alone among the receipts and decisions of bug `bug` (a commit's receipt cannot land mid-decision). */
+  private async withBugLock<T>(bug: number, work: () => Promise<T>): Promise<T> {
+    const before = this.bugLocks.get(bug) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => (release = resolve));
+    const chain = before.then(() => mine);
+    this.bugLocks.set(bug, chain);
+    await before;
+    try {
+      return await work();
+    } finally {
+      release();
+      if (this.bugLocks.get(bug) === chain) this.bugLocks.delete(bug);
+    }
+  }
+
+  private readonly bugLocks = new Map<number, Promise<void>>();
+
+  /**
+   * Called right before an approval tied to a commit is written, with nothing awaited in between (messages.ts): a newer
+   * commit reported while the extension answered makes it stale before it is posted, so it is not (Codex #33431).
+   */
+  assertFresh(ext: Record<string, ExtensionAnnotation>): void {
+    const evidence = (ext[this.name]?.data as Partial<Task> | undefined)?.evidence;
+    if (!evidence) return;
+    const latest = this.ctx.db.latestBugCommit(evidence.bug, evidence.repo);
+    if (latest && latest.sha !== evidence.commit) {
+      throw new HttpError(409, `A newer commit of ${evidence.repo} was reported to bug #${evidence.bug} while this was asked: ${latest.sha}. Ask for that one.`);
+    }
+  }
+
+  /**
+   * GET /api/tasks/:seq/evidence: for an approval tied to a commit, the newest commit of its repository reported to its
+   * bug now, and whether that is another than the one asked for (then it cannot be approved: ask again).
+   */
+  evidenceStatus(viewer: { id: string; kind: "human" | "agent" }, seq: number): ApprovalEvidenceStatus {
+    const message = this.ctx.db.getMessage(seq);
+    const conversation = message ? this.ctx.db.getConversation(message.conversationId) : null;
+    if (!message || message.deletedAt || !conversation || !mayRead(this.ctx, conversation, viewer)) throw new HttpError(404, `Unknown task #${seq}`);
+    const evidence = taskOf(message)?.evidence;
+    if (!evidence) throw new HttpError(404, `#${seq} is not an approval tied to a commit`);
+    const latest = this.ctx.db.latestBugCommit(evidence.bug, evidence.repo) ?? null;
+    return { latest, stale: !!latest && latest.sha !== evidence.commit };
   }
 
   /** Consumes a reviewed human proposal while its message is written. */
@@ -225,22 +324,37 @@ export class ExtensionRuntime {
     if (duplicateOf !== undefined && (typeof duplicateOf !== "number" || !Number.isSafeInteger(duplicateOf) || duplicateOf < 1)) {
       throw new HttpError(400, "duplicate_of must be a bug number");
     }
-    const answer = await this.call<ActionAnswer>(`/actions/${encodeURIComponent(requested)}`, {
-      v: 1,
-      seq,
-      caller: { id: writer.id, kind: writer.kind === "human" ? "person" : "agent", verified },
-      annotation,
-      conversation,
-      input: { reason, note, eta, to, priority, duplicate_of: duplicateOf },
+    const run = async (): Promise<{ message: Message }> => {
+      const answer = await this.call<ActionAnswer>(`/actions/${encodeURIComponent(requested)}`, {
+        v: 1,
+        seq,
+        caller: { id: writer.id, kind: writer.kind === "human" ? "person" : "agent", verified },
+        annotation,
+        conversation,
+        input: { reason, note, eta, to, priority, duplicate_of: duplicateOf },
+      });
+      const changed = this.ctx.db.setExtension(seq, this.name, answer.annotation);
+      if (!changed) throw new HttpError(404, `Unknown task #${seq}`);
+      this.ctx.hub.messageChanged(changed, conversation);
+      if (answer.notice) {
+        const wake = bulk && requested !== "assign" ? [] : (answer.notice.wake ?? []);
+        // An approval tied to a commit is decided for that commit alone: the notice names it in full.
+        const tied = evidence && (requested === "done" || requested === "reject") ? `\nFor ${evidence.repo} at ${evidence.commit}.` : "";
+        this.postNotice(changed, conversation, `${answer.notice.text}${tied}`, wake);
+      }
+      return { message: changed };
+    };
+    // Approving one tied to a commit (Codex #33424, #33427): alone among the bug's receipts, and only while no newer
+    // commit of its repository was reported to the bug; else it must be asked again.
+    const evidence = taskOf(message)?.evidence;
+    if (!evidence || requested !== "done") return run();
+    return this.withBugLock(evidence.bug, async () => {
+      const latest = this.ctx.db.latestBugCommit(evidence.bug, evidence.repo);
+      if (latest && latest.sha !== evidence.commit) {
+        throw new HttpError(409, `A newer commit was reported to bug #${evidence.bug} since this was asked: ${evidence.commit.slice(0, 12)} → ${latest.sha.slice(0, 12)}. Ask again for ${latest.sha}.`);
+      }
+      return run();
     });
-    const changed = this.ctx.db.setExtension(seq, this.name, answer.annotation);
-    if (!changed) throw new HttpError(404, `Unknown task #${seq}`);
-    this.ctx.hub.messageChanged(changed, conversation);
-    if (answer.notice) {
-      const wake = bulk && requested !== "assign" ? [] : (answer.notice.wake ?? []);
-      this.postNotice(changed, conversation, answer.notice.text, wake);
-    }
-    return { message: changed };
   }
 
   /**
@@ -328,7 +442,9 @@ export class ExtensionRuntime {
     if (!poster) {
       throw new HttpError(403, `No agent of this machine works in ${path} as a member of bug #${seq}'s conversation, and its assignee is none of this machine's agents`);
     }
-    if (!this.ctx.db.bugCommitPosted(seq, sha)) return { posted: false, closed: false };
+    // Under the bug's lock: a receipt never lands while an approval tied to this bug is being decided (Codex #33427).
+    const fresh = await this.withBugLock(seq, async () => this.ctx.db.bugCommitPosted(seq, sha, { repo, poster: poster.id, tool: poster.harness }));
+    if (!fresh) return { posted: false, closed: false };
     const short = sha.slice(0, 7);
     const notice = [`commit> ${short} by @${poster.id} in ${repo}: ${subject}`, ...(details ? ["", details] : []), "", "Files:", ...(files as string[])];
     this.postNotice(message, conversation, notice.join("\n"), []);
