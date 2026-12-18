@@ -25,6 +25,11 @@ export function json(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: CORS_HEADERS });
 }
 
+/** JSON no cache keeps: what a relayed request asks, and its decision (Codex #33751). */
+export function jsonNoStore(body: unknown): Response {
+  return Response.json(body, { headers: { ...CORS_HEADERS, "Cache-Control": "no-store" } });
+}
+
 /** Bodies at least this long are gzipped for a client that takes it. */
 const GZIP_FROM_BYTES = 16 * 1024;
 

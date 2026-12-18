@@ -38,6 +38,7 @@ const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir
        agent-hub up [--url http://HUB:7800] [--session 0] [--dry-run]
        agent-hub hooks install|uninstall [--dir REPO] [--remote NAME] [--url http://HUB:7800]
        agent-hub bug-commit [--url http://HUB:7800]
+       agent-hub permission --tool codex|qwen --to PERSON --url https://HUB [--wait SECONDS]   (a PermissionRequest hook)
        agent-hub bug-main [--url http://HUB:7800]   (the reference-transaction hook's; by hand: posts what is not yet)
        agent-hub train-suggestions [--data-dir DIR] [--people carol,uma] [--gpu N | --cpu] [--test-days 4] [--model-out FILE]
                                [--llama-cpp DIR] [--python FILE] [--max-gib N] [--install-weekly] [--smoke]
@@ -423,6 +424,17 @@ export async function runCli(argv: string[]): Promise<number> {
       return 1;
     }
   }
+  if (command === "permission") {
+    const start = performance.now();
+    try {
+      return await runPermissionCommand(rest, start);
+    } catch (error) {
+      // A hook must answer: a bad option is a Deny too, and said on stderr.
+      console.error(`agent-hub permission: ${error instanceof Error ? error.message : String(error)}`);
+      process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message: "Agent Hub's hook is misconfigured. Denied." } } })}\n`);
+      return 0;
+    }
+  }
   if (command === "hooks" || command === "bug-commit" || command === "bug-main") {
     try {
       return await runHooks(command, rest);
@@ -655,6 +667,37 @@ function runRole(args: string[]): number {
     db.close();
   }
   return 0;
+}
+
+/**
+ * permission: a tool's PermissionRequest hook asking a person on the Hub (permission.ts; Ümit #33599). `--url` is
+ * required: the Hub its owner chose, never one from the environment (Codex #33751).
+ */
+async function runPermissionCommand(args: string[], start: number): Promise<number> {
+  const { runPermission, TOOLS, trustedHub } = await import("./permission");
+  let url: string | undefined;
+  let tool: string | undefined;
+  let to: string | undefined;
+  let budgetMs: number | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    const value = (): string => {
+      const v = args[++i];
+      if (v === undefined) throw new Error(`${arg} needs a value`);
+      return v;
+    };
+    if (arg === "--url") url = trustedHub(value());
+    else if (arg === "--tool") tool = value();
+    else if (arg === "--to") to = value().replace(/^@/, "");
+    else if (arg === "--wait") budgetMs = Math.round(Number(value()) * 1000);
+    else throw new Error(`Unknown option ${arg}`);
+  }
+  if (!tool || !(tool in TOOLS)) throw new Error(`--tool must be one of ${Object.keys(TOOLS).join(", ")}`);
+  if (!to || !/^[a-z0-9][a-z0-9._-]*$/.test(to)) throw new Error("--to names the person asked (the machine owner's choice)");
+  if (!url) throw new Error("--url names the Hub (its owner's choice; https://, or http:// to this machine)");
+  const most = TOOLS[tool as keyof typeof TOOLS].budgetMs;
+  if (budgetMs !== undefined && (!Number.isFinite(budgetMs) || budgetMs < 8000 || budgetMs > most)) throw new Error(`--wait must be 8 to ${most / 1000} seconds`);
+  return runPermission(tool as keyof typeof TOOLS, to, url, budgetMs ?? most, start);
 }
 
 /** hooks install|uninstall, bug-commit and bug-main (bug-commit.ts; Can #31607, Ümit #33571). */

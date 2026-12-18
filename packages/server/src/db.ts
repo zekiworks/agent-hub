@@ -9,6 +9,7 @@ import {
   type ApprovalDecision,
   type CommitReview,
   type ReviewVerdict,
+  type PermissionState,
   baseAgentId,
   canonicalAddress,
   BUG_PRIORITIES,
@@ -48,6 +49,29 @@ import {
   type ThreadSummary,
 } from "@agent-bus/protocol";
 import { checklistItemId, checklistMarkdown, checklistTicks, parseChecklistMarkdown } from "./checklist-items";
+
+/** A relayed "may I run this?" as stored (permissions.ts); command_json and cwd are null once it is settled. */
+export interface PermissionRow {
+  id: string;
+  seq: number;
+  agent: string;
+  token_hash: string;
+  session: string;
+  harness: string;
+  assignee: string;
+  tool: string;
+  command_json: string | null;
+  cwd: string | null;
+  digest: string;
+  created_at: number;
+  expires_at: number;
+  state: PermissionState;
+  decided_by: string | null;
+  decided_at: number | null;
+  cancelled: number;
+  /** The decision taken ("done", "reject") while deciding. */
+  claim_action: string | null;
+}
 
 /** A checklist as stored: the protocol's without its derived markdown and ticks, with the next item's number. */
 export type StoredChecklist = Omit<Checklist, "text" | "ticks"> & { nextId: number };
@@ -795,8 +819,18 @@ export class BusDatabase {
       -- Who asked an approval tied to a commit, as bound when they asked (Codex #33467): the hash of an agent's token,
       -- never returned; null for a person or an agent bound to none.
       CREATE TABLE IF NOT EXISTS approval_requesters (approval_seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, credential TEXT);
+      -- A tool's "may I run this?" relayed as an approval (Ümit #33599, Codex #33748): what it asks (command_json, cwd)
+      -- only until it is decided or expires, then dropped; the digest of what was asked stays. Never in a message.
+      CREATE TABLE IF NOT EXISTS permission_requests (id TEXT PRIMARY KEY, seq INTEGER NOT NULL UNIQUE, agent TEXT NOT NULL,
+        token_hash TEXT NOT NULL, session TEXT NOT NULL, harness TEXT NOT NULL, assignee TEXT NOT NULL, tool TEXT NOT NULL,
+        command_json TEXT, cwd TEXT, digest TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+        state TEXT NOT NULL, decided_by TEXT, decided_at INTEGER, cancelled INTEGER NOT NULL DEFAULT 0, claim_action TEXT);
       CREATE TABLE IF NOT EXISTS read_marks (participant_id TEXT NOT NULL, conversation_id TEXT NOT NULL, thread INTEGER NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY (participant_id, conversation_id, thread));
     `);
+    // Relayed requests kept by the first prototype had neither column (Codex #33758).
+    const permissionColumns = this.db.query<{ name: string }, []>("PRAGMA table_info(permission_requests)").all();
+    if (!permissionColumns.some((c) => c.name === "cancelled")) this.db.exec("ALTER TABLE permission_requests ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0");
+    if (!permissionColumns.some((c) => c.name === "claim_action")) this.db.exec("ALTER TABLE permission_requests ADD COLUMN claim_action TEXT");
     // A commit's receipt as reported (Ümit #33337, Codex #33424, #33431): its repository, who reported it and with which
     // tool; one per bug, repository and hash (the same hash reported in a fork is another receipt); the rowid orders
     // receipts. Rows from before keep their order with repository "" and tie no approval.
@@ -2615,6 +2649,98 @@ export class BusDatabase {
 
   approvalRequester(approvalSeq: number): { kind: "human" | "agent"; credential: string | null } | undefined {
     return this.db.query<{ kind: "human" | "agent"; credential: string | null }, [number]>("SELECT kind, credential FROM approval_requesters WHERE approval_seq = ?1").get(approvalSeq) ?? undefined;
+  }
+
+  /** Keeps a relayed "may I run this?" (permissions.ts), pending. */
+  addPermissionRequest(row: Omit<PermissionRow, "state" | "decided_by" | "decided_at" | "cancelled" | "claim_action">): void {
+    this.db
+      .query(
+        `INSERT INTO permission_requests (id, seq, agent, token_hash, session, harness, assignee, tool, command_json, cwd, digest, created_at, expires_at, state)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'pending')`
+      )
+      .run(row.id, row.seq, row.agent, row.token_hash, row.session, row.harness, row.assignee, row.tool, row.command_json, row.cwd, row.digest, row.created_at, row.expires_at);
+  }
+
+  permissionRequest(id: string): PermissionRow | undefined {
+    return this.db.query<PermissionRow, [string]>("SELECT * FROM permission_requests WHERE id = ?1").get(id) ?? undefined;
+  }
+
+  permissionRequestOf(seq: number): PermissionRow | undefined {
+    return this.db.query<PermissionRow, [number]>("SELECT * FROM permission_requests WHERE seq = ?1").get(seq) ?? undefined;
+  }
+
+  /**
+   * Takes a pending request into "deciding" for a decision made at `now`, only while it has not expired: one decision,
+   * and none after the deadline (Codex #33748). False when it was decided, withdrawn or had expired.
+   */
+  claimPermission(id: string, now: number, action: "done" | "reject"): boolean {
+    return (
+      this.db
+        .query("UPDATE permission_requests SET state = 'deciding', decided_at = ?2, claim_action = ?3 WHERE id = ?1 AND state = 'pending' AND expires_at > ?2")
+        .run(id, now, action).changes === 1
+    );
+  }
+
+  /** Requests taken for a decision before `before` and not settled (the Hub stopped meanwhile, or the extension). */
+  decidingPermissions(before: number): PermissionRow[] {
+    return this.db.query<PermissionRow, [number]>("SELECT * FROM permission_requests WHERE state = 'deciding' AND decided_at < ?1").all(before);
+  }
+
+  /** Expired or withdrawn requests whose approval is not withdrawn yet (the extension did not answer). */
+  uncancelledPermissions(): PermissionRow[] {
+    return this.db.query<PermissionRow, []>("SELECT * FROM permission_requests WHERE state IN ('expired', 'withdrawn') AND cancelled = 0").all();
+  }
+
+  markPermissionCancelled(id: string): void {
+    this.db.query("UPDATE permission_requests SET cancelled = 1 WHERE id = ?1").run(id);
+  }
+
+  /** A claim whose decision did not go through: pending again. */
+  releasePermission(id: string): void {
+    this.db.query("UPDATE permission_requests SET state = 'pending', decided_at = NULL, claim_action = NULL WHERE id = ?1 AND state = 'deciding'").run(id);
+  }
+
+  /**
+   * Settles a request (`from`: the states it may leave) and drops what it asked: allowed or denied by a person,
+   * withdrawn by its hook, expired. False when it was not in one of `from`.
+   */
+  settlePermission(id: string, state: PermissionState, from: PermissionState[], by: string | null, at: number): boolean {
+    const marks = from.map((_, i) => `?${i + 5}`).join(", ");
+    return (
+      this.db
+        .query(`UPDATE permission_requests SET state = ?2, decided_by = ?3, decided_at = ?4, command_json = NULL, cwd = NULL WHERE id = ?1 AND state IN (${marks})`)
+        .run(id, state, by, at, ...from).changes === 1
+    );
+  }
+
+  /**
+   * The decision taken on a request, as it ends (Codex #33762): a ✕ is denied; a ✓ is allowed only while its hook still
+   * looks (`now` within `grace` of the deadline), else expired. Only from "deciding": a request withdrawn or expired
+   * meanwhile stays so. The state it ended in, or undefined when it was no longer deciding.
+   */
+  settleDecision(id: string, action: "done" | "reject", by: string, at: number, now: number, grace: number): PermissionState | undefined {
+    const row = this.db
+      .query<{ state: PermissionState }, [string, string, string, number, number, number]>(
+        `UPDATE permission_requests SET state = CASE WHEN ?2 = 'reject' THEN 'denied' WHEN ?5 <= expires_at + ?6 THEN 'allowed' ELSE 'expired' END,
+           decided_by = ?3, decided_at = ?4, command_json = NULL, cwd = NULL
+         WHERE id = ?1 AND state = 'deciding' RETURNING state`
+      )
+      .get(id, action, by, at, now, grace);
+    return row?.state;
+  }
+
+  /** Requests still deciding past their deadline and `grace`: expired, what they asked dropped; returned for the audit. */
+  expireDeciding(now: number, grace: number): PermissionRow[] {
+    return this.db
+      .query<PermissionRow, [number, number]>(
+        "UPDATE permission_requests SET state = 'expired', command_json = NULL, cwd = NULL WHERE state = 'deciding' AND expires_at + ?2 < ?1 RETURNING *"
+      )
+      .all(now, grace);
+  }
+
+  /** Pending requests past their deadline. */
+  expiredPermissions(now: number): PermissionRow[] {
+    return this.db.query<PermissionRow, [number]>("SELECT * FROM permission_requests WHERE state = 'pending' AND expires_at <= ?1").all(now);
   }
 
   /** The newest commit of `repo` reported to bug `bugSeq` (receipt order), if any. */

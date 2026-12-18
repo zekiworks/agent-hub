@@ -21,13 +21,21 @@ import type {
 } from "@agent-bus/protocol";
 import { SYSTEM_AGENT_ID, taskOf } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
-import type { ParticipantRecord, StoredReview } from "./db";
+import type { ParticipantRecord, PermissionRow, StoredReview } from "./db";
 import { mayRead } from "./conversations";
 import { HttpError } from "./http";
 import { recipientsFor } from "./messages";
 
 const PROPOSAL_MS = 10 * 60_000;
 const REQUEST_MS = 30_000;
+/** The extension's answer to a relayed request's decision, at most: well inside the hook's margin after the deadline. */
+const PERMISSION_CALL_MS = 2000;
+/**
+ * How long after a relayed request's deadline its hook surely still looks for a ✓: its drain (4 s) less the longest
+ * request time it accepts (1.5 s) and a margin. A ✓ that ends later is never recorded as allowed (#33761, #33762).
+ */
+export const PERMISSION_GRACE_MS = 2000;
+export const TOO_LATE = "This came too late: the tool had been told no. No permission was granted through Agent Hub.";
 
 interface ManifestCommand {
   name: string;
@@ -41,6 +49,8 @@ interface ExtensionManifest {
   commands: ManifestCommand[];
   /** Its kinds of message's first instructions for agents ({n}: the message's number), until people set their own. */
   instructions?: Record<string, string>;
+  /** What it does beyond the protocol ("operation-lookup": POST /operations/lookup). */
+  features?: string[];
 }
 
 interface CommandPost {
@@ -53,7 +63,7 @@ interface CommandAnswer {
   post: CommandPost;
 }
 
-interface ActionAnswer {
+export interface ActionAnswer {
   annotation: ExtensionAnnotation;
   notice?: { text: string; wake?: string[] };
 }
@@ -430,32 +440,50 @@ export class ExtensionRuntime {
     if (duplicateOf !== undefined && (typeof duplicateOf !== "number" || !Number.isSafeInteger(duplicateOf) || duplicateOf < 1)) {
       throw new HttpError(400, "duplicate_of must be a bug number");
     }
-    const run = async (reviewsLine?: string): Promise<{ message: Message }> => {
-      const answer = await this.call<ActionAnswer>(`/actions/${encodeURIComponent(requested)}`, {
-        v: 1,
-        seq,
-        caller: { id: writer.id, kind: writer.kind === "human" ? "person" : "agent", verified },
-        annotation,
-        conversation,
-        input: { reason, note, eta, to, priority, duplicate_of: duplicateOf },
-      });
+    // A tool's "may I run this?" (permissions.ts): decided only with its request's id, before its deadline.
+    const permission = this.ctx.permissions?.forTask(seq);
+    const ask = (): Promise<ActionAnswer> =>
+      this.call<ActionAnswer>(
+        `/actions/${encodeURIComponent(requested)}`,
+        {
+          v: 1,
+          seq,
+          caller: { id: writer.id, kind: writer.kind === "human" ? "person" : "agent", verified },
+          annotation,
+          conversation,
+          input: { reason, note, eta, to, priority, duplicate_of: duplicateOf },
+          // A relayed request's decision is one operation: asked again after a lost answer, the extension gives the
+          // same one (Codex #33614, #33752); and it is answered within the hook's margin.
+          ...(permission ? { op: `permission ${permission.id}` } : {}),
+        },
+        permission ? PERMISSION_CALL_MS : REQUEST_MS
+      );
+    const apply = (answer: ActionAnswer, reviewsLine?: string, note?: string): { message: Message } => {
       const changed = this.ctx.db.setExtension(seq, this.name, answer.annotation);
       if (!changed) throw new HttpError(404, `Unknown task #${seq}`);
       this.ctx.hub.messageChanged(changed, conversation);
       if (answer.notice) {
-        const wake = bulk && requested !== "assign" ? [] : (answer.notice.wake ?? []);
+        // A relayed "may I run this?" wakes nobody: its hook waits for the answer itself (Codex #33749).
+        const wake = permission || (bulk && requested !== "assign") ? [] : (answer.notice.wake ?? []);
         // An approval tied to a commit is decided for that commit alone: the notice names it in full.
         const tied = evidence && (requested === "done" || requested === "reject") ? `\nFor ${evidence.repo} at ${evidence.commit}.${reviewsLine ? ` ${reviewsLine}` : ""}` : "";
         // Its notice ("✕ Denied by @maya") names who took the step: not a notification for them (seen on Android).
-        this.postNotice(changed, conversation, `${answer.notice.text}${tied}`, wake, writer.id);
+        this.postNotice(changed, conversation, `${answer.notice.text}${tied}${note ? ` ${note}` : ""}`, wake, writer.id);
       }
       return { message: changed };
     };
+    const run = async (reviewsLine?: string): Promise<{ message: Message }> => apply(await ask(), reviewsLine);
     // Approving one tied to a commit (Codex #33424, #33427): alone among the bug's receipts, and only while no newer
     // commit of its repository was reported to the bug; else it must be asked again.
     const evidence = taskOf(message)?.evidence;
     // A bug's steps (fixed, reopen, …) take the bug's lock, as a commit closing it does (Codex #33582).
     if (taskOf(message)?.type === "bug") return this.withBugLock(seq, () => run());
+    if (permission && (requested === "done" || requested === "reject")) return this.decidePermission(permission, requested, body.permission_id, writer.id, ask, apply);
+    if (permission && requested === "cancel") {
+      const done = await run();
+      this.ctx.db.settlePermission(permission.id, "withdrawn", ["pending", "deciding"], null, Date.now());
+      return done;
+    }
     if (!evidence || (requested !== "done" && requested !== "reject")) return run();
     const shown = body.review_revision;
     if (shown !== undefined && (typeof shown !== "number" || !Number.isSafeInteger(shown) || shown < 0)) throw new HttpError(400, "review_revision must be a revision number");
@@ -665,7 +693,7 @@ export class ExtensionRuntime {
     return manifest;
   }
 
-  private async call<T = unknown>(pathname: string, value: unknown): Promise<T> {
+  private async call<T = unknown>(pathname: string, value: unknown, timeoutMs = REQUEST_MS): Promise<T> {
     const body = JSON.stringify(value);
     const signature = createHmac("sha256", this.secret).update(body).digest("base64url");
     let response: Response;
@@ -674,13 +702,142 @@ export class ExtensionRuntime {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Bus-Signature": signature },
         body,
-        signal: AbortSignal.timeout(REQUEST_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
       throw new HttpError(502, `${this.name} is not answering: ${error instanceof Error ? error.message : String(error)}`);
     }
     if (!response.ok) throw new HttpError(response.status >= 400 && response.status < 500 ? response.status : 502, (await response.text()) || `${this.name} failed`);
     return (await response.json()) as T;
+  }
+
+  /**
+   * ✓ or ✕ on a relayed "may I run this?" (Codex #33748, #33762): ✓ only with the id of the request the card showed, so
+   * no client that did not show the command approves it; either only while the request is pending and before its
+   * deadline, checked when the decision is taken (taken once). The extension's answer is published once the request has
+   * settled: allowed or denied; a ✓ that ends after the hook stopped looking (or after it gave up) is shown with why
+   * no permission came of it. Not confirmed (both answers lost), the request stays taken: the Hub looks the decision up.
+   */
+  private async decidePermission(
+    permission: PermissionRow,
+    requested: "done" | "reject",
+    shownId: unknown,
+    by: string,
+    ask: () => Promise<ActionAnswer>,
+    apply: (answer: ActionAnswer, reviewsLine?: string, note?: string) => { message: Message }
+  ): Promise<{ message: Message }> {
+    if (requested === "done" && shownId !== permission.id) {
+      throw new HttpError(409, "Open this approval in Agent Hub and look at the command before approving it");
+    }
+    if (!this.ctx.db.claimPermission(permission.id, Date.now(), requested)) {
+      const now = this.ctx.db.permissionRequest(permission.id);
+      const why = now?.state === "pending" || now?.state === "expired" ? "It expired: nobody decided in time" : `It was already ${now?.state ?? "settled"}`;
+      throw new HttpError(409, `${why}. Nothing was changed.`);
+    }
+    const claimed = this.ctx.db.permissionRequest(permission.id)?.decided_at ?? Date.now();
+    let answer: ActionAnswer | undefined;
+    let failure: unknown;
+    // Once more on a lost answer: the extension gives the same decision back (its op), never makes a second one.
+    for (let attempt = 0; attempt < 2 && !answer; attempt++) {
+      try {
+        answer = await ask();
+      } catch (error) {
+        failure = error;
+        if (!(error instanceof HttpError) || error.status !== 502) break;
+      }
+    }
+    if (!answer) {
+      if (failure instanceof HttpError && failure.status === 502) throw new HttpError(502, "Not confirmed by Tasks yet; Agent Hub checks again in a few seconds");
+      this.ctx.db.releasePermission(permission.id);
+      throw failure;
+    }
+    const ended = this.ctx.db.settleDecision(permission.id, requested, by, claimed, Date.now(), PERMISSION_GRACE_MS);
+    // It ended meanwhile (its hook gave up, or the deadline): its approval is brought in line once, by the sweep that
+    // ended it, not here as well (Codex #33767).
+    if (ended === undefined) {
+      const now = this.ctx.db.permissionRequest(permission.id)?.state ?? "ended";
+      throw new HttpError(409, `The request was ${now} before this was confirmed. No permission was granted through Agent Hub.`);
+    }
+    return apply(answer, undefined, ended === "allowed" || ended === "denied" ? undefined : requested === "done" ? TOO_LATE : undefined);
+  }
+
+  /** Whether the extension says it has `feature` (its manifest). */
+  supports(feature: string): boolean {
+    return this.manifest?.features?.includes(feature) ?? false;
+  }
+
+  /**
+   * The decision `action` made on approval `seq` as operation `op`, looked up, never made (POST /operations/lookup):
+   * its answer, or null when the extension says it was not made. Throws when it cannot say (away, or no such route:
+   * an older extension's 404 is no proof).
+   */
+  async lookupDecision(seq: number, action: "done" | "reject", op: string): Promise<ActionAnswer | null> {
+    const found = await this.call<{ made?: unknown; answer?: ActionAnswer }>("/operations/lookup", { v: 1, seq, action, op }, PERMISSION_CALL_MS);
+    if (found.made === false) return null;
+    if (found.made === true && found.answer && typeof found.answer === "object") return found.answer;
+    throw new Error(`${this.name} did not say whether ${op} was made`);
+  }
+
+  /** An extension's answer on approval `seq`, published (a decision recovered by lookup): its notice wakes nobody. */
+  applyAnswer(seq: number, answer: ActionAnswer, by: string, note?: string): void {
+    const message = this.ctx.db.getMessage(seq);
+    const conversation = message ? this.ctx.db.getConversation(message.conversationId) : null;
+    if (!message || !conversation) return;
+    const changed = this.ctx.db.setExtension(seq, this.name, answer.annotation);
+    if (!changed) return;
+    this.ctx.hub.messageChanged(changed, conversation);
+    const text = [answer.notice?.text, note].filter(Boolean).join(" ");
+    if (text) this.postNotice(changed, conversation, text, [], by);
+  }
+
+  /**
+   * Withdraws approval `seq` as its author agent would (a relayed request that expired or that its hook gave up), with
+   * a notice that wakes nobody.
+   */
+  async cancelAs(seq: number, author: string, reason: string, op?: string): Promise<void> {
+    const message = this.ctx.db.getMessage(seq);
+    const conversation = message ? this.ctx.db.getConversation(message.conversationId) : null;
+    const annotation = message?.ext?.[this.name];
+    if (!message || !conversation || !annotation) return;
+    const answer = await this.call<ActionAnswer>("/actions/cancel", {
+      v: 1,
+      seq,
+      caller: { id: author, kind: "agent" },
+      annotation,
+      conversation,
+      input: { reason },
+      // Asked again after a lost answer, the same withdrawal is given back, not "already closed" (Codex #33758).
+      ...(op ? { op } : {}),
+    });
+    const changed = this.ctx.db.setExtension(seq, this.name, answer.annotation);
+    if (!changed) return;
+    this.ctx.hub.messageChanged(changed, conversation);
+    if (answer.notice) this.postNotice(changed, conversation, answer.notice.text, []);
+  }
+
+  /**
+   * The decision `action` made on approval `seq` as operation `op`, if the extension made it (its own record, never made
+   * now): applied here as it was answered, its notice waking nobody. False when it was not made; throws when the
+   * extension does not answer.
+   */
+  async replayDecision(seq: number, action: "done" | "reject", op: string, by: string, note?: string): Promise<boolean> {
+    const message = this.ctx.db.getMessage(seq);
+    const conversation = message ? this.ctx.db.getConversation(message.conversationId) : null;
+    const annotation = message?.ext?.[this.name];
+    if (!message || !conversation || !annotation) return false;
+    let answer: ActionAnswer;
+    try {
+      answer = await this.call<ActionAnswer>(`/actions/${action}`, { v: 1, seq, caller: { id: by, kind: "person", verified: true }, annotation, conversation, input: {}, op, replay: true }, PERMISSION_CALL_MS);
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 404) return false;
+      throw error;
+    }
+    const changed = this.ctx.db.setExtension(seq, this.name, answer.annotation);
+    if (!changed) return false;
+    this.ctx.hub.messageChanged(changed, conversation);
+    const text = [answer.notice?.text, note].filter(Boolean).join(" ");
+    if (text) this.postNotice(changed, conversation, text, [], by);
+    return true;
   }
 
   /**

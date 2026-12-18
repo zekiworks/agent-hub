@@ -322,6 +322,63 @@ export interface ApprovalEvidenceRequest {
   tests?: { command: string; passed: number; failed: number };
 }
 
+/**
+ * A coding tool's "may I run this?" relayed to a person as an approval (Ümit #33337, #33599; Codex #33748, #33749):
+ * POST /api/permissions from the tool's hook with the machine's agent token. The approval's message says only that the
+ * agent asks to run something; what it asks is kept apart, shown only to the signed-in person asked, and dropped once
+ * decided or expired. Approving needs the request's id, and nothing is approved after `expiresAt`.
+ */
+export interface PermissionRequestBody {
+  /** The tool session's own folder (not where the command runs): with the token and `harness`, which agent asks. */
+  path: string;
+  /** The person asked, chosen by the machine's owner in the hook's own configuration. */
+  to: string;
+  /** The tool's name for the call ("Bash", "run_shell_command"). */
+  tool: string;
+  /** What runs: a shell command line, or a program and its arguments. */
+  command: string | string[];
+  /** The directory the command runs in (the tool may choose another than its session's). */
+  cwd: string;
+  /** The tool session asking, as its hook gives it. */
+  session: string;
+  /** Which tool: "codex" or "qwen". */
+  harness: string;
+  /** How long the person has, in ms (the hook answers Deny after it). */
+  waitMs: number;
+}
+
+export interface PermissionRequestCreated {
+  id: string;
+  /** The approval's message. */
+  seq: number;
+  expiresAt: number;
+}
+
+/** pending → deciding → allowed | denied; expired or withdrawn when nobody decided in time. */
+export type PermissionState = "pending" | "deciding" | "allowed" | "denied" | "expired" | "withdrawn";
+
+/** GET /api/permissions/:id/status, for the hook that asked: never what it asked. */
+export interface PermissionStatus {
+  /** The request's own id: the hook allows only on its own. */
+  id: string;
+  state: PermissionState;
+  /** Who decided: the hook allows only a ✓ by the person it asked. */
+  by?: string;
+}
+
+/** GET /api/permissions?task=SEQ, for the signed-in person asked only; `command` and `cwd` until decided. */
+export interface PermissionDetail {
+  id: string;
+  seq: number;
+  agent: string;
+  harness: string;
+  tool: string;
+  command?: string | string[];
+  cwd?: string;
+  expiresAt: number;
+  state: PermissionState;
+}
+
 /** A reviewer's verdict on one commit of a bug (Ümit #33337, Codex #33439): approved, or changes requested. */
 export type ReviewVerdict = "approved" | "changes";
 

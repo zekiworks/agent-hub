@@ -81,6 +81,8 @@ const manifest = {
   title: "Tasks",
   version: "1.0.0",
   description: "Give conversation members tasks and track their state in the existing Inbox.",
+  /** What this service does beyond the extension protocol: operations made once and looked up (POST /operations/lookup). */
+  features: ["operation-lookup"],
   commands: [
     {
       name: "task",
@@ -320,21 +322,41 @@ function keepEvent(value: Record<string, unknown>): void {
   })();
 }
 
+/**
+ * Operation `op` (the Hub's name for one decision) as made before: the task as it is now (a later step stands; it is
+ * never made twice), with its notice only while what it did stands (same status, not reopened since). Undefined when
+ * it was not made.
+ */
+function made(op: string, row: TaskRow): ActionAnswer | undefined {
+  const done = db.query<{ answer_json: string; at: number }, [string]>("SELECT answer_json, at FROM operations WHERE op = ?1").get(op);
+  if (!done) return undefined;
+  const answer = JSON.parse(done.answer_json) as ActionAnswer;
+  const annotation = JSON.parse(row.annotation_json) as ExtensionAnnotation;
+  const reopened = db.query("SELECT 1 FROM task_history WHERE seq = ?1 AND action = 'reopen' AND at >= ?2").get(row.seq, done.at);
+  const stands = !reopened && taskData(annotation).bug?.status === taskData(answer.annotation).bug?.status;
+  return { annotation, ...(stands && answer.notice ? { notice: answer.notice } : {}) };
+}
+
+/**
+ * POST /operations/lookup {seq, action, op}: whether that operation was made, and its answer if so; never makes it
+ * (the Hub recovering a decision whose answers were lost; Codex #33758, #33763).
+ */
+function lookup(value: Record<string, unknown>): { made: boolean; answer?: ActionAnswer } {
+  const seq = Number(value.seq);
+  const action = typeof value.action === "string" ? value.action : "";
+  if (!Number.isSafeInteger(seq) || !/^[a-z]+$/.test(action) || typeof value.op !== "string" || !value.op) throw Object.assign(new Error("lookup needs seq, action and op"), { status: 400 });
+  const row = db.query<TaskRow, [number]>("SELECT * FROM tasks WHERE seq = ?1").get(seq);
+  if (!row) return { made: false };
+  const answer = made(`${seq} ${action} ${value.op}`, row);
+  return answer ? { made: true, answer } : { made: false };
+}
+
 function act(action: string, value: ActionBody): ActionAnswer {
   const row = db.query<TaskRow, [number]>("SELECT * FROM tasks WHERE seq = ?1").get(value.seq);
   if (!row) throw Object.assign(new Error(`Unknown task #${value.seq}`), { status: 404 });
   const op = typeof value.op === "string" && value.op ? `${value.seq} ${action} ${value.op}` : undefined;
-  const done = op ? db.query<{ answer_json: string; at: number }, [string]>("SELECT answer_json, at FROM operations WHERE op = ?1").get(op) : null;
-  if (done) {
-    // Made already: the task as it is now (a later step, a reopen…, stands; the operation is never made twice), with
-    // the operation's notice only while what it did stands (same status, not reopened since), so no notice contradicts
-    // a later step.
-    const answer = JSON.parse(done.answer_json) as ActionAnswer;
-    const annotation = JSON.parse(row.annotation_json) as ExtensionAnnotation;
-    const reopened = db.query("SELECT 1 FROM task_history WHERE seq = ?1 AND action = 'reopen' AND at >= ?2").get(value.seq, done.at);
-    const stands = !reopened && taskData(annotation).bug?.status === taskData(answer.annotation).bug?.status;
-    return { annotation, ...(stands && answer.notice ? { notice: answer.notice } : {}) };
-  }
+  const done = op ? made(op, row) : undefined;
+  if (done) return done;
   const annotation = JSON.parse(row.annotation_json) as ExtensionAnnotation;
   const task = taskData(annotation);
   const mine = task.assignees.find((assignee) => assignee.id === value.caller.id);
@@ -567,6 +589,7 @@ const server = Bun.serve({
       if (req.method !== "POST") return error("Not found", 404);
       const { value } = await bodyOf(req);
       if (url.pathname === "/commands/task") return json(command(value));
+      if (url.pathname === "/operations/lookup") return json(lookup(value));
       if (url.pathname === "/events") {
         keepEvent(value);
         return json({ ok: true });

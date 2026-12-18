@@ -34,4 +34,6 @@ reopened chat.
 
 Codex keeps the plugin registration in `~/.codex/config.toml`: tools that rewrite that file drop it (reinstall then).
 
+Prototype: its "may I run this?" asked of a person on Agent Hub instead of the terminal: [permission-relay.md](../permission-relay.md).
+
 Remove: `agent-hub uninstall codex`.

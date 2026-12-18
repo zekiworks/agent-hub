@@ -7,6 +7,7 @@ import type { BusDatabase } from "./db";
 import { HttpError } from "./http";
 import { Hub } from "./hub";
 import type { ExtensionRuntime } from "./extension-runtime";
+import type { Permissions } from "./permissions";
 import type { Reminders } from "./reminders";
 
 /** SHA-256 hex of an agent token (the database never holds the token itself). */
@@ -24,6 +25,8 @@ export class BusContext {
   extensions?: ExtensionRuntime;
   /** @system's reminders (reminders.ts); configured after construction, like `extensions`. */
   reminders?: Reminders;
+  /** Tools' "may I run this?" relayed to people (permissions.ts); with the task extension. */
+  permissions?: Permissions;
 
   constructor(
     readonly db: BusDatabase,

@@ -1790,6 +1790,20 @@ button:disabled {
   font-size: 13px;
   color: var(--muted);
 }
+/* A tool's "may I run this?": the exact command, wrapped, invisible characters marked (inbox.ts renderPermission). */
+.task-command {
+  margin: 4px 0;
+  padding: 6px 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--code-bg, rgba(127, 127, 127, 0.15));
+  border-radius: 6px;
+  font-size: 0.85em;
+}
+.task-command-hidden {
+  color: var(--danger, #e5484d);
+  font-weight: 600;
+}
 .task-evidence-line {
   margin: 0;
 }

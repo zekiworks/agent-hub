@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Prototype: Codex and Qwen Code can ask a person on Agent Hub before a shell command, through a `PermissionRequest`
+  hook (`agent-hub permission`; docs/permission-relay.md). The approval and its notification say only that the agent
+  asks to run something; the person asked sees the exact command in Agent Hub; anything but a ✓ in time is Deny. Tested
+  with Qwen Code 0.28.4 and codex-cli 0.169.0 against a throwaway Hub (Ümit #33599).
 - A person is no longer notified of their own step: after Deny on an approval, "✕ Denied by @maya" reached Maya's
   phone as a notification (seen on an Android test). Everyone else it concerns is still told.
 - A review notice asks the reviewers it wakes to answer ("@codex: you review this room. Read #n and reply to it with

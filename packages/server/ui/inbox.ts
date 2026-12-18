@@ -4,7 +4,7 @@
 // posted in the conversation as a reply to the task by the bus.
 // "Waiting for your answer" (Ümit #14881) comes first under "For me" when the bus has a needs box: agents' messages a
 // decision model (d1-2B, GLiDE-2B) marked as needing you, until you write there, mark it read, or say "Not needed".
-import type { ApprovalEvidenceStatus, CommitReview, Conversation, Message, NeedsResponse, OwnTask, ReviewStanding, Task, TasksResponse } from "@agent-bus/protocol";
+import type { ApprovalEvidenceStatus, CommitReview, Conversation, Message, NeedsResponse, OwnTask, PermissionDetail, ReviewStanding, Task, TasksResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { setReplyTo } from "./composer";
 import { dom, PHONE } from "./dom";
@@ -506,7 +506,14 @@ async function step(message: Message, action: "accept" | "done" | "reject" | "wi
     // denied before its card had checked, what was shown is not known.
     const actions = note.closest<HTMLElement>(".inbox-actions");
     const seen = (action === "done" || action === "reject") && actions ? shownRevisions.get(actions) : undefined;
-    await postJson(`/api/tasks/${message.seq}/${action}`, { from: state.me, ...(reason ? { reason } : {}), ...(seen === undefined ? {} : { review_revision: seen }) });
+    // A tool's "may I run this?": ✓ names the request whose command this card showed (Codex #33748).
+    const asked = action === "done" && actions ? shownPermissions.get(actions) : undefined;
+    await postJson(`/api/tasks/${message.seq}/${action}`, {
+      from: state.me,
+      ...(reason ? { reason } : {}),
+      ...(seen === undefined ? {} : { review_revision: seen }),
+      ...(asked === undefined ? {} : { permission_id: asked }),
+    });
     await refreshInbox();
     after?.();
   } catch (error) {
@@ -627,6 +634,8 @@ function renderEvidence(message: Message, actions: HTMLElement): HTMLElement {
   const evidence = message.task?.evidence;
   const panel = h("div", "task-evidence");
   if (!evidence) {
+    const mine = message.task?.assignees.some((a) => a.id === state.me);
+    if (mine && message.fromKind === "agent") return renderPermission(message, actions, panel);
     panel.append(h("p", "task-evidence-line", "Not tied to a commit."));
     return panel;
   }
@@ -689,6 +698,77 @@ function renderEvidence(message: Message, actions: HTMLElement): HTMLElement {
   };
   checks.set(panel, check);
   check();
+  return panel;
+}
+
+/** The relayed request whose command each card (its actions) showed: its ✓ Approve sends its id. */
+const shownPermissions = new WeakMap<HTMLElement, string>();
+
+/** Invisible or direction-changing characters, shown as their code (Codex #33748: what runs is what is read). */
+const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+
+function visibleText(text: string): Node[] {
+  const out: Node[] = [];
+  let at = 0;
+  for (const match of text.matchAll(HIDDEN)) {
+    if (match.index > at) out.push(document.createTextNode(text.slice(at, match.index)));
+    out.push(h("span", "task-command-hidden", `\\u{${match[0].codePointAt(0)!.toString(16).padStart(4, "0")}}`));
+    at = match.index + match[0].length;
+  }
+  if (at < text.length) out.push(document.createTextNode(text.slice(at)));
+  return out;
+}
+
+/**
+ * A tool's "may I run this?" (Ümit #33599, Codex #33748): the exact command and where it runs, fetched for the person
+ * asked only, with invisible characters shown; ✓ Approve waits for it, and goes once it is decided or expired (the
+ * Hub keeps the command no longer). Any other approval says it is tied to no commit.
+ */
+function renderPermission(message: Message, actions: HTMLElement, panel: HTMLElement): HTMLElement {
+  const approve = (): HTMLButtonElement | undefined => [...actions.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "✓ Approve");
+  const line = (...parts: Array<string | Node>): HTMLElement => {
+    const p = h("p", "task-evidence-line");
+    p.append(...parts);
+    return p;
+  };
+  const status = line("Loading what it asks to run…");
+  panel.append(status);
+  // The buttons are added after this panel: held from the start.
+  queueMicrotask(() => approve()?.setAttribute("disabled", ""));
+  void api<PermissionDetail>(`/api/permissions?task=${message.seq}`).then(
+    (asked) => {
+      shownPermissions.delete(actions);
+      if (asked.command === undefined || asked.cwd === undefined || (asked.state !== "pending" && asked.state !== "deciding")) {
+        status.textContent = `This request is ${asked.state === "allowed" ? "approved" : asked.state === "denied" ? "denied" : asked.state}; its command is no longer kept.`;
+        approve()?.remove();
+        return;
+      }
+      const command = h("pre", "task-command");
+      command.append(...visibleText(typeof asked.command === "string" ? asked.command : JSON.stringify(asked.command)));
+      const cwd = h("code", "task-command-cwd");
+      cwd.append(...visibleText(asked.cwd));
+      status.replaceChildren(
+        ...mentionNodes(`@${asked.agent} (${asked.harness}) asks to run, with ${asked.tool}${typeof asked.command === "string" ? ", this command line" : ", this program and arguments"}:`)
+      );
+      // All of it, never scrolled out of sight; more than one line is said before it (Codex #33752).
+      const text = typeof asked.command === "string" ? asked.command : JSON.stringify(asked.command);
+      const lines = text.split("\n").length;
+      panel.append(
+        ...(lines > 1 ? [line(`${lines} lines, all below:`)] : []),
+        command,
+        line("In ", cwd),
+        line(`Until ${dateTime(asked.expiresAt)}; after that it is denied.`)
+      );
+      shownPermissions.set(actions, asked.id);
+      approve()?.removeAttribute("disabled");
+    },
+    (error) => {
+      // Not a relayed request (an agent's own approval), or not reachable: nothing to approve from here unseen.
+      if (String(errorText(error)).includes("No request of yours")) status.textContent = "Not tied to a commit.";
+      else status.textContent = `Not loaded (${errorText(error)}); ✓ Approve waits until it is.`;
+      if (status.textContent === "Not tied to a commit.") approve()?.removeAttribute("disabled");
+    }
+  );
   return panel;
 }
 

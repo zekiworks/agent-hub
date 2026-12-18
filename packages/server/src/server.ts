@@ -23,7 +23,7 @@ import { BusContext, tokenHash } from "./context";
 import { canSee, handleConversationRoute, mayRead, type Reader } from "./conversations";
 import { BusDatabase } from "./db";
 import { getFile, MAX_FILE_BYTES, postFile, transcribeAudio, transcribeFile } from "./files";
-import { CORS_HEADERS, errorResponse, gzipLarge, HttpError, json, nonEmptyParam, readJsonObject } from "./http";
+import { CORS_HEADERS, errorResponse, gzipLarge, HttpError, json, jsonNoStore, nonEmptyParam, readJsonObject } from "./http";
 import { redactActivity, type SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
@@ -39,6 +39,7 @@ import { WebPush } from "./push";
 import { postAttention } from "./attention";
 import { NeedsJudge } from "./needs";
 import { StandIn } from "./standin";
+import { Permissions } from "./permissions";
 import { Review } from "./review";
 import { PublishedFiles } from "./published";
 import { SharedFiles } from "./shared-files";
@@ -218,6 +219,10 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     ? new ExtensionRuntime(ctx, "task", options.taskExtension, path.join(dataDir, "task-extension.secret"))
     : undefined;
   ctx.extensions = extensions;
+  // A tool's "may I run this?" becomes one of the task extension's approvals (Ümit #33599).
+  const permissions = extensions ? new Permissions(ctx) : undefined;
+  ctx.permissions = permissions;
+  permissions?.start();
   // A kind's first instructions for agents come from the extension that owns it (a bug's; Can #31593).
   ctx.hub.instructionDefaults = (kind) => extensions?.instructions(kind);
   if (extensions) void extensions.start().catch((error) => console.error(`[task extension] ${error instanceof Error ? error.message : String(error)}`));
@@ -487,6 +492,17 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         }
       }
       return json({ results } satisfies BulkBugsResponse);
+    }
+    // A tool's "may I run this?" (permissions.ts): its hook asks and waits; the person asked sees what it asks.
+    if (pathname === "/api/permissions" || pathname.startsWith("/api/permissions/")) {
+      const permissions = ctx.permissions;
+      if (!permissions) throw new HttpError(503, "The task extension is not configured");
+      if (method === "POST" && pathname === "/api/permissions") return json(await permissions.create(req, await readJsonObject(req)));
+      if (method === "GET" && pathname === "/api/permissions") return jsonNoStore(permissions.detail(req, Number(url.searchParams.get("task"))));
+      const one = /^\/api\/permissions\/([0-9a-f-]{36})\/(status|withdraw)$/.exec(pathname);
+      if (one?.[1] && one[2] === "status" && method === "GET") return jsonNoStore(await permissions.status(req, one[1]));
+      if (one?.[1] && one[2] === "withdraw" && method === "POST") return jsonNoStore(await permissions.withdraw(req, one[1]));
+      throw new HttpError(404, "Not found");
     }
     const taskMatch = /^\/api\/tasks\/(\d+)\/(accept|done|reject|withdraw|read|fixed|wontfix|reopen|assign|priority)$/.exec(pathname);
     if (method === "POST" && taskMatch?.[1] && taskMatch[2]) {
@@ -775,6 +791,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       needs?.stop();
       schedule?.stop();
       reminders.stop();
+      permissions?.stop();
       clearInterval(archiveTimer);
       clearInterval(settleTimer);
       clearInterval(expiryTimer);

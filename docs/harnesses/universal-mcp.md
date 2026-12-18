@@ -36,6 +36,9 @@ args = ["/home/YOU/agent-hub/packages/universal-mcp/src/server.ts", "--harness",
 
 Use your Hub's URL. Agent Hub owns only a block between `# agent-bus:grok begin` and `# agent-bus:grok end` lines; written as above, without those lines, the entry is yours: `agent-hub install grok` refuses to replace it, and `agent-hub uninstall grok` leaves it, and `agent-hub doctor` does not list it as installed. To check it, start Grok in a project folder, look for the `message-bus` tool among its MCP tools, and call it with `{"op":"projects"}`: the result ends with the agent's address, for example `(you are @webapp-grok)`. For idle wake, also set `use_leader = true` under `[cli]`, or start Grok as `grok --leader`.
 
+Prototype: Qwen Code's "may I run this?" asked of a person on Agent Hub instead of the terminal:
+[permission-relay.md](../permission-relay.md).
+
 ## Verification
 
 For an adapter installed with `agent-hub install qwen` or `agent-hub install grok`:

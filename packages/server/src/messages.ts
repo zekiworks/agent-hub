@@ -197,7 +197,21 @@ export async function postMessage(ctx: BusContext, req: Request): Promise<PostMe
 }
 
 /** Writes the message `body` asks for (POST /api/messages), carrying `forwarded` when it forwards one (Can #12470). */
-async function writeMessage(ctx: BusContext, req: Request, body: Record<string, unknown>, forwarded?: ForwardedMessage): Promise<PostMessageResponse> {
+/**
+ * Posts `body` as its writer, as POST /api/messages does; `inserted` runs right after the insert, before anything is
+ * awaited or anyone sees it (a relayed "may I run this?" binds its request to the approval there: permissions.ts).
+ */
+export function writeMessageAs(ctx: BusContext, req: Request, body: Record<string, unknown>, inserted: (message: Message) => void): Promise<PostMessageResponse> {
+  return writeMessage(ctx, req, body, undefined, inserted);
+}
+
+async function writeMessage(
+  ctx: BusContext,
+  req: Request,
+  body: Record<string, unknown>,
+  forwarded?: ForwardedMessage,
+  inserted?: (message: Message) => void
+): Promise<PostMessageResponse> {
   const { db, hub } = ctx;
   if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
   const writer = hub.knownParticipant(body.from.trim().toLowerCase());
@@ -442,6 +456,7 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
   });
   // Who asked an approval tied to a commit, as bound now (Codex #33467): nothing awaited since the insert.
   if (extension) ctx.extensions?.noteRequester(message.seq, extension.ext, writer);
+  inserted?.(message);
   if (threadTitle) {
     db.setThreadTitle(conversation.id, message.seq, threadTitle, titleBy ?? writer.id, now);
     message = db.getMessage(message.seq) ?? message;
