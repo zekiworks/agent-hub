@@ -19,8 +19,11 @@
 - A message with a web link shows the page's preview under it, as chat apps do: its picture, site, title and description
   (Can #33015); an X post, an Amazon product and a GitHub repository each get theirs. The Hub reads the page (public
   addresses only) and serves the picture, so readers' browsers never contact the site. `GET /api/link-preview?url=`.
-- New bug: a box over Room or project narrows the list as you type, by the room's or its project's name, a typo
-  forgiven (Can #33011).
+- New bug: Room is a plain drop-down of the active rooms and projects, by name (Ümit #33348, #33372); an archived one
+  only while open on the left. Priority sits beside Assignee; "More" and the per-bug instructions are gone (Can #33331):
+  what one bug needs goes in its description, and every bug's instructions stay in Settings.
+- A picture is copied with one click, beside it in a message and in the viewer (Ümit #33314).
+- A bare web address (www.example.com, example.com/path) is a link (Ümit #33321).
 - New bug sets a place up as the last bug you filed there: its assignee (or none) and priority, on every device
   (Can #33012). Where your last bug went and to whom is kept on the Hub now too: it was forgotten at each reload.
 - Your browsers agree on what is unread (Can #32710): how far you read in each conversation and thread is kept on
