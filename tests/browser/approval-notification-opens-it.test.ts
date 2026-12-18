@@ -262,3 +262,66 @@ browserTest("Maya's tap where Bob is signed in shows only whom it is for: no roo
     await context.close();
   }
 }, 60_000);
+
+/** `read` once it returns `count` items (or after 5 s, whatever it returns then). */
+async function settled<T>(read: () => Promise<T[]>, count: number): Promise<T[]> {
+  for (let i = 0; i < 50; i++) {
+    const now = await read();
+    if (now.length === count) return now;
+    await Bun.sleep(100);
+  }
+  return read();
+}
+
+browserTest("the approval shown to its person, its 'Tap to open approval #n' notification goes; others stay (Codex #33506, #33517)", async () => {
+  const first = (await alpha.connection.write({ to: "@@ops" }, "@maya May I tag 3.2?", { wake: [], task: { type: "approval" } })).message.seq;
+  const second = (await alpha.connection.write({ to: "@@ops" }, "@maya May I tag 3.3?", { wake: [], task: { type: "approval" } })).message.seq;
+  const { page, context, errors } = await openSite(hub, { human: "maya", hash: `#/c/${room}`, width: 1400 });
+  try {
+    // Headless Chromium shows no notifications: the registration's list stands in, with sw.js's "Tap to open" for
+    // both approvals and an ordinary notification of the first.
+    await context.addInitScript(
+      ([a, b, r]) => {
+        // Closed ones stay closed across the page loads of the test (sessionStorage).
+        const key = "agent-hub.test.closed";
+        const closed = (): string[] => JSON.parse(sessionStorage.getItem(key) ?? "[]") as string[];
+        const all = [
+          { tag: "again-a", data: { url: `${location.origin}/?n=${a}&task=1&for=maya&decide=approve#/c/${r}`, tapAgain: true } },
+          { tag: "again-b", data: { url: `${location.origin}/?n=${b}&task=1&for=maya&decide=deny#/c/${r}`, tapAgain: true } },
+          { tag: "plain-a", data: { url: `/?n=${a}&task=1&for=maya#/c/${r}` } },
+          // Bob's, on a browser where Maya is signed in: not hers to take away.
+          { tag: "again-bob", data: { url: `${location.origin}/?n=${a}&task=1&for=bob&decide=approve#/c/${r}`, tapAgain: true } },
+        ].map((n) => ({ ...n, close: () => sessionStorage.setItem(key, JSON.stringify([...closed(), n.tag])) }));
+        ServiceWorkerRegistration.prototype.getNotifications = async () => all.filter((n) => !closed().includes(n.tag)) as unknown as Notification[];
+      },
+      [first, second, room] as const
+    );
+    await page.reload();
+    await page.waitForFunction(() => (window as { agentHubStarted?: boolean }).agentHubStarted === true, undefined, { timeout: 10_000 });
+    const notifications = () =>
+      page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => `${n.tag}:${(n.data as { url: string }).url}`).sort());
+    expect(await notifications()).toHaveLength(4);
+    // The first opens from a closed page; the second from the open one (sw.js's "open"): each takes its own away.
+    await page.goto(`${hub.url}/?n=${first}&task=1&for=maya&decide=approve#/c/${room}`);
+    await taskWindow(page, first).waitFor({ timeout: 10_000 });
+    const bobs = `again-bob:${hub.url}/?n=${first}&task=1&for=bob&decide=approve#/c/${room}`;
+    expect(await settled(notifications, 3)).toEqual([`again-b:${hub.url}/?n=${second}&task=1&for=maya&decide=deny#/c/${room}`, bobs, `plain-a:/?n=${first}&task=1&for=maya#/c/${room}`]);
+    await page.evaluate(
+      ([b, r]) => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "open", url: `${location.origin}/?n=${b}&task=1&for=maya&decide=deny#/c/${r}` } })),
+      [second, room] as const
+    );
+    await taskWindow(page, second).waitFor({ timeout: 10_000 });
+    expect(await settled(notifications, 2)).toEqual([bobs, `plain-a:/?n=${first}&task=1&for=maya#/c/${room}`]);
+    // Bob's tap here shows only whom it is for, and leaves his notification.
+    await page.evaluate(
+      ([a, r]) => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "open", url: `${location.origin}/?n=${a}&task=1&for=bob&decide=approve#/c/${r}` } })),
+      [first, room] as const
+    );
+    await page.getByText("This is for @bob").waitFor({ timeout: 10_000 });
+    await Bun.sleep(300);
+    expect(await notifications()).toEqual([bobs, `plain-a:/?n=${first}&task=1&for=maya#/c/${room}`]);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);

@@ -28,27 +28,54 @@ self.addEventListener("push", (event) => {
   );
 });
 
+/**
+ * How long Approve… or Deny… may take to bring up the approval before it comes back as a notification to tap. Android
+ * blocks a browser with no window open from opening one for a notification's button (a background activity launch:
+ * Android 15 with Chrome 124 logs "Background activity launch blocked!" and openWindow never settles), while a tap on
+ * a notification itself is let through.
+ */
+const OPEN_WAIT_MS = 3000;
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const target = new URL(event.notification.data?.url || "/", self.location.origin);
   // Approve… or Deny…: the approval opens with that choice ready, to confirm there (Codex #33413: the notification
   // alone decides nothing).
-  if (event.action === "approve" || event.action === "deny") target.searchParams.set("decide", event.action);
+  const choice = event.action === "approve" || event.action === "deny" ? event.action : undefined;
+  if (choice) target.searchParams.set("decide", choice);
   const url = target.href;
+  /** Brings up the approval: the open conversations page gets it, else a new window. Resolves whether it did. */
+  const bringUp = async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    // The conversations page, which acts on "open"; not the sign-in page or a file (Codex #33403): else a new one.
+    const open = windows.find((w) => {
+      const at = new URL(w.url);
+      return at.origin === self.location.origin && at.pathname === "/";
+    });
+    if (open) {
+      await open.focus();
+      open.postMessage({ type: "open", url });
+      return true;
+    }
+    return (await self.clients.openWindow(url)) !== null;
+  };
   event.waitUntil(
     (async () => {
-      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      // The conversations page, which acts on "open"; not the sign-in page or a file (Codex #33403): else a new one.
-      const open = windows.find((w) => {
-        const at = new URL(w.url);
-        return at.origin === self.location.origin && at.pathname === "/";
+      // A tap on a notification itself: once, whatever comes of it (no notification answers it).
+      if (!choice) return void (await bringUp().catch(() => false));
+      const late = new Promise((resolve) => setTimeout(() => resolve(false), OPEN_WAIT_MS));
+      if (await Promise.race([bringUp().catch(() => false), late])) return;
+      // Nothing came up (refused, or no answer in time): the same approval as a notification, whose tap opens it with
+      // the choice kept (Codex #33506). The page closes it when that approval opens after all (push.ts).
+      const seq = target.searchParams.get("n");
+      await self.registration.showNotification(event.notification.title || "Agent Hub", {
+        body: `Tap to open approval #${seq} with ${choice === "approve" ? "✓ Approve" : "✕ Deny"} ready.`,
+        tag: event.notification.tag || "agent-hub",
+        renotify: true,
+        icon: "/logo-180.png?v=2",
+        badge: "/logo-64.png?v=2",
+        data: { url, tapAgain: true },
       });
-      if (open) {
-        await open.focus();
-        open.postMessage({ type: "open", url });
-        return;
-      }
-      await self.clients.openWindow(url);
     })()
   );
 });

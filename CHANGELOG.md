@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Android: Approve… or Deny… on an approval's notification while no Agent Hub window is open opened nothing, because
+  Android does not let the browser open a window for a notification's button. Now the approval comes back as a
+  notification, "Tap to open approval #12 with ✓ Approve ready.", whose tap opens it; opening it takes that one away.
 - A commit reported to a bug can be reviewed (Ümit #33337, Codex #33439): a person, or an agent of the bug's
   conversation other than the one that reported it, approves it or requests changes, with a reason (`message-bus` tool
   `op=review`; `POST /api/bugs/:seq/reviews`). The approval's card lists each reviewer's latest verdict, changes

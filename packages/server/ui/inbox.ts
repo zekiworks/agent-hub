@@ -103,6 +103,25 @@ function showTaskWindow(label: string, title: string, ...content: Node[]): HTMLD
  * (Codex #33413). `tap.decide`: Approve… or Deny… on the notification: that button is ready, Deny's reason open, and
  * the person presses it to decide; nothing is sent by opening.
  */
+/**
+ * Approval #seq is shown to the person it is for: the "Tap to open approval #seq" notification sw.js showed for them when
+ * a button could not bring it up in time goes (Codex #33506, #33517). Best effort.
+ */
+function closeTapAgain(seq: number): void {
+  if (!("serviceWorker" in navigator)) return;
+  void navigator.serviceWorker
+    .getRegistration()
+    .then(async (reg) => {
+      for (const shown of (await reg?.getNotifications()) ?? []) {
+        const data = shown.data as { url?: string; tapAgain?: boolean } | null;
+        if (!data?.tapAgain || !data.url) continue;
+        const at = new URL(data.url, location.origin).searchParams;
+        if (at.get("n") === String(seq) && at.get("for") === state.me) shown.close();
+      }
+    })
+    .catch(() => undefined);
+}
+
 export async function openTask(seq: number, tap: TaskTap = {}): Promise<void> {
   const mine = ++taskTaps;
   taskWindow?.close();
@@ -148,6 +167,7 @@ export async function openTask(seq: number, tap: TaskTap = {}): Promise<void> {
     );
   };
   draw(found.message);
+  closeTapAgain(seq);
   // The choice from the notification, ready and not made: Approve marked; Deny's reason open, its final Deny marked.
   const buttons = [...list.querySelectorAll<HTMLButtonElement>(".inbox-actions button")];
   const approve = buttons.find((b) => b.textContent === "✓ Approve");
