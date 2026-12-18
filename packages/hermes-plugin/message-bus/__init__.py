@@ -659,7 +659,8 @@ class GatewayBridge:
         self.held: dict[int, str] = {}
         self.outstanding: set[int] = set()
         self.outstanding_at = 0.0
-        self.live_view = LiveView()
+        # Busy on the Hub means the session deliveries go to is in a turn; cron and other sessions do not count.
+        self.live_view = LiveView(chat_session=self._session_id)
 
     def start(self) -> None:
         threading.Thread(target=self._run, name="message-bus", daemon=True).start()

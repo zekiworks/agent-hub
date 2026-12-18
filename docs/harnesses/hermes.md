@@ -116,7 +116,11 @@ It consumes Hermes's public `pre_llm_call`, `post_llm_call`, `on_session_end`, `
 hooks are skipped on older Hermes versions. No core patch, polling, new agent or model request is used for telemetry.
 
 - Status reports follow observed main turns (from `pre_llm_call` through `on_session_end`), coalesced at 250 ms.
-  They include the oldest running tool and its latest available intent. Overlapping turns remain busy until all end.
+  Only turns of the chat session (`session_key`, the one deliveries go to) make the agent busy, with that turn's start
+  time, oldest running tool and latest intent; cron jobs and other sessions show in Live output but not as busy. While
+  the chat session is unknown (no `sessions.json` entry yet), every turn counts. Overlapping chat turns remain busy
+  until all end. A turn whose end hook never comes ends after 30 minutes without a hook event, or 6 hours with a tool
+  still running.
 - A `watch: true` frame sends a replay, then changed activity upserts at 300 ms intervals. `watch: false` and
   disconnect fence pending frames; reconnect reports current status but waits for a fresh watch before activity.
 - Replay keeps the last 60 user/assistant/tool entries. Visible text is capped at 20,000 characters, tool input

@@ -270,6 +270,77 @@ class LiveViewTests(unittest.IsolatedAsyncioTestCase):
         events = [f for f in self.ws.frames if f['type'] == 'activity'][-1]['events']
         self.assertEqual([e['text'] for e in events if e['kind'] == 'assistant'], ['working', 'the answer'])
 
+    def _chat_is(self, session_id):
+        sessions = Path(os.environ['HERMES_HOME']) / 'sessions'
+        sessions.mkdir(exist_ok=True)
+        if session_id is None:
+            (sessions / 'sessions.json').unlink(missing_ok=True)
+        else:
+            (sessions / 'sessions.json').write_text(json.dumps({'session-key': {'session_id': session_id}}))
+
+    def _status(self):
+        return [f for f in self.ws.frames if f['type'] == 'status'][-1]['status']
+
+    async def test_only_the_chat_session_makes_the_agent_busy(self):
+        # zeki ran cron turns 97 of 120 minutes and showed busy while its chat answered at once (Can #33269).
+        self._chat_is('chat')
+        view = self.bridge.live_view
+        view.pre_llm_call(session_id='cron', turn_id='c', user_message='supervise')
+        view.pre_tool_call(session_id='cron', turn_id='c', tool_call_id='x', tool_name='terminal', args={'description': 'Checking jobs'})
+        await asyncio.sleep(.32)
+        self.assertEqual(self._status()['state'], 'idle', 'a cron turn is not a busy chat')
+
+        before = view._now()
+        view.pre_llm_call(session_id='chat', turn_id='t', user_message='hello')
+        view.pre_tool_call(session_id='chat', turn_id='t', tool_call_id='y', tool_name='read_file', args={'description': 'Reading the notes'})
+        await asyncio.sleep(.32)
+        status = self._status()
+        self.assertEqual(status['state'], 'busy')
+        self.assertGreaterEqual(status['since'], before, 'busy since the chat turn began, not the cron one')
+        self.assertEqual((status['tool'], status['activity']), ('read_file', 'Reading the notes'))
+
+        view.on_session_end(session_id='chat', turn_id='t')
+        await asyncio.sleep(.32)
+        self.assertEqual(self._status()['state'], 'idle', 'the chat turn ended while cron still runs')
+        self.assertNotIn('tool', self._status())
+        view.set_watching(True)
+        await asyncio.sleep(.02)
+        events = [e for f in self.ws.frames if f['type'] == 'activity' for e in f['events']]
+        self.assertTrue(any(e.get('name') == 'terminal' for e in events), 'cron work still shows in Live View')
+
+    async def test_a_chat_turn_ends_even_after_its_session_rotated_or_the_index_went(self):
+        self._chat_is('chat')
+        view = self.bridge.live_view
+        view.pre_llm_call(session_id='chat', turn_id='t', user_message='hello')
+        self._chat_is(None)  # sessions.json briefly missing: the known chat session still counts
+        view.pre_llm_call(session_id='chat', turn_id='u', user_message='more')
+        self._chat_is('chat-2')  # /new: the chat moved to a new session
+        await asyncio.sleep(.32)
+        self.assertEqual(self._status()['state'], 'busy')
+        view.on_session_end(session_id='chat', turn_id='t')
+        view.on_session_end(session_id='chat', turn_id='u')
+        await asyncio.sleep(.32)
+        self.assertEqual(self._status()['state'], 'idle')
+        view.pre_llm_call(session_id='chat', turn_id='late', user_message='old session')
+        await asyncio.sleep(.32)
+        self.assertEqual(self._status()['state'], 'idle', 'the old session no longer counts')
+
+    async def test_a_tool_whose_end_never_comes_stops_holding_its_turn(self):
+        # zeki's copy kept a turn busy from 1 Dec to 18 Dec (Can #33269); a running tool must not make that possible.
+        view = self.bridge.live_view
+        clock = [1000.0]
+        view._clock = lambda: clock[0]
+        view.pre_llm_call(session_id='s', turn_id='t', user_message='build')
+        view.pre_tool_call(session_id='s', turn_id='t', tool_call_id='c', tool_name='terminal', args={'command': 'make'})
+        clock[0] += view.STALE_TOOL_SECONDS - 1
+        view.expire_stale()
+        self.assertEqual(view._turns, {('s', 't')})
+        clock[0] += 2
+        view.expire_stale()
+        self.assertEqual(view._turns, set())
+        await asyncio.sleep(.32)
+        self.assertEqual(self._status()['state'], 'idle')
+
 
 if __name__ == '__main__':
     unittest.main()

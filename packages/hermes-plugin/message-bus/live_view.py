@@ -15,11 +15,19 @@ class LiveView:
     KEEP = 60
     # A turn with no hook event and no running tool for this long is taken as ended: Hermes does not always fire
     # on_session_end, and the agent then showed busy for hours (zeki 03:30–08:30, personal-assistant #20459).
-    # Model calls stream deltas or end well within it; a running tool keeps its turn regardless.
+    # Model calls stream deltas or end well within it; a running tool keeps its turn, but not for ever: a tool whose
+    # end hook never came would otherwise keep the agent busy for good (Codex #33276).
     STALE_TURN_SECONDS = 30 * 60
+    STALE_TOOL_SECONDS = 6 * 3600
     MAX_TEXT = 20000
 
-    def __init__(self) -> None:
+    def __init__(self, chat_session=lambda: None) -> None:
+        # The session the Hub's deliveries go to (the bridge's session_key), or None while unknown. Only its turns make
+        # the agent busy on the Hub: cron jobs and other sessions of the gateway are work, not a busy chat (zeki ran
+        # cron turns 97 of 120 minutes and showed busy while its chat answered at once, Can #33269). Their turns still
+        # show in Live View.
+        self._chat_session = chat_session
+        self._chat_id: str | None = None
         self._lock = threading.RLock()
         self._loop = None
         self._ws = None
@@ -31,6 +39,7 @@ class LiveView:
         self._entries: OrderedDict[str, dict] = OrderedDict()
         self._changed: set[str] = set()
         self._turns: set[tuple[str, str]] = set()
+        self._chat: set[tuple[str, str]] = set()  # the turns of `_turns` that count for busy, decided at their start
         self._heard: dict[tuple[str, str], float] = {}  # turn → monotonic time of its latest hook event
         self._clock = time.monotonic
         self._tools: OrderedDict[str, dict] = OrderedDict()
@@ -83,12 +92,14 @@ class LiveView:
             if generation != self._generation or self._loop is None:
                 return
             self._status_timer = None
-            frame = {'type': 'status', 'status': {'state': 'busy' if self._turns else 'idle', 'since': self._since}}
-            if self._turns and self._tools:
-                oldest = next(iter(self._tools.values()))
-                frame['status'].update(tool=oldest['name'], toolSince=oldest['at'])
-            if self._turns and self._activity:
-                frame['status']['activity'] = next(reversed(self._activity.values()))
+            busy = bool(self._chat)
+            frame = {'type': 'status', 'status': {'state': 'busy' if busy else 'idle', 'since': self._since}}
+            tool = next((t for t in self._tools.values() if t['scope'] in self._chat), None) if busy else None
+            if tool:
+                frame['status'].update(tool=tool['name'], toolSince=tool['at'])
+            activity = [text for key, text in self._activity.items() if key in self._chat] if busy else []
+            if activity:
+                frame['status']['activity'] = activity[-1]
             self._loop.create_task(self._send(frame, generation))
 
     async def _send(self, frame: dict, generation: int, watch_generation=None) -> None:
@@ -107,14 +118,28 @@ class LiveView:
     def _touch(self, scope) -> None:
         self._heard[scope] = self._clock()
 
+    def _counts(self, session_id) -> bool:
+        """Whether a turn of `session_id` makes the agent busy: one of the chat session, or any while that is unknown.
+        The chat session's id is kept once known, so a moment without sessions.json changes nothing."""
+        try:
+            current = self._chat_session()
+        except Exception:
+            current = None
+        if current:
+            self._chat_id = current
+        return self._chat_id is None or session_id == self._chat_id
+
     def pre_llm_call(self, session_id='', turn_id='', parent_session_id='', **kwargs: Any) -> None:
         if parent_session_id:
             return
         with self._lock:
-            if not self._turns:
-                self._since = self._now()
-            self._turns.add((session_id, turn_id))
-            self._touch((session_id, turn_id))
+            key = (session_id, turn_id)
+            self._turns.add(key)
+            if key not in self._chat and self._counts(session_id):
+                if not self._chat:
+                    self._since = self._now()
+                self._chat.add(key)
+            self._touch(key)
             self._schedule_status()
             text = self._text(kwargs.get('user_message'))
             if text.strip():
@@ -125,18 +150,22 @@ class LiveView:
             self._end((session_id, turn_id))
 
     def expire_stale(self) -> None:
-        """Ends turns silent for STALE_TURN_SECONDS with no tool running (their end hook never came)."""
+        """Ends turns silent for STALE_TURN_SECONDS with no tool running, or for STALE_TOOL_SECONDS with one (their end
+        hooks never came)."""
         with self._lock:
             now = self._clock()
             running = {tool['scope'] for tool in self._tools.values()}
             for key in list(self._turns):
-                if key not in running and now - self._heard.get(key, now) > self.STALE_TURN_SECONDS:
+                silent = now - self._heard.get(key, now)
+                if silent > (self.STALE_TOOL_SECONDS if key in running else self.STALE_TURN_SECONDS):
                     self._end(key, 'Turn ended without a word from Hermes; no tool completion was observed.')
 
     def _end(self, key, unfinished='Turn ended before tool completion was observed.') -> None:
         if key not in self._turns:
             return
         self._turns.remove(key)
+        chat = key in self._chat
+        self._chat.discard(key)
         self._heard.pop(key, None)
         assistant = self._entries.get(self._assistant_by_turn.pop(key, ''), {})
         if assistant and not assistant.get('done'):
@@ -148,7 +177,7 @@ class LiveView:
                 entry = self._entries.get(call)
                 if entry:
                     self._upsert({**entry, 'state': 'error', 'output': entry['output'] or unfinished})
-        if not self._turns:
+        if chat and not self._chat:
             self._since = self._now()
         self._schedule_status()
 

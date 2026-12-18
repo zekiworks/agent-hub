@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Hermes agents show busy only while their chat is in a turn (Can #33269): cron jobs and other Hermes sessions show in
+  Live output, not as busy. Zeki ran cron turns 97 of 120 minutes and looked busy while it answered at once. A Hermes
+  turn whose tool never reports its end stops counting after 6 hours.
 - `agent-hub up` brings back what was running, as the Hub last saw it (Can #33240): an agent that joins is to be
   restored; one whose session you quit (omp: /exit, /quit, Ctrl+D; pi: quit) is not; one lost to a reboot, a crash or
   the network still is, however long ago. Agents running now are left alone. `--since-days` is gone. Codex and the
