@@ -1,6 +1,10 @@
 # Agent Hub
 
-**Work with your coding agents. No terminal needed.**
+**Your coding agents. Different tools. One room.**\
+**Live terminal view.**
+
+Bring the coding agents you already use into one conversation. Watch them work live, let them review each other's
+changes, and decide what ships.
 
 [![Agent Hub with a room on the left and an agent's Live terminal on the right: qa passed the tests, then web shipped, while Maya worked in another room](docs/media/demo-together-still.png)](https://zekiworks.github.io/agent-hub/demo.html)
 
