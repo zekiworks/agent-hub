@@ -32,7 +32,7 @@ import { getHistory, getInbox, getSearch } from "./reading";
 import { ScheduleService } from "./schedule-routes";
 import { ScheduleExtension } from "./schedule-extension";
 import { forwardExtension, SignedExtensions } from "./extensions";
-import { getBoxUsage, postBox, postBoxReport, postBugTitle, type BoxExtension } from "./boxes";
+import { getBoxUsage, postBox, postBoxReport, postTitle, type BoxExtension } from "./boxes";
 import { postSpeech } from "./speech";
 import { postBugReport } from "./bug-reports";
 import { WebPush } from "./push";
@@ -461,8 +461,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       if (!extensions) throw new HttpError(503, "The task extension is not configured");
       return json(await extensions.commit(req, Number(bugCommit[1]), await readJsonObject(req)));
     }
-    if (method === "POST" && pathname === "/api/bugs/title") {
-      return json(await postBugTitle(ctx, req, options.boxes ?? {}, viewer.kind === "human" ? viewer.id : undefined));
+    if (method === "POST" && pathname === "/api/titles") {
+      return json(await postTitle(ctx, req, options.boxes ?? {}, viewer.kind === "human" ? viewer.id : undefined));
     }
     if (method === "POST" && pathname === "/api/bugs/bulk") {
       if (!extensions) throw new HttpError(503, "The task extension is not configured");

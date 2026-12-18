@@ -197,7 +197,8 @@ export async function standIn(body: BoxStandinBody, llamaUrl: string, model: str
 }
 
 /**
- * A bug's title from its description (`--ext title=URL,box=title`; Can #32051), by the same llama-server's chat with
+ * A bug's title from its description, or a thread's from its messages (`--ext title=URL,box=title`; Can #32051, Ümit
+ * #33544), by the same llama-server's chat with
  * thinking off: LFM3 1.7B thought for 10–20 s and twice ran out of room before answering; without it, 0.1 s. One line;
  * the Hub takes off list marks and "Title:" and cuts one that runs long.
  */
@@ -212,7 +213,10 @@ export async function title(body: BoxTitleBody, llamaUrl: string, signal: AbortS
       messages: [
         {
           role: "user",
-          content: `Bug report:\n"""\n${body.text}\n"""\nWrite a short title (3 to 8 words) for this bug report, using only what it says. Reply with the title only.`,
+          content:
+            body.for === "thread"
+              ? `Conversation:\n"""\n${body.text}\n"""\nWrite a short title (3 to 8 words) for this conversation thread, using only what it says. Reply with the title only.`
+              : `Bug report:\n"""\n${body.text}\n"""\nWrite a short title (3 to 8 words) for this bug report, using only what it says. Reply with the title only.`,
         },
       ],
       max_tokens: 32,

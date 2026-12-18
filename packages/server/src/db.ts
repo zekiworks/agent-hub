@@ -2821,6 +2821,28 @@ export class BusDatabase {
     };
   }
 
+  /**
+   * The words of thread `root` (titled or not, or a sub-thread), first message first, for a title (Ümit #33544, Codex
+   * #33560): by the thread fields as threadSize counts them (a sub-thread inside it by its first message only), not
+   * deleted, a forwarded copy by its forwarded text; at most `limit` messages, nothing else read.
+   */
+  threadTexts(root: number, limit: number): Array<{ from: string; text: string }> {
+    return this.db
+      .query<{ from_id: string; text: string; forwarded_json: string | null }, [number, number]>(
+        `SELECT m.from_id, m.text, m.forwarded_json FROM messages r JOIN messages m ON m.thread_id = r.thread_id
+         WHERE r.seq = ?1 AND m.seq >= ?1 AND m.deleted_at IS NULL
+           AND CASE WHEN json_extract(r.thread_knots, '$[#-1]') = ?1 THEN json_extract(m.thread_knots, '$[#-1]') = ?1 OR m.seq = ?1
+                    ELSE m.thread_knots IS NULL OR json_extract(m.thread_knots, '$[#-1]') = m.seq END
+         ORDER BY m.seq ASC LIMIT ?2`
+      )
+      .all(root, limit)
+      .map((row) => {
+        const forwarded = row.forwarded_json ? ((JSON.parse(row.forwarded_json) as { text?: string }).text ?? "") : "";
+        return { from: row.from_id, text: (row.text.trim() || forwarded).trim() };
+      })
+      .filter((row) => row.text);
+  }
+
   /** Every message of the reply chain message `seq` is in, its sub-threads' included, ascending: a thread being opened. */
   chainMessages(seq: number): Message[] {
     const rows = this.db

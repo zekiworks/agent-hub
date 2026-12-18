@@ -4,6 +4,7 @@
 import { dom } from "./dom";
 import { h } from "./html";
 import { dictated } from "./dictate";
+import { titleButton, titleRow, type TitleSource } from "./titles";
 
 /**
  * The row at the bottom of `dialog`: "Close window", or with `save` a "Save" that runs it first and closes only when
@@ -37,7 +38,7 @@ document.addEventListener("visibilitychange", () => {
  * Asks for one line of text in the page's own dialog, not the browser's prompt() (which some phones' Home Screen apps
  * lack, and which looks like the browser rather than Agent Hub): the text, or null when cancelled.
  */
-export function askText(heading: string, hint: string, initial = "", action = "Save"): Promise<string | null> {
+export function askText(heading: string, hint: string, initial = "", action = "Save", title?: () => TitleSource): Promise<string | null> {
   const dialog = h("dialog", "dialog ask-dialog");
   const form = h("form");
   form.method = "dialog";
@@ -47,14 +48,17 @@ export function askText(heading: string, hint: string, initial = "", action = "S
   input.autocomplete = "off";
   input.maxLength = 80;
   const label = h("label", "", hint);
-  label.append(dictated(input));
+  // A title's ↻ (Ümit #33544): the Hub's title model writes one from what it names.
+  const note = h("p", "bug-note");
+  const generate = title ? titleButton(input, note, title, "Nothing to write a title from yet.") : undefined;
+  label.append(titleRow(dictated(input), generate));
   const cancel = h("button", "btn", "Cancel");
   cancel.type = "button";
   const ok = h("button", "btn btn-primary", action);
   ok.type = "submit";
   const actions = h("div", "dialog-actions");
   actions.append(cancel, ok);
-  form.append(h("h2", "", heading), label, actions);
+  form.append(h("h2", "", heading), label, ...(generate ? [note] : []), actions);
   dialog.append(form);
   document.body.append(dialog);
   return new Promise((resolve) => {

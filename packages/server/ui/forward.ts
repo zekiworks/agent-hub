@@ -15,6 +15,7 @@ import { conversationAddress, conversationTitle, participantDisplayName, state }
 import { mentionNodes, refLink, shownMessage } from "./text";
 import { noteAttention } from "./attention";
 import { dictated } from "./dictate";
+import { titleButton, titleRow } from "./titles";
 import { nestedThreads } from "./nestedthreads";
 
 /**
@@ -174,9 +175,19 @@ export function openForward(source: ForwardSource | Message, file?: FileRef): vo
   threadTitle.autocomplete = "off";
   threadTitle.maxLength = 80;
   threadTitle.setAttribute("aria-label", "New thread name");
-  // With its own 🎤, like New thread's title (Ümit #23827).
+  // With its own 🎤, like New thread's title (Ümit #23827), and ↻ (Ümit #33544): a title from the note and what goes.
   const newBox = h("div", "forward-where-box");
-  newBox.append(dictated(threadTitle));
+  const titleNote = h("p", "bug-note");
+  // Sending one file: only the note and the file's name, never the message's words beside it (Codex #33560: a private
+  // caption must not become a title in another room). Forwarding a message: its text, or a forwarded copy's.
+  const forwarded = file ? file.name : "text" in source ? source.text || source.forwarded?.text || "" : "";
+  const generate = titleButton(
+    threadTitle,
+    titleNote,
+    () => ({ conversationId: source.conversationId, for: "thread", text: [note.value, forwarded].filter((t) => t.trim()).join("\n\n") }),
+    "Nothing to write a title from: write a note."
+  );
+  newBox.append(titleRow(dictated(threadTitle), generate), ...(generate ? [titleNote] : []));
   threadTitle.addEventListener("input", () => {
     if (threadTitle.value.trim()) error.hidden = true;
   });

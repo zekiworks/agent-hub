@@ -336,10 +336,10 @@ test("a commit naming bugs in BUG= and FIXES= lines is posted to them through th
 }, 60_000);
 
 test("a Hub without a title model says so when the bug form asks for a title", async () => {
-  const res = await fetch(`${hub.url}/api/bugs/title`, {
+  const res = await fetch(`${hub.url}/api/titles`, {
     method: "POST",
     headers: { ...hub.as("carol"), "Content-Type": "application/json" },
-    body: JSON.stringify({ from: "carol", conversationId: "nowhere", text: "Anything" }),
+    body: JSON.stringify({ from: "carol", conversationId: "nowhere", for: "bug", text: "Anything" }),
   });
   expect(res.status).toBe(503);
   expect(((await res.json()) as { error: string }).error).toBe("No model writes titles on this Hub");

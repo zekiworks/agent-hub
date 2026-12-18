@@ -431,7 +431,7 @@ browserTest("the bug form: @ list of members, priorities that say what they mean
 
     // The title is open to type in; ↻ without a description says what it needs, under the title.
     const title = page.getByLabel("Title", { exact: true });
-    const generate = page.getByRole("button", { name: "Generate a title from the description" });
+    const generate = page.getByRole("button", { name: "Write a title from the description" });
     expect(await title.isEditable()).toBe(true);
     await generate.click();
     await form.getByText("Write the description first, then ↻.").waitFor({ timeout: 10_000 });
@@ -465,10 +465,10 @@ browserTest("the bug form: @ list of members, priorities that say what they mean
 }, 60_000);
 
 test("a model's long title comes back on one line, cut at a word, without its quotes", async () => {
-  const res = await fetch(`${hub.url}/api/bugs/title`, {
+  const res = await fetch(`${hub.url}/api/titles`, {
     method: "POST",
     headers: { ...hub.as("carol"), "Content-Type": "application/json" },
-    body: JSON.stringify({ from: "carol", conversationId: web, text: "LONG: accents" }),
+    body: JSON.stringify({ from: "carol", conversationId: web, for: "bug", text: "LONG: accents" }),
   });
   expect(res.status).toBe(200);
   const { title } = (await res.json()) as { title: string };
@@ -562,10 +562,10 @@ browserTest("a bug filed from a message's ⋯ starts with its number and the wor
 }, 60_000);
 
 test("a model's title comes back without the list mark, bold or \"Title:\" small models put around it", async () => {
-  const res = await fetch(`${hub.url}/api/bugs/title`, {
+  const res = await fetch(`${hub.url}/api/titles`, {
     method: "POST",
     headers: { ...hub.as("carol"), "Content-Type": "application/json" },
-    body: JSON.stringify({ from: "carol", conversationId: web, text: "MARKED: no x on the banner" }),
+    body: JSON.stringify({ from: "carol", conversationId: web, for: "bug", text: "MARKED: no x on the banner" }),
   });
   expect(((await res.json()) as { title: string }).title).toBe("Banner has no close button");
 });

@@ -227,8 +227,11 @@ Agent Hub works without these:
   @webapp (last seen 12 min ago) is offline; your message waits for it", then up to two sentences from the small model,
   written only from the conversation. It wakes nobody; the agent still gets the message when it is back. A small model
   has no tools, so it only says what the conversation holds. Off unless the Hub is started with it.
-- **Generated bug titles (optional):** with `--ext title=URL,box=title` (the same `packages/complete-ext`), the bug
-  form's ↻ asks the small model for a title of the description (Can #32051). Without it, people type the title.
+- **Generated titles (optional):** with `--ext title=URL,box=title` (the same `packages/complete-ext`), ↻ beside a
+  title box asks the small model for a title: a new bug's from its description (Can #32051), a new thread's from its
+  first message, a thread being named or renamed from its messages, a forwarded message's new thread from the message
+  and the note (Ümit #33544). Without it, people type the title. `POST /api/titles {conversationId, for: "bug" |
+  "thread", text | thread}`.
 - **Reviews (optional):** with `--ext review=URL,box=review` (`packages/review-ext`), reviews are set up per room: in
   each room, project or group DM where you want them, open ⚙ → **Review** and pick the reviewers (members of it) and
   the decision models (any llama-server, by host:port). A room without it gets no reviews. Each new message there is put

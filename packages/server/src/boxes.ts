@@ -9,8 +9,8 @@
 //   the bus passes on only one of those agents.
 // - "needs" (Ümit #14881) is not asked from here: the bus itself asks it about agents' messages (needs.ts).
 // - "standin" (Ümit #20680) neither: the bus asks it when a person's message wakes an offline agent (standin.ts).
-// - "title" (Can #32051): POST /api/bugs/title {conversationId, text}, from the bug form's ↻: BoxTitleBody (the bug's
-//   description) → {title}. The first `box=title` extension answers.
+// - "title" (Can #32051, Ümit #33544): POST /api/titles {conversationId, for, text | thread}, from a title box's ↻:
+//   BoxTitleBody (a bug's description, a thread's messages) → {title}. The first `box=title` extension answers.
 import {
   ALL_CONVERSATION_ID,
   BOX_REPORT_OUTCOMES,
@@ -139,33 +139,60 @@ const TITLE_TIMEOUT_MS = 15_000;
 /** A description is cut to this many characters for the model; a title longer than the second is cut at a word. */
 const TITLE_DESCRIPTION_CHARS = 4000;
 const MAX_TITLE_CHARS = 80;
+/** How many of a thread's messages a title is written from, at most (Codex #33560: a bound before reading). */
+const TITLE_THREAD_MESSAGES = 60;
 
 /**
- * POST /api/bugs/title (Can #32051): the bug form's ↻ asks the first `box=title` extension for a title of the
- * description. Errors say why there is none, so the form can open its Title box for the person to type one.
+ * POST /api/titles (Can #32051, Ümit #33544): a title box's ↻ asks the first `box=title` extension for a title of a
+ * bug's description, a new thread's first message, or an existing thread's messages (`thread`, read here from the
+ * start, as far as the person may read it). Errors say why there is none, so the box stays for the person to type.
  */
-export async function postBugTitle(
+export async function postTitle(
   ctx: BusContext,
   req: Request,
   boxes: Record<string, BoxExtension>,
   person: string | undefined
 ): Promise<BoxTitleResponse> {
-  if (!person) throw new HttpError(403, "Only a signed-in person asks for a bug's title");
+  if (!person) throw new HttpError(403, "Only a signed-in person asks for a title");
   const box = Object.values(boxes).find((b) => b.role === "title");
   if (!box) throw new HttpError(503, "No model writes titles on this Hub");
   const body = await readJsonObject(req);
-  if (typeof body.conversationId !== "string" || typeof body.text !== "string") throw new HttpError(400, "Give conversationId and text (the description)");
-  if (!body.text.trim()) throw new HttpError(400, "Write the description first");
+  if (typeof body.conversationId !== "string") throw new HttpError(400, "Give conversationId");
+  if (body.for !== "bug" && body.for !== "thread") throw new HttpError(400, 'for must be "bug" or "thread"');
   const conversation = ctx.db.getConversation(body.conversationId);
   if (!conversation || !mayRead(ctx, conversation, { id: person, kind: "human" })) {
     throw new HttpError(404, `Unknown conversation "${body.conversationId}"`);
   }
+  // Exactly one source: a text (a bug's description, a new thread's first message) or an existing thread.
+  const hasText = body.text !== undefined;
+  const hasThread = body.thread !== undefined;
+  if (hasText === hasThread) throw new HttpError(400, "Give text or thread, not both");
+  if (hasThread && body.for !== "thread") throw new HttpError(400, 'A thread\'s title is for "thread"');
+  let text: string;
+  if (hasThread) {
+    const root = Number(body.thread);
+    if (!Number.isSafeInteger(root) || root < 1) throw new HttpError(400, "thread must be a message number");
+    const first = ctx.db.getMessage(root);
+    if (!first || first.conversationId !== conversation.id) throw new HttpError(404, `#${root} is not a thread of this conversation`);
+    text = "";
+    for (const m of ctx.db.threadTexts(root, TITLE_THREAD_MESSAGES)) {
+      const line = `@${m.from}: ${m.text}`;
+      if (text && text.length + line.length + 2 > TITLE_DESCRIPTION_CHARS) break;
+      text += `${text ? "\n\n" : ""}${line}`;
+    }
+    if (!text) throw new HttpError(400, "Nothing written in this thread to make a title from");
+  } else {
+    if (typeof body.text !== "string") throw new HttpError(400, "text must be text");
+    text = body.text;
+  }
+  if (!text.trim()) throw new HttpError(400, body.for === "bug" ? "Write the description first" : "Write the message first");
   const payload: BoxTitleBody = {
     v: 1,
     kind: "title",
     me: person,
     conversation: conversationPart(conversation),
-    text: body.text.trim().slice(0, TITLE_DESCRIPTION_CHARS),
+    text: text.trim().slice(0, TITLE_DESCRIPTION_CHARS),
+    for: body.for,
   };
   let answer: Record<string, unknown>;
   try {
@@ -181,7 +208,7 @@ export async function postBugTitle(
     throw new HttpError(502, `The title model is not answering (${error instanceof Error ? error.message : String(error)})`);
   }
   const title = typeof answer.title === "string" ? shortTitle(answer.title) : "";
-  if (!title) throw new HttpError(502, "The title model had no title for this description");
+  if (!title) throw new HttpError(502, "The title model had no title for this");
   return { title };
 }
 

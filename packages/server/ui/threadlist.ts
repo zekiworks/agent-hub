@@ -20,6 +20,7 @@ import { pastedName } from "./composer";
 import { TOUCH, uploadFile } from "./send";
 import { suggestions } from "./suggest";
 import { createRoom } from "./group";
+import { titleButton, titleRow } from "./titles";
 
 /** The conversation's titled threads, most recently active first; with `q`, those with all its words (GET …/threads). */
 async function titledThreads(conv: Conversation, q = ""): Promise<ThreadSummary[]> {
@@ -112,7 +113,11 @@ export async function makeOwnThread(conv: Conversation, start: number): Promise<
  */
 export async function renameThread(conv: Conversation, root: number): Promise<void> {
   const current = state.caches.get(conv.id)?.messages.find((m) => m.seq === root)?.threadTitle ?? "";
-  const value = await askText("Rename this thread", "A few words that say what it is about (at most 80 characters).", current);
+  const value = await askText("Rename this thread", "A few words that say what it is about (at most 80 characters).", current, "Save", () => ({
+    conversationId: conv.id,
+    for: "thread",
+    thread: root,
+  }));
   if (value === null || value.trim() === "" || value.trim() === current) return;
   try {
     await postJson(`/api/messages/${root}/title`, { from: state.me, title: value.trim() });
@@ -126,7 +131,13 @@ export async function renameThread(conv: Conversation, root: number): Promise<vo
  * message, if it has none), which makes it a thread at once, then opens it.
  */
 export async function nameThreadHere(conv: Conversation, message: Message): Promise<void> {
-  const value = await askText("Name a thread here", "A few words that say what it is about (at most 80 characters). The message and its replies become that thread.", "");
+  const value = await askText(
+    "Name a thread here",
+    "A few words that say what it is about (at most 80 characters). The message and its replies become that thread.",
+    "",
+    "Save",
+    () => ({ conversationId: conv.id, for: "thread", thread: message.seq })
+  );
   if (value === null || value.trim() === "") return;
   try {
     const done = await postJson<{ message: Message }>(`/api/messages/${message.seq}/title`, { from: state.me, title: value.trim() });
@@ -210,7 +221,6 @@ export function newThread(conv: Conversation): void {
   const titleLabel = h("label", "");
   const titleText = h("span", "", "Title: what it is about, in a few words");
   titleLabel.append(titleText);
-  titleLabel.append(dictated(title));
   const text = h("textarea");
   text.rows = 4;
   const textLabel = h("label", "", "First message");
@@ -223,6 +233,15 @@ export function newThread(conv: Conversation): void {
     })
   );
   const note = h("p", "composer-error");
+  // ↻ beside the title (Ümit #33544): written from the first message; a new room's name is the person's to choose.
+  // Not for a new room's name: switching to it drops an answer still on its way.
+  const generate = titleButton(
+    title,
+    note,
+    () => (chosen() === "group" ? undefined : { conversationId: conv.id, for: "thread", text: text.value }),
+    "Write the first message, then ↻."
+  );
+  titleLabel.append(titleRow(dictated(title), generate));
   // A pasted screenshot (or copied files) goes with the first message, as in the message box (Ümit #21627: pasting
   // into the New thread window did nothing).
   const attached: Array<{ name: string; file?: File; ref?: FileRef; voice?: boolean }> = [];
@@ -282,6 +301,7 @@ export function newThread(conv: Conversation): void {
     const now = chosen();
     picker.hidden = now !== "sub";
     members.hidden = now !== "group";
+    if (generate) generate.hidden = now === "group";
     titleText.textContent = now === "group" ? "Name of the new room" : now === "sub" ? "Sub-thread title: what it is about, in a few words" : "Title: what it is about, in a few words";
     start.textContent = now === "group" ? "Create room" : now === "sub" ? "Start sub-thread" : "Start thread";
     if (now === "sub" && !loadedPicks) void loadPicks();

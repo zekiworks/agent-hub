@@ -1654,19 +1654,36 @@ export interface BoxStandinResponse {
 }
 
 /**
- * POST <URL>/title to a "title" box extension (Can #32051): a bug's description, for a short title the bug form offers.
- * The conversation is where the bug goes. The answer is BoxTitleResponse.
+ * POST <URL>/title to a "title" box extension (Can #32051, Ümit #33544): text for a short title the website offers
+ * beside a title box: a bug's description (`for` "bug", or absent), or a thread's messages or first message ("thread").
+ * The conversation is where it is. The answer is BoxTitleResponse.
  */
 export interface BoxTitleBody {
   v: 1;
   kind: "title";
-  /** The person filing the bug. */
+  /** The person asking. */
   me: string;
   conversation: { id: string; kind: ConversationKind; name?: string; title?: string; members: string[] };
   text: string;
+  for?: TitleFor;
 }
 
-/** A "title" extension's answer, and the Hub's to POST /api/bugs/title: the title ("" when it has none). */
+/** What a title is for: a bug (from its description) or a thread (from its messages). */
+export type TitleFor = "bug" | "thread";
+
+/**
+ * POST /api/titles, from a title box's ↻: a title for `text` (a bug's description, a new thread's first message), or
+ * for thread `thread` of the conversation, from its messages.
+ */
+export interface TitleRequest {
+  from: string;
+  conversationId: string;
+  for: TitleFor;
+  text?: string;
+  thread?: number;
+}
+
+/** A "title" extension's answer, and the Hub's to POST /api/titles: the title ("" when it has none). */
 export interface BoxTitleResponse {
   title: string;
 }

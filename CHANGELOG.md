@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- ↻ writes a title beside every title box where a Hub has a title model (Ümit #33544): New bug (as before), New
+  thread and New sub-thread (from the first message), Rename thread and Name a thread here (from the thread's
+  messages), and a forward's New thread (from the message and the note). A room's or project's name stays the
+  person's to choose. `POST /api/bugs/title` is now `POST /api/titles` with `for` ("bug" or "thread") and `text`, or
+  `thread` (its messages, read by the Hub); the title extension gets `for`.
 - A message with several recordings and a picture fits a phone again: each recording has its own player on its own
   line, with its name (to download) and size under it, and on a phone Share, which saves or sends the file (a web page
   cannot put a sound on the clipboard). Nine recordings had been squeezed into one line, pushing the message wider

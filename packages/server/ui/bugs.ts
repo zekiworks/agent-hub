@@ -2,7 +2,7 @@
 // what is under a project), or every bug the person can read. A list with filters and multi-select for bulk changes; a
 // bug's own page with its state, description and comments; and the form that files one (+). A bug is a task message
 // of type "bug" (docs/bugs.md): every change goes through the Hub's task routes, and the list follows live updates.
-import { type BoxTitleResponse, type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
+import { type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { renderFile } from "./attachments";
 import { pastedName } from "./composer";
@@ -16,6 +16,7 @@ import { closePaneDialog, openPaneDialog, paneDialogShows, refreshPane, register
 import { uploadFile } from "./send";
 import { conversationTitle, hasProjectColor, projectColor, state, type View } from "./state";
 import { mentionNodes } from "./text";
+import { hasTitleModel, suggestTitle, titleButton } from "./titles";
 
 /**
  * Files for a new bug or a comment (Can #31855): 📎 picks them, and a picture pasted or dropped into `box` is added, as
@@ -818,7 +819,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   // The title (Can #32051): a model writes it from the description, with ↻ or on Create when it is empty; the person
   // may type or dictate one instead (Ümit #32186: the closed box read as broken). Two lines, as a title can run long.
   // Agents filing through the `task` tool still get the first line.
-  const hasModel = Object.values(state.boxes).includes("title");
+  const hasModel = hasTitleModel();
   const title = h("textarea", "bug-edit bug-title-input") as HTMLTextAreaElement;
   title.rows = 2;
   title.maxLength = 200;
@@ -827,14 +828,19 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
     if (event.key === "Enter") event.preventDefault();
   });
   const titleNote = h("p", "bug-note");
-  const generate = h("button", "msg-action-btn bug-generate") as HTMLButtonElement;
-  generate.type = "button";
-  generate.hidden = !hasModel;
-  generate.title = "Generate a title from the description";
-  generate.setAttribute("aria-label", generate.title);
-  setIcon(generate, "refresh");
+  // Unchanged, the model's title goes as a draft: the bug's assignee is asked whether it fits (Can #32056).
+  const source = () => {
+    const where = target();
+    return where ? { conversationId: where.id, for: "bug" as const, text: text.value } : undefined;
+  };
+  const generated = (made: string): void => void (title.dataset.generated = made);
+  const generate = titleButton(title, titleNote, source, "Write the description first, then ↻.", generated);
+  if (generate) {
+    generate.title = "Write a title from the description";
+    generate.setAttribute("aria-label", generate.title);
+  }
   const titleRow = h("div", "bug-title-row");
-  titleRow.append(dictated(title), generate);
+  titleRow.append(dictated(title), ...(generate ? [generate] : []));
   const priority = select("Priority", priorityOptions(), "P2", () => {});
   // Priority beside Assignee, no "More" (Can #33331): instructions for this one bug belong in its description.
   const setupRow = h("div", "bug-pair");
@@ -867,32 +873,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   const files = attachments(text);
   const row = h("div", "bug-form-row");
   row.append(create, files.button);
-  /** Asks the Hub's title model, saying under the title why there is none. Whether there is a title now. */
-  const writeTitle = async (): Promise<boolean> => {
-    const where = target();
-    if (!where) return false;
-    if (!text.value.trim()) {
-      titleNote.textContent = "Write the description first, then ↻.";
-      text.focus();
-      return false;
-    }
-    generate.disabled = true;
-    titleNote.textContent = "Writing a title…";
-    try {
-      title.value = (await postJson<BoxTitleResponse>("/api/bugs/title", { from: state.me, conversationId: where.id, text: text.value })).title;
-      title.dataset.generated = title.value;
-      titleNote.textContent = "";
-      return true;
-    } catch (error) {
-      titleNote.textContent = `No title came: ${errorText(error)}. Type one.`;
-      title.focus();
-      return false;
-    } finally {
-      generate.disabled = false;
-    }
-  };
-  generate.addEventListener("click", () => void writeTitle());
-  // Unchanged, the model's title goes as a draft: the bug's assignee is asked whether it fits (Can #32056).
+  const writeTitle = (): Promise<boolean> => suggestTitle(title, titleNote, generate, source, "Write the description first, then ↻.", generated);
   title.addEventListener("input", () => (title.dataset.generated = ""));
   const titleField = labelled("Title", titleRow, title, hasModel ? "a few words, or ↻ to write them from the description" : "a few words on what goes wrong");
   titleField.append(titleNote);

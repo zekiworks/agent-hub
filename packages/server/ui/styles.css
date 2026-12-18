@@ -8070,6 +8070,9 @@ mark.msg-highlight {
 
 /* The bug form's title and its ↻ (Can #32051): the box takes the row. */
 .bug-title-row { display: flex; align-items: center; gap: 6px; }
+/* A title box with its ↻ (Ümit #33544): the box takes the line, ↻ beside it. */
+.title-row { display: flex; align-items: center; gap: 6px; }
+.title-row > :first-child { flex: 1; min-width: 0; }
 .bug-title-row .bug-title-input { flex: 1; min-width: 0; }
 .bug-title-input:disabled { opacity: 0.7; }
 
