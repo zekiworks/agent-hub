@@ -144,7 +144,8 @@ function primaryBridge(server: net.Server, file: string): PrimaryBridge {
     },
     close() {
       server.close();
-      for (const socket of twins.splice(0)) socket.destroy();
+      for (const socket of twins) socket.destroy();
+      twins.clear();
       removeSocketFile(file);
     },
   };

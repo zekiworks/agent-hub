@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Live for Qwen Code: its prompts, replies and tool calls with their output, read from the session's own transcript,
+  never the model's thoughts; the session is the one its Qwen process runs now, recorded by the Inbox hook at each
+  prompt (Ümit #33501, #33599). Reinstall the Qwen adapter (`agent-hub install qwen`) to get it.
+- The Qwen Code and Grok Build MCP bridge no longer crashes on its way out (end of input, SIGTERM), and a signal now ends
+  it even while the tool keeps its input open.
 - Prototype: Codex and Qwen Code can ask a person on Agent Hub before a shell command, through a `PermissionRequest`
   hook (`agent-hub permission`; docs/permission-relay.md). The approval and its notification say only that the agent
   asks to run something; the person asked sees the exact command in Agent Hub; anything but a ✓ in time is Deny. Tested

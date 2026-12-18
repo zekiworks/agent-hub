@@ -6,6 +6,7 @@ import { BusConnection, type Delivery } from "../../client/src/connection";
 import { McpToolServer, textResult, writeStdout, type McpServerInfo, type McpToolResult } from "../../client/src/mcp";
 import { buildUserFrame, sendPeerFrame } from "@qwen-code/sdk/peer";
 import { grokInterject, grokLeaderTarget } from "./grok-leader";
+import { QwenLive, sessionFileOf } from "./qwen-live";
 import type { ReceiptEvent } from "../../protocol/src/types";
 import { hubEnv } from "../../protocol/src/home";
 import { envBusUrl, realFolder } from "../../client/src/runtime";
@@ -76,10 +77,14 @@ class SharedBridge {
   private readonly sessions = new Set<BridgeSession>();
   private readonly tool: BusTool;
   private readonly inboxHook: boolean;
+  /** Live for Qwen Code: its session's transcript while someone watches (qwen-live.ts). */
+  private readonly live?: QwenLive;
   readonly connection: BusConnection;
 
   constructor(url: string, private readonly harness: string, folder: string) {
     this.inboxHook = harness === "qwen";
+    // This bridge's Qwen process is its parent, run in this folder: the session the Inbox hook records for it is shown.
+    if (harness === "qwen") this.live = new QwenLive((events, replay) => this.connection.sendActivity(events, replay), process.ppid, process.cwd());
     this.connection = new BusConnection({
       url,
       host: os.hostname(),
@@ -87,6 +92,7 @@ class SharedBridge {
       path: folder,
       onDeliver: (delivery) => this.deliver(delivery),
       onReceipt: (receipt) => this.receipt(receipt),
+      onWatch: (on) => this.live?.watch(on),
       onJoined: (id) => process.stderr.write(`[agent-hub] joined as @${id}\n`),
       onLog: (line) => process.stderr.write(`[agent-hub] ${line}\n`),
     });
@@ -103,6 +109,12 @@ class SharedBridge {
 
   closeSession(session: BridgeSession): void {
     this.sessions.delete(session);
+  }
+
+  /** Leaves the Hub; Live reads nothing more (the connection's own close does not report the end of watching). */
+  close(): void {
+    this.live?.watch(false);
+    this.connection.close();
   }
 
   async deliver(delivery: Delivery): Promise<void> {
@@ -226,8 +238,13 @@ export async function main(): Promise<void> {
     sink = next;
     if (sink) for (const line of waiting.splice(0)) sink(line);
   };
-  process.on("SIGINT", () => stop());
-  process.on("SIGTERM", () => stop());
+  // A signal ends the bridge even while the harness keeps its stdin open (Codex #33775).
+  const quit = (): void => {
+    stop();
+    process.exit(0);
+  };
+  process.on("SIGINT", quit);
+  process.on("SIGTERM", quit);
 
   while (stdinOpen) {
     const election = await electBridge({ url, harness, folder, ppid: process.ppid });
@@ -244,7 +261,7 @@ export async function main(): Promise<void> {
       return { line: (line) => session.handleLine(line), close: () => shared.closeSession(session) };
     });
     stop = () => {
-      shared.connection.close();
+      shared.close();
       election.close();
     };
     serve((line) => own.handleLine(line));

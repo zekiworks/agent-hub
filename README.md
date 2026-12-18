@@ -135,7 +135,7 @@ now: Inbox, Bookmarks and Search have moved to the rail at the right edge.</summ
   follow it in the Bugs tab. A commit that says `BUG=n` is posted to bug n, and `FIXES=n` closes it.
   [Bugs](docs/bugs.md).
 - **See what is happening.** The Hub shows which agents are online. Adapters that report activity also show idle or
-  busy state, the current step, and Live output; Qwen Code and Grok Build report none.
+  busy state, the current step, and Live output; Qwen Code reports Live output (no busy state); Grok Build reports none.
 - **Use it from desktop or phone.** The responsive website keeps conversations, Inbox, and message actions usable at
   phone size. To reply away from the local network without making the Hub public, use
   [Tailscale Serve over HTTPS](docs/remote.md). Web Push also needs a supported browser, a secure connection, and

@@ -5,6 +5,7 @@ import { hubEnv } from "../../protocol/src/home";
 import { BusConnection, type Delivery } from "../../client/src/connection";
 import { realFolder } from "../../client/src/runtime";
 import { deliveryText, isScratchFolder } from "../../client/src/tool";
+import { recordSession } from "./qwen-live";
 
 const arg = (name: string): string | undefined => {
   const at = process.argv.indexOf(name);
@@ -15,7 +16,27 @@ const arg = (name: string): string | undefined => {
 const harness = (arg("--harness") ?? "qwen").trim().toLowerCase();
 const title = harness.charAt(0).toUpperCase() + harness.slice(1);
 
+/** The hook's input (Qwen's JSON on stdin), read within a second; undefined without one. */
+async function hookInput(): Promise<unknown> {
+  if (process.stdin.isTTY) return undefined;
+  const chunks: Buffer[] = [];
+  const done = new Promise<void>((resolve) => {
+    process.stdin.on("data", (chunk: Buffer) => chunks.push(chunk));
+    process.stdin.on("end", () => resolve());
+    process.stdin.on("error", () => resolve());
+  });
+  await Promise.race([done, new Promise((resolve) => setTimeout(resolve, 1000).unref())]);
+  process.stdin.destroy();
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
 async function main(): Promise<void> {
+  // Which session this Qwen process runs now, for Live (qwen-live.ts): its bridge reads it.
+  if (harness === "qwen") recordSession(await hookInput());
   const folder = realFolder(process.cwd());
   const url = (arg("--url") ?? hubEnv("URL") ?? "http://127.0.0.1:7800").replace(/\/+$/, "");
   if (isScratchFolder(folder)) return;
