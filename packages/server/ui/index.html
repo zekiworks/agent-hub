@@ -55,7 +55,24 @@
         send(e.reason instanceof Error ? e.reason.message : String(e.reason), e.reason instanceof Error ? e.reason.stack : undefined);
       });
       setTimeout(() => {
-        if (!window.agentHubStarted && document.visibilityState === "visible") send("The page stayed blank: the app had not drawn anything 20 s after it opened.");
+        if (window.agentHubStarted || document.visibilityState !== "visible") return;
+        // What became of app.js (Can #33392: Ümit's Mac stayed blank with no error): its load or error event (the tag
+        // below), its fetch as resource timing tells it, the network and the service worker.
+        const script = window.agentHubScript || "neither loaded nor failed yet";
+        const entry = performance.getEntriesByName(new URL("/app.js", location.href).href)[0];
+        const fetched = entry
+          ? "fetched in " + Math.round(entry.duration) + " ms (" + entry.transferSize + " bytes over the network), done " + Math.round(entry.responseEnd) + " ms after the page began"
+          : "not in the page's resource timing (still loading, or never asked for)";
+        const sw = navigator.serviceWorker && navigator.serviceWorker.controller ? "controls the page" : "none";
+        send(
+          "The page stayed blank: the app had not drawn anything 20 s after it opened.",
+          "app.js: " + script + "; " + fetched + "\nonline: " + navigator.onLine + "; service worker: " + sw + "; page age " + Math.round(performance.now()) + " ms"
+        );
+        // A script that never came: one more try, once per tab (a Home Screen app has no reload button).
+        if (window.agentHubScript !== "loaded" && !sessionStorage.getItem("agent-hub.blankReload")) {
+          sessionStorage.setItem("agent-hub.blankReload", "1");
+          setTimeout(() => location.reload(), 1_000);
+        }
       }, 20_000);
     })();
   </script>
@@ -369,6 +386,6 @@
     <ul id="stats-daily" class="stats-daily"></ul>
   </dialog>
 
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="/app.js" onload="window.agentHubScript = 'loaded'" onerror="window.agentHubScript = 'failed to load'"></script>
 </body>
 </html>
