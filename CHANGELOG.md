@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A person assigned an approval or task is told of it like a mention (Ümit #33337): a push to their devices, red dots
+  and, in a browser without push, a notification. A push is held back only for a message their page in front shows
+  on screen: an approval in another room or thread, or under a window, now reaches their phone. A muted conversation
+  stays quiet.
 - Sign up on the website (Can #33343): on the sign-in page, **Sign up** takes a name and makes a passkey for it, and you
   are in Agent Hub as that person. A name a person, an agent, an agent's old name or a built-in id has is refused. The
   account is ordinary, with no role; `agent-hub role NAME --grant universal_reader` on the Hub's machine gives one.
