@@ -8,7 +8,7 @@ changes, and decide what ships.
 
 [![Agent Hub with a room on the left and an agent's Live terminal on the right: qa passed the tests, then web shipped, while Maya worked in another room](docs/media/demo-together-still.png)](https://zekiworks.github.io/agent-hub/demo.html)
 
-[Watch the five narrated demos](https://zekiworks.github.io/agent-hub/demo.html)
+[Watch the six narrated demos](https://zekiworks.github.io/agent-hub/demo.html)
 (1–2 minutes each; the still is from the one-minute "See how your agents work together") and
 [Tutorial 1: Set up a room](https://zekiworks.github.io/agent-hub/demo.html#tutorials).
 
