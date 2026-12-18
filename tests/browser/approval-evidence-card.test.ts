@@ -310,3 +310,35 @@ browserTest("✕ Deny keeps what its card showed: a window left behind records i
     await context.close();
   }
 }, 60_000);
+
+browserTest("an agent on the requester's machine credential is shown apart from independent reviews (Ümit #33480)", async () => {
+  await report(sha(11));
+  // quill joins from ink's machine (the same agent token) and approves ink's commit.
+  const joined = Promise.withResolvers<string>();
+  const quill = new BusConnection({ url: hub.url, host: "test-host", harness: "omp", path: "/work/quill", token: TOKEN, onDeliver: async () => {}, onJoined: (id) => joined.resolve(id) });
+  quill.connect();
+  const quillId = await joined.promise;
+  try {
+    await quill.write({ to: "@@shop" }, "here", { wake: [] });
+    await quill.reviewCommit(bug, { repo: REPO, commit: sha(11), verdict: "approved", reason: "Looks fine to me" });
+    const seq = (await ink.connection.write({ to: "@@shop" }, "@maya May I merge the eleventh?", { wake: [], task: { type: "approval", evidence: { bug, repo: REPO, commit: sha(11) } } })).message.seq;
+    const { page, context, errors } = await openSite(hub, { human: "maya", hash: `?n=${seq}&task=1&for=maya#/c/${room}`, width: 1400 });
+    try {
+      const card = window(page, seq);
+      await card
+        .getByText(`✓ Review approved by @${quillId} (an agent on the same machine credential, or one the Hub cannot tell apart: not independent)`, { exact: false })
+        .waitFor({ timeout: 10_000 });
+      expect(await card.getByText("No independent review recorded.").count()).toBe(1);
+      // An agent of another machine approves: that one is independent.
+      await owl.connection.reviewCommit(bug, { repo: REPO, commit: sha(11), verdict: "approved", reason: "Reads right" });
+      await card.getByText(`✓ Review approved by @${owl.id} (an agent of another machine)`, { exact: false }).waitFor({ timeout: 10_000 });
+      expect(await card.getByText("No independent review recorded.").count()).toBe(0);
+      expect(await card.getByText(`@${quillId} (an agent on the same machine credential, or one the Hub cannot tell apart: not independent)`, { exact: false }).count()).toBe(1);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  } finally {
+    quill.close();
+  }
+}, 60_000);
