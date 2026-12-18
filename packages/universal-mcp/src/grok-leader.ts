@@ -50,7 +50,7 @@ export function grokInterject(target: { socket: string; sessionId: string }, tex
     };
     socket.on("connect", () => send({ type: "register", client_type: "agent-hub", mode: "stdio", capabilities: {} }));
     socket.on("error", (error) => finish(error));
-    socket.on("data", (chunk) => {
+    socket.on("data", (chunk: Buffer) => {
       buffer = Buffer.concat([buffer, chunk]);
       while (buffer.length >= 4 && buffer.length >= 4 + buffer.readUInt32BE(0)) {
         const length = buffer.readUInt32BE(0);

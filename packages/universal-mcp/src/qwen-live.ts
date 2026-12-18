@@ -5,20 +5,14 @@
 // records for that process (pid and start time, so a later process with the same pid is not taken for it); the bridge,
 // a child of the same process, reads it, and only from its own project's chats. Only that session's records are shown,
 // and never the model's thoughts (`thought` parts, whatever they hold).
-import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import type { ActivityEvent } from "../../protocol/src/types";
 import { hubHome } from "../../protocol/src/home";
-import { ActivityLog } from "../../client/src/activity";
-import { LineTail } from "../../client/src/tail";
-
-const POLL_MS = 400;
-/** On start, only this much of the end of a long transcript is read (Live keeps its last 60 entries anyway). */
-const START_BYTES = 512 * 1024;
-/** Qwen's own check for a session id in a transcript name is stricter; this keeps any path out of it. */
-const SESSION_ID = /^[A-Za-z0-9-]{8,100}$/;
+import type { ActivityLog } from "../../client/src/activity";
+import { fileBelow, SESSION_ID, TranscriptLive, type Followed } from "./transcript-live";
 
 function sessionsDir(): string {
   return path.join(hubHome(), "run", "qwen-sessions");
@@ -64,12 +58,7 @@ function projectDirName(cwd: string): string {
 export function transcriptOf(session: string, cwd: string): string | undefined {
   if (!SESSION_ID.test(session)) return undefined;
   const base = process.env.QWEN_RUNTIME_DIR || process.env.QWEN_HOME || path.join(homedir(), ".qwen");
-  try {
-    const expected = path.join(realpathSync(path.join(base, "projects")), projectDirName(cwd), "chats", `${session}.jsonl`);
-    return realpathSync(expected) === expected && statSync(expected).isFile() ? expected : undefined;
-  } catch {
-    return undefined;
-  }
+  return fileBelow(path.join(base, "projects"), projectDirName(cwd), "chats", `${session}.jsonl`);
 }
 
 /** The process that runs this one, and its arguments; undefined at the top or where it cannot be told. */
@@ -176,12 +165,7 @@ function resultText(display: unknown): string {
   return "";
 }
 
-export class QwenLive {
-  private readonly tail = new LineTail((line) => this.line(line));
-  private log?: ActivityLog;
-  private timer?: ReturnType<typeof setInterval>;
-  /** The session shown now; undefined while none is (Live then shows nothing). */
-  private session?: string;
+export class QwenLive extends TranscriptLive {
   private readonly start?: string;
 
   /**
@@ -189,59 +173,32 @@ export class QwenLive {
    * for that process as it started (not a later one with its pid) and is read only from that project's chats.
    */
   constructor(
-    private readonly send: (events: ActivityEvent[], replay: boolean) => void,
+    send: (events: ActivityEvent[], replay: boolean) => void,
     private readonly qwenPid: number,
     private readonly cwd: string,
     private readonly bindingFile = sessionFileOf(qwenPid)
   ) {
+    super(send);
     this.start = processStart(qwenPid);
   }
 
-  /** Someone started (true) or stopped (false) watching: the transcript is read only while someone watches. */
-  watch(on: boolean): void {
-    if (!on) {
-      clearInterval(this.timer);
-      this.timer = undefined;
-      this.log?.dispose();
-      this.log = undefined;
-      this.session = undefined;
-      return;
-    }
-    this.log ??= new ActivityLog(this.send);
-    this.poll();
-    this.timer ??= setInterval(() => this.poll(), POLL_MS);
-    this.log.setWatching(true);
-  }
-
-  /** The session as recorded now (another one after /resume or /clear, or none: starts over), then what was appended. */
-  private poll(): void {
-    if (!this.log) return;
+  /** The session as recorded now: another one after /resume or /clear, none when the record is gone or not this process's. */
+  protected current(): Followed | undefined {
     const binding = readBinding(this.bindingFile);
-    const valid = binding && this.start && binding.pid === this.qwenPid && binding.start === this.start ? binding : undefined;
-    const transcript = valid ? transcriptOf(valid.session, this.cwd) : undefined;
-    const session = transcript ? valid?.session : undefined;
-    if (session !== this.session) {
-      // Another session, or none any more: nothing of the old one stays, for viewers now or later.
-      this.session = session;
-      this.log.dispose();
-      this.log = new ActivityLog(this.send);
-      this.log.setWatching(true);
-      if (transcript) this.tail.open(transcript, START_BYTES);
-      return;
-    }
-    if (session) this.tail.read();
+    if (!binding || !this.start || binding.pid !== this.qwenPid || binding.start !== this.start) return undefined;
+    const file = transcriptOf(binding.session, this.cwd);
+    return file ? { key: binding.session, file } : undefined;
   }
 
-  private line(line: string): void {
+  protected record(line: string, session: string, log: ActivityLog): void {
     let record: QwenRecord;
     try {
       record = JSON.parse(line) as QwenRecord;
     } catch {
       return;
     }
-    const log = this.log;
     // Only this session's records (a transcript is one session's; a record of another is not shown).
-    if (!log || !this.session || record.sessionId !== this.session) return;
+    if (record.sessionId !== session) return;
     const at = Date.parse(record.timestamp ?? "") || Date.now();
     const id = record.uuid ?? `${at}`;
     // Never the model's thoughts (Codex #33774): a thought part is dropped whole, a call in it too.

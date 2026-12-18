@@ -1,8 +1,8 @@
 // One bus session per harness window. A harness can spawn the same stdio MCP bridge several times for one window
 // (kimi-code 2.7.3 starts it two to three times), and every process used to join the bus as the same agent, each
-// join becoming the session that messages route to. The first bridge of a window — same bus URL, harness, folder
-// and parent pid — listens on a local socket and keeps the bus connection; a later twin serves its MCP client
-// through that socket and takes the bus session over when the primary exits.
+// join becoming the session that messages route to. The first bridge of a window — same bus URL, harness, folder,
+// parent pid and (Grok) session — listens on a local socket and keeps the bus connection; a later twin serves its MCP
+// client through that socket and takes the bus session over when the primary exits.
 import { createHash } from "node:crypto";
 import { mkdirSync, unlinkSync } from "node:fs";
 import * as net from "node:net";
@@ -38,12 +38,17 @@ export interface WindowKey {
   folder: string;
   /** The harness process that spawned the bridges: twins of one window share it, another window has its own. */
   ppid: number;
+  /**
+   * The harness session the bridge serves, where one process runs several (a Grok leader: GROK_SESSION_ID): each
+   * session gets its own bus session, Live and wake (Codex #33787).
+   */
+  session?: string;
 }
 
 const CONNECT_TIMEOUT_MS = 2_000;
 
 function socketPath(key: WindowKey): string {
-  const hash = createHash("sha256").update(`${key.url}|${key.harness}|${key.folder}|${key.ppid}`).digest("hex").slice(0, 24);
+  const hash = createHash("sha256").update(`${key.url}|${key.harness}|${key.folder}|${key.ppid}${key.session ? `|${key.session}` : ""}`).digest("hex").slice(0, 24);
   if (process.platform === "win32") return `\\\\.\\pipe\\agent-bus-join-${hash}`;
   return path.join(hubHome(), "run", `join-${hash}.sock`);
 }

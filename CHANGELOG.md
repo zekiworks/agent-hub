@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Live for Grok Build: its prompts, replies and tool calls with their output, read from the session's own
+  `updates.jsonl`, never the model's thoughts; the session is the one Grok started the bridge for (Ümit #33501,
+  #33599). Two Grok sessions of one leader in one folder now each get their own Hub session, Live and wake, instead
+  of sharing the first one's. Reinstall the Grok adapter (`agent-hub install grok`) to get it.
 - Live for Qwen Code: its prompts, replies and tool calls with their output, read from the session's own transcript,
   never the model's thoughts; the session is the one its Qwen process runs now, recorded by the Inbox hook at each
   prompt (Ümit #33501, #33599). Reinstall the Qwen adapter (`agent-hub install qwen`) to get it.

@@ -6,8 +6,10 @@ import { BusConnection, type Delivery } from "../../client/src/connection";
 import { McpToolServer, textResult, writeStdout, type McpServerInfo, type McpToolResult } from "../../client/src/mcp";
 import { buildUserFrame, sendPeerFrame } from "@qwen-code/sdk/peer";
 import { grokInterject, grokLeaderTarget } from "./grok-leader";
-import { QwenLive, sessionFileOf } from "./qwen-live";
-import type { ReceiptEvent } from "../../protocol/src/types";
+import { QwenLive } from "./qwen-live";
+import { GrokLive } from "./grok-live";
+import type { TranscriptLive } from "./transcript-live";
+import type { ActivityEvent, ReceiptEvent } from "../../protocol/src/types";
 import { hubEnv } from "../../protocol/src/home";
 import { envBusUrl, realFolder } from "../../client/src/runtime";
 import { BusTool, deliveryText, isScratchFolder, TOOL_NAME, toolDescription, toolInputSchema, type MessageBusToolParams } from "../../client/src/tool";
@@ -77,14 +79,17 @@ class SharedBridge {
   private readonly sessions = new Set<BridgeSession>();
   private readonly tool: BusTool;
   private readonly inboxHook: boolean;
-  /** Live for Qwen Code: its session's transcript while someone watches (qwen-live.ts). */
-  private readonly live?: QwenLive;
+  /** Live: the session's own transcript while someone watches (qwen-live.ts, grok-live.ts). */
+  private readonly live?: TranscriptLive;
   readonly connection: BusConnection;
 
   constructor(url: string, private readonly harness: string, folder: string) {
     this.inboxHook = harness === "qwen";
+    const send = (events: ActivityEvent[], replay: boolean): void => this.connection.sendActivity(events, replay);
     // This bridge's Qwen process is its parent, run in this folder: the session the Inbox hook records for it is shown.
-    if (harness === "qwen") this.live = new QwenLive((events, replay) => this.connection.sendActivity(events, replay), process.ppid, process.cwd());
+    if (harness === "qwen") this.live = new QwenLive(send, process.ppid, process.cwd());
+    // Grok starts a bridge per session and names it in GROK_SESSION_ID.
+    if (harness === "grok") this.live = new GrokLive(send, process.env.GROK_SESSION_ID);
     this.connection = new BusConnection({
       url,
       host: os.hostname(),
@@ -197,7 +202,9 @@ class SharedBridge {
  */
 function shareWithPrimary(socket: net.Socket, lines: Interface, serve: (sink: (line: string) => void) => void): Promise<void> {
   return new Promise((resolve) => {
-    const stdinClosed = (): void => socket.end();
+    const stdinClosed = (): void => {
+      socket.end();
+    };
     socket.once("close", () => {
       lines.off("close", stdinClosed);
       resolve();
@@ -247,7 +254,7 @@ export async function main(): Promise<void> {
   process.on("SIGTERM", quit);
 
   while (stdinOpen) {
-    const election = await electBridge({ url, harness, folder, ppid: process.ppid });
+    const election = await electBridge({ url, harness, folder, ppid: process.ppid, session: harness === "grok" ? process.env.GROK_SESSION_ID : undefined });
     if (election.role === "secondary") {
       process.stderr.write(`[agent-hub] ${harness}: another bridge of this window holds the Hub session; sharing it\n`);
       await shareWithPrimary(election.socket, lines, serve);
