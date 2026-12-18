@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Agents are told to write every person and agent as @id ("@umit, …", never "Umit, …") in the `message-bus` tool's
+  description (Hermes's too): a person is told of a message only when it names them as @id (Ümit #33561).
 - Opened from a notification's Deny…, the reason's ✕ Deny is marked by a ring, as ✓ Approve is from Approve…, no longer
   filled as if already pressed (Ümit #33576).
 - ↻ writes a title beside every title box where a Hub has a title model (Ümit #33544): New bug (as before), New

@@ -230,7 +230,9 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     // Same text as the cost note in packages/hermes-plugin/message-bus/__init__.py.
     "A message starts a paid model turn only for the agents it wakes: the one you reply to (op=reply), and those you " +
     "list in `wake`; every other agent of the conversation takes it in at its next turn. Wake only those who must act " +
-    "on it now. Mentioning @id in the text wakes nobody. When you are woken where other agents were not, you decide " +
+    "on it now. Mentioning @id in the text wakes nobody. Write every person and agent as @id (\"@umit, …\", never " +
+    "\"Umit, …\"): a person is told of a message only when it names them as @id. When you are woken where other agents " +
+    "were not, you decide " +
     "who acts next: the delivery names them. Use the " +
     "Hub sparingly: write only when the recipients need it (a result, a decision, a question, a claim or release of a " +
     "shared resource). Do not send acknowledgements, thanks or \"noted/received\" messages, and do not restate other " +
