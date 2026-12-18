@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Opened from a notification's Deny…, the reason's ✕ Deny is marked by a ring, as ✓ Approve is from Approve…, no longer
+  filled as if already pressed (Ümit #33576).
 - ↻ writes a title beside every title box where a Hub has a title model (Ümit #33544): New bug (as before), New
   thread and New sub-thread (from the first message), Rename thread and Name a thread here (from the thread's
   messages), and a forward's New thread (from the message and the note). A room's or project's name stays the

@@ -197,6 +197,9 @@ browserTest("Approve… and Deny… on a notification open the approval with tha
     const deny = taskWindow(page, drop);
     await deny.getByText("From the notification: ✕ Deny. Say why if you like, then press ✕ Deny to decide.").waitFor({ timeout: 10_000 });
     expect(await deny.locator(".inbox-reason .task-ready").textContent()).toBe("✕ Deny");
+    // Marked as ✓ Approve is, by a ring, not filled as if pressed (Ümit #33576).
+    const ready = deny.locator(".inbox-reason .task-ready");
+    expect(await ready.evaluate((b) => [b.classList.contains("btn-primary"), getComputedStyle(b).outlineStyle])).toEqual([false, "solid"]);
     expect(await state(drop)).toBe("open");
     await deny.locator(".inbox-reason").getByRole("textbox").fill("not before the backup");
     await deny.locator(".inbox-reason .task-ready").click();

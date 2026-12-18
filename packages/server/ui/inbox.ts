@@ -180,8 +180,11 @@ export async function openTask(seq: number, tap: TaskTap = {}): Promise<void> {
     // One Deny to press: the reason's own; the card's comes back if the reason is cancelled.
     deny.click();
     deny.hidden = true;
-    list.querySelector(".inbox-reason .btn-primary")?.classList.add("task-ready");
-    list.querySelector(".inbox-reason .btn:not(.btn-primary)")?.addEventListener("click", () => (deny.hidden = false));
+    // Ready, not pressed: the ring alone, as ✓ Approve has (Ümit #33576: the filled one looked pressed already).
+    const go = list.querySelector<HTMLButtonElement>(".inbox-reason .btn-primary");
+    const cancel = [...list.querySelectorAll<HTMLButtonElement>(".inbox-reason .btn")].find((b) => b.textContent === "Cancel");
+    go?.classList.replace("btn-primary", "task-ready");
+    cancel?.addEventListener("click", () => (deny.hidden = false));
     chosen.textContent = "From the notification: ✕ Deny. Say why if you like, then press ✕ Deny to decide.";
     chosen.hidden = false;
   }
