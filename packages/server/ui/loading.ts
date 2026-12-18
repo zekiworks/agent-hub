@@ -14,7 +14,7 @@ import { navigate } from "./routing";
 import { sharedFilesChanged, sharedFilesLoaded } from "./files";
 import { publishedChanged } from "./published";
 import { renderSidebar } from "./sidebar";
-import { draftConversation, isCurrent, mergeMessages, PAGE_SIZE, state } from "./state";
+import { draftConversation, isCurrent, type MessageCache, mergeMessages, PAGE_SIZE, state } from "./state";
 import { shownMessage } from "./text";
 import { noteThreads, threadsOn } from "./threads";
 import { isForMe, isUrgent, markRead, viewingNow } from "./unread";
@@ -136,27 +136,43 @@ export function loadMessages(conversationId: string, refresh = false, tries = RE
 /** The load of each room under way (loadMessages). */
 const inFlight = new Map<string, Promise<void>>();
 
-/** Messages moved out of a room while its load is under way (movedDuringLoad), by room. */
-const goneDuring = new Map<string, Set<number>>();
+/** Each room's fetches of messages under way → for each, the messages moved out of the room since it began. */
+const watching = new Map<string, Set<Set<number>>>();
+
+/** Records the messages moved out of room `id` while a fetch of it is under way; `stop` once it is merged. */
+function watchMoves(id: string): { gone: Set<number>; stop: () => void } {
+  const gone = new Set<number>();
+  let fetches = watching.get(id);
+  if (!fetches) watching.set(id, (fetches = new Set()));
+  fetches.add(gone);
+  return {
+    gone,
+    stop: () => {
+      fetches.delete(gone);
+      if (fetches.size === 0 && watching.get(id) === fetches) watching.delete(id);
+    },
+  };
+}
 
 /**
- * Message `seq` moved out of room `conversationId` (`away`) or into it, as a live frame said. A page that load fetches
- * before the move must not bring it back once the frame took it out (Codex #33931).
+ * Message `seq` moved out of room `conversationId` (`away`) or into it, as a live frame said. A page fetched before the
+ * move must not bring it back once the frame took it out (Codex #33931, #33934).
  */
 export function movedDuringLoad(conversationId: string, seq: number, away: boolean): void {
-  const gone = goneDuring.get(conversationId);
-  if (away) gone?.add(seq);
-  else gone?.delete(seq);
+  for (const gone of watching.get(conversationId) ?? []) {
+    if (away) gone.add(seq);
+    else gone.delete(seq);
+  }
 }
+
+const without = (gone: Set<number>, list: Message[]) => (gone.size === 0 ? list : list.filter((m) => !gone.has(m.seq)));
 
 async function loadOnce(conversationId: string, refresh: boolean, tries: number): Promise<void> {
   // This load's own list of live frames: a reconnect drops it (resync), and a load that ends after that is ignored.
   const pending: Message[] = [];
   state.loading.set(conversationId, pending);
   const mine = () => state.loading.get(conversationId) === pending;
-  const gone = new Set<number>();
-  goneDuring.set(conversationId, gone);
-  const here = (list: Message[]) => (gone.size === 0 ? list : list.filter((m) => !gone.has(m.seq)));
+  const { gone, stop } = watchMoves(conversationId);
   const folded = threadsOn();
   // Back to the oldest message the list holds: nothing of it stays unchecked (a missed message, an edit, a deletion,
   // a thread moved away). Taken now: live messages that come meanwhile are newer.
@@ -180,7 +196,7 @@ async function loadOnce(conversationId: string, refresh: boolean, tries: number)
     // keeps nothing else of the list: the pages fetched are the room now. Opened threads load afresh.
     const kept = !cache || cache.folded !== folded ? [] : refresh ? cache.messages.filter((m) => !before.has(m)) : cache.messages;
     state.caches.set(conversationId, {
-      messages: mergeMessages(here(fetched), [...here(pending), ...kept]),
+      messages: mergeMessages(without(gone, fetched), [...without(gone, pending), ...kept]),
       hasEarlier: page.earlier,
       folded,
       ...(page.cursor === undefined ? {} : { before: page.cursor }),
@@ -211,7 +227,7 @@ async function loadOnce(conversationId: string, refresh: boolean, tries: number)
     }
   } finally {
     if (mine()) state.loading.delete(conversationId);
-    if (goneDuring.get(conversationId) === gone) goneDuring.delete(conversationId);
+    stop();
   }
 }
 
@@ -222,10 +238,14 @@ export async function loadEarlier(): Promise<void> {
   const cursor = earlierCursor(id);
   if (!cache || cursor === undefined) return;
   dom.loadEarlierBtn.disabled = true;
+  const at = state.reconnects;
+  const { gone, stop } = watchMoves(id);
   try {
-    const page = await fetchPage(id, cursor);
+    const page = await fetchPage(id, cursor, AbortSignal.timeout(LOAD_TIMEOUT_MS));
+    // A page from before a reconnect, or for a list loaded afresh since, is out of date (Codex #33934).
+    if (state.reconnects !== at || state.caches.get(id) !== cache) return;
     const previousHeight = dom.messageScroll.scrollHeight;
-    cache.messages = mergeMessages(page.messages, cache.messages);
+    cache.messages = mergeMessages(without(gone, page.messages), cache.messages);
     cache.hasEarlier = page.earlier;
     cache.before = page.cursor;
     if (isCurrent(id)) {
@@ -235,6 +255,7 @@ export async function loadEarlier(): Promise<void> {
   } catch (err) {
     showError(`Could not load earlier messages: ${errorText(err)}`);
   } finally {
+    stop();
     dom.loadEarlierBtn.disabled = false;
   }
 }
@@ -249,13 +270,16 @@ export async function loadEarlierUntil(id: string, seq: number): Promise<void> {
   const cache = state.caches.get(id);
   if (!cache) return;
   dom.loadEarlierBtn.disabled = true;
+  const at = state.reconnects;
+  const { gone, stop } = watchMoves(id);
   let fetched = false;
   try {
     for (;;) {
       const cursor = earlierCursor(id);
       if (cursor === undefined || cursor <= seq || cache.messages.some((m) => m.seq === seq) || !isCurrent(id)) break;
-      const page = await fetchPage(id, cursor);
-      cache.messages = mergeMessages(page.messages, cache.messages);
+      const page = await fetchPage(id, cursor, AbortSignal.timeout(LOAD_TIMEOUT_MS));
+      if (state.reconnects !== at || state.caches.get(id) !== cache) break;
+      cache.messages = mergeMessages(without(gone, page.messages), cache.messages);
       cache.hasEarlier = page.earlier;
       cache.before = page.cursor;
       fetched = true;
@@ -264,6 +288,7 @@ export async function loadEarlierUntil(id: string, seq: number): Promise<void> {
   } catch (err) {
     showError(`Could not load earlier messages: ${errorText(err)}`);
   } finally {
+    stop();
     dom.loadEarlierBtn.disabled = false;
     if (fetched && isCurrent(id)) renderMessages();
   }
@@ -279,32 +304,42 @@ export function loadThreadStart(id: string, seq: number): void {
 }
 
 /**
- * The whole reply chain of message `seq` (its thread and sub-threads), once at a time: a thread opened in a room that
- * loaded only its first message (Can #29928). Then the room is drawn again. A chain that cannot be loaded counts as
- * loaded, so the room falls back to its own view instead of asking again.
+ * The whole reply chain of message `seq` (its thread and sub-threads), once at a time for a list: a thread opened in a
+ * room that loaded only its first message (Can #29928). Then the room is drawn again. A chain that cannot be loaded
+ * counts as loaded, so the room falls back to its own view instead of asking again.
  */
-const chainLoads = new Map<string, Promise<void>>();
+const chainLoads = new Map<string, { load: Promise<void>; at: number; asked: MessageCache | undefined }>();
 export function loadChain(id: string, seq: number): Promise<void> {
   const key = `${id}:${seq}`;
+  // Merged only into the list it was asked for, with nothing moved away meanwhile (Codex #33934); a list loaded afresh
+  // since, or after a reconnect, asks again instead of waiting on a request that may never answer (Codex #33937).
+  const asked = state.caches.get(id);
+  const at = state.reconnects;
   const running = chainLoads.get(key);
-  if (running) return running;
-  const load = api<MessagesResponse>(`/api/conversations/${encodeURIComponent(id)}/threads/${seq}/messages`)
+  if (running && running.at === at && running.asked === asked) return running.load;
+  const { gone, stop } = watchMoves(id);
+  const current = () => (state.reconnects === at && state.caches.get(id) === asked ? asked : undefined);
+  const url = `/api/conversations/${encodeURIComponent(id)}/threads/${seq}/messages`;
+  const load: Promise<void> = api<MessagesResponse>(url, { signal: AbortSignal.timeout(LOAD_TIMEOUT_MS) })
     .then((res) => {
-      const cache = state.caches.get(id);
+      const cache = current();
       if (!cache) return;
-      cache.messages = mergeMessages(cache.messages, res.messages);
+      cache.messages = mergeMessages(cache.messages, without(gone, res.messages));
       (cache.chains ??= new Set()).add(res.messages[0]?.seq ?? seq);
     })
     .catch((err: unknown) => {
-      const cache = state.caches.get(id);
-      if (cache) (cache.chains ??= new Set()).add(seq);
+      const cache = current();
+      if (!cache) return;
+      (cache.chains ??= new Set()).add(seq);
       showError(`Could not load the thread: ${errorText(err)}`);
     })
     .finally(() => {
+      stop();
+      if (chainLoads.get(key)?.load !== load) return;
       chainLoads.delete(key);
       if (isCurrent(id)) renderMessages();
     });
-  chainLoads.set(key, load);
+  chainLoads.set(key, { load, at, asked });
   return load;
 }
 

@@ -20,7 +20,7 @@ export const PAGE_SIZE = 100;
  */
 export type View = { kind: "conversation"; id: string } | { kind: "draft"; to: string[]; project?: string };
 
-interface MessageCache {
+export interface MessageCache {
   messages: Message[];
   /** More messages exist before the first loaded one (with threads on: more of what the room shows). */
   hasEarlier: boolean;
@@ -73,6 +73,8 @@ export const state = {
    * its list again when it is opened, and drops this then.
    */
   stale: new Set<string>(),
+  /** Reconnects so far: a page fetched before one is out of date (the moves while the connection was down were missed). */
+  reconnects: 0,
   /** Conversations whose first page is being fetched → live messages received meanwhile. */
   loading: new Map<string, Message[]>(),
   unread: new Map<string, number>(),

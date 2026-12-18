@@ -376,7 +376,8 @@ function handleFrame(frame: ViewerServerFrame): void {
  */
 async function resync(): Promise<void> {
   const after = knownUntil();
-  // Marked at once, before anything is awaited (Codex #33921).
+  // Marked at once, before anything is awaited (Codex #33921); pages still on their way are out of date (Codex #33934).
+  state.reconnects++;
   for (const id of state.caches.keys()) state.stale.add(id);
   // A load started before the reconnect may never finish (a phone's request across a Hub restart, Ümit #21572):
   // forget it, so the open room loads afresh now instead of waiting on it.

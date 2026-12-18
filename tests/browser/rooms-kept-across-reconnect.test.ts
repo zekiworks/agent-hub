@@ -306,3 +306,163 @@ browserTest("a thread moved away while the room's refresh is under way does not 
     await racing.stop();
   }
 }, 60_000);
+
+/**
+ * A Hub whose @all holds a thread of @uma's (two replies of @maya's) and `filler` messages after it, and a group of
+ * @uma, @maya and @dana that @carol cannot read, for a thread to move to.
+ */
+async function threadHub(filler: number, threads = false) {
+  const own = startHub({ humans: ["carol", "uma", "maya", "dana"] });
+  const as = (from: string, body: Record<string, unknown>) => post(own, "/api/messages", from, { wake: [], ...body, from });
+  if (threads) await post(own, "/api/settings", "carol", { from: "carol", key: "threads", value: true });
+  const root = (await as("uma", { conversationId: "all", text: "Thread: warehouse lease" })).message.seq;
+  await as("maya", { replyToSeq: root, text: "Reply one: the lease ends in May" });
+  await as("maya", { replyToSeq: root, text: "Reply two: renewal costs more" });
+  for (let i = 1; i <= filler; i++) await as("carol", { conversationId: "all", text: `Filler ${i}` });
+  const group = (await as("uma", { to: "@{maya,dana}", text: "Just us three" })).conversation.id;
+  const move = () => post(own, `/api/messages/${root}/move-thread`, "uma", { from: "uma", toConversationId: group });
+  return { own, root, move };
+}
+
+/** Holds the responses to requests matching `url` once fetched from the Hub; `release` lets them through. */
+async function holdFetched(page: Page, url: string | RegExp) {
+  let fetched = false;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(url, async (route) => {
+    const response = await route.fetch();
+    fetched = true;
+    await held;
+    await route.fulfill({ response }).catch(() => undefined);
+  });
+  return {
+    release,
+    fetched: async () => {
+      for (let i = 0; i < 100 && !fetched; i++) await Bun.sleep(100);
+      return fetched;
+    },
+  };
+}
+
+const threadGone = async (page: Page) => {
+  const shown = page.locator("#message-scroll");
+  return {
+    root: await shown.getByText("Thread: warehouse lease").count(),
+    replies: await shown.getByText(/^Reply (one|two):/).count(),
+  };
+};
+
+browserTest("a thread moved away while an earlier page of its room is on its way does not come back with that page", async () => {
+  const { own, move } = await threadHub(105);
+  try {
+    const { page, context, errors } = await openSite(own, { phone: true, hash: "#/c/all" });
+    try {
+      const shown = page.locator("#message-scroll");
+      await shown.getByText("Filler 105", { exact: true }).waitFor({ timeout: 10_000 });
+      const earlier = await holdFetched(page, /\/api\/conversations\/all\/messages\?.*before/);
+      await page.locator("#load-earlier-btn").click();
+      expect(await earlier.fetched()).toBe(true);
+      await move();
+      await Bun.sleep(1_000);
+      earlier.release();
+      await shown.getByText("Filler 1", { exact: true }).waitFor({ state: "attached", timeout: 10_000 });
+      await Bun.sleep(300);
+      expect(await threadGone(page)).toEqual({ root: 0, replies: 0 });
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  } finally {
+    await own.stop();
+  }
+}, 60_000);
+
+browserTest("a thread moved away while its reply chain is on its way does not come back with the chain", async () => {
+  const { own, root, move } = await threadHub(3, true);
+  try {
+    const { page, context, errors } = await openSite(own, { phone: true, hash: "#/c/all" });
+    try {
+      const shown = page.locator("#message-scroll");
+      await shown.getByText("Thread: warehouse lease").waitFor({ timeout: 10_000 });
+      const chain = await holdFetched(page, `**/api/conversations/all/threads/${root}/messages**`);
+      await page.evaluate((seq) => (location.hash = `#/c/all/t/${seq}`), root);
+      expect(await chain.fetched()).toBe(true);
+      await move();
+      await Bun.sleep(1_000);
+      chain.release();
+      await Bun.sleep(1_000);
+      expect(await threadGone(page)).toEqual({ root: 0, replies: 0 });
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  } finally {
+    await own.stop();
+  }
+}, 60_000);
+
+browserTest("a reply chain fetched before a reconnect, its thread moved away while the connection was down, is not merged", async () => {
+  const { own, root, move } = await threadHub(3, true);
+  try {
+    const { page, context, errors } = await openSite(own, { phone: true, hash: "#/c/all" });
+    try {
+      const link = await relay(context, page);
+      const shown = page.locator("#message-scroll");
+      await shown.getByText("Thread: warehouse lease").waitFor({ timeout: 10_000 });
+      const chain = await holdFetched(page, `**/api/conversations/all/threads/${root}/messages**`);
+      await page.evaluate((seq) => (location.hash = `#/c/all/t/${seq}`), root);
+      expect(await chain.fetched()).toBe(true);
+      // The move's frames are lost with the connection.
+      link.cut();
+      await move();
+      await link.restore();
+      await Bun.sleep(1_000);
+      chain.release();
+      await Bun.sleep(1_500);
+      expect(await threadGone(page)).toEqual({ root: 0, replies: 0 });
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  } finally {
+    await own.stop();
+  }
+}, 60_000);
+
+browserTest("a reply chain asked for before a reconnect that never answers does not stop the thread loading after it", async () => {
+  const { own, root } = await threadHub(3, true);
+  try {
+    const { page, context, errors } = await openSite(own, { phone: true, hash: "#/c/all" });
+    try {
+      const link = await relay(context, page);
+      const shown = page.locator("#message-scroll");
+      await shown.getByText("Thread: warehouse lease").waitFor({ timeout: 10_000 });
+      // Only the first request for the chain hangs (a phone's request lost with its connection); later ones answer.
+      let asked = 0;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route(`**/api/conversations/all/threads/${root}/messages**`, async (route) => {
+        if (++asked > 1) return route.continue().catch(() => undefined);
+        const response = await route.fetch();
+        await held;
+        await route.fulfill({ response }).catch(() => undefined);
+      });
+      await page.evaluate((seq) => (location.hash = `#/c/all/t/${seq}`), root);
+      for (let i = 0; i < 100 && asked === 0; i++) await Bun.sleep(100);
+      link.cut();
+      await post(own, "/api/messages", "maya", { from: "maya", wake: [], replyToSeq: root, text: "Reply three: signed today" });
+      await link.restore();
+      // The thread loads again on the new connection, the old request still hanging.
+      await shown.getByText("Reply three: signed today").waitFor({ timeout: 10_000 });
+      expect(await shown.getByText("Reply one: the lease ends in May").count()).toBe(1);
+      release();
+      await Bun.sleep(500);
+      expect(await shown.getByText("Reply three: signed today").count()).toBe(1);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  } finally {
+    await own.stop();
+  }
+}, 60_000);
