@@ -62,6 +62,9 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
     loadNearView(audio, url);
     audio.title = file.name;
     li.append(audio);
+    // A voice message alone keeps only its player (and ⋯ beside it on a phone); recordings sent as files get their row.
+    const voiceMessage = message !== undefined && message.files.length === 1 && !message.text.trim();
+    if (!voiceMessage) li.append(audioRow(file, url));
     return li;
   }
   const row = h("span", "file-row");
@@ -127,6 +130,26 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
   }
   li.append(row);
   return li;
+}
+
+/**
+ * Under a player, the recording as a file (Ümit #33543): its name to download it (or drag it out), its size, and on a
+ * phone Share, whose sheet saves or sends it; a web page cannot put a sound on the clipboard.
+ */
+function audioRow(file: FileRef, url: string): HTMLElement {
+  const row = h("span", "file-row audio-row");
+  const link = h("a", "file-link");
+  link.href = url;
+  link.download = file.name;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.title = `Download ${file.name}\nsha256 ${file.sha256}`;
+  link.append(h("span", "file-icon", "⬇"), h("span", "file-name", file.name));
+  dragOut(link, file);
+  row.append(link, h("span", "file-size", formatBytes(file.size)));
+  const share = shareFileButton(file, url, "row");
+  if (share) row.append(share);
+  return row;
 }
 
 /**

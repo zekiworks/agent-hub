@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A message with several recordings and a picture fits a phone again: each recording has its own player on its own
+  line, with its name (to download) and size under it, and on a phone Share, which saves or sends the file (a web page
+  cannot put a sound on the clipboard). Nine recordings had been squeezed into one line, pushing the message wider
+  than the screen (Ümit #33543). A voice message alone keeps only its player and ⋯.
 - Android: Approve… or Deny… on an approval's notification while no Agent Hub window is open opened nothing, because
   Android does not let the browser open a window for a notification's button. Now the approval comes back as a
   notification, "Tap to open approval #12 with ✓ Approve ready.", whose tap opens it; opening it takes that one away.
