@@ -71,7 +71,6 @@ browserTest("a person files a bug from the Bugs tab, comments on it and closes i
     expect(await page.getByLabel("Room or project", { exact: true }).inputValue()).toBe(web);
     expect(await page.getByLabel("Assignee", { exact: true }).inputValue()).toBe("alpha");
     await page.getByLabel("Description", { exact: true }).fill("Login fails on Safari\n\nOpen /login in Safari 18 and press Enter.");
-    await page.getByText("More", { exact: true }).click();
     await page.getByLabel("Priority", { exact: true }).selectOption("P1");
     await page.getByRole("button", { name: "Create" }).click();
 
@@ -326,7 +325,6 @@ browserTest("the form sets a place up as the last bug filed there: its assignee,
     // First time in @@memo: its owner, and P2.
     expect(await assignee.inputValue()).toBe(alpha.id);
     await assignee.selectOption("");
-    await page.getByText("More", { exact: true }).click();
     await priority.selectOption("P1");
     await page.getByLabel("Title", { exact: true }).fill("Remembered setup");
     await page.getByRole("button", { name: "Create" }).click();
@@ -441,8 +439,12 @@ browserTest("the bug form: @ list of members, priorities that say what they mean
     const assignee = page.getByLabel("Assignee", { exact: true });
     expect(await assignee.locator("option").allTextContents()).toEqual(["Unassigned", "@alpha", "@carol"]);
     await assignee.selectOption("carol");
-    await form.getByText("More").click();
     expect(await page.getByLabel("Priority", { exact: true }).locator("option").allTextContents()).toEqual(["P0 · Urgent", "P1 · High", "P2 · Normal", "P3 · Low"]);
+    // Priority on Assignee's line, nothing folded under "More", and no instructions for one bug (Can #33331).
+    const top = async (label: string) => (await page.getByLabel(label, { exact: true }).boundingBox())!.y;
+    expect(await top("Priority")).toBe(await top("Assignee"));
+    expect(await form.locator("details").count()).toBe(0);
+    expect(await form.getByLabel("Instructions for agents", { exact: true }).count()).toBe(0);
     // A mic in the title and in the description (Ümit #32186).
     expect(await form.locator(".dictate-wrap:has(.bug-title-input) .dictate-btn").count()).toBe(1);
     expect(await form.locator(".dictate-wrap:has(textarea[aria-label='Description']) .dictate-btn").count()).toBe(1);

@@ -866,7 +866,6 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   const assignee = h("select", "bug-select") as HTMLSelectElement;
   const text = h("textarea", "bug-edit") as HTMLTextAreaElement;
   text.rows = 6;
-  const more = h("details", "bug-more");
   // The title (Can #32051): a model writes it from the description, with ↻ or on Create when it is empty; the person
   // may type or dictate one instead (Ümit #32186: the closed box read as broken). Two lines, as a title can run long.
   // Agents filing through the `task` tool still get the first line.
@@ -888,10 +887,9 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   const titleRow = h("div", "bug-title-row");
   titleRow.append(dictated(title), generate);
   const priority = select("Priority", priorityOptions(), "P2", () => {});
-  const instructions = h("textarea", "bug-edit") as HTMLTextAreaElement;
-  instructions.rows = 3;
-  instructions.maxLength = 1000;
-  more.append(h("summary", undefined, "More"), labelled("Priority", priority), labelled("Instructions for agents", instructions, instructions, "only for this bug, beside every bug's in Settings"));
+  // Priority beside Assignee, no "More" (Can #33331): instructions for this one bug belong in its description.
+  const setupRow = h("div", "bug-pair");
+  setupRow.append(labelled("Assignee", assignee), labelled("Priority", priority));
   const note = h("p", "bug-note");
   const create = h("button", "bug-new", "Create");
   create.type = "submit";
@@ -960,7 +958,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   title.addEventListener("input", () => (title.dataset.generated = ""));
   const titleField = labelled("Title", titleRow, title, hasModel ? "a few words, or ↻ to write them from the description" : "a few words on what goes wrong");
   titleField.append(titleNote);
-  form.append(labelled("Room or project", whereField, whereBox), labelled("Assignee", assignee), titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, more, row, note);
+  form.append(labelled("Room or project", whereField, whereBox), setupRow, titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, row, note);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const where = target();
@@ -991,7 +989,6 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
           title: titleText,
           ...(title.dataset.generated && title.dataset.generated === title.value ? { titleBy: "model" } : {}),
         },
-        ...(instructions.value.trim() ? { instructions: instructions.value.trim() } : {}),
       });
       // Where it went and how it was set up, that place's setup moved to the newest (the Hub keeps the newest 200).
       // Kept here at once too: the next form may open before the Hub's word on it arrives.

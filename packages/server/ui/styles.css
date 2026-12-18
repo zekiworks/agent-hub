@@ -8049,6 +8049,12 @@ mark.msg-highlight {
   display: grid;
   gap: 4px;
 }
+/* Assignee and Priority on one line (Can #33331). */
+.bug-form .bug-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+}
 /* Room or project: the filter box over its list (Can #33011). */
 .bug-form .bug-place {
   display: grid;
