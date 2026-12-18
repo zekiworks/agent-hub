@@ -72,19 +72,46 @@ export function tapStillActive(): boolean | undefined {
 }
 
 /**
+ * Whether the reload button below helped was never answered (#31833); Ümit's iPhone kept refusing (#32440, #33171).
+ * The page now tells by itself: the button leaves a mark in this tab that the next page reads once at its start.
+ */
+const RELOADED_FOR_MIC_KEY = "agent-bus.reloadedForMicrophone";
+const pageStart = Date.now();
+/** When the reload button started this page (its click), else undefined; cleared once the outcome is reported. */
+let reloadedForMic: number | undefined = Number(sessionStorage.getItem(RELOADED_FOR_MIC_KEY)) || undefined;
+sessionStorage.removeItem(RELOADED_FOR_MIC_KEY);
+/** Microphone openings in this page so far. */
+const micTries = { worked: 0, refused: 0 };
+
+/** A microphone opened: counted; the first one in a page the reload button started says the reload helped. */
+function microphoneOpened(): void {
+  micTries.worked += 1;
+  if (reloadedForMic === undefined) return;
+  const after = Math.round((Date.now() - reloadedForMic) / 1000);
+  reloadedForMic = undefined;
+  reportVoice(`the microphone opened after the "Reload Agent Hub now" button (${after} s after the reload); refused before in this page: ${micTries.refused}.`);
+}
+
+/**
  * A refused microphone is reported with what the page knew, since its cause is not known yet (Ümit #23553, #23558: the
  * iPhone refused with the keyboard down too; Codex #23561): the error, whether the keyboard wait ran, whether the tap
- * still counted when the microphone was asked for, and the browser's permission state if it tells.
+ * still counted when the microphone was asked for, the browser's permission state if it tells, how long the page had
+ * been open, how its earlier tries went, and whether the reload button started it (then the reload did not help).
  */
 export function reportRefusal(err: unknown, where: string, waited: boolean, active: boolean | undefined): void {
   const name = err instanceof DOMException ? err.name : "";
   if (name !== "NotAllowedError" && name !== "SecurityError") return;
   const standalone = homeScreenApp();
+  const history =
+    `page open ${Math.round((Date.now() - pageStart) / 1000)} s; earlier in this page: opened ${micTries.worked}, refused ${micTries.refused}; ` +
+    `page started by the reload button ${reloadedForMic === undefined ? "no" : `yes, ${Math.round((Date.now() - reloadedForMic) / 1000)} s ago (the reload did not help)`}`;
+  micTries.refused += 1;
+  reloadedForMic = undefined;
   void microphonePermission()
     .then((state) =>
       reportVoice(
         `microphone refused in ${where}: ${name} (${err instanceof Error ? err.message : ""}); keyboard wait ran ${waited}; ` +
-          `tap still active at the request ${active ?? "unknown"}; permission ${state}; Home Screen app ${standalone}.`
+          `tap still active at the request ${active ?? "unknown"}; permission ${state}; Home Screen app ${standalone}; ${history}.`
       )
     );
 }
@@ -107,6 +134,7 @@ export function offerReload(err: unknown, into: HTMLElement): void {
       const lost = unsavedWork();
       if (lost.length > 0 && !confirm(`Reloading Agent Hub drops ${lost.join(" and ")}. Reload anyway? (Cancel to copy it first.)`)) return;
       markPageClosed();
+      sessionStorage.setItem(RELOADED_FOR_MIC_KEY, String(Date.now()));
       location.reload();
     });
     into.append(" ", button);
@@ -226,6 +254,7 @@ if (navigator.mediaDevices?.getUserMedia) {
   navigator.mediaDevices.getUserMedia = async (constraints?: MediaStreamConstraints): Promise<MediaStream> => {
     const stream = await getUserMedia(constraints);
     opened.add(stream);
+    microphoneOpened();
     return stream;
   };
 }

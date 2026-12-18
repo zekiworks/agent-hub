@@ -1,0 +1,105 @@
+// An iPhone Home Screen app that refuses the microphone without asking offers "Reload Agent Hub now and tap 🎤 again".
+// Whether that reload helps was never known (#31833): the page now reports it by itself. A refusal in a page the
+// button started says the reload did not help; the first microphone that opens there says it did, once.
+import { afterAll, beforeAll, expect } from "bun:test";
+import type { Page } from "playwright-core";
+import { browser, browserTest, closeBrowser } from "../support/browser";
+import { startHub, type TestHub } from "../support/hub";
+
+const IPHONE_UA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1";
+
+let hub: TestHub;
+beforeAll(async () => {
+  hub = startHub({ humans: ["maya"] });
+  for (const asset of ["/", "/app.js", "/styles.css"]) await (await fetch(`${hub.url}${asset}`)).arrayBuffer();
+});
+afterAll(async () => {
+  await closeBrowser();
+  await hub.stop();
+});
+
+async function press(page: Page, name: RegExp): Promise<void> {
+  const button = page.getByRole("button", { name }).filter({ visible: true }).first();
+  await button.waitFor({ state: "visible", timeout: 10_000 });
+  const box = (await button.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(80);
+  await page.mouse.up();
+}
+
+browserTest("the page reports whether the microphone reload button helped_case33171", async () => {
+  const context = await (await browser()).newContext({ viewport: { width: 390, height: 750 }, userAgent: IPHONE_UA, isMobile: true, hasTouch: true });
+  try {
+    await context.addInitScript((session) => {
+      localStorage.setItem("agent-bus.session", session);
+      localStorage.setItem("agent-bus.profile", "maya");
+      Object.defineProperty(navigator, "vendor", { get: () => "Apple Computer, Inc." });
+      Object.defineProperty(navigator, "maxTouchPoints", { get: () => 5 });
+      Object.defineProperty(navigator, "standalone", { get: () => true });
+      // iOS's case: the permission still says "prompt", yet the microphone is refused without a question, until the
+      // test lets it open (a sessionStorage switch, which survives the reload as the page's own mark does).
+      Object.defineProperty(navigator, "permissions", { value: { query: async () => ({ state: "prompt" }) }, configurable: true });
+      const md = {
+        enumerateDevices: async () => [] as MediaDeviceInfo[],
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        getUserMedia: async () => {
+          if (sessionStorage.getItem("test.micOpens") !== "1") throw new DOMException("The request is not allowed", "NotAllowedError");
+          const ctx = new AudioContext();
+          const osc = ctx.createOscillator();
+          const dest = ctx.createMediaStreamDestination();
+          osc.connect(dest);
+          osc.start();
+          return dest.stream;
+        },
+      };
+      Object.defineProperty(navigator, "mediaDevices", { value: md, configurable: true });
+    }, hub.session("maya") ?? "");
+    const reports: string[] = [];
+    await context.route((url) => url.pathname === "/api/bug-reports", async (route) => {
+      reports.push(String((route.request().postDataJSON() as { text: string }).text));
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ sent: true }) });
+    });
+    const voiceReports = () => reports.filter((r) => r.startsWith("Voice:"));
+    const reportCount = async (n: number) => {
+      const end = Date.now() + 5_000;
+      while (voiceReports().length < n && Date.now() < end) await Bun.sleep(50);
+      return voiceReports().length;
+    };
+    const page = await context.newPage();
+    await page.goto(`${hub.url}/#/c/all`);
+    const reload = page.getByRole("button", { name: "Reload Agent Hub now and tap 🎤 again" });
+
+    // Refused in a page opened normally.
+    await press(page, /^Voice message$/);
+    expect(await reportCount(1)).toBe(1);
+    expect(voiceReports()[0]).toContain("microphone refused");
+    expect(voiceReports()[0]).toContain("page started by the reload button no");
+
+    // Reloaded with the button, and refused again: the reload did not help.
+    await reload.click();
+    await page.waitForLoadState("load");
+    await press(page, /^Voice message$/);
+    expect(await reportCount(2)).toBe(2);
+    expect(voiceReports()[1]).toContain("page started by the reload button yes");
+    expect(voiceReports()[1]).toContain("(the reload did not help)");
+
+    // Reloaded with the button, and this time the microphone opens: said once, not for later openings.
+    await page.evaluate(() => sessionStorage.setItem("test.micOpens", "1"));
+    await reload.click();
+    await page.waitForLoadState("load");
+    await press(page, /^Voice message$/);
+    expect(await reportCount(3)).toBe(3);
+    expect(voiceReports()[2]).toContain('the microphone opened after the "Reload Agent Hub now" button');
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(500);
+    await press(page, /^Voice message$/);
+    await page.waitForTimeout(1_000);
+    await page.keyboard.press("Escape");
+    expect(voiceReports()).toHaveLength(3);
+  } finally {
+    await context.close();
+  }
+}, 40_000);
