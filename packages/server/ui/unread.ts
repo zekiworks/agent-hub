@@ -1,5 +1,5 @@
 // Unread counts per conversation (from per-profile read markers), and which unread messages are for me.
-import { isJsonObject, type Conversation, type Message, type MessagesResponse, type ReadMark } from "@agent-bus/protocol";
+import { isJsonObject, taskOf, type Conversation, type Message, type MessagesResponse, type ReadMark } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { renderMessages } from "./render";
 import { renderSidebar } from "./sidebar";
@@ -137,17 +137,22 @@ async function recount(conv: Conversation): Promise<void> {
   }
 }
 
-/** Messages that get the red dot: they mention me, or I am a member of their conversation. */
-export function isForMe(message: Message, conv: Conversation): boolean {
-  if (!state.me || message.from === state.me) return false;
-  return mentionsMe(message.text) || (conv.kind === "group" && conv.members.includes(state.me));
+/** A task or approval assigned to me (Ümit #33337): its @names are taken off its text, so it mentions nobody. */
+function assignedMe(message: Message): boolean {
+  return !!taskOf(message)?.assignees.some((a) => a.id === state.me);
 }
 
-/** Messages that get two red dots and a browser notification: they mention me, or their conversation has exactly two
- * members, me included. */
+/** Messages that get the red dot: they mention me, are assigned to me, or I am a member of their conversation. */
+export function isForMe(message: Message, conv: Conversation): boolean {
+  if (!state.me || message.from === state.me) return false;
+  return mentionsMe(message.text) || assignedMe(message) || (conv.kind === "group" && conv.members.includes(state.me));
+}
+
+/** Messages that get two red dots and a browser notification: they mention me, are assigned to me, or their
+ * conversation has exactly two members, me included. */
 export function isUrgent(message: Message, conv: Conversation): boolean {
   if (!state.me || message.from === state.me) return false;
-  return mentionsMe(message.text) || (conv.kind === "group" && conv.members.length === 2 && conv.members.includes(state.me));
+  return mentionsMe(message.text) || assignedMe(message) || (conv.kind === "group" && conv.members.length === 2 && conv.members.includes(state.me));
 }
 
 /** Bumped by every refresh; a refresh whose fetches finish after a newer one started drops its results. */

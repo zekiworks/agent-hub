@@ -715,10 +715,16 @@ export type ViewerClientFrame =
   | { type: "auth"; session?: string; agentToken?: string; agentKey?: string }
   | { type: "watch"; agentId: string | null; session?: number }
   /**
-   * The page is in front (or not), sent on change and every 30 s while in front: the bus sends no phone notification
-   * to a person who is looking at Agent Hub somewhere (Ümit #14595: the banner came on top of the open app).
+   * The page is in front (or not), sent on change and every 30 s while in front: while it is, the bus waits a moment
+   * before a phone notification, for the page to say it showed the message (Ümit #14595: the banner came on top of the
+   * open app).
    */
-  | { type: "visible"; visible: boolean };
+  | { type: "visible"; visible: boolean }
+  /**
+   * The page, in front, shows message `seq` on screen (Codex #33345, #33381, #33383: only the page knows; another
+   * room, another thread or sub-thread, a window over it, a chain still in the room). Its person gets no push of it.
+   */
+  | { type: "seen"; seq: number };
 
 /** A machine account's agent token as people see it: the hub stores its hash; `id` is the hash's first 12 characters. */
 export interface AgentTokenInfo {

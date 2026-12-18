@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { PostMessageResponse, PushKeyResponse, PushPayload } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
+import { SEEN_WAIT_MS } from "../packages/server/src/push";
 import { getJson, postJson, startBus, viewerSocket } from "./helpers";
 
 interface Pushed {
@@ -138,24 +139,32 @@ test("a muted conversation stays quiet; a device the push service says is gone i
   expect(pushed).toHaveLength(1);
 });
 
-test("no notification while the person has Agent Hub in front; back in the background they come again (Ümit #14595)", async () => {
+test("no notification of a message the page in front shows; one it does not show, or in the background, comes (Ümit #14595)", async () => {
   await subscribe();
   const page = viewerSocket(bus, "carol");
   await new Promise((resolve) => page.addEventListener("open", resolve, { once: true }));
-  const say = async (visible: boolean) => {
-    page.send(JSON.stringify({ type: "visible", visible }));
+  const say = async (frame: Record<string, unknown>) => {
+    page.send(JSON.stringify(frame));
     await Bun.sleep(50);
   };
-  await say(true);
-  await send({ from: "uma", to: "@carol", text: "seen on the open page" });
+  await say({ type: "visible", visible: true });
+  const shown = await send({ from: "uma", to: "@carol", text: "seen on the open page" });
+  await say({ type: "seen", seq: shown.message.seq });
+  await Bun.sleep(SEEN_WAIT_MS + 300);
+  expect(pushed).toHaveLength(0);
+  // In front, but the page does not say it shows it (another room, a window over it; Codex #33381): after the wait.
+  await send({ from: "uma", to: "@carol", text: "elsewhere on the open page" });
   await settle();
   expect(pushed).toHaveLength(0);
-  await say(false);
+  await Bun.sleep(SEEN_WAIT_MS);
+  expect(pushed).toHaveLength(1);
+  // In the background: at once.
+  await say({ type: "visible", visible: false });
   await send({ from: "uma", to: "@carol", text: "the app is in the background" });
   await settle();
-  expect(pushed).toHaveLength(1);
+  expect(pushed).toHaveLength(2);
   page.close();
-});
+}, 15_000);
 
 test("only people subscribe, only to a browser's push service, with a real key", async () => {
   const strict = startBus({ host: "127.0.0.1", port: 0, dataDir: mkdtempSync(path.join(tmpdir(), "mb-push-test-")), humans: ["carol"] });

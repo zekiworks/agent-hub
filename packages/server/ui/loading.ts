@@ -7,6 +7,8 @@ import { showError } from "./composer";
 import { dom, nearBottom, scrollToBottom } from "./dom";
 import { errorText } from "./format";
 import { notify } from "./notify";
+import { onScreen } from "./seen";
+import { sendViewer } from "./socket";
 import { appendMessage, applyEarlyReceipts, renderHeader, renderMessages, showEmpty } from "./render";
 import { navigate } from "./routing";
 import { sharedFilesChanged, sharedFilesLoaded } from "./files";
@@ -312,8 +314,6 @@ export function receive(message: Message, conversation: Conversation): void {
         state.urgent.set(conversation.id, (state.urgent.get(conversation.id) ?? 0) + 1);
       }
     }
-    // A browser notification only for the two-red-dot messages: they mention me, or it is a conversation of two.
-    if (isUrgent(message, conversation)) notify(message, conversation);
   } else if (message.from === state.me && isCurrent(conversation.id)) {
     markRead(conversation.id);
   }
@@ -335,5 +335,11 @@ export function receive(message: Message, conversation: Conversation): void {
     if (!known && viewingNow(conversation.id) && !shownMessage(message.seq) && answersMe(message, conversation, previous)) {
       showAnswer(message, conversation);
     }
+  }
+  if (!known && message.from !== state.me) {
+    // Once drawn: on screen, the Hub holds its push back (Codex #33383: only the page knows what shows); else the
+    // two-red-dot messages (they mention me, are assigned to me, or it is a conversation of two) get a notification.
+    if (onScreen(message.seq)) sendViewer({ type: "seen", seq: message.seq });
+    else if (isUrgent(message, conversation)) notify(message, conversation);
   }
 }

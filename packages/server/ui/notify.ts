@@ -1,11 +1,11 @@
-// Browser notifications for the ●● messages (mentions of me, conversations of two), and the tab title and icon that
-// show how many are unread.
+// Browser notifications for the ●● messages (mentions of me, tasks assigned to me, conversations of two), and the tab
+// title and icon that show how many are unread.
 import type { Conversation, Message } from "@agent-bus/protocol";
 import { BRAND, BRAND_ICON } from "./brand";
 import { dom } from "./dom";
 import { el } from "./html";
 import { navigate } from "./routing";
-import { conversationTitle, isCurrent, state } from "./state";
+import { conversationTitle, state } from "./state";
 import { pushOnHere, pushState, turnPushOn } from "./push";
 
 type NotifyState = "unsupported" | "insecure" | NotificationPermission;
@@ -55,19 +55,28 @@ dom.notifyBtn.addEventListener("click", () => {
 });
 
 export function notify(message: Message, conv: Conversation): void {
-  if (notifyState() !== "granted" || (isCurrent(conv.id) && document.hasFocus())) return;
-  // This device gets the bus's notifications (push.ts): the same message must not show twice.
+  // Called for a message not on screen (seen.ts; loading.ts decides).
+  if (notifyState() !== "granted") return;
+  // Muted here: no notification, as the Hub sends no push (Codex #33345: an approval in a muted room still came up).
+  if (state.me && conv.notify?.[state.me] === "none") return;
+  // This device gets the bus's notifications (push.ts): the same message must not show twice. The Hub holds a push
+  // back only for a message a page in front said it showed, so the push is the one alert of a subscribed device.
   if (pushOnHere()) return;
   const files = message.files.length > 0 ? ` [${message.files.map((f) => f.name).join(", ")}]` : "";
-  const n = new Notification(`${message.from} · ${conversationTitle(conv)}`, {
-    body: `${message.text.slice(0, 300)}${files}`,
-    tag: `agent-bus-${message.seq}`,
-  });
-  n.addEventListener("click", () => {
-    window.focus();
-    navigate({ kind: "conversation", id: conv.id });
-    n.close();
-  });
+  const title = `${message.from} · ${conversationTitle(conv)}`;
+  const options = { body: `${message.text.slice(0, 300)}${files}`, tag: `${conv.id}-${message.seq}`, data: { url: `/?n=${message.seq}#/c/${conv.id}` } };
+  // Through the service worker where there is one (sw.js opens the conversation on a tap): phones' browsers refuse
+  // `new Notification` with a TypeError. Whatever fails, the message on the page is not held up by it.
+  void (async () => {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (reg) return reg.showNotification(title, options);
+    const n = new Notification(title, options);
+    n.addEventListener("click", () => {
+      window.focus();
+      navigate({ kind: "conversation", id: conv.id });
+      n.close();
+    });
+  })().catch(() => undefined);
 }
 
 let titleBase = BRAND;

@@ -261,6 +261,10 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
       else delete data.visibleAt;
       return;
     }
+    if (frame.type === "seen") {
+      if (data.human !== undefined && typeof frame.seq === "number" && Number.isSafeInteger(frame.seq)) hub.noteSeen(data.human, frame.seq);
+      return;
+    }
     if (frame.type !== "watch") return;
     const agentId = typeof frame.agentId === "string" && frame.agentId !== "" ? frame.agentId : undefined;
     const session = typeof frame.session === "number" && Number.isSafeInteger(frame.session) && frame.session > 0 ? frame.session : undefined;

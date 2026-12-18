@@ -2,11 +2,12 @@
 // as a banner on the iPhone (a Home Screen web app, iOS 16.4+) or a desktop notification. The bus signs with its own
 // VAPID key (RFC 8292) and encrypts every payload for the device (RFC 8291, aes128gcm): the push service (Apple's,
 // Google's, Mozilla's) only passes ciphertext along. Which messages: a DM, one that @mentions the person, a reply to
-// their message; never their own, never in a conversation they set to "none".
+// their message, a task or approval assigned to them (Ümit #33337: an approval's @names are taken off its text, so its
+// assignee was told of it only in a DM); never their own, never in a conversation they set to "none".
 import type { Database } from "bun:sqlite";
 import { createECDH, createPrivateKey, generateKeyPairSync, hkdfSync, randomBytes, sign, createCipheriv, type KeyObject } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { conversationLabel, mentionedIds, type Conversation, type Message, type PushPayload, type WebPushSubscription } from "@agent-bus/protocol";
+import { conversationLabel, mentionedIds, taskOf, type Conversation, type Message, type PushPayload, type WebPushSubscription } from "@agent-bus/protocol";
 import { HttpError } from "./http";
 
 /** The push services browsers use; a subscription elsewhere is refused (the bus would POST to any address). */
@@ -14,6 +15,11 @@ const PUSH_HOSTS = [/^web\.push\.apple\.com$/, /^fcm\.googleapis\.com$/, /^updat
 const BODY_CHARS = 240;
 /** A notification not delivered within a day is dropped by the push service. */
 const TTL_SECONDS = 86_400;
+/**
+ * How long a push waits, for a person with Agent Hub in front, for their page to say it shows the message (frame
+ * "seen"): only the page knows what is on screen. Not said in time, the push goes; a duplicate beats a miss.
+ */
+export const SEEN_WAIT_MS = 2_500;
 
 const b64url = (data: Uint8Array): string => Buffer.from(data).toString("base64url");
 const unb64url = (text: string): Buffer => Buffer.from(text, "base64url");
@@ -84,11 +90,20 @@ export class WebPush {
   }
 
   /**
-   * Tells the people a new message needs (see the file comment), except those `looking` at Agent Hub right now: the
-   * open page shows it already (Ümit #14595). Never throws: a notification that fails costs nothing but itself.
+   * Tells the people a new message needs (see the file comment), except those whose page in front shows it: the open
+   * page shows it already (Ümit #14595). For a person `looking` at Agent Hub somewhere, the push waits SEEN_WAIT_MS
+   * for their page to say it is on screen (`seen`: the wait starts with `expect`, `take` ends it with the answer);
+   * everyone else gets it at once (Codex #33345: an approval in another room reached none of the person's devices).
+   * Never throws: a notification that fails costs nothing but itself.
    */
-  notify(message: Message, conversation: Conversation, isHuman: (id: string) => boolean, looking: (id: string) => boolean = () => false): void {
-    const people = this.peopleFor(message, conversation, isHuman).filter((id) => !looking(id));
+  notify(
+    message: Message,
+    conversation: Conversation,
+    isHuman: (id: string) => boolean,
+    looking: (id: string) => boolean = () => false,
+    seen: { expect(id: string): void; take(id: string): boolean } = { expect: () => {}, take: () => false }
+  ): void {
+    const people = this.peopleFor(message, conversation, isHuman);
     if (people.length === 0) return;
     // Where, as the website names it: a room's or project's own title ("#agent hub"), else its address (Ümit #14043:
     // '#hilde-hub ("#agent hub")' was not its name).
@@ -104,11 +119,26 @@ export class WebPush {
       // conversation came with no banner at all (Ümit #14070).
       tag: `${conversation.id}-${message.seq}`,
     };
-    const rows = this.db
-      .query<SubscriptionRow, []>("SELECT * FROM push_subscriptions")
-      .all()
-      .filter((row) => people.includes(row.human));
-    for (const row of rows) void this.send(row, payload).catch(() => undefined);
+    const deliver = (to: string[]): void => {
+      if (to.length === 0) return;
+      const rows = this.db
+        .query<SubscriptionRow, []>("SELECT * FROM push_subscriptions")
+        .all()
+        .filter((row) => to.includes(row.human));
+      for (const row of rows) void this.send(row, payload).catch(() => undefined);
+    };
+    const waiting = people.filter((id) => looking(id));
+    deliver(people.filter((id) => !waiting.includes(id)));
+    if (waiting.length === 0) return;
+    for (const id of waiting) seen.expect(id);
+    setTimeout(() => {
+      const unseen = waiting.filter((id) => !seen.take(id));
+      try {
+        deliver(unseen);
+      } catch {
+        // The bus stopped meanwhile.
+      }
+    }, SEEN_WAIT_MS);
   }
 
   /** The people `message` needs: see the file comment. */
@@ -116,12 +146,13 @@ export class WebPush {
     if (message.deletedAt) return [];
     const mentioned = mentionedIds(message.text);
     const answered = message.quote?.from;
+    const assigned = taskOf(message)?.assignees.map((a) => a.id) ?? [];
     return conversation.members.filter(
       (id) =>
         isHuman(id) &&
         id !== message.from &&
         conversation.notify?.[id] !== "none" &&
-        (conversation.kind === "dm" || mentioned.includes(id) || answered === id)
+        (conversation.kind === "dm" || mentioned.includes(id) || answered === id || assigned.includes(id))
     );
   }
 

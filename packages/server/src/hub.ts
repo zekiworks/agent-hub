@@ -699,6 +699,30 @@ export class Hub {
   }
 
   /**
+   * Pushes waiting for a page in front to say it shows their message (push.ts), by "person seq": true once it did.
+   * Only these are kept; each leaves when its push decides.
+   */
+  private readonly awaitingSeen = new Map<string, boolean>();
+
+  awaitSeen(human: string, seq: number): void {
+    this.awaitingSeen.set(`${human} ${seq}`, false);
+  }
+
+  /** Frame "seen" from `human`'s page: counts only for a push waiting on it. */
+  noteSeen(human: string, seq: number): void {
+    const key = `${human} ${seq}`;
+    if (this.awaitingSeen.has(key)) this.awaitingSeen.set(key, true);
+  }
+
+  /** Whether `human`'s page said it shows message `seq` while its push waited; the wait ends. */
+  takeSeen(human: string, seq: number): boolean {
+    const key = `${human} ${seq}`;
+    const seen = this.awaitingSeen.get(key) === true;
+    this.awaitingSeen.delete(key);
+    return seen;
+  }
+
+  /**
    * A message was edited or deleted by its writer (Ümit #10890): viewers show it as it is now. Agents that already
    * received it keep their copy (a delivery cannot be taken back); held ones get the new text, deleted ones nothing.
    */
