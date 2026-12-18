@@ -17,14 +17,15 @@ let close: () => void;
 let web: string;
 let alpha: Awaited<ReturnType<typeof connectAgent>>;
 let titleModel: ReturnType<typeof Bun.serve>;
-/** New bug's Room or project, a list of places to pick from (Ümit #33341): the chosen one, those offered, a pick. */
+/** New bug's Room drop-down (Ümit #33372): the chosen place, those offered, a choice. */
 const placePicker = (scope: Page | Locator) => {
-  const list = scope.getByRole("radiogroup", { name: "Room or project" });
+  const list = scope.getByLabel("Room", { exact: true });
   return {
     list,
-    value: async () => (await list.getByRole("radio", { checked: true }).getAttribute("data-id")) ?? "",
-    offered: () => list.getByRole("radio").evaluateAll((radios) => radios.map((r) => (r as HTMLElement).dataset.id ?? "")),
-    choose: (id: string) => list.locator(`[data-id="${id}"]`).click(),
+    value: () => list.inputValue(),
+    offered: () => list.evaluate((box) => [...(box as HTMLSelectElement).options].map((o) => o.value)),
+    names: () => list.evaluate((box) => [...(box as HTMLSelectElement).options].map((o) => o.textContent ?? "")),
+    choose: (id: string) => list.selectOption(id).then(() => undefined),
   };
 };
 /** What the Hub sent the title model (Can #32051). */
@@ -250,7 +251,7 @@ browserTest("the form starts in the room on the left, even under an archived pro
     const offered = await where.offered();
     expect(offered).toEqual(expect.arrayContaining([agentHub, demos]));
     expect(offered).not.toContain(hubProject);
-    const names = await where.list.getByRole("radio").allTextContents();
+    const names = await where.names();
     expect(names).toEqual([...names].sort((a, b) => a.replace(/^[#@]+/, "").localeCompare(b.replace(/^[#@]+/, ""), undefined, { sensitivity: "base" })));
     expect(names.some((n) => n.includes("(no room)"))).toBe(false);
     await where.choose(demos);
@@ -269,53 +270,19 @@ browserTest("the form starts in the room on the left, even under an archived pro
 }, 60_000);
 
 
-browserTest("a box over Room or project narrows its list as you type, keeping a choice that still matches", async () => {
-  // Can #33011: with every room and project in one list, finding one meant scrolling.
+browserTest("Room is a drop-down of every active place by name, with no search over it, even when long", async () => {
+  // Ümit #33372: a drop-down of the rooms in alphabetical order that closes once one is chosen; no search box.
   const made = async (to: string): Promise<string> => (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to, text: "start" })).conversation.id;
-  // A short list has no box over it (Ümit #33310: a box with no evident use was unclear).
-  const short = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
-  try {
-    await openBugs(short.page);
-    await short.page.getByRole("button", { name: "+ New bug" }).click();
-    expect((await placePicker(short.page).offered()).length).toBeLessThan(8);
-    expect(await short.page.getByLabel("Search the rooms and projects").count()).toBe(0);
-  } finally {
-    await short.context.close();
-  }
-  const payments = await made("@@payments");
-  const checkout = await made("@@checkout-flow");
-  await post(hub, `/api/conversations/${checkout}/room`, "carol", { from: "carol", room: true });
-  await post(hub, `/api/conversations/${checkout}/parent`, "carol", { from: "carol", parent: payments });
-  for (let i = 1; i <= 8; i++) await made(`@@team-${i}`);
+  for (let i = 1; i <= 9; i++) await made(`@@team-${i}`);
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
   try {
     await openBugs(page);
     await page.getByRole("button", { name: "+ New bug" }).click();
     const where = placePicker(page);
-    const offered = where.offered;
-    // A search box as the other windows' (Ümit #33341): nothing written in it.
-    const filter = page.getByRole("searchbox", { name: "Search the rooms and projects" });
-    expect(await filter.getAttribute("placeholder")).toBeNull();
+    expect(await where.list.evaluate((box) => box.tagName)).toBe("SELECT");
     expect(await where.value()).toBe(web);
-    expect((await offered()).length).toBeGreaterThan(2);
-    // A room by its name, a typo forgiven; the room on the left no longer matches, so the first match is chosen.
-    await filter.pressSequentially("chekout");
-    expect(await offered()).toEqual([checkout]);
-    expect(await where.value()).toBe(checkout);
-    // By its project's name too: the project itself and its room.
-    await filter.fill("");
-    await filter.pressSequentially("payments");
-    expect(await offered()).toEqual(expect.arrayContaining([payments, checkout]));
-    // Enter goes to the list; it files nothing.
-    await filter.press("Enter");
-    expect(await where.list.getByRole("radio", { checked: true }).evaluate((radio) => document.activeElement === radio)).toBe(true);
-    expect(await page.getByRole("heading", { name: "New bug" }).count()).toBe(1);
-    // Nothing matching: nothing chosen, and Create waits.
-    await filter.fill("zzzz qqqq");
-    await filter.dispatchEvent("input");
-    expect(await offered()).toEqual([]);
-    await where.list.getByText("No room or project has all those words.").waitFor({ timeout: 10_000 });
-    expect(await page.getByRole("button", { name: "Create" }).isDisabled()).toBe(true);
+    expect((await where.offered()).length).toBeGreaterThan(9);
+    expect(await page.locator(".bug-form input[type=search]").count()).toBe(0);
     expect(errors).toEqual([]);
   } finally {
     await context.close();

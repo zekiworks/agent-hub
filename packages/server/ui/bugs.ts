@@ -2,7 +2,7 @@
 // what is under a project), or every bug the person can read. A list with filters and multi-select for bulk changes; a
 // bug's own page with its state, description and comments; and the form that files one (+). A bug is a task message
 // of type "bug" (docs/bugs.md): every change goes through the Hub's task routes, and the list follows live updates.
-import { matchText, searchQuery, type BoxTitleResponse, type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
+import { type BoxTitleResponse, type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { renderFile } from "./attachments";
 import { pastedName } from "./composer";
@@ -775,9 +775,6 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
 
 // ---- Filing a bug ----
 
-/** New bug offers a search over its list from this many places on; a shorter list is read at a glance. */
-const PLACE_FILTER_FROM = 8;
-
 /**
  * Where I can file a bug: the active projects and rooms I am a member of, in one list by name (Ümit #33348: grouped by
  * project, with "(no room)" entries and idle ones, the list was messy), and the one open on the left even if archived.
@@ -807,58 +804,13 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   const start = [projectOf(view), state.conversations.get(remembered?.conversationId ?? "")].find((c): c is Conversation => !!c && list.includes(c));
 
   const form = h("form", "bug-form");
-  // Every place a bug can go in one list (Ümit #32525: a room took two fields to reach), picked under a search box as
-  // the thread in Start a sub-thread (Ümit #33341: a drop-down under a box reading "Find a room or project" did not
-  // look like a search; no box has words written in it). Search also finds a room by its project's name.
-  const offered = list.map((c) => ({ id: c.id, text: conversationTitle(c), also: c.parentId ? conversationTitle(state.conversations.get(c.parentId) ?? c) : "" }));
-  let chosen = start?.id ?? offered[0]!.id;
-  const placeList = h("div", "threads-list bug-place-list");
-  placeList.setAttribute("role", "radiogroup");
-  placeList.setAttribute("aria-label", "Room or project");
-  const pick = (id: string, text: string): HTMLButtonElement => {
-    const b = h("button", `threads-item new-thread-pick bug-place-pick${id === chosen ? " picked" : ""}`) as HTMLButtonElement;
-    b.type = "button";
-    b.dataset.id = id;
-    b.setAttribute("role", "radio");
-    b.setAttribute("aria-checked", String(id === chosen));
-    b.append(h("span", "threads-title", text));
-    b.addEventListener("click", () => {
-      if (chosen === id) return;
-      chosen = id;
-      for (const other of placeList.querySelectorAll(".bug-place-pick")) {
-        other.classList.toggle("picked", other === b);
-        other.setAttribute("aria-checked", String(other === b));
-      }
-      fill();
-    });
-    return b;
-  };
-  // The search narrows the list as you type (Can #33011: the list is long), as search matches: by the room's name or
-  // its project's, a typo forgiven. The chosen one stays chosen while it still matches; else the first that does. Only
-  // over a list long enough to need it (Ümit #33310).
-  const placeFilter = h("input", "threads-filter") as HTMLInputElement;
-  placeFilter.type = "search";
-  placeFilter.autocomplete = "off";
-  placeFilter.spellcheck = false;
-  placeFilter.setAttribute("aria-label", "Search the rooms and projects");
-  /** Draws the places that match the search; true when that changed the chosen one. */
-  const drawPlaces = (): boolean => {
-    const wanted = placeFilter.value.trim() ? searchQuery(placeFilter.value) : undefined;
-    const shown = offered.filter((p) => !wanted || !!matchText(`${p.text} ${p.also}`, wanted));
-    const was = chosen;
-    if (!shown.some((p) => p.id === chosen)) chosen = shown[0]?.id ?? "";
-    placeList.replaceChildren(...(shown.length === 0 ? [h("p", "bug-note", "No room or project has all those words.")] : shown.map((p) => pick(p.id, p.text))));
-    return chosen !== was;
-  };
-  drawPlaces();
-  // The chosen place in sight, also far down a long list.
-  requestAnimationFrame(() => {
-    const picked = placeList.querySelector<HTMLElement>(".picked");
-    if (picked) placeList.scrollTop = picked.offsetTop - placeList.clientHeight / 3;
-  });
-  // A field of its own, not a <label>: a label around the list would press its first place when its name is clicked.
-  const whereField = h("div", "bug-field");
-  whereField.append(h("span", "bug-label", "Room or project"), ...(offered.length >= PLACE_FILTER_FROM ? [placeFilter] : []), placeList);
+  // Every place a bug can go in one drop-down, by name (Ümit #33372: a drop-down of the rooms in alphabetical order,
+  // no search over it, and it closes once one is chosen; the list Ümit #33341 led to stayed open). Named "Room": "Room
+  // or project" meant nothing to her.
+  const whereBox = h("select", "bug-select") as HTMLSelectElement;
+  whereBox.append(...list.map((c) => option(c.id, conversationTitle(c))));
+  whereBox.value = start?.id ?? list[0]!.id;
+  const whereField = labelled("Room", whereBox);
   // The members by @name, picked from a list (Ümit #32186: typing a name was no way to choose).
   const assignee = h("select", "bug-select") as HTMLSelectElement;
   const text = h("textarea", "bug-edit") as HTMLTextAreaElement;
@@ -891,7 +843,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   const create = h("button", "bug-new", "Create");
   create.type = "submit";
 
-  const target = (): Conversation | undefined => state.conversations.get(chosen);
+  const target = (): Conversation | undefined => state.conversations.get(whereBox.value);
   /** The owner of where the bug goes: the room's, else its project's (Can #31609). */
   const owner = (): string | undefined => {
     const where = target();
@@ -910,15 +862,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
     if (last?.priority) priority.value = last.priority;
   };
   fill();
-  placeFilter.addEventListener("input", () => {
-    if (drawPlaces()) fill();
-  });
-  // Enter in the search goes on to the chosen place in the list, rather than filing the bug from a half-typed name.
-  placeFilter.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || event.isComposing) return;
-    event.preventDefault();
-    placeList.querySelector<HTMLElement>(".picked")?.focus();
-  });
+  whereBox.addEventListener("change", fill);
 
   const files = attachments(text);
   const row = h("div", "bug-form-row");

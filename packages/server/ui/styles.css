@@ -8055,14 +8055,6 @@ mark.msg-highlight {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 12px;
 }
-/* Room or project: a search over a list to pick from, as Start a sub-thread's (Ümit #33341). */
-.bug-place-list {
-  position: relative;
-  max-height: min(32vh, 260px);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 4px;
-}
 .bug-form .bug-label {
   font-size: 13px;
 }
