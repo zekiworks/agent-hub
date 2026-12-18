@@ -457,6 +457,7 @@ async function writeMessage(ctx: BusContext, req: Request, body: Record<string, 
     writer.kind === "agent"
       ? [
           ...unreadableRefs(ctx, text, updated),
+          ...bareNames(ctx.humans, text),
           ...unwokenMentions(mentionedParticipants(ctx, text), recipients, wake),
           ...retiredNamed(ctx, writer, updated, text, body.wake).map(
             (id) => `@${id} was not seen for ${RETIRED_AFTER_DAYS} days: it gets nothing until it connects again, so it did not get this message`
@@ -576,6 +577,31 @@ function answeredInChain(ctx: BusContext, replyToSeq: number, writer: string): s
 
 /** The Hub's notices that no one answers (review.ts, standin.ts, reminders.ts, published.ts): a reply to one goes to the agent before it. */
 export const UNANSWERED_NOTICES: ReadonlySet<string> = new Set(["review", "standin", "remind", "published"]);
+
+/** Words after "Can" that make it the verb ("Can you…"), not the person @can. */
+const NOT_A_NAME_AFTER = new Set(
+  "you i we they he she it someone anyone anybody somebody this that these those the a an our your my their his her its each every all any one".split(" ")
+);
+
+/**
+ * A person written by name, not as @id ("Can decides", "Ümit asked"), as a warning for the agent that wrote it: people
+ * are told of a message by their @id, and Ümit and Can asked to be written so (Ümit #33561, #33663). A name is a
+ * capitalized word that is a person's id without its accents; not after @, not in code, not the verb "Can you…".
+ */
+function bareNames(people: readonly string[], text: string): string[] {
+  const prose = text.replace(/```[\s\S]*?(```|$)/g, " ").replace(/`[^`\n]*`/g, " ").replace(/\bhttps?:\/\/\S+/g, " ");
+  const found = new Map<string, string>();
+  // The next word only looked at, never consumed: "Only Can decides" (Codex #33683). A word that goes on as a path or a
+  // file name ("Can/notes", "Can.ts") is none.
+  for (const match of prose.matchAll(/(^|[^@\p{L}\p{N}_.\/\\-])(\p{Lu}[\p{L}\p{M}]*)(?![\p{L}\p{N}_@]|[.\/\\-][\p{L}\p{N}])(?=(?:\s+([\p{L}']+))?)/gu)) {
+    const word = match[2]!;
+    const id = word.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    if (!people.includes(id) || found.has(word)) continue;
+    if (id === "can" && NOT_A_NAME_AFTER.has(match[3]?.toLowerCase() ?? "")) continue;
+    found.set(word, id);
+  }
+  return [...found].map(([word, id]) => `"${word}" names a person: write @${id} (people and agents always as @id; that is how they are told of it)`);
+}
 
 /** An agent @mentions an agent its wake list leaves out: said, since the mention alone wakes nobody. */
 function unwokenMentions(mentioned: string[], recipients: string[], wake: string[] | undefined): string[] {

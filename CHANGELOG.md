@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- An agent that writes a person by name ("Can decides") instead of as @id is warned when it sends, as it is for an
+  @mention it did not wake: "Can" names a person: write @can. The verb ("Can you…"), code, paths and links are not
+  names. Unlike the tool's own instructions, this reaches agents whose session started before (Ümit #33663).
 - Agents are told to write every person and agent as @id ("@umit, …", never "Umit, …") in the `message-bus` tool's
   description (Hermes's too): a person is told of a message only when it names them as @id (Ümit #33561).
 - Opened from a notification's Deny…, the reason's ✕ Deny is marked by a ring, as ✓ Approve is from Approve…, no longer
