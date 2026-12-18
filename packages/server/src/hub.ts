@@ -666,23 +666,26 @@ export class Hub {
     this.messageChanged(message, conversation);
   }
 
-  /** Called with every new message once it is published (the bus's Web Push, push.ts). */
-  onMessage?: (message: Message, conversation: Conversation) => void;
+  /**
+   * Called with every new message once it is published (the bus's Web Push, push.ts); `actor`: the person whose own
+   * step a notice reports, who is not notified of it.
+   */
+  onMessage?: (message: Message, conversation: Conversation, actor?: string) => void;
 
   /** Delivers a new message to its connected recipients and shows it to the viewers. */
-  publishMessage(message: Message, conversation: Conversation): void {
+  publishMessage(message: Message, conversation: Conversation, actor?: string): void {
     for (const { to, session } of message.receipts) {
       const recipient = this.db.getParticipant(to);
       if (!recipient) continue;
       this.deliver(this.deliveryTargets(to, session), message, conversation, recipient);
     }
-    this.showMessage(message, conversation);
-    this.onMessage?.(message, conversation);
+    this.showMessage(message, conversation, actor);
+    this.onMessage?.(message, conversation, actor);
   }
 
   /** Shows a new message to the viewers only: no agent gets it, nobody is notified (@system's moved> note, Ümit #25686). */
-  showMessage(message: Message, conversation: Conversation): void {
-    const viewerFrame = JSON.stringify({ type: "message", message, conversation } satisfies ViewerServerFrame);
+  showMessage(message: Message, conversation: Conversation, actor?: string): void {
+    const viewerFrame = JSON.stringify({ type: "message", message, conversation, ...(actor ? { actor } : {}) } satisfies ViewerServerFrame);
     for (const ws of this.viewersOf(conversation)) ws.send(viewerFrame);
   }
 

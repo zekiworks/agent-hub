@@ -281,8 +281,12 @@ export function chainLoaded(id: string, message: Message): boolean {
 
 dom.loadEarlierBtn.addEventListener("click", () => void loadEarlier());
 
-/** Records a message (from the viewer socket or a POST response). */
-export function receive(message: Message, conversation: Conversation): void {
+/**
+ * Records a message (from the viewer socket or a POST response). `actor`: the person whose own step it reports (the Hub
+ * says so); for them it is no alert, no banner and no notification, on this page as on their phone (Codex #33737,
+ * #33740). It still counts as unread, as it does when the page loads again.
+ */
+export function receive(message: Message, conversation: Conversation, actor?: string): void {
   state.conversations.set(conversation.id, conversation);
   noteKnown([message]);
   const cache = state.caches.get(conversation.id);
@@ -305,7 +309,7 @@ export function receive(message: Message, conversation: Conversation): void {
     if (viewingNow(conversation.id)) {
       markRead(conversation.id);
     } else {
-      if (answersMe(message, conversation, previous)) showAnswer(message, conversation);
+      if (answersMe(message, conversation, previous) && actor !== state.me) showAnswer(message, conversation);
       state.unread.set(conversation.id, (state.unread.get(conversation.id) ?? 0) + 1);
       if (isForMe(message, conversation)) {
         state.attention.set(conversation.id, (state.attention.get(conversation.id) ?? 0) + 1);
@@ -332,11 +336,11 @@ export function receive(message: Message, conversation: Conversation): void {
     // An answer to me in the open conversation that is not on screen (folded into a thread, or another thread is
     // open) gets its banner too (Ümit #19174: a reply in her thread of #agent hub came with no banner, while she read
     // the room).
-    if (!known && viewingNow(conversation.id) && !shownMessage(message.seq) && answersMe(message, conversation, previous)) {
+    if (!known && actor !== state.me && viewingNow(conversation.id) && !shownMessage(message.seq) && answersMe(message, conversation, previous)) {
       showAnswer(message, conversation);
     }
   }
-  if (!known && message.from !== state.me) {
+  if (!known && message.from !== state.me && actor !== state.me) {
     // Once drawn: on screen, the Hub holds its push back (Codex #33383: only the page knows what shows); else the
     // two-red-dot messages (they mention me, are assigned to me, or it is a conversation of two) get a notification.
     if (onScreen(message.seq)) sendViewer({ type: "seen", seq: message.seq });

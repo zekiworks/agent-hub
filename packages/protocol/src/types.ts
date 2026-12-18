@@ -757,7 +757,8 @@ export type AgentClientFrame =
 // ---- Website: WS /ws/viewer ----
 
 export type ViewerServerFrame =
-  | { type: "message"; message: Message; conversation: Conversation }
+  /** `actor`: the person whose own step this notice reports ("✕ Denied by @maya"); their pages do not alert on it. */
+  | { type: "message"; message: Message; conversation: Conversation; actor?: string }
   /** Conversations changed (members, notifications, a project's settings): refetch GET /api/state. */
   | { type: "conversations" }
   /** A conversation's checklist changed (GET /api/conversations/:id/checklist has it). */

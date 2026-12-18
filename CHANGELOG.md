@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A person is no longer notified of their own step: after Deny on an approval, "✕ Denied by @maya" reached Maya's
+  phone as a notification (seen on an Android test). Everyone else it concerns is still told.
 - A review notice asks the reviewers it wakes to answer ("@codex: you review this room. Read #n and reply to it with
   your review, one line if nothing needs to change."); told only that a message may need a review, they said nothing
   (Ümit #33693).

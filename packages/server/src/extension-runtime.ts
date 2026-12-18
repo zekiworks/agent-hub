@@ -446,7 +446,8 @@ export class ExtensionRuntime {
         const wake = bulk && requested !== "assign" ? [] : (answer.notice.wake ?? []);
         // An approval tied to a commit is decided for that commit alone: the notice names it in full.
         const tied = evidence && (requested === "done" || requested === "reject") ? `\nFor ${evidence.repo} at ${evidence.commit}.${reviewsLine ? ` ${reviewsLine}` : ""}` : "";
-        this.postNotice(changed, conversation, `${answer.notice.text}${tied}`, wake);
+        // Its notice ("✕ Denied by @maya") names who took the step: not a notification for them (seen on Android).
+        this.postNotice(changed, conversation, `${answer.notice.text}${tied}`, wake, writer.id);
       }
       return { message: changed };
     };
@@ -684,9 +685,10 @@ export class ExtensionRuntime {
 
   /**
    * A notice from @system answering `taskMessage`: "task> …" by default, "commit> …" for a bug's commit, "review> …"
-   * for a verdict on one (a notice only: verdicts count from the Hub's record, never from text).
+   * for a verdict on one (a notice only: verdicts count from the Hub's record, never from text). `actor`: the person
+   * whose step it reports, who gets no notification of it.
    */
-  private postNotice(taskMessage: Message, conversation: Conversation, text: string, wake: string[]): void {
+  private postNotice(taskMessage: Message, conversation: Conversation, text: string, wake: string[], actor?: string): void {
     const recipients = recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID).map((participant) => participant.id);
     const message = this.ctx.db.insertMessage({
       conversationId: conversation.id,
@@ -701,6 +703,6 @@ export class ExtensionRuntime {
       systemSource: "task",
       expiresAt: Date.now() + 24 * 3600_000,
     });
-    this.ctx.hub.publishMessage(message, conversation);
+    this.ctx.hub.publishMessage(message, conversation, actor);
   }
 }

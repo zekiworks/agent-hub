@@ -287,7 +287,7 @@ function handleFrame(frame: ViewerServerFrame): void {
       break;
     }
     case "message":
-      receive(frame.message, frame.conversation);
+      receive(frame.message, frame.conversation, frame.actor);
       if (frame.message.task) void refreshInbox();
       bugsChanged(frame.message);
       // A commit reported to a bug, or a verdict on one (their commit> and review> notices, replies to the bug):

@@ -216,3 +216,27 @@ browserTest("the push is held back only for an approval on screen: not under a w
     await maya.context.close();
   }
 }, 120_000);
+
+browserTest("the notice of a person's own step is no alert on their page either (push off, the room elsewhere)", async () => {
+  // Codex #33737: "✕ Denied by @uma" names Uma; her page, which shows its own notifications, must not show it.
+  const room = (await post<PostMessageResponse>(hub, "/api/messages", "uma", { from: "uma", to: "@@ops", text: "start" })).conversation.id;
+  await alpha.connection.write({ to: "@@ops" }, "here", { wake: [] });
+  const elsewhere = (await post<PostMessageResponse>(hub, "/api/messages", "uma", { from: "uma", to: "@@desk", text: "start" })).conversation.id;
+  const uma = await openPage("uma", elsewhere, false);
+  try {
+    const ask = await alpha.connection.write({ to: "@@ops" }, "@uma May I restart the queue?", { wake: [], task: { type: "approval" } });
+    await uma.page.waitForFunction(() => (window as unknown as { shown: unknown[] }).shown.length > 0, undefined, { timeout: 10_000 });
+    await post(hub, "/api/ext/task/actions/reject", "uma", { from: "uma", message_id: ask.message.seq, reason: "not now" });
+    await settle();
+    // No banner for it either (Codex #33740).
+    expect(await uma.page.locator(".answer-toast").count()).toBe(0);
+    // Another message naming her after it shows: the page still alerts, and only on that one.
+    const later = await alpha.connection.write({ to: "@@ops" }, "@uma understood, later then", { wake: [] });
+    await uma.page.waitForFunction(() => (window as unknown as { shown: unknown[] }).shown.length > 1, undefined, { timeout: 10_000 });
+    await settle();
+    expect((await uma.shown()).map((s) => s.tag)).toEqual([`${room}-${ask.message.seq}`, `${room}-${later.message.seq}`]);
+    expect(uma.errors).toEqual([]);
+  } finally {
+    await uma.context.close();
+  }
+}, 60_000);

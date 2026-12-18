@@ -239,11 +239,14 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const review = reviewBox ? new Review(ctx, reviewBox) : undefined;
   // The card under a message's link (Can #33015): the Hub reads the page and serves its picture.
   const linkPreviews = new LinkPreviews(options.linkPreviewHosts);
-  ctx.hub.onMessage = (message, conversation) => {
-    push.notify(message, conversation, (id) => ctx.hub.isHuman(id), (id) => ctx.hub.isLooking(id), {
-      expect: (id) => ctx.hub.awaitSeen(id, message.seq),
-      take: (id) => ctx.hub.takeSeen(id, message.seq),
-    });
+  ctx.hub.onMessage = (message, conversation, actor) => {
+    push.notify(
+      message,
+      conversation,
+      (id) => ctx.hub.isHuman(id) && id !== actor,
+      (id) => ctx.hub.isLooking(id),
+      { expect: (id) => ctx.hub.awaitSeen(id, message.seq), take: (id) => ctx.hub.takeSeen(id, message.seq) }
+    );
     needs?.onMessage(message, conversation);
     standIn?.onMessage(message, conversation);
     review?.onMessage(message, conversation);

@@ -104,3 +104,17 @@ test("only the assignee of an open approval gets Approve… and Deny…; each pe
   await Bun.sleep(300);
   expect(received.get("carol")?.map((p) => [p.url, p.actions])).toEqual([[`/?n=${note.message.seq}#/c/${id}`, undefined]]);
 }, 20_000);
+
+test("the notice of a person's own step is no notification for them; the asker still gets it", async () => {
+  const room = await send({ from: "dora", to: "@@ops", text: "start" });
+  await send({ from: "carol", to: "@@ops", text: "here" });
+  const ask = await send({ from: "dora", conversationId: room.conversation.id, text: "@carol May I restart the queue?", task: { type: "approval" } });
+  await Bun.sleep(300);
+  received = new Map();
+  const denied = await postJson(bus, "/api/ext/task/actions/reject", { from: "carol", message_id: ask.message.seq, reason: "not during the sale" });
+  expect(denied.status).toBe(200);
+  await Bun.sleep(300);
+  // "✕ Denied by @carol" names Carol and answers Dora's message: Dora is told, Carol (who just pressed it) is not.
+  expect(received.get("carol")).toBeUndefined();
+  expect(received.get("dora")?.map((p) => p.body)).toEqual(["task> ✕ Denied by @carol. not during the sale"]);
+}, 20_000);
