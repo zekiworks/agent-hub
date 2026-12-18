@@ -67,6 +67,12 @@ export interface MessageBusApi {
   zod: ZodLike;
   on(event: "session_start", handler: (event: unknown, ctx: MessageBusContext) => void): void;
   on(event: "session_shutdown", handler: () => void): void;
+  /**
+   * Before the person ends the session in a way that can still be refused (/exit, /quit, Ctrl+D, double Ctrl+C); never
+   * for forced closes (OS signals, restart, fatal errors).
+   */
+  on(event: "session_before_shutdown", handler: () => void): void;
+  on(event: "input", handler: () => void): void;
   /** Runs before every model request with the messages the model will get. */
   on(event: "context", handler: (event: { messages: unknown[] }) => void): void;
   on(event: "agent_start", handler: () => void): void;
@@ -238,10 +244,20 @@ export default function messageBus(pi: MessageBusApi): void {
   pi.on("message_update", onMessage(false));
   pi.on("message_end", onMessage(true));
 
+  // The person asked to end the session (not a signal from a reboot or a closed terminal): its close tells the Hub, so
+  // `agent-hub up` does not bring it back (Can #33240). Anything typed after it means another extension kept it open.
+  let quitting = false;
+  pi.on("session_before_shutdown", () => {
+    quitting = true;
+  });
+  pi.on("input", () => {
+    quitting = false;
+  });
   pi.on("session_shutdown", () => {
     status.detach();
     activityLog.dispose();
-    connection?.close();
+    if (quitting) connection?.leave();
+    else connection?.close();
     connection = undefined;
     tool = undefined;
     sessionCtx = undefined;

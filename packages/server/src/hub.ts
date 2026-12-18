@@ -64,6 +64,8 @@ export type SocketData =
       status?: AgentStatus;
       statusAt?: number;
       reportingSince?: number;
+      /** The person is closing this session on purpose (frame `leaving`): its close is not a loss to restore. */
+      leaving?: boolean;
     }
   | {
       kind: "viewer";
@@ -333,6 +335,7 @@ export class Hub {
       if (connections > 0) participant.sessions = this.sessionsOf(record.id);
       const waiting = this.waitingOf(record.id);
       if (waiting !== undefined) participant.waiting = waiting;
+      if (record.quitAt !== null) participant.quitAt = record.quitAt;
     }
     return participant;
   }

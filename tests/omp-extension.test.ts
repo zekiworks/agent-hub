@@ -604,3 +604,19 @@ test("read ops: inbox, show, history and search, mine by default and all on requ
   expect(alpha.injected.length).toBe(injectedBefore);
   beta.ws.close();
 });
+
+test("only the person's quit tells the Hub the agent was closed on purpose; a signal's close does not (Can #33240)", async () => {
+  const closedBy = async (folder: string, close: (omp: FakeOmp) => void) => {
+    const omp = await startSession(folder);
+    await post({ from: folder, to: "@carol", text: "taking part" }); // agents that never took part are forgotten on logoff
+    close(omp);
+    await participantsWhere((ps) => ps.some((p) => p.id === folder && !p.online));
+    return participants.find((p) => p.id === folder)!.quitAt;
+  };
+  // /exit, /quit, Ctrl+D: omp asks session_before_shutdown first.
+  expect(await closedBy("quitter", (omp) => (omp.emit("session_before_shutdown"), omp.shutdown()))).toBeNumber();
+  // An OS signal (a reboot, a closed terminal) goes straight to session_shutdown.
+  expect(await closedBy("rebooted", (omp) => omp.shutdown())).toBeUndefined();
+  // Another extension kept the session open (the person typed on), and later a signal ended it.
+  expect(await closedBy("kept", (omp) => (omp.emit("session_before_shutdown"), omp.emit("input"), omp.shutdown()))).toBeUndefined();
+});

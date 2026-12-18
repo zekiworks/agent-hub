@@ -87,6 +87,12 @@ export interface Participant {
    */
   sessions?: AgentSession[];
   lastSeenAt: number;
+  /**
+   * Agents: when the person last closed it on purpose (its last session sent `leaving`, then closed), so it is not part
+   * of the state `agent-hub up` restores. Unset while it has never been closed that way since it last connected: a
+   * session lost to a reboot, a crash or the network stays to be restored (Can #33240).
+   */
+  quitAt?: number;
   settings: AgentSettings;
   /** Agents: what the harness reports about itself, while connected (omp only today). */
   status?: AgentStatus;
@@ -640,12 +646,15 @@ export type ActivityEvent =
 /**
  * `ack`: the harness accepted delivery `seq` into the session. `seen`: it was handed to the model. `status`: what the
  * agent is doing. `activity`: live output while watched (`replay`: the recent entries sent when watching starts).
+ * `leaving`: the person is closing this session on purpose (not a signal, a crash or a lost network); sent just before
+ * the connection closes.
  */
 export type AgentClientFrame =
   | { type: "ack"; seq: number }
   | { type: "seen"; seq: number }
   | { type: "status"; status: AgentStatus }
-  | { type: "activity"; events: ActivityEvent[]; replay?: boolean };
+  | { type: "activity"; events: ActivityEvent[]; replay?: boolean }
+  | { type: "leaving" };
 
 // ---- Website: WS /ws/viewer ----
 

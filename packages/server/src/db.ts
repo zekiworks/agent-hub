@@ -73,6 +73,8 @@ export interface ParticipantRecord {
   deliveredSeq: number;
   createdAt: number;
   lastSeenAt: number;
+  /** Agents: when the person last closed it on purpose; null since it last connected (Participant.quitAt). */
+  quitAt: number | null;
 }
 
 export interface JoinResult {
@@ -148,6 +150,7 @@ interface ParticipantRow {
   delivered_seq: number;
   created_at: number;
   last_seen_at: number;
+  quit_at: number | null;
 }
 
 /** Column for queries over `conversations c`: the parent project's name. */
@@ -576,6 +579,7 @@ function toParticipant(row: ParticipantRow): ParticipantRecord {
     deliveredSeq: row.delivered_seq,
     createdAt: row.created_at,
     lastSeenAt: row.last_seen_at,
+    quitAt: row.quit_at,
   };
 }
 
@@ -726,6 +730,12 @@ export class BusDatabase {
     const participantColumns = this.db.query<{ name: string }, []>("PRAGMA table_info(participants)").all();
     if (!participantColumns.some((c) => c.name === "token_hash")) {
       this.db.exec("ALTER TABLE participants ADD COLUMN token_hash TEXT");
+    }
+    // Databases created before `agent-hub up` kept its state lack the column (Can #33240). Every agent is offline while
+    // the Hub starts, so none is known to be running: all count as closed then, and each one that connects again clears it.
+    if (!participantColumns.some((c) => c.name === "quit_at")) {
+      this.db.exec("ALTER TABLE participants ADD COLUMN quit_at INTEGER");
+      this.db.exec("UPDATE participants SET quit_at = last_seen_at WHERE kind = 'agent'");
     }
     // Databases created before sessions lack the columns (null: no session chosen / the agent had one session).
     // Databases created before wake lists lack the column (null: the old rule).
@@ -1229,10 +1239,10 @@ export class BusDatabase {
         renamedMachine;
       if (existing) {
         this.db
-          .query("UPDATE participants SET last_seen_at = ?2, harness = COALESCE(?3, harness), host = ?4 WHERE id = ?1")
+          .query("UPDATE participants SET last_seen_at = ?2, harness = COALESCE(?3, harness), host = ?4, quit_at = NULL WHERE id = ?1")
           .run(existing.id, now, harness, identity.host);
         return {
-          participant: toParticipant({ ...existing, last_seen_at: now, harness: harness ?? existing.harness, host: identity.host }),
+          participant: toParticipant({ ...existing, last_seen_at: now, harness: harness ?? existing.harness, host: identity.host, quit_at: null }),
           isNew: false,
           seenBefore: existing.last_seen_at,
         };
@@ -1319,6 +1329,11 @@ export class BusDatabase {
 
   touchParticipant(id: string, now = Date.now()): void {
     this.db.query("UPDATE participants SET last_seen_at = ?2 WHERE id = ?1").run(id, now);
+  }
+
+  /** The person closed `id`'s last session on purpose: `agent-hub up` leaves it closed until it connects again. */
+  markQuit(id: string, now = Date.now()): void {
+    this.db.query("UPDATE participants SET quit_at = ?2 WHERE id = ?1 AND kind = 'agent'").run(id, now);
   }
 
   ackDelivered(id: string, seq: number): void {

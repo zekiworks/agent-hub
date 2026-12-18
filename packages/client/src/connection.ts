@@ -170,6 +170,15 @@ export class BusConnection {
     this.socket = null;
   }
 
+  /**
+   * The person closed this session on purpose (quit, not a signal or a crash): tells the Hub, then closes. The Hub then
+   * leaves the agent out of what `agent-hub up` restores, unless another of its sessions is still connected.
+   */
+  leave(): void {
+    this.sendFrame({ type: "leaving" });
+    this.close();
+  }
+
   private scheduleReconnect(): void {
     if (this.closed || this.reconnectTimer) return;
     const delay = this.reconnectDelay;

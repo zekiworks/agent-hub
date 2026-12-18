@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `agent-hub up` brings back what was running, as the Hub last saw it (Can #33240): an agent that joins is to be
+  restored; one whose session you quit (omp: /exit, /quit, Ctrl+D; pi: quit) is not; one lost to a reboot, a crash or
+  the network still is, however long ago. Agents running now are left alone. `--since-days` is gone. Codex and the
+  other tools cannot tell the Hub that you quit them yet, so their agents are restored after a quit too.
+  `quitAt` on agents in `GET /api/state`; agents send `{"type":"leaving"}` before closing on purpose. On upgrade, every
+  agent counts as closed until it next connects.
 - A message with a web link shows the page's preview under it, as chat apps do: its picture, site, title and description
   (Can #33015); an X post, an Amazon product and a GitHub repository each get theirs. The Hub reads the page (public
   addresses only) and serves the picture, so readers' browsers never contact the site. `GET /api/link-preview?url=`.

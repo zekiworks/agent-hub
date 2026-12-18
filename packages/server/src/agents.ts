@@ -187,6 +187,10 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
       hub.recordReceipt(data.id, frame.seq, frame.type);
       return;
     }
+    if (isJsonObject(frame) && frame.type === "leaving") {
+      data.leaving = true;
+      return;
+    }
     if (isJsonObject(frame) && frame.type === "status") {
       const status = parseStatus(frame.status);
       if (status) {
@@ -214,7 +218,7 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
     }
     sendFrame(ws, {
       type: "error",
-      error: 'Expected {"type":"ack"|"seen","seq":<integer>}, {"type":"status",…} or {"type":"activity",…}',
+      error: 'Expected {"type":"ack"|"seen","seq":<integer>}, {"type":"status",…}, {"type":"activity",…} or {"type":"leaving"}',
     });
   };
 
@@ -300,7 +304,12 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
     if (remaining === undefined) return;
     if (remaining === 0) {
       // An agent that never took part (no message written, in no group) is forgotten when it logs off.
-      if (!db.removeIfIdle(data.id)) db.touchParticipant(data.id);
+      if (!db.removeIfIdle(data.id)) {
+        db.touchParticipant(data.id);
+        // Closed on purpose: not part of what `agent-hub up` restores. Any other close (a reboot, a crash, the network,
+        // the Hub stopping) leaves the agent to be restored (Can #33240).
+        if (data.leaving) db.markQuit(data.id);
+      }
     } else {
       db.touchParticipant(data.id);
     }

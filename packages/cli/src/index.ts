@@ -35,7 +35,7 @@ const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir
        agent-hub install HARNESS [--url http://HUB:7800] [--dir DIR] [--build-only] [--force]
        agent-hub uninstall HARNESS [--dir DIR]
        agent-hub doctor [--url http://HUB:7800]
-       agent-hub up [--url http://HUB:7800] [--session 0] [--since-days 7] [--dry-run]
+       agent-hub up [--url http://HUB:7800] [--session 0] [--dry-run]
        agent-hub hooks install|uninstall [--dir REPO] [--url http://HUB:7800]
        agent-hub bug-commit [--url http://HUB:7800]
        agent-hub train-suggestions [--data-dir DIR] [--people carol,uma] [--gpu N | --cpu] [--test-days 4] [--model-out FILE]
@@ -62,10 +62,12 @@ hooks: puts a post-commit hook in the git repository REPO (default: here), or ta
   files) to those bugs; FIXES=12 also closes the bug as Fixed. Nothing is posted twice, and a commit never fails
   because of it. A post-commit hook already there keeps running, first.
 
-up: after a reboot, asks the Hub which agents ran on this machine (omp and pi, seen within --since-days) and opens a
-  tmux window for each in its folder that resumes its last session (omp -c, pi -c), in session --session (created if
-  missing). Agents that already have a window in their folder are left alone, so running it again adds only what is
-  missing. --dry-run lists what it would do.
+up: after a reboot, asks the Hub which agents of this machine were running (omp, pi and codex) and opens a tmux window
+  for each in its folder that resumes its last session (omp -c, pi -c, codex resume --last), in session --session
+  (created if missing). The Hub keeps that state from the agents' connections: an agent that joins is in it, one whose
+  session the person quit (omp, pi) is out; one lost to a reboot, a crash or the network stays in. Agents running now
+  or with a window in their folder are left alone, so running it again adds only what is missing. --dry-run lists what
+  it would do.
 
 doctor: what is installed here, which Hub each install joins, whether it is reachable, which agents of this machine
   are on it, and the agent token.
@@ -301,7 +303,7 @@ function parseServeArgs(args: string[]): BusServerOptions {
 }
 
 async function runUpCommand(args: string[]): Promise<number> {
-  const opts = { url: defaultHubUrl(), session: "0", sinceDays: 7, dryRun: false };
+  const opts = { url: defaultHubUrl(), session: "0", dryRun: false };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const value = (): string => {
@@ -311,10 +313,7 @@ async function runUpCommand(args: string[]): Promise<number> {
     };
     if (arg === "--url") opts.url = value().replace(/\/+$/, "");
     else if (arg === "--session") opts.session = value();
-    else if (arg === "--since-days") {
-      opts.sinceDays = Number(value());
-      if (!Number.isFinite(opts.sinceDays) || opts.sinceDays <= 0) throw new Error("--since-days must be a number of days above 0");
-    } else if (arg === "--dry-run") opts.dryRun = true;
+    else if (arg === "--dry-run") opts.dryRun = true;
     else throw new Error(`Unknown option ${arg}\n\n${USAGE}`);
   }
   return (await import("./up")).runUp(opts);

@@ -54,7 +54,8 @@ interface PiMessage {
 /** The slice of pi's `ExtensionAPI` used here. */
 export interface MessageBusApi {
   on(event: "session_start", handler: (event: unknown, ctx: MessageBusContext) => void): void;
-  on(event: "session_shutdown", handler: () => void): void;
+  /** `reason` "quit" also when pi ends on SIGTERM or SIGHUP; the others replace the session in the same process. */
+  on(event: "session_shutdown", handler: (event: { reason?: string }) => void): void;
   /** Runs before every model request with the messages the model will get. */
   on(event: "context", handler: (event: { messages: unknown[] }) => void): void;
   on(event: "agent_start" | "agent_settled", handler: () => void): void;
@@ -129,6 +130,7 @@ export default function messageBus(pi: MessageBusApi): void {
   });
 
   pi.on("session_start", (_event, ctx) => {
+    watchSignals();
     if (connection) return;
     const projectPath = path.resolve(ctx.cwd);
     const reason = notJoining(ctx, projectPath);
@@ -208,10 +210,24 @@ export default function messageBus(pi: MessageBusApi): void {
   pi.on("message_update", onMessage(false));
   pi.on("message_end", onMessage(true));
 
-  pi.on("session_shutdown", () => {
+  // pi shuts down with reason "quit" both when the person quits and on SIGTERM/SIGHUP (a reboot, a closed terminal).
+  // Only the person's quit tells the Hub, so `agent-hub up` restores the rest (Can #33240). The signals are watched
+  // only beside pi's own handlers, which end the process: a lone listener would keep it alive. Without them pi's quit
+  // cannot be told apart, and the Hub is not told.
+  let watchingSignals = false;
+  let signalled = false;
+  function watchSignals(): void {
+    if (watchingSignals) return;
+    const signals = ["SIGTERM", "SIGHUP"] as const;
+    if (!signals.every((signal) => process.listenerCount(signal) > 0)) return;
+    for (const signal of signals) process.on(signal, () => (signalled = true));
+    watchingSignals = true;
+  }
+  pi.on("session_shutdown", (event) => {
     status.detach();
     activityLog.dispose();
-    connection?.close();
+    if (event?.reason === "quit" && watchingSignals && !signalled) connection?.leave();
+    else connection?.close();
     connection = undefined;
     tool = undefined;
     unseen.clear();

@@ -264,3 +264,36 @@ test("live output shows bus deliveries (custom messages) and model text while wa
   expect(frame.events.map((e) => e.kind)).toEqual(["user", "assistant"]);
   expect(frame.events[0]).toMatchObject({ text: expect.stringContaining("hi") });
 });
+
+test("pi's quit tells the Hub the agent was closed on purpose, unless a signal ended it (Can #33240)", async () => {
+  const closedBy = async (folder: string, close: (pi: FakePi) => void) => {
+    const pi = await startSession(folder);
+    await post({ from: folder, to: "@carol", text: "taking part" }); // agents that never took part are forgotten on logoff
+    close(pi);
+    await participantsWhere((ps) => ps.some((p) => p.id === folder && !p.online));
+    return participants.find((p) => p.id === folder)!.quitAt;
+  };
+  // Without pi's own SIGTERM/SIGHUP handlers the extension cannot tell a signal from a quit, so it does not claim one.
+  // (Stubbed: other tests in the same process may have SIGTERM listeners of their own.)
+  const listenerCount = process.listenerCount;
+  process.listenerCount = (() => 0) as typeof process.listenerCount;
+  try {
+    expect(await closedBy("unsure", (pi) => pi.shutdown())).toBeUndefined();
+  } finally {
+    process.listenerCount = listenerCount;
+  }
+
+  // pi's handlers, as the interactive pi installs them before sessions start.
+  const piHandler = () => {};
+  process.on("SIGTERM", piHandler);
+  process.on("SIGHUP", piHandler);
+  try {
+    expect(await closedBy("quitter", (pi) => pi.shutdown())).toBeNumber();
+    // A reboot or a closed terminal: the signal comes first, then pi shuts down with reason "quit" all the same.
+    expect(await closedBy("rebooted", (pi) => (process.emit("SIGHUP"), pi.shutdown()))).toBeUndefined();
+  } finally {
+    // The extensions' own listeners stay (they only set a flag); pi's stand-ins go.
+    process.off("SIGTERM", piHandler);
+    process.off("SIGHUP", piHandler);
+  }
+});

@@ -1,6 +1,8 @@
 // `agent-hub up`: after a reboot, brings this machine's agents back in tmux, the way Can did it by hand: ask the bus
-// which agents ran here, then for each one a window in its folder that resumes its last session (`omp -c`, `pi -c`,
-// `codex resume --last`).
+// which agents ran here and were not closed on purpose, then for each one a window in its folder that resumes its last
+// session (`omp -c`, `pi -c`, `codex resume --last`). The Hub keeps that state from the agents' connections: joining
+// adds an agent, a session the person quits (Participant.quitAt) takes it out; a reboot, a crash or a lost network
+// leaves it in (Can #33240).
 // Each window is a login shell with the command typed in, so the shell stays when the command exits.
 import { existsSync, realpathSync } from "node:fs";
 import { hostname } from "node:os";
@@ -16,8 +18,6 @@ const RESUME: Record<string, string> = { omp: "omp -c", pi: "pi -c", codex: "cod
 export interface UpOptions {
   url: string;
   session: string;
-  /** Agents last seen longer ago than this are left out (folders tried once, test agents). */
-  sinceDays: number;
   dryRun: boolean;
 }
 
@@ -42,13 +42,14 @@ function samePath(a: string, b: string, real: (p: string) => string): boolean {
 }
 
 /**
- * Which agents of `host` get a window: those whose harness can resume, whose folder exists, seen within `sinceDays`,
- * and without a window in their folder already. Sorted by id, so windows come up in the same order every time.
+ * Which agents of `host` get a window: those not closed on purpose and not connected now, whose harness can resume and
+ * whose folder exists, without a window in their folder already. Sorted by id, so windows come up in the same order
+ * every time.
  */
 export function planUp(
   participants: readonly Participant[],
   windows: readonly ExistingWindow[],
-  opts: { host: string; now: number; sinceDays: number; exists?: (p: string) => boolean; real?: (p: string) => string }
+  opts: { host: string; now: number; exists?: (p: string) => boolean; real?: (p: string) => string }
 ): UpPlan {
   const exists = opts.exists ?? existsSync;
   const real = opts.real ?? ((p: string) => (existsSync(p) ? realpathSync(p) : p));
@@ -60,14 +61,20 @@ export function planUp(
     const command = agent.harness ? RESUME[agent.harness] : undefined;
     if (!agent.path) plan.skipped.push({ id: agent.id, why: "no folder" });
     else if (!command) plan.skipped.push({ id: agent.id, why: `${agent.harness ?? "unknown"} harness: start it yourself` });
-    else if (opts.now - agent.lastSeenAt > opts.sinceDays * 86_400_000) {
-      plan.skipped.push({ id: agent.id, why: `last seen ${Math.floor((opts.now - agent.lastSeenAt) / 86_400_000)} days ago` });
-    } else if (!exists(agent.path)) plan.skipped.push({ id: agent.id, why: `${agent.path} is missing` });
+    else if (agent.quitAt !== undefined) plan.skipped.push({ id: agent.id, why: `closed on purpose ${ago(opts.now, agent.quitAt)}` });
+    else if (agent.online) plan.skipped.push({ id: agent.id, why: "running now" });
+    else if (!exists(agent.path)) plan.skipped.push({ id: agent.id, why: `${agent.path} is missing` });
     else if (windows.some((w) => samePath(w.path, agent.path as string, real))) {
       plan.skipped.push({ id: agent.id, why: "already has a window in its folder" });
     } else plan.start.push({ id: agent.id, path: agent.path, command });
   }
   return plan;
+}
+
+/** "today", "1 day ago", "12 days ago". */
+function ago(now: number, at: number): string {
+  const days = Math.floor((now - at) / 86_400_000);
+  return days <= 0 ? "today" : days === 1 ? "1 day ago" : `${days} days ago`;
 }
 
 function tmux(args: string[]): { ok: boolean; out: string } {
@@ -101,7 +108,7 @@ export async function runUp(opts: UpOptions): Promise<number> {
     return 1;
   }
   const windows = existingWindows(opts.session);
-  const plan = planUp(state.participants, windows ?? [], { host: hostname(), now: Date.now(), sinceDays: opts.sinceDays });
+  const plan = planUp(state.participants, windows ?? [], { host: hostname(), now: Date.now() });
   for (const s of plan.skipped) console.log(`skip  ${s.id}: ${s.why}`);
   for (const s of plan.start) console.log(`${opts.dryRun ? "would start" : "start"}  ${s.id}: ${s.path} → ${s.command}`);
   if (opts.dryRun || plan.start.length === 0) {
