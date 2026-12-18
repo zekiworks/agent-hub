@@ -354,11 +354,14 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         // A preview (a discoverable project the viewer is not in) shows name, topic and members, not what is pinned
         // there: pins are for those who read it (Can #11054: everyone's Pinned list is built from this).
         .map((c) => (mayRead(ctx, c, viewer) ? c : { ...c, preview: true as const, pinnedMessages: undefined }));
+      // The agents a person may watch by grant (Ümit #33597); universal_reader watches all of them anyway.
+      const liveAgents = viewer.kind === "human" && viewer.universal !== true ? auth.liveAgents(viewer.id) : [];
       const state: StateResponse = {
-        // Agents' "doing" lines: for agents (they get them on their own sockets too), and among people only for
-        // universal_reader (Can #29471), as on the viewer socket (hub.ts, redactActivity).
+        // Agents' "doing" lines: for agents (they get them on their own sockets too), and among people for universal_reader
+        // and, of the agents they may watch, for those granted Live (Can #29471, Ümit #33597), as on the viewer socket
+        // (hub.ts, redactActivity).
         participants:
-          viewer.kind === "agent" || viewer.universal === true ? ctx.hub.listParticipants() : redactActivity(ctx.hub.listParticipants()),
+          viewer.kind === "agent" || viewer.universal === true ? ctx.hub.listParticipants() : redactActivity(ctx.hub.listParticipants(), new Set(liveAgents)),
         conversations,
         humans,
         ...(options.extensions && Object.keys(options.extensions).length > 0 ? { extensions: Object.keys(options.extensions) } : {}),
@@ -373,7 +376,14 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         // A person's own bookmarks (Can #11065), tasks (Can #12197), read marks (Can #32710) and tabs (Can #11480): theirs
         // alone, in their own state.
         ...(viewer.kind === "human"
-          ? { bookmarks: db.bookmarksOf(viewer.id), ownTasks: db.ownTasksOf(viewer.id), readMarks: db.readMarksOf(viewer.id), tabs: db.tabsOf(viewer.id), roles: rolesOf(db.db, viewer.id) }
+          ? {
+              bookmarks: db.bookmarksOf(viewer.id),
+              ownTasks: db.ownTasksOf(viewer.id),
+              readMarks: db.readMarksOf(viewer.id),
+              tabs: db.tabsOf(viewer.id),
+              roles: rolesOf(db.db, viewer.id),
+              ...(liveAgents.length > 0 ? { liveAgents } : {}),
+            }
           : {}),
       };
       return json(state);

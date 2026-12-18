@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { MessagesResponse, PostMessageResponse, StateResponse } from "@agent-bus/protocol";
-import { renameAgent, type BusServerHandle } from "@agent-bus/server";
+import { liveAgentsOf, renameAgent, setLiveGrant, type BusServerHandle } from "@agent-bus/server";
 import { agentSocketUrl, getJson, postJson, startBus } from "./helpers";
 
 const dataDir = mkdtempSync(path.join(tmpdir(), "mb-rename-test-"));
@@ -52,7 +52,10 @@ test("rename-agent: history, project, aliases and the moved folder all follow th
   await b.stop();
 
   const db = new Database(path.join(dataDir, "message-bus.sqlite"), { strict: true });
+  // Carol was given turkce's Live (Ümit #33597): she keeps it under the new name.
+  setLiveGrant(db, "carol", "agent", "turkce", true);
   const result = renameAgent(db, "turkce", "jack", "/tmp/x/jack");
+  expect(liveAgentsOf(db, "carol")).toEqual(["jack"]);
   expect(() => renameAgent(db, "beta", "jack")).toThrow("@jack is taken");
   expect(() => renameAgent(db, "beta", "turkce")).toThrow("old name of another agent");
   db.close();

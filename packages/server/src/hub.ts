@@ -83,19 +83,31 @@ export type SocketData =
       watchingSession?: number;
       /** When the page last said it is in front (frame "visible"); undefined while it is in the background. */
       visibleAt?: number;
+      /** Whose "doing" lines its last participants frame carried ("*": all; ids): changed, it gets them again. */
+      liveShown?: string;
     };
 
 export type Socket = Bun.ServerWebSocket<SocketData>;
 
 /**
  * `participants` without the "doing" line of agents' status: it is written from the agent's work and may hold private
- * human information, so like Live it is only for universal_reader (Can #29471). State, tool and times stay.
+ * human information, so like Live it is only for those who may watch that agent's Live (Can #29471, Ümit #33597):
+ * `keep` names the agents whose line stays. State, tool and times stay.
  */
-export function redactActivity(participants: Participant[]): Participant[] {
+export function redactActivity(participants: Participant[], keep: ReadonlySet<string> = new Set()): Participant[] {
+  const strip = (status: AgentStatus): AgentStatus => {
+    const { activity: _, ...rest } = status;
+    return rest;
+  };
   return participants.map((p) => {
-    if (p.status?.activity === undefined) return p;
-    const { activity: _, ...status } = p.status;
-    return { ...p, status };
+    // The agent's line and every session's own (Codex #33810).
+    const sessionsHave = p.sessions?.some((s) => s.status?.activity !== undefined) === true;
+    if (keep.has(p.id) || (p.status?.activity === undefined && !sessionsHave)) return p;
+    return {
+      ...p,
+      ...(p.status ? { status: strip(p.status) } : {}),
+      ...(p.sessions && sessionsHave ? { sessions: p.sessions.map((s) => (s.status?.activity === undefined ? s : { ...s, status: strip(s.status) })) } : {}),
+    };
   });
 }
 
@@ -355,25 +367,53 @@ export class Hub {
   }
 
   /**
-   * Whether a page may read what can hold private human information: an agent's Live and the "doing" line of its status
-   * (Can #29464, #29471). Set by the socket handlers (agents.ts): a signed-in person with universal_reader.
+   * Whether a page may read every conversation and every agent's Live and "doing" line (Can #29464, #29471). Set by the
+   * socket handlers (agents.ts): a signed-in person with universal_reader.
    */
   mayReadPrivate: (viewer: Socket) => boolean = () => false;
 
+  /**
+   * The agents whose Live and "doing" line a page without universal_reader may see: those its person was granted
+   * (Ümit #33597). Set by the socket handlers (agents.ts).
+   */
+  liveGranted: (viewer: Socket) => ReadonlySet<string> = () => new Set();
+
   /** The participants frame with status activity lines (agents, universal readers) and without (other people). */
-  private participantFrames(): { full: string; redacted: string } {
+  private participantFrames(): { participants: Participant[]; full: string; redacted: string } {
     const participants = this.listParticipants();
     return {
+      participants,
       full: JSON.stringify({ type: "participants", participants }),
       redacted: JSON.stringify({ type: "participants", participants: redactActivity(participants) }),
     };
   }
 
+  /** Whose "doing" lines viewer `ws` may see now: "*" for all, else the granted agents' ids (none: ""). */
+  private liveScopeOf(ws: Socket): { key: string; granted?: ReadonlySet<string> } {
+    const person = ws.data.kind === "viewer" && ws.data.human !== undefined;
+    if (!person || this.mayReadPrivate(ws)) return { key: "*" };
+    const granted = this.liveGranted(ws);
+    return { key: [...granted].sort().join(","), granted };
+  }
+
   private sendParticipants(viewers: Iterable<Socket>, frames = this.participantFrames()): void {
     for (const ws of viewers) {
-      const person = ws.data.kind === "viewer" && ws.data.human !== undefined;
-      ws.send(!person || this.mayReadPrivate(ws) ? frames.full : frames.redacted);
+      const scope = this.liveScopeOf(ws);
+      if (ws.data.kind === "viewer") ws.data.liveShown = scope.key;
+      if (scope.key === "*") ws.send(frames.full);
+      else if (!scope.granted || scope.granted.size === 0) ws.send(frames.redacted);
+      // With the agents it may watch now, so the page follows a grant, a revoke or a granted machine's new agent.
+      else ws.send(JSON.stringify({ type: "participants", participants: redactActivity(frames.participants, scope.granted), liveAgents: [...scope.granted].sort() }));
     }
+  }
+
+  /**
+   * A grant or role given or taken on the host (`agent-hub live`, `agent-hub role`) changes whose "doing" lines a page
+   * may see: the pages it changed for get the participants again, without the lines they lost (Ümit #33597).
+   */
+  refreshLiveScopes(): void {
+    const changed = [...this.viewers].filter((ws) => ws.data.kind === "viewer" && ws.data.signedIn && ws.data.liveShown !== this.liveScopeOf(ws).key);
+    if (changed.length > 0) this.sendParticipants(changed);
   }
 
   broadcastParticipants(): void {
@@ -432,6 +472,13 @@ export class Hub {
   }
 
   // ---- Sockets ----
+
+  /** The agent tokens `id`'s live connections joined with. */
+  tokenHashesOf(id: string): Set<string> {
+    const hashes = new Set<string>();
+    for (const ws of this.agentSockets.get(id) ?? []) if (ws.data.kind === "agent" && ws.data.tokenHash !== null) hashes.add(ws.data.tokenHash);
+    return hashes;
+  }
 
   addAgentSocket(id: string, ws: Socket): void {
     let sockets = this.agentSockets.get(id);

@@ -845,7 +845,8 @@ export type ViewerServerFrame =
   | { type: "tabs"; tabs: string[] }
   /** The viewer's "Waiting for your answer" changed (a model marked a message, or they answered or dismissed one): GET /api/needs. */
   | { type: "needs" }
-  | { type: "participants"; participants: Participant[] }
+  /** `liveAgents`: for a person without universal_reader, the agents whose Live they may watch now (Ümit #33597). */
+  | { type: "participants"; participants: Participant[]; liveAgents?: string[] }
   | ReceiptFrame
   | ExpiredFrame
   /** Live output of the agent this viewer watches. */
@@ -936,6 +937,11 @@ export interface StateResponse {
   tabs?: string[];
   /** The signed-in person's roles (HUMAN_ROLES); none by default. */
   roles?: HumanRole[];
+  /**
+   * The agents whose Live the signed-in person was granted (Ümit #33597: `agent-hub live`), without universal_reader;
+   * absent when none.
+   */
+  liveAgents?: string[];
 }
 
 /** POST /api/tabs: a person puts their tabs in a new order (every id one of their pins). */

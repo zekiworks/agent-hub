@@ -96,6 +96,8 @@ export function renameAgent(db: Database, from: string, to: string, newPath?: st
     if (tables.has("message_forwards")) {
       db.query("UPDATE message_forwards SET to_label = ?2 WHERE to_label = ?1").run(`@${oldId}`, `@${newId}`);
     }
+    // A person given this agent's Live keeps it under the new name (a machine's grant names no agent).
+    if (tables.has("auth_live_grants")) db.query("UPDATE auth_live_grants SET target = ?2 WHERE scope = 'agent' AND target = ?1").run(oldId, newId);
     if (ownProject) db.query("UPDATE conversations SET name = ?2 WHERE id = ?1").run(ownProject.id, newId);
     // Members are kept sorted in addressed_json (DMs and groups are found by it).
     const touched = db

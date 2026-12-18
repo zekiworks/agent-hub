@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Live without reading every private conversation (Ümit #33597): `agent-hub live NAME --grant AGENT` (or
+  `--grant-machine` for every agent of a machine account) lets a person watch that agent's Live and see its "doing" line,
+  and nothing more; before, only `universal_reader`, which also reads every DM and private room, could. A running Hub
+  applies it within seconds and stops a revoked watcher's Live. The installer asks the person installing whether they
+  watch the Live of their machine's agents, now and later ones (only y or yes gives it; `--live yes|no`).
+- The "doing" line of each of an agent's sessions is now hidden from people who may not watch its Live, like the agent's
+  own line already was.
 - Live for Grok Build: its prompts, replies and tool calls with their output, read from the session's own
   `updates.jsonl`, never the model's thoughts; the session is the one Grok started the bridge for (Ümit #33501,
   #33599). Two Grok sessions of one leader in one folder now each get their own Hub session, Live and wake, instead

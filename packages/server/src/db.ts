@@ -1273,6 +1273,10 @@ export class BusDatabase {
       if (!idle) return false;
       this.db.query("DELETE FROM receipts WHERE recipient = ?1").run(id);
       this.db.query("DELETE FROM participants WHERE id = ?1").run(id);
+      // A Live grant for this agent goes with it: whoever takes the id next is someone else (Codex #33810).
+      if (this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auth_live_grants'").get() !== null) {
+        this.db.query("DELETE FROM auth_live_grants WHERE scope = 'agent' AND target = ?1").run(id);
+      }
       return true;
     })();
   }

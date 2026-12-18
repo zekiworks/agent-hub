@@ -26,6 +26,8 @@
 # https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.0/INSTALL.md
 #
 # Options: --name NAME (or $AGENT_HUB_NAME)   --tools auto|none|TOOL,TOOL (or $AGENT_HUB_TOOLS)
+#          --live yes|no (or $AGENT_HUB_LIVE: whether NAME watches the Live of this machine's agents, now and later
+#          ones; asked at a terminal when not given, otherwise not given; no takes back an earlier yes)
 #          --public-url https://HOST (the Hub's HTTPS address for phones and other computers, e.g. Tailscale Serve;
 #          "" removes it)   --help
 # Environment: AGENT_HUB_DIR (default ~/agent-hub), AGENT_HUB_REPO and AGENT_HUB_REF (where to clone from, and which
@@ -101,11 +103,15 @@ Agent Hub installer.
                   a first install asks at a terminal, otherwise connects none (the commands are printed); a re-run
                   or upgrade updates the tools it connected before (asked [Y/n] at a terminal) and asks [y/N] about
                   others found. --tools none connects and updates none.
+  --live yes|no   whether you watch the Live of this machine's agents on the website, now and any that join later
+                  (their prompts, tool results and the messages others send them). Asked once at a terminal when not
+                  given (only y or yes gives it); without one, not given (the command is printed). no takes back an
+                  earlier yes
   --public-url https://HOST
                   another address the website is reachable at, over HTTPS (e.g. tailscale serve --bg 7800); offered
                   for linking a phone. Given again, it changes the Hub's service and restarts it; "" removes it
 
-Environment: AGENT_HUB_NAME, AGENT_HUB_TOOLS, AGENT_HUB_DIR (default ~/agent-hub), AGENT_HUB_REPO, AGENT_HUB_REF
+Environment: AGENT_HUB_NAME, AGENT_HUB_TOOLS, AGENT_HUB_LIVE, AGENT_HUB_DIR (default ~/agent-hub), AGENT_HUB_REPO, AGENT_HUB_REF
 (default $REF_DEFAULT), AGENT_HUB_DATA_DIR (a new Hub's data; default ~/.agent-bus where it exists, else
 ~/.agent-hub; AGENT_BUS_DATA_DIR, its name before 1.0.1, still works).
 EOF
@@ -1128,6 +1134,7 @@ update_cmd() {
 main() {
   NAME="${AGENT_HUB_NAME:-}"
   TOOLS="${AGENT_HUB_TOOLS:-}"
+  LIVE="${AGENT_HUB_LIVE:-}"
   PUBLIC_URL=""
   PUBLIC_SET=0
   while [ $# -gt 0 ]; do
@@ -1136,12 +1143,15 @@ main() {
       --name=*) NAME="${1#--name=}"; shift ;;
       --tools) [ $# -ge 2 ] || die "--tools needs a value"; TOOLS="$2"; shift 2 ;;
       --tools=*) TOOLS="${1#--tools=}"; shift ;;
+      --live) [ $# -ge 2 ] || die "--live needs yes or no"; LIVE="$2"; shift 2 ;;
+      --live=*) LIVE="${1#--live=}"; shift ;;
       --public-url) [ $# -ge 2 ] || die "--public-url needs a value (\"\" removes it)"; PUBLIC_URL="$2"; PUBLIC_SET=1; shift 2 ;;
       --public-url=*) PUBLIC_URL="${1#--public-url=}"; PUBLIC_SET=1; shift ;;
       -h | --help) usage; exit 0 ;;
       *) die "unknown option $1 (see --help)" ;;
     esac
   done
+  case "$LIVE" in "" | yes | no) ;; *) die "--live: \"$LIVE\" is not yes or no. Nothing was changed." ;; esac
   if [ "$PUBLIC_SET" -eq 1 ] && [ -n "$PUBLIC_URL" ]; then
     # https://HOST[:PORT] and at most one trailing slash: no path (the website adds /auth), credentials, query or
     # fragment; HOST a name or a [v6 address], PORT 1-65535.
@@ -2131,6 +2141,31 @@ $STOPPED_NOTE"
     esac
   done
   note "Hermes Agent is set up by hand: $DOCS/docs/harnesses/hermes.md"
+
+  # 7b. Live (Ümit #33597): what this machine's agents do, for the person installing, only if they say so: only y or
+  #     yes gives it (Enter, end of input or anything else does not; Codex #33811). A person without it sees no
+  #     agent's Live; universal_reader, which also reads every conversation, is not given here. Asked once per person
+  #     (the answer is kept); --live yes|no decides without asking, and no takes back an earlier yes.
+  live_asked="$STATE_DIR/live-asked"
+  live_cmd="$AB live $NAME --grant-machine"
+  if [ -z "$LIVE" ] && ! grep -qxF "$NAME" "$live_asked" 2>/dev/null; then
+    if have_tty; then
+      ask "Let $NAME watch on the website the Live of every agent this account ($(id -un)) runs on this machine, including future projects? Live shows their prompts, tool results and the messages others send them. Not other accounts or machines. On a shared account, answer n and give agents by name later ($AB live $NAME --grant AGENT). [y/N] "
+      case "$answer" in [yY] | [yY][eE][sS]) LIVE=yes ;; *) LIVE=no ;; esac
+    else
+      note "Live of this machine's agents is not given to $NAME. To give it: $live_cmd"
+    fi
+  fi
+  if [ "$LIVE" = yes ]; then
+    hub_cli live "$NAME" --grant-machine --data-dir "$HUB_DATA" >/dev/null || die "$CMD_NAME live $NAME failed (see above)"
+    note "$NAME watches the Live of this machine's agents, now and later ones. To take it back: $AB live $NAME --revoke-machine"
+  elif [ "$LIVE" = no ]; then
+    hub_cli live "$NAME" --revoke-machine --data-dir "$HUB_DATA" >/dev/null || die "$CMD_NAME live $NAME --revoke-machine failed (see above)"
+    note "Live of this machine's agents is not given to $NAME (taken back if it was). To give it: $live_cmd"
+  fi
+  if [ -n "$LIVE" ]; then
+    mkdir -p "$STATE_DIR" && { grep -qxF "$NAME" "$live_asked" 2>/dev/null || printf '%s\n' "$NAME" >>"$live_asked"; }
+  fi
 
   # 8. The sign-in link, minted last so the ten minutes start now, for the address the Hub accepts passkeys from, and
   #    checked against the running Hub.

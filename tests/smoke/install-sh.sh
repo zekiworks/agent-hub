@@ -10,8 +10,8 @@
 # systemd: systemd is PID 1 (a --privileged container) and maya's user manager runs, so the Hub is a user unit.
 # Checks, in order: without --name and a terminal it stops before changing anything; the first run installs Bun,
 # builds, starts the Hub and prints a sign-in link the Hub accepts for maya; the second run (over SSH) reuses all of it;
-# another name stops without a link; with a terminal it asks the name and about the tools found; the coding-agent form
-# connects a tool and `agent-hub doctor` reaches the Hub; a tool that fails to connect gives a retry line and exit 1; a
+# another name stops without a link; with a terminal it asks the name, about the tools found and about Live (once);
+# the coding-agent form connects a tool and `agent-hub doctor` reaches the Hub; a tool that fails to connect gives a retry line and exit 1; a
 # stopped Hub is started again; v1.0.1 over the running Hub backs up before the code changes; v1.0.2 over a stopped Hub,
 # without AGENT_HUB_DIR, backs up and upgrades the checkout the Hub runs from; a conflicting AGENT_HUB_DIR is refused;
 # a Hub whose passkeys are for another site gets a link at that site (systemd) or a clear stop without a link; a Hub
@@ -361,6 +361,8 @@ check "printed the Allow step" grep -q '^ALLOW THIS MACHINE: .*click Allow only 
 check "the sign-in link is at http://localhost:7800" grep -q '^SIGN-IN LINK: http://localhost:7800/auth#invite=' "$TMP/first.log"
 check "the sign-in link is one the Hub accepts for maya" link_works first maya
 check "told to put ~/.local/bin on PATH" has first 'export PATH="$HOME/.local/bin:$PATH"'
+check "without a terminal or --live, gave no Live and printed how to" sh -c "grep -q \"^ *Live of this machine's agents is not given to maya. To give it: .*agent-hub live maya --grant-machine\" '$TMP/first.log'"
+check "and maya watches no agent's Live" as_maya '~/.local/bin/agent-hub live maya | grep -qx "maya watches no agent'"'"'s Live by grant."'
 check "uninstall steps keep the checkout and data for the person to delete" lacks first "rm -rf '$CHECKOUT'"
 if [ "$MODE" = systemd ]; then
   check "runs as the user unit" as_maya 'systemctl --user is-active --quiet agent-hub.service'
@@ -430,18 +432,26 @@ check "prints no sign-in link" lacks leo "SIGN-IN LINK"
 check "says who the Hub signs in and how to add leo" has leo "signs in only: maya"
 check "Hub still answers" healthy
 
-echo "== with a terminal, as curl | sh in a terminal: asks the name and whether to connect qwen (answers: Maya, n)"
+echo "== with a terminal, as curl | sh in a terminal: asks the name, whether to connect qwen and whether to watch Live (answers: Maya, n, y)"
 as_maya 'mkdir -p ~/bin && printf "#!/bin/sh\necho qwen 0.28.0\n" > ~/bin/qwen && chmod +x ~/bin/qwen'
 # script(1) gives the run a terminal; stdin is still the script itself, so the answers come through /dev/tty.
-check "terminal run exits 0" run_log tty 'printf "Maya\nn\n" | PATH=$HOME/bin:$PATH script -qec "sh </srv/install.sh" /dev/null'
+check "terminal run exits 0" run_log tty 'printf "Maya\nn\ny\n" | PATH=$HOME/bin:$PATH script -qec "sh </srv/install.sh" /dev/null'
 check "asked the name" has tty "Your name on the Hub"
 check "asked about the tools found" has tty "Connect qwen to the Hub now? [y/N]"
 check "after n, printed the command instead" has tty "install qwen --url http://127.0.0.1:7800"
 check "after n, connected nothing" as_maya '[ ! -e ~/.qwen/settings.json ]'
+check "asked about Live: this account's agents, future projects too, not other accounts (Ümit #33597, Codex #33814)" has tty "Let maya watch on the website the Live of every agent this account (maya) runs on this machine, including future projects?"
+check "after y, maya watches this machine's agents' Live, and has no role" as_maya 'out=$(~/.local/bin/agent-hub live maya) && printf "%s\n" "$out" | grep -q "^maya watches every agent of machine " && ! printf "%s\n" "$out" | grep -q universal_reader'
+# (Not at a line's start: under script(1) the answers typed ahead are echoed earlier, so the prompt's line runs on.)
+check "and it said how to take it back" sh -c "grep -q \"maya watches the Live of this machine's agents, now and later ones. To take it back: .*agent-hub live maya --revoke-machine\" '$TMP/tty.log'"
 
 echo "== coding-agent form: --name maya --tools auto, with the qwen and a grok on PATH"
 as_maya 'printf "#!/bin/sh\necho grok 1.0.45\n" > ~/bin/grok && chmod +x ~/bin/grok'
 check "agent run exits 0" run_log agent 'PATH=$HOME/bin:$PATH sh -s -- --name maya --tools auto </srv/install.sh'
+check "Live asked once: not again, and the grant stays" sh -c "! grep -q \"Live of this machine's agents\" '$TMP/agent.log'"
+check "--live no run exits 0" run_log liveno 'sh -s -- --name maya --tools none --live no </srv/install.sh'
+check "--live no takes it back, and says so" has liveno "Live of this machine's agents is not given to maya (taken back if it was)."
+check "and maya watches no agent's Live any more" as_maya '~/.local/bin/agent-hub live maya | grep -qx "maya watches no agent'"'"'s Live by grant."'
 check "connected qwen through 127.0.0.1" has agent "Connecting qwen: agent-hub install qwen --url http://127.0.0.1:7800"
 check "qwen's settings name the Hub" as_maya 'grep -q "http://127.0.0.1:7800" ~/.qwen/settings.json'
 check "qwen's adapter runs a lasting runtime, not bun's temp node shim" as_maya '! grep -q bun-node- ~/.qwen/settings.json'

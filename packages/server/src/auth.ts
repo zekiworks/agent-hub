@@ -91,6 +91,19 @@ CREATE TABLE IF NOT EXISTS auth_delegates (
   human TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
+-- Live without reading every private conversation (Ümit #33597): a person may watch the Live of one agent
+-- (scope 'agent', target its id, token_hash the machine account it had then: another account that later gets the id
+-- is not that agent, Codex #33810) or of every agent of one machine account (scope 'machine', target and token_hash
+-- its token hash).
+-- Given only on the Hub's machine (agent-hub live, or the installer for the person installing).
+CREATE TABLE IF NOT EXISTS auth_live_grants (
+  human TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK (scope IN ('agent', 'machine')),
+  target TEXT NOT NULL,
+  token_hash TEXT,
+  granted_at INTEGER NOT NULL,
+  PRIMARY KEY (human, scope, target)
+);
 -- People who made their own account with Sign Up (Can #33343): people of the Hub beside --humans, after a restart too.
 CREATE TABLE IF NOT EXISTS auth_signups (
   human TEXT PRIMARY KEY,
@@ -177,6 +190,66 @@ export function setRole(db: Database, human: string, role: HumanRole, on: boolea
   ensureAuthSchema(db);
   if (on) db.query("INSERT OR IGNORE INTO auth_roles (human, role, granted_at) VALUES (?1, ?2, ?3)").run(human, role, now);
   else db.query("DELETE FROM auth_roles WHERE human = ?1 AND role = ?2").run(human, role);
+}
+
+export interface LiveGrant {
+  scope: "agent" | "machine";
+  /** The agent's id, or the machine account's token hash. */
+  target: string;
+  grantedAt: number;
+}
+
+/** What `human` may watch by grant (universal_reader aside), oldest first. */
+export function liveGrantsOf(db: Database, human: string): LiveGrant[] {
+  ensureAuthSchema(db);
+  return db
+    .query<{ scope: LiveGrant["scope"]; target: string; granted_at: number }, [string]>(
+      "SELECT scope, target, granted_at FROM auth_live_grants WHERE human = ?1 ORDER BY granted_at, scope, target"
+    )
+    .all(human)
+    .map((r) => ({ scope: r.scope, target: r.target, grantedAt: r.granted_at }));
+}
+
+/**
+ * Lets `human` watch the Live of one agent (as the machine account it joins with now) or of every agent of one machine
+ * account (`on`), or no longer. Like setRole, only on the Hub's machine; a running Hub applies it within seconds (a
+ * revoked watcher's Live stops).
+ */
+export function setLiveGrant(db: Database, human: string, scope: LiveGrant["scope"], target: string, on: boolean, now = Date.now()): boolean {
+  ensureAuthSchema(db);
+  if (!on) return db.query("DELETE FROM auth_live_grants WHERE human = ?1 AND scope = ?2 AND target = ?3").run(human, scope, target).changes > 0;
+  // The machine account the grant holds for: the agent's own now, or the granted machine's.
+  let account: string | null = scope === "machine" ? target : null;
+  if (scope === "agent") {
+    account = db.query<{ token_hash: string | null }, [string]>("SELECT token_hash FROM participants WHERE id = ?1 AND kind = 'agent'").get(target)?.token_hash ?? null;
+    if (account === null) throw new Error(`@${target} is not an agent that has joined this Hub`);
+  }
+  return (
+    db
+      .query("INSERT OR REPLACE INTO auth_live_grants (human, scope, target, token_hash, granted_at) VALUES (?1, ?2, ?3, ?4, ?5)")
+      .run(human, scope, target, account, now).changes > 0
+  );
+}
+
+/** The agents `human` may watch by grant now (schema already there). */
+function grantedAgents(db: Database, human: string): string[] {
+  return db
+    .query<{ id: string }, [string]>(
+      `SELECT p.id FROM participants p JOIN auth_live_grants g ON g.human = ?1
+         AND ((g.scope = 'agent' AND g.target = p.id AND g.token_hash = p.token_hash) OR (g.scope = 'machine' AND g.target = p.token_hash))
+       WHERE p.kind = 'agent' GROUP BY p.id ORDER BY p.id`
+    )
+    .all(human)
+    .map((r) => r.id);
+}
+
+/**
+ * The agents `human` may watch by grant now: named ones while they join with the machine account they had when given,
+ * and those that join with a granted machine account.
+ */
+export function liveAgentsOf(db: Database, human: string): string[] {
+  ensureAuthSchema(db);
+  return grantedAgents(db, human);
 }
 
 export interface AuthOptions {
@@ -562,6 +635,23 @@ export class HumanAuth {
   /** Whether `id` (a person or an agent) holds `role` now. */
   hasRole(id: string, role: HumanRole): boolean {
     return this.db.query("SELECT 1 FROM auth_roles WHERE human = ?1 AND role = ?2").get(id, role) !== null;
+  }
+
+  /** Whether person `human` may watch `agent`'s Live by grant (for the agent, or for the machine account it joins with). */
+  liveGranted(human: string, agent: string): boolean {
+    return (
+      this.db
+        .query(
+          `SELECT 1 FROM auth_live_grants g JOIN participants p ON p.id = ?2 AND p.kind = 'agent' AND p.token_hash = g.token_hash
+             WHERE g.human = ?1 AND ((g.scope = 'agent' AND g.target = ?2) OR g.scope = 'machine')`
+        )
+        .get(human, agent) !== null
+    );
+  }
+
+  /** The agents person `human` may watch by grant now (liveAgentsOf; HumanAuth made the schema). */
+  liveAgents(human: string): string[] {
+    return grantedAgents(this.db, human);
   }
 
   /** The agent an `X-Agent-Key` names, while the key is current. */

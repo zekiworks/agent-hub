@@ -107,6 +107,13 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
         `@${participant.id} is bound to another agent token (another machine or account joined as it first). On the bus's host, \`agent-hub reset-agent ${participant.id}\` frees it.`
       );
     }
+    // Freed (`agent-hub reset-agent`) while the account it had is still online: one agent never mixes two accounts'
+    // sessions, whose Live and doing lines are for different people (Codex #33817). It joins once those leave; the
+    // client tries again (not 4401).
+    const online = hub.tokenHashesOf(participant.id);
+    if (bound === null && [...online].some((hash) => hash !== data.tokenHash)) {
+      return refuse(ws, 4409, `@${participant.id} is still online from the agent token it had; it can join as it once those sessions end.`);
+    }
     if (bound === null) db.setAgentTokenHash(participant.id, data.tokenHash);
     // Back after being retired (Can #26173: "a no-op for them minus a backlog"): what was held for it before it retired
     // (a hold of up to a week) expires now, as when a hold runs out, so no later connection hands it over either; it
@@ -127,6 +134,9 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
     data.sessionNo = hub.sessionNumber(participant.id, data.sessionKey);
     data.activeAt = hub.activityStamp();
     data.joinedAt = data.activeAt;
+    // Whoever still watches this id may watch it as it joins now (another machine account may have taken a freed id,
+    // Codex #33810): checked before it is asked to stream, not at the next round, and before it counts as connected.
+    recheckWatchers(participant.id);
     hub.addAgentSocket(participant.id, ws);
 
     sendFrame(ws, { type: "joined", id: participant.id, session: data.sessionNo, participants: hub.listParticipants() });
@@ -268,7 +278,7 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
     if (frame.type !== "watch") return;
     const agentId = typeof frame.agentId === "string" && frame.agentId !== "" ? frame.agentId : undefined;
     const session = typeof frame.session === "number" && Number.isSafeInteger(frame.session) && frame.session > 0 ? frame.session : undefined;
-    if (agentId !== undefined && !mayWatchLive(ws)) {
+    if (agentId !== undefined && !mayWatchLive(ws, agentId)) {
       hub.setWatching(ws, undefined);
       sendFrame(ws, { type: "live-denied", agentId });
       return;
@@ -276,23 +286,55 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
     hub.setWatching(ws, agentId, session);
   };
 
+  /** The person a viewer page is signed in as, while that sign-in is current. */
+  const currentPerson = (ws: Socket): string | undefined => {
+    const data = ws.data;
+    if (data.kind !== "viewer" || data.human === undefined) return undefined;
+    if (data.session !== undefined && ctx.auth.humanOfSession(data.session) !== data.human) return undefined;
+    return data.human;
+  };
+
   /**
-   * An agent's Live is private to it (Can #29464): a viewer watches only as a signed-in person holding universal_reader,
-   * whose session is still current. An agent token is no person and holds no role.
+   * Every conversation and every agent's Live (Can #29464): a signed-in person holding universal_reader, whose session
+   * is still current. An agent token is no person and holds no role.
    */
-  const mayWatchLive = (ws: Socket): boolean => {
+  const mayReadPrivate = (ws: Socket): boolean => {
     const data = ws.data;
     if (data.kind !== "viewer") return false;
     if (data.human !== undefined) {
-      if (data.session !== undefined && ctx.auth.humanOfSession(data.session) !== data.human) return false;
-      return ctx.auth.hasRole(data.human, "universal_reader");
+      const person = currentPerson(ws);
+      return person !== undefined && ctx.auth.hasRole(person, "universal_reader");
     }
     // An agent named by its key (Can #29509): its own role, or that of the person it acts for, both read now.
     if (data.agent === undefined || data.agentKey === undefined || ctx.auth.agentOfKey(data.agentKey) !== data.agent) return false;
     const reach = ctx.auth.agentReach(data.agent);
     return reach.universal || reach.forHuman?.universal === true;
   };
-  hub.mayReadPrivate = mayWatchLive;
+  hub.mayReadPrivate = mayReadPrivate;
+
+  /**
+   * An agent's Live is private to it: universal_reader watches every agent; a person granted an agent's Live (for that
+   * agent, or for the machine account it joins with) watches that agent only, and reads no more conversations than
+   * before (Ümit #33597).
+   */
+  const mayWatchLive = (ws: Socket, agentId: string): boolean => {
+    if (mayReadPrivate(ws)) return true;
+    const person = currentPerson(ws);
+    return person !== undefined && ctx.auth.liveGranted(person, agentId);
+  };
+  /** Stops the Live of viewers (of `only`, else all) that may no longer watch it, and tells them. */
+  const recheckWatchers = (only?: string): void => {
+    for (const ws of hub.liveViewers()) {
+      const agentId = ws.data.kind === "viewer" ? ws.data.watching : undefined;
+      if (agentId === undefined || (only !== undefined && agentId !== only) || mayWatchLive(ws, agentId)) continue;
+      hub.setWatching(ws, undefined);
+      sendFrame(ws, { type: "live-denied", agentId });
+    }
+  };
+  hub.liveGranted = (ws) => {
+    const person = currentPerson(ws);
+    return new Set(person === undefined ? [] : ctx.auth.liveAgents(person));
+  };
 
   const handleClose = (ws: Socket): void => {
     const data = ws.data;
@@ -340,12 +382,8 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
       for (const hash of new Set([...hub.pendingTokenHashes(), ...hub.connectedTokenHashes()])) settle(hash);
     },
     recheckLive() {
-      for (const ws of hub.liveViewers()) {
-        if (ws.data.kind !== "viewer" || mayWatchLive(ws)) continue;
-        const agentId = ws.data.watching;
-        hub.setWatching(ws, undefined);
-        if (agentId !== undefined) sendFrame(ws, { type: "live-denied", agentId });
-      }
+      recheckWatchers();
+      hub.refreshLiveScopes();
     },
   };
 }

@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isJsonObject, mentionedIds, slugFromTitle, SYSTEM_AGENT_ID, titledLabel } from "@agent-bus/protocol";
-import { issueAgentKey, setDelegate, setRole } from "../packages/server/src/auth";
+import { issueAgentKey, setDelegate, setLiveGrant, setRole } from "../packages/server/src/auth";
+import { tokenHash } from "../packages/server/src/context";
 import { BusDatabase } from "../packages/server/src/db";
 import type {
   AgentServerFrame,
@@ -22,7 +23,7 @@ import type {
 } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { formatDelivery } from "../packages/client/src/tool";
-import { agentSocketUrl, busFetch, getJson, identity, postJson, startBus, startTaskExtension, type TaskExtension } from "./helpers";
+import { agentSocketUrl, busFetch, getJson, identity, postJson, startBus, startTaskExtension, TEST_TOKEN, type TaskExtension } from "./helpers";
 
 type Frame = AgentServerFrame | ViewerServerFrame;
 type DeliverFrame = Extract<AgentServerFrame, { type: "deliver" }>;
@@ -443,6 +444,152 @@ describe("sessions and harnesses", () => {
     expect((await status())?.activity).toBe("Reading uma's notes");
     expect((await state("carol")).roles).toEqual(["universal_reader"]);
     expect((await state("uma")).roles).toEqual([]);
+  });
+
+  test("Live given for an agent, or for a machine's agents: those agents' Live and doing line only, no conversation more, stopped when taken back (Ümit #33597)", async () => {
+    const setLive = (scope: "agent" | "machine", target: string, on: boolean) => {
+      const raw = new Database(path.join(dataDir, "message-bus.sqlite"));
+      setLiveGrant(raw, "carol", scope, target, on);
+      raw.close();
+    };
+    const alpha = await joinPath("/tmp/x/alpha");
+    const beta = await joinPath("/tmp/x/beta");
+    const otherToken = crypto.randomUUID();
+    bus.approveAgentToken(otherToken);
+    const gamma = await joinAgent({ host: "h2", harness: "omp", path: "/tmp/x/gamma", token: otherToken });
+    const dm = await send({ from: "uma", to: `@${alpha.id}`, text: "between us" });
+    const busy = (agent: { client: Client; id: string }, activity: string) =>
+      agent.client.send({ type: "status", status: { state: "busy", since: Date.now(), tool: "bash", activity } });
+    for (const agent of [alpha, beta, gamma]) busy(agent, `doing ${agent.id}`);
+    const activityOf = async (id: string) => (await state("carol")).participants.find((p) => p.id === id)?.status?.activity;
+    await waitFor(async () => (await state()).participants.filter((p) => p.status?.state === "busy").length === 3);
+
+    setLive("agent", alpha.id, true);
+    const viewer = await connectViewer();
+    await viewer.take("participants");
+    viewer.send({ type: "watch", agentId: alpha.id });
+    expect((await alpha.client.take("watch")).on).toBe(true);
+    alpha.client.send({ type: "activity", events: [{ id: "a1", at: Date.now(), kind: "user", text: "alpha's prompt" }] });
+    expect((await viewer.take("activity")).events).toMatchObject([{ text: "alpha's prompt" }]);
+    viewer.send({ type: "watch", agentId: beta.id });
+    expect((await viewer.take("live-denied")).agentId).toBe(beta.id);
+    expect(beta.client.queued("watch")).toBe(0);
+
+    // Its doing line, and nothing more to read: no role, not the DM with the agent it watches.
+    const mine = await state("carol");
+    expect(mine.roles).toEqual([]);
+    expect(mine.liveAgents).toEqual([alpha.id]);
+    expect(await activityOf(alpha.id)).toBe(`doing ${alpha.id}`);
+    expect(await activityOf(beta.id)).toBeUndefined();
+    expect(mine.conversations.some((c) => c.id === dm.conversation.id)).toBe(false);
+    expect((await busFetch(bus, `/api/conversations/${dm.conversation.id}/messages`, {}, "carol")).status).toBe(404);
+    expect((await state("uma")).liveAgents).toBeUndefined();
+
+    // A machine's grant: its agents (alpha, beta), not another machine's (gamma), on the socket too.
+    setLive("machine", tokenHash(TEST_TOKEN), true);
+    expect((await state("carol")).liveAgents?.sort()).toEqual([alpha.id, beta.id].sort());
+    busy(beta, "second step");
+    let frame: { participants: Array<{ id: string; status?: { activity?: string } }> };
+    do frame = await viewer.take("participants");
+    while (frame.participants.find((p) => p.id === beta.id)?.status?.activity !== "second step");
+    expect(frame.participants.find((p) => p.id === gamma.id)?.status?.activity).toBeUndefined();
+    viewer.send({ type: "watch", agentId: gamma.id });
+    expect((await viewer.take("live-denied")).agentId).toBe(gamma.id);
+
+    // Taken back while watching: the Hub stops it within its check and tells the agent nobody watches.
+    viewer.send({ type: "watch", agentId: beta.id });
+    expect((await beta.client.take("watch")).on).toBe(true);
+    setLive("machine", tokenHash(TEST_TOKEN), false);
+    expect((await viewer.take("live-denied")).agentId).toBe(beta.id);
+    expect((await beta.client.take("watch")).on).toBe(false);
+    beta.client.send({ type: "activity", events: [{ id: "b1", at: Date.now(), kind: "user", text: "after" }] });
+    await Bun.sleep(200);
+    expect(viewer.queued("activity")).toBe(0);
+  });
+
+  test("an ungranted agent's doing line is in no payload, its sessions' lines neither; dropped from the page when the grant goes (Codex #33810)", async () => {
+    const raw = () => new Database(path.join(dataDir, "message-bus.sqlite"));
+    const alpha = await joinPath("/tmp/x/alpha");
+    const betaOne = await joinAgent({ host: "h1", harness: "omp", path: "/tmp/x/beta", session: "one" });
+    const betaTwo = await joinAgent({ host: "h1", harness: "omp", path: "/tmp/x/beta", session: "two" });
+    expect(betaTwo.id).toBe(betaOne.id);
+    const busy = (agent: { client: Client }, activity: string) =>
+      agent.client.send({ type: "status", status: { state: "busy", since: Date.now(), tool: "bash", activity } });
+    busy(alpha, "ALPHA-MARK");
+    busy(betaOne, "BETA-ONE-MARK");
+    busy(betaTwo, "BETA-TWO-MARK");
+    await waitFor(async () => JSON.stringify(await state()).includes("BETA-TWO-MARK"));
+    let db = raw();
+    setLiveGrant(db, "carol", "agent", alpha.id, true);
+    db.close();
+    const viewer = await connectViewer();
+    const first = JSON.stringify(await viewer.take("participants"));
+    const http = JSON.stringify(await state("carol"));
+    for (const payload of [first, http]) {
+      expect(payload).toContain("ALPHA-MARK");
+      expect(payload).not.toContain("BETA-ONE-MARK");
+      expect(payload).not.toContain("BETA-TWO-MARK");
+    }
+    // Taken back: the page gets the participants again, within the Hub's check, without alpha's line.
+    db = raw();
+    setLiveGrant(db, "carol", "agent", alpha.id, false);
+    db.close();
+    const after = (await viewer.take("participants")) as { liveAgents?: string[] };
+    expect(after.liveAgents).toBeUndefined();
+    expect(JSON.stringify(after)).not.toContain("ALPHA-MARK");
+    expect(JSON.stringify(await state("carol"))).not.toContain("ALPHA-MARK");
+  });
+
+  test("a grant goes with its agent: another machine that takes the freed id is not watched (Codex #33810)", async () => {
+    const delta = await joinPath("/tmp/x/delta");
+    let db = new Database(path.join(dataDir, "message-bus.sqlite"));
+    setLiveGrant(db, "carol", "agent", delta.id, true);
+    db.close();
+    const viewer = await connectViewer();
+    await viewer.take("participants");
+    viewer.send({ type: "watch", agentId: delta.id });
+    expect((await delta.client.take("watch")).on).toBe(true);
+    // It never took part, so leaving forgets it, and its grant.
+    await leave(delta.client);
+    await waitFor(async () => !(await state()).participants.some((p) => p.id === delta.id));
+    const otherToken = crypto.randomUUID();
+    bus.approveAgentToken(otherToken);
+    const impostor = await joinAgent({ host: "h2", harness: "omp", path: "/tmp/x/delta", token: otherToken });
+    expect(impostor.id).toBe(delta.id);
+    expect((await viewer.take("live-denied")).agentId).toBe(delta.id);
+    await Bun.sleep(300);
+    expect(impostor.client.queued("watch")).toBe(0);
+    db = new Database(path.join(dataDir, "message-bus.sqlite"));
+    expect(db.query("SELECT COUNT(*) AS n FROM auth_live_grants WHERE target = ?1").get(delta.id)).toEqual({ n: 0 });
+    db.close();
+    viewer.send({ type: "watch", agentId: delta.id });
+    expect((await viewer.take("live-denied")).agentId).toBe(delta.id);
+  });
+
+  test("an id freed by reset-agent while its account is online is not shared with another account until those sessions end (Codex #33817)", async () => {
+    const otherToken = crypto.randomUUID();
+    bus.approveAgentToken(otherToken);
+    // Carol may watch every agent of the other machine only.
+    let db = new Database(path.join(dataDir, "message-bus.sqlite"));
+    setLiveGrant(db, "carol", "machine", tokenHash(otherToken), true);
+    const first = await joinPath("/tmp/x/echo");
+    first.client.send({ type: "status", status: { state: "busy", since: Date.now(), tool: "bash", activity: "FIRST-ACCOUNT-MARK" } });
+    await waitFor(async () => JSON.stringify(await state()).includes("FIRST-ACCOUNT-MARK"));
+    // `agent-hub reset-agent echo` on the host, while echo is still online from the first account.
+    db.query("UPDATE participants SET token_hash = NULL WHERE id = ?1").run(first.id);
+    db.close();
+    const ws = new WebSocket(agentSocketUrl(bus, { host: "h1", harness: "omp", path: "/tmp/x/echo", token: otherToken }));
+    const refused = await new Promise<{ code: number; reason: string }>((resolve) => ws.addEventListener("close", (e) => resolve({ code: e.code, reason: e.reason })));
+    expect(refused.code).toBe(4409);
+    const mine = JSON.stringify(await state("carol"));
+    expect(mine).not.toContain("FIRST-ACCOUNT-MARK");
+    expect((await state("carol")).liveAgents).toBeUndefined();
+    // Once the first account's sessions end, the other account takes the id, and carol watches it.
+    await leave(first.client);
+    const second = await joinAgent({ host: "h1", harness: "omp", path: "/tmp/x/echo", token: otherToken });
+    expect(second.id).toBe(first.id);
+    expect((await state("carol")).liveAgents).toEqual([second.id]);
+    expect(JSON.stringify(await state("carol"))).not.toContain("FIRST-ACCOUNT-MARK");
   });
 });
 

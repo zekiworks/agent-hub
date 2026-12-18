@@ -13,7 +13,7 @@ import { errorText } from "./format";
 import "./group";
 import { hooks } from "./hooks";
 import { setIcon } from "./icons";
-import { applyActivity, applyLiveDenied, syncWatch } from "./live";
+import { applyActivity, applyLiveDenied, setLiveAgents, syncWatch } from "./live";
 import { knownUntil, loadChain, loadEarlierUntil, loadMessages, loadState, missedBanners, receive } from "./loading";
 import { loadAgentRequests } from "./machines";
 import { closeMention, refreshMention } from "./mentions";
@@ -275,6 +275,8 @@ function handleFrame(frame: ViewerServerFrame): void {
       const labels = new Map(state.participants.map((participant) => [participant.id, participant.settings.displayName]));
       const namesChanged = frame.participants.some((participant) => labels.get(participant.id) !== participant.settings.displayName);
       state.participants = frame.participants;
+      // The agents whose Live I was given, as they are now: a grant, a revoke, a granted machine's new agent.
+      setLiveAgents(frame.liveAgents ?? []);
       // A person who just signed up (Can #33343) is one of the people from now on: the @ menu, Add people.
       const people = frame.participants.filter((p) => p.kind === "human" && !state.humans.includes(p.id)).map((p) => p.id);
       if (people.length > 0) state.humans = [...state.humans, ...people];

@@ -9,13 +9,18 @@ import {
   delegateOf,
   hasAgentKey,
   issueAgentKey,
+  liveAgentsOf,
+  liveGrantsOf,
   renameAgent,
   revokeAgentKeys,
   rolesOf,
   setDelegate,
+  setLiveGrant,
   setRole,
+  tokenHash,
   type BusServerOptions,
 } from "@agent-bus/server";
+import { agentToken } from "../../client/src/connection";
 import { DEFAULT_BUS_PORT, HUMAN_ROLES, RETIRED_AFTER_DAYS } from "@agent-bus/protocol";
 import type { TrainSuggestionsOptions } from "../../complete-ext/finetune/train-suggestions";
 import { runTicketed } from "./run";
@@ -27,6 +32,7 @@ const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir
                        [--brand-name NAME [--brand-logo FILE] [--brand-icon FILE]]
        agent-hub invite HUMAN [--data-dir DIR] [--url http://localhost:7800]
        agent-hub role NAME [--grant ROLE | --revoke ROLE] [--for HUMAN | --for none] [--new-key] [--data-dir DIR]
+       agent-hub live PERSON [--grant AGENT | --revoke AGENT | --grant-machine [CODE] | --revoke-machine [CODE]]… [--data-dir DIR]
        agent-hub agents [--data-dir DIR]
        agent-hub approve|deny CODE [--data-dir DIR]
        agent-hub reset-agent AGENT [--data-dir DIR]
@@ -416,6 +422,14 @@ export async function runCli(argv: string[]): Promise<number> {
       return 1;
     }
   }
+  if (command === "live") {
+    try {
+      return runLive(rest);
+    } catch (error) {
+      console.error(`agent-hub live: ${error instanceof Error ? error.message : String(error)}`);
+      return 1;
+    }
+  }
   if (command === "run") {
     try {
       return await runTool(command, rest);
@@ -663,6 +677,70 @@ function runRole(args: string[]): number {
         console.log(`It sends it as X-Agent-Key beside its machine's agent token (X-Agent-Token); without it, it reads as any agent.`);
       }
     }
+  } finally {
+    db.close();
+  }
+  return 0;
+}
+
+/**
+ * `agent-hub live PERSON [--grant AGENT | --revoke AGENT | --grant-machine [CODE] | --revoke-machine [CODE]]…` (Ümit
+ * #33597): lets a person watch the Live of named agents, or of every agent of one machine account (CODE from
+ * `agent-hub agents`; none: this machine's own), without universal_reader's reading of every conversation. Like
+ * `agent-hub role`, only on the Hub's machine; a running Hub applies it within seconds. Lists what they may watch.
+ */
+function runLive(args: string[]): number {
+  let dataDir = defaultDataDir();
+  let person: string | undefined;
+  const changes: Array<{ scope: "agent" | "machine"; ref?: string; on: boolean }> = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    if (arg === "--data-dir") dataDir = args[++i] ?? "";
+    else if (arg === "--grant" || arg === "--revoke") {
+      const agent = (args[++i] ?? "").replace(/^@/, "").toLowerCase();
+      if (!agent) throw new Error(`${arg} needs an agent's id`);
+      changes.push({ scope: "agent", ref: agent, on: arg === "--grant" });
+    } else if (arg === "--grant-machine" || arg === "--revoke-machine") {
+      const next = args[i + 1];
+      const ref = next !== undefined && !next.startsWith("--") ? (i++, next) : undefined;
+      changes.push({ scope: "machine", ref, on: arg === "--grant-machine" });
+    } else if (arg.startsWith("--")) throw new Error(`Unknown option "${arg}"`);
+    else if (person) throw new Error(`One person at a time (${person}, then ${arg})`);
+    else person = arg.replace(/^@/, "").toLowerCase();
+  }
+  if (!person) throw new Error("Give a person's id, e.g. agent-hub live maya --grant shop");
+  const db = openBusDatabase(dataDir);
+  try {
+    if (db.query("SELECT 1 FROM participants WHERE id = ?1 AND kind = 'human'").get(person) === null) throw new Error(`@${person} is not a person on this Hub`);
+    const tokens = new AgentTokens(db);
+    const machineName = (hash: string): string => {
+      const t = tokens.list().find((row) => row.id === hash.slice(0, row.id.length));
+      return t ? `${t.code} (${t.host ?? "?"})` : `${hash.slice(0, 12)} (not seen yet)`;
+    };
+    for (const change of changes) {
+      let target: string;
+      if (change.scope === "agent") {
+        target = change.ref!;
+        if (change.on && db.query("SELECT 1 FROM participants WHERE id = ?1 AND kind = 'agent'").get(target) === null) {
+          throw new Error(`@${target} is not an agent on this Hub (agent-hub agents lists them)`);
+        }
+      } else if (change.ref === undefined) {
+        // This machine's own account: the token its agents join with, made now if none yet (as they would).
+        target = tokenHash(agentToken());
+      } else {
+        const hash = tokens.resolve(change.ref);
+        if (!hash) throw new Error(`No machine account ${change.ref} (agent-hub agents lists them)`);
+        target = hash;
+      }
+      setLiveGrant(db, person, change.scope, target, change.on);
+    }
+    const grants = liveGrantsOf(db, person);
+    const roles = rolesOf(db, person);
+    if (roles.includes("universal_reader")) console.log(`${person} has universal_reader: every agent's Live, and every conversation.`);
+    if (grants.length === 0) console.log(`${person} watches no agent's Live by grant.`);
+    for (const grant of grants) console.log(grant.scope === "agent" ? `${person} watches @${grant.target}` : `${person} watches every agent of machine ${machineName(grant.target)}`);
+    const agents = liveAgentsOf(db, person);
+    if (grants.length > 0) console.log(`Now: ${agents.length > 0 ? agents.map((a) => `@${a}`).join(", ") : "none of them has joined yet"}. Live shows an agent's prompts, tool results and the messages others send it.`);
   } finally {
     db.close();
   }

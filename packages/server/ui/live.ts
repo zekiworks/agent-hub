@@ -14,8 +14,15 @@ const NO_STREAM_AFTER_MS = 3000;
 
 /** The extension's own elements: the status list, who can watch, then the live output under a small head. */
 const info = h("div", "live-info");
-/** Live may hold private information, so it is only for universal_reader (Can #29464, #29471); said where it opens. */
-const privacy = h("p", "live-shared", "Live may contain private information. Only people with the universal_reader role can view it.");
+/**
+ * Live may hold private information, so it is only for people given it (Can #29464, #29471, Ümit #33597); said where it
+ * opens, with what it shows.
+ */
+const privacy = h(
+  "p",
+  "live-shared",
+  "Live shows this agent's prompts, tool results and the messages others send it, so it may contain private information. Only people the Hub's owner gave this agent's Live can view it."
+);
 const outputNote = h("span", "agent-output-note");
 const outputHead = h("div", "agent-output-head");
 outputHead.append(h("span", "", "Live output"), outputNote);
@@ -33,7 +40,7 @@ const live = {
   replayed: false,
   silentTimer: undefined as Timer | undefined,
   silent: false,
-  /** The Hub refused this agent's Live (no universal_reader, or the role or session ended while watching). */
+  /** The Hub refused this agent's Live (not given it, or the grant, role or session ended while watching). */
   denied: null as string | null,
 };
 
@@ -84,9 +91,12 @@ function pageAgent() {
   return agentOf(paneView());
 }
 
-/** Whether I may watch Live: the Hub checks too, and stops the stream if the role goes (live-denied). */
-function liveReader(): boolean {
-  return state.roles.includes("universal_reader");
+/**
+ * Whether I may watch `agent`'s Live: universal_reader, or that agent's Live given to me. The Hub checks too, and stops
+ * the stream when it is taken away (live-denied).
+ */
+function liveReader(agent: string | undefined): boolean {
+  return state.roles.includes("universal_reader") || (agent !== undefined && state.liveAgents.includes(agent));
 }
 
 /** Draws the status of the agent whose page is open (called on every sidebar redraw: status changes live). */
@@ -134,8 +144,8 @@ export function renderLive(): void {
 
 /** The agent to watch now: its page is open, the Live tab is visible and the browser tab is in front. */
 function wantedWatch(): string | null {
-  if (!live.visible || document.visibilityState !== "visible" || !liveReader()) return null;
   const agent = pageAgent();
+  if (!live.visible || document.visibilityState !== "visible" || !liveReader(agent?.id)) return null;
   return agent?.online && live.denied !== agent.id ? agent.id : null;
 }
 
@@ -163,6 +173,17 @@ export function syncWatch(force = false): void {
       }
     }, NO_STREAM_AFTER_MS);
   }
+}
+
+/**
+ * The agents whose Live I was given changed (the participants frame says, Ümit #33597): one given again after a refusal
+ * is watched again, without a reload (Codex #33811).
+ */
+export function setLiveAgents(agents: string[]): void {
+  const before = state.liveAgents;
+  state.liveAgents = agents;
+  if (live.denied !== null && agents.includes(live.denied) && !before.includes(live.denied)) live.denied = null;
+  if (agents.length !== before.length || agents.some((a, i) => a !== before[i])) renderLive();
 }
 
 /** The Hub refused `agentId`'s Live, or stopped it (role or session ended): no more output, and say why. */
@@ -220,9 +241,9 @@ function renderLiveOutput(): void {
   if (live.agentId === null) {
     outputNote.textContent = "";
     const agent = pageAgent();
-    const refused = !liveReader() || (agent !== undefined && live.denied === agent.id);
+    const refused = !liveReader(agent?.id) || (agent !== undefined && live.denied === agent.id);
     output.replaceChildren(
-      h("div", "act-note", refused ? `@${agent?.id ?? "this agent"}'s Live is private to it. Ask the Hub's owner if you need the universal_reader role.` : "Shown while the agent is online.")
+      h("div", "act-note", refused ? `@${agent?.id ?? "this agent"}'s Live is private to it. Ask the Hub's owner to give it to you (agent-hub live ${state.me || "YOU"} --grant ${agent?.id ?? "AGENT"}, on the Hub's machine).` : "Shown while the agent is online.")
     );
     return;
   }
