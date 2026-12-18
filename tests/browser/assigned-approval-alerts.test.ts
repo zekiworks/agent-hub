@@ -142,7 +142,7 @@ browserTest("a browser without push shows the page's notification through its se
   try {
     const ask = await alpha.connection.write({ to: "@@docs" }, "@uma May I publish the guide?", { wake: [], task: { type: "approval" } });
     await uma.page.waitForFunction(() => (window as unknown as { shown: unknown[] }).shown.length > 0, undefined, { timeout: 10_000 });
-    expect(await uma.shown()).toEqual([{ title: "alpha · @@docs", tag: `${room}-${ask.message.seq}`, url: `/?n=${ask.message.seq}#/c/${room}` }]);
+    expect(await uma.shown()).toEqual([{ title: "alpha · @@docs", tag: `${room}-${ask.message.seq}`, url: `/?n=${ask.message.seq}&task=1#/c/${room}` }]);
     // Her other device, subscribed earlier, gets the push too: this page did not show the message.
     pushed = [];
     await settleLooking();

@@ -1,0 +1,170 @@
+// A tap on a task's notification opens that task in a window of its own, with its buttons (Ümit #33337, Codex #33345,
+// #33403): the exact one of two in a room, behind 200 newer tasks of others, from a closed page, an open one, a signed-
+// out one, or one with another window open (whose draft stays); decided, it shows its outcome; someone it only mentions
+// gets its message.
+import { afterAll, beforeAll, expect } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { PostMessageResponse } from "@agent-bus/protocol";
+import type { Page } from "playwright-core";
+import { startTaskExtension, type TaskExtension } from "../helpers";
+import { browser, browserTest, closeBrowser, openSite } from "../support/browser";
+import { connectAgent, post, startHub, type TestHub } from "../support/hub";
+
+let dataDir: string;
+let taskExt: TaskExtension;
+let hub: TestHub;
+let alpha: Awaited<ReturnType<typeof connectAgent>>;
+let room: string;
+let older: number;
+let newer: number;
+let third: number;
+let mentionOnly: number;
+/** A long request whose condition comes at its end. */
+const LONG = `May I migrate the billing tables? ${"Each table is copied, checked row by row and swapped in. ".repeat(14)}Only if CI is green on main.`;
+
+beforeAll(async () => {
+  dataDir = mkdtempSync(path.join(tmpdir(), "approval-tap-"));
+  taskExt = await startTaskExtension(dataDir);
+  hub = startHub({ humans: ["maya", "bob"], dataDir, taskExtension: taskExt.url });
+  alpha = await connectAgent(hub, "alpha");
+  room = (await post<PostMessageResponse>(hub, "/api/messages", "maya", { from: "maya", to: "@@ops", text: "start" })).conversation.id;
+  await post(hub, "/api/messages", "bob", { from: "bob", to: "@@ops", text: "here" });
+  await alpha.connection.write({ to: "@@ops" }, "here", { wake: [] });
+  older = (await alpha.connection.write({ to: "@@ops" }, "@maya May I restart the queue? @bob runs it", { wake: [], task: { type: "approval" } })).message.seq;
+  newer = (await alpha.connection.write({ to: "@@ops" }, "@maya May I rotate the keys?", { wake: [], task: { type: "approval" } })).message.seq;
+  third = (await alpha.connection.write({ to: "@@ops" }, `@maya ${LONG}`, { wake: [], task: { type: "approval" } })).message.seq;
+  mentionOnly = (await alpha.connection.write({ to: "@@ops" }, "@bob May I drain node 3? @maya for your information", { wake: [], task: { type: "approval" } })).message.seq;
+  // 200 newer tasks of someone else: a list of the Hub's latest tasks no longer reaches Maya's two.
+  for (let i = 0; i < 200; i++) await alpha.connection.write({ to: "@@ops" }, `@bob chore ${i}`, { wake: [], task: { type: "task" } });
+}, 60_000);
+
+afterAll(async () => {
+  alpha?.connection.close();
+  await closeBrowser();
+  await hub?.stop();
+  await taskExt?.stop();
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
+const taskWindow = (page: Page, seq: number) => page.getByRole("dialog", { name: `Approval #${seq}` });
+const tap = (page: Page, seq: number) =>
+  page.evaluate((url) => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "open", url } })), `${hub.url}/?n=${seq}&task=1#/c/${room}`);
+
+/** The element is inside the page's viewport (isVisible alone is true off screen too). */
+async function inViewport(page: Page, selector: ReturnType<Page["getByRole"]>): Promise<boolean> {
+  const box = await selector.boundingBox();
+  const size = page.viewportSize()!;
+  return !!box && box.y >= 0 && box.y + box.height <= size.height && box.x >= 0 && box.x + box.width <= size.width;
+}
+
+browserTest("a task's notification opens that task in a window of its own, wherever the page was, with its decision", async () => {
+  // Closed page: the older of the two, with its buttons; the address forgets the task.
+  const cold = await openSite(hub, { human: "maya", hash: `?n=${older}&task=1#/c/${room}`, width: 1400 });
+  try {
+    await taskWindow(cold.page, older).waitFor({ timeout: 10_000 });
+    expect(await taskWindow(cold.page, older).getByText("May I restart the queue?").count()).toBe(1);
+    expect(await inViewport(cold.page, taskWindow(cold.page, older).getByRole("button", { name: "✓ Approve" }))).toBe(true);
+    expect(await cold.page.evaluate(() => location.search)).toBe(`?n=${older}`);
+    // Open page, another window open with a draft in it: the newer one comes above it, and the draft stays.
+    await cold.page.keyboard.press("Escape");
+    await cold.page.getByRole("button", { name: "Bugs", exact: true }).locator("visible=true").first().click();
+    await cold.page.getByRole("button", { name: "+ New bug" }).click();
+    const bugWindow = cold.page.getByRole("dialog", { name: "Bugs" });
+    await bugWindow.getByLabel("Description", { exact: true }).fill("half-written bug");
+    await tap(cold.page, newer);
+    await taskWindow(cold.page, newer).getByRole("button", { name: "✓ Approve" }).click();
+    // Decided there: the card says so, with no buttons left.
+    await taskWindow(cold.page, newer).getByText("@maya: approved").waitFor({ timeout: 10_000 });
+    expect(await taskWindow(cold.page, newer).getByRole("button", { name: "✓ Approve" }).count()).toBe(0);
+    await taskWindow(cold.page, newer).getByRole("button", { name: "Close window" }).click();
+    expect(await bugWindow.getByLabel("Description", { exact: true }).inputValue()).toBe("half-written bug");
+    expect(cold.errors).toEqual([]);
+  } finally {
+    await cold.context.close();
+  }
+
+  // Decided meanwhile: a tap on it shows its outcome, never the request again.
+  const decided = await openSite(hub, { human: "maya", hash: `?n=${newer}&task=1#/c/${room}`, width: 1400 });
+  try {
+    await taskWindow(decided.page, newer).getByText("@maya: approved").waitFor({ timeout: 10_000 });
+    expect(await taskWindow(decided.page, newer).getByRole("button", { name: "✓ Approve" }).count()).toBe(0);
+  } finally {
+    await decided.context.close();
+  }
+
+  // On a phone: the window over the room, its Approve on screen.
+  const phone = await openSite(hub, { human: "maya", hash: `?n=${older}&task=1#/c/${room}`, phone: true });
+  try {
+    await taskWindow(phone.page, older).waitFor({ timeout: 10_000 });
+    expect(await inViewport(phone.page, taskWindow(phone.page, older).getByRole("button", { name: "✓ Approve" }))).toBe(true);
+    expect(phone.errors).toEqual([]);
+  } finally {
+    await phone.context.close();
+  }
+
+  // Bob is only named in it: he gets its message in the room, no window.
+  const named = await openSite(hub, { human: "bob", hash: `?n=${older}&task=1#/c/${room}`, width: 1400 });
+  try {
+    await named.page.locator(`[data-seq="${older}"]`).first().waitFor({ timeout: 10_000 });
+    await Bun.sleep(500);
+    expect(await taskWindow(named.page, older).count()).toBe(0);
+    expect(named.errors).toEqual([]);
+  } finally {
+    await named.context.close();
+  }
+}, 90_000);
+
+browserTest("a tap while signed out opens the task once signed in", async () => {
+  // A browser with no session (it ran out): the page goes to sign in, keeping where the tap was for.
+  const context = await (await browser()).newContext({ viewport: { width: 1400, height: 900 } });
+  try {
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(`${hub.url}/?n=${older}&task=1#/c/${room}`);
+    await page.waitForURL(/\/auth/, { timeout: 10_000 });
+    // Signed in (as the sign-in page does on success, then opening /): back to the task.
+    await page.evaluate((s) => localStorage.setItem("agent-bus.session", s), hub.session("maya") ?? "");
+    await page.goto(`${hub.url}/`);
+    await taskWindow(page, older).waitFor({ timeout: 10_000 });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("a new tap closes the window of the one before, and a slow answer for an earlier tap is dropped", async () => {
+  const { page, context, errors } = await openSite(hub, { human: "maya", hash: `#/c/${room}`, width: 1400 });
+  try {
+    const box = page.getByRole("textbox", { name: "Message" });
+    await box.fill("a draft of mine");
+    // A open, then a tap on one that only mentions Maya: A's buttons go at once, and its message shows.
+    await tap(page, older);
+    await taskWindow(page, older).waitFor({ timeout: 10_000 });
+    await tap(page, mentionOnly);
+    await page.locator(`[data-seq="${mentionOnly}"]`).first().waitFor({ timeout: 10_000 });
+    expect(await page.getByRole("dialog", { name: /^Approval #/ }).count()).toBe(0);
+
+    // A's answer held back while B is tapped: B shows, whole, and A's late answer changes nothing.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    await context.route(`**/api/messages/${older}`, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await tap(page, older);
+    await tap(page, third);
+    await taskWindow(page, third).getByText("Only if CI is green on main.").waitFor({ timeout: 10_000 });
+    release();
+    await Bun.sleep(800);
+    expect(await page.getByRole("dialog", { name: /^Approval #/ }).count()).toBe(1);
+    expect(await taskWindow(page, third).count()).toBe(1);
+    await taskWindow(page, third).getByRole("button", { name: "Close window" }).click();
+    expect(await box.inputValue()).toBe("a draft of mine");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);

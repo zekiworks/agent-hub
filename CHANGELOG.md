@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Tapping the notification of an approval or task assigned to you opens it in a window of its own, with ✓ Approve and
+  ✕ Deny, above whatever is open (Ümit #33337). Decided meanwhile, it shows the outcome; signed out, it opens once
+  you are signed in.
 - A person assigned an approval or task is told of it like a mention (Ümit #33337): a push to their devices, red dots
   and, in a browser without push, a notification. A push is held back only for a message their page in front shows
   on screen: an approval in another room or thread, or under a window, now reaches their phone. A muted conversation

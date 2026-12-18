@@ -17,6 +17,7 @@ import { closePane, onWorkspaceChange, refreshPane, registerExtension, renderRai
 import { navigate, viewHash } from "./routing";
 import { conversationTitle, state } from "./state";
 import { fetchMessage, mentionNodes } from "./text";
+import { closeWindowButton } from "./dialogs";
 import { dictated } from "./dictate";
 
 type Box = "mine" | "assigned";
@@ -51,6 +52,62 @@ export async function refreshInbox(): Promise<void> {
   renderRail();
   refreshPane("inbox");
   if (visible) markShownRead();
+}
+
+/** The window openTask shows, while it shows. */
+let taskWindow: HTMLDialogElement | undefined;
+/** Bumped by every tap: an answer for an earlier one is dropped (Codex #33407: taps A then B could end on A). */
+let taskTaps = 0;
+
+/**
+ * Task `seq` in a window of its own (a notification's tap; Ümit #33337, Codex #33345, #33403): its card as the Inbox
+ * draws it, whole, with its buttons while it is mine and open, else its outcome. Fetched as it is now, by its number,
+ * so no list's length leaves it out; above whatever window is open (a draft there stays). Not mine: its message
+ * instead. The window of an earlier tap closes at once, before the new one is known.
+ */
+export async function openTask(seq: number): Promise<void> {
+  const tap = ++taskTaps;
+  taskWindow?.close();
+  let found: { message: Message; conversation: Conversation } | undefined;
+  try {
+    found = await api<{ message: Message; conversation: Conversation }>(`/api/messages/${seq}`);
+  } catch {
+    found = undefined;
+  }
+  if (tap !== taskTaps) return;
+  const task = found?.message.task;
+  if (!found || !task?.assignees.some((a) => a.id === state.me)) {
+    void hooks.showMessage(seq);
+    return;
+  }
+  const { conversation } = found;
+  const dialog = h("dialog", "dialog ask-dialog task-window") as HTMLDialogElement;
+  dialog.setAttribute("aria-label", `${LABEL[task.type]} #${seq}`);
+  const list = h("ul", "inbox-list");
+  const draw = (message: Message): void => {
+    list.replaceChildren(
+      renderCard(message, conversation, {
+        as: "mine",
+        full: true,
+        // After a step, the card as it is now: its outcome, no buttons. Not fetched: no button to press again.
+        after: () =>
+          void api<{ message: Message }>(`/api/messages/${seq}`).then(
+            (now) => draw(now.message),
+            () => list.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.disabled = true))
+          ),
+        leave: () => dialog.close(),
+      })
+    );
+  };
+  draw(found.message);
+  dialog.append(h("h2", "", `${LABEL[task.type]} for you`), list, closeWindowButton(dialog));
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    if (taskWindow === dialog) taskWindow = undefined;
+  });
+  document.body.append(dialog);
+  taskWindow = dialog;
+  dialog.showModal();
 }
 
 /** "Waiting for your answer" from the bus; nothing when it has no needs box. */
@@ -362,11 +419,12 @@ function replyTo(message: Message): void {
   navigate(view);
 }
 
-async function step(message: Message, action: "accept" | "done" | "reject" | "withdraw", note: HTMLElement, reason?: string): Promise<void> {
+async function step(message: Message, action: "accept" | "done" | "reject" | "withdraw", note: HTMLElement, reason?: string, after?: () => void): Promise<void> {
   note.textContent = "…";
   try {
     await postJson(`/api/tasks/${message.seq}/${action}`, { from: state.me, ...(reason ? { reason } : {}) });
     await refreshInbox();
+    after?.();
   } catch (error) {
     note.textContent = `Not saved: ${errorText(error)}`;
   }
@@ -402,7 +460,10 @@ export function renderTaskBadge(message: Message): HTMLElement | null {
   return el;
 }
 
-function renderCard(message: Message, conversation: Conversation | undefined): HTMLElement {
+/** A task's card: in the Inbox, of its box; `as`, `full` (its whole text), `after` (a step done) and `leave` (↩ went to
+ * its conversation) for one shown on its own (openTask). */
+function renderCard(message: Message, conversation: Conversation | undefined, opts: { as?: Box; full?: boolean; after?: () => void; leave?: () => void } = {}): HTMLElement {
+  const as = opts.as ?? box;
   const task = message.task as Task;
   const card = h("li", "inbox-item");
   const head = h("div", "inbox-head");
@@ -411,7 +472,8 @@ function renderCard(message: Message, conversation: Conversation | undefined): H
   if (conversation) head.append(inWhere(conversation));
   head.append(h("span", "inbox-when", ` · ${dateTime(message.createdAt)}`));
   const text = h("div", "inbox-text");
-  text.append(...inline(message.text.length > 600 ? `${message.text.slice(0, 599)}…` : message.text));
+  // Whole on its own (Codex #33407: a condition at its end must be read before deciding); shortened in the list.
+  text.append(...inline(!opts.full && message.text.length > 600 ? `${message.text.slice(0, 599)}…` : message.text));
   const actions = h("div", "inbox-actions");
   const note = h("span", "inbox-note");
   const button = (label: string, title: string, run: () => void) => {
@@ -437,7 +499,7 @@ function renderCard(message: Message, conversation: Conversation | undefined): H
     const why = h("label", "inbox-reason-label", question);
     const go = h("button", "btn btn-primary inbox-btn", label);
     go.type = "button";
-    go.addEventListener("click", () => void step(message, action, note, input.value.trim() || undefined));
+    go.addEventListener("click", () => void step(message, action, note, input.value.trim() || undefined, opts.after));
     const cancel = h("button", "btn inbox-btn", "Cancel");
     cancel.type = "button";
     cancel.addEventListener("click", () => form.remove());
@@ -446,20 +508,23 @@ function renderCard(message: Message, conversation: Conversation | undefined): H
     actions.before(form);
     input.focus();
   };
-  if (box === "mine" && mine && live(mine.state)) {
-    if (mine.state === "open") button("On it", "Accept: you are working on it", () => void step(message, "accept", note));
+  if (as === "mine" && mine && live(mine.state)) {
+    if (mine.state === "open") button("On it", "Accept: you are working on it", () => void step(message, "accept", note, undefined, opts.after));
     const done = task.type === "approval" ? "✓ Approve" : task.bug ? "✓ Fixed" : "✓ Done";
-    button(done, task.type === "approval" ? "Approve (signed in: it counts)" : task.bug ? "Mark the bug fixed" : "Mark it done", () => void step(message, "done", note));
+    button(done, task.type === "approval" ? "Approve (signed in: it counts)" : task.bug ? "Mark the bug fixed" : "Mark it done", () => void step(message, "done", note, undefined, opts.after));
     const deny = task.type === "approval" ? "✕ Deny" : task.bug ? "✕ Won't fix" : "✕ Reject";
     button(deny, task.bug ? "Close it as won't fix, saying why" : "Reject it, with a reason if you like", () => withReason("reject", deny));
   }
   // A bug's reporter closes it as won't fix rather than taking it back (the Bugs tab).
-  if (box === "assigned" && !task.bug && task.assignees.some((a) => live(a.state))) {
+  if (as === "assigned" && !task.bug && task.assignees.some((a) => live(a.state))) {
     button("Withdraw", "Take the task back", () => withReason("withdraw", "Withdraw"));
   }
-  button("↩", "Reply to it in its conversation (quotes it)", () => replyTo(message));
+  button("↩", "Reply to it in its conversation (quotes it)", () => {
+    opts.leave?.();
+    replyTo(message);
+  });
   actions.append(note);
-  card.classList.toggle("inbox-unread", box === "mine" && mine?.readAt === undefined);
+  card.classList.toggle("inbox-unread", as === "mine" && mine?.readAt === undefined);
   card.append(head, text, task.bug ? h("span", "task-states", message.ext?.task?.label.replace(/^Bug · /, "") ?? "") : taskStates(task), actions);
   return card;
 }

@@ -4,6 +4,7 @@
 import type { PushKeyResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { noteAttention } from "./attention";
+import { openTask } from "./inbox";
 
 /** This device is subscribed: the page's own notifications (notify.ts) step aside so nothing shows twice. */
 const PUSH_KEY = "agent-bus.push";
@@ -38,6 +39,8 @@ if ("serviceWorker" in navigator) {
     const seq = Number(url.searchParams.get("n"));
     if (seq) noteAttention(seq, "notification");
     location.hash = url.hash;
+    // A task's: the approval itself, with its buttons (Ümit #33337).
+    if (seq && url.searchParams.has("task")) void openTask(seq);
   });
 }
 

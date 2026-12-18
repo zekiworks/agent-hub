@@ -27,7 +27,7 @@ import "./commands";
 import "./send";
 import "./convmenu";
 import { checklistChanged } from "./checklist";
-import { ownTasksChanged, refreshInbox, refreshWaiting } from "./inbox";
+import { openTask, ownTasksChanged, refreshInbox, refreshWaiting } from "./inbox";
 import { sharedFilesChanged } from "./files";
 import { publishedChanged } from "./published";
 import "./column";
@@ -510,6 +510,14 @@ async function boot(): Promise<void> {
     if (!PHONE.matches) dom.input.focus();
     void refreshUnread();
     void refreshInbox();
+    // Opened by a task's notification (?task, push.ts): the task itself, in the Inbox (Ümit #33337); once.
+    const opened = new URL(location.href);
+    const taskSeq = Number(opened.searchParams.get("n"));
+    if (taskSeq && opened.searchParams.has("task")) {
+      opened.searchParams.delete("task");
+      history.replaceState(history.state, "", opened.href);
+      void openTask(taskSeq);
+    }
   }
 }
 

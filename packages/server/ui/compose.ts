@@ -58,13 +58,20 @@ window.addEventListener("message", (event) => {
 
 /** Before sending someone to sign in: keep the address (and a draft link's text) for when they are back. */
 export function rememberAddress(): void {
-  if (location.hash) sessionStorage.setItem(RETURN_KEY, location.hash);
+  // A notification's ?n=…&task too (Codex #33403: a tap while signed out lost the task it was for).
+  const search = new URLSearchParams(location.search).has("task") ? location.search : "";
+  if (location.hash || search) sessionStorage.setItem(RETURN_KEY, search + location.hash);
 }
 
 /** After signing in: back to the address the person came with (called before the first view is shown). */
 export function restoreAddress(): void {
-  const hash = sessionStorage.getItem(RETURN_KEY);
+  const saved = sessionStorage.getItem(RETURN_KEY);
   sessionStorage.removeItem(RETURN_KEY);
+  if (!saved) return;
+  const at = saved.indexOf("#");
+  const search = at < 0 ? saved : saved.slice(0, at);
+  const hash = at < 0 ? "" : saved.slice(at);
+  if (search.startsWith("?") && !location.search) history.replaceState(history.state, "", `${location.pathname}${search}${location.hash}`);
   if (hash && !location.hash) replaceAddress(hash);
 }
 

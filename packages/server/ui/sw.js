@@ -32,7 +32,11 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      const open = windows.find((w) => new URL(w.url).origin === self.location.origin);
+      // The conversations page, which acts on "open"; not the sign-in page or a file (Codex #33403): else a new one.
+      const open = windows.find((w) => {
+        const at = new URL(w.url);
+        return at.origin === self.location.origin && at.pathname === "/";
+      });
       if (open) {
         await open.focus();
         open.postMessage({ type: "open", url });
