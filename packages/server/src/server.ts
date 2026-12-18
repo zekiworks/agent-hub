@@ -4,6 +4,7 @@ import {
   ALL_CONVERSATION_ID,
   DEFAULT_BUS_PORT,
   PROTOCOL_VERSION,
+  RESOURCES_AGENT_ID,
   slugifyId,
   SYSTEM_AGENT_ID,
   SYSTEM_SOURCE_AGENT_IDS,
@@ -16,7 +17,7 @@ import {
 } from "@agent-bus/protocol";
 import { AgentTokens } from "./agent-tokens";
 import { handleAgentTokens, postDisplayName, postSetting, socketHandlers } from "./agents";
-import { HumanAuth, rolesOf } from "./auth";
+import { HumanAuth, rolesOf, signedUpHumans } from "./auth";
 import { handleAuth } from "./auth-routes";
 import { BusContext, tokenHash } from "./context";
 import { canSee, handleConversationRoute, mayRead, type Reader } from "./conversations";
@@ -188,6 +189,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   // With --existing-data the database is opened (never created) before anything in the directory is touched, so a
   // volume that vanished after the check above is left exactly as it is.
   const db = new BusDatabase(dbPath, humans, Date.now(), { existing: options.existingData });
+  // Those who signed up on the website (Can #33343) are people here too, after --humans.
+  for (const id of signedUpHumans(db.db)) if (!humans.includes(id)) humans.push(id);
   if (options.existingData && !existsSync(filesDir)) mkdirSync(filesDir, { mode: 0o700 });
   for (const p of [dataDir, filesDir]) chmodSync(p, 0o700);
   for (const suffix of ["", "-wal", "-shm"]) if (existsSync(dbPath + suffix)) chmodSync(dbPath + suffix, 0o600);
@@ -204,6 +207,13 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const tokens = new AgentTokens(db.db);
   tokens.approveBound();
   const ctx = new BusContext(db, humans, auth, tokens, filesDir);
+  // Sign Up (Can #33343): a name no person, agent, agent's old name or built-in id holds.
+  const builtIn = new Set<string>([ALL_CONVERSATION_ID, SYSTEM_AGENT_ID, RESOURCES_AGENT_ID, "task", ...SYSTEM_SOURCE_AGENT_IDS]);
+  auth.signups = {
+    isFree: (id) => !builtIn.has(id) && !humans.includes(id) && db.getParticipant(id) === null,
+    add: (id, now) => db.addHuman(id, now),
+    added: (id) => ctx.addHuman(id),
+  };
   const extensions = options.taskExtension
     ? new ExtensionRuntime(ctx, "task", options.taskExtension, path.join(dataDir, "task-extension.secret"))
     : undefined;

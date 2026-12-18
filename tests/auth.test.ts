@@ -255,3 +255,61 @@ test("schedule: human powers (booking over capacity) need that human's session",
   const { session } = await enroll("carol");
   expect((await call("/api/reservations", { from: "carol", resource: "spark2 deepseek", hours: 1, purpose: "x", force: true }, session)).status).toBe(200);
 });
+
+// ---- Sign Up (Can #33343) ----
+
+test("Sign Up makes an ordinary person with a passkey: signed in, verified, among the people, still after a restart", async () => {
+  const { origin, call, enroll } = start();
+  const carol = await enroll("carol");
+  const dave = new SoftAuthenticator(origin);
+  const options = await call("/api/auth/signup/options", { name: "  Dave " });
+  expect(options.status).toBe(200);
+  expect((options.body as { user: { name: string } }).user.name).toBe("dave");
+  const done = await call("/api/auth/signup/verify", { credential: dave.create(options.body as never) });
+  expect(done.status).toBe(200);
+  expect(done.body.human).toBe("dave");
+  expect((await call("/api/auth/state", undefined, done.session)).body).toMatchObject({ me: "dave" });
+  const said = await call("/api/messages", { from: "dave", to: "@carol", text: "hello, I am new" }, done.session);
+  expect((said.body.message as Message).verified).toBe(true);
+  expect(((await call("/api/state", undefined, carol.session)).body.humans as string[]).sort()).toEqual(["carol", "dave", "uma"]);
+  // No role: the private rooms of others stay closed to them.
+  const db = new Database(path.join(dataDir, "message-bus.sqlite"), { readonly: true });
+  expect(db.query("SELECT role FROM auth_roles WHERE human = 'dave'").all()).toEqual([]);
+  db.close();
+
+  // After a restart (--humans still carol,uma), dave is a person and signs in with the same passkey.
+  const port = bus!.port;
+  await bus!.stop();
+  bus = createBusServer({ host: "127.0.0.1", port, dataDir, humans: ["carol", "uma"], auth: { rpId: "localhost" } });
+  const again = await call("/api/auth/login/options", {});
+  const back = await call("/api/auth/login/verify", { credential: dave.get(again.body as never) });
+  expect(back.status).toBe(200);
+  expect(back.body.human).toBe("dave");
+  expect((await call("/api/messages", { from: "dave", to: "@uma", text: "back again" }, back.session)).status).toBe(200);
+});
+
+test("Sign Up refuses a name someone has: a person with or without a passkey, an agent, a built-in id; of two at once, one wins", async () => {
+  const { origin, call, enroll } = start();
+  await enroll("carol");
+  const db = new Database(path.join(dataDir, "message-bus.sqlite"), { strict: true });
+  db.query("INSERT INTO participants (id, kind, settings_json, created_at, last_seen_at) VALUES ('alpha', 'agent', '{}', 0, 0)").run();
+  db.close();
+  for (const name of ["carol", "uma", "@Uma", "alpha", "system", "all"]) {
+    const refused = await call("/api/auth/signup/options", { name });
+    expect([name, refused.status]).toEqual([name, 409]);
+  }
+  expect((await call("/api/auth/signup/options", { name: "***" })).status).toBe(400);
+
+  // Two people pick "erin" at once: the first passkey makes her; the second is refused and makes nothing.
+  const [first, second] = [new SoftAuthenticator(origin), new SoftAuthenticator(origin)];
+  const a = await call("/api/auth/signup/options", { name: "erin" });
+  const b = await call("/api/auth/signup/options", { name: "erin" });
+  expect((await call("/api/auth/signup/verify", { credential: first.create(a.body as never) })).status).toBe(200);
+  const lost = await call("/api/auth/signup/verify", { credential: second.create(b.body as never) });
+  expect(lost.status).toBe(409);
+  const check = new Database(path.join(dataDir, "message-bus.sqlite"), { readonly: true });
+  expect(check.query("SELECT COUNT(*) AS n FROM auth_credentials WHERE human = 'erin'").get()).toEqual({ n: 1 });
+  check.close();
+  const login = await call("/api/auth/login/options", {});
+  expect((await call("/api/auth/login/verify", { credential: second.get(login.body as never) })).status).toBe(403);
+});

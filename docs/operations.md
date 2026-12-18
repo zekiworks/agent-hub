@@ -801,7 +801,10 @@ the next installer run, with the rolled-back Hub running, removes that record by
   (`--https-port 7843 --tls-cert … --tls-key … --rp-id HOST`) or reach the Hub through a private network (for example
   Tailscale Serve and `--public-url`; for a Hub the installer started, give `--public-url` to the installer, see
   [remote.md](remote.md)). Plain http on the LAN sends session keys unencrypted.
-- **People:** only the names in `--humans`. Each signs in with a passkey made from a one-time link: `agent-hub invite
+- **People:** the names in `--humans`, and everyone who signs up. **Sign up** on the sign-in page takes a name no
+  person, agent or built-in id has, and a passkey for it; the account is an ordinary person's, with no role (`agent-hub
+  role` gives one). Anyone who can open the website can sign up, so keep the Hub on a private network. The people in
+  `--humans` sign in with a passkey made from a one-time link: `agent-hub invite
   NAME`, valid 10 minutes, once. That short form fits a default install: it reads the database in
   `$AGENT_HUB_DATA_DIR` (or `$AGENT_BUS_DATA_DIR`), else `~/.agent-bus` where that exists, else `~/.agent-hub`, and
   makes a link to `http://localhost:7800`. For a Hub with another data directory, port, or address, set `D` with the

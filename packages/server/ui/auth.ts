@@ -1,4 +1,4 @@
-// The sign-in page: create a passkey from an invite link (/auth#invite=<token>), sign in with one, sign a device in
+// The sign-in page: create a passkey from an invite link (/auth#invite=<token>) or with Sign up, sign in with one, sign a device in
 // from another one's QR code (/auth#link=<code>), list and remove your passkeys and devices, see and decide the
 // machines whose agents are on the bus, sign out.
 import type { AgentTokenInfo, HealthResponse } from "@agent-bus/protocol";
@@ -32,8 +32,8 @@ interface CreationOptions {
   timeout: number;
 }
 
-async function enroll(invite: string): Promise<void> {
-  const o = await postJson<CreationOptions>("/api/auth/register/options", { invite });
+/** Makes a passkey from creation options `o` and has the Hub verify it at `verify` (with `extra`); signs this browser in. */
+async function makePasskey(o: CreationOptions, verify: string, extra: Record<string, unknown>): Promise<void> {
   const credential = (await navigator.credentials.create({
     publicKey: {
       ...o,
@@ -44,12 +44,21 @@ async function enroll(invite: string): Promise<void> {
   })) as PublicKeyCredential | null;
   if (!credential) throw new Error("No passkey was made");
   const response = credential.response as AuthenticatorAttestationResponse;
-  const done = await postJson<{ session: string }>("/api/auth/register/verify", {
-    invite,
+  const done = await postJson<{ session: string }>(verify, {
+    ...extra,
     credential: { id: credential.id, type: credential.type, response: { clientDataJSON: toB64url(response.clientDataJSON), attestationObject: toB64url(response.attestationObject) } },
   });
   localStorage.setItem(SESSION_KEY, done.session);
+}
+
+async function enroll(invite: string): Promise<void> {
+  await makePasskey(await postJson<CreationOptions>("/api/auth/register/options", { invite }), "/api/auth/register/verify", { invite });
   history.replaceState(null, "", "/auth");
+}
+
+/** Sign Up (Can #33343): a new person named `name`, with a passkey on this device. */
+async function signUp(name: string): Promise<void> {
+  await makePasskey(await postJson<CreationOptions>("/api/auth/signup/options", { name }), "/api/auth/signup/verify", {});
 }
 
 async function signIn(): Promise<void> {
@@ -351,6 +360,20 @@ async function boot(): Promise<void> {
   }
   show("auth-signin");
   el("auth-signin-btn").addEventListener("click", run(signIn));
+  el("auth-signup-open").addEventListener("click", () => {
+    el("auth-signin").hidden = true;
+    show("auth-signup");
+    el<HTMLInputElement>("auth-signup-name").focus();
+  });
+  el("auth-signup-back").addEventListener("click", () => {
+    el("auth-signup").hidden = true;
+    show("auth-signin");
+  });
+  el("auth-signup-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = el<HTMLInputElement>("auth-signup-name").value.trim();
+    if (name) run(() => signUp(name))();
+  });
 }
 
 // An invite link pasted into this page's address bar changes only the hash, which does not reload the page.

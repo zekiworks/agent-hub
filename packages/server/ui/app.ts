@@ -275,6 +275,9 @@ function handleFrame(frame: ViewerServerFrame): void {
       const labels = new Map(state.participants.map((participant) => [participant.id, participant.settings.displayName]));
       const namesChanged = frame.participants.some((participant) => labels.get(participant.id) !== participant.settings.displayName);
       state.participants = frame.participants;
+      // A person who just signed up (Can #33343) is one of the people from now on: the @ menu, Add people.
+      const people = frame.participants.filter((p) => p.kind === "human" && !state.humans.includes(p.id)).map((p) => p.id);
+      if (people.length > 0) state.humans = [...state.humans, ...people];
       if (namesChanged) renderAll();
       else renderSidebar();
       drawAccount();

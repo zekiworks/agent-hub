@@ -27,7 +27,7 @@ export class BusContext {
 
   constructor(
     readonly db: BusDatabase,
-    /** Configured human ids, in configuration order. */
+    /** The people's ids: --humans in configuration order, then those who signed up (they are added as they do). */
     readonly humans: string[],
     readonly auth: HumanAuth,
     readonly tokens: AgentTokens,
@@ -35,6 +35,12 @@ export class BusContext {
     readonly filesDir: string
   ) {
     this.hub = new Hub(db, new Set(humans));
+  }
+
+  /** A person who just signed up (Can #33343): everything that lists the Hub's people has them from now on. */
+  addHuman(id: string): void {
+    if (!this.humans.includes(id)) this.humans.push(id);
+    this.hub.addHuman(id);
   }
 
   /** The reader of `req`, or undefined: a passkey session (`Authorization: Bearer`) or an approved `X-Agent-Token`. */

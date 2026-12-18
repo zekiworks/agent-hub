@@ -133,8 +133,8 @@ export class Hub {
 
   constructor(
     private readonly db: BusDatabase,
-    /** Configured human ids; other stored humans are not participants. */
-    private readonly humans: ReadonlySet<string>
+    /** The people of the Hub (--humans and those who signed up); other stored humans are not participants. */
+    private readonly humans: Set<string>
   ) {}
 
   // ---- Participants ----
@@ -156,6 +156,12 @@ export class Hub {
 
   isHuman(id: string): boolean {
     return this.humans.has(id);
+  }
+
+  /** A person who just signed up (Can #33343): a participant from now on, in every list at once. */
+  addHuman(id: string): void {
+    this.humans.add(id);
+    this.broadcastParticipants();
   }
 
   /**

@@ -41,6 +41,15 @@ export async function handleAuth(
     const result = auth.registerVerify(await readJsonObject(req), deviceLabel(req));
     return json({ human: result.human, session: result.token });
   }
+  // Sign Up (Can #33343): a new person, named by themselves, with a passkey.
+  if (method === "POST" && pathname === "/api/auth/signup/options") {
+    const body = await readJsonObject(req);
+    return json(auth.signupOptions(body.name));
+  }
+  if (method === "POST" && pathname === "/api/auth/signup/verify") {
+    const result = auth.signupVerify(await readJsonObject(req), deviceLabel(req));
+    return json({ human: result.human, session: result.token });
+  }
   if (method === "POST" && pathname === "/api/auth/login/options") {
     const body = await readJsonObject(req);
     return json(auth.loginOptions(typeof body.human === "string" ? body.human.trim().toLowerCase() : undefined));

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Sign up on the website (Can #33343): on the sign-in page, **Sign up** takes a name and makes a passkey for it, and you
+  are in Agent Hub as that person. A name a person, an agent, an agent's old name or a built-in id has is refused. The
+  account is ordinary, with no role; `agent-hub role NAME --grant universal_reader` on the Hub's machine gives one.
+  People who signed up stay people of the Hub after a restart, beside `--humans`. `POST /api/auth/signup/options`
+  `{name}` and `/api/auth/signup/verify`.
 - Hermes agents show busy only while their chat is in a turn (Can #33269): cron jobs and other Hermes sessions show in
   Live output, not as busy. Zeki ran cron turns 97 of 120 minutes and looked busy while it answered at once. A Hermes
   turn whose tool never reports its end stops counting after 6 hours.

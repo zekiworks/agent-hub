@@ -1,9 +1,9 @@
-// Human authentication with passkeys: invites from the shell, passkey enrollment and sign-in, and sessions (a
-// random token the website keeps in localStorage and sends as `Authorization: Bearer`, stored hashed here). Not a
-// cookie: browsers send cookies to every port of a host, so a cookie would also reach other services on the bus's
-// host name. Every person reading or writing on the bus is signed in; their messages carry `verified`.
+// Human authentication with passkeys: invites from the shell, Sign Up on the website, passkey enrollment and sign-in,
+// and sessions (a random token the website keeps in localStorage and sends as `Authorization: Bearer`, stored hashed
+// here). Not a cookie: browsers send cookies to every port of a host, so a cookie would also reach other services on
+// the bus's host name. Every person reading or writing on the bus is signed in; their messages carry `verified`.
 import type { Database } from "bun:sqlite";
-import { HUMAN_ROLES, type HumanRole } from "@agent-bus/protocol";
+import { HUMAN_ROLES, slugifyId, type HumanRole } from "@agent-bus/protocol";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   b64url,
@@ -91,6 +91,11 @@ CREATE TABLE IF NOT EXISTS auth_delegates (
   human TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
+-- People who made their own account with Sign Up (Can #33343): people of the Hub beside --humans, after a restart too.
+CREATE TABLE IF NOT EXISTS auth_signups (
+  human TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL
+);
 `;
 
 const hash = (token: string): string => createHash("sha256").update(token).digest("hex");
@@ -99,6 +104,12 @@ const token = (): string => b64url(new Uint8Array(randomBytes(32)));
 /** Creates the auth tables (also used by `agent-hub invite`, which writes to the database directly). */
 export function ensureAuthSchema(db: Database): void {
   db.exec(SCHEMA);
+}
+
+/** The people who signed up on the website (Can #33343), oldest first. */
+export function signedUpHumans(db: Database): string[] {
+  ensureAuthSchema(db);
+  return db.query<{ human: string }, []>("SELECT human FROM auth_signups ORDER BY created_at, human").all().map((r) => r.human);
 }
 
 /** A one-time enrollment link token for `human`, valid 10 minutes. Only someone with the bus's database can make one. */
@@ -176,6 +187,17 @@ export interface AuthOptions {
   now?: () => number;
 }
 
+/**
+ * What Sign Up needs of the Hub (Can #33343): whether a name is free (no person, agent, agent's old name or built-in
+ * id has it), and making the person, in the same transaction as their passkey.
+ */
+export interface SignupHooks {
+  isFree(id: string): boolean;
+  add(id: string, now: number): void;
+  /** After the transaction: the running Hub counts them as a person. */
+  added(id: string): void;
+}
+
 interface CredentialRow {
   id: string;
   human: string;
@@ -188,7 +210,10 @@ interface CredentialRow {
   last_used_at: number | null;
 }
 
-type Challenge = { kind: "register"; human: string; invite: string; expires: number } | { kind: "login"; expires: number };
+type Challenge =
+  | { kind: "register"; human: string; invite: string; expires: number }
+  | { kind: "signup"; human: string; handle: string; expires: number }
+  | { kind: "login"; expires: number };
 
 export interface CredentialInfo {
   id: string;
@@ -202,6 +227,8 @@ export class HumanAuth {
   private readonly now: () => number;
   /** Signs file keys; made once per database. */
   private readonly secret: Buffer;
+  /** Set by the server once the Hub exists; Sign Up is refused without it. */
+  signups?: SignupHooks;
 
   constructor(
     private readonly db: Database,
@@ -271,16 +298,80 @@ export class HumanAuth {
     const human = this.inviteHuman(invite);
     const challenge = this.newChallenge({ kind: "register", human, invite, expires: this.now() + CHALLENGE_MS });
     const existing = this.db.query<{ id: string }, [string]>("SELECT id FROM auth_credentials WHERE human = ?1").all(human);
+    return this.creationOptions(challenge, human, this.userHandle(human), existing.map((c) => c.id));
+  }
+
+  private creationOptions(challenge: string, human: string, handle: string, exclude: string[]): Record<string, unknown> {
     return {
       challenge,
       rp: { id: this.options.rpId, name: "Agent Hub" },
-      user: { id: this.userHandle(human), name: human, displayName: human },
+      user: { id: handle, name: human, displayName: human },
       pubKeyCredParams: SUPPORTED_ALGS.map((alg) => ({ type: "public-key", alg })),
       authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "preferred" },
       attestation: "none",
-      excludeCredentials: existing.map((c) => ({ type: "public-key", id: c.id })),
+      excludeCredentials: exclude.map((id) => ({ type: "public-key", id })),
       timeout: CHALLENGE_MS,
     };
+  }
+
+  /** The id Sign Up makes of `name`, if it is free: no person, agent or built-in id has it, nor anyone's passkey. */
+  private freeName(name: unknown): string {
+    if (!this.signups) throw new AuthError(404, "This Hub has no Sign Up");
+    const id = typeof name === "string" ? slugifyId(name.replace(/^@+/, "")) : "";
+    if (!id) throw new AuthError(400, "Pick a name: letters, digits, - or _");
+    const held = this.db.query("SELECT 1 FROM auth_humans WHERE human = ?1 UNION SELECT 1 FROM auth_credentials WHERE human = ?1").get(id) !== null;
+    if (held || !this.signups.isFree(id)) throw new AuthError(409, `@${id} is taken on this Hub; pick another name`);
+    return id;
+  }
+
+  /**
+   * Sign Up (Can #33343): PublicKeyCredentialCreationOptions for a new person named `name`. Anyone who can open the
+   * website may; the account is an ordinary person's, no role (`agent-hub role` on the Hub's machine gives one).
+   */
+  signupOptions(name: unknown): Record<string, unknown> {
+    const human = this.freeName(name);
+    const handle = b64url(new Uint8Array(randomBytes(16)));
+    const challenge = this.newChallenge({ kind: "signup", human, handle, expires: this.now() + CHALLENGE_MS });
+    return this.creationOptions(challenge, human, handle, []);
+  }
+
+  /**
+   * Makes the person and stores their passkey in one transaction, the name checked again in it (of two Sign Ups for
+   * one name, the second is refused), then signs them in; returns the session token.
+   */
+  signupVerify(body: { credential?: { response?: Record<string, unknown> }; label?: unknown }, label: string): { human: string; token: string } {
+    const response = body.credential?.response ?? {};
+    const [challenge, entry] = this.takeChallenge(response.clientDataJSON);
+    if (entry.kind !== "signup") throw new AuthError(400, "This challenge is not for Sign Up");
+    let credential: StoredCredential;
+    try {
+      credential = verifyRegistration(this.rp(), challenge, {
+        clientDataJSON: String(response.clientDataJSON),
+        attestationObject: String(response.attestationObject ?? ""),
+      });
+    } catch (error) {
+      throw new AuthError(400, `Passkey not accepted: ${(error as Error).message}`);
+    }
+    const now = this.now();
+    const signups = this.signups!;
+    this.db.transaction(() => {
+      this.freeName(entry.human);
+      this.db.query("INSERT INTO auth_signups (human, created_at) VALUES (?1, ?2)").run(entry.human, now);
+      this.db.query("INSERT INTO auth_humans (human, user_handle) VALUES (?1, ?2)").run(entry.human, entry.handle);
+      signups.add(entry.human, now);
+      this.insertCredential(entry.human, credential, (typeof body.label === "string" && body.label.trim()) || label, now);
+    })();
+    signups.added(entry.human);
+    return { human: entry.human, token: this.newSession(entry.human, label) };
+  }
+
+  private insertCredential(human: string, credential: StoredCredential, label: string, now: number): void {
+    this.db
+      .query(
+        `INSERT INTO auth_credentials (id, human, public_key, alg, sign_count, user_verified, label, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
+      )
+      .run(credential.id, human, credential.publicKey, credential.alg, credential.signCount, credential.userVerified ? 1 : 0, label, now);
   }
 
   /** Stores the new passkey, uses up the invite and signs the human in; returns the session token. */
@@ -301,12 +392,7 @@ export class HumanAuth {
     const now = this.now();
     this.db.transaction(() => {
       this.db.query("UPDATE auth_invites SET used_at = ?2 WHERE token_hash = ?1").run(hash(entry.invite), now);
-      this.db
-        .query(
-          `INSERT INTO auth_credentials (id, human, public_key, alg, sign_count, user_verified, label, created_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
-        )
-        .run(credential.id, entry.human, credential.publicKey, credential.alg, credential.signCount, credential.userVerified ? 1 : 0, (typeof body.label === "string" && body.label.trim()) || label, now);
+      this.insertCredential(entry.human, credential, (typeof body.label === "string" && body.label.trim()) || label, now);
     })();
     return { human: entry.human, token: this.newSession(entry.human, label) };
   }
