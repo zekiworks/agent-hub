@@ -108,23 +108,34 @@ browserTest("✓ Approve waits for each check: a late answer to an earlier one c
   const { page, context, errors } = await openSite(hub, { human: "maya", hash: `#/c/${room}`, width: 1400 });
   try {
     await page.waitForFunction(() => (window as { agentHubStarted?: boolean }).agentHubStarted === true, undefined, { timeout: 10_000 });
-    // The first check's answer ("fresh") is held back; a newer commit is reported, and the next check says stale.
+    // The first check's answer, fetched while sha(5) is the newest ("fresh"), is held back; a newer commit is
+    // reported, and the next check says stale; then the held "fresh" arrives late.
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
+    const ready = Promise.withResolvers<{ stale: boolean; latest: { sha: string } | null }>();
+    const delivered = Promise.withResolvers<void>();
     let calls = 0;
     await context.route(`**/api/tasks/${first}/evidence`, async (route) => {
-      if (++calls === 1) await held;
-      await route.continue();
+      if (++calls !== 1) return route.continue();
+      const response = await route.fetch();
+      const json = (await response.json()) as { stale: boolean; latest: { sha: string } | null };
+      ready.resolve(json);
+      await held;
+      await route.fulfill({ response, json });
+      delivered.resolve();
     });
     await page.goto(`${hub.url}/?n=${first}&task=1&for=maya#/c/${room}`);
     const card = window(page, first);
-    await card.getByText("Checking for a newer commit…").waitFor({ timeout: 10_000 });
+    expect(await ready.promise).toMatchObject({ stale: false, latest: { sha: sha(5) } });
     expect(await card.getByRole("button", { name: "✓ Approve" }).isDisabled()).toBe(true);
     await report(sha(6));
-    await card.getByText(`Newer commit reported: ${sha(6).slice(0, 12)}`, { exact: false }).waitFor({ timeout: 10_000 });
+    const warning = card.getByText(`Newer commit reported: ${sha(6).slice(0, 12)}`, { exact: false });
+    await warning.waitFor({ timeout: 10_000 });
     release();
-    await Bun.sleep(800);
-    expect(await card.getByText(`Newer commit reported: ${sha(6).slice(0, 12)}`, { exact: false }).isVisible()).toBe(true);
+    await delivered.promise;
+    // The late "fresh" is handled (a frame for the page to run its answer), and changes nothing.
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50))));
+    expect(await warning.isVisible()).toBe(true);
     expect(await card.getByRole("button", { name: "✓ Approve" }).count()).toBe(0);
     await card.getByRole("button", { name: "Close window" }).click();
     await context.unroute(`**/api/tasks/${first}/evidence`);
