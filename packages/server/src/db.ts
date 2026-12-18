@@ -815,6 +815,15 @@ export class BusDatabase {
         `);
       })();
     }
+    // When a receipt's FIXES= closed its bug (Ümit #33571): once, whether the commit was first reported then or before.
+    // Receipts from before count as handled: a commit already on a bug never closes it now (a bug reopened since stays
+    // open when its old commits are read again from the main branch).
+    if (!this.db.query<{ name: string }, []>("PRAGMA table_info(bug_commits)").all().some((c) => c.name === "fixed_at")) {
+      this.db.transaction(() => {
+        this.db.exec("ALTER TABLE bug_commits ADD COLUMN fixed_at INTEGER");
+        this.db.exec("UPDATE bug_commits SET fixed_at = at");
+      })();
+    }
     this.db.transaction(() => {
       this.db
         .query("UPDATE messages SET from_id = ?1, system_source = 'task', text = CASE WHEN text LIKE 'task> %' THEN text ELSE 'task> ' || text END WHERE from_id = 'task'")
@@ -2485,6 +2494,29 @@ export class BusDatabase {
         .query("INSERT OR IGNORE INTO bug_commits (bug_seq, sha, at, repo, poster, tool) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
         .run(bugSeq, sha, at, receipt.repo, receipt.poster, receipt.tool).changes > 0
     );
+  }
+
+  /**
+   * Whether commit `sha` of `repo` closed bug `bugSeq` already (its FIXES=, Ümit #33571): it closes it once, so the
+   * same commit reported again (on its way to main, or replayed) never closes it a second time, even after a person
+   * reopened it.
+   */
+  commitFixed(bugSeq: number, repo: string, sha: string): boolean {
+    return this.db.query<{ fixed_at: number | null }, [number, string, string]>("SELECT fixed_at FROM bug_commits WHERE bug_seq = ?1 AND repo = ?2 AND sha = ?3").get(bugSeq, repo, sha)?.fixed_at != null;
+  }
+
+  /** Bug `bugSeq` closed by commit `sha` of `repo`: its new annotation and the commit's mark, in one transaction. */
+  closeBugByCommit(bugSeq: number, extension: string, annotation: MessageExtensions[string], repo: string, sha: string): Message | null {
+    return this.db.transaction(() => {
+      const changed = this.setExtension(bugSeq, extension, annotation);
+      this.setCommitFixed(bugSeq, repo, sha);
+      return changed;
+    })();
+  }
+
+  /** Records that commit `sha` of `repo` closed bug `bugSeq` (or found it closed already). */
+  setCommitFixed(bugSeq: number, repo: string, sha: string, at = Date.now()): void {
+    this.db.query("UPDATE bug_commits SET fixed_at = ?4 WHERE bug_seq = ?1 AND repo = ?2 AND sha = ?3 AND fixed_at IS NULL").run(bugSeq, repo, sha, at);
   }
 
   /** Bug `bugSeq`'s receipt of exactly `sha` in exactly `repo`, if any. */

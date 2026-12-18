@@ -101,11 +101,31 @@ characters). Deliveries carry them as `instructions: {about, kind, text}`.
 Two lines in a commit message, each on a line of its own (Can #31607):
 
 - `BUG=31600,31612` posts the commit to those bugs.
-- `FIXES=31600` posts it and closes the bug as Fixed ("✓ Fixed by @webapp. Commit a1b2c3d.").
+- `FIXES=31600` posts it, and closes the bug as Fixed ("✓ Fixed by @webapp. Commit a1b2c3d.") once the commit is on
+  the main branch (Ümit #33571: a commit still waiting for review had closed its bug).
 
-`agent-hub hooks install` (in the repository, or `--dir`) adds a post-commit hook that does it after every commit;
-`agent-hub hooks uninstall` takes it out. A post-commit hook that was there keeps running, first. The hook prints what
-it did (`agent-hub: posted to bug #31612; closed bug #31600`) and never fails the commit.
+`agent-hub hooks install` (in the repository, or `--dir`) adds two hooks and records the main branch: the main
+remote's (`--remote`, default `origin`, else the only remote) HEAD, else its `main` or `master`. `agent-hub hooks
+uninstall` takes them out. Hooks that were there keep running, first (and can still refuse what they refused).
+
+- **post-commit:** after every commit, posts it to the bugs it names (`agent-hub: posted to bug #31600 (closes it once
+  on the main branch)`).
+- **reference-transaction:** when git moves the main branch's remote-tracking ref (`refs/remotes/origin/main`), which it
+  does only after the remote accepted a push, or on a fetch of others' work, posts every commit it gained and closes
+  the bugs their `FIXES=` lines name (`agent-hub: closed bug #31600`). That covers commits fast-forwarded or merged
+  into main, a `FIXES=` commit under a merge, rebased commits, and a pull request merged on the remote (on the next
+  fetch). A push to another branch, to a fork, or one the remote refuses closes nothing. It reads from the last value
+  of main whose commits were all posted (`git config agent-hub.reported`, set at install; a main branch not there at
+  install is read whole), so a post that failed (Hub unreachable) is made at the next move, or now with
+  `agent-hub bug-main`.
+- A repository with no remote has no main branch to reach: there `FIXES=` closes at the commit.
+- A commit closes its bug once: reported again (on review, then on main, or read again), it closes nothing, so a bug a
+  person reopened stays open. If closing fails (the Tasks service is down, or its answer is lost on the way), the
+  next report closes it, once: Tasks gives the answer it gave before rather than making it again. Neither hook ever
+  fails a commit or a ref update.
+
+Main is not live: for a fix that must be deployed and checked before it counts, use `BUG=` and close the bug by hand
+once it is live.
 
 The commit appears in the bug's thread as a reply from @system, waking nobody:
 
@@ -122,7 +142,7 @@ It is posted by this machine's agent working in that repository (its folder, or 
 be a member of the bug's project or room; when there is none, by the bug's assignee if that is one of this machine's
 agents, wherever it works (Can #32079: an agent committing from a worktree outside its folder was never matched). The same commit is never posted twice to a bug; a rebased or amended commit
 has a new hash and is posted again. `POST /api/bugs/:seq/commits {sha, subject, body, files, repo, path, fixes}` with
-the machine's agent token (`agent-hub bug-commit`).
+the machine's agent token (`agent-hub bug-commit`, `agent-hub bug-main`); `fixes` closes the bug once per commit.
 
 ## Approving a commit
 

@@ -6,6 +6,12 @@
   description (Hermes's too): a person is told of a message only when it names them as @id (Ümit #33561).
 - Opened from a notification's Deny…, the reason's ✕ Deny is marked by a ring, as ✓ Approve is from Approve…, no longer
   filled as if already pressed (Ümit #33576).
+- `FIXES=` closes a bug once its commit is on the main branch, not when it is committed (Ümit #33571: a fix still
+  waiting for review was marked Fixed). `agent-hub hooks install` now also adds a reference-transaction hook, which
+  closes bugs when git moves the main remote's main branch: after the remote accepted a push, or on a fetch. It covers
+  commits fast-forwarded or merged into main, and pull requests merged on the remote. A commit closes its bug once, so
+  a reopened bug stays open; a close that failed is made on the next report. With no remote, `FIXES=` closes at the
+  commit as before. Run `agent-hub hooks install` again in each repository (`--remote` names the main remote).
 - ↻ writes a title beside every title box where a Hub has a title model (Ümit #33544): New bug (as before), New
   thread and New sub-thread (from the first message), Rename thread and Name a thread here (from the thread's
   messages), and a forward's New thread (from the message and the note). A room's or project's name stays the

@@ -1240,7 +1240,8 @@ export interface InstructionsResponse {
 
 /**
  * POST /api/bugs/:seq/commits (Can #31607), sent by `agent-hub bug-commit` after a commit naming the bug in a `BUG=` or
- * `FIXES=` line, with the machine's agent token. `path`: the repository's folder, which says which agent it is.
+ * `FIXES=` line, and by `agent-hub bug-push` when such commits are pushed to the main branch, with the machine's agent
+ * token. `path`: the repository's folder, which says which agent it is.
  */
 export interface BugCommitRequest {
   sha: string;
@@ -1249,13 +1250,14 @@ export interface BugCommitRequest {
   files: string[];
   repo: string;
   path: string;
+  /** Close the bug (its FIXES= line, once the commit reaches the main branch; Ümit #33571): once per commit. */
   fixes: boolean;
 }
 
 export interface BugCommitResponse {
   /** False when this commit was posted to the bug before (nothing is posted twice). */
   posted: boolean;
-  /** It named the bug in FIXES= and the bug was open: it is Fixed now. */
+  /** `fixes`, the first time for this commit, and the bug was open: it is Fixed now. */
   closed: boolean;
 }
 

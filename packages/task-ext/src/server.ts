@@ -62,6 +62,12 @@ db.exec(`
     id TEXT PRIMARY KEY,
     at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS operations (
+    op TEXT PRIMARY KEY,
+    seq INTEGER NOT NULL,
+    answer_json TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
 `);
 // Bugs are listed by kind; a generated column reads it from the annotation, so older rows need no backfill.
 if (!db.query<{ name: string }, []>("PRAGMA table_xinfo(tasks)").all().some((column) => column.name === "kind")) {
@@ -163,6 +169,16 @@ interface ActionBody {
   /** The task's conversation as it is now (bugs: who may be assigned). */
   conversation?: Conversation;
   input?: { reason?: string; note?: string; eta?: string; to?: string; priority?: string; duplicate_of?: number };
+  /**
+   * The Hub's name for this one operation (a commit closing its bug: "fixed <repo> <sha>"), sent again when its answer
+   * was lost (Codex #33614): the answer kept with the task's state is given again rather than an "already fixed".
+   */
+  op?: string;
+}
+
+interface ActionAnswer {
+  annotation: ExtensionAnnotation;
+  notice?: { text: string; wake: string[] };
 }
 
 const live = (state: TaskAssignee["state"]): boolean => state === "open" || state === "accepted";
@@ -304,9 +320,21 @@ function keepEvent(value: Record<string, unknown>): void {
   })();
 }
 
-function act(action: string, value: ActionBody): { annotation: ExtensionAnnotation; notice?: { text: string; wake: string[] } } {
+function act(action: string, value: ActionBody): ActionAnswer {
   const row = db.query<TaskRow, [number]>("SELECT * FROM tasks WHERE seq = ?1").get(value.seq);
   if (!row) throw Object.assign(new Error(`Unknown task #${value.seq}`), { status: 404 });
+  const op = typeof value.op === "string" && value.op ? `${value.seq} ${action} ${value.op}` : undefined;
+  const done = op ? db.query<{ answer_json: string; at: number }, [string]>("SELECT answer_json, at FROM operations WHERE op = ?1").get(op) : null;
+  if (done) {
+    // Made already: the task as it is now (a later step, a reopen…, stands; the operation is never made twice), with
+    // the operation's notice only while what it did stands (same status, not reopened since), so no notice contradicts
+    // a later step.
+    const answer = JSON.parse(done.answer_json) as ActionAnswer;
+    const annotation = JSON.parse(row.annotation_json) as ExtensionAnnotation;
+    const reopened = db.query("SELECT 1 FROM task_history WHERE seq = ?1 AND action = 'reopen' AND at >= ?2").get(value.seq, done.at);
+    const stands = !reopened && taskData(annotation).bug?.status === taskData(answer.annotation).bug?.status;
+    return { annotation, ...(stands && answer.notice ? { notice: answer.notice } : {}) };
+  }
   const annotation = JSON.parse(row.annotation_json) as ExtensionAnnotation;
   const task = taskData(annotation);
   const mine = task.assignees.find((assignee) => assignee.id === value.caller.id);
@@ -355,11 +383,13 @@ function act(action: string, value: ActionBody): { annotation: ExtensionAnnotati
   const message = JSON.parse(row.message_json) as Message;
   message.ext = { ...(message.ext ?? {}), task: next };
   message.task = task;
+  const answer: ActionAnswer = { annotation: next, ...(notice ? { notice } : {}) };
   db.transaction(() => {
     db.query("UPDATE tasks SET message_json=?2, annotation_json=?3, updated_at=?4 WHERE seq=?1").run(value.seq, JSON.stringify(message), JSON.stringify(next), now);
     db.query("INSERT OR IGNORE INTO task_history (seq, actor, action, note, at) VALUES (?1, ?2, ?3, ?4, ?5)").run(value.seq, value.caller.id, action, reason ?? note ?? null, now);
+    if (op) db.query("INSERT INTO operations (op, seq, answer_json, at) VALUES (?1, ?2, ?3, ?4)").run(op, value.seq, JSON.stringify(answer), now);
   })();
-  return { annotation: next, ...(notice ? { notice } : {}) };
+  return answer;
 }
 
 const statusWord = (status: string): string => (status === "wontfix" ? "won't fix" : status);

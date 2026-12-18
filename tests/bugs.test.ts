@@ -335,6 +335,183 @@ test("a commit naming bugs in BUG= and FIXES= lines is posted to them through th
   }
 }, 60_000);
 
+/** A git repository with remotes for the hook tests: run, git and agent-hub in it, with this test's agent token. */
+async function gitWorkspace(base: string) {
+  const tokenFile = path.join(base, "token");
+  writeFileSync(tokenFile, `${TOKEN}\n`, { mode: 0o600 });
+  const env = { ...process.env, AGENT_HUB_TOKEN_FILE: tokenFile, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+  const run = async (command: string[], cwd: string, stdin?: string): Promise<{ code: number; output: string }> => {
+    const child = Bun.spawn(command, { cwd, env, stdout: "pipe", stderr: "pipe", ...(stdin === undefined ? {} : { stdin: new Blob([stdin]) }) });
+    const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    return { code, output: err + out };
+  };
+  const git = async (cwd: string, ...args: string[]): Promise<string> => {
+    const done = await run(["git", ...args], cwd);
+    if (done.code !== 0) throw new Error(`git ${args.join(" ")}: ${done.output}`);
+    return done.output;
+  };
+  const cli = (cwd: string, args: string[], stdin?: string) => run(["bun", path.join(import.meta.dir, "../packages/cli/src/bin.ts"), ...args], cwd, stdin);
+  return { run, git, cli };
+}
+
+test("with a remote, FIXES= closes a bug once its commit is on the main branch: not on review, not on a refused push; fast-forwarded, merged, fetched, once (Ümit #33571)", async () => {
+  const base = mkdtempSync(path.join(tmpdir(), "bugs-main-"));
+  const repo = path.join(base, "work");
+  const other = path.join(base, "other");
+  const origin = path.join(base, "origin.git");
+  mkdirSync(repo);
+  const worker = await agent("mainline", repo);
+  try {
+    await worker.connection.write({ to: "@@web" }, "working on it", { wake: [] });
+    const [ff, merged, refused, fetched] = [
+      await fileBug(beta, "@@web", "Cart total off by a cent"),
+      await fileBug(beta, "@@web", "Coupon field too narrow"),
+      await fileBug(beta, "@@web", "Checkout button hidden on tablets"),
+      await fileBug(beta, "@@web", "Receipt e-mail missing VAT"),
+    ];
+    const { run, git, cli } = await gitWorkspace(base);
+    const status = async (seq: number) => (await beta.connection.message(seq)).message.task?.bug?.status;
+    const notices = async (seq: number) =>
+      (await beta.connection.history({ to: "@@web" }, 300, false)).messages.filter((m) => m.quote?.seq === seq && m.text.startsWith("commit> ")).length;
+    await run(["git", "init", "-q", "--bare", "-b", "main", origin], base);
+    await git(repo, "init", "-q", "-b", "main");
+    await git(repo, "remote", "add", "origin", origin);
+    await git(repo, "commit", "-q", "--allow-empty", "-m", "Start");
+    await git(repo, "push", "-q", "-u", "origin", "main");
+    expect((await cli(repo, ["hooks", "install", "--url", hub.url])).output).toContain("FIXES= closes them once on origin/main");
+
+    // On a branch for review, and that branch pushed: posted, not closed.
+    await git(repo, "checkout", "-q", "-b", "fix-cart");
+    expect(await git(repo, "commit", "-q", "--allow-empty", "-m", `Round the cart total\n\nFIXES=${ff.seq}`)).toContain(`posted to bug #${ff.seq} (closes it once on the main branch)`);
+    expect(await git(repo, "push", "-q", "origin", "fix-cart")).not.toContain("closed");
+    expect(await status(ff.seq)).toBe("open");
+
+    // Fast-forwarded into main (no commit made there) and pushed: closed, with its one commit> notice.
+    await git(repo, "checkout", "-q", "main");
+    await git(repo, "merge", "-q", "--ff-only", "fix-cart");
+    expect(await git(repo, "push", "-q", "origin", "main")).toContain(`closed bug #${ff.seq}`);
+    expect(await status(ff.seq)).toBe("fixed");
+    expect(await notices(ff.seq)).toBe(1);
+
+    // A push the remote refuses closes nothing; the same push accepted later closes it.
+    const refuse = path.join(origin, "hooks", "pre-receive");
+    writeFileSync(refuse, "#!/bin/sh\necho 'main is protected' >&2\nexit 1\n");
+    chmodSync(refuse, 0o755);
+    await git(repo, "commit", "-q", "--allow-empty", "-m", `Show checkout on tablets\n\nFIXES=${refused.seq}`);
+    expect((await run(["git", "push", "-q", "origin", "main"], repo)).code).not.toBe(0);
+    expect(await status(refused.seq)).toBe("open");
+    rmSync(refuse);
+    expect(await git(repo, "push", "-q", "origin", "main")).toContain(`closed bug #${refused.seq}`);
+
+    // A FIXES= commit under a merge commit, below the tip: closed by the push of the merge.
+    await git(repo, "checkout", "-q", "-b", "fix-coupon");
+    await git(repo, "commit", "-q", "--allow-empty", "-m", `Widen the coupon field\n\nFIXES=${merged.seq}`);
+    await git(repo, "commit", "-q", "--allow-empty", "-m", "Tidy the form");
+    await git(repo, "checkout", "-q", "main");
+    await git(repo, "commit", "-q", "--allow-empty", "-m", "Meanwhile on main");
+    await git(repo, "merge", "-q", "--no-ff", "-m", "Merge fix-coupon", "fix-coupon");
+    expect(await git(repo, "push", "-q", "origin", "main")).toContain(`closed bug #${merged.seq}`);
+
+    // Someone else's FIXES= commit on main, seen here by a fetch: closed.
+    await run(["git", "clone", "-q", origin, other], base);
+    await git(other, "commit", "-q", "--allow-empty", "-m", `Add VAT to receipts\n\nFIXES=${fetched.seq}`);
+    await git(other, "push", "-q", "origin", "main");
+    expect(await status(fetched.seq)).toBe("open");
+    expect(await git(repo, "fetch", "-q", "origin")).toContain(`closed bug #${fetched.seq}`);
+
+    // git may give no old value (zeros): read from the last main whose commits were all posted, nothing again.
+    const tip = (await git(repo, "rev-parse", "origin/main")).trim();
+    expect((await cli(repo, ["bug-main", "--url", hub.url], `${"0".repeat(40)} ${tip} refs/remotes/origin/main\n`)).output).not.toContain("bug #");
+
+    // Reopened by a person, the same commit read again (all of main, by hand) closes nothing and posts nothing.
+    await beta.connection.extensionAction("task", ff.seq, "reopen");
+    await git(repo, "config", "--unset", "agent-hub.reported");
+    const again = await cli(repo, ["bug-main", "--url", hub.url], "");
+    expect(again.output).toContain(`already on bug #${ff.seq}`);
+    expect(await status(ff.seq)).toBe("open");
+    expect(await notices(ff.seq)).toBe(1);
+
+    expect((await cli(repo, ["hooks", "uninstall"])).code).toBe(0);
+    expect(existsSync(path.join(repo, ".git", "hooks", "reference-transaction"))).toBe(false);
+  } finally {
+    worker.connection.close();
+    rmSync(base, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test("the main remote is the one configured: a fork's main closes nothing; a main first published from a review branch closes", async () => {
+  const base = mkdtempSync(path.join(tmpdir(), "bugs-fork-"));
+  const repo = path.join(base, "work");
+  const fork = path.join(base, "fork.git");
+  const upstream = path.join(base, "upstream.git");
+  mkdirSync(repo);
+  const worker = await agent("forker", repo);
+  try {
+    await worker.connection.write({ to: "@@web" }, "working on it", { wake: [] });
+    const [forked, first] = [await fileBug(beta, "@@web", "Search box loses focus"), await fileBug(beta, "@@web", "Logo blurry on retina")];
+    const { run, git, cli } = await gitWorkspace(base);
+    const status = async (seq: number) => (await beta.connection.message(seq)).message.task?.bug?.status;
+    for (const bare of [fork, upstream]) await run(["git", "init", "-q", "--bare", "-b", "main", bare], base);
+    await git(repo, "init", "-q", "-b", "main");
+    await git(repo, "remote", "add", "origin", fork);
+    await git(repo, "remote", "add", "upstream", upstream);
+    // Only a review branch is published to the main remote yet: it has no main branch at install.
+    await git(repo, "checkout", "-q", "-b", "review");
+    await git(repo, "commit", "-q", "--allow-empty", "-m", `Sharp logo\n\nFIXES=${first.seq}`);
+    await git(repo, "push", "-q", "upstream", "review");
+    expect((await cli(repo, ["hooks", "install", "--url", hub.url, "--remote", "upstream"])).output).toContain("once on upstream/main");
+    await git(repo, "commit", "-q", "--allow-empty", "-m", `Keep focus in search\n\nFIXES=${forked.seq}`);
+    // The fork's main is not the main remote's.
+    expect(await git(repo, "push", "-q", "origin", "HEAD:main")).not.toContain("closed");
+    expect(await status(forked.seq)).toBe("open");
+    expect(await status(first.seq)).toBe("open");
+    // The main remote's main appears, from the review branch: both close.
+    const out = await git(repo, "push", "-q", "upstream", "HEAD:main");
+    expect(out).toContain(`closed bug #${first.seq}`);
+    expect(out).toContain(`closed bug #${forked.seq}`);
+    // With several remotes and none named origin, which one counts must be said.
+    const lone = path.join(base, "lone");
+    mkdirSync(lone);
+    await git(lone, "init", "-q");
+    await git(lone, "remote", "add", "a", fork);
+    await git(lone, "remote", "add", "b", upstream);
+    expect((await cli(lone, ["hooks", "install", "--url", hub.url])).output).toContain("Say --remote");
+  } finally {
+    worker.connection.close();
+    rmSync(base, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test("a post the Hub did not get is made at the next move of main, or by hand: not lost, also for a first main and after installing again", async () => {
+  const base = mkdtempSync(path.join(tmpdir(), "bugs-retry-"));
+  const repo = path.join(base, "work");
+  const origin = path.join(base, "origin.git");
+  mkdirSync(repo);
+  const worker = await agent("retrier", repo);
+  try {
+    await worker.connection.write({ to: "@@web" }, "working on it", { wake: [] });
+    const lost = await fileBug(beta, "@@web", "Footer overlaps the cookie banner");
+    const { run, git, cli } = await gitWorkspace(base);
+    const status = async (seq: number) => (await beta.connection.message(seq)).message.task?.bug?.status;
+    await run(["git", "init", "-q", "--bare", "-b", "main", origin], base);
+    await git(repo, "init", "-q", "-b", "main");
+    await git(repo, "remote", "add", "origin", origin);
+    // Hooks pointed at a Hub that does not answer, before the remote has a main branch.
+    await cli(repo, ["hooks", "install", "--url", "http://127.0.0.1:9"]);
+    await git(repo, "commit", "-q", "--allow-empty", "-m", `Lift the footer\n\nFIXES=${lost.seq}`);
+    expect(await git(repo, "push", "-q", "-u", "origin", "main")).toContain("not all posted");
+    expect(await status(lost.seq)).toBe("open");
+    // Installed again (the same main branch): what was not posted is still to post.
+    await cli(repo, ["hooks", "install", "--url", hub.url]);
+    // By hand, at the Hub that answers: closed.
+    expect((await cli(repo, ["bug-main", "--url", hub.url], "")).output).toContain(`closed bug #${lost.seq}`);
+    expect(await status(lost.seq)).toBe("fixed");
+  } finally {
+    worker.connection.close();
+    rmSync(base, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test("a Hub without a title model says so when the bug form asks for a title", async () => {
   const res = await fetch(`${hub.url}/api/titles`, {
     method: "POST",

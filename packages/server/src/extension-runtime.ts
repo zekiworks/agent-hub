@@ -453,6 +453,8 @@ export class ExtensionRuntime {
     // Approving one tied to a commit (Codex #33424, #33427): alone among the bug's receipts, and only while no newer
     // commit of its repository was reported to the bug; else it must be asked again.
     const evidence = taskOf(message)?.evidence;
+    // A bug's steps (fixed, reopen, …) take the bug's lock, as a commit closing it does (Codex #33582).
+    if (taskOf(message)?.type === "bug") return this.withBugLock(seq, () => run());
     if (!evidence || (requested !== "done" && requested !== "reject")) return run();
     const shown = body.review_revision;
     if (shown !== undefined && (typeof shown !== "number" || !Number.isSafeInteger(shown) || shown < 0)) throw new HttpError(400, "review_revision must be a revision number");
@@ -566,28 +568,46 @@ export class ExtensionRuntime {
       throw new HttpError(403, `No agent of this machine works in ${path} as a member of bug #${seq}'s conversation, and its assignee is none of this machine's agents`);
     }
     // Under the bug's lock: a receipt never lands while an approval tied to this bug is being decided (Codex #33427).
-    const fresh = await this.withBugLock(seq, async () => this.ctx.db.bugCommitPosted(seq, sha, { repo, poster: poster.id, tool: poster.harness }));
-    if (!fresh) return { posted: false, closed: false };
+    // A commit is reported once (its commit> notice). With `fixes` (its FIXES= line, sent once it is on the main
+    // branch: Ümit #33571) it closes the bug once, though reported before without it (Codex #33574). All under the bug's
+    // lock, which the bug's other steps take too, and the closing is recorded with the bug's new state, so a failed close
+    // is tried again on the next report and a reopen meanwhile is never overwritten (Codex #33582).
     const short = sha.slice(0, 7);
-    const notice = [`commit> ${short} by @${poster.id} in ${repo}: ${subject}`, ...(details ? ["", details] : []), "", "Files:", ...(files as string[])];
-    this.postNotice(message, conversation, notice.join("\n"), []);
-    if (!(body.fixes === true && message.task.bug?.status === "open")) return { posted: true, closed: false };
-    const annotation = message.ext?.[this.name];
-    if (!annotation) return { posted: true, closed: false };
-    const answer = await this.call<ActionAnswer>("/actions/fixed", {
-      v: 1,
-      seq,
-      caller: { id: poster.id, kind: "hub" },
-      annotation,
-      conversation,
-      input: { reason: `Commit ${short}.` },
+    const outcome = await this.withBugLock(seq, async () => {
+      const fresh = this.ctx.db.bugCommitPosted(seq, sha, { repo, poster: poster.id, tool: poster.harness });
+      if (fresh) {
+        const notice = [`commit> ${short} by @${poster.id} in ${repo}: ${subject}`, ...(details ? ["", details] : []), "", "Files:", ...(files as string[])];
+        this.postNotice(message, conversation, notice.join("\n"), []);
+      }
+      if (body.fixes !== true || this.ctx.db.commitFixed(seq, repo, sha)) return { fresh };
+      const now = this.ctx.db.getMessage(seq);
+      const annotation = now?.ext?.[this.name];
+      if (!now || now.task?.bug?.status !== "open" || !annotation) {
+        // Closed already (by a person, or another commit): this commit counts as having closed it.
+        this.ctx.db.setCommitFixed(seq, repo, sha);
+        return { fresh };
+      }
+      const answer = await this.call<ActionAnswer>("/actions/fixed", {
+        v: 1,
+        seq,
+        caller: { id: poster.id, kind: "hub" },
+        annotation,
+        conversation,
+        input: { reason: `Commit ${short}.` },
+        // This commit's close, named: when the extension made it but its answer was lost, the next report gets that
+        // answer again, not an "already fixed" (Codex #33614).
+        op: `${repo} ${sha}`,
+      });
+      const changed = this.ctx.db.closeBugByCommit(seq, this.name, answer.annotation, repo, sha);
+      return { fresh, changed, notice: answer.notice };
     });
-    const changed = this.ctx.db.setExtension(seq, this.name, answer.annotation);
-    if (changed) {
-      this.ctx.hub.messageChanged(changed, conversation);
-      if (answer.notice) this.postNotice(changed, conversation, answer.notice.text, answer.notice.wake ?? []);
+    if (!("changed" in outcome)) return { posted: outcome.fresh, closed: false };
+    if (outcome.changed) {
+      this.ctx.hub.messageChanged(outcome.changed, conversation);
+      if (outcome.notice) this.postNotice(outcome.changed, conversation, outcome.notice.text, outcome.notice.wake ?? []);
     }
-    return { posted: true, closed: true };
+    // Closed is what the bug is now: an earlier close's answer, replayed after a reopen, leaves it open (Codex #33643).
+    return { posted: outcome.fresh, closed: !!outcome.changed && outcome.changed.task?.bug?.status !== "open" };
   }
 
   async posted(response: PostMessageResponse): Promise<void> {
