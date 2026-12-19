@@ -99,6 +99,7 @@
           <button id="goto-btn" type="button" class="entry-menu-item" role="menuitem" title="Go to a message by its number (or open …/#/m/1234)">Go to message #…</button>
           <button id="stats-btn" type="button" class="entry-menu-item" role="menuitem" title="Messages written and agent turns started, per participant">Stats</button>
           <button id="shortcuts-btn" type="button" class="entry-menu-item" role="menuitem" title="⌘/Ctrl+? or ? opens this list">Keyboard shortcuts</button>
+          <button id="summary-btn" type="button" class="entry-menu-item" role="menuitem" title="What happened during your last time away from Agent Hub">While you were away…</button>
           <button id="report-btn" type="button" class="entry-menu-item" role="menuitem" title="Tell the agent that maintains this Hub what went wrong">Report a problem…</button>
         </div>
       </div>
@@ -112,6 +113,8 @@
     <div id="agent-requests" class="agent-requests" role="alert" hidden></div>
 
     <aside class="sidebar">
+      <!-- "While you were sleeping…" (Ümit #33323, i9): after 6 h or more away, what happened meanwhile (summary.ts). -->
+      <section id="summary-card" class="summary-card" aria-label="While you were away" hidden></section>
       <!-- Only unread, for the whole list (Ümit #19155: under Projects it read as a projects filter, yet hid her rooms too),
            and Minimal: names only, no second lines (Can #31850). Both as icons; sidebar.ts names and fills them. -->
       <div class="side-unread-row"><button id="unread-btn" type="button" class="unread-toggle" aria-pressed="false"></button><button id="minimal-btn" type="button" class="unread-toggle" aria-pressed="false"></button></div>
@@ -384,6 +387,15 @@
     </table>
     <h3>Per day</h3>
     <ul id="stats-daily" class="stats-daily"></ul>
+  </dialog>
+
+  <!-- Tools → While you were away… (Ümit #33323, i9): the last summary again, also once its card was dismissed. -->
+  <dialog id="summary-dialog" class="dialog gpu-dialog summary-dialog">
+    <div class="gpu-head">
+      <h2 id="summary-title">While you were away…</h2>
+      <button type="button" id="summary-close" class="link-btn dialog-x" title="Close (Esc)" aria-label="Close">✕</button>
+    </div>
+    <div id="summary-body"></div>
   </dialog>
 
   <script type="module" src="/app.js" onload="window.agentHubScript = 'loaded'" onerror="window.agentHubScript = 'failed to load'"></script>

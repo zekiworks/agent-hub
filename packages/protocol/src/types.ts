@@ -859,6 +859,8 @@ export type ViewerServerFrame =
   | { type: "tabs"; tabs: string[] }
   /** The viewer's "Waiting for your answer" changed (a model marked a message, or they answered or dismissed one): GET /api/needs. */
   | { type: "needs" }
+  /** The viewer came back after a time away, or dismissed its summary on another page (Ümit #33323, i9): GET /api/summary. */
+  | { type: "summary" }
   /** `liveAgents`: for a person without universal_reader, the agents whose Live they may watch now (Ümit #33597). */
   | { type: "participants"; participants: Participant[]; liveAgents?: string[] }
   | ReceiptFrame
@@ -1918,6 +1920,46 @@ export interface NeedsResponse {
   candidates: Array<{ message: Message; verdicts: Record<string, NeedsVerdict>; label?: NeedsLabel }>;
   /** The conversations of both lists. */
   conversations: Conversation[];
+}
+
+/**
+ * The morning summary's parts (Ümit #33323, i9): tasks done, bugs filed, fixed and verified while the person was away;
+ * approvals waiting for them; agents blocked meanwhile (a task they turned down, a tool's request to the person that
+ * nobody answered in time); and "Waiting for your answer" where the Hub judges messages.
+ */
+export type SummaryKind = "done" | "bugs" | "fixed" | "verified" | "approvals" | "blocked" | "needs";
+
+/** One thing in the summary: the message it is about (a task, bug, approval or agent's message). */
+export interface SummaryItem {
+  seq: number;
+  conversationId: string;
+  /** Its thread's title, else its first line, shortened. */
+  title: string;
+  /** Who did it (done, fixed, verified, turned down; the agent whose request expired), else who wrote it. */
+  by: string;
+  at: number;
+  /** Blocked items: a task turned down, or a tool's request that expired unanswered; and the reason given. */
+  why?: "rejected" | "expired";
+  reason?: string;
+}
+
+export interface SummarySection {
+  kind: SummaryKind;
+  /** All of them; `items` holds the newest 20. */
+  count: number;
+  items: SummaryItem[];
+  /** "blocked": how many agents. */
+  agents?: number;
+}
+
+/**
+ * GET /api/summary (Ümit #33323, i9): the person's last time away (6 h or more without Agent Hub in front on any
+ * device), whether they dismissed its card, and what happened meanwhile in conversations they read and take part in
+ * (or that name them). Only sections with something in them; none while they were never away.
+ */
+export interface SummaryResponse {
+  away?: { from: number; to: number; dismissed: boolean };
+  sections: SummarySection[];
 }
 
 export interface HealthResponse {

@@ -31,6 +31,7 @@ import "./convmenu";
 import { checklistChanged } from "./checklist";
 import { openTask, ownTasksChanged, refreshEvidence, refreshInbox, refreshWaiting, taskTapOf } from "./inbox";
 import { sharedFilesChanged } from "./files";
+import { refreshSummary } from "./summary";
 import { publishedChanged } from "./published";
 import "./column";
 import "./settings";
@@ -330,6 +331,9 @@ function handleFrame(frame: ViewerServerFrame): void {
     case "needs":
       void refreshWaiting();
       break;
+    case "summary":
+      void refreshSummary();
+      break;
     case "seen": {
       // Someone in it saw a conversation (Ümit #12323): its row and "Seen by" follow.
       const conv = state.conversations.get(frame.conversationId);
@@ -417,6 +421,8 @@ async function resync(): Promise<void> {
   // The open room fetches what it missed through applyView (it is stale now); so does History.
   historyStale();
   applyView(state.view);
+  // A summary dismissed on another device meanwhile goes here too (Ümit #33323, i9).
+  void refreshSummary();
   // Answers to me that came while the page was stopped or offline get their banners now (Ümit #19579).
   const shown = { n: 0 };
   await refreshUnread((conv, messages) => missedBanners(conv, messages, after, shown));
@@ -552,6 +558,8 @@ async function boot(): Promise<void> {
     if (!PHONE.matches) dom.input.focus();
     void refreshUnread();
     void refreshInbox();
+    // Back after a time away (Ümit #33323, i9): what happened meanwhile, at the top of the list.
+    void refreshSummary();
     // A device that just made its passkey: notifications on, in one tap (Ümit #33323, i2).
     void offerPush();
     // Opened by a task's notification (?task, push.ts): the task itself, in the Inbox (Ümit #33337); once.

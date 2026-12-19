@@ -43,6 +43,8 @@ import {
   type Checklist,
   type ChecklistItem,
   type Task,
+  type TaskState,
+  type TaskType,
   type MessageExtensions,
   type SharedFile,
   type StatsResponse,
@@ -2857,6 +2859,45 @@ export class BusDatabase {
       .query<MessageRow, [string]>("SELECT * FROM messages WHERE json_type(ext_json, ?1) = 'object' ORDER BY seq")
       .all(`$.${name}`);
     return this.withReceipts(rows);
+  }
+
+  /**
+   * The morning summary (Ümit #33323, i9): task messages (not deleted) of `type` with an assignee in one of `states`,
+   * that assignee being `assignee` when given, and whose step into it was taken from `from` to `to` when given (an
+   * open one has no time), oldest first.
+   */
+  taskSeqs(type: TaskType, states: TaskState[], options: { assignee?: string; from?: number; to?: number } = {}): number[] {
+    return this.db
+      .query<{ seq: number }, [string, string, string | null, number | null, number | null]>(
+        `SELECT DISTINCT m.seq FROM messages m, json_each(m.ext_json, '$.task.data.assignees') a
+         WHERE m.ext_json IS NOT NULL AND m.deleted_at IS NULL AND json_extract(m.ext_json, '$.task.data.type') = ?1
+           AND json_extract(a.value, '$.state') IN (SELECT value FROM json_each(?2))
+           AND (?3 IS NULL OR json_extract(a.value, '$.id') = ?3)
+           AND (?4 IS NULL OR json_extract(a.value, '$.at') BETWEEN ?4 AND ?5)
+         ORDER BY m.seq`
+      )
+      .all(type, JSON.stringify(states), options.assignee ?? null, options.from ?? null, options.to ?? null)
+      .map((row) => row.seq);
+  }
+
+  /** Bugs filed from `from` to `to`, not deleted, oldest first (the morning summary, Ümit #33323, i9). */
+  bugsFiled(from: number, to: number): number[] {
+    return this.db
+      .query<{ seq: number }, [number, number]>(
+        `SELECT seq FROM messages WHERE ext_json IS NOT NULL AND deleted_at IS NULL AND created_at BETWEEN ?1 AND ?2
+           AND json_extract(ext_json, '$.task.data.type') = 'bug' ORDER BY seq`
+      )
+      .all(from, to)
+      .map((row) => row.seq);
+  }
+
+  /** Tools' requests to `assignee` that expired unanswered from `from` to `to` (the morning summary, Ümit #33323, i9). */
+  unansweredPermissions(assignee: string, from: number, to: number): Array<{ seq: number; agent: string; at: number }> {
+    return this.db
+      .query<{ seq: number; agent: string; at: number }, [string, number, number]>(
+        "SELECT seq, agent, expires_at AS at FROM permission_requests WHERE assignee = ?1 AND state = 'expired' AND expires_at BETWEEN ?2 AND ?3 ORDER BY seq"
+      )
+      .all(assignee, from, to);
   }
 
   /**

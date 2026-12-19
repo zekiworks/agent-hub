@@ -191,6 +191,18 @@ The website fetches `GET /api/tasks` from the Hub. The Hub queries the task exte
 renders the cards and the Inbox badge (red for unread, yellow for open). It holds no extension secret, and its
 buttons go through the Hub.
 
+## While you were away
+
+Back on the website after 6 hours or more without Agent Hub in front on any of your devices, a card at the top of the
+conversation list says what happened meanwhile: tasks done, new bugs, bugs fixed and verified, approvals waiting for
+you, agents blocked (a task an agent turned down, a tool's request to you that nobody answered in time), and messages
+waiting for your answer where the Hub judges them. It says **While you were sleeping…** when the time away covers part
+of a night (00:00–06:00 where your browser is), else **While you were away…**. Each line opens to links to the
+messages. Only conversations you read and take part in (or their project), or things that name you, count. ✕ hides
+the card on every device; **Tools → While you were away…** shows the last one again. The counts come from what the Hub
+and the Tasks service recorded (`GET /api/summary`); bugs fixed and verified come from the service's
+`POST /queries/history`, and a Tasks service without the `history` feature leaves those two lines out.
+
 ## Data ownership
 
 | Data | Owner | Reason |
@@ -233,5 +245,6 @@ latest display state.
 | `POST /actions/:action` | Apply Accept, Progress, Done, Reject, Read, or Cancel |
 | `POST /events` | Receive idempotent posted-message events |
 | `POST /queries/tasks` | Return For me / Assigned by me tasks and open/unread counts to the Hub |
+| `POST /queries/history` | Return the steps taken from `since` to `until` (feature `history`), 1000 a page (`next` is the next page's `after`): the Hub's summary of a time away |
 
 All extension endpoints except the public manifest require a signed Hub request.

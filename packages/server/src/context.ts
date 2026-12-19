@@ -9,6 +9,7 @@ import { Hub } from "./hub";
 import type { ExtensionRuntime } from "./extension-runtime";
 import type { Permissions } from "./permissions";
 import type { Reminders } from "./reminders";
+import type { Summary } from "./summary";
 
 /** SHA-256 hex of an agent token (the database never holds the token itself). */
 export function tokenHash(token: string): string {
@@ -27,6 +28,8 @@ export class BusContext {
   reminders?: Reminders;
   /** Tools' "may I run this?" relayed to people (permissions.ts); with the task extension. */
   permissions?: Permissions;
+  /** The morning summary and each person's time in front (summary.ts); configured after construction, like `extensions`. */
+  summary?: Summary;
 
   constructor(
     readonly db: BusDatabase,

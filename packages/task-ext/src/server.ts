@@ -74,6 +74,8 @@ if (!db.query<{ name: string }, []>("PRAGMA table_xinfo(tasks)").all().some((col
   db.exec("ALTER TABLE tasks ADD COLUMN kind TEXT GENERATED ALWAYS AS (json_extract(annotation_json, '$.data.type')) VIRTUAL");
 }
 db.exec("CREATE INDEX IF NOT EXISTS tasks_kind ON tasks(kind, updated_at DESC)");
+// The steps of a time away, for the morning summary (Ümit #33323, i9: POST /queries/history).
+db.exec("CREATE INDEX IF NOT EXISTS task_history_at ON task_history(at)");
 
 const manifest = {
   v: 1,
@@ -81,8 +83,11 @@ const manifest = {
   title: "Tasks",
   version: "1.0.0",
   description: "Give conversation members tasks and track their state in the existing Inbox.",
-  /** What this service does beyond the extension protocol: operations made once and looked up (POST /operations/lookup). */
-  features: ["operation-lookup"],
+  /**
+   * What this service does beyond the extension protocol: operations made once and looked up (POST /operations/lookup),
+   * and the steps taken in a time span (POST /queries/history).
+   */
+  features: ["operation-lookup", "history"],
   commands: [
     {
       name: "task",
@@ -680,6 +685,28 @@ function tasks(value: Record<string, unknown>): TasksResponse {
   return { messages, conversations, open: mine.length, unread: mine.filter((assignee) => assignee.readAt === undefined).length };
 }
 
+/** Steps per page of POST /queries/history. */
+const HISTORY_PAGE = 1000;
+
+/**
+ * The steps taken from `since` to `until` (ms, both included), in the order they were taken: the record of who did
+ * what when, from which the Hub counts bugs fixed and verified while a person was away (Ümit #33323, i9). The Hub adds
+ * the messages and checks access. A page at a time (Codex #34963: one capped answer lost the oldest steps): `next`, when
+ * there are more, is the `after` of the next page.
+ */
+function history(value: Record<string, unknown>): { events: Array<{ seq: number; actor: string; action: string; at: number }>; next?: number } {
+  const { since, until, after = 0 } = value;
+  if (typeof since !== "number" || typeof until !== "number" || !Number.isFinite(since) || !Number.isFinite(until)) fail("since and until must be times in milliseconds");
+  if (typeof after !== "number" || !Number.isSafeInteger(after)) fail("after must be the next of the page before");
+  const rows = db
+    .query<{ id: number; seq: number; actor: string; action: string; at: number }, [number, number, number, number]>(
+      "SELECT id, seq, actor, action, at FROM task_history WHERE at BETWEEN ?1 AND ?2 AND id > ?3 ORDER BY id LIMIT ?4"
+    )
+    .all(since, until, after, HISTORY_PAGE);
+  const events = rows.map(({ seq, actor, action, at }) => ({ seq, actor, action, at }));
+  return rows.length === HISTORY_PAGE ? { events, next: rows[rows.length - 1]!.id } : { events };
+}
+
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: PORT,
@@ -698,6 +725,7 @@ const server = Bun.serve({
       }
       if (url.pathname === "/queries/tasks") return json(tasks(value));
       if (url.pathname === "/queries/bugs") return json(bugs(value));
+      if (url.pathname === "/queries/history") return json(history(value));
       if (url.pathname === "/queries/annotations") return json(annotations());
       const action = /^\/actions\/([a-z]+)$/.exec(url.pathname)?.[1];
       if (action) return json(act(action, value as unknown as ActionBody));

@@ -38,6 +38,7 @@ import { postBugReport } from "./bug-reports";
 import { WebPush } from "./push";
 import { postAttention } from "./attention";
 import { NeedsJudge } from "./needs";
+import { Summary } from "./summary";
 import { StandIn } from "./standin";
 import { Permissions } from "./permissions";
 import { Review } from "./review";
@@ -148,6 +149,8 @@ export interface BusServerOptions {
   reminders?: ReminderOptions;
   /** Tests only: Web Push subscriptions may point at any http(s) address, not only the browsers' push services. */
   pushAnyEndpoint?: boolean;
+  /** Tests only: how long without Agent Hub in front is a time away for the morning summary (default 6 h; Ümit #33323, i9). */
+  summaryAwayMs?: number;
   /**
    * Link previews (Can #33015) fetch public addresses only; these hosts ("host" or "host:port") are fetched though
    * private (tests; a team's own intranet).
@@ -291,6 +294,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const needs = needsBox
     ? new NeedsJudge(ctx, needsBox, path.join(dataDir, "attention-people.txt"), path.join(dataDir, "finetune", "needs-you", "live-verdicts.jsonl"))
     : undefined;
+  // "While you were sleeping…" (Ümit #33323, i9): what happened while a person was away, with their answers waiting.
+  const summary = new Summary(ctx, needs, options.summaryAwayMs);
+  ctx.summary = summary;
   // A stand-in for offline agents (Ümit #20674, #20680): the first `box=standin` extension.
   const standinBox = Object.values(options.boxes ?? {}).find((box) => box.role === "standin");
   const standIn = standinBox ? new StandIn(ctx, standinBox) : undefined;
@@ -750,6 +756,11 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       if (from !== null && from !== viewer.id) throw new HttpError(403, `You are signed in as ${viewer.id}, not ${from}`);
       if (method === "GET" && pathname === "/api/needs") return json(needs.list(viewer.id));
       if (method === "POST" && pathname === "/api/needs/dismiss") return json(await needs.dismiss(viewer.id, req));
+    }
+    if (pathname === "/api/summary" || pathname === "/api/summary/dismiss") {
+      if (viewer.kind !== "human") throw new HttpError(403, "Only a signed-in person reads their own summary");
+      if (method === "GET" && pathname === "/api/summary") return json(await summary.get(viewer));
+      if (method === "POST" && pathname === "/api/summary/dismiss") return json(await summary.dismiss(viewer.id, req));
     }
     if (pathname.startsWith("/api/push/")) {
       if (viewer.kind !== "human") throw new HttpError(403, "Only a signed-in person's device takes notifications");
