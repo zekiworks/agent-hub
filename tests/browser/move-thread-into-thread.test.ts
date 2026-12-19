@@ -1,7 +1,8 @@
 // Ümit #34192: a thread moves into another thread, not only to another room. ⋯ → Move thread…, pick the room (this
-// one too), then under Into one of its titled threads: the moved thread becomes its sub-thread, and that thread opens.
-// Ümit #34609: Into is Forward's thread list, "A thread of its own" first, then the room's threads newest first, with
-// a search; a titled thread goes into a newer thread too, an untitled one sees why it does not.
+// one too), then under Where "Existing thread" one of its titled threads: the moved thread becomes its sub-thread, and
+// that thread opens. Ümit #34609: laid out as Forward, the rooms then Where, always there, in Forward's words ("Choose
+// room", "New thread", "Existing thread"), Existing thread listing the room's threads newest first, with a search; a
+// titled thread goes into a newer thread too, an untitled one sees why it does not.
 import { afterAll, beforeAll, expect } from "bun:test";
 import type { Page } from "playwright-core";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
@@ -18,7 +19,7 @@ afterAll(async () => {
 
 const say = (from: string, body: Record<string, unknown>) => post(hub, "/api/messages", from, { wake: [], ...body, from });
 
-/** Into's rows as shown, "✓ " on the picked one; once its threads have loaded. */
+/** Existing thread's threads as shown, "✓ " on the picked one; once they have loaded. */
 async function intoRows(page: Page): Promise<string[]> {
   const list = page.locator("dialog.move-thread-dialog .forward-thread-list");
   await page.waitForFunction(() => {
@@ -27,6 +28,15 @@ async function intoRows(page: Page): Promise<string[]> {
   });
   return list.locator(".threads-item .threads-title").allTextContents();
 }
+
+/** Where's radios as shown: ◉ on the checked one, "(not here)" on one that cannot be picked. */
+const whereRows = (page: Page): Promise<string[]> =>
+  page.locator("dialog.move-thread-dialog .forward-where-choice").evaluateAll((rows) =>
+    rows.map((row) => {
+      const input = row.querySelector("input") as HTMLInputElement;
+      return `${input.checked ? "◉" : "○"} ${row.textContent?.trim()}${input.disabled ? " (not here)" : ""}`;
+    })
+  );
 
 browserTest("Move thread… into a titled thread of the same room: it becomes that thread's sub-thread", async () => {
   await post(hub, "/api/settings", "carol", { from: "carol", key: "threads", value: true });
@@ -37,6 +47,7 @@ browserTest("Move thread… into a titled thread of the same room: it becomes th
   const prices = (await say("carol", { conversationId: room, text: "What do we charge?" })).message.seq;
   await post(hub, `/api/messages/${prices}/title`, "carol", { from: "carol", title: "Prices" });
   await say("uma", { replyToSeq: prices, text: "Ten euros a month" });
+  await say("carol", { to: "#launch-side", text: "Side room" });
 
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${room}/t/${prices}` });
   try {
@@ -45,10 +56,23 @@ browserTest("Move thread… into a titled thread of the same room: it becomes th
     await page.getByRole("menuitem", { name: "Move thread…" }).click();
     const dialog = page.locator("dialog.move-thread-dialog");
     await dialog.waitFor();
-    // This room first, marked so; picked, Into lists its other titled thread (not "Prices" itself), and no thread of
-    // its own: it is one here already.
-    await dialog.getByText("this room").click();
+    // This room first, marked so; picked, only Existing thread, which lists its other titled thread (not "Prices"
+    // itself): it is a thread of its own here already.
+    await dialog.getByText("this room", { exact: true }).click();
+    expect(await whereRows(page)).toEqual(["○ Choose room (not here)", "○ New thread (not here)", "◉ Existing thread"]);
+    expect(await dialog.getByText("It is in this room already").isVisible()).toBe(true);
     expect(await intoRows(page)).toEqual(["Launch plan"]);
+    await dialog.locator(".threads-item", { hasText: "Launch plan" }).click();
+    expect(await intoRows(page)).toEqual(["✓ Launch plan"]);
+    // Another room after a thread was picked here: still Existing thread, no thread picked there, and Move asks for
+    // one rather than moving it there as a thread of its own (Codex #34857).
+    await dialog.locator(".forward-choice", { has: page.locator(".forward-label", { hasText: /^#?launch-side$/ }) }).click();
+    expect(await whereRows(page)).toEqual(["○ Choose room", "○ New thread", "◉ Existing thread"]);
+    expect(await intoRows(page)).toEqual([]);
+    await dialog.getByRole("button", { name: "Move thread" }).click();
+    expect(await dialog.locator(".composer-error").textContent()).toBe("Pick the thread to move it into.");
+    expect(await dialog.isVisible()).toBe(true);
+    await dialog.getByText("this room", { exact: true }).click();
     await dialog.locator(".threads-item", { hasText: "Launch plan" }).click();
     expect(await intoRows(page)).toEqual(["✓ Launch plan"]);
     await dialog.getByRole("button", { name: "Move thread" }).click();
@@ -99,7 +123,7 @@ browserTest("Move thread… waits for Into: no move while a room's threads load,
     await send.click({ force: true });
     await dialog.getByLabel("Move to").press("Enter");
     // This room while #side's answer is still on its way: Into is this room's, and stays so after it lands.
-    await dialog.getByText("this room").click();
+    await dialog.getByText("this room", { exact: true }).click();
     expect(await intoRows(page)).toEqual(["Release plan"]);
     await Bun.sleep(3500);
     expect(await intoRows(page)).toEqual(["Release plan"]);
@@ -148,18 +172,22 @@ async function moveTo(page: Page, name: string) {
   return dialog;
 }
 
-browserTest("Move thread… lists a thread of its own, then the room's threads newest first with a search; a titled thread goes into a newer one as its sub-thread", async () => {
+browserTest("Move thread…'s Existing thread lists the room's threads newest first with a search; a titled thread goes into a newer one as its sub-thread", async () => {
   const { decision, v3, models } = await benchRooms("");
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${decision}/t/${v3}` });
   try {
     await page.locator("#message-scroll").getByText("v3 loads fine").waitFor({ timeout: 10_000 });
     const dialog = await moveTo(page, "bench-upgrades");
-    // Another room: its way in as a thread of its own first, picked, then every titled thread, newer ones too.
-    expect(await intoRows(page)).toEqual(["✓ A thread of its own", "Room bench upgrades", "v3medium and big models", "Bench plan"]);
+    // Another room: Choose room (a thread of its own there) as before; Existing thread lists every titled thread, newer
+    // ones too.
+    expect(await whereRows(page)).toEqual(["◉ Choose room", "○ New thread", "○ Existing thread"]);
+    expect(await dialog.getByLabel("Find a thread").isVisible()).toBe(false);
+    await dialog.getByRole("radio", { name: "Existing thread" }).check();
+    expect(await intoRows(page)).toEqual(["Room bench upgrades", "v3medium and big models", "Bench plan"]);
     await dialog.getByLabel("Find a thread").fill("medium");
-    expect(await intoRows(page)).toEqual(["✓ A thread of its own", "v3medium and big models"]);
+    expect(await intoRows(page)).toEqual(["v3medium and big models"]);
     await dialog.locator(".threads-item", { hasText: "v3medium and big models" }).click();
-    expect(await intoRows(page)).toEqual(["A thread of its own", "✓ v3medium and big models"]);
+    expect(await intoRows(page)).toEqual(["✓ v3medium and big models"]);
     expect(await dialog.getByText(NEWER_REASON).isVisible()).toBe(false);
     await dialog.getByRole("button", { name: "Move thread" }).click();
     await dialog.waitFor({ state: "detached", timeout: 10_000 });
@@ -190,14 +218,15 @@ browserTest("Move thread… of an untitled thread shows the newer threads greyed
   try {
     await page.locator("#message-scroll").getByText("they stay as they are").waitFor({ timeout: 10_000 });
     const dialog = await moveTo(page, "bench-upgrades-2");
-    expect(await intoRows(page)).toEqual(["✓ A thread of its own", "Room bench upgrades", "v3medium and big models", "Bench plan"]);
+    await dialog.getByRole("radio", { name: "Existing thread" }).check();
+    expect(await intoRows(page)).toEqual(["Room bench upgrades", "v3medium and big models", "Bench plan"]);
     const row = (title: string) => dialog.locator(".threads-item", { hasText: title });
     expect(await row("Room bench upgrades").isDisabled()).toBe(true);
     expect(await row("v3medium and big models").isDisabled()).toBe(true);
     expect(await row("Bench plan").isDisabled()).toBe(false);
     expect(await dialog.getByText(NEWER_REASON).isVisible()).toBe(true);
     await row("v3medium and big models").click({ force: true });
-    expect(await intoRows(page)).toEqual(["✓ A thread of its own", "Room bench upgrades", "v3medium and big models", "Bench plan"]);
+    expect(await intoRows(page)).toEqual(["Room bench upgrades", "v3medium and big models", "Bench plan"]);
     await row("Bench plan").click();
     await dialog.getByRole("button", { name: "Move thread" }).click();
     await dialog.waitFor({ state: "detached", timeout: 10_000 });
@@ -220,26 +249,101 @@ browserTest("Move thread… does not move into a thread its search hides, and a 
     });
     await page.locator("#message-scroll").getByText("v3 loads fine").waitFor({ timeout: 10_000 });
     const dialog = await moveTo(page, "bench-upgrades-3");
+    await dialog.getByRole("radio", { name: "Existing thread" }).check();
     await dialog.locator(".threads-item", { hasText: "Bench plan" }).click();
-    expect(await intoRows(page)).toEqual(["A thread of its own", "Room bench upgrades", "v3medium and big models", "✓ Bench plan"]);
+    expect(await intoRows(page)).toEqual(["Room bench upgrades", "v3medium and big models", "✓ Bench plan"]);
     // Codex #34735: the search hides "Bench plan", so nothing is picked any more, and Move asks for a pick it can see
     // instead of moving the thread into "Bench plan" unseen.
     const find = dialog.getByLabel("Find a thread");
     await find.fill("medium");
-    expect(await intoRows(page)).toEqual(["A thread of its own", "v3medium and big models"]);
+    expect(await intoRows(page)).toEqual(["v3medium and big models"]);
     await dialog.getByRole("button", { name: "Move thread" }).click();
-    expect(await dialog.locator(".composer-error").textContent()).toBe("Pick where it goes: a thread of its own, or one of the room's threads.");
+    expect(await dialog.locator(".composer-error").textContent()).toBe("Pick the thread to move it into.");
     await find.fill("nothing like it");
-    expect(await intoRows(page)).toEqual(["A thread of its own"]);
+    expect(await intoRows(page)).toEqual([]);
     await dialog.getByRole("button", { name: "Move thread" }).click();
-    // Picking the room again (another, then back) clears the search: all its threads, a thread of its own picked.
+    // Picking the room again (another, then back) clears the search: all its threads, none picked, Existing thread kept
+    // as the person chose it.
     await find.fill("medium");
     await dialog.locator(".forward-choice", { hasText: "this room" }).click();
     expect(await find.inputValue()).toBe("");
     await dialog.locator(".forward-choice", { has: page.locator(".forward-label", { hasText: /^#?bench-upgrades-3$/ }) }).click();
     expect(await find.inputValue()).toBe("");
-    expect(await intoRows(page)).toEqual(["✓ A thread of its own", "Room bench upgrades", "v3medium and big models", "Bench plan"]);
+    expect(await whereRows(page)).toEqual(["○ Choose room", "○ New thread", "◉ Existing thread"]);
+    expect(await intoRows(page)).toEqual(["Room bench upgrades", "v3medium and big models", "Bench plan"]);
     expect(moves).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("Move thread… on a phone shows Where under a long list of rooms from the start, without scrolling, in Forward's words", async () => {
+  const { decision, v3 } = await benchRooms("-4");
+  // A long list, as Ümit's (#34609): many rooms beside these.
+  for (let i = 0; i < 14; i++) await say("carol", { to: `#more-rooms-${i}`, text: "Another room" });
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${decision}/t/${v3}`, phone: true });
+  try {
+    await page.locator("#message-scroll").getByText("v3 loads fine").waitFor({ timeout: 10_000 });
+    await page.locator("#conv-more-btn").click();
+    await page.getByRole("menuitem", { name: "Move thread…" }).click();
+    const dialog = page.locator("dialog.move-thread-dialog");
+    await dialog.waitFor();
+    // Before any room is picked: Where under the rooms, its three choices on the screen as the dialog opens.
+    expect(await dialog.locator(".forward-where legend").textContent()).toBe("Where");
+    expect(await whereRows(page)).toEqual(["◉ Choose room", "○ New thread", "○ Existing thread"]);
+    const rooms = (await dialog.locator(".forward-choices").boundingBox())!;
+    const screen = page.viewportSize()!;
+    const actions = (await dialog.locator(".dialog-actions").boundingBox())!;
+    for (const name of ["Choose room", "New thread", "Existing thread"]) {
+      const box = (await dialog.locator(".forward-where-choice", { hasText: name }).boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(rooms.y + rooms.height);
+      expect(box.y + box.height).toBeLessThanOrEqual(Math.min(screen.height, actions.y));
+    }
+    expect(await dialog.locator(".forward-choice").count()).toBeGreaterThan(14);
+    // Existing thread with no room yet asks for one.
+    await dialog.getByRole("radio", { name: "Existing thread" }).check();
+    expect(await intoRows(page)).toEqual([]);
+    expect(await dialog.locator(".forward-thread-list").textContent()).toBe("Pick a room first.");
+    // This room: only into one of its threads.
+    await dialog.getByText("this room", { exact: true }).click();
+    expect(await whereRows(page)).toEqual(["○ Choose room (not here)", "○ New thread (not here)", "◉ Existing thread"]);
+    expect(await dialog.getByText("It is in this room already").isVisible()).toBe(true);
+    expect(await intoRows(page)).toEqual([]);
+    // Another room: Existing thread stays, as the person chose it, with that room's threads.
+    await dialog.locator(".forward-choice", { has: page.locator(".forward-label", { hasText: /^#?bench-upgrades-4$/ }) }).click();
+    expect(await whereRows(page)).toEqual(["○ Choose room", "○ New thread", "◉ Existing thread"]);
+    expect(await dialog.getByText("It is in this room already").isVisible()).toBe(false);
+    expect(await intoRows(page)).toEqual(["Room bench upgrades", "v3medium and big models", "Bench plan"]);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("Move thread… with another room picked first offers Choose room; New thread moves it there under the title in its box", async () => {
+  const { bench, decision, v3 } = await benchRooms("-5");
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${decision}/t/${v3}` });
+  try {
+    await page.locator("#message-scroll").getByText("v3 loads fine").waitFor({ timeout: 10_000 });
+    const dialog = await moveTo(page, "bench-upgrades-5");
+    expect(await whereRows(page)).toEqual(["◉ Choose room", "○ New thread", "○ Existing thread"]);
+    const name = dialog.getByLabel("New thread name");
+    expect(await name.isVisible()).toBe(false);
+    await dialog.getByRole("radio", { name: "New thread" }).check();
+    // Its own title to begin with, to keep or change.
+    expect(await name.inputValue()).toBe("v3");
+    await name.fill("v3 loads");
+    await dialog.getByRole("button", { name: "Move thread" }).click();
+    await dialog.waitFor({ state: "detached", timeout: 10_000 });
+    await page.waitForFunction((seq) => location.hash.endsWith(`/t/${seq}`), v3, { timeout: 10_000 });
+    await page.locator("#message-scroll").getByText("v3 loads fine").waitFor({ timeout: 10_000 });
+    const threads = (await (await fetch(`${hub.url}/api/conversations/${bench}/threads`, { headers: hub.as("carol") })).json()) as {
+      threads: { seq: number; title: string; parent?: number }[];
+    };
+    const moved = threads.threads.find((t) => t.seq === v3);
+    expect(moved?.title).toBe("v3 loads");
+    expect(moved?.parent).toBeUndefined();
     expect(errors).toEqual([]);
   } finally {
     await context.close();

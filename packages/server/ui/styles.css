@@ -3996,10 +3996,10 @@ button.thread-sep:focus-visible {
   background: var(--hover);
   outline: 1px solid var(--accent);
 }
-/* Move thread's Into (Ümit #34609): Forward's thread list, not indented under a radio; a thread it may not go into
-   (newer than an untitled thread) stays listed, greyed. */
-.move-thread-dialog .forward-where-box {
-  margin-left: 0;
+/* Move thread's Where (Ümit #34609): "Choose room" and "New thread" are not for the thread's own room, and say so
+   greyed; a thread it may not go into (newer than an untitled thread) stays listed, greyed. */
+.forward-where-choice:has(input:disabled) {
+  color: var(--muted);
 }
 .forward-thread-list .threads-item:disabled {
   background: transparent;

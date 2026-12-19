@@ -172,10 +172,13 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   others' or agents' messages, a thread's first message, a reply others answer in its thread, or a thread begun after
   the message; a loose message's agent answers go with it (`POST /api/messages/:seq/move {from, intoThread}`).
 - **Moving a thread to another room or into another thread:** in an open thread, ⋯ → **Move thread…** lists the
-  rooms, projects and groups I am in (this one first, newest first after it), with a search box; pick one, then under
-  **Into**, a list like Forward's "Existing thread" (Ümit #34609): "A thread of its own" first (picked for another
-  room), then that room's titled threads newest first (this room's too; Ümit #34192), with a "Find a thread" box (a
-  thread it hides is no longer picked, and picking a room clears it; Codex #34735); then **Move thread**. Into a
+  rooms, projects and groups I am in under "Rooms" (this one first, newest first after it), with a search box, and
+  under them, always there and laid out as Forward's (Ümit #34609), **Where**: **Choose room** (a thread of its own in
+  the picked room, its title kept; picked for another room), **New thread** (the same, under the title in its box, its
+  own title to begin with, with 🎤 and ↻) or **Existing thread** (picked for this room, where the other two are greyed
+  with "It is in this room already"): that room's titled threads newest first (this room's too; Ümit #34192), with a
+  "Find a thread" box (a thread it hides is no longer picked, and picking a room clears it; Codex #34735), "Pick a room
+  first." until one is. Where stays as picked through another room. Then **Move thread**. Into a
   thread, a titled thread becomes its sub-thread, under its title: into an older thread it goes on at its end (its
   first message answers that thread's newest message written before it); into a newer one its first message answers
   nothing (whatever it answered before), as nothing older than it is in that thread, and it is the thread's sub-thread
