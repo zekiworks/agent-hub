@@ -9,8 +9,22 @@ import {
   type PostMessageRequest,
   type PostMessageResponse,
 } from "@agent-bus/protocol";
-import { api, postJson } from "./api";
-import { autosize, hideError, holdHours, readOnlyHere, renderStaged, setReplyTo, showError, unstage, updateComposerState } from "./composer";
+import { api, ApiError, postJson } from "./api";
+import {
+  autosize,
+  chosenNow,
+  destinationText,
+  hideError,
+  holdHours,
+  readOnlyHere,
+  renderStaged,
+  setReplyTo,
+  showDestination,
+  showError,
+  unstage,
+  updateComposerState,
+  type Chosen,
+} from "./composer";
 import { dom, PHONE } from "./dom";
 import { draftThread, readDraft, saveDraft } from "./drafts";
 import { errorText } from "./format";
@@ -19,11 +33,11 @@ import { loadMessages, receive } from "./loading";
 import { closeMention, handleMentionKey, updateMention } from "./mentions";
 import { placeConfirmed } from "./misplaced";
 import { navigate, viewHash } from "./routing";
-import { currentDirectAgent, state, type ItemReply, type View } from "./state";
+import { currentDirectAgent, state, type View } from "./state";
 import { draftReplaced } from "./suggest";
 import { noteAttention } from "./attention";
 import { clearProposal, proposalId } from "./commands";
-import { threadTail } from "./threads";
+import { refetchMessage, replyExpected, replyPath } from "./threads";
 
 export async function uploadFile(file: File): Promise<FileRef> {
   const params = new URLSearchParams({ from: state.me, name: file.name });
@@ -33,28 +47,6 @@ export async function uploadFile(file: File): Promise<FileRef> {
     body: file,
   });
   return res.file;
-}
-
-/** What a message answers, taken when its sending (or recording) starts (codex-ui #10825, #11603, #11711). */
-export interface Chosen {
-  reply: Message | undefined;
-  item: ItemReply | undefined;
-  /** The paragraph of `reply` it answers (Ümit #13981). */
-  part?: string;
-}
-
-/** What the open conversation's message answers now: a message (or one paragraph of it), or a checklist item. */
-export function chosenNow(view: View): Chosen {
-  const here = (id: string) => view.kind === "conversation" && id === view.id;
-  const chosen = state.replyTo && here(state.replyTo.conversationId) ? state.replyTo : undefined;
-  const item = state.itemReply && here(state.itemReply.conversationId) ? state.itemReply : undefined;
-  // In an open thread a message goes on the thread: it answers the thread's newest (Can #14203).
-  const reply = chosen ?? (!item && view.kind === "conversation" ? threadTail(view.id) : undefined);
-  return {
-    reply,
-    item,
-    ...(chosen && state.replyPart ? { part: state.replyPart } : {}),
-  };
 }
 
 /**
@@ -71,6 +63,10 @@ export async function postToView(view: View, text: string, fileIds: string[], ch
   if (replyTo) {
     request.replyToSeq = replyTo.seq;
     if (chosen.part) request.quoteText = chosen.part;
+    // Where the box said it goes (Codex #35131): moved since, the Hub refuses it and the text stays.
+    const expected = replyExpected(replyTo.conversationId, replyTo);
+    request.expectedConversationId = expected.expectedConversationId;
+    request.expectedThreadRoot = expected.expectedThreadRoot;
   } else if (view.kind === "draft") request.to = view.project !== undefined ? `@@${view.project}` : formatAddress(view.to);
   else if (view.id === ALL_CONVERSATION_ID) request.to = "@all";
   else request.conversationId = view.id;
@@ -116,6 +112,26 @@ export async function postToView(view: View, text: string, fileIds: string[], ch
 export async function placeConfirmedIn(view: View, text: string, chosen: Chosen): Promise<boolean> {
   if (view.kind !== "conversation" || chosen.item) return true;
   return placeConfirmed(text, chosen.reply ? { replyToSeq: chosen.reply.seq } : { conversationId: view.id });
+}
+
+/**
+ * The Hub refused a reply because the message it answers moved (409, Codex #35131): the box learns where that message
+ * is now and says so; the text stays. Moved to another conversation, the reply is cancelled (it is answered there);
+ * into another thread, the box names that thread, and Send posts it there.
+ */
+async function replyMoved(reply: Message, refused: string): Promise<void> {
+  const now = await refetchMessage(reply.seq).catch(() => undefined);
+  if (!now) return;
+  // Another 409 (someone in the DM left the bus): nothing moved.
+  const was = replyExpected(reply.conversationId, reply);
+  const is = replyExpected(now.conversation.id, now.message, now.where);
+  if (was.expectedConversationId === is.expectedConversationId && was.expectedThreadRoot === is.expectedThreadRoot) return;
+  if (state.replyTo?.seq === reply.seq) {
+    if (now.message.conversationId !== reply.conversationId) setReplyTo(undefined);
+    else state.replyTo = now.message;
+  }
+  showDestination();
+  showError(`${refused} #${reply.seq} is now in ${destinationText(now.conversation, replyPath(now.conversation.id, now.message, now.where))}; your text is still here.`);
 }
 
 async function send(): Promise<void> {
@@ -164,6 +180,7 @@ async function send(): Promise<void> {
     }
   } catch (err) {
     showError(errorText(err));
+    if (err instanceof ApiError && err.status === 409 && chosen.reply) void replyMoved(chosen.reply, errorText(err));
   } finally {
     state.sending = false;
     renderStaged();

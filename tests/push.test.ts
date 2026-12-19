@@ -188,6 +188,23 @@ test("a notification's text has no markdown marks (Ümit #14043)", async () => {
   );
 });
 
+test("a notification names the room, the thread and the sub-thread the message is in, a long title cut (Ümit #35065)", async () => {
+  await subscribe();
+  const ok = async (route: string, body: Record<string, unknown>) => expect((await postJson(bus, route, body)).status).toBe(200);
+  const room = (await send({ from: "carol", to: "#decisions", text: "Weights." })).conversation.id;
+  await ok(`/api/conversations/${room}/project`, { from: "carol", title: "decision models_new" });
+  await ok(`/api/conversations/${room}/members`, { from: "carol", ids: ["uma"] });
+  const root = await send({ from: "carol", conversationId: room, text: "The v3 plan." });
+  await ok(`/api/messages/${root.message.seq}/title`, { from: "carol", title: "v3" });
+  const agreed = await send({ from: "uma", replyToSeq: root.message.seq, text: "Agreed." });
+  const side = await send({ from: "carol", replyToSeq: agreed.message.seq, text: "Big models separately." });
+  await ok(`/api/messages/${side.message.seq}/title`, { from: "carol", title: "v3medium and big models, again", sub: true });
+  await send({ from: "uma", replyToSeq: side.message.seq, text: "@carol Opus or Qwen?" });
+  await settle();
+  const [inThread, inSub] = pushed.map((p) => decrypt(p.body));
+  expect([inThread?.title, inSub?.title]).toEqual(["@uma · decision models_new › v3", "@uma · decision models_new › v3 › v3medium and big models…"]);
+});
+
 test("what a person does with agents' messages is kept only for people who said yes, never the text (Ümit #13977)", async () => {
   const { readFileSync, existsSync, writeFileSync } = await import("node:fs");
   const ws = new WebSocket(`${bus.url.replace(/^http/, "ws")}/ws/agent?${new URLSearchParams({ token: (await import("./helpers")).TEST_TOKEN, host: "h1", harness: "omp", path: "/tmp/x/alpha" })}`);

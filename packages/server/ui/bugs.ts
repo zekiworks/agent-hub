@@ -2,8 +2,8 @@
 // what is under a project), or every bug the person can read. A list with filters and multi-select for bulk changes; a
 // bug's own page with its state, description and comments; and the form that files one (+). A bug is a task message
 // of type "bug" (docs/bugs.md): every change goes through the Hub's task routes, and the list follows live updates.
-import { type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
-import { api, isGone, postJson } from "./api";
+import { destinationPath, type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
+import { api, ApiError, isGone, postJson } from "./api";
 import { renderFile } from "./attachments";
 import { pastedName } from "./composer";
 import { dateTime, errorText, relativeTime } from "./format";
@@ -17,6 +17,7 @@ import { placeConfirmed } from "./misplaced";
 import { TOUCH, uploadFile } from "./send";
 import { conversationTitle, hasProjectColor, projectColor, state, type View } from "./state";
 import { mentionNodes } from "./text";
+import { refetchMessage, replyExpected } from "./threads";
 import { hasTitleModel, suggestTitle, titleButton } from "./titles";
 
 /**
@@ -237,7 +238,8 @@ async function load(query: string): Promise<void> {
 
 async function loadPage(seq: number): Promise<void> {
   const known = list?.data.messages.find((message) => message.seq === seq);
-  const conversationId = known?.conversationId ?? pages.get(seq)?.root?.conversationId;
+  // Its page's root first: it follows a move (bugsChanged), the list's copy may not yet.
+  const conversationId = pages.get(seq)?.root?.conversationId ?? known?.conversationId;
   try {
     const where = conversationId ?? (await api<{ message: Message }>(`/api/messages/${seq}`)).message.conversationId;
     const [answer, kinds] = await Promise.all([
@@ -284,7 +286,15 @@ export function bugsChanged(message: Message): void {
   const about = shownBugs().filter((seq) => message.seq === seq || message.threadId === seq || message.quote?.seq === seq);
   if (!bug && about.length === 0) return;
   if (bug) list = list && { ...list, query: "" }; // stale: the next draw loads it again
-  for (const seq of about) void loadPage(seq);
+  for (const seq of about) {
+    // Its thread moved to another room (Codex #35197): the page loads from there, so the comment being written stays
+    // (a load from the old room failed, and the page drawn then had no comment box).
+    const page = pages.get(seq);
+    if (page?.root && (message.seq === seq || message.threadId === seq) && page.root.conversationId !== message.conversationId) {
+      pages.set(seq, { ...page, root: { ...page.root, conversationId: message.conversationId } });
+    }
+    void loadPage(seq);
+  }
   if (about.length === 0) refreshPane("bugs");
 }
 
@@ -910,7 +920,18 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   const files = attachments(area);
   const row = h("div", "bug-form-row");
   const empty = h("span", "bug-note");
-  row.append(send, files.button, empty);
+  // Where the comment goes, as under the message box (Ümit #35065): the bug's room and its thread. The bug as this box
+  // shows it; after a refusal (409: it moved), as the Hub has it now.
+  let target = { message, conversation };
+  const dest = h("span", "bug-note send-dest");
+  const drawDest = () => {
+    const { message: bugNow, conversation: room } = target;
+    const path = destinationPath([room ? conversationTitle(room) : bugNow.conversationId], [{ root: seq, ...(bugNow.threadTitle ? { title: bugNow.threadTitle } : {}) }], "short");
+    dest.textContent = `To: ${path}`;
+    dest.title = `Your comment goes to ${path}`;
+  };
+  drawDest();
+  row.append(send, files.button, dest, empty);
   form.append(labelled("Comment on this bug", area), files.list, row);
   area.addEventListener("input", () => (empty.textContent = ""));
   // Enter sends the comment, as in the message box (Can #34910: answering bug #34378 here, Enter only made a new line);
@@ -936,13 +957,23 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
     area.readOnly = true;
     files.button.disabled = true;
     files.list.inert = true;
+    // Taken when Send is pressed, before the place is confirmed and the files upload (Codex #35197): the bug moved
+    // meanwhile, nothing is sent.
+    const expected = replyExpected(target.message.conversationId, target.message);
     attempt(async () => {
       try {
         // Asked first when it seems meant for another room or thread (Ümit #35075); Cancel keeps the comment in its box.
         if (!(await placeConfirmed(text, { replyToSeq: seq }))) return;
-        await postJson("/api/messages", { from: state.me, replyToSeq: seq, text, fileIds: await files.upload() });
+        await postJson("/api/messages", { from: state.me, replyToSeq: seq, text, fileIds: await files.upload(), ...expected });
         form.dataset.sent = "1"; // sent: the page drawn next has an empty box
         await loadPage(seq);
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 409)) throw error;
+        // The text and files stay in the box; its To: line names where the bug is now, and Send posts it there.
+        const now = await refetchMessage(seq);
+        target = { message: now.message, conversation: now.conversation };
+        drawDest();
+        empty.textContent = `${errorText(error)} Your comment and files are still here.`;
       } finally {
         send.disabled = false;
         area.readOnly = false;

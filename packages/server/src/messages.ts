@@ -16,6 +16,7 @@ import {
   type OwnTask,
   type ReadMark,
   type Conversation,
+  type DeliveryWhere,
   type FileRef,
   type ForwardedMessage,
   type ForwardResponse,
@@ -237,6 +238,19 @@ async function writeMessage(
     }
     const original = db.getMessage(body.replyToSeq);
     if (!original) throw new HttpError(404, `Unknown message #${body.replyToSeq}`);
+    // Where the writer saw it, when the page says (Codex #35131): its conversation and the thread or sub-thread a reply
+    // to it goes into (ui/threads.ts replyPath). Moved since (its thread to another room, or into another thread), the
+    // reply would land elsewhere than the box said: nothing is sent, and the page keeps the text.
+    if (body.expectedConversationId != null && typeof body.expectedConversationId !== "string") throw new HttpError(400, "expectedConversationId must be a conversation id");
+    if (body.expectedThreadRoot != null && (typeof body.expectedThreadRoot !== "number" || !Number.isSafeInteger(body.expectedThreadRoot))) {
+      throw new HttpError(400, "expectedThreadRoot must be a message number");
+    }
+    if (body.expectedConversationId != null && body.expectedConversationId !== original.conversationId) {
+      throw new HttpError(409, `#${original.seq} moved to another conversation since you began this reply. Nothing was sent.`);
+    }
+    if (body.expectedThreadRoot != null && body.expectedThreadRoot !== (db.subThreadOf(original.seq) ?? db.chainRootOf(original.seq) ?? original.seq)) {
+      throw new HttpError(409, `#${original.seq} moved to another thread since you began this reply. Nothing was sent.`);
+    }
     body.conversationId = original.conversationId;
     replyToSeq = original.seq;
     // A reply to one paragraph quotes that paragraph (Ümit #13981), one to one of its files quotes "📎 <its name>" (Ümit
@@ -249,6 +263,7 @@ async function writeMessage(
     const words = plainWords(`${original.text}\n${original.forwarded?.text ?? ""}`);
     if (part && (ofFile || words.includes(plainWords(part)))) quoteText = part;
   } else if (body.quoteText != null) throw new HttpError(400, "quoteText goes with replyToSeq");
+  else if (body.expectedConversationId != null || body.expectedThreadRoot != null) throw new HttpError(400, "expectedConversationId and expectedThreadRoot go with replyToSeq");
   const hasTo = body.to !== undefined && body.to !== null;
   const hasConversation = body.conversationId !== undefined && body.conversationId !== null;
   if (hasTo === hasConversation) throw new HttpError(400, "Give exactly one of to, conversationId or replyToSeq");
@@ -497,10 +512,10 @@ async function writeMessage(
   if (writer.kind === "human") db.touchParticipant(writer.id, now);
   const updated = db.getConversation(conversation.id);
   if (!updated) throw new Error(`Conversation ${conversation.id} vanished`);
-  hub.publishMessage(message, updated);
+  const where = hub.publishMessage(message, updated);
   if (spent.paused) noticePaused(ctx, updated, message.seq);
   if (forSystem) ctx.reminders?.asked(message, updated);
-  const response: PostMessageResponse = { message, conversation: updated };
+  const response: PostMessageResponse = { message, conversation: updated, ...(where ? { where } : {}) };
   await ctx.extensions?.posted(response);
   const warnings =
     writer.kind === "agent"
@@ -858,37 +873,39 @@ function offPageThreads(ctx: BusContext, page: readonly Message[]): ThreadInfo[]
 }
 
 /**
- * GET /api/messages/:seq: the message with its receipts and its conversation; with `waitMs`, first waits (≤ 30 s)
- * until every recipient has it (`until=delivered`, default) or has seen it (`until=seen`).
+ * GET /api/messages/:seq: the message with its receipts, its conversation and where it is in it (DeliveryWhere: a reply
+ * refused because its message moved names where it is now, with titles; Codex #35131); with `waitMs`, first waits
+ * (≤ 30 s) until every recipient has it (`until=delivered`, default) or has seen it (`until=seen`).
  */
 export async function getMessageReceipts(
   ctx: BusContext,
   seq: number,
   url: URL,
   reader: Reader
-): Promise<{ message: Message; conversation: Conversation }> {
+): Promise<{ message: Message; conversation: Conversation; where?: DeliveryWhere }> {
   const current = ctx.db.getMessage(seq);
   const own = current ? ctx.db.getConversation(current.conversationId) : null;
   if (!current || !own) throw new HttpError(404, `Unknown message ${seq}`);
   // Numbers are sequential, so saying it exists gives nothing away; saying why spares people a dead end (Can, 15 Nov).
   const sourceOwns = reader.kind === "agent" && current.systemSource === reader.id;
-  if (!sourceOwns && !mayRead(ctx, own, { ...reader, all: reader.all || url.searchParams.get("scope") === "all" })) {
-    throw new HttpError(403, `#${seq} is in a conversation you are not in`);
-  }
-  const withConversation = (message: Message): { message: Message; conversation: Conversation } => {
-    const conversation = ctx.db.getConversation(message.conversationId);
-    if (!conversation) throw new Error(`Conversation ${message.conversationId} of message ${seq} is missing`);
-    return { message, conversation };
+  const mayReadIn = (conversation: Conversation) => sourceOwns || mayRead(ctx, conversation, { ...reader, all: reader.all || url.searchParams.get("scope") === "all" });
+  if (!mayReadIn(own)) throw new HttpError(403, `#${seq} is in a conversation you are not in`);
+  const withConversation = (message: Message, conversation: Conversation): { message: Message; conversation: Conversation; where?: DeliveryWhere } => {
+    const where = ctx.hub.whereOf(message, conversation);
+    return { message, conversation, ...(where ? { where } : {}) };
   };
   const until = url.searchParams.get("until") ?? "delivered";
   if (until !== "delivered" && until !== "seen") throw new HttpError(400, 'until must be "delivered" or "seen"');
   const done = until === "seen" ? (r: Receipt) => r.seenAt !== null : (r: Receipt) => r.deliveredAt !== null;
   const waitMs = Math.min(Math.max(Number(url.searchParams.get("waitMs") ?? 0) || 0, 0), MAX_RECEIPT_WAIT_MS);
-  if (waitMs === 0 || current.receipts.every(done)) return withConversation(current);
+  if (waitMs === 0 || current.receipts.every(done)) return withConversation(current, own);
   await ctx.hub.waitForReceipts(seq, done, waitMs);
+  // Moved while it waited (Codex #35197: its thread into a room this reader is not in): what it is now, and where, only
+  // to a reader of that room; to anyone else it is gone, as an unknown message is.
   const latest = ctx.db.getMessage(seq);
-  if (!latest) throw new HttpError(404, `Unknown message ${seq}`);
-  return withConversation(latest);
+  const there = latest ? ctx.db.getConversation(latest.conversationId) : null;
+  if (!latest || !there || !mayReadIn(there)) throw new HttpError(404, `Unknown message ${seq}`);
+  return withConversation(latest, there);
 }
 
 /**

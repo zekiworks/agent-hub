@@ -1,7 +1,7 @@
 // Loading state and messages from the server, and recording each new message (socket or POST response).
 import { registerAgentPages } from "./agentpages";
 import { answersMe, showAnswer } from "./toast";
-import { FILE_SYSTEM_SOURCE, PUBLISHED_SYSTEM_SOURCE, type Conversation, type Message, type MessagesResponse, type StateResponse } from "@agent-bus/protocol";
+import { FILE_SYSTEM_SOURCE, PUBLISHED_SYSTEM_SOURCE, type Conversation, type DeliveryWhere, type Message, type MessagesResponse, type StateResponse } from "@agent-bus/protocol";
 import { api } from "./api";
 import { showError } from "./composer";
 import { dom, nearBottom, scrollToBottom } from "./dom";
@@ -357,9 +357,10 @@ dom.loadEarlierBtn.addEventListener("click", () => void loadEarlier());
 /**
  * Records a message (from the viewer socket or a POST response). `actor`: the person whose own step it reports (the Hub
  * says so); for them it is no alert, no banner and no notification, on this page as on their phone (Codex #33737,
- * #33740). It still counts as unread, as it does when the page loads again.
+ * #33740). It still counts as unread, as it does when the page loads again. `where`: its thread and sub-thread, as the
+ * Hub said, for its banner (Ümit #35065).
  */
-export function receive(message: Message, conversation: Conversation, actor?: string): void {
+export function receive(message: Message, conversation: Conversation, actor?: string, where?: DeliveryWhere): void {
   state.conversations.set(conversation.id, conversation);
   noteKnown([message]);
   const cache = state.caches.get(conversation.id);
@@ -382,7 +383,7 @@ export function receive(message: Message, conversation: Conversation, actor?: st
     if (viewingNow(conversation.id)) {
       markRead(conversation.id);
     } else {
-      if (answersMe(message, conversation, previous) && actor !== state.me) showAnswer(message, conversation);
+      if (answersMe(message, conversation, previous) && actor !== state.me) showAnswer(message, conversation, where);
       state.unread.set(conversation.id, (state.unread.get(conversation.id) ?? 0) + 1);
       if (isForMe(message, conversation)) {
         state.attention.set(conversation.id, (state.attention.get(conversation.id) ?? 0) + 1);
@@ -410,7 +411,7 @@ export function receive(message: Message, conversation: Conversation, actor?: st
     // open) gets its banner too (Ümit #19174: a reply in her thread of #agent hub came with no banner, while she read
     // the room).
     if (!known && actor !== state.me && viewingNow(conversation.id) && !shownMessage(message.seq) && answersMe(message, conversation, previous)) {
-      showAnswer(message, conversation);
+      showAnswer(message, conversation, where);
     }
   }
   if (!known && message.from !== state.me && actor !== state.me) {

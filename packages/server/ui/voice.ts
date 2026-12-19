@@ -3,18 +3,19 @@
 // letting go also sends (letting go far from the button deletes). The recording goes up as an audio file; the bus's
 // speech-to-text turns it into the message text, so agents (which cannot listen) read what was said. People see a
 // player (attachments.ts).
-import type { Message, TranscriptResponse } from "@agent-bus/protocol";
-import { api } from "./api";
-import { hideError, setReplyTo, showError, stagedCount, stagedFor, unstage, updateComposerState } from "./composer";
+import type { Conversation, DeliveryWhere, Message, TranscriptResponse } from "@agent-bus/protocol";
+import { api, ApiError } from "./api";
+import { chosenNow, destinationText, hideError, setReplyTo, showError, stagedCount, stagedFor, unstage, updateComposerState, type Chosen } from "./composer";
 import { markPageClosed, reportVoice } from "./crashlog";
 import { dom, homeScreenApp } from "./dom";
 import { errorText, nameList } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { viewHash } from "./routing";
-import { chosenNow, placeConfirmedIn, postToView, uploadFile, type Chosen } from "./send";
+import { placeConfirmedIn, postToView, uploadFile } from "./send";
 import { spokenMentions } from "./spoken";
 import { conversationTitle, state, type View } from "./state";
+import { refetchMessage, replyExpected, replyPath } from "./threads";
 
 /** A press shorter than this is a click: recording goes on until Send. Longer: hold to talk, let go to send. */
 const MIN_RECORDING_MS = 600;
@@ -756,7 +757,8 @@ async function stop(cancel: boolean): Promise<void> {
   // Silence is judged from the recording itself, not the level meter (Ümit #10810: the meter can read nothing while
   // the recorder hears her, e.g. Safari). Even then the recording is kept: she can send it anyway or discard it.
   if (!rec.heard && (await recordingIsSilent(file))) return offerSilent(file, duration, rec.view, rec.chosen);
-  await send(file, duration, rec.view, rec.chosen);
+  // The files waiting in the box it was recorded in go with it, now and on any retry (Codex #35228).
+  await send(file, duration, rec.view, rec.chosen, stagedFor(viewHash(rec.view)));
 }
 
 /** Asks for the words so far every LIVE_EVERY_MS while `rec` records into the box, one request at a time. */
@@ -923,13 +925,16 @@ function offerSilent(file: File, duration: number, view: View, chosen: Chosen): 
   dom.voiceBar.hidden = false;
   again.addEventListener("click", () => {
     hideStatus();
-    void send(file, duration, view, chosen);
+    void send(file, duration, view, chosen, stagedFor(viewHash(view)));
   });
   drop.addEventListener("click", hideStatus);
 }
 
-/** Sending failed: the recording is not lost; say why in plain words and offer it again (Ümit #12058). */
-function offerResend(file: File, duration: number, view: View, chosen: Chosen, why: string): void {
+/**
+ * Sending failed: the recording is not lost; say why in plain words and offer it again (Ümit #12058), with the files
+ * it was sent with the first time (Codex #35228), not what that box holds by then.
+ */
+function offerResend(file: File, duration: number, view: View, chosen: Chosen, attached: readonly File[], why: string): void {
   const again = h("button", "link-btn", "Send it again");
   again.type = "button";
   const drop = h("button", "link-btn", "Discard");
@@ -938,7 +943,46 @@ function offerResend(file: File, duration: number, view: View, chosen: Chosen, w
   dom.voiceBar.hidden = false;
   again.addEventListener("click", () => {
     hideStatus();
-    void send(file, duration, view, chosen);
+    void send(file, duration, view, chosen, attached);
+  });
+  drop.addEventListener("click", hideStatus);
+}
+
+/**
+ * Not sent because the message it answers moved meanwhile (409, Codex #35197): the recording is kept, and goes only once
+ * she confirms the place that message is in now. "Send it again" would aim at the old place, refused every time. Moved
+ * to another conversation, it goes as the recording alone (Codex #35228): the files staged with it stay in the box
+ * it was recorded in, and that conversation's own box keeps what it holds.
+ */
+function offerMoved(
+  file: File,
+  duration: number,
+  view: View,
+  chosen: Chosen,
+  attached: readonly File[],
+  now: { message: Message; conversation: Conversation; where?: DeliveryWhere },
+  why: string
+): void {
+  const place = destinationText(now.conversation, replyPath(now.conversation.id, now.message, now.where));
+  const sameRoom = view.kind === "conversation" && view.id === now.conversation.id;
+  const waiting = attached.length === 1 ? "The file waiting with it stays" : `The ${attached.length} files waiting with it stay`;
+  const left = !sameRoom && attached.length > 0 ? ` ${waiting} in the message box of ${viewLabel(view)}.` : "";
+  const there = h("button", "link-btn", `Send it to ${place}`);
+  there.type = "button";
+  const drop = h("button", "link-btn", "Discard");
+  drop.type = "button";
+  dom.voiceBar.replaceChildren(
+    `Your voice message (${clock(duration)}) was not sent: ${why} #${now.message.seq} is now in ${place}. The recording is kept until you choose.${left} `,
+    there,
+    " · ",
+    drop
+  );
+  dom.voiceBar.hidden = false;
+  there.addEventListener("click", () => {
+    hideStatus();
+    const reply = { ...chosen, reply: now.message };
+    if (sameRoom) void send(file, duration, view, reply, attached);
+    else void send(file, duration, { kind: "conversation", id: now.conversation.id }, reply, []);
   });
   drop.addEventListener("click", hideStatus);
 }
@@ -981,14 +1025,16 @@ export function microphoneError(err: unknown): string {
   return `Nothing was recorded: the microphone did not open (${errorText(err)}). Tap the microphone again; if it keeps failing, reload the page.`;
 }
 
-async function send(file: File, duration: number, view: View, chosen: Chosen): Promise<void> {
+/**
+ * Sends the recording to `view` as `chosen` says, with `attached`: the files waiting in its box when it was first sent
+ * (Ümit #14611: a screenshot stayed behind after the voice message went), the same ones again on a retry (Codex
+ * #35228: another box's files never go with it). Sent, they leave their box.
+ */
+async function send(file: File, duration: number, view: View, chosen: Chosen, attached: readonly File[]): Promise<void> {
   // Only the microphone waits for this one: the box and Send stay usable while it uploads and is written out
   // (Ümit #21639, #21640: "the message box gets frozen" during a slow transcription).
   dom.voiceBtn.disabled = true;
   try {
-    // Files waiting in that conversation's box go with it, as Send would take them (Ümit #14611: a screenshot stayed
-    // behind after the voice message went, and showed up again in the next room).
-    const attached = stagedFor(viewHash(view));
     showStatus(`Sending the voice message (${clock(duration)})…`);
     const ref = await uploadFile(file);
     const others: string[] = [];
@@ -1000,7 +1046,7 @@ async function send(file: File, duration: number, view: View, chosen: Chosen): P
     // Asked first when its first line names a room or thread said elsewhere as a rule (Ümit #35075), as typed ones are;
     // Cancel keeps the recording, to send again or discard.
     if (!(await placeConfirmedIn(view, text, chosen))) {
-      offerResend(file, duration, view, chosen, "you chose not to send it here.");
+      offerResend(file, duration, view, chosen, attached, "you chose not to send it here.");
       return;
     }
     await postToView(view, text, [ref.id, ...others], chosen);
@@ -1030,7 +1076,13 @@ async function send(file: File, duration: number, view: View, chosen: Chosen): P
   } catch (err) {
     // "Nothing was lost: try again" is not true of a recording; the offer below says what is kept.
     const why = errorText(err).replace(/ Nothing was lost: try again in a moment\.$/, "").replace(/\.$/, "");
-    offerResend(file, duration, view, chosen, `${why}.`);
+    const now = err instanceof ApiError && err.status === 409 && chosen.reply ? await refetchMessage(chosen.reply.seq).catch(() => undefined) : undefined;
+    // Refused because the message it answers moved (not for another 409: someone in the DM left the bus).
+    const was = chosen.reply && replyExpected(chosen.reply.conversationId, chosen.reply);
+    const is = now && replyExpected(now.conversation.id, now.message, now.where);
+    if (now && was && is && (was.expectedConversationId !== is.expectedConversationId || was.expectedThreadRoot !== is.expectedThreadRoot)) {
+      offerMoved(file, duration, view, chosen, attached, now, `${why}.`);
+    } else offerResend(file, duration, view, chosen, attached, `${why}.`);
   } finally {
     dom.voiceBtn.disabled = false;
     updateComposerState();

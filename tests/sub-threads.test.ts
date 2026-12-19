@@ -10,7 +10,7 @@ import { BusConnection, type Delivery } from "../packages/client/src/connection"
 import { BusTool, formatDelivery } from "../packages/client/src/tool";
 import { Database } from "bun:sqlite";
 import { BusDatabase } from "../packages/server/src/db";
-import { getJson, postJson, startBus } from "./helpers";
+import { getJson, postJson, startBus, viewerSocket } from "./helpers";
 
 let dataDir = "";
 let bus: BusServerHandle;
@@ -305,4 +305,44 @@ test("a delivery names the project, room, thread and sub-thread it is in, with t
   while (got.message.seq !== dm.message.seq) got = await alpha.next();
   expect(got.where).toBeUndefined();
   expect(formatDelivery(got, [], alpha.id)).not.toContain("(In ");
+});
+
+test("a message in a named sub-thread reaches agents and the website with the same path: room, thread, sub-thread (Ümit #35065)", async () => {
+  const alpha = await agent("alpha");
+  const room = (await send({ from: "carol", to: "#decisions", text: "Weights." })).conversation.id;
+  expect((await postJson(bus, `/api/conversations/${room}/project`, { from: "carol", title: "decision models_new" })).status).toBe(200);
+  expect((await postJson(bus, `/api/conversations/${room}/members`, { from: "carol", ids: [alpha.id] })).status).toBe(200);
+  const root = await send({ from: "carol", conversationId: room, text: "The v3 plan." });
+  expect((await postJson(bus, `/api/messages/${root.message.seq}/title`, { from: "carol", title: "v3" })).status).toBe(200);
+  const agreed = await send({ from: "carol", replyToSeq: root.message.seq, text: "Weights agreed." });
+  const side = await send({ from: "carol", replyToSeq: agreed.message.seq, text: "Big models separately." });
+  expect((await subTitle(side.message.seq, "carol", "big models")).status).toBe(200);
+
+  const viewer = viewerSocket(bus, "carol");
+  closers.push(() => viewer.close());
+  const places = new Map<number, unknown>();
+  let arrived: (() => void) | undefined;
+  viewer.addEventListener("message", (event) => {
+    const frame = JSON.parse(String(event.data)) as { type: string; message?: Message; where?: unknown };
+    if (frame.type !== "message" || !frame.message) return;
+    places.set(frame.message.seq, frame.where);
+    arrived?.();
+  });
+  const opened = Promise.withResolvers<unknown>();
+  viewer.addEventListener("open", opened.resolve, { once: true });
+  await opened.promise;
+  const asked = await send({ from: "carol", replyToSeq: side.message.seq, text: `@${alpha.id} Opus or Qwen?` });
+  let got = await alpha.next();
+  while (got.message.seq !== asked.message.seq) got = await alpha.next();
+  const place = { thread: { root: root.message.seq, title: "v3" }, subThread: { root: side.message.seq, title: "big models" } };
+  expect(got.where).toEqual(place);
+  expect(formatDelivery(got, [], alpha.id).split("\n")[1]).toBe(
+    `(In #decisions ("decision models_new") › thread #${root.message.seq} "v3" › sub-thread #${side.message.seq} "big models".)`
+  );
+  while (!places.has(asked.message.seq)) {
+    const next = Promise.withResolvers<void>();
+    arrived = next.resolve;
+    await next.promise;
+  }
+  expect(places.get(asked.message.seq)).toEqual(place);
 });

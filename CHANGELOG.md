@@ -52,6 +52,19 @@
   while you may read that room: the message, agents and other readers never see it, and after you left that room (or
   your messages were moved into one you cannot read) you are asked without its name. Only your own habit counts, never
   room or thread names, and nothing is moved for you; moving it clears the warning.
+- You see where a message goes before you send it, and where an answer came from (Ümit #35065, Codex #35066): beside
+  Send the message box reads e.g. `To: decision models_new › v3 › big models` (the room, the thread, the sub-thread),
+  with `· re #N @who` when you picked a message to answer; a banner's reply box and a bug's comment box say it too. An
+  answer's banner and a phone or desktop notification name the same path: `↩ @uma in decision models_new › v3 › big
+  models`, `@uma · decision models_new › v3 › big models`. Long titles are cut at 24 characters; a thread with no title
+  reads `thread #N`. In a DM between two agents, where your message starts a group DM of the three of you, the box
+  says so (`To: new group DM with alpha, beta`). A reply goes only where the box said (Codex #35131): if the message it
+  answers moved meanwhile (its thread to another room, or a sub-thread started above it), nothing is sent, your text
+  stays and the box names where that message is now. From a banner, Send again posts it there; the message box drops a
+  reply whose message went to another room (answer it there). A bug's comment keeps its text and files and its To: line
+  names the bug's room now; a voice reply keeps its recording and goes to the new place only once you press "Send it to
+  …", as the recording alone: files waiting in either room's box stay there (Codex #35197, #35228). Agents' deliveries
+  keep naming the same room, thread and sub-thread as before.
 - The Workspace survives a refresh (Can #34667). Before, only pinned tabs came back: an open Bugs, History, Search or
   Inbox tab, or the passing tab, was gone (and with it shown, the whole Workspace closed), and pinned ones came back
   at their start. Now every tab and the one shown come back, and each where it was: Bugs on the bug's page, with its

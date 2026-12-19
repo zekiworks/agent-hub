@@ -4,10 +4,10 @@
 // off for the person in every browser they use (Ümit #28999). Each message says which chain and sub-thread it is in
 // (Message.threadId, threadKnots; Can #29812); a thread whose first message is older than the page has one of its
 // loaded messages stand in for it, under the title and size the Hub gives (MessagesResponse.threads; Can #29795).
-import type { Message, ReadMark, ThreadInfo } from "@agent-bus/protocol";
-import { postJson } from "./api";
+import { threadPath, whereThreads, type Conversation, type DeliveryWhere, type Message, type PathThread, type ReadMark, type ThreadInfo } from "@agent-bus/protocol";
+import { api, postJson } from "./api";
 import { threadHash } from "./routing";
-import { state } from "./state";
+import { mergeMessages, state } from "./state";
 import { mentionsMe } from "./text";
 
 /** This browser's copy of the choice: used before the Hub's state arrives, and for someone who never chose since. */
@@ -280,6 +280,55 @@ export function threadTail(conversationId: string): Message | undefined {
   const threads = threadsOf(messages);
   if (threads.rootOf.get(root) !== root) return undefined;
   return threads.replies.get(root)?.findLast((m) => !threads.parentOf.has(m.seq)) ?? messages.find((m) => m.seq === root);
+}
+
+/** Thread `root`'s title and parent thread, as far as this page knows: its first message loaded, else what the Hub said. */
+function threadStep(conversationId: string, root: number): { title?: string; parent?: number } {
+  const first = state.caches.get(conversationId)?.messages.find((m) => m.seq === root);
+  const known = knownThreads.get(root);
+  const title = first?.threadTitle ?? known?.title;
+  const parent = first?.threadParent ?? known?.parent;
+  return { ...(title ? { title } : {}), ...(parent !== undefined ? { parent } : {}) };
+}
+
+/**
+ * The thread and each sub-thread down to the one `message` is in, first to last (Ümit #35065): as the Hub said
+ * (`where`, a new message's frame), else from its own thread fields: its sub-thread, else its chain's thread once that
+ * is titled. Empty when it is in none (or, without `where`, in an untitled one).
+ */
+export function pathOf(conversationId: string, message: Message, where?: DeliveryWhere): PathThread[] {
+  if (where) return whereThreads(where);
+  const chain = message.threadId ?? message.seq;
+  const start = message.threadKnots?.at(-1) ?? (threadStep(conversationId, chain).title ? chain : undefined);
+  return threadPath(start, (root) => threadStep(conversationId, root));
+}
+
+/**
+ * Where my reply to `message` goes (Ümit #35065, Codex #35066: the box shows it before Send): the thread or sub-thread
+ * `message` is in, else its chain's, which my reply makes a thread (Can #14532).
+ */
+export function replyPath(conversationId: string, message: Message, where?: DeliveryWhere): PathThread[] {
+  const path = pathOf(conversationId, message, where);
+  return path.length > 0 ? path : threadPath(message.threadId ?? message.seq, (root) => threadStep(conversationId, root));
+}
+
+/**
+ * What my reply to `message` expects to find, sent with it (Codex #35131): its conversation, and the thread or
+ * sub-thread the box named (replyPath's last). The Hub refuses the reply (409) once `message` moved elsewhere.
+ */
+export function replyExpected(conversationId: string, message: Message, where?: DeliveryWhere): { expectedConversationId: string; expectedThreadRoot: number } {
+  return { expectedConversationId: message.conversationId, expectedThreadRoot: replyPath(conversationId, message, where).at(-1)?.root ?? message.seq };
+}
+
+/**
+ * Message `seq` as the Hub has it now, with where it is, kept in its conversation's loaded page: after a reply to it was
+ * refused because it moved (409, Codex #35131), the box names where it is and the next reply expects that.
+ */
+export async function refetchMessage(seq: number): Promise<{ message: Message; conversation: Conversation; where?: DeliveryWhere }> {
+  const now = await api<{ message: Message; conversation: Conversation; where?: DeliveryWhere }>(`/api/messages/${seq}`);
+  const cache = state.caches.get(now.message.conversationId);
+  if (cache) cache.messages = mergeMessages(cache.messages, [now.message]);
+  return now;
 }
 
 // Esc in an open thread goes back to the room (from a sub-thread, to its thread), unless it is closing something else
