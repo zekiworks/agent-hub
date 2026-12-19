@@ -114,6 +114,16 @@ export interface BusServerOptions {
    */
   taskExtensionReady?: () => boolean;
   /**
+   * With a task extension: @system asks "Can we mark this as fixed?" on open bugs quiet this many minutes, checked as
+   * often (`--bug-nudge-minutes`; Can #34378). 0: never. Default 60.
+   */
+  bugNudgeMinutes?: number;
+  /**
+   * The question wakes the bug's assignee too (`--bug-nudge-wake`). Off unless given: a comment only, as asked; each
+   * wake is a paid model turn (Codex #34525).
+   */
+  bugNudgeWake?: boolean;
+  /**
    * Sign Up on the website (`--sign-up`; Can #33343): anyone who can open the website may make an account of their own.
    * Off unless given (Ümit #33458, #34409): people are added on the Hub's machine (`agent-hub add-person`).
    */
@@ -183,7 +193,21 @@ function resolveHumans(option: string[] | undefined): string[] {
   return out;
 }
 
+/**
+ * `bugNudgeMinutes` in milliseconds: 0 (never), or a period a timer can keep (at least 1 ms, at most 2^31-1 ms, about
+ * 24.8 days); anything else is refused, so a bad value never spins a timer (Codex #34525).
+ */
+export function nudgeMs(minutes: number): number {
+  const ms = minutes * 60_000;
+  if (!Number.isFinite(ms) || ms < 0 || (ms > 0 && (ms < 1 || ms > 2 ** 31 - 1))) {
+    throw new Error(`bugNudgeMinutes must be 0 (never) or from ${1 / 60_000} to ${Math.floor((2 ** 31 - 1) / 60_000)} minutes, not ${minutes}`);
+  }
+  return ms;
+}
+
 export function createBusServer(options: BusServerOptions = {}): BusServerHandle {
+  // Checked before anything is opened or started: a refused value leaves nothing to stop (Codex #34571).
+  const bugNudgeMs = nudgeMs(options.bugNudgeMinutes ?? 60);
   const host = options.host ?? DEFAULT_HOST;
   const dataDir = path.resolve(options.dataDir ?? hubEnv("DATA_DIR") ?? hubHome());
   const filesDir = path.join(dataDir, "files");
@@ -305,6 +329,23 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   };
   archiveIdle();
   const archiveTimer = setInterval(archiveIdle, 3600_000);
+
+  // "Can we mark this as fixed?" on open bugs quiet for bugNudgeMinutes (Can #34378), looked for as often. A run that
+  // fails (Tasks down or starting again) is skipped; one still running is not overlapped (no bug is asked twice).
+  let nudging = false;
+  const bugNudgeTimer =
+    extensions && bugNudgeMs > 0
+      ? setInterval(() => {
+          if (nudging) return;
+          nudging = true;
+          extensions
+            .nudgeQuietBugs(bugNudgeMs, options.bugNudgeWake === true)
+            .catch((error) => {
+              if (!stopped) console.error(`[bug nudge] ${error instanceof Error ? error.message : String(error)}; skipped this time`);
+            })
+            .finally(() => (nudging = false));
+        }, bugNudgeMs)
+      : undefined;
 
   const scheduleExt =
     options.gpudash && options.gpudashSchedule
@@ -836,6 +877,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       permissions?.stop();
       if (extensionStart) clearTimeout(extensionStart);
       clearInterval(archiveTimer);
+      clearInterval(bugNudgeTimer);
       clearInterval(settleTimer);
       clearInterval(expiryTimer);
       await Promise.all([server.stop(true), secure?.stop(true)]);

@@ -36,6 +36,8 @@ const PERMISSION_CALL_MS = 2000;
  */
 export const PERMISSION_GRACE_MS = 2000;
 export const TOO_LATE = "This came too late: the tool had been told no. No permission was granted through Agent Hub.";
+/** @system's question on an open bug quiet for a while (Can #34378); also how a run tells it already asked. */
+const BUG_NUDGE = "task> Can we mark this as fixed?";
 
 interface ManifestCommand {
   name: string;
@@ -541,6 +543,28 @@ export class ExtensionRuntime {
     }
     const shown = new Set(messages.map((message) => message.conversationId));
     return { messages, conversations: [...conversations.values()].filter((c): c is Conversation => c !== null && shown.has(c.id)) };
+  }
+
+  /**
+   * "Can we mark this as fixed?" (Can #34378) on every open bug quiet for `quietMs`: nothing new in its thread (replies,
+   * its steps' notices, edits of it); with `wake`, waking its assignee. Asked once per quiet stretch: a bug whose newest activity is
+   * the question itself is not asked again until something new happens there, so a silent bug never gets a stream of
+   * them (each wake is a paid model turn).
+   */
+  async nudgeQuietBugs(quietMs: number, wake: boolean): Promise<void> {
+    const answer = await this.call<{ bugs: number[] }>("/queries/bugs", { v: 1, status: "open" });
+    const now = Date.now();
+    for (const seq of answer.bugs) {
+      const message = this.ctx.db.getMessage(seq);
+      // Only a bug the Hub has open too: a stale or wrong entry of the Tasks service never posts (Codex #34525).
+      if (!message || message.deletedAt || taskOf(message)?.bug?.status !== "open") continue;
+      const latest = this.ctx.db.chainLatest(seq);
+      if (!latest || now - latest.at < quietMs || (latest.from === SYSTEM_AGENT_ID && latest.text === BUG_NUDGE)) continue;
+      const conversation = this.ctx.db.getConversation(message.conversationId);
+      if (!conversation) continue;
+      const assignee = taskOf(message)?.assignees[0]?.id;
+      this.postNotice(message, conversation, BUG_NUDGE, wake && assignee ? [assignee] : []);
+    }
   }
 
   async tasks(viewer: string, box: "mine" | "assigned", state: "open" | "all"): Promise<TasksResponse> {

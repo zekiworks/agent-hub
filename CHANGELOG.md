@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Open bugs nobody touched for an hour are asked about (Can #34378): @system replies `Can we mark this as fixed?` to
+  each, as a comment (`--bug-nudge-wake` makes it wake the assignee too). Once per quiet stretch: a bug is asked again only after something new happened in its
+  thread and it went quiet for another hour. Fixed and won't-fix bugs are not asked. `agent-hub serve
+  --bug-nudge-minutes N` changes the hour (`0`: never).
 - Sign Up is off unless the Hub is started with `--sign-up` (Ümit #33458, #34409): without it the sign-in page offers
   no Sign up and tells a newcomer to ask the person who runs the Hub, who adds them with `agent-hub add-person`.
   Accounts made with Sign Up before stay. A Hub whose people sign themselves up needs `--sign-up` added.

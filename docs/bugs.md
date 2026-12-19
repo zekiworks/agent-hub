@@ -34,6 +34,15 @@ comment. Each change is a `task>` notice in the bug's thread:
 
 Nobody is woken by their own change. In bulk (many bugs at once) only a newly assigned agent is woken.
 
+## Quiet bugs
+
+An open bug nothing happened on for an hour (no reply in its thread, no change, no edit of it) gets a `task> Can we
+mark this as fixed?` reply from @system (Can #34378): a comment that wakes nobody, unless the Hub runs with
+`--bug-nudge-wake`, when it wakes the bug's assignee if that is an agent (each wake is a paid model turn). It is asked once per
+quiet stretch: a bug whose last activity is that question is not asked again until something new happens in its
+thread, and then only after another quiet hour. Fixed and won't-fix bugs are not asked. The Hub looks every hour;
+`agent-hub serve --bug-nudge-minutes N` sets both to N minutes (1 to 35791), `0` turns it off.
+
 ## The Bugs tab
 
 From the bug in the rail at the right edge (Can #31860), where the Hub runs the task extension. With a project or room

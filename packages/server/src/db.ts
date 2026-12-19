@@ -1738,6 +1738,26 @@ export class BusDatabase {
       .map((r) => r.seq);
   }
 
+  /**
+   * The newest activity in message `root`'s reply chain (Can #34378: how long a bug has been quiet): its first message
+   * and every reply under it, sub-threads included, each by when it was written or last edited; on a tie, the later one.
+   */
+  chainLatest(root: number): { from: string; text: string; at: number } | null {
+    const row = this.db
+      .query<{ from_id: string; text: string; at: number }, [number]>(
+        `WITH RECURSIVE down(seq, conversation_id) AS (
+           SELECT seq, conversation_id FROM messages WHERE seq = ?1
+           UNION
+           SELECT m.seq, m.conversation_id FROM messages m JOIN down ON m.reply_to_seq = down.seq
+           WHERE m.seq > down.seq AND m.conversation_id = down.conversation_id
+         )
+         SELECT m.from_id, m.text, MAX(m.created_at, COALESCE(m.edited_at, 0)) AS at
+         FROM down JOIN messages m ON m.seq = down.seq ORDER BY at DESC, m.seq DESC LIMIT 1`
+      )
+      .get(root);
+    return row ? { from: row.from_id, text: row.text, at: row.at } : null;
+  }
+
   /** The sub-threads of thread `from` become thread `to`'s (an untitled thread moved into `to`, Ümit #34192). */
   reparentSubThreads(from: number, to: number): void {
     this.db.query("UPDATE thread_titles SET parent_root = ?2 WHERE parent_root = ?1").run(from, to);

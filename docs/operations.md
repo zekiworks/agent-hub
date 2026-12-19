@@ -891,5 +891,10 @@ the next installer run, with the rolled-back Hub running, removes that record by
 - **Optional parts are off unless configured:** Tasks (`--task-ext`), speech-to-text (`--stt-url`), reading aloud
   (`--tts-url`), GPU booking (`--gpudash`), Workspace pages (`--ext`), bug-report DMs to an agent
   (`--bug-reports-to`), branding (`--brand-name/-logo/-icon`; without it the site says "Agent Hub").
+- **Quiet bugs:** with Tasks, @system replies `Can we mark this as fixed?` to each open bug nothing happened on for an
+  hour, once per quiet stretch, as a comment; `--bug-nudge-wake` makes it wake the assignee too
+  ([bugs.md](bugs.md#quiet-bugs); Can #34378).
+  `--bug-nudge-minutes N` makes the hour N minutes (the Hub also looks every N minutes); `0` turns it off. A run while
+  Tasks is down or starting again is skipped and logged as `[bug nudge] …`.
 - **Retention:** messages and files are kept until deleted; nothing expires them except messages held for offline
   agents (their hold, default 1 day).
