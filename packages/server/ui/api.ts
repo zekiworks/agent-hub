@@ -5,6 +5,12 @@ import { isJsonObject } from "@agent-bus/protocol";
 export const PROFILE_KEY = "agent-bus.profile";
 /** The passkey session (set by the sign-in page, /auth), sent with every request: the bus answers only signed-in people. */
 export const SESSION_KEY = "agent-bus.session";
+/**
+ * Whether the conversations page offers notifications on this device (pushoffer.ts; Ümit #33323, i2): "ask" once the
+ * sign-in page made this device's passkey, "home-screen" once an iPhone was told to add the Home Screen app first,
+ * "done" once answered or skipped.
+ */
+export const PUSH_OFFER_KEY = "agent-bus.pushOffer";
 
 /** The key file links carry (GET /api/auth/state hands it out; an <img> cannot send the session header). */
 let fileKey = "";

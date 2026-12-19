@@ -134,7 +134,8 @@ export interface BusServerOptions {
   archiveIdleDays?: number;
   /**
    * Other addresses the website is reachable at (e.g. https://host.tailnet.ts.net through `tailscale serve`); offered
-   * first when a person adds a device by QR code.
+   * first when a person adds a device by QR code. Each https one on a host name is also a passkey site of its own
+   * (auth.ts; Ümit #33323, i2), so a phone opened there makes its passkey there.
    */
   publicUrls?: string[];
   /**
@@ -238,6 +239,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     humans,
     origins: () =>
       options.auth?.origins ?? [...(boundHttpsPort ? [`https://${rpId}:${boundHttpsPort}`] : []), `http://localhost:${boundPort}`],
+    publicUrls: options.publicUrls,
   });
   const tokens = new AgentTokens(db.db);
   tokens.approveBound();
@@ -320,6 +322,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const published = new PublishedFiles(ctx);
   const sharedFiles = new SharedFiles(ctx);
   const startedAt = Date.now();
+  const instance = db.instanceId();
 
   /** Quiet, unpinned projects and group DMs are archived: checked at start and every hour. */
   const archiveIdleDays = options.archiveIdleDays ?? 3;
@@ -383,6 +386,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         version: PROTOCOL_VERSION,
         uptimeMs: Date.now() - startedAt,
         lanUrls,
+        instance,
       };
       return json(health);
     }

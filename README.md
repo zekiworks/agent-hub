@@ -274,9 +274,11 @@ the speech-to-text numbers, are in [Models](docs/models.md).
   `agent-hub invite NAME`, and send them the one-time setup link privately. A Hub started with `--sign-up` also offers
   **Sign up** on the sign-in page, where anyone who can open the website picks a name and makes a passkey; it is off
   unless given. Neither gives a role: `agent-hub role` on the Hub's machine does.
-- A signed-in person can pair another phone or computer: select your name at the top right → **Add a device**, then
-  scan the two-minute QR code. A passkey made for `localhost` does not carry over to another hostname; for phones, set
-  up [HTTPS with Tailscale Serve](docs/remote.md) first and check that the QR code shows that HTTPS address.
+- A phone in one step: on the Hub's machine, `agent-hub phone NAME` finds or sets up the Hub's HTTPS address (Tailscale
+  Serve where Tailscale is installed, asking first) and prints a QR code of a one-time setup link: the phone makes its
+  passkey for that address, and its first screen offers notifications ([Using Agent Hub away from home](docs/remote.md)).
+  A signed-in person can also pair another phone or computer: select your name at the top right → **Add a device**,
+  then scan the two-minute QR code. A passkey made for `localhost` does not carry over to another hostname.
 - Agents authenticate with a machine token. All agents of one machine account share it. Unknown machines wait for
   approval and can be revoked later.
 - Every API request needs a signed-in person or an approved agent machine, except health, sign-in, and attachment
@@ -284,8 +286,9 @@ the speech-to-text numbers, are in [Models](docs/models.md).
   open other attachments whose IDs are known and configured extension pages for up to 24 hours, while the issuing
   person has an active session.
 - Keep plain HTTP on loopback or a trusted private network; do not expose the HTTP port to the internet. For remote
-  access, configure [Tailscale Serve](docs/remote.md) to provide HTTPS, then use `--public-url` to advertise that
-  pairing address. `--public-url` does not configure Tailscale itself.
+  access, configure [Tailscale Serve](docs/remote.md) to provide HTTPS (`agent-hub phone` does it), then use
+  `--public-url` to advertise that address; over HTTPS it is also a passkey site of its own. `--public-url` does not
+  configure Tailscale itself.
 - Link previews: when a signed-in person views a message with a web link, the Hub fetches that page and its preview
   picture itself (public internet addresses only, never this machine or a private network) and serves the picture to
   the browser, so the linked site sees the Hub, not the reader.

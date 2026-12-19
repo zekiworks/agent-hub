@@ -831,6 +831,8 @@ export class BusDatabase {
         command_json TEXT, cwd TEXT, digest TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
         state TEXT NOT NULL, decided_by TEXT, decided_at INTEGER, cancelled INTEGER NOT NULL DEFAULT 0, claim_action TEXT);
       CREATE TABLE IF NOT EXISTS read_marks (participant_id TEXT NOT NULL, conversation_id TEXT NOT NULL, thread INTEGER NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY (participant_id, conversation_id, thread));
+      -- The database's id (Codex #34654), made once: see instanceId.
+      CREATE TABLE IF NOT EXISTS hub_instance (id TEXT NOT NULL);
     `);
     // Relayed requests kept by the first prototype had neither column (Codex #33758).
     const permissionColumns = this.db.query<{ name: string }, []>("PRAGMA table_info(permission_requests)").all();
@@ -1089,6 +1091,18 @@ export class BusDatabase {
       const id = `g_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
       if (!taken.get(id)) return id;
     }
+  }
+
+  /**
+   * This database's id (Codex #34654): random, made at the first start and kept, not a secret. GET /api/health shows it,
+   * so `agent-hub phone` can tell that an HTTPS address reaches this Hub's data without sending anything there.
+   */
+  instanceId(): string {
+    const row = this.db.query<{ id: string }, []>("SELECT id FROM hub_instance").get();
+    if (row) return row.id;
+    const id = crypto.randomUUID();
+    this.db.query("INSERT INTO hub_instance (id) VALUES (?1)").run(id);
+    return id;
   }
 
   close(): void {

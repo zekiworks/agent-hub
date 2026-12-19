@@ -5,6 +5,7 @@
 import type { Database } from "bun:sqlite";
 import { HUMAN_ROLES, slugifyId, type HumanRole } from "@agent-bus/protocol";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import {
   b64url,
   SUPPORTED_ALGS,
@@ -256,6 +257,12 @@ export interface AuthOptions {
   rpId: string;
   /** Exact website origins; a function because the port is known only once the server listens. */
   origins: () => string[];
+  /**
+   * The Hub's other addresses (--public-url). Each https one on a host name is a passkey site of its own, its host
+   * name the rp ID (Ümit #33323, i2: a phone set up with `agent-hub phone` opens the Hub at its Tailscale address and
+   * makes its passkey there, while this computer keeps its passkey for localhost).
+   */
+  publicUrls?: readonly string[];
   humans: readonly string[];
   now?: () => number;
 }
@@ -283,10 +290,12 @@ interface CredentialRow {
   last_used_at: number | null;
 }
 
+// Each challenge is for the passkey site it was made for: the answer must come from one of that site's origins and
+// name its rp ID.
 type Challenge =
-  | { kind: "register"; human: string; invite: string; expires: number }
-  | { kind: "signup"; human: string; handle: string; expires: number }
-  | { kind: "login"; expires: number };
+  | { kind: "register"; human: string; invite: string; rp: RelyingParty; expires: number }
+  | { kind: "signup"; human: string; handle: string; rp: RelyingParty; expires: number }
+  | { kind: "login"; rp: RelyingParty; expires: number };
 
 export interface CredentialInfo {
   id: string;
@@ -319,13 +328,42 @@ export class HumanAuth {
     this.secret = Buffer.from(row.secret, "base64url");
   }
 
-  private rp(): RelyingParty {
-    return { rpId: this.options.rpId, origins: this.origins() };
+  /**
+   * The passkey sites: the Hub's own (its rp ID and origins), then each https public address on a host name (browsers
+   * make no passkeys over plain http, nor for an IP address) that is not one of those origins already.
+   */
+  private sites(): RelyingParty[] {
+    const sites: RelyingParty[] = [{ rpId: this.options.rpId, origins: this.options.origins() }];
+    for (const address of this.options.publicUrls ?? []) {
+      let url: URL;
+      try {
+        url = new URL(address);
+      } catch {
+        continue;
+      }
+      if (url.protocol !== "https:" || isIP(url.hostname.replace(/^\[|\]$/g, "")) !== 0) continue;
+      if (sites.some((site) => site.origins.includes(url.origin))) continue;
+      sites.push({ rpId: url.hostname, origins: [url.origin] });
+    }
+    return sites;
+  }
+
+  /** The site a page at `origin` (the request's Origin header) makes and uses passkeys on: its own, else the Hub's. */
+  private siteFor(origin: string | null | undefined): RelyingParty {
+    const sites = this.sites();
+    return sites.find((site) => !!origin && site.origins.includes(origin)) ?? sites[0]!;
   }
 
   /** The exact website origins passkey registration and sign-in accept (an installer picks its sign-in link from them). */
   origins(): string[] {
-    return this.options.origins();
+    return this.sites().flatMap((site) => site.origins);
+  }
+
+  /** The public addresses' origins that are passkey sites of their own (their host name the rp ID). */
+  publicPasskeyOrigins(): string[] {
+    return this.sites()
+      .slice(1)
+      .flatMap((site) => site.origins);
   }
 
   private newChallenge(entry: Challenge): string {
@@ -375,18 +413,19 @@ export class HumanAuth {
     return handle;
   }
 
-  /** PublicKeyCredentialCreationOptions (binary fields as base64url) for the invite's human. */
-  registerOptions(invite: string): Record<string, unknown> {
+  /** PublicKeyCredentialCreationOptions (binary fields as base64url) for the invite's human, on the site of `origin`. */
+  registerOptions(invite: string, origin?: string | null): Record<string, unknown> {
     const human = this.inviteHuman(invite);
-    const challenge = this.newChallenge({ kind: "register", human, invite, expires: this.now() + CHALLENGE_MS });
+    const rp = this.siteFor(origin);
+    const challenge = this.newChallenge({ kind: "register", human, invite, rp, expires: this.now() + CHALLENGE_MS });
     const existing = this.db.query<{ id: string }, [string]>("SELECT id FROM auth_credentials WHERE human = ?1").all(human);
-    return this.creationOptions(challenge, human, this.userHandle(human), existing.map((c) => c.id));
+    return this.creationOptions(challenge, rp.rpId, human, this.userHandle(human), existing.map((c) => c.id));
   }
 
-  private creationOptions(challenge: string, human: string, handle: string, exclude: string[]): Record<string, unknown> {
+  private creationOptions(challenge: string, rpId: string, human: string, handle: string, exclude: string[]): Record<string, unknown> {
     return {
       challenge,
-      rp: { id: this.options.rpId, name: "Agent Hub" },
+      rp: { id: rpId, name: "Agent Hub" },
       user: { id: handle, name: human, displayName: human },
       pubKeyCredParams: SUPPORTED_ALGS.map((alg) => ({ type: "public-key", alg })),
       authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "preferred" },
@@ -410,11 +449,12 @@ export class HumanAuth {
    * Sign Up (Can #33343): PublicKeyCredentialCreationOptions for a new person named `name`. Anyone who can open the
    * website may; the account is an ordinary person's, no role (`agent-hub role` on the Hub's machine gives one).
    */
-  signupOptions(name: unknown): Record<string, unknown> {
+  signupOptions(name: unknown, origin?: string | null): Record<string, unknown> {
     const human = this.freeName(name);
     const handle = b64url(new Uint8Array(randomBytes(16)));
-    const challenge = this.newChallenge({ kind: "signup", human, handle, expires: this.now() + CHALLENGE_MS });
-    return this.creationOptions(challenge, human, handle, []);
+    const rp = this.siteFor(origin);
+    const challenge = this.newChallenge({ kind: "signup", human, handle, rp, expires: this.now() + CHALLENGE_MS });
+    return this.creationOptions(challenge, rp.rpId, human, handle, []);
   }
 
   /**
@@ -428,7 +468,7 @@ export class HumanAuth {
     if (entry.kind !== "signup") throw new AuthError(400, "This challenge is not for Sign Up");
     let credential: StoredCredential;
     try {
-      credential = verifyRegistration(this.rp(), challenge, {
+      credential = verifyRegistration(entry.rp, challenge, {
         clientDataJSON: String(response.clientDataJSON),
         attestationObject: String(response.attestationObject ?? ""),
       });
@@ -465,7 +505,7 @@ export class HumanAuth {
     this.inviteHuman(entry.invite);
     let credential: StoredCredential;
     try {
-      credential = verifyRegistration(this.rp(), challenge, {
+      credential = verifyRegistration(entry.rp, challenge, {
         clientDataJSON: String(response.clientDataJSON),
         attestationObject: String(response.attestationObject ?? ""),
       });
@@ -481,17 +521,18 @@ export class HumanAuth {
   }
 
   /**
-   * PublicKeyCredentialRequestOptions. With `human` (the website's profile), the request names that human's
-   * passkeys: Chrome on a Mac finds passkeys in its own profile only when they are named, and otherwise offers just a
-   * phone (QR code) or a security key. Without it: discoverable credentials, any passkey for this bus.
+   * PublicKeyCredentialRequestOptions, on the site of `origin`. With `human` (the website's profile), the request names
+   * that human's passkeys: Chrome on a Mac finds passkeys in its own profile only when they are named, and otherwise
+   * offers just a phone (QR code) or a security key. Without it: discoverable credentials, any passkey for this bus.
    */
-  loginOptions(human?: string): Record<string, unknown> {
-    const challenge = this.newChallenge({ kind: "login", expires: this.now() + CHALLENGE_MS });
+  loginOptions(human?: string, origin?: string | null): Record<string, unknown> {
+    const rp = this.siteFor(origin);
+    const challenge = this.newChallenge({ kind: "login", rp, expires: this.now() + CHALLENGE_MS });
     const ids = human
       ? this.db.query<{ id: string }, [string]>("SELECT id FROM auth_credentials WHERE human = ?1").all(human).map((r) => r.id)
       : [];
     const allowCredentials = ids.map((id) => ({ type: "public-key", id, transports: ["internal", "hybrid"] }));
-    return { challenge, rpId: this.options.rpId, userVerification: "preferred", timeout: CHALLENGE_MS, allowCredentials };
+    return { challenge, rpId: rp.rpId, userVerification: "preferred", timeout: CHALLENGE_MS, allowCredentials };
   }
 
   loginVerify(body: { credential?: { id?: unknown; response?: Record<string, unknown> } }, label: string): { human: string; token: string } {
@@ -507,7 +548,7 @@ export class HumanAuth {
     let signCount: number;
     try {
       signCount = verifyAssertion(
-        this.rp(),
+        entry.rp,
         challenge,
         { id: row.id, publicKey: row.public_key, alg: row.alg, signCount: row.sign_count, userVerified: row.user_verified === 1 },
         { clientDataJSON: String(response.clientDataJSON), authenticatorData: String(response.authenticatorData ?? ""), signature: String(response.signature ?? "") }

@@ -6935,6 +6935,19 @@ ul.md-list ul.md-list { list-style: circle; }
   font-size: 13px;
 }
 
+/* The first screen's offer of notifications on a device that just made its passkey (pushoffer.ts; Ümit #33323, i2):
+   a card like a machine's request, at the bottom where a thumb reaches it. */
+.push-offer {
+  position: fixed;
+  right: 16px;
+  bottom: calc(env(safe-area-inset-bottom) + 16px);
+  left: 16px;
+  z-index: 60;
+  max-width: 440px;
+  margin: 0 auto;
+  border-color: var(--accent);
+}
+
 /* An agent's live sessions on its page; the picked (or latest) one gets messages and shows its live output. */
 .session-chips {
   display: flex;

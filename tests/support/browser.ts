@@ -25,6 +25,22 @@ if (!chromePath) console.warn("browser tests skipped: no headless Chrome (set CH
 /** `test`, or `test.skip` where no browser is available. */
 export const browserTest: typeof test = (chromePath ? test : test.skip) as typeof test;
 
+/**
+ * The full Chromium (in its new headless mode), for tests of notifications: Chrome's headless shell reports every
+ * notification permission as "denied", even a granted one; the full browser keeps the grant. CHROME_FULL_PATH, else
+ * Playwright's under ~/.cache/ms-playwright.
+ */
+export const fullChromePath = ((): string | undefined => {
+  if (process.env.CHROME_FULL_PATH && existsSync(process.env.CHROME_FULL_PATH)) return process.env.CHROME_FULL_PATH;
+  const cache = path.join(homedir(), ".cache/ms-playwright");
+  if (!existsSync(cache)) return undefined;
+  for (const dir of readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse()) {
+    const exe = path.join(cache, dir, "chrome-linux64/chrome");
+    if (existsSync(exe)) return exe;
+  }
+  return undefined;
+})();
+
 let shared: Browser | undefined;
 
 /** One browser per test file; closed by `closeBrowser()` in `afterAll`. */

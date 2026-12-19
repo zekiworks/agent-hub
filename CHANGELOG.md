@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- A phone in one step (Ümit #33323): `agent-hub phone NAME`, on the Hub's machine, finds the Hub's HTTPS address, or
+  sets one up with Tailscale Serve where Tailscale is installed (and, for the installer's Hub, gives the Hub that
+  address and restarts it), then prints a QR code of a one-time setup link for NAME. It says what it will run and asks
+  first (`--yes` skips the question; without a terminal it only prints the commands); an address that already works
+  is used as it is. The phone makes its passkey for that address: an HTTPS `--public-url` is now a passkey site of its
+  own, beside the one for `localhost`. The first screen after making a passkey offers notifications in one tap, with
+  **Not now** to skip for good; on an iPhone in Safari it says to add Agent Hub to the Home Screen first. It shows the
+  QR code only once the address answers as this very Hub (its new instance id in `/api/health`, no redirects; it
+  waits a little while Tailscale gets its certificate), and only on a host name a phone can open (not an IP address
+  or `localhost`). It never replaces another Tailscale Serve route or the Hub's other public address, runs the
+  installer only for the release that runs, and asks the Hub only on this machine (`--url` on 127.0.0.1, ::1 or
+  localhost). The installer takes `AGENT_HUB_NO_SIGNIN_LINK=1` to print no sign-in link of its own.
 - A bug can name a **verifier** (Can #34365): the bug form has a Verifier box between Assignee and Priority, remembered
   per room like the assignee. When the bug is fixed (by hand, in bulk or by `FIXES=`) the verifier is woken to check the
   fix; only the verifier marks it **Verified**, a new state after Fixed, or reopens it. Assignee and Verifier are boxes

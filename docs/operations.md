@@ -842,8 +842,10 @@ the next installer run, with the rolled-back Hub running, removes that record by
   `http://localhost:7800`; on a Hub started with `--rp-id hub.example` and `--https-port`, its `https://hub.example…`
   address. If the Hub does not answer or has no such address, the commands stop and say how to give the address by
   hand. Open a `localhost` link on the Hub's machine, or from another computer through the tunnel
-  `ssh -L 7800:127.0.0.1:7800 HOST`. A `--public-url` address does not make passkeys; a phone signs in afterwards with
-  **Add a device**, which uses that address. Further devices: your name at the top right → **Add a device**
+  `ssh -L 7800:127.0.0.1:7800 HOST`. A `--public-url` address over HTTPS is a passkey site of its own, its host name
+  the passkeys' name: a phone makes its passkey there from `agent-hub phone NAME` (which also sets the address up with
+  Tailscale Serve; [remote.md](remote.md)) or from `agent-hub invite NAME --url` that address, and keeps signing in
+  there; the passkeys made at `localhost` stay for `localhost`. Further devices: your name at the top right → **Add a device**
   (QR code, 2 minutes, once). Sessions last 30 days; each device can be signed out there. To add a person to a Hub the
   installer started: stop it and remove its service file (systemd: `systemctl --user disable --now agent-hub.service`,
   then delete `~/.config/systemd/user/agent-hub.service`; LaunchAgent: `launchctl bootout

@@ -1919,6 +1919,8 @@ export interface HealthResponse {
   version: string;
   uptimeMs: number;
   lanUrls: string[];
+  /** This Hub's database, the same on each of its addresses and across restarts; not a secret (Codex #34654). */
+  instance: string;
 }
 
 export interface ErrorResponse {

@@ -19,6 +19,7 @@ import { knownUntil, loadChain, loadEarlierUntil, loadMessages, loadState, misse
 import { loadAgentRequests } from "./machines";
 import { closeMention, refreshMention } from "./mentions";
 import { setDetails, setPhoneList, wasOnPhoneList } from "./phones";
+import { offerPush } from "./pushoffer";
 import { askProfile } from "./profile";
 import { applyReceipt, keepLinksWhenCopied, pulseUnread, renderAll, renderMessages, showEmpty, updateSeenLine } from "./render";
 import { navigate, parseHash, parseThread, takeLatestEntry, threadHash, viewHash } from "./routing";
@@ -547,6 +548,8 @@ async function boot(): Promise<void> {
     if (!PHONE.matches) dom.input.focus();
     void refreshUnread();
     void refreshInbox();
+    // A device that just made its passkey: notifications on, in one tap (Ümit #33323, i2).
+    void offerPush();
     // Opened by a task's notification (?task, push.ts): the task itself, in the Inbox (Ümit #33337); once.
     const opened = new URL(location.href);
     const tapped = taskTapOf(opened);

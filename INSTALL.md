@@ -173,8 +173,11 @@ The Hub the script starts listens on its own machine only; for other machines to
 
 A passkey made on `localhost` does not carry over to another hostname. To reach the Hub from a phone or another
 computer, the private way is HTTPS through Tailscale Serve ([docs/remote.md](docs/remote.md)), which works with the
-script's Hub as it is (on `127.0.0.1:7800`). On the Hub's computer, run `tailscale serve --bg 7800`; it prints the
-private address, for example `https://myhost.tail1234.ts.net`. Then run the installer again with that address:
+script's Hub as it is (on `127.0.0.1:7800`). For a phone, one command on the Hub's computer does all of it, once
+Tailscale is on both: `agent-hub phone maya` says what it will run (`tailscale serve --bg 7800`, then this installer
+again with `--public-url`), asks first, and prints a QR code that sets up the phone (its passkey, then notifications).
+By hand: on the Hub's computer, run `tailscale serve --bg 7800`; it prints the private address, for example
+`https://myhost.tail1234.ts.net`. Then run the installer again with that address:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.0/install.sh | sh -s -- --name maya --tools none --public-url https://myhost.tail1234.ts.net
@@ -182,9 +185,10 @@ curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.0/install.
 
 It rewrites the Hub's service with `--public-url` and restarts the Hub; later upgrades keep it (`--public-url ""`
 removes it). Do not edit the service by hand for this: an edited service is one the installer no longer upgrades, and
-you then upgrade by hand. Then use **Add a device** (your name at the top right) and check that the QR code shows the
-HTTPS address before scanning. Listening on the local network with plain HTTP (`--host 0.0.0.0`) is a separate choice,
-only for a trusted network; **ask** your person first.
+you then upgrade by hand. Then run `agent-hub invite maya --url https://myhost.tail1234.ts.net` and open its link on
+the phone (it makes the phone's passkey for that address), or use **Add a device** (your name at the top right) and
+check that the QR code shows the HTTPS address before scanning. Listening on the local network with plain HTTP
+(`--host 0.0.0.0`) is a separate choice, only for a trusted network; **ask** your person first.
 
 ### Security
 

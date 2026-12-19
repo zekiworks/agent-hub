@@ -111,7 +111,7 @@ afterEach(async () => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-function start(options: { signUp?: boolean } = {}) {
+function start(options: { signUp?: boolean; publicUrls?: string[] } = {}) {
   dataDir = mkdtempSync(path.join(tmpdir(), "mb-auth-test-"));
   bus = createBusServer({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"], auth: { rpId: "localhost" }, ...options });
   const origin = `http://localhost:${bus.port}`;
@@ -231,6 +231,37 @@ test("EdDSA and RS256 passkeys work too", async () => {
     const { authenticator } = await enroll(alg === "EdDSA" ? "carol" : "uma", new SoftAuthenticator(origin, alg));
     expect((await login(authenticator)).status).toBe(200);
   }
+});
+
+test("a phone opening the Hub at its HTTPS public address makes and uses its passkey there, and this computer keeps localhost's (Ümit #33323, i2)", async () => {
+  const phone = "https://hub.tail1234.ts.net";
+  const { call, invite, origin, enroll, login } = start({ publicUrls: [phone, "http://192.168.1.5:7800", "https://100.64.0.1"] });
+  // Requests as the page at `from` makes them: the browser names that origin.
+  const at = async (from: string, p: string, body: unknown) => {
+    const res = await fetch(`${bus!.url}${p}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: from }, body: JSON.stringify(body) });
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+  // Passkeys work from the phone's address too, a site of its own; not over plain http, nor for an IP address (browsers
+  // make none there).
+  expect((await call("/api/auth/state")).body).toMatchObject({ origins: [origin, phone], publicPasskeyOrigins: [phone] });
+
+  const token = invite("carol");
+  const handset = new SoftAuthenticator(phone);
+  const first = await at(phone, "/api/auth/register/options", { invite: token });
+  expect((first.body.rp as { id: string }).id).toBe("hub.tail1234.ts.net");
+  // The phone's challenge answered from the localhost page is refused: each site's challenges are its own.
+  expect((await at(phone, "/api/auth/register/verify", { invite: token, credential: handset.create(first.body as never, { origin }) })).status).toBe(400);
+  const second = await at(phone, "/api/auth/register/options", { invite: token });
+  expect((await at(phone, "/api/auth/register/verify", { invite: token, credential: handset.create(second.body as never) })).status).toBe(200);
+  // Later sign-ins on the phone, at that address, with that passkey.
+  const options = await at(phone, "/api/auth/login/options", {});
+  expect(options.body.rpId).toBe("hub.tail1234.ts.net");
+  const signedIn = await at(phone, "/api/auth/login/verify", { credential: handset.get(options.body as never) });
+  expect([signedIn.status, signedIn.body.human]).toEqual([200, "carol"]);
+
+  // The computer that opens it at localhost makes and uses its passkey for localhost, as before.
+  const desk = await enroll("uma");
+  expect((await login(desk.authenticator)).body.human).toBe("uma");
 });
 
 test("writing as a human needs a session; removing a passkey signs out everywhere", async () => {

@@ -26,6 +26,8 @@ export async function handleAuth(
       rpId: site.rpId,
       origins: auth.origins(),
       publicUrls: site.publicUrls,
+      // Those of them a page makes and uses passkeys at, on a site of their own (Ümit #33323, i2).
+      publicPasskeyOrigins: auth.publicPasskeyOrigins(),
       httpsPort: site.httpsPort ?? null,
       me,
       // Whether the sign-in page offers Sign up (`--sign-up`; off unless given, Ümit #34409).
@@ -35,9 +37,12 @@ export async function handleAuth(
     });
   }
   if (method !== "POST" && method !== "GET") throw new HttpError(405, "Method not allowed");
+  // The page's origin picks the passkey site: the Hub's own, or a public address's (auth.ts sites; Ümit #33323, i2).
+  // Browsers send Origin with every POST.
+  const origin = req.headers.get("origin");
   if (method === "POST" && pathname === "/api/auth/register/options") {
     const body = await readJsonObject(req);
-    return json(auth.registerOptions(String(body.invite ?? "")));
+    return json(auth.registerOptions(String(body.invite ?? ""), origin));
   }
   if (method === "POST" && pathname === "/api/auth/register/verify") {
     const result = auth.registerVerify(await readJsonObject(req), deviceLabel(req));
@@ -46,7 +51,7 @@ export async function handleAuth(
   // Sign Up (Can #33343): a new person, named by themselves, with a passkey.
   if (method === "POST" && pathname === "/api/auth/signup/options") {
     const body = await readJsonObject(req);
-    return json(auth.signupOptions(body.name));
+    return json(auth.signupOptions(body.name, origin));
   }
   if (method === "POST" && pathname === "/api/auth/signup/verify") {
     const result = auth.signupVerify(await readJsonObject(req), deviceLabel(req));
@@ -54,7 +59,7 @@ export async function handleAuth(
   }
   if (method === "POST" && pathname === "/api/auth/login/options") {
     const body = await readJsonObject(req);
-    return json(auth.loginOptions(typeof body.human === "string" ? body.human.trim().toLowerCase() : undefined));
+    return json(auth.loginOptions(typeof body.human === "string" ? body.human.trim().toLowerCase() : undefined, origin));
   }
   if (method === "POST" && pathname === "/api/auth/login/verify") {
     const result = auth.loginVerify(await readJsonObject(req), deviceLabel(req));

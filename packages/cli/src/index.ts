@@ -26,6 +26,7 @@ import { agentToken } from "../../client/src/connection";
 import { DEFAULT_BUS_PORT, HUMAN_ROLES, RETIRED_AFTER_DAYS } from "@agent-bus/protocol";
 import type { TrainSuggestionsOptions } from "../../complete-ext/finetune/train-suggestions";
 import { runTicketed } from "./run";
+import { runPhone } from "./phone";
 import { startTasks, type TasksProcess } from "./tasks";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 
@@ -34,6 +35,7 @@ const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir
                        [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--tasks | --task-ext URL] [--bug-nudge-minutes 60] [--bug-nudge-wake] [--ext NAME=URL[,launcher=LABEL][,posts][,notices=CONVERSATION]]… [--ext NAME=URL,box=complete|recipient|needs|standin|review|title]… [--bug-reports-to AGENT]
                        [--brand-name NAME [--brand-logo FILE] [--brand-icon FILE]]
        agent-hub invite HUMAN [--data-dir DIR] [--url http://localhost:7800]
+       agent-hub phone [NAME] [--yes] [--data-dir DIR] [--url http://127.0.0.1:7800]
        agent-hub add-person NAME [--data-dir DIR]
        agent-hub role NAME [--grant ROLE | --revoke ROLE] [--for HUMAN | --for none] [--new-key] [--data-dir DIR]
        agent-hub live PERSON [--grant AGENT | --revoke AGENT | --grant-machine [CODE] | --revoke-machine [CODE]]… [--data-dir DIR]
@@ -139,7 +141,8 @@ serve:
   --brand-name  The website's name instead of "Agent Hub" (e.g. "Team Hub"); --brand-logo: the header's mark and home-screen
                 icon (an image file); --brand-icon: the browser tab's icon (a small PNG)
   --public-url  Another address the website is reachable at (e.g. https://bariton.tailnet.ts.net through tailscale
-                serve); offered first for linking a device by QR code. Repeatable.
+                serve); offered first for linking a device by QR code, and over https a passkey site of its own (a
+                phone opened there makes its passkey there; agent-hub phone). Repeatable.
   --rp-id       The host name people open the website at (passkeys are bound to it); default localhost
   --origin      A website origin passkeys may be used from (repeat); default https://<rp-id>:<https port>
                 and http://localhost:<port>
@@ -160,6 +163,17 @@ add-person: makes NAME a person of this machine's Hub, which may be running: it 
 invite: a one-time link (10 min) for HUMAN to create a passkey; needs the Hub's database, so only the Hub's host can.
   --url is where the person opens the website: default http://localhost:7800 (a plain install on this machine; passkeys
   work on localhost); a Hub served over https on a host name gives that, e.g. --url https://HOST:7843.
+phone: sets up NAME's phone in one step, on the Hub's machine (NAME: a person of the Hub, default its only person). A
+  phone needs an HTTPS address for passkeys and notifications: it uses the Hub's (--public-url, or its own https, on a
+  host name: not an IP address or localhost) when that answers as this Hub (the instance id in /api/health; no
+  redirects), changing nothing; else, with Tailscale here, it sets one up: tailscale serve --bg PORT (not over another
+  route Tailscale Serve has there), and for a Hub the one-line installer runs, the installer of the release it runs
+  again with --public-url (it restarts the Hub; never over another public address). It says what it will run and asks
+  [y/N] first; --yes runs them without asking; without a terminal it prints them and runs nothing. A Hub started
+  otherwise gets --public-url from you. Then, once the address answers as this Hub, it prints a one-time setup link for
+  NAME on that address (10 min, once) as a QR code and as text: the phone makes its passkey there, and its first screen
+  offers notifications. --url: the Hub on this machine, on 127.0.0.1, [::1] or localhost (default
+  http://127.0.0.1:7800); its port is the one Tailscale Serve forwards to.
 
 agents: the machine accounts' agent tokens, waiting or decided, with the agents that joined with them.
 approve / deny: decide a waiting token by the code its agents show (or a token id from agents); deny also revokes
@@ -457,6 +471,14 @@ export async function runCli(argv: string[]): Promise<number> {
       return 1;
     }
   }
+  if (command === "phone") {
+    try {
+      return await runPhoneCommand(rest);
+    } catch (error) {
+      console.error(`agent-hub phone: ${error instanceof Error ? error.message : String(error)}`);
+      return 1;
+    }
+  }
   if (command === "role") {
     try {
       return runRole(rest);
@@ -709,6 +731,24 @@ function runInvite(args: string[]): number {
   db.close();
   console.log(`Open within 10 minutes, on the device that should hold ${human}'s passkey (works once):\n${url}/auth#invite=${token}`);
   return 0;
+}
+
+/** `agent-hub phone [NAME] [--yes] [--data-dir DIR] [--url URL]` (phone.ts; Ümit #33323, i2). */
+async function runPhoneCommand(args: string[]): Promise<number> {
+  let dataDir = defaultDataDir();
+  let url = `http://127.0.0.1:${DEFAULT_BUS_PORT}`;
+  let name: string | undefined;
+  let yes = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    if (arg === "--data-dir") dataDir = args[++i] ?? "";
+    else if (arg === "--url") url = (args[++i] ?? "").replace(/\/+$/, "");
+    else if (arg === "--yes" || arg === "-y") yes = true;
+    else if (arg.startsWith("-")) throw new Error(`Unknown option "${arg}"`);
+    else if (name !== undefined) throw new Error("Give one name");
+    else name = arg;
+  }
+  return runPhone({ name, dataDir, url, yes, openDatabase: () => openBusDatabase(dataDir) });
 }
 
 /**

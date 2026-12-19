@@ -2,25 +2,10 @@
 // closed, is still offered them in the top bar; one click subscribes it with the Hub, and the offer goes away.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
-import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
+import { fullChromePath as chromePath } from "../support/browser";
 import { startHub, type TestHub } from "../support/hub";
 
-// Chrome's headless shell reports every notification permission as "denied", even a granted one; the full browser
-// in its new headless mode keeps the grant.
-function findFullChrome(): string | undefined {
-  if (process.env.CHROME_FULL_PATH && existsSync(process.env.CHROME_FULL_PATH)) return process.env.CHROME_FULL_PATH;
-  const cache = path.join(homedir(), ".cache/ms-playwright");
-  if (!existsSync(cache)) return undefined;
-  for (const dir of readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse()) {
-    const exe = path.join(cache, dir, "chrome-linux64/chrome");
-    if (existsSync(exe)) return exe;
-  }
-  return undefined;
-}
-const chromePath = findFullChrome();
 if (!chromePath) console.warn("push opt-in test skipped: no full Chromium (set CHROME_FULL_PATH)");
 const browserTest: typeof test = (chromePath ? test : test.skip) as typeof test;
 

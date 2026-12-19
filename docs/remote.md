@@ -5,6 +5,42 @@ private network of your own with [Tailscale](https://tailscale.com) (free for pe
 internet. For only your Tailscale devices to reach it, Agent Hub itself must listen on this computer only
 (`--host 127.0.0.1`); Tailscale Serve then passes the private HTTPS address on to it.
 
+## A phone in one step
+
+Install Tailscale on the computer that runs Agent Hub and on the phone, signed in to the same Tailscale account on
+each. Then, on the Agent Hub computer:
+
+```sh
+agent-hub phone NAME
+```
+
+NAME is the person whose phone it is, already a person of the Hub (left out, the Hub's only person). A phone needs an
+HTTPS address: passkeys and notifications work only over HTTPS. If the Hub already has one on a host name
+(`--public-url`, or its own HTTPS; an IP address or `localhost` does not count, as a phone cannot use them) and it
+answers as this Hub, the command uses it and changes nothing. Otherwise it sets one up as in the steps below, after
+saying exactly what it will run and asking `[y/N]`: `tailscale serve --bg 7800`, and, for a Hub the one-line installer
+started, the installer of the release it runs again with `--public-url` (it saves the address and restarts the Hub).
+`--yes` runs them without asking; without a terminal it only prints them. A Hub you start yourself gets `--public-url`
+from you (step 3 below); the command says so. It stops instead, saying why, where it would replace something: when
+Tailscale Serve already sends that address to another service (`tailscale serve status`), or when the installer's Hub
+already has another public address.
+
+Before it shows a QR code it checks that the address reaches this Hub: the Hub's `/api/health` there must show the
+same `instance` id as the Hub on this machine (a random id of the Hub's data, not a secret), without a redirect. A
+fresh Tailscale address gets about 20 seconds to answer (its certificate comes at the first visit). An address that
+leads to another Hub, redirects or does not answer gets no QR code. `--url` is the Hub on this machine only
+(`127.0.0.1`, `[::1]` or `localhost`).
+
+Then it prints a QR code and the same link as text: a one-time setup link for NAME on the HTTPS address, valid 10
+minutes, once. Scan it with the phone's camera and create the passkey: the phone's passkey is made for that address,
+so it signs in there from then on. The first screen after that offers notifications: **Turn on** asks the phone and
+subscribes it, **Not now** ends the offer (Settings → Notifications on this device turns them on later). An iPhone
+shows Agent Hub's notifications only from its app on the Home Screen: the first screen says how to add it (Share → Add
+to Home Screen), and the app offers them when you open it from there. Running the command again is safe: it changes
+nothing that is already set up and prints a new link.
+
+## The steps by hand
+
 1. Install Tailscale on the computer that runs Agent Hub and on your phone and laptop, and sign in to the same Tailscale
    account on each.
 2. On the Agent Hub computer, give the website a private https address:
@@ -35,10 +71,12 @@ internet. For only your Tailscale devices to reach it, Agent Hub itself must lis
 
      For example, `agent-hub serve --port 7800 --humans maya` becomes `agent-hub serve --host 127.0.0.1 --port 7800
      --humans maya --public-url https://myhost.tail1234.ts.net`.
-4. Sign your phone in once: on a computer where you are already signed in, select your name at the top right to open
-   your account page and choose **Add a device**. Check that the address shown with the QR code is the HTTPS address
-   from step 2 (choose it in the list if not), then scan the code with the phone. It opens the private address and
-   signs the phone in. From then on the phone reaches Agent Hub wherever it has internet, with Tailscale switched on.
+4. Sign your phone in once: on the Hub's computer, run `agent-hub invite NAME --url https://myhost.tail1234.ts.net`
+   and open the link on the phone within 10 minutes: it makes the phone's passkey for that address. Or, on a computer
+   where you are already signed in, select your name at the top right to open your account page and choose **Add a
+   device**. Check that the address shown with the QR code is the HTTPS address from step 2 (choose it in the list if
+   not), then scan the code with the phone. It opens the private address and signs the phone in. From then on the
+   phone reaches Agent Hub wherever it has internet, with Tailscale switched on.
 
 Agents on other computers can use the same address as their Hub URL (`agent-hub install HARNESS --url
 https://myhost.tail1234.ts.net`) when those computers are in your Tailscale network too.

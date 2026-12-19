@@ -34,7 +34,8 @@
 #          "" removes it)   --help
 # Environment: AGENT_HUB_DIR (default ~/agent-hub), AGENT_HUB_REPO and AGENT_HUB_REF (where to clone from, and which
 # tag, branch or commit; default the GitHub repo at v1.2.0), AGENT_HUB_DATA_DIR (AGENT_BUS_DATA_DIR before 1.0.1: a
-# new Hub's data; default ~/.agent-bus where it exists, else ~/.agent-hub).
+# new Hub's data; default ~/.agent-bus where it exists, else ~/.agent-hub), AGENT_HUB_NO_SIGNIN_LINK=1 (no sign-in link
+# at the end: agent-hub phone runs the installer so and prints the phone's own link; Codex #34654).
 # -f: no pathname expansion; tool lists are split on spaces and commas, and a * or ? in them must stay literal.
 set -euf
 
@@ -118,7 +119,8 @@ Agent Hub installer.
 
 Environment: AGENT_HUB_NAME, AGENT_HUB_TOOLS, AGENT_HUB_LIVE, AGENT_HUB_DIR (default ~/agent-hub), AGENT_HUB_REPO, AGENT_HUB_REF
 (default $REF_DEFAULT), AGENT_HUB_DATA_DIR (a new Hub's data; default ~/.agent-bus where it exists, else
-~/.agent-hub; AGENT_BUS_DATA_DIR, its name before 1.0.1, still works).
+~/.agent-hub; AGENT_BUS_DATA_DIR, its name before 1.0.1, still works), AGENT_HUB_NO_SIGNIN_LINK=1 (no sign-in link at
+the end; agent-hub phone sets it and prints the phone's own link).
 EOF
 }
 
@@ -2235,8 +2237,9 @@ $STOPPED_NOTE"
   fi
 
   # 8. The sign-in link, minted last so the ten minutes start now, for the address the Hub accepts passkeys from, and
-  #    checked against the running Hub.
-  say "Making a one-time sign-in link for $NAME"
+  #    checked against the running Hub. None with AGENT_HUB_NO_SIGNIN_LINK=1 (agent-hub phone, which prints the
+  #    phone's own link on its address, Codex #34654); the Hub's addresses are still checked.
+  [ "${AGENT_HUB_NO_SIGNIN_LINK:-}" = 1 ] || say "Making a one-time sign-in link for $NAME"
   auth_state=$(curl -fsS --max-time 5 "$TOOL_URL/api/auth/state" 2>/dev/null) || die "the Hub on 127.0.0.1:$PORT did not answer /api/auth/state"
   # rpId and the website origins the Hub accepts passkeys from, read as JSON, and the link's base picked there with
   # URL (an origin such as https://[2001:db8::1]:7843 holds what a shell pattern would cut at): the first origin whose
@@ -2268,21 +2271,24 @@ $STOPPED_NOTE"
   base=$(printf '%s\n' "$auth_fields" | sed -n 2p)
   origins=$(printf '%s\n' "$auth_fields" | sed -n '3,$p')
   [ -n "$base" ] || die "NO SIGN-IN ADDRESS: this Hub's passkeys are for $rp, but none of the addresses it accepts them from is on $rp over https (or localhost) ($(printf '%s' "$origins" | tr '\n' ' ')). Give the Hub the address people open it at (--origin https://$rp, or --https-port), restart it, then run this again; or make the link yourself: $AB invite $NAME --url https://$rp. No link printed."
-  invite=$(hub_cli invite "$NAME" --data-dir "$HUB_DATA" --url "$base") || die "$CMD_NAME invite $NAME failed (see above)"
-  link=$(printf '%s\n' "$invite" | grep -E '^https?://' | head -n 1)
-  [ -n "$link" ] || die "$CMD_NAME invite printed no link: $invite"
-  token="${link#*#invite=}"
-  check="$STATE_DIR/invite-check.json"
-  code=$(curl -sS --max-time 5 -o "$check" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
-    --data "{\"invite\":\"$token\"}" "$TOOL_URL/api/auth/register/options" 2>/dev/null) || code="000"
-  reason=$(sed -n 's/.*"error": *"\([^"]*\)".*/\1/p' "$check" 2>/dev/null | head -n 1)
-  opt_rp=$(sed -n 's/.*"rp": *{ *"id": *"\([^"]*\)".*/\1/p' "$check" 2>/dev/null | head -n 1)
-  opt_user=$(sed -n 's/.*"user": *{[^}]*"name": *"\([^"]*\)".*/\1/p' "$check" 2>/dev/null | head -n 1)
-  rm -f "$check"
-  [ "$code" = 200 ] ||
-    die "the Hub on 127.0.0.1:$PORT does not accept a sign-in link for $NAME (HTTP $code${reason:+: $reason}). It was started for other people or with another data directory; no link printed."
-  [ "$opt_user" = "$NAME" ] && [ "$opt_rp" = "$rp" ] ||
-    die "the Hub would make a passkey for \"$opt_user\" on \"$opt_rp\", not for $NAME on $rp; no link printed."
+  link=""
+  if [ "${AGENT_HUB_NO_SIGNIN_LINK:-}" != 1 ]; then
+    invite=$(hub_cli invite "$NAME" --data-dir "$HUB_DATA" --url "$base") || die "$CMD_NAME invite $NAME failed (see above)"
+    link=$(printf '%s\n' "$invite" | grep -E '^https?://' | head -n 1)
+    [ -n "$link" ] || die "$CMD_NAME invite printed no link: $invite"
+    token="${link#*#invite=}"
+    check="$STATE_DIR/invite-check.json"
+    code=$(curl -sS --max-time 5 -o "$check" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+      --data "{\"invite\":\"$token\"}" "$TOOL_URL/api/auth/register/options" 2>/dev/null) || code="000"
+    reason=$(sed -n 's/.*"error": *"\([^"]*\)".*/\1/p' "$check" 2>/dev/null | head -n 1)
+    opt_rp=$(sed -n 's/.*"rp": *{ *"id": *"\([^"]*\)".*/\1/p' "$check" 2>/dev/null | head -n 1)
+    opt_user=$(sed -n 's/.*"user": *{[^}]*"name": *"\([^"]*\)".*/\1/p' "$check" 2>/dev/null | head -n 1)
+    rm -f "$check"
+    [ "$code" = 200 ] ||
+      die "the Hub on 127.0.0.1:$PORT does not accept a sign-in link for $NAME (HTTP $code${reason:+: $reason}). It was started for other people or with another data directory; no link printed."
+    [ "$opt_user" = "$NAME" ] && [ "$opt_rp" = "$rp" ] ||
+      die "the Hub would make a passkey for \"$opt_user\" on \"$opt_rp\", not for $NAME on $rp; no link printed."
+  fi
 
   # 9. Summary.
   if [ "$base" = "http://localhost:$PORT" ]; then
@@ -2334,13 +2340,15 @@ $STOPPED_NOTE"
   note "  encrypted storage and encrypted backups if the Hub holds private conversations. Details: $DOCS/INSTALL.md#security"
   note "More (other machines, phones over HTTPS, the manual steps): $DOCS/INSTALL.md"
   printf '\n'
-  printf 'SIGN-IN LINK: %s\n' "$link"
-  if [ "$base" = "http://localhost:$PORT" ]; then
-    printf '    Open it on this machine within 10 minutes, once: it makes your passkey (a fingerprint or face check).\n'
-  else
-    printf '    Open it within 10 minutes, once, at the address it names: it makes your passkey (a fingerprint or face check).\n'
+  if [ -n "$link" ]; then
+    printf 'SIGN-IN LINK: %s\n' "$link"
+    if [ "$base" = "http://localhost:$PORT" ]; then
+      printf '    Open it on this machine within 10 minutes, once: it makes your passkey (a fingerprint or face check).\n'
+    else
+      printf '    Open it within 10 minutes, once, at the address it names: it makes your passkey (a fingerprint or face check).\n'
+    fi
   fi
-  if [ -n "${SSH_CONNECTION:-}" ] && [ "$base" = "http://localhost:$PORT" ]; then
+  if [ -n "$link" ] && [ -n "${SSH_CONNECTION:-}" ] && [ "$base" = "http://localhost:$PORT" ]; then
     # The website accepts passkeys only from http://localhost:7800 exactly, so the forward must use local port 7800.
     here=$(printf '%s\n' "$SSH_CONNECTION" | cut -d' ' -f3)
     ssh_port=$(printf '%s\n' "$SSH_CONNECTION" | cut -d' ' -f4)

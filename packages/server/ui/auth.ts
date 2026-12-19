@@ -2,7 +2,7 @@
 // from another one's QR code (/auth#link=<code>), list and remove your passkeys and devices, see and decide the
 // machines whose agents are on the bus, sign out.
 import type { AgentTokenInfo, HealthResponse } from "@agent-bus/protocol";
-import { api, postJson, PROFILE_KEY, SESSION_KEY } from "./api";
+import { api, postJson, PROFILE_KEY, PUSH_OFFER_KEY, SESSION_KEY } from "./api";
 import { el } from "./html";
 import { qrSvg } from "./qr";
 
@@ -32,6 +32,14 @@ interface CreationOptions {
   timeout: number;
 }
 
+/**
+ * The first screen after this device made its passkey offers notifications, once (pushoffer.ts; Ümit #33323, i2: "with
+ * notifications switched on in the phone's first screen"). Not again once answered or skipped there.
+ */
+function offerPushNext(): void {
+  if (localStorage.getItem(PUSH_OFFER_KEY) !== "done") localStorage.setItem(PUSH_OFFER_KEY, "ask");
+}
+
 /** Makes a passkey from creation options `o` and has the Hub verify it at `verify` (with `extra`); signs this browser in. */
 async function makePasskey(o: CreationOptions, verify: string, extra: Record<string, unknown>): Promise<void> {
   const credential = (await navigator.credentials.create({
@@ -49,6 +57,7 @@ async function makePasskey(o: CreationOptions, verify: string, extra: Record<str
     credential: { id: credential.id, type: credential.type, response: { clientDataJSON: toB64url(response.clientDataJSON), attestationObject: toB64url(response.attestationObject) } },
   });
   localStorage.setItem(SESSION_KEY, done.session);
+  offerPushNext();
 }
 
 async function enroll(invite: string): Promise<void> {
@@ -95,6 +104,9 @@ async function signIn(): Promise<void> {
     },
   });
   localStorage.setItem(SESSION_KEY, done.session);
+  // An iPhone's Home Screen app keeps its own storage, so its first sign-in is that device's first screen where
+  // notifications can be turned on (Safari cannot take them).
+  if (window.matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true) offerPushNext();
 }
 
 /** Times on this page, in the viewer's local time: "Nov 13, 2026, 11:20 AM", as one unbreakable string so a wrapped row
@@ -172,7 +184,7 @@ async function renderDevices(): Promise<string[]> {
 }
 
 /** What GET /api/auth/state says about where the website is. */
-type Site = { rpId: string; httpsPort: number | null; publicUrls: string[] };
+type Site = { rpId: string; publicPasskeyOrigins: string[]; httpsPort: number | null; publicUrls: string[] };
 
 /**
  * Addresses the bus answers on that a device could open: its public addresses first (they work from anywhere, with a
@@ -314,8 +326,10 @@ async function boot(): Promise<void> {
   const state = await api<Site & { me: string | null; signUp?: boolean }>("/api/auth/state");
   // Passkeys belong to the bus's name (its rp ID, "bariton"): on another of its addresses (the tailnet's
   // bariton.….ts.net) the browser refuses them with "The origin of the document is not authorized for the provided RP
-  // ID" (Can #14870). There this page says so and offers what does work: a device link from a signed-in device.
-  const passkeyHost = location.hostname === state.rpId || location.hostname.endsWith(`.${state.rpId}`);
+  // ID" (Can #14870). There this page says so and offers what does work: a device link from a signed-in device. A
+  // public address over https is a passkey site of its own (Ümit #33323, i2): there the phone's passkey is that name's.
+  const passkeyHost =
+    location.hostname === state.rpId || location.hostname.endsWith(`.${state.rpId}`) || state.publicPasskeyOrigins.includes(location.origin);
   const secure = window.isSecureContext && window.PublicKeyCredential !== undefined && passkeyHost;
   const invite = new URLSearchParams(location.hash.slice(1)).get("invite");
   if (invite && secure) {
