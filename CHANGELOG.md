@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Move thread…** picks where the thread goes as **Forward** does (Ümit #34609): after the room, a list of that
+  room's threads, newest first, with a "Find a thread" box, "A thread of its own" first. A titled thread now goes into
+  a newer thread too, as its sub-thread (before, only older threads were offered, so the thread she wanted was not
+  there); an untitled thread still goes only into an older one, and the newer threads are listed greyed with "Give
+  this thread a title to move it into a newer thread".
 - Every video shows a still of itself (Can #34459): a video under a message, a video in Files and Published, and a
   message's links to video files show a frame of the video with ▷ over it, one that is not blank (a black or white
   start is passed over), instead of a bare ▷. A message linking to several videos shows a still card for each (up to

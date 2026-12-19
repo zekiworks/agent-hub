@@ -1,9 +1,10 @@
 // "Move thread…" in an open thread's ⋯ (Ümit #25684, #25686): a list like Forward's of the rooms, projects and groups
 // I am in, newest first, with a search box (nothing written inside it: Ümit #24163) and ✕ to close (no Cancel). Under
-// it, "Into": the thread goes in as a thread of its own, or into one of the picked room's titled threads (Ümit #34192;
-// this room's too). The Hub moves the thread's first message and every reply, numbers kept, and leaves @system's
-// `moved>` note in the room it left (POST /api/messages/:seq/move-thread); then the thread (or the one it went into)
-// opens where it is now.
+// it, "Into", as Forward's thread list (Ümit #34609: she looked for "existing thread" as when she forwards): the picked
+// room's way in, "A thread of its own" first, then its titled threads, newest first, with a "Find a thread" box; the
+// thread goes into one of them as its sub-thread or its replies (Ümit #34192; this room's too). The Hub moves the
+// thread's first message and every reply, numbers kept, and leaves @system's `moved>` note in the room it left (POST
+// /api/messages/:seq/move-thread); then the thread (or the one it went into) opens where it is now.
 import type { Conversation, MoveThreadResponse, ThreadsResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { PHONE } from "./dom";
@@ -46,6 +47,9 @@ async function openMoved(id: string, root: number): Promise<void> {
   hooks.applyView(view);
 }
 
+/** Why an untitled thread cannot go into a newer one (its messages would answer messages written after them). */
+const UNTITLED_NEWER = "Give this thread a title to move it into a newer thread";
+
 /** The move window for thread `root` of `conv`. */
 export function moveThread(conv: Conversation, root: number): void {
   if (!state.me) return;
@@ -78,16 +82,31 @@ export function moveThread(conv: Conversation, root: number): void {
   const list = h("ul", "forward-choices");
   list.id = "move-thread-choices";
   list.setAttribute("role", "listbox");
-  // Into: a thread of its own, or one of the picked room's titled threads (a sub-thread then, if it has a title).
-  const into = h("select", "review-select") as HTMLSelectElement;
-  into.setAttribute("aria-label", "Into");
-  const intoRow = h("label", "forward-thread", "Into");
-  intoRow.append(into);
+  // Into, as Forward's "Existing thread": a thread of its own (another room's only), or one of the picked room's titled
+  // threads, newest first, with a search over their titles (a sub-thread then, if it has a title).
+  const intoRow = h("fieldset", "forward-where");
+  intoRow.append(h("legend", "forward-thread", "Into"));
+  const threadFilter = h("input", "threads-filter");
+  threadFilter.type = "search";
+  threadFilter.autocomplete = "off";
+  threadFilter.setAttribute("aria-label", "Find a thread");
+  const threadList = h("div", "threads-list forward-thread-list");
+  threadList.setAttribute("role", "radiogroup");
+  threadList.setAttribute("aria-label", "Into");
+  // An untitled thread's messages become replies there, so it goes only into an older thread (Ümit #34609): the newer
+  // ones are listed, not to be picked, and this says why.
+  const newerHint = h("p", "dialog-hint", UNTITLED_NEWER);
+  const intoBox = h("div", "forward-where-box");
+  intoBox.append(threadFilter, newerHint, threadList);
+  intoRow.append(intoBox);
   intoRow.hidden = true;
   // The room whose threads Into lists, and which load that is: an older load answering late is ignored (Codex #34321).
   let threadsFor = "";
   let threadsLoad = 0;
   let threadsLoading = false;
+  let threads: ThreadsResponse["threads"] | undefined;
+  /** Into's pick: a thread's first message, "own" (a thread of its own), or nothing yet. */
+  let into: number | "own" | undefined;
   // A sub-thread is under this thread already: going "into" it again would only move it.
   const parentOf = state.caches.get(conv.id)?.messages.find((m) => m.seq === root)?.threadParent;
   const error = h("div", "composer-error");
@@ -99,21 +118,58 @@ export function moveThread(conv: Conversation, root: number): void {
   actions.append(send);
   dialog.append(head, hint, toRow, list, intoRow, error, actions);
 
-  /**
-   * The Into choices for the picked room: its titled threads that it may go into (not sub-threads, not this one nor the
-   * one it is under, begun before it), newest activity first. Moving waits until they are there.
-   */
+  /** One row of Into: picked with ✓, as Forward's thread list. */
+  const choice = (value: number | "own", label: string, meta: string, disabled = false): HTMLButtonElement => {
+    const on = value === into;
+    const b = h("button", `threads-item${on ? " picked" : ""}`);
+    b.type = "button";
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", String(on));
+    b.disabled = disabled;
+    if (disabled) b.title = UNTITLED_NEWER;
+    b.append(h("span", "threads-title", `${on ? "✓ " : ""}${label}`), h("span", "threads-meta", meta));
+    b.addEventListener("click", () => {
+      into = value;
+      error.hidden = true;
+      drawThreads();
+    });
+    return b;
+  };
+
+  /** Into for the picked room: its way in as a thread of its own, then its threads the search keeps. */
+  const drawThreads = (): void => {
+    const here = picked?.conv.id === conv.id;
+    const q = threadFilter.value.trim().toLowerCase();
+    const listed = (threads ?? []).filter((t) => t.seq !== parentOf);
+    const kept = listed.filter((t) => !q || t.title.toLowerCase().includes(q));
+    // A pick the search hides is no pick (Codex #34735): Move would send the thread into one no longer in sight.
+    if (typeof into === "number" && !kept.some((t) => t.seq === into)) into = undefined;
+    // An untitled thread's newer ones (begun after its first message) are listed, not to be picked.
+    newerHint.hidden = !!title || !kept.some((t) => t.seq > root);
+    const rows: HTMLElement[] = here ? [] : [choice("own", "A thread of its own", title ? `under its own title, "${title}"` : `#${root}`)];
+    if (threadsLoading) rows.push(h("p", "dialog-hint", "Loading threads…"));
+    else if (!threads) rows.push(h("p", "dialog-hint", "Its threads did not load."));
+    else if (kept.length === 0) rows.push(h("p", "dialog-hint", listed.length === 0 ? "No other titled thread there yet." : "No thread by that name."));
+    else rows.push(...kept.map((t) => choice(t.seq, t.title, `#${t.seq}`, !title && t.seq > root)));
+    threadList.replaceChildren(...rows);
+  };
+
+  /** The picked room's threads it may go into (see GET …/threads?movable=). Moving waits until they are there. */
   const loadThreads = async (place: Place): Promise<void> => {
     const load = ++threadsLoad;
     threadsFor = place.conv.id;
+    // Another room, another search: its threads all listed again (Codex #34735).
+    threadFilter.value = "";
     threadsLoading = true;
+    threads = undefined;
+    // Another room's default is a thread of its own, as before; in this room a thread must be picked.
+    into = place.conv.id === conv.id ? undefined : "own";
     send.disabled = true;
     intoRow.hidden = false;
-    into.replaceChildren(h("option", "", "Loading threads…"));
-    into.disabled = true;
-    let threads: ThreadsResponse["threads"] | undefined;
+    drawThreads();
+    let loaded: ThreadsResponse["threads"] | undefined;
     try {
-      threads = (await api<ThreadsResponse>(`/api/conversations/${encodeURIComponent(place.conv.id)}/threads?movable=${root}`)).threads;
+      loaded = (await api<ThreadsResponse>(`/api/conversations/${encodeURIComponent(place.conv.id)}/threads?movable=${root}`)).threads;
     } catch (err) {
       if (load !== threadsLoad) return;
       error.textContent = `Could not load its threads: ${errorText(err)}`;
@@ -121,25 +177,9 @@ export function moveThread(conv: Conversation, root: number): void {
     }
     if (load !== threadsLoad) return;
     threadsLoading = false;
+    threads = loaded;
     send.disabled = false;
-    const options: HTMLOptionElement[] = [];
-    if (place.conv.id !== conv.id) {
-      const own = h("option", "", "A thread of its own") as HTMLOptionElement;
-      own.value = "";
-      options.push(own);
-    }
-    for (const t of (threads ?? []).filter((t) => t.seq !== parentOf)) {
-      const option = h("option", "", `${t.title} · #${t.seq}`) as HTMLOptionElement;
-      option.value = String(t.seq);
-      options.push(option);
-    }
-    if (options.length === 0) {
-      const none = h("option", "", threads ? "No older titled thread here" : "Its threads did not load") as HTMLOptionElement;
-      none.value = "none";
-      options.push(none);
-    }
-    into.replaceChildren(...options);
-    into.disabled = options.length === 1 && options[0]?.value === "none";
+    drawThreads();
   };
 
   /** Into follows the room picked: its threads, or nothing while none is (a search that hides it too). */
@@ -149,6 +189,7 @@ export function moveThread(conv: Conversation, root: number): void {
       threadsFor = "";
       threadsLoad++;
       threadsLoading = false;
+      into = undefined;
       send.disabled = false;
       intoRow.hidden = true;
     }
@@ -194,12 +235,13 @@ export function moveThread(conv: Conversation, root: number): void {
       error.hidden = false;
       return;
     }
-    const intoThread = into.value && into.value !== "none" && !into.disabled ? Number(into.value) : undefined;
-    if (picked.conv.id === conv.id && intoThread === undefined) {
-      error.textContent = "It is in this room already: pick one of its threads, or another room.";
+    if (into === undefined) {
+      error.textContent =
+        picked.conv.id === conv.id ? "It is in this room already: pick one of its threads, or another room." : "Pick where it goes: a thread of its own, or one of the room's threads.";
       error.hidden = false;
       return;
     }
+    const intoThread = into === "own" ? undefined : into;
     moving = true;
     send.disabled = true;
     send.textContent = "Moving…";
@@ -223,6 +265,7 @@ export function moveThread(conv: Conversation, root: number): void {
     }
   };
 
+  threadFilter.addEventListener("input", drawThreads);
   search.addEventListener("input", () => {
     const q = search.value.trim().toLowerCase().replace(/^[@#]+/, "");
     shown = all.filter((p) => !q || p.label.toLowerCase().includes(q) || p.hint.toLowerCase().includes(q));

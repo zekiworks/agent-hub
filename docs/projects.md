@@ -173,11 +173,18 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   the message; a loose message's agent answers go with it (`POST /api/messages/:seq/move {from, intoThread}`).
 - **Moving a thread to another room or into another thread:** in an open thread, ⋯ → **Move thread…** lists the
   rooms, projects and groups I am in (this one first, newest first after it), with a search box; pick one, then under
-  **Into** "A thread of its own" or one of that room's titled threads (this room's too; Ümit #34192), then **Move
-  thread**. Into a thread, it goes on at its end (its first message answers that thread's newest message written
-  before it, so only into an older thread): a titled thread becomes its sub-thread, under its title, an untitled one's
-  messages its replies; a titled thread with sub-threads of its own does not go (one level), and the note says
-  `moved> @umit moved the thread "Title" #12 (4 messages) into the thread "Plan" #3` (`intoThread`). The thread's first
+  **Into**, a list like Forward's "Existing thread" (Ümit #34609): "A thread of its own" first (picked for another
+  room), then that room's titled threads newest first (this room's too; Ümit #34192), with a "Find a thread" box (a
+  thread it hides is no longer picked, and picking a room clears it; Codex #34735); then **Move thread**. Into a
+  thread, a titled thread becomes its sub-thread, under its title: into an older thread it goes on at its end (its
+  first message answers that thread's newest message written before it); into a newer one its first message answers
+  nothing (whatever it answered before), as nothing older than it is in that thread, and it is the thread's sub-thread
+  all the same (listed under it in Threads…, a bar in it, opened from there; the thread stays where its own messages
+  put it in the room, its bar counting the sub-thread). An untitled thread's messages become the
+  thread's replies, so it goes only into an older thread: the newer ones are listed greyed, with "Give this thread a
+  title to move it into a newer thread". A titled thread with sub-threads of its own does not go (one level), and
+  the note says `moved> @umit moved the thread "Title" #12 (4 messages) into the thread "Plan" #3` (`intoThread`).
+  The thread's first
   message and all its replies move there with their numbers, times, files and title, its sub-threads too (still under
   it, with their names), and only that room's members see it from then on; the room it left keeps a line from @system
   (`moved> @umit moved the thread "Title" #12 (4 messages) to #small-models`, its sub-threads' messages counted) that

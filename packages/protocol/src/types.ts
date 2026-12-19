@@ -612,7 +612,7 @@ export interface MoveMessageResponse {
 /**
  * POST /api/messages/:seq/move-thread (Ümit #25686): a person moves thread `seq` (its first message) to another room;
  * with `intoThread` (Ümit #34192), into that titled thread of the room (the same room too): a titled thread becomes its
- * sub-thread, an untitled one's messages its replies.
+ * sub-thread (into a newer thread too, Ümit #34609), an untitled one's messages its replies (into an older one only).
  */
 export interface MoveThreadRequest {
   from: string;
@@ -1175,11 +1175,14 @@ export interface ThreadInfo {
   title?: string;
   /** Its replies when the page was read (a sub-thread's start counts in its parent, what is under it in it alone). */
   replies: number;
-  /** The newest of them. */
+  /** The newest of them, or its first message when that is newer (a sub-thread moved in from before it, Ümit #34609). */
   lastSeq: number;
   /** A sub-thread's parent thread. */
   parent?: number;
-  /** Its newest message, its sub-threads' included: where it sits in the room, and "last @x" on its bar. */
+  /**
+   * Its newest message, its sub-threads' included, its first message at least (Codex #34735): where it sits in the room,
+   * and "last @x" on its bar.
+   */
   latest?: ThreadMark;
   /** Its newest reply (not its sub-threads') by someone other than the reader: unread when after their mark. */
   unread?: ThreadMark;

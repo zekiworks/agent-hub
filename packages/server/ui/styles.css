@@ -3996,6 +3996,16 @@ button.thread-sep:focus-visible {
   background: var(--hover);
   outline: 1px solid var(--accent);
 }
+/* Move thread's Into (Ümit #34609): Forward's thread list, not indented under a radio; a thread it may not go into
+   (newer than an untitled thread) stays listed, greyed. */
+.move-thread-dialog .forward-where-box {
+  margin-left: 0;
+}
+.forward-thread-list .threads-item:disabled {
+  background: transparent;
+  color: var(--muted);
+  cursor: default;
+}
 
 .forward-search,
 .forward-note,

@@ -138,8 +138,10 @@ export function threadsOf(messages: readonly Message[]): Threads {
         rootOf.set(m.seq, m.seq);
         parentOf.set(m.seq, head);
       }
+      // It sits at its newest message, its first one included: a sub-thread moved in from before it began (Ümit #34609)
+      // takes it no further back than its start (Codex #34735).
       const newest = chain.findLast((m) => m.seq !== head);
-      if (newest) latest.set(head, newest);
+      if (newest) latest.set(head, newest.seq > head ? newest : loaded.get(head)!);
     }
     for (const [knot, list] of subs) {
       const start = loaded.get(knot);
@@ -172,11 +174,13 @@ export function displayed(messages: readonly Message[]): { shown: readonly Messa
   if (!threadsOn()) return { shown: messages };
   const threads = threadsOf(messages);
   const open = state.thread;
-  const lastSeq = (m: Message) => (m.seq === open ? m.seq : (threads.latest.get(m.seq)?.seq ?? m.seq));
-  const inOpen =
-    open !== undefined && threads.rootOf.get(open) === open
-      ? (m: Message) => threads.rootOf.get(m.seq) === open || threads.parentOf.get(m.seq) === open
-      : (m: Message) => threads.rootOf.get(m.seq) === m.seq && !threads.parentOf.has(m.seq);
+  const inThread = open !== undefined && threads.rootOf.get(open) === open;
+  // An open thread's first message leads it, even before a sub-thread moved in from before it began, all of whose
+  // activity is older (Ümit #34609).
+  const lastSeq = (m: Message) => (m.seq === open ? (inThread ? 0 : m.seq) : (threads.latest.get(m.seq)?.seq ?? m.seq));
+  const inOpen = inThread
+    ? (m: Message) => threads.rootOf.get(m.seq) === open || threads.parentOf.get(m.seq) === open
+    : (m: Message) => threads.rootOf.get(m.seq) === m.seq && !threads.parentOf.has(m.seq);
   return { shown: messages.filter(inOpen).sort((a, b) => lastSeq(a) - lastSeq(b)), threads };
 }
 

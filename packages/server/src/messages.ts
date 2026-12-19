@@ -687,12 +687,16 @@ export function getThreads(ctx: BusContext, conversationId: string, url: URL, re
     throw new HttpError(404, `Unknown conversation "${conversationId}"`);
   }
   const words = (url.searchParams.get("q") ?? "").split(/\s+/).filter(Boolean).slice(0, 10);
-  // `movable=SEQ` (Ümit #34192, Codex #34328): only the threads thread SEQ may move into (titled, not sub-threads, not
-  // deleted, begun before it), chosen before the limit, so older ones are not crowded out by newer activity.
+  // `movable=SEQ` (Ümit #34192, #34609, Codex #34328): only the threads thread SEQ may move into (titled, not
+  // sub-threads, not deleted, not itself; for an untitled SEQ the older ones first, see titledThreads), chosen before
+  // the limit. Whether SEQ has a title is all that is read of it, and only for a reader of its room.
   const movable = url.searchParams.get("movable");
-  const before = movable === null ? undefined : Number(movable);
-  if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) throw new HttpError(400, "movable must be a message number");
-  return { threads: ctx.db.titledThreads(conversation.id, MAX_THREADS, words, before) };
+  const seq = movable === null ? undefined : Number(movable);
+  if (seq !== undefined && (!Number.isSafeInteger(seq) || seq < 1)) throw new HttpError(400, "movable must be a message number");
+  const mover = seq === undefined ? undefined : ctx.db.getMessage(seq);
+  const from = mover ? ctx.db.getConversation(mover.conversationId) : null;
+  const titled = !!mover?.threadTitle && !!from && mayRead(ctx, from, reader);
+  return { threads: ctx.db.titledThreads(conversation.id, MAX_THREADS, words, seq === undefined ? undefined : { seq, titled }) };
 }
 
 export function getMessages(
@@ -720,7 +724,8 @@ export function getMessages(
   const items = parseIntParam("items");
   if (items !== null) {
     const page = ctx.db.roomItems(conversation.id, parseIntParam("before"), Math.min(items, MAX_PAGE));
-    const threads = threadSummaries(ctx, page.threads, reader.id);
+    const roots = new Set(page.threads);
+    const threads = threadSummaries(ctx, page.messages.filter((m) => roots.has(m.seq)), reader.id);
     const before = page.active.size < Math.min(items, MAX_PAGE) ? undefined : Math.min(...page.active.values());
     return { messages: page.messages, ...(threads.length > 0 ? { threads } : {}), ...(before === undefined ? {} : { before }) };
   }
@@ -730,11 +735,11 @@ export function getMessages(
 }
 
 /**
- * The bars of the threads starting at `roots` and of their sub-threads, for `reader` (Can #29928, #29935: whether any
- * reply is unread, not how many): size, newest message, and the newest reply by someone else and the newest that
- * mentions the reader. The reader's read marks stay in their browser, which compares.
+ * The bars of the threads starting at `roots` (their first messages) and of their sub-threads, for `reader` (Can
+ * #29928, #29935: whether any reply is unread, not how many): size, newest message, and the newest reply by someone else
+ * and the newest that mentions the reader. The reader's read marks stay in their browser, which compares.
  */
-function threadSummaries(ctx: BusContext, roots: readonly number[], reader: string): ThreadInfo[] {
+function threadSummaries(ctx: BusContext, roots: readonly Message[], reader: string): ThreadInfo[] {
   if (roots.length === 0) return [];
   const infos = new Map<number, ThreadInfo>();
   const info = (seq: number, parent?: number): ThreadInfo => {
@@ -746,8 +751,9 @@ function threadSummaries(ctx: BusContext, roots: readonly number[], reader: stri
     }
     return found;
   };
-  for (const root of roots) info(root);
-  for (const reply of ctx.db.chainReplies(roots)) {
+  const firsts = new Map(roots.map((m) => [m.seq, m]));
+  for (const root of roots) info(root.seq);
+  for (const reply of ctx.db.chainReplies([...firsts.keys()])) {
     const knot = reply.knots.at(-1);
     const mark = { seq: reply.seq, from: reply.from, at: reply.at };
     // A sub-thread's start is a reply in its thread (and starts the sub-thread); what is under it is the sub-thread's.
@@ -755,9 +761,16 @@ function threadSummaries(ctx: BusContext, roots: readonly number[], reader: stri
     const own = info(scope, scope === reply.root ? undefined : reply.root);
     if (knot === reply.seq) info(knot, reply.root);
     own.replies++;
-    own.lastSeq = reply.seq;
-    own.latest = mark;
-    info(reply.root).latest = mark;
+    own.lastSeq = Math.max(own.lastSeq, reply.seq);
+    // A thread sits at its newest message, its first one included: a sub-thread moved in from before it began (Ümit
+    // #34609) counts and can be unread as ever, but takes the thread no further back than its start (Codex #34735).
+    const top = info(reply.root);
+    if (own !== top) own.latest = mark;
+    if (reply.seq > reply.root) top.latest = mark;
+    else if (!top.latest) {
+      const first = firsts.get(reply.root)!;
+      top.latest = { seq: first.seq, from: first.from, at: first.createdAt };
+    }
     if (reply.from === reader) continue;
     own.unread = mark;
     if (mentionedIds(reply.text).includes(reader)) own.mention = mark;
@@ -1019,9 +1032,11 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
  *
  * With `intoThread` (Ümit #34192), it goes into that thread of the room (titled, not a sub-thread; the same room too),
  * at its end: its first message answers that thread's newest message written before it, so every reply stays newer
- * than what it answers (a thread goes only into an older one). A titled thread becomes a sub-thread there, under its
- * title; an untitled one's messages become replies of that thread, and its sub-threads that thread's. A titled thread
- * with sub-threads of its own does not go (one level of sub-threads).
+ * than what it answers. A titled thread becomes a sub-thread there, under its title; an untitled one's messages become
+ * replies of that thread, and its sub-threads that thread's, so an untitled thread goes only into an older one. A
+ * titled thread goes into a newer one too (Ümit #34609): its first message, older than that thread, answers nothing
+ * there; it is that thread's sub-thread by its title alone (thread_titles.parent_root). A titled thread with
+ * sub-threads of its own does not go (one level of sub-threads).
  */
 export async function moveThread(ctx: BusContext, req: Request, seq: number): Promise<MoveThreadResponse> {
   const { db, hub } = ctx;
@@ -1056,7 +1071,7 @@ export async function moveThread(ctx: BusContext, req: Request, seq: number): Pr
   const label = conversationLabel(target);
   const title = root.threadTitle ? `"${root.threadTitle}" #${seq}` : `#${seq}`;
   // Into a thread: where its first message goes on (checked before anything changes).
-  let into_: { seq: number; title: string; after: number } | undefined;
+  let into_: { seq: number; title: string; after: number | null } | undefined;
   const titled = db.threadTitleOf(seq);
   if (into !== undefined) {
     const thread = db.getMessage(into);
@@ -1069,7 +1084,9 @@ export async function moveThread(ctx: BusContext, req: Request, seq: number): Pr
       throw new HttpError(400, `${title} has sub-threads, and a sub-thread holds none: make them threads of their own first, or move it as a thread of its own`);
     }
     const after = db.threadMessageBefore(into, seq);
-    if (after === null) throw new HttpError(400, `${title} began before the thread "${thread.threadTitle}" #${into}: a thread goes only into an older one`);
+    if (after === null && !titled) {
+      throw new HttpError(400, `${title} began before the thread "${thread.threadTitle}" #${into}: an untitled thread goes only into an older one; give it a title to move it into a newer one`);
+    }
     into_ = { seq: into, title: thread.threadTitle, after };
   }
   // The note stays in the room it left: the thread it went into is named only there (Codex #34321).
@@ -1082,7 +1099,9 @@ export async function moveThread(ctx: BusContext, req: Request, seq: number): Pr
     if (into_) {
       // Untitled, its messages join the thread, and its sub-threads become the thread's; titled, it is a sub-thread.
       if (!titled) db.reparentSubThreads(seq, into_.seq);
-      db.setReplyTo(seq, into_.after);
+      // Into a newer thread its first message answers nothing there (nothing older than it is in that thread). Its own
+      // reply-to stays: a thread's first message answers nothing of its room (a sub-thread's was dropped above).
+      if (into_.after !== null) db.setReplyTo(seq, into_.after);
       if (titled) db.setThreadTitle(target.id, seq, titled.title, titled.setBy ?? writer.id, now, into_.seq);
     }
     const note = db.insertMessage({

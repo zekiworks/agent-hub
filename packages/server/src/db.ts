@@ -644,6 +644,21 @@ function lastKnot(knots: string | null): number | undefined {
 }
 
 /**
+ * Message ?1 and everything under it in its conversation (a thread being moved or measured): the replies in its reply
+ * chain, and its sub-threads. A sub-thread is in that chain, except one that went into a newer thread (Ümit #34609):
+ * older than the thread, it answers nothing there and is under it by its title alone (thread_titles.parent_root).
+ */
+const CHAIN_DOWN = `WITH RECURSIVE down(seq, conversation_id) AS (
+  SELECT seq, conversation_id FROM messages WHERE seq = ?1
+  UNION
+  SELECT m.seq, m.conversation_id FROM messages m JOIN down ON m.reply_to_seq = down.seq
+  WHERE m.seq > down.seq AND m.conversation_id = down.conversation_id
+  UNION
+  SELECT m.seq, m.conversation_id FROM thread_titles t JOIN down ON t.parent_root = down.seq JOIN messages m ON m.seq = t.root_seq
+  WHERE t.title IS NOT NULL AND m.conversation_id = down.conversation_id
+)`;
+
+/**
  * Message `seq`'s thread fields (Can #29812) from those of the message it answers in its conversation (`parent`):
  * that chain's first message and knots, plus itself when it starts a sub-thread; with none, it starts its own chain.
  */
@@ -1518,7 +1533,10 @@ export class BusDatabase {
     return lastKnot(row?.thread_knots ?? null) ?? null;
   }
 
-  /** A sub-thread that starts below message `seq` in its reply chains (Ümit #23979: one level), else null. */
+  /**
+   * A sub-thread that starts below message `seq` in its reply chains (Ümit #23979: one level), or one under thread `seq`
+   * by its title alone (moved into it although older, Ümit #34609), else null.
+   */
   subThreadBelow(seq: number): number | null {
     const below = this.db
       .query<{ seq: number }, [number]>(
@@ -1528,8 +1546,12 @@ export class BusDatabase {
            SELECT m.seq, m.conversation_id FROM down JOIN messages m ON m.reply_to_seq = down.seq
            WHERE m.reply_to_seq IS NOT NULL AND m.seq > down.seq AND +m.conversation_id = down.conversation_id
          )
-         SELECT MIN(down.seq) AS seq FROM down JOIN thread_titles t ON t.root_seq = down.seq
-         WHERE down.seq != ?1 AND t.parent_root IS NOT NULL AND t.title IS NOT NULL`
+         SELECT MIN(seq) AS seq FROM (
+           SELECT down.seq FROM down JOIN thread_titles t ON t.root_seq = down.seq
+           WHERE down.seq != ?1 AND t.parent_root IS NOT NULL AND t.title IS NOT NULL
+           UNION ALL
+           SELECT root_seq FROM thread_titles WHERE parent_root = ?1 AND title IS NOT NULL
+         )`
       )
       .get(seq)?.seq;
     return below ?? null;
@@ -1625,11 +1647,15 @@ export class BusDatabase {
 
   /** Works out and stores the thread fields of `rows`, ascending by seq, each after the message it answers. */
   private storeThreadFields(rows: readonly { seq: number; reply_to_seq: number | null; conversation_id: string }[]): void {
-    const starts = new Set(
+    // Each sub-thread's start → its thread's first message and that message's conversation.
+    const starts = new Map(
       this.db
-        .query<{ root_seq: number }, []>("SELECT root_seq FROM thread_titles WHERE parent_root IS NOT NULL AND title IS NOT NULL")
+        .query<{ root_seq: number; parent_root: number; conversation_id: string | null }, []>(
+          `SELECT t.root_seq, t.parent_root, p.conversation_id FROM thread_titles t LEFT JOIN messages p ON p.seq = t.parent_root
+           WHERE t.parent_root IS NOT NULL AND t.title IS NOT NULL`
+        )
         .all()
-        .map((r) => r.root_seq)
+        .map((r) => [r.root_seq, { root: r.parent_root, conversation: r.conversation_id }])
     );
     const known = new Map<number, { id: number; knots: number[]; conversation: string }>();
     const parentOf = this.db.query<{ thread_id: number | null; thread_knots: string | null; conversation_id: string }, [number]>(
@@ -1642,9 +1668,17 @@ export class BusDatabase {
         const p = parentOf.get(row.reply_to_seq);
         if (p?.thread_id != null) parent = { id: p.thread_id, knots: p.thread_knots ? (JSON.parse(p.thread_knots) as number[]) : [], conversation: p.conversation_id };
       }
-      // A chain stays within its conversation, as it always did (chainRootOf).
-      const own = parent && parent.conversation === row.conversation_id ? parent : undefined;
-      const fields = threadFields(row.seq, row.conversation_id, own, starts.has(row.seq));
+      // A chain stays within its conversation, as it always did (chainRootOf). A sub-thread that answers nothing in its
+      // thread (moved into a newer one, Ümit #34609) is in that thread all the same: its chain is the thread's (a
+      // thread's first message, so no knots above it), its own start a knot, as for any other sub-thread.
+      const sub = starts.get(row.seq);
+      const own =
+        parent && parent.conversation === row.conversation_id
+          ? parent
+          : sub && sub.conversation === row.conversation_id
+            ? { id: sub.root, knots: [] }
+            : undefined;
+      const fields = threadFields(row.seq, row.conversation_id, own, sub !== undefined);
       known.set(row.seq, fields);
       store.run(row.seq, fields.id, fields.knots.length > 0 ? JSON.stringify(fields.knots) : null);
     }
@@ -1713,12 +1747,7 @@ export class BusDatabase {
     return this.db.transaction((): number[] => {
       const rows = this.db
         .query<{ seq: number; conversation_id: string; files_json: string; forwarded_json: string | null; created_at: number }, [number]>(
-          `WITH RECURSIVE down(seq, conversation_id) AS (
-             SELECT seq, conversation_id FROM messages WHERE seq = ?1
-             UNION
-             SELECT m.seq, m.conversation_id FROM messages m JOIN down ON m.reply_to_seq = down.seq
-             WHERE m.seq > down.seq AND m.conversation_id = down.conversation_id
-           )
+          `${CHAIN_DOWN}
            SELECT m.seq, m.conversation_id, m.files_json, m.forwarded_json, m.created_at FROM down JOIN messages m ON m.seq = down.seq ORDER BY m.seq`
         )
         .all(root);
@@ -1745,12 +1774,7 @@ export class BusDatabase {
   chainSeqs(root: number): number[] {
     return this.db
       .query<{ seq: number }, [number]>(
-        `WITH RECURSIVE down(seq, conversation_id) AS (
-           SELECT seq, conversation_id FROM messages WHERE seq = ?1
-           UNION
-           SELECT m.seq, m.conversation_id FROM messages m JOIN down ON m.reply_to_seq = down.seq
-           WHERE m.seq > down.seq AND m.conversation_id = down.conversation_id
-         )
+        `${CHAIN_DOWN}
          SELECT seq FROM down ORDER BY seq`
       )
       .all(root)
@@ -1764,12 +1788,7 @@ export class BusDatabase {
   chainLatest(root: number): { from: string; text: string; at: number } | null {
     const row = this.db
       .query<{ from_id: string; text: string; at: number }, [number]>(
-        `WITH RECURSIVE down(seq, conversation_id) AS (
-           SELECT seq, conversation_id FROM messages WHERE seq = ?1
-           UNION
-           SELECT m.seq, m.conversation_id FROM messages m JOIN down ON m.reply_to_seq = down.seq
-           WHERE m.seq > down.seq AND m.conversation_id = down.conversation_id
-         )
+        `${CHAIN_DOWN}
          SELECT m.from_id, m.text, MAX(m.created_at, COALESCE(m.edited_at, 0)) AS at
          FROM down JOIN messages m ON m.seq = down.seq ORDER BY at DESC, m.seq DESC LIMIT 1`
       )
@@ -2326,64 +2345,71 @@ export class BusDatabase {
    * replies in its reply chain and the newest message's time, most recently active first. With `words`, only the
    * threads where every word is in the title or in one of the thread's messages (Ümit #19056: not titles only). A
    * sub-thread (Ümit #23979) is listed on its own, with its parent; in the parent thread its first message counts as a
-   * reply, the messages under it do not.
+   * reply, the messages under it do not. With `movable` (Ümit #34192, #34609), only the threads thread `movable.seq`
+   * may go into: titled, not sub-threads, not deleted, not itself. An untitled thread goes only into an older one: those
+   * are chosen first, before the limit, so newer activity does not crowd them out (Codex #34328), and newer ones fill
+   * the rest (listed, not to be picked); then all of them most recently active first, as ever.
    */
-  titledThreads(conversationId: string, limit: number, words: string[] = [], movable?: number): ThreadSummary[] {
+  titledThreads(conversationId: string, limit: number, words: string[] = [], movable?: { seq: number; titled: boolean }): ThreadSummary[] {
     // From the stored thread fields (Can #29812): a thread's messages share its thread_id (index messages_thread); a
-    // sub-thread's are those whose last knot is its start; a thread keeps those with no knot and its sub-threads' starts.
+    // sub-thread's are those whose last knot is its start; a thread keeps those with no knot and its sub-threads' starts
+    // (one moved in from before the thread began included, Ümit #34609).
+    const olderFirst = movable !== undefined && !movable.titled;
     const rows = this.db
       .query<
-        { seq: number; title: string; parent: number | null; replies: number; last_at: number; last_seq: number; body: string | null },
+        { seq: number; title: string; parent: number | null; replies: number; last_at: number; last_seq: number; active: number; body: string | null },
         (string | number)[]
       >(
         `WITH members(root, seq, last_at, own, text) AS (
            SELECT t.root_seq, m.seq, m.created_at,
                   m.seq = t.root_seq OR json_extract(m.thread_knots, '$[#-1]') IS NOT m.seq, m.text
            FROM thread_titles t JOIN messages r ON r.seq = t.root_seq JOIN messages m ON m.thread_id = r.thread_id
-           WHERE t.conversation_id = ?1 AND t.title IS NOT NULL AND m.seq >= t.root_seq AND m.deleted_at IS NULL
+           WHERE t.conversation_id = ?1 AND t.title IS NOT NULL AND m.deleted_at IS NULL
              AND CASE WHEN t.parent_root IS NOT NULL THEN json_extract(m.thread_knots, '$[#-1]') = t.root_seq
                       ELSE m.thread_knots IS NULL OR json_extract(m.thread_knots, '$[#-1]') = m.seq END
          )
          SELECT c.root AS seq, t.title, t.parent_root AS parent, COUNT(*) - 1 AS replies, MAX(c.last_at) AS last_at,
-                MAX(CASE WHEN c.own THEN c.seq END) AS last_seq,
+                MAX(CASE WHEN c.own THEN c.seq END) AS last_seq, MAX(c.seq) AS active,
                 ${words.length ? "group_concat(c.text, ' ')" : "NULL"} AS body
          FROM members c JOIN thread_titles t ON t.root_seq = c.root
-         ${movable === undefined ? "" : "JOIN messages r ON r.seq = c.root WHERE t.parent_root IS NULL AND r.deleted_at IS NULL AND c.root < ?3"}
-         GROUP BY c.root ORDER BY MAX(c.seq) DESC LIMIT ?2`
+         ${movable === undefined ? "" : "JOIN messages r ON r.seq = c.root WHERE t.parent_root IS NULL AND r.deleted_at IS NULL AND c.root != ?3"}
+         GROUP BY c.root ORDER BY ${olderFirst ? "c.root > ?3, " : ""}MAX(c.seq) DESC LIMIT ?2`
       )
-      .all(...(movable === undefined ? [conversationId, words.length ? -1 : limit] : [conversationId, words.length ? -1 : limit, movable]));
+      .all(...(movable === undefined ? [conversationId, words.length ? -1 : limit] : [conversationId, words.length ? -1 : limit, movable.seq]));
     const wanted = words.map((w) => w.toLowerCase());
-    return rows
+    const chosen = rows
       .filter((r) => {
         const text = `${r.title} ${r.body ?? ""}`.toLowerCase();
         return wanted.every((w) => text.includes(w));
       })
-      .slice(0, limit)
-      .map((r) => ({
-        seq: r.seq,
-        title: r.title,
-        replies: Math.max(0, r.replies),
-        lastAt: r.last_at,
-        lastSeq: r.last_seq,
-        ...(r.parent !== null ? { parent: r.parent } : {}),
-      }));
+      .slice(0, limit);
+    if (olderFirst) chosen.sort((a, b) => b.active - a.active);
+    return chosen.map((r) => ({
+      seq: r.seq,
+      title: r.title,
+      replies: Math.max(0, r.replies),
+      lastAt: r.last_at,
+      lastSeq: r.last_seq,
+      ...(r.parent !== null ? { parent: r.parent } : {}),
+    }));
   }
 
   /**
    * Thread `root`'s replies and the newest of them, as the website counts them in a thread's bar (ui/threads.ts: a
    * deleted reply still stands there; a sub-thread inside it counts by its first message only). For one thread, titled
-   * or not, or a sub-thread; from the stored thread fields (Can #29812).
+   * or not, or a sub-thread; from the stored thread fields (Can #29812). The newest is the first message at least: a
+   * sub-thread moved in from before the thread began does not take it back (Ümit #34609, Codex #34735).
    */
   threadSize(root: number): { replies: number; lastSeq: number } {
     const row = this.db
       .query<{ replies: number; last_seq: number | null }, [number]>(
         `SELECT COUNT(*) AS replies, MAX(m.seq) AS last_seq FROM messages r JOIN messages m ON m.thread_id = r.thread_id
-         WHERE r.seq = ?1 AND m.seq > ?1
+         WHERE r.seq = ?1 AND m.seq != ?1
            AND CASE WHEN json_extract(r.thread_knots, '$[#-1]') = ?1 THEN json_extract(m.thread_knots, '$[#-1]') = ?1
                     ELSE m.thread_knots IS NULL OR json_extract(m.thread_knots, '$[#-1]') = m.seq END`
       )
       .get(root);
-    return { replies: row?.replies ?? 0, lastSeq: row?.last_seq ?? root };
+    return { replies: row?.replies ?? 0, lastSeq: Math.max(root, row?.last_seq ?? root) };
   }
 
   /**

@@ -325,7 +325,10 @@ export function loadChain(id: string, seq: number): Promise<void> {
       const cache = current();
       if (!cache) return;
       cache.messages = mergeMessages(cache.messages, without(gone, res.messages));
-      (cache.chains ??= new Set()).add(res.messages[0]?.seq ?? seq);
+      // The chain by its first message: the oldest's own chain, not itself when that is a sub-thread moved in from
+      // before the thread began (Ümit #34609).
+      const oldest = res.messages[0];
+      (cache.chains ??= new Set()).add(oldest ? (oldest.threadId ?? oldest.seq) : seq);
     })
     .catch((err: unknown) => {
       const cache = current();
