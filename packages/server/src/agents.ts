@@ -266,8 +266,13 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
       return;
     }
     if (frame.type === "visible") {
+      // The person's time in front, for the morning summary (Ümit #33323, i9): a page coming to the front while none of
+      // theirs was there may end a time away; one in front (every 30 s), or leaving it, moves their last time there.
+      const person = data.human;
+      const looking = person !== undefined && hub.isLooking(person);
       if (frame.visible === true) data.visibleAt = Date.now();
       else delete data.visibleAt;
+      if (person !== undefined && (frame.visible === true || looking)) ctx.summary?.present(person, frame.visible === true && !looking);
       return;
     }
     if (frame.type === "seen") {

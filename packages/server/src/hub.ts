@@ -819,6 +819,12 @@ export class Hub {
     for (const ws of this.viewers) if (ws.data.kind === "viewer" && ws.data.human === human) ws.send(frame);
   }
 
+  /** `human` came back after a time away, or dismissed its summary (Ümit #33323, i9): their open pages refetch it. */
+  summaryChanged(human: string): void {
+    const frame = JSON.stringify({ type: "summary" } satisfies ViewerServerFrame);
+    for (const ws of this.viewers) if (ws.data.kind === "viewer" && ws.data.human === human) ws.send(frame);
+  }
+
   /** Records `agentId`'s ack/seen of `seq` and tells viewers, the writer's agent connections and receipt waiters. */
   recordReceipt(agentId: string, seq: number, state: "ack" | "seen"): void {
     const receipt = this.db.markReceipt(agentId, seq, state);

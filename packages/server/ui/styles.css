@@ -2350,6 +2350,81 @@ button:disabled {
   flex: none;
 }
 
+/* "While you were sleeping…" (Ümit #33323, i9): above the list, one line per kind of thing, each opening to its links. */
+.summary-card {
+  margin: 4px 6px 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--sidebar-text);
+  font-size: 14px;
+}
+
+.summary-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.summary-heading {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.summary-dismiss {
+  flex: none;
+  padding: 0 4px;
+  color: var(--sidebar-muted);
+}
+
+.summary-when {
+  margin: 2px 0 6px;
+  font-size: 12px;
+  color: var(--sidebar-muted);
+}
+
+.summary-line {
+  padding: 3px 0;
+  cursor: pointer;
+}
+
+.summary-items {
+  list-style: none;
+  margin: 2px 0 6px;
+  padding: 0 0 0 14px;
+}
+
+.summary-item {
+  padding: 3px 0;
+  min-width: 0;
+}
+
+.summary-link {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--accent);
+}
+
+.summary-meta,
+.summary-more {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.summary-error {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--error);
+}
+
+.summary-dialog .summary-section {
+  margin-bottom: 6px;
+}
+
 /* Minimal (Can #31850): every entry its name only; the second line (folder and host, members, time) goes. */
 .sidebar.side-minimal .side-item-detail,
 .sidebar.side-minimal .side-item-second {

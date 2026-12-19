@@ -632,6 +632,23 @@ export class ExtensionRuntime {
     return this.call<TasksResponse>("/queries/tasks", { v: 1, viewer, box, state });
   }
 
+  /**
+   * The steps taken on tasks from `since` to `until` (the morning summary, Ümit #33323, i9): who did what when, as the
+   * extension recorded it, in that order, every page of it (Codex #34963). Undefined from a Tasks service without the
+   * `history` feature.
+   */
+  async history(since: number, until: number): Promise<Array<{ seq: number; actor: string; action: string; at: number }> | undefined> {
+    if (!this.supports("history")) return undefined;
+    const events: Array<{ seq: number; actor: string; action: string; at: number }> = [];
+    let after: number | undefined;
+    do {
+      const page: { events: typeof events; next?: number } = await this.call("/queries/history", { v: 1, since, until, ...(after === undefined ? {} : { after }) });
+      events.push(...page.events);
+      after = page.next;
+    } while (after !== undefined);
+    return events;
+  }
+
   /** The kinds of message this extension gives agents instructions for (a bug's; Can #31593). */
   instructionKinds(): string[] {
     return Object.keys(this.manifest?.instructions ?? {});

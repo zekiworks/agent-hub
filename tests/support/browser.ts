@@ -63,6 +63,8 @@ export interface OpenOptions {
   height?: number;
   /** A phone: touch, mobile viewport. */
   phone?: boolean;
+  /** The browser's time zone, e.g. "Etc/GMT-3" (default the machine's). */
+  timezoneId?: string;
 }
 
 export interface OpenPage {
@@ -79,6 +81,7 @@ export async function openSite(hub: TestHub, options: OpenOptions = {}): Promise
     viewport: { width: options.width ?? (options.phone ? 390 : 1280), height: options.height ?? (options.phone ? 844 : 900) },
     isMobile: !!options.phone,
     hasTouch: !!options.phone,
+    ...(options.timezoneId ? { timezoneId: options.timezoneId } : {}),
   });
   const session = hub.session(human);
   await context.addInitScript(

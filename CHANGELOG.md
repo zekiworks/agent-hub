@@ -23,6 +23,13 @@
   comment went only with **Send comment**. Shift+Enter makes a new line. On a touch screen (a phone, a tablet) Return
   makes a new line and **Send comment** sends, as in the message box. Enter pressed again while a comment is still
   being sent does not send it twice.
+- "While you were sleeping…" (Ümit #33323, i9). Back on the website after 6 hours or more away from Agent Hub, a card
+  at the top of the conversation list says what happened meanwhile: tasks done, new bugs, bugs fixed and verified,
+  approvals waiting for you, agents blocked (a task turned down, a tool's request to you that nobody answered in time)
+  and messages waiting for your answer, each line opening to links to the messages. Only what happened where you take
+  part, or what names you. Away over a night it says "sleeping", else "away"; nothing happened, no card. ✕ hides it on
+  all your devices, and Tools → While you were away… shows it again. Counted from what was recorded, worded without a
+  model. Bugs fixed and verified need the Tasks service of this release (`serve --tasks` starts it).
 - The Workspace survives a refresh (Can #34667). Before, only pinned tabs came back: an open Bugs, History, Search or
   Inbox tab, or the passing tab, was gone (and with it shown, the whole Workspace closed), and pinned ones came back
   at their start. Now every tab and the one shown come back, and each where it was: Bugs on the bug's page, with its
