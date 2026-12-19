@@ -30,6 +30,16 @@
   part, or what names you. Away over a night it says "sleeping", else "away"; nothing happened, no card. ✕ hides it on
   all your devices, and Tools → While you were away… shows it again. Counted from what was recorded, worded without a
   model. Bugs fixed and verified need the Tasks service of this release (`serve --tasks` starts it).
+- **Scheduled work** (Ümit #33323): "every weekday at 2 am, @inkling runs the full test suite". In a room, project, group
+  or DM, ⋯ → **Scheduled work…** (also in its Workspace) sets up a scheduled task: one of its agents, what to do, the
+  weekdays and a time in a time zone. At that time it is posted there as a task for the agent, from the person who set
+  it up, marked "⏰ Scheduled run": the agent is woken, and marks it done or rejects it as any task. At most one run a
+  day, and none while the last run's task is still open (@system says so once, quietly). After Agent Hub was not
+  running, its latest due run is posted once when it starts, saying it is late, or skipped with a notice when more than
+  12 hours late. Any person in the conversation can pause, resume or delete one; whoever changes or resumes it becomes
+  its owner, and each change is a quiet notice there. Agents cannot set one up. It needs the Tasks service. Reminders
+  read times the clock skips or shows twice the same way now: 02:30 on the night 02:00 becomes 03:00 is 03:30, and a
+  time shown twice is its first (before, east of UTC its second; and west of UTC a skipped time came an hour early).
 - The Workspace survives a refresh (Can #34667). Before, only pinned tabs came back: an open Bugs, History, Search or
   Inbox tab, or the passing tab, was gone (and with it shown, the whole Workspace closed), and pinned ones came back
   at their start. Now every tab and the one shown come back, and each where it was: Bugs on the bug's page, with its

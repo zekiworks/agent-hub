@@ -615,10 +615,10 @@ function answeredInChain(ctx: BusContext, replyToSeq: number, writer: string): s
 }
 
 /**
- * The Hub's notices that no one answers (review.ts, standin.ts, reminders.ts, published.ts, wake-budget.ts): a reply to
- * one goes to the agent before it.
+ * The Hub's notices that no one answers (review.ts, standin.ts, reminders.ts, published.ts, scheduled.ts,
+ * wake-budget.ts): a reply to one goes to the agent before it.
  */
-export const UNANSWERED_NOTICES: ReadonlySet<string> = new Set(["review", "standin", "remind", "published", WAKES_SYSTEM_SOURCE]);
+export const UNANSWERED_NOTICES: ReadonlySet<string> = new Set(["review", "standin", "remind", "published", "scheduled", WAKES_SYSTEM_SOURCE]);
 
 /** Words after "Can" that make it the verb ("Can you…"), not the person @can. */
 const NOT_A_NAME_AFTER = new Set(

@@ -887,6 +887,8 @@ export type ViewerServerFrame =
   | { type: "live-denied"; agentId: string }
   /** The schedule changed (GET /api/resources has the new state). */
   | { type: "resources" }
+  /** A conversation's scheduled work changed (GET /api/conversations/:id/scheduled has it; Ümit #33323). */
+  | { type: "scheduled"; conversationId: string }
   /** Agent tokens changed: a new request to join, or one allowed, denied or revoked (GET /api/agent-tokens). */
   | { type: "agent-tokens" }
   | { type: "error"; error: string };
@@ -1011,6 +1013,77 @@ export interface ReminderNoticeData {
 /** POST /api/reminders/:id/cancel {from}: the person who asked for it takes it back. */
 export interface ReminderCancelResponse {
   reminder: Reminder;
+}
+
+/**
+ * Scheduled work (Ümit #33323): "every weekday at 2 am, @inkling runs the full test suite". On each of `days` at `time`
+ * in `timeZone`, the Hub posts `text` in the conversation as a task for `assignee`, written by `owner` (the person who
+ * set it up or last changed it), marked "⏰ Scheduled run". At most one run a day, and none while the last is open.
+ */
+export interface ScheduledTask {
+  id: number;
+  conversationId: string;
+  owner: string;
+  assignee: string;
+  text: string;
+  /** The weekdays it runs on, 0 = Sunday … 6 = Saturday, in order. */
+  days: number[];
+  /** "02:00", the time of day in `timeZone`. */
+  time: string;
+  /** IANA time zone, e.g. "Europe/Istanbul". */
+  timeZone: string;
+  /** How it reads: "Mon–Fri 02:00 (Europe/Istanbul)". */
+  when: string;
+  /** Its next run; absent while paused. */
+  nextAt?: number;
+  pausedAt?: number;
+  pausedBy?: string;
+  createdAt: number;
+  updatedAt: number;
+  updatedBy: string;
+  /** Its latest runs, newest first (at most SCHEDULED_RUNS_SHOWN). */
+  runs: ScheduledRun[];
+}
+
+/** The latest runs a scheduled task lists. */
+export const SCHEDULED_RUNS_SHOWN = 5;
+
+/**
+ * One due time of a scheduled task: `posted` its task (`seq`, with the task's state now), or skipped: `open` (the last
+ * run, `seq`, was still open), `missed` (the Hub was not running then, and it was more than 12 hours late), `left` (its
+ * agent is no longer in the conversation) or `archived` (a person archived the conversation).
+ */
+export interface ScheduledRun {
+  dueAt: number;
+  at: number;
+  outcome: "posted" | "open" | "missed" | "left" | "archived";
+  seq?: number;
+  state?: TaskState;
+}
+
+/** GET /api/conversations/:id/scheduled: its scheduled tasks, oldest first. */
+export interface ScheduledWorkResponse {
+  scheduled: ScheduledTask[];
+}
+
+/**
+ * POST /api/scheduled sets one up; POST /api/scheduled/:id changes it (all fields again but `conversationId`, and the
+ * person who changes it becomes its owner). People only, members of the conversation.
+ */
+export interface ScheduledTaskRequest {
+  from: string;
+  conversationId: string;
+  assignee: string;
+  text: string;
+  days: number[];
+  time: string;
+  timeZone: string;
+}
+
+/** POST /api/scheduled[/:id[/pause|resume|delete]]: the scheduled task as it is now (delete: `deleted`, its id). */
+export interface ScheduledTaskResponse {
+  scheduled?: ScheduledTask;
+  deleted?: number;
 }
 
 /** A message a person saved for themselves (Can #11065): only they see it; the message itself is not touched. */

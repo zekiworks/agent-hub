@@ -11,6 +11,12 @@ export const SYSTEM_SOURCE_AGENT_IDS = ["status", "task", "resources"] as const;
 export const REMIND_SYSTEM_SOURCE = "remind";
 
 /**
+ * The source of @system's notices about scheduled work (Ümit #33323): `scheduled> Skipped the Mon 22 Dec, 02:00 run:
+ * the last run #12 is still open`, and who set up, changed, paused or deleted a scheduled task. They wake nobody.
+ */
+export const SCHEDULED_SYSTEM_SOURCE = "scheduled";
+
+/**
  * The source of @system's notices about comments on published files (Can #24644): `published> @can on "Intro" v2
  * (at 0:39): …`, waking (an agent) or mentioning (a person) the version's publisher.
  */

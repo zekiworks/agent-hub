@@ -45,6 +45,8 @@ const ID_COLUMNS: Array<[table: string, column: string]> = [
   ["reservations", "created_by"],
   ["reservations", "approved_by"],
   ["gpu_subscriptions", "subscriber"],
+  // Its scheduled work goes on under its new id (scheduled.ts: a run needs its agent to be a member).
+  ["scheduled_tasks", "assignee"],
 ];
 
 export function renameAgent(db: Database, from: string, to: string, newPath?: string, now = Date.now()): RenameResult {

@@ -19,6 +19,8 @@ import { makeOwnThread, newThread, renameThread, showThreads } from "./threadlis
 import { KINDS, openFiles } from "./files";
 import { openThread, threadsOn } from "./threads";
 import { moveThread } from "./movethread";
+import { openPane } from "./pane";
+import { scheduledApplies } from "./scheduled";
 
 const NOTIFY: Array<[NotifyLevel, string]> = [
   ["all", "All messages"],
@@ -407,6 +409,9 @@ function openNameMenu(): void {
     item("Move thread…", () => moveThread(conv, thread));
   }
   if (inMenu(dom.checklistBtn)) item("Pinned messages and checklist", () => dom.checklistBtn.click());
+  // What the agents here are given at set times (Ümit #33323: "every weekday at 2 am, @inkling runs the full test
+  // suite"): its Workspace tab, from here too, as a phone has no Workspace tab in the header.
+  if (scheduledApplies(conv.id)) item("Scheduled work…", () => openPane("scheduled"));
   // Named and coloured as the desktop's purple Workspace tab (Ümit #19660, #20522: on the phone it is only in here).
   if (inMenu(dom.paneBtn)) item("Workspace", () => dom.paneBtn.click()).classList.add("entry-menu-workspace");
   // Pages from Tools (Demos, GPUs): a phone shows Tools on the conversation list only, so inside a room they are

@@ -1657,6 +1657,80 @@ button:disabled {
   margin-top: 14px;
 }
 
+/* Scheduled work (scheduled.ts; Ümit #33323): one scheduled task a row, as the checklist's items; its form uses the
+   bug form's fields. */
+.sched-new {
+  margin-bottom: 10px;
+}
+
+.sched-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sched-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.sched-when {
+  font-weight: 600;
+}
+
+.sched-text {
+  white-space: pre-wrap;
+}
+
+.sched-meta {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sched-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.sched-days {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sched-days legend {
+  width: 100%;
+  margin-bottom: 3px;
+  padding: 0;
+}
+
+.sched-day {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.sched-when-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.sched-when-row .bug-select {
+  max-width: 100%;
+}
+
 /* Settings and Tools in the top bar. The Inbox button (Workspace toolbar) is yellow with open tasks, red with unread. */
 .inbox-topbtn {
   display: inline-flex;

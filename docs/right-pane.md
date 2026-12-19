@@ -1,7 +1,8 @@
 # The Workspace (right pane): extensions
 
-The Workspace is the right pane of the website. It holds **Live**, **Home**, **Checklist**, **Bugs** ([bugs.md](bugs.md)),
-**File**, **Shared**, the Inbox and pages that extensions serve.
+The Workspace is the right pane of the website. It holds **Live**, **Home**, **Checklist**, **Scheduled work**
+([projects.md](projects.md), Scheduled work), **Bugs** ([bugs.md](bugs.md)), **File**, **Shared**, the Inbox and pages
+that extensions serve.
 
 ## How an extension plugs in
 

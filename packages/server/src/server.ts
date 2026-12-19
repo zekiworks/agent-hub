@@ -46,6 +46,7 @@ import { PublishedFiles } from "./published";
 import { SharedFiles } from "./shared-files";
 import { Reminders, type ReminderOptions } from "./reminders";
 import { DEFAULT_WAKE_BUDGET } from "./wake-budget";
+import { ScheduledWork, type ScheduledOptions } from "./scheduled";
 import { type Brand, Website } from "./website";
 import { ExtensionRuntime } from "./extension-runtime";
 import { LinkPreviews } from "./link-preview";
@@ -155,6 +156,8 @@ export interface BusServerOptions {
   auth?: { rpId?: string; origins?: string[] };
   /** @system's reminders (Can #24370): the time zone they are read in (default the process's TZ); tests move the clock. */
   reminders?: ReminderOptions;
+  /** Scheduled work (Ümit #33323): how often due runs are looked for (default 30 s); tests move the clock. */
+  scheduled?: ScheduledOptions;
   /** Tests only: Web Push subscriptions may point at any http(s) address, not only the browsers' push services. */
   pushAnyEndpoint?: boolean;
   /** Tests only: how long without Agent Hub in front is a time away for the morning summary (default 6 h; Ümit #33323, i9). */
@@ -336,6 +339,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const reminders = new Reminders(ctx, options.reminders);
   ctx.reminders = reminders;
   reminders.start();
+  // Scheduled work (Ümit #33323): a run missed while the Hub was down is posted now, if at most 12 hours late.
+  const scheduledWork = new ScheduledWork(ctx, options.scheduled);
+  scheduledWork.start();
   const published = new PublishedFiles(ctx);
   const sharedFiles = new SharedFiles(ctx);
   const startedAt = Date.now();
@@ -631,6 +637,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       if (action === "edit" && method === "POST") return json(await editChecklist(ctx, req, id));
       if (action === "pin" && method === "POST") return json(await pinChecklist(ctx, req, id));
     }
+    const scheduledList = /^\/api\/conversations\/([^/]+)\/scheduled$/.exec(pathname);
+    if (method === "GET" && scheduledList?.[1]) return json(scheduledWork.list(decodeURIComponent(scheduledList[1]), viewer));
     const sharedMatch = /^\/api\/conversations\/([^/]+)\/files$/.exec(pathname);
     if (method === "GET" && sharedMatch?.[1]) return json(sharedFiles.get(decodeURIComponent(sharedMatch[1]), viewer));
     // Comments on any shared file (Ümit #25020).
@@ -692,6 +700,10 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     // The person who asked @system for a reminder takes it back (Can #24370).
     const reminderMatch = /^\/api\/reminders\/(\d+)\/cancel$/.exec(pathname);
     if (method === "POST" && reminderMatch?.[1]) return json(await reminders.cancel(req, Number(reminderMatch[1])));
+    // Scheduled work (Ümit #33323): a person who is a member sets it up, changes, pauses, resumes or deletes it.
+    if (method === "POST" && pathname === "/api/scheduled") return json(await scheduledWork.create(req));
+    const scheduledMatch = /^\/api\/scheduled\/(\d+)(?:\/(pause|resume|delete))?$/.exec(pathname);
+    if (method === "POST" && scheduledMatch?.[1]) return json(await scheduledWork.change(req, Number(scheduledMatch[1]), scheduledMatch[2]));
     const messageMatch = /^\/api\/messages\/(\d+)$/.exec(pathname);
     if (method === "GET" && messageMatch?.[1]) return json(await getMessageReceipts(ctx, Number(messageMatch[1]), url, viewer));
     // The writer edits or deletes one of its messages (Ümit #10890).
@@ -907,6 +919,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       needs?.stop();
       schedule?.stop();
       reminders.stop();
+      scheduledWork.stop();
       permissions?.stop();
       if (extensionStart) clearTimeout(extensionStart);
       clearInterval(archiveTimer);

@@ -337,6 +337,37 @@ CREATE TABLE IF NOT EXISTS checklists (
   intro TEXT
 );
 
+-- Scheduled work (scheduled.ts; Ümit #33323): a conversation's scheduled tasks (days: bit d = weekday d, 0 = Sunday;
+-- minute: past midnight in time_zone), and what became of each due time (outcome posted, open, missed, left,
+-- archived; seq: the task posted, or the open run that kept it back). Deleted with their conversation.
+CREATE TABLE IF NOT EXISTS scheduled_tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  assignee TEXT NOT NULL,
+  text TEXT NOT NULL,
+  days INTEGER NOT NULL,
+  minute INTEGER NOT NULL,
+  time_zone TEXT NOT NULL,
+  next_due_at INTEGER NOT NULL,
+  paused_at INTEGER,
+  paused_by TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS scheduled_tasks_conversation ON scheduled_tasks(conversation_id);
+CREATE INDEX IF NOT EXISTS scheduled_tasks_due ON scheduled_tasks(next_due_at) WHERE paused_at IS NULL;
+CREATE TABLE IF NOT EXISTS scheduled_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  scheduled_id INTEGER NOT NULL,
+  due_at INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  outcome TEXT NOT NULL,
+  seq INTEGER
+);
+CREATE INDEX IF NOT EXISTS scheduled_runs_task ON scheduled_runs(scheduled_id, id);
+
 -- Messages pinned in their conversation (#10757): a reference, never a copy; unpinning keeps the message.
 CREATE TABLE IF NOT EXISTS pinned_messages (
   conversation_id TEXT NOT NULL,
@@ -2296,6 +2327,9 @@ export class BusDatabase {
       this.db.query("DELETE FROM messages WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM conversation_members WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM checklists WHERE conversation_id = ?1").run(conversationId);
+      // Its scheduled work, paused or not, and what became of its runs (Codex #35127).
+      this.db.query("DELETE FROM scheduled_runs WHERE scheduled_id IN (SELECT id FROM scheduled_tasks WHERE conversation_id = ?1)").run(conversationId);
+      this.db.query("DELETE FROM scheduled_tasks WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM pins WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM pinned_messages WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM thread_titles WHERE conversation_id = ?1").run(conversationId);
@@ -2943,13 +2977,13 @@ export class BusDatabase {
 
   /**
    * Who wrote the latest message of `conversationId` not written by `notFrom` (a person's message answers it); the Hub's
-   * review>, stand-in>, remind>, published> and wakes> notices do not count (messages.ts UNANSWERED_NOTICES; Can #20889;
-   * i11: "write here to let them continue" answers the agent before the wakes> notice).
+   * review>, stand-in>, remind>, published>, scheduled> and wakes> notices do not count (messages.ts UNANSWERED_NOTICES;
+   * Can #20889; i11: "write here to let them continue" answers the agent before the wakes> notice).
    */
   lastAuthorBesides(conversationId: string, notFrom: string): string | undefined {
     return this.db
       .query<{ author: string }, [string, string]>(
-        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND COALESCE(system_source, '') NOT IN ('review', 'standin', 'remind', 'published', 'wakes') ORDER BY seq DESC LIMIT 1"
+        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND COALESCE(system_source, '') NOT IN ('review', 'standin', 'remind', 'published', 'scheduled', 'wakes') ORDER BY seq DESC LIMIT 1"
       )
       .get(conversationId, notFrom)?.author;
   }
@@ -2958,7 +2992,7 @@ export class BusDatabase {
   lastAgentAuthorBesides(conversationId: string, notFrom: string): string | undefined {
     return this.db
       .query<{ author: string }, [string, string]>(
-        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND from_kind = 'agent' AND COALESCE(system_source, '') NOT IN ('review', 'standin', 'remind', 'published', 'wakes') ORDER BY seq DESC LIMIT 1"
+        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND from_kind = 'agent' AND COALESCE(system_source, '') NOT IN ('review', 'standin', 'remind', 'published', 'scheduled', 'wakes') ORDER BY seq DESC LIMIT 1"
       )
       .get(conversationId, notFrom)?.author;
   }

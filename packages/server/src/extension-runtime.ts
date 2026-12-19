@@ -68,6 +68,12 @@ interface CommandAnswer {
   post: CommandPost;
 }
 
+/** A scheduled run's task as the extension made it (scheduled.ts): its annotation, and whom it wakes. */
+export interface ScheduledTaskPost {
+  ext: Record<string, ExtensionAnnotation>;
+  wake: string[];
+}
+
 export interface ActionAnswer {
   annotation: ExtensionAnnotation;
   /** `verify`: a bug's verifier, woken by its Fixed even in a bulk change (Can #34365). */
@@ -262,6 +268,23 @@ export class ExtensionRuntime {
       throw new HttpError(400, "approvals may be assigned only to people");
     }
     return { text: answer.post.text, ext: { [this.name]: answer.post.annotation }, wake: answer.post.wake ?? [] };
+  }
+
+  /**
+   * A scheduled run's task (scheduled.ts; Ümit #33323): a plain task for `assignee` by `owner`, the person who set it
+   * up, made as their /task makes one (not from a signed-in session: the Hub posts it at its time). Only the assignee
+   * is given to the extension, never the person's text, whose own leading @mentions would add assignees; the Hub posts
+   * the text as written.
+   */
+  async scheduledTask(owner: string, conversation: Conversation, assignee: string): Promise<ScheduledTaskPost> {
+    const answer = await this.call<CommandAnswer>("/commands/task", {
+      v: 1,
+      caller: { id: owner, kind: "person", verified: false },
+      conversation,
+      raw: `@${assignee} Scheduled run`,
+      taskType: "task",
+    });
+    return { ext: { [this.name]: answer.post.annotation }, wake: answer.post.wake ?? [] };
   }
 
   /**
