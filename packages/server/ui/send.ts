@@ -19,7 +19,6 @@ import {
   readOnlyHere,
   renderStaged,
   setReplyTo,
-  showDestination,
   showError,
   unstage,
   updateComposerState,
@@ -130,7 +129,6 @@ async function replyMoved(reply: Message, refused: string): Promise<void> {
     if (now.message.conversationId !== reply.conversationId) setReplyTo(undefined);
     else state.replyTo = now.message;
   }
-  showDestination();
   showError(`${refused} #${reply.seq} is now in ${destinationText(now.conversation, replyPath(now.conversation.id, now.message, now.where))}; your text is still here.`);
 }
 

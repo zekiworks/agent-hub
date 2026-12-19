@@ -1,6 +1,7 @@
-// Where a message goes, shown before Send (Ümit #35065: she answered in the wrong room and thread; Codex #35066): the
-// message box and a banner's reply box name the room, the thread and the sub-thread, as the banner names where the
-// answer came from; a reply goes only there (Codex #35131).
+// Where a message goes (Ümit #35065: she answered in the wrong room and thread; Codex #35066): the banner names the
+// room, the thread and the sub-thread the answer came from, and a reply goes only there (Codex #35131). Neither the
+// message box nor a banner's reply box shows a "To: room › thread" line (Ümit #35351, #35371); a refusal names the new
+// place in a warning that stays until the reply is sent (Codex #35379).
 import { afterAll, beforeAll, expect } from "bun:test";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
 import { connectAgent, post, startHub, type TestHub } from "../support/hub";
@@ -13,6 +14,7 @@ let last: number;
 let w4: number;
 let w4Last: number;
 let x5: number;
+let x5Ask: number;
 let dm: string;
 let agentDm: string;
 let agents: Array<{ id: string; connection: { close(): void } }> = [];
@@ -41,8 +43,10 @@ beforeAll(async () => {
   x5 = (await post(hub, "/api/messages", "maya", { from: "maya", conversationId: room, text: "The x5 plan." })).message.seq;
   await post(hub, `/api/messages/${x5}/title`, "maya", { from: "maya", title: "x5" });
   const x5Agreed = await post(hub, "/api/messages", "carol", { from: "carol", replyToSeq: x5, text: "Fine by me." });
-  await post(hub, "/api/messages", "maya", { from: "maya", replyToSeq: x5Agreed.message.seq, text: "Which GPU for x5?" });
-  // Two agents' DM, which carol may read: what she writes there goes to the group DM of the three (messages.ts).
+  x5Ask = (await post(hub, "/api/messages", "maya", { from: "maya", replyToSeq: x5Agreed.message.seq, text: "Which GPU for x5?" })).message.seq;
+  // carol's habit: "gpu room" lines go to the room itself, so one into a thread of #bench asks first (Ümit #35075).
+  for (const n of ["one", "two"]) await post(hub, "/api/messages", "carol", { from: "carol", conversationId: room, text: `gpu room\n${n}` });
+  // Two agents' DM, which carol may read but not write in: there the Hub would start a group DM of the three (messages.ts).
   const [alpha, beta] = [await connectAgent(hub, "alpha"), await connectAgent(hub, "beta")];
   agents = [alpha, beta];
   agentDm = (await alpha.connection.write({ to: `@${beta.id}` }, "Status of the run?", { wake: [] })).conversation.id;
@@ -53,50 +57,44 @@ afterAll(async () => {
   await hub.stop();
 });
 
-browserTest("in a sub-thread on a phone, the message box names its room, thread and sub-thread beside Send", async () => {
+browserTest("in a sub-thread on a phone, the message box shows no To: line, only 📎, 🎤 and Send", async () => {
   const { page, context, errors } = await openSite(hub, { human: "carol", phone: true, hash: `#/c/${room}/t/${side}` });
   try {
     await page.evaluate(() => localStorage.setItem("agent-bus.threads", "1"));
     await page.reload();
     await page.getByText("Opus or Qwen?", { exact: true }).first().waitFor({ timeout: 10_000 });
-    await page.waitForFunction(() => document.querySelector("#composer-dest")?.textContent?.includes("big models"), null, { timeout: 5_000 }).catch(() => {});
-    // One line between 📎 and 🎤, Send still on the 390 px screen.
+    // Ümit #35351: the "To: room › thread" line under the text went; the thread's crumb above still says where she is.
     const shown = await page.evaluate(() => {
-      const box = (id: string) => document.getElementById(id)?.getBoundingClientRect();
-      const dest = box("composer-dest");
-      const voice = box("voice-btn");
-      const send = box("send-btn");
-      return {
-        text: document.getElementById("composer-dest")?.textContent ?? null,
-        oneLine: !!dest && dest.height < 24,
-        beforeVoice: !!dest && !!voice && dest.right <= voice.left,
-        sendOnScreen: !!send && send.right <= window.innerWidth,
-      };
+      const tools = document.querySelector(".composer-tools");
+      const send = document.getElementById("send-btn")?.getBoundingClientRect();
+      return { to: !!tools?.textContent?.includes("To:"), dest: !!document.querySelector("#composer-dest, .send-dest"), sendOnScreen: !!send && send.right <= window.innerWidth };
     });
-    expect(shown).toEqual({ text: "To: decision models_new › v3 › big models", oneLine: true, beforeVoice: true, sendOnScreen: true });
+    expect(shown).toEqual({ to: false, dest: false, sendOnScreen: true });
     expect(errors).toEqual([]);
   } finally {
     await context.close();
   }
 }, 30_000);
 
-browserTest("an answer's banner and its reply box name the room, thread and sub-thread it is in", async () => {
+browserTest("an answer's banner names the room, thread and sub-thread it is in; its reply box shows no To: line", async () => {
   const { page, context, errors } = await openSite(hub, { human: "carol", width: 1280, height: 800, hash: `#/c/${dm}` });
   try {
     await page.getByText("Hello.", { exact: true }).first().waitFor({ timeout: 10_000 });
     // Its live socket is up once the page settles: a message posted before would come with no banner.
     await page.waitForLoadState("networkidle");
-    const asked = await post(hub, "/api/messages", "maya", { from: "maya", replyToSeq: last, text: "@carol which one?" });
+    await post(hub, "/api/messages", "maya", { from: "maya", replyToSeq: last, text: "@carol which one?" });
     const banner = page.locator(".answer-toast").filter({ hasText: "which one?" });
     await banner.waitFor({ timeout: 10_000 });
     await banner.getByTitle(/^Reply to @maya here/).click();
     await banner.locator(".answer-toast-input").waitFor({ timeout: 5_000 });
     expect({
       where: await banner.locator(".answer-toast-where").textContent(),
-      dest: await banner.evaluate((el) => el.querySelector(".answer-toast-dest")?.textContent ?? null),
+      dest: await banner.locator(".answer-toast-dest").count(),
+      to: (await banner.textContent())?.includes("To:"),
     }).toEqual({
       where: "↩ @maya in decision models_new › v3 › big models",
-      dest: `To: decision models_new › v3 › big models · re #${asked.message.seq} @maya`,
+      dest: 0,
+      to: false,
     });
     expect(errors).toEqual([]);
   } finally {
@@ -104,48 +102,125 @@ browserTest("an answer's banner and its reply box name the room, thread and sub-
   }
 }, 30_000);
 
-browserTest("a banner reply to a message whose thread moved meanwhile is not sent; its box names where it is now and sends there next", async () => {
+browserTest("a banner reply to a message whose thread moved meanwhile is not sent; Send stays locked until the new place is known, a warning names it through Cancel at the wrong-room question, and Send posts it there once", async () => {
   const { page, context, errors } = await openSite(hub, { human: "carol", width: 1280, height: 800, hash: `#/c/${dm}` });
   try {
     await page.getByText("Hello.", { exact: true }).first().waitFor({ timeout: 10_000 });
     // Its live socket is up once the page settles: a message posted before would come with no banner.
     await page.waitForLoadState("networkidle");
-    const asked = await post(hub, "/api/messages", "maya", { from: "maya", replyToSeq: w4Last, text: "@carol ship w4?" });
+    const asked = (await post(hub, "/api/messages", "maya", { from: "maya", replyToSeq: w4Last, text: "@carol ship w4?" })).message.seq;
+    // The wrong-room question (Ümit #35075) answered OK, Cancel, OK; and what the page posts.
+    const answers = [true, false, true];
+    const questions: string[] = [];
+    page.on("dialog", (dialog) => {
+      questions.push(dialog.message());
+      void (answers.shift() ? dialog.accept() : dialog.dismiss());
+    });
+    const posts: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && new URL(r.url()).pathname === "/api/messages") posts.push(r.postData() ?? "");
+    });
+    // Where the message is now, held until released (Codex #35379: Send unlocked before the Hub said where).
+    const { promise: fetched, resolve: fetching } = Promise.withResolvers<void>();
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    await context.route((url) => url.pathname === `/api/messages/${asked}`, async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      fetching();
+      await released;
+      await route.continue();
+    });
     const banner = page.locator(".answer-toast").filter({ hasText: "ship w4?" });
     await banner.waitFor({ timeout: 10_000 });
     await banner.getByTitle(/^Reply to @maya here/).click();
     const input = banner.locator(".answer-toast-input");
-    await input.fill("Yes, ship it.");
-    const dest = () => banner.evaluate((el) => el.querySelector(".answer-toast-dest")?.textContent ?? null);
-    expect(await dest()).toBe(`To: decision models_new › w4 · re #${asked.message.seq} @maya`);
-    // The thread goes to #bench while she writes: Enter sends nothing, her text stays, the box names #bench.
+    await input.fill("gpu room\nYes, ship it.");
+    expect(await banner.locator(".answer-toast-dest").count()).toBe(0);
+    // Every text its note shows, in order.
+    await banner.locator(".answer-toast-note:not(.answer-toast-moved)").evaluate((note) => {
+      const seen: string[] = ((window as unknown as { noteSeen: string[] }).noteSeen = []);
+      new MutationObserver(() => {
+        if (note.textContent) seen.push(note.textContent);
+      }).observe(note, { childList: true, characterData: true, subtree: true });
+    });
+    const noteSeen = () => page.evaluate(() => (window as unknown as { noteSeen: string[] }).noteSeen);
+    // The thread goes to #bench while she writes: Enter sends nothing, and until the Hub says where it is, the box
+    // stays locked and says nothing more.
     await post(hub, `/api/messages/${w4}/move-thread`, "maya", { from: "maya", toConversationId: bench });
     await input.press("Enter");
-    const note = banner.locator(".answer-toast-note").filter({ hasText: "Not sent" });
-    await note.waitFor({ timeout: 5_000 });
-    await page.waitForFunction(() => document.querySelector(".answer-toast-dest")?.textContent?.startsWith("To: Bench upgrades"), null, { timeout: 5_000 }).catch(() => {});
-    expect({ note: await note.textContent(), text: await input.inputValue(), dest: await dest() }).toEqual({
-      note: `Not sent: #${asked.message.seq} moved to another conversation since you began this reply. Nothing was sent. Your text is still here.`,
-      text: "Yes, ship it.",
-      dest: `To: Bench upgrades › w4 · re #${asked.message.seq} @maya`,
+    await fetched;
+    await page.waitForTimeout(300);
+    expect({
+      send: await banner.locator(".answer-toast-send").isDisabled(),
+      readOnly: await input.evaluate((box: HTMLTextAreaElement) => box.readOnly),
+      notes: await noteSeen(),
+    }).toEqual({ send: true, readOnly: true, notes: ["Sending…"] });
+    release();
+    const moved = banner.locator(".answer-toast-moved");
+    const warning = `#${asked} moved to Bench upgrades › w4 while you were writing; Send posts your reply there.`;
+    await moved.filter({ hasText: "Bench upgrades" }).waitFor({ timeout: 5_000 });
+    expect({ moved: await moved.textContent(), notes: await noteSeen(), text: await input.inputValue(), dest: await banner.locator(".answer-toast-dest").count() }).toEqual({
+      moved: warning,
+      notes: ["Sending…", `Not sent: #${asked} moved to another conversation since you began this reply. Nothing was sent. Your text is still here.`],
+      text: "gpu room\nYes, ship it.",
+      dest: 0,
     });
-    // Send again: it goes there, and the banner says where the Hub put it.
+    // Send again; Cancel at the question: nothing goes, and the warning still names #bench.
+    await input.press("Enter");
+    for (let i = 0; i < 100 && questions.length < 2; i++) await page.waitForTimeout(50);
+    // A moment for anything Cancel might still have sent.
+    await page.waitForTimeout(300);
+    expect(questions).toHaveLength(2);
+    expect({ moved: await moved.textContent(), visible: await moved.isVisible(), posts: posts.length }).toEqual({ moved: warning, visible: true, posts: 1 });
+    // Once more, OK: it goes there, once, and the banner says where the Hub put it.
     await input.press("Enter");
     const sent = page.locator(".answer-toast-note").filter({ hasText: "Sent to" });
     await sent.waitFor({ timeout: 5_000 });
     expect(await sent.textContent()).toBe("Sent to Bench upgrades › w4 ✓");
+    const there = (await (await fetch(`${hub.url}/api/conversations/${bench}/threads/${w4}/messages`, { headers: hub.as("carol") })).json()) as { messages: Array<{ text: string }> };
+    expect({ posts: posts.length, there: there.messages.filter((m) => m.text === "gpu room\nYes, ship it.").length }).toEqual({ posts: 2, there: 1 });
     expect(errors).toEqual([]);
   } finally {
     await context.close();
   }
 }, 30_000);
 
-browserTest("in a DM between others the message box names the group DM her message starts, not the DM", async () => {
+browserTest("holding 🎤 in two agents' DM she only reads records and posts nothing, as Send sends nothing there", async () => {
   const { page, context, errors } = await openSite(hub, { human: "carol", width: 1280, height: 800, hash: `#/c/${agentDm}` });
   try {
+    // A microphone with a steady tone, so a hold would record sound.
+    await context.addInitScript(() => {
+      const mic = async () => {
+        const ac = new AudioContext();
+        await ac.resume().catch(() => {});
+        const dest = ac.createMediaStreamDestination();
+        const osc = ac.createOscillator();
+        const level = ac.createGain();
+        level.gain.value = 0.5;
+        osc.connect(level).connect(dest);
+        osc.start();
+        return dest.stream;
+      };
+      if (!navigator.mediaDevices) Object.defineProperty(navigator, "mediaDevices", { value: {}, configurable: true });
+      (navigator.mediaDevices as { getUserMedia: unknown }).getUserMedia = mic;
+    });
+    await context.route((url) => /^\/api\/files\/[^/]+\/transcript$/.test(url.pathname), (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ text: "the run is fine" }) }),
+    );
+    const posts: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && ["/api/messages", "/api/files"].includes(new URL(r.url()).pathname)) posts.push(new URL(r.url()).pathname);
+    });
+    await page.reload();
     await page.getByText("Status of the run?", { exact: true }).first().waitFor({ timeout: 10_000 });
-    await page.waitForFunction(() => document.getElementById("composer-dest")?.textContent?.startsWith("To: new group DM"), null, { timeout: 5_000 }).catch(() => {});
-    expect(await page.evaluate(() => document.getElementById("composer-dest")?.textContent ?? null)).toMatch(/^To: new group DM with (alpha, beta|beta, alpha)$/);
+    // The bar above the box says she only reads here (#35351: no To: line names the group DM a message would start).
+    expect(await page.locator("#nobody-bar").textContent()).toBe("You can read this because you have the universal_reader role. Only its members write here.");
+    const box = (await page.getByTitle(/^Voice message/).boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(1_500);
+    await page.mouse.up();
+    await page.waitForTimeout(2_000);
+    expect({ posts, recording: await page.locator("#voice-rec").isVisible() }).toEqual({ posts: [], recording: false });
     expect(errors).toEqual([]);
   } finally {
     await context.close();
@@ -153,26 +228,23 @@ browserTest("in a DM between others the message box names the group DM her messa
 }, 30_000);
 
 // dora, with threads off (the phone test above turned them on for carol): the thread's messages are in the room.
-browserTest("a reply from the message box whose message moved to another room meanwhile is not sent; the text stays and the box says where it went", async () => {
+browserTest("a reply from the message box whose message moved to another room meanwhile is not sent; the text stays and the error says where it went", async () => {
   const { page, context, errors } = await openSite(hub, { human: "dora", width: 1280, height: 800, hash: `#/c/${room}` });
   try {
     const message = page.locator("li").filter({ hasText: "Which GPU for x5?" }).first();
     await message.waitFor({ timeout: 10_000 });
     await message.hover();
     await message.getByTitle(/^Reply to (this|the whole) message/).click();
-    const dest = () => page.evaluate(() => document.getElementById("composer-dest")?.textContent ?? null);
-    const asked = (await dest()) ?? "";
-    expect(asked).toMatch(/^To: decision models_new › x5 · re #\d+ @maya$/);
-    const seq = asked.match(/#(\d+)/)?.[1];
+    const seq = x5Ask;
     await page.locator("#composer-input").fill("The A100.");
     await post(hub, `/api/messages/${x5}/move-thread`, "maya", { from: "maya", toConversationId: bench });
     await page.locator("#composer-input").press("Enter");
     const error = page.locator("#composer-error");
     await page.waitForFunction(() => document.getElementById("composer-error")?.textContent?.includes("is now in"), null, { timeout: 5_000 }).catch(() => {});
-    expect({ error: await error.textContent(), text: await page.locator("#composer-input").inputValue(), dest: await dest() }).toEqual({
+    expect({ error: await error.textContent(), text: await page.locator("#composer-input").inputValue(), to: (await page.locator(".composer").textContent())?.includes("To:") }).toEqual({
       error: `#${seq} moved to another conversation since you began this reply. Nothing was sent. #${seq} is now in Bench upgrades › x5; your text is still here.`,
       text: "The A100.",
-      dest: "To: decision models_new",
+      to: false,
     });
     expect(errors).toEqual([]);
   } finally {

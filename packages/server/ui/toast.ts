@@ -353,33 +353,32 @@ function holdsReply(toast: HTMLElement): boolean {
 }
 
 /**
- * The reply box inside a banner: Enter sends it as a reply to `message`, Shift+Enter is a new line, Esc closes it. A
- * line above it says where the reply goes, as the message box does (Ümit #35065); the reply goes only there (Codex
- * #35131): `message` moved since, the Hub refuses it, the line names where it is now, and Send again posts it there.
+ * The reply box inside a banner: Enter sends it as a reply to `message`, Shift+Enter is a new line, Esc closes it. The
+ * reply goes only where the banner says the message is (Codex #35131); no "To:" line shows it (Ümit #35351, #35371):
+ * `message` moved since, the Hub refuses it, a warning above the box names where it is now until the reply is sent, and
+ * Send again posts it there.
  */
 function replyIn(toast: HTMLElement, message: Message, conversation: Conversation, at: DeliveryWhere | undefined): void {
   const existing = toast.querySelector<HTMLTextAreaElement>(".answer-toast-input");
   if (existing) return existing.focus();
   const form = h("form", "answer-toast-form");
-  const dest = h("div", "answer-toast-dest send-dest");
   const input = h("textarea", "answer-toast-input");
   input.rows = 2;
   // Where the reply goes: the message as the banner had it, or as the Hub has it after a refusal.
   let target = { message, conversation, at };
-  const drawDest = () => {
-    const path = destinationText(target.conversation, replyPath(target.conversation.id, target.message, target.at));
-    dest.textContent = `To: ${path} · re #${message.seq} @${message.from}`;
-    dest.title = `Your reply goes to ${path}, answering #${message.seq} @${message.from}`;
-    input.setAttribute("aria-label", `Reply to @${message.from} in ${path}`);
-  };
-  drawDest();
+  input.setAttribute("aria-label", `Reply to @${message.from} in ${destinationText(conversation, replyPath(conversation.id, message, at))}`);
   const send = h("button", "answer-toast-send");
   send.type = "submit";
   setIcon(send, "send");
   send.setAttribute("aria-label", "Send the reply");
   const note = h("div", "answer-toast-note");
   note.setAttribute("role", "status");
-  form.append(dest, dictated(input), send, note);
+  // Where the reply goes now that the message moved: kept apart from the note's passing "Sending…" and refusals, so
+  // the only place naming where Send posts stays until it is sent (Codex #35379: Cancel blanked it, the banner named
+  // the old room).
+  const moved = h("div", "answer-toast-note answer-toast-moved");
+  moved.setAttribute("role", "alert");
+  form.append(moved, dictated(input), send, note);
   toast.append(form);
   place(savedPosition());
   input.focus();
@@ -414,17 +413,21 @@ function replyIn(toast: HTMLElement, message: Message, conversation: Conversatio
       form.replaceChildren(h("div", "answer-toast-note", `Sent to ${destinationText(res.conversation, whereThreads(res.where))} ✓`));
       setTimeout(() => toast.remove(), PULSE_MS);
     } catch (err) {
+      // A refusal for the move keeps the box locked until the Hub says where the message is now (Codex #35379: Send
+      // could go to the old place meanwhile), then says it once.
+      const now = err instanceof ApiError && err.status === 409 ? await refetchMessage(message.seq).catch(() => undefined) : undefined;
+      const is = now && replyExpected(now.conversation.id, now.message, now.where);
+      // Another 409 (someone in the DM left the bus) moved nothing: its own reason is the whole note.
+      if (now && is && (is.expectedConversationId !== expected.expectedConversationId || is.expectedThreadRoot !== expected.expectedThreadRoot)) {
+        target = { message: now.message, conversation: now.conversation, at: now.where };
+        const path = destinationText(target.conversation, replyPath(target.conversation.id, target.message, target.at));
+        input.setAttribute("aria-label", `Reply to @${message.from} in ${path}`);
+        moved.textContent = `#${message.seq} moved to ${path} while you were writing; Send posts your reply there.`;
+      }
       note.textContent = `Not sent: ${errorText(err)} Your text is still here.`;
       input.readOnly = false;
       send.disabled = false;
       sending = false;
-      if (err instanceof ApiError && err.status === 409) {
-        const now = await refetchMessage(message.seq).catch(() => undefined);
-        if (now) {
-          target = { message: now.message, conversation: now.conversation, at: now.where };
-          drawDest();
-        }
-      }
     }
   };
   form.addEventListener("submit", (event) => {
