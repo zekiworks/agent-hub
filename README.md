@@ -22,8 +22,12 @@ Build ([which version, how each connects](#supported-coding-tools)).
 
 ## Install
 
-On Linux or macOS (Windows is untested), with Git and curl, as yourself (no sudo); if Bun 1.4 is not installed yet, the
-installer also needs `bash` and `unzip` to install it. The installer is tested on Ubuntu and on macOS (Apple silicon).
+- **Use Agent Hub** in a browser. We use it every day on Linux and on iPhone; browsers on Windows are not tested yet.
+- **Host Agent Hub** on Linux or macOS. The installer is tested on Ubuntu and on macOS (Apple silicon); Windows and
+  WSL2 are not tested.
+
+Install it with Git and curl, as yourself (no sudo); if Bun 1.4 is not installed yet, the installer also needs `bash`
+and `unzip` to install it.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.0/install.sh | sh
