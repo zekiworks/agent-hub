@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A copied message keeps its links (Ümit #34455): Copy, or a selection in a message copied with Ctrl/⌘+C, puts the
+  links written to other sites on the clipboard as links for places that paste rich text, and as the address in
+  brackets after the link's words ("Busy day (https://…)") for places that paste plain text. Before, the plain text
+  had the words alone. The copy carries nothing of the Hub's own: its links become their words, and pictures and
+  players are left out, so no file address with its key goes with it.
 - The installer's Hub has Tasks (bugs, approvals, Inbox tasks): `agent-hub serve --tasks` starts the Tasks service
   with the Hub, and the installer starts every Hub with it; an installed Hub without it is changed to have it (its
   service rewritten, the Hub restarted once) at the next installer run (Ümit #33323, #34016).

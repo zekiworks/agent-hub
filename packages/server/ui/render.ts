@@ -1103,16 +1103,88 @@ function copyButton(message: Message): HTMLButtonElement {
     const folded = shown.classList.contains("msg-text") && message.text && shown.querySelector(".msg-text-toggle");
     const clean = folded ? renderText(message.text, message.files, message.seq, false) : (shown.cloneNode(true) as HTMLElement);
     for (const button of clean.querySelectorAll("button")) button.remove();
-    // `innerText` preserves rendered paragraph/list/code line breaks only while connected; keep the clone off-screen.
-    clean.setAttribute("aria-hidden", "true");
-    Object.assign(clean.style, { position: "fixed", left: "-10000px", top: "0", width: `${shown.clientWidth}px`, pointerEvents: "none" });
-    document.body.append(clean);
-    try {
-      return clean.innerText.trim() || message.text;
-    } finally {
-      clean.remove();
-    }
+    const copied = withLinks(clean, shown.clientWidth);
+    return { ...copied, text: copied.text || message.text };
   }, "Copy");
+}
+
+/**
+ * What a copy of `shown` (a message's text, or part of it, not in the page) puts on the clipboard (Ümit #34455): its
+ * rich text and its text as shown. Both only from what was written: formatting, and links written in the message to
+ * other sites, which keep their address; the Hub's own links (#123, a room, a file) become their words, and pictures,
+ * players, buttons and every other attribute go, so no file key or signed address leaves with it (Codex #34466). In
+ * the plain text each such link whose words are not its address is followed by it in brackets ("Busy day
+ * (https://…)"), so a place that pastes plain text keeps where it pointed.
+ */
+function withLinks(shown: HTMLElement, width: number): { text: string; html: string } {
+  for (const node of [...shown.querySelectorAll("*")].reverse()) {
+    if (DROPPED.has(node.tagName)) node.remove();
+    else if (node.tagName === "A" && !outsideLink(node)) node.replaceWith(...node.childNodes);
+    else if (!KEPT.has(node.tagName)) node.replaceWith(...node.childNodes);
+    else for (const name of node.getAttributeNames()) if (!(name === "href" && node.tagName === "A") && name !== "colspan" && name !== "rowspan") node.removeAttribute(name);
+  }
+  const html = shown.innerHTML;
+  for (const link of shown.querySelectorAll<HTMLAnchorElement>("a[href]")) if (namesOtherThanItsAddress(link)) link.append(` (${link.href})`);
+  // `innerText` keeps rendered paragraph/list/code line breaks only while connected: off-screen for that moment.
+  shown.setAttribute("aria-hidden", "true");
+  Object.assign(shown.style, { position: "fixed", left: "-10000px", top: "0", width: `${width}px`, pointerEvents: "none" });
+  document.body.append(shown);
+  try {
+    return { text: shown.innerText.trim(), html };
+  } finally {
+    shown.remove();
+  }
+}
+
+/** What a copied message keeps of its markup: its formatting, lists, quotes, code and tables (and outside links). */
+const KEPT = new Set(["A", "DIV", "SPAN", "P", "BR", "HR", "UL", "OL", "LI", "STRONG", "B", "EM", "I", "DEL", "S", "CODE", "PRE", "BLOCKQUOTE", "H1", "H2", "H3", "H4", "H5", "H6", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD"]);
+/** What it leaves out, with what is in it: controls, pictures and players (their addresses carry the viewer's key). */
+const DROPPED = new Set(["BUTTON", "IMG", "PICTURE", "VIDEO", "AUDIO", "SOURCE", "TRACK", "IFRAME", "OBJECT", "EMBED", "CANVAS", "svg", "SVG", "SCRIPT", "STYLE", "INPUT", "TEXTAREA", "SELECT"]);
+
+/** A link written in a message to another site (Markdown's [words](address) or a written address): http(s) or mail. */
+function outsideLink(node: Element): node is HTMLAnchorElement {
+  if (!(node instanceof HTMLAnchorElement) || !node.classList.contains("md-link")) return false;
+  return node.protocol === "mailto:" || (/^https?:$/.test(node.protocol) && node.origin !== location.origin);
+}
+
+/** A link whose words are not its address as written ("https://a.b" for "https://a.b/", "a@b" for mailto:a@b). */
+function namesOtherThanItsAddress(link: HTMLAnchorElement): boolean {
+  const words = (link.textContent ?? "").trim();
+  if (!words) return false;
+  const bare = (s: string): string => s.replace(/^mailto:/, "").replace(/\/$/, "");
+  return ![link.href, link.getAttribute("href") ?? ""].some((address) => bare(address) === bare(words));
+}
+
+/**
+ * Text selected in a message and copied with Ctrl/⌘+C keeps its outside links' addresses in plain text too (Ümit
+ * #34455): the browser's own copy keeps them only in its rich text. Only a selection within one message's text that
+ * holds such a link (or is the whole of one's words), or a picture or player, is copied this way; anything else is left
+ * to the browser.
+ */
+export function keepLinksWhenCopied(root: HTMLElement): void {
+  root.addEventListener("copy", (event) => {
+    const selection = getSelection();
+    if (event.defaultPrevented || !event.clipboardData || !selection || selection.isCollapsed || selection.rangeCount === 0) return;
+    const textOf = (node: Node | null): Element | null | undefined =>
+      (node instanceof Element ? node : node?.parentElement)?.closest(".msg-text, .msg-forwarded-text");
+    const text = textOf(selection.anchorNode);
+    if (!text || textOf(selection.focusNode) !== text || text.closest("[contenteditable], textarea, input")) return;
+    const part = document.createElement("div");
+    for (let i = 0; i < selection.rangeCount; i++) {
+      const range = selection.getRangeAt(i);
+      // A link's words selected whole, and nothing more, are copied as that link.
+      const link = (range.commonAncestorContainer instanceof Element ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement)?.closest("a");
+      const whole = link && range.toString().trim() === (link.textContent ?? "").trim();
+      part.append(whole ? link.cloneNode(true) : range.cloneContents());
+    }
+    // Also any with a picture or player in it, whose address carries the viewer's file key (Codex #34480).
+    const media = part.querySelector("img, picture, video, audio, source, iframe, object, embed");
+    if (!media && ![...part.querySelectorAll("a[href]")].some((a) => outsideLink(a) && namesOtherThanItsAddress(a))) return;
+    const copied = withLinks(part, text.clientWidth);
+    event.clipboardData.setData("text/plain", copied.text);
+    event.clipboardData.setData("text/html", copied.html);
+    event.preventDefault();
+  });
 }
 
 /** The quiet `#10228` in a message header copies itself when clicked (Can #15864). */
@@ -1172,6 +1244,16 @@ function announce(text: string): void {
   setTimeout(() => (announcer ? (announcer.textContent = text) : undefined), 30);
 }
 
+/** Copies `text` with its rich text `html` (links, tables), else `text` alone (copyText). Whether it worked. */
+async function copyRich(text: string, html: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": new Blob([text], { type: "text/plain" }), "text/html": new Blob([html], { type: "text/html" }) })]);
+    return true;
+  } catch {
+    return copyText(text);
+  }
+}
+
 /** Copies `value`: the Clipboard API, else a selected hidden text box (plain http, older browsers). Whether it worked. */
 export async function copyText(value: string): Promise<boolean> {
   try {
@@ -1220,8 +1302,11 @@ function manualCopy(near: Element | null, value: string): void {
   field.select();
 }
 
-/** A message action that copies `text()`: visibly says ✓ Copied only when it was (#10401, Ümit #15385). */
-function copier(name: IconName, title: string, text: () => string, visibleLabel?: string): HTMLButtonElement {
+/**
+ * A message action that copies `text()` (with its rich text, when given): visibly says ✓ Copied only when it was
+ * (#10401, Ümit #15385).
+ */
+function copier(name: IconName, title: string, text: () => string | { text: string; html: string }, visibleLabel?: string): HTMLButtonElement {
   const button = h("button", "msg-action-btn msg-copy-btn");
   const copyLabel = visibleLabel ? h("span", "msg-copy-label", visibleLabel) : undefined;
   setIcon(button, name);
@@ -1230,8 +1315,9 @@ function copier(name: IconName, title: string, text: () => string, visibleLabel?
   button.title = title;
   button.setAttribute("aria-label", title);
   button.addEventListener("click", async () => {
-    const value = text();
-    const copied = await copyText(value);
+    const given = text();
+    const value = typeof given === "string" ? given : given.text;
+    const copied = await (typeof given === "string" ? copyText(value) : copyRich(given.text, given.html));
     const short = value.length > 40 ? `${value.slice(0, 39)}…` : value;
     // A name beside an overflow action (Ümit #14570) and Copy's visible phone label stay through the ✓.
     const extraLabel = button.querySelector(".msg-extra-label");

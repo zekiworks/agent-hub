@@ -20,7 +20,7 @@ import { loadAgentRequests } from "./machines";
 import { closeMention, refreshMention } from "./mentions";
 import { setDetails, setPhoneList, wasOnPhoneList } from "./phones";
 import { askProfile } from "./profile";
-import { applyReceipt, pulseUnread, renderAll, renderMessages, showEmpty, updateSeenLine } from "./render";
+import { applyReceipt, keepLinksWhenCopied, pulseUnread, renderAll, renderMessages, showEmpty, updateSeenLine } from "./render";
 import { navigate, parseHash, parseThread, takeLatestEntry, threadHash, viewHash } from "./routing";
 import { pushAddress, replaceAddress } from "./nav";
 import { threadsOf, threadsOn } from "./threads";
@@ -50,6 +50,9 @@ import { clearAnswersFor } from "./toast";
 import { loadReadMarkers, markRead, readMarksChanged, readSince, refreshUnread } from "./unread";
 
 // Esc outside a text field steps out of the message I am in (Ümit #11622).
+// Messages copied by selecting them (the conversation, Bookmarks, History…) keep their links' addresses (Ümit #34455).
+keepLinksWhenCopied(document.body);
+
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || state.selectedSeq === undefined) return;
   if ((event.target as Element | null)?.closest("input, textarea, select, dialog")) return;
