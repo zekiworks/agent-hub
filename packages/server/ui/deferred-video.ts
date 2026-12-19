@@ -22,7 +22,8 @@ export function deferredVideo(name: string, url: string, playerClass: string): [
   setIcon(play, "play");
   play.title = "Play video";
   play.setAttribute("aria-label", `Play video: ${name}`);
-  videoStill(url, play, (still) => {
+  // The still is read through `still`: the Hub hands it the file a part at a time (Can #26475).
+  videoStill(`${url}${url.includes("?") ? "&" : "?"}still`, play, (still) => {
     play.classList.add("video-play-still");
     play.prepend(stillImage(still, "video-still"));
   });
@@ -53,6 +54,8 @@ export function deferredVideo(name: string, url: string, playerClass: string): [
 // and draws the frame on a canvas. Frames that are blank (black, white, one colour, as many videos start) are passed
 // over for a later one. A video the browser cannot read, or whose frames are all blank, keeps the ▷ alone.
 // What that costs is bounded (Codex #34585): a few readers at once, each dropping its video as soon as it has its still;
+// an attached or published video comes from the Hub at most 1 MiB a request (`?still`, files.ts; Can #26475: the player
+// asks for the rest of the file each time, and from the Hub's disk it had up to all of it before its frame was drawn);
 // a linked video comes through the Hub, at most 4 MiB a request (link-preview.ts), and only while the Hub keeps the
 // link's preview: when it answers 404, the link is asked of it again once and the still tried again (Codex #34691).
 

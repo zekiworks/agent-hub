@@ -398,10 +398,12 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     // File links on the website carry a key instead of the session header (an <img> cannot send one).
     const fileMatch = /^\/api\/files\/([^/]+)$/.exec(pathname);
     const fileKey = url.searchParams.get("k");
+    // A video's still reader (Can #34459) gets the file a part at a time (Can #26475).
+    const stillRead = url.searchParams.has("still") ? { range: req.headers.get("range") } : undefined;
     const keyHuman = method === "GET" && fileMatch?.[1] && fileKey ? auth.humanOfFileKey(fileKey) : undefined;
     if (keyHuman !== undefined) {
       const universal = auth.hasRole(keyHuman, "universal_reader");
-      return getFile(ctx, decodeURIComponent(fileMatch![1]!), { id: keyHuman, kind: "human", ...(universal ? { universal } : {}) });
+      return getFile(ctx, decodeURIComponent(fileMatch![1]!), { id: keyHuman, kind: "human", ...(universal ? { universal } : {}) }, stillRead);
     }
     // A link preview's picture (Can #33015), in an <img> too, and a linked video in a <video> (Can #34459): the same key.
     if (method === "GET" && pathname === "/api/link-preview/image" && fileKey && auth.humanOfFileKey(fileKey) !== undefined) {
@@ -696,7 +698,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     const handoffMatch = /^\/api\/messages\/(\d+)\/handoff$/.exec(pathname);
     if (method === "POST" && handoffMatch?.[1]) return json(await handOffMessage(ctx, req, Number(handoffMatch[1])));
     if (method === "POST" && pathname === "/api/files") return json(await postFile(ctx, req, url));
-    if (method === "GET" && fileMatch?.[1]) return getFile(ctx, decodeURIComponent(fileMatch[1]), viewer);
+    if (method === "GET" && fileMatch?.[1]) return getFile(ctx, decodeURIComponent(fileMatch[1]), viewer, stillRead);
     const transcriptMatch = /^\/api\/files\/([^/]+)\/transcript$/.exec(pathname);
     if (method === "POST" && transcriptMatch?.[1]) return json(await transcribeFile(ctx, decodeURIComponent(transcriptMatch[1]), options.sttUrl, viewer));
     if (method === "POST" && pathname === "/api/transcribe") {

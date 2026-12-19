@@ -11,9 +11,10 @@
   message's links to video files show a frame of the video with ▷ over it, one that is not blank (a black or white
   start is passed over), instead of a bare ▷. A message linking to several videos shows a still card for each (up to
   eight) after its page's card (Codex #34585). To make the still, the browser reads some of the video before Play: its
-  start and a few frames, once it is on screen, not the whole video. A linked video is read through the Hub, so the
-  linked site still sees the Hub, not the reader, and the Hub bounds what it relays: at most 4 MB a request, four
-  videos at once, each request for at most 30 seconds. A video the browser cannot read keeps the bare ▷.
+  start and a few frames, once it is on screen, not the whole video. A video under a message or in Files comes from
+  the Hub at most 1 MB a request (Can #26475). A linked video is read through the Hub, so the linked site still sees
+  the Hub, not the reader, and the Hub bounds what it relays: at most 4 MB a request, four videos at once, each request
+  for at most 30 seconds. A video the browser cannot read keeps the bare ▷.
 - A phone in one step (Ümit #33323): `agent-hub phone NAME`, on the Hub's machine, finds the Hub's HTTPS address, or
   sets one up with Tailscale Serve where Tailscale is installed (and, for the installer's Hub, gives the Hub that
   address and restarts it), then prints a QR code of a one-time setup link for NAME. It says what it will run and asks

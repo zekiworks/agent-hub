@@ -15,6 +15,8 @@ import { post, startHub, type TestHub } from "../support/hub";
 const VIDEO = path.resolve(import.meta.dir, "../fixtures/black-then-colour.webm");
 /** The most one relay of a linked video carries (VIDEO_PART in link-preview.ts). */
 const PART = 4 * 1024 * 1024;
+/** The most one answer of the Hub to an attached video's still reader carries (STILL_PART in files.ts). */
+const STILL_PART = 1024 * 1024;
 /** A long talk: the fixture made 64 MiB longer, by an EBML Void element (which players skip) at its end. */
 const LONG_PAD = 64 * 1024 * 1024;
 const LONG = "/clips/long%20talk.webm";
@@ -189,18 +191,20 @@ browserTest("a message's link to a video gets a card with a still of it, through
 }, 40_000);
 
 browserTest("a large video costs a few MB before ▷, not the whole file, as an attachment and as a link", async () => {
-  const { page, context, errors } = await openSite(hub, { hash: `#/c/${talks}`, width: 1280 });
-  // What the browser receives of the attachment, counted by the browser itself (the Hub serves it).
+  // Opened on another room, so devtools listens before the talks room (and its still reader) is shown (Codex #34854).
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${room}`, width: 1280 });
+  // What the Hub answers the browser of the attachment (Can #26475): the parts it sends, from their Content-Range, so
+  // the bound is the Hub's own, not a race with how soon the browser stops reading.
   const cdp = await context.newCDPSession(page);
   await cdp.send("Network.enable");
-  const fileRequests = new Set<string>();
-  let received = 0;
-  cdp.on("Network.requestWillBeSent", (e) => {
-    if (e.request.url.includes(`/api/files/${longId}`)) fileRequests.add(e.requestId);
+  const answers: Array<{ status: number; bytes: number }> = [];
+  cdp.on("Network.responseReceived", (e) => {
+    if (!e.response.url.includes(`/api/files/${longId}`)) return;
+    const range = Object.entries(e.response.headers).find(([name]) => name.toLowerCase() === "content-range")?.[1];
+    const part = /^bytes (\d+)-(\d+)\/\d+$/.exec(range ?? "");
+    answers.push({ status: e.response.status, bytes: part ? Number(part[2]) - Number(part[1]) + 1 : Infinity });
   });
-  cdp.on("Network.dataReceived", (e) => {
-    if (fileRequests.has(e.requestId)) received += e.dataLength;
-  });
+  await page.evaluate((hash) => (location.hash = hash), `#/c/${talks}`);
   try {
     const play = page.getByRole("button", { name: "Play video: long talk.webm" });
     await play.locator("img.video-still").waitFor({ timeout: 20_000 });
@@ -209,7 +213,10 @@ browserTest("a large video costs a few MB before ▷, not the whole file, as an 
     const parts = siteRequests.filter((r) => r.path === LONG && r.range);
     for (let i = 0; i < 100 && parts.some((r) => r.open); i++) await page.waitForTimeout(50);
     expect(parts.some((r) => r.open)).toBe(false);
-    expect(received).toBeLessThan(2 * PART);
+    // The attachment: a part of at most STILL_PART at a time, a few MB in all of its 64.
+    expect(answers.length).toBeGreaterThan(0);
+    expect(answers.filter((a) => a.status !== 206 || a.bytes > STILL_PART)).toEqual([]);
+    expect(answers.reduce((n, a) => n + a.bytes, 0)).toBeLessThan(2 * PART);
     // The link: only bounded ranges asked of the site, a few MB in all of its 64.
     expect(parts.length).toBeGreaterThan(0);
     expect(parts.filter((r) => !/^bytes=\d+-\d+$/.test(r.range!))).toEqual([]);

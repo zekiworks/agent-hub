@@ -68,24 +68,50 @@ export function mayReadFile(ctx: BusContext, fileId: string, reader: Reader): bo
   });
 }
 
-/** GET /api/files/:id for `reader`; a file they may not have is as unknown as a missing one (404). */
-export function getFile(ctx: BusContext, fileId: string, reader: Reader): Response {
+/**
+ * The most bytes one answer to a video's still reader carries (Can #26475: nothing heavy before Play): 1 MiB, the head
+ * of most videos or the frames around one point in it. The browser's player asks for the rest of the file in each
+ * request (`bytes=N-`) and, served from the Hub's disk, gets many MB before the page has drawn its frame and dropped it
+ * (a whole 64 MiB file, at times); cut to a part, it asks again, from where the part ended, only for what it still needs.
+ */
+const STILL_PART = 1024 * 1024;
+
+/**
+ * GET /api/files/:id for `reader`; a file they may not have is as unknown as a missing one (404). `still`, the Range
+ * of a still reader's request (`?still`, Can #34459): answered with one part of at most STILL_PART bytes from where it
+ * starts (from the start without one); several ranges or another form are refused (416).
+ */
+export function getFile(ctx: BusContext, fileId: string, reader: Reader, still?: { range: string | null }): Response {
   if (!mayReadFile(ctx, fileId, reader)) throw new HttpError(404, `Unknown file "${fileId}"`);
   const file = ctx.db.getFile(fileId);
   const blobPath = path.join(ctx.filesDir, fileId);
   if (!file || !existsSync(blobPath)) throw new HttpError(404, `Unknown file "${fileId}"`);
-  return new Response(Bun.file(blobPath), {
-    headers: {
-      ...CORS_HEADERS,
-      "Content-Type": file.mimeType,
-      "Content-Length": String(file.size),
-      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
-      // Uploaded files never run as the bus's website (an HTML or SVG upload opened in a tab would otherwise act
-      // with the viewer's session): no MIME sniffing, and a sandbox without scripts or same-origin access.
-      "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
-    },
+  const headers = {
+    ...CORS_HEADERS,
+    "Content-Type": file.mimeType,
+    "Content-Length": String(file.size),
+    "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+    // Uploaded files never run as the bus's website (an HTML or SVG upload opened in a tab would otherwise act
+    // with the viewer's session): no MIME sniffing, and a sandbox without scripts or same-origin access.
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
+  };
+  if (!still) return new Response(Bun.file(blobPath), { headers });
+  const part = stillPart(still.range, file.size);
+  if (!part) return new Response("One range of bytes only", { status: 416, headers: { ...CORS_HEADERS, "Content-Range": `bytes */${file.size}` } });
+  return new Response(Bun.file(blobPath).slice(part.start, part.end + 1), {
+    status: 206,
+    headers: { ...headers, "Content-Length": String(part.end - part.start + 1), "Content-Range": `bytes ${part.start}-${part.end}/${file.size}`, "Accept-Ranges": "bytes" },
   });
+}
+
+/** The part of a file of `size` bytes a still reader gets for its Range header; null when not one range in the file. */
+function stillPart(range: string | null, size: number): { start: number; end: number } | null {
+  const asked = /^bytes=(\d+)-(\d*)$/.exec(range?.trim() ?? "bytes=0-");
+  if (!asked) return null;
+  const start = Number(asked[1]);
+  const end = Math.min(asked[2] ? Number(asked[2]) : Infinity, start + STILL_PART - 1, size - 1);
+  return Number.isSafeInteger(start) && end >= start ? { start, end } : null;
 }
 
 /**
