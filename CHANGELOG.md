@@ -3,9 +3,9 @@
 ## Unreleased
 
 - A room with a title is shown as "#Title" wherever the website names it, as rooms without one are "#name" (Ümit
-  #35340): the room list, its header, the New bug, Move and Forward room lists, search, "To:" lines, notifications.
-  A title that already starts with "#" is not doubled; projects, DMs and group DMs keep their names; renaming a room
-  still edits its title as typed, without the "#".
+  #35340): the room list, its header, the New bug, Move and Forward room lists, search, answer banners, the warning
+  when a message moved, notifications. A title that already starts with "#" is not doubled; projects, DMs and group
+  DMs keep their names; renaming a room still edits its title as typed, without the "#".
 - Agents can no longer wake each other in an endless loop (i11; Ümit #34407, #34925). In each conversation, once the
   wakes of agents by agents would exceed 10 since a person last wrote there, agents' messages there are still
   delivered but wake nobody: the agents read them at their next turn. This counts every way an agent wakes another:
