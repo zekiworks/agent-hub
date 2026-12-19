@@ -46,6 +46,35 @@ function withConversations(ctx: BusContext, messages: Message[]): ReadResponse {
   return { messages, conversations: ids.map((id) => ctx.db.getConversation(id)).filter((c): c is Conversation => c !== null) };
 }
 
+/**
+ * GET /api/sent?from=ME[&limit=20] (Can #34322): ME's own newest messages, wherever ME wrote them, newest first: the
+ * Workspace's History. One in a conversation ME may no longer read (left a private room) is left out.
+ */
+export function getSent(ctx: BusContext, req: Request, url: URL): ReadResponse {
+  const me = reader(ctx, req, url, "from");
+  const limit = readLimit(url);
+  // At least 50 a page, so a small limit past many unreadable messages takes few queries.
+  const batch = Math.max(limit, 50);
+  const readable = new Map<string, boolean>();
+  const messages: Message[] = [];
+  // Page by `limit` past messages ME may no longer read, so many in a room ME left don't hide older ones.
+  for (let before = Number.MAX_SAFE_INTEGER; messages.length < limit; ) {
+    const page = ctx.db.sentBy(me.id, batch, before);
+    for (const m of page) {
+      let ok = readable.get(m.conversationId);
+      if (ok === undefined) {
+        const conversation = ctx.db.getConversation(m.conversationId);
+        ok = !!conversation && mayRead(ctx, conversation, me);
+        readable.set(m.conversationId, ok);
+      }
+      if (ok && messages.length < limit) messages.push(m);
+    }
+    if (page.length < batch) break;
+    before = page[page.length - 1]!.seq;
+  }
+  return withConversations(ctx, messages);
+}
+
 /** Messages sent to `for`; newest normally, or the oldest unseen page for a turn-boundary prompt hook. */
 export function getInbox(ctx: BusContext, req: Request, url: URL): ReadResponse {
   const { id } = reader(ctx, req, url, "for");

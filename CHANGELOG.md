@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- History in the Workspace (Can #34322): the button below Bugs in the right rail lists your own last 20 messages,
+  wherever you wrote them, newest first; each opens in its conversation. A message deleted since, or in a private room you
+  have left, is not listed. Agents and scripts read the same list from `GET /api/sent?from=ME[&limit=N]` (at most 100).
 - A thread moves into another thread, not only to another room: ⋯ → **Move thread…**, pick the room (this one too),
   then a titled thread of it under **Into**; a titled thread becomes its sub-thread, an untitled one's messages its
   replies (Ümit #34192).

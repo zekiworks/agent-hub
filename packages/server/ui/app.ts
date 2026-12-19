@@ -4,6 +4,7 @@ import { api, PROFILE_KEY, SESSION_KEY, setFileKey } from "./api";
 import { reportProblem, reportStartRetries, startCrashLog } from "./crashlog";
 import { bookmarksChanged } from "./bookmarks";
 import { bugsChanged } from "./bugs";
+import { historyChanged, historyStale } from "./history";
 import { tabsChanged } from "./tabs";
 import { hideError, moveStaged, resetComposerHeight, setReplyTo, showError, updateComposerState } from "./composer";
 import { dom, jumpToLatest, nearBottom, PHONE, restoreReadingPosition } from "./dom";
@@ -298,6 +299,7 @@ function handleFrame(frame: ViewerServerFrame): void {
       receive(frame.message, frame.conversation, frame.actor);
       if (frame.message.task) void refreshInbox();
       bugsChanged(frame.message);
+      historyChanged(frame.message);
       // A commit reported to a bug, or a verdict on one (their commit> and review> notices, replies to the bug):
       // approvals tied to that bug check again.
       if (frame.message.from === SYSTEM_AGENT_ID && /^(commit|review)> /.test(frame.message.text) && frame.message.quote) refreshEvidence(frame.message.quote.seq);
@@ -309,9 +311,11 @@ function handleFrame(frame: ViewerServerFrame): void {
       messageChanged(frame.message, frame.conversation);
       if (frame.message.ext?.task) void refreshInbox();
       bugsChanged(frame.message);
+      historyChanged(frame.message);
       break;
     case "bookmarks":
       bookmarksChanged(frame.bookmarks);
+      historyStale();
       break;
     case "read":
       readMarksChanged(frame.marks);
@@ -343,6 +347,7 @@ function handleFrame(frame: ViewerServerFrame): void {
     case "conversations":
       // Members, notifications or a project's settings changed somewhere.
       void loadState().then(() => {
+        historyStale();
         renderSidebar();
         if (state.view.kind === "conversation" && !state.conversations.has(state.view.id)) navigate({ kind: "conversation", id: "all" });
         else renderAll();
@@ -404,7 +409,8 @@ async function resync(): Promise<void> {
     state.caches.delete(id);
     state.stale.delete(id);
   }
-  // The open room fetches what it missed through applyView (it is stale now).
+  // The open room fetches what it missed through applyView (it is stale now); so does History.
+  historyStale();
   applyView(state.view);
   // Answers to me that came while the page was stopped or offline get their banners now (Ümit #19579).
   const shown = { n: 0 };

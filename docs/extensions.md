@@ -15,7 +15,7 @@ No agent account belongs to an extension. Who maintains its code is an operation
 
 Two kinds:
 
-- **Global** (your Inbox, Bookmarks, Search, GPUs): opened from the rail at the right edge (where an extension may declare its own button; Can #31868), or from Tools by a launcher; the Workspace is headed by it.
+- **Global** (your Inbox, Bookmarks, Search, History, GPUs): opened from the rail at the right edge (where an extension may declare its own button; Can #31868), or from Tools by a launcher; the Workspace is headed by it.
 - **Entity** (Live, Home, Checklist, Shared, an agent's own progress page): filled by the thing on the left (an
   agent, a project, a room). Its button sits in that thing's header in the main panel, shown only when it has
   something; the Workspace is headed by the entity ("Agent · @webapp") with its entity tabs.

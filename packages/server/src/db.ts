@@ -930,6 +930,8 @@ export class BusDatabase {
       this.db.exec("ALTER TABLE messages ADD COLUMN thread_id INTEGER; ALTER TABLE messages ADD COLUMN thread_knots TEXT;");
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id)");
+    // A person's own messages, newest first (History, Can #34322).
+    this.db.exec("CREATE INDEX IF NOT EXISTS messages_from_seq ON messages(from_id, seq)");
     this.db.transaction(() =>
       this.storeThreadFields(
         this.db
@@ -2830,6 +2832,16 @@ export class BusDatabase {
   }
 
   /** Attaches each row's receipts (one query for the batch). */
+  /** `from`'s own messages before `beforeSeq`, newest first, deleted ones left out (History, Can #34322). */
+  sentBy(from: string, limit: number, beforeSeq = Number.MAX_SAFE_INTEGER): Message[] {
+    const rows = this.db
+      .query<MessageRow, [string, number, number]>(
+        "SELECT * FROM messages WHERE from_id = ?1 AND seq < ?3 AND deleted_at IS NULL ORDER BY seq DESC LIMIT ?2"
+      )
+      .all(from, limit, beforeSeq);
+    return this.withReceipts(rows);
+  }
+
   private withReceipts(rows: MessageRow[]): Message[] {
     if (rows.length === 0) return [];
     const bySeq = new Map<number, Receipt[]>();

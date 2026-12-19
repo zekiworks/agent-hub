@@ -28,7 +28,7 @@ import { redactActivity, type SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
 import { changeMessage, forwardMessage, getChainMessages, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_INSTRUCTIONS, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, ownThread, postBookmark, postHighlight, postMessage, postOwnTask, postReaction, postRead, postTabs, titleThread } from "./messages";
-import { getHistory, getInbox, getSearch } from "./reading";
+import { getHistory, getInbox, getSearch, getSent } from "./reading";
 import { ScheduleService } from "./schedule-routes";
 import { ScheduleExtension } from "./schedule-extension";
 import { forwardExtension, SignedExtensions } from "./extensions";
@@ -390,6 +390,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     }
     if (method === "GET" && pathname === "/api/inbox") return json(getInbox(ctx, req, url));
     if (method === "GET" && pathname === "/api/history") return json(getHistory(ctx, req, url));
+    if (method === "GET" && pathname === "/api/sent") return json(getSent(ctx, req, url));
     if (method === "GET" && pathname === "/api/search") return json(getSearch(ctx, req, url));
     // Link previews (Can #33015): for signed-in people's pages; the Hub is no fetcher for agents or the open web.
     if (method === "GET" && (pathname === "/api/link-preview" || pathname === "/api/link-preview/image")) {

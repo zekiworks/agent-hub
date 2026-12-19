@@ -12,8 +12,9 @@ named by what and whose: "Live · @webapp", "Checklist · #launch", "Your inbox"
 - **Entity extensions** (`scope` "entity", the default: Live, Home, Checklist, File, Shared, an agent's own page)
   open from the conversation's Workspace menu (the purple Workspace tab at the right end of its header; on a phone ⋯ → Workspace), which lists only those whose `applies` is true for it, or
   from their own buttons (the 📌 opens Pinned or the Checklist). Choosing one opens only that one.
-- **Global extensions** (`scope` "global": your Inbox, Bookmarks, Search, GPUs) open from the rail at the right edge
-  (✉, ☆, 🔍, and Bugs, which follows the conversation on the left; Can #31860) or from Tools (a page's launcher). Their
+- **Global extensions** (`scope` "global": your Inbox, Bookmarks, Search, History, GPUs) open from the rail at the right edge
+  (✉, ☆, 🔍, Bugs, which follows the conversation on the left (Can #31860), and History below it: your own last 20
+  messages, wherever you wrote them, newest first; Can #34322) or from Tools (a page's launcher). Their
   button is lit while their tab is shown, and the rail's lit icon joins the Workspace as its tab; pressed again, it
   gives back the tab shown before. The rail is there with the Workspace open or closed; on a phone it stands beside
   the list of conversations and the Workspace, not beside an open conversation.
