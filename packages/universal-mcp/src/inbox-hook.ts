@@ -16,16 +16,18 @@ const arg = (name: string): string | undefined => {
 const harness = (arg("--harness") ?? "qwen").trim().toLowerCase();
 const title = harness.charAt(0).toUpperCase() + harness.slice(1);
 
-/** The hook's input (Qwen's JSON on stdin), read within a second; undefined without one. */
+/**
+ * The hook's input (Qwen's JSON on stdin, which Qwen closes once written); undefined without one. No timer of its own:
+ * Qwen owns the hook's deadline (tests/behaviour/qwen-inbox-hook-ends-without-timers.test.ts).
+ */
 async function hookInput(): Promise<unknown> {
   if (process.stdin.isTTY) return undefined;
   const chunks: Buffer[] = [];
-  const done = new Promise<void>((resolve) => {
+  await new Promise<void>((resolve) => {
     process.stdin.on("data", (chunk: Buffer) => chunks.push(chunk));
     process.stdin.on("end", () => resolve());
     process.stdin.on("error", () => resolve());
   });
-  await Promise.race([done, new Promise((resolve) => setTimeout(resolve, 1000).unref())]);
   process.stdin.destroy();
   try {
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
