@@ -590,8 +590,8 @@ function answeredInChain(ctx: BusContext, replyToSeq: number, writer: string): s
   return author !== undefined && UNANSWERED_NOTICES.has(author) ? undefined : author;
 }
 
-/** The Hub's notices that no one answers (review.ts, standin.ts, reminders.ts, published.ts): a reply to one goes to the agent before it. */
-export const UNANSWERED_NOTICES: ReadonlySet<string> = new Set(["review", "standin", "remind", "published"]);
+/** The Hub's notices that no one answers (review.ts, standin.ts, reminders.ts, published.ts, scheduled.ts): a reply to one goes to the agent before it. */
+export const UNANSWERED_NOTICES: ReadonlySet<string> = new Set(["review", "standin", "remind", "published", "scheduled"]);
 
 /** Words after "Can" that make it the verb ("Can you…"), not the person @can. */
 const NOT_A_NAME_AFTER = new Set(

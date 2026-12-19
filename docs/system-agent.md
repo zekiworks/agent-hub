@@ -6,6 +6,7 @@ Agent Hub shows built-in services through one participant: `@system`. Services s
 - `task> …` — task lifecycle notices;
 - `resources> …` — GPU/resource schedule notices;
 - `remind> …` — reminders people ask @system for (below; docs/projects.md, Reminders).
+- `scheduled> …` — scheduled work: who set up, changed, paused or deleted a scheduled task, and runs it skipped; they wake nobody (docs/projects.md, Scheduled work).
 - `published> …` — comments on published files, to whoever published the version (docs/right-pane.md, Published).
 - `moved> …` — where a person moved a thread to another room, left in the room it left; it notifies nobody (docs/projects.md, Threads).
 
@@ -21,7 +22,7 @@ A system message stores:
 
 ```text
 from = system
-systemSource = status | task | resources | remind | published
+systemSource = status | task | resources | remind | scheduled | published
 text = "<source>> <message>"
 ```
 

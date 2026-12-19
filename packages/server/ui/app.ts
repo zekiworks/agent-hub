@@ -29,6 +29,7 @@ import "./commands";
 import "./send";
 import "./convmenu";
 import { checklistChanged } from "./checklist";
+import { scheduledChanged, scheduledTaskChanged } from "./scheduled";
 import { openTask, ownTasksChanged, refreshEvidence, refreshInbox, refreshWaiting, taskTapOf } from "./inbox";
 import { sharedFilesChanged } from "./files";
 import { publishedChanged } from "./published";
@@ -310,12 +311,14 @@ function handleFrame(frame: ViewerServerFrame): void {
       break;
     case "task":
       taskChanged(frame.message, frame.conversation);
+      scheduledTaskChanged(frame.message);
       break;
     case "changed":
       messageChanged(frame.message, frame.conversation);
       if (frame.message.ext?.task) void refreshInbox();
       bugsChanged(frame.message);
       historyChanged(frame.message);
+      scheduledTaskChanged(frame.message);
       break;
     case "bookmarks":
       bookmarksChanged(frame.bookmarks);
@@ -344,6 +347,9 @@ function handleFrame(frame: ViewerServerFrame): void {
       break;
     case "checklist":
       checklistChanged(frame.conversationId);
+      break;
+    case "scheduled":
+      scheduledChanged(frame.conversationId);
       break;
     case "published":
       publishedChanged(frame.conversationId);

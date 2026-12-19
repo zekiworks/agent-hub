@@ -46,9 +46,10 @@ export function systemCommand(text: string): { kind: "remind"; rest: string } | 
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Wall-clock time in a time zone, with Intl only (DST included): the Hub's zone is the server process's.
+// Wall-clock time in a time zone, with Intl only (DST included): the Hub's zone is the server process's. Scheduled work
+// (scheduled.ts) reads each scheduled task's own zone with the same functions.
 
-interface Wall {
+export interface Wall {
   y: number;
   mo: number;
   d: number;
@@ -61,7 +62,7 @@ interface Wall {
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
-function wallAt(ms: number, timeZone: string): Wall {
+export function wallAt(ms: number, timeZone: string): Wall {
   let format = formatters.get(timeZone);
   if (!format) {
     format = new Intl.DateTimeFormat("en-US", {
@@ -90,14 +91,24 @@ function offsetAt(ms: number, timeZone: string): number {
   return Date.UTC(w.y, w.mo - 1, w.d, w.h, w.mi, w.s) - Math.floor(ms / 1000) * 1000;
 }
 
-/** The moment the clock in `timeZone` shows this date and time. */
-function epochAt(y: number, mo: number, d: number, h: number, mi: number, timeZone: string): number {
+/**
+ * The moment the clock in `timeZone` shows this date and time. Read with the zone's offsets a day before and a day after
+ * (a clock change in between): a time shown twice (the clocks go back) is its first moment; a time the clock skips (they
+ * go forward) is as far past the jump, in the offset before it: New York's 02:30 on 14 Mar 2027 is 03:30 EDT (Codex
+ * #35127: two guesses from the time itself gave 01:30 EST west of UTC).
+ */
+export function epochAt(y: number, mo: number, d: number, h: number, mi: number, timeZone: string): number {
   const wall = Date.UTC(y, mo - 1, d, h, mi);
-  return wall - offsetAt(wall - offsetAt(wall, timeZone), timeZone);
+  const before = wall - offsetAt(wall - DAY_MS, timeZone);
+  const after = wall - offsetAt(wall + DAY_MS, timeZone);
+  const shows = (ms: number): boolean => ms + offsetAt(ms, timeZone) === wall;
+  if (shows(before) && shows(after)) return Math.min(before, after);
+  if (shows(after)) return after;
+  return before;
 }
 
 /** The calendar date `days` after y-mo-d. */
-function addDays(date: { y: number; mo: number; d: number }, days: number): { y: number; mo: number; d: number } {
+export function addDays(date: { y: number; mo: number; d: number }, days: number): { y: number; mo: number; d: number } {
   const t = new Date(Date.UTC(date.y, date.mo - 1, date.d + days));
   return { y: t.getUTCFullYear(), mo: t.getUTCMonth() + 1, d: t.getUTCDate() };
 }

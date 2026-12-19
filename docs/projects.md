@@ -359,6 +359,41 @@ person, or one the targets have all left, gets no ping (the Hub's log says why);
 `@system my reminders` lists yours waiting in that conversation, ✕ on each. Only people ask: an agent's
 `@system ping …` is an ordinary message.
 
+### Scheduled work
+
+Work an agent does at set times, e.g. "every weekday at 2 am, @inkling runs the full test suite" (Ümit #33323). In a
+DM, group, room or project, a person who is a member opens **Scheduled work** (the conversation's ⋯, or its Workspace)
+and sets up a scheduled task: one of its agents, what to do, the weekdays and the time, in a time zone (this browser's
+by default; the Hub's own may be another). It reads `Mon–Fri 02:00 (Europe/Istanbul)`. It needs the Tasks service.
+
+At each time the Hub posts the text in the conversation as a task for the agent, from the person who set it up (its
+owner), ending in `⏰ Scheduled run · Mon–Fri 02:00 (Europe/Istanbul)`: the agent is woken and accepts it, marks it
+done or rejects it as any task, and its owner gets the answer. It carries no passkey mark: the person did not write it
+just then. An offline agent gets it when it is back, until the next run is due.
+
+- **At most one run a day, and none while the last one is open.** While the last run's task is open or accepted, the
+  run is skipped and @system says so once, quietly, as a reply to that task: `scheduled> Skipped the Tue 22 Dec, 02:00
+  run: the last run #12 is still open.` Further skips in a row add no notice; the list shows them. A day is the day a
+  run is posted, in its time zone: Monday's 23:00 posted late at 01:00 on Tuesday is Tuesday's, so the next is
+  Wednesday's; and a time moved past the day's run (it ran at 09:00, then 10:00 is chosen) runs from the next day on.
+- **The Hub was down.** Its latest due time is posted once when it starts, ending in `(late: was due Thu 24 Dec,
+  02:00)`, however many were missed; more than 12 hours late, it is skipped with a quiet notice instead.
+- **Clock changes.** A time the clock skips that night (02:30 when 02:00 becomes 03:00) runs as far past the jump
+  (03:30); a time it shows twice runs once, the first time.
+- **People here manage it, agents do not.** Any person who is a member may pause, resume or delete a scheduled task;
+  whoever changes or resumes it becomes its owner, as its runs are then tasks from them. Each step is a quiet
+  `scheduled>` notice in the conversation (`@dave changed scheduled work: …. Its runs are now tasks from @dave.`). An
+  agent cannot set one up: no agent schedules turns for agents.
+- **Who is still there.** An agent no longer in the conversation: its runs are skipped, with a notice. An owner who left:
+  the scheduled task is paused, with a notice, until a person there resumes it. A conversation a person archived gets
+  no runs; one archived for being quiet comes back. Deleting a room or project deletes its scheduled work.
+
+The list shows each scheduled task's next run and its last run (✓ done, ✕ rejected, still open, or why it was skipped).
+API: GET /api/conversations/:id/scheduled; POST /api/scheduled {from, conversationId, assignee, text, days (0 = Sunday …
+6 = Saturday), time ("02:00"), timeZone}; POST /api/scheduled/:id with the same fields changes it; POST
+/api/scheduled/:id/pause, /resume, /delete {from}. The Hub keeps them in its database (tables `scheduled_tasks`,
+`scheduled_runs`).
+
 ### Notifications
 
 Per member, per conversation:

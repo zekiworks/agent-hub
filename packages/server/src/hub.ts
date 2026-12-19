@@ -462,6 +462,12 @@ export class Hub {
     for (const ws of this.viewersOf(conversation)) ws.send(frame);
   }
 
+  /** A conversation's scheduled work changed (Ümit #33323): its viewers fetch the list again. */
+  scheduledChanged(conversation: Conversation): void {
+    const frame = JSON.stringify({ type: "scheduled", conversationId: conversation.id } satisfies ViewerServerFrame);
+    for (const ws of this.viewersOf(conversation)) ws.send(frame);
+  }
+
   conversationsChanged(): void {
     if (this.conversationsTimer || this.viewers.size === 0) return;
     this.conversationsTimer = setTimeout(() => {
