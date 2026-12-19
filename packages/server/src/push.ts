@@ -7,7 +7,7 @@
 import type { Database } from "bun:sqlite";
 import { createECDH, createPrivateKey, generateKeyPairSync, hkdfSync, randomBytes, sign, createCipheriv, type KeyObject } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { conversationLabel, destinationPath, mentionedIds, taskOf, type Conversation, type Message, type PathThread, type PushPayload, type WebPushSubscription } from "@agent-bus/protocol";
+import { conversationLabel, titledName, destinationPath, mentionedIds, taskOf, type Conversation, type Message, type PathThread, type PushPayload, type WebPushSubscription } from "@agent-bus/protocol";
 import { HttpError } from "./http";
 
 /** The push services browsers use; a subscription elsewhere is refused (the bus would POST to any address). */
@@ -110,7 +110,7 @@ export class WebPush {
     // Where, as the website names it: a room's or project's own title ("#agent hub"), else its address (Ümit #14043:
     // '#hilde-hub ("#agent hub")' was not its name); then its thread and sub-thread (Ümit #35065: "they should receive
     // the room name and thread if exists subthread name"). A DM's sender is its place.
-    const place = conversation.kind === "dm" ? [] : [conversation.kind === "project" && conversation.title ? conversation.title : conversationLabel(conversation)];
+    const place = conversation.kind === "dm" ? [] : [titledName(conversation) ?? conversationLabel(conversation)];
     const path = destinationPath(place, threads, "short");
     const where = path ? ` · ${path}` : "";
     const files = message.files.length > 0 ? ` [${message.files.map((f) => f.name).join(", ")}]` : "";

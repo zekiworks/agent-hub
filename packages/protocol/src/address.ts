@@ -142,6 +142,17 @@ export function conversationLabel(conversation: Pick<Conversation, "kind" | "mem
   return groupAddress(conversation, conversation.members);
 }
 
+/**
+ * The name people gave a project or room, as shown to people: a room's title wears "#" like every room ("#Adding new
+ * models", not doubled when the title starts with one; Ümit #35340), a project's title as typed. Undefined when it has
+ * no title (or is no project).
+ */
+export function titledName(conversation: Pick<Conversation, "kind" | "room" | "title">): string | undefined {
+  const title = conversation.kind === "project" ? conversation.title?.trim() : undefined;
+  if (!title) return undefined;
+  return conversation.room && !title.startsWith("#") ? `#${title}` : title;
+}
+
 /** `ids` as an address, with the project prefix of a group under one: "@{@@compactor,a,b}"; else "@a" or "@{a,b}". */
 function groupAddress(conversation: Pick<Conversation, "kind" | "parentName">, ids: readonly string[]): string {
   if (conversation.kind === "group" && conversation.parentName) return `@{@@${conversation.parentName},${ids.join(",")}}`;

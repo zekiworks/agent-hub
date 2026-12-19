@@ -384,7 +384,9 @@ function renameIn(menu: HTMLElement, conv: Conversation): void {
   const input = h("input");
   input.type = "text";
   input.maxLength = 80;
-  input.value = conversationTitle(conv);
+  // The raw title, without the "#" rooms wear elsewhere: that is what gets saved (#35340).
+  const current = conv.title || conversationTitle(conv);
+  input.value = current;
   input.autocomplete = "off";
   label.append(input);
   const hint = h("p", "entry-rename-hint", `Address stays ${address}`);
@@ -402,7 +404,7 @@ function renameIn(menu: HTMLElement, conv: Conversation): void {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const title = input.value.replace(/\s+/g, " ").trim();
-    if (title === conversationTitle(conv)) return closeEntryMenu();
+    if (title === current) return closeEntryMenu();
     // Typing the address itself (or nothing) gives the address back as the name.
     const titleToSave = title === address || title === "" ? "" : title;
     save.disabled = true;

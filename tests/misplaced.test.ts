@@ -229,7 +229,7 @@ test("the website can ask before sending: the Hub says where she usually sends t
     ((await (await postJson(bus, "/api/misplaced", { from: "umit", text: "v3 room\nthree", ...body })).json()) as MisplacedCheckResponse).misplaced;
   expect(await check({ replyToSeq: decision.root })).toEqual({
     header: "v3 room",
-    usual: { conversationId: bench.id, threadRoot: bench.root, path: "Bench upgrades › v3medium and big models" },
+    usual: { conversationId: bench.id, threadRoot: bench.root, path: "#Bench upgrades › v3medium and big models" },
   });
   expect(await check({ replyToSeq: bench.root })).toBeNull();
   // Nothing was written by asking.
@@ -250,7 +250,7 @@ test("where she usually sends a line is not told once she cannot read that room:
   await as("umit", `/api/conversations/${bench.id}/project`, { visibility: "private" });
   await send({ from: "umit", replyToSeq: bench.root, text: "v3 room\none" });
   await send({ from: "umit", replyToSeq: bench.root, text: "v3 room\ntwo" });
-  expect((await check("v3 room\nthree"))?.usual?.path).toBe("Bench upgrades › v3medium and big models");
+  expect((await check("v3 room\nthree"))?.usual?.path).toBe("#Bench upgrades › v3medium and big models");
   await as("umit", `/api/conversations/${bench.id}/leave`, {});
   expect(await check("v3 room\nthree")).toEqual({ header: "v3 room" });
   await as("maya", `/api/conversations/${bench.id}/project`, { title: "Bench secrets" });
@@ -262,7 +262,7 @@ test("where she usually sends a line is not told once she cannot read that room:
   const lab = await roomWithThread("lab", "Lab", "Small models", ["maya"]);
   await send({ from: "umit", replyToSeq: lab.root, text: "small models room\none" });
   await send({ from: "umit", replyToSeq: lab.root, text: "small models room\ntwo" });
-  expect((await check("small models room\nthree"))?.usual?.path).toBe("Lab › Small models");
+  expect((await check("small models room\nthree"))?.usual?.path).toBe("#Lab › Small models");
   const vault = (await (await postJson(bus, "/api/messages", { from: "maya", to: "#vault", text: "Only mine." })).json()) as PostMessageResponse;
   await as("maya", `/api/conversations/${vault.conversation.id}/project`, { visibility: "private", title: "Vault" });
   await as("maya", `/api/messages/${lab.root}/move-thread`, { toConversationId: vault.conversation.id });

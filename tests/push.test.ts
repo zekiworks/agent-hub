@@ -202,7 +202,7 @@ test("a notification names the room, the thread and the sub-thread the message i
   await send({ from: "uma", replyToSeq: side.message.seq, text: "@carol Opus or Qwen?" });
   await settle();
   const [inThread, inSub] = pushed.map((p) => decrypt(p.body));
-  expect([inThread?.title, inSub?.title]).toEqual(["@uma · decision models_new › v3", "@uma · decision models_new › v3 › v3medium and big models…"]);
+  expect([inThread?.title, inSub?.title]).toEqual(["@uma · #decision models_new › v3", "@uma · #decision models_new › v3 › v3medium and big models…"]);
 });
 
 test("what a person does with agents' messages is kept only for people who said yes, never the text (Ümit #13977)", async () => {

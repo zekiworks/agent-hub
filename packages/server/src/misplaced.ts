@@ -4,7 +4,7 @@
 // learned from their own messages, never guessed from titles (Codex #35060: "v3" is a thread's title in one room and
 // what she calls another), and nothing is moved. Only a clear habit flags: two earlier uses at least, nearly all in one
 // other place.
-import { conversationLabel, placeHeader, type Message, type MisplacedCheck, type MisplacedMessage } from "@agent-bus/protocol";
+import { conversationLabel, titledName, placeHeader, type Message, type MisplacedCheck, type MisplacedMessage } from "@agent-bus/protocol";
 import type { BusDatabase } from "./db";
 
 /** How far back a person's own messages teach where a line goes. */
@@ -23,7 +23,7 @@ export interface Place {
 /** "Room › Thread" as people read them: the room's title (else its address) and the thread's title (else its #number). */
 function placePath(db: BusDatabase, place: Place): string {
   const conversation = db.getConversation(place.conversationId);
-  const room = !conversation ? place.conversationId : conversation.kind === "project" && conversation.title ? conversation.title : conversationLabel(conversation);
+  const room = !conversation ? place.conversationId : titledName(conversation) ?? conversationLabel(conversation);
   if (place.threadRoot === undefined) return room;
   return `${room} › ${db.threadTitleOf(place.threadRoot)?.title ?? `thread #${place.threadRoot}`}`;
 }

@@ -1,5 +1,5 @@
 // Inline nodes of message text: @mentions highlighted, #n message references linked.
-import { ALL_CONVERSATION_ID, mentionedIds, mentionSpans, type Conversation, type Message } from "@agent-bus/protocol";
+import { ALL_CONVERSATION_ID, mentionedIds, mentionSpans, titledName, type Conversation, type Message } from "@agent-bus/protocol";
 import { api } from "./api";
 import { dom, holdInView, showInView } from "./dom";
 import { hooks } from "./hooks";
@@ -83,7 +83,7 @@ export function conversationLink(conv: Conversation): HTMLAnchorElement {
   a.title =
     conv.kind === "all"
       ? "Everyone's room"
-      : [conv.title ?? `${conv.room ? "Room" : "Project"} ${label}`, conv.topic, conv.archived ? "archived" : undefined].filter(Boolean).join(" — ");
+      : [titledName(conv) ?? `${conv.room ? "Room" : "Project"} ${label}`, conv.topic, conv.archived ? "archived" : undefined].filter(Boolean).join(" — ");
   return a;
 }
 
