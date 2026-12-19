@@ -67,7 +67,8 @@ interface CommandAnswer {
 
 export interface ActionAnswer {
   annotation: ExtensionAnnotation;
-  notice?: { text: string; wake?: string[] };
+  /** `verify`: a bug's verifier, woken by its Fixed even in a bulk change (Can #34365). */
+  notice?: { text: string; wake?: string[]; verify?: string[] };
 }
 
 interface Proposal extends CommandPost {
@@ -131,6 +132,40 @@ export class ExtensionRuntime {
       const annotation = message.ext?.[this.name];
       if (conversation && annotation) await this.event("posted", message, conversation, annotation);
     }
+    await this.takeAnnotations();
+  }
+
+  /**
+   * Who may do what on each bug, as the extension draws it now (Codex #34523, #34547): a bug filed before an upgrade
+   * (its verifier, Can #34365) gets the new capabilities at once. Only that: for a message that is a bug on the Hub, the
+   * same message in both (writer, conversation, time), whose task data is the same in both (nothing happened to it
+   * meanwhile), under the bug's lock, the Hub's `allowed`
+   * and label become the extension's; its state is never taken from there. An extension without the query (an older
+   * one) leaves them as they are.
+   */
+  private async takeAnnotations(): Promise<void> {
+    let fresh: Record<string, { annotation: ExtensionAnnotation; author: string; conversationId: string; createdAt: number }>;
+    try {
+      fresh = (await this.call<{ annotations: typeof fresh }>("/queries/annotations", { v: 1, kind: "bug" })).annotations;
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 404) return;
+      throw error;
+    }
+    for (const [key, { annotation: drawn, author, conversationId, createdAt }] of Object.entries(fresh)) {
+      const seq = Number(key);
+      await this.withBugLock(seq, async () => {
+        const message = this.ctx.db.getMessage(seq);
+        const held = message?.ext?.[this.name];
+        if (!message || message.deletedAt || !held || taskOf(message)?.type !== "bug") return;
+        // That very message: its writer (who the capabilities name), conversation and time (Codex #34587).
+        if (message.from !== author || message.conversationId !== conversationId || message.createdAt !== createdAt) return;
+        if (JSON.stringify(held.data) !== JSON.stringify(drawn.data)) return;
+        if (JSON.stringify(held.allowed) === JSON.stringify(drawn.allowed) && held.label === drawn.label) return;
+        const changed = this.ctx.db.setExtension(seq, this.name, { ...held, allowed: drawn.allowed, label: drawn.label });
+        const conversation = this.ctx.db.getConversation(message.conversationId);
+        if (changed && conversation) this.ctx.hub.messageChanged(changed, conversation);
+      });
+    }
   }
 
   async commands(): Promise<ExtensionCommand[]> {
@@ -171,7 +206,7 @@ export class ExtensionRuntime {
     given: unknown
   ): Promise<{ text: string; ext: Record<string, ExtensionAnnotation>; wake: string[]; title?: string; generated?: boolean }> {
     if (!given || typeof given !== "object" || Array.isArray(given)) throw new HttpError(400, "task must be {type?, assignees?}");
-    const value = given as { type?: unknown; assignees?: unknown; priority?: unknown; title?: unknown; titleBy?: unknown; evidence?: unknown };
+    const value = given as { type?: unknown; assignees?: unknown; priority?: unknown; verifier?: unknown; title?: unknown; titleBy?: unknown; evidence?: unknown };
     const taskType = value.type === undefined ? "task" : value.type;
     if (taskType !== "task" && taskType !== "approval" && taskType !== "bug") throw new HttpError(400, "task type must be task, approval or bug");
     const assignees = value.assignees;
@@ -183,6 +218,7 @@ export class ExtensionRuntime {
       if (value.title !== undefined && (typeof value.title !== "string" || value.title.length > 200)) throw new HttpError(400, "title must be text up to 200 characters");
       // "model": the bug form's generated title, kept as a draft its assignee may replace (Can #32051, #32056).
       if (value.titleBy !== undefined && (value.titleBy !== "model" || value.title === undefined)) throw new HttpError(400, 'titleBy is "model", with a title');
+      if (value.verifier !== undefined && (typeof value.verifier !== "string" || value.verifier.length > 80)) throw new HttpError(400, "verifier must be a participant id");
       const answer = await this.call<CommandAnswer>("/commands/task", {
         v: 1,
         caller: { id: writer.id, kind: writer.kind === "human" ? "person" : "agent" },
@@ -191,6 +227,7 @@ export class ExtensionRuntime {
         taskType,
         assignees: assignees ?? [],
         ...(value.priority === undefined ? {} : { priority: value.priority }),
+        ...(value.verifier ? { verifier: value.verifier } : {}),
       });
       const firstLine = text.trim().split("\n")[0]!.replace(/^#+\s*/, "").trim();
       const title = ((value.title as string | undefined)?.trim() || (firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine)).trim();
@@ -468,7 +505,8 @@ export class ExtensionRuntime {
       this.ctx.hub.messageChanged(changed, conversation);
       if (answer.notice) {
         // A relayed "may I run this?" wakes nobody: its hook waits for the answer itself (Codex #33749).
-        const wake = permission || (bulk && requested !== "assign") ? [] : (answer.notice.wake ?? []);
+        // A bulk Fixed still wakes each bug's verifier (Can #34365, Codex #34370).
+        const wake = permission ? [] : bulk && requested !== "assign" ? (answer.notice.verify ?? []) : (answer.notice.wake ?? []);
         // An approval tied to a commit is decided for that commit alone: the notice names it in full.
         const tied = evidence && (requested === "done" || requested === "reject") ? `\nFor ${evidence.repo} at ${evidence.commit}.${reviewsLine ? ` ${reviewsLine}` : ""}` : "";
         // Its notice ("✕ Denied by @maya") names who took the step: not a notification for them (seen on Android).

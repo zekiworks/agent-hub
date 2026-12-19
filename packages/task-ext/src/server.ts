@@ -107,6 +107,8 @@ const manifest = {
     reopen: { label: "Reopen" },
     assign: { label: "Assign…" },
     priority: { label: "Priority…" },
+    verify: { label: "Verified" },
+    verifier: { label: "Verifier…" },
   },
   tools: [
     {
@@ -122,10 +124,11 @@ const manifest = {
           text: { type: "string" },
           title: { type: "string" },
           priority: { type: "string", enum: ["P0", "P1", "P2", "P3"] },
+          verifier: { type: "string" },
           box: { type: "string", enum: ["mine", "assigned"] },
           state: { type: "string", enum: ["open", "all"] },
           message_id: { type: "integer" },
-          action: { type: "string", enum: ["accept", "progress", "done", "reject", "cancel", "fixed", "wontfix", "reopen", "assign", "priority"] },
+          action: { type: "string", enum: ["accept", "progress", "done", "reject", "cancel", "fixed", "wontfix", "reopen", "assign", "priority", "verify"] },
           reason: { type: "string" },
           duplicate_of: { type: "integer" },
           note: { type: "string" },
@@ -178,9 +181,16 @@ interface ActionBody {
   op?: string;
 }
 
+/** A step's notice. `verify`: its verifier, woken by a bug's Fixed even where a bulk change wakes nobody (Can #34365). */
+interface Notice {
+  text: string;
+  wake: string[];
+  verify?: string[];
+}
+
 interface ActionAnswer {
   annotation: ExtensionAnnotation;
-  notice?: { text: string; wake: string[] };
+  notice?: Notice;
 }
 
 const live = (state: TaskAssignee["state"]): boolean => state === "open" || state === "accepted";
@@ -231,16 +241,24 @@ function drawBug(author: string, task: Task): ExtensionAnnotation {
   const assignee = task.assignees[0];
   // "done" and "reject" are the task tool's words for Fixed and Won't fix: allowed wherever those are.
   const shared = bug.status === "open" ? ["fixed", "done", "wontfix", "reject", "assign", "priority"] : ["reopen", "assign", "priority"];
-  const allowed: Record<string, string[]> = { [PEOPLE]: shared, [author]: shared };
+  // Who checks the fix is changed by people of its conversation only, never by an agent (which might be the one whose
+  // fix it checks), and not once it is verified (Codex #34523); set at filing, it may be anyone there.
+  const people = bug.status === "verified" ? shared : [...shared, "verifier"];
+  const allowed: Record<string, string[]> = { [PEOPLE]: people, [author]: shared };
   if (assignee) {
     const own = bug.status !== "open" ? ["read"] : assignee.state === "open" ? ["accept", "read"] : ["progress", "read"];
     allowed[assignee.id] = [...new Set([...shared, ...own])];
   }
+  // Its verifier, and only its verifier, marks a fixed bug verified; or reopens it (Can #34365).
+  if (bug.verifier && bug.status === "fixed") allowed[bug.verifier] = [...new Set([...(allowed[bug.verifier] ?? []), "verify", "reopen"])];
   const status =
     bug.status === "wontfix"
       ? `won't fix (${bug.resolution === "duplicate" && bug.duplicateOf ? `duplicate of #${bug.duplicateOf}` : RESOLUTION_LABEL[bug.resolution ?? "wai"]})`
-      : bug.status;
-  return { label: `Bug · ${bug.priority} · ${status} · ${assignee ? `@${assignee.id}` : "unassigned"}`, state: bug.status, allowed, data: task };
+      : bug.status === "verified" && bug.verifiedBy
+        ? `verified by @${bug.verifiedBy}`
+        : bug.status;
+  const checks = bug.verifier ? ` · verifier @${bug.verifier}` : "";
+  return { label: `Bug · ${bug.priority} · ${status} · ${assignee ? `@${assignee.id}` : "unassigned"}${checks}`, state: bug.status, allowed, data: task };
 }
 
 function json(value: unknown, status = 200): Response {
@@ -299,7 +317,14 @@ function bugCommand(caller: Caller, conversation: Conversation, raw: string, val
   if (outsider) throw new Error(`@${outsider} is not a member of this conversation. Nothing was sent.`);
   const priority = value.priority === undefined ? "P2" : value.priority;
   if (!PRIORITIES.includes(priority as BugPriority)) throw new Error(`Priority must be one of ${PRIORITIES.join(", ")}. Nothing was sent.`);
-  const task: Task = { type: "bug", assignees: assignees.map((id) => ({ id, state: "open" })), bug: { priority: priority as BugPriority, status: "open" } };
+  // Who checks its fix (Can #34365): a member, as the assignee is.
+  const verifier = typeof value.verifier === "string" ? value.verifier.trim().replace(/^@/, "").toLowerCase() : "";
+  if (verifier && !conversation.members.includes(verifier)) throw new Error(`@${verifier} is not a member of this conversation. Nothing was sent.`);
+  const task: Task = {
+    type: "bug",
+    assignees: assignees.map((id) => ({ id, state: "open" })),
+    bug: { priority: priority as BugPriority, status: "open", ...(verifier ? { verifier } : {}) },
+  };
   return { post: { text: raw, annotation: draw(caller.id, task), wake: assignees.filter((id) => id !== caller.id) } };
 }
 
@@ -309,8 +334,11 @@ function keepEvent(value: Record<string, unknown>): void {
   if (db.query("SELECT 1 FROM events WHERE id = ?1").get(id)) return;
   const message = value.message as Message | undefined;
   const conversation = value.conversation as Conversation | undefined;
-  const annotation = value.annotation as ExtensionAnnotation | undefined;
-  if (!message || !conversation || !annotation) throw new Error("Posted event needs message, conversation and annotation");
+  const given = value.annotation as ExtensionAnnotation | undefined;
+  if (!message || !conversation || !given) throw new Error("Posted event needs message, conversation and annotation");
+  // A bug is kept as this version draws it: one replayed from a Hub of before an upgrade gets today's capabilities
+  // (Codex #34547), on a new database too.
+  const annotation = taskData(given).type === "bug" ? draw(message.from, taskData(given)) : given;
   db.transaction(() => {
     db.query(
       `INSERT INTO tasks (seq, conversation_id, author, message_json, conversation_json, annotation_json, created_at, updated_at)
@@ -366,7 +394,7 @@ function act(action: string, value: ActionBody): ActionAnswer {
     throw Object.assign(new Error("Approvals require a signed-in person"), { status: 403 });
   }
   const note = value.input?.note?.trim();
-  let notice: { text: string; wake: string[] } | undefined;
+  let notice: Notice | undefined;
   if (task.type === "bug") notice = actBug(action, row, task, value, now);
   else if (action === "cancel") {
     if (row.author !== value.caller.id) throw Object.assign(new Error(`Only @${row.author} may cancel #${value.seq}`), { status: 403 });
@@ -415,6 +443,8 @@ function act(action: string, value: ActionBody): ActionAnswer {
 }
 
 const statusWord = (status: string): string => (status === "wontfix" ? "won't fix" : status);
+const member = (value: ActionBody, row: TaskRow, id: string): boolean =>
+  (value.conversation?.members ?? (JSON.parse(row.conversation_json) as Conversation).members).includes(id);
 
 /** A Won't fix reason: its resolution first ("obsolete: replaced by …", "duplicate of #12"), then any words. */
 function resolutionOf(reason: string | undefined, given: number | undefined): { resolution: BugResolution; duplicateOf?: number; rest: string } {
@@ -437,7 +467,7 @@ function resolutionOf(reason: string | undefined, given: number | undefined): { 
 }
 
 /** A bug's action; returns its notice. The Hub has checked `allowed` (people: members of its conversation). */
-function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now: number): { text: string; wake: string[] } | undefined {
+function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now: number): Notice | undefined {
   const bug = task.bug!;
   const by = value.caller.id;
   const seq = value.seq;
@@ -445,7 +475,9 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
   const input = value.input ?? {};
   const reason = input.reason?.trim();
   const others = (ids: Array<string | undefined>): string[] => [...new Set(ids.filter((id): id is string => !!id && id !== by))];
-  if (value.caller.kind === "agent" && by !== row.author && by !== assignee?.id) fail(`@${by} may not change bug #${seq}`, 403);
+  // An agent changes bugs it filed or works on; its verifier, also one that is neither, verifies or reopens it.
+  const verifying = by === bug.verifier && (action === "verify" || action === "reopen");
+  if (value.caller.kind === "agent" && by !== row.author && by !== assignee?.id && !verifying) fail(`@${by} may not change bug #${seq}`, 403);
   const mine = (): TaskAssignee => (assignee?.id === by ? assignee : fail(`#${seq} is not assigned to @${by}`, 403));
   const stillOpen = (): void => {
     if (bug.status !== "open") fail(`Bug #${seq} is already ${statusWord(bug.status)}`, 409);
@@ -474,7 +506,38 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
       stillOpen();
       bug.status = "fixed";
       if (assignee) Object.assign(assignee, { state: "done", at: now });
-      return { text: `✓ Fixed by @${by}.${reason ? ` ${reason}` : ""}`, wake: others([row.author]) };
+      // Its verifier is woken to check the fix (Can #34365): also when it fixed the bug itself, once with its reporter.
+      const verifier = bug.verifier;
+      const check = verifier
+        ? `\n@${verifier}: check the fix, then mark it Verified (agents: message-bus op=verify with message_id ${seq}) or Reopen it saying what is still wrong (op=reopen with a reason).`
+        : "";
+      return {
+        text: `✓ Fixed by @${by}.${reason ? ` ${reason}` : ""}${check}`,
+        wake: [...new Set([...others([row.author]), ...(verifier ? [verifier] : [])])],
+        ...(verifier ? { verify: [verifier] } : {}),
+      };
+    }
+    case "verify": {
+      // Its verifier alone, person or agent, and still a member of its conversation (Can #34365, Codex #34370).
+      if (!bug.verifier || bug.verifier !== by || !member(value, row, by)) fail(bug.verifier ? `Only @${bug.verifier} verifies bug #${seq}` : `Bug #${seq} has no verifier`, 403);
+      if (bug.status !== "fixed") fail(`Bug #${seq} is ${statusWord(bug.status)}: only a fixed bug is verified`, 409);
+      bug.status = "verified";
+      bug.verifiedBy = by;
+      return { text: `✓ Verified by @${by}.${reason ? ` ${reason}` : ""}`, wake: [] };
+    }
+    case "verifier": {
+      // People only (Codex #34523): an agent, perhaps the fixer, never names who checks its own fix.
+      if (value.caller.kind !== "person") fail(`Only a person of its conversation changes bug #${seq}'s verifier`, 403);
+      if (bug.status === "verified") fail(`Bug #${seq} is verified by @${bug.verifiedBy ?? bug.verifier}; reopen it to change its verifier`, 409);
+      const to = (input.to ?? "").trim().replace(/^@/, "").toLowerCase();
+      if (to === (bug.verifier ?? "")) fail(to ? `@${to} already verifies bug #${seq}` : `Bug #${seq} has no verifier`, 409);
+      if (to && !member(value, row, to)) fail(`@${to} is not a member of this conversation. Nothing changed.`);
+      const was = bug.verifier;
+      if (to) bug.verifier = to;
+      else delete bug.verifier;
+      const text = !to ? `No verifier (was @${was}), by @${by}.` : was ? `Verifier @${to} (was @${was}), by @${by}.` : `Verifier @${to}, by @${by}.`;
+      // Set on a fixed bug: there is a fix to check now.
+      return { text, wake: bug.status === "fixed" && to ? others([to]) : [] };
     }
     case "reject":
     case "wontfix": {
@@ -491,9 +554,11 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
     }
     case "reopen": {
       if (bug.status === "open") fail(`Bug #${seq} is already open`, 409);
+      if (verifying && !member(value, row, by)) fail(`@${by} is no longer a member of bug #${seq}'s conversation`, 403);
       bug.status = "open";
       delete bug.resolution;
       delete bug.duplicateOf;
+      delete bug.verifiedBy;
       if (assignee) {
         assignee.state = "open";
         delete assignee.at;
@@ -506,7 +571,7 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
       if (to === (assignee?.id ?? "")) fail(to ? `Bug #${seq} is already assigned to @${to}` : `Bug #${seq} has no assignee`, 409);
       const members = value.conversation?.members ?? (JSON.parse(row.conversation_json) as Conversation).members;
       if (to && !members.includes(to)) fail(`@${to} is not a member of this conversation. Nothing changed.`);
-      const state = bug.status === "open" ? "open" : bug.status === "fixed" ? "done" : "rejected";
+      const state = bug.status === "open" ? "open" : bug.status === "wontfix" ? "rejected" : "done";
       task.assignees = to ? [{ id: to, state, ...(state === "open" ? {} : { at: now }) }] : [];
       const text = !to
         ? `Unassigned (was @${assignee!.id}) by @${by}.`
@@ -549,6 +614,43 @@ function bugs(value: Record<string, unknown>): { bugs: number[] } {
       })
       .sort((a, b) => a.task.bug!.priority.localeCompare(b.task.bug!.priority))
       .map(({ seq }) => seq),
+  };
+}
+
+/**
+ * Bugs' annotations drawn again from their data (Codex #34523): a bug filed before a change of who may do what (the
+ * verifier, Can #34365) gets the new capabilities at once, not at its next step. Run at start; the Hub then takes them
+ * (POST /queries/annotations).
+ */
+function redrawBugs(): void {
+  const rows = db.query<TaskRow, []>("SELECT * FROM tasks WHERE kind = 'bug'").all();
+  const store = db.query("UPDATE tasks SET message_json=?2, annotation_json=?3 WHERE seq=?1");
+  db.transaction(() => {
+    for (const row of rows) {
+      const next = draw(row.author, taskData(JSON.parse(row.annotation_json) as ExtensionAnnotation));
+      const json = JSON.stringify(next);
+      if (json === row.annotation_json) continue;
+      const message = JSON.parse(row.message_json) as Message;
+      message.ext = { ...(message.ext ?? {}), task: next };
+      store.run(row.seq, JSON.stringify(message), json);
+    }
+  })();
+}
+redrawBugs();
+
+/**
+ * POST /queries/annotations {kind: "bug"}: every bug's annotation as this service has it, by number, with what makes
+ * it that message (its writer, conversation and time; Codex #34587), for the Hub to check before it takes anything.
+ */
+function annotations(): { annotations: Record<string, { annotation: ExtensionAnnotation; author: string; conversationId: string; createdAt: number }> } {
+  const rows = db.query<TaskRow, []>("SELECT * FROM tasks WHERE kind = 'bug'").all();
+  return {
+    annotations: Object.fromEntries(
+      rows.map((row) => [
+        String(row.seq),
+        { annotation: JSON.parse(row.annotation_json) as ExtensionAnnotation, author: row.author, conversationId: row.conversation_id, createdAt: row.created_at },
+      ])
+    ),
   };
 }
 
@@ -596,6 +698,7 @@ const server = Bun.serve({
       }
       if (url.pathname === "/queries/tasks") return json(tasks(value));
       if (url.pathname === "/queries/bugs") return json(bugs(value));
+      if (url.pathname === "/queries/annotations") return json(annotations());
       const action = /^\/actions\/([a-z]+)$/.exec(url.pathname)?.[1];
       if (action) return json(act(action, value as unknown as ActionBody));
       return error("Not found", 404);

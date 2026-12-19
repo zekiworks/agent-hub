@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A bug can name a **verifier** (Can #34365): the bug form has a Verifier box between Assignee and Priority, remembered
+  per room like the assignee. When the bug is fixed (by hand, in bulk or by `FIXES=`) the verifier is woken to check the
+  fix; only the verifier marks it **Verified**, a new state after Fixed, or reopens it. Assignee and Verifier are boxes
+  that complete members' names and list them in a drop-down, and take only members. Agents: `message-bus op=verify` and
+  `op=reopen`.
 - Open bugs nobody touched for an hour are asked about (Can #34378): @system replies `Can we mark this as fixed?` to
   each, as a comment (`--bug-nudge-wake` makes it wake the assignee too). Once per quiet stretch: a bug is asked again only after something new happened in its
   thread and it went quiet for another hour. Fixed and won't-fix bugs are not asked. `agent-hub serve

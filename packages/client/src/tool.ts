@@ -44,6 +44,8 @@ export interface MessageBusToolParams {
     | "done"
     | "reject"
     | "withdraw"
+    | "verify"
+    | "reopen"
     | "review"
     | "checklist"
     | "title"
@@ -121,7 +123,7 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
     enum: [
       "reply", "write", "send", "set", "inbox", "show", "history", "search",
       "projects", "invite", "leave", "notify", "project", "room", "parent", "owner",
-      "tasks", "accept", "done", "reject", "withdraw", "review", "checklist", "title", "handoff", "publish", "comment",
+      "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "review", "checklist", "title", "handoff", "publish", "comment",
       "resources", "servers", "reserve", "release", "extend", "mode", "subscribe", "unsubscribe",
     ],
     description:
@@ -286,7 +288,8 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "on a commit reported to a bug (not your own): op=review with `message_id` (the bug), `repo`, `commit`, `verdict` " +
     "(approved or changes) and `reason`. Assigned " +
     "to you: op=accept (on " +
-    "it), op=done, op=reject (`reason`) with `message_id`; op=withdraw takes back one you assigned; op=tasks lists yours " +
+    "it), op=done, op=reject (`reason`) with `message_id`; op=withdraw takes back one you assigned; a fixed bug you verify: op=verify, or op=reopen (`reason`: " +
+    "what is still wrong); op=tasks lists yours " +
     "(box=\"assigned\" for those you assigned; scope=\"all\" includes closed ones). Each step is posted in the " +
     "conversation as a reply to the task and wakes who assigned it. " +
     "Threads: a delivery saying its thread has no title yet asks you to name it: op=title with `message_id` (the " +
@@ -475,7 +478,9 @@ export function formatDelivery(delivery: Delivery, savedFiles: string[], me?: st
   if (task?.bug) {
     const bug = task.bug;
     const status = bug.status === "wontfix" ? `won't fix, ${bug.resolution === "duplicate" ? `duplicate of #${bug.duplicateOf}` : bug.resolution}` : bug.status;
-    if (mine && bug.status === "open") {
+    if (bug.verifier === me && bug.status === "fixed") {
+      lines.push(`(Bug #${message.seq} is fixed and you verify it: check the fix, then ${TOOL_NAME} op=verify with message_id ${message.seq}, or op=reopen with a reason saying what is still wrong.)`);
+    } else if (mine && bug.status === "open") {
       lines.push(`(Bug #${message.seq} for you (${bug.priority}, ${status}): fixed: ${TOOL_NAME} op=done with message_id ${message.seq}; won't fix: op=reject with a reason starting wai, obsolete, not-reproducible or duplicate #n.)`);
     } else {
       lines.push(`(Bug #${message.seq} (${bug.priority}, ${status}, ${task.assignees[0] ? `assigned to @${task.assignees[0].id}` : "unassigned"}).)`);
@@ -895,10 +900,13 @@ export class BusTool {
       case "accept":
       case "done":
       case "reject":
-      case "withdraw": {
+      case "withdraw":
+      case "verify":
+      case "reopen": {
         if (params.message_id === undefined) throw new Error(`${params.op} needs \`message_id\` (the task's #number).`);
         const res = await conn.taskAction(params.message_id, params.op, params.reason);
-        return result(`#${params.message_id} ${params.op === "accept" ? "accepted" : params.op === "done" ? "done" : params.op === "reject" ? "rejected" : "withdrawn"}; the conversation got the step as a reply. ${taskStates(res.message)}`);
+        const word = { accept: "accepted", done: "done", reject: "rejected", withdraw: "withdrawn", verify: "verified", reopen: "reopened" }[params.op];
+        return result(`#${params.message_id} ${word}; the conversation got the step as a reply. ${taskStates(res.message)}`);
       }
       case "review": {
         if (params.message_id === undefined || !params.repo || !params.commit || !params.verdict) {

@@ -117,6 +117,7 @@ SCHEMA = {
         "that commit; otherwise ask again. A verdict on a commit reported to a bug (not your own): op=review with "
         "`message_id` (the bug), `repo`, `commit`, `verdict` (approved or changes) and `reason`. Assigned to "
         "you: op=accept, op=done, op=reject (`reason`) with `message_id`; op=withdraw takes back one you assigned; "
+        "a fixed bug you verify: op=verify, or op=reopen (`reason`: what is still wrong); "
         "op=tasks lists yours (box=\"assigned\" for those you assigned; scope=\"all\" includes closed ones). "
         "Threads (same as packages/client/src/tool.ts): a delivery saying its thread has no title yet asks you to name "
         "it: op=title with `message_id` (the thread's first message, or any in it) and `value` (3-6 words, one line, at "
@@ -149,7 +150,7 @@ SCHEMA = {
         "type": "object",
         "properties": {
             "op": {"type": "string", "enum": ["reply", "write", "send", "set", "inbox", "show", "history", "search",
-                                               "tasks", "accept", "done", "reject", "withdraw", "review", "home", "checklist", "title",
+                                               "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "review", "home", "checklist", "title",
                                                "handoff"],
                    "description": "reply/write/send a message, set a setting, read: inbox, show, history, search, the conversation's checklist, title a thread, or pass a message that woke you on to other agents (handoff)"},
             "message_id": {"type": "integer", "description": "a message's #number (reply, show, history, title, handoff)"},
@@ -227,10 +228,11 @@ TASK_SCHEMA = {
             "text": {"type": "string"},
             "title": {"type": "string"},
             "priority": {"type": "string", "enum": ["P0", "P1", "P2", "P3"]},
+            "verifier": {"type": "string"},
             "box": {"type": "string", "enum": ["mine", "assigned"]},
             "state": {"type": "string", "enum": ["open", "all"]},
             "message_id": {"type": "integer"},
-            "action": {"type": "string", "enum": ["accept", "progress", "done", "reject", "cancel", "reopen", "assign", "priority"]},
+            "action": {"type": "string", "enum": ["accept", "progress", "done", "reject", "cancel", "reopen", "assign", "priority", "verify"]},
             "duplicate_of": {"type": "integer"},
             "reason": {"type": "string"},
             "note": {"type": "string"},
@@ -616,7 +618,7 @@ class BusClient:
                              json.dumps({"from": self.my_id(), **body}).encode())
 
     def task_action(self, seq: int, action: str, reason: str | None) -> dict:
-        """One step on task #seq (accept, done, reject, withdraw), as in BusConnection.taskAction."""
+        """One step on task #seq (accept, done, reject, withdraw, verify, reopen), as in BusConnection.taskAction."""
         body = {"from": self.my_id(), **({"reason": reason} if reason else {})}
         return self._request("POST", f"/api/tasks/{seq}/{action}", json.dumps(body).encode())
 
@@ -1003,11 +1005,11 @@ def register(ctx: Any) -> None:
             if not res["messages"]:
                 return f"{head}. (you are @{me})"
             return f"{head}:\n\n" + "\n".join(format_task(m, by_id.get(m["conversationId"])) for m in res["messages"]) + f"\n (you are @{me})"
-        if op in ("accept", "done", "reject", "withdraw"):
+        if op in ("accept", "done", "reject", "withdraw", "verify", "reopen"):
             if args.get("message_id") is None:
                 raise ValueError(f"{op} needs `message_id` (the task's #number).")
             res = client.task_action(int(args["message_id"]), op, args.get("reason"))
-            word = {"accept": "accepted", "done": "done", "reject": "rejected", "withdraw": "withdrawn"}[op]
+            word = {"accept": "accepted", "done": "done", "reject": "rejected", "withdraw": "withdrawn", "verify": "verified", "reopen": "reopened"}[op]
             return (f"#{args['message_id']} {word}; the conversation got the step as a reply. "
                     f"{task_states(res['message'])} (you are @{me})")
         if op == "review":
@@ -1105,7 +1107,7 @@ def register(ctx: Any) -> None:
             if now is None:
                 return f"{where} has no checklist yet; start one with op=checklist base=0 and `ops` adding its first steps. (you are @{me})"
             return f"{format_checklist(now, where)}\n (you are @{me})"
-        raise ValueError("op must be reply, write, send, set, inbox, show, history, search, tasks, accept, done, reject, withdraw, home or checklist.")
+        raise ValueError("op must be reply, write, send, set, inbox, show, history, search, tasks, accept, done, reject, withdraw, verify, reopen, home or checklist.")
 
     def handle_task(args: dict, **_: Any) -> str:
         op = args.get("op")
@@ -1113,7 +1115,7 @@ def register(ctx: Any) -> None:
             if not args.get("conversation") or not (args.get("text") or "").strip():
                 raise ValueError("bug create needs conversation and text.")
             task = {"type": "bug", "assignees": list(args.get("to") or []),
-                    **{k: args[k] for k in ("priority", "title") if args.get(k)}}
+                    **{k: args[k] for k in ("priority", "verifier", "title") if args.get(k)}}
             res = client.write({"to": args["conversation"]}, args["text"], [], task=task)
             return f"Created bug #{res['message']['seq']}."
         if op == "create":

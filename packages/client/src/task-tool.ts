@@ -15,7 +15,8 @@ export interface TaskToolParams {
   box?: "mine" | "assigned";
   state?: "open" | "all";
   message_id?: number;
-  action?: "accept" | "progress" | "done" | "reject" | "cancel" | "reopen" | "assign" | "priority";
+  action?: "accept" | "progress" | "done" | "reject" | "cancel" | "reopen" | "assign" | "priority" | "verify";
+  verifier?: string;
   reason?: string;
   duplicate_of?: number;
   note?: string;
@@ -23,7 +24,7 @@ export interface TaskToolParams {
 }
 
 export const TASK_TOOL_DESCRIPTION =
-  "Tasks and bugs on Agent Hub. create posts a task (or, type=bug, a bug in a project or room) in a conversation; list shows tasks for you or assigned by you (type=bug: bugs); mutate accepts, reports progress, finishes, rejects, or cancels a task message. A bug: done = fixed, reject = won't fix (reason starts wai, obsolete, not-reproducible, or duplicate #n), reopen, assign (to: one id, or none), priority. A commit for bug #n carries the line BUG=n in its message; the commit that fixes it, FIXES=n (it closes the bug).";
+  "Tasks and bugs on Agent Hub. create posts a task (or, type=bug, a bug in a project or room) in a conversation; list shows tasks for you or assigned by you (type=bug: bugs); mutate accepts, reports progress, finishes, rejects, or cancels a task message. A bug: done = fixed, reject = won't fix (reason starts wai, obsolete, not-reproducible, or duplicate #n), reopen, assign (to: one id, or none), priority. create may name a verifier (people change it later); woken when the bug is fixed, the verifier checks the fix and does verify or reopen. A commit for bug #n carries the line BUG=n in its message; the commit that fixes it, FIXES=n (it closes the bug).";
 
 export function taskToolInputSchema(): Record<string, unknown> {
   return {
@@ -36,10 +37,11 @@ export function taskToolInputSchema(): Record<string, unknown> {
       text: { type: "string", description: "create: what to do; a bug: its description" },
       title: { type: "string", description: "create, bug: its title (default: the description's first line)" },
       priority: { type: "string", enum: ["P0", "P1", "P2", "P3"], description: "create, bug: priority (default P2); mutate priority: the new one" },
+      verifier: { type: "string", description: "create, bug: who checks its fix once it is fixed (an id without @); optional" },
       box: { type: "string", enum: ["mine", "assigned"], description: "list: tasks for you or assigned by you (bugs: mine = assigned to you, assigned = all)" },
       state: { type: "string", enum: ["open", "all"], description: "list: open only (default) or all" },
       message_id: { type: "integer", description: "mutate: task or bug message number" },
-      action: { type: "string", enum: ["accept", "progress", "done", "reject", "cancel", "reopen", "assign", "priority"] },
+      action: { type: "string", enum: ["accept", "progress", "done", "reject", "cancel", "reopen", "assign", "priority", "verify"] },
       reason: { type: "string", description: "reject/cancel/done: optional reason or result; a bug's reject: required, starting wai, obsolete, not-reproducible, or duplicate #n" },
       duplicate_of: { type: "integer", description: "a bug's reject as duplicate: the bug it duplicates" },
       note: { type: "string", description: "progress: required progress note" },
@@ -55,7 +57,7 @@ function states(message: Message): string {
   const assignees = message.task?.assignees.map((assignee) => `@${assignee.id}: ${assignee.state}${assignee.reason ? ` (${assignee.reason})` : ""}`).join("; ") ?? "";
   if (!bug) return assignees;
   const status = bug.status === "wontfix" ? `won't fix (${bug.resolution === "duplicate" ? `duplicate of #${bug.duplicateOf}` : bug.resolution})` : bug.status;
-  return `${bug.priority}, ${status}, ${message.task?.assignees[0] ? `assigned to @${message.task.assignees[0].id}` : "unassigned"}`;
+  return `${bug.priority}, ${status}, ${message.task?.assignees[0] ? `assigned to @${message.task.assignees[0].id}` : "unassigned"}${bug.verifier ? `, verifier @${bug.verifier}` : ""}`;
 }
 
 function line(message: Message, conversation: Conversation | undefined): string {
@@ -68,7 +70,13 @@ export async function runTaskTool(conn: BusConnection, params: TaskToolParams): 
     if (!params.conversation || !params.text?.trim()) throw new Error("bug create needs conversation and text");
     const result = await conn.write({ to: params.conversation }, params.text, {
       wake: [],
-      task: { type: "bug", assignees: params.to ?? [], ...(params.priority ? { priority: params.priority } : {}), ...(params.title ? { title: params.title } : {}) },
+      task: {
+        type: "bug",
+        assignees: params.to ?? [],
+        ...(params.priority ? { priority: params.priority } : {}),
+        ...(params.verifier ? { verifier: params.verifier } : {}),
+        ...(params.title ? { title: params.title } : {}),
+      },
     });
     return `Created bug #${result.message.seq} in ${titledLabel(result.conversation)}: ${states(result.message)}.`;
   }

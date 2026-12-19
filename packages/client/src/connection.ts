@@ -342,7 +342,7 @@ export class BusConnection {
   }
 
   /** One step on task #seq: accept, done, reject (its assignee) or withdraw (who assigned it). */
-  taskAction(seq: number, action: "accept" | "done" | "reject" | "withdraw", reason?: string): Promise<{ message: Message }> {
+  taskAction(seq: number, action: "accept" | "done" | "reject" | "withdraw" | "verify" | "reopen", reason?: string): Promise<{ message: Message }> {
     return this.request<{ message: Message }>(`/api/tasks/${seq}/${action}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

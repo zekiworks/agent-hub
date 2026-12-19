@@ -266,7 +266,8 @@ function mayDo(message: Message): Set<string> {
 function statusText(message: Message): string {
   const bug = message.task?.bug;
   if (!bug) return "";
-  if (bug.status === "fixed") return "Fixed";
+  if (bug.status === "fixed") return bug.verifier ? `Fixed · @${bug.verifier} checks it` : "Fixed";
+  if (bug.status === "verified") return bug.verifiedBy ? `Verified by @${bug.verifiedBy}` : "Verified";
   if (bug.status === "open") return message.task?.assignees[0]?.state === "accepted" ? "Open · on it" : "Open";
   const reason = bug.resolution === "duplicate" ? `duplicate of #${bug.duplicateOf}` : REASONS.find(([key]) => key === bug.resolution)?.[2];
   return `Won't fix (${reason})`;
@@ -292,6 +293,50 @@ function select(label: string, options: Array<[string, string]>, value: string, 
   s.value = value;
   s.addEventListener("change", () => onChange(s.value));
   return s;
+}
+
+/**
+ * A member chosen by typing (completed from the members) or from the drop-down under the box (Can #34365: an
+ * auto-complete box with a drop-down for Assignee and for Verifier). Its value is always a member's id, or "" for
+ * nobody: anything else typed is refused, saying so, and the box goes back to what it held (Codex #34370). `onPick`
+ * runs once per change to another member (or to nobody).
+ */
+let memberLists = 0;
+function memberBox(members: readonly string[], value: string, onPick: (id: string) => void = () => {}): { field: HTMLElement; box: HTMLInputElement; set(members: readonly string[], value: string): void } {
+  const box = h("input", "bug-select bug-member") as HTMLInputElement;
+  box.type = "text";
+  box.autocomplete = "off";
+  box.spellcheck = false;
+  box.placeholder = "nobody";
+  const list = h("datalist");
+  list.id = `bug-members-${++memberLists}`;
+  box.setAttribute("list", list.id);
+  const note = h("span", "bug-note bug-member-note");
+  let known: readonly string[] = [];
+  let held = "";
+  const set = (now: readonly string[], id: string): void => {
+    known = now;
+    held = now.includes(id) ? id : "";
+    box.value = held;
+    list.replaceChildren(...[...now].sort().map((member) => option(member, `@${member}`)));
+  };
+  set(members, value);
+  box.addEventListener("change", () => {
+    const typed = box.value.trim().replace(/^@/, "").toLowerCase();
+    if (typed !== "" && !known.includes(typed)) {
+      note.textContent = `@${typed} is not a member here: pick one from the list.`;
+      box.value = held;
+      return;
+    }
+    note.textContent = "";
+    box.value = typed;
+    if (typed === held) return;
+    held = typed;
+    onPick(typed);
+  });
+  const field = h("span", "bug-member-field");
+  field.append(box, list, note);
+  return { field, box, set };
 }
 
 /** One change on one bug; the page and list follow from the Hub's live update. */
@@ -410,7 +455,7 @@ function toolbar(view: View, place: PanePlace): HTMLElement {
   more.open = filters.status !== "open" && filters.status !== "all" ? true : !!(filters.priority || filters.assignee);
   const moreRow = h("div", "bug-toolbar");
   moreRow.append(
-    select("Filter by status", [["open", "Open"], ["fixed", "Fixed"], ["wontfix", "Won't fix"], ["closed", "Closed"], ["all", "All"]], filters.status, (v) => {
+    select("Filter by status", [["open", "Open"], ["fixed", "Fixed"], ["verified", "Verified"], ["wontfix", "Won't fix"], ["closed", "Closed"], ["all", "All"]], filters.status, (v) => {
       filters.status = v;
       reload();
     }),
@@ -653,6 +698,8 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   if (wontfix) controls.append(wontfix.open);
   if (allowed.has("reopen")) controls.append(button("Reopen", attempt(() => act(seq, "reopen"))));
   if (allowed.has("accept")) controls.append(button("On it", attempt(() => act(seq, "accept"))));
+  // Its verifier checks the fix (Can #34365): Verified, or Reopen above.
+  if (allowed.has("verify")) controls.append(button("Verified", attempt(() => act(seq, "verify"), "✓ Saved: verified")));
   if (allowed.has("priority")) {
     const priority = select("Priority", priorityOptions(), bug.priority, (v) =>
       attempt(() => act(seq, "priority", { priority: v }), `✓ Saved: priority ${v} · ${PRIORITY_MEANING[v as BugPriority]}`)()
@@ -661,13 +708,17 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   } else controls.append(h("span", "bug-pri", bug.priority));
   const assignee = message.task.assignees[0]?.id ?? "";
   if (allowed.has("assign") && conversation) {
-    const options: Array<[string, string]> = [["", "Unassigned"], ...[...conversation.members].sort().map((id): [string, string] => [id, `@${id}`])];
-    const who = select("Assignee", options, assignee, (v) => attempt(() => act(seq, "assign", { to: v }), v ? `✓ Saved: assigned to @${v}` : "✓ Saved: unassigned")());
-    controls.append(labelled("Assignee", who));
+    const who = memberBox(conversation.members, assignee, (v) => attempt(() => act(seq, "assign", { to: v }), v ? `✓ Saved: assigned to @${v}` : "✓ Saved: unassigned")());
+    controls.append(labelled("Assignee", who.field, who.box));
   } else controls.append(h("span", "bug-who", assignee ? `@${assignee}` : "unassigned"));
+  const verifier = bug.verifier ?? "";
+  if (allowed.has("verifier") && conversation) {
+    const checker = memberBox(conversation.members, verifier, (v) => attempt(() => act(seq, "verifier", { to: v }), v ? `✓ Saved: @${v} verifies the fix` : "✓ Saved: no verifier")());
+    controls.append(labelled("Verifier", checker.field, checker.box));
+  } else if (verifier) controls.append(h("span", "bug-who", `verifier @${verifier}`));
   root.append(controls);
   // Ümit #32528, #32553: after changing the priority she looked for a way to save it and found only Comment.
-  if (allowed.has("priority") || allowed.has("assign")) root.append(h("p", "bug-hint", "Changes here are saved as soon as you make them."));
+  if (allowed.has("priority") || allowed.has("assign") || allowed.has("verifier")) root.append(h("p", "bug-hint", "Changes here are saved as soon as you make them."));
   if (wontfix) {
     wontfix.form.dataset.keep = "wontfix";
     root.append(wontfix.form);
@@ -812,8 +863,10 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   whereBox.append(...list.map((c) => option(c.id, conversationTitle(c))));
   whereBox.value = start?.id ?? list[0]!.id;
   const whereField = labelled("Room", whereBox);
-  // The members by @name, picked from a list (Ümit #32186: typing a name was no way to choose).
-  const assignee = h("select", "bug-select") as HTMLSelectElement;
+  // The members by @name, typed (completed) or picked from the list under the box (Ümit #32186, Can #34365).
+  const assignee = memberBox([], "");
+  // Who checks the fix once it is fixed (Can #34365), between Assignee and Priority.
+  const verifier = memberBox([], "");
   const text = h("textarea", "bug-edit") as HTMLTextAreaElement;
   text.rows = 6;
   // The title (Can #32051): a model writes it from the description, with ↻ or on Create when it is empty; the person
@@ -844,7 +897,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   const priority = select("Priority", priorityOptions(), "P2", () => {});
   // Priority beside Assignee, no "More" (Can #33331): instructions for this one bug belong in its description.
   const setupRow = h("div", "bug-pair");
-  setupRow.append(labelled("Assignee", assignee), labelled("Priority", priority));
+  setupRow.append(labelled("Assignee", assignee.field, assignee.box), labelled("Verifier", verifier.field, verifier.box), labelled("Priority", priority));
   const note = h("p", "bug-note");
   const create = h("button", "bug-new", "Create");
   create.type = "submit";
@@ -862,9 +915,13 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
     // The last bug filed here, as it was set up (Can #33012): its assignee (or none) and priority. Elsewhere a
     // remembered or chosen assignee who is no member here gives way to the owner, else nobody.
     const last = where ? remembered?.rooms?.[where.id] : undefined;
-    const who = last ? (last.assignee ?? "") : assignee.value || remembered?.assignee || "";
-    assignee.replaceChildren(option("", "Unassigned"), ...[...(where?.members ?? [])].sort().map((id) => option(id, `@${id}`)));
-    assignee.value = where?.members.includes(who) ? who : last && !who ? "" : (owner() ?? "");
+    const members = where?.members ?? [];
+    const who = last ? (last.assignee ?? "") : assignee.box.value || remembered?.assignee || "";
+    assignee.set(members, members.includes(who) ? who : last && !who ? "" : (owner() ?? ""));
+    // The verifier of the last bug filed here (else the last one anywhere), while still a member; never the owner in
+    // its place (Codex #34370).
+    const checks = last ? (last.verifier ?? "") : verifier.box.value || remembered?.verifier || "";
+    verifier.set(members, checks);
     if (last?.priority) priority.value = last.priority;
   };
   fill();
@@ -881,7 +938,8 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const where = target();
-    const who = assignee.value;
+    const who = assignee.box.value;
+    const checks = verifier.box.value;
     if (!where) return;
     // A title alone is a bug (Can #32317): its message then reads as the title. With neither, there is nothing to file;
     // with only a description, the model writes the title from it.
@@ -904,6 +962,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
         task: {
           type: "bug",
           assignees: who ? [who] : [],
+          ...(checks ? { verifier: checks } : {}),
           priority: priority.value,
           title: titleText,
           ...(title.dataset.generated && title.dataset.generated === title.value ? { titleBy: "model" } : {}),
@@ -912,8 +971,8 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
       // Where it went and how it was set up, that place's setup moved to the newest (the Hub keeps the newest 200).
       // Kept here at once too: the next form may open before the Hub's word on it arrives.
       const { [where.id]: _, ...rooms } = remembered?.rooms ?? {};
-      const setup = { ...(who ? { assignee: who } : {}), priority: priority.value as BugPriority };
-      const bugForm = { conversationId: where.id, ...(who ? { assignee: who } : {}), rooms: { ...rooms, [where.id]: setup } };
+      const setup = { ...(who ? { assignee: who } : {}), ...(checks ? { verifier: checks } : {}), priority: priority.value as BugPriority };
+      const bugForm = { conversationId: where.id, ...(who ? { assignee: who } : {}), ...(checks ? { verifier: checks } : {}), rooms: { ...rooms, [where.id]: setup } };
       const me = state.participants.find((p) => p.id === state.me);
       if (me) me.settings = { ...me.settings, bugForm };
       await postJson("/api/settings", { from: state.me, key: "bugForm", value: bugForm });

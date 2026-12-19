@@ -8140,12 +8140,22 @@ mark.msg-highlight {
 .bug-form .bug-field {
   display: grid;
   gap: 4px;
+  /* A shorter field in the line keeps its box at the top, level with the others. */
+  align-content: start;
 }
-/* Assignee and Priority on one line (Can #33331). */
+/* Assignee, Verifier and Priority on one line (Can #33331, #34365). */
 .bug-form .bug-pair {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   gap: 12px;
+}
+.bug-member-field {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.bug-member-note:empty {
+  display: none;
 }
 .bug-form .bug-label {
   font-size: 13px;

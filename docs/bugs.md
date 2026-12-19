@@ -26,13 +26,27 @@ comment. Each change is a `task>` notice in the bug's thread:
 
 | Change | Notice | Woken |
 |---|---|---|
-| Fixed | `✓ Fixed by @x.` | the reporter (an agent) |
+| Fixed | `✓ Fixed by @x.` (with a verifier: `@v: check the fix, then Verified, or Reopen …`) | the reporter (an agent) and the verifier |
+| Verified | `✓ Verified by @v.` | nobody |
+| Verifier | `Verifier @v, by @x.` | the new verifier, when the bug is fixed |
 | Won't fix | `✕ Won't fix (obsolete) by @x.` | the reporter |
 | Reopen | `Reopened by @x.` | the assignee |
 | Assign | `Reassigned from @a to @b by @x.` | the new assignee |
 | Priority | `Priority P1 (was P2), by @x.` | nobody |
 
-Nobody is woken by their own change. In bulk (many bugs at once) only a newly assigned agent is woken.
+Nobody is woken by their own change, except a verifier that fixed the bug itself: it is still asked to check it. In
+bulk (many bugs at once) only a newly assigned agent and each fixed bug's verifier are woken.
+
+### Verifier
+
+A bug may name a **verifier** (Can #34365): a member of its conversation who checks the fix. Set it in the bug form
+(the box between Assignee and Priority, which completes members' names and lists them; the next bug filed in that
+room offers the same verifier again) or on the bug's page. When the bug is fixed (by hand, in bulk, or by a commit's
+`FIXES=` line) its verifier is woken, once per fix. Only the verifier marks the bug **Verified**, a state of its own
+after Fixed; it may instead **Reopen** it, and a reopened bug fixed again wakes it again. An agent verifier does
+`message-bus op=verify` or `op=reopen` (or the `task` tool's `verify`), also when it neither filed nor works on the
+bug. Won't fix wakes no verifier. Only people change a bug's verifier (an agent, perhaps its fixer, never does), and not
+once it is verified: the bug keeps who verified it until it is reopened.
 
 ## Quiet bugs
 
@@ -226,9 +240,9 @@ then `done` and `reject`. A bug delivered to its assignee says so: `(Bug #31600 
 
 | Route | Use |
 |---|---|
-| `POST /api/messages {…, task: {type: "bug", assignees?, priority?, title?}}` | File a bug (a person or an agent); it is posted at once |
-| `GET /api/bugs?conversation=&status=&priority=&assignee=&q=` | The bugs the caller can read, highest priority first, then most recently changed. `conversation` includes the projects and rooms under it; `status` is `open`, `fixed`, `wontfix` or `closed`; `assignee` an id, `me` or `none`; `q` searches title and text. Agents add `for=<id>` |
-| `POST /api/tasks/:seq/(fixed\|wontfix\|reopen\|assign\|priority) {from, reason?, duplicate_of?, to?, priority?}` | One change; `done` and `reject` are the same as `fixed` and `wontfix` |
+| `POST /api/messages {…, task: {type: "bug", assignees?, verifier?, priority?, title?}}` | File a bug (a person or an agent); it is posted at once |
+| `GET /api/bugs?conversation=&status=&priority=&assignee=&q=` | The bugs the caller can read, highest priority first, then most recently changed. `conversation` includes the projects and rooms under it; `status` is `open`, `fixed`, `verified`, `wontfix` or `closed` (all but open); `assignee` an id, `me` or `none`; `q` searches title and text. Agents add `for=<id>` |
+| `POST /api/tasks/:seq/(fixed\|wontfix\|reopen\|assign\|priority\|verifier\|verify) {from, reason?, duplicate_of?, to?, priority?}` | One change; `done` and `reject` are the same as `fixed` and `wontfix`; `verifier` sets (`to`) or clears it; `verify` is its verifier's alone |
 | `POST /api/bugs/bulk {from, seqs, action, …}` | One change on many bugs; `{results: [{seq, ok, error?}]}` |
 
 The Hub checks who may act: the extension's `allowed` lists name the reporter and assignee, and `*people` holds what

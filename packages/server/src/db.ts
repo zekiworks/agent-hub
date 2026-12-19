@@ -524,12 +524,17 @@ export function parseBugForm(value: unknown): AgentSettings["bugForm"] | undefin
     for (const [room, setup] of Object.entries(value.rooms).slice(-BUG_FORM_ROOMS)) {
       if (!id(room) || !isJsonObject(setup)) continue;
       const priority = BUG_PRIORITIES.find((p) => p === setup.priority);
-      rooms[room] = { ...(id(setup.assignee) ? { assignee: id(setup.assignee) } : {}), ...(priority ? { priority } : {}) };
+      rooms[room] = {
+        ...(id(setup.assignee) ? { assignee: id(setup.assignee) } : {}),
+        ...(id(setup.verifier) ? { verifier: id(setup.verifier) } : {}),
+        ...(priority ? { priority } : {}),
+      };
     }
   }
   const form = {
     ...(id(value.conversationId) ? { conversationId: id(value.conversationId) } : {}),
     ...(id(value.assignee) ? { assignee: id(value.assignee) } : {}),
+    ...(id(value.verifier) ? { verifier: id(value.verifier) } : {}),
     ...(Object.keys(rooms).length > 0 ? { rooms } : {}),
   };
   return Object.keys(form).length > 0 ? form : undefined;

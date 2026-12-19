@@ -52,12 +52,13 @@ export interface AgentSettings {
    * by the next one, on every device they sign in from; and per place, the assignee and priority of the last bug filed
    * there (Can #33012), offered again when the form is set to that place.
    */
-  bugForm?: { conversationId?: string; assignee?: string; rooms?: Record<string, BugFormRoom> };
+  bugForm?: { conversationId?: string; assignee?: string; verifier?: string; rooms?: Record<string, BugFormRoom> };
 }
 
-/** The last bug filed in one project or room (Can #33012): its assignee (none: unassigned) and priority. */
+/** The last bug filed in one project or room (Can #33012): its assignee (none: unassigned), verifier and priority. */
 export interface BugFormRoom {
   assignee?: string;
+  verifier?: string;
   priority?: BugPriority;
 }
 
@@ -248,7 +249,8 @@ export type TaskType = "task" | "approval" | "bug";
 export type BugPriority = "P0" | "P1" | "P2" | "P3";
 /** Every priority, most urgent first. */
 export const BUG_PRIORITIES: readonly BugPriority[] = ["P0", "P1", "P2", "P3"];
-export type BugStatus = "open" | "fixed" | "wontfix";
+/** "verified": a fixed bug its verifier checked (Can #34365); only the verifier marks it so. */
+export type BugStatus = "open" | "fixed" | "verified" | "wontfix";
 /** Why a bug won't be fixed: working as intended, obsolete, not reproducible, or a duplicate of another bug. */
 export type BugResolution = "wai" | "obsolete" | "not-reproducible" | "duplicate";
 
@@ -260,6 +262,13 @@ export interface BugFields {
   resolution?: BugResolution;
   /** With resolution "duplicate": the bug this one duplicates. */
   duplicateOf?: number;
+  /**
+   * Who checks its fix (Can #34365): woken when it is fixed, and the only one who marks it verified (or reopens it,
+   * though people of its conversation may reopen it too).
+   */
+  verifier?: string;
+  /** With status "verified": who verified it (its verifier then; it stays as it was if the verifier changes later). */
+  verifiedBy?: string;
 }
 
 /** Where one assignee is with a task. "withdrawn": its assigner took it back while it was open or accepted. */

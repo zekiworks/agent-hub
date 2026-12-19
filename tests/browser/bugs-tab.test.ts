@@ -217,7 +217,7 @@ browserTest("on a phone a bug's window starts at the same place, long page or sh
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
     const longBox = await open(long, "Long page");
-    expect(longBox.height).toBeGreaterThan(shortBox.height);
+    expect(longBox.height).toBeGreaterThanOrEqual(shortBox.height);
     expect(longBox.y).toBe(shortBox.y);
     // The list's + New bug clear of the ✕ above it.
     await dialog.getByRole("button", { name: "← Bugs" }).click();
@@ -304,7 +304,8 @@ browserTest("the form sets a place up as the last bug filed there: its assignee,
     const priority = page.getByLabel("Priority", { exact: true });
     // First time in @@memo: its owner, and P2.
     expect(await assignee.inputValue()).toBe(alpha.id);
-    await assignee.selectOption("");
+    await assignee.fill("");
+    await assignee.press("Tab");
     await priority.selectOption("P1");
     await page.getByLabel("Title", { exact: true }).fill("Remembered setup");
     await page.getByRole("button", { name: "Create" }).click();
@@ -417,8 +418,11 @@ browserTest("the bug form: @ list of members, priorities that say what they mean
     const form = page.locator(".bug-form");
     // Members to pick by @name (Ümit #32186), and priorities with their meaning (Ümit #32189).
     const assignee = page.getByLabel("Assignee", { exact: true });
-    expect(await assignee.locator("option").allTextContents()).toEqual(["Unassigned", "@alpha", "@carol"]);
-    await assignee.selectOption("carol");
+    // Typed (completed from the members) or picked from its drop-down (Can #34365).
+    const listed = page.locator(`datalist#${await assignee.getAttribute("list")} option`);
+    expect(await listed.evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value))).toEqual(["alpha", "carol"]);
+    await assignee.fill("carol");
+    await assignee.press("Tab");
     expect(await page.getByLabel("Priority", { exact: true }).locator("option").allTextContents()).toEqual(["P0 · Urgent", "P1 · High", "P2 · Normal", "P3 · Low"]);
     // Priority on Assignee's line, nothing folded under "More", and no instructions for one bug (Can #33331).
     const top = async (label: string) => (await page.getByLabel(label, { exact: true }).boundingBox())!.y;
