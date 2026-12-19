@@ -321,9 +321,8 @@ browserTest("the form sets a place up as the last bug filed there: its assignee,
     await where.choose(memo);
     expect(await assignee.inputValue()).toBe("");
     expect(await priority.inputValue()).toBe("P1");
-    // Kept on the Hub: the same after a reload.
+    // Kept on the Hub: the same after a reload, which keeps Bugs open in the Workspace (Can #34667).
     await page.reload();
-    await openBugs(page);
     await page.getByRole("button", { name: "+ New bug" }).click();
     await where.list.waitFor({ timeout: 10_000 });
     expect(await assignee.inputValue()).toBe("");

@@ -46,7 +46,7 @@ import { renderSidebar } from "./sidebar";
 import { connectViewer, setLinkStatus } from "./socket";
 import { draftConversation, isCurrent, mergeMessages, participantDisplayName, state, type View } from "./state";
 import { flashMessage, fetchMessage, forgetFetched, selectMessage, shownMessage } from "./text";
-import { closePane, refreshPane } from "./pane";
+import { closePane, refreshPane, restoreState } from "./pane";
 import { clearAnswersFor } from "./toast";
 import { loadReadMarkers, markRead, readMarksChanged, readSince, refreshUnread } from "./unread";
 
@@ -393,10 +393,11 @@ async function resync(): Promise<void> {
   state.loading.clear();
   const before = account;
   await loadAuth().catch(() => undefined);
-  // Another person signed in meanwhile: nothing of the last one's rooms stays.
+  // Another person signed in meanwhile: this tab starts again as them, as after a sign-in in another tab (Codex
+  // #33418), so nothing of the last one's rooms stays, nor what their Workspace showed, already drawn (Codex #34831).
   if (account !== before) {
-    state.caches.clear();
-    state.stale.clear();
+    location.reload();
+    return;
   }
   void loadAgentRequests();
   try {
@@ -512,6 +513,9 @@ async function boot(): Promise<void> {
   state.me = state.humans.includes(signedIn) ? signedIn : "";
   drawAccount();
   localStorage.setItem(PROFILE_KEY, signedIn);
+  // What the Workspace showed in this browser tab comes back only now, and only for the account it was kept for
+  // (Codex #34757: after a sign-out, the next person signed in here saw the last one's searches and filters).
+  restoreState(signedIn);
   void loadAgentRequests();
   // File keys last a day; pages stay open longer.
   setInterval(() => void loadAuth().catch(() => undefined), 3600_000);

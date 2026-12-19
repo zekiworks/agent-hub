@@ -13,7 +13,7 @@ import { hooks } from "./hooks";
 import { h } from "./html";
 import { icon } from "./icons";
 import { renderMarkdown } from "./markdown";
-import { closePane, onWorkspaceChange, refreshPane, registerExtension, renderRail, tabShown, toggleGlobal } from "./pane";
+import { closePane, onWorkspaceChange, refreshPane, registerExtension, renderRail, savedState, saveState, tabShown, toggleGlobal, whenStateRestored } from "./pane";
 import { navigate, viewHash } from "./routing";
 import { conversationTitle, state } from "./state";
 import { fetchMessage, mentionNodes } from "./text";
@@ -23,6 +23,17 @@ import { dictated } from "./dictate";
 type Box = "mine" | "assigned";
 let box: Box = "mine";
 let showClosed = false;
+// Which list (For me, Assigned by me) and whether completed tasks show are kept over a refresh (Can #34667), for the
+// account signed in (Codex #34757).
+type Kept = { box: Box; showClosed: boolean };
+whenStateRestored(() => {
+  const kept = savedState("inbox", (value): value is Kept => {
+    const { box: b, showClosed: c } = (value ?? {}) as Partial<Kept>;
+    return (b === "mine" || b === "assigned") && typeof c === "boolean";
+  });
+  if (kept) ({ box, showClosed } = kept);
+});
+
 let data: TasksResponse | undefined;
 let counts = { open: 0, unread: 0 };
 let visible = false;
@@ -856,6 +867,7 @@ registerExtension({
       b.type = "button";
       b.addEventListener("click", () => {
         box = value;
+        saveState("inbox", { box, showClosed });
         void refreshInbox();
       });
       bar.append(b);
@@ -871,6 +883,7 @@ registerExtension({
     check.checked = showClosed;
     check.addEventListener("change", () => {
       showClosed = check.checked;
+      saveState("inbox", { box, showClosed });
       void refreshInbox();
     });
     completed.append(check, " Show completed tasks");

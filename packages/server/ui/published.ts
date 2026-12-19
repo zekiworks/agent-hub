@@ -35,16 +35,20 @@ export function publishedOf(conversationId: string): PublishedName[] | undefined
   return entry?.list;
 }
 
-/** Name `name`'s newest version in `conversationId`, asked of the Hub now (↻ on a published page; Can #31842). */
+/**
+ * Name `name`'s newest version in `conversationId`, asked of the Hub now (↻ on a published page; Can #31842); the
+ * Hub's error if it could not be asked, so a name not found means it is not published (Codex #34757). From the list
+ * this request got: one asked for meanwhile may not have come back yet (Codex #34831).
+ */
 export async function latestPublished(conversationId: string, name: string): Promise<PublishedVersion | undefined> {
-  await load(conversationId);
-  return lists.get(conversationId)?.list?.find((p) => p.name === name)?.versions[0];
+  const { list, failed } = await load(conversationId);
+  if (!list) throw failed;
+  return list.find((p) => p.name === name)?.versions[0];
 }
 
 /** Whether a version newer than `version` is published under its name now (asked of the Hub; drawn as its own card). */
 async function newerThan(conversationId: string, version: PublishedVersion): Promise<boolean> {
-  await load(conversationId);
-  const name = lists.get(conversationId)?.list?.find((p) => p.versions.some((v) => v.id === version.id));
+  const name = (await load(conversationId)).list?.find((p) => p.versions.some((v) => v.id === version.id));
   return !!name && name.versions[0]!.id !== version.id;
 }
 
@@ -66,19 +70,24 @@ export function publishedChanged(conversationId: string): void {
   refreshPane("shared");
 }
 
-async function load(conversationId: string): Promise<void> {
+/**
+ * Asks for the conversation's published names, kept unless a newer request was made meanwhile; what this request got
+ * either way: the list, or the error that kept it from it.
+ */
+async function load(conversationId: string): Promise<{ list?: PublishedName[]; failed?: unknown }> {
   const mine = ++loads;
   lists.set(conversationId, { load: mine, list: lists.get(conversationId)?.list });
-  let result: { list?: PublishedName[]; error?: string };
+  let answer: { list?: PublishedName[]; failed?: unknown };
   try {
-    result = { list: (await api<PublishedFilesResponse>(`/api/conversations/${encodeURIComponent(conversationId)}/published`)).published };
+    answer = { list: (await api<PublishedFilesResponse>(`/api/conversations/${encodeURIComponent(conversationId)}/published`)).published };
   } catch (error) {
-    result = { error: errorText(error) };
+    answer = { failed: error };
   }
-  if (lists.get(conversationId)?.load !== mine) return;
-  lists.set(conversationId, { load: mine, ...result });
+  if (lists.get(conversationId)?.load !== mine) return answer;
+  lists.set(conversationId, { load: mine, ...(answer.list ? { list: answer.list } : { error: errorText(answer.failed) }) });
   refreshPane("shared");
   workspaceMenuChanged();
+  return answer;
 }
 
 /** A new list from a publish or unpublish answer: shown at once. */

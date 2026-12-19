@@ -3,7 +3,7 @@
 // bug's own page with its state, description and comments; and the form that files one (+). A bug is a task message
 // of type "bug" (docs/bugs.md): every change goes through the Hub's task routes, and the list follows live updates.
 import { type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
-import { api, postJson } from "./api";
+import { api, isGone, postJson } from "./api";
 import { renderFile } from "./attachments";
 import { pastedName } from "./composer";
 import { errorText, relativeTime } from "./format";
@@ -12,7 +12,7 @@ import { h } from "./html";
 import { setIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { dictated } from "./dictate";
-import { closePaneDialog, openPaneDialog, paneDialogShows, refreshPane, registerExtension, type PanePlace } from "./pane";
+import { closePaneDialog, openPaneDialog, paneDialogShows, refreshPane, registerExtension, savedState, saveState, whenStateRestored, type PanePlace } from "./pane";
 import { uploadFile } from "./send";
 import { conversationTitle, hasProjectColor, projectColor, state, type View } from "./state";
 import { mentionNodes } from "./text";
@@ -138,8 +138,11 @@ let lastClicked: number | undefined;
 let list: { query: string; data: BugsResponse } | undefined;
 let loading: string | undefined;
 let listError: string | undefined;
-/** Bugs' pages, as last loaded, by number: the Workspace's and the dialog's (Can #32103) may show different bugs. */
-type Page = { seq: number; root?: Message; replies: Message[]; error?: string; instructions?: string };
+/**
+ * Bugs' pages, as last loaded, by number: the Workspace's and the dialog's (Can #32103) may show different bugs.
+ * `passing`: not loaded for a reason that may pass (no connection, the Hub restarting; Codex #34757), so Try again.
+ */
+type Page = { seq: number; root?: Message; replies: Message[]; error?: string; passing?: boolean; instructions?: string };
 const pages = new Map<number, Page>();
 /** "✓ Saved: …" under a bug's controls after a change made there, until the next one (Ümit #32528). */
 const savedNotes = new Map<number, string>();
@@ -151,6 +154,37 @@ const created = new Map<number, number>();
 const CREATED_MS = 6000;
 /** What the last bulk change could not do, shown above the list until the next one. */
 let bulkNote: string | undefined;
+
+/**
+ * What the Workspace's Bugs shows is kept over a refresh (Can #34667): its list or a bug's page, and the list's
+ * filters. Not the dialog's: it is opened over the conversation for one message, and is where the New bug form shows
+ * (whose half-written text has no draft to keep it).
+ */
+type Kept = { screen: { kind: "list" } | { kind: "bug"; seq: number }; filters: typeof filters };
+const STATUSES = ["open", "fixed", "verified", "wontfix", "closed", "all"];
+
+function isKept(value: unknown): value is Kept {
+  if (!value || typeof value !== "object") return false;
+  const { screen, filters: f } = value as Partial<Kept>;
+  const shows = screen?.kind === "list" || (screen?.kind === "bug" && Number.isSafeInteger(screen.seq) && screen.seq > 0);
+  return shows && !!f && STATUSES.includes(f.status) && (f.priority === "" || PRIORITIES.includes(f.priority as BugPriority)) &&
+    ["", "me", "none"].includes(f.assignee) && typeof f.q === "string" && typeof f.everywhere === "boolean";
+}
+
+function remember(): void {
+  const screen = screens.pane;
+  saveState("bugs", { screen: screen.kind === "bug" ? { kind: "bug", seq: screen.seq } : { kind: "list" }, filters });
+}
+
+/** The bug whose page a refresh gave back, until it has loaded: gone or no longer readable, the list shows instead. */
+let restoring: number | undefined;
+whenStateRestored(() => {
+  const kept = savedState("bugs", isKept);
+  if (!kept) return;
+  Object.assign(filters, kept.filters);
+  screens.pane = kept.screen;
+  if (kept.screen.kind === "bug") restoring = kept.screen.seq;
+});
 
 const projectOf = (view: View): Conversation | undefined => {
   if (view.kind !== "conversation") return undefined;
@@ -200,7 +234,19 @@ async function loadPage(seq: number): Promise<void> {
     const instructions = [forBugs, root?.instructions].filter(Boolean).join("\n\n");
     pages.set(seq, { seq, ...(root ? { root } : {}), replies: answer.messages.filter((message) => message.seq !== seq), ...(instructions ? { instructions } : {}) });
   } catch (error) {
-    pages.set(seq, { seq, replies: [], error: errorText(error) });
+    pages.set(seq, { seq, replies: [], error: errorText(error), ...(isGone(error) ? {} : { passing: true }) });
+  }
+  // The page a refresh gave back (Can #34667), deleted, no longer a bug, or not readable now: the list, and forgotten,
+  // so the next refresh does not try it again. Not loaded for a reason that may pass (Codex #34757), it stays: its
+  // page says so with Try again, and the next refresh tries it again.
+  const page = pages.get(seq);
+  if (seq === restoring && !page?.passing) {
+    restoring = undefined;
+    const root = page?.root;
+    if ((!root || root.deletedAt || !root.task?.bug) && screens.pane.kind === "bug" && screens.pane.seq === seq) {
+      screens.pane = { kind: "list" };
+      remember();
+    }
   }
   refreshPane("bugs");
 }
@@ -228,6 +274,7 @@ export function bugsChanged(message: Message): void {
 
 function show(next: Screen, place: PanePlace): void {
   screens[place] = next;
+  if (place === "pane") remember();
   if (next.kind === "bug") {
     if (!pages.has(next.seq)) pages.set(next.seq, { seq: next.seq, replies: [] });
     void loadPage(next.seq);
@@ -418,7 +465,10 @@ function wontFixForm(onApply: (fields: { reason: string; duplicate_of?: number }
  */
 function toolbar(view: View, place: PanePlace): HTMLElement {
   const bar = h("div", "bug-toolbar");
-  const reload = (): void => refreshPane("bugs");
+  const reload = (): void => {
+    remember();
+    refreshPane("bugs");
+  };
   const project = projectOf(view);
   const head = h("div", "group-head");
   const heading = h("h2", "", "Bugs ");
@@ -665,7 +715,19 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   root.append(nav);
   const message = page?.root;
   if (!message) {
-    root.append(h("p", "bug-note", page?.error ? `Bug #${seq} could not be loaded: ${page.error}` : "Loading…"));
+    const note = h("p", "bug-note", page?.error ? `Bug #${seq} could not be loaded: ${page.error}` : "Loading…");
+    // A reason that may pass (no connection, the Hub restarting; Codex #34757): tried again on request.
+    if (page?.passing) {
+      note.append(
+        " ",
+        button("Try again", () => {
+          pages.set(seq, { seq, replies: [] });
+          void loadPage(seq);
+          refreshPane("bugs");
+        })
+      );
+    }
+    root.append(note);
     placePage(body, root, seq);
     return;
   }
@@ -1045,6 +1107,11 @@ registerExtension({
   rail: { icon: "bug", label: () => "Bugs", title: () => "Bugs: of the project or room on the left, or everywhere" },
   render: (body, view, place = "pane") => {
     const screen = screens[place];
+    // A bug's page given back by a refresh (Can #34667) is loaded at its first draw.
+    if (screen.kind === "bug" && !pages.has(screen.seq)) {
+      pages.set(screen.seq, { seq: screen.seq, replies: [] });
+      void loadPage(screen.seq);
+    }
     if (screen.kind === "bug") drawBug(body, screen.seq, place);
     else if (screen.kind === "new") {
       if (body.firstElementChild === forms.get(screen)) return;

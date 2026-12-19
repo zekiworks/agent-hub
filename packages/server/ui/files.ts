@@ -3,7 +3,7 @@
 // per day, with the selected one shown under the list; its Published view (published.ts) shows only the files
 // published by name. The header's Files (the paperclip beside ⚙; Ümit #25012) opens Shared directly.
 import { formatBytes, type FileRef, type Message, type SharedFile, type SharedFileEntry, type SharedFilesResponse } from "@agent-bus/protocol";
-import { api, fileUrl, postJson } from "./api";
+import { api, fileUrl, isGone, postJson } from "./api";
 import { deferredVideo } from "./deferred-video";
 import { keepInApp, shareFileButton } from "./file-share";
 import { sendFileButton } from "./forward";
@@ -15,10 +15,10 @@ import { FILE_PART, setReplyTo } from "./composer";
 import { startVoiceReply } from "./voice";
 import { dom, PHONE } from "./dom";
 import { renderMarkdown } from "./markdown";
-import { closePane, openPane, refreshPane, registerExtension, registerMenuItems } from "./pane";
+import { closePane, openPane, refreshPane, registerExtension, registerMenuItems, savedState, saveState, whenStateRestored } from "./pane";
 import { copyText } from "./render";
 import { speakFileButton } from "./speak";
-import { mentionNodes } from "./text";
+import { fetchMessage, mentionNodes } from "./text";
 import { commentBox, commentItem, latestPublished, openPublishDialog, playFrom, publishedChanged, publishedLabels, publishedOf, renderPublished } from "./published";
 import { state } from "./state";
 
@@ -307,13 +307,28 @@ export function fileView(file: FileRef, visible: HTMLElement[], close?: () => vo
   return element;
 }
 
+/** A published name, whose newest version a File tab shows (a conversation's page; Can #31568). */
+interface PublishedPage {
+  conversationId: string;
+  name: string;
+}
+
 /**
  * Opens `file` in the pane's File tab. With `message` (the one it came with), its head has ↩ and 🎤: a typed or voice
  * reply to that message quoting only this file (Ümit #20774, #20839), while reading it; on a phone, where the pane
- * covers the message box, each closes the file first. `latest` (a published name's newest version): ↻ opens a newer
- * one in its place.
+ * covers the message box, each closes the file first. With `page` (the published name it is the newest version of):
+ * ↻ opens a newer one in its place.
  */
-export function openFile(file: FileRef, message?: Message, latest?: () => Promise<FileRef | undefined>): void {
+export function openFile(file: FileRef, message?: Message, page?: PublishedPage): void {
+  showFile(file, message, page);
+  openPane("file");
+}
+
+/** Makes `file` the one the File tab shows (openFile), kept for after a refresh. */
+function showFile(file: FileRef, message?: Message, page?: PublishedPage): void {
+  // In place of the one kept, if that one is still to be asked for again.
+  reopening = undefined;
+  reopenError = undefined;
   const visible: HTMLElement[] = [];
   if (message) {
     const part = `${FILE_PART}${file.name}`;
@@ -329,11 +344,11 @@ export function openFile(file: FileRef, message?: Message, latest?: () => Promis
     });
     visible.push(reply, voice, sendFileButton(file, message, true));
   }
-  const newer = latest
+  const newer = page
     ? async (): Promise<boolean> => {
-        const now = await latest();
+        const now = (await latestPublished(page.conversationId, page.name))?.file;
         if (!now || now.id === file.id) return false;
-        openFile(now, message, latest);
+        openFile(now, message, page);
         return true;
       }
     : undefined;
@@ -344,12 +359,69 @@ export function openFile(file: FileRef, message?: Message, latest?: () => Promis
       visible,
       () => {
         opened = undefined;
+        saveState("file", undefined);
         refreshPane("file");
       },
       newer
     ),
   };
-  openPane("file");
+  saveState("file", { file, ...(message ? { seq: message.seq } : {}), ...(page ? { page } : {}) } satisfies KeptFile);
+}
+
+/**
+ * The file open in the File tab is kept over a refresh (Can #34667) with where it came from: the message, asked for
+ * again at the first draw, or the published name, whose newest version is asked for. One no longer readable there
+ * (its message deleted, a room left, the name unpublished) is not shown, and forgotten; one not asked for now for a
+ * reason that may pass (no connection, the Hub restarting; Codex #34757) is still kept, with Try again.
+ */
+interface KeptFile {
+  file: FileRef;
+  seq?: number;
+  page?: PublishedPage;
+}
+
+function isKeptFile(value: unknown): value is KeptFile {
+  const { file, seq, page } = (value ?? {}) as Partial<KeptFile>;
+  return (
+    !!file && typeof file.id === "string" && typeof file.name === "string" && typeof file.mimeType === "string" &&
+    typeof file.size === "number" && typeof file.sha256 === "string" &&
+    (seq === undefined || (Number.isSafeInteger(seq) && seq > 0)) &&
+    (page === undefined || (typeof page?.conversationId === "string" && typeof page.name === "string"))
+  );
+}
+
+let reopening: KeptFile | undefined;
+let reopened: Promise<void> | undefined;
+/** Why the file kept could not be asked for, for a reason that may pass: said, with Try again (Codex #34757). */
+let reopenError: string | undefined;
+whenStateRestored(() => {
+  reopening = savedState("file", isKeptFile);
+});
+
+async function reopen(kept: KeptFile): Promise<void> {
+  let file: FileRef | undefined;
+  let message: Message | undefined;
+  try {
+    if (kept.seq !== undefined) {
+      message = (await fetchMessage(kept.seq)).message;
+      file = message.files.find((f) => f.id === kept.file.id);
+    } else if (kept.page) file = (await latestPublished(kept.page.conversationId, kept.page.name))?.file;
+    else file = kept.file;
+  } catch (error) {
+    if (!isGone(error)) {
+      reopenError = errorText(error);
+      refreshPane("file");
+      return;
+    }
+    // Not readable now: not shown.
+  }
+  reopening = undefined;
+  // Another file opened meanwhile stays.
+  if (!opened) {
+    if (file) showFile(file, message, kept.page);
+    else saveState("file", undefined);
+  }
+  refreshPane("file");
 }
 
 registerExtension({
@@ -357,9 +429,30 @@ registerExtension({
   order: 10,
   title: () => "File",
   // The file it shows, not the conversation on the left: the file may come from another room (Can #32915).
-  label: () => (opened ? `File · ${opened.file.name}` : "File"),
-  applies: () => opened !== undefined,
+  label: () => {
+    const file = opened?.file ?? reopening?.file;
+    return file ? `File · ${file.name}` : "File";
+  },
+  applies: () => opened !== undefined || reopening !== undefined,
   render: (body) => {
+    if (!opened && reopening) {
+      if (reopenError) {
+        const note = h("p", "doc-note pane-pad", `${reopening.file.name} could not be opened: ${reopenError} `);
+        const retry = h("button", "link-btn", "Try again");
+        retry.type = "button";
+        retry.addEventListener("click", () => {
+          reopenError = undefined;
+          reopened = undefined;
+          refreshPane("file");
+        });
+        note.append(retry);
+        body.replaceChildren(note);
+        return;
+      }
+      reopened ??= reopen(reopening);
+      body.replaceChildren(h("p", "doc-note pane-pad", "Loading…"));
+      return;
+    }
     if (opened && opened.element.parentElement !== body) body.replaceChildren(opened.element);
   },
 });
@@ -377,7 +470,7 @@ registerMenuItems((view) => {
       {
         label: name.name,
         title: `${name.name}, version ${latest.version} (${latest.file.name})`,
-        choose: () => openFile(latest.file, undefined, async () => (await latestPublished(view.id, name.name))?.file),
+        choose: () => openFile(latest.file, undefined, { conversationId: view.id, name: name.name }),
       },
     ];
   });
@@ -494,7 +587,7 @@ function publishButton(item: SharedFile, conversationId: string): HTMLButtonElem
   publish.addEventListener("click", (event) => {
     event.stopPropagation();
     openPublishDialog(item, conversationId, () => {
-      views.set(conversationId, "published");
+      keep(views, conversationId, "published");
       refreshPane("shared");
     });
   });
@@ -515,6 +608,33 @@ function kindOf(file: FileRef): Exclude<Kind, "all"> {
   const view = viewKind(file);
   return view === "video" || view === "image" || view === "markdown" ? view : "other";
 }
+
+/**
+ * Each conversation's view, kind and chosen file are kept over a refresh (Can #34667), for the last KEPT_SHARED
+ * conversations where one changed; a chosen file no longer listed gives the first one, as before.
+ */
+const KEPT_SHARED = 10;
+type KeptShared = { views: Array<[string, "all" | "published"]>; kinds: Array<[string, Kind]>; chosen: Array<[string, string]> };
+
+function keep<T>(map: Map<string, T>, conversationId: string, value: T): void {
+  // The latest last, so the ones left out are the oldest.
+  map.delete(conversationId);
+  map.set(conversationId, value);
+  saveState("shared", { views: [...views].slice(-KEPT_SHARED), kinds: [...kinds].slice(-KEPT_SHARED), chosen: [...chosen].slice(-KEPT_SHARED) } satisfies KeptShared);
+}
+
+const pairsOf = (list: unknown, valid: (value: unknown) => boolean): boolean =>
+  Array.isArray(list) && list.every((pair) => Array.isArray(pair) && pair.length === 2 && typeof pair[0] === "string" && valid(pair[1]));
+whenStateRestored(() => {
+  const keptShared = savedState("shared", (value): value is KeptShared => {
+    const { views: v, kinds: k, chosen: c } = (value ?? {}) as Partial<KeptShared>;
+    return pairsOf(v, (x) => x === "all" || x === "published") && pairsOf(k, (x) => KINDS.some(([kind]) => kind === x)) && pairsOf(c, (x) => typeof x === "string");
+  });
+  for (const [id, view] of keptShared?.views ?? []) views.set(id, view);
+  for (const [id, kind] of keptShared?.kinds ?? []) kinds.set(id, kind);
+  for (const [id, file] of keptShared?.chosen ?? []) chosen.set(id, file);
+});
+
 /** Each conversation's pane: the two view buttons over the view shown, kept (a playing video goes on when redrawn). */
 const shells = new Map<string, { root: HTMLElement; all: HTMLButtonElement; published: HTMLButtonElement; kinds: HTMLElement; allHost: HTMLElement; publishedHost: HTMLElement }>();
 
@@ -528,7 +648,7 @@ function shellOf(conversationId: string) {
     const b = h("button", "shared-view-btn", label);
     b.type = "button";
     b.addEventListener("click", () => {
-      views.set(conversationId, view);
+      keep(views, conversationId, view);
       refreshPane("shared");
       // What others published since (a publish posts no notice) comes in now; what is shown stays meanwhile.
       if (view === "published") publishedChanged(conversationId);
@@ -597,7 +717,7 @@ registerExtension({
         b.disabled = !counts.get(k);
         b.setAttribute("aria-pressed", String(k === kind));
         b.addEventListener("click", () => {
-          kinds.set(conversationId, k);
+          keep(kinds, conversationId, k);
           refreshPane("shared");
         });
         return b;
@@ -622,7 +742,7 @@ registerExtension({
     const select = (i: number) => {
       const item = files[i];
       if (!item) return;
-      chosen.set(conversationId, item.file.id);
+      if (chosen.get(conversationId) !== item.file.id) keep(chosen, conversationId, item.file.id);
       rows.forEach((row, j) => {
         row.classList.toggle("selected", j === i);
         row.setAttribute("aria-selected", String(j === i));
@@ -703,8 +823,8 @@ registerExtension({
 /** Files for the open conversation in the Workspace, all its files (not Published), narrowed to `kind` if given. */
 export function openFiles(kind: Kind = "all"): void {
   if (state.view.kind === "conversation") {
-    views.set(state.view.id, "all");
-    kinds.set(state.view.id, kind);
+    keep(views, state.view.id, "all");
+    keep(kinds, state.view.id, kind);
   }
   openPane("shared");
   refreshPane("shared");

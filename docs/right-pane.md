@@ -28,12 +28,27 @@ named by what and whose: "Live · @webapp", "Checklist · #launch", "Your inbox"
   `render(body, view, "dialog")` in a dialog over the conversation, drawn again after `refreshPane(id)` like its tab,
   so whatever the tab can do the dialog does too. The tab draws with `place` "pane"; an extension that keeps state
   (what it shows) keeps it per place, so the two can show different things at once. Esc or ✕ closes the dialog.
+- **What a tab shows, over a refresh** (Can #34667): an extension keeps its own screen with `saveState(id, value)`
+  and reads it back with `savedState(id, valid)` inside `whenStateRestored(() => …)`, which runs once the Hub has
+  said who is signed in, before the first draw. Small JSON only (over 4 KB is not kept), in sessionStorage: per
+  browser tab, so a refresh (or the website updating itself) comes back to it, while a new browser tab opens its
+  tabs each at its start. It is kept for the account signed in (Codex #34757): another account signed in in that
+  browser tab (after signing out, a session that ended, or a sign-in in another tab) gets none of it, and signing out
+  forgets it. What `valid` rejects is forgotten; an extension that finds what it kept gone or no longer allowed (404,
+  403 or 410: a deleted bug, a file whose message was deleted) shows its start instead and forgets it, so it is met
+  once. One that could not ask for it for a reason that may pass (no connection, the Hub restarting with a 502 or
+  503) keeps it: it says so with Try again, and the next refresh tries again. Kept so: Bugs' list or bug page and its
+  filters (not the New bug window), Search's words and where it searches (searched again), the Inbox's list and Show
+  completed tasks, Files' view, kind and chosen file (for the last 10 conversations), and the file open in File.
 
 The tab opened last and not pinned is the passing one (in italics), one for entities and one for global items: the
 next thing opened replaces it. An entity's passing tab follows the conversation on the left (Checklist · #launch
 becomes Checklist · #design); where that conversation has none of it, the tab says so rather than showing something
-else. 📌 on a tab pins it to what it shows: it then stays, through conversation changes and reloads
-(per browser), and a second click on it while shown opens its conversation on the left. Opening something already in
+else. 📌 on a tab pins it to what it shows: it then stays, through conversation changes, and a second click on it while
+shown opens its conversation on the left. Whether the Workspace is open, all its tabs (pinned or passing, global ones
+too) and the one shown are kept per browser tab, so a refresh brings them back (Can #34667, Codex #34757: in two
+browser tabs, each comes back as it was). A new browser tab opens the pinned tabs, kept per browser as before, and
+whether the Workspace was open; pinning, unpinning and closing a pinned tab change them. Opening something already in
 a tab shows that tab. ✕ on a tab closes it; ✕ at the top (or Esc) hides the Workspace and keeps the pinned tabs. The
 tabs are one keyboard stop: ← → move between them, Home and End go to the ends, Delete closes one.
 

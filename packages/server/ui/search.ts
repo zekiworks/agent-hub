@@ -10,7 +10,7 @@ import { dom, PHONE } from "./dom";
 import { dateTime, errorText } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
-import { closePane, onWorkspaceChange, registerExtension, tabShown, toggleGlobal } from "./pane";
+import { closePane, onWorkspaceChange, registerExtension, savedState, saveState, tabShown, toggleGlobal, whenStateRestored } from "./pane";
 import { navigate } from "./routing";
 import { conversationAddress, conversationTitle, state } from "./state";
 
@@ -21,6 +21,25 @@ const WHOLE_WORDS_KEY = "agent-bus.searchWholeWords";
 let query = "";
 let scope: "all" | "here" = "all";
 let match: SearchMatch = localStorage.getItem(WHOLE_WORDS_KEY) === "1" ? "words" : "fuzzy";
+
+/**
+ * The words and where they are searched are kept over a refresh, and searched again at the first draw (Can #34667),
+ * for the account signed in (Codex #34757). Whole words only was kept before, per browser.
+ */
+type Kept = { query: string; scope: "all" | "here" };
+/** Whether the first draw searches the kept words again. */
+let searchKept = false;
+whenStateRestored(() => {
+  const kept = savedState("search", (value): value is Kept => {
+    const { query: q, scope: s } = (value ?? {}) as Partial<Kept>;
+    return typeof q === "string" && (s === "all" || s === "here");
+  });
+  if (!kept) return;
+  ({ query, scope } = kept);
+  searchKept = query.trim().length >= MIN_CHARS;
+});
+const remember = (): void => saveState("search", query ? { query, scope } : undefined);
+
 let messages: Message[] = [];
 /** How many messages match in all (the Hub's count; `messages` are the best LIMIT of them; Can #20102). */
 let total = 0;
@@ -179,6 +198,7 @@ function invalidate(): void {
 }
 
 async function run(): Promise<void> {
+  remember();
   invalidate();
   const gen = generation;
   const q = query.trim();
@@ -227,6 +247,7 @@ registerExtension({
     input.value = query;
     input.addEventListener("input", () => {
       query = input?.value ?? "";
+      remember();
       clearTimeout(timer);
       invalidate();
       status = query.trim().length >= MIN_CHARS ? "Searching…" : "";
@@ -276,6 +297,10 @@ registerExtension({
     body.replaceChildren(root);
     renderHereLabel();
     renderResults();
+    if (searchKept) {
+      searchKept = false;
+      void run();
+    }
     if (!PHONE.matches) queueMicrotask(() => input?.focus());
   },
 });

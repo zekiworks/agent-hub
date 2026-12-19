@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- The Workspace survives a refresh (Can #34667). Before, only pinned tabs came back: an open Bugs, History, Search or
+  Inbox tab, or the passing tab, was gone (and with it shown, the whole Workspace closed), and pinned ones came back
+  at their start. Now every tab and the one shown come back, and each where it was: Bugs on the bug's page, with its
+  filters; Search with its words and where it searched, searched again; the Inbox on For me or Assigned by me, with
+  or without completed tasks; Files on its view, kind and chosen file; File on the file open. Each browser tab keeps
+  its own (Codex #34757), so two browser tabs each come back as they were; a new browser tab opens the pinned tabs,
+  kept per browser as before, each at its start. What a tab showed comes back only to the person who was signed in:
+  after signing out, or someone else signing in, the next person sees none of it. A bug deleted or a file whose
+  message was deleted meanwhile gives the list (or no file) instead; one that could not be loaded because the Hub
+  was unreachable or restarting says so with Try again, and comes back at the next refresh.
 - **Move thread…** is laid out as **Forward** (Ümit #34609): the rooms, then **Where**, always shown, even on a phone
   with a long list of rooms: **Choose room** (a thread of its own there), **New thread** (the same, under the title you
   give it) or **Existing thread** (that room's threads, newest first, with a "Find a thread" box). A titled thread

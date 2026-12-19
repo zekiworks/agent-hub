@@ -11,6 +11,13 @@ export const SESSION_KEY = "agent-bus.session";
  * "done" once answered or skipped.
  */
 export const PUSH_OFFER_KEY = "agent-bus.pushOffer";
+/**
+ * What this browser tab keeps of the Workspace for the account signed in (pane.ts; Can #34667, Codex #34757): signing
+ * out here forgets it, so whoever signs in next in this tab does not see the last one's searches, filters or file.
+ */
+export const WORKSPACE_STATE_KEY = "agent-bus.workspaceState";
+/** This browser tab's Workspace layout (pane.ts): its tabs and the one shown, also forgotten on signing out here. */
+export const WORKSPACE_LAYOUT_KEY = "agent-bus.workspaceLayout";
 
 /** The key file links carry (GET /api/auth/state hands it out; an <img> cannot send the session header). */
 let fileKey = "";
@@ -38,6 +45,23 @@ export function extensionUrl(name: string): string {
   return `/ext/${encodeURIComponent(name)}/${encodeURIComponent(fileKey)}/`;
 }
 
+/** A request the Hub answered with an error: what it said, and the HTTP status. */
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/**
+ * Whether `error` says for good that what was asked for is gone or not allowed (404, 403, 410). Anything else (no
+ * connection, the Hub restarting with a 502 or 503) may pass: what was kept for it is kept (Codex #34757).
+ */
+export function isGone(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 403 || error.status === 404 || error.status === 410);
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const session = localStorage.getItem(SESSION_KEY);
   const headers = new Headers(init?.headers);
@@ -54,7 +78,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     const error = isJsonObject(body) && typeof body.error === "string" ? body.error : `${res.status} ${res.statusText}`;
-    throw new Error(error);
+    throw new ApiError(error, res.status);
   }
   return body as T;
 }

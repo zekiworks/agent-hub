@@ -2,10 +2,12 @@
 // It holds tabs (Can #12898), one per thing opened in it, each named by what and whose: "Live · @webapp",
 // "Checklist · #launch", "Your inbox". The tab opened last and not pinned is the passing one: the next thing opened
 // replaces it, and an entity's follows the conversation on the left (Checklist · #launch becomes Checklist · #design;
-// where the new one has none, it says so). Pinned tabs keep what they show, across conversations and reloads, in
-// this browser. ✕ on a tab closes it; ✕ at the top hides the Workspace and keeps the pinned tabs. While the tab shown
-// is about the conversation on the left, both headers share one tint (#10122).
+// where the new one has none, it says so). Pinned tabs keep what they show, across conversations. Every tab, and the
+// one shown, comes back after a refresh, in this browser tab (#34667, #34757). ✕ on a tab closes it; ✕ at the top
+// hides the Workspace and keeps the pinned tabs. While the tab shown is about the conversation on the left, both
+// headers share one tint (#10122).
 import type { Message } from "@agent-bus/protocol";
+import { WORKSPACE_LAYOUT_KEY, WORKSPACE_STATE_KEY } from "./api";
 import { dom, STACKED } from "./dom";
 import { h } from "./html";
 import { icon, isIconName, type IconName } from "./icons";
@@ -93,35 +95,143 @@ interface Tab {
 
 const extensions: PaneExtension[] = [];
 
-/** Open or hidden, and the pinned tabs, kept per browser. */
+/**
+ * Open or hidden, and the tabs: every tab with whether it is pinned, and which one is shown (Can #34667: a refresh lost
+ * the global and passing tabs, and the tab shown with them). Each browser tab keeps its own, in sessionStorage (Codex
+ * #34757: Bugs shown in one browser tab came back as the Search shown in another after a refresh). A new browser tab
+ * starts from what is kept per browser: whether the Workspace was open, and the pinned tabs with the one shown among
+ * them, as before #34667; pinning, unpinning and closing a pinned tab write them.
+ */
 const OPEN_KEY = "agent-bus.paneOpen";
 const PINNED_KEY = "agent-bus.workspaceTabs";
 
-let open = localStorage.getItem(OPEN_KEY) === "1";
-let tabs: Tab[] = [];
+/** Tabs kept as `saved` (this browser tab's, or the pinned ones kept per browser), checked; undefined for a broken entry. */
+function tabsOf(saved: unknown): { tabs: Tab[]; active: Tab | undefined } | undefined {
+  const { tabs: list, active: at } = (saved ?? {}) as { tabs?: unknown; active?: unknown };
+  if (!Array.isArray(list)) return undefined;
+  // A Home tab pinned before 21 Nov was the bus's own Home ("home"); now Home is the status extension's tab (Can #14261,
+  // #14383: the refresh after that change dropped them). A passing tab has no view: it follows the conversation.
+  const restored = list.map((t: Partial<Tab> | null): Tab | undefined => {
+    if (typeof t?.ext !== "string") return undefined;
+    const pinned = t.pinned !== false;
+    const view = pinned && t.view && typeof t.view === "object" ? t.view : undefined;
+    return { ext: t.ext === "home" ? "ext-status" : t.ext, ...(view ? { view } : {}), pinned };
+  });
+  return { tabs: restored.filter((t): t is Tab => t !== undefined), active: typeof at === "number" ? restored[at] : undefined };
+}
+
+function readJson(storage: Storage, key: string): unknown {
+  try {
+    return JSON.parse(storage.getItem(key) ?? "null");
+  } catch {
+    return null; // A broken entry: as if there were none.
+  }
+}
+
+const ownLayout = readJson(sessionStorage, WORKSPACE_LAYOUT_KEY) as { open?: unknown } | null;
+const ownTabs = tabsOf(ownLayout);
+const startTabs = ownTabs ?? tabsOf(readJson(localStorage, PINNED_KEY));
+let open = ownTabs ? ownLayout?.open === true : localStorage.getItem(OPEN_KEY) === "1";
+let tabs: Tab[] = startTabs?.tabs ?? [];
 /** The tab shown, and the one shown before it (a global item closed with its button gives the Workspace back). */
-let active: Tab | undefined;
+let active: Tab | undefined = startTabs?.active;
 /** The tab drawn as the active one: `active`, or the pinned tab standing for it (renderPane; Can #13093). */
 let shownActive: Tab | undefined;
 let before: Tab | undefined;
-try {
-  const saved = JSON.parse(localStorage.getItem(PINNED_KEY) ?? "null") as { tabs: Tab[]; active: number } | null;
-  if (saved && Array.isArray(saved.tabs)) {
-    // A Home tab pinned before 21 Nov was the bus's own Home ("home"); now Home is the status extension's tab (Can #14261,
-    // #14383: the refresh after that change dropped them).
-    tabs = saved.tabs
-      .filter((t) => typeof t.ext === "string")
-      .map((t) => ({ ext: t.ext === "home" ? "ext-status" : t.ext, view: t.view, pinned: true }));
-    active = tabs[saved.active];
-  }
-} catch {
-  // A broken entry: start without pinned tabs.
-}
+
+/** A pinned tab, as told apart in the pinned tabs kept per browser: its extension and what it is about. */
+const pinKey = (tab: Tab): string => JSON.stringify([tab.ext, tab.view ?? null]);
+
+/** This browser tab's pinned tabs and the pinned one shown, as it last wrote or found them. */
+let pinsKept = JSON.stringify(tabs.filter((t) => t.pinned).map(pinKey));
+let shownPinKept = active?.pinned ? pinKey(active) : undefined;
 
 function save(): void {
+  sessionStorage.setItem(WORKSPACE_LAYOUT_KEY, JSON.stringify({ open, tabs, active: active ? tabs.indexOf(active) : -1 }));
   localStorage.setItem(OPEN_KEY, open ? "1" : "0");
+  // The pinned tabs kept per browser are written when this tab's changed (a pin, an unpin, a pinned tab closed), with
+  // the one shown among them. Another browser tab's pinned tabs date from when it opened: a tab switch there must not
+  // put back a list without a pin made meanwhile here (Codex #34831), so it only marks, in the pinned tabs as kept
+  // now, the pinned one it shows.
   const pinned = tabs.filter((t) => t.pinned);
-  localStorage.setItem(PINNED_KEY, JSON.stringify({ tabs: pinned, active: active ? pinned.indexOf(active) : -1 }));
+  const pins = JSON.stringify(pinned.map(pinKey));
+  const shownPin = active?.pinned ? pinKey(active) : undefined;
+  if (pins !== pinsKept) {
+    pinsKept = pins;
+    shownPinKept = shownPin;
+    localStorage.setItem(PINNED_KEY, JSON.stringify({ tabs: pinned, active: active ? pinned.indexOf(active) : -1 }));
+    return;
+  }
+  if (shownPin === shownPinKept) return;
+  shownPinKept = shownPin;
+  if (shownPin === undefined) return;
+  const kept = tabsOf(readJson(localStorage, PINNED_KEY));
+  const at = kept ? kept.tabs.findIndex((t) => pinKey(t) === shownPin) : -1;
+  if (kept && at >= 0) localStorage.setItem(PINNED_KEY, JSON.stringify({ tabs: kept.tabs, active: at }));
+}
+
+/**
+ * What each extension shows in its tab (Can #34667: Bugs on a bug's page and its filters, Search's words, the Inbox's
+ * view, the file open), kept for it by `saveState` and given back by `savedState`. Kept per browser tab, in
+ * sessionStorage: a refresh (or the page updating itself) comes back to it, while a new browser tab opens its tabs
+ * each at its start, as a new tab of any site does, instead of every browser tab overwriting the others' screens.
+ * Kept for one account (Codex #34757): with the account it is kept for, given back only to that one once the Hub has
+ * said who is signed in (restoreState), and forgotten at sign-out (auth.ts), so whoever signs in next in this browser
+ * tab, after a sign-out, an ended session or a sign-in in another tab, does not see the last one's searches, filters
+ * or file. Small JSON only: a value larger than STATE_MAX is not kept.
+ */
+const STATE_MAX = 4096;
+let states: Record<string, unknown> = {};
+/** The account `states` are kept for, once restoreState has said. */
+let stateAccount: string | undefined;
+/** What extensions do with what they kept, run by restoreState (whenStateRestored); undefined once run. */
+let restorers: Array<() => void> | undefined = [];
+
+/**
+ * Gives back what this browser tab kept for `account`, the one signed in, and runs what extensions do with it; what
+ * it kept for another account (or before accounts were noted) is forgotten. Called once, when the page starts.
+ */
+export function restoreState(account: string): void {
+  const { account: owner, states: kept } = (readJson(sessionStorage, WORKSPACE_STATE_KEY) ?? {}) as { account?: unknown; states?: unknown };
+  stateAccount = account;
+  if (owner === account && kept && typeof kept === "object" && !Array.isArray(kept)) states = kept as Record<string, unknown>;
+  else sessionStorage.removeItem(WORKSPACE_STATE_KEY);
+  const run = restorers ?? [];
+  restorers = undefined;
+  for (const restore of run) restore();
+}
+
+/**
+ * Runs `restore` once the signed-in account's kept state is known (restoreState): an extension reads its savedState
+ * there, not when its module loads, before anyone is known to be signed in (Codex #34757).
+ */
+export function whenStateRestored(restore: () => void): void {
+  if (restorers) restorers.push(restore);
+  else restore();
+}
+
+/** Keeps `value` as what extension `id` shows, for after a refresh; undefined forgets it. */
+export function saveState(id: string, value: unknown): void {
+  const text = value === undefined ? undefined : JSON.stringify(value);
+  if (text === undefined || text.length > STATE_MAX) delete states[id];
+  else states[id] = value;
+  try {
+    sessionStorage.setItem(WORKSPACE_STATE_KEY, JSON.stringify({ account: stateAccount, states }));
+  } catch {
+    // Storage full or refused: what is shown is simply not kept.
+  }
+}
+
+/**
+ * What extension `id` kept with `saveState` in this browser tab, if `valid` accepts it. One it does not (saved by an
+ * older website, or edited) is forgotten, so a bad entry is met once, not at every refresh.
+ */
+export function savedState<T>(id: string, valid: (value: unknown) => value is T): T | undefined {
+  const value = states[id];
+  if (value === undefined) return undefined;
+  if (valid(value)) return value;
+  saveState(id, undefined);
+  return undefined;
 }
 
 function extensionOf(tab: Tab): PaneExtension | undefined {

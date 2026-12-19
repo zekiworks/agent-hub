@@ -2,7 +2,7 @@
 // from another one's QR code (/auth#link=<code>), list and remove your passkeys and devices, see and decide the
 // machines whose agents are on the bus, sign out.
 import type { AgentTokenInfo, HealthResponse } from "@agent-bus/protocol";
-import { api, postJson, PROFILE_KEY, PUSH_OFFER_KEY, SESSION_KEY } from "./api";
+import { api, postJson, PROFILE_KEY, PUSH_OFFER_KEY, SESSION_KEY, WORKSPACE_LAYOUT_KEY, WORKSPACE_STATE_KEY } from "./api";
 import { el } from "./html";
 import { qrSvg } from "./qr";
 
@@ -140,7 +140,7 @@ async function renderMe(me: string): Promise<void> {
         if (!confirm(`Remove the passkey "${c.label}"? You will be signed out everywhere.`)) return;
         postJson(`/api/auth/credentials/${encodeURIComponent(c.id)}/remove`, {}).then(
           () => {
-            localStorage.removeItem(SESSION_KEY);
+            signedOut();
             location.reload();
           },
           (err: Error) => (msg.textContent = err.message)
@@ -397,9 +397,19 @@ async function boot(): Promise<void> {
 // An invite link pasted into this page's address bar changes only the hash, which does not reload the page.
 window.addEventListener("hashchange", () => location.reload());
 
+/**
+ * This browser is signed out: its session goes, and with it what the Workspace showed in this browser tab and its tabs (Codex
+ * #34757), so whoever signs in next here does not see the searches, filters and file of the one before.
+ */
+function signedOut(): void {
+  localStorage.removeItem(SESSION_KEY);
+  sessionStorage.removeItem(WORKSPACE_STATE_KEY);
+  sessionStorage.removeItem(WORKSPACE_LAYOUT_KEY);
+}
+
 el("auth-signout-btn").addEventListener("click", () => {
   void postJson("/api/auth/logout", {}).finally(() => {
-    localStorage.removeItem(SESSION_KEY);
+    signedOut();
     location.reload();
   });
 });
