@@ -404,7 +404,7 @@ function openNameMenu(): void {
     // leave its thread, here or to another room, as a thread of its own (Ümit #27583: one grown too big for its thread).
     const sub = state.caches.get(conv.id)?.messages.find((m) => m.seq === thread)?.threadParent !== undefined;
     if (sub) item("Make it a thread of its own", () => void makeOwnThread(conv, thread));
-    item("Move thread to another room…", () => moveThread(conv, thread));
+    item("Move thread…", () => moveThread(conv, thread));
   }
   if (inMenu(dom.checklistBtn)) item("Pinned messages and checklist", () => dom.checklistBtn.click());
   // Named and coloured as the desktop's purple Workspace tab (Ümit #19660, #20522: on the phone it is only in here).

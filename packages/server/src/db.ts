@@ -1720,6 +1720,27 @@ export class BusDatabase {
     })();
   }
 
+  /** Thread `root`'s first message and every reply in its chain, sub-threads included, oldest first (as moveThread). */
+  chainSeqs(root: number): number[] {
+    return this.db
+      .query<{ seq: number }, [number]>(
+        `WITH RECURSIVE down(seq, conversation_id) AS (
+           SELECT seq, conversation_id FROM messages WHERE seq = ?1
+           UNION
+           SELECT m.seq, m.conversation_id FROM messages m JOIN down ON m.reply_to_seq = down.seq
+           WHERE m.seq > down.seq AND m.conversation_id = down.conversation_id
+         )
+         SELECT seq FROM down ORDER BY seq`
+      )
+      .all(root)
+      .map((r) => r.seq);
+  }
+
+  /** The sub-threads of thread `from` become thread `to`'s (an untitled thread moved into `to`, Ümit #34192). */
+  reparentSubThreads(from: number, to: number): void {
+    this.db.query("UPDATE thread_titles SET parent_root = ?2 WHERE parent_root = ?1").run(from, to);
+  }
+
   /** Replaces message `seq`'s wake list (a handoff, Can #17876). */
   setMessageWake(seq: number, wake: readonly string[]): void {
     this.db.query("UPDATE messages SET wake_json = ?2 WHERE seq = ?1").run(seq, JSON.stringify(wake));
@@ -2266,13 +2287,13 @@ export class BusDatabase {
    * sub-thread (Ümit #23979) is listed on its own, with its parent; in the parent thread its first message counts as a
    * reply, the messages under it do not.
    */
-  titledThreads(conversationId: string, limit: number, words: string[] = []): ThreadSummary[] {
+  titledThreads(conversationId: string, limit: number, words: string[] = [], movable?: number): ThreadSummary[] {
     // From the stored thread fields (Can #29812): a thread's messages share its thread_id (index messages_thread); a
     // sub-thread's are those whose last knot is its start; a thread keeps those with no knot and its sub-threads' starts.
     const rows = this.db
       .query<
         { seq: number; title: string; parent: number | null; replies: number; last_at: number; last_seq: number; body: string | null },
-        [string, number]
+        (string | number)[]
       >(
         `WITH members(root, seq, last_at, own, text) AS (
            SELECT t.root_seq, m.seq, m.created_at,
@@ -2286,9 +2307,10 @@ export class BusDatabase {
                 MAX(CASE WHEN c.own THEN c.seq END) AS last_seq,
                 ${words.length ? "group_concat(c.text, ' ')" : "NULL"} AS body
          FROM members c JOIN thread_titles t ON t.root_seq = c.root
+         ${movable === undefined ? "" : "JOIN messages r ON r.seq = c.root WHERE t.parent_root IS NULL AND r.deleted_at IS NULL AND c.root < ?3"}
          GROUP BY c.root ORDER BY MAX(c.seq) DESC LIMIT ?2`
       )
-      .all(conversationId, words.length ? -1 : limit);
+      .all(...(movable === undefined ? [conversationId, words.length ? -1 : limit] : [conversationId, words.length ? -1 : limit, movable]));
     const wanted = words.map((w) => w.toLowerCase());
     return rows
       .filter((r) => {

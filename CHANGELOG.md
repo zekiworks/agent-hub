@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A thread moves into another thread, not only to another room: ⋯ → **Move thread…**, pick the room (this one too),
+  then a titled thread of it under **Into**; a titled thread becomes its sub-thread, an untitled one's messages its
+  replies (Ümit #34192).
 - After the connection comes back (on a phone, after every few seconds in another app), every room keeps the messages
   it showed and brings them up to date when it is opened again; before, every room but the open one came back
   blank and reloaded (Ümit #33906).

@@ -171,8 +171,13 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   and "Moved into "Title"" says so; its number, time, text and files stay, and nobody is notified again. Not for
   others' or agents' messages, a thread's first message, a reply others answer in its thread, or a thread begun after
   the message; a loose message's agent answers go with it (`POST /api/messages/:seq/move {from, intoThread}`).
-- **Moving a thread to another room:** in an open thread, ⋯ → **Move thread to another room…** lists the rooms,
-  projects and groups I am in, newest first, with a search box; pick one, then **Move thread**. The thread's first
+- **Moving a thread to another room or into another thread:** in an open thread, ⋯ → **Move thread…** lists the
+  rooms, projects and groups I am in (this one first, newest first after it), with a search box; pick one, then under
+  **Into** "A thread of its own" or one of that room's titled threads (this room's too; Ümit #34192), then **Move
+  thread**. Into a thread, it goes on at its end (its first message answers that thread's newest message written
+  before it, so only into an older thread): a titled thread becomes its sub-thread, under its title, an untitled one's
+  messages its replies; a titled thread with sub-threads of its own does not go (one level), and the note says
+  `moved> @umit moved the thread "Title" #12 (4 messages) into the thread "Plan" #3` (`intoThread`). The thread's first
   message and all its replies move there with their numbers, times, files and title, its sub-threads too (still under
   it, with their names), and only that room's members see it from then on; the room it left keeps a line from @system
   (`moved> @umit moved the thread "Title" #12 (4 messages) to #small-models`, its sub-threads' messages counted) that

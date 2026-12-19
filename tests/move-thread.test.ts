@@ -8,7 +8,7 @@ import path from "node:path";
 import type { FileRef, MessagesResponse, MoveThreadResponse, PostMessageResponse, SharedFilesResponse, ThreadsResponse } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { nestedThreads } from "../packages/server/ui/nestedthreads";
-import { busFetch, getJson, postJson, startBus } from "./helpers";
+import { busFetch, getJson, postJson, startBus, viewerSocket } from "./helpers";
 
 let dataDir = "";
 let bus: BusServerHandle;
@@ -207,3 +207,126 @@ test("a sub-thread alone moves to another room as a thread of its own, without i
   expect(here).not.toContain(side);
   expect(here).not.toContain(under);
 });
+
+// ---- Into another thread (Ümit #34192) ----
+
+const moveInto = (seq: number, from: string, toConversationId: string, intoThread: number): Promise<Response> =>
+  postJson(bus, `/api/messages/${seq}/move-thread`, { from, toConversationId, intoThread });
+
+/** #small's first message, titled "Plan" by dan: a thread older than #lab's "Voice testing". */
+async function plan(small: string): Promise<number> {
+  const first = (await getJson<MessagesResponse>(bus, `/api/conversations/${small}/messages`, "dan")).messages.find((m) => m.text === "small opens")!;
+  expect((await postJson(bus, `/api/messages/${first.seq}/title`, { from: "dan", title: "Plan" })).status).toBe(200);
+  return first.seq;
+}
+
+test("a titled thread moved into another room's thread becomes its sub-thread there, its replies with it", async () => {
+  const { lab, small, root, replies } = await rooms();
+  // #small private (uma may not read it), its first message titled "Plan", older than "Voice testing".
+  expect((await postJson(bus, `/api/conversations/${small}/project`, { from: "dan", visibility: "private" })).status).toBe(200);
+  const target = await plan(small);
+  // uma reads #lab, not #small: what she is sent of the move says nothing of the thread it went into (Codex #34321).
+  const uma = viewerSocket(bus, "uma");
+  const frames: string[] = [];
+  uma.addEventListener("message", (event) => frames.push(String(event.data)));
+  await new Promise((resolve) => uma.addEventListener("open", resolve, { once: true }));
+  const res = await moveInto(root.message.seq, "carol", small, target);
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as MoveThreadResponse;
+  expect(body.moved).toBe(3);
+  expect(body.note.text).toBe(`moved> @carol moved the thread "Voice testing" #${root.message.seq} (3 messages) to #small`);
+  await Bun.sleep(300);
+  uma.close();
+  const changed = frames.map((f) => JSON.parse(f) as { type: string; message?: { seq: number } }).filter((f) => f.type === "changed");
+  expect(changed.map((f) => f.message?.seq).sort()).toEqual([root.message.seq, ...replies.map((r) => r.message.seq)].sort());
+  for (const frame of frames) {
+    expect(frame).not.toContain("Plan");
+    expect(frame).not.toContain("small opens");
+    expect(frame).not.toContain(`"threadParent":${target}`);
+  }
+  const labNow = (await getJson<MessagesResponse>(bus, `/api/conversations/${lab}/messages`, "uma")).messages;
+  expect(JSON.stringify(labNow)).not.toContain("Plan");
+  const threads = (await getJson<ThreadsResponse>(bus, `/api/conversations/${small}/threads`, "dan")).threads;
+  expect(nestedThreads(threads).map(({ thread, sub }) => [thread.seq, thread.title, sub])).toEqual([
+    [target, "Plan", false],
+    [root.message.seq, "Voice testing", true],
+  ]);
+  expect(threads.find((t) => t.seq === root.message.seq)).toMatchObject({ parent: target, replies: 2 });
+  const there = (await getJson<MessagesResponse>(bus, `/api/conversations/${small}/messages`, "dan")).messages;
+  // It goes on at the end of "Plan": its first message answers the thread's newest message written before it.
+  const planLast = there.filter((m) => m.seq < root.message.seq && (m.seq === target || m.threadId === target)).at(-1)!.seq;
+  expect(there.find((m) => m.seq === root.message.seq)).toMatchObject({ threadParent: target, quote: { seq: planLast } });
+  expect(there.find((m) => m.seq === replies[1]!.message.seq)).toMatchObject({ conversationId: small, quote: { seq: replies[0]!.message.seq } });
+  expect((await getJson<ThreadsResponse>(bus, `/api/conversations/${lab}/threads`, "carol")).threads).toEqual([]);
+});
+
+test("into a thread of the same room; an untitled thread's messages become that thread's replies", async () => {
+  const lab = (await send({ from: "carol", to: "#lab", text: "older plan" })).conversation.id;
+  await send({ from: "uma", to: "#lab", text: "here" });
+  const target = (await send({ from: "carol", conversationId: lab, text: "Roadmap" })).message.seq;
+  expect((await postJson(bus, `/api/messages/${target}/title`, { from: "carol", title: "Roadmap" })).status).toBe(200);
+  // An untitled thread: a message a person answered.
+  const loose = (await send({ from: "carol", conversationId: lab, text: "what about prices?" })).message.seq;
+  const answer = (await send({ from: "uma", replyToSeq: loose, text: "later" })).message.seq;
+  const before = (await getJson<ThreadsResponse>(bus, `/api/conversations/${lab}/threads`, "carol")).threads.find((t) => t.seq === target)!.replies;
+  const res = await moveInto(loose, "uma", lab, target);
+  expect(res.status).toBe(200);
+  expect(((await res.json()) as MoveThreadResponse).note.text).toBe(`moved> @uma moved the thread #${loose} (2 messages) into the thread "Roadmap" #${target}`);
+  const threads = (await getJson<ThreadsResponse>(bus, `/api/conversations/${lab}/threads`, "carol")).threads;
+  expect(threads.map((t) => t.seq)).toEqual([target]);
+  expect(threads[0]!.replies).toBe(before + 2);
+  const messages = (await getJson<MessagesResponse>(bus, `/api/conversations/${lab}/messages`, "carol")).messages;
+  expect(messages.find((m) => m.seq === loose)).toMatchObject({ threadId: target, quote: { seq: target } });
+  expect(messages.find((m) => m.seq === answer)).toMatchObject({ threadId: target, quote: { seq: loose } });
+});
+
+test("into a thread: refused for a newer thread, a sub-thread, a titled thread with sub-threads, or no titled thread", async () => {
+  const { lab, small, root } = await rooms();
+  const target = await plan(small);
+  // Newer than "Voice testing": a thread goes only into an older one.
+  const newer = (await send({ from: "dan", conversationId: small, text: "Budget" })).message.seq;
+  expect((await postJson(bus, `/api/messages/${newer}/title`, { from: "dan", title: "Budget" })).status).toBe(200);
+  const late = await moveInto(root.message.seq, "carol", small, newer);
+  expect([late.status, ((await late.json()) as { error: string }).error]).toEqual([400, `"Voice testing" #${root.message.seq} began before the thread "Budget" #${newer}: a thread goes only into an older one`]);
+  // A sub-thread of "Plan", and a message that is no thread.
+  const side = (await send({ from: "dan", replyToSeq: target, text: "dates" })).message.seq;
+  expect((await postJson(bus, `/api/messages/${side}/title`, { from: "dan", title: "Dates", sub: true })).status).toBe(200);
+  for (const into of [side, root.message.seq + 1000, root.message.seq]) {
+    expect((await moveInto(root.message.seq, "carol", small, into)).status).toBe(400);
+  }
+  // A sub-thread into the thread it is under already.
+  const again = await moveInto(side, "dan", small, target);
+  expect([again.status, ((await again.json()) as { error: string }).error]).toEqual([400, `"Dates" #${side} is a sub-thread of "Plan" #${target} already`]);
+  // "Voice testing" with a sub-thread of its own: one level of sub-threads.
+  const mic = (await send({ from: "carol", replyToSeq: root.message.seq, text: "which mic?" })).message.seq;
+  expect((await postJson(bus, `/api/messages/${mic}/title`, { from: "carol", title: "Mic setup", sub: true })).status).toBe(200);
+  const nested = await moveInto(root.message.seq, "carol", small, target);
+  expect(nested.status).toBe(400);
+  expect(((await nested.json()) as { error: string }).error).toContain("has sub-threads");
+  // Nothing moved.
+  expect((await getJson<MessagesResponse>(bus, `/api/conversations/${lab}/messages`, "carol")).messages.some((m) => m.seq === root.message.seq)).toBe(true);
+});
+
+test("the threads a thread may go into (movable=SEQ): older titled top-level ones, not deleted, chosen before the limit", async () => {
+  const lab = (await send({ from: "carol", to: "#lab", text: "lab opens" })).conversation.id;
+  await send({ from: "uma", to: "#lab", text: "here" });
+  const titled = async (text: string, from = "carol"): Promise<number> => {
+    const seq = (await send({ from, conversationId: lab, text })).message.seq;
+    expect((await postJson(bus, `/api/messages/${seq}/title`, { from, title: text })).status).toBe(200);
+    return seq;
+  };
+  const older = await titled("Older plan");
+  const side = (await send({ from: "uma", replyToSeq: older, text: "a side topic" })).message.seq;
+  expect((await postJson(bus, `/api/messages/${side}/title`, { from: "uma", title: "Side topic", sub: true })).status).toBe(200);
+  // A thread whose first message was deleted, its reply still there.
+  const gone = await titled("Gone plan");
+  await send({ from: "uma", replyToSeq: gone, text: "still here" });
+  expect((await postJson(bus, `/api/messages/${gone}/delete`, { from: "carol" })).status).toBe(200);
+  const moving = await titled("Moving thread");
+  // 201 newer threads, each more recently active: the plain list's 200 leave "Older plan" out.
+  for (let i = 0; i < 201; i++) await titled(`Newer ${i}`);
+  const plain = (await getJson<ThreadsResponse>(bus, `/api/conversations/${lab}/threads`, "carol")).threads;
+  expect(plain.some((t) => t.seq === older)).toBe(false);
+  const movable = (await getJson<ThreadsResponse>(bus, `/api/conversations/${lab}/threads?movable=${moving}`, "carol")).threads;
+  expect(movable.map((t) => t.seq)).toEqual([older]);
+}, 30_000);

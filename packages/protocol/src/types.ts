@@ -600,10 +600,15 @@ export interface MoveMessageResponse {
   message: Message;
 }
 
-/** POST /api/messages/:seq/move-thread (Ümit #25686): a person moves thread `seq` (its first message) to another room. */
+/**
+ * POST /api/messages/:seq/move-thread (Ümit #25686): a person moves thread `seq` (its first message) to another room;
+ * with `intoThread` (Ümit #34192), into that titled thread of the room (the same room too): a titled thread becomes its
+ * sub-thread, an untitled one's messages its replies.
+ */
 export interface MoveThreadRequest {
   from: string;
   toConversationId: string;
+  intoThread?: number;
 }
 
 /** The thread's first message and the conversation it is in now, how many messages moved, and @system's note left behind. */
