@@ -13,6 +13,7 @@ import { setIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { dictated } from "./dictate";
 import { closePaneDialog, openPaneDialog, paneDialogShows, refreshPane, registerExtension, savedState, saveState, whenStateRestored, type PanePlace } from "./pane";
+import { placeConfirmed } from "./misplaced";
 import { TOUCH, uploadFile } from "./send";
 import { conversationTitle, hasProjectColor, projectColor, state, type View } from "./state";
 import { mentionNodes } from "./text";
@@ -61,6 +62,8 @@ function attachments(box: HTMLTextAreaElement): { button: HTMLButtonElement; lis
     );
   };
   const add = (more: File[]): void => {
+    // A box frozen while its comment is checked and sent takes no files either (Codex #35184).
+    if (box.readOnly) return;
     files.push(...more);
     draw();
   };
@@ -926,14 +929,25 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
       empty.textContent = "Nothing written yet. Status, priority and assignee are already saved.";
       return;
     }
+    // Frozen while the Hub is asked, so what goes is what was checked (Codex #35184: an edit meanwhile was posted
+    // unchecked); Cancel, or a refusal, gives the box back as it is.
+    const text = area.value;
     send.disabled = true;
+    area.readOnly = true;
+    files.button.disabled = true;
+    files.list.inert = true;
     attempt(async () => {
       try {
-        await postJson("/api/messages", { from: state.me, replyToSeq: seq, text: area.value, fileIds: await files.upload() });
+        // Asked first when it seems meant for another room or thread (Ümit #35075); Cancel keeps the comment in its box.
+        if (!(await placeConfirmed(text, { replyToSeq: seq }))) return;
+        await postJson("/api/messages", { from: state.me, replyToSeq: seq, text, fileIds: await files.upload() });
         form.dataset.sent = "1"; // sent: the page drawn next has an empty box
         await loadPage(seq);
       } finally {
         send.disabled = false;
+        area.readOnly = false;
+        files.button.disabled = false;
+        files.list.inert = false;
       }
     })();
   });

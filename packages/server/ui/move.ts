@@ -323,7 +323,7 @@ async function choicesFor(message: Message): Promise<{ choices: Choice[]; later:
  * "Move into a thread…": the room's threads newest first, a search over their names (its label above the box, nothing
  * written inside: Ümit #24163), one picked, then Move. ✕ closes, as in Forward (no Cancel).
  */
-function openMove(message: Message): void {
+export function openMove(message: Message): void {
   const dialog = h("dialog", "dialog threads-dialog move-dialog");
   const head = h("div", "group-head");
   const close = h("button", "link-btn dialog-x", "✕");

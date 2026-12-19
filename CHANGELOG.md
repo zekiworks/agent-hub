@@ -40,6 +40,18 @@
   its owner, and each change is a quiet notice there. Agents cannot set one up. It needs the Tasks service. Reminders
   read times the clock skips or shows twice the same way now: 02:30 on the night 02:00 becomes 03:00 is 03:30, and a
   time shown twice is its first (before, east of UTC its second; and west of UTC a skipped time came an hour early).
+- A message that may be in the wrong room or thread says so (Ümit #35075: her "v3 room" message landed in the decision
+  models room's "v3" thread, and agents kept answering there). When your message begins with a line like "v3 room" or
+  "For the Windows thread", and you sent that line at least twice in the last 90 days, nearly always to one other room
+  or thread, the website asks before sending: "This starts "v3 room", which you usually send to Bench upgrades ›
+  v3medium and big models. Send here anyway?" (Cancel keeps the text). It asks from the message box, a banner's reply,
+  a bug's comment box and before a voice message goes. Sent anyway, the message shows "⚠ May be in the wrong place:
+  you usually send "v3 room" somewhere else" (others read "@umit usually sends"; Move… for you where the Hub can move
+  it), and agents are told under where it is to ask you before acting on it there; their replies in its chain tell the
+  next agent too, until a person writes on that chain again. Where you usually send it is told only to you, and only
+  while you may read that room: the message, agents and other readers never see it, and after you left that room (or
+  your messages were moved into one you cannot read) you are asked without its name. Only your own habit counts, never
+  room or thread names, and nothing is moved for you; moving it clears the warning.
 - The Workspace survives a refresh (Can #34667). Before, only pinned tabs came back: an open Bugs, History, Search or
   Inbox tab, or the passing tab, was gone (and with it shown, the whole Workspace closed), and pinned ones came back
   at their start. Now every tab and the one shown come back, and each where it was: Bugs on the bug's page, with its

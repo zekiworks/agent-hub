@@ -12,7 +12,7 @@ import { errorText, nameList } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { viewHash } from "./routing";
-import { chosenNow, postToView, uploadFile, type Chosen } from "./send";
+import { chosenNow, placeConfirmedIn, postToView, uploadFile, type Chosen } from "./send";
 import { spokenMentions } from "./spoken";
 import { conversationTitle, state, type View } from "./state";
 
@@ -997,6 +997,12 @@ async function send(file: File, duration: number, view: View, chosen: Chosen): P
     const said = await transcribe(ref.id);
     // "mention codex" said in it becomes @codex, so it wakes and notifies like a typed mention (Can #19278).
     const text = said === undefined ? "🎤 (voice message: the recording only; its text could not be made)" : said ? `🎤 ${spokenMentions(said, spokenNames())}` : "🎤 (voice message: no speech recognized)";
+    // Asked first when its first line names a room or thread said elsewhere as a rule (Ümit #35075), as typed ones are;
+    // Cancel keeps the recording, to send again or discard.
+    if (!(await placeConfirmedIn(view, text, chosen))) {
+      offerResend(file, duration, view, chosen, "you chose not to send it here.");
+      return;
+    }
     await postToView(view, text, [ref.id, ...others], chosen);
     unstage(attached);
     // A voice reply to a message answers it: its banner goes and its conversation counts as read, as for a typed reply

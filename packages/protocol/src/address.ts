@@ -1,4 +1,4 @@
-import type { Conversation, DeliveryWhere, ForwardedMessage, ParticipantKind, Quote, Receipt } from "./types";
+import type { Conversation, DeliveryWhere, ForwardedMessage, MisplacedMessage, ParticipantKind, Quote, Receipt } from "./types";
 
 /** `project` on ids: "@{@@compactor,logic,turkce}", the group DM of those ids under root project compactor. */
 export type ParsedAddress =
@@ -297,6 +297,35 @@ export function whereLine(conversation: Pick<Conversation, "kind" | "members" | 
     ...(where.subThread ? [thread("sub-thread", where.subThread)] : []),
   ];
   return `(In ${parts.join(" › ")}.)`;
+}
+
+/** The longest first line that is read as naming where a message is meant to go (Ümit #35075). */
+const PLACE_HEADER_CHARS = 80;
+
+/**
+ * The first line of a person's message when it names where the message is meant to go (Ümit #35075: "v3 room", "Small
+ * models room", "For the Windows thread"): as written, and as compared with that person's earlier ones (`key`: lowercase,
+ * spaces collapsed, without "for the" and a closing "." or ":"). A quoted first line (`>`) is not one. A voice message's
+ * "🎤 ", which the website puts before what was said, is not part of it.
+ */
+export function placeHeader(text: string): { line: string; key: string } | undefined {
+  const line = text.replace(/^\s*🎤\s*/u, "").split("\n").find((l) => l.trim() !== "")?.trim();
+  if (!line || line.length > PLACE_HEADER_CHARS || line.startsWith(">") || !/^\S.*?\s(?:room|thread)[.:]?$/i.test(line)) return undefined;
+  const key = line.toLowerCase().replace(/\s+/g, " ").replace(/^for the /, "").replace(/[.:]$/, "");
+  return { line, key };
+}
+
+/**
+ * The line under a delivery's place (Ümit #35075) when it may be in the wrong room or thread (Message.misplaced): on the
+ * person's message, and on agents' replies in its chain, so a chain of answers there does not go on unawares. It does
+ * not say where the person usually sends the line (Codex #35131: that room may be one the reader cannot read).
+ */
+export function misplacedLine(flag: MisplacedMessage): string {
+  const opening = flag.seq === undefined ? "This message begins" : `This answers #${flag.seq} from @${flag.from}. It begins`;
+  return (
+    `⚠ ${opening} "${defangHeaders(flag.header)}", which @${flag.from} usually sends somewhere else: it may be in the wrong place. ` +
+    `Ask @${flag.from} before acting on it here.`
+  );
 }
 
 /** Message seqs whose delivery headers appear in `text`. */

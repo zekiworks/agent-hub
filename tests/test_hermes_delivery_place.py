@@ -35,6 +35,19 @@ class DeliveryPlaceTests(unittest.TestCase):
     def test_nothing_more_when_in_no_project_or_thread(self):
         self.assertNotIn('(In ', bus.format_delivery(frame(), [], 'hermes'))
 
+    # Ümit #35075: like misplacedLine, a message that may be in the wrong place says so under where it is, without
+    # saying where its writer usually sends it (Codex #35131: everyone who reads it gets this).
+    def test_says_when_it_may_be_in_the_wrong_place(self):
+        out = frame({'thread': {'root': 3, 'title': 'v3'}})
+        out['message']['misplaced'] = {'header': 'v3 room', 'from': 'umit'}
+        self.assertEqual(
+            bus.format_delivery(out, [], 'hermes').split('\n')[2],
+            '⚠ This message begins "v3 room", which @umit usually sends somewhere else: it may be in the wrong place. '
+            'Ask @umit before acting on it here.',
+        )
+        out['message']['misplaced']['seq'] = 7
+        self.assertIn('⚠ This answers #7 from @umit. It begins "v3 room"', bus.format_delivery(out, [], 'hermes'))
+
 
 if __name__ == '__main__':
     unittest.main()

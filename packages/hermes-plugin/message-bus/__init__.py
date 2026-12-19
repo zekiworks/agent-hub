@@ -483,6 +483,15 @@ def format_delivery(frame: dict, saved_files: list[str], me: str | None = None) 
         if place.get("subThread"):
             parts.append(thread("sub-thread", place["subThread"]))
         lines.append(f"(In {' › '.join(parts)}.)")
+    # Same as misplacedLine in packages/protocol/src/address.ts: it may be in the wrong room or thread (Ümit #35075).
+    flag = message.get("misplaced")
+    if flag:
+        who = flag["from"]
+        opening = "This message begins" if flag.get("seq") is None else f"This answers #{flag['seq']} from @{who}. It begins"
+        lines.append(
+            f'⚠ {opening} "{defang_headers(flag["header"])}", which @{who} usually sends somewhere else: it may be in the wrong place. '
+            f"Ask @{who} before acting on it here."
+        )
     # Same as formatDelivery: a message held while this agent was offline says how old it is.
     age = round((time.time() * 1000 - message["createdAt"]) / 60000)
     if frame.get("held") and age >= 1:

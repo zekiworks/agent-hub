@@ -25,6 +25,7 @@ import {
   type MoveMessageResponse,
   type MoveThreadResponse,
   type OwnThreadResponse,
+  type MisplacedCheckResponse,
   type ThreadsResponse,
   type PostMessageResponse,
   type Receipt,
@@ -35,6 +36,7 @@ import type { BusContext } from "./context";
 import { addMembers, canRead, canSee, checkedProjectName, leave, mayRead, type Reader } from "./conversations";
 import { DEFAULT_HOLD_MS, GENERATED_TITLE_BY, type ParticipantRecord } from "./db";
 import { HttpError, readJsonObject } from "./http";
+import { inheritedMisplaced, misplacedCheck, misplacedFlag, placeFor } from "./misplaced";
 import { systemCommand } from "./reminders";
 import { noticePaused, spendWakes, type Spent } from "./wake-budget";
 
@@ -438,6 +440,16 @@ async function writeMessage(
   const assigned = extension?.wake.filter((id) => recipients.includes(id)) ?? [];
   const explicit = writer.kind === "agent" && Array.isArray(body.wake) ? listed : [];
   const wake = forSystem ? [] : extension ? [...new Set([...explicit, ...assigned])] : listed;
+  // May it be in the wrong room or thread (Ümit #35075)? A person's, by its first line and where they sent that line
+  // before; an agent's reply, by the message it answers (a person's flagged one, or an agent's reply to it), so a chain
+  // of answers there carries the warning until a person writes in it again. Forwarded copies are not theirs to place.
+  const replied = replyToSeq === undefined ? undefined : db.getMessage(replyToSeq);
+  const misplaced =
+    forwarded || systemSource
+      ? undefined
+      : writer.kind === "human"
+        ? misplacedFlag(db, writer.id, text, placeFor(db, conversation.id, replyToSeq), now)
+        : replied && inheritedMisplaced(db, replied);
   // An approval tied to a commit that a newer commit superseded while it was prepared is not posted (Codex #33431);
   // nothing is awaited from here to the insert, so no receipt lands in between.
   if (extension) ctx.extensions?.assertFresh(extension.ext);
@@ -469,6 +481,7 @@ async function writeMessage(
       ...(systemSource ? { systemSource } : {}),
       ...(forwarded ? { forwarded } : {}),
       ...(instructions ? { instructions } : {}),
+      ...(misplaced ? { misplaced } : {}),
     });
     return { message, spent };
   })();
@@ -1042,6 +1055,8 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
   const after = db.threadMessageBefore(into, seq);
   if (after === null) throw new HttpError(400, `#${seq} was written before the thread ${thread} began: it goes only into a thread older than itself`);
   db.setReplyTo(seq, after);
+  // A person put it where it belongs, with anything under it: no longer flagged as in the wrong place (Ümit #35075).
+  db.clearMisplaced(db.chainSeqs(seq));
   const moved = db.getMessage(seq) ?? message;
   ctx.hub.messageChanged(moved, conversation);
   return { message: moved };
@@ -1130,6 +1145,8 @@ export async function moveThread(ctx: BusContext, req: Request, seq: number): Pr
       if (into_.after !== null) db.setReplyTo(seq, into_.after);
       if (titled) db.setThreadTitle(target.id, seq, titled.title, titled.setBy ?? writer.id, now, into_.seq);
     }
+    // A person put the thread where it belongs: none of it is flagged as in the wrong place any more (Ümit #35075).
+    db.clearMisplaced(moved);
     const note = db.insertMessage({
       conversationId: source.id,
       from: SYSTEM_AGENT_ID,
@@ -1193,6 +1210,8 @@ export async function ownThread(ctx: BusContext, req: Request, seq: number): Pro
   const now = Date.now();
   const note = db.db.transaction(() => {
     db.detachSubThread(seq);
+    // A person gave it its own place: none of it is flagged as in the wrong place any more (Ümit #35075).
+    db.clearMisplaced(db.chainSeqs(seq));
     return db.insertMessage({
       conversationId: conversation.id,
       from: SYSTEM_AGENT_ID,
@@ -1490,6 +1509,32 @@ export async function postBookmark(ctx: BusContext, req: Request): Promise<{ boo
   const bookmarks = ctx.db.bookmarksOf(who.id);
   ctx.hub.bookmarksChanged(who.id, bookmarks);
   return { bookmarks };
+}
+
+/**
+ * POST /api/misplaced {from, text, conversationId | replyToSeq} (Ümit #35075): the flag a person's message would get
+ * there (Message.misplaced), so the website asks before sending a line to a room or thread its writer does not send it to.
+ */
+export async function checkMisplaced(ctx: BusContext, req: Request): Promise<MisplacedCheckResponse> {
+  const body = await readJsonObject(req);
+  if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
+  const who = ctx.hub.knownParticipant(body.from.trim().toLowerCase());
+  if (!who) throw new HttpError(400, `Unknown participant "${body.from}"`);
+  if (who.kind !== "human") throw new HttpError(403, "Only people's messages are checked");
+  ctx.checkWriter(req, who);
+  if (typeof body.text !== "string") throw new HttpError(400, "text must be a string");
+  const replied = typeof body.replyToSeq === "number" ? ctx.db.getMessage(body.replyToSeq) : undefined;
+  const conversationId = replied?.conversationId ?? body.conversationId;
+  if (typeof conversationId !== "string") throw new HttpError(400, "Give conversationId or replyToSeq");
+  const reader = { id: who.id, kind: "human" as const };
+  const conversation = ctx.db.getConversation(conversationId);
+  if (!conversation || !mayRead(ctx, conversation, reader)) throw new HttpError(404, `Unknown conversation "${conversationId}"`);
+  // Where she usually sends the line, only from rooms she may read now (Codex #35184).
+  const readable = (id: string) => {
+    const room = ctx.db.getConversation(id);
+    return !!room && mayRead(ctx, room, reader);
+  };
+  return { misplaced: misplacedCheck(ctx.db, who.id, body.text, placeFor(ctx.db, conversation.id, replied?.seq), readable) ?? null };
 }
 
 /**

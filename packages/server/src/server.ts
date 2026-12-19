@@ -27,7 +27,7 @@ import { CORS_HEADERS, errorResponse, gzipLarge, HttpError, json, jsonNoStore, n
 import { redactActivity, type SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
-import { changeMessage, forwardMessage, getChainMessages, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_INSTRUCTIONS, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, ownThread, postBookmark, postHighlight, postMessage, postOwnTask, postReaction, postRead, postTabs, titleThread } from "./messages";
+import { changeMessage, checkMisplaced, forwardMessage, getChainMessages, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_INSTRUCTIONS, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, ownThread, postBookmark, postHighlight, postMessage, postOwnTask, postReaction, postRead, postTabs, titleThread } from "./messages";
 import { getHistory, getInbox, getSearch, getSent } from "./reading";
 import { ScheduleService } from "./schedule-routes";
 import { ScheduleExtension } from "./schedule-extension";
@@ -697,6 +697,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     // How far the person read, so their browsers agree on what is unread (Can #32710).
     if (method === "POST" && pathname === "/api/read") return json(await postRead(ctx, req));
     if (method === "POST" && pathname === "/api/tabs") return json(await postTabs(ctx, req));
+    // Before a person sends: would it go to a room or thread they do not send its first line to (Ümit #35075)?
+    if (method === "POST" && pathname === "/api/misplaced") return json(await checkMisplaced(ctx, req));
     // The person who asked @system for a reminder takes it back (Can #24370).
     const reminderMatch = /^\/api\/reminders\/(\d+)\/cancel$/.exec(pathname);
     if (method === "POST" && reminderMatch?.[1]) return json(await reminders.cancel(req, Number(reminderMatch[1])));

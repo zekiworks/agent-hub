@@ -5,7 +5,7 @@
 import { realpathSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { conversationLabel, defangHeaders, deliveryHeader, describeReceipts, formatTime, forwardedLines, parseAddress, provenanceMark, quoteLine, senderLabel, titledLabel, whereLine } from "../../protocol/src/address";
+import { conversationLabel, defangHeaders, deliveryHeader, describeReceipts, formatTime, forwardedLines, misplacedLine, parseAddress, provenanceMark, quoteLine, senderLabel, titledLabel, whereLine } from "../../protocol/src/address";
 import { RESOURCES_AGENT_ID, type Reservation, type ReservationResponse, type Resource, type ResourcesResponse } from "../../protocol/src/resources";
 import { etaWords, type ApprovalEvidenceRequest, type Checklist, type ChecklistOp, type Conversation, type FileRef, type Message, type PostMessageResponse, type ReadResponse, type ReceiptEvent, type TaskType } from "../../protocol/src/types";
 import { hubEnv, hubHome } from "../../protocol/src/home";
@@ -462,6 +462,9 @@ export function formatDelivery(delivery: Delivery, savedFiles: string[], me?: st
   // Its project, thread and sub-thread with their titles (Ümit #31966), so an answer fits where it is asked.
   const place = whereLine(conversation, delivery.where);
   if (place) lines.push(place);
+  // Its first line names another room or thread than its writer sends it to, or it answers such a message (Ümit #35075):
+  // asked before acting, so agents do not go on answering where it landed by mistake.
+  if (message.misplaced) lines.push(misplacedLine(message.misplaced));
   // Held while this agent was offline: say how old it is, so an old instruction is not taken as current.
   const age = Math.round((Date.now() - message.createdAt) / 60_000);
   if (delivery.held && age >= 1) lines.push(`(Held while you were offline: written ${age} min ago, it may be out of date.)`);

@@ -27,6 +27,7 @@ import {
   type ForwardedMessage,
   type Message,
   type MessageForward,
+  type MisplacedMessage,
   type Receipt,
   type Reaction,
   type Highlight,
@@ -161,6 +162,8 @@ export interface NewMessage {
   forwarded?: ForwardedMessage;
   /** Instructions for agents, from a person (Message.instructions; Can #31593). */
   instructions?: string;
+  /** It may be in the wrong room or thread (Message.misplaced; Ümit #35075). */
+  misplaced?: MisplacedMessage;
 }
 
 interface ReceiptRow {
@@ -245,6 +248,8 @@ interface MessageRow {
   thread_id?: number | null;
   /** JSON array of the sub-thread starts on its path, oldest first; null when none. */
   thread_knots?: string | null;
+  /** Message.misplaced as JSON (Ümit #35075); null when it is not flagged. */
+  misplaced_json?: string | null;
 }
 
 interface FileRow {
@@ -740,6 +745,7 @@ function toMessage(
     ...(thread?.parent ? { threadParent: thread.parent } : {}),
     ...(row.thread_id != null && row.thread_id !== row.seq ? { threadId: row.thread_id } : {}),
     ...(row.thread_knots ? { threadKnots: JSON.parse(row.thread_knots) as number[] } : {}),
+    ...(row.misplaced_json ? { misplaced: JSON.parse(row.misplaced_json) as MisplacedMessage } : {}),
   };
 }
 /** A stored forwarded copy (Can #12470), its files checked as in files_json. */
@@ -967,6 +973,8 @@ export class BusDatabase {
     }
     // Databases created before replying to a paragraph lack the column (Ümit #13981; null: the whole message).
     if (!messageColumns.some((c) => c.name === "quote_text")) this.db.exec("ALTER TABLE messages ADD COLUMN quote_text TEXT");
+    // Databases created before misplaced messages were flagged lack the column (Ümit #35075; null: not flagged).
+    if (!messageColumns.some((c) => c.name === "misplaced_json")) this.db.exec("ALTER TABLE messages ADD COLUMN misplaced_json TEXT");
     // Databases created before tabs lack the column (Can #11480; null: in the order they were pinned).
     const pinColumns = this.db.query<{ name: string }, []>("PRAGMA table_info(pins)").all();
     if (!pinColumns.some((c) => c.name === "position")) this.db.exec("ALTER TABLE pins ADD COLUMN position INTEGER");
@@ -1550,6 +1558,52 @@ export class BusDatabase {
   /** The first message of the reply chain message `seq` is in (its stored thread_id); null when there is no such message. */
   chainRootOf(seq: number): number | null {
     return this.db.query<{ thread_id: number | null }, [number]>("SELECT thread_id FROM messages WHERE seq = ?1").get(seq)?.thread_id ?? null;
+  }
+
+  /**
+   * `person`'s messages since `since` whose first lines may name where they are meant to go (Ümit #35075; placeHeader
+   * decides): their own, not forwarded copies, not deleted. Only those with "room" or "thread" near the start are read.
+   */
+  placeHeaderCandidates(person: string, since: number): Array<{ seq: number; conversationId: string; text: string }> {
+    return this.db
+      .query<{ seq: number; conversation_id: string; text: string }, [string, number]>(
+        `SELECT seq, conversation_id, text FROM messages
+         WHERE from_id = ?1 AND from_kind = 'human' AND created_at >= ?2 AND deleted_at IS NULL AND forwarded_json IS NULL
+           AND (substr(ltrim(text, char(32, 9, 10, 13)), 1, 200) LIKE '%room%' OR substr(ltrim(text, char(32, 9, 10, 13)), 1, 200) LIKE '%thread%')
+         ORDER BY seq`
+      )
+      .all(person, since)
+      .map((r) => ({ seq: r.seq, conversationId: r.conversation_id, text: r.text }));
+  }
+
+  /**
+   * Whether a person wrote after message `origin` on the reply chain of message `replied` (Ümit #35075, Codex #35131: a
+   * flagged chain is theirs again): between `origin` and `replied` (up its replies), or under `replied`. A person's
+   * message elsewhere in the thread, on another branch, does not count.
+   */
+  personWroteOnChain(origin: number, replied: number): boolean {
+    return !!this.db
+      .query<{ one: number }, [number, number]>(
+        `WITH RECURSIVE
+           up(seq) AS (
+             SELECT ?2
+             UNION
+             SELECT m.reply_to_seq FROM messages m JOIN up ON m.seq = up.seq WHERE m.reply_to_seq IS NOT NULL AND m.reply_to_seq > ?1
+           ),
+           down(seq) AS (
+             SELECT ?2
+             UNION
+             SELECT m.seq FROM messages m JOIN down ON m.reply_to_seq = down.seq WHERE m.seq > down.seq
+           )
+         SELECT 1 AS one FROM messages
+         WHERE seq IN (SELECT seq FROM up UNION SELECT seq FROM down) AND seq > ?1 AND from_kind = 'human' AND deleted_at IS NULL LIMIT 1`
+      )
+      .get(origin, replied);
+  }
+
+  /** Messages `seqs` are no longer flagged as maybe in the wrong place (Ümit #35075): a person moved them. */
+  clearMisplaced(seqs: readonly number[]): void {
+    this.db.query("UPDATE messages SET misplaced_json = NULL WHERE seq IN (SELECT value FROM json_each(?1)) AND misplaced_json IS NOT NULL").run(JSON.stringify(seqs));
   }
 
   /**
@@ -2615,8 +2669,8 @@ export class BusDatabase {
       const inChain = answered?.thread_id != null && answered.conversation_id === input.conversationId ? answered : null;
       const result = this.db
         .query(
-          `INSERT INTO messages (id, conversation_id, from_id, from_kind, text, files_json, created_at, reply_to_seq, verified, from_session, expires_at, wake_json, ext_json, forwarded_json, quote_text, system_source, instructions)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)`
+          `INSERT INTO messages (id, conversation_id, from_id, from_kind, text, files_json, created_at, reply_to_seq, verified, from_session, expires_at, wake_json, ext_json, forwarded_json, quote_text, system_source, instructions, misplaced_json)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)`
         )
         .run(
           id,
@@ -2635,7 +2689,8 @@ export class BusDatabase {
           input.forwarded ? JSON.stringify(input.forwarded) : null,
           input.quoteText ?? null,
           input.systemSource ?? null,
-          input.instructions ?? null
+          input.instructions ?? null,
+          input.misplaced ? JSON.stringify(input.misplaced) : null
         );
       const seq = Number(result.lastInsertRowid);
       const threadId = inChain?.thread_id ?? seq;
@@ -2670,6 +2725,7 @@ export class BusDatabase {
         ...(input.systemSource ? { systemSource: input.systemSource } : {}),
         ...(input.forwarded ? { forwarded: input.forwarded } : {}),
         ...(input.instructions ? { instructions: input.instructions } : {}),
+        ...(input.misplaced ? { misplaced: input.misplaced } : {}),
         ...(threadId !== seq ? { threadId } : {}),
         ...(threadKnots ? { threadKnots: JSON.parse(threadKnots) as number[] } : {}),
         expiresAt: input.expiresAt,
