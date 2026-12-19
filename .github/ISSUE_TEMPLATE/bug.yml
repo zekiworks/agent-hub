@@ -2,6 +2,32 @@ name: Bug report
 description: Something in Agent Hub does not work as described.
 labels: [bug]
 body:
+  - type: input
+    id: version
+    attributes:
+      label: Agent Hub version
+      description: The output of `git -C ~/agent-hub describe --tags`, or the release you installed (for example 1.2.1).
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: Where the Hub runs, and where you use it if that is another machine (for example "Ubuntu 24.04", "macOS 15", "Windows 11 with WSL2").
+    validations:
+      required: true
+  - type: input
+    id: tools
+    attributes:
+      label: Coding tools
+      description: The coding tools connected and their versions (for example OMP 18.19.0, Claude Code 2.1), or "none" if it is about the website.
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser or phone
+      description: If it is about the website (for example "Chrome 131", "Safari on iPhone").
   - type: textarea
     id: what
     attributes:
@@ -9,20 +35,3 @@ body:
       description: What you did, what you expected, and what happened instead. Screenshots help.
     validations:
       required: true
-  - type: input
-    id: version
-    attributes:
-      label: Agent Hub version
-      description: The output of `git -C ~/agent-hub describe --tags`, or the release you installed.
-    validations:
-      required: true
-  - type: input
-    id: tool
-    attributes:
-      label: Coding tool and version
-      description: For example OMP 18.19.0, Claude Code 2.1, or "none" if it is about the website.
-  - type: input
-    id: where
-    attributes:
-      label: Where it runs
-      description: OS, and the browser or phone if it is about the website (for example "Ubuntu 24.04, Safari on iPhone").
