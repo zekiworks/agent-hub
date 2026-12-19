@@ -115,14 +115,15 @@ export interface BusServerOptions {
   taskExtensionReady?: () => boolean;
   /**
    * With a task extension: @system asks "Can we mark this as fixed?" on open bugs quiet this many minutes, checked as
-   * often (`--bug-nudge-minutes`; Can #34378). 0: never. Default 60.
+   * often (`--bug-nudge-minutes`; Can #34378), and again each time they stay quiet as long; never within a bug's ETA
+   * (Can #34883). 0: never. Default 60.
    */
   bugNudgeMinutes?: number;
   /**
-   * The question wakes the bug's assignee too (`--bug-nudge-wake`). Off unless given: a comment only, as asked; each
-   * wake is a paid model turn (Codex #34525).
+   * The question is a comment only (`--bug-nudge-quiet`). Without it the question wakes the bug's assignee (Can #34895:
+   * some less active agents need waking to act); each wake is a paid model turn.
    */
-  bugNudgeWake?: boolean;
+  bugNudgeQuiet?: boolean;
   /**
    * Sign Up on the website (`--sign-up`; Can #33343): anyone who can open the website may make an account of their own.
    * Off unless given (Ümit #33458, #34409): people are added on the Hub's machine (`agent-hub add-person`).
@@ -333,8 +334,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   archiveIdle();
   const archiveTimer = setInterval(archiveIdle, 3600_000);
 
-  // "Can we mark this as fixed?" on open bugs quiet for bugNudgeMinutes (Can #34378), looked for as often. A run that
-  // fails (Tasks down or starting again) is skipped; one still running is not overlapped (no bug is asked twice).
+  // "Can we mark this as fixed?" on open bugs without an ETA or past it and quiet for bugNudgeMinutes (Can #34378,
+  // #34883), looked for as often. A run that fails (Tasks down or starting again) is skipped; one still running is not
+  // overlapped (no bug is asked twice).
   let nudging = false;
   const bugNudgeTimer =
     extensions && bugNudgeMs > 0
@@ -342,7 +344,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
           if (nudging) return;
           nudging = true;
           extensions
-            .nudgeQuietBugs(bugNudgeMs, options.bugNudgeWake === true)
+            .nudgeQuietBugs(bugNudgeMs, options.bugNudgeQuiet !== true)
             .catch((error) => {
               if (!stopped) console.error(`[bug nudge] ${error instanceof Error ? error.message : String(error)}; skipped this time`);
             })
@@ -597,7 +599,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       if (one?.[1] && one[2] === "withdraw" && method === "POST") return jsonNoStore(await permissions.withdraw(req, one[1]));
       throw new HttpError(404, "Not found");
     }
-    const taskMatch = /^\/api\/tasks\/(\d+)\/(accept|done|reject|withdraw|read|fixed|wontfix|reopen|assign|priority|verify|verifier)$/.exec(pathname);
+    const taskMatch = /^\/api\/tasks\/(\d+)\/(accept|done|reject|withdraw|read|fixed|wontfix|reopen|assign|priority|verify|verifier|eta)$/.exec(pathname);
     if (method === "POST" && taskMatch?.[1] && taskMatch[2]) {
       if (!extensions) throw new HttpError(503, "The task extension is not configured");
       const body = await readJsonObject(req);

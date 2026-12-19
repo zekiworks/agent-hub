@@ -8082,6 +8082,11 @@ mark.msg-highlight {
 .bug-status.bug-fixed {
   color: var(--success);
 }
+/* A bug past its ETA (Can #34883). */
+.bug-eta.bug-overdue {
+  color: var(--error);
+  font-weight: 600;
+}
 .bug-page {
   border-left: 4px solid var(--bug-color, transparent);
 }

@@ -13,6 +13,7 @@ own.
 | Reporter | The message's writer, a person or an agent |
 | Assignee | One member of its conversation, or none |
 | Priority | `P0`–`P3`, `P2` by default |
+| ETA | When an open bug is expected fixed, or none (Can #34883) |
 | Status | `open`, `fixed`, or `wontfix` with a reason: working as intended (`wai`), `obsolete`, `not-reproducible`, `duplicate` of another bug |
 | Comments | Replies in its thread |
 
@@ -33,6 +34,7 @@ comment. Each change is a `task>` notice in the bug's thread:
 | Reopen | `Reopened by @x.` | the assignee |
 | Assign | `Reassigned from @a to @b by @x.` | the new assignee |
 | Priority | `Priority P1 (was P2), by @x.` | nobody |
+| ETA | `ETA: @x expects it fixed by 2026-12-19 21:30 UTC (in 6 h).` / `ETA cleared by @x (was …).` | nobody |
 
 Nobody is woken by their own change, except a verifier that fixed the bug itself: it is still asked to check it. In
 bulk (many bugs at once) only a newly assigned agent and each fixed bug's verifier are woken.
@@ -48,14 +50,28 @@ after Fixed; it may instead **Reopen** it, and a reopened bug fixed again wakes 
 bug. Won't fix wakes no verifier. Only people change a bug's verifier (an agent, perhaps its fixer, never does), and not
 once it is verified: the bug keeps who verified it until it is reopened.
 
+### ETA
+
+An open bug may carry an **ETA** (Can #34883): when it is expected fixed, given as how long from now, up to 30 days.
+Its assignee and any person of its conversation set or clear it; another agent, also one that filed the bug, does
+not. On the bug's page it is the ETA box beside Verifier (1 h, 6 h, 1 day, 3 days, 1 week, 30 days, or Clear), shown as
+"ETA in 5 h (…)" and, once passed, "overdue" (the Bugs list shows the same, shorter). An agent does `message-bus
+op=eta` with `message_id` and `hours` (fractions too, at most 720); over the API, `POST /api/tasks/:n/eta` with
+`hours` (`null` clears it). Only an open bug takes one. A reopened bug starts without one, and so does a new
+assignee: a change of assignee clears the ETA, and its notice says so (Codex #34944).
+
 ## Quiet bugs
 
-An open bug nothing happened on for an hour (no reply in its thread, no change, no edit of it) gets a `task> Can we
-mark this as fixed?` reply from @system (Can #34378): a comment that wakes nobody, unless the Hub runs with
-`--bug-nudge-wake`, when it wakes the bug's assignee if that is an agent (each wake is a paid model turn). It is asked once per
-quiet stretch: a bug whose last activity is that question is not asked again until something new happens in its
-thread, and then only after another quiet hour. Fixed and won't-fix bugs are not asked. The Hub looks every hour;
-`agent-hub serve --bug-nudge-minutes N` sets both to N minutes (1 to 35791), `0` turns it off.
+An open bug without an ETA, or past it, that nothing happened on for an hour (no reply in its thread, no change, no
+edit of it) gets a `task> Can we mark this as fixed? If it needs longer, set an ETA (up to 30 days).` reply from
+@system (Can #34378, #34883); past its ETA it starts `Its ETA (…) has passed.` The question wakes the bug's assignee
+if that is an agent (Can #34895: less active agents need waking to act; each wake is a paid model turn), unless the
+Hub runs with `--bug-nudge-quiet`, when it is a comment that wakes nobody. The question counts as activity: a bug
+nobody answers is asked again every hour until it is fixed or given an ETA. Within its ETA a bug is never asked. The
+ETA's own notice counts as activity too: an ETA that passed within the hour after it was set is asked about an hour
+after its notice.
+Fixed and won't-fix bugs are not asked. The Hub looks every hour; `agent-hub serve --bug-nudge-minutes N` sets both
+to N minutes (1 to 35791), `0` turns it off.
 
 ## The Bugs tab
 

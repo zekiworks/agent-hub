@@ -32,7 +32,7 @@ import { hubEnv, hubHome } from "../../protocol/src/home";
 
 const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir DIR [--existing-data]] --humans carol,uma
                        [--https-port 7843 --tls-cert FILE --tls-key FILE] [--gpudash URL]
-                       [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--tasks | --task-ext URL] [--bug-nudge-minutes 60] [--bug-nudge-wake] [--ext NAME=URL[,launcher=LABEL][,posts][,notices=CONVERSATION]]… [--ext NAME=URL,box=complete|recipient|needs|standin|review|title]… [--bug-reports-to AGENT]
+                       [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--tasks | --task-ext URL] [--bug-nudge-minutes 60] [--bug-nudge-quiet] [--ext NAME=URL[,launcher=LABEL][,posts][,notices=CONVERSATION]]… [--ext NAME=URL,box=complete|recipient|needs|standin|review|title]… [--bug-reports-to AGENT]
                        [--brand-name NAME [--brand-logo FILE] [--brand-icon FILE]]
        agent-hub invite HUMAN [--data-dir DIR] [--url http://localhost:7800]
        agent-hub phone [NAME] [--yes] [--data-dir DIR] [--url http://127.0.0.1:7800]
@@ -126,8 +126,9 @@ serve:
                 free port of 127.0.0.1 and the Hub's data; it stops with the Hub. The installer starts the Hub with it.
   --task-ext    Task extension service (packages/task-ext, normally http://127.0.0.1:7834); not with --tasks
   --bug-nudge-minutes  With Tasks: @system replies "Can we mark this as fixed?" to each open bug nothing happened on for
-                this many minutes (default 60; 0 never); once until something new happens there
-  --bug-nudge-wake  The question also wakes the bug's assignee (each wake is a paid model turn)
+                this many minutes (default 60; 0 never), and again each time it stays quiet as long; never within
+                the bug's ETA. The question wakes the bug's assignee (each wake is a paid model turn)
+  --bug-nudge-quiet  The question is a comment only: it wakes nobody
   --ext         A web page shown in the website's Workspace (repeatable), served at /ext/NAME/ to signed-in people only.
                 NAME=URL: a tab of the project @@NAME and of agent NAME's DM (e.g. compactor=http://127.0.0.1:8899);
                 NAME=URL,launcher=LABEL: a global item opened from Tools (e.g. gpudash=http://127.0.0.1:3420,launcher=GPUs);
@@ -212,8 +213,8 @@ function parseServeArgs(args: string[]): BusServerOptions {
   const tls: { port?: number; certFile?: string; keyFile?: string } = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? "";
-    if (arg === "--bug-nudge-wake") {
-      options.bugNudgeWake = true;
+    if (arg === "--bug-nudge-quiet") {
+      options.bugNudgeQuiet = true;
       continue;
     }
     if (arg === "--existing-data") {

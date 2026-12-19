@@ -6,7 +6,7 @@ import { type BugPriority, type BugsResponse, type BulkBugsResponse, type Conver
 import { api, isGone, postJson } from "./api";
 import { renderFile } from "./attachments";
 import { pastedName } from "./composer";
-import { errorText, relativeTime } from "./format";
+import { dateTime, errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon } from "./icons";
@@ -111,6 +111,19 @@ const PRIORITIES: BugPriority[] = ["P0", "P1", "P2", "P3"];
 /** What each priority means, beside its name wherever one is picked (Ümit #32189: nobody knew whether P0 or P1 came first). */
 const PRIORITY_MEANING: Record<BugPriority, string> = { P0: "Urgent", P1: "High", P2: "Normal", P3: "Low" };
 const priorityOptions = (): Array<[string, string]> => PRIORITIES.map((p): [string, string] => [p, `${p} · ${PRIORITY_MEANING[p]}`]);
+/** The ETAs a bug's page offers, in hours (Can #34883): up to 30 days, the longest the Hub takes. */
+const ETA_CHOICES: Array<[string, string]> = [["1", "1 h"], ["6", "6 h"], ["24", "1 day"], ["72", "3 days"], ["168", "1 week"], ["720", "30 days"]];
+/** "40 min", "5 h", "3 days": a stretch of time, roughly. */
+function span(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  if (minutes < 60) return `${minutes} min`;
+  return minutes < 48 * 60 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes / 1440)} days`;
+}
+/** "ETA in 5 h (12/20/2026 at 4:00pm)", or once it passed "ETA 2 h ago (…) · overdue". */
+function etaText(eta: number): string {
+  const left = eta - Date.now();
+  return left > 0 ? `ETA in ${span(left)} (${dateTime(eta)})` : `ETA ${span(-left)} ago (${dateTime(eta)}) · overdue`;
+}
 /**
  * Why a bug won't be fixed: as the Won't fix row offers it, and the words its state shows after "Won't fix" (Ümit
  * #32527: "Working as intended" beside Won't fix did not say what it was).
@@ -614,6 +627,10 @@ function row(message: Message, index: number, messages: Message[], place: PanePl
     h("span", `bug-pri bug-${bug.priority.toLowerCase()}`, `${bug.priority} ${PRIORITY_MEANING[bug.priority]}`),
     ` · `,
     h("span", "bug-status", statusText(message)),
+    // Its ETA, or that it passed (Can #34883).
+    ...(bug.status === "open" && bug.eta !== undefined
+      ? [" · ", bug.eta > Date.now() ? h("span", "bug-eta", `ETA in ${span(bug.eta - Date.now())}`) : h("span", "bug-eta bug-overdue", "overdue")]
+      : []),
     ` · ${who}${where ? ` · ${where}` : ""} · ${relativeTime(message.createdAt)}`
   );
   open.append(h("span", "threads-title bug-title", titleOf(message)), meta);
@@ -794,9 +811,20 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
     const checker = memberBox(conversation.members, verifier, (v) => attempt(() => act(seq, "verifier", { to: v }), v ? `✓ Saved: @${v} verifies the fix` : "✓ Saved: no verifier")());
     controls.append(labelled("Verifier", checker.field, checker.box));
   } else if (verifier) controls.append(h("span", "bug-who", `verifier @${verifier}`));
+  // When it is expected fixed (Can #34883): until then @system does not ask whether it can be marked fixed.
+  if (bug.status === "open") {
+    if (allowed.has("eta")) {
+      const choices: Array<[string, string]> = [["", bug.eta === undefined ? "none" : "change…"], ...ETA_CHOICES, ...(bug.eta === undefined ? [] : [["clear", "Clear"] as [string, string]])];
+      const eta = select("ETA", choices, "", (v) =>
+        attempt(() => act(seq, "eta", { hours: v === "clear" ? null : Number(v) }), v === "clear" ? "✓ Saved: no ETA" : `✓ Saved: ETA in ${ETA_CHOICES.find(([hours]) => hours === v)?.[1]}`)()
+      );
+      controls.append(labelled("ETA", eta));
+    }
+    if (bug.eta !== undefined) controls.append(h("span", `bug-eta${bug.eta > Date.now() ? "" : " bug-overdue"}`, etaText(bug.eta)));
+  }
   root.append(controls);
   // Ümit #32528, #32553: after changing the priority she looked for a way to save it and found only Comment.
-  if (allowed.has("priority") || allowed.has("assign") || allowed.has("verifier")) root.append(h("p", "bug-hint", "Changes here are saved as soon as you make them."));
+  if (allowed.has("priority") || allowed.has("assign") || allowed.has("verifier") || allowed.has("eta")) root.append(h("p", "bug-hint", "Changes here are saved as soon as you make them."));
   if (wontfix) {
     wontfix.form.dataset.keep = "wontfix";
     root.append(wontfix.form);

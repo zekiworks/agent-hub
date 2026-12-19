@@ -350,6 +350,17 @@ export class BusConnection {
     });
   }
 
+  /** Bug #seq's ETA (Can #34883): `hours` from now, at most 720 (30 days); null clears it. */
+  bugEta(seq: number, hours: number | null): Promise<{ message: Message }> {
+    // JSON turns NaN and Infinity into null, which would clear the ETA (Codex #34981).
+    if (hours !== null && !Number.isFinite(hours)) return Promise.reject(new Error(`hours must be a finite number of hours, got ${hours}`));
+    return this.request<{ message: Message }>(`/api/tasks/${seq}/eta`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from: this.requireId(), hours }),
+    });
+  }
+
   /** A verdict on commit `commit` of `repo` reported to bug #seq (POST /api/bugs/:seq/reviews). */
   reviewCommit(seq: number, review: { repo: string; commit: string; verdict: "approved" | "changes"; reason?: string }): Promise<{ posted: boolean }> {
     return this.request<{ posted: boolean }>(`/api/bugs/${seq}/reviews`, {

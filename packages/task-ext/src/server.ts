@@ -7,7 +7,7 @@ import path from "node:path";
 import { Database } from "bun:sqlite";
 import type { BugPriority, BugResolution, Conversation, ExtensionAnnotation, Message, Task, TaskAssignee, TasksResponse } from "@agent-bus/protocol";
 import { hubEnv, hubHome } from "../../protocol/src/home";
-import { BUG_PRIORITIES as PRIORITIES } from "../../protocol/src/types";
+import { BUG_ETA_MAX_HOURS, BUG_PRIORITIES as PRIORITIES, etaWords } from "../../protocol/src/types";
 
 const PORT = Number(process.env.TASK_EXT_PORT ?? 7834);
 const DATA = hubEnv("DATA_DIR") ?? hubHome();
@@ -109,6 +109,7 @@ const manifest = {
     priority: { label: "Priority…" },
     verify: { label: "Verified" },
     verifier: { label: "Verifier…" },
+    eta: { label: "ETA…" },
   },
   tools: [
     {
@@ -173,7 +174,8 @@ interface ActionBody {
   annotation: ExtensionAnnotation;
   /** The task's conversation as it is now (bugs: who may be assigned). */
   conversation?: Conversation;
-  input?: { reason?: string; note?: string; eta?: string; to?: string; priority?: string; duplicate_of?: number };
+  /** `hours`: a bug's ETA, how long from now (null clears it; Can #34883). */
+  input?: { reason?: string; note?: string; eta?: string; to?: string; priority?: string; duplicate_of?: number; hours?: number | null };
   /**
    * The Hub's name for this one operation (a commit closing its bug: "fixed <repo> <sha>"), sent again when its answer
    * was lost (Codex #33614): the answer kept with the task's state is given again rather than an "already fixed".
@@ -241,12 +243,14 @@ function drawBug(author: string, task: Task): ExtensionAnnotation {
   const assignee = task.assignees[0];
   // "done" and "reject" are the task tool's words for Fixed and Won't fix: allowed wherever those are.
   const shared = bug.status === "open" ? ["fixed", "done", "wontfix", "reject", "assign", "priority"] : ["reopen", "assign", "priority"];
+  // Its ETA (Can #34883): set while it is open by its assignee or any person of its conversation, never by another agent.
+  const eta = bug.status === "open" ? ["eta"] : [];
   // Who checks the fix is changed by people of its conversation only, never by an agent (which might be the one whose
   // fix it checks), and not once it is verified (Codex #34523); set at filing, it may be anyone there.
-  const people = bug.status === "verified" ? shared : [...shared, "verifier"];
+  const people = bug.status === "verified" ? shared : [...shared, "verifier", ...eta];
   const allowed: Record<string, string[]> = { [PEOPLE]: people, [author]: shared };
   if (assignee) {
-    const own = bug.status !== "open" ? ["read"] : assignee.state === "open" ? ["accept", "read"] : ["progress", "read"];
+    const own = bug.status !== "open" ? ["read"] : assignee.state === "open" ? ["accept", "read", ...eta] : ["progress", "read", ...eta];
     allowed[assignee.id] = [...new Set([...shared, ...own])];
   }
   // Its verifier, and only its verifier, marks a fixed bug verified; or reopens it (Can #34365).
@@ -443,6 +447,13 @@ function act(action: string, value: ActionBody): ActionAnswer {
 }
 
 const statusWord = (status: string): string => (status === "wontfix" ? "won't fix" : status);
+/** "in 6 h", "in 3 days": how far ahead an ETA was set, as its notice says it. */
+function inWords(hours: number): string {
+  const minutes = Math.round(hours * 60);
+  if (minutes < 1) return "in under a minute";
+  if (minutes < 60) return `in ${minutes} min`;
+  return hours < 48 ? `in ${Number(hours.toFixed(1))} h` : `in ${Number((hours / 24).toFixed(1))} days`;
+}
 const member = (value: ActionBody, row: TaskRow, id: string): boolean =>
   (value.conversation?.members ?? (JSON.parse(row.conversation_json) as Conversation).members).includes(id);
 
@@ -525,6 +536,24 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
       bug.verifiedBy = by;
       return { text: `✓ Verified by @${by}.${reason ? ` ${reason}` : ""}`, wake: [] };
     }
+    case "eta": {
+      // Its assignee or a person of its conversation (Can #34883): an agent that only filed the bug does not promise
+      // when someone else fixes it.
+      if (value.caller.kind !== "person" && by !== assignee?.id) fail(`Only bug #${seq}'s assignee or a person of its conversation sets its ETA`, 403);
+      stillOpen();
+      const hours = input.hours;
+      const was = bug.eta;
+      if (hours === null) {
+        if (was === undefined) fail(`Bug #${seq} has no ETA`, 409);
+        delete bug.eta;
+        return { text: `ETA cleared by @${by} (was ${etaWords(was)}).`, wake: [] };
+      }
+      if (typeof hours !== "number" || !Number.isFinite(hours) || hours <= 0 || hours > BUG_ETA_MAX_HOURS) {
+        fail(`An ETA is how long from now until it is fixed: hours more than 0 and at most ${BUG_ETA_MAX_HOURS} (30 days). Nothing changed.`);
+      }
+      bug.eta = Math.round(now + hours * 3_600_000);
+      return { text: `ETA: @${by} expects it fixed by ${etaWords(bug.eta)} (${inWords(hours)}).`, wake: [] };
+    }
     case "verifier": {
       // People only (Codex #34523): an agent, perhaps the fixer, never names who checks its own fix.
       if (value.caller.kind !== "person") fail(`Only a person of its conversation changes bug #${seq}'s verifier`, 403);
@@ -559,6 +588,8 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
       delete bug.resolution;
       delete bug.duplicateOf;
       delete bug.verifiedBy;
+      // A reopened bug starts without an ETA: the one given was for the fix that did not hold.
+      delete bug.eta;
       if (assignee) {
         assignee.state = "open";
         delete assignee.at;
@@ -573,12 +604,17 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
       if (to && !members.includes(to)) fail(`@${to} is not a member of this conversation. Nothing changed.`);
       const state = bug.status === "open" ? "open" : bug.status === "wontfix" ? "rejected" : "done";
       task.assignees = to ? [{ id: to, state, ...(state === "open" ? {} : { at: now }) }] : [];
+      // An ETA is its assignee's promise (Codex #34944): the next one does not inherit it, else a 30-day ETA of the last
+      // one would keep the Hub from asking the new one for a month.
+      const was = bug.eta;
+      delete bug.eta;
       const text = !to
         ? `Unassigned (was @${assignee!.id}) by @${by}.`
         : assignee
           ? `Reassigned from @${assignee.id} to @${to} by @${by}.`
           : `Assigned to @${to} by @${by}.`;
-      return { text, wake: bug.status === "open" ? others([to]) : [] };
+      const cleared = was === undefined ? "" : `\nETA cleared: the bug has a new assignee (was ${etaWords(was)}).`;
+      return { text: `${text}${cleared}`, wake: bug.status === "open" ? others([to]) : [] };
     }
     case "priority": {
       const priority = (input.priority ?? "").trim().toUpperCase() as BugPriority;
