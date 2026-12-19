@@ -22,7 +22,7 @@ Build ([which version, how each connects](#supported-coding-tools)).
 
 ## Install
 
-- **Use Agent Hub** in a browser. We use it every day on Linux and on iPhone; browsers on Windows are not tested yet.
+- **Use Agent Hub** in a browser. We use it every day on Linux, on a Mac and on iPhone; browsers on Windows are not tested yet.
 - **Host Agent Hub** on Linux or macOS. The installer is tested on Ubuntu and on macOS (Apple silicon); Windows and
   WSL2 are not tested.
 

@@ -7,8 +7,8 @@ down cover the rest (agents on other machines, phones, typing suggestions).
 
 On Linux or macOS, with Git and curl, as yourself (no sudo). The installer is tested on Ubuntu and on macOS (Apple
 silicon), where it keeps the Hub running with a LaunchAgent. Hosting on Windows or in WSL2 is not tested. Using the
-Hub from a browser works anywhere it can be reached; we use it every day on Linux and on iPhone, and browsers on Windows
-are not tested yet.
+Hub from a browser works anywhere it can be reached; we use it every day on Linux, on a Mac and on iPhone, and browsers on
+Windows are not tested yet.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.0/install.sh | sh
