@@ -57,9 +57,10 @@ browserTest("Verifier sits between Assignee and Priority, takes only members, an
     const [a, v, p] = [await box(assignee), await box(verifier), await box(priority)];
     expect(a.x < v.x && v.x < p.x).toBe(true);
     expect(v.y).toBe(a.y);
-    // The drop-down under it: the room's members.
-    const listed = page.locator(`datalist#${await verifier.getAttribute("list")} option`);
-    expect(await listed.evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value))).toEqual(["alpha", "carol", "uma"]);
+    // The drop-down under it: the room's members, A–Z after nobody (Ümit #35332: our own list, not a datalist).
+    const listed = page.locator("[role=listbox]:visible [role=option]");
+    await verifier.click();
+    expect(await listed.allTextContents()).toEqual(["nobody", "alpha", "carol", "uma"]);
     // Someone who is no member: refused, saying so, and the box keeps what it had.
     await verifier.fill("zed");
     await verifier.press("Tab");
@@ -68,7 +69,7 @@ browserTest("Verifier sits between Assignee and Priority, takes only members, an
     // An @ typed first is dropped as it is typed; the list holds each member once, without @ (Can #34623).
     await verifier.pressSequentially("@um");
     expect(await verifier.inputValue()).toBe("um");
-    expect(await listed.evaluateAll((options) => options.map((o) => `${(o as HTMLOptionElement).value}|${(o as HTMLOptionElement).label}|${o.textContent}`))).toEqual(["alpha||", "carol||", "uma||"]);
+    expect(await listed.allTextContents()).toEqual(["uma"]);
     await verifier.fill("@uma");
     await verifier.press("Tab");
     expect(await verifier.inputValue()).toBe("uma");

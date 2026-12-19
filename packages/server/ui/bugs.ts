@@ -373,55 +373,223 @@ function select(label: string, options: Array<[string, string]>, value: string, 
  * auto-complete box with a drop-down for Assignee and for Verifier). Its value is always a member's id, or "" for
  * nobody: anything else typed is refused, saying so, and the box goes back to what it held (Codex #34370). `onPick`
  * runs once per change to another member (or to nobody).
+ *
+ * The drop-down is our own list, not a `<datalist>` (Ümit #35332): iPhone Safari opened none, and with a name in the
+ * box a datalist offered only that name. Focused, the box shows every member A–Z after "nobody", whatever it holds;
+ * typing narrows the list (names starting with it first, then names containing it). Only a pick, a member's whole name
+ * typed or a box emptied by deleting its name changes the value: other text typed and left is never saved (Codex
+ * #35339), nor is a box left empty after only an @ or a filter was typed (Codex #35383).
  */
 let memberLists = 0;
 function memberBox(members: readonly string[], value: string, onPick: (id: string) => void = () => {}): { field: HTMLElement; box: HTMLInputElement; set(members: readonly string[], value: string): void } {
   const box = h("input", "bug-select bug-member") as HTMLInputElement;
   box.type = "text";
   box.autocomplete = "off";
+  box.setAttribute("autocorrect", "off");
+  box.autocapitalize = "off";
   box.spellcheck = false;
   box.placeholder = "nobody";
-  const list = h("datalist");
+  const list = h("ul", "forward-choices member-combo bug-member-choices");
   list.id = `bug-members-${++memberLists}`;
-  box.setAttribute("list", list.id);
+  list.setAttribute("role", "listbox");
+  list.hidden = true;
+  box.setAttribute("role", "combobox");
+  box.setAttribute("aria-autocomplete", "list");
+  box.setAttribute("aria-controls", list.id);
+  box.setAttribute("aria-expanded", "false");
   const note = h("span", "bug-note bug-member-note");
   let known: readonly string[] = [];
   let held = "";
+  let open = false;
+  /** The rows shown: "" is nobody. */
+  let shown: string[] = [];
+  let active = 0;
+  /** The row a finger or the mouse is pressing: the box keeps its focus, and the list stays, until it is let go. */
+  let pressed: string | undefined;
+  let tookOnPointerUp = false;
+  /**
+   * Text was typed (an @, a filter) since the box showed its value: left empty then, the box was browsing the list,
+   * and keeps its value; only a name deleted without typing empties it to nobody (Codex #35383).
+   */
+  let typed = false;
+  const rows = (text: string): string[] => {
+    const q = text.trim().replace(/^@+/, "").toLowerCase();
+    const sorted = [...known].sort();
+    if (!q) return ["", ...sorted];
+    return [...sorted.filter((m) => m.startsWith(q)), ...sorted.filter((m) => !m.startsWith(q) && m.includes(q))];
+  };
+  const draw = (): void => {
+    list.hidden = !open;
+    box.setAttribute("aria-expanded", String(open));
+    list.replaceChildren(
+      ...(shown.length === 0
+        ? [h("li", "forward-empty", "Nobody by that name.")]
+        : shown.map((id, i) => {
+            const li = h("li", i === active ? "forward-choice active" : "forward-choice");
+            li.id = `${list.id}-${i}`;
+            li.setAttribute("role", "option");
+            li.setAttribute("aria-selected", String(i === active));
+            // Each member once, as a name without @ (Can #34623: a label beside the value listed both "uma" and "@uma").
+            li.append(h("span", id ? "forward-label" : "forward-label bug-member-nobody", id || "nobody"));
+            // A press must not take the focus from the box (the list would close under the finger, and the keyboard
+            // drop). Safari then sends no click, so the row is taken when the finger lifts; a finger that scrolls the
+            // list instead gets pointercancel and takes nothing (Ümit #35332, as suggest.ts's chip).
+            // Only the main button of the first finger or mouse picks: a right or middle click does not (Codex #35383).
+            li.addEventListener("pointerdown", (event) => {
+              event.preventDefault();
+              if (!event.isPrimary || event.button !== 0) return;
+              pressed = id;
+              tookOnPointerUp = false;
+            });
+            li.addEventListener("mousedown", (event) => event.preventDefault());
+            li.addEventListener("pointercancel", () => (pressed = undefined));
+            li.addEventListener("pointerup", (event) => {
+              if (pressed !== id || !event.isPrimary || event.button !== 0) return;
+              pressed = undefined;
+              tookOnPointerUp = true;
+              pick(id, false);
+            });
+            // Dragged off the row, the press takes nothing, and leaving the box closes the list again.
+            li.addEventListener("pointerleave", () => (pressed = undefined));
+            // Not passed on to the label around the field, which would focus the box again and reopen the list.
+            li.addEventListener("click", (event) => {
+              event.preventDefault();
+              if (tookOnPointerUp) tookOnPointerUp = false;
+              else pick(id, false);
+            });
+            return li;
+          }))
+    );
+    if (open && shown[active] !== undefined) box.setAttribute("aria-activedescendant", `${list.id}-${active}`);
+    else box.removeAttribute("aria-activedescendant");
+  };
+  // Under the box in the page, the list scrolls with it into what the phone's keyboard leaves visible.
+  const reveal = (): void => {
+    if (open) list.scrollIntoView({ block: "nearest" });
+  };
+  // A list wider than its box (a long name) stays inside the page or window: Verifier's moves left rather than past
+  // the right edge, where a phone would cut it off.
+  const fit = (): void => {
+    list.style.left = "";
+    const edge = (box.closest(".bugs") ?? document.documentElement).getBoundingClientRect().right;
+    const over = list.getBoundingClientRect().right - edge;
+    if (over > 0) list.style.left = `${-over}px`;
+  };
+  /** The lit row in sight inside the list, without scrolling the page. */
+  const keepActive = (): void => {
+    const row = list.children[active] as HTMLElement | undefined;
+    if (!row) return;
+    if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
+    else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight;
+  };
+  /** `none`: no row lit, as after the box's name was deleted, so that Enter means nobody (Codex #35383). */
+  const show = (text: string, none = false): void => {
+    shown = rows(text);
+    active = none ? -1 : Math.max(0, text ? 0 : shown.indexOf(held));
+    const opening = !open;
+    if (opening) {
+      open = true;
+      window.visualViewport?.addEventListener("resize", reveal);
+    }
+    draw();
+    if (opening) fit();
+    keepActive();
+    reveal();
+  };
+  const close = (): void => {
+    if (!open) return;
+    open = false;
+    pressed = undefined;
+    window.visualViewport?.removeEventListener("resize", reveal);
+    draw();
+  };
+  const choose = (id: string): void => {
+    note.textContent = "";
+    box.value = id;
+    typed = false;
+    if (id === held) return;
+    held = id;
+    onPick(id);
+  };
+  // A tap puts the keyboard away; from the keyboard the box keeps the focus.
+  const pick = (id: string, keyboard: boolean): void => {
+    close();
+    choose(id);
+    if (!keyboard) box.blur();
+  };
+  /**
+   * What was typed and left: a member's whole name is taken, an emptied box is nobody (Can #34365), and anything else
+   * is refused, the box showing what it held.
+   */
+  const settle = (): void => {
+    close();
+    const text = box.value.trim().replace(/^@+/, "").toLowerCase();
+    if (text === "" && typed) return choose(held);
+    if (text === "" || known.includes(text)) return choose(text);
+    note.textContent = `@${text} is not a member here: pick one from the list.`;
+    box.value = held;
+    typed = false;
+  };
   const set = (now: readonly string[], id: string): void => {
     known = now;
     held = now.includes(id) ? id : "";
     box.value = held;
-    // Each member once, as a name without @ (Can #34623: a label beside the value listed both "uma" and "@uma").
-    list.replaceChildren(
-      ...[...now].sort().map((member) => {
-        const o = h("option");
-        o.value = member;
-        return o;
-      })
-    );
+    if (open) show("");
+    else draw();
   };
   set(members, value);
-  // An @ typed first is dropped as it is typed, so the drop-down goes on completing the name (Can #34623).
-  box.addEventListener("input", () => {
-    if (!box.value.startsWith("@")) return;
-    const at = box.selectionStart ?? box.value.length;
-    const before = box.value.length;
-    box.value = box.value.replace(/^@+/, "");
-    const caret = Math.max(0, at - (before - box.value.length));
-    box.setSelectionRange(caret, caret);
+  // Every member on focus, whatever the box holds, its text selected so typing replaces it (Ümit #35332).
+  box.addEventListener("focus", () => {
+    typed = false;
+    show("");
+    box.select();
+    // iOS drops a selection made as the box takes focus from a tap: made again once the tap is over, unless typing
+    // started.
+    const was = box.value;
+    setTimeout(() => document.activeElement === box && box.value === was && box.select(), 0);
   });
-  box.addEventListener("change", () => {
-    const typed = box.value.trim().replace(/^@/, "").toLowerCase();
-    if (typed !== "" && !known.includes(typed)) {
-      note.textContent = `@${typed} is not a member here: pick one from the list.`;
-      box.value = held;
-      return;
+  box.addEventListener("click", () => {
+    if (!open) show("");
+  });
+  box.addEventListener("blur", () => {
+    if (pressed === undefined) settle();
+  });
+  // An @ typed first is dropped as it is typed, so the list goes on completing the name (Can #34623).
+  box.addEventListener("input", (event) => {
+    if (!(event as InputEvent).inputType?.startsWith("delete")) typed = true;
+    if (box.value.startsWith("@")) {
+      const at = box.selectionStart ?? box.value.length;
+      const before = box.value.length;
+      box.value = box.value.replace(/^@+/, "");
+      const caret = Math.max(0, at - (before - box.value.length));
+      box.setSelectionRange(caret, caret);
     }
-    note.textContent = "";
-    box.value = typed;
-    if (typed === held) return;
-    held = typed;
-    onPick(typed);
+    show(box.value, box.value === "" && !typed);
+  });
+  box.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!open) return show("");
+      if (shown.length > 0) active = active < 0 ? (event.key === "ArrowDown" ? 0 : shown.length - 1) : (active + (event.key === "ArrowDown" ? 1 : shown.length - 1)) % shown.length;
+      draw();
+      keepActive();
+    } else if (event.key === "Enter") {
+      // Enter takes the row lit in the list; it does not send the New bug form (Codex #35339). With the list closed it
+      // goes to the form. With no row lit (the name deleted) it settles the box as Tab does: nobody (Codex #35383).
+      if (!open) return settle();
+      event.preventDefault();
+      const id = shown[active];
+      if (id === undefined) settle();
+      else pick(id, true);
+    } else if (event.key === "Escape" && open) {
+      // Closes the list, not the window, and the box shows what it held.
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      box.value = held;
+      typed = false;
+    }
   });
   const field = h("span", "bug-member-field");
   field.append(box, list, note);

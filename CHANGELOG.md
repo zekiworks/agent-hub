@@ -19,6 +19,15 @@
   agent it replies to, no longer every agent of a group or project. Agents' `all` setting (`message-bus op=set key
   all`, whether other agents' `@all` started their turn) is gone with the tool's op=set, and the Live panel's "To
   all" line with it: an agent's `@all` wakes the agents its wake list names (Codex #35131).
+- The Assignee and Verifier boxes of a bug (in New bug and on its page) list the room's members again, also on an
+  iPhone, where they showed no list at all (Ümit #35332). Tapping a box shows every member A–Z, with "nobody" first,
+  whatever the box holds; typing narrows the list (an `@` first is ignored, so `@` alone shows everyone). Tap a name,
+  or pick one with the arrow keys and Enter; Enter there does not send the New bug form, and Escape closes the list
+  and keeps what was there. Only a name picked (with a tap or the left mouse button: a right or middle click picks
+  nothing), a member's whole name typed or a box emptied by deleting its name (nobody, with Tab or Enter) is saved:
+  other text typed is refused and the box goes back to what it held, saving nothing (Codex #35339), and a box left
+  empty after only `@` or a few letters were typed keeps what it held (Codex #35383). Changing New bug's Room lists
+  that room's members.
 - Enter sends a comment on a bug's page (Can #34910), as in the message box: before, it only made a new line and the
   comment went only with **Send comment**. Shift+Enter makes a new line. On a touch screen (a phone, a tablet) Return
   makes a new line and **Send comment** sends, as in the message box. Enter pressed again while a comment is still
