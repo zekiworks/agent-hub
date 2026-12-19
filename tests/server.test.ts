@@ -15,7 +15,6 @@ import type {
   FileRef,
   Message,
   MessagesResponse,
-  Participant,
   PostMessageResponse,
   SharedFilesResponse,
   StateResponse,
@@ -863,7 +862,7 @@ describe("delivery", () => {
     expect((await send({ from: "carol", replyToSeq: dm.message.seq, text: "and" })).conversation.id).toBe(reply.conversation.id);
   });
 
-  test("an agent's message wakes those it lists and the agent it replies to; members only; no list: the old rule", async () => {
+  test("an agent's message wakes those it lists and the agent it replies to; members only; no list: only the one it replies to", async () => {
     const alpha = await joinPath("/tmp/x/alpha");
     const beta = await joinPath("/tmp/x/beta");
     const gamma = await joinPath("/tmp/x/gamma");
@@ -887,38 +886,26 @@ describe("delivery", () => {
     await send({ from: alpha.id, conversationId: group.conversation.id, text: "y", wake: ["beta", "gamma"] });
     expect((await beta.client.take("deliver")).wake).toBe(false);
     expect((await gamma.client.take("deliver")).wake).toBe(true);
-    // An older tool sends no list: the old rule (a group wakes its members).
-    const old = await send({ from: alpha.id, conversationId: group.conversation.id, text: "z" });
-    expect(old.message.wake).toBeUndefined();
-    expect((await gamma.client.take("deliver")).wake).toBe(true);
+    // A message without a list (a raw API call; the bundled tools always send one) wakes as one with `[]`, no longer the
+    // whole group by its notify levels (i11; Ümit #34925).
+    const bare = await send({ from: alpha.id, conversationId: group.conversation.id, text: "z" });
+    expect(bare.message.wake).toEqual([]);
+    expect((await gamma.client.take("deliver")).wake).toBe(false);
   });
 
-  test("@all from an agent is quiet by default and wakes after the setting", async () => {
+  test("@all from an agent wakes only the agents its wake list names; agents have no settings to change that", async () => {
     const alpha = await joinPath("/tmp/x/alpha");
     const beta = await joinPath("/tmp/x/beta");
 
     await send({ from: beta.id, to: "@all", text: "quiet one" });
     expect((await alpha.client.take("deliver")).wake).toBe(false);
-
-    const res = await setSetting(alpha.id, "all", "wake");
-    expect(res.status).toBe(200);
-    const { participant } = (await res.json()) as { participant: Participant };
-    expect(participant.settings.all).toBe("wake");
-
-    await send({ from: beta.id, to: "@all", text: "loud one" });
+    await send({ from: beta.id, to: "@all", text: "for alpha", wake: [alpha.id] });
     expect((await alpha.client.take("deliver")).wake).toBe(true);
-  });
 
-  test("invalid settings name the valid ones", async () => {
-    const alpha = await joinPath("/tmp/x/alpha");
-    const badKey = await setSetting(alpha.id, "volume", "wake");
-    expect(badKey.status).toBe(400);
-    expect(await errorOf(badKey)).toContain("all");
-    const badValue = await setSetting(alpha.id, "all", "loud");
-    expect(badValue.status).toBe(400);
-    const error = await errorOf(badValue);
-    expect(error).toContain("wake");
-    expect(error).toContain("quiet");
+    // Agents' `all` setting, which made other agents' @all start their turns, is retired (Codex #35131).
+    const res = await setSetting(alpha.id, "all", "wake");
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toBe("Agents have no settings: a message wakes the agents its wake list names. Nothing was changed.");
   });
 
   test("the writer never receives its own message", async () => {
@@ -2114,7 +2101,6 @@ describe("agent tokens", () => {
     expect((await write({ "X-Agent-Token": "token-b" })).status).toBe(401);
     expect((await write(identity(bus, "carol"))).status).toBe(403);
     expect((await write({ "X-Agent-Token": "token-a" })).status).toBe(200);
-    expect((await setSetting("alpha", "all", "wake")).status).toBe(401);
 
     // Nobody writes as the bus's own @resources (403 once it exists; unknown before its first notice).
     expect([400, 403]).toContain((await post({ from: "resources", to: "@carol", text: "your GPU is mine" })).status);
@@ -2125,7 +2111,7 @@ describe("agents offline for a long time", () => {
   test("are never forgotten (Codex #26198): 16 days unseen, an agent is kept, retired, with its messages; back as it was", async () => {
     const viewer = await connectViewer();
     const old = await joinPath("/tmp/x/old");
-    expect((await setSetting("old", "all", "wake")).status).toBe(200);
+    expect((await postJson(bus, "/api/participants/old/display-name", { from: "carol", value: "Old timer" })).status).toBe(200);
     const wrote = await send({ from: "old", to: "@carol", text: "my last words" });
     const room = await send({ from: "carol", to: "@@ops", text: "@old welcome", addMentioned: true });
     expect((await old.client.take("deliver")).message.seq).toBe(room.message.seq);
@@ -2144,7 +2130,7 @@ describe("agents offline for a long time", () => {
     // and receipts.
     bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"] });
     expect(await joinedAgentIds()).toEqual(["old"]);
-    expect((await state("carol")).participants.find((p) => p.id === "old")).toMatchObject({ retired: true, settings: { all: "wake" } });
+    expect((await state("carol")).participants.find((p) => p.id === "old")).toMatchObject({ retired: true, settings: { displayName: "Old timer" } });
     const message = async (seq: number): Promise<Message> => (await getJson<{ message: Message }>(bus, `/api/messages/${seq}`, "carol")).message;
     expect((await message(wrote.message.seq)).text).toBe("my last words");
     expect((await message(room.message.seq)).receipts).toEqual([{ to: "old", deliveredAt: expect.any(Number), seenAt: null }]);
@@ -2160,7 +2146,7 @@ describe("agents offline for a long time", () => {
     const after = await state("carol");
     const participant = after.participants.find((p) => p.id === "old");
     expect(participant?.retired).toBeUndefined();
-    expect(participant?.settings.all).toBe("wake");
+    expect(participant?.settings.displayName).toBe("Old timer");
     expect(after.conversations.find((c) => c.id === room.conversation.id)?.members).toContain("old");
     const welcome = await send({ from: "carol", conversationId: room.conversation.id, text: "welcome back" });
     expect(welcome.message.receipts.map((r) => r.to)).toEqual(["old"]);

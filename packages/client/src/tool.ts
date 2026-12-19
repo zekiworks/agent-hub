@@ -18,7 +18,6 @@ export interface MessageBusToolParams {
     | "reply"
     | "write"
     | "send"
-    | "set"
     | "inbox"
     | "show"
     | "history"
@@ -56,7 +55,6 @@ export interface MessageBusToolParams {
   to?: string;
   message?: string;
   files?: string[];
-  key?: string;
   value?: string;
   query?: string;
   sender?: string;
@@ -121,20 +119,19 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
     name: "op",
     type: "string",
     enum: [
-      "reply", "write", "send", "set", "inbox", "show", "history", "search",
+      "reply", "write", "send", "inbox", "show", "history", "search",
       "projects", "invite", "leave", "notify", "project", "room", "parent", "owner",
       "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "review", "checklist", "title", "handoff", "publish", "comment",
       "resources", "servers", "reserve", "release", "extend", "mode", "subscribe", "unsubscribe",
     ],
     description:
-      "reply/write/send a message, set a setting, read (inbox, show, history, search), conversations (projects, invite, leave, notify, project, parent, owner), the conversation's checklist (checklist), a verdict on a bug's commit (review), title a thread (title), pass a message that woke you on to other agents (handoff), publish a shared file under a name and comment on one (publish, comment), or shared GPUs (resources, servers, reserve, release, extend, mode, subscribe, unsubscribe)",
+      "reply/write/send a message, read (inbox, show, history, search), conversations (projects, invite, leave, notify, project, parent, owner), the conversation's checklist (checklist), a verdict on a bug's commit (review), title a thread (title), pass a message that woke you on to other agents (handoff), publish a shared file under a name and comment on one (publish, comment), or shared GPUs (resources, servers, reserve, release, extend, mode, subscribe, unsubscribe)",
   },
   { name: "message_id", type: "number", description: "a message's #number (reply, show, history, title, handoff; publish: the message that shared the file; comment: with `name` any message of the conversation, without it the message that shared the file)" },
   { name: "to", type: "string", description: '"@all", "@id" (a DM), "@{id1,id2}" (a group DM; "@{@@project,id1,id2}" for the one under that project) or "@@name" (a project) (write/send, history, invite, leave, notify, project)' },
   { name: "message", type: "string", description: "message text (reply/write; optional caption for send); the comment (comment)" },
   { name: "files", type: "string[]", description: "file paths, relative to the project folder or absolute (optional for reply and write)" },
-  { name: "key", type: "string", description: "setting name (set)" },
-  { name: "value", type: "string", description: "setting value (set); the thread's title (title); publish: which file of the message (its name), when it shared several" },
+  { name: "value", type: "string", description: "the thread's title (title); publish: which file of the message (its name), when it shared several" },
   { name: "sub", type: "boolean", description: "title: true makes `message_id`, a message inside a thread, the start of a sub-thread named `value`" },
   { name: "query", type: "string", description: "text to find, case-insensitive (search)" },
   { name: "sender", type: "string", description: "only messages from this id (search)" },
@@ -149,7 +146,7 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
   {
     name: "wake",
     type: "string[]",
-    description: "reply/write/send: agent ids of the conversation to start a turn for now, besides the one you reply to (always woken); default none: the others read it at their next turn. handoff: the agents to pass the message on to",
+    description: "reply/write/send: agent ids of the conversation to start a turn for now, besides the one you reply to (woken too); default none: the others read it at their next turn. handoff: the agents to pass the message on to",
   },
   { name: "task", type: "string", enum: ["task", "approval", "bug"], description: "reply/write/send: make the message a task of this type for `assignees` (approvals: people only; a bug: in a project or room, at most one assignee, may be none)" },
   { name: "assignees", type: "string[]", description: "with `task`: who is to do it, members of the conversation (default: those you @mention, else the other member of a DM; a bug: only those given)" },
@@ -232,7 +229,9 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     // Same text as the cost note in packages/hermes-plugin/message-bus/__init__.py.
     "A message starts a paid model turn only for the agents it wakes: the one you reply to (op=reply), and those you " +
     "list in `wake`; every other agent of the conversation takes it in at its next turn. Wake only those who must act " +
-    "on it now. Mentioning @id in the text wakes nobody. Write every person and agent as @id (\"@umit, …\", never " +
+    "on it now. Mentioning @id in the text wakes nobody. Agents waking each other have a budget per conversation (10 " +
+    "wakes by default) since a person last wrote there; past it, messages there wake nobody until a person writes " +
+    "(the result warns). Write every person and agent as @id (\"@umit, …\", never " +
     "\"Umit, …\"): a person is told of a message only when it names them as @id. When you are woken where other agents " +
     "were not, you decide " +
     "who acts next: the delivery names them. Use the " +
@@ -302,8 +301,8 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "Handoff: woken for a message that is for another agent of the conversation rather than you? op=handoff with " +
     "`message_id` and `wake` (their ids) passes it on without writing anything: they get it as a delivery that starts " +
     "their turn, the conversation shows no reply, and you leave it to them (do not answer it as well). Only for a " +
-    "message that woke you, to agents it went to that are connected now; to add something of your own, reply with " +
-    "`wake` instead. " +
+    "message that woke you, to agents it went to that are connected now, at most twice per message and never back to " +
+    "an agent that passed it on; to add something of your own, reply with `wake` instead. " +
     "Published files (the website's Shared files → Published): op=publish with `message_id` (the message that shared " +
     "the file; `value` = the file's name when it shared several) and `name` publishes it under that name; a name " +
     "already published in the conversation gets it as its next version (v2, v3…). op=comment with `message_id` (or " +
@@ -773,11 +772,6 @@ export class BusTool {
         const refs = await upload(params.files);
         const res = await conn.write({ to: params.to }, params.message ?? "", writeOpts(params, refs));
         return sent(`Sent to ${params.to}`, res);
-      }
-      case "set": {
-        if (!params.key || params.value === undefined) throw new Error("set needs `key` and `value`.");
-        const res = await conn.set(params.key, params.value);
-        return result(`Settings now: ${JSON.stringify(res.participant.settings)}.`);
       }
       case "inbox": {
         const res = await conn.inbox(params.since ?? 0, params.limit ?? 20);

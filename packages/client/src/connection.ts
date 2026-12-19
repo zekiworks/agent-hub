@@ -528,15 +528,6 @@ export class BusConnection {
     return dest;
   }
 
-  set(key: string, value: string): Promise<{ participant: Participant }> {
-    const from = this.requireId();
-    return this.request<{ participant: Participant }>("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ from, key, value }),
-    });
-  }
-
   private log(line: string): void {
     this.options.onLog?.(line);
   }

@@ -130,7 +130,6 @@ export function renderLive(): void {
   const where = [agent.path ? shortPath(agent.path) : "", agent.host ?? "", agent.harness ? toolName(agent.harness) : ""].filter(Boolean).join(" · ");
   if (where) rows.push(["Where", where]);
   if (agent.sessions && agent.sessions.length > 1) rows.push(["Sessions", sessionChips(agent.id, agent.sessions)]);
-  rows.push(["To all", agent.settings.all === "wake" ? "starts a turn" : "quiet (read at its next turn)"]);
   const list = h("dl", "agent-panel-list");
   for (const [label, value] of rows) {
     const dd = h("dd");

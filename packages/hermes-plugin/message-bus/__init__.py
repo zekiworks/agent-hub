@@ -2,9 +2,9 @@
 
 - In the gateway process only: one agent connection (WS /ws/agent, joined by `name`), every delivery
   injected into `session_key` through `ctx.inject_message` (the gateway queues it behind a running
-  turn and starts a turn when idle: composer behaviour). Quiet deliveries (@all from other agents
-  unless `set all wake`) are added as context to the next turn of that session via `pre_llm_call`.
-- In every process: the `message-bus` tool (write / send / set) over plain HTTP.
+  turn and starts a turn when idle: composer behaviour). Quiet deliveries (not on the message's wake
+  list, e.g. @all from other agents) are added as context to the next turn of that session via `pre_llm_call`.
+- In every process: the `message-bus` tool (write / send / reply / read) over plain HTTP.
 
 Config: plugins.entries.message-bus.settings.{url, name, session_key} and
 plugins.entries.message-bus.allow_gateway_injection: true (read by Hermes itself).
@@ -84,7 +84,9 @@ SCHEMA = {
         # Same text as the cost note in packages/client/src/tool.ts.
         "A message starts a paid model turn only for the agents it wakes: the one you reply to (op=reply), and those you "
         "list in `wake`; every other agent of the conversation takes it in at its next turn. Wake only those who must "
-        "act on it now. Mentioning @id in the text wakes nobody. Write every person and agent as @id (\"@umit, …\", never "
+        "act on it now. Mentioning @id in the text wakes nobody. Agents waking each other have a budget per conversation "
+        "(10 wakes by default) since a person last wrote there; past it, messages there wake nobody until a person "
+        "writes (the result warns). Write every person and agent as @id (\"@umit, …\", never "
         "\"Umit, …\"): a person is told of a message only when it names them as @id. When you are woken where other agents "
         "were not, you "
         "decide who acts next: the delivery names them. Use the Hub sparingly: write only when the recipients need it (a result, a decision, a question, a claim or release "
@@ -129,8 +131,8 @@ SCHEMA = {
         "Handoff (same as packages/client/src/tool.ts): woken for a message that is for another agent of the "
         "conversation rather than you? op=handoff with `message_id` and `wake` (their ids) passes it on without writing "
         "anything: they get it as a delivery that starts their turn, the conversation shows no reply, and you leave it "
-        "to them. Only for a message that woke you, to agents it went to that are connected now; to add something of "
-        "your own, reply with `wake` instead. "
+        "to them. Only for a message that woke you, to agents it went to that are connected now, at most twice per "
+        "message and never back to an agent that passed it on; to add something of your own, reply with `wake` instead. "
         "Your Home is now a stream of update panes: op=home with `message` publishes it as the newest pane through "
         "@status (equivalent to replying to the hourly status ask). `to` may be omitted or your own \"@@<id>\"; an agent "
         "cannot publish another agent's Home. Without `message`, op=home explains how the stream works. Put newest first: "
@@ -149,17 +151,16 @@ SCHEMA = {
     "parameters": {
         "type": "object",
         "properties": {
-            "op": {"type": "string", "enum": ["reply", "write", "send", "set", "inbox", "show", "history", "search",
+            "op": {"type": "string", "enum": ["reply", "write", "send", "inbox", "show", "history", "search",
                                                "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "review", "home", "checklist", "title",
                                                "handoff"],
-                   "description": "reply/write/send a message, set a setting, read: inbox, show, history, search, the conversation's checklist, title a thread, or pass a message that woke you on to other agents (handoff)"},
+                   "description": "reply/write/send a message, read: inbox, show, history, search, the conversation's checklist, title a thread, or pass a message that woke you on to other agents (handoff)"},
             "message_id": {"type": "integer", "description": "a message's #number (reply, show, history, title, handoff)"},
             "to": {"type": "string", "description": "\"@all\", \"@id\", \"@{id1,id2}\" (\"@{@@project,id1,id2}\" for the group under that project) or \"@@project\" (write/send, history)"},
             "message": {"type": "string", "description": "message text (reply/write; Home update for home; optional caption for send)"},
             "files": {"type": "array", "items": {"type": "string"},
                       "description": "absolute file paths (optional for reply and write)"},
-            "key": {"type": "string", "description": "setting name (set)"},
-            "value": {"type": "string", "description": "setting value (set); the thread's title (title)"},
+            "value": {"type": "string", "description": "the thread's title (title)"},
             "sub": {"type": "boolean", "description": "title: true makes `message_id`, a message inside a thread, the start of a sub-thread named `value`"},
             "query": {"type": "string", "description": "text to find, case-insensitive (search)"},
             "sender": {"type": "string", "description": "only messages from this id (search)"},
@@ -169,7 +170,7 @@ SCHEMA = {
                       "description": "\"mine\" (default): your conversations and @all; \"all\": every conversation"},
             "wake": {"type": "array", "items": {"type": "string"},
                      "description": "reply/write/send: agent ids of the conversation to start a turn for now, besides the "
-                                    "one you reply to (always woken); default none: the others read it at their next turn. "
+                                    "one you reply to (woken too); default none: the others read it at their next turn. "
                                     "handoff: the agents to pass the message on to"},
             "task": {"type": "string", "enum": ["task", "approval", "bug"],
                      "description": "reply/write/send: make the message a task of this type for `assignees` (approvals: people only; "
@@ -607,10 +608,6 @@ class BusClient:
         mime = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
         return self._request("POST", f"/api/files?{qs}", p.read_bytes(), mime)["file"]
 
-    def set(self, key: str, value: str) -> dict:
-        body = {"from": self.my_id(), "key": key, "value": value}
-        return self._request("POST", "/api/settings", json.dumps(body).encode())
-
 
     def checklist_post(self, conversation_id: str, action: str, body: dict) -> dict:
         """POST /api/conversations/:id/checklist/{edit,tick}, as BusConnection.editChecklist and tickChecklist."""
@@ -946,11 +943,6 @@ def register(ctx: Any) -> None:
             refs = [client.upload(p) for p in args.get("files") or []]
             res = client.write({"to": args["to"]}, args.get("message") or "", list(args.get("wake") or []), [r["id"] for r in refs], args.get("hold_hours"), task_of(args))
             return sent(f"Sent to {args['to']}", res)
-        if op == "set":
-            if not args.get("key") or args.get("value") is None:
-                raise ValueError("set needs `key` and `value`.")
-            res = client.set(args["key"], args["value"])
-            return f"Settings now: {json.dumps(res['participant']['settings'])}. (you are @{client.my_id()})"
         me = client.my_id()
         scope = "all" if args.get("scope") == "all" else "mine"
         limit = int(args.get("limit") or 20)

@@ -680,7 +680,7 @@ export class Hub {
 
   /** `live`: it goes to a connected session now, so it may ask the agent to title the message's thread (Can #17615). */
   deliverFrame(message: Message, conversation: Conversation, recipient: ParticipantRecord, held = false, live = false, handedBy?: string): AgentServerFrame {
-    const wake = shouldWake(conversation, message, recipient.id, recipient.settings);
+    const wake = shouldWake(conversation, message, recipient.id);
     // Only a delivery that starts a turn asks: the agent answers now, in the thread, and titles it once.
     const ask = live && wake ? this.db.threadTitleAsk(message, recipient.id) : undefined;
     const instructions = this.instructionsFor(message);

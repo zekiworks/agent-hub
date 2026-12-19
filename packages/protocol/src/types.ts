@@ -5,14 +5,12 @@ export const ALL_CONVERSATION_ID = "all";
 
 export type ParticipantKind = "agent" | "human";
 
-/** Per-participant settings: agents change theirs with `set(key, value)`, people theirs on the website. */
+/**
+ * Per-participant settings: people change theirs on the website, and name agents there (`displayName`). Agents have
+ * none of their own: their `all` setting (whether another agent's @all starts a turn) is retired, as an agent's message
+ * always carries a wake list that decides (i11; Ümit #34925, Codex #35131).
+ */
 export interface AgentSettings {
-  /**
-   * How `@all` messages written by other agents reach this agent:
-   * "quiet" (default) = added to the conversation at its next turn without starting one;
-   * "wake" = like any other message. `@all` from humans always behaves like a composer message.
-   */
-  all: "wake" | "quiet";
   /**
    * Optional human-chosen label shown in Agent Hub. The stable participant id remains the address used by mentions,
    * deliveries and integrations.
@@ -62,7 +60,7 @@ export interface BugFormRoom {
   priority?: BugPriority;
 }
 
-export const DEFAULT_AGENT_SETTINGS: AgentSettings = { all: "quiet" };
+export const DEFAULT_AGENT_SETTINGS: AgentSettings = {};
 
 export interface Participant {
   /**
@@ -491,8 +489,10 @@ export interface Message {
   /**
    * The agents it wakes (starts a turn for); the others take it in at their next turn (Can, 15 Nov). A person's message
    * wakes, in a DM, its agent; elsewhere the agent it answers (the replied-to message's author, else the previous
-   * message's) and the agents it @mentions; an agent's wakes the agent it replies to and those it lists. Absent: written before wake lists, or by an agent's older tool, which
-   * follows the old rule (every agent, or per the notify settings).
+   * message's) and the agents it @mentions; an agent's wakes the agent it replies to and those it lists, and nobody past
+   * the conversation's wake budget (agents' wakes since a person last wrote there; i11). Absent: written before wake
+   * lists, or by an agent's older tool before Ümit #34925, which follows the old rule (every agent, or per the notify
+   * settings).
    */
   wake?: string[];
   /**
@@ -751,7 +751,7 @@ export type AgentServerFrame =
       conversation: Conversation;
       /** Address the recipient writes to for replying into the same conversation ("@all", "@id", "@{a,b}"). */
       replyTo: string;
-      /** false = deliver quietly (no new turn); see AgentSettings.all. */
+      /** false = deliver quietly (no new turn); see Message.wake. */
       wake: boolean;
       /** Held while the recipient was offline, and handed over now it is back: it may be old (see createdAt). */
       held?: boolean;
@@ -1528,8 +1528,9 @@ export interface PostMessageRequest {
   /** People only: instructions for agents on this message and its thread (Message.instructions; Can #31593). */
   instructions?: string;
   /**
-   * Agents only: the agents of the conversation this message wakes besides the one it replies to, who always is
-   * (Message.wake); `[]`: only that one. Left out: the old rule, for tools from before wake lists. People's lists are
+   * Agents only: the agents of the conversation this message wakes besides the one it replies to, who is woken too
+   * (Message.wake); `[]` or left out: only that one (left out followed the old rule until Ümit #34925: every agent of a
+   * group or project). Past the conversation's wake budget it wakes nobody, and `warnings` says so. People's lists are
    * made by the bus.
    */
   wake?: string[];
@@ -1546,6 +1547,7 @@ export interface PostMessageResponse {
   /**
    * For agents: a `#n` in the text that a person of this conversation cannot open (it is in a conversation they are
    * not in). The message is sent; quote what #n says instead (Can, 15 Nov: such references must not land on people).
+   * Also "woke nobody: …" when it was past the conversation's wake budget (i11): it is sent, quietly.
    */
   warnings?: string[];
 }

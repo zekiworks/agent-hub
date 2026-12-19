@@ -44,6 +44,7 @@ import { Review } from "./review";
 import { PublishedFiles } from "./published";
 import { SharedFiles } from "./shared-files";
 import { Reminders, type ReminderOptions } from "./reminders";
+import { DEFAULT_WAKE_BUDGET } from "./wake-budget";
 import { type Brand, Website } from "./website";
 import { ExtensionRuntime } from "./extension-runtime";
 import { LinkPreviews } from "./link-preview";
@@ -123,6 +124,12 @@ export interface BusServerOptions {
    * wake is a paid model turn (Codex #34525).
    */
   bugNudgeWake?: boolean;
+  /**
+   * Wakes agents may get from agents' messages and @system's notices in a conversation since a person last wrote there
+   * (`--wake-budget`; i11, Ümit #34925: no endless loops of agents waking each other); past it those messages wake
+   * nobody until a person writes there (wake-budget.ts). 0: no limit. Default 10.
+   */
+  wakeBudget?: number;
   /**
    * Sign Up on the website (`--sign-up`; Can #33343): anyone who can open the website may make an account of their own.
    * Off unless given (Ümit #33458, #34409): people are added on the Hub's machine (`agent-hub add-person`).
@@ -209,6 +216,8 @@ export function nudgeMs(minutes: number): number {
 export function createBusServer(options: BusServerOptions = {}): BusServerHandle {
   // Checked before anything is opened or started: a refused value leaves nothing to stop (Codex #34571).
   const bugNudgeMs = nudgeMs(options.bugNudgeMinutes ?? 60);
+  const wakeBudget = options.wakeBudget ?? DEFAULT_WAKE_BUDGET;
+  if (!Number.isSafeInteger(wakeBudget) || wakeBudget < 0) throw new Error(`wakeBudget must be a whole number of wakes, 0 (no limit) or more, not ${wakeBudget}`);
   const host = options.host ?? DEFAULT_HOST;
   const dataDir = path.resolve(options.dataDir ?? hubEnv("DATA_DIR") ?? hubHome());
   const filesDir = path.join(dataDir, "files");
@@ -244,6 +253,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const tokens = new AgentTokens(db.db);
   tokens.approveBound();
   const ctx = new BusContext(db, humans, auth, tokens, filesDir);
+  ctx.wakeBudget = wakeBudget;
   // Sign Up (Can #33343), only with --sign-up: a name no person, agent, agent's old name or built-in id holds.
   if (options.signUp) auth.signups = {
     isFree: (id) => !RESERVED_IDS.has(id) && !humans.includes(id) && db.getParticipant(id) === null,

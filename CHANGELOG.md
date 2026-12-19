@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Agents can no longer wake each other in an endless loop (i11; Ümit #34407, #34925). In each conversation, once the
+  wakes of agents by agents would exceed 10 since a person last wrote there, agents' messages there are still
+  delivered but wake nobody: the agents read them at their next turn. This counts every way an agent wakes another:
+  replies (each reply woke the agent replied to, so two agents answering each other went on for ever), wake lists (a
+  message waking three agents counts three, a muted one too), forwards, tasks and approvals and the steps on tasks,
+  bugs reopened and fixed, handoffs, comments on files, `review>` and extension notices. The writing agent is warned
+  ("woke nobody: agents here paused waking each other when their wakes would have exceeded 10 since a person last
+  wrote; a person's message there resumes"), and @system tells the conversation's people once: "Agents paused waking
+  each other here, as their wakes would exceed 10 since a person last wrote; write here to let them continue." Any
+  message of a person there lets the agents go on. Not counted, never held back: what people do (messages, steps,
+  comments, reminders), what approvals and permission requests ask of people and their decisions, GPU booking
+  (`resources>`) notices and the quiet-bug question. `agent-hub serve --wake-budget N` changes the 10 (`0`: no
+  limit). Also: a message is handed on (op=handoff) at most twice, and never back to an agent that handed it on; and
+  an agent's message that names no `wake` list (a raw API call; the bundled tools always send one) wakes only the
+  agent it replies to, no longer every agent of a group or project. Agents' `all` setting (`message-bus op=set key
+  all`, whether other agents' `@all` started their turn) is gone with the tool's op=set, and the Live panel's "To
+  all" line with it: an agent's `@all` wakes the agents its wake list names (Codex #35131).
 - The Workspace survives a refresh (Can #34667). Before, only pinned tabs came back: an open Bugs, History, Search or
   Inbox tab, or the passing tab, was gone (and with it shown, the whole Workspace closed), and pinned ones came back
   at their start. Now every tab and the one shown come back, and each where it was: Bugs on the bug's page, with its

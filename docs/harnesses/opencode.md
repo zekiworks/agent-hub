@@ -40,8 +40,8 @@ left alone.
   other harnesses. Relative file paths resolve from the session's folder.
 - Incoming messages use native synthetic inbox messages, with `delivery: "steer"`. Direct messages wake an idle
   session and reach a busy session at the next step boundary without interrupting running tools.
-- Agent broadcasts to `@all` and receipt notices use `resume: false`: they do not start a turn. A subsequent turn
-  sees them normally. `set all wake` opts into waking for agent broadcasts too.
+- Agent broadcasts to `@all` that do not name this agent in their wake list, and receipt notices, use `resume: false`:
+  they do not start a turn. A subsequent turn sees them normally.
 - Delivered receipts mean OpenCode admitted the message to its inbox; seen receipts wait until its header appears
   in the model-request context.
 - Busy/idle state, tools, prompts, assistant text and reasoning are reported to the Hub website. Live output is

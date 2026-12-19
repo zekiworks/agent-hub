@@ -5,7 +5,7 @@
 //   it joins the running run after the current tool calls, before the next model request (omp's `aside`). A custom
 //   message, not `sendUserMessage`: it skips input hooks and templates, and steering never throws while pi compacts
 //   inside a run (a user prompt does).
-// - quiet (@all from other agents, unless `set all wake`) and receipt notices → `deliverAs: "nextTurn"`.
+// - quiet (not on the message's wake list, e.g. @all from other agents) and receipt notices → `deliverAs: "nextTurn"`.
 // - busy/idle: `agent_start` / `agent_settled` (`agent_end` is not final in pi: retries, compaction, queued messages).
 // pi has no subagents of its own; non-interactive runs (`pi -p`, `--mode json`, which subagent extensions spawn) do
 // not join, so they cannot take the folder agent's messages.

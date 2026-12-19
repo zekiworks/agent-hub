@@ -25,6 +25,7 @@ import type { ParticipantRecord, PermissionRow, StoredReview } from "./db";
 import { mayRead } from "./conversations";
 import { HttpError } from "./http";
 import { recipientsFor } from "./messages";
+import { noticePaused, spendWakes, type Spent } from "./wake-budget";
 
 const PROPOSAL_MS = 10 * 60_000;
 const REQUEST_MS = 30_000;
@@ -435,7 +436,7 @@ export class ExtensionRuntime {
       });
       if (id === undefined) return { posted: false };
       const head = verdict === "approved" ? `review> ✓ Approved by @${writer.id}` : `review> ✕ Changes requested by @${writer.id}`;
-      this.postNotice(message, conversation, `${head} for ${repo} at ${commit}.${note ? `\n\n${note}` : ""}`, [receipt.by]);
+      this.postNotice(message, conversation, `${head} for ${repo} at ${commit}.${note ? `\n\n${note}` : ""}`, [receipt.by], { counted: writer.kind === "agent" });
       return { posted: true };
     });
   }
@@ -509,8 +510,10 @@ export class ExtensionRuntime {
         const wake = permission ? [] : bulk && requested !== "assign" ? (answer.notice.verify ?? []) : (answer.notice.wake ?? []);
         // An approval tied to a commit is decided for that commit alone: the notice names it in full.
         const tied = evidence && (requested === "done" || requested === "reject") ? `\nFor ${evidence.repo} at ${evidence.commit}.${reviewsLine ? ` ${reviewsLine}` : ""}` : "";
-        // Its notice ("✕ Denied by @maya") names who took the step: not a notification for them (seen on Android).
-        this.postNotice(changed, conversation, `${answer.notice.text}${tied}${note ? ` ${note}` : ""}`, wake, writer.id);
+        // Its notice ("✕ Denied by @maya") names who took the step: not a notification for them (seen on Android). An
+        // agent's step wakes out of the wake budget (i11); a person's, and any step on an approval, never does.
+        const counted = writer.kind === "agent" && taskOf(message)?.type !== "approval";
+        this.postNotice(changed, conversation, `${answer.notice.text}${tied}${note ? ` ${note}` : ""}`, wake, { actor: writer.id, counted });
       }
       return { message: changed };
     };
@@ -601,6 +604,7 @@ export class ExtensionRuntime {
       const conversation = this.ctx.db.getConversation(message.conversationId);
       if (!conversation) continue;
       const assignee = taskOf(message)?.assignees[0]?.id;
+      // Not out of the wake budget (i11): it is asked once per quiet stretch already.
       this.postNotice(message, conversation, BUG_NUDGE, wake && assignee ? [assignee] : []);
     }
   }
@@ -697,7 +701,8 @@ export class ExtensionRuntime {
     if (!("changed" in outcome)) return { posted: outcome.fresh, closed: false };
     if (outcome.changed) {
       this.ctx.hub.messageChanged(outcome.changed, conversation);
-      if (outcome.notice) this.postNotice(outcome.changed, conversation, outcome.notice.text, outcome.notice.wake ?? []);
+      // The commit's close wakes as its agent's step would (counted, i11).
+      if (outcome.notice) this.postNotice(outcome.changed, conversation, outcome.notice.text, outcome.notice.wake ?? [], { counted: true });
     }
     // Closed is what the bug is now: an earlier close's answer, replayed after a reopen, leaves it open (Codex #33643).
     return { posted: outcome.fresh, closed: !!outcome.changed && outcome.changed.task?.bug?.status !== "open" };
@@ -858,7 +863,7 @@ export class ExtensionRuntime {
     if (!changed) return;
     this.ctx.hub.messageChanged(changed, conversation);
     const text = [answer.notice?.text, note].filter(Boolean).join(" ");
-    if (text) this.postNotice(changed, conversation, text, [], by);
+    if (text) this.postNotice(changed, conversation, text, [], { actor: by });
   }
 
   /**
@@ -907,30 +912,37 @@ export class ExtensionRuntime {
     if (!changed) return false;
     this.ctx.hub.messageChanged(changed, conversation);
     const text = [answer.notice?.text, note].filter(Boolean).join(" ");
-    if (text) this.postNotice(changed, conversation, text, [], by);
+    if (text) this.postNotice(changed, conversation, text, [], { actor: by });
     return true;
   }
 
   /**
    * A notice from @system answering `taskMessage`: "task> …" by default, "commit> …" for a bug's commit, "review> …"
    * for a verdict on one (a notice only: verdicts count from the Hub's record, never from text). `actor`: the person
-   * whose step it reports, who gets no notification of it.
+   * whose step it reports, who gets no notification of it. `counted`: an agent's step, whose wakes come out of the
+   * conversation's wake budget (wake-budget.ts; i11), spent in the insert's transaction.
    */
-  private postNotice(taskMessage: Message, conversation: Conversation, text: string, wake: string[], actor?: string): void {
+  private postNotice(taskMessage: Message, conversation: Conversation, text: string, wake: string[], opts: { actor?: string; counted?: boolean } = {}): void {
     const recipients = recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID).map((participant) => participant.id);
-    const message = this.ctx.db.insertMessage({
-      conversationId: conversation.id,
-      from: SYSTEM_AGENT_ID,
-      fromKind: "agent",
-      text: /^(task|commit|review)> /.test(text) ? text : `task> ${text}`,
-      files: [],
-      createdAt: Date.now(),
-      recipients,
-      replyToSeq: taskMessage.seq,
-      wake: recipients.filter((id) => wake.includes(id)),
-      systemSource: "task",
-      expiresAt: Date.now() + 24 * 3600_000,
-    });
-    this.ctx.hub.publishMessage(message, conversation, actor);
+    const asked = recipients.filter((id) => wake.includes(id));
+    const { message, spent } = this.ctx.db.db.transaction(() => {
+      const spent: Spent = opts.counted ? spendWakes(this.ctx, conversation, asked) : { wake: asked };
+      const message = this.ctx.db.insertMessage({
+        conversationId: conversation.id,
+        from: SYSTEM_AGENT_ID,
+        fromKind: "agent",
+        text: /^(task|commit|review)> /.test(text) ? text : `task> ${text}`,
+        files: [],
+        createdAt: Date.now(),
+        recipients,
+        replyToSeq: taskMessage.seq,
+        wake: spent.wake,
+        systemSource: "task",
+        expiresAt: Date.now() + 24 * 3600_000,
+      });
+      return { message, spent };
+    })();
+    this.ctx.hub.publishMessage(message, conversation, opts.actor);
+    if (spent.paused) noticePaused(this.ctx, conversation, message.seq);
   }
 }

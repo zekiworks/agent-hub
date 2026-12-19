@@ -22,6 +22,7 @@ import { mayRead, type Reader } from "./conversations";
 import type { ParticipantRecord } from "./db";
 import { HttpError, readJsonObject } from "./http";
 import { recipientsFor } from "./messages";
+import { noticePaused, spendWakes, type Spent } from "./wake-budget";
 
 const MAX_NAME_CHARS = 80;
 const MAX_COMMENT_CHARS = 4000;
@@ -235,20 +236,28 @@ export class PublishedFiles {
       .get(row.id, writer.id, atMs, text, now)!;
     const publisher = row.published_by === writer.id ? undefined : row.published_by;
     const recipients = recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID).map((p) => p.id);
-    const notice = this.ctx.db.insertMessage({
-      conversationId: conversation.id,
-      from: SYSTEM_AGENT_ID,
-      fromKind: "agent",
-      text: this.noticeOf(writer.id, row, atMs, said),
-      files: [],
-      createdAt: now,
-      recipients,
-      wake: commentWake(recipients, text, writer.id, publisher),
-      systemSource: PUBLISHED_SYSTEM_SOURCE,
-      expiresAt: now + NOTICE_HOLD_MS,
-    });
+    const wake = commentWake(recipients, text, writer.id, publisher);
+    // An agent's comment wakes out of the conversation's wake budget, as its message would (i11; wake-budget.ts).
+    const { notice, spent } = this.db.transaction(() => {
+      const spent: Spent = writer.kind === "agent" ? spendWakes(this.ctx, conversation, wake) : { wake };
+      const notice = this.ctx.db.insertMessage({
+        conversationId: conversation.id,
+        from: SYSTEM_AGENT_ID,
+        fromKind: "agent",
+        text: this.noticeOf(writer.id, row, atMs, said),
+        files: [],
+        createdAt: now,
+        recipients,
+        wake: spent.wake,
+        systemSource: PUBLISHED_SYSTEM_SOURCE,
+        expiresAt: now + NOTICE_HOLD_MS,
+      });
+      return { notice, spent };
+    })();
     this.db.query("UPDATE file_comments SET notice_seq = ?1 WHERE id = ?2").run(notice.seq, saved.id);
-    this.ctx.hub.publishMessage(notice, this.ctx.db.getConversation(conversation.id) ?? conversation);
+    const updated = this.ctx.db.getConversation(conversation.id) ?? conversation;
+    this.ctx.hub.publishMessage(notice, updated);
+    if (spent.paused) noticePaused(this.ctx, updated, notice.seq);
     return { comment: commentOf({ ...saved, notice_seq: notice.seq }), notice };
   }
 

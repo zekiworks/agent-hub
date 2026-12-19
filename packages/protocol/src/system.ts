@@ -36,6 +36,15 @@ export const MOVED_SYSTEM_SOURCE = "moved";
 export const THREAD_SYSTEM_SOURCE = "thread";
 
 /**
+ * The source of @system's note when agents in a conversation stop waking each other (i11; Ümit #34407, #34925): when
+ * their wakes would exceed the Hub's wake budget (10 wakes of agents since a person last wrote there), `wakes> Agents
+ * paused waking each other here, as their wakes would exceed 10 since a person last wrote; write here to let them
+ * continue.`, naming the conversation's people and waking nobody. A person's reply to it answers the agent before it,
+ * as with the other notices nobody answers.
+ */
+export const WAKES_SYSTEM_SOURCE = "wakes";
+
+/**
  * Agents not seen for this many days are retired (Can #26164: under an @all the receipt line listed ~40 agents, most
  * of them folders where a tool once started; Can #26173): hidden from the website's lists and no recipient of any
  * message, so nothing is held for them. Nothing is deleted: once one joins again it is as it was (memberships,
