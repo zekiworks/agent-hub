@@ -5237,17 +5237,6 @@ ul.md-list ul.md-list { list-style: circle; }
   flex: 1;
 }
 
-/* Where the message goes (composer.ts showDestination, the banner's and a bug's reply box; Ümit #35065): one short
-   line, cut at its end, so a phone of 390 px keeps 📎, 🎤 and Send beside it. */
-.send-dest {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 12px;
-}
-
 .composer-tools .send-btn {
   height: 32px;
   min-width: 40px;
@@ -7642,8 +7631,11 @@ ul.md-list ul.md-list { list-style: circle; }
   display: none;
 }
 
-.answer-toast-dest {
-  grid-column: 1 / -1;
+/* Where the reply goes now that its message moved (toast.ts; Codex #35379): a warning, kept until it is sent. */
+.answer-toast-moved {
+  padding: 2px 8px;
+  border-left: 3px solid var(--warning);
+  color: var(--text);
 }
 
 /* The whole banner moves them, mouse and touch (toast.ts; Ümit #12199): the grab hand says so, the grip ⠿ too
@@ -8307,10 +8299,6 @@ mark.msg-highlight {
 .bug-form .bug-form-row {
   align-self: flex-start;
 }
-/* A comment's row takes the width: its "To: …" line is cut there, not past the pane. */
-.bug-reply .bug-form-row {
-  align-self: stretch;
-}
 .bug-field {
   display: flex;
   flex-direction: column;
@@ -8504,6 +8492,15 @@ mark.msg-highlight {
 }
 /* A note under a field takes no room until it says something. */
 .bug-form .bug-note:empty {
+  display: none;
+}
+/* Where the comment goes now that the bug moved (bugs.ts; Codex #35379), as in a banner's reply box. */
+.bug-reply .bug-moved {
+  padding: 2px 8px;
+  border-left: 3px solid var(--warning);
+  color: var(--text);
+}
+.bug-reply .bug-moved:empty {
   display: none;
 }
 

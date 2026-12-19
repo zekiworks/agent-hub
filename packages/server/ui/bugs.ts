@@ -2,10 +2,10 @@
 // what is under a project), or every bug the person can read. A list with filters and multi-select for bulk changes; a
 // bug's own page with its state, description and comments; and the form that files one (+). A bug is a task message
 // of type "bug" (docs/bugs.md): every change goes through the Hub's task routes, and the list follows live updates.
-import { destinationPath, type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
+import { type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
 import { api, ApiError, isGone, postJson } from "./api";
 import { renderFile } from "./attachments";
-import { pastedName } from "./composer";
+import { destinationText, pastedName } from "./composer";
 import { dateTime, errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
@@ -1088,19 +1088,14 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   const files = attachments(area);
   const row = h("div", "bug-form-row");
   const empty = h("span", "bug-note");
-  // Where the comment goes, as under the message box (Ümit #35065): the bug's room and its thread. The bug as this box
-  // shows it; after a refusal (409: it moved), as the Hub has it now.
-  let target = { message, conversation };
-  const dest = h("span", "bug-note send-dest");
-  const drawDest = () => {
-    const { message: bugNow, conversation: room } = target;
-    const path = destinationPath([room ? conversationTitle(room) : bugNow.conversationId], [{ root: seq, ...(bugNow.threadTitle ? { title: bugNow.threadTitle } : {}) }], "short");
-    dest.textContent = `To: ${path}`;
-    dest.title = `Your comment goes to ${path}`;
-  };
-  drawDest();
-  row.append(send, files.button, dest, empty);
-  form.append(labelled("Comment on this bug", area), files.list, row);
+  // The bug as this box shows it; after a refusal (409: it moved), as the Hub has it now, so Send posts it there.
+  let target = message;
+  // Where the comment goes now that the bug moved: apart from `empty`, which typing clears, so the only line naming
+  // where Send posts stays until it is sent (Codex #35379: the next keystroke cleared it).
+  const moved = h("div", "bug-note bug-moved");
+  moved.setAttribute("role", "alert");
+  row.append(send, files.button, empty);
+  form.append(moved, labelled("Comment on this bug", area), files.list, row);
   area.addEventListener("input", () => (empty.textContent = ""));
   // Enter sends the comment, as in the message box (Can #34910: answering bug #34378 here, Enter only made a new line);
   // Shift+Enter is a new line, and so is Return on a touch screen's keyboard, as there (send.ts). The Enter that ends an
@@ -1127,7 +1122,7 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
     files.list.inert = true;
     // Taken when Send is pressed, before the place is confirmed and the files upload (Codex #35197): the bug moved
     // meanwhile, nothing is sent.
-    const expected = replyExpected(target.message.conversationId, target.message);
+    const expected = replyExpected(target.conversationId, target);
     attempt(async () => {
       try {
         // Asked first when it seems meant for another room or thread (Ümit #35075); Cancel keeps the comment in its box.
@@ -1137,11 +1132,18 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
         await loadPage(seq);
       } catch (error) {
         if (!(error instanceof ApiError && error.status === 409)) throw error;
-        // The text and files stay in the box; its To: line names where the bug is now, and Send posts it there.
+        // The text and files stay in the box, and Send posts them where the bug is now; with no To: line under the box
+        // (Ümit #35351), the warning above it names that place (Codex #35354).
         const now = await refetchMessage(seq);
-        target = { message: now.message, conversation: now.conversation };
-        drawDest();
-        empty.textContent = `${errorText(error)} Your comment and files are still here.`;
+        const is = replyExpected(now.conversation.id, now.message, now.where);
+        // Another 409 moved nothing: its own reason says why.
+        if (is.expectedConversationId === expected.expectedConversationId && is.expectedThreadRoot === expected.expectedThreadRoot) {
+          empty.textContent = `${errorText(error)} Your comment and files are still here.`;
+          return;
+        }
+        target = now.message;
+        const path = destinationText(now.conversation, [{ root: seq, ...(now.message.threadTitle ? { title: now.message.threadTitle } : {}) }]);
+        moved.textContent = `#${seq} moved to ${path} while you were writing. Your comment and files are still here; Send posts it there.`;
       } finally {
         send.disabled = false;
         area.readOnly = false;

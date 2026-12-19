@@ -67,7 +67,6 @@ export const dom = {
   input: el<HTMLTextAreaElement>("composer-input"),
   composerGrip: el<HTMLDivElement>("composer-grip"),
   sendBtn: el<HTMLButtonElement>("send-btn"),
-  composerDest: el<HTMLSpanElement>("composer-dest"),
   dropOverlay: el<HTMLDivElement>("drop-overlay"),
   profileDialog: el<HTMLDialogElement>("profile-dialog"),
   profileChoices: el<HTMLDivElement>("profile-choices"),

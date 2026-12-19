@@ -1,6 +1,7 @@
 // A reply goes only where its box said (Codex #35131, #35197): a bug's comment and a voice reply whose message moved to
-// another room while they were on their way are not sent; the comment keeps its text and files and its To: line names
-// the new room, and the recording is kept and goes there only once she confirms that room.
+// another room while they were on their way are not sent; the comment keeps its text and files and a warning above
+// it names the new room until it is sent (the box has no To: line: Ümit #35351; Codex #35354, #35379), and the
+// recording is kept and goes there only once she confirms that room.
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -61,7 +62,7 @@ async function eventually(check: () => Promise<boolean>, ms = 10_000): Promise<b
 const threadTexts = async (conversation: string, root: number): Promise<string[]> =>
   ((await (await fetch(`${hub.url}/api/conversations/${conversation}/threads/${root}/messages`, { headers: hub.as("carol") })).json()) as MessagesResponse).messages.map((m) => m.text);
 
-browserTest("a bug's comment whose bug moved to another room during its upload is not sent; text and files stay, its To: line names the new room", async () => {
+browserTest("a bug's comment whose bug moved to another room during its upload is not sent; text and files stay, a warning names the new room while she edits it, and Send posts it there once", async () => {
   const bug = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: web, text: "Login fails on Safari", task: { type: "bug" } })).message.seq;
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
   try {
@@ -69,27 +70,36 @@ browserTest("a bug's comment whose bug moved to another room during its upload i
     await page.getByRole("button", { name: "Bugs", exact: true }).locator("visible=true").first().click({ timeout: 10_000 });
     await page.locator(".bug-title", { hasText: "Login fails on Safari" }).click();
     const form = page.locator(".bug-reply");
-    const dest = form.locator(".send-dest");
-    expect(await dest.textContent()).toBe("To: Web app › Login fails on Safari");
+    expect(await form.locator(".send-dest").count()).toBe(0);
     const chooser = page.waitForEvent("filechooser");
     await form.getByRole("button", { name: "Attach files" }).click();
     await (await chooser).setFiles({ name: "trace.txt", mimeType: "text/plain", buffer: Buffer.from("stack trace\n") });
-    await page.getByLabel("Comment on this bug").fill("Trace attached.");
+    const area = page.getByLabel("Comment on this bug");
+    await area.fill("Trace attached.");
     await page.getByRole("button", { name: "Send comment", exact: true }).click();
     await uploads.started;
     // The bug goes to @@ops while its file uploads.
     await post(hub, `/api/messages/${bug}/move-thread`, "carol", { from: "carol", toConversationId: ops });
     uploads.release();
-    await form.getByText(/Your comment and files are still here\.$/).waitFor({ timeout: 10_000 });
+    const warning = `#${bug} moved to Ops › Login fails on Safari while you were writing. Your comment and files are still here; Send posts it there.`;
+    const moved = form.locator(".bug-moved");
+    await moved.filter({ hasText: "Send posts it there." }).waitFor({ timeout: 10_000 });
     expect({
-      text: await page.getByLabel("Comment on this bug").inputValue(),
+      text: await area.inputValue(),
       files: await form.locator(".new-thread-files li").allTextContents(),
-      dest: await dest.textContent(),
+      moved: await moved.textContent(),
       sent: (await threadTexts(ops, bug)).includes("Trace attached."),
-    }).toEqual({ text: "Trace attached.", files: ["📎 trace.txt ✕"], dest: "To: Ops › Login fails on Safari", sent: false });
-    // Send again: it goes to the room the line names.
+    }).toEqual({ text: "Trace attached.", files: ["📎 trace.txt ✕"], moved: warning, sent: false });
+    // She edits it: the warning stays (Codex #35379: the next keystroke cleared the only line naming @@ops).
+    await area.press("End");
+    await area.pressSequentially(" Safari 18 only.");
+    expect({ moved: await moved.textContent(), visible: await moved.isVisible() }).toEqual({ moved: warning, visible: true });
+    // Send again: it goes to the room the warning names, once.
     await page.getByRole("button", { name: "Send comment", exact: true }).click();
-    expect(await eventually(async () => (await threadTexts(ops, bug)).includes("Trace attached."))).toBe(true);
+    const edited = "Trace attached. Safari 18 only.";
+    expect(await eventually(async () => (await threadTexts(ops, bug)).includes(edited))).toBe(true);
+    await Bun.sleep(500);
+    expect((await threadTexts(ops, bug)).filter((text) => text.startsWith("Trace attached."))).toEqual([edited]);
     expect(errors).toEqual([]);
   } finally {
     await context.close();

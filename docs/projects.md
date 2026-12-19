@@ -166,21 +166,23 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   cannot change until the Hub has answered; text typed in the message box meanwhile stays for the next message.
 - **What people are told, and where they write (Ümit #35065):** the same path, short: a notification's title reads
   `@uma · decision models_new › v3 › big models`, an answer's banner `↩ @uma in decision models_new › v3 › big
-  models`, each title cut at 24 characters and an untitled thread named `thread #N`. Beside Send, the message box says
-  where the message will go, `To: decision models_new › v3 › big models`, with ` · re #N @who` when a message was
-  picked to answer; a banner's reply box and a bug's comment box say it too. A reply goes into the thread or sub-thread
-  of the message it answers; a person's reply to a message in no thread starts its thread, so the box names that
-  (`thread #N`) before Send. In a DM between others (two agents) her message goes to the group DM of them and her, so
-  the box reads `To: new group DM with alpha, beta` (or that group's name once it exists). The website's new-message
-  frame carries the Hub's `where` for the banner; `GET /api/messages/:seq` and a post's answer carry it too.
+  models`, each title cut at 24 characters and an untitled thread named `thread #N`. The message box, a banner's reply
+  box and a bug's comment box show no "To: room › thread" line (Ümit #35351, #35371): the open conversation and thread,
+  or the banner, say where she writes. A reply goes into the thread or sub-thread of the message it answers; a
+  person's reply to a message in no thread starts its thread. A DM between others (two agents) is read only on the
+  website: neither Send nor 🎤 posts there (#35351; through the API her message goes to the group DM of them and her).
+  Agents still get the room and thread with every message. The website's new-message frame carries the Hub's `where`
+  for the banner; `GET /api/messages/:seq` and a post's answer carry it too.
 - **A reply goes only where the box said (Codex #35131):** the website sends `expectedConversationId` and
   `expectedThreadRoot` with `replyToSeq` (the message's conversation, and its sub-thread, else its chain's first
   message). Moved since (its thread to another room, or a sub-thread started above it), the Hub answers 409 and sends
-  nothing; the text stays, the box (or the banner's reply box) names where the message is now, and Send again posts it
-  there. The message box cancels a reply whose message went to another conversation. A banner says "Sent to …" with
-  the place the Hub put the reply. A bug's comment box does the same (Codex #35197): the place is taken when Send is
-  pressed, before its files upload; refused, the text and files stay and its "To:" line names the bug's room now. A
-  voice reply refused so keeps its recording and offers "Send it to <the place now>": it goes only once she presses it.
+  nothing; the text stays, the error (or, above a banner's reply box or a bug's comment box, a warning that stays until
+  it is sent; Codex #35379) names where the message is now, and Send again posts it there; until the website has asked
+  where it is, the box stays locked. Another 409 (nothing moved) keeps the Hub's own reason. The message box cancels a
+  reply whose message went to another conversation. A banner says "Sent to …" with the place the Hub put the reply. A
+  bug's comment box does the same (Codex #35197): the place is taken when Send is pressed, before its files upload;
+  refused, the text and files stay and its warning names the bug's room now. A voice reply refused so keeps its
+  recording and offers "Send it to <the place now>": it goes only once she presses it.
   A retry sends the files it was first sent with, never what another box holds (Codex #35228); to another room it goes
   as the recording alone, and the files waiting in both rooms' boxes stay there.
   `GET /api/messages/:seq?waitMs=` checks again, after waiting, that the reader may read where the message is then;

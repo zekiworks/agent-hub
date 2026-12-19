@@ -5,7 +5,7 @@
 // player (attachments.ts).
 import type { Conversation, DeliveryWhere, Message, TranscriptResponse } from "@agent-bus/protocol";
 import { api, ApiError } from "./api";
-import { chosenNow, destinationText, hideError, setReplyTo, showError, stagedCount, stagedFor, unstage, updateComposerState, type Chosen } from "./composer";
+import { chosenNow, destinationText, hideError, readOnlyHere, setReplyTo, showError, stagedCount, stagedFor, unstage, updateComposerState, type Chosen } from "./composer";
 import { markPageClosed, reportVoice } from "./crashlog";
 import { dom, homeScreenApp } from "./dom";
 import { errorText, nameList } from "./format";
@@ -482,6 +482,9 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
   // Where it goes is decided at the tap, not after the permission prompt or the microphone's start-up (codex-ui #10622).
   const view = target?.view ?? state.view;
   const chosen = target?.chosen ?? chosenNow(view);
+  // Someone else's conversation, read only (the bar above the box says so): 🎤 records nothing there, as Send sends
+  // nothing (#35351: in two agents' DM it posted, and the Hub started a group DM of them and her).
+  if (readOnlyHere(view)) return;
   hideError();
   hideStatus();
   const pressedAt = Date.now();

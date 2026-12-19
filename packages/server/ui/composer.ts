@@ -6,7 +6,7 @@ import { h } from "./html";
 import { setIcon } from "./icons";
 import { viewHash } from "./routing";
 import { conversationTitle, participantDisplayName, state, type ItemReply, type View } from "./state";
-import { replyPath, threadTail } from "./threads";
+import { threadTail } from "./threads";
 
 /** What a message answers, taken when its sending (or recording) starts (codex-ui #10825, #11603, #11711). */
 export interface Chosen {
@@ -42,27 +42,6 @@ export function destinationText(conv: Conversation, threads: readonly PathThread
     (c) => c.kind === "group" && !c.parentId && c.members.length === ids.size && c.members.every((id) => ids.has(id))
   );
   return group ? `group DM ${conversationTitle(group)}` : `new group DM with ${nameList(conv.members.map(participantDisplayName))}`;
-}
-
-/**
- * Where the message being written goes, beside Send (Ümit #35065: she answered in the wrong room and thread; Codex
- * #35066): "To: room › thread › sub-thread", the path its recipients' notifications and agents' deliveries name, and
- * "re #N @who" when she picked a message to answer. One line, cut at the end; empty outside a conversation.
- */
-export function showDestination(): void {
-  const view = state.view;
-  const conv = view.kind === "conversation" ? state.conversations.get(view.id) : undefined;
-  if (!conv) {
-    dom.composerDest.textContent = "";
-    dom.composerDest.title = "";
-    return;
-  }
-  const { reply } = chosenNow(view);
-  const path = destinationText(conv, reply ? replyPath(conv.id, reply) : []);
-  const answering = reply && reply.seq === state.replyTo?.seq ? reply : undefined;
-  const picked = answering ? ` · re #${answering.seq} @${answering.from}` : "";
-  dom.composerDest.textContent = `To: ${path}${picked}`;
-  dom.composerDest.title = `Your message goes to ${path}${answering ? `, answering #${answering.seq} @${answering.from}` : ""}`;
 }
 
 export function showError(text: string): void {
@@ -101,11 +80,12 @@ export function holdHours(): number | undefined {
 }
 
 /**
- * The open conversation is someone else's, shown only because I hold universal_reader (Can #29473: their DM or private
- * room): I read it, I don't write in it. The Hub refuses such a message anyway; the box says so first.
+ * `view` (the open one by default) is someone else's conversation, shown only because I hold universal_reader (Can
+ * #29473: their DM or private room): I read it, I don't write in it. The Hub refuses such a message, except in a DM
+ * between others, where it would start a group DM of them and me (messages.ts); the box says so first, and neither
+ * Send nor 🎤 posts there (#35351).
  */
-export function readOnlyHere(): boolean {
-  const view = state.view;
+export function readOnlyHere(view: View = state.view): boolean {
   const open = view.kind === "conversation" ? state.conversations.get(view.id) : undefined;
   if (!open || !state.me || open.kind === "all" || open.members.includes(state.me)) return false;
   if (open.kind === "project" && open.visibility === "open") return false;
@@ -305,7 +285,6 @@ export function setReplyTo(message: Message | undefined, part?: string): void {
   }
   // Answering an offline agent's message holds it for that agent: the "is offline" line follows the reply.
   updateComposerState();
-  showDestination();
 }
 
 /**
@@ -329,8 +308,6 @@ export function setItemReply(conversationId: string, item: string): void {
   state.itemReply = { conversationId, item };
   dom.replyBar.hidden = false;
   dom.replyBarText.textContent = `Replying to the checklist item: ${item}`;
-  // Outside the open thread, in the room (chosenNow).
-  showDestination();
   dom.input.focus();
 }
 
