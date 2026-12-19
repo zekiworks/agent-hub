@@ -17,7 +17,8 @@ import { renderSidebar } from "./sidebar";
 import { ownTaskButton, renderTaskBadge } from "./inbox";
 import { linkPreviewsFor } from "./linkpreview";
 import { forwardButton, renderForwarded, renderForwards } from "./forward";
-import { draggableMessage, movable, moveButton, moveTarget } from "./move";
+import { draggableMessage, movable, moveButton, moveTarget, openMove } from "./move";
+import { moveThread } from "./movethread";
 import { updateJump } from "./jump";
 import { messageActionsFor, renderPane } from "./pane";
 import { isPinned, setMessagePinned } from "./pins";
@@ -729,6 +730,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   // A reply to the message right above it shows no quote of it (Can #14203); one to a paragraph keeps it, since it
   // says which part (codex-ui #14204).
   if (message.quote && (message.quote.seq !== previousSeq || message.quote.part)) li.append(renderQuote(message.quote));
+  const misplaced = deleted ? undefined : misplacedRow(message, canMove, threads);
+  if (misplaced) li.append(misplaced);
   if (deleted) {
     li.classList.add("msg-deleted");
     const gone = h("div", "msg-text msg-deleted-text", "Message deleted");
@@ -804,6 +807,32 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     li.style.animationDelay = `-${Math.round(pulsed)}ms`;
   }
   return li;
+}
+
+/**
+ * "⚠ May be in the wrong place: @umit usually sends "v3 room" somewhere else" on a person's message whose first line
+ * names a room or thread they send that line elsewhere (Ümit #35075). Where is not said (Codex #35131: everyone who
+ * reads the message sees this; the writer was told where before sending). For the writer, Move… where the Hub already
+ * moves it: a thread's first message to another room (Move thread…), or a message into another thread of this room
+ * (Move into a thread…).
+ */
+function misplacedRow(message: Message, canMove: boolean, threads: Threads | undefined): HTMLElement | undefined {
+  const flag = message.misplaced;
+  // Agents' replies carry it for their deliveries only; the person's message shows it.
+  if (!flag || flag.seq !== undefined) return undefined;
+  const mine = !!state.me && flag.from === state.me;
+  const who = mine ? "you usually send" : `@${flag.from} usually sends`;
+  const row = h("div", "msg-misplaced", `⚠ May be in the wrong place: ${who} "${flag.header}" somewhere else`);
+  const conv = state.conversations.get(message.conversationId);
+  const startsThread = !!threads && (threads.replies.has(message.seq) || threads.info.has(message.seq));
+  const move = !mine ? undefined : conv && startsThread ? () => moveThread(conv, message.seq) : canMove ? () => openMove(message) : undefined;
+  if (move) {
+    const button = h("button", "link-btn msg-misplaced-move", "Move…");
+    button.type = "button";
+    button.addEventListener("click", move);
+    row.append(" ", button);
+  }
+  return row;
 }
 
 /** The text selected inside message `li`, trimmed; "" when nothing is, or the selection reaches outside it. */

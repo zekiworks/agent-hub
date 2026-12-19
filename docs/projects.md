@@ -143,6 +143,27 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   #ui ("UI work") › thread #31700 "Release plan" › sub-thread #31750 "Banner text".)`; an untitled thread is
   "(untitled)". A message in no project and no thread has no such line (its header names the conversation). The deliver
   frame carries it as `where: {project?: {name, title?}, thread?: {root, title?}, subThread?: {root, title?}}`.
+- **A message that may be in the wrong place** (Ümit #35075): when a person's message begins with a short line naming
+  where it is meant to go ("v3 room", "For the Windows thread"; not quoted, not a forwarded copy), the Hub compares it
+  with where that person sent the same line in the last 90 days (any case, spaces and a leading "For the" aside). Only a
+  clear habit counts, never titles: at least two earlier uses, 80% or more of them in one other thread, or one other
+  room. Then the message is flagged (`misplaced: {header, from}`) and nothing is moved. Where the person usually sends
+  the line is never on the message, in its delivery or on the website (Codex #35131: everyone who reads the message
+  sees the flag, and that room may be private); only the writer is told, before sending. Agents get, right under the
+  line saying where it is, `⚠ This message begins "v3 room", which @umit usually sends somewhere else: it may be in the
+  wrong place. Ask @umit before acting on it here.`; an agent's reply to it, and replies to that, carry it on (`⚠ This
+  answers #n from @umit. It begins …`) until a person writes on that reply chain again (above the reply, up to her
+  message, or below it; not elsewhere in the thread). The website shows "⚠ May be in the wrong place: @umit usually
+  sends "v3 room" somewhere else" on the message ("you usually send" to its writer), and to the writer Move… where the
+  Hub already moves it (a thread's first message: Move thread…; a message of yours into another thread of the room);
+  a person moving it, or its thread, clears the flag on everything moved. Before such a message goes, from the message
+  box, a banner's reply, a bug's comment box or as a voice message (its text after 🎤), the website asks its writer
+  "This starts "v3 room", which you usually send to Bench upgrades › v3medium and big models. Send here anyway?" (POST
+  /api/misplaced, for the writer only): OK sends, Cancel keeps the text (a voice message's recording, to send again).
+  The room and thread are named only while the writer may read that room (and the thread's) now (Codex #35184): after
+  leaving it, or once her messages were moved into a room she cannot read, the question says "which you usually send
+  somewhere else", whatever the room is called now. What is asked about is what goes: the text (and a comment's files)
+  cannot change until the Hub has answered; text typed in the message box meanwhile stays for the next message.
 - **Starting one:** with threads on, click the conversation name in a room (including `#all`), project or group, or
   choose "New thread…" in ⋯. Give it a title and optionally a first message. It opens at once; its bar in the room reads
   "↳ Title · no replies yet" until someone answers. "Where" at the top picks the place: "A new thread in #room" (the default),

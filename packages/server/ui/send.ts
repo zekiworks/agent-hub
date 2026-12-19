@@ -17,6 +17,7 @@ import { errorText } from "./format";
 import { chosenSession } from "./live";
 import { loadMessages, receive } from "./loading";
 import { closeMention, handleMentionKey, updateMention } from "./mentions";
+import { placeConfirmed } from "./misplaced";
 import { navigate, viewHash } from "./routing";
 import { currentDirectAgent, state, type ItemReply, type View } from "./state";
 import { draftReplaced } from "./suggest";
@@ -108,6 +109,15 @@ export async function postToView(view: View, text: string, fileIds: string[], ch
   if (view.kind === "draft" || res.conversation.id !== view.id) navigate({ kind: "conversation", id: res.conversation.id });
 }
 
+/**
+ * Whether to send `text` to `view` as `chosen` answers (Ümit #35075): asked first when its first line names a room or
+ * thread I send that line elsewhere (misplaced.ts). A checklist item's reply starts with the item, quoted: never asked.
+ */
+export async function placeConfirmedIn(view: View, text: string, chosen: Chosen): Promise<boolean> {
+  if (view.kind !== "conversation" || chosen.item) return true;
+  return placeConfirmed(text, chosen.reply ? { replyToSeq: chosen.reply.seq } : { conversationId: view.id });
+}
+
 async function send(): Promise<void> {
   // Read-only while 🎤 writes into it: what is there is not her message yet (voice.ts finishIntoBox; Ümit #22806).
   if (state.sending || !state.me || dom.input.readOnly || readOnlyHere()) return;
@@ -128,6 +138,8 @@ async function send(): Promise<void> {
   updateComposerState();
   renderStaged();
   try {
+    // Asked first when it seems meant for another room or thread (Ümit #35075); Cancel leaves it in the box.
+    if (!(await placeConfirmedIn(view, text, chosen))) return;
     const fileIds: string[] = [];
     for (const file of files) {
       try {

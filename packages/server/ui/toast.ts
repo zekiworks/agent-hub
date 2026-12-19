@@ -20,6 +20,7 @@ import { markRead } from "./unread";
 import { noteAttention } from "./attention";
 import { startVoiceReply } from "./voice";
 import { closePane, onWorkspaceChange } from "./pane";
+import { placeConfirmed } from "./misplaced";
 import { dictated } from "./dictate";
 
 let box: HTMLElement | undefined;
@@ -372,6 +373,14 @@ function replyIn(toast: HTMLElement, message: Message, conversation: Conversatio
     input.readOnly = true;
     note.textContent = "Sending…";
     try {
+      // Asked first when it seems meant for another room or thread (Ümit #35075); Cancel keeps the text in the banner.
+      if (!(await placeConfirmed(text, { replyToSeq: message.seq }))) {
+        note.textContent = "";
+        input.readOnly = false;
+        send.disabled = false;
+        sending = false;
+        return;
+      }
       await postJson<PostMessageResponse>("/api/messages", { from: state.me, text, replyToSeq: message.seq });
       // Answering it is having read it, as ✓ Seen does (demo recording, 30 Nov: after a banner reply the
       // conversation kept its unread count, its tab stayed bold and its thread said "1 new").

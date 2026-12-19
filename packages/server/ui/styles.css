@@ -3920,6 +3920,17 @@ button.thread-sep:focus-visible {
   font-size: 11.5px;
 }
 
+/* "⚠ May be in the wrong place — usually …" under a message's head (render.ts; Ümit #35075): small, as a note. */
+.msg-misplaced {
+  margin: 2px 0;
+  color: var(--warning);
+  font-size: 11.5px;
+}
+
+.msg-misplaced-move {
+  font-size: inherit;
+}
+
 /* The Forward dialog: a search over conversations, people and agents, then a note and, for rooms, a thread title. */
 .forward-search,
 .forward-note,

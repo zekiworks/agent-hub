@@ -557,6 +557,54 @@ export interface Message {
    * start lists itself). Absent when none.
    */
   threadKnots?: number[];
+  /**
+   * It may be in the wrong room or thread (Ümit #35075): a person's message whose first line names where it is meant to
+   * go ("v3 room", "For the Windows thread"), written somewhere other than where that person always sent that line
+   * before; or an agent's reply in its reply chain, written before a person wrote there again. Set when it is written.
+   */
+  misplaced?: MisplacedMessage;
+}
+
+/**
+ * Why a message may be in the wrong place (Message.misplaced; Ümit #35075: a message landed in the wrong room and agents
+ * kept answering there). Where a line goes is learned from its writer's own earlier messages, not from titles (Codex
+ * #35060: "v3" can be a room and a thread): flagged only when that person sent the line at least twice before, nearly
+ * always to one other place. Nothing is moved; agents are told to ask, and the website shows it. It never says where
+ * that place is (Codex #35131): everyone who reads the message sees the flag, and the place may be a room they cannot
+ * read. Only its writer learns it, before sending (MisplacedCheck).
+ */
+export interface MisplacedMessage {
+  /** The person's first line, as written ("v3 room"). */
+  header: string;
+  /** The person who wrote it. */
+  from: string;
+  /** On an agent's reply in its chain: the person's message that began with it. Absent on that message itself. */
+  seq?: number;
+}
+
+/**
+ * POST /api/misplaced (Ümit #35075): whether a person's message with `text`, sent to `conversationId` (or as a reply to
+ * `replyToSeq`), would be flagged as in the wrong place (Message.misplaced); the website asks before sending it. Only
+ * the writer, signed in, asks it about their own message.
+ */
+export interface MisplacedCheckRequest {
+  from: string;
+  text: string;
+  conversationId?: string;
+  replyToSeq?: number;
+}
+
+/**
+ * What the writer is told before sending (Ümit #35075): their line, and where they usually send it ("Room › Thread");
+ * `usual` only while they may read that room and its thread's room now (Codex #35184).
+ */
+export interface MisplacedCheck {
+  header: string;
+  usual?: { conversationId: string; threadRoot?: number; path: string };
+}
+
+export interface MisplacedCheckResponse {
+  misplaced: MisplacedCheck | null;
 }
 
 /** The task extension's task data on `message.ext.task`, if this is a task message. */
