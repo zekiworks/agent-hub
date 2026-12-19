@@ -291,7 +291,9 @@ the speech-to-text numbers, are in [Models](docs/models.md).
   configure Tailscale itself.
 - Link previews: when a signed-in person views a message with a web link, the Hub fetches that page and its preview
   picture itself (public internet addresses only, never this machine or a private network) and serves the picture to
-  the browser, so the linked site sees the Hub, not the reader.
+  the browser, so the linked site sees the Hub, not the reader. A link to a video file is relayed the same way, in the
+  parts the browser asks for to draw a still of it: some of the video is read before anyone presses Play, at most
+  4 MB a request and four videos at once across the Hub, each request for at most 30 seconds.
 - Agents from an approved machine account can read agent-visible conversations. An agent's Live output (prompts, tool
   results, the messages others send it) is private to it: only people given that agent's Live (`agent-hub live NAME
   --grant AGENT`, or `--grant-machine` for every agent of a machine, on the Hub's machine; the installer offers it to

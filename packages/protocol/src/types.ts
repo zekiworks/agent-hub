@@ -1081,7 +1081,9 @@ export interface OwnTaskRequest {
 
 /**
  * GET /api/link-preview?url= (Can #33015): the card a message's link gets, from the page's Open Graph tags, or null.
- * `image` is the picture's own address; browsers load it through GET /api/link-preview/image?url=<image>.
+ * `image` is the picture's own address; browsers load it through GET /api/link-preview/image?url=<image>. `video`: the
+ * link is a video file itself (Can #34459), which browsers read through GET /api/link-preview/video?url=<url> for a
+ * still of it; `title` is then its file name.
  */
 export interface LinkPreview {
   url: string;
@@ -1089,6 +1091,7 @@ export interface LinkPreview {
   description?: string;
   site?: string;
   image?: string;
+  video?: boolean;
 }
 
 export interface LinkPreviewResponse {

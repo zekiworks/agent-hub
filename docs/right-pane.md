@@ -72,7 +72,9 @@ It works in **Published** too. In the file's ⋯, **Share to another app** opens
 shows **Ready — tap Share again**, tap it once more to open the share sheet.
 On a text or Markdown file, you can press **Copy the text** while the file is loading. If your browser needs a
 second tap, the button changes to **Copy now** when the text is ready.
-Videos in Files and Published load only when you press ▷ (**Play video**) or jump to a timestamp in a comment.
+Videos in Files and Published show a still of the video (a frame that is not blank) with ▷ over it. To draw it, your
+browser reads some of the video before you press ▷ (its start and a few frames, not the whole file); the video itself
+loads only when you press ▷ (**Play video**) or jump to a timestamp in a comment.
 A file's name (in a message, in this list, or Download over the shown file) can be dragged out of the page to the
 desktop, a folder or another app, which gets the file itself (Chrome and Edge save it; others take its address).
 On a phone each file under a message has Share… beside ↩ 🎤 ↪: the phone's share sheet with the file (Save Video,

@@ -4390,6 +4390,15 @@ ul.md-list ul.md-list { list-style: circle; }
   height: 96px;
   object-fit: cover;
 }
+/* A link to a video: a still of it, ▷ over it (Can #34459). */
+.link-preview-still {
+  position: relative;
+  flex: none;
+  background: #000;
+}
+.link-preview-still .link-preview-image {
+  display: block;
+}
 .link-preview-text {
   display: flex;
   flex-direction: column;
@@ -7139,7 +7148,7 @@ ul.md-list ul.md-list { list-style: circle; }
   height: 40px;
 }
 
-/* Play is a single tap in chat and Files, with no video requests before that tap: the ▷ alone (Ümit #27763). */
+/* Play is a single tap in chat and Files; the player gets the video only on that tap: the ▷ alone (Ümit #27763). */
 .video-play {
   display: inline-flex;
   align-items: center;
@@ -7147,6 +7156,53 @@ ul.md-list ul.md-list { list-style: circle; }
   min-width: 44px;
   min-height: 40px;
   margin-bottom: 4px;
+}
+
+/* With a still of the video (deferred-video.ts; Can #34459): the still, as wide as the player, ▷ over its middle. */
+.video-play.video-play-still {
+  position: relative;
+  display: block;
+  width: min(480px, 100%);
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: #000;
+  color: #fff;
+}
+.video-still {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 360px;
+  object-fit: contain;
+}
+.video-play-still .icon,
+.link-preview-still .icon {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  box-sizing: content-box;
+  width: 24px;
+  height: 24px;
+  padding: 10px;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 55%);
+  color: #fff;
+  transform: translate(-50%, -50%);
+}
+.video-play-still:hover .icon {
+  background: rgb(0 0 0 / 75%);
+}
+/* The player a still is read from: in the page, as Safari draws frames only of those, but one unseen pixel. */
+.video-still-reader {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* A video attachment plays in its message, with its file row below for downloading. */

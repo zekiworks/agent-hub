@@ -403,9 +403,12 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       const universal = auth.hasRole(keyHuman, "universal_reader");
       return getFile(ctx, decodeURIComponent(fileMatch![1]!), { id: keyHuman, kind: "human", ...(universal ? { universal } : {}) });
     }
-    // A link preview's picture (Can #33015), in an <img> too: the same key.
+    // A link preview's picture (Can #33015), in an <img> too, and a linked video in a <video> (Can #34459): the same key.
     if (method === "GET" && pathname === "/api/link-preview/image" && fileKey && auth.humanOfFileKey(fileKey) !== undefined) {
       return linkPreviews.image(url.searchParams.get("url") ?? "");
+    }
+    if (method === "GET" && pathname === "/api/link-preview/video" && fileKey && auth.humanOfFileKey(fileKey) !== undefined) {
+      return linkPreviews.video(url.searchParams.get("url") ?? "", req.headers.get("range"), req.signal);
     }
     const reader = ctx.requireReader(req);
     // People read as themselves; an agent token reads what agents may (see canRead), or as one of its agents (`as`).
@@ -469,11 +472,12 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     if (method === "GET" && pathname === "/api/sent") return json(getSent(ctx, req, url));
     if (method === "GET" && pathname === "/api/search") return json(getSearch(ctx, req, url));
     // Link previews (Can #33015): for signed-in people's pages; the Hub is no fetcher for agents or the open web.
-    if (method === "GET" && (pathname === "/api/link-preview" || pathname === "/api/link-preview/image")) {
+    if (method === "GET" && (pathname === "/api/link-preview" || pathname === "/api/link-preview/image" || pathname === "/api/link-preview/video")) {
       if (viewer.kind !== "human") throw new HttpError(403, "Link previews are for people's pages");
       const target = url.searchParams.get("url") ?? "";
       if (!/^https?:\/\//i.test(target) || target.length > 2000) throw new HttpError(400, "url must be an http(s) address");
       if (pathname === "/api/link-preview/image") return linkPreviews.image(target);
+      if (pathname === "/api/link-preview/video") return linkPreviews.video(target, req.headers.get("range"), req.signal);
       return json({ preview: await linkPreviews.preview(target) } satisfies LinkPreviewResponse);
     }
     if (method === "GET" && pathname === "/api/stats") {

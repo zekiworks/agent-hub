@@ -28,6 +28,11 @@ export function linkPreviewImageUrl(image: string): string {
   return `/api/link-preview/image?url=${encodeURIComponent(image)}${fileKey ? `&k=${encodeURIComponent(fileKey)}` : ""}`;
 }
 
+/** A linked video, relayed by the Hub (Can #34459) for a still of it, with the file key, as a <video> sends no header. */
+export function linkPreviewVideoUrl(video: string): string {
+  return `/api/link-preview/video?url=${encodeURIComponent(video)}${fileKey ? `&k=${encodeURIComponent(fileKey)}` : ""}`;
+}
+
 /** Where an agent's page configured with `serve --ext NAME=URL` is served; the key rides in the path (frames send no header). */
 export function extensionUrl(name: string): string {
   return `/ext/${encodeURIComponent(name)}/${encodeURIComponent(fileKey)}/`;

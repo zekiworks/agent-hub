@@ -15,7 +15,7 @@ import { navigate, threadHash, viewHash } from "./routing";
 import { replaceAddress } from "./nav";
 import { renderSidebar } from "./sidebar";
 import { ownTaskButton, renderTaskBadge } from "./inbox";
-import { linkPreviewFor } from "./linkpreview";
+import { linkPreviewsFor } from "./linkpreview";
 import { forwardButton, renderForwarded, renderForwards } from "./forward";
 import { draggableMessage, movable, moveButton, moveTarget } from "./move";
 import { updateJump } from "./jump";
@@ -740,9 +740,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     else if (message.text) {
       const text = renderText(message.text, message.files, message.seq);
       li.append(text);
-      // The first web link's card (Can #33015).
-      const preview = state.me ? linkPreviewFor(text) : undefined;
-      if (preview) li.append(preview);
+      // The first page link's card (Can #33015), then a still card for each linked video file (Codex #34585).
+      if (state.me) li.append(...linkPreviewsFor(text));
     }
   }
   // A forwarded copy, under the forwarder's note (Can #12470).
