@@ -7,6 +7,7 @@ import {
   slugifyId,
   SYSTEM_AGENT_ID,
   SYSTEM_SOURCE_AGENT_IDS,
+  whereThreads,
   type BulkBugsResponse,
   type HealthResponse,
   type InstructionsResponse,
@@ -299,10 +300,11 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const review = reviewBox ? new Review(ctx, reviewBox) : undefined;
   // The card under a message's link (Can #33015): the Hub reads the page and serves its picture.
   const linkPreviews = new LinkPreviews(options.linkPreviewHosts);
-  ctx.hub.onMessage = (message, conversation, actor) => {
+  ctx.hub.onMessage = (message, conversation, actor, where) => {
     push.notify(
       message,
       conversation,
+      whereThreads(where),
       (id) => ctx.hub.isHuman(id) && id !== actor,
       (id) => ctx.hub.isLooking(id),
       { expect: (id) => ctx.hub.awaitSeen(id, message.seq), take: (id) => ctx.hub.takeSeen(id, message.seq) }

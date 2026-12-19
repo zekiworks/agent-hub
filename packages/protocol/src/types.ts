@@ -731,15 +731,22 @@ export type ReceiptEvent = ReceiptFrame | ExpiredFrame;
 
 // ---- Agent connection: WS /ws/agent?host=<hostname>&harness=<omp|hermes|…>&path=<abs project path>  (or &name=<id> instead of path) ----
 
+/** A thread or sub-thread on a message's path: its first message, and its title (absent while it has none). */
+export interface PathThread {
+  root: number;
+  title?: string;
+}
+
 /**
  * Where a delivered message is beyond its conversation (Ümit #31966: agents answered a message without knowing the room
  * and thread it was in): the project its conversation is under, the thread it is in and the sub-thread, each with its
- * title (absent while untitled). The deliver frame carries it only when there is at least one of them.
+ * title (absent while untitled). The deliver frame carries it only when there is at least one of them; so does a new
+ * message's frame to the website, for its banner (Ümit #35065).
  */
 export interface DeliveryWhere {
   project?: { name: string; title?: string };
-  thread?: { root: number; title?: string };
-  subThread?: { root: number; title?: string };
+  thread?: PathThread;
+  subThread?: PathThread;
 }
 
 export type AgentServerFrame =
@@ -828,8 +835,11 @@ export type AgentClientFrame =
 // ---- Website: WS /ws/viewer ----
 
 export type ViewerServerFrame =
-  /** `actor`: the person whose own step this notice reports ("✕ Denied by @maya"); their pages do not alert on it. */
-  | { type: "message"; message: Message; conversation: Conversation; actor?: string }
+  /**
+   * `actor`: the person whose own step this notice reports ("✕ Denied by @maya"); their pages do not alert on it.
+   * `where`: its project, thread and sub-thread, as agents get them (Ümit #35065: a banner names where an answer is).
+   */
+  | { type: "message"; message: Message; conversation: Conversation; actor?: string; where?: DeliveryWhere }
   /** Conversations changed (members, notifications, a project's settings): refetch GET /api/state. */
   | { type: "conversations" }
   /** A conversation's checklist changed (GET /api/conversations/:id/checklist has it). */
@@ -1511,6 +1521,13 @@ export interface PostMessageRequest {
    * of the message's beginning. It must be from the message.
    */
   quoteText?: string;
+  /**
+   * With replyToSeq, where the writer saw that message (Codex #35131): its conversation, and the thread or sub-thread a
+   * reply to it goes into (its sub-thread, else its chain's first message). Moved since, the reply is refused (409) and
+   * nothing is sent; without them, a reply follows the message wherever it is.
+   */
+  expectedConversationId?: string;
+  expectedThreadRoot?: number;
   text: string;
   fileIds?: string[];
   /** For a conversation with one agent: the session of that agent to reach (else its most recently active one). */
@@ -1543,6 +1560,8 @@ export interface PostMessageRequest {
 export interface PostMessageResponse {
   message: Message;
   conversation: Conversation;
+  /** Where it went beyond its conversation, as agents are told (DeliveryWhere; Ümit #35065): the page confirms it. */
+  where?: DeliveryWhere;
   /**
    * For agents: a `#n` in the text that a person of this conversation cannot open (it is in a conversation they are
    * not in). The message is sent; quote what #n says instead (Can, 15 Nov: such references must not land on people).

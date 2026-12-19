@@ -2,7 +2,7 @@
 import { mentionedIds, RETIRED_AFTER_DAYS, senderLabel, type Conversation, type FileRef, type Message, type Quote, type ReceiptEvent } from "@agent-bus/protocol";
 import { renderFile } from "./attachments";
 import { BRAND } from "./brand";
-import { setReplyTo, updateComposerState } from "./composer";
+import { setReplyTo, showDestination, updateComposerState } from "./composer";
 import { dom, PHONE, restoreReadingPosition } from "./dom";
 import { dateTime, dayFormat, dayKey, errorText, fullFormat, nameList } from "./format";
 import { changeButtons, deleteQuestion, editBox } from "./edit";
@@ -179,6 +179,7 @@ export function showEmpty(text: string): void {
   // DM, the bar stayed under the DM's name).
   dom.threadCrumb.hidden = true;
   dom.threadCrumb.replaceChildren();
+  showDestination();
   dom.messageEmpty.hidden = false;
   dom.messageEmpty.textContent = text;
 }
@@ -251,6 +252,8 @@ export function renderMessages(): void {
     state.thread = undefined;
   }
   renderCrumb(view.id, inThread ? shown[0] : undefined, threads, cache.messages);
+  // The box says where a message goes: this thread, or the room (Ümit #35065).
+  showDestination();
   dom.loadEarlier.hidden = !cache.hasEarlier || !!inThread;
   // In a thread (not a sub-thread: one level), each message but its first can start a sub-thread (Ümit #23979), except
   // those a sub-thread already starts below.

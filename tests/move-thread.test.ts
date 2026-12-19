@@ -9,7 +9,7 @@ import type { FileRef, MessagesResponse, MoveThreadResponse, PostMessageResponse
 import type { BusServerHandle } from "@agent-bus/server";
 import { nestedThreads } from "../packages/server/ui/nestedthreads";
 import { BusDatabase } from "../packages/server/src/db";
-import { busFetch, getJson, postJson, startBus, viewerSocket } from "./helpers";
+import { agentSocketUrl, busFetch, getJson, postJson, startBus, viewerSocket } from "./helpers";
 
 let dataDir = "";
 let bus: BusServerHandle;
@@ -518,5 +518,59 @@ test("no loop of threads: a thread goes neither into itself nor into its sub-thr
     expect(db.chainSeqs(side)).toEqual([side, under, newer]);
   } finally {
     db.close();
+  }
+  // The path a message's delivery names walks them once too (Ümit #35065): the reply is sent, its place named.
+  const reply = await send({ from: "uma", replyToSeq: under, text: "still the usb one" });
+  expect(reply.where).toEqual({ thread: { root: newer, title: "Hardware" }, subThread: { root: side, title: "Mic setup" } });
+});
+
+test("a reply that says where its message was is refused once the message moved, nothing sent; else it goes and says where (Codex #35131)", async () => {
+  const { lab, small, root, replies } = await rooms();
+  const answered = replies[1]!.message.seq;
+  const reply = (body: Record<string, unknown>) => postJson(bus, "/api/messages", { from: "carol", replyToSeq: answered, text: "agreed", ...body });
+  const sent = await reply({ expectedConversationId: lab, expectedThreadRoot: root.message.seq });
+  expect(sent.status).toBe(200);
+  expect(((await sent.json()) as PostMessageResponse).where).toEqual({ thread: { root: root.message.seq, title: "Voice testing" } });
+
+  // Its thread moved to #small while the reply was being written: refused, nothing sent there.
+  expect((await move(root.message.seq, "carol", small)).status).toBe(200);
+  const count = async () => (await getJson<MessagesResponse>(bus, `/api/conversations/${small}/messages`, "carol")).messages.length;
+  const before = await count();
+  const moved = await reply({ expectedConversationId: lab, expectedThreadRoot: root.message.seq });
+  expect([moved.status, ((await moved.json()) as { error: string }).error]).toEqual([409, `#${answered} moved to another conversation since you began this reply. Nothing was sent.`]);
+  expect(await count()).toBe(before);
+
+  // A sub-thread started above it: a reply now goes into that sub-thread, not the thread the box named.
+  const side = replies[0]!.message.seq;
+  expect((await postJson(bus, `/api/messages/${side}/title`, { from: "carol", title: "First try", sub: true })).status).toBe(200);
+  const branched = await reply({ expectedConversationId: small, expectedThreadRoot: root.message.seq });
+  expect([branched.status, ((await branched.json()) as { error: string }).error]).toEqual([409, `#${answered} moved to another thread since you began this reply. Nothing was sent.`]);
+  expect(await count()).toBe(before);
+
+  // Named where it is now, it goes; without them, a reply follows its message as before.
+  const now = await reply({ expectedConversationId: small, expectedThreadRoot: side });
+  expect(now.status).toBe(200);
+  expect(((await now.json()) as PostMessageResponse).conversation.id).toBe(small);
+  expect((await reply({})).status).toBe(200);
+  expect((await postJson(bus, "/api/messages", { from: "carol", conversationId: small, text: "x", expectedThreadRoot: side })).status).toBe(400);
+});
+
+test("a message's receipts waited on are not shown once it moved meanwhile into a room the reader is not in (Codex #35197)", async () => {
+  const { lab, small, root, replies } = await rooms();
+  expect((await postJson(bus, `/api/conversations/${small}/project`, { from: "dan", visibility: "private" })).status).toBe(200);
+  // alpha in #lab, connected but never confirming a delivery: a wait on the reply's receipts runs its full time.
+  const ws = new WebSocket(agentSocketUrl(bus, { host: "h1", harness: "omp", path: "/tmp/move-thread/alpha" }));
+  await new Promise((resolve) => ws.addEventListener("message", resolve, { once: true }));
+  try {
+    expect((await postJson(bus, `/api/conversations/${lab}/members`, { from: "carol", ids: ["alpha"] })).status).toBe(200);
+    const held = await send({ from: "carol", replyToSeq: replies[1]!.message.seq, text: "@alpha the levels?" });
+    const waited = busFetch(bus, `/api/messages/${held.message.seq}?waitMs=1500`, {}, "uma");
+    // A real pause: uma's request must be past its first read check, waiting, before the move; nothing to await says so.
+    await Bun.sleep(300);
+    expect((await move(root.message.seq, "carol", small)).status).toBe(200);
+    const res = await waited;
+    expect([res.status, await res.text()]).toEqual([404, JSON.stringify({ error: `Unknown message ${held.message.seq}` })]);
+  } finally {
+    ws.close();
   }
 });

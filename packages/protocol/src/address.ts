@@ -1,4 +1,4 @@
-import type { AgentSettings, Conversation, DeliveryWhere, ForwardedMessage, ParticipantKind, Quote, Receipt } from "./types";
+import type { AgentSettings, Conversation, DeliveryWhere, ForwardedMessage, ParticipantKind, PathThread, Quote, Receipt } from "./types";
 
 /** `project` on ids: "@{@@compactor,logic,turkce}", the group DM of those ids under root project compactor. */
 export type ParsedAddress =
@@ -289,14 +289,50 @@ export function deliveryHeader(seq: number, from: string, where: string, created
  */
 export function whereLine(conversation: Pick<Conversation, "kind" | "members" | "name" | "parentName" | "room" | "title">, where?: DeliveryWhere): string | undefined {
   if (!where) return undefined;
-  const thread = (kind: string, t: { root: number; title?: string }) => `${kind} #${t.root} ${t.title ? `"${defangHeaders(t.title)}"` : "(untitled)"}`;
-  const parts = [
+  const place = [
     ...(where.project ? [`@@${where.project.name}${where.project.title ? ` ("${defangHeaders(where.project.title)}")` : ""}`] : []),
     titledLabel(conversation),
-    ...(where.thread ? [thread("thread", where.thread)] : []),
-    ...(where.subThread ? [thread("sub-thread", where.subThread)] : []),
   ];
-  return `(In ${parts.join(" › ")}.)`;
+  return `(In ${destinationPath(place, whereThreads(where), "agent")}.)`;
+}
+
+/** The thread and sub-thread of `where`, first to last. */
+export function whereThreads(where: DeliveryWhere | undefined): PathThread[] {
+  return [where?.thread, where?.subThread].filter((t): t is PathThread => t !== undefined);
+}
+
+/** At most this many characters of a title on a person's path (destinationPath "short"); a phone shows a line of it. */
+const PATH_TITLE_CHARS = 24;
+
+/**
+ * Where a message is, or goes when sent (Ümit #35065: she answered in the wrong room and thread; Codex #35066: one path
+ * for the sender's box and the recipients' notifications): `place` (its project and conversation, as the reader names
+ * them) › its thread › each sub-thread down to its own (`threads`, first to last). For agents ("agent"): `thread #N
+ * "title"`, `sub-thread #N …`, "(untitled)", titles defanged as a message's text. For people ("short": notifications,
+ * banners, the website's message boxes): the names alone, each cut to PATH_TITLE_CHARS, an untitled thread `thread #N`.
+ */
+export function destinationPath(place: readonly string[], threads: readonly PathThread[], style: "agent" | "short"): string {
+  const cut = (name: string) => (name.length > PATH_TITLE_CHARS ? `${name.slice(0, PATH_TITLE_CHARS - 1)}…` : name);
+  const thread =
+    style === "agent"
+      ? (t: PathThread, i: number) => `${i === 0 ? "thread" : "sub-thread"} #${t.root} ${t.title ? `"${defangHeaders(t.title)}"` : "(untitled)"}`
+      : (t: PathThread) => (t.title ? cut(t.title) : `thread #${t.root}`);
+  return [...(style === "agent" ? place : place.map(cut)), ...threads.map(thread)].join(" › ");
+}
+
+/**
+ * The threads down to `start` (a thread's or sub-thread's first message), first to last: up each sub-thread's parent
+ * thread (thread_titles.parent_root; Ümit #35065). `step` gives a thread's title and parent as far as the caller knows
+ * them. Empty without `start`. Each thread once, should stored titles ever loop (as db.chainSeqs; #34734).
+ */
+export function threadPath(start: number | undefined, step: (root: number) => { title?: string; parent?: number } | undefined): PathThread[] {
+  const path: PathThread[] = [];
+  for (let root = start; root !== undefined && !path.some((t) => t.root === root); ) {
+    const known = step(root);
+    path.unshift({ root, ...(known?.title ? { title: known.title } : {}) });
+    root = known?.parent;
+  }
+  return path;
 }
 
 /** Message seqs whose delivery headers appear in `text`. */

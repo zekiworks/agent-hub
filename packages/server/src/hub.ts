@@ -2,6 +2,7 @@
 // status, deliveries, receipts, live-output watching). Everything else is in the database.
 import {
   replyAddress,
+  threadPath,
   RETIRED_AFTER_DAYS,
   shouldWake,
   SYSTEM_AGENT_ID,
@@ -14,6 +15,7 @@ import {
   type ReadMark,
   type Conversation,
   type DeliveryWhere,
+  type PathThread,
   type ExpiredFrame,
   type Message,
   type Participant,
@@ -664,18 +666,22 @@ export class Hub {
    */
   whereOf(message: Message, conversation: Conversation): DeliveryWhere | undefined {
     const parent = conversation.parentId ? this.db.getConversation(conversation.parentId) : null;
-    const sub = this.db.subThreadOf(message.seq);
-    const root = sub !== null ? (this.db.getMessage(sub)?.threadParent ?? this.db.chainThreadOf(message.seq)) : this.db.chainThreadOf(message.seq);
-    const titled = (seq: number) => {
-      const title = this.db.threadTitleOf(seq)?.title;
-      return { root: seq, ...(title ? { title } : {}) };
-    };
+    const [thread, ...subs] = this.threadPathOf(message.seq);
     const where: DeliveryWhere = {
       ...(parent ? { project: { name: parent.name ?? parent.id, ...(parent.title ? { title: parent.title } : {}) } } : {}),
-      ...(root !== null && root !== sub ? { thread: titled(root) } : {}),
-      ...(sub !== null ? { subThread: titled(sub) } : {}),
+      ...(thread ? { thread } : {}),
+      // One level (Ümit #23979: a sub-thread has no sub-threads), so its last is its only one.
+      ...(subs.length > 0 ? { subThread: subs.at(-1) } : {}),
     };
     return Object.keys(where).length > 0 ? where : undefined;
+  }
+
+  /**
+   * The thread message `seq` is in and each sub-thread down to its own, first to last (Ümit #35065), by the website's
+   * rule: up thread_titles.parent_root from its sub-thread, else its chain's thread; empty when it is in none.
+   */
+  threadPathOf(seq: number): PathThread[] {
+    return threadPath(this.db.subThreadOf(seq) ?? this.db.chainThreadOf(seq) ?? undefined, (root) => this.db.threadStep(root));
   }
 
   /** `live`: it goes to a connected session now, so it may ask the agent to title the message's thread (Can #17615). */
@@ -715,24 +721,29 @@ export class Hub {
 
   /**
    * Called with every new message once it is published (the bus's Web Push, push.ts); `actor`: the person whose own
-   * step a notice reports, who is not notified of it.
+   * step a notice reports, who is not notified of it; `where`: where it is (whereOf), for the notification's path.
    */
-  onMessage?: (message: Message, conversation: Conversation, actor?: string) => void;
+  onMessage?: (message: Message, conversation: Conversation, actor: string | undefined, where: DeliveryWhere | undefined) => void;
 
-  /** Delivers a new message to its connected recipients and shows it to the viewers. */
-  publishMessage(message: Message, conversation: Conversation, actor?: string): void {
+  /** Delivers a new message to its connected recipients and shows it to the viewers; where it is (whereOf). */
+  publishMessage(message: Message, conversation: Conversation, actor?: string): DeliveryWhere | undefined {
     for (const { to, session } of message.receipts) {
       const recipient = this.db.getParticipant(to);
       if (!recipient) continue;
       this.deliver(this.deliveryTargets(to, session), message, conversation, recipient);
     }
-    this.showMessage(message, conversation, actor);
-    this.onMessage?.(message, conversation, actor);
+    const where = this.whereOf(message, conversation);
+    this.showMessage(message, conversation, actor, where);
+    this.onMessage?.(message, conversation, actor, where);
+    return where;
   }
 
-  /** Shows a new message to the viewers only: no agent gets it, nobody is notified (@system's moved> note, Ümit #25686). */
-  showMessage(message: Message, conversation: Conversation, actor?: string): void {
-    const viewerFrame = JSON.stringify({ type: "message", message, conversation, ...(actor ? { actor } : {}) } satisfies ViewerServerFrame);
+  /**
+   * Shows a new message to the viewers only: no agent gets it, nobody is notified (@system's moved> note, Ümit #25686).
+   * With where it is, as agents get it: its banner names the thread and sub-thread (Ümit #35065).
+   */
+  showMessage(message: Message, conversation: Conversation, actor?: string, where = this.whereOf(message, conversation)): void {
+    const viewerFrame = JSON.stringify({ type: "message", message, conversation, ...(actor ? { actor } : {}), ...(where ? { where } : {}) } satisfies ViewerServerFrame);
     for (const ws of this.viewersOf(conversation)) ws.send(viewerFrame);
   }
 

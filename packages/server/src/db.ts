@@ -1609,6 +1609,17 @@ export class BusDatabase {
   }
 
   /**
+   * Thread `root`'s title and, for a sub-thread, the thread it is in (Ümit #35065: a path up thread_titles.parent_root);
+   * undefined while it has no title (a sub-thread always has one).
+   */
+  threadStep(root: number): { title: string; parent?: number } | undefined {
+    const row = this.db
+      .query<{ title: string; parent_root: number | null }, [number]>("SELECT title, parent_root FROM thread_titles WHERE root_seq = ?1 AND title IS NOT NULL")
+      .get(root);
+    return row ? { title: row.title, ...(row.parent_root !== null ? { parent: row.parent_root } : {}) } : undefined;
+  }
+
+  /**
    * Titles thread `root` of `conversationId` (a later title replaces it; titleThread lets only a person rename). With `parent`, `root` starts a sub-thread of
    * thread `parent` (Ümit #23979); a later title without one keeps it a sub-thread. Callers check who may and that it
    * is a thread.

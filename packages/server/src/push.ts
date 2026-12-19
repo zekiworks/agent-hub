@@ -7,7 +7,7 @@
 import type { Database } from "bun:sqlite";
 import { createECDH, createPrivateKey, generateKeyPairSync, hkdfSync, randomBytes, sign, createCipheriv, type KeyObject } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { conversationLabel, mentionedIds, taskOf, type Conversation, type Message, type PushPayload, type WebPushSubscription } from "@agent-bus/protocol";
+import { conversationLabel, destinationPath, mentionedIds, taskOf, type Conversation, type Message, type PathThread, type PushPayload, type WebPushSubscription } from "@agent-bus/protocol";
 import { HttpError } from "./http";
 
 /** The push services browsers use; a subscription elsewhere is refused (the bus would POST to any address). */
@@ -94,11 +94,13 @@ export class WebPush {
    * page shows it already (Ümit #14595). For a person `looking` at Agent Hub somewhere, the push waits SEEN_WAIT_MS
    * for their page to say it is on screen (`seen`: the wait starts with `expect`, `take` ends it with the answer);
    * everyone else gets it at once (Codex #33345: an approval in another room reached none of the person's devices).
-   * Never throws: a notification that fails costs nothing but itself.
+   * `threads`: the thread it is in and each sub-thread down to its own (Hub.threadPathOf). Never throws: a
+   * notification that fails costs nothing but itself.
    */
   notify(
     message: Message,
     conversation: Conversation,
+    threads: readonly PathThread[],
     isHuman: (id: string) => boolean,
     looking: (id: string) => boolean = () => false,
     seen: { expect(id: string): void; take(id: string): boolean } = { expect: () => {}, take: () => false }
@@ -106,8 +108,11 @@ export class WebPush {
     const people = this.peopleFor(message, conversation, isHuman);
     if (people.length === 0) return;
     // Where, as the website names it: a room's or project's own title ("#agent hub"), else its address (Ümit #14043:
-    // '#hilde-hub ("#agent hub")' was not its name).
-    const where = conversation.kind === "dm" ? "" : ` · ${conversation.kind === "project" && conversation.title ? conversation.title : conversationLabel(conversation)}`;
+    // '#hilde-hub ("#agent hub")' was not its name); then its thread and sub-thread (Ümit #35065: "they should receive
+    // the room name and thread if exists subthread name"). A DM's sender is its place.
+    const place = conversation.kind === "dm" ? [] : [conversation.kind === "project" && conversation.title ? conversation.title : conversationLabel(conversation)];
+    const path = destinationPath(place, threads, "short");
+    const where = path ? ` · ${path}` : "";
     const files = message.files.length > 0 ? ` [${message.files.map((f) => f.name).join(", ")}]` : "";
     const text = plainText(`${message.text}${files}`);
     const task = taskOf(message);

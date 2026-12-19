@@ -300,7 +300,7 @@ function handleFrame(frame: ViewerServerFrame): void {
       break;
     }
     case "message":
-      receive(frame.message, frame.conversation, frame.actor);
+      receive(frame.message, frame.conversation, frame.actor, frame.where);
       if (frame.message.task) void refreshInbox();
       bugsChanged(frame.message);
       historyChanged(frame.message);

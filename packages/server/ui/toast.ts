@@ -4,8 +4,9 @@
 // until tapped, closed with ✕, or its conversation is opened (Ümit #10168: 12 s was too short to catch). One banner per
 // conversation, with how many answers it holds; no limit on how many conversations (Can #11976: dropping the oldest
 // silently was worse than a timer).
-import type { Conversation, Message, PostMessageResponse } from "@agent-bus/protocol";
-import { postJson } from "./api";
+import { destinationPath, whereThreads, type Conversation, type DeliveryWhere, type Message, type PostMessageResponse } from "@agent-bus/protocol";
+import { ApiError, postJson } from "./api";
+import { destinationText } from "./composer";
 import { dom, PHONE } from "./dom";
 import { errorText } from "./format";
 import { hooks } from "./hooks";
@@ -15,7 +16,7 @@ import { setOwnTask } from "./inbox";
 import { copyText } from "./render";
 import { speakButton } from "./speak";
 import { conversationTitle, state } from "./state";
-import { markAnsweredRead } from "./threads";
+import { markAnsweredRead, pathOf, refetchMessage, replyExpected, replyPath } from "./threads";
 import { markRead } from "./unread";
 import { noteAttention } from "./attention";
 import { startVoiceReply } from "./voice";
@@ -151,7 +152,11 @@ window.addEventListener("resize", () => place(savedPosition()));
 onWorkspaceChange(() => place(savedPosition()));
 window.visualViewport?.addEventListener("resize", () => place(savedPosition()));
 
-export function showAnswer(message: Message, conversation: Conversation): void {
+/**
+ * `at`: where it is, as the Hub said in its frame (ViewerServerFrame.where); without it (answers that came while the
+ * page was away) from the message's own thread fields.
+ */
+export function showAnswer(message: Message, conversation: Conversation, at?: DeliveryWhere): void {
   if (!box) {
     box = h("div", "answer-toasts");
     box.setAttribute("aria-live", "polite");
@@ -178,10 +183,12 @@ export function showAnswer(message: Message, conversation: Conversation): void {
     void hooks.showMessage(message.seq);
     if (message.fromKind === "agent") noteAttention(message.seq, "banner-opened");
   };
-  // The header row: a visible grip, who/where, and ✕ (codex-ui #10866: the grip says it moves).
+  // The header row: a visible grip, who/where, and ✕ (codex-ui #10866: the grip says it moves). Where: the room, its
+  // thread and sub-thread (Ümit #35065: she answered in the wrong one).
   const head = h("div", "answer-toast-head");
   toast.title = "Drag the grip to move these notifications; tap to open the message";
-  const where = `↩ @${message.from} in ${conversationTitle(conversation)}${count > 1 ? ` · ${count} new` : ""}`;
+  const path = destinationPath([conversationTitle(conversation)], pathOf(conversation.id, message, at), "short");
+  const where = `↩ @${message.from} in ${path}${count > 1 ? ` · ${count} new` : ""}`;
   head.append(h("span", "answer-toast-grip", "⠿"), h("span", "answer-toast-where", where));
   makeHandle(toast, activate);
   const dismiss = h("button", "answer-toast-close", "✕");
@@ -221,7 +228,7 @@ export function showAnswer(message: Message, conversation: Conversation): void {
   reply.type = "button";
   setIcon(reply, "reply", "Reply");
   reply.title = `Reply to @${message.from} here, without leaving this conversation`;
-  reply.addEventListener("click", () => replyIn(toast, message, conversation));
+  reply.addEventListener("click", () => replyIn(toast, message, conversation, at));
   // Or keep it as a task for myself, in my inbox (Can #12197).
   const take = h("button", "link-btn answer-toast-reply");
   take.type = "button";
@@ -344,21 +351,34 @@ function holdsReply(toast: HTMLElement): boolean {
   return !!input && (input.readOnly || input.value.trim() !== "");
 }
 
-/** The reply box inside a banner: Enter sends it as a reply to `message`, Shift+Enter is a new line, Esc closes it. */
-function replyIn(toast: HTMLElement, message: Message, conversation: Conversation): void {
+/**
+ * The reply box inside a banner: Enter sends it as a reply to `message`, Shift+Enter is a new line, Esc closes it. A
+ * line above it says where the reply goes, as the message box does (Ümit #35065); the reply goes only there (Codex
+ * #35131): `message` moved since, the Hub refuses it, the line names where it is now, and Send again posts it there.
+ */
+function replyIn(toast: HTMLElement, message: Message, conversation: Conversation, at: DeliveryWhere | undefined): void {
   const existing = toast.querySelector<HTMLTextAreaElement>(".answer-toast-input");
   if (existing) return existing.focus();
   const form = h("form", "answer-toast-form");
+  const dest = h("div", "answer-toast-dest send-dest");
   const input = h("textarea", "answer-toast-input");
   input.rows = 2;
-  input.setAttribute("aria-label", `Reply to @${message.from} in ${conversationTitle(conversation)}`);
+  // Where the reply goes: the message as the banner had it, or as the Hub has it after a refusal.
+  let target = { message, conversation, at };
+  const drawDest = () => {
+    const path = destinationText(target.conversation, replyPath(target.conversation.id, target.message, target.at));
+    dest.textContent = `To: ${path} · re #${message.seq} @${message.from}`;
+    dest.title = `Your reply goes to ${path}, answering #${message.seq} @${message.from}`;
+    input.setAttribute("aria-label", `Reply to @${message.from} in ${path}`);
+  };
+  drawDest();
   const send = h("button", "answer-toast-send");
   send.type = "submit";
   setIcon(send, "send");
   send.setAttribute("aria-label", "Send the reply");
   const note = h("div", "answer-toast-note");
   note.setAttribute("role", "status");
-  form.append(dictated(input), send, note);
+  form.append(dest, dictated(input), send, note);
   toast.append(form);
   place(savedPosition());
   input.focus();
@@ -371,21 +391,34 @@ function replyIn(toast: HTMLElement, message: Message, conversation: Conversatio
     // Read-only while on its way: what is in the box is what was sent, nothing typed after it is lost (codex-ui #12361).
     input.readOnly = true;
     note.textContent = "Sending…";
+    const { conversation: answered } = target;
     try {
-      await postJson<PostMessageResponse>("/api/messages", { from: state.me, text, replyToSeq: message.seq });
+      const res = await postJson<PostMessageResponse>("/api/messages", {
+        from: state.me,
+        text,
+        replyToSeq: message.seq,
+        ...replyExpected(answered.id, target.message, target.at),
+      });
       // Answering it is having read it, as ✓ Seen does (demo recording, 30 Nov: after a banner reply the
       // conversation kept its unread count, its tab stayed bold and its thread said "1 new").
-      markRead(conversation.id);
-      markAnsweredRead(conversation.id, message);
-      // Sent: the banner says so for a moment and goes; the reply is in its conversation.
+      markRead(answered.id);
+      markAnsweredRead(answered.id, target.message);
+      // Sent: the banner says so for a moment and goes; the reply is where the Hub put it.
       toast.classList.add("answer-toast-leaving");
-      form.replaceChildren(h("div", "answer-toast-note", `Sent to ${conversationTitle(conversation)} ✓`));
+      form.replaceChildren(h("div", "answer-toast-note", `Sent to ${destinationText(res.conversation, whereThreads(res.where))} ✓`));
       setTimeout(() => toast.remove(), PULSE_MS);
     } catch (err) {
       note.textContent = `Not sent: ${errorText(err)} Your text is still here.`;
       input.readOnly = false;
       send.disabled = false;
       sending = false;
+      if (err instanceof ApiError && err.status === 409) {
+        const now = await refetchMessage(message.seq).catch(() => undefined);
+        if (now) {
+          target = { message: now.message, conversation: now.conversation, at: now.where };
+          drawDest();
+        }
+      }
     }
   };
   form.addEventListener("submit", (event) => {

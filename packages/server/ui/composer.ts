@@ -1,11 +1,69 @@
 // The message box: its state, size, reply bar and staged files. Sending is send.ts.
-import { formatBytes, mentionedIds, RETIRED_AFTER_DAYS, type Message } from "@agent-bus/protocol";
+import { destinationPath, formatBytes, mentionedIds, RETIRED_AFTER_DAYS, type Conversation, type Message, type PathThread } from "@agent-bus/protocol";
 import { dom, nearBottom, PHONE, scrollToBottom, showInView } from "./dom";
 import { nameList } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { viewHash } from "./routing";
-import { conversationTitle, state } from "./state";
+import { conversationTitle, participantDisplayName, state, type ItemReply, type View } from "./state";
+import { replyPath, threadTail } from "./threads";
+
+/** What a message answers, taken when its sending (or recording) starts (codex-ui #10825, #11603, #11711). */
+export interface Chosen {
+  reply: Message | undefined;
+  item: ItemReply | undefined;
+  /** The paragraph of `reply` it answers (Ümit #13981). */
+  part?: string;
+}
+
+/** What the open conversation's message answers now: a message (or one paragraph of it), or a checklist item. */
+export function chosenNow(view: View): Chosen {
+  const here = (id: string) => view.kind === "conversation" && id === view.id;
+  const chosen = state.replyTo && here(state.replyTo.conversationId) ? state.replyTo : undefined;
+  const item = state.itemReply && here(state.itemReply.conversationId) ? state.itemReply : undefined;
+  // In an open thread a message goes on the thread: it answers the thread's newest (Can #14203).
+  const reply = chosen ?? (!item && view.kind === "conversation" ? threadTail(view.id) : undefined);
+  return {
+    reply,
+    item,
+    ...(chosen && state.replyPart ? { part: state.replyPart } : {}),
+  };
+}
+
+/**
+ * Where a person's message in `conv` lands, short (destinationPath): its title › `threads`. In a DM between others the
+ * Hub writes it in the group DM of its members and her instead, with no thread (Codex #35131: the box named the DM):
+ * that group, "new" while there is none yet.
+ */
+export function destinationText(conv: Conversation, threads: readonly PathThread[]): string {
+  if (conv.kind !== "dm" || conv.members.includes(state.me)) return destinationPath([conversationTitle(conv)], threads, "short");
+  const ids = new Set([state.me, ...conv.members]);
+  const group = [...state.conversations.values()].find(
+    (c) => c.kind === "group" && !c.parentId && c.members.length === ids.size && c.members.every((id) => ids.has(id))
+  );
+  return group ? `group DM ${conversationTitle(group)}` : `new group DM with ${nameList(conv.members.map(participantDisplayName))}`;
+}
+
+/**
+ * Where the message being written goes, beside Send (Ümit #35065: she answered in the wrong room and thread; Codex
+ * #35066): "To: room › thread › sub-thread", the path its recipients' notifications and agents' deliveries name, and
+ * "re #N @who" when she picked a message to answer. One line, cut at the end; empty outside a conversation.
+ */
+export function showDestination(): void {
+  const view = state.view;
+  const conv = view.kind === "conversation" ? state.conversations.get(view.id) : undefined;
+  if (!conv) {
+    dom.composerDest.textContent = "";
+    dom.composerDest.title = "";
+    return;
+  }
+  const { reply } = chosenNow(view);
+  const path = destinationText(conv, reply ? replyPath(conv.id, reply) : []);
+  const answering = reply && reply.seq === state.replyTo?.seq ? reply : undefined;
+  const picked = answering ? ` · re #${answering.seq} @${answering.from}` : "";
+  dom.composerDest.textContent = `To: ${path}${picked}`;
+  dom.composerDest.title = `Your message goes to ${path}${answering ? `, answering #${answering.seq} @${answering.from}` : ""}`;
+}
 
 export function showError(text: string): void {
   dom.composerError.textContent = text;
@@ -247,6 +305,7 @@ export function setReplyTo(message: Message | undefined, part?: string): void {
   }
   // Answering an offline agent's message holds it for that agent: the "is offline" line follows the reply.
   updateComposerState();
+  showDestination();
 }
 
 /**
@@ -270,6 +329,8 @@ export function setItemReply(conversationId: string, item: string): void {
   state.itemReply = { conversationId, item };
   dom.replyBar.hidden = false;
   dom.replyBarText.textContent = `Replying to the checklist item: ${item}`;
+  // Outside the open thread, in the room (chosenNow).
+  showDestination();
   dom.input.focus();
 }
 

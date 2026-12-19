@@ -5077,6 +5077,17 @@ ul.md-list ul.md-list { list-style: circle; }
   flex: 1;
 }
 
+/* Where the message goes (composer.ts showDestination, the banner's and a bug's reply box; Ümit #35065): one short
+   line, cut at its end, so a phone of 390 px keeps 📎, 🎤 and Send beside it. */
+.send-dest {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .composer-tools .send-btn {
   height: 32px;
   min-width: 40px;
@@ -7471,6 +7482,10 @@ ul.md-list ul.md-list { list-style: circle; }
   display: none;
 }
 
+.answer-toast-dest {
+  grid-column: 1 / -1;
+}
+
 /* The whole banner moves them, mouse and touch (toast.ts; Ümit #12199): the grab hand says so, the grip ⠿ too
    (codex-ui #10866); a tap opens the message. Its buttons keep their own pointer, the reply box its text cursor. */
 .answer-toast {
@@ -8126,6 +8141,10 @@ mark.msg-highlight {
 .bug-reply .bug-form-row,
 .bug-form .bug-form-row {
   align-self: flex-start;
+}
+/* A comment's row takes the width: its "To: …" line is cut there, not past the pane. */
+.bug-reply .bug-form-row {
+  align-self: stretch;
 }
 .bug-field {
   display: flex;
