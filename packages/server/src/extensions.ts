@@ -12,6 +12,7 @@ import type { BusContext } from "./context";
 import { secretAt } from "./extension-runtime";
 import { CORS_HEADERS, HttpError, json } from "./http";
 import { recipientsFor } from "./messages";
+import { noticePaused, spendWakes } from "./wake-budget";
 
 /** Response headers passed back from the page's server; the rest (cookies, its own security headers) stay behind. */
 const KEPT_HEADERS = ["content-type", "cache-control", "last-modified", "etag", "content-length", "content-range", "accept-ranges"];
@@ -160,19 +161,25 @@ export class SignedExtensions {
     const recipients = recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID).map((p) => p.id);
     const text = value.text.trim().slice(0, MAX_NOTICE_CHARS);
     const now = Date.now();
-    const message = db.insertMessage({
-      conversationId: conversation.id,
-      from: SYSTEM_AGENT_ID,
-      fromKind: "agent",
-      text: text.startsWith(`${name}> `) ? text : `${name}> ${text}`,
-      files: [],
-      createdAt: now,
-      recipients,
-      wake: recipients.filter((id) => wake.includes(id)),
-      systemSource: name,
-      expiresAt: now + NOTICE_HOLD_MS,
-    });
+    // Its wakes come out of the conversation's wake budget, as any @system notice's (i11; wake-budget.ts).
+    const { message, spent } = db.db.transaction(() => {
+      const spent = spendWakes(this.ctx, conversation, recipients.filter((id) => wake.includes(id)));
+      const message = db.insertMessage({
+        conversationId: conversation.id,
+        from: SYSTEM_AGENT_ID,
+        fromKind: "agent",
+        text: text.startsWith(`${name}> `) ? text : `${name}> ${text}`,
+        files: [],
+        createdAt: now,
+        recipients,
+        wake: spent.wake,
+        systemSource: name,
+        expiresAt: now + NOTICE_HOLD_MS,
+      });
+      return { message, spent };
+    })();
     hub.publishMessage(message, db.getConversation(conversation.id) ?? conversation);
+    if (spent.paused) noticePaused(this.ctx, conversation, message.seq);
     return json({ ok: true, seq: message.seq });
   }
 }

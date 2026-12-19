@@ -8,6 +8,8 @@ Agent Hub shows built-in services through one participant: `@system`. Services s
 - `remind> …` — reminders people ask @system for (below; docs/projects.md, Reminders).
 - `published> …` — comments on published files, to whoever published the version (docs/right-pane.md, Published).
 - `moved> …` — where a person moved a thread to another room, left in the room it left; it notifies nobody (docs/projects.md, Threads).
+- `wakes> …` — agents in a conversation paused waking each other, as their wakes would exceed the wake budget (10 since
+  a person wrote there); it names the conversation's people and wakes nobody (docs/projects.md, Wake lists).
 
 The prefix is presentation, not routing. Every stored message also carries `systemSource` (`status`, `task`, or `resources`). Replies and actions use that field, never parsed text. A reply to a `status>` question reaches the status extension; a `task>` notice keeps its task-message link and task permissions.
 

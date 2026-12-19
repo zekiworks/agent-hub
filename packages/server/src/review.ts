@@ -19,6 +19,7 @@ import { conversationPart, type BoxExtension } from "./boxes";
 import type { BusContext } from "./context";
 import { HttpError, readJsonObject } from "./http";
 import { recipientsFor } from "./messages";
+import { noticePaused, spendWakes } from "./wake-budget";
 
 /** Several small models are asked one after another on the extension's side when they share a GPU. */
 const TIMEOUT_MS = 120_000;
@@ -171,20 +172,26 @@ export class Review {
       woken.length > 0
         ? ` ${woken.map((id) => `@${id}`).join(", ")}: you review this room. Read #${message.seq} and reply to it with your review, one line if nothing needs to change.`
         : "";
-    const notice = this.ctx.db.insertMessage({
-      conversationId: now.id,
-      from: SYSTEM_AGENT_ID,
-      fromKind: "agent",
-      text: `review> ${said}${ask}${people.length > 0 ? ` ${people.map((id) => `@${id}`).join(" ")}` : ""}`,
-      files: [],
-      createdAt: Date.now(),
-      recipients,
-      replyToSeq: message.seq,
-      wake: woken,
-      systemSource: "review",
-      // Like the Hub's other notices: an offline reviewer still gets it when back within a day.
-      expiresAt: Date.now() + 24 * 3600_000,
-    });
+    // The reviewers' wakes come out of the conversation's wake budget, as any @system notice's (i11; wake-budget.ts).
+    const { notice, spent } = this.ctx.db.db.transaction(() => {
+      const spent = spendWakes(this.ctx, now, woken);
+      const notice = this.ctx.db.insertMessage({
+        conversationId: now.id,
+        from: SYSTEM_AGENT_ID,
+        fromKind: "agent",
+        text: `review> ${said}${ask}${people.length > 0 ? ` ${people.map((id) => `@${id}`).join(" ")}` : ""}`,
+        files: [],
+        createdAt: Date.now(),
+        recipients,
+        replyToSeq: message.seq,
+        wake: spent.wake,
+        systemSource: "review",
+        // Like the Hub's other notices: an offline reviewer still gets it when back within a day.
+        expiresAt: Date.now() + 24 * 3600_000,
+      });
+      return { notice, spent };
+    })();
     this.ctx.hub.publishMessage(notice, now);
+    if (spent.paused) noticePaused(this.ctx, now, notice.seq);
   }
 }

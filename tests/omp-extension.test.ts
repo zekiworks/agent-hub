@@ -212,12 +212,6 @@ test("delivers like the composer: idle starts a turn, busy queues a follow-up, u
   await post({ from: "beta", to: "@all", text: "beta finished a run" });
   expect(await alpha.injectedWith("beta finished a run")).toMatchObject({ via: "message", deliverAs: "nextTurn" });
 
-  // `set all wake` makes agents' @all start turns too.
-  const setRes = await alpha.run({ op: "set", key: "all", value: "wake" });
-  expect(setRes.content[0]!.text).toContain('"all":"wake"');
-  await post({ from: "beta", to: "@all", text: "beta again" });
-  expect(await alpha.injectedWith("beta again")).toMatchObject({ via: "user", deliverAs: undefined });
-
   beta.ws.close();
 });
 

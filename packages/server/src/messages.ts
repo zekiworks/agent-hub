@@ -29,12 +29,14 @@ import {
   type PostMessageResponse,
   type Receipt,
   THREAD_TITLE_CHARS,
+  WAKES_SYSTEM_SOURCE,
 } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
 import { addMembers, canRead, canSee, checkedProjectName, leave, mayRead, type Reader } from "./conversations";
 import { DEFAULT_HOLD_MS, GENERATED_TITLE_BY, type ParticipantRecord } from "./db";
 import { HttpError, readJsonObject } from "./http";
 import { systemCommand } from "./reminders";
+import { noticePaused, spendWakes, type Spent } from "./wake-budget";
 
 const MAX_TEXT_LENGTH = 100_000;
 /** Instructions for agents (a message's or a kind's; Can #31593) stay short: each comes with every delivery in a thread. */
@@ -43,6 +45,8 @@ export const MAX_INSTRUCTIONS = 1000;
 const MAX_HOLD_HOURS = 168;
 /** @resources notices are held a day: a holder offline for hours still needs to hear that its hold expired. */
 const NOTICE_HOLD_MS = 24 * 3600_000;
+/** How often one message is handed on (op=handoff) at most (i11; Ümit #34925): enough to find its agent, not a loop. */
+const MAX_HANDOFFS = 2;
 
 const SYSTEM_SOURCES = new Set<string>(SYSTEM_SOURCE_AGENT_IDS);
 /** `text` without a leading "<id>:" / "@<id> –" naming the writer itself (any case, `:`, `-` or `–`). */
@@ -273,6 +277,8 @@ async function writeMessage(
   /** Sessions the writer chose: `@id-n` in `to`, or `toSession` (the website's picker) in a one-agent conversation. */
   let sessions = new Map<string, number>();
   let conversation: Conversation;
+  /** A DM between others a person answered: their message went to a group DM (below), and counts as written there too. */
+  let forkedFrom: string | undefined;
   if (hasTo) {
     if (typeof body.to !== "string") throw new HttpError(400, "to must be an address string");
     if (body.to.trim().toLowerCase() === `@${SYSTEM_AGENT_ID}`) {
@@ -292,6 +298,7 @@ async function writeMessage(
     // DM of its members and them, made if new; a reply keeps its quote (Can, 15 Nov).
     if (conversation.kind === "dm" && writer.kind === "human" && !conversation.members.includes(writer.id)) {
       if (!canRead(ctx, conversation, writer)) throw new HttpError(404, `Unknown conversation "${conversation.id}"`);
+      forkedFrom = conversation.id;
       conversation = db.groupDmOf([writer.id, ...conversation.members], now);
     }
     if (conversation.kind !== "all" && !conversation.members.includes(writer.id)) {
@@ -429,31 +436,44 @@ async function writeMessage(
   // A task wakes its assignees and the agents an agent's explicit wake list names; the default rule (mentions, the
   // last answerer) adds nobody: the extension strips the assignees' @mentions from the text.
   const assigned = extension?.wake.filter((id) => recipients.includes(id)) ?? [];
-  const explicit = writer.kind === "agent" && Array.isArray(body.wake) ? (listed ?? []) : [];
+  const explicit = writer.kind === "agent" && Array.isArray(body.wake) ? listed : [];
   const wake = forSystem ? [] : extension ? [...new Set([...explicit, ...assigned])] : listed;
   // An approval tied to a commit that a newer commit superseded while it was prepared is not posted (Codex #33431);
   // nothing is awaited from here to the insert, so no receipt lands in between.
   if (extension) ctx.extensions?.assertFresh(extension.ext);
-  let message = db.insertMessage({
-    conversationId: conversation.id,
-    from: systemSource ? SYSTEM_AGENT_ID : writer.id,
-    fromKind: writer.kind,
-    text,
-    files,
-    createdAt: now,
-    recipients,
-    expiresAt: now + holdMs,
-    replyToSeq,
-    ...(quoteText === undefined ? {} : { quoteText }),
-    ...(sessions.size > 0 ? { sessions } : {}),
-    ...(fromSession === undefined ? {} : { fromSession }),
-    ...(verified === undefined ? {} : { verified }),
-    ...(wake ? { wake } : {}),
-    ...(extension ? { ext: extension.ext } : {}),
-    ...(systemSource ? { systemSource } : {}),
-    ...(forwarded ? { forwarded } : {}),
-    ...(instructions ? { instructions } : {}),
-  });
+  // An agent's wakes come out of the conversation's wake budget (i11; Ümit #34925). An approval's too: what it asks of
+  // people is never held back (a person is on no wake list), but the agents it also wakes are counted (Codex #35131).
+  // A person's message there starts the budget again; in the insert's transaction, both (wake-budget.ts).
+  const written = db.db.transaction(() => {
+    let spent: Spent = { wake };
+    if (writer.kind === "human") {
+      db.resetWakes(conversation.id);
+      if (forkedFrom) db.resetWakes(forkedFrom);
+    } else spent = spendWakes(ctx, conversation, wake);
+    const message = db.insertMessage({
+      conversationId: conversation.id,
+      from: systemSource ? SYSTEM_AGENT_ID : writer.id,
+      fromKind: writer.kind,
+      text,
+      files,
+      createdAt: now,
+      recipients,
+      expiresAt: now + holdMs,
+      replyToSeq,
+      ...(quoteText === undefined ? {} : { quoteText }),
+      ...(sessions.size > 0 ? { sessions } : {}),
+      ...(fromSession === undefined ? {} : { fromSession }),
+      ...(verified === undefined ? {} : { verified }),
+      wake: spent.wake,
+      ...(extension ? { ext: extension.ext } : {}),
+      ...(systemSource ? { systemSource } : {}),
+      ...(forwarded ? { forwarded } : {}),
+      ...(instructions ? { instructions } : {}),
+    });
+    return { message, spent };
+  })();
+  const { spent } = written;
+  let message = written.message;
   // Who asked an approval tied to a commit, as bound now (Codex #33467): nothing awaited since the insert.
   if (extension) ctx.extensions?.noteRequester(message.seq, extension.ext, writer);
   inserted?.(message);
@@ -465,12 +485,14 @@ async function writeMessage(
   const updated = db.getConversation(conversation.id);
   if (!updated) throw new Error(`Conversation ${conversation.id} vanished`);
   hub.publishMessage(message, updated);
+  if (spent.paused) noticePaused(ctx, updated, message.seq);
   if (forSystem) ctx.reminders?.asked(message, updated);
   const response: PostMessageResponse = { message, conversation: updated };
   await ctx.extensions?.posted(response);
   const warnings =
     writer.kind === "agent"
       ? [
+          ...(spent.refused ? [`woke nobody: ${spent.refused}`] : []),
           ...unreadableRefs(ctx, text, updated),
           ...bareNames(ctx.humans, text),
           ...unwokenMentions(mentionedParticipants(ctx, text), recipients, wake),
@@ -487,7 +509,7 @@ async function writeMessage(
  * agent. Elsewhere the agents it @mentions, plus the agent it answers (the author of the message replied to, else
  * `answeredBy`) when it mentions none or calls in an agent new to the conversation (who lacks the context the answered
  * one has); where nobody else has written yet, those it names, else all its agents (openingWake). An agent's: the agent it replies to (replyToSeq) and its
- * list, members only; list left out (an older tool): undefined, the old rule.
+ * list, members only; a list left out (an older tool, raw HTTP) is `[]`.
  */
 function wakeList(
   ctx: BusContext,
@@ -498,7 +520,7 @@ function wakeList(
   text: string,
   replyToSeq: number | undefined,
   newcomers: readonly string[]
-): string[] | undefined {
+): string[] {
   const replied = replyToSeq !== undefined ? ctx.db.getMessage(replyToSeq) : undefined;
   const repliedAuthor = replied?.systemSource ?? replied?.from;
   // A self-reply continues the turn that the original message started: wake the same agent(s), for people and agents
@@ -523,13 +545,15 @@ function wakeList(
     const withAnswered = mentioned.length === 0 || mentioned.some((id) => newcomers.includes(id));
     return includeSelfReplyWake(recipients.filter((id) => mentioned.includes(id) || (withAnswered && id === answered)));
   }
-  if (given === undefined || given === null) return selfReplyWake.length > 0 ? selfReplyWake : undefined;
-  if (!Array.isArray(given) || !given.every((id) => typeof id === "string")) throw new HttpError(400, "wake must be a list of agent ids");
+  // An agent's message without a list wakes only the agent it replies to, never every agent of the conversation by their
+  // notify levels, the rule from before wake lists: one fan-out path less for a loop (i11, G1; Ümit #34925).
+  const list = given ?? [];
+  if (!Array.isArray(list) || !list.every((id) => typeof id === "string")) throw new HttpError(400, "wake must be a list of agent ids");
   // A retired agent of the conversation (Can #26173) is no recipient: left out of the wake list, not refused; the
   // writer is warned (retiredNamed).
   const wake = [
     ...new Set(
-      given
+      list
         .map((id: string) => id.trim().replace(/^@/, "").toLowerCase())
         .filter(Boolean)
         .map((id: string) => ctx.db.renamedTo(id) ?? id)
@@ -590,8 +614,11 @@ function answeredInChain(ctx: BusContext, replyToSeq: number, writer: string): s
   return author !== undefined && UNANSWERED_NOTICES.has(author) ? undefined : author;
 }
 
-/** The Hub's notices that no one answers (review.ts, standin.ts, reminders.ts, published.ts): a reply to one goes to the agent before it. */
-export const UNANSWERED_NOTICES: ReadonlySet<string> = new Set(["review", "standin", "remind", "published"]);
+/**
+ * The Hub's notices that no one answers (review.ts, standin.ts, reminders.ts, published.ts, wake-budget.ts): a reply to
+ * one goes to the agent before it.
+ */
+export const UNANSWERED_NOTICES: ReadonlySet<string> = new Set(["review", "standin", "remind", "published", WAKES_SYSTEM_SOURCE]);
 
 /** Words after "Can" that make it the verb ("Can you…"), not the person @can. */
 const NOT_A_NAME_AFTER = new Set(
@@ -619,8 +646,7 @@ function bareNames(people: readonly string[], text: string): string[] {
 }
 
 /** An agent @mentions an agent its wake list leaves out: said, since the mention alone wakes nobody. */
-function unwokenMentions(mentioned: string[], recipients: string[], wake: string[] | undefined): string[] {
-  if (!wake) return [];
+function unwokenMentions(mentioned: string[], recipients: string[], wake: string[]): string[] {
   return recipients
     .filter((id) => !wake.includes(id) && mentioned.includes(id))
     .map((id) => `@${id} is mentioned but not in wake: it reads this at its next turn, no turn now`);
@@ -1193,7 +1219,9 @@ export async function ownThread(ctx: BusContext, req: Request, seq: number): Pro
  * each gets the message again now, as a delivery that starts a turn and says who passed it on; the conversation shows
  * no new message, only its "woke …" line changed. Checked before anything changes: the targets are agents the message
  * went to, connected now (an offline one would only get it as backlog, if at all: the writer replies with `wake`
- * instead), and not muting the conversation.
+ * instead), and not muting the conversation. A message is handed on at most MAX_HANDOFFS times, never back to an agent
+ * that handed it on (i11: two agents passing one message back and forth), and its wakes come out of the conversation's
+ * wake budget (wake-budget.ts).
  */
 export async function handOffMessage(ctx: BusContext, req: Request, seq: number): Promise<{ message: Message; handedTo: string[] }> {
   const { db, hub } = ctx;
@@ -1229,6 +1257,17 @@ export async function handOffMessage(ctx: BusContext, req: Request, seq: number)
   }
   const fresh = ids.filter((id) => !message.wake?.includes(id));
   if (fresh.length === 0) throw new HttpError(409, `${ids.map((id) => `@${id}`).join(", ")} ${ids.length > 1 ? "were" : "was"} already woken by #${seq}. Nothing was changed.`);
+  const handedBy = db.handoffsOf(seq);
+  if (handedBy.length >= MAX_HANDOFFS) {
+    throw new HttpError(409, `#${seq} was handed on ${MAX_HANDOFFS} times already; reply with \`wake\` instead. Nothing was changed.`);
+  }
+  const back = fresh.filter((id) => handedBy.includes(id));
+  if (back.length > 0) {
+    throw new HttpError(
+      409,
+      `${back.map((id) => `@${id}`).join(", ")} handed #${seq} on already: a message is not handed back; reply with \`wake\` instead. Nothing was changed.`
+    );
+  }
   const muted = fresh.filter((id) => conversation.notify?.[id] === "none");
   if (muted.length > 0) throw new HttpError(409, `${muted.map((id) => `@${id}`).join(", ")} muted this conversation. Nothing was changed.`);
   const offline = fresh.filter((id) => hub.deliveryTargets(id).length === 0);
@@ -1238,7 +1277,18 @@ export async function handOffMessage(ctx: BusContext, req: Request, seq: number)
       `${offline.map((id) => `@${id}`).join(", ")} ${offline.length > 1 ? "are" : "is"} not connected now. Nothing was changed; reply with \`wake\` naming ${offline.length > 1 ? "them" : "it"} instead, so the Hub holds it until ${offline.length > 1 ? "they are" : "it is"} back.`
     );
   }
-  db.setMessageWake(seq, [...message.wake.filter((id) => id !== writer.id), ...fresh]);
+  const woken = [...message.wake.filter((id) => id !== writer.id), ...fresh];
+  const spent = db.db.transaction(() => {
+    const spent = spendWakes(ctx, conversation, fresh);
+    if (spent.refused) return spent;
+    db.setMessageWake(seq, woken);
+    db.addHandoff(seq, writer.id, Date.now());
+    return spent;
+  })();
+  if (spent.refused) {
+    if (spent.paused) noticePaused(ctx, conversation, seq);
+    throw new HttpError(409, `Not handed on: ${spent.refused}. Nothing was changed.`);
+  }
   const updated = db.getMessage(seq);
   if (!updated) throw new HttpError(404, `Unknown message ${seq}`);
   hub.handedOver(updated, conversation, fresh, writer.id);

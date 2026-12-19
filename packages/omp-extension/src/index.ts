@@ -2,7 +2,7 @@
 // (ops and texts in packages/client/src/tool.ts). Messages for this agent arrive like composer input:
 // idle → a turn starts; busy → `aside`: at the next step of the running turn, without cutting a tool
 // batch short, and ending a running `wait` (an agent waiting inside its turn for a bus reply would
-// otherwise never see it); quiet (@all from other agents, unless `set all wake`) → added to the
+// otherwise never see it); quiet (not on the message's wake list, e.g. @all from other agents) → added to the
 // conversation at the next turn without starting one.
 // Only the main session joins; subagents share the folder but are not bus participants.
 import * as os from "node:os";

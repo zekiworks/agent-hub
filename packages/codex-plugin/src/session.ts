@@ -6,7 +6,7 @@ import { HeldQueue, UnseenSeqs } from "../../client/src/held";
 import { StatusTracker } from "../../client/src/status";
 import { BusTool, deliveryText, type MessageBusToolParams } from "../../client/src/tool";
 import { replyAddress, shouldWake } from "../../protocol/src/address";
-import { DEFAULT_AGENT_SETTINGS, type ReceiptEvent } from "../../protocol/src/types";
+import type { ReceiptEvent } from "../../protocol/src/types";
 import { isThreadId, LiveOutput } from "./live-output";
 import { queueWake } from "./wake";
 
@@ -123,7 +123,6 @@ export class CodexSession {
   // a previous process queued and acknowledged the delivery, but no hook ever handed it over.
   private async restoreHeld(id: string): Promise<void> {
     const { messages, conversations } = await this.conn.inbox(0, 100);
-    const settings = this.conn.participants.find((participant) => participant.id === id)?.settings ?? DEFAULT_AGENT_SETTINGS;
     for (const message of messages) {
       const receipt = message.receipts.find((r) => r.to === id);
       if (!receipt?.deliveredAt || receipt.seenAt !== null) continue;
@@ -134,7 +133,7 @@ export class CodexSession {
         message,
         conversation,
         replyTo: replyAddress(conversation, id),
-        wake: shouldWake(conversation, message, id, settings),
+        wake: shouldWake(conversation, message, id),
       });
       this.restored.add(message.seq);
     }

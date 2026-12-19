@@ -190,10 +190,6 @@ test("native inbox wakes/steers direct messages, keeps agent broadcasts quiet, a
   await post("beta", "@all", "broadcast");
   await until(() => server.injected.length === 3);
   expect(server.injected[2]).toMatchObject({ delivery: "steer", resume: false });
-  await server.run("s1", { op: "set", key: "all", value: "wake" });
-  await post("beta", "@all", "wake broadcast");
-  await until(() => server.injected.length === 4);
-  expect(server.injected[3]!.resume).toBe(true);
 });
 
 test("one binding per main session, concurrent hooks deduplicate; no stored history, child, scratch or foreign-location joins", async () => {

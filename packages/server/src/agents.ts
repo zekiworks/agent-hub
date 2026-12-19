@@ -19,7 +19,6 @@ import { HttpError, json, readJsonObject } from "./http";
 import { redactActivity, sendFrame, type Socket, type SocketData } from "./hub";
 
 const BACKLOG_LIMIT = 100;
-const SETTING_VALUES = ["wake", "quiet"] as const;
 
 /** A valid `status` frame body, trimmed to display sizes; undefined otherwise. */
 function parseStatus(raw: unknown): AgentStatus | undefined {
@@ -402,67 +401,54 @@ export async function handleAgentTokens(ctx: BusContext, sockets: AgentSockets, 
   return json({ token: ctx.tokens.list().find((t) => t.id === tokenId(hash)) });
 }
 
-/** POST /api/settings {from, key, value}: an agent's own settings. */
+/** POST /api/settings {from, key, value}: a person's own settings. */
 export async function postSetting(ctx: BusContext, req: Request): Promise<{ participant: Participant }> {
   const body = await readJsonObject(req);
   const participant = typeof body.from === "string" ? ctx.db.getParticipant(body.from.trim().toLowerCase()) : null;
   if (!participant) throw new HttpError(400, "from must be a participant id; settings are per participant");
   ctx.checkWriter(req, participant);
-  if (participant.kind === "human") {
-    // People's settings: voice transcription and whether the Inbox decision-model add-on concerns them.
-    let settings: AgentSettings;
-    let needsChanged = false;
-    if (body.key === "englishSpeech" && (body.value === "whisper" || body.value === "liquid")) {
-      settings = { ...participant.settings, englishSpeech: body.value };
-    } else if (body.key === "voiceLanguage" && (body.value === "en" || body.value === "tr" || body.value === "auto" || body.value === "default")) {
-      const { voiceLanguage: _, ...rest } = participant.settings;
-      settings = body.value === "default" ? rest : { ...rest, voiceLanguage: body.value };
-    } else if (body.key === "needsInbox" && typeof body.value === "boolean") {
-      settings = { ...participant.settings, needsInbox: body.value };
-      needsChanged = true;
-    } else if (body.key === "needsTraining" && typeof body.value === "boolean") {
-      // Whether this person's ✓ / ✕ are saved for fine-tuning, apart from using the models (Ümit #20950).
-      const { needsTraining: _, ...rest } = participant.settings;
-      settings = body.value ? { ...rest, needsTraining: true } : rest;
-      needsChanged = true;
-    } else if (
-      body.key === "needsModels" &&
-      Array.isArray(body.value) &&
-      body.value.length >= 1 &&
-      body.value.length <= 8 &&
-      body.value.every((m): m is string => typeof m === "string" && /^[a-z0-9-]{1,32}$/.test(m))
-    ) {
-      // Which decision models judge this person's Inbox (Ümit #20878); applies to messages judged from now on.
-      settings = { ...participant.settings, needsModels: [...new Set(body.value as string[])] };
-    } else if (body.key === "threads" && typeof body.value === "boolean") {
-      // Threads on or off for this person in every browser (Ümit #28999).
-      settings = { ...participant.settings, threads: body.value };
-    } else if (body.key === "bugForm" && isJsonObject(body.value)) {
-      // What the Bugs form filed in and assigned to last (Can #31580), and per place how the last bug there was set up
-      // (Can #33012); db.ts's parseBugForm keeps what is well formed.
-      const bugForm = parseBugForm(body.value);
-      settings = { ...participant.settings, ...(bugForm ? { bugForm } : {}) };
-    } else {
-      throw new HttpError(400, "People settings: englishSpeech, voiceLanguage, boolean needsInbox, needsTraining or threads, needsModels (a list of model names), or bugForm");
-    }
-    ctx.db.setSettings(participant.id, settings);
-    ctx.hub.broadcastParticipants();
-    if (needsChanged) ctx.hub.needsChanged(participant.id);
-    return { participant: redactActivity([ctx.hub.toParticipant({ ...participant, settings })])[0]! };
+  // Agents have none: their only one, `all` (whether another agent's @all starts a turn), is retired, as an agent's
+  // message always has a wake list, which decides (i11; Codex #35131).
+  if (participant.kind !== "human") throw new HttpError(400, "Agents have no settings: a message wakes the agents its wake list names. Nothing was changed.");
+  // People's settings: voice transcription and whether the Inbox decision-model add-on concerns them.
+  let settings: AgentSettings;
+  let needsChanged = false;
+  if (body.key === "englishSpeech" && (body.value === "whisper" || body.value === "liquid")) {
+    settings = { ...participant.settings, englishSpeech: body.value };
+  } else if (body.key === "voiceLanguage" && (body.value === "en" || body.value === "tr" || body.value === "auto" || body.value === "default")) {
+    const { voiceLanguage: _, ...rest } = participant.settings;
+    settings = body.value === "default" ? rest : { ...rest, voiceLanguage: body.value };
+  } else if (body.key === "needsInbox" && typeof body.value === "boolean") {
+    settings = { ...participant.settings, needsInbox: body.value };
+    needsChanged = true;
+  } else if (body.key === "needsTraining" && typeof body.value === "boolean") {
+    // Whether this person's ✓ / ✕ are saved for fine-tuning, apart from using the models (Ümit #20950).
+    const { needsTraining: _, ...rest } = participant.settings;
+    settings = body.value ? { ...rest, needsTraining: true } : rest;
+    needsChanged = true;
+  } else if (
+    body.key === "needsModels" &&
+    Array.isArray(body.value) &&
+    body.value.length >= 1 &&
+    body.value.length <= 8 &&
+    body.value.every((m): m is string => typeof m === "string" && /^[a-z0-9-]{1,32}$/.test(m))
+  ) {
+    // Which decision models judge this person's Inbox (Ümit #20878); applies to messages judged from now on.
+    settings = { ...participant.settings, needsModels: [...new Set(body.value as string[])] };
+  } else if (body.key === "threads" && typeof body.value === "boolean") {
+    // Threads on or off for this person in every browser (Ümit #28999).
+    settings = { ...participant.settings, threads: body.value };
+  } else if (body.key === "bugForm" && isJsonObject(body.value)) {
+    // What the Bugs form filed in and assigned to last (Can #31580), and per place how the last bug there was set up
+    // (Can #33012); db.ts's parseBugForm keeps what is well formed.
+    const bugForm = parseBugForm(body.value);
+    settings = { ...participant.settings, ...(bugForm ? { bugForm } : {}) };
+  } else {
+    throw new HttpError(400, "People settings: englishSpeech, voiceLanguage, boolean needsInbox, needsTraining or threads, needsModels (a list of model names), or bugForm");
   }
-  if (body.key !== "all") {
-    throw new HttpError(400, `Unknown setting "${String(body.key)}". Valid keys: all`);
-  }
-  const value = body.value === "wake" || body.value === "quiet" ? body.value : null;
-  if (value === null) {
-    throw new HttpError(
-      400,
-      `Invalid value ${JSON.stringify(body.value)} for "all". Valid values: ${SETTING_VALUES.join(", ")}`
-    );
-  }
-  const settings: AgentSettings = { ...participant.settings, all: value };
   ctx.db.setSettings(participant.id, settings);
   ctx.hub.broadcastParticipants();
+  if (needsChanged) ctx.hub.needsChanged(participant.id);
   return { participant: redactActivity([ctx.hub.toParticipant({ ...participant, settings })])[0]! };
 }
 

@@ -1,4 +1,4 @@
-import type { AgentSettings, Conversation, DeliveryWhere, ForwardedMessage, ParticipantKind, Quote, Receipt } from "./types";
+import type { Conversation, DeliveryWhere, ForwardedMessage, ParticipantKind, Quote, Receipt } from "./types";
 
 /** `project` on ids: "@{@@compactor,logic,turkce}", the group DM of those ids under root project compactor. */
 export type ParsedAddress =
@@ -154,19 +154,19 @@ export function mentions(text: string, id: string): boolean {
 }
 
 /**
- * Whether a message starts a turn for agent `recipientId` (false = quiet delivery, read at its next turn).
- * `@all` from an agent follows the agent's `all` setting; in a group DM or project the recipient's notification
- * setting there decides (`mentions`: only when the text @mentions it); a DM always wakes.
+ * Whether a message starts a turn for agent `recipientId` (false = quiet delivery, read at its next turn). Its wake
+ * list decides. A message stored before wake lists: `@all` from an agent is quiet (agents' `all` setting, which could
+ * make it wake, is retired: Codex #35131); in a group DM or project the recipient's notification setting there decides
+ * (`mentions`: only when the text @mentions it); a DM always wakes.
  */
 export function shouldWake(
   conversation: Pick<Conversation, "kind" | "notify">,
   message: { fromKind: ParticipantKind; text: string; wake?: readonly string[] },
-  recipientId: string,
-  recipientSettings: AgentSettings
+  recipientId: string
 ): boolean {
   // A wake list decides (Can, 15 Nov); a member who muted the conversation is never woken.
   if (message.wake) return message.wake.includes(recipientId) && conversation.notify?.[recipientId] !== "none";
-  if (conversation.kind === "all") return !(message.fromKind === "agent" && recipientSettings.all === "quiet");
+  if (conversation.kind === "all") return message.fromKind !== "agent";
   const level = conversation.notify?.[recipientId] ?? "all";
   return level === "all" || (level === "mentions" && mentions(message.text, recipientId));
 }

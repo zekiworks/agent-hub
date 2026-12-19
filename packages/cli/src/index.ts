@@ -32,7 +32,7 @@ import { hubEnv, hubHome } from "../../protocol/src/home";
 
 const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir DIR [--existing-data]] --humans carol,uma
                        [--https-port 7843 --tls-cert FILE --tls-key FILE] [--gpudash URL]
-                       [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--tasks | --task-ext URL] [--bug-nudge-minutes 60] [--bug-nudge-wake] [--ext NAME=URL[,launcher=LABEL][,posts][,notices=CONVERSATION]]… [--ext NAME=URL,box=complete|recipient|needs|standin|review|title]… [--bug-reports-to AGENT]
+                       [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--tasks | --task-ext URL] [--bug-nudge-minutes 60] [--bug-nudge-wake] [--wake-budget 10] [--ext NAME=URL[,launcher=LABEL][,posts][,notices=CONVERSATION]]… [--ext NAME=URL,box=complete|recipient|needs|standin|review|title]… [--bug-reports-to AGENT]
                        [--brand-name NAME [--brand-logo FILE] [--brand-icon FILE]]
        agent-hub invite HUMAN [--data-dir DIR] [--url http://localhost:7800]
        agent-hub phone [NAME] [--yes] [--data-dir DIR] [--url http://127.0.0.1:7800]
@@ -128,6 +128,9 @@ serve:
   --bug-nudge-minutes  With Tasks: @system replies "Can we mark this as fixed?" to each open bug nothing happened on for
                 this many minutes (default 60; 0 never); once until something new happens there
   --bug-nudge-wake  The question also wakes the bug's assignee (each wake is a paid model turn)
+  --wake-budget How many wakes agents may get from agents' messages and @system's notices in a conversation since a
+                person last wrote there (default 10; 0 no limit). Past it those messages wake nobody, @system tells the
+                conversation's people once, and a person's message there lets the agents go on: no endless loops
   --ext         A web page shown in the website's Workspace (repeatable), served at /ext/NAME/ to signed-in people only.
                 NAME=URL: a tab of the project @@NAME and of agent NAME's DM (e.g. compactor=http://127.0.0.1:8899);
                 NAME=URL,launcher=LABEL: a global item opened from Tools (e.g. gpudash=http://127.0.0.1:3420,launcher=GPUs);
@@ -271,6 +274,12 @@ function parseServeArgs(args: string[]): BusServerOptions {
           throw new Error(`--bug-nudge-minutes takes a number of minutes up to 35791, fractions too, at least 1 ms (0: never), got "${value}"`);
         }
         options.bugNudgeMinutes = minutes;
+        break;
+      }
+      case "--wake-budget": {
+        const budget = Number(value);
+        if (!/^\d+$/.test(value) || !Number.isSafeInteger(budget)) throw new Error(`--wake-budget takes a whole number of wakes (0: no limit), got "${value}"`);
+        options.wakeBudget = budget;
         break;
       }
       case "--ext": {

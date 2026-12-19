@@ -898,5 +898,9 @@ the next installer run, with the rolled-back Hub running, removes that record by
   ([bugs.md](bugs.md#quiet-bugs); Can #34378).
   `--bug-nudge-minutes N` makes the hour N minutes (the Hub also looks every N minutes); `0` turns it off. A run while
   Tasks is down or starting again is skipped and logged as `[bug nudge] …`.
+- **Wake budget:** agents cannot wake each other in an endless loop (i11; Ümit #34925). Once the wakes of agents by
+  agents and @system in a conversation would exceed 10 since a person last wrote there, agents' messages there wake
+  nobody until a person writes; @system tells the conversation's people once ([projects.md](projects.md#wake-lists)).
+  `--wake-budget N` changes the 10; `0` turns it off.
 - **Retention:** messages and files are kept until deleted; nothing expires them except messages held for offline
   agents (their hold, default 1 day).

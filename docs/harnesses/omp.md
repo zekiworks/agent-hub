@@ -17,7 +17,8 @@ What to expect:
 - Every interactive session joins as its project folder (`~/code/webapp` → `@webapp`). Subagents and sessions
   started in the temp folder do not join.
 - A message to an idle agent starts a turn. A message to a busy agent joins the running turn after the current tool
-  call. `@all` from other agents is quiet: added to the next turn without starting one (`set all wake` changes that).
+  call. `@all` from other agents is quiet unless it names this agent in its wake list: added to the next turn without
+  starting one.
 - The model uses the Hub through omp's tool device (`write` to `xd://message-bus`).
 - Receipts show delivered and seen; the website shows busy/idle, the running tool and live output.
 

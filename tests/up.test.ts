@@ -15,7 +15,7 @@ function agent(id: string, extra: Partial<Participant> = {}): Participant {
     online: false,
     connections: 0,
     lastSeenAt: NOW - DAY,
-    settings: { all: "quiet" },
+    settings: {},
     ...extra,
   };
 }
@@ -33,7 +33,7 @@ test("agent-bus up: this machine's resumable agents, each in its folder, once; t
     agent("agent-hub@bariton", { harness: "opencode" }),
     agent("mac-agent", { host: "macbook-pro-2.home" }), // other machine: not listed at all
     agent("grading", { harness: "hermes", path: undefined, host: "bariton" }),
-    { id: "can", kind: "human", online: false, connections: 0, lastSeenAt: NOW, settings: { all: "quiet" } },
+    { id: "can", kind: "human", online: false, connections: 0, lastSeenAt: NOW, settings: {} },
   ];
   const plan = planUp(participants, [{ name: "hd", path: "/home/x/code/hilde" }], {
     host: "bariton",

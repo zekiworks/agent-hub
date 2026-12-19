@@ -543,7 +543,7 @@ export function parseBugForm(value: unknown): AgentSettings["bugForm"] | undefin
 function parseSettings(json: string): AgentSettings {
   const parsed: unknown = JSON.parse(json);
   if (!isJsonObject(parsed)) return { ...DEFAULT_AGENT_SETTINGS };
-  const all = parsed.all === "wake" || parsed.all === "quiet" ? parsed.all : DEFAULT_AGENT_SETTINGS.all;
+  // An agent's `all` stored before Codex #35131 is left out: that setting is retired (types.ts, AgentSettings).
   const displayName = typeof parsed.displayName === "string" && parsed.displayName.trim() && parsed.displayName.trim().length <= 40 ? parsed.displayName.trim() : undefined;
   const englishSpeech = parsed.englishSpeech === "whisper" || parsed.englishSpeech === "liquid" ? parsed.englishSpeech : undefined;
   const voiceLanguage = parsed.voiceLanguage === "en" || parsed.voiceLanguage === "tr" || parsed.voiceLanguage === "auto" ? parsed.voiceLanguage : undefined;
@@ -554,7 +554,6 @@ function parseSettings(json: string): AgentSettings {
   // Kept since #31580 but dropped here on every read, so the form forgot it as soon as the page reloaded (Can #33012).
   const bugForm = parseBugForm(parsed.bugForm);
   return {
-    all,
     ...(displayName ? { displayName } : {}),
     ...(englishSpeech ? { englishSpeech } : {}),
     ...(voiceLanguage ? { voiceLanguage } : {}),
@@ -848,6 +847,12 @@ export class BusDatabase {
       CREATE TABLE IF NOT EXISTS read_marks (participant_id TEXT NOT NULL, conversation_id TEXT NOT NULL, thread INTEGER NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY (participant_id, conversation_id, thread));
       -- The database's id (Codex #34654), made once: see instanceId.
       CREATE TABLE IF NOT EXISTS hub_instance (id TEXT NOT NULL);
+      -- The wake budget (i11; Ümit #34925): per conversation, the wakes agents got from agents' messages and @system's
+      -- notices since a person last wrote there, and whether they are paused now; a person's message drops the row.
+      CREATE TABLE IF NOT EXISTS wake_budgets (conversation_id TEXT PRIMARY KEY, used INTEGER NOT NULL, paused INTEGER NOT NULL DEFAULT 0);
+      -- Who handed each message on (op=handoff, Can #17876): at most twice, never back to one of them (i11).
+      CREATE TABLE IF NOT EXISTS message_handoffs (seq INTEGER NOT NULL, by_id TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS message_handoffs_seq ON message_handoffs(seq);
     `);
     // Relayed requests kept by the first prototype had neither column (Codex #33758).
     const permissionColumns = this.db.query<{ name: string }, []>("PRAGMA table_info(permission_requests)").all();
@@ -1192,20 +1197,17 @@ export class BusDatabase {
 
   /**
    * Messages written since `since`, and their deliveries split into woke/quiet by the wake rule (`shouldWake`): a
-   * message with a wake list woke those listed; before wake lists only @all from an agent was quiet, for recipients
-   * whose `all` setting is quiet (the default, also for forgotten agents).
+   * message with a wake list woke those listed; before wake lists only @all from an agent was quiet.
    */
   stats(since: number, days: number): StatsResponse {
     const deliveries = `
       SELECT r.recipient, m.from_id, m.created_at,
         CASE WHEN m.wake_json IS NOT NULL
           THEN EXISTS (SELECT 1 FROM json_each(m.wake_json) w WHERE w.value = r.recipient)
-          ELSE NOT (c.kind = 'all' AND m.from_kind = 'agent'
-                    AND COALESCE(json_extract(p.settings_json, '$.all'), 'quiet') = 'quiet') END AS woke
+          ELSE NOT (c.kind = 'all' AND m.from_kind = 'agent') END AS woke
       FROM receipts r
       JOIN messages m ON m.seq = r.seq
       JOIN conversations c ON c.id = m.conversation_id
-      LEFT JOIN participants p ON p.id = r.recipient
       WHERE r.delivered_at IS NOT NULL AND m.created_at >= ?1`;
     const byId = new Map<string, StatsResponse["participants"][number]>();
     const row = (id: string, kind: string) => {
@@ -1804,6 +1806,45 @@ export class BusDatabase {
   /** Replaces message `seq`'s wake list (a handoff, Can #17876). */
   setMessageWake(seq: number, wake: readonly string[]): void {
     this.db.query("UPDATE messages SET wake_json = ?2 WHERE seq = ?1").run(seq, JSON.stringify(wake));
+  }
+
+  /** Who handed message `seq` on so far, oldest first (op=handoff; i11). */
+  handoffsOf(seq: number): string[] {
+    return this.db
+      .query<{ by_id: string }, [number]>("SELECT by_id FROM message_handoffs WHERE seq = ?1 ORDER BY rowid")
+      .all(seq)
+      .map((row) => row.by_id);
+  }
+
+  /** `by` handed message `seq` on (op=handoff). */
+  addHandoff(seq: number, by: string, at: number): void {
+    this.db.query("INSERT INTO message_handoffs (seq, by_id, at) VALUES (?1, ?2, ?3)").run(seq, by, at);
+  }
+
+  /**
+   * Spends `count` wakes of conversation `conversationId`'s budget of `budget` (i11; wake-budget.ts): "granted" while
+   * they fit, else "paused" the first time (the stretch pauses with it), "refused" after, until a person writes there.
+   */
+  spendWakes(conversationId: string, count: number, budget: number): "granted" | "paused" | "refused" {
+    return this.db.transaction((): "granted" | "paused" | "refused" => {
+      const row = this.db
+        .query<{ used: number; paused: number }, [string]>("SELECT used, paused FROM wake_budgets WHERE conversation_id = ?1")
+        .get(conversationId);
+      if (row?.paused) return "refused";
+      const used = row?.used ?? 0;
+      const fits = used + count <= budget;
+      this.db
+        .query(
+          "INSERT INTO wake_budgets (conversation_id, used, paused) VALUES (?1, ?2, ?3) ON CONFLICT (conversation_id) DO UPDATE SET used = excluded.used, paused = excluded.paused"
+        )
+        .run(conversationId, fits ? used + count : used, fits ? 0 : 1);
+      return fits ? "granted" : "paused";
+    })();
+  }
+
+  /** A person wrote in `conversationId`: its agents' wakes are counted from nothing again (i11). */
+  resetWakes(conversationId: string): void {
+    this.db.query("DELETE FROM wake_budgets WHERE conversation_id = ?1").run(conversationId);
   }
 
   /** `participantId`'s own bookmarks, newest first (Can #11065). */
@@ -2861,12 +2902,13 @@ export class BusDatabase {
 
   /**
    * Who wrote the latest message of `conversationId` not written by `notFrom` (a person's message answers it); the Hub's
-   * review>, stand-in>, remind> and published> notices do not count (messages.ts UNANSWERED_NOTICES; Can #20889).
+   * review>, stand-in>, remind>, published> and wakes> notices do not count (messages.ts UNANSWERED_NOTICES; Can #20889;
+   * i11: "write here to let them continue" answers the agent before the wakes> notice).
    */
   lastAuthorBesides(conversationId: string, notFrom: string): string | undefined {
     return this.db
       .query<{ author: string }, [string, string]>(
-        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND COALESCE(system_source, '') NOT IN ('review', 'standin', 'remind', 'published') ORDER BY seq DESC LIMIT 1"
+        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND COALESCE(system_source, '') NOT IN ('review', 'standin', 'remind', 'published', 'wakes') ORDER BY seq DESC LIMIT 1"
       )
       .get(conversationId, notFrom)?.author;
   }
@@ -2875,7 +2917,7 @@ export class BusDatabase {
   lastAgentAuthorBesides(conversationId: string, notFrom: string): string | undefined {
     return this.db
       .query<{ author: string }, [string, string]>(
-        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND from_kind = 'agent' AND COALESCE(system_source, '') NOT IN ('review', 'standin', 'remind', 'published') ORDER BY seq DESC LIMIT 1"
+        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND from_kind = 'agent' AND COALESCE(system_source, '') NOT IN ('review', 'standin', 'remind', 'published', 'wakes') ORDER BY seq DESC LIMIT 1"
       )
       .get(conversationId, notFrom)?.author;
   }
