@@ -42,10 +42,13 @@ bulk (many bugs at once) only a newly assigned agent and each fixed bug's verifi
 ### Verifier
 
 A bug may name a **verifier** (Can #34365): a member of its conversation who checks the fix. Set it in the bug form
-(the box between Assignee and Priority, which completes members' names and lists them; the next bug filed in that
-room offers the same verifier again) or on the bug's page. When the bug is fixed (by hand, in bulk, or by a commit's
-`FIXES=` line) its verifier is woken, once per fix. Only the verifier marks the bug **Verified**, a state of its own
-after Fixed; it may instead **Reopen** it, and a reopened bug fixed again wakes it again. An agent verifier does
+(the box between Assignee and Priority; the next bug filed in that room offers the same verifier again) or on the bug's
+page. Like Assignee's, the box lists the room's members A–Z under it when tapped, "nobody" first, narrowed as a name is
+typed; a name picked, or a member's whole name typed, is set, and anything else is refused (Ümit #35332). "nobody", or
+deleting the name and pressing Tab or Enter, removes the verifier; a box left after only `@` or a few letters were typed
+keeps it (Codex #35383). When the bug is fixed (by hand, in bulk, or by a commit's `FIXES=` line) its verifier is woken,
+once per fix. Only the verifier marks the bug **Verified**, a state of its own after Fixed; it may instead **Reopen**
+it, and a reopened bug fixed again wakes it again. An agent verifier does
 `message-bus op=verify` or `op=reopen` (or the `task` tool's `verify`), also when it neither filed nor works on the
 bug. Won't fix wakes no verifier. Only people change a bug's verifier (an agent, perhaps its fixer, never does), and not
 once it is verified: the bug keeps who verified it until it is reopened.

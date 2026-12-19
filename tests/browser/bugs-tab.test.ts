@@ -417,9 +417,9 @@ browserTest("the bug form: @ list of members, priorities that say what they mean
     const form = page.locator(".bug-form");
     // Members to pick by @name (Ümit #32186), and priorities with their meaning (Ümit #32189).
     const assignee = page.getByLabel("Assignee", { exact: true });
-    // Typed (completed from the members) or picked from its drop-down (Can #34365).
-    const listed = page.locator(`datalist#${await assignee.getAttribute("list")} option`);
-    expect(await listed.evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value))).toEqual(["alpha", "carol"]);
+    // Typed (completed from the members) or picked from its drop-down (Can #34365, Ümit #35332).
+    await assignee.click();
+    expect(await page.locator("[role=listbox]:visible [role=option]").allTextContents()).toEqual(["nobody", "alpha", "carol"]);
     await assignee.fill("carol");
     await assignee.press("Tab");
     expect(await page.getByLabel("Priority", { exact: true }).locator("option").allTextContents()).toEqual(["P0 · Urgent", "P1 · High", "P2 · Normal", "P3 · Low"]);

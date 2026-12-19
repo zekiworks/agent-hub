@@ -8412,10 +8412,31 @@ mark.msg-highlight {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   gap: 12px;
 }
+/* The member list drops down under its box, over what follows, as Add member's does (Ümit #35332). Inside a window it
+   lies within what the window scrolls, so nothing cuts it off; at least the box's width, wider for a long name. */
 .bug-member-field {
+  position: relative;
   display: grid;
   gap: 2px;
   min-width: 0;
+}
+.bug-member-field .bug-member-choices {
+  right: auto;
+  min-width: 100%;
+  width: max-content;
+  max-width: min(20em, calc(100vw - 32px));
+  max-height: min(16em, 40vh);
+  margin: 2px 0 0;
+  font-size: 15px;
+}
+.bug-member-choices .forward-label {
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bug-member-choices .bug-member-nobody {
+  color: var(--muted);
+  font-style: italic;
 }
 .bug-member-note:empty {
   display: none;
