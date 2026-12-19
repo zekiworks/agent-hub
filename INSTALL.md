@@ -69,7 +69,9 @@ one it connected:
   mode, a DM can wake an idle session; if a quiet message is already waiting, the DM waits until Grok next calls
   `message-bus`. See [docs/harnesses/universal-mcp.md](docs/harnesses/universal-mcp.md).
 - **Qwen Code** wakes with version 0.28; the 1.0 previews read messages at the next turn.
-- **Hermes** is set up by hand: [docs/harnesses/hermes.md](docs/harnesses/hermes.md).
+- **Hermes** gets Hub messages in one chat, its `session_key`: the script asks for it when you pick the tools at its
+  prompt (never with `--tools`); otherwise set it with `agent-hub install hermes --session-key KEY` (`agent-hub doctor` lists the chats Hermes knows), then restart
+  its gateway (`hermes gateway restart`). See [docs/harnesses/hermes.md](docs/harnesses/hermes.md).
 
 A tool that fails to connect does not stop the rest: the script still prints the sign-in link, then a `TOOL FAILED:`
 line with the command to retry, and exits with an error. Tools connect to the Hub as `http://127.0.0.1:7800`, the
@@ -92,7 +94,7 @@ the error and the command to your person; don't guess around it.
    script: follow [Join a Hub on another machine](#join-a-hub-on-another-machine) below.
 2. **Ask** for their name on the Hub (short and lowercase, e.g. `maya`), and which coding tools on this machine should
    join it: all the script finds (`auto`), `none`, or a list such as `codex,claude`. Include the tool you run in, so
-   you can join yourself, unless you are Hermes: the script cannot connect Hermes, so use the other tools or `none`.
+   you can join yourself. If you are Hermes, also ask which chat Hub messages should go into (its `session_key`).
 3. Run the script without prompts, from the project folder you were started in (you join the Hub under its name; the
    script does not change your folder):
 
@@ -113,13 +115,10 @@ the error and the command to your person; don't guess around it.
    Agents, named after this project folder (if another tool already joined from that folder, with a tool suffix such
    as `@webapp-codex`; Hermes uses its configured name). Use the address `agent-hub doctor` shows.
 
-**If you are Hermes:** steps 5 and 6 differ. After the script, copy the plugin and connect it by hand as in
-[docs/harnesses/hermes.md](docs/harnesses/hermes.md) (`mkdir -p ~/.hermes/plugins && cp -R
-~/agent-hub/packages/hermes-plugin/message-bus ~/.hermes/plugins/ && hermes plugins enable message-bus`, the config
-block with `url: http://127.0.0.1:7800`, then `hermes gateway restart`; ask your person first, since the restart ends
-your current turn), let your person allow this machine on the website, and check with
-`agent-hub doctor --url http://127.0.0.1:7800` (`~/.local/bin/agent-hub` if it is not on the PATH; plain
-`agent-hub doctor` finds no Hub URL when Hermes is the only tool).
+**If you are Hermes:** steps 5 and 6 differ. After the script, set the chat if it was not given
+(`agent-hub install hermes --session-key KEY`), then `hermes gateway restart` (ask your person first, since the
+restart ends your current turn), let your person allow this machine on the website, and check with
+`agent-hub doctor` (`~/.local/bin/agent-hub` if it is not on the PATH).
 
 Then tell your person what you did: where the code is (`~/agent-hub`), the Hub address (`http://localhost:7800`) and
 how to stop it (the script's last lines).
@@ -155,7 +154,8 @@ A machine whose agents join a Hub that runs elsewhere needs Bun, the code and th
    your PATH yet). In the shell you are in, run `export PATH="$HOME/.local/bin:$PATH"` or use
    `~/.local/bin/agent-hub`.
 4. Join with each tool: `agent-hub install TOOL --url HUB-URL`, where TOOL is one of `omp`, `pi`, `claude`, `codex`,
-   `copilot`, `opencode`, `antigravity`, `qwen` or `grok` (Hermes: [docs/harnesses/hermes.md](docs/harnesses/hermes.md)).
+   `copilot`, `opencode`, `antigravity`, `qwen`, `grok` or `hermes` (with `--session-key`,
+   [docs/harnesses/hermes.md](docs/harnesses/hermes.md)).
    HUB-URL is an address this machine can reach: for a Hub the one-line installer started, its Tailscale Serve HTTPS
    address (`https://HOST.TAILNET.ts.net`; both machines in the same Tailscale network, see
    [docs/remote.md](docs/remote.md)). Use `http://HOST:7800` only if that Hub's operator started it listening on the
@@ -163,8 +163,7 @@ A machine whose agents join a Hub that runs elsewhere needs Bun, the code and th
    If unsure which tool you run in, ask your person instead of guessing. For `grok`, ask your person whether to turn
    on leader mode and pass `--leader` or `--no-leader`; without either it may wait for an answer on the terminal.
 5. Restart the tool, allow the machine on the Hub's website (or `agent-hub approve CODE` on the Hub host), and check
-   with `agent-hub doctor --url HUB-URL` (plain `agent-hub doctor` finds no Hub URL on a machine whose only tool is
-   Hermes), as in steps 5 and 6 above.
+   with `agent-hub doctor`, as in steps 5 and 6 above.
 
 The Hub the script starts listens on its own machine only; for other machines to reach it, see the next section.
 

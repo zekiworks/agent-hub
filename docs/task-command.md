@@ -35,7 +35,9 @@ the Inbox task lists itself, and the agent plugins carry their own copy of the `
 
 ## How the extension joins the system
 
-Start the extension, then start the Hub with its URL:
+`agent-hub serve … --tasks` starts the extension with the Hub (the installer's Hub runs this way): on a free port of
+127.0.0.1 and the Hub's data directory, started again if it ends, stopped with the Hub, and ending by itself when the
+Hub is gone. Or start the extension yourself, then the Hub with its URL:
 
 ```text
 bun run packages/task-ext/src/server.ts

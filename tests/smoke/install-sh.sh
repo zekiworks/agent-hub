@@ -10,7 +10,7 @@
 # systemd: systemd is PID 1 (a --privileged container) and maya's user manager runs, so the Hub is a user unit.
 # Checks, in order: without --name and a terminal it stops before changing anything; the first run installs Bun,
 # builds, starts the Hub and prints a sign-in link the Hub accepts for maya; the second run (over SSH) reuses all of it;
-# another name stops without a link; with a terminal it asks the name, about the tools found and about Live (once);
+# another name is added to the running Hub (no restart) and gets a link; the Hub runs its Tasks service; with a terminal it asks the name, about the tools found and about Live (once);
 # the coding-agent form connects a tool and `agent-hub doctor` reaches the Hub; a tool that fails to connect gives a retry line and exit 1; a
 # stopped Hub is started again; v1.0.1 over the running Hub backs up before the code changes; v1.0.2 over a stopped Hub,
 # without AGENT_HUB_DIR, backs up and upgrades the checkout the Hub runs from; a conflicting AGENT_HUB_DIR is refused;
@@ -260,6 +260,9 @@ run_log() { # run_log LOG SHELL-COMMAND: runs it as maya, keeps the output, show
 }
 install_run() { run_log "$1" "sh -s -- $2 </srv/install.sh"; } # install.sh piped into sh, as curl would
 healthy() { as_maya 'curl -fsS http://127.0.0.1:7800/api/health' | grep -q '"ok":true'; }
+# The Hub runs its Tasks service (serve --tasks): a task-ext process whose parent is a Hub process.
+tasks_run() { as_maya 'for p in $(pgrep -f "[b]in.ts serve"); do pgrep -P "$p" -f "task-ext/src/server.ts" >/dev/null && exit 0; done; exit 1'; }
+hub_pids() { as_maya 'pgrep -f "[b]in.ts serve" | sort | tr "\n" " "'; }
 version_is() { docker exec "$NAME" curl -fsS http://127.0.0.1:7800/api/health | grep -q "\"version\":\"$1\""; }
 # The sign-in link in LOG is one the running Hub accepts for PERSON (register/options checks it without using it).
 link_works() {
@@ -364,6 +367,8 @@ check "told to put ~/.local/bin on PATH" has first 'export PATH="$HOME/.local/bi
 check "without a terminal or --live, gave no Live and printed how to" sh -c "grep -q \"^ *Live of this machine's agents is not given to maya. To give it: .*agent-hub live maya --grant-machine\" '$TMP/first.log'"
 check "and maya watches no agent's Live" as_maya '~/.local/bin/agent-hub live maya | grep -qx "maya watches no agent'"'"'s Live by grant."'
 check "uninstall steps keep the checkout and data for the person to delete" lacks first "rm -rf '$CHECKOUT'"
+check "the Hub runs its Tasks service (serve --tasks)" tasks_run
+check "and the state says so" as_maya '[ "$(cat ~/.local/state/agent-hub/tasks)" = yes ]'
 if [ "$MODE" = systemd ]; then
   check "runs as the user unit" as_maya 'systemctl --user is-active --quiet agent-hub.service'
 else
@@ -425,12 +430,16 @@ else
   check "no KEEP RUNNING line (not a systemd user service, or lingering is on)" lacks second "KEEP RUNNING:"
 fi
 
-echo "== another name: --name leo"
+echo "== another name: --name leo is added to the running Hub (no restart), and gets a link it accepts"
+pids_before=$(hub_pids)
 rc=0; install_run leo "--name leo" || rc=$?
-check "exits 1" [ "$rc" -eq 1 ]
-check "prints no sign-in link" lacks leo "SIGN-IN LINK"
-check "says who the Hub signs in and how to add leo" has leo "signs in only: maya"
-check "Hub still answers" healthy
+check "exits 0" [ "$rc" -eq 0 ]
+check "says it adds leo to the running Hub" has leo "Adding leo to this machine's Hub (it keeps running)"
+check "the sign-in link is one the Hub accepts for leo" link_works leo leo
+check "the same Hub process runs (not restarted)" [ "$(hub_pids)" = "$pids_before" ]
+check "the saved people are unchanged (maya)" as_maya '[ "$(cat ~/.local/state/agent-hub/humans)" = maya ]'
+rc=0; install_run leo-again "--name leo --tools none" || rc=$?
+check "again: exits 0, leo already a person" sh -c "[ \"\$1\" -eq 0 ] && grep -q 'leo is a person on this Hub already' '$TMP/leo-again.log'" _ "$rc"
 
 echo "== with a terminal, as curl | sh in a terminal: asks the name, whether to connect qwen and whether to watch Live (answers: Maya, n, y)"
 as_maya 'mkdir -p ~/bin && printf "#!/bin/sh\necho qwen 0.28.0\n" > ~/bin/qwen && chmod +x ~/bin/qwen'
@@ -480,6 +489,21 @@ check "OVER SSH on port 22 has no -p" grep -q '^OVER SSH: .*ssh -L 7800:127.0.0.
 check "exits 1" [ "$rc" -eq 1 ]
 check "printed TOOL FAILED with the retry command" grep -q '^TOOL FAILED: claude .*Retry: .*install claude --url http://127.0.0.1:7800' "$TMP/failing.log"
 check "still printed a sign-in link the Hub accepts" link_works failing maya
+
+echo "== --tools hermes, with a Hermes on PATH (a stand-in that records its commands): the plugin set up, the chat still to choose"
+as_maya 'mkdir -p ~/bin3 && rm -f /tmp/hermes.calls && cat >~/bin3/hermes <<"EOS"
+#!/bin/sh
+echo "$*" >>/tmp/hermes.calls
+EOS
+chmod +x ~/bin3/hermes'
+rc=0; run_log hermes 'PATH=$HOME/bin3:$PATH sh -s -- --name maya --tools hermes </srv/install.sh' || rc=$?
+check "exits 0" [ "$rc" -eq 0 ]
+check "connected hermes through 127.0.0.1" has hermes "Connecting hermes: agent-hub install hermes --url http://127.0.0.1:7800"
+check "the plugin is in ~/.hermes/plugins/message-bus" as_maya '[ -f ~/.hermes/plugins/message-bus/__init__.py ] && [ -f ~/.hermes/plugins/message-bus/live_view.py ]'
+check "enabled and given the Hub's URL with Hermes's own commands" as_maya 'grep -qx "plugins enable message-bus" /tmp/hermes.calls && grep -qx "config set plugins.entries.message-bus.settings.url http://127.0.0.1:7800" /tmp/hermes.calls'
+check "NEXT FOR hermes says to choose the chat" grep -q '^NEXT FOR hermes: Hermes joins only once it knows the chat Hub messages go into' "$TMP/hermes.log"
+check "and no longer says Hermes is set up by hand" lacks hermes "set up by hand"
+as_maya 'PATH=$HOME/bin3:$PATH ~/.local/bin/agent-hub uninstall hermes >/dev/null && rm -rf ~/bin3 /tmp/hermes.calls'
 
 echo "== the Hub stopped, then the installer again"
 stop_hub
@@ -582,6 +606,12 @@ for who in robo oldbot; do
 done
 check "robo: says it is an agent on this Hub" has humanagent-robo "\"robo\" is an agent on this Hub and cannot also be a person's name"
 check "oldbot: says it is the old name of agent robo" has humanagent-oldbot "\"oldbot\" is the old name of agent \"robo\" on this Hub and cannot also be a person's name"
+as_maya 'mv ~/humans.keep ~/.local/state/agent-hub/humans && cp ~/.local/state/agent-hub/humans ~/humans.keep'
+rc=0; install_run newagent "--name robo --tools none" || rc=$?
+check "--name robo (an agent) to add: exits 1" [ "$rc" -eq 1 ]
+check "--name robo: says to pick another --name" has newagent "\"robo\" is an agent on this Hub and cannot also be a person's name; run this again with another --name"
+check "--name robo: the Hub still answers (nothing was stopped)" healthy
+check "--name robo: took no backup" [ "$(as_maya 'ls -d ~/agent-bus-backup-* 2>/dev/null | wc -l')" = "$backups" ]
 echo "== the saved humans \"maya, Robo\" (read as the server reads them: robo) and \"maya,system\": both refused before any stop"
 for entry in ' Robo:robo-spaced' 'system:system-second'; do
   as_maya "printf '%s,%s\n' \"\$(cat ~/humans.keep)\" '${entry%%:*}' >~/.local/state/agent-hub/humans"
@@ -675,7 +705,7 @@ if [ "$MODE" = systemd ]; then
 fi
 rc=0; install_run pubset "--name maya --tools none --public-url $PUB/" || rc=$?
 check "exits 0" [ "$rc" -eq 0 ]
-check "says it rewrites the service and restarts the Hub" has pubset "Changing the Hub's public address to $PUB"
+check "says it rewrites the service and restarts the Hub" has pubset "Changing how the Hub starts (its public address changes to $PUB)"
 check "the Hub runs with --public-url $PUB (trailing slash dropped) and lists it" public_runs "$PUB"
 check "saved it" as_maya "[ \"\$(cat ~/.local/state/agent-hub/public-url)\" = '$PUB' ]"
 if [ "$MODE" = systemd ]; then
@@ -853,7 +883,9 @@ check "the original Hub still answers (v1.0.1)" version_is 2.0.0-smoke1
 check "took no backup" [ "$(as_maya 'ls -d ~/agent-bus-backup-* | wc -l')" = "$backups" ]
 
 echo "== an empty Tasks database in the data: the new backup lacks its tables, and the upgrade to v1.0.2 refused"
-as_maya 'mkdir -p ~/.agent-bus/task-ext && : >~/.agent-bus/task-ext/tasks.sqlite'
+# The Hub stopped first: its Tasks service (serve --tasks) has that database open while it runs.
+stop_hub
+as_maya 'mkdir -p ~/.agent-bus/task-ext && rm -f ~/.agent-bus/task-ext/tasks.sqlite-wal ~/.agent-bus/task-ext/tasks.sqlite-shm && : >~/.agent-bus/task-ext/tasks.sqlite'
 REF=v1.0.2
 rc=0; install_run emptytasks "--name maya --tools none" || rc=$?
 REF=v1.0.1
@@ -880,7 +912,9 @@ rc=0; install_run emptytasks-start "--name maya --tools none" || rc=$?
 check "this release's installer again starts the Hub" sh -c '[ "$1" -eq 0 ]' _ "$rc"
 
 echo "== a Tasks database in the data that is damaged: the new backup is checked, and the upgrade to v1.0.2 refused"
-as_maya 'mkdir -p ~/.agent-bus/task-ext && printf "this is not a database, but it is long enough to look like one at a glance....." >~/.agent-bus/task-ext/tasks.sqlite'
+stop_hub
+# Its -wal too, which the Tasks service leaves beside it: SQLite would read the newest pages from there.
+as_maya 'mkdir -p ~/.agent-bus/task-ext && rm -f ~/.agent-bus/task-ext/tasks.sqlite-wal ~/.agent-bus/task-ext/tasks.sqlite-shm && printf "this is not a database, but it is long enough to look like one at a glance....." >~/.agent-bus/task-ext/tasks.sqlite'
 REF=v1.0.2
 rc=0; install_run badtasks "--name maya --tools none" || rc=$?
 REF=v1.0.1
@@ -1222,7 +1256,7 @@ as_maya "d=\$(mktemp -d) && tar -C \"\$d\" -xf /tmp/hub.tar.keep && for f in '' 
 damaged emptydb
 as_maya "cp /tmp/hub.tar.keep '$first_tar'"
 # A healthy Hub database, but a damaged Tasks database in the archive.
-as_maya "d=\$(mktemp -d) && tar -C \"\$d\" -xf /tmp/hub.tar.keep && mkdir -p \"\$d/task-ext\" && printf 'not a database, not at all, though long enough..........' >\"\$d/task-ext/tasks.sqlite\" && if ! grep -qx task-ext '$first_dir/items.txt'; then echo task-ext >>'$first_dir/items.txt'; fi && tar -C \"\$d\" -cf '$first_tar' -T '$first_dir/items.txt'"
+as_maya "d=\$(mktemp -d) && tar -C \"\$d\" -xf /tmp/hub.tar.keep && mkdir -p \"\$d/task-ext\" && rm -f \"\$d/task-ext/tasks.sqlite-wal\" \"\$d/task-ext/tasks.sqlite-shm\" && printf 'not a database, not at all, though long enough..........' >\"\$d/task-ext/tasks.sqlite\" && if ! grep -qx task-ext '$first_dir/items.txt'; then echo task-ext >>'$first_dir/items.txt'; fi && tar -C \"\$d\" -cf '$first_tar' -T '$first_dir/items.txt'"
 damaged badtasksdb
 check "badtasksdb: names the damaged Tasks database" has badtasksdb "task-ext/tasks.sqlite is damaged"
 as_maya "cp /tmp/hub.tar.keep '$first_tar' && cp /tmp/items.txt.keep '$first_dir/items.txt'"
@@ -1332,7 +1366,7 @@ check "the upgrade exits 1 (no answer within a minute)" sh -c "[ \"\$1\" -eq 1 ]
 if [ "$MODE" = systemd ]; then
   as_maya 'systemctl --user reset-failed agent-hub.service 2>/dev/null; systemctl --user start agent-hub.service'
 else
-  as_maya 'cd "$CHECKOUT" && (setsid nohup "$HOME/.bun/bin/bun" run packages/cli/src/bin.ts serve --host 127.0.0.1 --port 7800 --humans maya --data-dir "$HOME/.agent-bus" --existing-data >>/tmp/late-hub.log 2>&1 </dev/null & echo $! >~/.local/state/agent-hub/hub.pid)'
+  as_maya 'cd "$CHECKOUT" && (setsid nohup "$HOME/.bun/bin/bun" run packages/cli/src/bin.ts serve --host 127.0.0.1 --port 7800 --humans maya --data-dir "$HOME/.agent-bus" --existing-data --tasks >>/tmp/late-hub.log 2>&1 </dev/null & echo $! >~/.local/state/agent-hub/hub.pid)'
 fi
 as_maya 'i=0; until curl -fsS http://127.0.0.1:7800/api/health 2>/dev/null | grep -q smoke8; do i=$((i+1)); [ $i -le 150 ] || exit 1; sleep 1; done' || true
 check "v1.0.8, started again, now answers" version_is 2.0.0-smoke8
@@ -1364,7 +1398,7 @@ check "its record of the upgrade is there" as_maya '[ -f ~/.local/state/agent-hu
 if [ "$MODE" = systemd ]; then
   as_maya 'systemctl --user reset-failed agent-hub.service 2>/dev/null; systemctl --user start agent-hub.service'
 else
-  as_maya 'cd "$CHECKOUT" && (setsid nohup "$HOME/.bun/bin/bun" run packages/cli/src/bin.ts serve --host 127.0.0.1 --port 7800 --humans maya --data-dir "$HOME/.agent-bus" --existing-data >>/tmp/upgint-hub.log 2>&1 </dev/null & echo $! >~/.local/state/agent-hub/hub.pid)'
+  as_maya 'cd "$CHECKOUT" && (setsid nohup "$HOME/.bun/bin/bun" run packages/cli/src/bin.ts serve --host 127.0.0.1 --port 7800 --humans maya --data-dir "$HOME/.agent-bus" --existing-data --tasks >>/tmp/upgint-hub.log 2>&1 </dev/null & echo $! >~/.local/state/agent-hub/hub.pid)'
 fi
 as_maya 'i=0; until "$HOME/.bun/bin/bun" /srv/smoke-db.ts show "$HOME/.agent-bus/message-bus.sqlite" 2>/dev/null | grep -q smoke_hang; do i=$((i+1)); [ $i -le 30 ] || exit 1; sleep 1; done' || true
 check "the new checkout (v1.0.6) ran on the data" sh -c "printf '%s\n' '$(db_show '"$HOME/.agent-bus/message-bus.sqlite"')' | grep -q smoke_hang"
@@ -1687,8 +1721,9 @@ check "the upgrade exits 0" [ "$rc" -eq 0 ]
 check "it upgraded that Hub" has v100up "Upgrading this machine's Hub to v1.0.0"
 check "its data folder is the same ~/.agent-bus, with what 1.0.0 wrote; no ~/.agent-hub" sh -c "docker exec -u maya '$NAME' sh -c '[ \"\$(cat ~/.local/state/agent-hub/data-dir)\" = /home/maya/.agent-bus ] && [ ! -e ~/.agent-hub ]' && docker exec -u maya '$NAME' /home/maya/.bun/bin/bun /srv/smoke-db.ts show /home/maya/.agent-bus/message-bus.sqlite | grep -q r100"
 check "the Hub runs on it" as_maya 'tr "\0" "\n" <"/proc/$(pgrep -f "[b]in.ts serve" | head -n 1)/cmdline" | grep -qx /home/maya/.agent-bus'
+check "it now runs its Tasks service too" tasks_run
 if [ "$MODE" = systemd ]; then
-  check "the same unit as 1.0.0 wrote" [ "$(as_maya 'cksum <~/.config/systemd/user/agent-hub.service')" = "$unit_sum" ]
+  check "1.0.0's unit was rewritten to start it" sh -c "[ \"\$(docker exec -u maya '$NAME' sh -c 'cksum <~/.config/systemd/user/agent-hub.service')\" != '$unit_sum' ] && docker exec -u maya '$NAME' grep -q '\"--existing-data\" \"--tasks\"' /home/maya/.config/systemd/user/agent-hub.service"
 fi
 check "the agent-hub command is added, agent-bus kept" as_maya '[ -x ~/.local/bin/agent-hub ] && [ -x ~/.local/bin/agent-bus ]'
 rc=0; run_log v100up-doctor '"$HOME/.local/bin/agent-hub" doctor --url http://127.0.0.1:7800' || rc=$?
@@ -1716,13 +1751,13 @@ check "the Hub still answers, on the same checkout" sh -c "docker exec '$NAME' c
 check "and the file is unchanged" as_maya '[ "$(cksum <~/.local/bin/agent-hub)" = "$(cat ~/foreign.sum)" ]'
 as_maya 'rm -f ~/foreign.sum && mv ~/agent-hub.keep ~/.local/bin/agent-hub'
 
-echo "== the released 1.0.0, an upgrade whose Hub does not start (v1.0.6), then the documented way back to 1.0.0"
+echo "== the released 1.0.0 (with a public address), an upgrade whose Hub does not start (v1.0.6, asked to add leo), then the documented way back to 1.0.0"
 wipe_all
 REF=release-1.0.0
-rc=0; run_log v100b 'sh -s -- --name maya --tools none </srv/install-1.0.0.sh' || rc=$?
+rc=0; run_log v100b 'sh -s -- --name maya --tools none --public-url https://pub.example </srv/install-1.0.0.sh' || rc=$?
 check "1.0.0's installer exits 0" [ "$rc" -eq 0 ]
 REF=v1.0.6
-rc=0; install_run v100bad "--name maya --tools none" || rc=$?
+rc=0; install_run v100bad "--name leo --tools none" || rc=$?
 check "the upgrade exits 1" [ "$rc" -eq 1 ]
 check "says the Hub did not answer" has v100bad "did not answer on http://127.0.0.1:7800/api/health within a minute"
 check "and wrote no agent-hub command (that step comes after the Hub)" as_maya '[ ! -e ~/.local/bin/agent-hub ] && [ -x ~/.local/bin/agent-bus ]'
@@ -1730,6 +1765,7 @@ check "nor said it would" lacks v100bad "Installing the agent-hub command"
 # As if an earlier, later release had left its agent-hub wrapper (a file Agent Hub wrote).
 as_maya 'cp ~/.local/bin/agent-bus ~/.local/bin/agent-hub'
 back_commit=$(sed -n 's/.*AGENT_HUB_REF=\([0-9a-f][0-9a-f]*\) sh -s -- --name maya.*/\1/p' "$TMP/v100bad.log" | head -n 1)
+check "the way back it gives names maya, whom 1.0.0 signs in (not leo)" sh -c "grep -q 'AGENT_HUB_REF=[0-9a-f]* sh -s -- --name maya --tools none' '$TMP/v100bad.log' && ! grep -q 'AGENT_HUB_REF=[0-9a-f]* sh -s -- --name leo' '$TMP/v100bad.log'"
 check "the way back it gives is 1.0.0" as_maya "[ -n '$back_commit' ] && [ \"\$(git -C /srv/agent-hub.git rev-parse 'release-1.0.0^{commit}')\" = '$back_commit' ]"
 b=$(sed -n 's/^ *2\. restore \(.*\)\/hub\.tar as in .*/\1/p' "$TMP/v100bad.log" | head -n 1)
 rc=0; run_log v100bad-restore "RESTORE_B='$b' sh /srv/doc-restore.sh" || rc=$?
@@ -1741,6 +1777,14 @@ REF=v1.0.0
 check "the way back exits 0" [ "$rc" -eq 0 ]
 check "only agent-bus remains: the agent-hub wrapper is removed" as_maya '[ -x ~/.local/bin/agent-bus ] && [ ! -e ~/.local/bin/agent-hub ]'
 check "it says so" has v100back "Removed ~/.local/bin/agent-hub, the command of a later release: this one is agent-bus"
+check "1.0.0 runs without --tasks, with its public address" as_maya 'p=$(pgrep -f "[b]in.ts serve" | head -n 1) && a=$(tr "\0" "\n" </proc/$p/cmdline) && ! printf "%s\n" "$a" | grep -qx -- --tasks && [ "$(printf "%s\n" "$a" | tail -n 2 | tr "\n" " ")" = "--public-url https://pub.example " ]'
+check "the saved state keeps the public address and has no tasks" as_maya '[ "$(cat ~/.local/state/agent-hub/public-url)" = https://pub.example ] && [ ! -e ~/.local/state/agent-hub/tasks ]'
+REF="$back_commit"
+HUB_DIR=/home/maya/hub100
+rc=0; install_run v100back-again "--name maya --tools none" || rc=$?
+HUB_DIR=""
+REF=v1.0.0
+check "run again, it starts nothing new (the service matches)" sh -c "[ \"\$1\" -eq 0 ] && grep -q 'nothing to start' '$TMP/v100back-again.log' && ! grep -q 'Changing how the Hub starts' '$TMP/v100back-again.log'" _ "$rc"
 check "what it printed names agent-bus, never agent-hub's commands" sh -c "grep -q '^==> Installing the agent-bus command' '$TMP/v100back.log' && grep -q 'agent-bus doctor prints it too)' '$TMP/v100back.log' && ! grep -q 'agent-hub install\|agent-hub doctor\|agent-hub uninstall' '$TMP/v100back.log'"
 rc=0; run_log v100back-doctor '"$HOME/.local/bin/agent-bus" doctor --url http://127.0.0.1:7800' || rc=$?
 check "agent-bus doctor reaches the Hub" reaches v100back-doctor

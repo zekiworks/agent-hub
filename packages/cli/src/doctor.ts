@@ -72,9 +72,6 @@ export async function runDoctor(urlOverride?: string): Promise<number> {
     lines.push(ok(`${h.name}: ${status.where}${status.busUrl ? ` → ${status.busUrl}` : ""}${cli}`));
     for (const note of status.notes) lines.push(info(note));
   }
-  if (existsSync(path.join(os.homedir(), ".hermes", "plugins", "message-bus"))) {
-    lines.push(info("hermes: ~/.hermes/plugins/message-bus is there (installed by hand; see docs/harnesses/hermes.md)"));
-  }
 
   let failed = false;
   const override = hubEnv("TOKEN_FILE");

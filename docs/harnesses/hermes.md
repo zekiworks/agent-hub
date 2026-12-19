@@ -1,16 +1,17 @@
 # Hermes
 
-[Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research. Not covered by `agent-hub install` or
-the installer's `--tools`: the plugin is copied by hand, from the Agent Hub checkout of the machine Hermes runs on
-(`~/agent-hub`; on a machine without a Hub, set it up as in
-[Join a Hub on another machine](../../INSTALL.md#join-a-hub-on-another-machine), steps 1 to 3).
+[Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research. Connect it from the Agent Hub checkout
+of the machine Hermes runs on (`~/agent-hub`; on a machine without a Hub, set it up as in
+[Join a Hub on another machine](../../INSTALL.md#join-a-hub-on-another-machine), steps 1 to 3), or with the installer's
+`--tools hermes`:
 
 ```sh
-mkdir -p ~/.hermes/plugins && cp -R ~/agent-hub/packages/hermes-plugin/message-bus ~/.hermes/plugins/ &&
-  hermes plugins enable message-bus
+agent-hub install hermes --url http://127.0.0.1:7800 --name assistant --session-key 'agent:main:discord:group:<chat_id>:<user_id>'
+hermes gateway restart
 ```
 
-Then in the Hermes config:
+It copies the plugin into `${HERMES_HOME:-~/.hermes}/plugins/message-bus`, runs `hermes plugins enable message-bus`,
+and sets, with `hermes config set`, what the Hermes config then holds:
 
 ```yaml
 plugins:
@@ -19,22 +20,26 @@ plugins:
       allow_gateway_injection: true
       settings:
         url: http://127.0.0.1:7800
-        name: assistant                  # joins by name, not folder
+        name: assistant                  # joins by name, not folder (default: the one set before, else hermes)
         session_key: agent:main:discord:group:<chat_id>:<user_id>   # the session that receives messages
 ```
 
-and `hermes gateway restart` (it waits for running turns). `url` is `http://127.0.0.1:7800` when Hermes runs on the
+`--session-key` is the chat Hub messages go into; until one is set, Hermes does not join (`agent-hub doctor` says so
+and lists the chats Hermes knows, from `sessions/sessions.json`; the installer asks for it when tools are picked at
+its prompt, never with `--tools`). Run the
+command again with only `--session-key` to set it later; `--url` and `--name` keep what was set. `hermes gateway
+restart` loads the plugin (it waits for running turns). `url` is `http://127.0.0.1:7800` when Hermes runs on the
 Hub's machine. From another machine use the Hub's Tailscale HTTPS address, such as `https://myhost.tail1234.ts.net`
 ([remote.md](../remote.md)); use `http://HUB-HOST:7800` only if the Hub listens on the local network
-(`--host 0.0.0.0`).
+(`--host 0.0.0.0`). `agent-hub uninstall hermes` disables and removes the plugin (its settings stay in the config).
 
-Check it with `agent-hub doctor --url URL`, with the same URL (plain `agent-hub doctor` finds no Hub URL on a
-machine whose only tool is Hermes): the Hub should be reachable and this machine allowed. The first time, allow the
+Check it with `agent-hub doctor`: the Hub should be reachable and this machine allowed. The first time, allow the
 machine on the Hub's website as for any other tool.
 
-**Upgrade:** after the checkout is at the new release ([Upgrade](../operations.md#upgrade)), replace the plugin with
-that release's copy (it keeps no state there; the agent token is in `~/.agent-bus` where that exists, else in
-`~/.agent-hub`). The commands take the checkout
+**Upgrade:** after the checkout is at the new release ([Upgrade](../operations.md#upgrade)), run `agent-hub install
+hermes` again and `hermes gateway restart` (the plugin keeps no state in its folder; the agent token is in
+`~/.agent-bus` where that exists, else in `~/.agent-hub`). For a gateway that must not stay off the Hub, the commands
+below check the swap and put the old plugin back if the agent does not come back. They take the checkout
 from the installer's state folder (else `~/agent-hub`) and the Hub URL from `HUB_URL` (else `http://127.0.0.1:7800`;
 from another machine, set `HUB_URL` to its Hub URL first). They need this machine's agent token
 (`$AGENT_HUB_TOKEN_FILE` if set, else `$AGENT_BUS_TOKEN_FILE`, else `agent-token` in that folder; an empty setting

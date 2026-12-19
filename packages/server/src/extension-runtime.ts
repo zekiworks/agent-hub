@@ -114,7 +114,9 @@ export class ExtensionRuntime {
     private readonly ctx: BusContext,
     private readonly name: string,
     private readonly url: string,
-    secretFile: string
+    secretFile: string,
+    /** Started by the Hub (`serve --tasks`): false while it is being started again. */
+    private readonly ready?: () => boolean
   ) {
     this.secret = secretAt(secretFile);
   }
@@ -685,6 +687,7 @@ export class ExtensionRuntime {
   }
 
   private async loadManifest(): Promise<ExtensionManifest> {
+    this.mustBeReady();
     const response = await fetch(`${this.url.replace(/\/+$/, "")}/bus-extension.json`, { signal: AbortSignal.timeout(REQUEST_MS) });
     if (!response.ok) throw new Error(`${this.name} manifest: ${response.status} ${await response.text()}`);
     const manifest = (await response.json()) as ExtensionManifest;
@@ -693,7 +696,13 @@ export class ExtensionRuntime {
     return manifest;
   }
 
+  /** Nothing goes to the address of a Tasks service the Hub started while it is being started again (Codex #34402). */
+  private mustBeReady(): void {
+    if (this.ready && !this.ready()) throw new HttpError(503, `${this.name} is starting again; try again in a moment`);
+  }
+
   private async call<T = unknown>(pathname: string, value: unknown, timeoutMs = REQUEST_MS): Promise<T> {
+    this.mustBeReady();
     const body = JSON.stringify(value);
     const signature = createHmac("sha256", this.secret).update(body).digest("base64url");
     let response: Response;

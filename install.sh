@@ -7,8 +7,10 @@
 # What it does, on this machine, without sudo: installs Bun 1.4 if missing or older (into ~/.bun), clones Agent Hub
 # v1.2.0 into ~/agent-hub (or updates a clean checkout there), builds it, puts the `agent-hub` command in ~/.local/bin,
 # starts the Hub on http://localhost:7800 as a user service (systemd --user on Linux, a LaunchAgent on macOS, otherwise
-# nohup), connects the coding tools it is told to, and prints a one-time sign-in link. Running it again reuses all of
-# it; the installer of a newer release backs up the data and restarts the Hub on it, as long as its service is
+# nohup) with its Tasks service (bugs, approvals, Inbox tasks), connects the coding tools it is told to, and prints a
+# one-time sign-in link. Running it again reuses all of it; run with another --name on an installed Hub, it adds that
+# person to the running Hub (no restart). The installer of a newer release backs up the data and restarts the Hub on
+# it, as long as its service is
 # unchanged since install (add --public-url with this installer, not by editing the service; after other edits,
 # upgrade by hand: https://github.com/zekiworks/agent-hub/blob/v1.2.0/docs/operations.md#upgrade).
 # Tested on Ubuntu and on macOS (Apple silicon).
@@ -46,7 +48,7 @@ TOOL_URL="http://127.0.0.1:$PORT"
 UNIT_NAME="agent-hub.service"
 LAUNCHD_LABEL="com.agent-hub.hub"
 OWNER="Written by the Agent Hub installer (install.sh)."
-KNOWN_TOOLS="omp pi claude codex copilot opencode antigravity qwen grok"
+KNOWN_TOOLS="omp pi claude codex copilot opencode antigravity qwen grok hermes"
 DOCS="https://github.com/zekiworks/agent-hub/blob/v1.2.0"
 
 say() { printf '\n==> %s\n' "$*"; }
@@ -98,11 +100,14 @@ Agent Hub installer.
   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/$REF_DEFAULT/install.sh | sh
   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/$REF_DEFAULT/install.sh | sh -s -- --name maya --tools codex,claude
 
-  --name NAME     your name on the Hub (lowercase letters, digits, - and _); asked when not given
+  --name NAME     your name on the Hub (lowercase letters, digits, - and _); asked when not given. On a Hub this
+                  installer set up for others, NAME is added to it as it runs (agent-hub add-person)
   --tools LIST    which coding tools to connect: auto (all found), none, or a list such as codex,claude. Without it:
                   a first install asks at a terminal, otherwise connects none (the commands are printed); a re-run
                   or upgrade updates the tools it connected before (asked [Y/n] at a terminal) and asks [y/N] about
-                  others found. --tools none connects and updates none.
+                  others found. --tools none connects and updates none. Tools: omp, pi, claude, codex, copilot,
+                  opencode, antigravity, qwen, grok, hermes (Hermes then needs the chat Hub messages go into: asked
+                  when you pick the tools at the prompt; otherwise agent-hub install hermes --session-key KEY)
   --live yes|no   whether you watch the Live of this machine's agents on the website, now and any that join later
                   (their prompts, tool results and the messages others send them). Asked once at a terminal when not
                   given (only y or yes gives it); without one, not given (the command is printed). no takes back an
@@ -217,6 +222,14 @@ next_for() {
         echo "Grok wakes for Hub messages only in leader mode, which is off (in leader mode one Grok process owns every Grok session on this machine). Turn it on with: $AB install grok --leader, or start Grok as grok --leader. Until then it reads messages only when it next calls message-bus."
       ;;
     qwen) echo "use Qwen Code 0.28: its 1.0 previews read messages only at the next prompt." ;;
+    hermes)
+      # The chat Hub messages go into (session_key), unless set: doctor notes it, with the chats Hermes knows.
+      if hub_cli doctor 2>/dev/null | grep -qF "session_key not set"; then
+        echo "Hermes joins only once it knows the chat Hub messages go into: $AB install hermes --session-key KEY ($AB doctor lists the chats Hermes knows). Then restart its gateway: hermes gateway restart."
+      else
+        echo "restart its gateway so it loads the plugin: hermes gateway restart (it waits for running turns)."
+      fi
+      ;;
   esac
 }
 
@@ -525,25 +538,27 @@ EOF
 # are written as NAME.new first, then the marker service-state.publishing says the set is complete, then each is renamed
 # into place and the marker removed. A run that finds the marker finishes the renames; .new files without it are a set
 # never completed and are dropped. So the record is never seen half old, half new.
-STATE_FILES="checkout humans data-dir bun public-url"
+STATE_FILES="checkout humans data-dir bun public-url tasks"
 publish_state() {
   if ! { printf '%s\n' "$DIR" >"$STATE_DIR/checkout.new" &&
     printf '%s\n' "$HUB_HUMANS" >"$STATE_DIR/humans.new" &&
     printf '%s\n' "$HUB_DATA" >"$STATE_DIR/data-dir.new" &&
     printf '%s\n' "$BUN" >"$STATE_DIR/bun.new" &&
     if [ -n "$HUB_PUBLIC" ]; then printf '%s\n' "$HUB_PUBLIC"; fi >"$STATE_DIR/public-url.new" &&
+    if [ "$HUB_TASKS" -eq 1 ]; then printf 'yes\n'; fi >"$STATE_DIR/tasks.new" &&
     : >"$STATE_DIR/service-state.publishing.tmp" &&
     mv "$STATE_DIR/service-state.publishing.tmp" "$STATE_DIR/service-state.publishing"; }; then
     die "could not write the Hub's saved state in $STATE_DIR"
   fi
   finish_publish
 }
-# finish_publish: completes a published set (an empty public-url.new means no public address).
+# finish_publish: completes a published set (an empty public-url.new means no public address, an empty tasks.new a
+# Hub started without its Tasks service).
 finish_publish() {
   for f in $STATE_FILES; do
     [ -f "$STATE_DIR/$f.new" ] || continue
-    if [ "$f" = public-url ] && [ ! -s "$STATE_DIR/$f.new" ]; then
-      rm -f "$STATE_DIR/public-url" "$STATE_DIR/$f.new"
+    if { [ "$f" = public-url ] || [ "$f" = tasks ]; } && [ ! -s "$STATE_DIR/$f.new" ]; then
+      rm -f "$STATE_DIR/$f" "$STATE_DIR/$f.new"
     else
       mv "$STATE_DIR/$f.new" "$STATE_DIR/$f" || die "could not save $STATE_DIR/$f"
     fi
@@ -640,10 +655,12 @@ require_as_written() {
   case "$EXISTING" in systemd) service_file="$UNIT_NAME" ;; launchd) service_file="$LAUNCHD_LABEL.plist" ;; *) service_file="" ;; esac
   [ -z "$changed" ] || die "$service_file was changed after install ($changed); $instead. Nothing was changed."
   set -- serve --host 127.0.0.1 --port "$PORT" --humans "$HUB_HUMANS" --data-dir "$HUB_DATA" --existing-data
+  [ "$RUN_TASKS" -eq 0 ] || set -- "$@" --tasks
   [ -z "$RUN_PUBLIC" ] || set -- "$@" --public-url "$RUN_PUBLIC"
   mismatch=$(service_args_problem "$@")
   [ -z "$mismatch" ] || die "$mismatch: the service and the installer's saved state ($STATE_DIR) disagree about which data or checkout is this Hub's; $instead. Nothing was changed."
   set -- run packages/cli/src/bin.ts serve --host 127.0.0.1 --port "$PORT" --humans "$HUB_HUMANS" --data-dir "$HUB_DATA" --existing-data
+  [ "$RUN_TASKS" -eq 0 ] || set -- "$@" --tasks
   [ -z "$RUN_PUBLIC" ] || set -- "$@" --public-url "$RUN_PUBLIC"
   expected=$(printf '%s\n' "$@")
   for running_pid in $(own_pids); do
@@ -1111,6 +1128,23 @@ ran_release() {
   [ -n "$ran_commit" ]
 }
 
+# reconfigure: whether this machine's Hub must start differently from how it runs now (RECONFIGURE, and why): a new
+# public address, or its Tasks service on (or off, on a release without it).
+reconfigure() {
+  RECONFIGURE=0
+  RECONFIGURE_WHY=""
+  [ -n "$EXISTING" ] || return 0
+  if [ "$HUB_PUBLIC" != "$RUN_PUBLIC" ]; then
+    RECONFIGURE=1
+    RECONFIGURE_WHY="its public address changes to ${HUB_PUBLIC:-none}"
+  fi
+  if [ "$RUN_TASKS" -ne "$HUB_TASKS" ]; then
+    RECONFIGURE=1
+    if [ "$HUB_TASKS" -eq 1 ]; then why="it starts its Tasks service (bugs, approvals, Inbox tasks) with it"; else why="it starts without its Tasks service, which $REF does not run inside the Hub"; fi
+    RECONFIGURE_WHY="${RECONFIGURE_WHY:+$RECONFIGURE_WHY, and }$why"
+  fi
+}
+
 # need_manager: the service manager that runs this machine's Hub is reachable here, to stop and start it.
 need_manager() {
   case "$EXISTING" in
@@ -1346,22 +1380,23 @@ main() {
     # As the server reads --humans: each entry made an id by its own slugifyId (packages/protocol, run with Bun).
     hub_ids=$(slug_ids "$HUB_HUMANS") ||
       die "could not read the saved people ($HUB_HUMANS) as the Hub does: $hub_ids. Nothing was changed."
+    # A name not among the people it was started with is added to the running Hub (agent-hub add-person, Ümit #34016):
+    # no restart, no file to edit; it may be one added before, which changes nothing. Checked against the Hub's agents
+    # below, with the people, before anything changes.
+    ADD_PERSON=0
     case ",$hub_ids" in
       *",$NAME,"*) ;;
-      *)
-        case "$EXISTING" in
-          systemd) how="stop it and remove its service (systemctl --user disable --now $UNIT_NAME; rm $(q "$UNIT_FILE")), write $HUB_HUMANS,$NAME into $(q "$STATE_DIR/humans")" ;;
-          launchd) how="stop it and remove its LaunchAgent (launchctl bootout gui/$UID_/$LAUNCHD_LABEL; rm $(q "$PLIST")), write $HUB_HUMANS,$NAME into $(q "$STATE_DIR/humans")" ;;
-          nohup) how="stop it ($(stop_cmd nohup)), write $HUB_HUMANS,$NAME into $(q "$STATE_DIR/humans")" ;;
-        esac
-        die "this machine's Hub, set up by this installer, signs in only: $HUB_HUMANS. A sign-in link for $NAME would not work.
-  To sign in as one of them: run this again with --name $(printf '%s' "$HUB_HUMANS" | cut -d, -f1).
-  To add $NAME to it: $how; then run this again with --name $NAME (it starts the Hub again with both)."
-        ;;
+      *) ADD_PERSON=1 ;;
     esac
+    # The way back this run prints (after a failed upgrade) names someone the release before signs in: NAME may be
+    # one it cannot add (Codex #34288).
+    BACK_NAME="$NAME"
+    [ "$ADD_PERSON" -eq 0 ] || BACK_NAME="${hub_ids%%,*}"
   else
     HUB_HUMANS="$NAME"
     HUB_DATA="$DATA_DIR"
+    ADD_PERSON=0
+    BACK_NAME="$NAME"
   fi
   # The Hub's public address: what it runs with now (saved at its last start), and what it is to start with. A new
   # value given here changes an unchanged service of this installer (RECONFIGURE), and restarts the Hub.
@@ -1369,8 +1404,15 @@ main() {
   [ -z "$EXISTING" ] || RUN_PUBLIC=$(cat "$STATE_DIR/public-url" 2>/dev/null || true)
   HUB_PUBLIC="$RUN_PUBLIC"
   [ "$PUBLIC_SET" -eq 0 ] || HUB_PUBLIC="$PUBLIC_URL"
-  RECONFIGURE=0
-  if [ -n "$EXISTING" ] && [ "$HUB_PUBLIC" != "$RUN_PUBLIC" ]; then RECONFIGURE=1; fi
+  # The Tasks service (bugs, approvals, Inbox tasks; Ümit #33323, #34016) runs inside the Hub (serve --tasks): every Hub
+  # this installer starts on a release that has it (HUB_TASKS, known once the release's commit is: taken as yes until
+  # then). One started before without it (no "tasks" in the state folder) is changed to have it, as a new public
+  # address changes it (reconfigure, below).
+  RUN_TASKS=0
+  [ -z "$EXISTING" ] || [ "$(cat "$STATE_DIR/tasks" 2>/dev/null || true)" != yes ] || RUN_TASKS=1
+  HUB_TASKS=1
+  reconfigure
+
   # git works in REPO_DIR: the checkout, or until a fresh clone is moved into place, that clone.
   REPO_DIR="$DIR"
 
@@ -1500,7 +1542,7 @@ main() {
       record_ok ||
         die "$recovery records an upgrade that did not finish, but its way back is not usable ($archive_problem): \"$rec_prev\", $rec_backup. Check them; delete that file only once the Hub runs the version you want on the data you want. Nothing was changed."
       first_backup="$rec_backup"
-      back="  curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/$REF_DEFAULT/install.sh | AGENT_HUB_REF=$rec_prev sh -s -- --name $NAME --tools none"
+      back="  curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/$REF_DEFAULT/install.sh | AGENT_HUB_REF=$rec_prev sh -s -- --name $BACK_NAME --tools none"
       STOPPED_NOTE=$(restore_note "An earlier upgrade did not finish, and its new version may already have changed the database" "$EXISTING")
       note "An earlier upgrade did not finish: going back means version $rec_prev and $first_backup/hub.tar"
     fi
@@ -1524,7 +1566,7 @@ main() {
     last_run=$(cat "$STATE_DIR/hub-commit" 2>/dev/null || true)
     if [ "$RECONFIGURE" -eq 1 ]; then
       need_manager
-      require_as_written "change its public address by hand (--public-url), as in $DOCS/docs/remote.md"
+      require_as_written "change how it starts by hand ($RECONFIGURE_WHY): $DOCS/docs/operations.md#start-the-hub"
     elif [ -z "$known" ] || [ "$known" != "$(git -C "$DIR" rev-parse HEAD 2>/dev/null)" ] ||
       { [ -n "$last_run" ] && [ "$known" != "$last_run" ]; } || [ -f "$STATE_DIR/upgrade-recovery" ]; then
       # Another version than the checkout's or the one that last ran on the data, or a failed upgrade to retry.
@@ -1538,11 +1580,10 @@ main() {
     need_manager
     changed=$(service_changed)
     [ -z "$changed" ] || die "this machine's Hub is stopped and its service was changed after install ($changed). Not starting it: check it, then run the Hub by hand ($DOCS/docs/operations.md#start-the-hub). Nothing was changed."
-    if [ -n "$HUB_PUBLIC" ]; then
-      mismatch=$(service_args_problem serve --host 127.0.0.1 --port "$PORT" --humans "$HUB_HUMANS" --data-dir "$HUB_DATA" --existing-data --public-url "$HUB_PUBLIC")
-    else
-      mismatch=$(service_args_problem serve --host 127.0.0.1 --port "$PORT" --humans "$HUB_HUMANS" --data-dir "$HUB_DATA" --existing-data)
-    fi
+    set -- serve --host 127.0.0.1 --port "$PORT" --humans "$HUB_HUMANS" --data-dir "$HUB_DATA" --existing-data
+    [ "$RUN_TASKS" -eq 0 ] || set -- "$@" --tasks
+    [ -z "$HUB_PUBLIC" ] || set -- "$@" --public-url "$HUB_PUBLIC"
+    mismatch=$(service_args_problem "$@")
     [ -z "$mismatch" ] || die "$mismatch: the service and the installer's saved state ($STATE_DIR) disagree about which data or checkout is this Hub's. Not starting it: check which one is right, then run the Hub by hand ($DOCS/docs/operations.md#start-the-hub). Nothing was changed."
   fi
 
@@ -1611,7 +1652,9 @@ main() {
         check_db="$check_tmp/message-bus.sqlite"
       fi
     fi
-    humans_conflict=$(CHECK_DB="$check_db" CHECK_HUMANS="$HUB_HUMANS" SLUG_SRC="$DIR/packages/protocol/src/address.ts" "$BUN" -e '
+    check_new=""
+    [ "$ADD_PERSON" -eq 0 ] || check_new="$NAME"
+    humans_conflict=$(CHECK_DB="$check_db" CHECK_HUMANS="$HUB_HUMANS" CHECK_NEW="$check_new" SLUG_SRC="$DIR/packages/protocol/src/address.ts" "$BUN" -e '
       const { Database } = require("bun:sqlite");
       const slug = require("fs").existsSync(process.env.SLUG_SRC) ? require(process.env.SLUG_SRC).slugifyId
         : (s) => s.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[-_]+|[-_]+$/g, "").slice(0, 48);
@@ -1632,11 +1675,13 @@ main() {
           console.log("BARE");
         } else {
           const hasAliases = has("participant_aliases");
-          for (const id of ids) {
+          // The person to add (--name) last, marked, so the message names the right fix.
+          const fresh = process.env.CHECK_NEW;
+          for (const id of fresh ? [...ids, fresh] : ids) {
             const agent = db.query("SELECT id FROM participants WHERE id = ?1 AND kind = ?2").get(id, "agent");
             const alias = hasAliases ? db.query("SELECT new_id FROM participant_aliases WHERE old_id = ?1").get(id) : null;
             if (agent || alias) {
-              console.log(`"${id}" is ${agent ? "an agent" : `the old name of agent "${alias.new_id}"`} on this Hub and cannot also be a person'"'"'s name`);
+              console.log(`${id === fresh && !ids.includes(id) ? "NEW " : ""}"${id}" is ${agent ? "an agent" : `the old name of agent "${alias.new_id}"`} on this Hub and cannot also be a person'"'"'s name`);
               break;
             }
           }
@@ -1648,6 +1693,8 @@ main() {
       [ -n "$RESUME_DB" ] ||
         die "$HUB_DATA/message-bus.sqlite is not a Hub database (no messages and participants tables): an empty or foreign file where this Hub's data should be. Not starting the Hub on it. Put the Hub's database back, or restore a backup ($DOCS/docs/operations.md#restore), then run this again. Nothing was changed."
       HUB_DB_BARE=1
+    elif [ "${humans_conflict#NEW }" != "$humans_conflict" ]; then
+      die "${humans_conflict#NEW }; run this again with another --name. Nothing was changed."
     elif [ -n "$humans_conflict" ]; then
       die "$humans_conflict; the Hub would refuse to start with --humans $HUB_HUMANS. Pick another name for that person (in $STATE_DIR/humans, or --name). Nothing was changed."
     fi
@@ -1688,6 +1735,14 @@ main() {
   elif [ -n "$RESUME_DB" ] && [ "$RESUME_DB" != "$commit" ]; then
     die "$HUB_DATA/message-bus.sqlite was created by an install of $(git -C "$REPO_DIR" rev-parse --short "$RESUME_DB" 2>/dev/null || printf '%s' "$RESUME_DB") that was interrupted, not of $REF. Finish that one first (AGENT_HUB_REF=$RESUME_DB with the same command), then upgrade. Nothing was changed."
   fi
+
+  # Tasks inside the Hub and adding a person to a running Hub came in the same release: an older one (a way back, an
+  # AGENT_HUB_REF) starts without the Tasks service and cannot add a person. Decided before anything is stopped.
+  if git -C "$REPO_DIR" cat-file -e "$commit:packages/cli/src/tasks.ts" 2>/dev/null; then HUB_TASKS=1; else HUB_TASKS=0; fi
+  if [ "$ADD_PERSON" -eq 1 ] && [ "$HUB_TASKS" -eq 0 ]; then
+    die "this machine's Hub signs in only $HUB_HUMANS, and $REF cannot add $NAME to it as it runs (agent-hub add-person came later). Run the installer of a newer release with --name $NAME. Nothing was changed."
+  fi
+  reconfigure
 
   head=""
   [ "$fresh" -eq 1 ] || head=$(git -C "$DIR" rev-parse HEAD 2>/dev/null || true)
@@ -1767,7 +1822,7 @@ main() {
   mkdir -p "$STATE_DIR"
   if [ "$UPGRADE" -eq 1 ]; then
     say "Upgrading this machine's Hub to $REF: stopping it and backing up its data before the code changes"
-    back="  curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/$REF_DEFAULT/install.sh | AGENT_HUB_REF=$previous sh -s -- --name $NAME --tools none"
+    back="  curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/$REF_DEFAULT/install.sh | AGENT_HUB_REF=$previous sh -s -- --name $BACK_NAME --tools none"
     require_as_written "upgrade by hand: $DOCS/docs/operations.md#upgrade"
     [ -f "$HUB_DATA/message-bus.sqlite" ] ||
       die "the Hub's database $HUB_DATA/message-bus.sqlite is missing: that is where the installer started this Hub on its data. Not upgrading without a backup of it. Nothing was changed."
@@ -1806,8 +1861,8 @@ Its data from before the upgrade is in $first_backup/hub.tar."
       die "the Hub's data is not the backup from before the upgrade ($data_problem): the failed version, or its checkout started some other way, may have changed it, so $rec_prev does not start on it. Restore $rec_backup/hub.tar first ($DOCS/docs/operations.md#restore), then run this again. The Hub is stopped; nothing else was changed."
     fi
   elif [ "$RECONFIGURE" -eq 1 ]; then
-    say "Changing the Hub's public address to ${HUB_PUBLIC:-none}: its service is rewritten and the Hub restarted"
-    require_as_written "change its public address by hand (--public-url), as in $DOCS/docs/remote.md"
+    say "Changing how the Hub starts ($RECONFIGURE_WHY): its service is rewritten and the Hub restarted"
+    require_as_written "change how it starts by hand ($RECONFIGURE_WHY): $DOCS/docs/operations.md#start-the-hub"
     stop_existing
   fi
 
@@ -1845,8 +1900,9 @@ Its data from before the upgrade is in $first_backup/hub.tar."
     printf '%s\n' "$commit" >"$built"
   fi
 
-  # 5. The Hub.
+  # 5. The Hub, with its Tasks service.
   set -- serve --host 127.0.0.1 --port "$PORT" --humans "$HUB_HUMANS" --data-dir "$HUB_DATA" --existing-data
+  [ "$HUB_TASKS" -eq 0 ] || set -- "$@" --tasks
   [ -z "$HUB_PUBLIC" ] || set -- "$@" --public-url "$HUB_PUBLIC"
   if hub_answers; then
     MODE=$(running_mode)
@@ -1999,6 +2055,12 @@ $STOPPED_NOTE"
     add_path_lines
   fi
 
+  # 6b. A new person on this machine's Hub (Ümit #34016): added to it as it runs, kept after a restart.
+  if [ "$ADD_PERSON" -eq 1 ]; then
+    say "Adding $NAME to this machine's Hub (it keeps running): $CMD_NAME add-person $NAME"
+    hub_cli add-person "$NAME" --data-dir "$HUB_DATA" || die "$CMD_NAME add-person $NAME failed (see above)"
+  fi
+
   # 7. Coding tools.
   found=""
   for t in $KNOWN_TOOLS; do
@@ -2104,18 +2166,24 @@ $STOPPED_NOTE"
     # changed for an agent's run (NEXT FOR grok then says how to turn it on).
     leader_flag=""
     if [ "$t" = grok ] && [ "$picked" -eq 0 ]; then leader_flag=--no-leader; fi
+    # Hermes needs the chat Hub messages go into: asked of a person at the prompt (Enter: later, NEXT FOR hermes).
+    hermes_key=""
+    if [ "$t" = hermes ] && [ "$picked" -eq 1 ] && have_tty; then
+      ask "Hermes: the chat it gets Hub messages in (its session_key, e.g. agent:main:telegram:dm:123), or Enter to set it later: "
+      hermes_key=$(printf '%s' "$answer" | tr -d '[:space:]')
+    fi
     # An update keeps the Hub URL the adapter has (install without --url); a new connection is to this Hub. A retry
     # after a failure gives the same URL (the adapter's, read before the update, in case the failure took it away).
     t_ok=0
     case " $updating " in
       *" $t "*)
         say "Updating $t's adapter (connected before; it keeps its Hub URL): $CMD_NAME install $t${leader_flag:+ $leader_flag}"
-        if hub_cli install "$t" ${leader_flag:+"$leader_flag"}; then t_ok=1; fi
+        if hub_cli install "$t" ${leader_flag:+"$leader_flag"} ${hermes_key:+--session-key "$hermes_key"}; then t_ok=1; fi
         ;;
       *)
         tool_url "$t" "$TOOL_URL"
         say "Connecting $t: $CMD_NAME install $t --url $TOOL_URL${leader_flag:+ $leader_flag}"
-        if hub_cli install "$t" --url "$TOOL_URL" ${leader_flag:+"$leader_flag"}; then t_ok=1; fi
+        if hub_cli install "$t" --url "$TOOL_URL" ${leader_flag:+"$leader_flag"} ${hermes_key:+--session-key "$hermes_key"}; then t_ok=1; fi
         ;;
     esac
     if [ "$t_ok" -eq 1 ]; then
@@ -2140,7 +2208,6 @@ $STOPPED_NOTE"
         ;;
     esac
   done
-  note "Hermes Agent is set up by hand: $DOCS/docs/harnesses/hermes.md"
 
   # 7b. Live (Ümit #33597): what this machine's agents do, for the person installing, only if they say so: only y or
   #     yes gives it (Enter, end of input or anything else does not; Codex #33811). A person without it sees no

@@ -4,7 +4,6 @@ import {
   ALL_CONVERSATION_ID,
   DEFAULT_BUS_PORT,
   PROTOCOL_VERSION,
-  RESOURCES_AGENT_ID,
   slugifyId,
   SYSTEM_AGENT_ID,
   SYSTEM_SOURCE_AGENT_IDS,
@@ -18,6 +17,7 @@ import {
 import { AgentTokens } from "./agent-tokens";
 import { handleAgentTokens, postDisplayName, postSetting, socketHandlers } from "./agents";
 import { HumanAuth, rolesOf, signedUpHumans } from "./auth";
+import { RESERVED_IDS } from "./people";
 import { handleAuth } from "./auth-routes";
 import { BusContext, tokenHash } from "./context";
 import { canSee, handleConversationRoute, mayRead, type Reader } from "./conversations";
@@ -108,6 +108,11 @@ export interface BusServerOptions {
   boxes?: Record<string, BoxExtension>;
   /** HTTP task extension service. Its shared HMAC secret is `<dataDir>/task-extension.secret`. */
   taskExtension?: string;
+  /**
+   * `serve --tasks`: whether the Tasks service the Hub started listens now. While it does not (it ended and is being
+   * started again), nothing is sent to its address, which another process may hold meanwhile (Codex #34402).
+   */
+  taskExtensionReady?: () => boolean;
   /** This bus's name and pictures on the website (`--brand-name "Team Hub" --brand-logo FILE --brand-icon FILE`). */
   brand?: Brand;
   /** Projects and group DMs quiet this many days, pinned by nobody, are archived (Can, 15 Nov). 0: never. Default 3. */
@@ -209,14 +214,19 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   tokens.approveBound();
   const ctx = new BusContext(db, humans, auth, tokens, filesDir);
   // Sign Up (Can #33343): a name no person, agent, agent's old name or built-in id holds.
-  const builtIn = new Set<string>([ALL_CONVERSATION_ID, SYSTEM_AGENT_ID, RESOURCES_AGENT_ID, "task", ...SYSTEM_SOURCE_AGENT_IDS]);
   auth.signups = {
-    isFree: (id) => !builtIn.has(id) && !humans.includes(id) && db.getParticipant(id) === null,
+    isFree: (id) => !RESERVED_IDS.has(id) && !humans.includes(id) && db.getParticipant(id) === null,
     add: (id, now) => db.addHuman(id, now),
     added: (id) => ctx.addHuman(id),
   };
+  // People added on the host while the Hub runs (`agent-hub add-person`, Ümit #34016): within two seconds (the settle
+  // timer below), and at once when one of them signs in.
+  const addedPeople = db.db.query<{ human: string }, []>("SELECT human FROM auth_signups ORDER BY created_at, human");
+  auth.refreshPeople = () => {
+    for (const { human } of addedPeople.all()) if (!humans.includes(human)) ctx.addHuman(human);
+  };
   const extensions = options.taskExtension
-    ? new ExtensionRuntime(ctx, "task", options.taskExtension, path.join(dataDir, "task-extension.secret"))
+    ? new ExtensionRuntime(ctx, "task", options.taskExtension, path.join(dataDir, "task-extension.secret"), options.taskExtensionReady)
     : undefined;
   ctx.extensions = extensions;
   // A tool's "may I run this?" becomes one of the task extension's approvals (Ümit #33599).
@@ -225,7 +235,21 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   permissions?.start();
   // A kind's first instructions for agents come from the extension that owns it (a bug's; Can #31593).
   ctx.hub.instructionDefaults = (kind) => extensions?.instructions(kind);
-  if (extensions) void extensions.start().catch((error) => console.error(`[task extension] ${error instanceof Error ? error.message : String(error)}`));
+  // Its manifest, and the tasks replayed into it (idempotent): tried again until that went through once, with longer
+  // waits, so a task extension started after the Hub, or one that ended while the Hub replayed into it (serve --tasks
+  // brings it back), still gets every task (Codex #34288).
+  let extensionStart: ReturnType<typeof setTimeout> | undefined;
+  let extensionWait = 1000;
+  const startExtensions = (): void => {
+    extensionStart = undefined;
+    extensions?.start().catch((error) => {
+      if (stopped) return;
+      console.error(`[task extension] ${error instanceof Error ? error.message : String(error)}; trying again in ${extensionWait / 1000} s`);
+      extensionStart = setTimeout(startExtensions, extensionWait);
+      extensionWait = Math.min(extensionWait * 2, 30_000);
+    });
+  };
+  startExtensions();
   // Notifications to people's devices while Agent Hub is closed (Ümit #13927, #13934).
   const push = new WebPush(db.db, path.join(dataDir, "push-vapid.json"), {
     subject: options.publicUrls?.[0] ?? "mailto:agent-hub@localhost",
@@ -288,9 +312,11 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const sockets = socketHandlers(ctx);
   // Decisions made on the host (`agent-bus approve`, `deny`) reach the waiting and connected agents within seconds.
   // Roles given or taken on the host (`agent-hub role`) and sign-outs reach Live viewers within the same seconds.
+  // People added on the host (`agent-hub add-person`) become people of the running Hub within the same seconds.
   const settleTimer = setInterval(() => {
     sockets.settleAll();
     sockets.recheckLive();
+    auth.refreshPeople?.();
   }, 2000);
   // Messages held for offline agents expire: their writers and the website are told within EXPIRY_CHECK_MS.
   let expiryCheckedAt = Date.now();
@@ -803,6 +829,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       schedule?.stop();
       reminders.stop();
       permissions?.stop();
+      if (extensionStart) clearTimeout(extensionStart);
       clearInterval(archiveTimer);
       clearInterval(settleTimer);
       clearInterval(expiryTimer);

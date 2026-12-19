@@ -529,7 +529,9 @@ gateway, then check with `agent-hub doctor --url URL` ([hermes.md](harnesses/her
 
 ## Start the Hub
 
-Start Tasks and status first if you run them. Then start a Hub the installer set up as below. Each way records the
+A Hub the installer set up starts its Tasks service itself (`--tasks`; `tasks` in its state folder says so). Start
+status first if you run it, and Tasks when you run it on its own (`--task-ext`). Then start a Hub the installer set
+up as below. Each way records the
 release it started (`hub-commit` in the installer's state folder) only after the Hub answers on the checkout the
 installer saved; the installer reads that record to know which release last ran on the data. It checks the record
 against the running Hub (`/api/health`) and, with the Hub stopped, trusts it when it matches the checkout.
@@ -545,6 +547,7 @@ hub_verify_listener() {
   case "$hv_pid" in '' | 0 | *[!0-9]*) echo "no process id to check"; return 1 ;; esac
   set -- run packages/cli/src/bin.ts serve --host 127.0.0.1 --port 7800 --humans "$(cat "$hv_s/humans" 2>/dev/null)" \
     --data-dir "$hv_dd" --existing-data
+  if [ "$(cat "$hv_s/tasks" 2>/dev/null)" = yes ]; then set -- "$@" --tasks; fi
   if [ -s "$hv_s/public-url" ]; then set -- "$@" --public-url "$(cat "$hv_s/public-url")"; fi
   if [ -r "/proc/$hv_pid/cmdline" ]; then
     [ "$(tr '\0' '\n' < "/proc/$hv_pid/cmdline" 2>/dev/null | sed 1d)" = "$(printf '%s\n' "$@")" ] ||
@@ -672,9 +675,9 @@ echo "hub_verify_listener defined"
      above.
 
 - **nohup:** start it from the checkout and with the options the installer saved (`checkout`, the names in
-  `humans`, the data directory in `data-dir`, and the HTTPS address in `public-url` if you gave one with
-  `--public-url`), in the same order as the installer, plus `--existing-data`, so the Hub refuses to create a new
-  database. The commands stop without touching `hub.pid` if the checkout or `humans` is missing, if `data-dir` does not
+  `humans`, the data directory in `data-dir`, `--tasks` when `tasks` says yes, and the HTTPS address in `public-url`
+  if you gave one with `--public-url`), in the same order as the installer, plus `--existing-data`, so the Hub refuses
+  to create a new database. The commands stop without touching `hub.pid` if the checkout or `humans` is missing, if `data-dir` does not
   name a directory holding `message-bus.sqlite` (a data disk not mounted yet),
   if a Hub process from the checkout already runs, or if port 7800 is taken. Otherwise they start the Hub and, once
   the process is still alive, `/api/health` answers (within 30 seconds) and `hub_verify_listener` confirms that the
@@ -706,7 +709,8 @@ echo "hub_verify_listener defined"
   elif [ -n "$(hubpids)" ] || ! refused; then
     echo "STOP: a Hub from $CP already runs or port 7800 is taken; nothing was started, hub.pid unchanged"
   else
-    (cd "$CP" && if [ -s "$S/public-url" ]; then set -- --public-url "$(cat "$S/public-url")"; else set --; fi &&
+    (cd "$CP" && set -- && if [ "$(cat "$S/tasks" 2>/dev/null)" = yes ]; then set -- --tasks; fi &&
+      if [ -s "$S/public-url" ]; then set -- "$@" --public-url "$(cat "$S/public-url")"; fi &&
       exec nohup "$BUN" run packages/cli/src/bin.ts serve --host 127.0.0.1 --port 7800 \
       --humans "$(cat "$S/humans")" --data-dir "$DD" --existing-data "$@" >> "$S/hub.log" 2>&1 < /dev/null) &
     NP=$!; end=$(($(date +%s) + 30)); UP=no
@@ -801,7 +805,9 @@ the next installer run, with the rolled-back Hub running, removes that record by
   (`--https-port 7843 --tls-cert … --tls-key … --rp-id HOST`) or reach the Hub through a private network (for example
   Tailscale Serve and `--public-url`; for a Hub the installer started, give `--public-url` to the installer, see
   [remote.md](remote.md)). Plain http on the LAN sends session keys unencrypted.
-- **People:** the names in `--humans`, and everyone who signs up. **Sign up** on the sign-in page takes a name no
+- **People:** the names in `--humans`, everyone who signs up, and everyone added on the Hub's host with `agent-hub
+  add-person NAME` (or the installer with another `--name`): a running Hub counts them within seconds, with no
+  restart, and keeps them after one. **Sign up** on the sign-in page takes a name no
   person, agent or built-in id has, and a passkey for it; the account is an ordinary person's, with no role (`agent-hub
   role` gives one). Anyone who can open the website can sign up, so keep the Hub on a private network. The people in
   `--humans` sign in with a passkey made from a one-time link: `agent-hub invite

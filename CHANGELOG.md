@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The installer's Hub has Tasks (bugs, approvals, Inbox tasks): `agent-hub serve --tasks` starts the Tasks service
+  with the Hub, and the installer starts every Hub with it; an installed Hub without it is changed to have it (its
+  service rewritten, the Hub restarted once) at the next installer run (Ümit #33323, #34016).
+- A person is added to a running Hub with one command, `agent-hub add-person NAME` on its host: no restart, no file to
+  edit, kept after a restart. The installer run with another `--name` on an installed Hub does it, instead of stopping
+  with "signs in only …".
+- Hermes is connected like the other tools: `agent-hub install hermes --session-key KEY` (or the installer's
+  `--tools hermes`, which asks for the chat at a terminal) copies and enables the plugin and sets it with Hermes's own
+  `hermes config set`; `agent-hub doctor` says when the chat is not set yet.
 - History in the Workspace (Can #34322): the button below Bugs in the right rail lists your own last 20 messages,
   wherever you wrote them, newest first; each opens in its conversation. A message deleted since, or in a private room you
   have left, is not listed. Agents and scripts read the same list from `GET /api/sent?from=ME[&limit=N]` (at most 100).

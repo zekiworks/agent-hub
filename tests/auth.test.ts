@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { deliveryHeaderSeqs, type Message } from "@agent-bus/protocol";
-import { createBusServer, createInvite, type BusServerHandle } from "@agent-bus/server";
+import { addPerson, createBusServer, createInvite, type BusServerHandle } from "@agent-bus/server";
 import { formatDelivery, formatReadMessage } from "../packages/client/src/tool";
 
 // ---- A minimal CBOR encoder (what authenticators emit) ----
@@ -254,6 +254,68 @@ test("schedule: human powers (booking over capacity) need that human's session",
   expect((await call("/api/reservations", { from: "carol", resource: "spark2 deepseek", hours: 1, purpose: "x", force: true })).status).toBe(401);
   const { session } = await enroll("carol");
   expect((await call("/api/reservations", { from: "carol", resource: "spark2 deepseek", hours: 1, purpose: "x", force: true }, session)).status).toBe(200);
+});
+
+// ---- A person added on the host while the Hub runs (Ümit #34016) ----
+
+const cli = (...args: string[]) => {
+  const run = Bun.spawnSync([process.execPath, "run", path.join(import.meta.dir, "../packages/cli/src/bin.ts"), ...args], { stdout: "pipe", stderr: "pipe" });
+  return { code: run.exitCode, out: run.stdout.toString() + run.stderr.toString() };
+};
+
+test("agent-hub add-person while the Hub runs: their sign-in link works at once, everyone lists them within seconds, and a restart keeps them", async () => {
+  const { call, enroll } = start();
+  const carol = await enroll("carol");
+  const added = cli("add-person", "Dana", "--data-dir", dataDir);
+  expect(added).toMatchObject({ code: 0 });
+  expect(added.out).toContain("@dana is a person on this Hub now");
+  // Signed up at once, before the Hub's own two-second look: the invite finds her.
+  const dana = await enroll("dana");
+  expect((await call("/api/auth/state", undefined, dana.session)).body).toMatchObject({ me: "dana" });
+  expect(((await call("/api/state", undefined, carol.session)).body.humans as string[]).sort()).toEqual(["carol", "dana", "uma"]);
+
+  // Another one, never signed in: the running Hub lists him within its two seconds, a message to him goes.
+  expect(cli("add-person", "erik", "--data-dir", dataDir).code).toBe(0);
+  let humans: string[] = [];
+  for (let i = 0; i < 40 && !humans.includes("erik"); i++) {
+    await Bun.sleep(100);
+    humans = (await call("/api/state", undefined, carol.session)).body.humans as string[];
+  }
+  expect(humans).toContain("erik");
+  expect((await call("/api/messages", { from: "carol", to: "@erik", text: "welcome" }, carol.session)).status).toBe(200);
+  // Again: nothing changes.
+  expect(cli("add-person", "erik", "--data-dir", dataDir).out).toContain("@erik is a person on this Hub already");
+
+  // After a restart (--humans still carol,uma) both are people; dana signs in with her passkey.
+  const port = bus!.port;
+  await bus!.stop();
+  bus = createBusServer({ host: "127.0.0.1", port, dataDir, humans: ["carol", "uma"], auth: { rpId: "localhost" } });
+  const again = await call("/api/auth/login/options", {});
+  expect((await call("/api/auth/login/verify", { credential: dana.authenticator.get(again.body as never) })).body.human).toBe("dana");
+  expect(((await call("/api/state", undefined, carol.session)).body.humans as string[]).sort()).toEqual(["carol", "dana", "erik", "uma"]);
+});
+
+test("agent-hub add-person refuses, changing nothing, an agent, an agent's old name, a built-in id and a name the Hub would read otherwise", () => {
+  start();
+  const db = new Database(path.join(dataDir, "message-bus.sqlite"), { strict: true });
+  db.query("INSERT INTO participants (id, kind, settings_json, created_at, last_seen_at) VALUES ('alpha', 'agent', '{}', 0, 0)").run();
+  db.query("INSERT INTO participant_aliases (old_id, new_id, renamed_at) VALUES ('beta', 'alpha', 0)").run();
+  const before = db.query("SELECT COUNT(*) AS n FROM participants").get();
+  for (const [name, why] of [
+    ["alpha", "is an agent"],
+    ["beta", "the old name of agent"],
+    ["system", "the Hub's own agent"],
+    ["task", "the Hub's own agent"],
+    ["all", "cannot be a name"],
+    ["Maya Lee", "cannot be a name"],
+    ["-x", "cannot be a name"],
+  ] as const) {
+    expect(() => addPerson(db, name)).toThrow(why);
+  }
+  expect(db.query("SELECT COUNT(*) AS n FROM participants").get()).toEqual(before);
+  expect(db.query("SELECT COUNT(*) AS n FROM auth_signups").get()).toEqual({ n: 0 });
+  db.close();
+  expect(cli("add-person", "alpha", "--data-dir", dataDir)).toMatchObject({ code: 1 });
 });
 
 // ---- Sign Up (Can #33343) ----

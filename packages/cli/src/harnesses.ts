@@ -20,6 +20,7 @@ import {
 } from "../../client/src/install";
 import * as codex from "../../codex-plugin/scripts/install";
 import * as copilot from "../../copilot-plugin/scripts/install";
+import * as hermes from "../../hermes-plugin/scripts/install";
 import * as opencode from "../../opencode-plugin/scripts/install";
 import {
   installUniversal,
@@ -301,6 +302,7 @@ export const HARNESSES: readonly Harness[] = [
   pluginHarness("antigravity", "Antigravity", undefined, antigravity),
   universalHarness("qwen"),
   universalHarness("grok"),
+  pluginHarness("hermes", "Hermes Agent", "hermes", hermes),
   cliHarness,
 ];
 

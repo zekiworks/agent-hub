@@ -302,6 +302,8 @@ export class HumanAuth {
   private readonly secret: Buffer;
   /** Set by the server once the Hub exists; Sign Up is refused without it. */
   signups?: SignupHooks;
+  /** Reads the people added on the host since (`agent-hub add-person`) into the Hub's list (server.ts). */
+  refreshPeople?: () => void;
 
   constructor(
     private readonly db: Database,
@@ -354,8 +356,15 @@ export class HumanAuth {
       .query<{ human: string; expires_at: number; used_at: number | null }, [string]>("SELECT human, expires_at, used_at FROM auth_invites WHERE token_hash = ?1")
       .get(hash(invite));
     if (!row || row.used_at !== null || row.expires_at < this.now()) throw new AuthError(403, "This invite link is unknown, used or expired; ask for a new one (agent-hub invite <name>)");
-    if (!this.options.humans.includes(row.human)) throw new AuthError(403, `@${row.human} is not a person on this Hub`);
+    if (!this.isPerson(row.human)) throw new AuthError(403, `@${row.human} is not a person on this Hub`);
     return row.human;
+  }
+
+  /** Whether `human` is a person of the Hub: one added on the host a moment ago too (Ümit #34016). */
+  private isPerson(human: string): boolean {
+    if (this.options.humans.includes(human)) return true;
+    this.refreshPeople?.();
+    return this.options.humans.includes(human);
   }
 
   private userHandle(human: string): string {
@@ -515,7 +524,7 @@ export class HumanAuth {
    * embedding the server, which hold the database anyway.
    */
   signIn(human: string, label: string): string {
-    if (!this.options.humans.includes(human)) throw new AuthError(400, `@${human} is not a person on this Hub`);
+    if (!this.isPerson(human)) throw new AuthError(400, `@${human} is not a person on this Hub`);
     return this.newSession(human, label);
   }
 
@@ -608,7 +617,7 @@ export class HumanAuth {
       .query<{ human: string; expires_at: number; used_at: number | null }, [string]>("SELECT human, expires_at, used_at FROM auth_links WHERE token_hash = ?1")
       .get(hash(code));
     if (!row || row.used_at !== null || row.expires_at < now) throw new AuthError(403, "This code is unknown, used or expired; show a new one on a signed-in device");
-    if (!this.options.humans.includes(row.human)) throw new AuthError(403, `@${row.human} is not a person on this Hub`);
+    if (!this.isPerson(row.human)) throw new AuthError(403, `@${row.human} is not a person on this Hub`);
     this.db.query("UPDATE auth_links SET used_at = ?2 WHERE token_hash = ?1").run(hash(code), now);
     return { human: row.human, token: this.newSession(row.human, label) };
   }

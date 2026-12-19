@@ -607,3 +607,12 @@ const server = Bun.serve({
 });
 
 console.log(`task-ext on ${server.url}`);
+
+// Started by `agent-hub serve --tasks` (packages/cli/src/tasks.ts): it ends when that Hub is gone, even one killed
+// without the chance to stop it (then this process is given another parent).
+const hub = Number(process.env.AGENT_HUB_PARENT_PID);
+if (hub > 0) {
+  setInterval(() => {
+    if (process.ppid !== hub) process.exit(0);
+  }, 1000).unref();
+}

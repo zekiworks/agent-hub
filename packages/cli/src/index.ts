@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import os, { homedir, hostname } from "node:os";
 import path from "node:path";
 import {
+  addPerson,
   AgentTokens,
   createBusServer,
   createInvite,
@@ -24,13 +25,15 @@ import { agentToken } from "../../client/src/connection";
 import { DEFAULT_BUS_PORT, HUMAN_ROLES, RETIRED_AFTER_DAYS } from "@agent-bus/protocol";
 import type { TrainSuggestionsOptions } from "../../complete-ext/finetune/train-suggestions";
 import { runTicketed } from "./run";
+import { startTasks, type TasksProcess } from "./tasks";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 
 const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir DIR [--existing-data]] --humans carol,uma
                        [--https-port 7843 --tls-cert FILE --tls-key FILE] [--gpudash URL]
-                       [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--task-ext URL] [--ext NAME=URL[,launcher=LABEL][,posts][,notices=CONVERSATION]]… [--ext NAME=URL,box=complete|recipient|needs|standin|review|title]… [--bug-reports-to AGENT]
+                       [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--tasks | --task-ext URL] [--ext NAME=URL[,launcher=LABEL][,posts][,notices=CONVERSATION]]… [--ext NAME=URL,box=complete|recipient|needs|standin|review|title]… [--bug-reports-to AGENT]
                        [--brand-name NAME [--brand-logo FILE] [--brand-icon FILE]]
        agent-hub invite HUMAN [--data-dir DIR] [--url http://localhost:7800]
+       agent-hub add-person NAME [--data-dir DIR]
        agent-hub role NAME [--grant ROLE | --revoke ROLE] [--for HUMAN | --for none] [--new-key] [--data-dir DIR]
        agent-hub live PERSON [--grant AGENT | --revoke AGENT | --grant-machine [CODE] | --revoke-machine [CODE]]… [--data-dir DIR]
        agent-hub agents [--data-dir DIR]
@@ -38,7 +41,7 @@ const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir
        agent-hub reset-agent AGENT [--data-dir DIR]
        agent-hub rename-agent AGENT NEW-ID [--path FOLDER] [--data-dir DIR]
        agent-hub run [--bus URL] RESERVATION[,RESERVATION…] -- COMMAND [ARGS…]
-       agent-hub install HARNESS [--url http://HUB:7800] [--dir DIR] [--build-only] [--force]
+       agent-hub install HARNESS [--url http://HUB:7800] [--dir DIR] [--build-only] [--force] [--name NAME --session-key KEY]
        agent-hub uninstall HARNESS [--dir DIR]
        agent-hub doctor [--url http://HUB:7800]
        agent-hub up [--url http://HUB:7800] [--session 0] [--dry-run]
@@ -58,12 +61,15 @@ install / uninstall: put this machine's HARNESS on the Hub, or take it off. HARN
   opencode          an OpenCode V2 server plugin in ~/.config/opencode/plugins/agent-bus (respects XDG_CONFIG_HOME)
   antigravity       a plugin folder in ~/.gemini/config/plugins/message-bus
   qwen, grok        a harness-native stdio MCP bridge
+  hermes            the message-bus plugin in \${HERMES_HOME:-~/.hermes}/plugins, enabled and set with hermes config set
   cli               this command, as ~/.local/bin/agent-hub (and agent-bus, its name before 1.0.1)
   --url defaults to the URL of the install being replaced, then $AGENT_HUB_URL, then http://127.0.0.1:7800.
   Installing again updates. --force replaces a file at the install path that agent-hub did not write (moved aside).
   codex only: --bind-current-transcript FILE (run inside a pre-1.5 chat to seed its reopen binding).
   grok only: --leader turns on Grok's leader mode, which it needs to wake for Hub messages; --no-leader leaves it as it
   is. Without either, the installer asks on a terminal, and leaves it as it is when there is none.
+  hermes only: --name NAME is its name on the Hub (default: the one set before, else hermes); --session-key KEY the
+  gateway session (chat) Hub messages go into: until one is set, Hermes does not join. Restart its gateway after.
 
 hooks: puts a post-commit and a reference-transaction hook in the git repository REPO (default: here), or takes them
   out (docs/bugs.md). After each commit, bug-commit posts it (title, description, changed files) to the bugs a line
@@ -111,7 +117,9 @@ serve:
   --gpudash     gpudash's URL (e.g. http://127.0.0.1:3420): the resource schedule reads what runs on each GPU
   --gpudash-schedule  gpudash runs the GPU booking itself; the Hub forwards it (docs/gpu-booking-extension.md)
   --stt-url     Speech-to-text service (packages/stt, e.g. http://127.0.0.1:7810): voice messages get their text
-  --task-ext    Task extension service (packages/task-ext, normally http://127.0.0.1:7834)
+  --tasks       starts the Task extension service (packages/task-ext: bugs, approvals, Inbox tasks) with the Hub, on a
+                free port of 127.0.0.1 and the Hub's data; it stops with the Hub. The installer starts the Hub with it.
+  --task-ext    Task extension service (packages/task-ext, normally http://127.0.0.1:7834); not with --tasks
   --ext         A web page shown in the website's Workspace (repeatable), served at /ext/NAME/ to signed-in people only.
                 NAME=URL: a tab of the project @@NAME and of agent NAME's DM (e.g. compactor=http://127.0.0.1:8899);
                 NAME=URL,launcher=LABEL: a global item opened from Tools (e.g. gpudash=http://127.0.0.1:3420,launcher=GPUs);
@@ -140,6 +148,9 @@ role: lists a person's or an agent's roles, or gives (--grant) or takes away (--
   shown once (--new-key replaces it): it sends the key as X-Agent-Key beside its machine's agent token, so the machine's
   other agents don't get its access on the Hub.
 
+add-person: makes NAME a person of this machine's Hub, which may be running: it counts them within seconds, without a
+  restart, and keeps them after one (beside --humans). Then give them a sign-in link with invite. Needs the Hub's
+  database, so only the Hub's host can.
 invite: a one-time link (10 min) for HUMAN to create a passkey; needs the Hub's database, so only the Hub's host can.
   --url is where the person opens the website: default http://localhost:7800 (a plain install on this machine; passkeys
   work on localhost); a Hub served over https on a host name gives that, e.g. --url https://HOST:7843.
@@ -406,6 +417,14 @@ export async function runCli(argv: string[]): Promise<number> {
       return 1;
     }
   }
+  if (command === "add-person") {
+    try {
+      return runAddPerson(rest);
+    } catch (error) {
+      console.error(`agent-hub add-person: ${error instanceof Error ? error.message : String(error)}`);
+      return 1;
+    }
+  }
   if (command === "invite") {
     try {
       return runInvite(rest);
@@ -486,11 +505,32 @@ export async function runCli(argv: string[]): Promise<number> {
     return 1;
   }
   let options: BusServerOptions;
+  const withTasks = rest.includes("--tasks");
   try {
-    options = parseServeArgs(rest);
+    options = parseServeArgs(rest.filter((arg) => arg !== "--tasks"));
+    if (withTasks && options.taskExtension) throw new Error("--tasks starts the Tasks service itself: leave out --task-ext");
   } catch (error) {
     console.error(`${error instanceof Error ? error.message : String(error)}\n\n${USAGE}`);
     return 1;
+  }
+
+  // The Tasks service first, on the Hub's data (the folder the server picks): the Hub asks it for its commands and
+  // replays its tasks into it as it starts. Not on a data folder that --existing-data would refuse.
+  let tasks: TasksProcess | undefined;
+  if (withTasks) {
+    const dataDir = path.resolve(options.dataDir ?? hubEnv("DATA_DIR") ?? hubHome());
+    if (options.existingData && !existsSync(path.join(dataDir, "message-bus.sqlite"))) {
+      console.error(`agent-hub serve: No Hub database at ${path.join(dataDir, "message-bus.sqlite")}; not creating a new one (--existing-data)`);
+      return 1;
+    }
+    try {
+      tasks = await startTasks(dataDir);
+    } catch (error) {
+      console.error(`agent-hub serve: ${error instanceof Error ? error.message : String(error)}`);
+      return 1;
+    }
+    options.taskExtension = tasks.url;
+    options.taskExtensionReady = tasks.ready;
   }
 
   let bus: ReturnType<typeof createBusServer>;
@@ -498,6 +538,7 @@ export async function runCli(argv: string[]): Promise<number> {
     bus = createBusServer(options);
   } catch (error) {
     console.error(`agent-hub serve: ${error instanceof Error ? error.message : String(error)}`);
+    await tasks?.stop();
     return 1;
   }
   console.log(`Agent Hub listening on ${bus.url}`);
@@ -507,7 +548,10 @@ export async function runCli(argv: string[]): Promise<number> {
 
   const { promise, resolve } = Promise.withResolvers<number>();
   const shutdown = (): void => {
-    void bus.stop().then(() => resolve(0));
+    void bus
+      .stop()
+      .then(() => tasks?.stop())
+      .then(() => resolve(0));
   };
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
@@ -600,6 +644,27 @@ function runResetAgent(args: string[]): number {
   if (changed === 0) throw new Error(`No agent @${agent}`);
   console.log(`@${agent} is free: the next agent that joins as it binds it to its token.`);
   return 0;
+}
+
+function runAddPerson(args: string[]): number {
+  let dataDir = defaultDataDir();
+  let name: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    if (arg === "--data-dir") dataDir = args[++i] ?? "";
+    else if (arg.startsWith("--")) throw new Error(`Unknown option "${arg}"`);
+    else if (name !== undefined) throw new Error("Give one name");
+    else name = arg;
+  }
+  if (!name) throw new Error("Give the person's name, e.g. agent-hub add-person maya");
+  const db = openBusDatabase(dataDir);
+  try {
+    const { id, added } = addPerson(db, name);
+    console.log(added ? `@${id} is a person on this Hub now (a running Hub counts them within seconds). Sign-in link: agent-hub invite ${id}` : `@${id} is a person on this Hub already. Sign-in link: agent-hub invite ${id}`);
+    return 0;
+  } finally {
+    db.close();
+  }
 }
 
 function runInvite(args: string[]): number {
@@ -835,7 +900,7 @@ async function runTool(command: "run", args: string[]): Promise<number> {
 }
 
 async function runInstall(command: "install" | "uninstall" | "doctor", args: string[]): Promise<number> {
-  const opts: { url?: string; dir?: string; buildOnly?: boolean; force?: boolean; bindTranscript?: string; leader?: boolean } = {};
+  const opts: { url?: string; dir?: string; buildOnly?: boolean; force?: boolean; bindTranscript?: string; leader?: boolean; agentName?: string; sessionKey?: string } = {};
   let name: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? "";
@@ -850,6 +915,8 @@ async function runInstall(command: "install" | "uninstall" | "doctor", args: str
     else if (arg === "--force" && command === "install") opts.force = true;
     else if (arg === "--bind-current-transcript" && command === "install") opts.bindTranscript = value();
     else if ((arg === "--leader" || arg === "--no-leader") && command === "install") opts.leader = arg === "--leader";
+    else if (arg === "--name" && command === "install") opts.agentName = value();
+    else if (arg === "--session-key" && command === "install") opts.sessionKey = value();
     else if (arg.startsWith("--")) throw new Error(`Unknown option "${arg}"`);
     else if (name === undefined && command !== "doctor") name = arg;
     else throw new Error(`Unexpected argument "${arg}"`);
@@ -860,6 +927,7 @@ async function runInstall(command: "install" | "uninstall" | "doctor", args: str
   if (name === undefined) throw new Error(`Name the harness: ${HARNESSES.map((h) => h.name).join(", ")}`);
   if (opts.bindTranscript !== undefined && name !== "codex") throw new Error("--bind-current-transcript is for codex only");
   if (opts.leader !== undefined && name !== "grok") throw new Error(`${opts.leader ? "--leader" : "--no-leader"} is for grok only`);
+  if ((opts.agentName !== undefined || opts.sessionKey !== undefined) && name !== "hermes") throw new Error("--name and --session-key are for hermes only");
   const target = harness(name);
   await (command === "install" ? target.install(opts) : target.uninstall(opts));
   return 0;
