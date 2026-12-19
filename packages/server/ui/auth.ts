@@ -311,7 +311,7 @@ async function boot(): Promise<void> {
     }
     return;
   }
-  const state = await api<Site & { me: string | null }>("/api/auth/state");
+  const state = await api<Site & { me: string | null; signUp?: boolean }>("/api/auth/state");
   // Passkeys belong to the bus's name (its rp ID, "bariton"): on another of its addresses (the tailnet's
   // bariton.….ts.net) the browser refuses them with "The origin of the document is not authorized for the provided RP
   // ID" (Can #14870). There this page says so and offers what does work: a device link from a signed-in device.
@@ -359,6 +359,10 @@ async function boot(): Promise<void> {
     return;
   }
   show("auth-signin");
+  // Sign up only where the Hub offers it (`--sign-up`, Ümit #34409); elsewhere a newcomer is added by its owner.
+  el("auth-signup-open").hidden = !state.signUp;
+  el("auth-signup-hint").hidden = !state.signUp;
+  el("auth-nosignup-hint").hidden = !!state.signUp;
   el("auth-signin-btn").addEventListener("click", run(signIn));
   el("auth-signup-open").addEventListener("click", () => {
     el("auth-signin").hidden = true;

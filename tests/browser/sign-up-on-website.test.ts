@@ -8,7 +8,7 @@ let hub: TestHub;
 let origin: string;
 beforeAll(() => {
   // Passkeys are bound to the host name: the page is opened at localhost, the Hub's default rp ID.
-  hub = startHub({ humans: ["maya"], auth: { rpId: "localhost" } });
+  hub = startHub({ humans: ["maya"], auth: { rpId: "localhost" }, signUp: true });
   origin = `http://localhost:${new URL(hub.url).port}`;
 });
 afterAll(async () => {
@@ -44,3 +44,18 @@ browserTest("Sign up on the sign-in page makes an account with a passkey and ope
     await context.close();
   }
 }, 60_000);
+
+browserTest("without --sign-up the sign-in page offers no Sign up and says who adds a newcomer", async () => {
+  const closed = startHub({ humans: ["maya"], auth: { rpId: "localhost" } });
+  const context = await (await browser()).newContext();
+  try {
+    const page = await context.newPage();
+    await page.goto(`http://localhost:${new URL(closed.url).port}/auth`);
+    await page.getByText("Ask the person who runs this Hub to add you.").waitFor({ timeout: 10_000 });
+    expect(await page.getByRole("button", { name: "Sign up" }).isVisible()).toBe(false);
+    expect(await page.getByText("New here? Choose Sign up").isVisible()).toBe(false);
+  } finally {
+    await context.close();
+    await closed.stop();
+  }
+});

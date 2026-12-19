@@ -28,6 +28,8 @@ export async function handleAuth(
       publicUrls: site.publicUrls,
       httpsPort: site.httpsPort ?? null,
       me,
+      // Whether the sign-in page offers Sign up (`--sign-up`; off unless given, Ümit #34409).
+      signUp: !!auth.signups,
       enrolled: auth.enrolled(),
       ...(me ? { fileKey: auth.fileKey(me) } : {}),
     });

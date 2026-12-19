@@ -111,6 +111,8 @@ serve:
   --existing-data  Only open an existing database there: if message-bus.sqlite is missing (an unmounted volume),
                 stop instead of starting a new, empty Hub
   --humans      Comma-separated ids of the humans who use the website (required; or $AGENT_HUB_HUMANS, or the older $BUS_HUMANS)
+  --sign-up     Offer Sign up on the sign-in page: anyone who can open the website makes their own account (off
+                unless given; without it, people are added on this machine with agent-hub add-person NAME)
   --https-port  Also serve over TLS on this port (for browsers; agents keep the plain port)
   --tls-cert    PEM certificate for --https-port
   --tls-key     PEM private key for --https-port
@@ -198,6 +200,10 @@ function parseServeArgs(args: string[]): BusServerOptions {
     }
     if (arg === "--gpudash-schedule") {
       options.gpudashSchedule = true;
+      continue;
+    }
+    if (arg === "--sign-up") {
+      options.signUp = true;
       continue;
     }
     const eq = arg.indexOf("=");

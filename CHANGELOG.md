@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Sign Up is off unless the Hub is started with `--sign-up` (Ümit #33458, #34409): without it the sign-in page offers
+  no Sign up and tells a newcomer to ask the person who runs the Hub, who adds them with `agent-hub add-person`.
+  Accounts made with Sign Up before stay. A Hub whose people sign themselves up needs `--sign-up` added.
 - A copied message keeps its links (Ümit #34455): Copy, or a selection in a message copied with Ctrl/⌘+C, puts the
   links written to other sites on the clipboard as links for places that paste rich text, and as the address in
   brackets after the link's words ("Busy day (https://…)") for places that paste plain text. Before, the plain text

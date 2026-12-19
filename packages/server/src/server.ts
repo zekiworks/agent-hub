@@ -113,6 +113,11 @@ export interface BusServerOptions {
    * started again), nothing is sent to its address, which another process may hold meanwhile (Codex #34402).
    */
   taskExtensionReady?: () => boolean;
+  /**
+   * Sign Up on the website (`--sign-up`; Can #33343): anyone who can open the website may make an account of their own.
+   * Off unless given (Ümit #33458, #34409): people are added on the Hub's machine (`agent-hub add-person`).
+   */
+  signUp?: boolean;
   /** This bus's name and pictures on the website (`--brand-name "Team Hub" --brand-logo FILE --brand-icon FILE`). */
   brand?: Brand;
   /** Projects and group DMs quiet this many days, pinned by nobody, are archived (Can, 15 Nov). 0: never. Default 3. */
@@ -213,8 +218,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const tokens = new AgentTokens(db.db);
   tokens.approveBound();
   const ctx = new BusContext(db, humans, auth, tokens, filesDir);
-  // Sign Up (Can #33343): a name no person, agent, agent's old name or built-in id holds.
-  auth.signups = {
+  // Sign Up (Can #33343), only with --sign-up: a name no person, agent, agent's old name or built-in id holds.
+  if (options.signUp) auth.signups = {
     isFree: (id) => !RESERVED_IDS.has(id) && !humans.includes(id) && db.getParticipant(id) === null,
     add: (id, now) => db.addHuman(id, now),
     added: (id) => ctx.addHuman(id),

@@ -35,10 +35,10 @@
 
       <section id="auth-signin" class="auth-card" hidden>
         <h2>Sign in</h2>
-        <p>Everyone on this Hub signs in, with a passkey made for it. New here? Choose <strong>Sign up</strong>.</p>
+        <p>Everyone on this Hub signs in, with a passkey made for it. <span id="auth-signup-hint" hidden>New here? Choose <strong>Sign up</strong>.</span><span id="auth-nosignup-hint" hidden>New here? Ask the person who runs this Hub to add you.</span></p>
         <p>No passkey on this device? On a device where you are signed in, open this page, choose <strong>Add a device</strong>, and scan its code with this one.</p>
         <button id="auth-signin-btn" type="button" class="btn btn-primary">Sign in with a passkey</button>
-        <button id="auth-signup-open" type="button" class="btn">Sign up</button>
+        <button id="auth-signup-open" type="button" class="btn" hidden>Sign up</button>
       </section>
 
       <!-- Sign Up (Can #33343): anyone who can open the Hub makes their own account, a passkey for a name of their own. -->

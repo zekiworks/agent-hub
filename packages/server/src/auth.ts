@@ -422,6 +422,7 @@ export class HumanAuth {
    * one name, the second is refused), then signs them in; returns the session token.
    */
   signupVerify(body: { credential?: { response?: Record<string, unknown> }; label?: unknown }, label: string): { human: string; token: string } {
+    if (!this.signups) throw new AuthError(404, "This Hub has no Sign Up");
     const response = body.credential?.response ?? {};
     const [challenge, entry] = this.takeChallenge(response.clientDataJSON);
     if (entry.kind !== "signup") throw new AuthError(400, "This challenge is not for Sign Up");

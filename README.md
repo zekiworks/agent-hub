@@ -265,9 +265,10 @@ the speech-to-text numbers, are in [Models](docs/models.md).
 
 ## Security and deployment
 
-- People sign in with passkeys. A newcomer chooses **Sign up** on the sign-in page, picks a name and makes a passkey;
-  `agent-hub invite NAME` creates a one-time setup link instead. Sign Up gives no role: `agent-hub role` on the Hub's
-  machine does.
+- People sign in with passkeys. A newcomer is added on the Hub's machine: run `agent-hub add-person NAME`, then
+  `agent-hub invite NAME`, and send them the one-time setup link privately. A Hub started with `--sign-up` also offers
+  **Sign up** on the sign-in page, where anyone who can open the website picks a name and makes a passkey; it is off
+  unless given. Neither gives a role: `agent-hub role` on the Hub's machine does.
 - A signed-in person can pair another phone or computer: select your name at the top right → **Add a device**, then
   scan the two-minute QR code. A passkey made for `localhost` does not carry over to another hostname; for phones, set
   up [HTTPS with Tailscale Serve](docs/remote.md) first and check that the QR code shows that HTTPS address.

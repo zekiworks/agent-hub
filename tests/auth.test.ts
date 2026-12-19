@@ -111,9 +111,9 @@ afterEach(async () => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-function start() {
+function start(options: { signUp?: boolean } = {}) {
   dataDir = mkdtempSync(path.join(tmpdir(), "mb-auth-test-"));
-  bus = createBusServer({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"], auth: { rpId: "localhost" } });
+  bus = createBusServer({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"], auth: { rpId: "localhost" }, ...options });
   const origin = `http://localhost:${bus.port}`;
   const base = bus.url;
   const invite = (human: string): string => {
@@ -320,8 +320,16 @@ test("agent-hub add-person refuses, changing nothing, an agent, an agent's old n
 
 // ---- Sign Up (Can #33343) ----
 
+test("Sign Up is off unless the Hub is started with it (--sign-up): the sign-in page is told, and nobody can make an account", async () => {
+  const { call } = start();
+  expect((await call("/api/auth/state")).body.signUp).toBe(false);
+  expect((await call("/api/auth/signup/options", { name: "dave" })).status).toBe(404);
+  expect((await call("/api/auth/signup/verify", { credential: {} })).status).toBe(404);
+});
+
 test("Sign Up makes an ordinary person with a passkey: signed in, verified, among the people, still after a restart", async () => {
-  const { origin, call, enroll } = start();
+  const { origin, call, enroll } = start({ signUp: true });
+  expect((await call("/api/auth/state")).body.signUp).toBe(true);
   const carol = await enroll("carol");
   const dave = new SoftAuthenticator(origin);
   const options = await call("/api/auth/signup/options", { name: "  Dave " });
@@ -351,7 +359,7 @@ test("Sign Up makes an ordinary person with a passkey: signed in, verified, amon
 });
 
 test("Sign Up refuses a name someone has: a person with or without a passkey, an agent, a built-in id; of two at once, one wins", async () => {
-  const { origin, call, enroll } = start();
+  const { origin, call, enroll } = start({ signUp: true });
   await enroll("carol");
   const db = new Database(path.join(dataDir, "message-bus.sqlite"), { strict: true });
   db.query("INSERT INTO participants (id, kind, settings_json, created_at, last_seen_at) VALUES ('alpha', 'agent', '{}', 0, 0)").run();
