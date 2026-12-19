@@ -13,7 +13,7 @@ import { setIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { dictated } from "./dictate";
 import { closePaneDialog, openPaneDialog, paneDialogShows, refreshPane, registerExtension, savedState, saveState, whenStateRestored, type PanePlace } from "./pane";
-import { uploadFile } from "./send";
+import { TOUCH, uploadFile } from "./send";
 import { conversationTitle, hasProjectColor, projectColor, state, type View } from "./state";
 import { mentionNodes } from "./text";
 import { hasTitleModel, suggestTitle, titleButton } from "./titles";
@@ -882,8 +882,18 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   row.append(send, files.button, empty);
   form.append(labelled("Comment on this bug", area), files.list, row);
   area.addEventListener("input", () => (empty.textContent = ""));
+  // Enter sends the comment, as in the message box (Can #34910: answering bug #34378 here, Enter only made a new line);
+  // Shift+Enter is a new line, and so is Return on a touch screen's keyboard, as there (send.ts). The Enter that ends an
+  // input method's word is the input method's: Safari gives it keyCode 229 with isComposing already false.
+  area.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229 || TOUCH.matches) return;
+    event.preventDefault();
+    form.requestSubmit(send);
+  });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    // Still sending: a second Enter must not post it again (requestSubmit goes ahead with the button disabled).
+    if (send.disabled) return;
     if (!area.value.trim() && files.list.childElementCount === 0) {
       empty.textContent = "Nothing written yet. Status, priority and assignee are already saved.";
       return;

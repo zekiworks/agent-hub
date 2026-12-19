@@ -704,3 +704,68 @@ browserTest("a project archived for being idle is offered only while open on the
     await context.close();
   }
 }, 60_000);
+
+browserTest("Enter sends a comment on a bug's page once, as in the message box; Shift+Enter, an input method's Enter and a phone's Return make no comment", async () => {
+  const seq = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: web, text: "Enter test: comments go with Enter", task: { type: "bug" } })).message.seq;
+  /** The bug's comments, as the Hub has them. */
+  const comments = async (): Promise<string[]> =>
+    ((await (await fetch(`${hub.url}/api/conversations/${web}/threads/${seq}/messages`, { headers: hub.as("carol") })).json()) as { messages: Message[] }).messages
+      .filter((m) => m.seq !== seq && !m.deletedAt)
+      .map((m) => m.text);
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
+  try {
+    // The Hub holds the comment until let go: a second Enter while it is on its way must not post it again.
+    const posted: string[] = [];
+    const { promise: held, resolve: letGo } = Promise.withResolvers<void>();
+    await context.route(`${hub.url}/api/messages`, async (route) => {
+      if (route.request().method() === "POST") {
+        posted.push((route.request().postDataJSON() as { text: string }).text);
+        await held;
+      }
+      await route.continue();
+    });
+    await openBugs(page);
+    await page.locator(".bug-title", { hasText: "Enter test: comments go with Enter" }).click();
+    const box = page.getByLabel("Comment on this bug");
+    const send = page.getByRole("button", { name: "Send comment", exact: true });
+    await box.click();
+    // Can #34910: he answered bug #34378 here, and Enter only made a new line.
+    await box.pressSequentially("Seen it");
+    await page.keyboard.press("Shift+Enter");
+    await box.pressSequentially("on Firefox too");
+    expect(await box.inputValue()).toBe("Seen it\non Firefox too");
+    // An input method's Enter chooses its word (codex-ui #11646): while composing, and Safari's after it (keyCode 229).
+    // Sending would have disabled Send comment until the held comment is let go.
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+      await box.evaluate((el, more) => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true, ...more })), init);
+      expect(await send.isDisabled()).toBe(false);
+    }
+    await page.keyboard.press("Enter");
+    expect(await send.isDisabled()).toBe(true);
+    await page.keyboard.press("Enter");
+    letGo();
+    await page.locator(".bug-comment-text", { hasText: "on Firefox too" }).waitFor({ timeout: 10_000 });
+    expect(posted).toEqual(["Seen it\non Firefox too"]);
+    expect(await comments()).toEqual(["Seen it\non Firefox too"]);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+
+  // On a phone, Return on the keyboard makes a new line and Send comment sends, as in the message box (Ümit #13045).
+  const phone = await openSite(hub, { phone: true });
+  try {
+    await openBugs(phone.page);
+    await phone.page.locator(".bug-title", { hasText: "Enter test: comments go with Enter" }).click();
+    const box = phone.page.getByLabel("Comment on this bug");
+    await box.tap();
+    await box.pressSequentially("Half written");
+    // Sent, Return's new line would not be in the box.
+    await phone.page.keyboard.press("Enter");
+    expect(await box.inputValue()).toBe("Half written\n");
+    expect(await comments()).toEqual(["Seen it\non Firefox too"]);
+    expect(phone.errors).toEqual([]);
+  } finally {
+    await phone.context.close();
+  }
+}, 60_000);

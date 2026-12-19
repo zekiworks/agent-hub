@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Enter sends a comment on a bug's page (Can #34910), as in the message box: before, it only made a new line and the
+  comment went only with **Send comment**. Shift+Enter makes a new line. On a touch screen (a phone, a tablet) Return
+  makes a new line and **Send comment** sends, as in the message box. Enter pressed again while a comment is still
+  being sent does not send it twice.
 - The Workspace survives a refresh (Can #34667). Before, only pinned tabs came back: an open Bugs, History, Search or
   Inbox tab, or the passing tab, was gone (and with it shown, the whole Workspace closed), and pinned ones came back
   at their start. Now every tab and the one shown come back, and each where it was: Bugs on the bug's page, with its
