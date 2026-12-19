@@ -3,7 +3,7 @@ import { QUOTE_TEXT_CHARS, SYSTEM_AGENT_ID, type Conversation, type Message, typ
 import { api, PROFILE_KEY, SESSION_KEY, setFileKey } from "./api";
 import { reportProblem, reportStartRetries, startCrashLog } from "./crashlog";
 import { bookmarksChanged } from "./bookmarks";
-import { bugsChanged } from "./bugs";
+import { bugsChanged, linkedBugsStale } from "./bugs";
 import { historyChanged, historyStale } from "./history";
 import { tabsChanged } from "./tabs";
 import { hideError, moveStaged, resetComposerHeight, setReplyTo, showError, updateComposerState } from "./composer";
@@ -359,7 +359,8 @@ function handleFrame(frame: ViewerServerFrame): void {
       publishedChanged(frame.conversationId);
       break;
     case "conversations":
-      // Members, notifications or a project's settings changed somewhere.
+      // Members, notifications or a project's settings changed somewhere: who reads which linked bug may have too.
+      linkedBugsStale();
       void loadState().then(() => {
         historyStale();
         renderSidebar();
@@ -424,8 +425,9 @@ async function resync(): Promise<void> {
     state.caches.delete(id);
     state.stale.delete(id);
   }
-  // The open room fetches what it missed through applyView (it is stale now); so does History.
+  // The open room fetches what it missed through applyView (it is stale now); so do History and bugs' linked bugs.
   historyStale();
+  linkedBugsStale();
   applyView(state.view);
   // A summary dismissed on another device meanwhile goes here too (Ümit #33323, i9).
   void refreshSummary();

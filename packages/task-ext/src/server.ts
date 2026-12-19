@@ -5,9 +5,9 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Database } from "bun:sqlite";
-import type { BugPriority, BugResolution, Conversation, ExtensionAnnotation, Message, Task, TaskAssignee, TasksResponse } from "@agent-bus/protocol";
+import type { BugLinkKind, BugPriority, BugResolution, Conversation, ExtensionAnnotation, Message, Task, TaskAssignee, TasksResponse } from "@agent-bus/protocol";
 import { hubEnv, hubHome } from "../../protocol/src/home";
-import { BUG_ETA_MAX_HOURS, BUG_PRIORITIES as PRIORITIES, etaWords } from "../../protocol/src/types";
+import { BUG_ETA_MAX_HOURS, BUG_PARTS_MAX, BUG_PRIORITIES as PRIORITIES, BUG_RELATED_MAX, bugLinks, etaWords } from "../../protocol/src/types";
 
 const PORT = Number(process.env.TASK_EXT_PORT ?? 7834);
 const DATA = hubEnv("DATA_DIR") ?? hubHome();
@@ -68,14 +68,35 @@ db.exec(`
     answer_json TEXT NOT NULL,
     at INTEGER NOT NULL
   );
+  -- Each bug's step line of a link change (Ümit #35344), numbered in the order they were made (Codex #35409, #35452):
+  -- the Hub applies every one newer than the newest it applied, also one whose answer it lost, oldest first. bugs:
+  -- every bug that change touched (JSON numbers), each of which the Hub checks is that same message (Codex #35488).
+  CREATE TABLE IF NOT EXISTS link_steps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    seq INTEGER NOT NULL,
+    actor TEXT NOT NULL,
+    text TEXT NOT NULL,
+    bugs TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `);
 // Bugs are listed by kind; a generated column reads it from the annotation, so older rows need no backfill.
 if (!db.query<{ name: string }, []>("PRAGMA table_xinfo(tasks)").all().some((column) => column.name === "kind")) {
   db.exec("ALTER TABLE tasks ADD COLUMN kind TEXT GENERATED ALWAYS AS (json_extract(annotation_json, '$.data.type')) VIRTUAL");
 }
 db.exec("CREATE INDEX IF NOT EXISTS tasks_kind ON tasks(kind, updated_at DESC)");
+// A store of an earlier build kept link steps without the bugs of their changes (Codex #35507): those read as null,
+// which the Hub cannot check are the same messages there, so it posts none of them.
+if (!db.query<{ name: string }, []>("PRAGMA table_info(link_steps)").all().some((column) => column.name === "bugs")) {
+  db.exec("ALTER TABLE link_steps ADD COLUMN bugs TEXT");
+}
 // The steps of a time away, for the morning summary (Ümit #33323, i9: POST /queries/history).
 db.exec("CREATE INDEX IF NOT EXISTS task_history_at ON task_history(at)");
+// This store's own id, made with it (Codex #35452): link steps are numbered within it, so a Hub that applied those of
+// another store (this one made again from nothing) starts again from this one's.
+db.query("INSERT OR IGNORE INTO meta (key, value) VALUES ('generation', ?1)").run(randomBytes(16).toString("base64url"));
+const GENERATION = db.query<{ value: string }, []>("SELECT value FROM meta WHERE key = 'generation'").get()!.value;
 
 const manifest = {
   v: 1,
@@ -115,6 +136,7 @@ const manifest = {
     verify: { label: "Verified" },
     verifier: { label: "Verifier…" },
     eta: { label: "ETA…" },
+    related: { label: "Related bugs…" },
   },
   tools: [
     {
@@ -179,13 +201,28 @@ interface ActionBody {
   annotation: ExtensionAnnotation;
   /** The task's conversation as it is now (bugs: who may be assigned). */
   conversation?: Conversation;
-  /** `hours`: a bug's ETA, how long from now (null clears it; Can #34883). */
-  input?: { reason?: string; note?: string; eta?: string; to?: string; priority?: string; duplicate_of?: number; hours?: number | null };
+  /**
+   * `hours`: a bug's ETA, how long from now (null clears it; Can #34883). `add`, `remove`, `kind`: another bug linked or
+   * unlinked (Ümit #35344, #35348).
+   */
+  input?: { reason?: string; note?: string; eta?: string; to?: string; priority?: string; duplicate_of?: number; hours?: number | null; add?: number; remove?: number; kind?: BugLinkKind };
   /**
    * The Hub's name for this one operation (a commit closing its bug: "fixed <repo> <sha>"), sent again when its answer
    * was lost (Codex #33614): the answer kept with the task's state is given again rather than an "already fixed".
    */
   op?: string;
+  /**
+   * POST /actions/related and /queries/link-steps (Codex #35452): the newest link step the Hub has applied, and of which
+   * store (its `generation`).
+   */
+  after?: number;
+  generation?: string;
+  /**
+   * POST /actions/related (Codex #35488, #35507): the Hub's own message of every bug it locked for this change (one it
+   * deleted for good with its project: as it was; Codex #35525), of which this changes none but those that are that very
+   * message here too.
+   */
+  messages?: Record<string, BugMessage>;
 }
 
 /** A step's notice. `verify`: its verifier, woken by a bug's Fixed even where a bulk change wakes nobody (Can #34365). */
@@ -222,6 +259,8 @@ function taskData(annotation: ExtensionAnnotation): Task {
   const value = annotation.data as Partial<Task> | null;
   if (!value || !["task", "approval", "bug"].includes(value.type ?? "") || !Array.isArray(value.assignees)) throw new Error("Invalid task annotation");
   if (value.type === "bug" && !value.bug) throw new Error("Invalid bug annotation");
+  // A bug kept before bugs had links has none (Ümit #35344).
+  if (value.type === "bug") bugLinks(value.bug!);
   return value as Task;
 }
 
@@ -247,7 +286,8 @@ function drawBug(author: string, task: Task): ExtensionAnnotation {
   const bug = task.bug!;
   const assignee = task.assignees[0];
   // "done" and "reject" are the task tool's words for Fixed and Won't fix: allowed wherever those are.
-  const shared = bug.status === "open" ? ["fixed", "done", "wontfix", "reject", "assign", "priority"] : ["reopen", "assign", "priority"];
+  // "related": its links to other bugs (Ümit #35344, #35348), changed whatever its status, by whoever changes the rest.
+  const shared = bug.status === "open" ? ["fixed", "done", "wontfix", "reject", "assign", "priority", "related"] : ["reopen", "assign", "priority", "related"];
   // Its ETA (Can #34883): set while it is open by its assignee or any person of its conversation, never by another agent.
   const eta = bug.status === "open" ? ["eta"] : [];
   // Who checks the fix is changed by people of its conversation only, never by an agent (which might be the one whose
@@ -332,7 +372,7 @@ function bugCommand(caller: Caller, conversation: Conversation, raw: string, val
   const task: Task = {
     type: "bug",
     assignees: assignees.map((id) => ({ id, state: "open" })),
-    bug: { priority: priority as BugPriority, status: "open", ...(verifier ? { verifier } : {}) },
+    bug: { priority: priority as BugPriority, status: "open", ...(verifier ? { verifier } : {}), related: [], parts: [] },
   };
   return { post: { text: raw, annotation: draw(caller.id, task), wake: assignees.filter((id) => id !== caller.id) } };
 }
@@ -345,9 +385,22 @@ function keepEvent(value: Record<string, unknown>): void {
   const conversation = value.conversation as Conversation | undefined;
   const given = value.annotation as ExtensionAnnotation | undefined;
   if (!message || !conversation || !given) throw new Error("Posted event needs message, conversation and annotation");
+  const task = taskData(given);
+  // A bug's links to other bugs are this service's, changed by POST /actions/related alone (Ümit #35344): the Hub's copy
+  // sent again with its message (edited, replayed, retried) may be behind them, a link change whose answer it lost
+  // (Codex #35409), so it never rolls them back. A bug not kept here yet (a store made again from nothing) takes its.
+  const kept = db.query<{ annotation_json: string }, [number]>("SELECT annotation_json FROM tasks WHERE seq = ?1").get(message.seq);
+  const links = task.type === "bug" && kept ? taskData(JSON.parse(kept.annotation_json) as ExtensionAnnotation).bug : undefined;
+  if (links) {
+    const bug = task.bug!;
+    bug.related = links.related;
+    bug.parts = links.parts;
+    if (links.partOf === undefined) delete bug.partOf;
+    else bug.partOf = links.partOf;
+  }
   // A bug is kept as this version draws it: one replayed from a Hub of before an upgrade gets today's capabilities
   // (Codex #34547), on a new database too.
-  const annotation = taskData(given).type === "bug" ? draw(message.from, taskData(given)) : given;
+  const annotation = task.type === "bug" ? draw(message.from, task) : given;
   db.transaction(() => {
     db.query(
       `INSERT INTO tasks (seq, conversation_id, author, message_json, conversation_json, annotation_json, created_at, updated_at)
@@ -634,6 +687,209 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
   }
 }
 
+/** A bug's links as stored: sorted, each number once. */
+const sorted = (seqs: Iterable<number>): number[] => [...new Set(seqs)].sort((a, b) => a - b);
+
+/**
+ * POST /actions/related (Ümit #35344, #35348): bug `seq` linked with another bug (`input.add`) or unlinked from it
+ * (`input.remove`), every bug it touches changed in one transaction. Kind "related": two different bugs that belong
+ * together, each listing the other. Kind "part-of": `seq` becomes a part of the other (its one `partOf`, replacing any
+ * it had; the other lists it in `parts`), never of itself nor of one of its own parts, however deep; removed, the
+ * part-of link between the two goes, whichever is the part. Already so: nothing changes. The Hub has checked
+ * `allowed` on `seq` and that the caller reads the bug added, on its copies brought in line with `linkSteps` first. It
+ * answers with `linkSteps`: this change's steps (none when nothing changed), and any the Hub has not applied.
+ */
+function relate(value: ActionBody): LinkSteps {
+  const { seq, caller } = value;
+  const by = caller.id;
+  const input = value.input ?? {};
+  const kind = input.kind ?? "related";
+  if (kind !== "related" && kind !== "part-of") fail('kind must be "related" or "part-of". Nothing changed.');
+  const adding = input.add !== undefined;
+  const other = adding ? input.add : input.remove;
+  if (adding === (input.remove !== undefined) || typeof other !== "number" || !Number.isSafeInteger(other) || other < 1) {
+    fail("Give add or remove: the other bug's number. Nothing changed.");
+  }
+  if (other === seq) fail(kind === "related" ? `Bug #${seq} cannot be related to itself. Nothing changed.` : `Bug #${seq} cannot be a part of itself. Nothing changed.`);
+  const found = new Map<number, { row: TaskRow; task: Task }>();
+  const find = (n: number): { row: TaskRow; task: Task } | undefined => {
+    if (!found.has(n)) {
+      const row = db.query<TaskRow, [number]>("SELECT * FROM tasks WHERE seq = ?1").get(n);
+      if (row) found.set(n, { row, task: taskData(JSON.parse(row.annotation_json) as ExtensionAnnotation) });
+    }
+    return found.get(n);
+  };
+  const bugOf = (n: number) => {
+    const entry = find(n) ?? fail(`There is no bug #${n}. Nothing changed.`, 404);
+    return entry.task.bug ?? fail(`#${n} is not a bug. Nothing changed.`);
+  };
+  const mine = bugOf(seq);
+  // As for its other changes: an agent changes bugs it filed or works on.
+  const { row, task } = find(seq)!;
+  if (caller.kind === "agent" && by !== row.author && by !== task.assignees[0]?.id) fail(`@${by} may not change bug #${seq}`, 403);
+  // Unlinked from a bug Tasks does not have (its store made again after the Hub deleted that bug for good with its
+  // project; Codex #35525): only this one changes.
+  const theirs = adding || find(other) ? bugOf(other) : undefined;
+  // That very bug of the Hub's, each bug the change touches (Codex #35488): a store of another Hub has other bugs at these
+  // numbers. Only bugs the Hub sent, those it locked (Codex #35507): the bug this one is a part of in Tasks may be one the
+  // Hub has as another message, or not as this one's at all; a change on it would show nowhere on the Hub.
+  const same = (n: number): void => {
+    const [given, kept] = [value.messages?.[n], messageOf(find(n)!.row)];
+    if (!given || given.id !== kept.id || given.author !== kept.author || given.createdAt !== kept.createdAt) {
+      fail(`#${n} is another message in Tasks than on the Hub (its store is another Hub's?). Nothing changed.`, 409);
+    }
+  };
+  same(seq);
+  if (theirs) same(other);
+  const said = new Map<number, string>();
+  const say = (n: number, text: string): void => void said.set(n, `${text}, by @${by}.`);
+  if (kind === "related") {
+    const linked = mine.related.includes(other) && (!theirs || theirs.related.includes(seq));
+    if (adding === linked) return linkSteps(value);
+    if (adding) {
+      const added = bugOf(other);
+      for (const [n, bug] of [[seq, mine], [other, added]] as const) {
+        if (!bug.related.includes(n === seq ? other : seq) && bug.related.length >= BUG_RELATED_MAX) fail(`Bug #${n} is already related to ${BUG_RELATED_MAX} bugs, the most it may be. Nothing changed.`, 409);
+      }
+      mine.related = sorted([...mine.related, other]);
+      added.related = sorted([...added.related, seq]);
+      say(seq, `Related to #${other}`);
+      say(other, `Related to #${seq}`);
+    } else {
+      mine.related = mine.related.filter((n) => n !== other);
+      say(seq, `No longer related to #${other}`);
+      if (theirs) {
+        theirs.related = theirs.related.filter((n) => n !== seq);
+        say(other, `No longer related to #${seq}`);
+      }
+    }
+  } else if (adding) {
+    if (mine.partOf === other) return linkSteps(value);
+    // No circle (Ümit #35348): the bigger bug is not this one's part, nor a part of one of its parts.
+    const below = new Set<number>();
+    const next = [...mine.parts];
+    while (next.length > 0) {
+      const n = next.pop()!;
+      if (below.has(n)) continue;
+      below.add(n);
+      next.push(...(find(n)?.task.bug?.parts ?? []));
+    }
+    if (below.has(other)) fail(`#${other} is a part of bug #${seq}${mine.parts.includes(other) ? "" : " (through its parts)"}: a bug cannot be a part of its own part. Nothing changed.`, 409);
+    const bigger = bugOf(other);
+    if (bigger.parts.length >= BUG_PARTS_MAX) fail(`Bug #${other} already has ${BUG_PARTS_MAX} parts, the most it may have. Nothing changed.`, 409);
+    const was = mine.partOf;
+    const old = was === undefined ? undefined : find(was)?.task.bug;
+    if (was !== undefined && old) {
+      old.parts = old.parts.filter((n) => n !== seq);
+      say(was, `#${seq} is no longer a part of this bug`);
+    }
+    mine.partOf = other;
+    bigger.parts = sorted([...bigger.parts, seq]);
+    say(seq, was === undefined ? `Part of #${other}` : `Part of #${other} (was part of #${was})`);
+    say(other, `#${seq} is now a part of this bug`);
+  } else {
+    const [part, whole] = mine.partOf === other ? [seq, other] : (theirs ? theirs.partOf === seq : mine.parts.includes(other)) ? [other, seq] : [];
+    if (part === undefined || whole === undefined) return linkSteps(value);
+    const [ofPart, ofWhole] = [find(part)?.task.bug, find(whole)?.task.bug];
+    if (ofPart) {
+      delete ofPart.partOf;
+      say(part, `No longer part of #${whole}`);
+    }
+    if (ofWhole) {
+      ofWhole.parts = ofWhole.parts.filter((n) => n !== part);
+      say(whole, `#${part} is no longer a part of this bug`);
+    }
+  }
+  for (const n of said.keys()) same(n);
+  const now = Date.now();
+  const changes = [...said].map(([n, text]) => {
+    const { row, task } = find(n)!;
+    const annotation = draw(row.author, task);
+    const message = JSON.parse(row.message_json) as Message;
+    message.ext = { ...(message.ext ?? {}), task: annotation };
+    message.task = task;
+    return { seq: n, message, annotation, text };
+  });
+  db.transaction(() => {
+    for (const { seq: n, message, annotation, text } of changes) {
+      db.query("UPDATE tasks SET message_json=?2, annotation_json=?3, updated_at=?4 WHERE seq=?1").run(n, JSON.stringify(message), JSON.stringify(annotation), now);
+      db.query("INSERT OR IGNORE INTO task_history (seq, actor, action, note, at) VALUES (?1, ?2, ?3, ?4, ?5)").run(n, by, "related", text, now);
+      db.query("INSERT INTO link_steps (seq, actor, text, bugs, at) VALUES (?1, ?2, ?3, ?4, ?5)").run(n, by, text, JSON.stringify(sorted(said.keys())), now);
+    }
+  })();
+  return linkSteps(value);
+}
+
+/**
+ * A bug's step line of a link change, numbered in the order they were made (Codex #35409). `bugs`: every bug that change
+ * touched, this one too (Codex #35488); null of a step an earlier build kept (Codex #35507).
+ */
+interface LinkStep {
+  id: number;
+  seq: number;
+  by: string;
+  text: string;
+  bugs: number[] | null;
+}
+
+/**
+ * What makes a bug kept here that very message of the Hub's (Codex #34587, #35488): its id, writer and time, none of which
+ * a move to another room changes.
+ */
+interface BugMessage {
+  id: string;
+  author: string;
+  createdAt: number;
+}
+
+const messageOf = (row: TaskRow): BugMessage => ({ id: (JSON.parse(row.message_json) as Message).id, author: row.author, createdAt: row.created_at });
+
+interface LinkSteps {
+  generation: string;
+  /** The newest step of this store (0: none). */
+  latest: number;
+  steps: LinkStep[];
+  bugs: Array<{ seq: number; annotation: ExtensionAnnotation }>;
+  /** The message of each bug named here (`bugs`, those they link, those of `steps`), by number (Codex #35488). */
+  messages: Record<string, BugMessage>;
+}
+
+/**
+ * The link steps the Hub has not applied (Codex #35452): POST /queries/link-steps, and POST /actions/related's answer,
+ * the same whether it changed anything or not. Every step newer than the Hub's mark (`after`), oldest first, and every
+ * bug they touched as it is now. A mark of another store (`generation`: this one was made again from nothing) or ahead
+ * of this one's newest (a copy of it from before) gets no steps, which belong to another history, but every bug as it
+ * is now: the Hub takes their links as they are and applies the steps from this store's newest on. Numbers alone may
+ * name other bugs on the Hub (a store of another Hub; Codex #35488): with each bug named, its message, which the Hub
+ * checks before it takes any of it.
+ */
+function linkSteps(value: ActionBody | Record<string, unknown>): LinkSteps {
+  const after = typeof value.after === "number" && Number.isSafeInteger(value.after) ? value.after : 0;
+  const latest = db.query<{ id: number | null }, []>("SELECT max(id) AS id FROM link_steps").get()?.id ?? 0;
+  const bugRow = (n: number) => db.query<TaskRow, [number]>("SELECT * FROM tasks WHERE seq = ?1 AND kind = 'bug'").get(n);
+  let steps: LinkStep[] = [];
+  let rows: TaskRow[];
+  if (value.generation !== GENERATION || after > latest) {
+    rows = db.query<TaskRow, []>("SELECT * FROM tasks WHERE kind = 'bug' ORDER BY seq").all();
+  } else {
+    steps = db
+      .query<Omit<LinkStep, "bugs"> & { bugs: string | null }, [number]>("SELECT id, seq, actor AS by, text, bugs FROM link_steps WHERE id > ?1 ORDER BY id")
+      .all(after)
+      .map((step) => ({ ...step, bugs: step.bugs === null ? null : (JSON.parse(step.bugs) as number[]) }));
+    rows = sorted(steps.flatMap((step) => step.bugs ?? [step.seq])).flatMap((n) => bugRow(n) ?? []);
+  }
+  const messages: Record<string, BugMessage> = {};
+  for (const row of rows) {
+    messages[row.seq] = messageOf(row);
+    const bug = taskData(JSON.parse(row.annotation_json) as ExtensionAnnotation).bug!;
+    for (const n of [...bug.related, ...bug.parts, ...(bug.partOf === undefined ? [] : [bug.partOf])]) {
+      const linked = messages[n] ? undefined : bugRow(n);
+      if (linked) messages[n] = messageOf(linked);
+    }
+  }
+  return { generation: GENERATION, latest, steps, bugs: rows.map((row) => ({ seq: row.seq, annotation: JSON.parse(row.annotation_json) as ExtensionAnnotation })), messages };
+}
+
 /**
  * Bug numbers for the Hub's list, highest priority first, then most recently changed. Filters: status (open, fixed,
  * wontfix, or closed for both), priority, assignee (an id, or "none"). The Hub adds the messages and checks access.
@@ -763,7 +1019,10 @@ const server = Bun.serve({
       if (url.pathname === "/queries/bugs") return json(bugs(value));
       if (url.pathname === "/queries/history") return json(history(value));
       if (url.pathname === "/queries/annotations") return json(annotations());
+      if (url.pathname === "/queries/link-steps") return json(linkSteps(value));
       const action = /^\/actions\/([a-z]+)$/.exec(url.pathname)?.[1];
+      // Before the other actions: it changes more than one bug (Ümit #35344).
+      if (url.pathname === "/actions/related") return json(relate(value as unknown as ActionBody));
       if (action) return json(act(action, value as unknown as ActionBody));
       return error("Not found", 404);
     } catch (cause) {

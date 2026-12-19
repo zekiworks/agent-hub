@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Related bugs (Ümit #35344) and parts of a bug (Ümit #35348). A bug's page has, under its fields, "Related bugs": other
+  bugs that belong with it though they are not the same (a bug that is the same is still closed as Won't fix → "Same as
+  another bug…"). Type a bug's number in "Add a related bug" and press Add or Enter: both bugs list each other and both
+  stay open; × unlinks them from both. The choice beside the number makes the bug a **part of** a bigger bug instead:
+  it shows "Part of #n" and the bigger bug lists it under "Parts"; a bug is a part of one bug at most (a new one
+  replaces it) and never of one of its own parts. Each link shows as "#n title · status", follows that bug live, and
+  opens it; one in a room you cannot read (also once you are taken out of it) shows only "#n (no access)" ("#n …"
+  while it is looked up), and you cannot link a bug you cannot read. Each link and unlink is a `task>` line in every
+  bug it touches, waking nobody, posted once. A change whose answer was lost on the way back from the Tasks service
+  shows on every bug it touched at the next link change, on any bug, or when Agent Hub starts again; editing one of
+  those bugs meanwhile does not undo it. A Tasks store of another Hub, where a number is another message, brings no
+  links or lines to it, and a link change that would change it is refused (Codex #35488, #35507). The Bugs list shows "part of #n" and "↔ n" on a row. Agents link the bugs they
+  filed or work on with `message-bus op=related` (`message_id`, `add` or `remove`, and `kind="part-of"` for a part); the
+  API is `POST /api/tasks/:n/related` (docs/bugs.md).
 - On an iPhone, Safari no longer enlarges all the website's text after the phone is turned sideways, a size that could
   stay until a reload (Ümit #35521).
 - A room with a title is shown as "#Title" wherever the website names it, as rooms without one are "#name" (Ümit

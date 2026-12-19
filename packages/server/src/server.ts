@@ -629,6 +629,12 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       const body = await readJsonObject(req);
       return json(await extensions.action(req, taskMatch[2], { ...body, message_id: Number(taskMatch[1]) }));
     }
+    // Links between bugs (Ümit #35344, #35348): every bug it touches changes, so not one of the actions above.
+    const relatedMatch = /^\/api\/tasks\/(\d+)\/related$/.exec(pathname);
+    if (method === "POST" && relatedMatch?.[1]) {
+      if (!extensions) throw new HttpError(503, "The task extension is not configured");
+      return json(await extensions.related(req, Number(relatedMatch[1]), await readJsonObject(req)));
+    }
     const checklistMatch = /^\/api\/conversations\/([^/]+)\/checklist(?:\/(tick|edit|pin))?$/.exec(pathname);
     if (checklistMatch?.[1]) {
       const id = decodeURIComponent(checklistMatch[1]);

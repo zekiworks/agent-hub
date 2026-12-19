@@ -8,6 +8,7 @@ import * as path from "node:path";
 import type {
   ActivityEvent,
   AgentClientFrame,
+  BugRelatedRequest,
   BugsResponse,
   Checklist,
   ChecklistOp,
@@ -358,6 +359,18 @@ export class BusConnection {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ from: this.requireId(), hours }),
+    });
+  }
+
+  /**
+   * Links bug #seq with another bug (`add`) or unlinks it (`remove`), Ümit #35344, #35348: `kind` "related" (default),
+   * or "part-of" (#seq a part of `add`).
+   */
+  bugRelated(seq: number, link: Omit<BugRelatedRequest, "from">): Promise<{ message: Message }> {
+    return this.request<{ message: Message }>(`/api/tasks/${seq}/related`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from: this.requireId(), ...link }),
     });
   }
 

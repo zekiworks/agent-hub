@@ -2,7 +2,7 @@
 // what is under a project), or every bug the person can read. A list with filters and multi-select for bulk changes; a
 // bug's own page with its state, description and comments; and the form that files one (+). A bug is a task message
 // of type "bug" (docs/bugs.md): every change goes through the Hub's task routes, and the list follows live updates.
-import { type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
+import { type BugFields, type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
 import { api, ApiError, isGone, postJson } from "./api";
 import { renderFile } from "./attachments";
 import { destinationText, pastedName } from "./composer";
@@ -283,6 +283,12 @@ function shownBugs(): number[] {
 /** A bug (or something said in a bug's thread) changed: the list and the bug pages showing follow. */
 export function bugsChanged(message: Message): void {
   const bug = message.task?.type === "bug";
+  // A bug linked from a page shown (Ümit #35344): its line there follows, and a fetch of it on its way, which may be
+  // older, is not taken (Codex #35409).
+  if (bug && (linkedBugs.has(message.seq) || fetchingLinked.has(message.seq))) {
+    fetchingLinked.delete(message.seq);
+    linkedBugs.set(message.seq, message);
+  }
   const about = shownBugs().filter((seq) => message.seq === seq || message.threadId === seq || message.quote?.seq === seq);
   if (!bug && about.length === 0) return;
   if (bug) list = list && { ...list, query: "" }; // stale: the next draw loads it again
@@ -808,6 +814,9 @@ function row(message: Message, index: number, messages: Message[], place: PanePl
     h("span", `bug-pri bug-${bug.priority.toLowerCase()}`, `${bug.priority} ${PRIORITY_MEANING[bug.priority]}`),
     ` · `,
     h("span", "bug-status", statusText(message)),
+    // Its links to other bugs, in brief (Ümit #35344, #35348).
+    ...(bug.partOf !== undefined ? [" · ", h("span", "bug-link-count", `part of #${bug.partOf}`)] : []),
+    ...(bug.related.length + bug.parts.length > 0 ? [" · ", h("span", "bug-link-count", `↔ ${bug.related.length + bug.parts.length}`)] : []),
     // Its ETA, or that it passed (Can #34883).
     ...(bug.status === "open" && bug.eta !== undefined
       ? [" · ", bug.eta > Date.now() ? h("span", "bug-eta", `ETA in ${span(bug.eta - Date.now())}`) : h("span", "bug-eta bug-overdue", "overdue")]
@@ -1004,6 +1013,8 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
     if (bug.eta !== undefined) controls.append(h("span", `bug-eta${bug.eta > Date.now() ? "" : " bug-overdue"}`, etaText(bug.eta)));
   }
   root.append(controls);
+  const links = linksPart(seq, bug, place, allowed.has("related"), attempt);
+  if (links) root.append(...links);
   // Ümit #32528, #32553: after changing the priority she looked for a way to save it and found only Comment.
   if (allowed.has("priority") || allowed.has("assign") || allowed.has("verifier") || allowed.has("eta")) root.append(h("p", "bug-hint", "Changes here are saved as soon as you make them."));
   if (wontfix) {
@@ -1154,6 +1165,116 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
   });
   root.append(form);
   placePage(body, root, seq);
+}
+
+// ---- Links to other bugs ----
+
+/**
+ * Bugs linked from a page shown (Ümit #35344), as last fetched or as a live update brought them: null for one the viewer
+ * may not read (or that is gone); absent until fetched, shown as "#M …". Never as the list has them: it may be older
+ * (Codex #35409).
+ */
+const linkedBugs = new Map<number, Message | null>();
+/** Each linked bug's fetch on its way: only the newest asked is taken, never one a live update overtook (Codex #35409). */
+const fetchingLinked = new Map<number, symbol>();
+
+function linkedBug(seq: number): Message | null | undefined {
+  if (!linkedBugs.has(seq) && !fetchingLinked.has(seq)) {
+    const ask = Symbol();
+    fetchingLinked.set(seq, ask);
+    void api<{ message: Message }>(`/api/messages/${seq}`)
+      .then(
+        (answer) => fetchingLinked.get(seq) === ask && linkedBugs.set(seq, answer.message),
+        // Not readable, or gone, for good; a reason that may pass (no connection) leaves it to be fetched again when drawn.
+        (error) => fetchingLinked.get(seq) === ask && isGone(error) && linkedBugs.set(seq, null)
+      )
+      .finally(() => {
+        if (fetchingLinked.get(seq) !== ask) return;
+        fetchingLinked.delete(seq);
+        if (linkedBugs.has(seq)) refreshPane("bugs");
+      });
+  }
+  return linkedBugs.get(seq);
+}
+
+/**
+ * Who may read what changed (members, a project's visibility), or live updates were missed (a reconnect): every linked
+ * bug, known or on its way, is shown as "#M …" at once, never with a title the viewer may no longer read, and fetched
+ * again; answers already on their way are not taken (Codex #35409). One on its way with none known was left at "#M"
+ * for good (Codex #35452): its answer was dropped and nothing drew it again.
+ */
+export function linkedBugsStale(): void {
+  if (linkedBugs.size === 0 && fetchingLinked.size === 0) return;
+  linkedBugs.clear();
+  fetchingLinked.clear();
+  refreshPane("bugs");
+}
+
+/**
+ * Bug `seq`'s links to other bugs, under its fields (Ümit #35344, #35348): the bigger bug it is a part of, its parts,
+ * and the bugs related to it, each "#M title · status" opening that bug ("#M (no access)" alone for one the viewer may
+ * not read, "#M …" until it is known), with × to unlink; then a box to add one, as a related bug or as the bigger bug
+ * this one is a part of. `may`: the viewer may change the links. Nothing when there are none and the viewer may not
+ * add one.
+ */
+function linksPart(seq: number, bug: BugFields, place: PanePlace, may: boolean, attempt: (work: () => Promise<void>, saved?: string) => () => void): HTMLElement[] | undefined {
+  if (!may && bug.partOf === undefined && bug.related.length === 0 && bug.parts.length === 0) return undefined;
+  const item = (other: number, unlink: Record<string, unknown>, saved: string): HTMLElement => {
+    const li = h("li", "bug-link");
+    const linked = linkedBug(other);
+    if (linked === undefined) li.append(h("span", "bug-hint", `#${other} …`));
+    else if (linked === null || linked.deletedAt || !linked.task?.bug) li.append(h("span", "bug-hint", `#${other} (no access)`));
+    else li.append(button(`#${other} ${titleOf(linked)} · ${statusText(linked)}`, () => show({ kind: "bug", seq: other }, place), "link-btn bug-link-open"));
+    if (may) {
+      const remove = button("×", attempt(() => act(seq, "related", unlink), saved), "link-btn bug-link-remove");
+      remove.setAttribute("aria-label", `Unlink bug #${other}`);
+      remove.title = `Unlink bug #${other}`;
+      li.append(remove);
+    }
+    return li;
+  };
+  const group = (label: string, items: HTMLElement[]): HTMLElement => {
+    const row = h("div", "bug-links");
+    const ul = h("ul", "bug-link-list");
+    ul.setAttribute("aria-label", label);
+    ul.append(...items);
+    row.append(h("span", "bug-label", label), items.length > 0 ? ul : h("span", "bug-hint", "none"));
+    return row;
+  };
+  const parts: HTMLElement[] = [];
+  if (bug.partOf !== undefined) parts.push(group("Part of", [item(bug.partOf, { remove: bug.partOf, kind: "part-of" }, `✓ Saved: no longer part of #${bug.partOf}`)]));
+  if (bug.parts.length > 0) parts.push(group("Parts", bug.parts.map((n) => item(n, { remove: n, kind: "part-of" }, `✓ Saved: #${n} is no longer a part of it`))));
+  if (bug.related.length > 0 || may) parts.push(group("Related bugs", bug.related.map((n) => item(n, { remove: n }, `✓ Saved: no longer related to #${n}`))));
+  if (!may) return parts;
+  // A number and how it is linked; Enter adds it as Add does.
+  const form = h("form", "bug-links bug-link-add");
+  form.dataset.keep = "links";
+  const number = h("input", "bug-select bug-link-number") as HTMLInputElement;
+  number.type = "text";
+  number.inputMode = "numeric";
+  number.autocomplete = "off";
+  number.placeholder = "number";
+  const kind = select("Link as", [["related", "Related"], ["part-of", "Part of"]], "related", () => {});
+  const add = h("button", "link-btn", "Add");
+  add.type = "submit";
+  const note = h("span", "bug-note");
+  form.append(labelled("Add a related bug: number", number), kind, add, note);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const typed = /^\s*#?(\d+)\s*$/.exec(number.value)?.[1];
+    if (!typed) {
+      note.textContent = "A bug's number, like 12345.";
+      return;
+    }
+    note.textContent = "";
+    const other = Number(typed);
+    const partOf = kind.value === "part-of";
+    attempt(async () => {
+      await act(seq, "related", { add: other, ...(partOf ? { kind: "part-of" } : {}) });
+      number.value = "";
+    }, partOf ? `✓ Saved: part of #${other}` : `✓ Saved: related to #${other}`)();
+  });
+  return [...parts, form];
 }
 
 // ---- Filing a bug ----

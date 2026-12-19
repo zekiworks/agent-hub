@@ -19,7 +19,7 @@ import type {
   Task,
   TasksResponse,
 } from "@agent-bus/protocol";
-import { SYSTEM_AGENT_ID, etaWords, taskOf } from "@agent-bus/protocol";
+import { SYSTEM_AGENT_ID, bugLinks, etaWords, taskOf } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
 import type { ParticipantRecord, PermissionRow, StoredReview } from "./db";
 import { mayRead } from "./conversations";
@@ -41,6 +41,13 @@ export const TOO_LATE = "This came too late: the tool had been told no. No permi
 const BUG_ASK = "Can we mark this as fixed?";
 const BUG_NUDGE = `task> ${BUG_ASK} If it needs longer, set an ETA (up to 30 days).`;
 const bugOverdue = (eta: number): string => `task> Its ETA (${etaWords(eta)}) has passed. ${BUG_ASK} If it needs longer, set a new ETA.`;
+/**
+ * No bug's number: the lock every link change and every catching up with them takes (Codex #35452), first, as bugs' locks
+ * are taken in order of their numbers. So link steps are applied one answer at a time, never an older answer after a newer.
+ */
+const LINKS = 0;
+/** How many times a link change is tried, each under the locks of more bugs (Codex #35452), before it is given up. */
+const LINK_ROUNDS = 5;
 
 interface ManifestCommand {
   name: string;
@@ -80,6 +87,27 @@ export interface ActionAnswer {
   notice?: { text: string; wake?: string[]; verify?: string[] };
 }
 
+/**
+ * Link steps the Hub has not applied (task-ext `linkSteps`; Codex #35452): every step newer than its mark, oldest first,
+ * and every bug they touched as it is now; from another store than the one it applied steps of, no steps and every bug.
+ * `bugs` of a step: every bug its change touched; null of a step an earlier build of Tasks kept, which cannot be checked
+ * (Codex #35507). `messages`: which message each bug named is there (Codex #35488).
+ */
+interface LinkSteps {
+  generation: string;
+  latest: number;
+  steps: Array<{ id: number; seq: number; by: string; text: string; bugs: number[] | null }>;
+  bugs: Array<{ seq: number; annotation: ExtensionAnnotation }>;
+  messages: Record<string, BugMessage>;
+}
+
+/** What makes a bug that very message (Codex #34587, #35488): its id, writer and time, none of which a move changes. */
+interface BugMessage {
+  id: string;
+  author: string;
+  createdAt: number;
+}
+
 interface Proposal extends CommandPost {
   id: string;
   extension: string;
@@ -115,6 +143,24 @@ function reviewSummary(review: CommitReview): string {
   return `${review.verdict === "approved" ? "✓" : "✕"} @${review.by} (${STANDING_NOTE[review.standing]})`;
 }
 
+/**
+ * `held` with the links to other bugs of `drawn` (Codex #35452): the only part of a bug a link step changes, so the only
+ * part taken from the Tasks service; set as it sets them, so both keep the same data. Only links to bugs that are the
+ * same messages here as there (`same`; Codex #35488): of a number Tasks has as another message (`foreign`), the Hub
+ * keeps its own.
+ */
+function withLinks(held: ExtensionAnnotation, drawn: ExtensionAnnotation, same: (n: number) => boolean, foreign: (n: number) => boolean): ExtensionAnnotation {
+  const task = structuredClone(held.data) as Task;
+  const bug = bugLinks(task.bug!);
+  const links = bugLinks({ ...(drawn.data as Task).bug! });
+  bug.related = [...links.related.filter(same), ...bug.related.filter(foreign)].sort((a, b) => a - b);
+  bug.parts = [...links.parts.filter(same), ...bug.parts.filter(foreign)].sort((a, b) => a - b);
+  const partOf = links.partOf !== undefined && same(links.partOf) ? links.partOf : bug.partOf !== undefined && foreign(bug.partOf) ? bug.partOf : undefined;
+  if (partOf === undefined) delete bug.partOf;
+  else bug.partOf = partOf;
+  return { ...held, data: task };
+}
+
 export class ExtensionRuntime {
   private manifest: ExtensionManifest | undefined;
   private readonly proposals = new Map<string, Proposal>();
@@ -140,6 +186,13 @@ export class ExtensionRuntime {
       const conversation = this.ctx.db.getConversation(message.conversationId);
       const annotation = message.ext?.[this.name];
       if (conversation && annotation) await this.event("posted", message, conversation, annotation);
+    }
+    // Link changes whose answers were lost before the Hub stopped (Codex #35452), applied now. A Tasks service without
+    // link steps (an older one) has none.
+    try {
+      await this.inLine([], async () => true);
+    } catch (error) {
+      if (!(error instanceof HttpError && error.status === 404)) throw error;
     }
     await this.takeAnnotations();
   }
@@ -347,6 +400,104 @@ export class ExtensionRuntime {
   }
 
   private readonly bugLocks = new Map<number, Promise<void>>();
+  /** Numbers a store of the Tasks service (by its generation) has as other messages than here, logged once (Codex #35488). */
+  private readonly foreignBugs = new Set<string>();
+
+  /** `withBugLock` over several bugs at once, taken in order of their numbers so two such never wait on each other. */
+  private async withBugLocks<T>(bugs: number[], work: () => Promise<T>): Promise<T> {
+    const [first, ...rest] = [...new Set(bugs)].sort((a, b) => a - b);
+    if (first === undefined) return work();
+    return this.withBugLock(first, () => this.withBugLocks(rest, work));
+  }
+
+  /**
+   * Runs `work` once the Hub's copies of bugs' links are the Tasks service's (Codex #35452): under the locks of `bugs`
+   * and of every bug touched by the link steps it has not applied (an answer lost, a Hub stopped meanwhile), those are
+   * applied first, so `work` decides on bugs as they are. `work` may need more bugs locked, or find a step made on one
+   * not locked: it adds them to `locked` and gives undefined, and all of it is done again under every lock.
+   */
+  private async inLine<T>(bugs: number[], work: (locked: Set<number>) => Promise<T | undefined>): Promise<T> {
+    const locked = new Set([LINKS, ...bugs]);
+    for (let round = 0; round < LINK_ROUNDS; round++) {
+      const done = await this.withBugLocks([...locked], async () => {
+        const pending = await this.call<LinkSteps>("/queries/link-steps", { v: 1, ...this.linkMark() });
+        return this.applyLinks(pending, locked) ? work(locked) : undefined;
+      });
+      if (done !== undefined) return done;
+    }
+    throw new HttpError(503, "Links between bugs kept changing meanwhile; try again in a moment");
+  }
+
+  /** The newest link step the Hub has applied, as the Tasks service is told it (Codex #35452). */
+  private linkMark(): { after?: number; generation?: string } {
+    const mark = this.ctx.db.bugLinkMark();
+    return mark ? { after: mark.step, generation: mark.generation } : {};
+  }
+
+  /**
+   * Applies the link steps of `answer` the Hub has not applied (Codex #35452) when every bug they change is in `locked`
+   * (true); else adds those to `locked` and applies nothing (false). Each bug's links become the Tasks service's (only
+   * those: its other fields stay the Hub's); then each step's line is posted in its bug's thread, oldest first, waking
+   * nobody (none on a deleted bug), in one transaction with the mark, so it is posted once. An answer from another store
+   * than the one the Hub applied steps of (made again from nothing, or a copy from before) has no steps: every bug's
+   * links are taken as they are there, none of its lines posted, and its steps are applied from its newest on. Only of
+   * bugs that are the same messages here as there (Codex #35488): a store of another Hub numbers other bugs alike. A
+   * bug's links whose bug or any bug they name is another message here are not taken, nor a step any of whose change's
+   * bugs is (none of its lines posted); each such number is logged once. A step kept by an earlier build of Tasks, which
+   * named no bugs of its change, cannot be checked so: it is not posted either, and logged (Codex #35507). A bug deleted
+   * for good with its project, that very message (`deletedBug`; Codex #35525), is no other message: links to it are taken
+   * as Tasks has them, and a step that also changed it is posted on the bugs left.
+   */
+  private applyLinks(answer: LinkSteps, locked: Set<number>): boolean {
+    const mark = this.ctx.db.bugLinkMark();
+    const identical = (message: BugMessage, there: BugMessage | undefined): boolean =>
+      there !== undefined && message.id === there.id && message.author === there.author && message.createdAt === there.createdAt;
+    // Deleted for good here, and in Tasks that very bug or none (a store made again since; Codex #35525).
+    const gone = (n: number): boolean => {
+      const was = this.ctx.db.getMessage(n) ? undefined : this.ctx.db.deletedBug(n);
+      return was !== undefined && (answer.messages[n] === undefined || identical(was, answer.messages[n]));
+    };
+    const same = (n: number): boolean => {
+      const message = this.ctx.db.getMessage(n);
+      if (message?.ext?.[this.name] && taskOf(message)?.type === "bug" && identical({ id: message.id, author: message.from, createdAt: message.createdAt }, answer.messages[n])) return true;
+      if (!gone(n) && !this.foreignBugs.has(`${answer.generation}:${n}`)) {
+        this.foreignBugs.add(`${answer.generation}:${n}`);
+        console.error(`[${this.name} extension] #${n} is another message here than in ${this.name} (its store is another Hub's?): links and link steps naming it are not taken`);
+      }
+      return false;
+    };
+    const known = (n: number): boolean => same(n) || gone(n);
+    const pending = mark && answer.generation === mark.generation && answer.latest >= mark.step ? answer.steps.filter((step) => step.id > mark.step) : [];
+    const steps = pending.filter((step) => step.bugs !== null && [step.seq, ...step.bugs].every(known));
+    const changes = answer.bugs.flatMap(({ seq, annotation }) => {
+      if (!same(seq)) return [];
+      const held = this.ctx.db.getMessage(seq)!.ext![this.name]!;
+      const now = withLinks(held, annotation, known, (n) => answer.messages[n] !== undefined && !known(n));
+      return JSON.stringify(now) === JSON.stringify(held) ? [] : [{ seq, now }];
+    });
+    const more = [...steps.map((step) => step.seq), ...changes.map((change) => change.seq)].filter((n) => !locked.has(n));
+    if (more.length > 0) {
+      for (const n of more) locked.add(n);
+      return false;
+    }
+    for (const { seq, now } of changes) {
+      const changed = this.ctx.db.setExtension(seq, this.name, now);
+      const room = changed && !changed.deletedAt ? this.ctx.db.getConversation(changed.conversationId) : null;
+      if (changed && room) this.ctx.hub.messageChanged(changed, room);
+    }
+    for (const step of pending) {
+      if (step.bugs === null) console.error(`[${this.name} extension] link step ${step.id} on #${step.seq} was kept by an earlier ${this.name} without the bugs it changed: its line is not posted`);
+    }
+    for (const step of steps) {
+      const held = this.ctx.db.getMessage(step.seq);
+      const room = held && !held.deletedAt ? this.ctx.db.getConversation(held.conversationId) : null;
+      const applied = (): void => this.ctx.db.setBugLinkMark(answer.generation, step.id);
+      if (held && room) this.postNotice(held, room, step.text, [], { actor: step.by, posted: applied });
+      else applied();
+    }
+    this.ctx.db.setBugLinkMark(answer.generation, answer.latest);
+    return true;
+  }
 
   /**
    * Called right before an approval tied to a commit is written, with nothing awaited in between (messages.ts): a newer
@@ -584,6 +735,81 @@ export class ExtensionRuntime {
       const decided = await run(line);
       this.ctx.db.addApprovalDecision({ approval: seq, by: writer.id, action: requested, revision, ...(seen ? { shown, reviews: seen } : {}) });
       return decided;
+    });
+  }
+
+  /**
+   * POST /api/tasks/:seq/related (Ümit #35344, #35348): links bug `seq` with another bug, or unlinks them. The writer
+   * may change bug `seq` (its `allowed`, as for its assignee or priority) and reads the bug it adds, in its room or
+   * any other; one it unlinks it need not read, but only one linked to `seq` is unlinked (any other number: nothing
+   * changes, and nothing is looked up about it; Codex #35409). First the Hub catches up with every link change the
+   * extension made that it has not applied (an answer lost, of this change or any other; Codex #35452), so all of it is
+   * checked on bugs as they are, under the locks of every bug it may change. The extension changes those at once and
+   * answers with its steps: each bug's links as they are now, and each step line, posted once in its own thread, waking
+   * nobody; none on a deleted bug.
+   */
+  async related(req: Request, seq: number, body: Record<string, unknown>): Promise<{ message: Message }> {
+    if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
+    const writer = this.ctx.hub.knownParticipant(body.from.trim().toLowerCase());
+    if (!writer) throw new HttpError(400, `Unknown participant "${body.from}"`);
+    const verified = this.ctx.checkWriter(req, writer);
+    const reader = { id: writer.id, kind: writer.kind === "human" ? "human" : "agent" } as const;
+    const kind = body.kind ?? "related";
+    if (kind !== "related" && kind !== "part-of") throw new HttpError(400, 'kind must be "related" or "part-of"');
+    const { add, remove } = body;
+    const other = add ?? remove;
+    if ((add === undefined) === (remove === undefined) || typeof other !== "number" || !Number.isSafeInteger(other) || other < 1) {
+      throw new HttpError(400, "Give add or remove: the other bug's number");
+    }
+    if (other === seq) throw new HttpError(400, kind === "related" ? `Bug #${seq} cannot be related to itself` : `Bug #${seq} cannot be a part of itself`);
+    return this.inLine([seq, other], async (locked) => {
+      const message = this.ctx.db.getMessage(seq);
+      const conversation = message ? this.ctx.db.getConversation(message.conversationId) : null;
+      if (!message || message.deletedAt || !conversation || !mayRead(this.ctx, conversation, reader)) throw new HttpError(404, `Unknown task #${seq}`);
+      const annotation = message.ext?.[this.name];
+      const bug = taskOf(message)?.bug;
+      if (!annotation || taskOf(message)?.type !== "bug" || !bug) throw new HttpError(400, `#${seq} is not a bug`);
+      const people = writer.kind === "human" && conversation.members.includes(writer.id) ? (annotation.allowed["*people"] ?? []) : [];
+      if (![...(annotation.allowed[writer.id] ?? []), ...people].includes("related")) throw new HttpError(403, `@${writer.id} may not change bug #${seq}`);
+      // Unlinking: only a bug linked to this one, before anything is looked up about it (Codex #35409).
+      if (remove !== undefined && !(kind === "related" ? bug.related.includes(other) : bug.partOf === other || bug.parts.includes(other))) return { message };
+      if (add !== undefined) {
+        const target = this.ctx.db.getMessage(other);
+        const where = target ? this.ctx.db.getConversation(target.conversationId) : null;
+        if (!target || target.deletedAt || !where) throw new HttpError(404, `There is no bug #${other}`);
+        // As GET /api/messages/:seq says it (numbers are sequential): it exists, in a conversation the writer is not in.
+        if (!mayRead(this.ctx, where, reader)) throw new HttpError(403, `#${other} is in a conversation you are not in`);
+        if (taskOf(target)?.type !== "bug") throw new HttpError(400, `#${other} is not a bug`);
+      }
+      // Every bug it may change is locked: the two, and the bug `seq` is a part of now (a new one replaces it).
+      if (bug.partOf !== undefined && !locked.has(bug.partOf)) {
+        locked.add(bug.partOf);
+        return undefined;
+      }
+      // The Hub's own message of every bug it locked (Codex #35488, #35507): the two, and the bug `seq` is a part of here;
+      // one deleted for good with its project, as it was (Codex #35525). Tasks changes no other bug, nor one that is
+      // another message there.
+      const messages: Record<number, BugMessage> = {};
+      for (const n of locked) {
+        if (n === LINKS) continue;
+        const m = this.ctx.db.getMessage(n);
+        const was = m ? { id: m.id, author: m.from, createdAt: m.createdAt } : this.ctx.db.deletedBug(n);
+        if (was) messages[n] = was;
+      }
+      const answer = await this.call<LinkSteps>("/actions/related", {
+        v: 1,
+        seq,
+        caller: { id: writer.id, kind: writer.kind === "human" ? "person" : "agent", verified },
+        annotation,
+        conversation,
+        input: { kind, ...(add === undefined ? { remove: other } : { add: other }) },
+        messages,
+        ...this.linkMark(),
+      });
+      // A step it has on a bug not locked here (a call given up on, made after all): the next round catches up with it
+      // under that bug's lock too, and asks again, which then changes nothing.
+      if (!this.applyLinks(answer, locked)) return undefined;
+      return { message: this.ctx.db.getMessage(seq) ?? message };
     });
   }
 
@@ -977,9 +1203,10 @@ export class ExtensionRuntime {
    * A notice from @system answering `taskMessage`: "task> …" by default, "commit> …" for a bug's commit, "review> …"
    * for a verdict on one (a notice only: verdicts count from the Hub's record, never from text). `actor`: the person
    * whose step it reports, who gets no notification of it. `counted`: an agent's step, whose wakes come out of the
-   * conversation's wake budget (wake-budget.ts; i11), spent in the insert's transaction.
+   * conversation's wake budget (wake-budget.ts; i11), spent in the insert's transaction. `posted`: recorded in that
+   * transaction too (a link step's number, so it is posted once; Codex #35409).
    */
-  private postNotice(taskMessage: Message, conversation: Conversation, text: string, wake: string[], opts: { actor?: string; counted?: boolean } = {}): void {
+  private postNotice(taskMessage: Message, conversation: Conversation, text: string, wake: string[], opts: { actor?: string; counted?: boolean; posted?: () => void } = {}): void {
     const recipients = recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID).map((participant) => participant.id);
     const asked = recipients.filter((id) => wake.includes(id));
     const { message, spent } = this.ctx.db.db.transaction(() => {
@@ -997,6 +1224,7 @@ export class ExtensionRuntime {
         systemSource: "task",
         expiresAt: Date.now() + 24 * 3600_000,
       });
+      opts.posted?.();
       return { message, spent };
     })();
     this.ctx.hub.publishMessage(message, conversation, opts.actor);

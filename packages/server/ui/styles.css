@@ -8560,6 +8560,27 @@ mark.msg-highlight {
   color: var(--muted);
   font-weight: normal;
 }
+/* A bug's links to other bugs (Ümit #35344, #35348): a label, then each linked bug on the line, wrapping. */
+.bug-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.bug-link-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bug-link-number {
+  width: 8em;
+}
+.bug-link-count {
+  color: var(--muted);
+}
 /* A bug filed with a title alone: "No description." as a plain line, no frame (Ümit #32645). */
 .bug-text.bug-text-none {
   border: 0;

@@ -121,7 +121,9 @@ SCHEMA = {
         "you: op=accept, op=done, op=reject (`reason`) with `message_id`; op=withdraw takes back one you assigned; "
         "a fixed bug you verify: op=verify, or op=reopen (`reason`: what is still wrong); a bug you work on that needs "
         "longer: op=eta with `message_id` and `hours` (from now, at most 720): @system asks whether it can be marked "
-        "fixed only once that has passed; "
+        "fixed only once that has passed; a bug that belongs with another one (not the same: that is a duplicate): "
+        "op=related with `message_id` and `add` (the other bug's #number; `remove` unlinks), kind=\"part-of\" when it is "
+        "a part of that bigger bug; "
         "op=tasks lists yours (box=\"assigned\" for those you assigned; scope=\"all\" includes closed ones). "
         "Threads (same as packages/client/src/tool.ts): a delivery saying its thread has no title yet asks you to name "
         "it: op=title with `message_id` (the thread's first message, or any in it) and `value` (3-6 words, one line, at "
@@ -154,7 +156,7 @@ SCHEMA = {
         "type": "object",
         "properties": {
             "op": {"type": "string", "enum": ["reply", "write", "send", "inbox", "show", "history", "search",
-                                               "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "eta", "review", "home", "checklist", "title",
+                                               "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "eta", "related", "review", "home", "checklist", "title",
                                                "handoff"],
                    "description": "reply/write/send a message, read: inbox, show, history, search, the conversation's checklist, title a thread, or pass a message that woke you on to other agents (handoff)"},
             "message_id": {"type": "integer", "description": "a message's #number (reply, show, history, title, handoff)"},
@@ -199,6 +201,11 @@ SCHEMA = {
                                           "(default 24, at most 168); after that it expires for them"},
             "hours": {"type": "number",
                       "description": "eta: how long from now until the bug is fixed, in hours (at most 720, 30 days; fractions too)"},
+            "add": {"type": "integer", "description": "related: the #number of the bug to link bug `message_id` with"},
+            "remove": {"type": "integer", "description": "related: the #number of the bug to unlink bug `message_id` from"},
+            "kind": {"type": "string", "enum": ["related", "part-of"],
+                     "description": "related: \"related\" (default: different bugs that belong together, both stay open) or "
+                                    "\"part-of\" (bug `message_id` is a part of the bigger bug `add`; with `remove`, that link either way)"},
             "base": {"type": "integer", "description": "checklist: the version you read (0 when there is no list yet); required with `ops`, `tick` or `untick`"},
             "ops": {"type": "array", "description": "checklist: changes applied together on version `base`, all or none",
                     "items": {"type": "object", "required": ["op"], "properties": {
@@ -636,6 +643,10 @@ class BusClient:
         """Bug #seq's ETA, `hours` from now (Can #34883), as in BusConnection.bugEta."""
         return self._request("POST", f"/api/tasks/{seq}/eta", json.dumps({"from": self.my_id(), "hours": hours}).encode())
 
+    def bug_related(self, seq: int, link: dict) -> dict:
+        """Links bug #seq with another bug or unlinks it (Ümit #35344, #35348), as in BusConnection.bugRelated."""
+        return self._request("POST", f"/api/tasks/{seq}/related", json.dumps({"from": self.my_id(), **link}).encode())
+
     def review_commit(self, seq: int, repo: str, commit: str, verdict: str, reason: str | None) -> dict:
         """A verdict on a commit reported to bug #seq, as in BusConnection.reviewCommit."""
         body = {"from": self.my_id(), "repo": repo, "commit": commit, "verdict": verdict, **({"reason": reason} if reason else {})}
@@ -1028,6 +1039,20 @@ def register(ctx: Any) -> None:
             eta = ((res["message"].get("task") or {}).get("bug") or {}).get("eta")
             when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(eta / 1000)) if eta is not None else "not set"
             return f"Bug #{args['message_id']}'s ETA is {when}; the conversation got it as a reply, waking nobody. (you are @{me})"
+        if op == "related":
+            if args.get("message_id") is None or (args.get("add") is None) == (args.get("remove") is None):
+                raise ValueError("related needs `message_id` (the bug's #number) and either `add` or `remove` (the other bug's #number).")
+            link = {"add": int(args["add"])} if args.get("add") is not None else {"remove": int(args["remove"])}
+            if args.get("kind"):
+                link["kind"] = args["kind"]
+            bug = (client.bug_related(int(args["message_id"]), link)["message"].get("task") or {}).get("bug") or {}
+            links = [
+                "related to " + ", ".join(f"#{n}" for n in bug["related"]) if bug.get("related") else "",
+                f"a part of #{bug['partOf']}" if bug.get("partOf") is not None else "",
+                "parts " + ", ".join(f"#{n}" for n in bug["parts"]) if bug.get("parts") else "",
+            ]
+            said = "; ".join(link for link in links if link) or "no links to other bugs"
+            return f"Bug #{args['message_id']}: {said}. Each bug changed got the step in its thread, waking nobody. (you are @{me})"
         if op == "review":
             if args.get("message_id") is None or not args.get("repo") or not args.get("commit") or not args.get("verdict"):
                 raise ValueError("review needs `message_id` (the bug), `repo`, `commit` (the full hash reported to it) and `verdict`.")

@@ -13,6 +13,7 @@ import {
   baseAgentId,
   canonicalAddress,
   BUG_PRIORITIES,
+  bugLinks,
   DEFAULT_AGENT_SETTINGS,
   isJsonObject,
   qualifiedAgentId,
@@ -718,6 +719,8 @@ function toMessage(
 ): Message {
   const ext = row.ext_json ? (JSON.parse(row.ext_json) as MessageExtensions) : undefined;
   const task = ext?.task?.data as Task | undefined;
+  // A bug kept before bugs had links reads as having none (Ümit #35344); in its annotation too, as the Tasks service has it.
+  if (task?.bug) bugLinks(task.bug);
   return {
     seq: row.seq,
     id: row.id,
@@ -892,6 +895,12 @@ export class BusDatabase {
       -- Who handed each message on (op=handoff, Can #17876): at most twice, never back to one of them (i11).
       CREATE TABLE IF NOT EXISTS message_handoffs (seq INTEGER NOT NULL, by_id TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS message_handoffs_seq ON message_handoffs(seq);
+      -- The newest link step (Ümit #35344) the Hub has applied, by the Tasks service's numbering, and which store of it
+      -- numbered it (Codex #35409, #35452): every step is applied once and in order, also one whose answer was lost.
+      CREATE TABLE IF NOT EXISTS bug_link_mark (id INTEGER PRIMARY KEY CHECK (id = 1), generation TEXT NOT NULL, step INTEGER NOT NULL);
+      -- Each bug deleted for good with its project, as that very message was (Codex #35525): a link to it may still be
+      -- taken off the bugs left, by its number, which no other message ever gets.
+      CREATE TABLE IF NOT EXISTS deleted_bugs (seq INTEGER PRIMARY KEY, id TEXT NOT NULL, author TEXT NOT NULL, created_at INTEGER NOT NULL);
     `);
     // Relayed requests kept by the first prototype had neither column (Codex #33758).
     const permissionColumns = this.db.query<{ name: string }, []>("PRAGMA table_info(permission_requests)").all();
@@ -2389,6 +2398,12 @@ export class BusDatabase {
       this.db.query("DELETE FROM needs_dismissed WHERE seq IN (SELECT seq FROM messages WHERE conversation_id = ?1)").run(conversationId);
       this.db.query("DELETE FROM needs_labels WHERE seq IN (SELECT seq FROM messages WHERE conversation_id = ?1)").run(conversationId);
       this.db.query("DELETE FROM message_forwards WHERE seq IN (SELECT seq FROM messages WHERE conversation_id = ?1)").run(conversationId);
+      // Its bugs as they were (Codex #35525): links to them can still be taken off the bugs left.
+      this.db
+        .query(
+          "INSERT OR IGNORE INTO deleted_bugs (seq, id, author, created_at) SELECT seq, id, from_id, created_at FROM messages WHERE conversation_id = ?1 AND json_extract(ext_json, '$.task.data.type') = 'bug'"
+        )
+        .run(conversationId);
       this.db.query("DELETE FROM messages WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM conversation_members WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM checklists WHERE conversation_id = ?1").run(conversationId);
@@ -2993,6 +3008,22 @@ export class BusDatabase {
       .query("UPDATE messages SET ext_json = json_set(COALESCE(ext_json, '{}'), ?2, json(?3)) WHERE seq = ?1")
       .run(seq, `$.${name}`, JSON.stringify(annotation));
     return this.getMessage(seq);
+  }
+
+  /** The newest link step the Hub has applied, of which store of the Tasks service (Codex #35452); none yet: undefined. */
+  bugLinkMark(): { generation: string; step: number } | undefined {
+    return this.db.query<{ generation: string; step: number }, []>("SELECT generation, step FROM bug_link_mark WHERE id = 1").get() ?? undefined;
+  }
+
+  setBugLinkMark(generation: string, step: number): void {
+    this.db
+      .query("INSERT INTO bug_link_mark (id, generation, step) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET generation = excluded.generation, step = excluded.step")
+      .run(generation, step);
+  }
+
+  /** Bug `seq` as it was before its project was deleted for good (Codex #35525); any other number: undefined. */
+  deletedBug(seq: number): { id: string; author: string; createdAt: number } | undefined {
+    return this.db.query<{ id: string; author: string; createdAt: number }, [number]>("SELECT id, author, created_at AS createdAt FROM deleted_bugs WHERE seq = ?1").get(seq) ?? undefined;
   }
 
   /** Messages carrying one extension's annotation, oldest first (startup reconciliation/migration). */

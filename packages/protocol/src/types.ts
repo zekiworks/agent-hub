@@ -272,6 +272,29 @@ export interface BugFields {
    * BUG_ETA_MAX_HOURS ahead. Until then the Hub does not ask whether it can be marked fixed; cleared when reopened.
    */
   eta?: number;
+  /**
+   * Other bugs that belong with this one though they are not the same (Ümit #35344): bug numbers, sorted, at most
+   * BUG_RELATED_MAX. Both ways: each lists the other.
+   */
+  related: number[];
+  /** The bigger bug this one is a part of (Ümit #35348): at most one, never itself or one of its own parts. */
+  partOf?: number;
+  /** The bugs that are a part of this one (their `partOf`), sorted, at most BUG_PARTS_MAX. */
+  parts: number[];
+}
+
+/** How many bugs one bug may be related to, and how many parts it may have (Ümit #35344, #35348). */
+export const BUG_RELATED_MAX = 20;
+export const BUG_PARTS_MAX = 50;
+
+/**
+ * A bug's links as every reader gets them (Ümit #35344): one kept before bugs had links has none, read as []. Filled in
+ * place, always in this order, so the Hub's copy and the Tasks service's stay the same data (Codex #34587).
+ */
+export function bugLinks(bug: BugFields): BugFields {
+  bug.related ??= [];
+  bug.parts ??= [];
+  return bug;
 }
 
 /** How far ahead a bug's ETA may be set, in hours (Can #34883: "ETA cannot be > 30d"). */
@@ -1437,6 +1460,21 @@ export interface TickRequest {
 export interface TaskActionRequest {
   from: string;
   reason?: string;
+}
+
+/** How two bugs are linked (Ümit #35344, #35348): they belong together, or one is a part of the other. */
+export type BugLinkKind = "related" | "part-of";
+
+/**
+ * POST /api/tasks/:seq/related (Ümit #35344, #35348): links bug `seq` with bug `add`, or unlinks it from bug `remove`.
+ * `kind` "related" (default): both list each other. "part-of": `seq` becomes a part of `add` (replacing the bug it was a
+ * part of); with `remove`, the part-of link between the two goes, whichever is the part. Already so: nothing changes.
+ */
+export interface BugRelatedRequest {
+  from: string;
+  add?: number;
+  remove?: number;
+  kind?: BugLinkKind;
 }
 
 /** GET /api/tasks?for=<id>&box=mine|assigned&state=open|all: tasks with their conversations, newest first. */

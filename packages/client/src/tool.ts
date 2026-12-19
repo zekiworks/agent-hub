@@ -7,7 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { conversationLabel, defangHeaders, deliveryHeader, describeReceipts, formatTime, forwardedLines, misplacedLine, parseAddress, provenanceMark, quoteLine, senderLabel, titledLabel, whereLine } from "../../protocol/src/address";
 import { RESOURCES_AGENT_ID, type Reservation, type ReservationResponse, type Resource, type ResourcesResponse } from "../../protocol/src/resources";
-import { etaWords, type ApprovalEvidenceRequest, type Checklist, type ChecklistOp, type Conversation, type FileRef, type Message, type PostMessageResponse, type ReadResponse, type ReceiptEvent, type TaskType } from "../../protocol/src/types";
+import { etaWords, type ApprovalEvidenceRequest, type BugLinkKind, type Checklist, type ChecklistOp, type Conversation, type FileRef, type Message, type PostMessageResponse, type ReadResponse, type ReceiptEvent, type TaskType } from "../../protocol/src/types";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 import type { BusConnection, Delivery } from "./connection";
 
@@ -46,6 +46,7 @@ export interface MessageBusToolParams {
     | "verify"
     | "reopen"
     | "eta"
+    | "related"
     | "review"
     | "checklist"
     | "title"
@@ -78,6 +79,9 @@ export interface MessageBusToolParams {
   resource?: string;
   reservation?: string;
   hours?: number;
+  add?: number;
+  remove?: number;
+  kind?: BugLinkKind;
   amount?: number;
   start?: string;
   purpose?: string;
@@ -122,7 +126,7 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
     enum: [
       "reply", "write", "send", "inbox", "show", "history", "search",
       "projects", "invite", "leave", "notify", "project", "room", "parent", "owner",
-      "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "eta", "review", "checklist", "title", "handoff", "publish", "comment",
+      "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "eta", "related", "review", "checklist", "title", "handoff", "publish", "comment",
       "resources", "servers", "reserve", "release", "extend", "mode", "subscribe", "unsubscribe",
     ],
     description:
@@ -163,6 +167,9 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
   { name: "resource", type: "string", description: 'a resource: its label ("host1 GPU 2"), GPU uuid prefix or id (resources, reserve, release); subscribe: a host name, to hear only about its GPUs' },
   { name: "reservation", type: "string", description: "a reservation id, r_… (release, extend, mode)" },
   { name: "hours", type: "number", description: "how long (reserve) or how much longer from now (extend), at most 48; eta: how long from now until the bug is fixed, at most 720 (30 days), fractions too" },
+  { name: "add", type: "number", description: "related: the #number of the bug to link bug `message_id` with" },
+  { name: "remove", type: "number", description: "related: the #number of the bug to unlink bug `message_id` from" },
+  { name: "kind", type: "string", enum: ["related", "part-of"], description: 'related: "related" (default: different bugs that belong together, both stay open) or "part-of" (bug `message_id` is a part of the bigger bug `add`; with `remove`, that link either way)' },
   { name: "amount", type: "number", description: "part of the resource (GPUs: GB of memory; services: slots); omit for all of it (reserve); subscribe: at least this many GB free" },
   { name: "start", type: "string", description: 'reserve: omit for now, a time ("2026-11-10 14:00"), or "next" to queue until it is free' },
   { name: "purpose", type: "string", description: "one line: what it is for (reserve)" },
@@ -290,7 +297,9 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "to you: op=accept (on " +
     "it), op=done, op=reject (`reason`) with `message_id`; op=withdraw takes back one you assigned; a fixed bug you verify: op=verify, or op=reopen (`reason`: " +
     "what is still wrong); a bug you work on that needs longer: op=eta with `message_id` and `hours` (from now, at most " +
-    "720): @system asks whether it can be marked fixed only once that has passed; op=tasks lists yours " +
+    "720): @system asks whether it can be marked fixed only once that has passed; a bug that belongs with another one " +
+    "(not the same: that is a duplicate): op=related with `message_id` and `add` (the other bug's #number; `remove` " +
+    "unlinks), kind=\"part-of\" when it is a part of that bigger bug; op=tasks lists yours " +
     "(box=\"assigned\" for those you assigned; scope=\"all\" includes closed ones). Each step is posted in the " +
     "conversation as a reply to the task and wakes who assigned it. " +
     "Threads: a delivery saying its thread has no title yet asks you to name it: op=title with `message_id` (the " +
@@ -914,6 +923,22 @@ export class BusTool {
         }
         const eta = (await conn.bugEta(params.message_id, params.hours)).message.task?.bug?.eta;
         return result(`Bug #${params.message_id}'s ETA is ${eta === undefined ? "not set" : etaWords(eta)}; the conversation got it as a reply, waking nobody.`);
+      }
+      case "related": {
+        if (params.message_id === undefined || (params.add === undefined) === (params.remove === undefined)) {
+          throw new Error("related needs `message_id` (the bug's #number) and either `add` or `remove` (the other bug's #number).");
+        }
+        const res = await conn.bugRelated(params.message_id, {
+          ...(params.add === undefined ? { remove: params.remove } : { add: params.add }),
+          ...(params.kind ? { kind: params.kind } : {}),
+        });
+        const bug = res.message.task?.bug;
+        const links = [
+          bug?.related.length ? `related to ${bug.related.map((n) => `#${n}`).join(", ")}` : "",
+          bug?.partOf !== undefined ? `a part of #${bug.partOf}` : "",
+          bug?.parts.length ? `parts ${bug.parts.map((n) => `#${n}`).join(", ")}` : "",
+        ].filter(Boolean);
+        return result(`Bug #${params.message_id}: ${links.length > 0 ? links.join("; ") : "no links to other bugs"}. Each bug changed got the step in its thread, waking nobody.`);
       }
       case "review": {
         if (params.message_id === undefined || !params.repo || !params.commit || !params.verdict) {
