@@ -39,12 +39,14 @@ named by what and whose: "Live · @webapp", "Checklist · #launch", "Your inbox"
   403 or 410: a deleted bug, a file whose message was deleted) shows its start instead and forgets it, so it is met
   once. One that could not ask for it for a reason that may pass (no connection, the Hub restarting with a 502 or
   503) keeps it: it says so with Try again, and the next refresh tries again. Kept so: Bugs' list or bug page and its
-  filters (not the New bug window), Search's words and where it searches (searched again), the Inbox's list and Show
-  completed tasks, Files' view, kind and chosen file (for the last 10 conversations), and the file open in File.
+  filters, per project or room (the last 12; not the New bug window), Search's words and where it searches (searched
+  again), the Inbox's list and Show completed tasks, Files' view, kind and chosen file (for the last 10
+  conversations), and the file open in File.
 
 The tab opened last and not pinned is the passing one (in italics), one for entities and one for global items: the
 next thing opened replaces it. An entity's passing tab follows the conversation on the left (Checklist · #launch
-becomes Checklist · #design); where that conversation has none of it, the tab says so rather than showing something
+becomes Checklist · #design; a titled project or room by its title, as the list names it, Ümit #35420); where that
+conversation has none of it, the tab says so rather than showing something
 else. 📌 on a tab pins it to what it shows: it then stays, through conversation changes, and a second click on it while
 shown opens its conversation on the left. Whether the Workspace is open, all its tabs (pinned or passing, global ones
 too) and the one shown are kept per browser tab, so a refresh brings them back (Can #34667, Codex #34757: in two

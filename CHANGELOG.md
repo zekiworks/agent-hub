@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Bugs keeps its screen per project or room (Ümit #35420, #35448). Before, the bug page left open under one room
+  showed under every other room's Bugs too, so switching rooms looked stuck on that bug. Now each room comes back to
+  its own list, with its filters, or to the bug page last open there, after a room change and after a refresh. A room
+  you have not opened Bugs in yet shows its own bugs with the filters Bugs starts with, not the last room's Everywhere,
+  search or More filters, and a search typed just before changing rooms stays with the room it was typed in. A bug
+  page given back is greyed out until it has loaded again, so nothing on it acts on a bug that moved or that you can
+  no longer see; a comment being written stays, with its files, also when the page fails to load for a while and you
+  press Try again. A bug opened from Everywhere or a link names its own room on the tab. When you come back, that
+  room's list shows instead, as it does for a bug moved away or deleted since. While another room's list loads or
+  fails, the room you left's bugs and ticks no longer show, and a list that fails to load offers Try again. Workspace
+  tabs name a titled room by its title ("Bugs · decision models_new"), as the list does. On a phone, ← Bugs and + New
+  bug (and the list's search) stay at the top while a long bug page scrolls (Ümit #35432). + New bug on a bug's page
+  starts in that Bugs tab's room, also when the tab is pinned to another room than the one on the left. The list in
+  the window a message's ⋯ opens has its own filters and search, starting afresh each time the window opens: what is
+  chosen or typed there filters that list, and no longer changes the room's Bugs (Codex #35528).
+
 - Related bugs (Ümit #35344) and parts of a bug (Ümit #35348). A bug's page has, under its fields, "Related bugs": other
   bugs that belong with it though they are not the same (a bug that is the same is still closed as Won't fix → "Same as
   another bug…"). Type a bug's number in "Add a related bug" and press Add or Enter: both bugs list each other and both

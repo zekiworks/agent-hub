@@ -116,7 +116,21 @@ on the left it lists the bugs there (a project's include those of the projects a
 them all); elsewhere, every bug you can read. Every message's ⋯ has it too (Can #32103, #32109), in a dialog over
 the conversation: **File a bug about this message** opens New bug with the description starting with the message's
 number and, when words in it were selected, those words quoted (`#31990`, a blank line, `> the words`); on a bug's
-own message it is **Open bug #n's page**. The dialog is the tab itself: ← Bugs leads to the list there.
+own message it is **Open bug #n's page**. The dialog is the tab itself: ← Bugs leads to the list there. That list has
+its own filters and search, as Bugs starts each time the dialog opens, and never changes the Workspace's Bugs (Codex
+#35528).
+
+Each project or room has its own Bugs (Ümit #35420): the tab shows the list, with its filters, or the bug's page last
+open there, also after a refresh; a room not seen yet starts on its own list with every filter as Bugs starts: Open
+only, any priority and assignee, not searched and not Everywhere (Codex #35482, #35493). A search typed just before
+changing rooms stays with the room it was typed in. A bug's page given back on coming to its room is greyed out,
+nothing on it working but ← Bugs and + New bug, until it has loaded again; a comment being written stays, with its
+files, also when the page fails to load for a while: hidden under the error and Try again, it is back once the page
+has loaded (Codex #35493). A bug's page opened from Everywhere or a
+link may be in another room: the tab then names that bug's room, and coming back later gives this room's list, as it
+does for a bug moved away or deleted since. ← Bugs and + New bug, and the list's search and filters, stay at the top
+while the page scrolls (Ümit #35432); + New bug starts the form in the tab's room, also in a tab pinned to another room
+than the one on the left.
 
 - **List**, as Threads… (Ümit #32254): one search box over the bugs' titles and descriptions that follows the typing,
   "Open only" (ticked at first) and, with a project or room on the left, "Everywhere"; More filters holds status

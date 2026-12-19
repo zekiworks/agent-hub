@@ -11,7 +11,7 @@ import { WORKSPACE_LAYOUT_KEY, WORKSPACE_STATE_KEY } from "./api";
 import { dom, STACKED } from "./dom";
 import { h } from "./html";
 import { icon, isIconName, type IconName } from "./icons";
-import { agents, conversationAddress, conversationTitle, directAgentOf, dmWith, hasProjectColor, participantDisplayName, projectColor, state, type View } from "./state";
+import { agents, conversationTitle, directAgentOf, dmWith, hasProjectColor, participantDisplayName, projectColor, state, type View } from "./state";
 import { setPhoneList } from "./phones";
 import { navigate, viewHash } from "./routing";
 
@@ -42,9 +42,10 @@ export interface PaneExtension {
   subject?(view: View): string | undefined;
   /**
    * Its tab's label, when what the tab shows is not about the conversation on the left: File shows one file, wherever
-   * it came from (Can #32915: "File · @message-bus" over BugBench.html from #bugbench). Default: "<title> · <subject>".
+   * it came from (Can #32915: "File · @message-bus" over BugBench.html from #bugbench); Bugs, a bug's page names the
+   * bug's room (Ümit #35420). `view`: what the tab is about. Default (or undefined): "<title> · <subject>".
    */
-  label?(): string;
+  label?(view: View): string | undefined;
   /** Its button in the Workspace's rail at the right edge, if it has one (Can #31868); shown while `applies` holds
    * for the view on the left, lit while its tab shows, and pressed again it gives back the tab shown before. */
   rail?: RailButton;
@@ -526,7 +527,10 @@ export function messageActionsFor(message: Message): Array<{ id: string; action:
   return extensions.filter((e) => e.messageAction?.applies(message)).map((e) => ({ id: e.id, action: e.messageAction! }));
 }
 
-/** Whose a tab is, with its sigil: "@webapp", "#launch", "@@docs", "can, umit". */
+/**
+ * Whose a tab is: "@webapp", "#launch", "@@docs", "can, umit", a titled project or room by its title, as the list and
+ * the conversation's header name it (Ümit #35420: "Bugs · #decision-model-loads" for the room "decision models_new").
+ */
 function subjectOf(view: View): string {
   if (view.kind === "draft") return view.project !== undefined ? `@@${view.project}` : view.to.map((id) => `@${id}`).join(", ");
   const conv = state.conversations.get(view.id);
@@ -543,13 +547,14 @@ function subjectOf(view: View): string {
       })
       .join(", ");
   }
-  return conversationAddress(conv) ?? conversationTitle(conv);
+  return conversationTitle(conv);
 }
 
 function labelOf(tab: Tab): string {
   const extension = extensionOf(tab);
   if (!extension) return tab.ext;
-  if (extension.label) return extension.label();
+  const own = extension.label?.(viewOf(tab));
+  if (own !== undefined) return own;
   return isGlobal(tab) ? extension.title() : `${extension.title()} · ${subjectOf(viewOf(tab))}`;
 }
 

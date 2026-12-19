@@ -8265,6 +8265,10 @@ mark.msg-highlight {
 .bug-page {
   border-left: 4px solid var(--bug-color, transparent);
 }
+/* A room's bug page given back as it was left, until it is checked (Codex #35482): its controls do nothing yet. */
+.bug-page[aria-busy="true"] > :not(.bug-nav) {
+  opacity: 0.6;
+}
 .bug-created {
   margin: 0;
   padding: 6px 10px;
@@ -8375,7 +8379,9 @@ mark.msg-highlight {
   justify-self: end;
   align-self: start;
   margin: 8px 12px 0 0;
-  z-index: 1;
+  /* Over Bugs' bars that stay at the top (z-index 1, later in the page): under the list's, the ✕ could not be pressed
+     (Codex #35528). */
+  z-index: 2;
 }
 /* Phones: the window starts at the same place whatever it shows (Ümit #32718: centred, a long bug page's window rose
    over the room's name while a short one's sat below it). */
@@ -8468,6 +8474,26 @@ mark.msg-highlight {
   font-size: 15px;
   min-height: 36px;
   padding: 4px 6px;
+}
+/* ← Bugs and + New bug on a bug's page, and the list's head, stay at the top while the page scrolls under them (Ümit
+   #35432, Codex #35435: scrolled down a bug's page on a phone, nothing in sight led back to the list). In the Workspace
+   the bar takes the whole width; in a window the ✕ keeps its corner. */
+.bugs > .bug-nav,
+.bugs > .bug-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 6px;
+  margin-block: -6px;
+  background: var(--panel);
+}
+.pane-host .bugs > .bug-nav {
+  margin-right: 0;
+  padding-right: 44px;
+}
+.pane-dialog .bugs > .bug-nav,
+.pane-dialog .bugs > .bug-toolbar {
+  background: Canvas; /* the dialog's own colour */
 }
 .bugs .group-head .bug-new {
   min-height: 36px;

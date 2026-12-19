@@ -12,7 +12,7 @@ import { h } from "./html";
 import { setIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { dictated } from "./dictate";
-import { closePaneDialog, openPaneDialog, paneDialogShows, refreshPane, registerExtension, savedState, saveState, whenStateRestored, type PanePlace } from "./pane";
+import { closePaneDialog, onWorkspaceChange, openPaneDialog, paneDialogShows, paneView, refreshPane, registerExtension, savedState, saveState, tabShown, whenStateRestored, type PanePlace } from "./pane";
 import { placeConfirmed } from "./misplaced";
 import { TOUCH, uploadFile } from "./send";
 import { conversationTitle, hasProjectColor, projectColor, state, type View } from "./state";
@@ -148,13 +148,31 @@ const screens: Record<PanePlace, Screen> = { pane: { kind: "list" }, dialog: { k
  * lost when a bug changes somewhere and the pane is drawn again (Ümit #32444, #32446).
  */
 const forms = new WeakMap<Screen, Element>();
-const filters = { status: "open", priority: "", assignee: "", q: "", everywhere: false };
-const selected = new Set<number>();
-let lastClicked: number | undefined;
-/** The list as last loaded, and for which query; `loading` is the query being fetched. */
-let list: { query: string; data: BugsResponse } | undefined;
-let loading: string | undefined;
-let listError: string | undefined;
+/** The list's filters as a room's Bugs starts with: Open only, any priority and assignee, in the room, not searched. */
+const FILTERS = { status: "open", priority: "", assignee: "", q: "", everywhere: false };
+type Filters = typeof FILTERS;
+/**
+ * Each place's list filters: the Workspace's are its room's (kept per room), the dialog's its own, starting as Bugs
+ * starts each time it opens (Codex #35528: a search typed in a dialog's list went into the room's on the left, and
+ * its list never followed it).
+ */
+const filters: Record<PanePlace, Filters> = { pane: { ...FILTERS }, dialog: { ...FILTERS } };
+/**
+ * Each place's list (Codex #35528: the Workspace's and the dialog's, sharing one, each loaded its own over the other's
+ * without end, and the dialog showed none): as last loaded, and for which query; `stale`: a bug changed since, so it is
+ * loaded again. `loading` is the query being fetched; `error`, why the list for its query could not be loaded. The
+ * bugs ticked in it, the one ticked last, and what its last bulk change could not do (`bulkNote`), shown above it
+ * until the next one.
+ */
+type Listing = {
+  list?: { query: string; data: BugsResponse; stale?: boolean };
+  loading?: string;
+  error?: { query: string; text: string };
+  selected: Set<number>;
+  lastClicked?: number;
+  bulkNote?: string;
+};
+const listings: Record<PanePlace, Listing> = { pane: { selected: new Set() }, dialog: { selected: new Set() } };
 /**
  * Bugs' pages, as last loaded, by number: the Workspace's and the dialog's (Can #32103) may show different bugs.
  * `passing`: not loaded for a reason that may pass (no connection, the Hub restarting; Codex #34757), so Try again.
@@ -169,16 +187,23 @@ const savedNotes = new Map<number, string>();
  */
 const created = new Map<number, number>();
 const CREATED_MS = 6000;
-/** What the last bulk change could not do, shown above the list until the next one. */
-let bulkNote: string | undefined;
 
 /**
  * What the Workspace's Bugs shows is kept over a refresh (Can #34667): its list or a bug's page, and the list's
  * filters. Not the dialog's: it is opened over the conversation for one message, and is where the New bug form shows
- * (whose half-written text has no draft to keep it).
+ * (whose half-written text has no draft to keep it). Kept per project or room (Ümit #35420: Bugs, left on #agent hub's
+ * bug #35414, still showed it under another room): each one's own screen and filters, and one for every conversation
+ * outside them (EVERYWHERE), the ROOMS_KEPT used last.
  */
-type Kept = { screen: { kind: "list" } | { kind: "bug"; seq: number }; filters: typeof filters };
+type Kept = { screen: { kind: "list" } | { kind: "bug"; seq: number }; filters: Filters };
 const STATUSES = ["open", "fixed", "verified", "wontfix", "closed", "all"];
+const EVERYWHERE = "everywhere";
+/** Enough for a day's rooms, and well within what the Workspace keeps per extension (pane.ts). */
+const ROOMS_KEPT = 12;
+/** Each room's Bugs screen, by the room's id, the one left last at the end. */
+const rooms = new Map<string, Kept>();
+/** The room whose screen the Workspace's Bugs (screens.pane and filters) is now; undefined until it is first drawn. */
+let here: string | undefined;
 
 function isKept(value: unknown): value is Kept {
   if (!value || typeof value !== "object") return false;
@@ -188,19 +213,28 @@ function isKept(value: unknown): value is Kept {
     ["", "me", "none"].includes(f.assignee) && typeof f.q === "string" && typeof f.everywhere === "boolean";
 }
 
+const isKeptRooms = (value: unknown): value is { rooms: Array<[string, Kept]> } => {
+  const kept = (value as { rooms?: unknown } | null)?.rooms;
+  return Array.isArray(kept) && kept.every((entry) => Array.isArray(entry) && typeof entry[0] === "string" && isKept(entry[1]));
+};
+
 function remember(): void {
+  if (here === undefined) return;
   const screen = screens.pane;
-  saveState("bugs", { screen: screen.kind === "bug" ? { kind: "bug", seq: screen.seq } : { kind: "list" }, filters });
+  rooms.delete(here);
+  rooms.set(here, { screen: screen.kind === "bug" ? { kind: "bug", seq: screen.seq } : { kind: "list" }, filters: { ...filters.pane } });
+  for (const room of rooms.keys()) if (rooms.size > ROOMS_KEPT) rooms.delete(room);
+  saveState("bugs", { rooms: [...rooms] });
 }
 
-/** The bug whose page a refresh gave back, until it has loaded: gone or no longer readable, the list shows instead. */
+/**
+ * The bug whose page entering a room gave back (a refresh, or coming back to it), until it has loaded: gone, no longer
+ * readable, or not in that room (moved since, or opened there from Everywhere or a link), the room's list shows instead.
+ */
 let restoring: number | undefined;
 whenStateRestored(() => {
-  const kept = savedState("bugs", isKept);
-  if (!kept) return;
-  Object.assign(filters, kept.filters);
-  screens.pane = kept.screen;
-  if (kept.screen.kind === "bug") restoring = kept.screen.seq;
+  for (const [room, kept] of savedState("bugs", isKeptRooms)?.rooms ?? []) rooms.set(room, kept);
+  here = undefined; // the room on the left is entered afresh, from what was kept
 });
 
 const projectOf = (view: View): Conversation | undefined => {
@@ -209,37 +243,110 @@ const projectOf = (view: View): Conversation | undefined => {
   return conversation?.kind === "project" ? conversation : undefined;
 };
 
-/** The query the list shows for `view`: its project or room unless "everywhere" was chosen, and the filters. */
-function queryFor(view: View): string {
+/**
+ * The Workspace's Bugs is about `view`'s project or room now (Ümit #35420): its screen and filters as left there come
+ * back, or the first time, its own list, unsearched (Codex #35482). Its bug page is checked once loaded (`restoring`).
+ * Gives the room's id (EVERYWHERE outside projects and rooms).
+ */
+function enter(view: View): string {
+  const room = projectOf(view)?.id ?? EVERYWHERE;
+  if (room === here) return room;
+  // The room left keeps its screen and filters as they are now, for coming back (a search typed there; Codex #35482).
+  remember();
+  here = room;
+  const kept = rooms.get(room);
+  // A room not seen yet shows its own bugs, with every filter as Bugs starts (Codex #35482: it took the last room's
+  // Everywhere and search text, so its first list was other rooms' bugs; Codex #35493: a status, priority or assignee
+  // chosen under More filters in another room could hide every bug of this one).
+  Object.assign(filters.pane, kept?.filters ?? FILTERS);
+  screens.pane = kept?.screen ?? { kind: "list" };
+  // Another room's selection, and what its last bulk change could not do, are not this room's.
+  listings.pane.selected.clear();
+  listings.pane.bulkNote = undefined;
+  restoring = screens.pane.kind === "bug" ? screens.pane.seq : undefined;
+  if (restoring !== undefined) {
+    if (!pages.has(restoring)) pages.set(restoring, { seq: restoring, replies: [] });
+    void loadPage(restoring);
+  }
+  return room;
+}
+
+/** Whether `message` is in `room`'s Bugs: in that project or room, or a room under it (as the Hub's list has it). */
+const inRoom = (message: Message, room: string): boolean =>
+  room === EVERYWHERE || message.conversationId === room || conversationOf(message)?.parentId === room;
+
+/**
+ * The part of the Workspace's Bugs for `room` (Ümit #35420): each kept room left on a bug's page stays drawn, hidden,
+ * while another's shows, so a comment being written on a room's bug is still there on coming back (placePage keeps
+ * it). A room left on its list is drawn afresh on coming back (drawList), so its part goes.
+ */
+function roomPart(body: HTMLElement, room: string): HTMLElement {
+  let part: HTMLElement | undefined;
+  for (const child of [...body.children]) {
+    const kept = child instanceof HTMLElement ? child.dataset.room : undefined;
+    if (kept === room) part = child as HTMLElement;
+    else if (kept !== undefined && rooms.get(kept)?.screen.kind === "bug") (child as HTMLElement).hidden = true;
+    else child.remove();
+  }
+  if (!part) {
+    part = h("div", "bug-room");
+    part.dataset.room = room;
+    body.append(part);
+  }
+  part.hidden = false;
+  return part;
+}
+
+// Another Bugs tab shown (one pinned to a room, or the one following the conversation): its room's screen, before
+// anything is pressed in it (each tab keeps what it drew, so it may not be drawn again).
+onWorkspaceChange(() => {
+  const view = tabShown("bugs") ? paneView() : undefined;
+  if (view) enter(view);
+});
+
+/** The query `place`'s list shows for `view`: its project or room unless "everywhere" was chosen, and the filters. */
+function queryFor(view: View, place: PanePlace): string {
+  const f = filters[place];
   const qs = new URLSearchParams();
   const project = projectOf(view);
-  if (project && !filters.everywhere) qs.set("conversation", project.id);
-  if (filters.status !== "all") qs.set("status", filters.status);
-  if (filters.priority) qs.set("priority", filters.priority);
-  if (filters.assignee) qs.set("assignee", filters.assignee);
-  if (filters.q.trim()) qs.set("q", filters.q.trim());
+  if (project && !f.everywhere) qs.set("conversation", project.id);
+  if (f.status !== "all") qs.set("status", f.status);
+  if (f.priority) qs.set("priority", f.priority);
+  if (f.assignee) qs.set("assignee", f.assignee);
+  if (f.q.trim()) qs.set("q", f.q.trim());
   return qs.toString();
 }
 
-async function load(query: string): Promise<void> {
-  loading = query;
+async function load(query: string, place: PanePlace): Promise<void> {
+  const listing = listings[place];
+  listing.loading = query;
   try {
     const data = await api<BugsResponse>(`/api/bugs?${query}`);
-    if (loading !== query) return;
-    list = { query, data };
-    listError = undefined;
+    if (listing.loading !== query) return;
+    listing.list = { query, data };
+    listing.error = undefined;
   } catch (error) {
-    if (loading !== query) return;
-    listError = errorText(error);
+    if (listing.loading !== query) return;
+    listing.error = { query, text: errorText(error) };
   }
-  loading = undefined;
+  listing.loading = undefined;
   refreshPane("bugs");
 }
 
+/**
+ * The newest load of each bug's page (Codex #35482): an older one answering after it (a room left and come back to
+ * while it loaded) is dropped, so it never draws what the newer one replaced.
+ */
+const pageLoads = new Map<number, number>();
+let lastPageLoad = 0;
+
 async function loadPage(seq: number): Promise<void> {
-  const known = list?.data.messages.find((message) => message.seq === seq);
+  const load = ++lastPageLoad;
+  pageLoads.set(seq, load);
+  const known = listed((messages) => messages.find((message) => message.seq === seq));
   // Its page's root first: it follows a move (bugsChanged), the list's copy may not yet.
   const conversationId = pages.get(seq)?.root?.conversationId ?? known?.conversationId;
+  let page: Page;
   try {
     const where = conversationId ?? (await api<{ message: Message }>(`/api/messages/${seq}`)).message.conversationId;
     const [answer, kinds] = await Promise.all([
@@ -250,18 +357,25 @@ async function loadPage(seq: number): Promise<void> {
     // What agents are told with this bug (Can #31593): bugs' instructions, with its number, and its own.
     const forBugs = kinds?.kinds.find((kind) => kind.kind === "bug")?.text.replaceAll("{n}", String(seq));
     const instructions = [forBugs, root?.instructions].filter(Boolean).join("\n\n");
-    pages.set(seq, { seq, ...(root ? { root } : {}), replies: answer.messages.filter((message) => message.seq !== seq), ...(instructions ? { instructions } : {}) });
+    page = { seq, ...(root ? { root } : {}), replies: answer.messages.filter((message) => message.seq !== seq), ...(instructions ? { instructions } : {}) };
   } catch (error) {
-    pages.set(seq, { seq, replies: [], error: errorText(error), ...(isGone(error) ? {} : { passing: true }) });
+    page = { seq, replies: [], error: errorText(error), ...(isGone(error) ? {} : { passing: true }) };
   }
-  // The page a refresh gave back (Can #34667), deleted, no longer a bug, or not readable now: the list, and forgotten,
-  // so the next refresh does not try it again. Not loaded for a reason that may pass (Codex #34757), it stays: its
-  // page says so with Try again, and the next refresh tries it again.
-  const page = pages.get(seq);
-  if (seq === restoring && !page?.passing) {
+  if (pageLoads.get(seq) !== load) return;
+  pageLoads.delete(seq);
+  // No longer shown (the room on the left changed while it loaded; Ümit #35420): the late answer is dropped, so it never
+  // decides what another room's Bugs shows. Coming back to that room loads the page again.
+  if (!shownBugs().includes(seq)) return;
+  pages.set(seq, page);
+  // The page entering a room gave back (a refresh, Can #34667; coming back to it, Ümit #35420), deleted, no longer a bug,
+  // not readable now, or not in that room (moved away, or opened there from Everywhere or a link): the room's list, and
+  // forgotten, so the next refresh does not try it again. Not loaded for a reason that may pass (Codex #34757), it
+  // stays: its page says so with Try again, and the next refresh tries it again.
+  if (seq === restoring && !page.passing) {
     restoring = undefined;
-    const root = page?.root;
-    if ((!root || root.deletedAt || !root.task?.bug) && screens.pane.kind === "bug" && screens.pane.seq === seq) {
+    const root = page.root;
+    const gone = !root || root.deletedAt || !root.task?.bug || (here !== undefined && !inRoom(root, here));
+    if (gone && screens.pane.kind === "bug" && screens.pane.seq === seq) {
       screens.pane = { kind: "list" };
       remember();
     }
@@ -269,14 +383,18 @@ async function loadPage(seq: number): Promise<void> {
   refreshPane("bugs");
 }
 
-/** The bugs whose pages show now, in the Workspace or the dialog; only theirs are kept. */
+/**
+ * The bugs whose pages show now, in the Workspace or the dialog. Only theirs are kept, and those of the pages other
+ * rooms' Bugs were left on (Ümit #35420): coming back draws the page over itself, keeping a comment being written.
+ */
 function shownBugs(): number[] {
   const places: PanePlace[] = paneDialogShows("bugs") ? ["pane", "dialog"] : ["pane"];
   const shown = places.flatMap((place) => {
     const screen = screens[place];
     return screen.kind === "bug" ? [screen.seq] : [];
   });
-  for (const seq of pages.keys()) if (!shown.includes(seq)) pages.delete(seq);
+  const left = [...rooms.values()].flatMap(({ screen }) => (screen.kind === "bug" ? [screen.seq] : []));
+  for (const seq of pages.keys()) if (!shown.includes(seq) && !left.includes(seq)) pages.delete(seq);
   return shown;
 }
 
@@ -291,7 +409,8 @@ export function bugsChanged(message: Message): void {
   }
   const about = shownBugs().filter((seq) => message.seq === seq || message.threadId === seq || message.quote?.seq === seq);
   if (!bug && about.length === 0) return;
-  if (bug) list = list && { ...list, query: "" }; // stale: the next draw loads it again
+  // The next draw loads them again, showing them meanwhile.
+  if (bug) for (const { list } of Object.values(listings)) if (list) list.stale = true;
   for (const seq of about) {
     // Its thread moved to another room (Codex #35197): the page loads from there, so the comment being written stays
     // (a load from the old room failed, and the page drawn then had no comment box).
@@ -305,6 +424,13 @@ export function bugsChanged(message: Message): void {
 }
 
 function show(next: Screen, place: PanePlace): void {
+  if (place === "pane") {
+    // Kept as the screen of the room whose Bugs tab shows now, whatever was drawn before (Ümit #35448: ← Bugs on a bug
+    // page must give that room's list, for good); a check still pending on the page left (`restoring`) has no say.
+    const view = paneView();
+    if (view) enter(view);
+    restoring = undefined;
+  }
   screens[place] = next;
   if (place === "pane") remember();
   if (next.kind === "bug") {
@@ -322,6 +448,14 @@ function show(next: Screen, place: PanePlace): void {
 function newBug(place: PanePlace, view: View): void {
   if (place === "dialog") return show({ kind: "new" }, "dialog");
   screens.dialog = { kind: "new" };
+  openDialog(view);
+}
+
+/** Bugs in a window over the conversation about `view`, its list as Bugs starts (Codex #35528). */
+function openDialog(view: View): void {
+  Object.assign(filters.dialog, FILTERS);
+  listings.dialog.selected.clear();
+  listings.dialog.bulkNote = undefined;
   openPaneDialog("bugs", view);
 }
 
@@ -331,8 +465,17 @@ function contextOf(message: Message, selected: string): string {
   return `#${message.seq}${quote}\n\n`;
 }
 
+/** What `find` finds in the Workspace's list, or else in the dialog's. */
+const listed = <T>(find: (messages: Message[], conversations: Conversation[]) => T | undefined): T | undefined => {
+  for (const { list } of Object.values(listings)) {
+    const found = list && find(list.data.messages, list.data.conversations);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+};
+
 const conversationOf = (message: Message): Conversation | undefined =>
-  state.conversations.get(message.conversationId) ?? list?.data.conversations.find((c) => c.id === message.conversationId);
+  state.conversations.get(message.conversationId) ?? listed((_, conversations) => conversations.find((c) => c.id === message.conversationId));
 
 /** What I may do to `message`: its `allowed` for me, and for every person who is a member of its conversation. */
 function mayDo(message: Message): Set<string> {
@@ -664,33 +807,52 @@ function wontFixForm(onApply: (fields: { reason: string; duplicate_of?: number }
  * descriptions, "Open only" (and "Everywhere" with a project or room on the left), the rest folded under More filters.
  */
 function toolbar(view: View, place: PanePlace): HTMLElement {
+  const f = filters[place];
+  // The Workspace's room this list is drawn for: a search typed here is that room's (Codex #35482). The dialog's list
+  // has its own filters, no room's (Codex #35528).
+  const room = place === "pane" ? here : undefined;
   const bar = h("div", "bug-toolbar");
   const reload = (): void => {
-    remember();
+    if (place === "pane") remember();
     refreshPane("bugs");
   };
   const project = projectOf(view);
   const head = h("div", "group-head");
   const heading = h("h2", "", "Bugs ");
-  if (project && !filters.everywhere) heading.append(h("span", "threads-room", conversationTitle(project)));
+  if (project && !f.everywhere) heading.append(h("span", "threads-room", conversationTitle(project)));
   const add = button("+ New bug", () => newBug(place, view), "bug-new");
   add.title = "File a bug in a project or room";
   head.append(heading, add);
   const search = h("input", "threads-filter") as HTMLInputElement;
   search.type = "search";
   search.autocomplete = "off";
-  search.value = filters.q;
+  search.value = f.q;
   const label = h("label", "threads-filter-label", "Search the bugs: their titles and descriptions");
   label.append(search);
   // As Threads…: the list follows the typing, a moment after it stops. Only the list under it is drawn again
   // (drawList), never the box: replacing the box being typed in closed an iPhone's keyboard and opened it again at
-  // every pause (Ümit #32434).
+  // every pause (Ümit #32434). What is typed is the room's search at once, only the list waits (Codex #35493: kept
+  // only when the list followed, a search typed just before leaving the room and coming back within that moment was
+  // lost from its new box, and the old box's wait then searched the room with text no box showed).
   let timer: ReturnType<typeof setTimeout> | undefined;
   search.addEventListener("input", () => {
+    // Another room shown since this box was drawn (Codex #35482: the search went into that room's list, and was kept
+    // as its own): it is the room typed in that keeps it, applied on coming back there.
+    if (place === "pane" && room !== here) {
+      const kept = room === undefined ? undefined : rooms.get(room);
+      if (!kept) return;
+      kept.filters.q = search.value;
+      saveState("bugs", { rooms: [...rooms] });
+      return;
+    }
+    f.q = search.value;
+    if (place === "pane") remember();
     clearTimeout(timer);
     timer = setTimeout(() => {
-      filters.q = search.value;
-      reload();
+      // Only while this box's list is the one drawn, in the Workspace in the room it was typed in: the list then shows
+      // that search as it is now (a box drawn since has its own).
+      if (listHeads.get(place)?.root !== bar.parentElement || (place === "pane" && room !== here)) return;
+      refreshPane("bugs");
     }, 250);
   });
   const check = (text: string, checked: boolean, onChange: (on: boolean) => void): HTMLLabelElement => {
@@ -704,33 +866,33 @@ function toolbar(view: View, place: PanePlace): HTMLElement {
   };
   const checks = h("div", "bug-checks");
   checks.append(
-    check("Open only", filters.status === "open", (on) => {
-      filters.status = on ? "open" : "all";
+    check("Open only", f.status === "open", (on) => {
+      f.status = on ? "open" : "all";
       reload();
     })
   );
   if (project) {
     checks.append(
-      check(`Everywhere, not only ${conversationTitle(project)}`, filters.everywhere, (on) => {
-        filters.everywhere = on;
+      check(`Everywhere, not only ${conversationTitle(project)}`, f.everywhere, (on) => {
+        f.everywhere = on;
         reload();
       })
     );
   }
   const more = h("details", "bug-more");
-  more.open = filters.status !== "open" && filters.status !== "all" ? true : !!(filters.priority || filters.assignee);
+  more.open = f.status !== "open" && f.status !== "all" ? true : !!(f.priority || f.assignee);
   const moreRow = h("div", "bug-toolbar");
   moreRow.append(
-    select("Filter by status", [["open", "Open"], ["fixed", "Fixed"], ["verified", "Verified"], ["wontfix", "Won't fix"], ["closed", "Closed"], ["all", "All"]], filters.status, (v) => {
-      filters.status = v;
+    select("Filter by status", [["open", "Open"], ["fixed", "Fixed"], ["verified", "Verified"], ["wontfix", "Won't fix"], ["closed", "Closed"], ["all", "All"]], f.status, (v) => {
+      f.status = v;
       reload();
     }),
-    select("Filter by priority", [["", "Any priority"], ...priorityOptions()], filters.priority, (v) => {
-      filters.priority = v;
+    select("Filter by priority", [["", "Any priority"], ...priorityOptions()], f.priority, (v) => {
+      f.priority = v;
       reload();
     }),
-    select("Filter by assignee", [["", "Anyone"], ["me", "Assigned to me"], ["none", "Unassigned"]], filters.assignee, (v) => {
-      filters.assignee = v;
+    select("Filter by assignee", [["", "Anyone"], ["me", "Assigned to me"], ["none", "Unassigned"]], f.assignee, (v) => {
+      f.assignee = v;
       reload();
     })
   );
@@ -744,9 +906,11 @@ function toolbar(view: View, place: PanePlace): HTMLElement {
  */
 const listHeads = new Map<PanePlace, { root: HTMLElement; results: HTMLElement; key: string }>();
 
-function bulkBar(messages: Message[]): HTMLElement | undefined {
+function bulkBar(messages: Message[], place: PanePlace): HTMLElement | undefined {
+  const listing = listings[place];
+  const { selected } = listing;
   const seqs = messages.filter((message) => selected.has(message.seq)).map((message) => message.seq);
-  if (seqs.length === 0) return bulkNote ? h("p", "bug-note", bulkNote) : undefined;
+  if (seqs.length === 0) return listing.bulkNote ? h("p", "bug-note", listing.bulkNote) : undefined;
   const bar = h("div", "bug-bulk");
   bar.setAttribute("role", "toolbar");
   bar.setAttribute("aria-label", "Change the selected bugs");
@@ -754,12 +918,12 @@ function bulkBar(messages: Message[]): HTMLElement | undefined {
     const answer = await postJson<BulkBugsResponse>("/api/bugs/bulk", { from: state.me, seqs, action, ...fields });
     const failed = answer.results.filter((result): result is { seq: number; ok: false; error: string } => !result.ok);
     for (const result of answer.results) if (result.ok) selected.delete(result.seq);
-    bulkNote = failed.length > 0 ? `${failed.length} of ${seqs.length} not changed: ${failed[0]!.error}` : undefined;
+    listing.bulkNote = failed.length > 0 ? `${failed.length} of ${seqs.length} not changed: ${failed[0]!.error}` : undefined;
     refreshPane("bugs");
   };
   const safely = (action: string, fields?: Record<string, unknown>) => () => {
     void run(action, fields).catch((error) => {
-      bulkNote = errorText(error);
+      listing.bulkNote = errorText(error);
       refreshPane("bugs");
     });
   };
@@ -788,19 +952,20 @@ function row(message: Message, index: number, messages: Message[], place: PanePl
   const bug = message.task!.bug!;
   const item = h("li", `bug-row bug-${bug.status}`);
   if (conversation && hasProjectColor(conversation)) item.style.setProperty("--bug-color", projectColor(conversation));
+  const listing = listings[place];
   const box = h("input", "bug-pick") as HTMLInputElement;
   box.type = "checkbox";
-  box.checked = selected.has(message.seq);
+  box.checked = listing.selected.has(message.seq);
   box.setAttribute("aria-label", `Select bug #${message.seq}`);
   box.addEventListener("click", (event) => {
     // Shift+click selects the range from the last one clicked.
-    const from = lastClicked === undefined ? -1 : messages.findIndex((m) => m.seq === lastClicked);
+    const from = listing.lastClicked === undefined ? -1 : messages.findIndex((m) => m.seq === listing.lastClicked);
     const range = event.shiftKey && from >= 0 ? messages.slice(Math.min(from, index), Math.max(from, index) + 1) : [message];
     for (const m of range) {
-      if (box.checked) selected.add(m.seq);
-      else selected.delete(m.seq);
+      if (box.checked) listing.selected.add(m.seq);
+      else listing.selected.delete(m.seq);
     }
-    lastClicked = message.seq;
+    listing.lastClicked = message.seq;
     refreshPane("bugs");
   });
   // A row of Threads…: the title over a grey line with the rest (Ümit #32254).
@@ -830,9 +995,14 @@ function row(message: Message, index: number, messages: Message[], place: PanePl
 }
 
 function drawList(body: HTMLElement, view: View, place: PanePlace): void {
-  const query = queryFor(view);
-  if (list?.query !== query && loading !== query) void load(query);
-  const key = JSON.stringify([view, filters.status, filters.priority, filters.assignee, filters.everywhere]);
+  const query = queryFor(view, place);
+  const listing = listings[place];
+  const { list, selected } = listing;
+  // Not loaded again at every draw once it failed: Try again does (the failure is drawn, which drew it again).
+  const failed = listing.error?.query === query ? listing.error.text : undefined;
+  if ((list?.query !== query || list.stale) && listing.loading !== query && failed === undefined) void load(query, place);
+  const f = filters[place];
+  const key = JSON.stringify([view, f.status, f.priority, f.assignee, f.everywhere]);
   let shown = listHeads.get(place);
   if (!shown || shown.key !== key || body.firstElementChild !== shown.root) {
     const fresh = h("div", "bugs pane-pad");
@@ -843,13 +1013,26 @@ function drawList(body: HTMLElement, view: View, place: PanePlace): void {
     listHeads.set(place, shown);
   }
   const root = shown.results;
-  const messages = list?.query === query || (list && loading === query) ? list.data.messages : [];
+  // This list's rows, or while it loads, those of the list it replaces over the same project or room (a filter changed,
+  // the search typed on): never another room's, nor their selection, while its own loads or after it failed (Codex
+  // #35424).
+  const scope = (q: string): string | null => new URLSearchParams(q).get("conversation");
+  const rows = list && (list.query === query || (listing.loading === query && scope(list.query) === scope(query))) ? list : undefined;
+  const messages = rows?.data.messages ?? [];
   for (const seq of [...selected]) if (!messages.some((message) => message.seq === seq)) selected.delete(seq);
   const parts: HTMLElement[] = [];
-  const bulk = bulkBar(messages);
+  const bulk = bulkBar(messages, place);
   if (bulk) parts.push(bulk);
-  if (listError) parts.push(h("p", "bug-note", `The bugs could not be loaded: ${listError}`));
-  else if (!list) parts.push(h("p", "bug-note", "Loading…"));
+  if (failed !== undefined) {
+    const note = h("p", "bug-note", `The bugs could not be loaded: ${failed} `);
+    note.append(
+      button("Try again", () => {
+        listing.error = undefined;
+        refreshPane("bugs");
+      })
+    );
+    parts.push(note);
+  } else if (!rows) parts.push(h("p", "bug-note", "Loading…"));
   else if (messages.length === 0) parts.push(h("p", "bug-note", "No bugs here."));
   else {
     const all = h("input", "bug-pick") as HTMLInputElement;
@@ -879,30 +1062,55 @@ function drawList(body: HTMLElement, view: View, place: PanePlace): void {
  * the middle of: a comment being written, the description being edited, a Won't fix reason (Ümit #32444, #32446: every
  * reply in the thread redrew the page and erased the typing). Those parts (`data-keep`) stay where they are, never
  * moved, so focus and an iPhone's keyboard stay with them; the rest of the page is replaced around them.
+ *
+ * `hold`: the page is loading, or could not be loaded for a reason that may pass (Codex #35493: a 503 on coming back to
+ * a room dropped the comment being written there, and its files). Those parts stay, hidden and doing nothing, until
+ * the page is drawn again loaded; a page that is gone (deleted, not readable) drops them.
  */
-function placePage(body: HTMLElement, root: HTMLElement, seq: number): void {
+function placePage(body: HTMLElement, root: HTMLElement, seq: number, hold = false): void {
   root.dataset.bug = String(seq);
+  let shown = root;
   const old = body.firstElementChild;
-  if (!(old instanceof HTMLElement) || old.dataset.bug !== root.dataset.bug) {
-    body.replaceChildren(root);
-    return;
-  }
-  const next = [...root.children].map((part) => {
-    const key = part instanceof HTMLElement ? part.dataset.keep : undefined;
-    const kept = key ? [...old.children].find((o): o is HTMLElement => o instanceof HTMLElement && o.dataset.keep === key) : undefined;
-    return kept && inUse(kept) ? kept : part;
-  });
-  for (const part of [...old.children]) if (!next.includes(part)) part.remove();
-  let after: Element | undefined;
-  for (const part of next) {
-    if (part.parentElement !== old) {
-      if (after) after.after(part);
-      else old.prepend(part);
+  if (!(old instanceof HTMLElement) || old.dataset.bug !== root.dataset.bug) body.replaceChildren(root);
+  else {
+    const next = [...root.children].map((part) => {
+      const key = part instanceof HTMLElement ? part.dataset.keep : undefined;
+      const kept = key ? [...old.children].find((o): o is HTMLElement => o instanceof HTMLElement && o.dataset.keep === key) : undefined;
+      return kept && inUse(kept) ? kept : part;
+    });
+    // Held while the page could not be loaded: out of sight and out of reach, not lost.
+    const held = hold ? [...old.children].filter((part): part is HTMLElement => part instanceof HTMLElement && !!part.dataset.keep && inUse(part)) : [];
+    for (const part of held) {
+      part.hidden = true;
+      part.inert = true;
+      part.dataset.held = "1";
     }
-    after = part;
+    // Loaded again: back in sight.
+    for (const part of next) {
+      if (!(part instanceof HTMLElement) || !part.dataset.held) continue;
+      part.hidden = false;
+      delete part.dataset.held;
+    }
+    next.push(...held);
+    for (const part of [...old.children]) if (!next.includes(part)) part.remove();
+    let after: Element | undefined;
+    for (const part of next) {
+      if (part.parentElement !== old) {
+        if (after) after.after(part);
+        else old.prepend(part);
+      }
+      after = part;
+    }
+    old.className = root.className;
+    old.style.cssText = root.style.cssText;
+    shown = old;
   }
-  old.className = root.className;
-  old.style.cssText = root.style.cssText;
+  // Being checked (drawBug): nothing on it does anything but ← Bugs and + New bug, a part kept from before (a comment
+  // being written) included, until it has loaded.
+  const busy = root.getAttribute("aria-busy") === "true";
+  if (busy) shown.setAttribute("aria-busy", "true");
+  else shown.removeAttribute("aria-busy");
+  for (const part of shown.children) if (part instanceof HTMLElement && !part.classList.contains("bug-nav") && !part.dataset.held) part.inert = busy;
 }
 
 /** Whether a part of a bug's page holds something the person is doing: focus, typed text, files to attach, an edit. */
@@ -913,12 +1121,13 @@ function inUse(part: HTMLElement): boolean {
   return [...fields].some((field) => field.value.trim() !== "") || !!part.querySelector(".new-thread-files li");
 }
 
-function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
+function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): void {
   const page = pages.get(seq);
   const root = h("div", "bugs bug-page pane-pad");
-  // Back to the list, or straight to another new bug (Ümit #32191: after filing one there was no way back to the form).
+  // Back to the list, or straight to another new bug (Ümit #32191: after filing one there was no way back to the form),
+  // in the room of this Bugs tab, as the list's + New bug (Codex #35482: a tab pinned to a room gave the left one's).
   const nav = h("div", "bug-nav");
-  nav.append(button("← Bugs", () => show({ kind: "list" }, place), "link-btn bug-back"), button("+ New bug", () => newBug(place, state.view), "link-btn bug-back"));
+  nav.append(button("← Bugs", () => show({ kind: "list" }, place), "link-btn bug-back"), button("+ New bug", () => newBug(place, view), "link-btn bug-back"));
   root.append(nav);
   const message = page?.root;
   if (!message) {
@@ -935,7 +1144,8 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
       );
     }
     root.append(note);
-    placePage(body, root, seq);
+    // Loading, or not loaded for a reason that may pass: a comment being written stays, held (Codex #35493).
+    placePage(body, root, seq, !page?.error || !!page.passing);
     return;
   }
   if (message.deletedAt || !message.task?.bug) {
@@ -1164,6 +1374,9 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace): void {
     })();
   });
   root.append(form);
+  // Given back on coming to its room (Ümit #35420), as it was left: checked before anything on it can be done (Codex
+  // #35482: its controls acted at once, on a bug that may have moved away or become unreadable meanwhile).
+  if (place === "pane" && restoring === seq) root.setAttribute("aria-busy", "true");
   placePage(body, root, seq);
 }
 
@@ -1480,18 +1693,25 @@ registerExtension({
   applies: () => !!state.me && state.commands.some((command) => command.extension === "task"),
   rail: { icon: "bug", label: () => "Bugs", title: () => "Bugs: of the project or room on the left, or everywhere" },
   render: (body, view, place = "pane") => {
+    // The Workspace's tab draws the screen of the room on the left, or of its pinned one (Ümit #35420).
+    if (place === "pane") body = roomPart(body, enter(view));
     const screen = screens[place];
-    // A bug's page given back by a refresh (Can #34667) is loaded at its first draw.
-    if (screen.kind === "bug" && !pages.has(screen.seq)) {
-      pages.set(screen.seq, { seq: screen.seq, replies: [] });
-      void loadPage(screen.seq);
-    }
-    if (screen.kind === "bug") drawBug(body, screen.seq, place);
+    if (screen.kind === "bug") drawBug(body, screen.seq, place, view);
     else if (screen.kind === "new") {
       if (body.firstElementChild === forms.get(screen)) return;
       forms.set(screen, drawForm(body, view, place, screen.draft));
     }
     else drawList(body, view, place);
+  },
+  // While a bug's page shows, the tab names the bug's own room (Ümit #35420, #35423): opened from Everywhere or from a
+  // link to another bug, it may be in another room than the one on the left.
+  label: (view) => {
+    const room = projectOf(view)?.id ?? EVERYWHERE;
+    const screen = room === here ? screens.pane : rooms.get(room)?.screen;
+    const root = screen?.kind === "bug" ? pages.get(screen.seq)?.root : undefined;
+    if (!root) return undefined;
+    const where = conversationOf(root);
+    return where ? `Bugs · ${conversationTitle(where)}` : "Bugs";
   },
   // From any message's ⋯ (Can #32103, #32109): a new bug about it, starting with its number and what is selected in
   // it, or a bug message's own page; either in a dialog over the conversation.
@@ -1502,10 +1722,10 @@ registerExtension({
     run: (message, selected) => {
       screens.dialog = message.task?.type === "bug" ? { kind: "bug", seq: message.seq } : { kind: "new", draft: contextOf(message, selected) };
       if (message.task?.type === "bug" && !pages.has(message.seq)) pages.set(message.seq, { seq: message.seq, replies: [] });
-      openPaneDialog("bugs", { kind: "conversation", id: message.conversationId });
+      openDialog({ kind: "conversation", id: message.conversationId });
       if (message.task?.type === "bug") void loadPage(message.seq);
     },
   },
-  subject: (view) => projectOf(view)?.id ?? "everywhere",
+  subject: (view) => projectOf(view)?.id ?? EVERYWHERE,
 });
 
