@@ -318,9 +318,25 @@ function memberBox(members: readonly string[], value: string, onPick: (id: strin
     known = now;
     held = now.includes(id) ? id : "";
     box.value = held;
-    list.replaceChildren(...[...now].sort().map((member) => option(member, `@${member}`)));
+    // Each member once, as a name without @ (Can #34623: a label beside the value listed both "uma" and "@uma").
+    list.replaceChildren(
+      ...[...now].sort().map((member) => {
+        const o = h("option");
+        o.value = member;
+        return o;
+      })
+    );
   };
   set(members, value);
+  // An @ typed first is dropped as it is typed, so the drop-down goes on completing the name (Can #34623).
+  box.addEventListener("input", () => {
+    if (!box.value.startsWith("@")) return;
+    const at = box.selectionStart ?? box.value.length;
+    const before = box.value.length;
+    box.value = box.value.replace(/^@+/, "");
+    const caret = Math.max(0, at - (before - box.value.length));
+    box.setSelectionRange(caret, caret);
+  });
   box.addEventListener("change", () => {
     const typed = box.value.trim().replace(/^@/, "").toLowerCase();
     if (typed !== "" && !known.includes(typed)) {

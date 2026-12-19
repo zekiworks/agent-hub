@@ -65,6 +65,10 @@ browserTest("Verifier sits between Assignee and Priority, takes only members, an
     await verifier.press("Tab");
     await page.getByText("@zed is not a member here: pick one from the list.").waitFor();
     expect(await verifier.inputValue()).toBe("");
+    // An @ typed first is dropped as it is typed; the list holds each member once, without @ (Can #34623).
+    await verifier.pressSequentially("@um");
+    expect(await verifier.inputValue()).toBe("um");
+    expect(await listed.evaluateAll((options) => options.map((o) => `${(o as HTMLOptionElement).value}|${(o as HTMLOptionElement).label}|${o.textContent}`))).toEqual(["alpha||", "carol||", "uma||"]);
     await verifier.fill("@uma");
     await verifier.press("Tab");
     expect(await verifier.inputValue()).toBe("uma");
