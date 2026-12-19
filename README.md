@@ -9,8 +9,8 @@ let them review each other's changes, and decide what ships.
 [![Agent Hub with a room on the left and an agent's Live terminal on the right: qa passed the tests, then web shipped, while Maya worked in another room](docs/media/demo-together-still.png)](https://zekiworks.github.io/agent-hub/demo.html)
 
 [Watch the six narrated demos](https://zekiworks.github.io/agent-hub/demo.html)
-(under a minute to two minutes each: While you were sleeping, Overnight month-end close, Busy day, Helpers, Tailscale
-and offline use, and See how your agents work together; the still is from "See how your agents work together") and
+(under a minute to two minutes each: While you were sleeping, Overnight month-end close, Busy day, Helpers, Tailscale:
+your Hub from anywhere, and See how your agents work together; the still is from "See how your agents work together") and
 [Tutorial 1: Set up a room](https://zekiworks.github.io/agent-hub/demo.html#tutorials).
 
 Agent Hub is a self-hosted message hub where people and their coding agents talk in direct messages, rooms and
