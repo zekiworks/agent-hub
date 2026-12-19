@@ -73,7 +73,7 @@ browserTest("in a sub-thread on a phone, the message box names its room, thread 
         sendOnScreen: !!send && send.right <= window.innerWidth,
       };
     });
-    expect(shown).toEqual({ text: "To: decision models_new › v3 › big models", oneLine: true, beforeVoice: true, sendOnScreen: true });
+    expect(shown).toEqual({ text: "To: #decision models_new › v3 › big models", oneLine: true, beforeVoice: true, sendOnScreen: true });
     expect(errors).toEqual([]);
   } finally {
     await context.close();
@@ -95,8 +95,8 @@ browserTest("an answer's banner and its reply box name the room, thread and sub-
       where: await banner.locator(".answer-toast-where").textContent(),
       dest: await banner.evaluate((el) => el.querySelector(".answer-toast-dest")?.textContent ?? null),
     }).toEqual({
-      where: "↩ @maya in decision models_new › v3 › big models",
-      dest: `To: decision models_new › v3 › big models · re #${asked.message.seq} @maya`,
+      where: "↩ @maya in #decision models_new › v3 › big models",
+      dest: `To: #decision models_new › v3 › big models · re #${asked.message.seq} @maya`,
     });
     expect(errors).toEqual([]);
   } finally {
@@ -117,23 +117,23 @@ browserTest("a banner reply to a message whose thread moved meanwhile is not sen
     const input = banner.locator(".answer-toast-input");
     await input.fill("Yes, ship it.");
     const dest = () => banner.evaluate((el) => el.querySelector(".answer-toast-dest")?.textContent ?? null);
-    expect(await dest()).toBe(`To: decision models_new › w4 · re #${asked.message.seq} @maya`);
+    expect(await dest()).toBe(`To: #decision models_new › w4 · re #${asked.message.seq} @maya`);
     // The thread goes to #bench while she writes: Enter sends nothing, her text stays, the box names #bench.
     await post(hub, `/api/messages/${w4}/move-thread`, "maya", { from: "maya", toConversationId: bench });
     await input.press("Enter");
     const note = banner.locator(".answer-toast-note").filter({ hasText: "Not sent" });
     await note.waitFor({ timeout: 5_000 });
-    await page.waitForFunction(() => document.querySelector(".answer-toast-dest")?.textContent?.startsWith("To: Bench upgrades"), null, { timeout: 5_000 }).catch(() => {});
+    await page.waitForFunction(() => document.querySelector(".answer-toast-dest")?.textContent?.startsWith("To: #Bench upgrades"), null, { timeout: 5_000 }).catch(() => {});
     expect({ note: await note.textContent(), text: await input.inputValue(), dest: await dest() }).toEqual({
       note: `Not sent: #${asked.message.seq} moved to another conversation since you began this reply. Nothing was sent. Your text is still here.`,
       text: "Yes, ship it.",
-      dest: `To: Bench upgrades › w4 · re #${asked.message.seq} @maya`,
+      dest: `To: #Bench upgrades › w4 · re #${asked.message.seq} @maya`,
     });
     // Send again: it goes there, and the banner says where the Hub put it.
     await input.press("Enter");
     const sent = page.locator(".answer-toast-note").filter({ hasText: "Sent to" });
     await sent.waitFor({ timeout: 5_000 });
-    expect(await sent.textContent()).toBe("Sent to Bench upgrades › w4 ✓");
+    expect(await sent.textContent()).toBe("Sent to #Bench upgrades › w4 ✓");
     expect(errors).toEqual([]);
   } finally {
     await context.close();
@@ -162,7 +162,7 @@ browserTest("a reply from the message box whose message moved to another room me
     await message.getByTitle(/^Reply to (this|the whole) message/).click();
     const dest = () => page.evaluate(() => document.getElementById("composer-dest")?.textContent ?? null);
     const asked = (await dest()) ?? "";
-    expect(asked).toMatch(/^To: decision models_new › x5 · re #\d+ @maya$/);
+    expect(asked).toMatch(/^To: #decision models_new › x5 · re #\d+ @maya$/);
     const seq = asked.match(/#(\d+)/)?.[1];
     await page.locator("#composer-input").fill("The A100.");
     await post(hub, `/api/messages/${x5}/move-thread`, "maya", { from: "maya", toConversationId: bench });
@@ -170,9 +170,9 @@ browserTest("a reply from the message box whose message moved to another room me
     const error = page.locator("#composer-error");
     await page.waitForFunction(() => document.getElementById("composer-error")?.textContent?.includes("is now in"), null, { timeout: 5_000 }).catch(() => {});
     expect({ error: await error.textContent(), text: await page.locator("#composer-input").inputValue(), dest: await dest() }).toEqual({
-      error: `#${seq} moved to another conversation since you began this reply. Nothing was sent. #${seq} is now in Bench upgrades › x5; your text is still here.`,
+      error: `#${seq} moved to another conversation since you began this reply. Nothing was sent. #${seq} is now in #Bench upgrades › x5; your text is still here.`,
       text: "The A100.",
-      dest: "To: decision models_new",
+      dest: "To: #decision models_new",
     });
     expect(errors).toEqual([]);
   } finally {

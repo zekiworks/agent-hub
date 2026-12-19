@@ -13,7 +13,7 @@ import { browserTest, closeBrowser, openSite } from "../support/browser";
 import { post, startHub, type TestHub } from "../support/hub";
 
 // Each test has its own line: one sent anyway lands where the next test asks, and would blur that habit.
-const question = (line: string) => `This starts "${line}", which you usually send to Bench upgrades › v3medium and big models. Send here anyway?`;
+const question = (line: string) => `This starts "${line}", which you usually send to #Bench upgrades › v3medium and big models. Send here anyway?`;
 
 let dataDir: string;
 let taskExt: TaskExtension;

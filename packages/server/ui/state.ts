@@ -1,5 +1,5 @@
 // The page's shared mutable state (one object, read and written by every module) and the queries over it.
-import { ALL_CONVERSATION_ID, SYSTEM_AGENT_ID, SYSTEM_SOURCE_AGENT_IDS, type Bookmark, type BoxRole, type Conversation, type ExtensionCommand, type HumanRole, type Message, type OwnTask, type Participant, type ReadMarks } from "@agent-bus/protocol";
+import { ALL_CONVERSATION_ID, SYSTEM_AGENT_ID, SYSTEM_SOURCE_AGENT_IDS, type Bookmark, type BoxRole, titledName, type Conversation, type ExtensionCommand, type HumanRole, type Message, type OwnTask, type Participant, type ReadMarks } from "@agent-bus/protocol";
 import { nameList, sortedUnique } from "./format";
 
 export const UNREAD_ONLY_KEY = "agent-bus.unreadOnly";
@@ -313,11 +313,12 @@ export function hasProjectColor(conv: Conversation): boolean {
   return conv.kind === "project" || !!conv.parentId;
 }
 
-/** "#all", a project's or room's name (its title, else "@@name"/"#name"), or the members: everyone but me (all of them
+/** "#all", a project's or room's name (its title, "#Title" for a room, else "@@name"/"#name"), or the members: everyone but me (all of them
  * if I am not a member). */
 export function conversationTitle(conv: Conversation): string {
   if (conv.kind === "all") return "#all"; // a room, everyone's (Can, 15 Nov)
-  if (conv.kind === "project" && conv.title) return conv.title; // the name people gave it (#10623)
+  const titled = titledName(conv); // the name people gave it (#10623), "#" first for a room (Ümit #35340)
+  if (titled) return titled;
   if (conv.kind === "project" && conv.name) return conversationAddress(conv) ?? conv.name;
   const others = conv.members.filter((id) => id !== state.me);
   const visible = [...new Set((others.length > 0 ? others : conv.members).map((id) => (SYSTEM_SOURCES.has(id) ? SYSTEM_AGENT_ID : id)))];
