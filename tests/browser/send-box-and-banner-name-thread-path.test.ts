@@ -156,7 +156,7 @@ browserTest("a banner reply to a message whose thread moved meanwhile is not sen
     }).toEqual({ send: true, readOnly: true, notes: ["Sending…"] });
     release();
     const moved = banner.locator(".answer-toast-moved");
-    const warning = `#${asked} moved to Bench upgrades › w4 while you were writing; Send posts your reply there.`;
+    const warning = `#${asked} moved to #Bench upgrades › w4 while you were writing; Send posts your reply there.`;
     await moved.filter({ hasText: "Bench upgrades" }).waitFor({ timeout: 5_000 });
     expect({ moved: await moved.textContent(), notes: await noteSeen(), text: await input.inputValue(), dest: await banner.locator(".answer-toast-dest").count() }).toEqual({
       moved: warning,
