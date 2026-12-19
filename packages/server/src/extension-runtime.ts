@@ -19,7 +19,7 @@ import type {
   Task,
   TasksResponse,
 } from "@agent-bus/protocol";
-import { SYSTEM_AGENT_ID, taskOf } from "@agent-bus/protocol";
+import { SYSTEM_AGENT_ID, etaWords, taskOf } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
 import type { ParticipantRecord, PermissionRow, StoredReview } from "./db";
 import { mayRead } from "./conversations";
@@ -37,8 +37,10 @@ const PERMISSION_CALL_MS = 2000;
  */
 export const PERMISSION_GRACE_MS = 2000;
 export const TOO_LATE = "This came too late: the tool had been told no. No permission was granted through Agent Hub.";
-/** @system's question on an open bug quiet for a while (Can #34378); also how a run tells it already asked. */
-const BUG_NUDGE = "task> Can we mark this as fixed?";
+/** @system's question on an open bug quiet for a while (Can #34378) or past its ETA (Can #34883). */
+const BUG_ASK = "Can we mark this as fixed?";
+const BUG_NUDGE = `task> ${BUG_ASK} If it needs longer, set an ETA (up to 30 days).`;
+const bugOverdue = (eta: number): string => `task> Its ETA (${etaWords(eta)}) has passed. ${BUG_ASK} If it needs longer, set a new ETA.`;
 
 interface ManifestCommand {
   name: string;
@@ -482,6 +484,12 @@ export class ExtensionRuntime {
     if (duplicateOf !== undefined && (typeof duplicateOf !== "number" || !Number.isSafeInteger(duplicateOf) || duplicateOf < 1)) {
       throw new HttpError(400, "duplicate_of must be a bug number");
     }
+    // A bug's ETA (Can #34883): how long from now, in hours; null clears it. Its range is the extension's rule.
+    const hours = body.hours;
+    // Finite only: JSON's 1e999 parses as Infinity, which would reach the extension as null and clear the ETA.
+    if (hours !== undefined && hours !== null && (typeof hours !== "number" || !Number.isFinite(hours))) {
+      throw new HttpError(400, "hours must be a number of hours (at most 720, 30 days), or null to clear the ETA");
+    }
     // A tool's "may I run this?" (permissions.ts): decided only with its request's id, before its deadline.
     const permission = this.ctx.permissions?.forTask(seq);
     const ask = (): Promise<ActionAnswer> =>
@@ -493,7 +501,7 @@ export class ExtensionRuntime {
           caller: { id: writer.id, kind: writer.kind === "human" ? "person" : "agent", verified },
           annotation,
           conversation,
-          input: { reason, note, eta, to, priority, duplicate_of: duplicateOf },
+          input: { reason, note, eta, to, priority, duplicate_of: duplicateOf, hours },
           // A relayed request's decision is one operation: asked again after a lost answer, the extension gives the
           // same one (Codex #33614, #33752); and it is answered within the hook's margin.
           ...(permission ? { op: `permission ${permission.id}` } : {}),
@@ -587,25 +595,34 @@ export class ExtensionRuntime {
   }
 
   /**
-   * "Can we mark this as fixed?" (Can #34378) on every open bug quiet for `quietMs`: nothing new in its thread (replies,
-   * its steps' notices, edits of it); with `wake`, waking its assignee. Asked once per quiet stretch: a bug whose newest activity is
-   * the question itself is not asked again until something new happens there, so a silent bug never gets a stream of
-   * them (each wake is a paid model turn).
+   * "Can we mark this as fixed?" (Can #34378) on every open bug that has no ETA or is past it (Can #34883) and is quiet
+   * for `quietMs`: nothing new in its thread (replies, its steps' notices, edits of it); with `wake`, waking its
+   * assignee. The question counts as activity, so a bug nobody answers is asked once per `quietMs` until it is fixed or
+   * given an ETA; within its ETA it is never asked. Past it, the question says so.
    */
   async nudgeQuietBugs(quietMs: number, wake: boolean): Promise<void> {
     const answer = await this.call<{ bugs: number[] }>("/queries/bugs", { v: 1, status: "open" });
     const now = Date.now();
     for (const seq of answer.bugs) {
       const message = this.ctx.db.getMessage(seq);
+      const bug = message ? taskOf(message)?.bug : undefined;
       // Only a bug the Hub has open too: a stale or wrong entry of the Tasks service never posts (Codex #34525).
-      if (!message || message.deletedAt || taskOf(message)?.bug?.status !== "open") continue;
+      if (!message || message.deletedAt || bug?.status !== "open") continue;
+      if (bug.eta !== undefined && now < bug.eta) continue;
       const latest = this.ctx.db.chainLatest(seq);
-      if (!latest || now - latest.at < quietMs || (latest.from === SYSTEM_AGENT_ID && latest.text === BUG_NUDGE)) continue;
+      if (!latest) continue;
+      // Its own question, exactly as the Hub asks it of this bug now (Codex #34944): the plain one, or the overdue one
+      // with this ETA (a changed ETA posts a notice, which is then the newest activity). Looks come `quietMs` apart
+      // (server.ts), so the question asked at the last look is a period old at this one, give or take the look's own
+      // scheduling jitter: a tenth of a period, at most a minute, stands for that. More would let a delayed look and the
+      // next one ask twice within a period, each a paid wake.
+      const asked = latest.from === SYSTEM_AGENT_ID && (latest.text === BUG_NUDGE || (bug.eta !== undefined && latest.text === bugOverdue(bug.eta)));
+      if (now - latest.at < quietMs - (asked ? Math.min(quietMs * 0.1, 60_000) : 0)) continue;
       const conversation = this.ctx.db.getConversation(message.conversationId);
       if (!conversation) continue;
       const assignee = taskOf(message)?.assignees[0]?.id;
-      // Not out of the wake budget (i11): it is asked once per quiet stretch already.
-      this.postNotice(message, conversation, BUG_NUDGE, wake && assignee ? [assignee] : []);
+      // Not out of the wake budget (i11): it is asked at most once per `quietMs` already (Can #34883).
+      this.postNotice(message, conversation, bug.eta === undefined ? BUG_NUDGE : bugOverdue(bug.eta), wake && assignee ? [assignee] : []);
     }
   }
 

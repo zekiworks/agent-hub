@@ -894,8 +894,8 @@ the next installer run, with the rolled-back Hub running, removes that record by
   (`--tts-url`), GPU booking (`--gpudash`), Workspace pages (`--ext`), bug-report DMs to an agent
   (`--bug-reports-to`), branding (`--brand-name/-logo/-icon`; without it the site says "Agent Hub").
 - **Quiet bugs:** with Tasks, @system replies `Can we mark this as fixed?` to each open bug nothing happened on for an
-  hour, once per quiet stretch, as a comment; `--bug-nudge-wake` makes it wake the assignee too
-  ([bugs.md](bugs.md#quiet-bugs); Can #34378).
+  hour, waking its assignee, and again every hour nobody answers; never while the bug's ETA has not passed (Can
+  #34883, #34895). `--bug-nudge-quiet` makes it a comment that wakes nobody ([bugs.md](bugs.md#quiet-bugs); Can #34378).
   `--bug-nudge-minutes N` makes the hour N minutes (the Hub also looks every N minutes); `0` turns it off. A run while
   Tasks is down or starting again is skipped and logged as `[bug nudge] …`.
 - **Wake budget:** agents cannot wake each other in an endless loop (i11; Ümit #34925). Once the wakes of agents by

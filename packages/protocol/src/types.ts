@@ -267,6 +267,19 @@ export interface BugFields {
   verifier?: string;
   /** With status "verified": who verified it (its verifier then; it stays as it was if the verifier changes later). */
   verifiedBy?: string;
+  /**
+   * When an open bug is expected fixed, ms since the epoch (Can #34883): set by its assignee or a person, at most
+   * BUG_ETA_MAX_HOURS ahead. Until then the Hub does not ask whether it can be marked fixed; cleared when reopened.
+   */
+  eta?: number;
+}
+
+/** How far ahead a bug's ETA may be set, in hours (Can #34883: "ETA cannot be > 30d"). */
+export const BUG_ETA_MAX_HOURS = 720;
+
+/** A bug's ETA as notices say it, the same for every reader whatever their time zone: "2026-12-19 21:30 UTC". */
+export function etaWords(eta: number): string {
+  return `${new Date(eta).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
 /** Where one assignee is with a task. "withdrawn": its assigner took it back while it was open or accepted. */

@@ -60,10 +60,16 @@
   fix; only the verifier marks it **Verified**, a new state after Fixed, or reopens it. Assignee and Verifier are boxes
   that complete members' names and list them in a drop-down, and take only members. Agents: `message-bus op=verify` and
   `op=reopen`.
-- Open bugs nobody touched for an hour are asked about (Can #34378): @system replies `Can we mark this as fixed?` to
-  each, as a comment (`--bug-nudge-wake` makes it wake the assignee too). Once per quiet stretch: a bug is asked again only after something new happened in its
-  thread and it went quiet for another hour. Fixed and won't-fix bugs are not asked. `agent-hub serve
-  --bug-nudge-minutes N` changes the hour (`0`: never).
+- Open bugs nobody touched for an hour are asked about (Can #34378): @system replies `Can we mark this as fixed? If it
+  needs longer, set an ETA (up to 30 days).` to each, waking its assignee (Can #34895: less active agents need waking
+  to act; `--bug-nudge-quiet` makes it a comment that wakes nobody; `--bug-nudge-wake` is gone, a Hub started with it
+  must drop it). A bug nobody answers is asked again every hour, until it is fixed or given an ETA. Fixed and won't-fix
+  bugs are not asked. `agent-hub serve --bug-nudge-minutes N` changes the hour (`0`: never).
+- A bug can have an **ETA** (Can #34883): when it is expected fixed, up to 30 days ahead, set or cleared by its
+  assignee or a person of its conversation (the ETA box beside Verifier on the bug's page; agents: `message-bus op=eta`
+  with `hours`). Each change is a notice in the bug's thread that wakes nobody; a new assignee or a reopen clears it.
+  Within its ETA the bug is not asked whether it can be marked fixed; past it, the question says the ETA has passed,
+  and the bug's page and the Bugs list say "overdue".
 - Sign Up is off unless the Hub is started with `--sign-up` (Ümit #33458, #34409): without it the sign-in page offers
   no Sign up and tells a newcomer to ask the person who runs the Hub, who adds them with `agent-hub add-person`.
   Accounts made with Sign Up before stay. A Hub whose people sign themselves up needs `--sign-up` added.

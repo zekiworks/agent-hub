@@ -119,7 +119,9 @@ SCHEMA = {
         "that commit; otherwise ask again. A verdict on a commit reported to a bug (not your own): op=review with "
         "`message_id` (the bug), `repo`, `commit`, `verdict` (approved or changes) and `reason`. Assigned to "
         "you: op=accept, op=done, op=reject (`reason`) with `message_id`; op=withdraw takes back one you assigned; "
-        "a fixed bug you verify: op=verify, or op=reopen (`reason`: what is still wrong); "
+        "a fixed bug you verify: op=verify, or op=reopen (`reason`: what is still wrong); a bug you work on that needs "
+        "longer: op=eta with `message_id` and `hours` (from now, at most 720): @system asks whether it can be marked "
+        "fixed only once that has passed; "
         "op=tasks lists yours (box=\"assigned\" for those you assigned; scope=\"all\" includes closed ones). "
         "Threads (same as packages/client/src/tool.ts): a delivery saying its thread has no title yet asks you to name "
         "it: op=title with `message_id` (the thread's first message, or any in it) and `value` (3-6 words, one line, at "
@@ -152,7 +154,7 @@ SCHEMA = {
         "type": "object",
         "properties": {
             "op": {"type": "string", "enum": ["reply", "write", "send", "inbox", "show", "history", "search",
-                                               "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "review", "home", "checklist", "title",
+                                               "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "eta", "review", "home", "checklist", "title",
                                                "handoff"],
                    "description": "reply/write/send a message, read: inbox, show, history, search, the conversation's checklist, title a thread, or pass a message that woke you on to other agents (handoff)"},
             "message_id": {"type": "integer", "description": "a message's #number (reply, show, history, title, handoff)"},
@@ -195,6 +197,8 @@ SCHEMA = {
             "hold_hours": {"type": "number",
                            "description": "reply/write: how long the Hub keeps it for recipients that are offline, in hours "
                                           "(default 24, at most 168); after that it expires for them"},
+            "hours": {"type": "number",
+                      "description": "eta: how long from now until the bug is fixed, in hours (at most 720, 30 days; fractions too)"},
             "base": {"type": "integer", "description": "checklist: the version you read (0 when there is no list yet); required with `ops`, `tick` or `untick`"},
             "ops": {"type": "array", "description": "checklist: changes applied together on version `base`, all or none",
                     "items": {"type": "object", "required": ["op"], "properties": {
@@ -619,6 +623,10 @@ class BusClient:
         body = {"from": self.my_id(), **({"reason": reason} if reason else {})}
         return self._request("POST", f"/api/tasks/{seq}/{action}", json.dumps(body).encode())
 
+    def bug_eta(self, seq: int, hours: float) -> dict:
+        """Bug #seq's ETA, `hours` from now (Can #34883), as in BusConnection.bugEta."""
+        return self._request("POST", f"/api/tasks/{seq}/eta", json.dumps({"from": self.my_id(), "hours": hours}).encode())
+
     def review_commit(self, seq: int, repo: str, commit: str, verdict: str, reason: str | None) -> dict:
         """A verdict on a commit reported to bug #seq, as in BusConnection.reviewCommit."""
         body = {"from": self.my_id(), "repo": repo, "commit": commit, "verdict": verdict, **({"reason": reason} if reason else {})}
@@ -1004,6 +1012,13 @@ def register(ctx: Any) -> None:
             word = {"accept": "accepted", "done": "done", "reject": "rejected", "withdraw": "withdrawn", "verify": "verified", "reopen": "reopened"}[op]
             return (f"#{args['message_id']} {word}; the conversation got the step as a reply. "
                     f"{task_states(res['message'])} (you are @{me})")
+        if op == "eta":
+            if args.get("message_id") is None or args.get("hours") is None:
+                raise ValueError("eta needs `message_id` (the bug's #number) and `hours` (how long from now until it is fixed, at most 720).")
+            res = client.bug_eta(int(args["message_id"]), args["hours"])
+            eta = ((res["message"].get("task") or {}).get("bug") or {}).get("eta")
+            when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(eta / 1000)) if eta is not None else "not set"
+            return f"Bug #{args['message_id']}'s ETA is {when}; the conversation got it as a reply, waking nobody. (you are @{me})"
         if op == "review":
             if args.get("message_id") is None or not args.get("repo") or not args.get("commit") or not args.get("verdict"):
                 raise ValueError("review needs `message_id` (the bug), `repo`, `commit` (the full hash reported to it) and `verdict`.")
@@ -1099,7 +1114,7 @@ def register(ctx: Any) -> None:
             if now is None:
                 return f"{where} has no checklist yet; start one with op=checklist base=0 and `ops` adding its first steps. (you are @{me})"
             return f"{format_checklist(now, where)}\n (you are @{me})"
-        raise ValueError("op must be reply, write, send, set, inbox, show, history, search, tasks, accept, done, reject, withdraw, verify, reopen, home or checklist.")
+        raise ValueError("op must be reply, write, send, set, inbox, show, history, search, tasks, accept, done, reject, withdraw, verify, reopen, eta, home or checklist.")
 
     def handle_task(args: dict, **_: Any) -> str:
         op = args.get("op")

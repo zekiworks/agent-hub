@@ -7,7 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { conversationLabel, defangHeaders, deliveryHeader, describeReceipts, formatTime, forwardedLines, parseAddress, provenanceMark, quoteLine, senderLabel, titledLabel, whereLine } from "../../protocol/src/address";
 import { RESOURCES_AGENT_ID, type Reservation, type ReservationResponse, type Resource, type ResourcesResponse } from "../../protocol/src/resources";
-import type { ApprovalEvidenceRequest, Checklist, ChecklistOp, Conversation, FileRef, Message, PostMessageResponse, ReadResponse, ReceiptEvent, TaskType } from "../../protocol/src/types";
+import { etaWords, type ApprovalEvidenceRequest, type Checklist, type ChecklistOp, type Conversation, type FileRef, type Message, type PostMessageResponse, type ReadResponse, type ReceiptEvent, type TaskType } from "../../protocol/src/types";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 import type { BusConnection, Delivery } from "./connection";
 
@@ -45,6 +45,7 @@ export interface MessageBusToolParams {
     | "withdraw"
     | "verify"
     | "reopen"
+    | "eta"
     | "review"
     | "checklist"
     | "title"
@@ -121,7 +122,7 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
     enum: [
       "reply", "write", "send", "inbox", "show", "history", "search",
       "projects", "invite", "leave", "notify", "project", "room", "parent", "owner",
-      "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "review", "checklist", "title", "handoff", "publish", "comment",
+      "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "eta", "review", "checklist", "title", "handoff", "publish", "comment",
       "resources", "servers", "reserve", "release", "extend", "mode", "subscribe", "unsubscribe",
     ],
     description:
@@ -161,7 +162,7 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
   { name: "box", type: "string", enum: ["mine", "assigned"], description: 'tasks: "mine" (default: assigned to you) or "assigned" (written by you)' },
   { name: "resource", type: "string", description: 'a resource: its label ("host1 GPU 2"), GPU uuid prefix or id (resources, reserve, release); subscribe: a host name, to hear only about its GPUs' },
   { name: "reservation", type: "string", description: "a reservation id, r_… (release, extend, mode)" },
-  { name: "hours", type: "number", description: "how long (reserve) or how much longer from now (extend), at most 48" },
+  { name: "hours", type: "number", description: "how long (reserve) or how much longer from now (extend), at most 48; eta: how long from now until the bug is fixed, at most 720 (30 days), fractions too" },
   { name: "amount", type: "number", description: "part of the resource (GPUs: GB of memory; services: slots); omit for all of it (reserve); subscribe: at least this many GB free" },
   { name: "start", type: "string", description: 'reserve: omit for now, a time ("2026-11-10 14:00"), or "next" to queue until it is free' },
   { name: "purpose", type: "string", description: "one line: what it is for (reserve)" },
@@ -288,7 +289,8 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "(approved or changes) and `reason`. Assigned " +
     "to you: op=accept (on " +
     "it), op=done, op=reject (`reason`) with `message_id`; op=withdraw takes back one you assigned; a fixed bug you verify: op=verify, or op=reopen (`reason`: " +
-    "what is still wrong); op=tasks lists yours " +
+    "what is still wrong); a bug you work on that needs longer: op=eta with `message_id` and `hours` (from now, at most " +
+    "720): @system asks whether it can be marked fixed only once that has passed; op=tasks lists yours " +
     "(box=\"assigned\" for those you assigned; scope=\"all\" includes closed ones). Each step is posted in the " +
     "conversation as a reply to the task and wakes who assigned it. " +
     "Threads: a delivery saying its thread has no title yet asks you to name it: op=title with `message_id` (the " +
@@ -901,6 +903,14 @@ export class BusTool {
         const res = await conn.taskAction(params.message_id, params.op, params.reason);
         const word = { accept: "accepted", done: "done", reject: "rejected", withdraw: "withdrawn", verify: "verified", reopen: "reopened" }[params.op];
         return result(`#${params.message_id} ${word}; the conversation got the step as a reply. ${taskStates(res.message)}`);
+      }
+      case "eta": {
+        // A number that is not finite would go out as JSON null, which clears the ETA (Codex #34944).
+        if (params.message_id === undefined || typeof params.hours !== "number" || !Number.isFinite(params.hours)) {
+          throw new Error("eta needs `message_id` (the bug's #number) and `hours` (how long from now until it is fixed, at most 720).");
+        }
+        const eta = (await conn.bugEta(params.message_id, params.hours)).message.task?.bug?.eta;
+        return result(`Bug #${params.message_id}'s ETA is ${eta === undefined ? "not set" : etaWords(eta)}; the conversation got it as a reply, waking nobody.`);
       }
       case "review": {
         if (params.message_id === undefined || !params.repo || !params.commit || !params.verdict) {
