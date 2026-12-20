@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A review notice no longer asks a reviewer the message already woke (Ümit #36467), or one it was handed to while the
+  review models decided (Codex #36485), and when the room has used its wakes it says the reviewers were not woken,
+  instead of asking them as if they had been. A message deleted or moved to another room meanwhile gets no notice.
 - A review notice no longer asks a reviewer the message already woke (Ümit #36467), and when the room has used its
   wakes it says the reviewers were not woken, instead of asking them as if they had been.
 - You can delete or move an agent's message, not only your own, in a conversation you are in (any, in @all) (Can

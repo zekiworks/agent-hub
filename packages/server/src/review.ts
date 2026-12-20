@@ -158,7 +158,12 @@ export class Review {
     });
     if (!res.ok) throw new Error(`the review extension answered HTTP ${res.status}`);
     const answer = (await res.json()) as Partial<BoxReviewResponse>;
-    const now = this.ctx.db.getConversation(conversation.id) ?? conversation;
+    // The answer takes up to TIMEOUT_MS, so the message is read again: deleted or moved to another conversation
+    // meanwhile, or its conversation gone, it gets no notice; handed on meanwhile, it woke others (Codex #36485).
+    const current = this.ctx.db.getMessage(message.seq);
+    if (!current || current.deletedAt || current.conversationId !== conversation.id) return;
+    const now = this.ctx.db.getConversation(conversation.id);
+    if (!now) return;
     const reviewers = (answer.reviewers ?? []).filter((id) => id !== message.from && id !== SYSTEM_AGENT_ID && now.members.includes(id));
     if (reviewers.length === 0) return;
     const people = reviewers.filter((id) => this.ctx.hub.isHuman(id));
@@ -166,8 +171,9 @@ export class Review {
     const said = typeof answer.text === "string" && answer.text.trim() ? answer.text.trim().slice(0, 600) : `#${message.seq} may need a review.`;
     const recipients = recipientsFor(this.ctx, now, SYSTEM_AGENT_ID).map((p) => p.id);
     // A reviewer the message itself woke has it already: no second turn for it (Ümit #36467: #36454 asked @codex for a
-    // review and got a notice asking him again). Who it woke, not whom it names: a wake the budget held is not one.
-    const awake = new Set(message.wake ?? []);
+    // review and got a notice asking him again). Who it woke, not whom it names: a wake the budget held is not one. Who
+    // it wakes now, after any handoff, and who handed it on, as each was woken by it before (Codex #36485).
+    const awake = new Set([...(current.wake ?? []), ...this.ctx.db.handoffsOf(message.seq)]);
     const toWake = recipients.filter((id) => agents.includes(id) && !awake.has(id));
     if (toWake.length === 0 && people.length === 0) return;
     // The reviewers' wakes come out of the conversation's wake budget, as any @system notice's (i11; wake-budget.ts);

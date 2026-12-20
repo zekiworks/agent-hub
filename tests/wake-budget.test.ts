@@ -91,6 +91,37 @@ async function page(on: World, id: string): Promise<Message[]> {
 
 const pausedNotices = async (on: World, id: string): Promise<Message[]> => (await page(on, id)).filter((m) => m.systemSource === "wakes");
 
+interface ReviewBox {
+  url: string;
+  /** Resolves once the box has answered for message `seq`, and the Hub has had a moment to act on the answer. */
+  answered(seq: number): Promise<void>;
+}
+
+/**
+ * A review extension that wants each message reviewed by `reviewers(text)`, answering once `hold(text)` resolves. It
+ * records each answer it gives, as a message's review runs on its own (Codex #36485: a later message's notice says
+ * nothing about an earlier one's).
+ */
+function reviewBox(reviewers: (text: string) => string[], hold: (text: string) => Promise<void> = async () => {}): ReviewBox {
+  const answers = new Map<number, { promise: Promise<void>; resolve: () => void }>();
+  const answer = (seq: number) => answers.get(seq) ?? answers.set(seq, Promise.withResolvers<void>()).get(seq)!;
+  const box = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const { message } = (await req.json()) as { message: { seq: number; text: string } };
+      await hold(message.text);
+      const ids = reviewers(message.text);
+      answer(message.seq).resolve();
+      return Response.json(ids.length > 0 ? { reviewers: ids, text: "May need a review." } : { reviewers: [] });
+    },
+  });
+  cleanups.push(() => box.stop(true));
+  // A review that posts nothing shows nothing to wait for: the Hub gets a moment to act on the answer instead.
+  return { url: `http://127.0.0.1:${box.port}`, answered: (seq) => answer(seq).promise.then(() => Bun.sleep(200)) };
+}
+
+const reviewNotice = (seq: number) => (m: Message) => m.systemSource === "review" && m.quote?.seq === seq;
+
 /** `count` answers, `a` first, each replying to the one before (the first to `seq`) and waking the other agent. */
 async function pingPong(a: Agent, b: Agent, seq: number, count: number): Promise<PostMessageResponse[]> {
   const sent: PostMessageResponse[] = [];
@@ -248,15 +279,8 @@ test("an approval asked where agents are paused still goes to its person, its ag
 test("@system's review> notices and an extension's notices count like agents' messages", async () => {
   let reviewerId = "";
   // A review extension that wants every patch reviewed by the reviewer.
-  const box = Bun.serve({
-    port: 0,
-    fetch: async (req) => {
-      const { message } = (await req.json()) as { message: { text: string } };
-      return Response.json(message.text.startsWith("Patch") ? { reviewers: [reviewerId], text: "May need a review." } : { reviewers: [] });
-    },
-  });
-  cleanups.push(() => box.stop(true));
-  const on = await world({ boxes: { review: { url: `http://127.0.0.1:${box.port}`, role: "review" } }, extensionNotices: { demos: "all" } });
+  const box = reviewBox((text) => (text.startsWith("Patch") ? [reviewerId] : []));
+  const on = await world({ boxes: { review: { url: box.url, role: "review" } }, extensionNotices: { demos: "all" } });
   const coder = await agent(on, "coder");
   const reviewer = await agent(on, "reviewer");
   reviewerId = reviewer.id;
@@ -264,7 +288,7 @@ test("@system's review> notices and an extension's notices count like agents' me
   const reviews: Array<{ wake: boolean; text: string }> = [];
   for (let i = 1; i <= 11; i++) {
     const patch = await coder.connection.write({ replyToSeq: start.message.seq }, `Patch ${i}.`, { wake: [] });
-    const d = await delivered(reviewer, (m) => m.systemSource === "review" && m.quote?.seq === patch.message.seq);
+    const d = await delivered(reviewer, reviewNotice(patch.message.seq));
     reviews.push({ wake: d.wake, text: d.message.text });
   }
   expect(reviews.map((r) => r.wake)).toEqual([...Array(10).fill(true), false]);
@@ -280,8 +304,10 @@ test("@system's review> notices and an extension's notices count like agents' me
   const asking = await coder.connection.write({ replyToSeq: start.message.seq }, `Patch 12, @${reviewer.id} please look.`, { wake: [reviewer.id] });
   expect(asking.message.wake).toEqual([reviewer.id]);
   const naming = await coder.connection.write({ replyToSeq: start.message.seq }, `Patch 13, for @${reviewer.id} later.`, { wake: [] });
-  expect((await delivered(reviewer, (m) => m.systemSource === "review" && m.quote?.seq === naming.message.seq)).wake).toBe(true);
-  expect(reviewer.received.some((d) => d.message.systemSource === "review" && d.message.quote?.seq === asking.message.seq)).toBe(false);
+  expect((await delivered(reviewer, reviewNotice(naming.message.seq))).wake).toBe(true);
+  // Patch 12's review runs apart from Patch 13's, so it is waited for before its missing notice says anything.
+  await box.answered(asking.message.seq);
+  expect(reviewer.received.some((d) => reviewNotice(asking.message.seq)(d.message))).toBe(false);
 
   // The demos page's service, posting into @all and waking the coder each time.
   const secret = readFileSync(path.join(on.dataDir, "demos-extension.secret"), "utf8").trim();
@@ -293,6 +319,58 @@ test("@system's review> notices and an extension's notices count like agents' me
   const demos = await Promise.all(Array.from({ length: 11 }, (_, i) => delivered(coder, (m) => m.text === `demos> Demo ${i + 1} is ready.`)));
   expect(demos.map((d) => d.wake)).toEqual([...Array(10).fill(true), false]);
   expect((await pausedNotices(on, "all")).map((m) => m.text)).toEqual([`${PAUSED} @carol`]);
+});
+
+test("a reviewer a message was handed to, or that handed it on, while the review extension decided gets no review notice waking it; another reviewer does", async () => {
+  let reviewers: string[] = [];
+  const release = Promise.withResolvers<void>();
+  // The patch's answer waits until the handoff is done, as a slow extension's would (up to 120 s; Codex #36485).
+  const box = reviewBox(
+    (text) => (text.startsWith("Patch") ? reviewers : []),
+    (text) => (text.startsWith("Patch") ? release.promise : Promise.resolve())
+  );
+  const on = await world({ boxes: { review: { url: box.url, role: "review" } } });
+  const coder = await agent(on, "coder");
+  const helper = await agent(on, "helper");
+  const b = await agent(on, "beta");
+  const c = await agent(on, "gamma");
+  reviewers = [helper.id, b.id, c.id];
+  const start = await carolWrites(on, { to: `@{${coder.id},${helper.id},${b.id},${c.id}}`, text: "Send your work for review." });
+  const patch = await coder.connection.write({ replyToSeq: start.message.seq }, "Patch 1.", { wake: [helper.id] });
+  const seq = patch.message.seq;
+  await helper.tool.run({ op: "handoff", message_id: seq, wake: [b.id] }, "/tmp");
+  release.resolve();
+  const toC = await delivered(c, reviewNotice(seq));
+  expect(toC.wake).toBe(true);
+  expect(toC.message.text).toBe(
+    `review> May need a review. @${c.id}: you review this room. Read #${seq} and reply to it with your review, one line if nothing needs to change.`
+  );
+  expect((await delivered(b, reviewNotice(seq))).wake).toBe(false);
+  expect((await delivered(helper, reviewNotice(seq))).wake).toBe(false);
+});
+
+test("a message deleted while the review extension decided gets no review notice", async () => {
+  let reviewerId = "";
+  const release = Promise.withResolvers<void>();
+  const box = reviewBox(
+    (text) => (text.startsWith("Patch") ? [reviewerId] : []),
+    (text) => (text.startsWith("Patch") ? release.promise : Promise.resolve())
+  );
+  const on = await world({ boxes: { review: { url: box.url, role: "review" } } });
+  const coder = await agent(on, "coder");
+  const reviewer = await agent(on, "reviewer");
+  reviewerId = reviewer.id;
+  const start = await carolWrites(on, { to: `@{${coder.id},${reviewer.id}}`, text: "Send your work for review." });
+  // Carol's message answers the coder, who wrote last, so the reviewer it does not wake would be asked to review it.
+  await coder.connection.write({ replyToSeq: start.message.seq }, "Ready.", { wake: [] });
+  const patch = await carolWrites(on, { conversationId: start.conversation.id, text: "Patch 1, by hand." });
+  expect(patch.message.wake).toEqual([coder.id]);
+  const seq = patch.message.seq;
+  await post(on.hub, `/api/messages/${seq}/delete`, "carol", { from: "carol" });
+  release.resolve();
+  await box.answered(seq);
+  expect((await page(on, start.conversation.id)).some(reviewNotice(seq))).toBe(false);
+  expect(reviewer.received.some((d) => reviewNotice(seq)(d.message))).toBe(false);
 });
 
 test("agents writing at the same moment never get past the budget together", async () => {
