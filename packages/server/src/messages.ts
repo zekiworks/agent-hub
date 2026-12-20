@@ -40,7 +40,7 @@ import { DEFAULT_HOLD_MS, GENERATED_TITLE_BY, type ParticipantRecord } from "./d
 import { HttpError, readJsonObject } from "./http";
 import { inheritedMisplaced, misplacedCheck, misplacedFlag, placeFor } from "./misplaced";
 import { systemCommand } from "./reminders";
-import { noticePaused, spendWakes, type Spent } from "./wake-budget";
+import { heldWarning, noticeHeld, owe, spendWakes, type Spent } from "./wake-budget";
 
 const MAX_TEXT_LENGTH = 100_000;
 /** Instructions for agents (a message's or a kind's; Can #31593) stay short: each comes with every delivery in a thread. */
@@ -546,6 +546,7 @@ async function writeMessage(
       ...(fromSession === undefined ? {} : { fromSession }),
       ...(verified === undefined ? {} : { verified }),
       wake: spent.wake,
+      ...(spent.wouldWake ? { wouldWake: spent.wouldWake } : {}),
       ...(extension ? { ext: extension.ext } : {}),
       ...(systemSource ? { systemSource } : {}),
       ...(forwarded ? { forwarded } : {}),
@@ -556,7 +557,8 @@ async function writeMessage(
     });
     if (welfare?.report) db.addWelfareReport(welfare.slot, message.seq, now);
     else if (welfare && earlier === undefined) db.addWelfarePing(welfare.slot, welfare.to, message.seq, now);
-    return { message, spent, earlier };
+    // Whom it would have woken is owed a turn, released slowly (Can #36486).
+    return { message, spent: owe(ctx, conversation, spent, message, writer.id), earlier };
   })();
   const { spent, earlier } = written;
   let message = written.message;
@@ -571,7 +573,7 @@ async function writeMessage(
   const updated = db.getConversation(conversation.id);
   if (!updated) throw new Error(`Conversation ${conversation.id} vanished`);
   const where = hub.publishMessage(message, updated);
-  if (spent.paused) noticePaused(ctx, updated, message.seq);
+  noticeHeld(ctx, updated, spent, message.seq);
   if (forSystem) ctx.reminders?.asked(message, updated);
   const response: PostMessageResponse = {
     message,
@@ -583,7 +585,7 @@ async function writeMessage(
   const warnings =
     writer.kind === "agent"
       ? [
-          ...(spent.refused ? [`woke nobody: ${spent.refused}`] : []),
+          ...(spent.refused ? [heldWarning(spent)!] : []),
           ...(welfare && earlier !== undefined ? [`woke nobody: @${welfare.to} had its welfare ping of this slot already (#${earlier})`] : []),
           ...unreadableRefs(ctx, text, updated),
           ...bareNames(ctx.humans, text),
@@ -1530,7 +1532,7 @@ export async function handOffMessage(ctx: BusContext, req: Request, seq: number)
     return spent;
   })();
   if (spent.refused) {
-    if (spent.paused) noticePaused(ctx, conversation, seq);
+    noticeHeld(ctx, conversation, spent, seq);
     throw new HttpError(409, `Not handed on: ${spent.refused}. Nothing was changed.`);
   }
   const updated = db.getMessage(seq);

@@ -74,8 +74,9 @@ when the reporter wrote it, nor when the reporter is an assignee too, and the ru
 comment wakes is as for any reply. Each comment tells the reporter of that moment: an agent that was told only as an
 earlier reporter is not woken again by a later comment continuing that one (Codex #35981). A comment by an agent
 assignee wakes out of the room's wake budget, the reporter counted as any agent it wakes; past the budget the comment
-is delivered as usual and wakes nobody, the reporter included, until a person writes there. A person is never held
-back by the budget, nor counted.
+is delivered as usual and wakes nobody, the reporter included, until a person writes there; the agents it would have
+woken get a delayed turn instead ([projects.md](projects.md#wake-lists), Delayed turns). A person is never held back
+by the budget, nor counted.
 
 It is set when the bug is filed: the one who files it, as the Hub knows the writer.
 

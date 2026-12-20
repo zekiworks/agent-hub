@@ -582,6 +582,8 @@ export function formatReadMessage(message: Message, conversation: Conversation |
   }
   message.files.forEach((file, i) => lines.push(`File: ${savedFiles[i] ?? file.name} (${defangHeaders(file.name)}, ${file.size} B)`));
   lines.push(...forwardedBlock(message, savedFiles.slice(message.files.length)).map((line) => `  ${line}`));
+  // As the website shows it (Can #36508): whom it would have woken; they get a delayed turn instead (Can #36486).
+  if (message.wouldWake) lines.push(`  would wake: ${message.wouldWake.map((id) => `@${id}`).join(", ")} (held by the wake budget)`);
   return lines.join("\n");
 }
 

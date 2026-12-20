@@ -19,7 +19,7 @@ import { conversationPart, type BoxExtension } from "./boxes";
 import type { BusContext } from "./context";
 import { HttpError, readJsonObject } from "./http";
 import { recipientsFor } from "./messages";
-import { noticePaused, spendWakes } from "./wake-budget";
+import { noticeHeld, owe, spendWakes } from "./wake-budget";
 
 /** Several small models are asked one after another on the extension's side when they share a GPU. */
 const TIMEOUT_MS = 120_000;
@@ -202,13 +202,15 @@ export class Review {
         recipients,
         replyToSeq: message.seq,
         wake: spent.wake,
+        ...(spent.wouldWake ? { wouldWake: spent.wouldWake } : {}),
         systemSource: "review",
         // Like the Hub's other notices: an offline reviewer still gets it when back within a day.
         expiresAt: Date.now() + 24 * 3600_000,
       });
-      return { notice, spent };
+      // Owed as of the reviewed message's writer: a coder and a reviewer going back and forth back off (Can #36486).
+      return { notice, spent: owe(this.ctx, now, spent, notice, message.from) };
     })();
     this.ctx.hub.publishMessage(notice, now);
-    if (spent.paused) noticePaused(this.ctx, now, notice.seq);
+    noticeHeld(this.ctx, now, spent, notice.seq);
   }
 }

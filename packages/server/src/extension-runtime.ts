@@ -26,7 +26,7 @@ import type { ParticipantRecord, PermissionRow, StoredReview } from "./db";
 import { mayRead } from "./conversations";
 import { HttpError } from "./http";
 import { recipientsFor } from "./messages";
-import { noticePaused, spendWakes, type Spent } from "./wake-budget";
+import { noticeHeld, owe, spendWakes, type Spent } from "./wake-budget";
 
 const PROPOSAL_MS = 10 * 60_000;
 const REQUEST_MS = 30_000;
@@ -1233,13 +1233,15 @@ export class ExtensionRuntime {
         recipients,
         replyToSeq: taskMessage.seq,
         wake: spent.wake,
+        ...(spent.wouldWake ? { wouldWake: spent.wouldWake } : {}),
         systemSource: "task",
         expiresAt: Date.now() + 24 * 3600_000,
       });
       opts.posted?.();
-      return { message, spent };
+      // Owed to the agent whose step it is (the commit's close: @system's).
+      return { message, spent: owe(this.ctx, conversation, spent, message, opts.actor ?? SYSTEM_AGENT_ID) };
     })();
     this.ctx.hub.publishMessage(message, conversation, opts.actor);
-    if (spent.paused) noticePaused(this.ctx, conversation, message.seq);
+    noticeHeld(this.ctx, conversation, spent, message.seq);
   }
 }

@@ -33,7 +33,7 @@ import { readExclusions, setExcluded } from "../../status-ext/src/welfare";
 
 const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir DIR [--existing-data]] --humans carol,uma
                        [--https-port 7843 --tls-cert FILE --tls-key FILE] [--gpudash URL]
-                       [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--tasks | --task-ext URL] [--bug-nudge-minutes 60] [--bug-nudge-quiet] [--wake-budget 10] [--ext NAME=URL[,launcher=LABEL][,posts][,notices=CONVERSATION]]… [--ext NAME=URL,box=complete|recipient|needs|standin|review|title]… [--bug-reports-to AGENT]
+                       [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--tasks | --task-ext URL] [--bug-nudge-minutes 60] [--bug-nudge-quiet] [--wake-budget 10] [--wake-release-minutes 1] [--ext NAME=URL[,launcher=LABEL][,posts][,notices=CONVERSATION]]… [--ext NAME=URL,box=complete|recipient|needs|standin|review|title]… [--bug-reports-to AGENT]
                        [--brand-name NAME [--brand-logo FILE] [--brand-icon FILE]]
        agent-hub invite HUMAN [--data-dir DIR] [--url http://localhost:7800]
        agent-hub phone [NAME] [--yes] [--data-dir DIR] [--url http://127.0.0.1:7800]
@@ -134,7 +134,11 @@ serve:
   --bug-nudge-quiet  The question is a comment only: it wakes nobody
   --wake-budget How many wakes agents may get from agents' messages and @system's notices in a conversation since a
                 person last wrote there (default 10; 0 no limit). Past it those messages wake nobody, @system tells the
-                conversation's people once, and a person's message there lets the agents go on: no endless loops
+                conversation's people once, and a person's message there lets the agents go on: no endless loops. Each
+                agent they would have woken gets a delayed turn instead: @system nudges it, slowly
+  --wake-release-minutes  How often each conversation releases one delayed turn held by the wake budget (default 1,
+                fractions too); two agents still waking each other back and forth wait twice as long each time, up
+                to 30 minutes
   --ext         A web page shown in the website's Workspace (repeatable), served at /ext/NAME/ to signed-in people only.
                 NAME=URL: a tab of the project @@NAME and of agent NAME's DM (e.g. compactor=http://127.0.0.1:8899);
                 NAME=URL,launcher=LABEL: a global item opened from Tools (e.g. gpudash=http://127.0.0.1:3420,launcher=GPUs);
@@ -289,6 +293,14 @@ function parseServeArgs(args: string[]): BusServerOptions {
         const budget = Number(value);
         if (!/^\d+$/.test(value) || !Number.isSafeInteger(budget)) throw new Error(`--wake-budget takes a whole number of wakes (0: no limit), got "${value}"`);
         options.wakeBudget = budget;
+        break;
+      }
+      case "--wake-release-minutes": {
+        const minutes = Number(value);
+        if (!(minutes * 60_000 >= 1 && minutes * 60_000 <= 2 ** 31 - 1)) {
+          throw new Error(`--wake-release-minutes takes a number of minutes up to 35791, fractions too, at least 1 ms, got "${value}"`);
+        }
+        options.wakeQueue = { releaseMs: minutes * 60_000 };
         break;
       }
       case "--ext": {

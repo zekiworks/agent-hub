@@ -48,6 +48,7 @@ import { PublishedFiles } from "./published";
 import { SharedFiles } from "./shared-files";
 import { Reminders, type ReminderOptions } from "./reminders";
 import { DEFAULT_WAKE_BUDGET } from "./wake-budget";
+import { WakeQueue, wakeQueueSettings, type WakeQueueOptions } from "./wake-queue";
 import { ScheduledWork, type ScheduledOptions } from "./scheduled";
 import { type Brand, Website } from "./website";
 import { ExtensionRuntime } from "./extension-runtime";
@@ -132,9 +133,16 @@ export interface BusServerOptions {
   /**
    * Wakes agents may get from agents' messages and @system's notices in a conversation since a person last wrote there
    * (`--wake-budget`; i11, Ümit #34925: no endless loops of agents waking each other); past it those messages wake
-   * nobody until a person writes there (wake-budget.ts). 0: no limit. Default 10.
+   * nobody, and each agent they would have woken gets a delayed turn from @system, released slowly (`wakeQueue`;
+   * wake-budget.ts), until a person writes there. 0: no limit. Default 10.
    */
   wakeBudget?: number;
+  /**
+   * Owed turns of agents whose wakes the wake budget held (Can #36486; wake-queue.ts): a conversation releases one per
+   * `releaseMs` (`--wake-release-minutes`, default 1 minute), two agents waking each other back and forth back off up
+   * to `backoffMaxMs` (30 min), at most `cap` agents (20) are owed a turn per conversation; tests move the clock.
+   */
+  wakeQueue?: WakeQueueOptions;
   /**
    * Sign Up on the website (`--sign-up`; Can #33343): anyone who can open the website may make an account of their own.
    * Off unless given (Ümit #33458, #34409): people are added on the Hub's machine (`agent-hub add-person`).
@@ -227,6 +235,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const bugNudgeMs = nudgeMs(options.bugNudgeMinutes ?? 60);
   const wakeBudget = options.wakeBudget ?? DEFAULT_WAKE_BUDGET;
   if (!Number.isSafeInteger(wakeBudget) || wakeBudget < 0) throw new Error(`wakeBudget must be a whole number of wakes, 0 (no limit) or more, not ${wakeBudget}`);
+  const wakeQueueOptions = wakeQueueSettings(options.wakeQueue);
   const host = options.host ?? DEFAULT_HOST;
   const dataDir = path.resolve(options.dataDir ?? hubEnv("DATA_DIR") ?? hubHome());
   const filesDir = path.join(dataDir, "files");
@@ -263,6 +272,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   tokens.approveBound();
   const ctx = new BusContext(db, humans, auth, tokens, filesDir);
   ctx.wakeBudget = wakeBudget;
+  // Held wakes become owed turns, released slowly (Can #36486); what fell due while the Hub was down goes now.
+  const wakeQueue = new WakeQueue(ctx, wakeQueueOptions);
+  ctx.wakeQueue = wakeQueue;
   // Sign Up (Can #33343), only with --sign-up: a name no person, agent, agent's old name or built-in id holds.
   if (options.signUp) auth.signups = {
     isFree: (id) => !RESERVED_IDS.has(id) && !humans.includes(id) && db.getParticipant(id) === null,
@@ -345,6 +357,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   // Scheduled work (Ümit #33323): a run missed while the Hub was down is posted now, if at most 12 hours late.
   const scheduledWork = new ScheduledWork(ctx, options.scheduled);
   scheduledWork.start();
+  wakeQueue.start();
   const published = new PublishedFiles(ctx);
   const sharedFiles = new SharedFiles(ctx);
   const startedAt = Date.now();
@@ -934,6 +947,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       schedule?.stop();
       reminders.stop();
       scheduledWork.stop();
+      wakeQueue.stop();
       permissions?.stop();
       if (extensionStart) clearTimeout(extensionStart);
       clearInterval(archiveTimer);

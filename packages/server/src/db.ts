@@ -154,6 +154,8 @@ export interface NewMessage {
   verified?: boolean;
   /** Agent ids whose harness should start a turn for this message. */
   wake?: string[];
+  /** The wake list asked for when the wake budget held it back (Message.wouldWake; Can #36508). */
+  wouldWake?: string[];
   /** State attached by extensions. */
   ext?: MessageExtensions;
   /** Logical producer displayed through the shared @system identity. */
@@ -244,6 +246,8 @@ interface MessageRow {
   from_session: number | null;
   expires_at: number | null;
   wake_json?: string | null;
+  /** The wake list asked for when the wake budget held it back (Can #36508); null: it woke whom it asked to. */
+  would_wake_json?: string | null;
   /** Legacy task column is read once into ext_json, then ignored. */
   task_json?: string | null;
   ext_json?: string | null;
@@ -754,6 +758,7 @@ function toMessage(
     ...(row.verified === null || row.verified === undefined ? {} : { verified: row.verified === 1 }),
     ...(row.from_session === null || row.from_session === undefined ? {} : { fromSession: row.from_session }),
     ...(row.wake_json ? { wake: JSON.parse(row.wake_json) as string[] } : {}),
+    ...(row.would_wake_json ? { wouldWake: JSON.parse(row.would_wake_json) as string[] } : {}),
     ...(task ? { task } : {}),
     ...(ext ? { ext } : {}),
     ...(row.system_source ? { systemSource: row.system_source } : {}),
@@ -1019,6 +1024,20 @@ export class BusDatabase {
     if (!messageColumns.some((c) => c.name === "notifies_json")) this.db.exec("ALTER TABLE messages ADD COLUMN notifies_json TEXT");
     // Databases created before the wake of a bug's reporter was told apart lack the column (Codex #35981; null: none).
     if (!messageColumns.some((c) => c.name === "reporter_wake")) this.db.exec("ALTER TABLE messages ADD COLUMN reporter_wake TEXT");
+    // Databases created before held wakes were kept lack the column (Can #36508; null: it woke whom it asked to).
+    if (!messageColumns.some((c) => c.name === "would_wake_json")) this.db.exec("ALTER TABLE messages ADD COLUMN would_wake_json TEXT");
+    // Owed turns (Can #36486; wake-queue.ts): each agent and message whose wake the wake budget held back (`by`: who
+    // woke it; `thread`: the message's thread), one row each; an agent's rows in a conversation are one turn, released
+    // as one @system nudge. Pairs of agents whose held wakes went back and forth, with how often in a row (`level`),
+    // so their turns back off; per conversation, when it last released a turn and whether @system said this paused
+    // stretch that turns were dropped.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS owed_wakes (conversation_id TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL, by_id TEXT NOT NULL,
+        thread INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (conversation_id, agent, seq));
+      CREATE TABLE IF NOT EXISTS wake_pairs (conversation_id TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL, last_from TEXT NOT NULL,
+        level INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (conversation_id, a, b));
+      CREATE TABLE IF NOT EXISTS wake_queues (conversation_id TEXT PRIMARY KEY, released_at INTEGER NOT NULL DEFAULT 0, dropped_told INTEGER NOT NULL DEFAULT 0);
+    `);
     // Databases created before tabs lack the column (Can #11480; null: in the order they were pinned).
     const pinColumns = this.db.query<{ name: string }, []>("PRAGMA table_info(pins)").all();
     if (!pinColumns.some((c) => c.name === "position")) this.db.exec("ALTER TABLE pins ADD COLUMN position INTEGER");
@@ -1997,9 +2016,13 @@ export class BusDatabase {
     })();
   }
 
-  /** A person wrote in `conversationId`: its agents' wakes are counted from nothing again (i11). */
+  /**
+   * A person wrote in `conversationId`: its agents' wakes are counted from nothing again (i11), and a turn the queue
+   * drops in the next paused stretch is told again (Can #36486). Owed turns stay: they go on being released slowly.
+   */
   resetWakes(conversationId: string): void {
     this.db.query("DELETE FROM wake_budgets WHERE conversation_id = ?1").run(conversationId);
+    this.db.query("UPDATE wake_queues SET dropped_told = 0 WHERE conversation_id = ?1").run(conversationId);
   }
 
   /** The welfare ping of slot `slot` that holds `agent`'s wake (Can #35868), when one was written. */
@@ -2763,8 +2786,8 @@ export class BusDatabase {
       const inChain = answered?.thread_id != null && answered.conversation_id === input.conversationId ? answered : null;
       const result = this.db
         .query(
-          `INSERT INTO messages (id, conversation_id, from_id, from_kind, text, files_json, created_at, reply_to_seq, verified, from_session, expires_at, wake_json, ext_json, forwarded_json, quote_text, system_source, instructions, misplaced_json, notifies_json, reporter_wake)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)`
+          `INSERT INTO messages (id, conversation_id, from_id, from_kind, text, files_json, created_at, reply_to_seq, verified, from_session, expires_at, wake_json, ext_json, forwarded_json, quote_text, system_source, instructions, misplaced_json, notifies_json, reporter_wake, would_wake_json)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)`
         )
         .run(
           id,
@@ -2786,7 +2809,8 @@ export class BusDatabase {
           input.instructions ?? null,
           input.misplaced ? JSON.stringify(input.misplaced) : null,
           input.notifies ? JSON.stringify(input.notifies) : null,
-          input.reporterWake ?? null
+          input.reporterWake ?? null,
+          input.wouldWake ? JSON.stringify(input.wouldWake) : null
         );
       const seq = Number(result.lastInsertRowid);
       const threadId = inChain?.thread_id ?? seq;
@@ -2816,6 +2840,7 @@ export class BusDatabase {
         ...(input.verified === undefined ? {} : { verified: input.verified }),
         ...(input.fromSession === undefined ? {} : { fromSession: input.fromSession }),
         ...(input.wake ? { wake: input.wake } : {}),
+        ...(input.wouldWake ? { wouldWake: input.wouldWake } : {}),
         ...(input.ext?.task?.data ? { task: input.ext.task.data as Task } : {}),
         ...(input.ext ? { ext: input.ext } : {}),
         ...(input.systemSource ? { systemSource: input.systemSource } : {}),

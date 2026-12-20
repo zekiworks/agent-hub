@@ -1,16 +1,19 @@
 // The wake budget (i11; Ümit #34407, #34925): agents must not wake each other in an endless loop. In each conversation
 // the Hub counts the wakes agents get from agents' messages and from @system's notices since a person last wrote there,
 // one per agent woken. A message whose wakes would take the count past the budget (`--wake-budget`, default 10; 0:
-// none) still goes to everyone, but wakes nobody, and neither does any after it: they read it at their next turn. Its
-// writer is told, and @system tells the conversation's people once per paused stretch; a person's message there starts
-// the count again.
+// none) still goes to everyone, but wakes nobody, and neither does any after it. Whom it would have woken is kept on it
+// (Message.wouldWake; Can #36508), and each of them is owed a turn, which @system releases slowly (wake-queue.ts; Can
+// #36486). Its writer is told, and @system tells the conversation's people once per paused stretch; a person's message
+// there starts the count again.
 //
 // Never counted, never held back: what people do (their messages, their steps on tasks and bugs, their comments, the
 // reminders they set), what an approval asks of people and its decision, @resources' notices (the GPU booking's too),
-// the bug nudge (it has its own cap: a bug's ETA, then one question per quiet hour), and the status extension's welfare
-// pings (their own cap: one wake per slot and agent, messages.ts; Can #35868), which never reset or pause it either.
-import { RESOURCES_AGENT_ID, SYSTEM_AGENT_ID, SYSTEM_SOURCE_AGENT_IDS, WAKES_SYSTEM_SOURCE, type Conversation } from "@agent-bus/protocol";
+// the bug nudge (it has its own cap: a bug's ETA, then one question per quiet hour), the status extension's welfare
+// pings (their own cap: one wake per slot and agent, messages.ts; Can #35868), which never reset or pause it either,
+// and the owed turns' own nudges (their own pace).
+import { RESOURCES_AGENT_ID, SYSTEM_AGENT_ID, SYSTEM_SOURCE_AGENT_IDS, WAKES_SYSTEM_SOURCE, type Conversation, type Message } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
+import type { Owed } from "./wake-queue";
 
 /** Wakes per conversation between two messages of a person (Hermes's rooms allow 10 agent messages per person's send). */
 export const DEFAULT_WAKE_BUDGET = 10;
@@ -25,10 +28,14 @@ const HUB_OWN = new Set<string>([SYSTEM_AGENT_ID, RESOURCES_AGENT_ID, ...SYSTEM_
 export interface Spent {
   /** The wake list to store: the one asked for, each agent on it counted, or nobody past the budget. */
   wake: string[];
+  /** Past the budget: the one asked for, kept on the message (Message.wouldWake; Can #36508). */
+  wouldWake?: string[];
   /** Past the budget: why it wakes nobody, for its writer. */
   refused?: string;
-  /** The stretch paused with this one: @system tells the people (noticePaused). */
+  /** The stretch paused with this one: @system tells the people (noticeHeld). */
   paused?: boolean;
+  /** Its held wakes as owed turns (owe): who gets a delayed turn, and whose turn the queue's cap dropped. */
+  owed?: Owed;
 }
 
 /**
@@ -44,6 +51,7 @@ export function spendWakes(ctx: BusContext, conversation: Conversation, wake: st
   if (spent === "granted") return { wake };
   return {
     wake: [],
+    wouldWake: wake,
     // True of the message that paused them (its wakes would exceed the budget) and of every one after it (Codex #35131).
     refused: `agents here paused waking each other when their wakes would have exceeded ${ctx.wakeBudget} since a person last wrote; a person's message there resumes`,
     ...(spent === "paused" ? { paused: true } : {}),
@@ -51,17 +59,49 @@ export function spendWakes(ctx: BusContext, conversation: Conversation, wake: st
 }
 
 /**
- * @system's one notice of a paused stretch in `conversation`, a reply to `seq` (the one whose wakes were refused): it
- * names the conversation's people, so they are told, and goes to no agent.
+ * In the transaction that wrote `message` (its wakes spent as `spent`), by `by` (the agent whose message or step it
+ * is, else @system): each agent it would have woken is owed a turn (wake-queue.ts; Can #36486).
  */
-export function noticePaused(ctx: BusContext, conversation: Conversation, seq: number): void {
+export function owe(ctx: BusContext, conversation: Conversation, spent: Spent, message: Message, by: string): Spent {
+  if (!spent.wouldWake || !ctx.wakeQueue) return spent;
+  return { ...spent, owed: ctx.wakeQueue.hold(conversation, message, by, !HUB_OWN.has(by) && !ctx.hub.isHuman(by)) };
+}
+
+/** What a writer is told of a message whose wakes the budget held: who gets a delayed turn instead (Can #36486). */
+export function heldWarning(spent: Spent): string | undefined {
+  if (!spent.refused) return undefined;
+  const names = (ids: string[]) => ids.map((id) => `@${id}`).join(", ");
+  const queued = spent.owed?.queued ?? [];
+  const lost = (spent.wouldWake ?? []).filter((id) => spent.owed?.dropped.some((d) => d.agent === id));
+  const full = lost.length > 0 ? `; ${names(lost)} not queued: too many agents here wait for a delayed turn` : "";
+  if (queued.length === 0) return `woke nobody: ${spent.refused}${full}`;
+  return `queued: ${names(queued)} ${queued.length === 1 ? "gets" : "get"} a delayed turn, released slowly, as ${spent.refused}${full}`;
+}
+
+/**
+ * After a message whose wakes were held in `conversation` (`seq`, the one whose wakes were refused) is published:
+ * @system's one notice of a paused stretch, when it paused it, and its one notice of turns the queue dropped. Both name
+ * the conversation's people, so they are told, and go to no agent.
+ */
+export function noticeHeld(ctx: BusContext, conversation: Conversation, spent: Spent, seq: number): void {
+  if (spent.paused) {
+    notice(ctx, conversation, seq, `Agents paused waking each other here, as their wakes would exceed ${ctx.wakeBudget} since a person last wrote: their wakes are queued and released slowly; write here to let them continue.`);
+  }
+  const dropped = spent.owed?.dropped ?? [];
+  if (dropped.length > 0 && ctx.wakeQueue?.tellDropped(conversation.id)) {
+    const turns = dropped.map((d) => `@${d.agent} (${d.seqs.map((s) => `#${s}`).join(", ")})`).join(", ");
+    notice(ctx, conversation, seq, `Too many agents here wait for a delayed turn: dropped ${turns}, the oldest of the busiest thread; they read those at their next turn. Not said again until a person writes here.`);
+  }
+}
+
+function notice(ctx: BusContext, conversation: Conversation, seq: number, said: string): void {
   const people = conversation.kind === "all" ? ctx.humans : conversation.members.filter((id) => ctx.hub.isHuman(id));
   const now = Date.now();
   const notice = ctx.db.insertMessage({
     conversationId: conversation.id,
     from: SYSTEM_AGENT_ID,
     fromKind: "agent",
-    text: `${WAKES_SYSTEM_SOURCE}> Agents paused waking each other here, as their wakes would exceed ${ctx.wakeBudget} since a person last wrote; write here to let them continue.${people.map((id) => ` @${id}`).join("")}`,
+    text: `${WAKES_SYSTEM_SOURCE}> ${said}${people.map((id) => ` @${id}`).join("")}`,
     files: [],
     createdAt: now,
     recipients: [],

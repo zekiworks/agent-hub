@@ -11,6 +11,7 @@ import type { Permissions } from "./permissions";
 import type { Reminders } from "./reminders";
 import { DEFAULT_WAKE_BUDGET } from "./wake-budget";
 import type { Summary } from "./summary";
+import type { WakeQueue } from "./wake-queue";
 
 /** SHA-256 hex of an agent token (the database never holds the token itself). */
 export function tokenHash(token: string): string {
@@ -31,6 +32,8 @@ export class BusContext {
   permissions?: Permissions;
   /** Wakes agents get from agents and @system in a conversation before a person writes there (wake-budget.ts); 0: no limit. */
   wakeBudget = DEFAULT_WAKE_BUDGET;
+  /** Turns owed to agents whose wakes the budget held, released slowly (wake-queue.ts); configured after construction. */
+  wakeQueue?: WakeQueue;
   /** The morning summary and each person's time in front (summary.ts); configured after construction, like `extensions`. */
   summary?: Summary;
 

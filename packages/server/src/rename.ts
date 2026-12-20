@@ -18,6 +18,7 @@ export interface RenameResult {
 /** JSON text columns that hold participant ids as string values. */
 const JSON_COLUMNS: Array<[table: string, column: string]> = [
   ["messages", "wake_json"],
+  ["messages", "would_wake_json"], // whom a message held by the wake budget would have woken (Can #36508)
   ["messages", "ext_json"], // task annotations (assignees, allowed actions) since 546098f
   ["messages", "forwarded_json"],
   ["checklists", "assignees_json"],
@@ -49,6 +50,9 @@ const ID_COLUMNS: Array<[table: string, column: string]> = [
   ["scheduled_tasks", "assignee"],
   // Its welfare pings (Can #35868): a slot it was pinged in under its old id does not wake it again under its new one.
   ["welfare_pings", "agent"],
+  // Its delayed turns (Can #36486) are still owed to it, and what it wrote still held for others.
+  ["owed_wakes", "agent"],
+  ["owed_wakes", "by_id"],
 ];
 
 export function renameAgent(db: Database, from: string, to: string, newPath?: string, now = Date.now()): RenameResult {
@@ -95,6 +99,8 @@ export function renameAgent(db: Database, from: string, to: string, newPath?: st
     const quotedNew = JSON.stringify(newId);
     for (const [table, column] of JSON_COLUMNS) {
       if (!tables.has(table)) continue;
+      // A database no Hub opened since a column was added lacks it (would_wake_json, Can #36508): nothing to rename.
+      if (!db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) continue;
       db.query(`UPDATE ${table} SET ${column} = replace(${column}, ?1, ?2) WHERE ${column} LIKE '%' || ?1 || '%'`).run(quotedOld, quotedNew);
     }
     if (tables.has("message_forwards")) {

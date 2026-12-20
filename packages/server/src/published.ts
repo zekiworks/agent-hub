@@ -22,7 +22,7 @@ import { mayRead, type Reader } from "./conversations";
 import type { ParticipantRecord } from "./db";
 import { HttpError, readJsonObject } from "./http";
 import { recipientsFor } from "./messages";
-import { noticePaused, spendWakes, type Spent } from "./wake-budget";
+import { noticeHeld, owe, spendWakes, type Spent } from "./wake-budget";
 
 const MAX_NAME_CHARS = 80;
 const MAX_COMMENT_CHARS = 4000;
@@ -249,15 +249,16 @@ export class PublishedFiles {
         createdAt: now,
         recipients,
         wake: spent.wake,
+        ...(spent.wouldWake ? { wouldWake: spent.wouldWake } : {}),
         systemSource: PUBLISHED_SYSTEM_SOURCE,
         expiresAt: now + NOTICE_HOLD_MS,
       });
-      return { notice, spent };
+      return { notice, spent: owe(this.ctx, conversation, spent, notice, writer.id) };
     })();
     this.db.query("UPDATE file_comments SET notice_seq = ?1 WHERE id = ?2").run(notice.seq, saved.id);
     const updated = this.ctx.db.getConversation(conversation.id) ?? conversation;
     this.ctx.hub.publishMessage(notice, updated);
-    if (spent.paused) noticePaused(this.ctx, updated, notice.seq);
+    noticeHeld(this.ctx, updated, spent, notice.seq);
     return { comment: commentOf({ ...saved, notice_seq: notice.seq }), notice };
   }
 

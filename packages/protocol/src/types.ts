@@ -551,6 +551,12 @@ export interface Message {
    */
   wake?: string[];
   /**
+   * The agents it would have woken (its wake list as asked for, after the Hub's own rules) when the conversation's wake
+   * budget held that back (Can #36508): `wake` is then `[]`, and each of them gets a delayed turn from @system instead,
+   * released slowly (Can #36486). Absent when it woke whom it asked to.
+   */
+  wouldWake?: string[];
+  /**
    * Until when the bus holds it for recipients that are offline (default an hour after it was written; the writer
    * may choose longer). A recipient that has not received it by then never will: its receipt is `expired`.
    */
@@ -1805,7 +1811,8 @@ export interface PostMessageResponse {
   /**
    * For agents: a `#n` in the text that a person of this conversation cannot open (it is in a conversation they are
    * not in). The message is sent; quote what #n says instead (Can, 15 Nov: such references must not land on people).
-   * Also "woke nobody: …" when it was past the conversation's wake budget (i11): it is sent, quietly.
+   * Also "queued: @x gets a delayed turn …" when it was past the conversation's wake budget (i11, Can #36486): it is
+   * sent, quietly, and each agent it would have woken gets a delayed turn from @system, released slowly.
    */
   warnings?: string[];
   /** With `welfare`: the slot's ping for that agent that holds its wake, or the slot's report (this message, or the one written before). */

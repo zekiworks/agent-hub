@@ -1018,6 +1018,8 @@ function renderReceipts(message: Message): HTMLDivElement | null {
   // A message sent to one session of an agent names it (`alpha-2`).
   const label = (r: (typeof receipts)[number]) => (r.session === undefined ? r.to : `${r.to}-${r.session}`);
   const woken = message.wake?.map(participantDisplayName);
+  // Whom it would have woken had the wake budget not held it (Can #36508): they get a delayed turn instead (#36486).
+  const wouldWake = message.wouldWake?.map(participantDisplayName);
   const line = (all: boolean): string => {
     const many = (list: readonly string[]) => !all && list.length > RECEIPT_NAMES;
     // `mark` "○"/"✕", `word` "held": "○ held: @a, @b" or, for many, "○ 24 held".
@@ -1040,7 +1042,9 @@ function renderReceipts(message: Message): HTMLDivElement | null {
     }
     // Whom it started a turn for (Can, 15 Nov: wake lists); the other agents take it in at their next turn.
     // Renamed agents show their name here too, as in the sidebar and the title (Opus launch review, 26 Nov).
-    if (woken && receipts.length > 0) text += woken.length === 0 ? " · woke nobody" : many(woken) ? ` · woke ${woken.length} agents` : ` · woke ${woken.join(", ")}`;
+    if (wouldWake && receipts.length > 0) {
+      text += many(wouldWake) ? ` · would wake ${wouldWake.length} agents (held by the wake budget)` : ` · would wake: ${wouldWake.map((name) => `@${name}`).join(", ")} (held by the wake budget)`;
+    } else if (woken && receipts.length > 0) text += woken.length === 0 ? " · woke nobody" : many(woken) ? ` · woke ${woken.length} agents` : ` · woke ${woken.join(", ")}`;
     return text;
   };
   const short = line(false);

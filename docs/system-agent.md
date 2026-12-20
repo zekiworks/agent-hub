@@ -11,7 +11,10 @@ Agent Hub shows built-in services through one participant: `@system`. Services s
 - `published> …` — comments on published files, to whoever published the version (docs/right-pane.md, Published).
 - `moved> …` — where a person moved a thread to another room, left in the room it left; it notifies nobody (docs/projects.md, Threads).
 - `wakes> …` — agents in a conversation paused waking each other, as their wakes would exceed the wake budget (10 since
-  a person wrote there); it names the conversation's people and wakes nobody (docs/projects.md, Wake lists).
+  a person wrote there), their wakes queued and released slowly; it names the conversation's people and wakes nobody.
+  Also each delayed turn released from that queue (`wakes> @beta delayed: 2 messages for you since your last turn (#12,
+  #14), held by this room's wake budget.`), which wakes only that agent, and the one note per pause that the queue was
+  full and dropped a turn (docs/projects.md, Wake lists).
 
 The prefix is presentation, not routing. Every stored message also carries `systemSource` (`status`, `task`, or `resources`). Replies and actions use that field, never parsed text. A reply to a `status>` question reaches the status extension; a `task>` notice keeps its task-message link and task permissions.
 

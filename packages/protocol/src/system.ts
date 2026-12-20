@@ -45,9 +45,12 @@ export const THREAD_SYSTEM_SOURCE = "thread";
 /**
  * The source of @system's note when agents in a conversation stop waking each other (i11; Ümit #34407, #34925): when
  * their wakes would exceed the Hub's wake budget (10 wakes of agents since a person last wrote there), `wakes> Agents
- * paused waking each other here, as their wakes would exceed 10 since a person last wrote; write here to let them
- * continue.`, naming the conversation's people and waking nobody. A person's reply to it answers the agent before it,
- * as with the other notices nobody answers.
+ * paused waking each other here, as their wakes would exceed 10 since a person last wrote: their wakes are queued and
+ * released slowly; write here to let them continue.`, naming the conversation's people and waking nobody. A person's
+ * reply to it answers the agent before it, as with the other notices nobody answers. Also the source of the delayed
+ * turns released from that queue (Can #36486): `wakes> @x delayed: 2 messages for you since your last turn (#a, #b),
+ * held by this room's wake budget.`, a reply to the newest that wakes only @x, and of the one note per paused stretch
+ * that the queue was full and dropped an agent's turn.
  */
 export const WAKES_SYSTEM_SOURCE = "wakes";
 

@@ -12,7 +12,7 @@ import type { BusContext } from "./context";
 import { secretAt } from "./extension-runtime";
 import { CORS_HEADERS, HttpError, json } from "./http";
 import { recipientsFor } from "./messages";
-import { noticePaused, spendWakes } from "./wake-budget";
+import { noticeHeld, owe, spendWakes } from "./wake-budget";
 
 /** Response headers passed back from the page's server; the rest (cookies, its own security headers) stay behind. */
 const KEPT_HEADERS = ["content-type", "cache-control", "last-modified", "etag", "content-length", "content-range", "accept-ranges"];
@@ -173,13 +173,14 @@ export class SignedExtensions {
         createdAt: now,
         recipients,
         wake: spent.wake,
+        ...(spent.wouldWake ? { wouldWake: spent.wouldWake } : {}),
         systemSource: name,
         expiresAt: now + NOTICE_HOLD_MS,
       });
-      return { message, spent };
+      return { message, spent: owe(this.ctx, conversation, spent, message, SYSTEM_AGENT_ID) };
     })();
     hub.publishMessage(message, db.getConversation(conversation.id) ?? conversation);
-    if (spent.paused) noticePaused(this.ctx, conversation, message.seq);
+    noticeHeld(this.ctx, conversation, spent, message.seq);
     return json({ ok: true, seq: message.seq });
   }
 }

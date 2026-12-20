@@ -243,10 +243,10 @@ test("past the room's wake budget an assignee agent's comment reaches the report
     const first = await on.fixer.connection.write({ replyToSeq: bug.seq }, "Reproduced.", { wake: [] });
     expect(first.message.wake).toEqual([on.watcher.id]);
     expect(await woke(on.watcher, first.message.seq)).toBe(true);
-    // The budget is spent: delivered, waking nobody, and its writer is told.
+    // The budget is spent: delivered, waking nobody, and its writer is told the reporter's turn is queued (Can #36486).
     const second = await on.fixer.connection.write({ replyToSeq: bug.seq }, "Fix ready.", { wake: [] });
     expect(second.message.wake).toEqual([]);
-    expect(second.warnings?.some((warning) => warning.startsWith("woke nobody"))).toBe(true);
+    expect(second.warnings?.some((warning) => warning.startsWith(`queued: @${on.watcher.id} gets a delayed turn`))).toBe(true);
     expect(await woke(on.watcher, second.message.seq)).toBe(false);
     expect(on.watcher.received.some((d) => d.message.seq === second.message.seq)).toBe(true);
     // A person's message starts it again.
