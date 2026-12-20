@@ -1917,8 +1917,73 @@ export interface TranscriptResponse {
  * agent that is offline, a small model answers meanwhile, posted by @system as a reply marked "stand-in>". "review"
  * (Can #20761, #20763) keeps each room's reviewers and decision models (its section in the room's settings) and is
  * asked about every new message there: when one of the models says it needs a review, the bus wakes the reviewers.
+ * "mail" (Can #36773) sends the mail agents write to the Hub's people (op=email, POST /api/email): the mail bridge's
+ * `POST <its URL>/send`, BoxMailBody signed with `<data dir>/NAME-extension.secret`.
  */
-export type BoxRole = "complete" | "recipient" | "needs" | "standin" | "review" | "title";
+export type BoxRole = "complete" | "recipient" | "needs" | "standin" | "review" | "title" | "mail";
+
+/** At most this many files on an agent's mail (Can #36773), and this many bytes in all: Gmail takes 25 MB, encoded. */
+export const EMAIL_MAX_FILES = 5;
+export const EMAIL_MAX_BYTES = 15 * 1024 * 1024;
+/** The longest subject of an agent's mail. */
+export const EMAIL_MAX_SUBJECT = 200;
+
+/**
+ * POST /api/email (Can #36773): agent `from` mails Hub people `to` (their ids, never addresses) through the "mail" box.
+ * `text` is Markdown; `fileIds` are files on the Hub the agent may read. The same `idempotencyKey` again answers what
+ * the first call did and sends nothing.
+ */
+export interface EmailRequest {
+  from: string;
+  to: string[];
+  subject: string;
+  text: string;
+  fileIds?: string[];
+  idempotencyKey?: string;
+}
+
+/**
+ * Its answer: "sent" (Gmail took it) or "unknown" (the connection broke after the mail was handed over: it may have
+ * gone; it is not sent again). `notes`: @system's `mail> …` note in each person's DM with the agent.
+ */
+export interface EmailResponse {
+  state: "sent" | "unknown";
+  messageId: string;
+  to: string[];
+  notes: number[];
+  /** The answer of an earlier call with the same idempotencyKey: nothing was sent now. */
+  repeated?: true;
+}
+
+/** What the Hub sends the "mail" box: `POST <its URL>/send`, with X-Bus-Signature over the body. Answer: BoxMailResponse. */
+export interface BoxMailBody {
+  v: 1;
+  kind: "mail";
+  /** The Hub's id of this send: the same id again is answered from the bridge's record, never sent twice. */
+  id: string;
+  /** When the Hub signed it (epoch ms): an old body is refused. */
+  at: number;
+  agent: string;
+  /** Hub people's ids; the bridge maps each to their address. */
+  to: string[];
+  subject: string;
+  text: string;
+  /** Base64 bytes. */
+  files: Array<{ name: string; mimeType: string; content: string }>;
+}
+
+export interface BoxMailResponse {
+  state: "sent" | "unknown";
+  messageId: string;
+}
+
+/** `POST <its URL>/notes`, signed: the seq of the note in each person's DM, so a reply by mail threads under it. */
+export interface BoxMailNotesBody {
+  v: 1;
+  kind: "mail-notes";
+  id: string;
+  notes: Record<string, number>;
+}
 
 /**
  * Roles a person's login, or an agent, can hold (Can #29464, #29509), given on the Hub's machine with

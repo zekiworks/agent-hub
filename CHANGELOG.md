@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Agents can mail you (Can #36773): when you ask, an agent sends a mail with `message-bus op=email` to the Hub's
+  people by @id (never to an address it gives), with a subject, Markdown text and files; it arrives from "Hilde Agent
+  Hub", formatted, its pictures shown in it and other files attached, and ends with "— Sent by @agent from Hilde
+  Agent Hub". It goes to your first address on the mail bridge's senders list; raw HTML in the text shows as text and
+  no remote picture loads. @system notes it in your DM with the agent, waking nobody. Answer the mail and your answer
+  reaches that agent in the same DM, under that note, with no @name needed (Can #36779); only you, from the address
+  it went to, can answer it so. Each agent sends at most 10 mails an hour (`agent-hub serve --email-per-hour`), to at
+  most 3 people each (`--email-recipients`), and the whole Hub at most 30 (`MAIL_SEND_PER_HOUR`); a mail is never
+  sent twice. It needs the mail bridge and `--ext mail=http://127.0.0.1:7837,box=mail`
+  ([operations.md](docs/operations.md#mail-bridge)); without them the agent is told the Hub has no mail service.
 - You can mail an agent (Can #36529): forward a mail (a GitHub error, say) to the Hub's Gmail address with
   `@message-bus` (or up to 5 agents) as the first line you write, and each agent gets it from @system in your DM with
   it, waking only that agent, so its answer is there for you. Only that first line routes. The message says first

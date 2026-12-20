@@ -202,24 +202,35 @@ function conversationFor(ctx: BusContext, writer: ParticipantRecord, parsed: Ret
 /**
  * The mail bridge's DM for `body` (Can #36529): `to: "@{person,agent}"` names the person who sent the mail and one
  * agent, and the message goes into their DM (made if new), from @system, which does not join it. That is all the bridge
- * writes: a reply, a conversation id, a session, a wake list, a task or a welfare mark is refused. So is any post as
- * @mail unless @mail is the bridge's socket: joined by name, without a harness, and bound to its agent token (else any
- * approved token could write as it, and a coding agent in a folder named "mail" would be it).
+ * writes, besides `replyToSeq` (Can #36779, antigravity #36784): a person's answer by mail to an agent's mail goes in as a
+ * reply to @system's note of that mail, a message of exactly that DM. A conversation id, a session, a wake list, a task
+ * or a welfare mark is refused. So is any post as @mail unless @mail is the bridge's socket: joined by name, without a
+ * harness, and bound to its agent token (else any approved token could write as it, and a coding agent in a folder
+ * named "mail" would be it).
  */
-function mailDm(ctx: BusContext, body: Record<string, unknown>): { person: string; agent: string } {
+function mailDm(ctx: BusContext, body: Record<string, unknown>): { person: string; agent: string; replyTo?: number } {
   const self = ctx.db.getParticipant(MAIL_SYSTEM_SOURCE);
   if (ctx.db.agentTokenHash(MAIL_SYSTEM_SOURCE) === null || self?.path !== null || self.harness !== null) {
     throw new HttpError(403, `@${MAIL_SYSTEM_SOURCE} writes once the mail bridge has joined as it with its agent token. Nothing was sent.`);
   }
   const only = 'The mail bridge writes a mail to "@{person,agent}" and nothing else. Nothing was sent.';
-  const extra = ["toSession", "wake", "task", "proposal", "welfare", "instructions"].some((field) => body[field] !== undefined && body[field] !== null);
+  const extra = ["toSession", "wake", "task", "proposal", "welfare", "instructions", "quoteText", "expectedConversationId", "expectedThreadRoot"].some(
+    (field) => body[field] !== undefined && body[field] !== null
+  );
   if (typeof body.to !== "string" || extra) throw new HttpError(400, only);
   const parsed = ctx.knownAddress(body.to);
   const ids = parsed.kind === "ids" && parsed.project === undefined && parsed.sessions.size === 0 ? parsed.ids : [];
   const person = ids.find((id) => ctx.hub.isHuman(id));
   const agent = ids.find((id) => id !== SYSTEM_AGENT_ID && !SYSTEM_SOURCES.has(id) && ctx.hub.knownParticipant(id)?.kind === "agent");
   if (ids.length !== 2 || person === undefined || agent === undefined) throw new HttpError(400, only);
-  return { person, agent };
+  if (body.replyToSeq === undefined || body.replyToSeq === null) return { person, agent };
+  // Deleted or moved to another conversation since, the note is no place for the answer: the bridge posts it plainly.
+  const note = typeof body.replyToSeq === "number" ? ctx.db.getMessage(body.replyToSeq) : null;
+  const where = note && !note.deletedAt ? ctx.db.getConversation(note.conversationId) : null;
+  if (!note || where?.kind !== "dm" || where.members.length !== 2 || !where.members.includes(person) || !where.members.includes(agent)) {
+    throw new HttpError(400, `The mail bridge replies only to a message of @${person}'s DM with @${agent}. Nothing was sent.`);
+  }
+  return { person, agent, replyTo: note.seq };
 }
 
 /**
@@ -253,10 +264,15 @@ async function writeMessage(
     throw new HttpError(400, `Unknown participant "${body.from}". Known ids: ${hub.knownIds().join(", ")}`);
   }
   const verified = ctx.checkWriter(req, writer);
+  // The bus shows every message's sender; agents that start with their own name ("logic: …") only repeat it.
+  const systemSource = writer.kind === "agent" && (writer.id === "status" || writer.id === MAIL_SYSTEM_SOURCE) ? writer.id : undefined;
+  // The mail bridge's one kind of message (Can #36529): a mail, into its sender's DM with one agent, perhaps as a reply
+  // there (Can #36779). Checked before anything is made (the DM).
+  const mail = systemSource === MAIL_SYSTEM_SOURCE ? mailDm(ctx, body) : undefined;
   // A reply goes to the conversation of the message it answers (then it is a conversationId post) and quotes it.
-  let replyToSeq: number | undefined;
+  let replyToSeq: number | undefined = mail?.replyTo;
   let quoteText: string | undefined;
-  if (body.replyToSeq !== undefined && body.replyToSeq !== null) {
+  if (!mail && body.replyToSeq !== undefined && body.replyToSeq !== null) {
     if (typeof body.replyToSeq !== "number" || !Number.isSafeInteger(body.replyToSeq)) {
       throw new HttpError(400, "replyToSeq must be a message number");
     }
@@ -296,11 +312,6 @@ async function writeMessage(
   if (hasTo === hasConversation) throw new HttpError(400, "Give exactly one of to, conversationId or replyToSeq");
 
   if (body.text !== undefined && typeof body.text !== "string") throw new HttpError(400, "text must be a string");
-  // The bus shows every message's sender; agents that start with their own name ("logic: …") only repeat it.
-  const systemSource = writer.kind === "agent" && (writer.id === "status" || writer.id === MAIL_SYSTEM_SOURCE) ? writer.id : undefined;
-  // The mail bridge's one kind of message (Can #36529): a mail, into its sender's DM with one agent. Checked before
-  // anything is made (the DM).
-  const mail = systemSource === MAIL_SYSTEM_SOURCE ? mailDm(ctx, body) : undefined;
   // A welfare ping (Can #35868; design #35878, #35880): only the status extension marks one, as itself, its id bound to
   // its agent token. Checked before anything is made (a DM for `to`).
   const marksWelfare = body.welfare !== undefined && body.welfare !== null;

@@ -6,12 +6,16 @@
 // Message-ID, each post carries a key the Hub writes once (idempotencyKey), and a mail whose posts were cut short (a
 // crash, the Hub away) is finished next poll from what is stored, also once it is gone from the inbox: only the agents
 // it has not reached yet. Then, where it is still in the inbox, it is marked read in Gmail and labelled hub-posted.
+//
+// An answer to an agent's mail (Can #36779; send.ts) needs no @name: it is known by the Message-ID it answers, and goes
+// to that agent in the same DM, as a reply to @system's note of the mail there. Only the person the mail went to,
+// from the address it went to, answers it (Codex #36783): anyone else's answer to it is refused, noted, never posted.
 import type { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { simpleParser, type ParsedMail } from "mailparser";
 import type { FileRef, PostMessageResponse, StateResponse } from "../../protocol/src/types";
 import { MAIL_SYSTEM_SOURCE } from "../../protocol/src/system";
-import { authenticated, mailText, noReplyReason, routing, size, type HeaderLine } from "./mail";
+import { authenticated, mailText, noReplyReason, replyRouting, routing, size, type HeaderLine } from "./mail";
 import type { Mailbox, MailboxSession, Mailer } from "./mailbox";
 
 /** At most one answer by mail to a sender in this long (Can #36529). */
@@ -45,6 +49,23 @@ interface Posting {
   targets: string;
   text: string;
   files: string;
+  /** An answer to an agent's mail: that agent → @system's note of the mail, which the post replies to. */
+  reply_to: string | null;
+}
+
+/** The Hub's refusal of a request, with its HTTP status. */
+class HubError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+/** The Message-IDs in a header's value (In-Reply-To, References), in order. */
+function messageIds(value: string | string[] | undefined): string[] {
+  return [...(Array.isArray(value) ? value.join(" ") : (value ?? "")).matchAll(/<[^<>\s]+>/g)].map((m) => m[0]);
 }
 
 /** The senders file: address → Hub person; "#" starts a comment. */
@@ -56,6 +77,17 @@ export function readSenders(file: string): Map<string, string> {
   }
   return senders;
 }
+
+/** The tables of agents' mail out (send.ts), here so the bridge reads `sent_mails` with or without a sender. */
+export const SEND_SCHEMA = `
+  -- Each send the Hub asked for, and what came of it: sending, sent, unknown (it may have gone), failed, refused.
+  CREATE TABLE IF NOT EXISTS sends (id TEXT PRIMARY KEY, agent TEXT NOT NULL, recipients TEXT NOT NULL, addresses TEXT,
+    subject TEXT NOT NULL, files TEXT NOT NULL, message_id TEXT, state TEXT NOT NULL, error TEXT, at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS sends_at ON sends(at);
+  -- Who each mail went to, by its Message-ID, and @system's note of it in that person's DM with the agent.
+  CREATE TABLE IF NOT EXISTS sent_mails (message_id TEXT NOT NULL, address TEXT NOT NULL, person TEXT NOT NULL,
+    agent TEXT NOT NULL, note_seq INTEGER, PRIMARY KEY (message_id, address));
+`;
 
 export class MailBridge {
   private readonly o: BridgeOptions;
@@ -79,6 +111,27 @@ export class MailBridge {
       -- The last answer by mail to each sender.
       CREATE TABLE IF NOT EXISTS replies (sender TEXT PRIMARY KEY, at INTEGER NOT NULL);
     `);
+    options.db.exec(SEND_SCHEMA);
+    // An answer to an agent's mail keeps the note it replies to (Can #36779); a mails table from before has no column.
+    if (!options.db.query<{ name: string }, []>("PRAGMA table_info(mails)").all().some((c) => c.name === "reply_to")) {
+      options.db.exec("ALTER TABLE mails ADD COLUMN reply_to TEXT");
+    }
+  }
+
+  /**
+   * The agent's mail `mail` answers (Can #36779, antigravity #36784): its In-Reply-To when that is one the bridge sent,
+   * else the last one it sent among its References (a second answer in the thread answers the person's own first).
+   * "stranger" when the mail it answers did not go to `sender` as `person` (Codex #36783); undefined when it answers
+   * none.
+   */
+  private answerTo(mail: ParsedMail, sender: string, person: string): { agent: string; note: number | null } | "stranger" | undefined {
+    const known = (id: string): boolean => this.o.db.query("SELECT 1 FROM sent_mails WHERE message_id = ?1").get(id) !== null;
+    const answered = messageIds(mail.inReplyTo).find(known) ?? messageIds(mail.references).reverse().find(known);
+    if (answered === undefined) return undefined;
+    const to = this.o.db
+      .query<{ agent: string; person: string; note_seq: number | null }, [string, string]>("SELECT agent, person, note_seq FROM sent_mails WHERE message_id = ?1 AND address = ?2")
+      .get(answered, sender);
+    return to && to.person === person ? { agent: to.agent, note: to.note_seq } : "stranger";
   }
 
   /**
@@ -152,8 +205,14 @@ export class MailBridge {
     if (!verdict.ok) return this.note(box, uid, "rejected", verdict.reason, ids);
     // From here the sender is who they say: what goes wrong may be told them. The text is mailparser's: a mail with only
     // HTML is read as its text rendering (tags, scripts and links' targets gone), never as raw HTML (#36742).
-    const route = routing(mail.text ?? "", this.o.defaultAgent);
+    const answer = this.answerTo(mail, sender, person);
+    // Someone else's answer to an agent's mail (a forward of it, say) reaches nobody, and is not answered: an answer
+    // would tell them of the thread (Codex #36783).
+    if (answer === "stranger") return this.note(box, uid, "refused", "it answers an agent's mail that went to another address", ids);
+    const route = answer ? replyRouting(mail.text ?? "", answer.agent) : routing(mail.text ?? "", this.o.defaultAgent);
     if (!route.ok) return this.refuse(box, uid, mail, headers, sender, route.reason, ids);
+    // The agent whose mail it answers gets it under @system's note of that mail, once the Hub has told the note.
+    const replyTo = answer && answer.note !== null && route.targets.includes(answer.agent) ? { [answer.agent]: answer.note } : null;
     const state = await this.hub<StateResponse>(`/api/state?as=${MAIL_SYSTEM_SOURCE}`);
     if (!state.participants.some((p) => p.kind === "human" && p.id === person)) {
       return this.note(box, uid, "rejected", `the senders list names @${person} for ${sender}: nobody of that id on the Hub`, ids);
@@ -193,8 +252,8 @@ export class MailBridge {
     });
     this.o.db
       .query(
-        `INSERT INTO mails (uid_validity, uid, key, message_id, sender, person, state, reason, targets, text, files, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'posting', ?7, ?8, ?9, ?10, ?11)`
+        `INSERT INTO mails (uid_validity, uid, key, message_id, sender, person, state, reason, targets, text, files, reply_to, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'posting', ?7, ?8, ?9, ?10, ?11, ?12)`
       )
       .run(
         box.uidValidity,
@@ -207,6 +266,7 @@ export class MailBridge {
         JSON.stringify(targets),
         text,
         JSON.stringify(files.map((f) => f.id)),
+        replyTo ? JSON.stringify(replyTo) : null,
         Date.now()
       );
     this.log(`mail ${box.uidValidity}/${uid} from ${sender} (${verdict.by}) for ${targets.map((id) => `@${id}`).join(", ")}`);
@@ -227,19 +287,29 @@ export class MailBridge {
     const { db } = this.o;
     for (const mail of db.query<Posting, []>("SELECT * FROM mails WHERE state = 'posting' ORDER BY at").all()) {
       let missing = 0;
+      const replyTo = mail.reply_to ? (JSON.parse(mail.reply_to) as Record<string, number>) : {};
       for (const target of JSON.parse(mail.targets) as string[]) {
         if (db.query("SELECT 1 FROM posts WHERE key = ?1 AND target = ?2").get(mail.key, target)) continue;
-        try {
-          const res = await this.hub<PostMessageResponse>("/api/messages", {
+        const post = (replyToSeq?: number) =>
+          this.hub<PostMessageResponse>("/api/messages", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               from: MAIL_SYSTEM_SOURCE,
               to: `@{${mail.person},${target}}`,
+              ...(replyToSeq === undefined ? {} : { replyToSeq }),
               text: mail.text,
               fileIds: JSON.parse(mail.files),
               idempotencyKey: `${mail.key}:${target}`,
             }),
+          });
+        try {
+          const note = replyTo[target];
+          // The note deleted or moved out of the DM since: the Hub refuses the reply, and the answer goes in plainly.
+          const res = await post(note).catch((error: unknown) => {
+            if (note === undefined || !(error instanceof HubError) || error.status !== 400) throw error;
+            this.log(`mail ${mail.uid_validity}/${mail.uid} for @${target}: not under #${note} (${error.message}); posted without it`);
+            return post();
           });
           db.query("INSERT INTO posts (key, target, seq, at) VALUES (?1, ?2, ?3, ?4)").run(mail.key, target, res.message.seq, Date.now());
           this.log(`mail ${mail.uid_validity}/${mail.uid} is #${res.message.seq} for @${target}`);
@@ -307,7 +377,7 @@ export class MailBridge {
 
   private async hub<T>(route: string, init: RequestInit = {}): Promise<T> {
     const res = await fetch(`${this.o.busUrl}${route}`, { ...init, headers: { ...(init.headers as Record<string, string>), "X-Agent-Token": this.o.token } });
-    if (!res.ok) throw new Error(`${route.replace(/\?.*/, "")}: HTTP ${res.status} ${await res.text()}`);
+    if (!res.ok) throw new HubError(res.status, `${route.replace(/\?.*/, "")}: HTTP ${res.status} ${await res.text()}`);
     return (await res.json()) as T;
   }
 }

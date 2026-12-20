@@ -14,6 +14,8 @@ import type {
   ChecklistOp,
   Conversation,
   ConversationResponse,
+  EmailRequest,
+  EmailResponse,
   ReadResponse,
   AgentStatus,
   AgentServerFrame,
@@ -399,6 +401,15 @@ export class BusConnection {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ from: this.requireId(), to }),
+    });
+  }
+
+  /** Mails Hub people `to` (ids) through the Hub's mail service (Can #36773): Markdown `text`, files already on the Hub. */
+  email(request: Omit<EmailRequest, "from">): Promise<EmailResponse> {
+    return this.request<EmailResponse>("/api/email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from: this.requireId(), ...request } satisfies EmailRequest),
     });
   }
 

@@ -32,14 +32,27 @@ export interface Mailbox {
 }
 
 export interface OutgoingMail {
+  /** One address, or several separated by commas. */
   to: string;
   subject: string;
   text: string;
+  /** The HTML alternative of `text` (agents' mail, Can #36773); `attachments` with a `cid` show in it. */
+  html?: string;
+  attachments?: Array<{ filename: string; content: Buffer; contentType: string; cid?: string }>;
+  /** The name shown with the bridge's address in From (agents' mail: "Hilde Agent Hub"). */
+  fromName?: string;
+  replyTo?: string;
+  /** The mail's own Message-ID, made by the bridge so an answer to it is known (Can #36779). */
+  messageId?: string;
   inReplyTo?: string;
   references?: string;
   headers: Record<string, string>;
 }
 
+/**
+ * Sends a mail; throws when it was not sent. An error carrying no answer of the server's (`responseCode`) from after
+ * the mail was handed over (nodemailer's `command` "DATA", or none) leaves it unknown whether it went (send.ts).
+ */
 export interface Mailer {
   send(mail: OutgoingMail): Promise<void>;
 }
@@ -100,11 +113,15 @@ export function gmailMailer(user: string, password: string): Mailer {
   return {
     async send(mail) {
       await transport.sendMail({
-        from: user,
+        from: mail.fromName ? { name: mail.fromName, address: user } : user,
         to: mail.to,
         subject: mail.subject,
         text: mail.text,
         headers: mail.headers,
+        ...(mail.html ? { html: mail.html } : {}),
+        ...(mail.attachments ? { attachments: mail.attachments } : {}),
+        ...(mail.replyTo ? { replyTo: mail.replyTo } : {}),
+        ...(mail.messageId ? { messageId: mail.messageId } : {}),
         ...(mail.inReplyTo ? { inReplyTo: mail.inReplyTo } : {}),
         ...(mail.references ? { references: mail.references } : {}),
       });

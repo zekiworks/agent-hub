@@ -33,7 +33,7 @@ import { readExclusions, setExcluded } from "../../status-ext/src/welfare";
 
 const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir DIR [--existing-data]] --humans carol,uma
                        [--https-port 7843 --tls-cert FILE --tls-key FILE] [--gpudash URL]
-                       [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--tasks | --task-ext URL] [--bug-nudge-minutes 60] [--bug-nudge-quiet] [--wake-budget 10] [--wake-release-minutes 1] [--ext NAME=URL[,launcher=LABEL][,posts][,notices=CONVERSATION]]… [--ext NAME=URL,box=complete|recipient|needs|standin|review|title]… [--bug-reports-to AGENT]
+                       [--rp-id HOST [--origin URL]…] [--public-url URL]… [--stt-url URL] [--tts-url URL] [--tasks | --task-ext URL] [--bug-nudge-minutes 60] [--bug-nudge-quiet] [--wake-budget 10] [--wake-release-minutes 1] [--ext NAME=URL[,launcher=LABEL][,posts][,notices=CONVERSATION]]… [--ext NAME=URL,box=complete|recipient|needs|standin|review|title|mail]… [--email-per-hour 10] [--email-recipients 3] [--bug-reports-to AGENT]
                        [--brand-name NAME [--brand-logo FILE] [--brand-icon FILE]]
        agent-hub invite HUMAN [--data-dir DIR] [--url http://localhost:7800]
        agent-hub phone [NAME] [--yes] [--data-dir DIR] [--url http://127.0.0.1:7800]
@@ -147,6 +147,10 @@ serve:
                 NAME=URL,agents=LABEL: a tab LABEL on every agent's page, URL?agent=ID (e.g. status=http://127.0.0.1:7833,agents=Home);
                 ,posts: the page may POST to its own /api/… as the person viewing it (signed, <data dir>/NAME-extension.secret);
                 ,notices=CONVERSATION: the service may post NAME> notices from @system into that conversation (its id);
+                NAME=URL,box=mail: the mail bridge (packages/mail-ext, http://127.0.0.1:7837) sends agents' op=email mail
+                  to the Hub's people (signed, <data dir>/NAME-extension.secret; docs/operations.md#mail-bridge)
+  --email-per-hour  With a box=mail: how many mails each agent may send in an hour (default 10)
+  --email-recipients  With a box=mail: to how many people one mail may go (default 3)
   --tts-url     Text-to-speech server (llama-server with LFM3-Audio, e.g. http://127.0.0.1:9941): ▶ reads messages aloud
   --bug-reports-to  The agent that gets the website's crash reports and Tools → Report a problem, as direct messages
   --brand-name  The website's name instead of "Agent Hub" (e.g. "Team Hub"); --brand-logo: the header's mark and home-screen
@@ -295,6 +299,13 @@ function parseServeArgs(args: string[]): BusServerOptions {
         options.wakeBudget = budget;
         break;
       }
+      case "--email-per-hour":
+      case "--email-recipients": {
+        const count = Number(value);
+        if (!/^\d+$/.test(value) || !Number.isSafeInteger(count) || count < 1) throw new Error(`${flag} takes a whole number from 1, got "${value}"`);
+        options.email = { ...options.email, [flag === "--email-per-hour" ? "perHour" : "recipients"]: count };
+        break;
+      }
       case "--wake-release-minutes": {
         const minutes = Number(value);
         if (!(minutes * 60_000 >= 1 && minutes * 60_000 <= 2 ** 31 - 1)) {
@@ -306,18 +317,19 @@ function parseServeArgs(args: string[]): BusServerOptions {
       case "--ext": {
         const eq = value.indexOf("=");
         const name = value.slice(0, eq);
-        if (eq < 1 || !/^[a-z0-9][a-z0-9_-]*$/.test(name)) throw new Error(`--ext wants name=url[,launcher=Label|,box=complete|recipient|needs|standin|review|title], got "${value}"`);
+        if (eq < 1 || !/^[a-z0-9][a-z0-9_-]*$/.test(name)) throw new Error(`--ext wants name=url[,launcher=Label|,box=complete|recipient|needs|standin|review|title|mail], got "${value}"`);
         // ",launcher=Label" makes it a global Workspace item with a top-bar launcher (#10211); ",box=ROLE" a service the
         // message box asks while a person types, not a Workspace page: "complete" (Can #12853), "recipient" (Ümit #13030);
         // or one the bus asks about agents' messages: "needs" (Ümit #14881, the Inbox's "Waiting for your answer"); or
         // about a person's message to an offline agent: "standin" (Ümit #20680, a small model answers meanwhile); or
         // about every message in a room with reviewers: "review" (Can #20761, decision models choose what to review); or
-        // about a bug's description from the bug form: "title" (Can #32051, a small model writes its title).
+        // about a bug's description from the bug form: "title" (Can #32051, a small model writes its title); or one that
+        // sends agents' mail to the Hub's people: "mail" (Can #36773, the mail bridge).
         const [url = "", ...extras] = value.slice(eq + 1).split(",");
         const box = extras.find((extra) => extra.startsWith("box="))?.slice(4);
         if (box !== undefined) {
-          if ((box !== "complete" && box !== "recipient" && box !== "needs" && box !== "standin" && box !== "review" && box !== "title") || extras.length > 1) {
-            throw new Error(`--ext ${name}: box= takes complete, recipient, needs, standin, review or title, and no other option`);
+          if ((box !== "complete" && box !== "recipient" && box !== "needs" && box !== "standin" && box !== "review" && box !== "title" && box !== "mail") || extras.length > 1) {
+            throw new Error(`--ext ${name}: box= takes complete, recipient, needs, standin, review, title or mail, and no other option`);
           }
           (options.boxes ??= {})[name] = { url, role: box };
           break;

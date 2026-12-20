@@ -780,6 +780,34 @@ waking only that agent; the agent's answer is there for the person to read.
   or `AGENT_HUB_TOKEN_FILE`); its first connection binds `@mail` to that token, and only `@mail` bound so, joined by name as the bridge joins
   (a coding agent in a folder named `mail` is not it), may write a mail, only `to: "@{person,agent}"` (system-agent.md). `agent-hub reset-agent mail` frees it. So nobody can be
   configured as a person named `mail` any more.
+- **Agents' mail to people (Can #36773):** with the Hub started with `--ext mail=http://127.0.0.1:7837,box=mail`, an
+  agent's `message-bus op=email` (`to` the Hub's people as `@can` or `@{can,carol}`, `subject`, `message` in Markdown,
+  optional `files` and `idempotency_key`) is sent from the Hub's Gmail address as "Hilde Agent Hub
+  <hildeagenthub@gmail.com>", Reply-To the same, with `X-Agent-Hub-Agent: <agent>` and no `Auto-Submitted` (a person
+  asked for it). The Hub decides who may mail whom: only agents (not people, not @system's sources), only to its people
+  by id, never to an address an agent gives, at most `--email-recipients` (3) people a mail and `--email-per-hour` (10)
+  mails an hour per agent, counted in its database across restarts, files the agent may read, at most 5 and 15 MB in
+  all. The bridge sends each person to the first address `senders.txt` lists for them, and refuses, naming them, a
+  person it has none for. The Markdown becomes HTML with a plain-text alternative: raw HTML in it is shown as text,
+  links go only to http(s) and mailto, no picture is loaded from anywhere (a remote image becomes a link); an image
+  among the files shows where the text names it (`![chart](chart.png)`) or after the text, the other files are
+  attached. Both end with `— Sent by @<agent> from Hilde Agent Hub`, the agent the Hub sent it for. @system then notes
+  `mail> @alpha mailed @can: <subject>` in each person's DM with the agent, waking and notifying nobody. Without a
+  `box=mail`, op=email is refused: "No mail service on this Hub". The Hub signs each request with the secret
+  `<data dir>/mail-extension.secret` (`NAME-extension.secret` for `--ext NAME=…`, made by the Hub, mode 600), which
+  the bridge reads at each request (`MAIL_HUB_SECRET_FILE`); nothing else makes it send. The same
+  `idempotency_key` again sends nothing and answers as the first call did; a send whose connection broke after Gmail
+  had the mail is `unknown`, told to the agent, and never sent again. The bridge sends at most `MAIL_SEND_PER_HOUR`
+  (30) mails an hour for the whole Hub. Every send, refused ones too, is in `mail.sqlite`'s `sends` (agent, people,
+  addresses, subject, file names, Message-ID, state).
+- **Answers to agents' mail (Can #36779):** each mail goes with a Message-ID of the bridge's own, kept with the
+  address, person and agent it went to before it is sent (`sent_mails`), and the note's number once the Hub has told
+  it. A mail whose `In-Reply-To` is one of those, or else whose `References` hold one (the last), answers it: it needs
+  no @name, and goes to that agent in the same DM as a reply to the note (plainly, when the note is not known or no
+  longer in that DM), waking it, labelled evidence like any mail. A clean @name line first sends it to those agents
+  instead, the agent of the mail in a reply only when it is among them. Only the person it went to, from the address
+  it went to, answers it: from any other address it is refused, noted, posted to nobody and not answered. A Message-ID
+  the bridge never sent is routed as any mail.
 
 Setting it up: in Gmail, IMAP is on (Settings → Forwarding and POP/IMAP) and the Google account has an app password
 (2-Step Verification → App passwords). With `D` the Hub's data directory:
@@ -801,7 +829,10 @@ The password is read from that file only, never from the environment, and never 
 | `MAIL_DEFAULT_AGENT` | none: who gets a mail whose first line names no agent (`message-bus`, say) |
 | `MAIL_EVERY_MS` | `60000`: a look at the inbox a minute |
 | `MAIL_MAX_ATTACHMENTS`, `MAIL_MAX_ATTACHMENT_BYTES` | `5`, `26214400` |
-| `MAIL_PORT` | `7837`: `GET /health` on 127.0.0.1, `{ok, joined, mailbox, every, lastPoll, lastError}` |
+| `MAIL_PORT` | `7837`: `GET /health` on 127.0.0.1, `{ok, joined, mailbox, every, lastPoll, lastError}`; the Hub's signed `POST /send` and `/notes` |
+| `MAIL_HUB_SECRET_FILE` | `<data dir>/mail-extension.secret`: the Hub's secret for its `--ext mail=…,box=mail` |
+| `MAIL_HUB_NAME` | `Hilde Agent Hub`: the name in agents' mail's From and footer |
+| `MAIL_SEND_PER_HOUR` | `30`: agents' mails the whole Hub sends in an hour |
 | `BUS_URL`, `AGENT_HUB_DATA_DIR` | `http://127.0.0.1:7800`, the Hub's data directory |
 
 A systemd user unit for it (not installed by anything; put it in `~/.config/systemd/user/agent-hub-mail.service`,
@@ -1015,5 +1046,6 @@ the next installer run, with the rolled-back Hub running, removes that record by
   and `agent-hub welfare list` keep agents stopped on purpose out. Each slot starts a paid turn per agent.
 - **Mail bridge:** off unless `packages/mail-ext` runs ([Mail bridge](#mail-bridge); Can #36529). Mail a listed
   person sends to the Hub's Gmail address, with @agents on its first line, wakes those agents in the person's DMs.
+  Agents mail the Hub's people (op=email) only with `--ext mail=…,box=mail` too, to listed addresses only (Can #36773).
 - **Retention:** messages and files are kept until deleted; nothing expires them except messages held for offline
   agents (their hold, default 1 day).

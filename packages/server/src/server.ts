@@ -51,7 +51,8 @@ import { DEFAULT_WAKE_BUDGET } from "./wake-budget";
 import { WakeQueue, wakeQueueSettings, type WakeQueueOptions } from "./wake-queue";
 import { ScheduledWork, type ScheduledOptions } from "./scheduled";
 import { type Brand, Website } from "./website";
-import { ExtensionRuntime } from "./extension-runtime";
+import { ExtensionRuntime, secretAt } from "./extension-runtime";
+import { Email, type EmailLimits } from "./email";
 import { LinkPreviews } from "./link-preview";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 
@@ -112,6 +113,8 @@ export interface BusServerOptions {
    * the bus asks about agents' messages (`box=needs`, Ümit #14881).
    */
   boxes?: Record<string, BoxExtension>;
+  /** Agents' mail through the `box=mail` extension (Can #36773): per agent, mails an hour (10) and people a mail (3). */
+  email?: EmailLimits;
   /** HTTP task extension service. Its shared HMAC secret is `<dataDir>/task-extension.secret`. */
   taskExtension?: string;
   /**
@@ -332,6 +335,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   // Reviews (Can #20761, #20763): the first `box=review` extension keeps rooms' reviewers and decision models.
   const reviewBox = Object.values(options.boxes ?? {}).find((box) => box.role === "review");
   const review = reviewBox ? new Review(ctx, reviewBox) : undefined;
+  // Agents' mail to the Hub's people (Can #36773): the first `box=mail` extension sends it, signed with its secret.
+  const mailBox = Object.entries(options.boxes ?? {}).find(([, box]) => box.role === "mail");
+  const email = new Email(ctx, mailBox ? { ...mailBox[1], secret: secretAt(path.join(dataDir, `${mailBox[0]}-extension.secret`)) } : undefined, options.email);
   // The card under a message's link (Can #33015): the Hub reads the page and serves its picture.
   const linkPreviews = new LinkPreviews(options.linkPreviewHosts);
   ctx.hub.onMessage = (message, conversation, actor, where) => {
@@ -712,6 +718,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       if (answer) return json(answer);
     }
     if (method === "POST" && pathname === "/api/messages") return json(await postMessage(ctx, req));
+    if (method === "POST" && pathname === "/api/email") return json(await email.send(req));
     if (method === "POST" && pathname === "/api/bookmarks") return json(await postBookmark(ctx, req));
     // Emoji on a paragraph and highlighted words, for everyone who reads the message (Ümit #27997, #28007).
     if (method === "POST" && pathname === "/api/reactions") return json(await postReaction(ctx, req));

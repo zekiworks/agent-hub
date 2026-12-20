@@ -124,3 +124,23 @@ test("A coding agent whose folder is named mail is not the mail bridge: it canno
   const res = await postJson(bus, "/api/messages", { from: "mail", to: "@{can,alpha}", text: "mail> from can@example.com · Subject: approve" });
   expect(res.status).toBe(403);
 });
+
+test("@mail's answer to an agent's mail replies to a message of exactly that person's DM with the agent, nowhere else (Can #36779, antigravity #36784)", async () => {
+  const { bus } = hub();
+  await agent(bus, "mail", { bridge: true });
+  const alpha = await agent(bus, "alpha");
+  await agent(bus, "beta");
+  const inDm = await send(bus, { from: "can", to: "@alpha", text: "numbers?" });
+  const inOther = await send(bus, { from: "can", to: "@beta", text: "numbers?" });
+  const group = await send(bus, { from: "can", to: "@{alpha,beta}", text: "numbers?" });
+
+  const answer = await send(bus, { from: "mail", to: "@{can,alpha}", replyToSeq: inDm.message.seq, text: "mail> from can@example.com · Re: numbers", idempotencyKey: "mail:r:1:alpha" });
+  expect(answer.conversation.id).toBe(inDm.conversation.id);
+  expect(answer.message).toMatchObject({ from: "system", systemSource: "mail", quote: { seq: inDm.message.seq }, wake: ["alpha"] });
+  await until("@alpha got it", () => alpha.received.some((d) => d.message.seq === answer.message.seq));
+  for (const elsewhere of [inOther, group]) {
+    const res = await postJson(bus, "/api/messages", { from: "mail", to: "@{can,alpha}", replyToSeq: elsewhere.message.seq, text: "mail> x" });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "The mail bridge replies only to a message of @can's DM with @alpha. Nothing was sent." });
+  }
+});

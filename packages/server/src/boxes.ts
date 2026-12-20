@@ -11,6 +11,7 @@
 // - "standin" (Ümit #20680) neither: the bus asks it when a person's message wakes an offline agent (standin.ts).
 // - "title" (Can #32051, Ümit #33544): POST /api/titles {conversationId, for, text | thread}, from a title box's ↻:
 //   BoxTitleBody (a bug's description, a thread's messages) → {title}. The first `box=title` extension answers.
+// - "mail" (Can #36773) is not asked from here: agents' POST /api/email sends through it (email.ts).
 import {
   ALL_CONVERSATION_ID,
   BOX_REPORT_OUTCOMES,
@@ -50,7 +51,7 @@ const MAX_CHECKLIST_ITEMS = 40;
  * An answer that comes later than this is no use: the person has typed on. A recipient takes longer (a model on the
  * hub's processor reads the room), and is still useful while the person finishes the sentence.
  */
-const TIMEOUT_MS: Record<Exclude<BoxRole, "needs" | "standin" | "review" | "title">, number> = { complete: 3000, recipient: 8000 };
+const TIMEOUT_MS: Record<Exclude<BoxRole, "needs" | "standin" | "review" | "title" | "mail">, number> = { complete: 3000, recipient: 8000 };
 
 /** Each person's request in flight, per extension: a new one cancels it (they typed on). */
 const inFlight = new Map<string, AbortController>();
@@ -70,7 +71,7 @@ export async function postBox(
   person: string | undefined
 ): Promise<BoxResponse | BoxRecipientResponse> {
   const box = boxes[name];
-  if (!box || box.role === "needs" || box.role === "standin" || box.role === "review" || box.role === "title") throw new HttpError(404, `No box extension "${name}" on this bus`);
+  if (!box || box.role === "needs" || box.role === "standin" || box.role === "review" || box.role === "title" || box.role === "mail") throw new HttpError(404, `No box extension "${name}" on this bus`);
   if (!person) throw new HttpError(403, "Only a signed-in person's message box asks a box extension");
   const body = await readJsonObject(req);
   if (typeof body.conversationId !== "string" || typeof body.text !== "string") {

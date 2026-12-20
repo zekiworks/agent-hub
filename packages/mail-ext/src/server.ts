@@ -9,6 +9,11 @@
 // mail whose first line names no agent goes to MAIL_DEFAULT_AGENT when set (Can #36737), else its sender is told why
 // not. On the bus it is the hidden socket @mail, with this machine's agent token; its messages show as @system's
 // `mail> …`. What it did is in <data dir>/mail/mail.sqlite. GET /health on 127.0.0.1 only.
+//
+// It also sends the mail agents write to the Hub's people (Can #36773; send.ts): the Hub's `POST /send` and `/notes`,
+// signed with the secret in MAIL_HUB_SECRET_FILE (default <data dir>/mail-extension.secret, which the Hub makes for
+// `--ext mail=http://127.0.0.1:7837,box=mail`), from "MAIL_HUB_NAME <MAIL_USER>" (default Hilde Agent Hub), at most
+// MAIL_SEND_PER_HOUR (default 30) mails an hour from the whole Hub.
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -18,6 +23,7 @@ import { hubEnv, hubHome } from "../../protocol/src/home";
 import { MAIL_SYSTEM_SOURCE } from "../../protocol/src/system";
 import { MailBridge } from "./bridge";
 import { gmailMailbox, gmailMailer, readPassword } from "./mailbox";
+import { MailSender } from "./send";
 
 const DATA = hubEnv("DATA_DIR") ?? hubHome();
 const DIR = path.join(DATA, "mail");
@@ -41,17 +47,29 @@ if (!existsSync(path.join(DIR, "METADATA"))) {
   const note = `message-bus (mail bridge, packages/mail-ext), ${new Date().toISOString().slice(0, 10)}: the mails it looked at and what it posted (Can #36529). Delete with the bridge.\n`;
   writeFileSync(path.join(DIR, "METADATA"), note, { mode: 0o600 });
 }
+const db = new Database(path.join(DIR, "mail.sqlite"), { create: true, strict: true });
+const mailer = gmailMailer(USER, password);
+const sendersFile = process.env.MAIL_SENDERS_FILE ?? path.join(DIR, "senders.txt");
 const bridge = new MailBridge({
-  db: new Database(path.join(DIR, "mail.sqlite"), { create: true, strict: true }),
+  db,
   mailbox: gmailMailbox(USER, password),
-  mailer: gmailMailer(USER, password),
+  mailer,
   busUrl: BUS,
   token: TOKEN,
   address: USER,
-  sendersFile: process.env.MAIL_SENDERS_FILE ?? path.join(DIR, "senders.txt"),
+  sendersFile,
   ...(process.env.MAIL_DEFAULT_AGENT ? { defaultAgent: process.env.MAIL_DEFAULT_AGENT.replace(/^@/, "").toLowerCase() } : {}),
   maxAttachments: Number(process.env.MAIL_MAX_ATTACHMENTS ?? 5),
   maxAttachmentBytes: Number(process.env.MAIL_MAX_ATTACHMENT_BYTES ?? 25 * 1024 * 1024),
+});
+const sender = new MailSender({
+  db,
+  mailer,
+  address: USER,
+  hubName: process.env.MAIL_HUB_NAME ?? "Hilde Agent Hub",
+  sendersFile,
+  secretFile: process.env.MAIL_HUB_SECRET_FILE ?? path.join(DATA, "mail-extension.secret"),
+  perHour: Number(process.env.MAIL_SEND_PER_HOUR ?? 30),
 });
 
 /** Whether @mail has joined the bus once: that binds the id to this token, and the Hub takes its posts from then on. */
@@ -94,11 +112,11 @@ async function tick(): Promise<void> {
 Bun.serve({
   hostname: "127.0.0.1",
   port: PORT,
-  fetch(req) {
+  async fetch(req) {
     if (new URL(req.url).pathname === "/health") {
       return Response.json({ ok: joined && lastError === null, joined, mailbox: USER, every: EVERY_MS, lastPoll, lastError });
     }
-    return new Response("Not found", { status: 404 });
+    return (await sender.handle(req)) ?? new Response("Not found", { status: 404 });
   },
 });
 

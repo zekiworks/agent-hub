@@ -1,6 +1,6 @@
 // The `message-bus` tool, harness-neutral: its parameters, its description, the ops (reply, write, send, set, inbox,
-// show, history, search) and the texts the model sees for deliveries and read results. Harness bindings (the omp
-// extension, the Antigravity and Claude Code plugins) only turn the parameter list into their schema format and pass calls here.
+// show, history, search, email, …) and the texts the model sees for deliveries and read results. Harness bindings (the
+// omp extension, the Antigravity and Claude Code plugins) only turn the parameter list into their schema format and pass calls here.
 // Hermes (Python) keeps its own copy of these texts; keep them in step.
 import { realpathSync } from "node:fs";
 import * as os from "node:os";
@@ -52,13 +52,16 @@ export interface MessageBusToolParams {
     | "title"
     | "handoff"
     | "publish"
-    | "comment";
+    | "comment"
+    | "email";
   message_id?: number;
   to?: string;
   message?: string;
   files?: string[];
   value?: string;
   query?: string;
+  subject?: string;
+  idempotency_key?: string;
   sender?: string;
   since?: number;
   limit?: number;
@@ -126,16 +129,18 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
     enum: [
       "reply", "write", "send", "inbox", "show", "history", "search",
       "projects", "invite", "leave", "notify", "project", "room", "parent", "owner",
-      "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "eta", "related", "review", "checklist", "title", "handoff", "publish", "comment",
+      "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "eta", "related", "review", "checklist", "title", "handoff", "publish", "comment", "email",
       "resources", "servers", "reserve", "release", "extend", "mode", "subscribe", "unsubscribe",
     ],
     description:
-      "reply/write/send a message, read (inbox, show, history, search), conversations (projects, invite, leave, notify, project, parent, owner), the conversation's checklist (checklist), a verdict on a bug's commit (review), title a thread (title), pass a message that woke you on to other agents (handoff), publish a shared file under a name and comment on one (publish, comment), or shared GPUs (resources, servers, reserve, release, extend, mode, subscribe, unsubscribe)",
+      "reply/write/send a message, read (inbox, show, history, search), conversations (projects, invite, leave, notify, project, parent, owner), the conversation's checklist (checklist), a verdict on a bug's commit (review), title a thread (title), pass a message that woke you on to other agents (handoff), publish a shared file under a name and comment on one (publish, comment), mail the Hub's people (email), or shared GPUs (resources, servers, reserve, release, extend, mode, subscribe, unsubscribe)",
   },
   { name: "message_id", type: "number", description: "a message's #number (reply, show, history, title, handoff; publish: the message that shared the file; comment: with `name` any message of the conversation, without it the message that shared the file)" },
-  { name: "to", type: "string", description: '"@all", "@id" (a DM), "@{id1,id2}" (a group DM; "@{@@project,id1,id2}" for the one under that project) or "@@name" (a project) (write/send, history, invite, leave, notify, project)' },
-  { name: "message", type: "string", description: "message text (reply/write; optional caption for send); the comment (comment)" },
-  { name: "files", type: "string[]", description: "file paths, relative to the project folder or absolute (optional for reply and write)" },
+  { name: "to", type: "string", description: '"@all", "@id" (a DM), "@{id1,id2}" (a group DM; "@{@@project,id1,id2}" for the one under that project) or "@@name" (a project) (write/send, history, invite, leave, notify, project); email: the Hub people to mail, "@can" or "@{can,umit}"' },
+  { name: "message", type: "string", description: "message text (reply/write; optional caption for send); the comment (comment); email: the mail's text, Markdown" },
+  { name: "files", type: "string[]", description: "file paths, relative to the project folder or absolute (optional for reply, write and email)" },
+  { name: "subject", type: "string", description: "email: the mail's subject, one line" },
+  { name: "idempotency_key", type: "string", description: "email: any text of yours naming this mail; called again with the same key, nothing is sent again and you get the first call's answer" },
   { name: "value", type: "string", description: "the thread's title (title); publish: which file of the message (its name), when it shared several" },
   { name: "sub", type: "boolean", description: "title: true makes `message_id`, a message inside a thread, the start of a sub-thread named `value`" },
   { name: "query", type: "string", description: "text to find, case-insensitive (search)" },
@@ -322,6 +327,12 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "publisher (`published> …`). Any shared file (the website's Files): op=comment with `message_id` (the message that " +
     "shared it; `value` = the file's name when it shared several) and `message`, no `name`; @system tells the agent " +
     "that shared it (`file> …`). " +
+    "Mail (only where a person asked for it, when the Hub has a mail service): op=email with `to` (the Hub's people by " +
+    "@id, never mail addresses), `subject`, `message` (Markdown; raw HTML is shown as text) and optional `files` (an " +
+    "image shows where the text names it, `![chart](chart.png)`, else at the end; other files are attached) and " +
+    "`idempotency_key` mails them from the Hub's address, signed \"Sent by @<you>\" at the end; @system notes it in each " +
+    "person's DM with you, waking nobody. Their answer by mail comes to you in that DM. Each agent sends a few mails an " +
+    "hour at most. " +
     "Conversations: op=projects lists the top level you can see: root projects (yours, open, discoverable) and your group DMs under no project, each with how many sub-groups it has; with `parent` (\"@@name\") it lists that project's sub-groups. " +
     "op=invite (`to` or `message_id` for the conversation, `ids`) adds others to a group DM or project; they get its " +
     "last 5 messages. op=leave leaves one. op=notify (`level`: none) mutes a conversation for you: no message there " +
@@ -1018,6 +1029,30 @@ export class BusTool {
         }
         await conn.commentFile(latest.id, params.message);
         return result(`Commented on "${named.name}" v${latest.version}${latest.publishedBy === conn.id ? "" : `; @system told @${latest.publishedBy}`}.`);
+      }
+      case "email": {
+        if (!params.to || !params.subject?.trim() || !params.message?.trim()) {
+          throw new Error('email needs `to` (the Hub\'s people, "@can" or "@{can,umit}"), `subject` and `message` (Markdown).');
+        }
+        // People by @id, as write takes them ("@can", "@{can,umit}"); the Hub refuses anything not one of its people.
+        const to = params.to.split(/[\s,{}]+/).map((id) => id.replace(/^@/, "")).filter(Boolean);
+        const refs = await upload(params.files ?? []);
+        const res = await conn.email({
+          to,
+          subject: params.subject,
+          text: params.message,
+          ...(refs.length > 0 ? { fileIds: refs.map((f) => f.id) } : {}),
+          ...(params.idempotency_key ? { idempotencyKey: params.idempotency_key } : {}),
+        });
+        const people = res.to.map((id) => `@${id}`).join(", ");
+        const files = refs.length > 0 ? `, ${refs.length} file${refs.length === 1 ? "" : "s"}: ${refs.map((f) => f.name).join(", ")}` : "";
+        const notes = res.notes.length > 0 ? `; @system noted it in your DM with each (${res.notes.map((seq) => `#${seq}`).join(", ")})` : "";
+        const again = res.repeated ? " (that idempotency_key was used before: this is the first call's answer, nothing was sent now)" : "";
+        return result(
+          res.state === "sent"
+            ? `Mailed ${people}: "${params.subject.trim()}"${files}${notes}${again}.`
+            : `The mail to ${people} may or may not have gone: the mail service lost Gmail's connection while sending. It is not sent again; ask them whether it came${notes}${again}.`
+        );
       }
       case "projects": {
         // Top level by default (root projects and group DMs under no project); with `parent`, what is under that project.

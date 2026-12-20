@@ -158,6 +158,19 @@ export function routing(body: string, fallback?: string): Routing {
 }
 
 /**
+ * Whom an answer to `agent`'s mail is for (Can #36779, antigravity #36784): with a clean routing line first, the agents
+ * it names, as any mail's; else `agent`, with all the sender's own lines, whatever their first line says ("Thanks,
+ * @codex can look too" names nobody). What it quotes of the agent's mail is its forwarded part, as any quote.
+ */
+export function replyRouting(body: string, agent: string): Routing {
+  const lines = body.replace(/\r\n?/g, "\n").split("\n");
+  const start = forwardStart(lines);
+  const first = lines.slice(0, start).find((line) => line.trim() !== "");
+  if (first !== undefined && ROUTING_LINE.test(first.trim())) return routing(body);
+  return { ok: true, targets: [agent], own: lines.slice(0, start).join("\n").trim(), forwarded: lines.slice(start).join("\n").trim() };
+}
+
+/**
  * Why the bridge must not answer this mail by mail, else undefined (Can #36529): an automatic or list mail
  * (Auto-Submitted other than "no", Precedence bulk/list/junk, List-Id), a bounce (an empty or missing Return-Path),
  * or the bridge's own mail. Answering those is how two robots mail each other forever.

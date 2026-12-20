@@ -3,10 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Mail bridge (Can #36529): mail a person forwards to the Hub's mailbox, with @agents on its first line, reaches those agents in the person's DMs with them, from @system.",
+  "description": "Mail bridge (Can #36529): mail a person forwards to the Hub's mailbox, with @agents on its first line, reaches those agents in the person's DMs with them, from @system; agents' op=email mail goes out through it (Can #36773).",
   "dependencies": {
     "imapflow": "^2.15.1",
     "mailparser": "^3.15.6",
+    "marked": "^18.4.2",
     "nodemailer": "^10.6.8"
   },
   "devDependencies": {
