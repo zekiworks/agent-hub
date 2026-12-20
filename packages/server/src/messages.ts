@@ -28,6 +28,7 @@ import {
   type ThreadInfo,
   type MoveMessageResponse,
   type MoveThreadResponse,
+  type MoveThreadSummary,
   type OwnThreadResponse,
   type MisplacedCheckResponse,
   type ThreadsResponse,
@@ -36,6 +37,7 @@ import {
   THREAD_TITLE_CHARS,
   WAKES_SYSTEM_SOURCE,
 } from "@agent-bus/protocol";
+import { createHash } from "node:crypto";
 import type { BusContext } from "./context";
 import { addMembers, canRead, canSee, checkedProjectName, leave, mayRead, type Reader } from "./conversations";
 import { DEFAULT_HOLD_MS, GENERATED_TITLE_BY, type ParticipantRecord } from "./db";
@@ -1358,6 +1360,25 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
 }
 
 /**
+ * Thread `chain` (chainSeqs: a thread's messages, oldest first) as Move thread's window shows it and the mover confirms
+ * it (Codex #36905, #36947): how many messages, and a revision of exactly which, so any change to them shows.
+ */
+function threadSummary(chain: number[]): MoveThreadSummary {
+  return { messages: chain.length, revision: createHash("sha256").update(chain.join(",")).digest("base64url").slice(0, 16) };
+}
+
+/**
+ * GET /api/messages/:seq/move-thread (Codex #36947): thread `seq` as Move thread would take it now, for its window to
+ * show before Move thread is pressed, whether or not the page has its messages; the move then holds to it.
+ */
+export function moveThreadSummary(ctx: BusContext, seq: number, reader: Reader): MoveThreadSummary {
+  const root = ctx.db.getMessage(seq);
+  const conversation = root ? ctx.db.getConversation(root.conversationId) : null;
+  if (!root || !conversation || !mayRead(ctx, conversation, reader)) throw new HttpError(404, `Unknown message ${seq}`);
+  return threadSummary(ctx.db.chainSeqs(seq));
+}
+
+/**
  * POST /api/messages/:seq/move-thread {from, toConversationId} (Ümit #25686): a person in both rooms moves thread `seq`
  * (its first message, titled or answered) to another room, project or group: the first message and every reply in its
  * chain, its sub-threads included, with their numbers, times, text, files, quotes and receipts, and its title and its
@@ -1379,9 +1400,9 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
  * everything it carries is that person's to move too (not another person's message, @system's or an agent's task). A
  * person's thread, mine or another's, carries everything, as ever (Ümit #25686: the room's members keep it in order).
  *
- * With `expectedConversationId` and `expectedLastSeq` (Codex #36905), what the mover confirmed: where the thread was
- * and its newest message then. Moved since, or a message written in it since, nothing moves (409); the 409 for a
- * newer message carries the thread as it is now (`messages`, `lastSeq`), to be confirmed again.
+ * With `expectedConversationId` and `expectedRevision` (Codex #36905, #36947), what the mover confirmed: where the
+ * thread was and exactly which messages it carried then (moveThreadSummary). Moved since, or a message in it since (one
+ * written, or an older one moved in), nothing moves (409, with the thread as it is now, to be confirmed again).
  */
 export async function moveThread(ctx: BusContext, req: Request, seq: number): Promise<MoveThreadResponse> {
   const { db, hub } = ctx;
@@ -1417,21 +1438,14 @@ export async function moveThread(ctx: BusContext, req: Request, seq: number): Pr
   }
   const expectedSource = body.expectedConversationId ?? undefined;
   if (expectedSource !== undefined && typeof expectedSource !== "string") throw new HttpError(400, "expectedConversationId must be a conversation id");
-  const expectedLast = body.expectedLastSeq ?? undefined;
-  if (expectedLast !== undefined && (typeof expectedLast !== "number" || !Number.isSafeInteger(expectedLast))) {
-    throw new HttpError(400, "expectedLastSeq must be a message number");
-  }
+  const expectedRevision = body.expectedRevision ?? undefined;
+  if (expectedRevision !== undefined && typeof expectedRevision !== "string") throw new HttpError(400, "expectedRevision must be a thread revision");
   if (expectedSource !== undefined && expectedSource !== source.id) {
     throw new HttpError(409, `The thread #${seq} moved to another conversation since you looked. Nothing was moved.`);
   }
-  const lastSeq = Math.max(...chain);
-  if (expectedLast !== undefined && lastSeq > expectedLast) {
-    const since = chain.filter((n) => n > expectedLast).length;
-    throw new HttpError(
-      409,
-      `${since === 1 ? "A message was" : `${since} messages were`} written in the thread since you looked: it has ${chain.length} now. Nothing was moved.`,
-      { messages: chain.length, lastSeq }
-    );
+  const current = threadSummary(chain);
+  if (expectedRevision !== undefined && expectedRevision !== current.revision) {
+    throw new HttpError(409, `The thread changed since you looked: it has ${current.messages} message${current.messages === 1 ? "" : "s"} now. Nothing was moved.`, { ...current });
   }
   const target = db.getConversation(body.toConversationId.trim());
   if (!target) throw new HttpError(404, `Unknown conversation "${body.toConversationId}"`);

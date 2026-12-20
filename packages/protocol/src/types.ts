@@ -755,12 +755,22 @@ export interface MoveThreadRequest {
   toConversationId: string;
   intoThread?: number;
   /**
-   * What the mover confirmed (Codex #36905): the conversation the thread was in and its newest message number then.
-   * Moved since, or a message written in it since, nothing moves (409; for a newer message with `messages` and
-   * `lastSeq`, the thread as it is now). Without them, the thread goes as it is.
+   * What the mover confirmed (Codex #36905, #36947): the conversation the thread was in, and its `revision` as
+   * GET /api/messages/:seq/move-thread gave it (MoveThreadSummary). Moved since, or a message in it since (written, or
+   * moved in), nothing moves (409, with the MoveThreadSummary of the thread as it is now). Without them, the thread goes
+   * as it is.
    */
   expectedConversationId?: string;
-  expectedLastSeq?: number;
+  expectedRevision?: string;
+}
+
+/**
+ * GET /api/messages/:seq/move-thread (Codex #36947): thread `seq` as Move thread would take it now: how many messages,
+ * and a revision of exactly which (opaque; it changes with any of them).
+ */
+export interface MoveThreadSummary {
+  messages: number;
+  revision: string;
 }
 
 /** The thread's first message and the conversation it is in now, how many messages moved, and @system's note left behind. */

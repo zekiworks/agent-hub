@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { FileRef, MessagesResponse, MoveThreadResponse, PostMessageResponse, SharedFilesResponse, ThreadsResponse } from "@agent-bus/protocol";
+import type { FileRef, MessagesResponse, MoveThreadResponse, MoveThreadSummary, PostMessageResponse, SharedFilesResponse, ThreadsResponse } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { nestedThreads } from "../packages/server/ui/nestedthreads";
 import { BusDatabase } from "../packages/server/src/db";
@@ -575,26 +575,36 @@ test("a message's receipts waited on are not shown once it moved meanwhile into 
   }
 });
 
-test("with what the mover confirmed, a message written in the thread since, or the thread moved since, refuses the move (409) and says the thread as it is now; confirmed again, it moves (Codex #36905)", async () => {
+test("Move thread holds to the thread as counted (GET …/move-thread): a message written in it since, an older one moved into it since, or the thread moved since refuses the move (409) with the thread as it is now; confirmed again, it all moves (Codex #36905, #36947)", async () => {
   const { lab, small, root, replies } = await rooms();
-  const seen = replies[1]!.message.seq;
-  const late = await send({ from: "uma", replyToSeq: seen, text: "one more thing" });
-  const confirmed = (lastSeq: number, from = lab) =>
-    postJson(bus, `/api/messages/${root.message.seq}/move-thread`, { from: "carol", toConversationId: small, expectedConversationId: from, expectedLastSeq: lastSeq });
+  // Older than the thread's newest reply, outside it for now.
+  const older = (await send({ from: "carol", conversationId: lab, text: "and the cables?" })).message.seq;
+  const newest = await send({ from: "uma", replyToSeq: replies[1]!.message.seq, text: "one more thing" });
+  const count = () => getJson<MoveThreadSummary>(bus, `/api/messages/${root.message.seq}/move-thread`, "carol");
+  const confirmed = (revision: string, from = lab) =>
+    postJson(bus, `/api/messages/${root.message.seq}/move-thread`, { from: "carol", toConversationId: small, expectedConversationId: from, expectedRevision: revision });
 
-  const grown = await confirmed(seen);
-  expect([grown.status, await grown.json()]).toEqual([
-    409,
-    { error: "A message was written in the thread since you looked: it has 4 now. Nothing was moved.", messages: 4, lastSeq: late.message.seq },
-  ]);
-  const elsewhere = await confirmed(late.message.seq, small);
+  const seen = await count();
+  expect(seen.messages).toBe(4);
+  // Moved in below the newest reply: its newest number is the same, the messages are not.
+  expect((await postJson(bus, `/api/messages/${older}/move`, { from: "carol", intoThread: root.message.seq })).status).toBe(200);
+  const changed = await confirmed(seen.revision);
+  const now = await count();
+  expect(now.messages).toBe(5);
+  expect([changed.status, await changed.json()]).toEqual([409, { error: "The thread changed since you looked: it has 5 messages now. Nothing was moved.", ...now }]);
+
+  const late = await send({ from: "uma", replyToSeq: newest.message.seq, text: "and the stands" });
+  const grown = await confirmed(now.revision);
+  expect([grown.status, ((await grown.json()) as { messages: number }).messages]).toEqual([409, 6]);
+  const elsewhere = await confirmed((await count()).revision, small);
   expect([elsewhere.status, await elsewhere.text()]).toEqual([
     409,
     JSON.stringify({ error: `The thread #${root.message.seq} moved to another conversation since you looked. Nothing was moved.` }),
   ]);
-  expect((await getJson<MessagesResponse>(bus, `/api/conversations/${lab}/messages`, "carol")).messages.map((m) => m.seq)).toContain(late.message.seq);
+  const there = (await getJson<MessagesResponse>(bus, `/api/conversations/${lab}/messages`, "carol")).messages.map((m) => m.seq);
+  for (const seq of [root.message.seq, older, late.message.seq]) expect(there).toContain(seq);
 
-  const res = await confirmed(late.message.seq);
+  const res = await confirmed((await count()).revision);
   expect(res.status).toBe(200);
-  expect(((await res.json()) as MoveThreadResponse).moved).toBe(4);
+  expect(((await res.json()) as MoveThreadResponse).moved).toBe(6);
 });

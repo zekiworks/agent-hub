@@ -260,17 +260,19 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   notifies nobody, and the thread opens in its new room. Only for someone in both rooms, and not into a DM. An open
   sub-thread's ⋯ has the same entry: the sub-thread alone moves and arrives as a thread of its own (`moved> @umit moved
   the sub-thread …`; Ümit #27583) (`POST /api/messages/:seq/move-thread {from, toConversationId}`). Above **Move
-  thread** the window says what goes and where, as the page knows it when drawn: "Moves the whole thread, 3 messages
-  (#12 and 2 replies) to #small-models." (Codex #36876), and the Hub moves only that (Codex #36905; the page sends
-  `expectedConversationId` and `expectedLastSeq`, the thread's newest message it counted): a message written in the
-  thread since, and nothing moves (409, "A message was written in the thread since you looked: it has 4 now. Nothing
-  was moved."), the window says the thread as it is now and **Move thread** again moves it all; moved elsewhere
-  since, nothing moves either. A room I am no longer in by then is refused ("Not moved: You are not a member of that
-  room: …"), the thread staying where it was. Any member moves a person's thread, another's too, with everything in
-  it (Ümit #25686); a thread that holds a bug or other task moves with it. An agent's thread goes by Move's rule for
-  its messages (antigravity-benchmark #36903): not an agent's bug, approval or task, and not when it holds another
-  person's message, @system's notice or an agent's task (`The thread #N would take #M along, and #M is @uma's; …`); its
-  first message's ⋯ then has no Move thread…. Only a single message that is or carries a task stays in its room.
+  thread** the window says what goes and where, as the Hub counts it when the window opens ("Counting the thread's
+  messages…" until then, and no **Move thread**; `GET /api/messages/:seq/move-thread` gives `{messages, revision}`):
+  "Moves the whole thread, 3 messages (#12 and 2 replies) to #small-models." (Codex #36876, #36947). The Hub moves
+  only those messages (Codex #36905; the page sends `expectedConversationId` and `expectedRevision`): a message in the
+  thread since, written or an older one moved in, and nothing moves (409, "The thread changed since you looked: it
+  has 5 messages now. Nothing was moved."), the window says the thread as it is now and **Move thread** again moves
+  it all; moved elsewhere since, nothing moves either. A room I am no longer in by then is refused ("Not moved: You
+  are not a member of that room: …"), the thread staying where it was. Any member moves a person's thread, another's
+  too, with everything in it (Ümit #25686); a thread that holds a bug or other task moves with it. An agent's thread
+  goes by Move's rule for its messages (antigravity-benchmark #36903): not an agent's bug, approval or task, and not
+  when it holds another person's message, @system's notice or an agent's task (`The thread #N would take #M along, and
+  #M is @uma's; …`); its first message's ⋯ then has no Move thread…. Only a single message that is or carries a task
+  stays in its room.
 - **A sub-thread as a thread of its own:** when a sub-thread has grown too big for its thread, its ⋯ → **Make it a
   thread of its own** turns it into a thread of the same room, with its name, numbers and replies; its first message no
   longer quotes the thread's message it branched from, and @system notes it in the room (`moved> @umit made the

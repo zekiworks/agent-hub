@@ -73,6 +73,8 @@ async function moveThreadWindow(page: Page, root: number, size: number) {
   await button.click();
   const dialog = page.getByRole("dialog", { name: "Move thread" });
   await dialog.waitFor();
+  // Once the Hub counted it (Codex #36947).
+  await dialog.locator(".move-thread-summary", { hasText: "Moves the whole" }).waitFor({ timeout: 10_000 });
   return dialog;
 }
 
@@ -146,8 +148,10 @@ browserTest("my reply in a thread still moves alone with Move…, while its firs
   }
 }, 60_000);
 
-browserTest("a reply written after Move thread's window said the thread is refused, the window then says the thread as it is now, and Move thread again moves it all (Codex #36905)", async () => {
+browserTest("Move thread moves only the thread its window counted: a reply written since, or an older message moved into it since, is refused, the window saying the thread as it is now, and Move thread again moves it all (Codex #36905, #36947)", async () => {
   const { here, away, root } = await rooms("c");
+  // Mine, outside the thread for now.
+  const older = (await say("umit", { conversationId: here, text: "And the cables?" })).message.seq;
   const { page, context, errors } = await openSite(hub, { human: "umit", hash: `#/c/${here}/t/${root}` });
   try {
     await page.locator("#message-scroll").getByText("On the phone only").waitFor({ timeout: 10_000 });
@@ -155,21 +159,60 @@ browserTest("a reply written after Move thread's window said the thread is refus
     await pick(page, "away-c");
     const summary = dialog.locator(".move-thread-summary");
     expect(await summary.textContent()).toBe(`Moves the whole thread, 3 messages (#${root} and 2 replies) to #away-c.`);
-    // On the page behind the window, not in what it said.
+    const send = dialog.getByRole("button", { name: "Move thread", exact: true });
+    const error = dialog.locator(".composer-error");
+    const refused = async (size: number) => {
+      await send.click();
+      await error.filter({ hasText: `${size} messages now` }).waitFor({ timeout: 10_000 });
+      expect(await error.textContent()).toBe(
+        `Not moved: The thread changed since you looked: it has ${size} messages now. Nothing was moved. Press Move thread again to move it all.`
+      );
+      expect(await summary.textContent()).toBe(`Moves the whole thread, ${size} messages (#${root} and ${size - 1} replies) to #away-c.`);
+    };
+    // Written behind the window, not in what it said.
     const late = (await say("uma", { replyToSeq: root, text: "Late thought" })).message.seq;
     await page.locator("#message-scroll").getByText("Late thought").waitFor({ state: "attached", timeout: 10_000 });
-    const send = dialog.getByRole("button", { name: "Move thread", exact: true });
-    await send.click();
-    const error = dialog.locator(".composer-error");
-    await error.waitFor({ timeout: 10_000 });
-    expect(await error.textContent()).toBe(
-      "Not moved: A message was written in the thread since you looked: it has 4 now. Nothing was moved. Press Move thread again to move it all."
-    );
-    expect(await summary.textContent()).toBe(`Moves the whole thread, 4 messages (#${root} and 3 replies) to #away-c.`);
-    expect(await where(late)).toMatchObject({ conversationId: here });
+    await refused(4);
+    // Moved in below the newest reply: the thread's newest message is the same, its messages are not.
+    await post(hub, `/api/messages/${older}/move`, "umit", { from: "umit", intoThread: root });
+    expect(older).toBeLessThan(late);
+    await refused(5);
+    expect(await where(root)).toMatchObject({ conversationId: here });
     await send.click();
     await dialog.waitFor({ state: "detached", timeout: 10_000 });
-    for (const seq of [root, late]) expect(await where(seq)).toMatchObject({ conversationId: away });
+    for (const seq of [root, older, late]) expect(await where(seq)).toMatchObject({ conversationId: away });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("Move thread waits for the Hub's count of the thread: it says it is counting, and nothing moves until the count is there (Codex #36947)", async () => {
+  const { here, away, root } = await rooms("h");
+  const { page, context, errors } = await openSite(hub, { human: "umit", hash: `#/c/${here}/t/${root}` });
+  try {
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    await page.route(`**/api/messages/${root}/move-thread`, async (route) => {
+      if (route.request().method() === "GET") await held;
+      await route.continue().catch(() => undefined);
+    });
+    await page.locator("#message-scroll").getByText("On the phone only").waitFor({ timeout: 10_000 });
+    await (await actions(page, root)).getByRole("button", { name: `Move thread #${root} (3 messages)` }).click();
+    const dialog = page.getByRole("dialog", { name: "Move thread" });
+    await pick(page, "away-h");
+    const summary = dialog.locator(".move-thread-summary");
+    expect(await summary.textContent()).toBe("Counting the thread's messages…");
+    const send = dialog.getByRole("button", { name: "Move thread", exact: true });
+    expect(await send.isDisabled()).toBe(true);
+    // Enter in the room search moves once a room is picked: not before the count either.
+    await dialog.getByLabel("Move to").press("Enter");
+    expect(await where(root)).toMatchObject({ conversationId: here });
+    release();
+    await dialog.locator(".move-thread-summary", { hasText: "Moves the whole" }).waitFor({ timeout: 10_000 });
+    expect(await summary.textContent()).toBe(`Moves the whole thread, 3 messages (#${root} and 2 replies) to #away-h.`);
+    await send.click();
+    await dialog.waitFor({ state: "detached", timeout: 10_000 });
+    expect(await where(root)).toMatchObject({ conversationId: away });
     expect(errors).toEqual([]);
   } finally {
     await context.close();

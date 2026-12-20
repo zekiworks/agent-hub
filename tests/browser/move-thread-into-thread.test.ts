@@ -109,7 +109,8 @@ browserTest("Move thread… waits for Into: no move while a room's threads load,
       await route.continue().catch(() => undefined);
     });
     await page.route("**/move-thread", async (route) => {
-      moves++;
+      // The moves sent, not the window counting the thread (GET; Codex #36947).
+      if (route.request().method() === "POST") moves++;
       await route.continue();
     });
     await page.locator("#message-scroll").getByText("Looks good").waitFor({ timeout: 10_000 });
@@ -244,7 +245,8 @@ browserTest("Move thread… does not move into a thread its search hides, and a 
   try {
     let moves = 0;
     await page.route("**/move-thread", async (route) => {
-      moves++;
+      // The moves sent, not the window counting the thread (GET; Codex #36947).
+      if (route.request().method() === "POST") moves++;
       await route.continue();
     });
     await page.locator("#message-scroll").getByText("v3 loads fine").waitFor({ timeout: 10_000 });

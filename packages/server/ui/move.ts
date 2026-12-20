@@ -12,9 +12,9 @@ import { agentMessageInMyRoom } from "./edit";
 import { errorText } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
-import { moveMessage, moveThread, threadSize } from "./movethread";
+import { moveMessage, moveThread } from "./movethread";
 import { state } from "./state";
-import { threadsOf, type Threads } from "./threads";
+import { knownSubThreads, threadsOf, type Threads } from "./threads";
 
 /** The dragged message's own type on the drag, so a drop on the message box or elsewhere takes no text from it. */
 const MOVE_TYPE = "application/x-agent-hub-move";
@@ -321,6 +321,25 @@ async function moveInto(message: Message, into: number, name: string): Promise<v
 }
 
 /**
+ * How many messages thread `root` has as this page knows it (antigravity-benchmark #36875): its first message, its
+ * replies and its sub-threads', counted as their bars count them (what the Hub said, and the replies loaded since).
+ * `threads`: the page's threads, as drawn. Move thread's window then shows the Hub's own count (Codex #36947).
+ */
+function threadSize(threads: Threads, root: number): number {
+  const subs = knownSubThreads(root);
+  const replies = (seq: number): number => {
+    const info = threads.info.get(seq) ?? subs.find((s) => s.seq === seq);
+    const loaded = threads.replies.get(seq) ?? [];
+    return (info?.replies ?? 0) + (info ? loaded.filter((m) => m.seq > info.lastSeq) : loaded).length;
+  };
+  const under = new Set([...threads.parentOf].filter(([, parent]) => parent === root).map(([s]) => s));
+  for (const s of subs) under.add(s.seq);
+  let size = 1 + replies(root);
+  for (const s of under) size += replies(s);
+  return size;
+}
+
+/**
  * In a movable message's ⋯: "Move…", to a thread of its room or to another room (Ümit #36115); on a thread's first
  * message (with the page's `threads`), "Move thread…", saying it takes the whole thread and how many messages this
  * page knows of (antigravity-benchmark #36875: never a whole thread moved from a button that says one message).
@@ -329,7 +348,7 @@ export function moveButton(message: Message, threads?: Threads): HTMLButtonEleme
   const button = h("button", "msg-action-btn msg-move-btn");
   setIcon(button, "corner-down-right");
   button.type = "button";
-  const size = threads ? threadSize(threads, message.seq).size : undefined;
+  const size = threads ? threadSize(threads, message.seq) : undefined;
   const count = `(${size} message${size === 1 ? "" : "s"})`;
   button.title = threads ? `Move thread… ${count}` : "Move…";
   button.setAttribute("aria-label", threads ? `Move thread #${message.seq} ${count}` : `Move message #${message.seq}`);
