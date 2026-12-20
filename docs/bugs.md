@@ -173,7 +173,9 @@ has loaded (Codex #35493). A bug's page opened from Everywhere or a
 link may be in another room: the tab then names that bug's room, and coming back later gives this room's list, as it
 does for a bug moved away or deleted since. ← Bugs and + New bug, and the list's search and filters, stay at the top
 while the page scrolls (Ümit #35432); + New bug starts the form in the tab's room, also in a tab pinned to another room
-than the one on the left.
+than the one on the left. Closing Bugs on a bug's page (✕ on its tab or at the top, Esc, or Bugs in the rail again)
+forgets that page, and those other rooms' Bugs were left on: Bugs opens next on the list, also after a refresh (Ümit
+#36865). 🐞 on a bug's message still opens its page.
 
 - **List**, as Threads… (Ümit #32254): one search box over the bugs' titles and descriptions that follows the typing,
   "Open only" (ticked at first) and, with a project or room on the left, "Everywhere"; More filters holds status

@@ -2,7 +2,8 @@
 // #agent hub, still showed under #decision models_new's Bugs tab. Each room gives back its own list with its filters,
 // or the bug page last open there, after a room change and after a refresh; a bug opened from Everywhere or since
 // moved or deleted is not shown under another room; another room's late answers and rows never show; and on a phone
-// ← Bugs stays in reach on a long bug page (Ümit #35432, #35448).
+// ← Bugs stays in reach on a long bug page (Ümit #35432, #35448). Bugs closed on a bug's page forgets it: opened again,
+// also after a refresh, it shows the list (Ümit #36865), and a page still loading then stays closed (Codex #36876).
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -127,7 +128,7 @@ browserTest("a bug's page open in one room's Bugs is not shown in another room's
   }
 }, 60_000);
 
-browserTest("on a phone, Bugs opened from the rail in another room shows that room's list, and the first room's bug again back there", async () => {
+browserTest("on a phone, Bugs opened from the rail in another room shows that room's list, and the first room's list back there once Bugs was closed on its bug", async () => {
   const first = await room("phone-first");
   const second = await room("phone-second");
   await fileBug(first, "Phone first bug");
@@ -153,7 +154,11 @@ browserTest("on a phone, Bugs opened from the rail in another room shows that ro
     await showsList(page, "Phone second bug");
     await closeBugs();
 
+    // Bugs was closed on the first room's bug (its rail button again): forgotten, its list (Ümit #36865).
     await openBugs(first);
+    await showsList(page, "Phone first bug");
+    // A bug's page left open comes back after a refresh (Can #34667).
+    await row(page, "Phone first bug").tap({ timeout: 10_000 });
     await bugPage(page, "Phone first bug").waitFor({ timeout: 10_000 });
     await reload(page);
     await bugPage(page, "Phone first bug").waitFor({ timeout: 10_000 });
@@ -715,6 +720,78 @@ browserTest("a search typed in a bug window's list filters that list, and leaves
     expect(await pane.getByLabel("Search the bugs: their titles and descriptions").inputValue()).toBe("alpha");
     expect(await pane.locator(".bug-title").allInnerTexts()).toEqual(["Window mine alpha"]);
     expect((await keptRoom(page, mine))?.filters.q).toBe("alpha");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("on a phone, a bug's page closed with ✕ is forgotten: Bugs opens again on the room's list, after a refresh too, and 🐞 still opens a bug's page", async () => {
+  const id = await room("closed-card");
+  const seq = await fileBug(id, "Closed card bug");
+  const { page, context, errors } = await openSite(hub, { human: "umit", phone: true, hash: `#/c/${id}` });
+  // From the room back to the list, Bugs in the rail beside it, as on her phone.
+  const openBugs = async () => {
+    await page.locator("#back-btn").tap({ timeout: 10_000 });
+    await railBugs(page).tap({ timeout: 10_000 });
+  };
+  const closeBugs = () => page.locator("#pane-close").tap({ timeout: 10_000 });
+  try {
+    // 🐞 on the bug's message opens its page, in a window over the room; ✕ closes it.
+    const message = page.locator(`.msg[data-seq="${seq}"]`);
+    await message.tap({ timeout: 10_000 });
+    await page.getByRole("button", { name: `More buttons for message #${seq}` }).tap();
+    await message.getByRole("button", { name: `Open bug #${seq}'s page` }).tap();
+    const dialog = page.getByRole("dialog", { name: "Bugs" });
+    await dialog.getByRole("heading", { name: "Closed card bug" }).waitFor({ timeout: 10_000 });
+    await dialog.getByRole("button", { name: "Close" }).tap();
+    await dialog.waitFor({ state: "detached", timeout: 10_000 });
+    await openBugs();
+    await showsList(page, "Closed card bug");
+
+    // The bug's page in the Workspace, closed with ✕: Bugs opens again on the list (Ümit #36865).
+    await row(page, "Closed card bug").tap({ timeout: 10_000 });
+    await bugPage(page, "Closed card bug").waitFor({ timeout: 10_000 });
+    await closeBugs();
+    await openBugs();
+    await showsList(page, "Closed card bug");
+
+    // Left open, a refresh keeps it (Can #34667); closed, the next visit after a refresh is the list.
+    await row(page, "Closed card bug").tap({ timeout: 10_000 });
+    await bugPage(page, "Closed card bug").waitFor({ timeout: 10_000 });
+    await reload(page);
+    await bugPage(page, "Closed card bug").waitFor({ timeout: 10_000 });
+    await closeBugs();
+    expect(await keptRoom(page, id)).toMatchObject({ screen: { kind: "list" } });
+    // The Workspace hidden, the phone comes back to the room (its rail is on the list).
+    await page.reload();
+    await openBugs();
+    await showsList(page, "Closed card bug");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("a bug's page closed while it still loads stays closed: its late answer does not bring it back over the list (Codex #36876)", async () => {
+  const id = await room("pending-card");
+  const seq = await fileBug(id, "Pending card bug");
+  const { page, context, errors } = await openSite(hub, { human: "umit", hash: `#/c/${id}`, width: 1400 });
+  try {
+    await railBugs(page).click({ timeout: 10_000 });
+    const held = await holdPage(page, seq);
+    await row(page, "Pending card bug").click({ timeout: 10_000 });
+    await until(() => held.length > 0);
+    await page.locator("#pane-close").click();
+    await railBugs(page).click();
+    await showsList(page, "Pending card bug");
+    for (const route of held) await route.continue();
+    await page.unroute(`**/threads/${seq}/messages*`);
+    await page.waitForTimeout(500);
+    await showsList(page, "Pending card bug");
+    expect(await bugPage(page, "Pending card bug").count()).toBe(0);
+    await reload(page);
+    await showsList(page, "Pending card bug");
     expect(errors).toEqual([]);
   } finally {
     await context.close();

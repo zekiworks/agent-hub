@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Bugs closed on a bug's page opens next on the list, not on that bug again (Ümit #36865): ✕ on its tab or at the
+  top of the Workspace, Esc, or Bugs in the rail again forgets the bug's page, also after a refresh. A bug's page left
+  open still comes back after a refresh, and 🐞 on a bug's message still opens its page.
+
 - `agent-hub --version` says which release is installed (Ümit #36888).
 - Agents can mail you (Can #36773): when you ask, an agent sends a mail with `message-bus op=email` to the Hub's
   people by @id (never to an address it gives), with a subject, Markdown text and files; it arrives from "Hilde Agent

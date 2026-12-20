@@ -228,6 +228,22 @@ function remember(): void {
 }
 
 /**
+ * The Workspace's Bugs closed (Ümit #36865: bug #36854's page, closed with ✕, was still there when she opened Bugs
+ * again): every room's bug page is forgotten, so Bugs opens next on the room's list, after a refresh too; the filters
+ * stay. A page still loading then is no longer shown, so its late answer is dropped (loadPage; Codex #36876). A bug's
+ * page left open, not closed, still comes back after a refresh (Can #34667).
+ */
+function forgetPages(): void {
+  restoring = undefined;
+  if (screens.pane.kind === "bug") screens.pane = { kind: "list" };
+  for (const [room, kept] of rooms) if (kept.screen.kind === "bug") rooms.set(room, { ...kept, screen: { kind: "list" } });
+  if (here === undefined) saveState("bugs", { rooms: [...rooms] });
+  else remember();
+  shownBugs();
+  refreshPane("bugs");
+}
+
+/**
  * The bug whose page entering a room gave back (a refresh, or coming back to it), until it has loaded: gone, no longer
  * readable, or not in that room (moved since, or opened there from Everywhere or a link), the room's list shows instead.
  */
@@ -1736,6 +1752,7 @@ registerExtension({
     }
     else drawList(body, view, place);
   },
+  closed: forgetPages,
   // While a bug's page shows, the tab names the bug's own room (Ümit #35420, #35423): opened from Everywhere or from a
   // link to another bug, it may be in another room than the one on the left.
   label: (view) => {

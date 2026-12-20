@@ -36,6 +36,11 @@ export interface PaneExtension {
   /** It became visible (true) or stopped being visible (false): e.g. Live streams only while seen. */
   shown?(visible: boolean): void;
   /**
+   * Its tab was closed: its ✕, its rail button pressed again, or the Workspace hidden while it showed (✕ at the top,
+   * Esc, Hide Workspace). Not a refresh, nor another tab shown. Bugs forgets the bug page it was on (Ümit #36865).
+   */
+  closed?(): void;
+  /**
    * What a tab of it is about, when that is not simply the conversation: Live is about one agent, the same in its DM,
    * a group with it, or a draft to it. Two tabs about the same subject are the same tab (Can #13093, #13103).
    */
@@ -397,6 +402,7 @@ export function toggleGlobal(id: string): void {
     if (!active) open = false;
     save();
     renderPane();
+    extensionOf(leaving)?.closed?.();
   } else openPane(id);
 }
 
@@ -407,9 +413,11 @@ export function tabShown(id: string): boolean {
 
 /** Hides the Workspace; its pinned tabs stay for the next time. */
 export function closePane(): void {
+  const closing = open && active ? extensionOf(active) : undefined;
   open = false;
   save();
   renderPane();
+  closing?.closed?.();
 }
 
 function closeTab(tab: Tab): void {
@@ -422,6 +430,7 @@ function closeTab(tab: Tab): void {
   if (!active) open = false;
   save();
   renderPane();
+  extensionOf(tab)?.closed?.();
 }
 
 /** What a tab shows, for telling two tabs of the same thing apart: its extension's subject, else its conversation. */
