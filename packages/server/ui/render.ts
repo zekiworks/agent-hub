@@ -595,8 +595,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   const copy = quoted && !deleted ? copyButton(message) : undefined;
   // ↪ shows it to someone else (Can #12470).
   const forward = state.me && !deleted ? forwardButton(message) : undefined;
-  // Into another thread of the room (Ümit #24785), or to another room (Ümit #36115): my own messages that are no
-  // thread's start.
+  // Into another thread of the room (Ümit #24785), or to another room (Ümit #36115): my own messages, and agents' in a
+  // conversation I am in (Can #36411), that are no thread's start.
   const canMove = movable(message, threads);
   const move = canMove ? moveButton(message) : undefined;
   // ☆ saves it in my own bookmarks, ★ drops it (Can #11065); a deleted one keeps its ★ so it can still be dropped here.
@@ -605,8 +605,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   const ownTask = state.me && (!deleted || state.ownTasks.some((t) => t.seq === message.seq)) ? ownTaskButton(message.seq) : undefined;
   // 📌 for members: pins the message in its conversation, or unpins it (#10757).
   const pin = !deleted && state.conversations.get(message.conversationId)?.members.includes(state.me) ? pinButton(message) : undefined;
-  // ✎ 🗑 on my own messages (Ümit #10890), in the row beside Reply, not at the end of ⋯: the column grew until its last
-  // buttons were off screen (Ümit #36114, #36244: "all, desktop phone both").
+  // ✎ 🗑 on my own messages (Ümit #10890), 🗑 alone on an agent's (Can #36411), in the row beside Reply, not at the end
+  // of ⋯: the column grew until its last buttons were off screen (Ümit #36114, #36244: "all, desktop phone both").
   const changes = changeButtons(message);
   const replyBtn = h("button", "msg-action-btn msg-reply-btn");
   setIcon(replyBtn, "reply");
@@ -757,8 +757,9 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   if (misplaced) li.append(misplaced);
   if (deleted) {
     li.classList.add("msg-deleted");
-    const gone = h("div", "msg-text msg-deleted-text", "Message deleted");
-    if (message.deletedAt) gone.title = `Deleted by ${message.from} ${fullFormat.format(message.deletedAt)}`;
+    // An agent's message a person deleted says by whom (Can #36411); the writer's own deletion is just "Message deleted".
+    const gone = h("div", "msg-text msg-deleted-text", message.deletedBy ? `Message deleted by @${message.deletedBy}` : "Message deleted");
+    if (message.deletedAt) gone.title = `Deleted by ${message.deletedBy ?? message.from} ${fullFormat.format(message.deletedAt)}`;
     li.append(gone);
   } else {
     const box = editBox(message);
@@ -1132,8 +1133,9 @@ function renderQuote(quote: Quote): HTMLButtonElement {
   el.type = "button";
   el.title = `Reply to #${quote.seq} — click to show it`;
   const files = quote.files > 0 ? ` · ${quote.files} file${quote.files === 1 ? "" : "s"}` : "";
-  // No text and no files: the quoted message was deleted (Ümit #10890); every other message has one or the other.
-  const quoted = quote.text || (quote.files > 0 ? "(no text)" : "(message deleted)");
+  // No text and no files: the quoted message was deleted (Ümit #10890), by whom when not its writer (Can #36411); every
+  // other message has one or the other.
+  const quoted = quote.text || (quote.files > 0 ? "(no text)" : quote.deletedBy ? `(message deleted by @${quote.deletedBy})` : "(message deleted)");
   el.append(h("span", "msg-quote-from", quote.from), h("span", "msg-quote-text", `${quoted}${files}`));
   el.addEventListener("click", () => {
     const target = shownMessage(quote.seq);

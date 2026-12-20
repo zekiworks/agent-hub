@@ -790,8 +790,9 @@ export class Hub {
   }
 
   /**
-   * A message was edited or deleted by its writer (Ümit #10890): viewers show it as it is now. Agents that already
-   * received it keep their copy (a delivery cannot be taken back); held ones get the new text, deleted ones nothing.
+   * A message was edited or deleted by its writer (Ümit #10890), or an agent's deleted by a person (Can #36411): viewers
+   * show it as it is now. Agents that already received it keep their copy (a delivery cannot be taken back); held ones
+   * get the new text, deleted ones nothing.
    */
   messageChanged(message: Message, conversation: Conversation): void {
     const frame = JSON.stringify({ type: "changed", message, conversation } satisfies ViewerServerFrame);

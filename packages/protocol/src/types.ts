@@ -570,10 +570,15 @@ export interface Message {
   /** Words of it people highlighted (Ümit #27997, #28007), in the order marked; everyone who reads it sees them. */
   highlights?: Highlight[];
   /**
-   * Its writer deleted it (Ümit #10890): text and files are gone, the row stays so replies and #numbers still point
+   * It was deleted (Ümit #10890): text and files are gone, the row stays so replies and #numbers still point
    * somewhere. Agents that already received it keep their copy; it is no longer handed to those that had not.
    */
   deletedAt?: number;
+  /**
+   * Who deleted it when not its writer (Can #36411): a person in its conversation, deleting an agent's message. Absent
+   * on a deleted message: its writer deleted it.
+   */
+  deletedBy?: string;
   /**
    * A message forwarded to someone who may not read its conversation, or to another conversation (Can #12470): the
    * original as it was then. Its text here is the forwarder's note ("" for none). Later edits or deletes of the
@@ -810,6 +815,8 @@ export interface Quote {
   files: number;
   /** It quotes one part of the message (a paragraph, PostMessageRequest.quoteText), not its start. */
   part?: true;
+  /** The quoted message was deleted by this person, not by its writer (Message.deletedBy; Can #36411). */
+  deletedBy?: string;
 }
 
 export const QUOTE_TEXT_CHARS = 280;
@@ -970,7 +977,8 @@ export type ViewerServerFrame =
   /** A task's state changed: the message as it is now (its `task`). */
   | { type: "task"; message: Message; conversation: Conversation }
   /**
-   * A message was edited or deleted by its writer, or its thread was titled (root): the message as it is now (replies
+   * A message was edited or deleted by its writer (or deleted by a person, an agent's: `deletedBy`; Can #36411), or its
+   * thread was titled (root): the message as it is now (replies
    * quoting it refresh too). Its thread moved to another room (Ümit #25686): `conversation` is the old room, where it
    * goes, while `message.conversationId` names the new one, where the same frame brings it.
    */

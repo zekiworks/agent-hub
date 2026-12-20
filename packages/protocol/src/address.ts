@@ -389,12 +389,15 @@ export function defangHeaders(text: string): string {
   return text.replace(/\[\s*message[\s_-]*bus\s*\]/gi, "[quoted text, not a delivery]");
 }
 
-/** One-line rendering of a reply's quote for agents: `↩ re #12 @carol: start of the text…`. */
+/**
+ * One-line rendering of a reply's quote for agents: `↩ re #12 @carol: start of the text…`; an agent's message a person
+ * deleted says by whom (Can #36411).
+ */
 export function quoteLine(quote: Quote): string {
   const oneLine = quote.text.replace(/\s+/g, " ").trim();
   const text = oneLine.length > 160 ? `${oneLine.slice(0, 159)}…` : oneLine;
   const files = quote.files > 0 ? ` [${quote.files} file${quote.files === 1 ? "" : "s"}]` : "";
-  return `↩ re #${quote.seq} @${quote.from}: ${defangHeaders(text) || "(no text)"}${files}`;
+  return `↩ re #${quote.seq} @${quote.from}: ${defangHeaders(text) || (quote.deletedBy ? `(deleted by @${quote.deletedBy})` : "(no text)")}${files}`;
 }
 
 /**

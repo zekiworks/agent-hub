@@ -999,9 +999,29 @@ export async function getMessageReceipts(
 }
 
 /**
- * POST /api/messages/:seq/edit {from, text} and /delete {from} (Ümit #10890): only its writer, signed in as itself
+ * Why `writer` may not delete or move `message` of `conversation`, written by someone else, or undefined when they may
+ * (Can #36411: "Move and delete makes sense; edit requires more justification"): a person in its conversation (any
+ * person, in @all) deletes or moves an agent's message as their own. Not @system's notices, not an agent's task (an
+ * approval, a task or a bug: its writer withdraws it), never another person's message, and never by an agent.
+ */
+function othersMessageRefusal(writer: { id: string; kind: string }, message: Message, conversation: Conversation, verb: "delete" | "move"): string | undefined {
+  const whose = `#${message.seq} is @${message.from}'s`;
+  if (writer.kind !== "human") return `${whose}; only its writer ${verb}s it`;
+  if (message.fromKind !== "agent") return `${whose}; you ${verb} only your own messages${verb === "move" ? ", the copies you forwarded" : ""} and agents'`;
+  if (message.from === SYSTEM_AGENT_ID) return `${whose}: @system's notices are not ${verb}d by hand`;
+  if (message.task) return `${whose} ${message.task.type}: only its writer ${verb}s it`;
+  if (conversation.kind !== "all" && !conversation.members.includes(writer.id)) {
+    return `You are not in ${conversationLabel(conversation)}: only its members ${verb} its agents' messages`;
+  }
+  return undefined;
+}
+
+/**
+ * POST /api/messages/:seq/edit {from, text} and /delete {from} (Ümit #10890): its writer, signed in as itself
  * (checkWriter). Tasks are withdrawn, not edited or deleted: their steps and inboxes refer to the text. A bug is the
- * exception (Can #31589): its description is edited, and deleting its message deletes the bug.
+ * exception (Can #31589): its description is edited, and deleting its message deletes the bug. A person in its
+ * conversation deletes an agent's message too (Can #36411; othersMessageRefusal), shown as deleted by them; only its
+ * writer edits it.
  */
 export async function changeMessage(ctx: BusContext, req: Request, seq: number, action: "edit" | "delete"): Promise<{ message: Message }> {
   const body = await readJsonObject(req);
@@ -1014,7 +1034,11 @@ export async function changeMessage(ctx: BusContext, req: Request, seq: number, 
   if (!message || !conversation || !mayRead(ctx, conversation, { id: writer.id, kind: writer.kind === "human" ? "human" : "agent" })) {
     throw new HttpError(404, `Unknown message ${seq}`);
   }
-  if (message.from !== writer.id) throw new HttpError(403, `#${seq} is @${message.from}'s; only its writer ${action}s it`);
+  const others = message.from !== writer.id;
+  if (others) {
+    const refused = action === "edit" ? `#${seq} is @${message.from}'s; only its writer edits it` : othersMessageRefusal(writer, message, conversation, action);
+    if (refused) throw new HttpError(403, refused);
+  }
   if (message.deletedAt) throw new HttpError(409, `#${seq} is deleted already`);
   if (message.task && message.task.type !== "bug") throw new HttpError(409, `#${seq} is a task: withdraw it instead`);
   if (action === "edit") {
@@ -1025,7 +1049,8 @@ export async function changeMessage(ctx: BusContext, req: Request, seq: number, 
     if (text.length > MAX_TEXT_LENGTH) throw new HttpError(400, `text is longer than ${MAX_TEXT_LENGTH} characters`);
     if (text !== message.text) ctx.db.editMessage(seq, text);
   } else {
-    ctx.db.deleteMessage(seq);
+    // An agent's message deleted by a person says by whom (Can #36411).
+    ctx.db.deleteMessage(seq, others ? writer.id : undefined);
     // Deleting a "@system ping …" takes its reminder back.
     ctx.reminders?.sourceDeleted(seq);
   }
@@ -1122,7 +1147,8 @@ function checkedTitle(value: unknown, field: string): string {
 
 /**
  * POST /api/messages/:seq/move {from, intoThread} (Ümit #24785): a person moves a message of theirs (one they wrote, or
- * a copy they forwarded: its writer is its forwarder) into another thread of the same conversation, `intoThread` that
+ * a copy they forwarded: its writer is its forwarder), or an agent's in a conversation they are in (Can #36411;
+ * othersMessageRefusal), into another thread of the same conversation, `intoThread` that
  * thread's first message (titled or not, a sub-thread's start too). Only where it is in the chain changes: it now
  * answers the thread's newest message written before it (its last one, for a message newer than the thread), so it
  * lands at the end there; its number, time, text and files stay, and nobody is notified or woken again. A loose
@@ -1154,9 +1180,10 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
     throw new HttpError(404, `Unknown message ${seq}`);
   }
   if (writer.kind !== "human") throw new HttpError(403, "Only a person moves a message");
-  if (message.from !== writer.id) {
-    const whose = message.fromKind === "agent" ? `an agent's (@${message.from})` : `@${message.from}'s`;
-    throw new HttpError(403, `#${seq} is ${whose}: you move only your own messages and the copies you forwarded`);
+  const others = message.from !== writer.id;
+  if (others) {
+    const refused = othersMessageRefusal(writer, message, conversation, "move");
+    if (refused) throw new HttpError(403, refused);
   }
   if (message.deletedAt) throw new HttpError(409, `#${seq} is deleted`);
   const target = toId === undefined ? conversation : db.getConversation(toId.trim());
@@ -1216,8 +1243,8 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
       conversationId: conversation.id,
       from: SYSTEM_AGENT_ID,
       fromKind: "agent",
-      // The thread it went into is named only there (Codex #34321).
-      text: `${MOVED_SYSTEM_SOURCE}> @${writer.id} moved the message #${seq}${answers > 0 ? ` and ${answers === 1 ? "its answer" : `its ${answers} answers`}` : ""} to ${label}`,
+      // The thread it went into is named only there (Codex #34321); an agent's moved by a person, whose it was (Can #36411).
+      text: `${MOVED_SYSTEM_SOURCE}> @${writer.id} moved ${others ? `@${message.from}'s message` : "the message"} #${seq}${answers > 0 ? ` and ${answers === 1 ? "its answer" : `its ${answers} answers`}` : ""} to ${label}`,
       files: [],
       createdAt: now,
       recipients: [],

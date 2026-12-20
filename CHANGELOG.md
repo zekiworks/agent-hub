@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- You can delete or move an agent's message, not only your own, in a conversation you are in (any, in @all) (Can
+  #36411). Its row has 🗑 beside ↩ ("Delete @codex's message"; the question says it will show as deleted by you) and ⋯
+  → **Move…** works as on your own messages, to the same places. A deleted one reads "Message deleted by @umit" (your
+  name) for everyone, replies quoting it say so too, and agents reading it (op=show, op=history) are told "(Deleted by @umit.)";
+  agents that already received it keep their copy. Moved to another room, the `moved>` line says whose it was:
+  `@umit moved @codex's message #14 to #small-models`. Not for other people's messages, @system's notices, or an
+  agent's approvals, tasks and bugs; editing stays the writer's, and agents still change only their own messages.
 - Each bug in the Bugs list shows whom it is assigned to in a lilac chip, then who filed it ("by @umit") (Ümit #36360,
   #36400).
 - One message of yours moves to another room too, not only into another thread of its own room (Ümit #36115). ⋯ on

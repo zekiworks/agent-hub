@@ -480,7 +480,7 @@ export function formatDelivery(delivery: Delivery, savedFiles: string[], me?: st
   if (delivery.held && age >= 1) lines.push(`(Held while you were offline: written ${age} min ago, it may be out of date.)`);
   if (message.quote) lines.push(quoteLine(message.quote));
   // Changed by its writer after it was written (Ümit #10890): an agent reading it later knows; a deleted one has no text.
-  if (message.deletedAt) lines.push("(Deleted by its writer.)");
+  if (message.deletedAt) lines.push(deletedNote(message));
   else if (message.editedAt) lines.push("(Edited by its writer after it was written.)");
   if (message.text) lines.push(defangHeaders(message.text));
   message.files.forEach((file, i) => {
@@ -569,6 +569,8 @@ export function formatReadMessage(message: Message, conversation: Conversation |
   const where = !conversation ? message.conversationId : titledLabel(conversation);
   const lines = [`#${message.seq} @${senderLabel(message)}${provenanceMark(message.verified)} → ${where} · ${formatTime(message.createdAt)}`];
   if (message.quote) lines.push(quoteLine(message.quote));
+  // op=show and op=history say a deleted message was deleted, and by whom (Can #36411), not just an empty entry.
+  if (message.deletedAt) lines.push(`  ${deletedNote(message)}`);
   if (message.text) {
     const text =
       message.text.length > maxText
@@ -579,6 +581,11 @@ export function formatReadMessage(message: Message, conversation: Conversation |
   message.files.forEach((file, i) => lines.push(`File: ${savedFiles[i] ?? file.name} (${defangHeaders(file.name)}, ${file.size} B)`));
   lines.push(...forwardedBlock(message, savedFiles.slice(message.files.length)).map((line) => `  ${line}`));
   return lines.join("\n");
+}
+
+/** A deleted message as agents are told of it: by its writer, or by the person who deleted an agent's (Can #36411). */
+function deletedNote(message: Message): string {
+  return message.deletedBy ? `(Deleted by @${message.deletedBy}.)` : "(Deleted by its writer.)";
 }
 
 /**

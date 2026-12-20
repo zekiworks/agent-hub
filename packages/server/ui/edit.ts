@@ -1,7 +1,8 @@
 // Editing and deleting one's own messages (Ümit #10890): ✎ and 🗑 among a message's actions, the edit box or the
-// "Delete it?" question inside the message. The list is redrawn whenever anything arrives, so what is being edited
-// (and the text typed so far) lives here, not in the page, and the redrawn message gets it back.
-import type { Message } from "@agent-bus/protocol";
+// "Delete it?" question inside the message; 🗑 on an agent's message too (Can #36411). The list is redrawn whenever
+// anything arrives, so what is being edited (and the text typed so far) lives here, not in the page, and the redrawn
+// message gets it back.
+import { SYSTEM_AGENT_ID, type Message } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { errorText } from "./format";
 import { h } from "./html";
@@ -28,9 +29,32 @@ export function changeable(message: Message): boolean {
   return message.from === state.me && (!message.task || message.task.type === "bug") && !message.deletedAt;
 }
 
-/** ✎ and 🗑 for my own messages. */
+/**
+ * An agent's message in a conversation I am in (any, for @all), which I may delete or move as my own, by the bus's rule
+ * (Can #36411: "Move and delete makes sense; edit requires more justification"): not @system's notices, not an agent's
+ * task (an approval, a task or a bug), not deleted.
+ */
+export function agentMessageInMyRoom(message: Message): boolean {
+  if (!state.me || message.fromKind !== "agent" || message.from === SYSTEM_AGENT_ID || message.task || message.deletedAt) return false;
+  const conv = state.conversations.get(message.conversationId);
+  return !!conv && (conv.kind === "all" || conv.members.includes(state.me));
+}
+
+/** ✎ and 🗑 for my own messages; 🗑 alone for an agent's in a conversation I am in (Can #36411). */
 export function changeButtons(message: Message): HTMLButtonElement[] {
-  if (!changeable(message)) return [];
+  const mine = changeable(message);
+  if (!mine && !agentMessageInMyRoom(message)) return [];
+  const remove = h("button", "msg-action-btn msg-delete-btn");
+  setIcon(remove, "trash");
+  remove.type = "button";
+  remove.title = mine ? "Delete this message" : `Delete @${message.from}'s message`;
+  remove.setAttribute("aria-label", mine ? `Delete message #${message.seq}` : `Delete @${message.from}'s message #${message.seq}`);
+  remove.addEventListener("click", () => {
+    deleting = { seq: message.seq };
+    editing = undefined;
+    renderMessages();
+  });
+  if (!mine) return [remove];
   const edit = h("button", "msg-action-btn msg-edit-btn");
   setIcon(edit, "pencil");
   edit.type = "button";
@@ -39,16 +63,6 @@ export function changeButtons(message: Message): HTMLButtonElement[] {
   edit.addEventListener("click", () => {
     editing = { seq: message.seq, text: message.text, caret: message.text.length };
     deleting = undefined;
-    renderMessages();
-  });
-  const remove = h("button", "msg-action-btn msg-delete-btn");
-  setIcon(remove, "trash");
-  remove.type = "button";
-  remove.title = "Delete this message";
-  remove.setAttribute("aria-label", `Delete message #${message.seq}`);
-  remove.addEventListener("click", () => {
-    deleting = { seq: message.seq };
-    editing = undefined;
     renderMessages();
   });
   return [edit, remove];
@@ -133,7 +147,13 @@ export function deleteQuestion(message: Message): HTMLElement | undefined {
   box.setAttribute("role", "group");
   box.setAttribute("aria-label", `Delete message #${message.seq}?`);
   const note = agentsNote(message);
-  const question = message.task?.type === "bug" ? `Delete bug #${message.seq}? Its message is deleted; the replies stay.` : "Delete this message?";
+  // An agent's message deleted by me shows so to everyone (Can #36411): the question says it.
+  const question =
+    message.task?.type === "bug"
+      ? `Delete bug #${message.seq}? Its message is deleted; the replies stay.`
+      : message.from === state.me
+        ? "Delete this message?"
+        : `Delete @${message.from}'s message? It will show as deleted by you.`;
   box.append(h("span", "msg-delete-text", `${question}${note ? ` ${note}` : ""}`));
   const yes = h("button", "btn btn-danger", now.busy ? "Deleting…" : "Delete");
   yes.type = "button";

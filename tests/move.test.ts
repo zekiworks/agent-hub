@@ -86,7 +86,8 @@ test("a copy I forwarded moves by me, not by its original's writer", async () =>
   expect((await moved(copy.message.seq, "carol", root)).message.forwarded?.seq).toBe(original.message.seq);
 });
 
-test("someone else's message, an agent's, and an agent moving: 403", async () => {
+// An agent's message in a room one is in moves by a person too (Can #36411): people-delete-move-agents-messages.test.ts.
+test("someone else's message and an agent moving: 403", async () => {
   const { id, root } = await lab();
   const hers = await send({ from: "uma", conversationId: id, text: "mine, not carol's" });
   const res = await move(hers.message.seq, "carol", root);
@@ -98,7 +99,6 @@ test("someone else's message, an agent's, and an agent moving: 403", async () =>
   closers.push(() => conn.close());
   const alpha = await joined.promise;
   const its = await send({ from: alpha, to: "#lab", text: "an agent's note" });
-  expect((await move(its.message.seq, "carol", root)).status).toBe(403);
   expect((await move(its.message.seq, alpha, root)).status).toBe(403);
 });
 

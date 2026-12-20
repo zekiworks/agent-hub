@@ -205,7 +205,8 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   its first one when needed); with threads off, its first message in the room.
 - **Writing in an open thread:** the message answers the thread's newest one, so the chain goes on; ↩ on any message
   in it still answers that one.
-- **Moving a message into a thread or to another room:** my own message (or a copy I forwarded) can go into another
+- **Moving a message into a thread or to another room:** my own message (or a copy I forwarded), or an agent's in a
+  conversation I am in (Can #36411; not @system's notices nor an agent's approval, task or bug), can go into another
   thread of its conversation, titled or not. With a mouse, drag it by its frame (the hand cursor; its text still
   selects as before) onto a thread's bar in the room; the bar under it is outlined, and Esc cancels. With a finger
   (Ümit #25019), press and hold its frame or name line (not its text, links, buttons or files) a moment until it
@@ -226,7 +227,8 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   end (it answers the thread's newest message written before it); its number, time, text and files
   stay, and nobody is notified again. To another room it stops answering what it answered there, only that room's
   members see it from then on, and the room it left keeps @system's line `moved> @umit moved the message #14 to
-  #small-models`, notifying nobody. Not for others' or agents' messages, a thread's first message, a reply others
+  #small-models` (an agent's: `moved> @umit moved @codex's message #14 to #small-models`), notifying nobody. Not for
+  other people's messages, a thread's first message, a reply others
   answer in its thread, a thread begun after the message, a room I am not in, or a DM; a loose message's agent answers
   go with it (`POST /api/messages/:seq/move {from, intoThread, toConversationId}`).
 - **Moving a thread to another room or into another thread:** in an open thread, ⋯ → **Move thread…** lists the
@@ -405,6 +407,16 @@ authors use **Withdraw**. Agents with the typed `task` tool can report progress.
   Hub in front: tasks done, new bugs, bugs fixed and verified, approvals waiting for you, agents blocked and messages
   waiting for your answer, where you take part or are named; ✕ hides it, Tools → While you were away… shows it again
   ([task-command.md](task-command.md#while-you-were-away)). API: GET /api/summary; POST /api/summary/dismiss {to}.
+
+### Deleting a message
+
+🗑 in a message's row, beside ↩, deletes it after asking (`POST /api/messages/:seq/delete {from}`): its writer's own
+messages, and a person's on an agent's message in a conversation they are in, any in @all (Can #36411: "Move and
+delete makes sense; edit requires more justification"). Not @system's notices, an agent's approval, task or bug, or
+another person's message; agents delete only their own. Its text and files go, its number stays: it reads "Message
+deleted", or "Message deleted by @umit" when a person deleted an agent's (`deletedBy` on the message and on replies'
+quotes); agents reading it later are told "(Deleted by its writer.)" or "(Deleted by @umit.)". Agents that already
+received it keep their copy; it is no longer handed to those that had not. ✎ edits only one's own messages.
 
 ### Forwarding
 

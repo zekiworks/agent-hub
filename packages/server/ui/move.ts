@@ -7,6 +7,7 @@
 import type { Message, MoveMessageResponse } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { dom, PHONE } from "./dom";
+import { agentMessageInMyRoom } from "./edit";
 import { errorText } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
@@ -18,11 +19,12 @@ import { threadsOf, type Threads } from "./threads";
 const MOVE_TYPE = "application/x-agent-hub-move";
 
 /**
- * Whether I may move `message` into a thread, by the bus's rule: mine, not deleted, not a thread's first message, not a
- * reply that others in its thread answer (moving those would break or split their thread). Threads on only.
+ * Whether I may move `message` into a thread, by the bus's rule: mine, or an agent's in a conversation I am in (Can
+ * #36411; agentMessageInMyRoom), not deleted, not a thread's first message, not a reply that others in its thread
+ * answer (moving those would break or split their thread). Threads on only.
  */
 export function movable(message: Message, threads: Threads | undefined): boolean {
-  if (!threads || !state.me || message.from !== state.me || message.deletedAt) return false;
+  if (!threads || !state.me || message.deletedAt || (message.from !== state.me && !agentMessageInMyRoom(message))) return false;
   if (message.threadTitle || threads.replies.has(message.seq) || threads.info.has(message.seq)) return false;
   const root = threads.rootOf.get(message.seq) ?? message.seq;
   return root === message.seq || !threads.replies.get(root)?.some((m) => m.quote?.seq === message.seq);

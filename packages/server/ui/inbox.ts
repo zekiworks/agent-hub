@@ -545,7 +545,7 @@ function inline(text: string): Node[] {
  * its conversation (Can #35779, Codex #35933: a commit notice taken as My task showed it plain).
  */
 function preview(message: Message): Node[] {
-  const body = message.deletedAt ? "(message deleted)" : message.text;
+  const body = message.deletedAt ? (message.deletedBy ? `(message deleted by @${message.deletedBy})` : "(message deleted)") : message.text;
   return markCommitLine(inline(body.length > 600 ? `${body.slice(0, 599)}…` : body), message);
 }
 
