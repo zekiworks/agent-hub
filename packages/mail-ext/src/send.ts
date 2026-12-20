@@ -12,7 +12,7 @@
 import type { Database } from "bun:sqlite";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { EMAIL_MAX_BYTES, EMAIL_MAX_FILES, EMAIL_MAX_SUBJECT, MAX_TEXT_LENGTH, type BoxMailBody, type BoxMailNotesBody, type BoxMailResponse, type EmailOutcome } from "../../protocol/src/types";
+import { EMAIL_MAX_BYTES, EMAIL_MAX_FILES, EMAIL_MAX_SUBJECT, MAX_TEXT_LENGTH, type BoxMailBody, type BoxMailNotesBody, type BoxMailRefusal, type BoxMailResponse, type EmailOutcome } from "../../protocol/src/types";
 import { readSenders, sendTables } from "./bridge";
 import type { Mailer, SentTo } from "./mailbox";
 import { renderMail } from "./render";
@@ -110,9 +110,11 @@ export class MailSender {
     // The same send again: what came of it, and nothing sent now (Codex #36775).
     const earlier = db.query<SendRow, [string]>("SELECT state, recipients, message_id, error, outcomes FROM sends WHERE id = ?1").get(body.id);
     if (earlier) {
-      if (earlier.state === "sending" && this.inFlight.has(body.id)) return refusal(409, "that mail is being sent");
+      // Still with Gmail in this process: not a refusal, so the Hub takes it as unknown.
+      if (earlier.state === "sending" && this.inFlight.has(body.id)) return Response.json({ error: "that mail is being sent" }, { status: 409 });
       if (earlier.state === "sending") db.query("UPDATE sends SET state = 'unknown' WHERE id = ?1").run(body.id);
-      if (earlier.state === "refused" || earlier.state === "failed") return refusal(earlier.state === "refused" ? 400 : 502, earlier.error ?? "not sent");
+      if (earlier.state === "refused") return refusal(400, earlier.error ?? "not sent");
+      if (earlier.state === "failed") return smtpFailure(earlier.error ?? "not sent", null);
       const people: Record<string, EmailOutcome> = earlier.outcomes
         ? JSON.parse(earlier.outcomes)
         : Object.fromEntries((JSON.parse(earlier.recipients) as string[]).map((person) => [person, "unknown"]));
@@ -181,7 +183,8 @@ export class MailSender {
       db.query("UPDATE sends SET state = ?2, error = ?3, outcomes = ?4 WHERE id = ?1").run(body.id, state, why, state === "unknown" ? JSON.stringify(people) : null);
       this.log(`send ${body.id} by @${body.agent} ${messageId}: ${state}: ${why}`);
       if (state === "unknown") return Response.json({ state: "unknown", messageId, people } satisfies BoxMailResponse);
-      return refusal(502, `Gmail did not take it: ${why}`);
+      const code = (error as { responseCode?: unknown }).responseCode;
+      return smtpFailure(why, typeof code === "number" ? code : null);
     } finally {
       this.inFlight.delete(body.id);
     }
@@ -189,18 +192,33 @@ export class MailSender {
     const people: Record<string, EmailOutcome> = Object.fromEntries(
       body.to.map((person, i) => [person, sentTo.rejected.includes(addresses[i]!) ? "refused" : sentTo.accepted.includes(addresses[i]!) ? "sent" : "unknown"])
     );
-    db.transaction(() => {
-      db.query("UPDATE sends SET state = 'sent', outcomes = ?2 WHERE id = ?1").run(body.id, JSON.stringify(people));
-      // Nothing went to a refused address: no answer from it is one to this mail.
-      body.to.forEach((person, i) => {
-        if (people[person] === "refused") db.query("DELETE FROM sent_mails WHERE message_id = ?1 AND address = ?2").run(messageId, addresses[i]!);
-      });
-    })();
+    // Gmail has it: whatever goes wrong in noting that here (a full disk), the answer is that it was sent (Codex #36799).
+    // Left "sending", the same send id again is answered "unknown", never sent again.
+    try {
+      db.transaction(() => {
+        db.query("UPDATE sends SET state = 'sent', outcomes = ?2 WHERE id = ?1").run(body.id, JSON.stringify(people));
+        // Nothing went to a refused address: no answer from it is one to this mail.
+        body.to.forEach((person, i) => {
+          if (people[person] === "refused") db.query("DELETE FROM sent_mails WHERE message_id = ?1 AND address = ?2").run(messageId, addresses[i]!);
+        });
+      })();
+    } catch (error) {
+      this.log(`send ${body.id} by @${body.agent} ${messageId}: sent, but not noted: ${error instanceof Error ? error.message : String(error)}`);
+    }
     this.log(`send ${body.id} by @${body.agent} ${messageId}: ${body.to.map((p) => `@${p} ${people[p]}`).join(", ")}`);
     return Response.json({ state: "sent", messageId, people } satisfies BoxMailResponse);
   }
 }
 
+/**
+ * The bridge's refusal before anything went to Gmail (a check, the cap, the signature): `refused: true` tells the Hub
+ * it was not sent (Codex #36799). Any other answer that is not a BoxMailResponse leaves it unknown there.
+ */
 function refusal(status: number, error: string): Response {
-  return Response.json({ error }, { status });
+  return Response.json({ refused: true, error } satisfies BoxMailRefusal, { status });
+}
+
+/** Gmail refused the mail before taking it (its answer `smtp`, or a connection lost before DATA): not sent. */
+function smtpFailure(why: string, smtp: number | null): Response {
+  return Response.json({ state: "failed", smtp, error: `Gmail did not take it: ${why}` } satisfies BoxMailRefusal, { status: 502 });
 }

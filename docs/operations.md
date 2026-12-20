@@ -798,10 +798,14 @@ waking only that agent; the agent's answer is there for the person to read.
   `box=mail`, op=email is refused: "No mail service on this Hub". The Hub signs each request with the secret
   `<data dir>/mail-extension.secret` (`NAME-extension.secret` for `--ext NAME=…`, made by the Hub, mode 600), which
   the bridge reads at each request (`MAIL_HUB_SECRET_FILE`); nothing else makes it send. The same `idempotency_key`
-  with the same mail again sends nothing and answers as the first call did, each person's outcome too; with another
-  mail it is refused. A send is `unknown`, told to the agent as "may or may not have gone", counted, and never sent
-  again, when the connection to Gmail broke once the message was on its way (after DATA), or the bridge's answer to
-  the Hub was lost (a reset, a cut reply, no answer in time); one broken before is not sent. The bridge sends at most
+  with the same mail again sends nothing and answers as the first call did, each person's outcome too (a retry sent
+  while the first call is still under way is told "that mail is still being sent"); with another mail it is refused.
+  The Hub counts a mail as not sent only when the bridge says so: a refusal before anything went to Gmail
+  (`{refused: true, error}`), or Gmail refusing it before taking it (`{state: "failed", smtp, error}`). A send is
+  `unknown`, told to the agent as "may or may not have gone", counted, and never sent again, when the connection to
+  Gmail broke once the message was on its way (after DATA), or the bridge's answer to the Hub was lost or is no such
+  refusal (a reset, a cut reply, no answer in time, an error of the bridge's own); one broken before is not sent. A
+  mail Gmail took is answered "sent" even when the bridge cannot note it (a full disk). The bridge sends at most
   `MAIL_SEND_PER_HOUR` (30) mails an hour for the whole Hub. Every send, refused ones too, is in `mail.sqlite`'s
   `sends` (agent, people, addresses, subject, file names, Message-ID, state, each person's outcome).
 - **Answers to agents' mail (Can #36779):** each mail goes with a Message-ID of the bridge's own, kept with the

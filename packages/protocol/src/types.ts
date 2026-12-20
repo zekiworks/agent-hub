@@ -1985,6 +1985,13 @@ export interface BoxMailResponse {
   people: Record<string, EmailOutcome>;
 }
 
+/**
+ * The bridge's answer when the mail was not sent (Codex #36799): refused before anything went to Gmail (a check, the
+ * cap, the signature), or refused by Gmail before it took the mail (`smtp`: its answer code, null for a connection
+ * lost before the message went out). Only these tell the Hub "not sent"; any other failing answer leaves it unknown.
+ */
+export type BoxMailRefusal = { refused: true; error: string } | { state: "failed"; smtp: number | null; error: string };
+
 /** `POST <its URL>/notes`, signed: the seq of the note in each person's DM, so a reply by mail threads under it. */
 export interface BoxMailNotesBody {
   v: 1;

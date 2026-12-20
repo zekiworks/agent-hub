@@ -19,7 +19,7 @@ import { BusTool } from "../packages/client/src/tool";
 import { MailBridge } from "../packages/mail-ext/src/bridge";
 import { smtpMailer, type Mailbox, type MailboxSession, type Mailer, type OutgoingMail, type SentTo } from "../packages/mail-ext/src/mailbox";
 import { MailSender } from "../packages/mail-ext/src/send";
-import { getJson, postJson, startBus, TEST_TOKEN } from "./helpers";
+import { busFetch, getJson, postJson, startBus, TEST_TOKEN } from "./helpers";
 
 const cleanups: Array<() => unknown> = [];
 
@@ -35,13 +35,15 @@ async function until(what: string, check: () => boolean | Promise<boolean>): Pro
   throw new Error(`Timed out waiting for ${what}`);
 }
 
-/** Gmail's SMTP: what it took; `fail`, when set, is thrown after the mail was handed over. */
+/** Gmail's SMTP: what it took; `fail`, when set, is thrown after the mail was handed over; `afterSend` runs once it took one. */
 class FakeMailer implements Mailer {
   readonly sent: OutgoingMail[] = [];
   fail: Error | undefined;
+  afterSend: (() => void) | undefined;
   async send(mail: OutgoingMail): Promise<SentTo> {
     this.sent.push(mail);
     if (this.fail) throw this.fail;
+    this.afterSend?.();
     return { accepted: mail.to.split(", "), rejected: [] };
   }
 }
@@ -203,11 +205,12 @@ interface World {
 
 /**
  * A Hub with Can, Carol and Umit and agents @alpha and @beta, its mail box the bridge's sender on a fake Gmail (or,
- * with `smtp`, the real SMTP mailer against that server's port; with `resetting`, behind a connection that breaks).
+ * with `smtp`, the real SMTP mailer against that server's port). `broken`: the bridge handles each request (sends,
+ * keeps), then its answer is lost: the connection reset, or an HTTP 500 that is no refusal of its own.
  * The senders list gives Can two addresses and Carol one; Umit has none.
  */
 async function world(
-  limits: { perHour?: number; recipients?: number; hubPerHour?: number; smtp?: number; resetting?: boolean } = {}
+  limits: { perHour?: number; recipients?: number; hubPerHour?: number; smtp?: number; broken?: "reset" | "500" } = {}
 ): Promise<World> {
   const dataDir = mkdtempSync(path.join(tmpdir(), "email-"));
   cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }));
@@ -229,9 +232,16 @@ async function world(
     log: () => {},
   });
   let port: number;
-  if (limits.resetting) port = await resettingBox(sender);
+  if (limits.broken === "reset") port = await resettingBox(sender);
   else {
-    const box = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async (req) => (await sender.handle(req)) ?? new Response("Not found", { status: 404 }) });
+    const box = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (req) => {
+        const answer = (await sender.handle(req)) ?? new Response("Not found", { status: 404 });
+        return limits.broken === "500" ? new Response("Internal Server Error", { status: 500 }) : answer;
+      },
+    });
     cleanups.push(() => box.stop(true));
     port = box.port!;
   }
@@ -459,7 +469,7 @@ test("When Gmail refuses one person's address, only the other is mailed and note
 });
 
 test("When the bridge's answer to the Hub is lost after it sent the mail, the Hub says 'unknown', counts it, and never sends it again (Codex #36792)", async () => {
-  const on = await world({ resetting: true, perHour: 1 });
+  const on = await world({ broken: "reset", perHour: 1 });
   const result = await email(on, on.alpha, { to: "@can", idempotency_key: "k" });
 
   expect(result).toContain("may or may not have gone");
@@ -470,6 +480,54 @@ test("When the bridge's answer to the Hub is lost after it sent the mail, the Hu
   // It counts toward @alpha's hour: the next mail is refused.
   await expect(email(on, on.alpha, { to: "@can" })).rejects.toThrow("@alpha sent 1 mails in the last hour");
   expect(on.mailer.sent).toHaveLength(1);
+});
+
+test("A bridge that answers HTTP 500 after sending, with no refusal of its own, leaves the mail 'unknown': counted, never sent again (Codex #36799)", async () => {
+  const on = await world({ broken: "500", perHour: 1 });
+  const result = await email(on, on.alpha, { to: "@can", idempotency_key: "k" });
+
+  expect(result).toContain("may or may not have gone");
+  const [note] = await dm(on, "can", "alpha");
+  expect(note!.text).toStartWith("mail> @alpha may have mailed @can");
+  expect(await email(on, on.alpha, { to: "@can", idempotency_key: "k" })).toContain("nothing was sent now");
+  await expect(email(on, on.alpha, { to: "@can" })).rejects.toThrow("@alpha sent 1 mails in the last hour");
+  expect(on.mailer.sent).toHaveLength(1);
+});
+
+test("When Gmail took the mail but the bridge cannot note it (a full disk), the agent is told it was mailed, not that it was not sent (Codex #36799)", async () => {
+  const on = await world();
+  on.mailer.afterSend = () => on.db.exec("CREATE TRIGGER disk_full BEFORE UPDATE ON sends BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
+  expect(await email(on, on.alpha, { to: "@can", idempotency_key: "k" })).toContain('Mailed @can: "Weekly numbers"');
+  expect(await dm(on, "can", "alpha")).toHaveLength(1);
+  expect(await email(on, on.alpha, { to: "@can", idempotency_key: "k" })).toContain("nothing was sent now");
+  expect(on.mailer.sent).toHaveLength(1);
+});
+
+test("Can's answer to a mail whose send's answer was lost still threads under @system's note of it (Codex #36799)", async () => {
+  const on = await world({ broken: "reset" });
+  await email(on, on.alpha, { to: "@can" });
+  const [note] = await dm(on, "can", "alpha");
+  on.mailbox.deliver(inbound("can@example.com", "Got it, thanks.", [`In-Reply-To: ${on.mailer.sent[0]!.messageId}`]));
+  await on.bridge.poll();
+
+  const [, answer] = await dm(on, "can", "alpha");
+  expect(answer).toMatchObject({ quote: { seq: note!.seq }, wake: ["alpha"] });
+});
+
+test("Two calls at once with one idempotency_key send one mail; the other gets its answer or 'still being sent', never an error of the Hub's (Codex #36799)", async () => {
+  const on = await world();
+  // A retry sent while the first call is still under way, both with the file the agent attached.
+  const uploaded = await busFetch(on.bus, "/api/files?from=alpha&name=chart.png", { method: "POST", body: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1]), headers: { "Content-Type": "image/png" } });
+  const { file } = (await uploaded.json()) as { file: { id: string } };
+  const call = () => postJson(on.bus, "/api/email", { from: "alpha", to: ["can"], subject: "Weekly numbers", text: "Up.", fileIds: [file.id], idempotencyKey: "k" });
+  const answers = await Promise.all([call(), call()]);
+
+  expect(on.mailer.sent).toHaveLength(1);
+  expect(answers.map((a) => a.status).toSorted()).toEqual(expect.arrayContaining([200]));
+  for (const answer of answers) {
+    if (answer.status !== 200) expect({ status: answer.status, body: await answer.json() }).toMatchObject({ status: 409, body: { error: expect.stringContaining("that mail is still being sent") } });
+  }
+  expect(await dm(on, "can", "alpha")).toHaveLength(1);
 });
 
 test("A mail Gmail refused is reported to the agent as not sent", async () => {

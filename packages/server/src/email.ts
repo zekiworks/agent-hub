@@ -143,16 +143,15 @@ export class Email {
     const fingerprint = createHash("sha256")
       .update(JSON.stringify({ to: to.toSorted(), subject, text, files: files.map((f) => [f.name, f.sha256]) }))
       .digest("hex");
-    if (key !== undefined) {
-      const earlier = ctx.db.db.query<SendRow, [string, string]>("SELECT * FROM email_sends WHERE agent = ?1 AND idempotency_key = ?2").get(agent, key);
-      if (earlier) return this.earlier(earlier, key, fingerprint);
-    }
-    const contents = await Promise.all(files.map(async (f) => Buffer.from(await Bun.file(path.join(ctx.filesDir, f.id)).arrayBuffer()).toString("base64")));
-
-    // Counted and noted at once (no await in between): calls side by side never pass the limit together.
+    // Kept at once with the key looked up again, and counted (no await in between, Codex #36799): calls side by side
+    // with one key replay the first, never write it twice; and never pass the limit together.
     const id = `e_${crypto.randomUUID().replaceAll("-", "")}`;
     const now = Date.now();
-    ctx.db.db.transaction(() => {
+    const earlier = ctx.db.db.transaction((): SendRow | null => {
+      if (key !== undefined) {
+        const row = ctx.db.db.query<SendRow, [string, string]>("SELECT * FROM email_sends WHERE agent = ?1 AND idempotency_key = ?2").get(agent, key);
+        if (row) return row;
+      }
       const recent = ctx.db.db
         .query<{ at: number }, [string, number]>(
           "SELECT at FROM email_sends WHERE agent = ?1 AND at > ?2 AND state IN ('sending', 'sent', 'unknown') ORDER BY at"
@@ -165,7 +164,16 @@ export class Email {
       ctx.db.db
         .query("INSERT INTO email_sends (id, agent, idempotency_key, recipients, subject, files, state, at, fingerprint) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'sending', ?7, ?8)")
         .run(id, agent, key ?? null, JSON.stringify(to), subject, JSON.stringify(files.map((f) => f.name)), now, fingerprint);
+      return null;
     })();
+    if (earlier) return this.earlier(earlier, key!, fingerprint);
+    let contents: string[];
+    try {
+      contents = await Promise.all(files.map(async (f) => Buffer.from(await Bun.file(path.join(ctx.filesDir, f.id)).arrayBuffer()).toString("base64")));
+    } catch (error) {
+      ctx.db.db.query("UPDATE email_sends SET state = 'failed', status = 500, error = ?2 WHERE id = ?1").run(id, String(error));
+      throw error;
+    }
 
     const unknown = Object.fromEntries(to.map((person) => [person, "unknown" as const]));
     let answer: BoxMailResponse;
@@ -182,15 +190,17 @@ export class Email {
         files: files.map((f, i) => ({ name: f.name, mimeType: f.mimeType, content: contents[i]! })),
       } satisfies BoxMailBody);
     } catch (error) {
-      // The bridge said no, or nothing reached it (its port refused the connection): not sent, and not counted.
+      // The bridge refused it (BoxMailRefusal), or nothing reached it (its port refused the connection): not sent, and
+      // not counted.
       const refused = error instanceof Error && "code" in error && error.code === "ECONNREFUSED";
       if (error instanceof HttpError || refused) {
         const failed = error instanceof HttpError ? error : new HttpError(502, `The mail service is not answering: ${error.message}. Nothing was sent.`);
         ctx.db.db.query("UPDATE email_sends SET state = 'failed', status = ?2, error = ?3 WHERE id = ?1").run(id, failed.status, failed.message);
         throw failed;
       }
-      // No answer, or a broken one (a reset, a timeout, a cut reply), after the request may have reached the bridge,
-      // which keeps what it sent: it may have gone, so it is "unknown", counted, and never sent again (Codex #36792).
+      // No answer, or one that is no refusal (a reset, a timeout, a cut reply, an error of the bridge's own), after the
+      // request may have reached the bridge, which keeps what it sent: it may have gone, so it is "unknown", counted,
+      // and never sent again (Codex #36792, #36799).
       console.error(`[mail] ${id}: ${error instanceof Error ? error.message : String(error)}; it may have gone`);
       return this.noted(id, agent, subject, "unknown", "", unknown);
     }
@@ -230,11 +240,11 @@ export class Email {
     this.ctx.db.db
       .query("UPDATE email_sends SET state = ?2, message_id = ?3, notes = ?4, outcomes = ?5 WHERE id = ?1")
       .run(id, state, messageId || null, JSON.stringify(notes), JSON.stringify(people));
-    if (messageId) {
-      await this.call("/notes", { v: 1, kind: "mail-notes", id, notes } satisfies BoxMailNotesBody).catch((error: unknown) =>
-        console.error(`[mail] notes of ${id}: ${error instanceof Error ? error.message : String(error)}`)
-      );
-    }
+    // Also for a send whose answer was lost (Codex #36799): the bridge finds the mail by the send's id, so an answer to
+    // it threads under the note.
+    await this.call("/notes", { v: 1, kind: "mail-notes", id, notes } satisfies BoxMailNotesBody).catch((error: unknown) =>
+      console.error(`[mail] notes of ${id}: ${error instanceof Error ? error.message : String(error)}`)
+    );
     return answerOf(state, messageId, people, notes);
   }
 
@@ -255,7 +265,10 @@ export class Email {
     return { ...answerOf(state, row.message_id ?? "", people, notes), repeated: true };
   }
 
-  /** A signed POST to the mail box; its refusal comes back as the Hub's, with its words. */
+  /**
+   * A signed POST to the mail box. Only its explicit refusals (BoxMailRefusal) come back as the Hub's, with its words;
+   * any other failing answer is an Error: whether it sent is not known (Codex #36799).
+   */
   private async call<T>(route: string, payload: BoxMailBody | BoxMailNotesBody): Promise<T> {
     const box = this.box!;
     const text = JSON.stringify(payload);
@@ -266,9 +279,11 @@ export class Email {
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
     if (!res.ok) {
-      const said = (await res.json().catch(() => ({}))) as { error?: unknown };
+      const said = (await res.json().catch(() => ({}))) as Partial<{ refused: unknown; state: unknown; error: unknown }>;
       const why = typeof said.error === "string" ? said.error : `HTTP ${res.status}`;
-      throw new HttpError(res.status >= 500 ? 502 : res.status, `Not sent: ${why}`);
+      if (said.refused === true) throw new HttpError(res.status >= 500 ? 502 : res.status, `Not sent: ${why}`);
+      if (said.state === "failed") throw new HttpError(502, `Not sent: ${why}`);
+      throw new Error(`the mail service answered HTTP ${res.status}: ${why}`);
     }
     return (await res.json()) as T;
   }
