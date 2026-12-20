@@ -1041,7 +1041,7 @@ the next installer run, with the rolled-back Hub running, removes that record by
   Tasks is down or starting again is skipped and logged as `[bug nudge] …`.
 - **Wake budget:** agents cannot wake each other in an endless loop (i11; Ümit #34925). Once the wakes of agents by
   agents and @system in a conversation would exceed 10 since a person last wrote there, agents' messages there wake
-  nobody until a person writes; @system tells the conversation's people once ([projects.md](projects.md#wake-lists)).
+  nobody until a person writes ([projects.md](projects.md#wake-lists)), and no notice asks the people to (Ümit #36946).
   `--wake-budget N` changes the 10; `0` turns it off. Each agent such a message would have woken gets one delayed
   turn from @system instead (Can #36486): each conversation releases at most one a minute (`--wake-release-minutes
   N`), two agents still waking each other back and forth wait longer each time (up to 30 minutes), and at most 20

@@ -1,14 +1,14 @@
 // Agents waking each other in an endless loop (i11; Ümit #34407, #34925): in each conversation the Hub counts the wakes
 // agents get from agents' messages and @system's notices since a person last wrote there. Past the budget (10) such a
-// message is still delivered but wakes nobody, its writer is warned, and @system tells the conversation's people once;
-// a person's message there lets the agents go on. Also: an agent's message without a wake list wakes only the agent it
+// message is still delivered but wakes nobody and its writer is warned; the people are not pinged, as the held wakes
+// become delayed turns (Ümit #36946). A person's message there lets the agents go on. Also: an agent's message without a wake list wakes only the agent it
 // answers (G1), and a message is handed on at most twice, never back (G2).
 import { afterEach, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Message, MessagesResponse, PostMessageResponse } from "@agent-bus/protocol";
+import { SYSTEM_AGENT_ID, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
 import { BusTool } from "../packages/client/src/tool";
 import { startTaskExtension } from "./helpers";
@@ -19,8 +19,6 @@ const REFUSED = "agents here paused waking each other when their wakes would hav
 /** The writer's warning when its wakes of `ids` were held: they get a delayed turn instead (Can #36486). */
 const warning = (...ids: string[]): string =>
   `queued: ${ids.map((id) => `@${id}`).join(", ")} ${ids.length === 1 ? "gets" : "get"} a delayed turn, released slowly, as ${REFUSED}`;
-const PAUSED =
-  "wakes> Agents paused waking each other here, as their wakes would exceed 10 since a person last wrote: their wakes are queued and released slowly; write here to let them continue.";
 
 interface Agent {
   id: string;
@@ -92,7 +90,8 @@ async function page(on: World, id: string): Promise<Message[]> {
   return ((await res.json()) as MessagesResponse).messages.sort((x, y) => x.seq - y.seq);
 }
 
-const pausedNotices = async (on: World, id: string): Promise<Message[]> => (await page(on, id)).filter((m) => m.systemSource === "wakes");
+/** @system's wakes> messages in conversation `id`: no paused notice (Ümit #36946), and no delayed turn this soon. */
+const wakesNotices = async (on: World, id: string): Promise<Message[]> => (await page(on, id)).filter((m) => m.systemSource === "wakes");
 
 interface ReviewBox {
   url: string;
@@ -135,7 +134,7 @@ async function pingPong(a: Agent, b: Agent, seq: number, count: number): Promise
   return sent;
 }
 
-test("two agents answering each other wake each other 10 times; the 11th answer reaches the other unwoken, its writer is warned, and @system tells the people once", async () => {
+test("two agents answering each other wake each other 10 times; the 11th answer reaches the other unwoken, its writer is warned, and no notice pings the people", async () => {
   const on = await world();
   const a = await agent(on, "alpha");
   const b = await agent(on, "beta");
@@ -152,15 +151,13 @@ test("two agents answering each other wake each other 10 times; the 11th answer 
   expect(eleventh.wake).toBe(false);
   expect(eleventh.message.wake).toEqual([]);
 
-  // Still paused for the next one; @system said so once, to carol, a reply to the 11th, and to no agent.
+  // Still paused for the next one. @system no longer tells the room, naming carol: the held wakes are delayed turns,
+  // which go on without her (Ümit #36946: "why is this still here, agents stop waking each other").
   const twelfth = await b.connection.write({ replyToSeq: eleventh.message.seq }, "Round 12.", { wake: [a.id] });
   expect(twelfth.message.wake).toEqual([]);
   expect(twelfth.warnings).toEqual([warning(a.id)]);
-  const notices = await pausedNotices(on, start.conversation.id);
-  expect(notices.map((m) => m.text)).toEqual([`${PAUSED} @carol`]);
-  expect(notices[0]!.quote?.seq).toBe(eleventh.message.seq);
-  expect(notices[0]!.receipts).toEqual([]);
-  expect(notices[0]!.wake).toEqual([]);
+  const system = (await page(on, start.conversation.id)).filter((m) => m.from === SYSTEM_AGENT_ID);
+  expect(system.filter((m) => m.systemSource === "wakes" || m.text.includes("@carol")).map((m) => m.text)).toEqual([]);
 });
 
 test("a person's message there lets the agents wake each other again: in a room it answers the agent who wrote last, in their DM it is an answer to it", async () => {
@@ -171,21 +168,21 @@ test("a person's message there lets the agents wake each other again: in a room 
   const rounds = await pingPong(a, b, start.message.seq, 11);
   expect(rounds[10]!.message.wake).toEqual([]);
 
-  // carol names nobody: her message wakes alpha, who wrote last (not @system, whose notice came after it).
+  // carol names nobody: her message wakes alpha, who wrote last.
   const go = await carolWrites(on, { conversationId: start.conversation.id, text: "Fine, go on." });
   expect(go.message.wake).toEqual([a.id]);
-  // Ten more wakes from there, then paused again: a second notice for the second stretch.
+  // Ten more wakes from there, then paused again, again with no notice.
   const more = await pingPong(b, a, go.message.seq, 11);
   expect(more.slice(0, 10).every((r) => r.message.wake?.length === 1)).toBe(true);
   expect(more[10]!.message.wake).toEqual([]);
-  expect((await pausedNotices(on, start.conversation.id)).length).toBe(2);
+  expect(await wakesNotices(on, start.conversation.id)).toEqual([]);
 
-  // Their DM, which no person is in: paused alike (the notice names nobody), and carol's answer to it (which goes to
+  // Their DM, which no person is in: paused alike, and carol's answer to it (which goes to
   // the group DM with her) lets them go on there too.
   const dm = await a.connection.write({ to: `@${b.id}` }, "Between us: one more pass?", { wake: [b.id] });
   const quiet = await pingPong(b, a, dm.message.seq, 10);
   expect(quiet[9]!.message.wake).toEqual([]);
-  expect((await pausedNotices(on, dm.conversation.id)).map((m) => m.text)).toEqual([PAUSED]);
+  expect(await wakesNotices(on, dm.conversation.id)).toEqual([]);
   const answer = await carolWrites(on, { replyToSeq: quiet[9]!.message.seq, text: "Fine, finish it." });
   expect(answer.conversation.id).not.toBe(dm.conversation.id);
   const again = await b.connection.write({ replyToSeq: quiet[9]!.message.seq }, "Last pass.", { wake: [a.id] });
@@ -210,7 +207,7 @@ test("a message waking several agents counts each of them", async () => {
   expect(over.warnings).toEqual([warning(x.id, y.id)]);
   expect((await delivered(x, (m) => m.seq === over.message.seq)).wake).toBe(false);
   expect((await fan([x])).message.wake).toEqual([]);
-  expect((await pausedNotices(on, start.conversation.id)).map((m) => m.text)).toEqual([`${PAUSED} @carol`]);
+  expect(await wakesNotices(on, start.conversation.id)).toEqual([]);
 });
 
 test("an agent that muted the conversation counts like any other, so a wake list past the budget never keeps it", async () => {
@@ -248,7 +245,7 @@ test("an agent's steps on a bug count: its reporter and assignee reopening and f
   );
   // The bug woke the fixer (1), nine steps one agent each (10): the tenth step wakes nobody.
   expect(steps.map((m) => m.wake)).toEqual([...Array.from({ length: 9 }, (_, i) => [i % 2 === 0 ? reporter.id : fixer.id]), []]);
-  expect((await pausedNotices(on, project)).map((m) => m.text)).toEqual([PAUSED]);
+  expect(await wakesNotices(on, project)).toEqual([]);
 }, 30_000);
 
 test("an approval asked where agents are paused still goes to its person, its agent wakes counted; its decision and GPU booking notices are never counted", async () => {
@@ -299,7 +296,7 @@ test("@system's review> notices and an extension's notices count like agents' me
   expect(reviews[0]!.text).toContain(`@${reviewer.id}: you review this room.`);
   expect(reviews[10]!.text).toContain(`@${reviewer.id}: not woken, as agents here have used their wakes since a person last wrote`);
   expect(reviews[10]!.text).not.toContain("you review this room");
-  expect((await pausedNotices(on, start.conversation.id)).length).toBe(1);
+  expect(await wakesNotices(on, start.conversation.id)).toEqual([]);
 
   // A person writes, so wakes resume. A patch that wakes the reviewer itself gets no notice asking it again; one that
   // only names it (no wake) still does (Ümit #36467, Codex #36473: who it woke, not whom it names).
@@ -321,7 +318,7 @@ test("@system's review> notices and an extension's notices count like agents' me
   }
   const demos = await Promise.all(Array.from({ length: 11 }, (_, i) => delivered(coder, (m) => m.text === `demos> Demo ${i + 1} is ready.`)));
   expect(demos.map((d) => d.wake)).toEqual([...Array(10).fill(true), false]);
-  expect((await pausedNotices(on, "all")).map((m) => m.text)).toEqual([`${PAUSED} @carol`]);
+  expect(await wakesNotices(on, "all")).toEqual([]);
 });
 
 test("a reviewer a message was handed to, or that handed it on, while the review extension decided gets no review notice waking it; another reviewer does", async () => {
@@ -389,7 +386,7 @@ test("agents writing at the same moment never get past the budget together", asy
   );
   expect(sent.filter((r) => r.message.wake?.length === 1).length).toBe(10);
   expect(sent.filter((r) => r.message.wake?.length === 0 && [warning(a.id), warning(b.id)].includes(r.warnings?.[0] ?? "")).length).toBe(6);
-  expect((await pausedNotices(on, start.conversation.id)).length).toBe(1);
+  expect(await wakesNotices(on, start.conversation.id)).toEqual([]);
 });
 
 test("past the budget an agent's comment on a file wakes nobody and a handoff is refused; the budget is the Hub's wakeBudget", async () => {
@@ -410,9 +407,7 @@ test("past the budget an agent's comment on a file wakes nobody and a handoff is
   await expect(a.tool.run({ op: "handoff", message_id: start.message.seq, wake: [c.id] }, "/tmp")).rejects.toThrow(
     "Not handed on: agents here paused waking each other when their wakes would have exceeded 2 since a person last wrote; a person's message there resumes. Nothing was changed."
   );
-  expect((await pausedNotices(on, start.conversation.id)).map((m) => m.text)).toEqual([
-    "wakes> Agents paused waking each other here, as their wakes would exceed 2 since a person last wrote: their wakes are queued and released slowly; write here to let them continue. @carol",
-  ]);
+  expect(await wakesNotices(on, start.conversation.id)).toEqual([]);
 });
 
 test("with wakeBudget 0 agents wake each other without a limit; a budget that is no whole number is refused", async () => {

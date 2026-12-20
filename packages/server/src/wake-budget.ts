@@ -3,8 +3,8 @@
 // one per agent woken. A message whose wakes would take the count past the budget (`--wake-budget`, default 10; 0:
 // none) still goes to everyone, but wakes nobody, and neither does any after it. Whom it would have woken is kept on it
 // (Message.wouldWake; Can #36508), and each of them is owed a turn, which @system releases slowly (wake-queue.ts; Can
-// #36486). Its writer is told, and @system tells the conversation's people once per paused stretch; a person's message
-// there starts the count again.
+// #36486). Its writer is told; the people are not: the paused stretch's own room notice is gone, as the owed turns
+// let the agents go on without them (Ümit #36946). A person's message there starts the count again.
 //
 // Never counted, never held back: what people do (their messages, their steps on tasks and bugs, their comments, the
 // reminders they set), what an approval asks of people and its decision, @resources' notices (the GPU booking's too),
@@ -33,8 +33,6 @@ export interface Spent {
   wouldWake?: string[];
   /** Past the budget: why it wakes nobody, for its writer. */
   refused?: string;
-  /** The stretch paused with this one: @system tells the people (noticeHeld). */
-  paused?: boolean;
   /** Its held wakes as owed turns (owe): who gets a delayed turn, and whose turn the queue's cap dropped. */
   owed?: Owed;
 }
@@ -48,14 +46,12 @@ export interface Spent {
 export function spendWakes(ctx: BusContext, conversation: Conversation, wake: string[]): Spent {
   const count = wake.filter((id) => !HUB_OWN.has(id)).length;
   if (ctx.wakeBudget <= 0 || count === 0) return { wake };
-  const spent = ctx.db.spendWakes(conversation.id, count, ctx.wakeBudget);
-  if (spent === "granted") return { wake };
+  if (ctx.db.spendWakes(conversation.id, count, ctx.wakeBudget)) return { wake };
   return {
     wake: [],
     wouldWake: wake,
     // True of the message that paused them (its wakes would exceed the budget) and of every one after it (Codex #35131).
     refused: `agents here paused waking each other when their wakes would have exceeded ${ctx.wakeBudget} since a person last wrote; a person's message there resumes`,
-    ...(spent === "paused" ? { paused: true } : {}),
   };
 }
 
@@ -81,13 +77,10 @@ export function heldWarning(spent: Spent): string | undefined {
 
 /**
  * After a message whose wakes were held in `conversation` (`seq`, the one whose wakes were refused) is published:
- * @system's one notice of a paused stretch, when it paused it, and its one notice of turns the queue dropped. Both name
- * the conversation's people, so they are told, and go to no agent.
+ * @system's one notice of turns the queue dropped, naming the conversation's people, so they are told, and going to no
+ * agent. A paused stretch itself is no longer told to the people: the owed turns go on without them (Ümit #36946).
  */
 export function noticeHeld(ctx: BusContext, conversation: Conversation, spent: Spent, seq: number): void {
-  if (spent.paused) {
-    notice(ctx, conversation, seq, `Agents paused waking each other here, as their wakes would exceed ${ctx.wakeBudget} since a person last wrote: their wakes are queued and released slowly; write here to let them continue.`);
-  }
   const dropped = spent.owed?.dropped ?? [];
   if (dropped.length > 0 && ctx.wakeQueue?.tellDropped(conversation.id)) {
     const turns = dropped.map((d) => `@${d.agent} (${d.seqs.map((s) => `#${s}`).join(", ")})`).join(", ");

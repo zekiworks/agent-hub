@@ -50,8 +50,17 @@ const statusAndText = async (res: Response): Promise<[number, string]> => [res.s
 beforeAll(async () => {
   dataDir = mkdtempSync(path.join(tmpdir(), "mb-moderate-"));
   taskExt = await startTaskExtension(dataDir);
-  // A wake budget of 1: an agent's second wake in a row makes @system answer it (wakes>), a notice under an agent's message.
-  bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma", "dan"], taskExtension: taskExt.url, wakeBudget: 1 });
+  // A wake budget of 1, its held wakes released at once: an agent's second wake in a row makes @system answer it with a
+  // delayed turn (wakes>), a notice under an agent's message.
+  bus = startBus({
+    host: "127.0.0.1",
+    port: 0,
+    dataDir,
+    humans: ["carol", "uma", "dan"],
+    taskExtension: taskExt.url,
+    wakeBudget: 1,
+    wakeQueue: { checkMs: 20, releaseMs: 50 },
+  });
   [alpha, beta] = [await agent("alpha"), await agent("beta")];
   shop = (await send({ from: "carol", to: "@@shop", text: "the shop" })).conversation.id;
   expect((await postJson(bus, `/api/conversations/${shop}/members`, { from: "carol", ids: ["uma", alpha.id, beta.id] })).status).toBe(200);
@@ -190,11 +199,15 @@ test("an agent's message with @system's notice under it does not take the notice
   const root = (await send({ from: "carol", conversationId: stock, text: "counts" })).message.seq;
   expect((await postJson(bus, `/api/messages/${root}/title`, { from: "carol", title: "Counts" })).status).toBe(200);
   const lab = (await send({ from: "carol", to: "#stock-lab", text: "lab opens" })).conversation.id;
-  // The second wake past the budget: @system's wakes> notice answers it, and no person replied, so it is in no thread.
+  // The second wake past the budget: @system's delayed turn for beta answers it (the room's paused notice is gone:
+  // Ümit #36946), and no person replied, so it is in no thread.
   await send({ from: alpha.id, conversationId: stock, text: "beta, count shelf 1", wake: [beta.id] });
   const loose = (await send({ from: alpha.id, conversationId: stock, text: "beta, count shelf 2", wake: [beta.id] })).message.seq;
   const messages = async () => (await getJson<MessagesResponse>(bus, `/api/conversations/${stock}/messages`, "carol")).messages;
-  const notice = (await messages()).find((m) => m.systemSource === "wakes" && m.quote?.seq === loose)?.seq;
+  let notice: number | undefined;
+  for (const deadline = Date.now() + 5000; notice === undefined && Date.now() < deadline; await Bun.sleep(20)) {
+    notice = (await messages()).find((m) => m.systemSource === "wakes" && m.quote?.seq === loose)?.seq;
+  }
   expect(notice).toBeNumber();
 
   for (const body of [{ intoThread: root }, { toConversationId: lab }]) {

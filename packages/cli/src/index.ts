@@ -135,9 +135,9 @@ serve:
                 the bug's ETA. The question wakes the bug's assignee (each wake is a paid model turn)
   --bug-nudge-quiet  The question is a comment only: it wakes nobody
   --wake-budget How many wakes agents may get from agents' messages and @system's notices in a conversation since a
-                person last wrote there (default 10; 0 no limit). Past it those messages wake nobody, @system tells the
-                conversation's people once, and a person's message there lets the agents go on: no endless loops. Each
-                agent they would have woken gets a delayed turn instead: @system nudges it, slowly
+                person last wrote there (default 10; 0 no limit). Past it those messages wake nobody, and a person's
+                message there lets the agents go on: no endless loops. Each agent they would have woken gets a
+                delayed turn instead: @system nudges it, slowly, with no need for anyone to write
   --wake-release-minutes  How often each conversation releases one delayed turn held by the wake budget (default 1,
                 fractions too); two agents still waking each other back and forth wait twice as long each time, up
                 to 30 minutes

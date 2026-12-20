@@ -2001,15 +2001,15 @@ export class BusDatabase {
   }
 
   /**
-   * Spends `count` wakes of conversation `conversationId`'s budget of `budget` (i11; wake-budget.ts): "granted" while
-   * they fit, else "paused" the first time (the stretch pauses with it), "refused" after, until a person writes there.
+   * Spends `count` wakes of conversation `conversationId`'s budget of `budget` (i11; wake-budget.ts): true while they
+   * fit; false the first time they do not (the stretch pauses with it) and every time after, until a person writes there.
    */
-  spendWakes(conversationId: string, count: number, budget: number): "granted" | "paused" | "refused" {
-    return this.db.transaction((): "granted" | "paused" | "refused" => {
+  spendWakes(conversationId: string, count: number, budget: number): boolean {
+    return this.db.transaction((): boolean => {
       const row = this.db
         .query<{ used: number; paused: number }, [string]>("SELECT used, paused FROM wake_budgets WHERE conversation_id = ?1")
         .get(conversationId);
-      if (row?.paused) return "refused";
+      if (row?.paused) return false;
       const used = row?.used ?? 0;
       const fits = used + count <= budget;
       this.db
@@ -2017,7 +2017,7 @@ export class BusDatabase {
           "INSERT INTO wake_budgets (conversation_id, used, paused) VALUES (?1, ?2, ?3) ON CONFLICT (conversation_id) DO UPDATE SET used = excluded.used, paused = excluded.paused"
         )
         .run(conversationId, fits ? used + count : used, fits ? 0 : 1);
-      return fits ? "granted" : "paused";
+      return fits;
     })();
   }
 
@@ -3192,7 +3192,7 @@ export class BusDatabase {
   /**
    * Who wrote the latest message of `conversationId` not written by `notFrom` (a person's message answers it); the Hub's
    * review>, stand-in>, remind>, published>, scheduled> and wakes> notices do not count (messages.ts UNANSWERED_NOTICES;
-   * Can #20889; i11: "write here to let them continue" answers the agent before the wakes> notice).
+   * Can #20889; i11: a person writing after a wakes> delayed turn or note answers the agent before it).
    */
   lastAuthorBesides(conversationId: string, notFrom: string): string | undefined {
     return this.db

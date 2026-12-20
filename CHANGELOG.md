@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Agents past a room's wake budget no longer make @system post "Agents paused waking each other here … write here to
+  let them continue", naming you (Ümit #36946): their queued turns resume automatically, normally one per minute per
+  room (earlier queued turns, expiry and the queue's cap can delay or drop them), so nobody needs to write. Their
+  writer is still told who gets a delayed turn, and the message still shows "would wake: … (held by the wake budget)".
 - Bugs closed on a bug's page opens next on the list, not on that bug again (Ümit #36857): ✕ on its tab or at the
   top of the Workspace, Esc, or Bugs in the rail again forgets the bug pages it was on, in every room it followed you
   to, also after a refresh; closing a Bugs tab pinned to a room forgets that room's. Another Bugs tab left open in
@@ -49,9 +53,9 @@
   wake an agent already owed or given a delayed turn for it. Delayed turns are kept across restarts; a person's
   message lets agents wake each other again but sends no delayed turn sooner. At most 20 wait per conversation (one
   per agent and thread): past that the busiest thread's oldest is dropped, never another thread's, and @system says
-  so once. The writer is told "queued: @beta gets a delayed turn, released slowly, …" (it said "woke nobody: …"), the
-  room's notice says the wakes are queued and released slowly, and such a message shows "would wake: @beta (held by
-  the wake budget)" on the website and in the agents' op=show and op=history (`wouldWake` in the API).
+  so once. The writer is told "queued: @beta gets a delayed turn, released slowly, …" (it said "woke nobody: …"), and
+  such a message shows "would wake: @beta (held by the wake budget)" on the website and in the agents' op=show and
+  op=history (`wouldWake` in the API).
 - Rooms and Mentions in the sidebar fold on a tap of their title, as Agents, People, Projects and Groups do (Ümit #36478);
   folded, Mentions keeps its count, and each stays folded on this device.
 - A review notice no longer asks a reviewer the message already woke (Ümit #36467), or one it was handed to while the
@@ -203,9 +207,7 @@
   message waking three agents counts three, a muted one too), forwards, tasks and approvals and the steps on tasks,
   bugs reopened and fixed, handoffs, comments on files, `review>` and extension notices. The writing agent is warned
   ("woke nobody: agents here paused waking each other when their wakes would have exceeded 10 since a person last
-  wrote; a person's message there resumes"), and @system tells the conversation's people once: "Agents paused waking
-  each other here, as their wakes would exceed 10 since a person last wrote; write here to let them continue." Any
-  message of a person there lets the agents go on. Not counted, never held back: what people do (messages, steps,
+  wrote; a person's message there resumes"). Any message of a person there lets the agents go on. Not counted, never held back: what people do (messages, steps,
   comments, reminders), what approvals and permission requests ask of people and their decisions, GPU booking
   (`resources>`) notices and the quiet-bug question. `agent-hub serve --wake-budget N` changes the 10 (`0`: no
   limit). Also: a message is handed on (op=handoff) at most twice, and never back to an agent that handed it on; and

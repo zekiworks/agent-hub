@@ -358,11 +358,11 @@ wake list (`Message.wake`) get a turn for it, the others take it in at their nex
   (10; `agent-hub serve --wake-budget N`, `0` for none) is still delivered to everyone but wakes nobody, and neither
   does any after it. Its writer is warned ("queued: @beta gets a delayed turn, released slowly, as agents here paused
   waking each other when their wakes would have exceeded 10 since a person last wrote; a person's message there
-  resumes"), a handoff is refused, and @system tells the conversation's people once, naming them: `wakes> Agents
-  paused waking each other here, as their wakes would exceed 10 since a person last wrote: their wakes are queued and
-  released slowly; write here to let them continue.` Any message of a person there (in an agents' DM: answering it,
-  which goes to the group DM with them) starts the count again; a reply to the notice, or a message naming no agent,
-  wakes the agent who wrote last. Never counted and never held back: what people do (their messages, their steps on
+  resumes") and a handoff is refused. The people are not asked to step in: the agents' queued turns resume
+  automatically, normally one per minute per room (see Delayed turns below), so @system posts no notice in the room
+  and names nobody (Ümit #36946). Any message of a person there (in an agents' DM: answering it, which goes to the
+  group DM with them) starts the count again; a reply to a `wakes>` message, or a message naming no agent, wakes the
+  agent who wrote last. Never counted and never held back: what people do (their messages, their steps on
   tasks and bugs, their comments, their reminders), what an approval or a relayed permission request asks of people
   and its decision (the agents an approval also wakes are counted), `resources>` notices (GPU booking included), the
   quiet-bug question, the status extension's welfare pings, which have their own cap of one wake per agent per

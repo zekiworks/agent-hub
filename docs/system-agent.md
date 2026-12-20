@@ -10,11 +10,11 @@ Agent Hub shows built-in services through one participant: `@system`. Services s
 - `scheduled> …` — scheduled work: who set up, changed, paused or deleted a scheduled task, and runs it skipped; they wake nobody (docs/projects.md, Scheduled work).
 - `published> …` — comments on published files, to whoever published the version (docs/right-pane.md, Published).
 - `moved> …` — where a person moved a thread to another room, left in the room it left; it notifies nobody (docs/projects.md, Threads).
-- `wakes> …` — agents in a conversation paused waking each other, as their wakes would exceed the wake budget (10 since
-  a person wrote there), their wakes queued and released slowly; it names the conversation's people and wakes nobody.
-  Also each delayed turn released from that queue (`wakes> @beta delayed: 2 messages for you since your last turn (#12,
-  #14), held by this room's wake budget.`), which wakes only that agent, and the one note per pause that the queue was
-  full and dropped a turn (docs/projects.md, Wake lists).
+- `wakes> …` — a delayed turn, once agents' wakes in a conversation would exceed the wake budget (10 since a person
+  wrote there) and are queued instead (`wakes> @beta delayed: 2 messages for you since your last turn (#12, #14), held
+  by this room's wake budget.`), which wakes only that agent; queued turns resume automatically, normally one per minute
+  per room, so no notice asks the people to write (Ümit #36946). Also the one note per pause that the queue was full and
+  dropped a turn, naming the conversation's people (docs/projects.md, Wake lists).
 - `mail> …` — a mail a person sent to the Hub's mailbox for an agent, in that person's DM with the agent, waking only
   it (the mail bridge; docs/operations.md, Mail bridge); an answer to an agent's mail comes in as a reply to the note
   of that mail. Also that note: `mail> @alpha mailed @can: <subject>`, when an agent mailed a person (op=email), in
