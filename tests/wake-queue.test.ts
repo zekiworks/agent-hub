@@ -437,63 +437,70 @@ test("a delayed turn for a message held 48 hours for an offline agent is held ex
 });
 
 test("a reviewer whose held wake of a message was queued or released as a delayed turn gets no review notice for it (Codex #36544)", async () => {
-  // The review extension wants beta to review every patch; its answer for the first waits for the test (the models
-  // take up to two minutes).
+  // The review extension wants beta and gamma to review every patch; its answer for the first waits for the test (the
+  // models take up to two minutes). Gamma, never woken by a patch, is asked each time: the notice proves the Hub acted.
   const decided = Promise.withResolvers<void>();
-  const answered = new Map<number, { promise: Promise<void>; resolve: () => void }>();
-  const answer = (seq: number) => answered.get(seq) ?? answered.set(seq, Promise.withResolvers<void>()).get(seq)!;
-  let reviewer = "";
+  let reviewers: string[] = [];
   const box = Bun.serve({
     port: 0,
     fetch: async (req) => {
       const { message } = (await req.json()) as { message: { seq: number; text: string } };
       if (message.text === "Patch 1.") await decided.promise;
-      answer(message.seq).resolve();
-      return Response.json(message.text.startsWith("Patch") ? { reviewers: [reviewer], text: "May need a review." } : { reviewers: [] });
+      return Response.json(message.text.startsWith("Patch") ? { reviewers, text: "May need a review." } : { reviewers: [] });
     },
   });
   cleanups.push(() => box.stop(true));
   const on = await world({ boxes: { review: { url: `http://127.0.0.1:${box.port}`, role: "review" } } });
-  const [a, b] = [await agent(on, "alpha"), await agent(on, "beta")];
-  reviewer = b.id;
-  const start = await room(on, [a, b]);
+  const [a, b, c] = [await agent(on, "alpha"), await agent(on, "beta"), await agent(on, "gamma")];
+  reviewers = [b.id, c.id];
+  const start = await room(on, [a, b, c]);
   const id = start.conversation.id;
-  const reviews = async () => (await page(on, id)).filter((m) => m.systemSource === "review");
+  const reviewOf = (seq: number) =>
+    until(
+      async () => (await page(on, id)).find((m) => m.systemSource === "review" && m.quote?.seq === seq),
+      (m) => m !== undefined,
+      `the review notice for #${seq}`
+    );
 
   // Beta's wake by the first patch is held; its delayed turn is released while the models still decide.
   const first = await say(a, start.message.seq, "Patch 1.", [b]);
   clock += MIN;
   expect(await nudgeTexts(on, id, 1)).toEqual([delayed(b, [first.message.seq])]);
   decided.resolve();
-  await answer(first.message.seq).promise;
+  const firstReview = (await reviewOf(first.message.seq))!;
+  expect(firstReview.text).toContain(`@${c.id}`);
+  expect(firstReview.text).not.toContain(`@${b.id}`);
   // The second patch's answer comes while beta's delayed turn for it is still queued.
   const second = await say(a, start.message.seq, "Patch 2.", [b]);
-  await answer(second.message.seq).promise;
-  await settle();
-  expect((await reviews()).map((m) => m.text)).toEqual([]);
+  const secondReview = (await reviewOf(second.message.seq))!;
+  expect(secondReview.text).toContain(`@${c.id}`);
+  expect(secondReview.text).not.toContain(`@${b.id}`);
+  // Gamma's held review wake is owed too, and released first (owed longest); then beta's.
   clock += MIN;
-  expect(await nudgeTexts(on, id, 2)).toEqual([delayed(b, [first.message.seq]), delayed(b, [second.message.seq])]);
+  await nudgeTexts(on, id, 2);
+  clock += MIN;
+  const texts = await nudgeTexts(on, id, 3);
+  expect(texts.filter((t) => t.startsWith(`wakes> @${b.id} `))).toEqual([delayed(b, [first.message.seq]), delayed(b, [second.message.seq])]);
 });
 
 test("a reviewer that saw a message its held wake was for, in a turn a person's message gave it, gets no review notice for it (Codex #36575)", async () => {
-  // The review extension wants beta to review the patch; its answer waits for the test.
+  // The review extension wants beta and gamma to review the patch; its answer waits for the test. Gamma, never woken
+  // by the patch, is asked: the notice proves the Hub acted on the answer.
   const decided = Promise.withResolvers<void>();
-  const answered = Promise.withResolvers<void>();
-  let reviewer = "";
+  let reviewers: string[] = [];
   const box = Bun.serve({
     port: 0,
     fetch: async (req) => {
       const { message } = (await req.json()) as { message: { text: string } };
       if (!message.text.startsWith("Patch")) return Response.json({ reviewers: [] });
       await decided.promise;
-      answered.resolve();
-      return Response.json({ reviewers: [reviewer], text: "May need a review." });
+      return Response.json({ reviewers, text: "May need a review." });
     },
   });
   cleanups.push(() => box.stop(true));
   const on = await world({ boxes: { review: { url: `http://127.0.0.1:${box.port}`, role: "review" } } });
   const [a, b, c] = [await agent(on, "alpha"), await agent(on, "beta"), await agent(on, "gamma")];
-  reviewer = b.id;
+  reviewers = [b.id, c.id];
   const start = await room(on, [a, b, c]);
   const id = start.conversation.id;
   // Alpha's wake of beta is held; carol then wakes beta, whose turn has the patch in front of it.
@@ -510,9 +517,12 @@ test("a reviewer that saw a message its held wake was for, in a turn a person's 
   await settle();
   expect(await nudges(on, id)).toEqual([]);
   decided.resolve();
-  await answered.promise;
-  await settle();
-  const reviews = (await page(on, id)).filter((m) => m.systemSource === "review");
-  expect(reviews.map((m) => m.wake)).toEqual([]);
+  const review = (await until(
+    async () => (await page(on, id)).find((m) => m.systemSource === "review" && m.quote?.seq === patch.message.seq),
+    (m) => m !== undefined,
+    "the review notice"
+  ))!;
+  expect(review.wake).toEqual([c.id]);
+  expect(review.text).not.toContain(`@${b.id}`);
   expect(b.received.some((d) => d.message.systemSource === "review" && d.wake)).toBe(false);
 });
