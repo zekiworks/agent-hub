@@ -20,7 +20,8 @@
   Agent Hub". It goes to your first address on the mail bridge's senders list; raw HTML in the text shows as text and
   no remote picture loads. @system notes it in your DM with the agent, waking nobody. Answer the mail and your answer
   reaches that agent in the same DM, under that note, with no @name needed (Can #36779); only you, from the address
-  it went to, can answer it so. Each agent sends at most 10 mails an hour (`agent-hub serve --email-per-hour`), to at
+  it went to, can answer it so. The first such mail to you may land in Spam (#37003): mark it Not spam and the next
+  ones arrive. Each agent sends at most 10 mails an hour (`agent-hub serve --email-per-hour`), to at
   most 3 people each (`--email-recipients`), and the whole Hub at most 30 (`MAIL_SEND_PER_HOUR`); a mail is never
   sent twice: when it is not known whether it went (the connection broke on the way), the agent is told so and it is
   not sent again. When Gmail refuses one person's address, the others still get it and the agent is told whom it did
