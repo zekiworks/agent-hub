@@ -1,8 +1,9 @@
-// "While you were sleeping…" (Ümit #33323, i9): back after 6 h or more away from Agent Hub, a card at the top of the
-// conversation list says what happened meanwhile (GET /api/summary): tasks done, bugs filed, fixed and verified,
-// approvals waiting for you, agents blocked and messages waiting for your answer, each line opening to links to its
-// messages. Counted on the Hub, worded here from a template: no model, so nothing is misstated and nothing waits on one.
-// × hides it on every device; Tools → "While you were away…" shows the last one again.
+// "While you weren't here…" (Ümit #33323, i9; one heading since Ümit #36830): back after 6 h or more away from Agent
+// Hub, a card at the top of the conversation list says what happened meanwhile (GET /api/summary): tasks done, bugs
+// filed, fixed and verified, approvals waiting for you, agents blocked and messages waiting for your answer, each line
+// opening to links to its messages. Counted on the Hub, worded here from a template: no model, so nothing is misstated
+// and nothing waits on one.
+// × hides it on every device; Tools → "While you weren't here…" shows the last one again.
 import type { SummaryItem, SummaryResponse, SummarySection } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { dateTime, errorText } from "./format";
@@ -32,17 +33,7 @@ let confirmedTo: number | undefined;
 /** Why the last dismiss did not go through, on the card of that time away only (Codex #35193: it showed on the next). */
 let dismissError: { to: number; text: string } | undefined;
 
-/** Whether the time away covers any part of a night here (00:00–06:00 in this browser's time zone). */
-function overNight(from: number, to: number): boolean {
-  const day = new Date(from);
-  day.setHours(0, 0, 0, 0);
-  for (; day.getTime() <= to; day.setDate(day.getDate() + 1)) {
-    const morning = new Date(day);
-    morning.setHours(6);
-    if (from < morning.getTime() && to > day.getTime()) return true;
-  }
-  return false;
-}
+const HEADING = "While you weren't here…";
 
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
@@ -116,10 +107,6 @@ function sections(open: boolean): HTMLElement[] {
   });
 }
 
-function heading(away: NonNullable<SummaryResponse["away"]>): string {
-  return overNight(away.from, away.to) ? "While you were sleeping…" : "While you were away…";
-}
-
 function render(): void {
   const away = summary?.away;
   // Nothing at all, or dismissed: no card.
@@ -129,11 +116,11 @@ function render(): void {
   } else {
     const dismiss = h("button", "link-btn summary-dismiss", "✕");
     dismiss.type = "button";
-    dismiss.title = "Dismiss (Tools → While you were away… shows it again)";
+    dismiss.title = `Dismiss (Tools → ${HEADING} shows it again)`;
     dismiss.setAttribute("aria-label", "Dismiss");
     dismiss.addEventListener("click", () => dismissCard(away));
     const head = h("div", "summary-head");
-    head.append(h("h2", "summary-heading", heading(away)), dismiss);
+    head.append(h("h2", "summary-heading", HEADING), dismiss);
     card.replaceChildren(head, h("div", "summary-when", `Since ${dateTime(away.from)}`), ...sections(false));
     if (dismissError?.to === away.to) {
       const error = h("div", "summary-error", dismissError.text);
@@ -166,13 +153,13 @@ function dismissCard(away: NonNullable<SummaryResponse["away"]>): void {
 
 function renderDialog(): void {
   const away = summary?.away;
-  dialogTitle.textContent = away ? heading(away) : "While you were away…";
+  dialogTitle.textContent = HEADING;
   if (!away) {
     dialogBody.replaceChildren(h("p", "dialog-hint", "No time away yet. After 6 hours or more without Agent Hub open, what happened meanwhile shows here."));
     return;
   }
   const when = h("p", "dialog-hint", `${dateTime(away.from)} – ${dateTime(away.to)}`);
-  dialogBody.replaceChildren(when, ...(summary!.sections.length > 0 ? sections(true) : [h("p", "", "Nothing happened while you were away.")]));
+  dialogBody.replaceChildren(when, ...(summary!.sections.length > 0 ? sections(true) : [h("p", "", "Nothing happened while you weren't here.")]));
 }
 
 /**

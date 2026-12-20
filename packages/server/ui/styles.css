@@ -2432,7 +2432,7 @@ button:disabled {
   flex: none;
 }
 
-/* "While you were sleeping…" (Ümit #33323, i9): above the list, one line per kind of thing, each opening to its links. */
+/* "While you weren't here…" (Ümit #33323, i9): above the list, one line per kind of thing, each opening to its links. */
 .summary-card {
   margin: 4px 6px 10px;
   padding: 10px 12px;

@@ -1,4 +1,4 @@
-// The morning summary (Ümit #33323, i9: "While you were sleeping…"): what happened while a person was away from Agent
+// The morning summary (Ümit #33323, i9: "While you weren't here…"): what happened while a person was away from Agent
 // Hub, counted from what the Hub and the Tasks service recorded (no model), each thing a link to its message. Away: 6 h
 // or more without a page of theirs in front on any device. Only the page knows when it is in front (its `visible`
 // frames, ui/socket.ts); the last such time is kept here, so a restart of the Hub overnight loses nothing.

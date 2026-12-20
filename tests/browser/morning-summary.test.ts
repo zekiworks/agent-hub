@@ -1,7 +1,7 @@
-// "While you were sleeping…" (Ümit #33323, i9): back on the website after a time away (2.5 s here, 6 h for people), a
+// "While you weren't here…" (Ümit #33323, i9): back on the website after a time away (2.5 s here, 6 h for people), a
 // card at the top of the conversation list says what happened meanwhile, a line per kind of thing, each opening to links
-// that open its message. "Sleeping" when the time away covers some of 00:00–06:00 in the browser's time zone, else
-// "away". × hides it, also after a reload; Tools → "While you were away…" shows it again. Nothing happened: no card.
+// that open its message. One heading by night or day (Ümit #36830). × hides it, also after a reload; Tools → "While you
+// weren't here…" shows it again. Nothing happened: no card.
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -98,7 +98,7 @@ browserTest("back after a night away, the card at the top of the list says what 
   try {
     const card = page.locator("#summary-card");
     await card.waitFor();
-    await expect(card.locator(".summary-heading").textContent()).resolves.toBe("While you were sleeping…");
+    await expect(card.locator(".summary-heading").textContent()).resolves.toBe("While you weren't here…");
     expect(await lines(page)).toEqual(["1 task done", "1 approval waiting for you", "1 agent blocked"]);
     await expect(card.locator(".summary-meta").filter({ hasText: "alpha turned it down: needs the staging password" }).count()).resolves.toBe(1);
     // A line opens to its links; a link opens the task's conversation at the task.
@@ -116,9 +116,9 @@ browserTest("back after a night away, the card at the top of the list says what 
     expect(await card.isHidden()).toBe(true);
 
     await page.locator("#tools-btn").click();
-    await page.getByRole("menuitem", { name: "While you were away…" }).click();
+    await page.getByRole("menuitem", { name: "While you weren't here…" }).click();
     const dialog = page.locator("#summary-dialog");
-    await expect(dialog.locator("#summary-title").textContent()).resolves.toBe("While you were sleeping…");
+    await expect(dialog.locator("#summary-title").textContent()).resolves.toBe("While you weren't here…");
     expect(await dialog.locator(".summary-line").allTextContents()).toEqual(["1 task done", "1 approval waiting for you", "1 agent blocked"]);
     await dialog.getByRole("link", { name: /May I deploy\?/ }).waitFor();
     expect(errors).toEqual([]);
@@ -132,7 +132,7 @@ browserTest("on a phone, back after a day away, the card fits the list and its l
   try {
     const card = page.locator("#summary-card");
     await card.waitFor();
-    await expect(card.locator(".summary-heading").textContent()).resolves.toBe("While you were away…");
+    await expect(card.locator(".summary-heading").textContent()).resolves.toBe("While you weren't here…");
     // She is in @@ops too: its task done and its agent blocked are hers to know as well.
     expect(await lines(page)).toEqual(["1 task done", "1 approval waiting for you", "1 agent blocked"]);
     await card.getByText("1 approval waiting for you").click();
@@ -169,10 +169,10 @@ async function holdNextRead(page: Page): Promise<{ answered: Promise<void>; rele
   return { answered: answered.promise, release: () => gate.resolve() };
 }
 
-/** Tools → While you were away…: the page reads its summary again; the dialog is closed at once. */
+/** Tools → While you weren't here…: the page reads its summary again; the dialog is closed at once. */
 async function readAgain(page: Page): Promise<void> {
   await page.locator("#tools-btn").click();
-  await page.getByRole("menuitem", { name: "While you were away…" }).click();
+  await page.getByRole("menuitem", { name: "While you weren't here…" }).click();
   await page.locator("#summary-close").click();
 }
 

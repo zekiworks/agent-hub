@@ -1,4 +1,4 @@
-// "While you were sleeping…" (Ümit #33323, i9): back after a time away from Agent Hub, a person is told what happened
+// "While you weren't here…" (Ümit #33323, i9): back after a time away from Agent Hub, a person is told what happened
 // meanwhile, counted from what was recorded: tasks done, bugs filed, fixed and verified, approvals waiting for them, and
 // agents blocked (a task turned down, a tool's request nobody answered in time), each with its message, and messages
 // waiting for their answer. Only in conversations they read and take part in, or that name them. The real Hub and the
@@ -257,7 +257,7 @@ test("dismissed on one device, the summary is gone on her other pages too; a sta
   expect((await as("maya", "/api/summary/dismiss", { to: before.away!.to })).status).toBe(200);
   const after = await summaryOf("maya");
   expect(after.away).toEqual({ ...before.away!, dismissed: true });
-  // Still there for Tools → While you were away…
+  // Still there for Tools → While you weren't here…
   expect(after.sections).toEqual(before.sections);
   await until(() => other.frames.some((frame) => frame.type === "summary"));
   other.ws.close();

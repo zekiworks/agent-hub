@@ -326,7 +326,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const needs = needsBox
     ? new NeedsJudge(ctx, needsBox, path.join(dataDir, "attention-people.txt"), path.join(dataDir, "finetune", "needs-you", "live-verdicts.jsonl"))
     : undefined;
-  // "While you were sleeping…" (Ümit #33323, i9): what happened while a person was away, with their answers waiting.
+  // "While you weren't here…" (Ümit #33323, i9): what happened while a person was away, with their answers waiting.
   const summary = new Summary(ctx, needs, options.summaryAwayMs);
   ctx.summary = summary;
   // A stand-in for offline agents (Ümit #20674, #20680): the first `box=standin` extension.
