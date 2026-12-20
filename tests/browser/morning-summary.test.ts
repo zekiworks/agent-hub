@@ -10,7 +10,7 @@ import type { PostMessageResponse, SummaryResponse } from "@agent-bus/protocol";
 import type { Page, WebSocketRoute } from "playwright-core";
 import { startTaskExtension, type TaskExtension } from "../helpers";
 import type { BusConnection } from "../../packages/client/src/connection";
-import { browserTest, closeBrowser, openSite, type OpenOptions, type OpenPage } from "../support/browser";
+import { browserTest, chromePath, closeBrowser, openSite, type OpenOptions, type OpenPage } from "../support/browser";
 import { connectAgent, post, startHub, type TestHub } from "../support/hub";
 
 const AWAY_MS = 2500;
@@ -64,6 +64,8 @@ beforeAll(async () => {
     (await post<PostMessageResponse>(hub, "/api/messages", "maya", { from: "maya", conversationId: ops, text, task: { type: "task", assignees: [alpha.id] } })).message.seq;
   ship = await give("Ship the build");
   const keys = await give("Rotate the keys");
+  // Without a browser every test here is skipped, and nobody can look in (CI has no Chrome).
+  if (!chromePath) return;
   await Promise.all([
     lookAndGo({ human: "maya", timezoneId: NIGHT }),
     lookAndGo({ human: "uma", timezoneId: DAY, phone: true }),
