@@ -17,10 +17,12 @@
 // person's message waking it starts), one that expired before reaching it (it stayed offline past the message's hold),
 // one that woke it after all (a handoff), one deleted or moved to another conversation, and all of them when the agent
 // may no longer read the conversation or muted it (nothing there wakes it), are dropped; nothing left, no nudge. A
-// nudge for an offline agent is held no longer than the messages it never received were (Codex #36543). At most `cap`
-// debts (an agent's held messages in one thread; 20) are owed per conversation: past it the oldest debt of the thread
-// that holds the most is dropped, so a noisy thread sheds its own work, never another thread's handoff to the same
-// agent, and @system says so once per paused stretch.
+// nudge is held for an offline agent exactly as long as the latest of the messages it is for (Codex #36543, #36544).
+// Each release is recorded per message and agent, so a review notice deciding on a message later does not give an
+// agent a second turn for it (review.ts; Codex #36544). At most `cap` debts (an agent's held messages in one thread;
+// 20) are owed per conversation: past it the oldest debt of the thread that holds the most is dropped, so a noisy
+// thread sheds its own work, never another thread's handoff to the same agent, and @system says so once per paused
+// stretch.
 import { SYSTEM_AGENT_ID, WAKES_SYSTEM_SOURCE, type Conversation, type Message, type Receipt } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
 import { canRead } from "./conversations";
@@ -45,8 +47,6 @@ const DEFAULT_CHECK_MS = 10_000;
 const DEFAULT_BACKOFF_MAX_MS = 30 * 60_000;
 const DEFAULT_BACKOFF_RESET_MS = 60 * 60_000;
 const DEFAULT_CAP = 20;
-/** Like the Hub's other notices: an offline agent still gets its nudge when back within a day. */
-const NUDGE_HOLD_MS = 24 * 3600_000;
 /** The held messages a nudge names one by one; more are counted. */
 const NAMED_SEQS = 12;
 
@@ -90,11 +90,11 @@ interface OwedRow {
   at: number;
 }
 
-/** An owed row still owed: the session of the agent its message went to, and how long a nudge for it may be held. */
+/** An owed row still owed, and the session of the agent its message went to. */
 interface Held extends OwedRow {
   session: number | undefined;
-  /** Its message's offline deadline when it never reached the agent; else none. */
-  deadline: number;
+  /** Its message's hold for offline recipients: a nudge for it is held exactly as long as the latest (Codex #36544). */
+  expiresAt: number;
 }
 
 export class WakeQueue {
@@ -141,6 +141,17 @@ export class WakeQueue {
     const lost = agents.filter((id) => dropped.some((d) => d.agent === id && d.seqs.includes(message.seq)));
     const queued = agents.filter((id) => !lost.includes(id) && held.some((row) => row.agent === id && row.seq === message.seq));
     return { queued, lost, dropped };
+  }
+
+  /**
+   * The agents owed a delayed turn for message `seq`, or given one already: their turn covers it (review.ts asks them
+   * for no second one; Codex #36544). Not all it would have woken: the cap may have dropped some.
+   */
+  turnsFor(seq: number): string[] {
+    return this.ctx.db.db
+      .query<{ agent: string }, [number]>("SELECT agent FROM owed_wakes WHERE seq = ?1 UNION SELECT agent FROM released_wakes WHERE seq = ?1")
+      .all(seq)
+      .map((row) => row.agent);
   }
 
   /** True the first time this paused stretch of `conversationId` (a person's message starts another) asks. */
@@ -216,7 +227,7 @@ export class WakeQueue {
         drop.run(conversation.id, row.agent, row.seq);
         continue;
       }
-      held.push({ ...row, session: receipt.session, deadline: receipt.deliveredAt === null ? message.expiresAt : Infinity });
+      held.push({ ...row, session: receipt.session, expiresAt: message.expiresAt });
     }
     return held;
   }
@@ -303,8 +314,8 @@ export class WakeQueue {
 
   /**
    * `turn` released (an agent's rows for one session of it, oldest first): @system's nudge, a reply to the newest that
-   * wakes the agent alone, in that session. For an offline agent it is held as long as the message it never received
-   * that is held longest, at most a day; for messages it has, a day (Codex #36543: never past what it is for).
+   * wakes the agent alone, in that session. Held for an offline agent exactly as long as the latest of them: never
+   * past what it is for, nor gone before it (Codex #36543, #36544). Recorded as released for each of them.
    */
   private nudge(conversation: Conversation, turn: Held[]): void {
     const { db, hub } = this.ctx;
@@ -327,11 +338,16 @@ export class WakeQueue {
         replyToSeq: seqs.at(-1)!,
         wake: [agent],
         systemSource: WAKES_SYSTEM_SOURCE,
-        expiresAt: Math.min(createdAt + NUDGE_HOLD_MS, Math.max(...turn.map((row) => row.deadline))),
+        expiresAt: Math.max(...turn.map((row) => row.expiresAt)),
       });
       db.db
         .query("DELETE FROM owed_wakes WHERE conversation_id = ?1 AND agent = ?2 AND seq IN (SELECT value FROM json_each(?3))")
         .run(conversation.id, agent, JSON.stringify(seqs));
+      db.db
+        .query("INSERT OR IGNORE INTO released_wakes (seq, agent, at) SELECT value, ?2, ?3 FROM json_each(?1)")
+        .run(JSON.stringify(seqs), agent, createdAt);
+      // Only a review answer still on its way reads these (review.ts, a couple of minutes at most): a day is plenty.
+      db.db.query("DELETE FROM released_wakes WHERE at < ?1").run(createdAt - 24 * 3600_000);
       db.db
         .query("INSERT INTO wake_queues (conversation_id, released_at) VALUES (?1, ?2) ON CONFLICT (conversation_id) DO UPDATE SET released_at = excluded.released_at")
         .run(conversation.id, this.now());

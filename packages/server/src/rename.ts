@@ -53,6 +53,8 @@ const ID_COLUMNS: Array<[table: string, column: string]> = [
   // Its delayed turns (Can #36486) are still owed to it, and what it wrote still held for others.
   ["owed_wakes", "agent"],
   ["owed_wakes", "by_id"],
+  // The delayed turns it was given (Codex #36544): a review notice still knows it had its turn for those messages.
+  ["released_wakes", "agent"],
 ];
 
 export function renameAgent(db: Database, from: string, to: string, newPath?: string, now = Date.now()): RenameResult {

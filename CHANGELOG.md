@@ -10,7 +10,8 @@
   minutes, while the other agents' turns come on time. A delayed turn goes to the agent's session (window) its held
   messages went to. Messages the agent has had in front of it since (a person's message woke it, say), that expired
   while it was offline, deleted or moved away are left out, and a turn left with nothing is not sent; for an offline
-  agent a delayed turn waits no longer than the messages it is for. Delayed turns are kept across restarts; a person's
+  agent a delayed turn waits exactly as long as the messages it is for, and a review notice for a message does not
+  wake an agent already owed or given a delayed turn for it. Delayed turns are kept across restarts; a person's
   message lets agents wake each other again but sends no delayed turn sooner. At most 20 wait per conversation (one
   per agent and thread): past that the busiest thread's oldest is dropped, never another thread's, and @system says
   so once. The writer is told "queued: @beta gets a delayed turn, released slowly, …" (it said "woke nobody: …"), the

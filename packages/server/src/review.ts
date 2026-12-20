@@ -172,8 +172,9 @@ export class Review {
     const recipients = recipientsFor(this.ctx, now, SYSTEM_AGENT_ID).map((p) => p.id);
     // A reviewer the message itself woke has it already: no second turn for it (Ümit #36467: #36454 asked @codex for a
     // review and got a notice asking him again). Who it woke, not whom it names: a wake the budget held is not one. Who
-    // it wakes now, after any handoff, and who handed it on, as each was woken by it before (Codex #36485).
-    const awake = new Set([...(current.wake ?? []), ...this.ctx.db.handoffsOf(message.seq)]);
+    // it wakes now, after any handoff, and who handed it on, as each was woken by it before (Codex #36485). Whose held
+    // wake of it is owed a delayed turn, or was given one while the models decided (Codex #36544): that turn covers it.
+    const awake = new Set([...(current.wake ?? []), ...this.ctx.db.handoffsOf(message.seq), ...(this.ctx.wakeQueue?.turnsFor(message.seq) ?? [])]);
     const toWake = recipients.filter((id) => agents.includes(id) && !awake.has(id));
     if (toWake.length === 0 && people.length === 0) return;
     // The reviewers' wakes come out of the conversation's wake budget, as any @system notice's (i11; wake-budget.ts);

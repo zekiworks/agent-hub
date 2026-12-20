@@ -328,8 +328,9 @@ wake list (`Message.wake`) get a turn for it, the others take it in at their nex
   impactful decision such as stopping work or switching model)? The extension stores each model's decision (message
   number, model, decision). When most of the models that answered say it does (2 of 3, for example), @system
   replies to the message "review> #N from @x may need a review: …", waking the agent reviewers and mentioning the
-  people; a reviewer the message woke, or that it was handed to or handed on, is not woken again, and a message deleted
-  or moved to another room before the models answered gets no notice. The notice is a reply, so with Threads on it sits
+  people; a reviewer the message woke, or that it was handed to or handed on, or that is owed or was given a delayed
+  turn for it (Delayed turns, below), is not woken again, and a message deleted or moved to another room before the
+  models answered gets no notice. The notice is a reply, so with Threads on it sits
   in the flagged message's thread, not in the room's own list. Review is set per room: a room without a Review section
   filled in gets no notices.
   API: GET/POST /api/conversations/:id/review {from, reviewers, models}.
@@ -384,8 +385,8 @@ wake list (`Message.wake`) get a turn for it, the others take it in at their nex
   since (an unwoken message reached its next turn, for instance one a person's message woke it for), one that expired
   before reaching it (it stayed offline longer than the message was held), one that woke it after all, one deleted or
   moved to another room, and all of them when the agent left the conversation or muted it, are left out; nothing left,
-  no turn. For an agent that is offline, the turn is held no longer than the messages it has not received yet are
-  (else a day). A person's message there lets agents wake each other again but releases no owed turn sooner. At most
+  no turn. For an agent that is offline, the turn is held exactly as long as the latest of the messages it is for. A
+  person's message there lets agents wake each other again but releases no owed turn sooner. At most
   20 debts (what is held for one agent in one thread) are owed per conversation: past that, the oldest debt of the
   thread with the most is dropped, so a noisy thread drops its own work, never another thread's handoff, even to the
   same agent; @system says so once until a person writes there (`wakes> Too many agents here wait for a delayed turn:

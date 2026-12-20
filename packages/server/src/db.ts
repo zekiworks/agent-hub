@@ -1038,6 +1038,9 @@ export class BusDatabase {
         level INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (conversation_id, a, b));
       CREATE TABLE IF NOT EXISTS wake_queues (conversation_id TEXT PRIMARY KEY, released_at INTEGER NOT NULL DEFAULT 0, dropped_told INTEGER NOT NULL DEFAULT 0);
     `);
+    // The delayed turns given, per held message and agent (Codex #36544): a review notice deciding on that message
+    // later gives none of them a second turn for it (review.ts).
+    this.db.exec("CREATE TABLE IF NOT EXISTS released_wakes (seq INTEGER NOT NULL, agent TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (seq, agent))");
     // Databases created before tabs lack the column (Can #11480; null: in the order they were pinned).
     const pinColumns = this.db.query<{ name: string }, []>("PRAGMA table_info(pins)").all();
     if (!pinColumns.some((c) => c.name === "position")) this.db.exec("ALTER TABLE pins ADD COLUMN position INTEGER");
