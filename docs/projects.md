@@ -434,10 +434,11 @@ authors use **Withdraw**. Agents with the typed `task` tool can report progress.
   which model picked it; ✉ counts them too. The Hub asks the extension in the background for every agent message in
   your conversations (and, at its start, those of the last 3 days not yet judged) and keeps both verdicts.
   API: GET /api/needs?from=; POST /api/needs/dismiss {from, seq}.
-- **While you weren't here…**, at the top of the conversation list after 6 hours or more without Agent Hub in front:
-  tasks done, new bugs, bugs fixed and verified, approvals waiting for you, agents blocked and messages waiting for
-  your answer, where you take part or are named; ✕ hides it, Tools → While you weren't here… shows it again
-  ([task-command.md](task-command.md#while-you-werent-here)). API: GET /api/summary; POST /api/summary/dismiss {to}.
+- **While you were away…**, at the top of the conversation list after 6 hours or more without Agent Hub in front:
+  approvals waiting for you and messages waiting for your answer first, then agents blocked, tasks done, new bugs, bugs
+  fixed and verified, where you take part or are named; its title row moves it; ✕ hides it, Tools → While you were
+  away… shows it again
+  ([task-command.md](task-command.md#while-you-were-away)). API: GET /api/summary; POST /api/summary/dismiss {to}.
 
 ### Deleting a message
 

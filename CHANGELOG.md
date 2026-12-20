@@ -218,13 +218,15 @@
   comment went only with **Send comment**. Shift+Enter makes a new line. On a touch screen (a phone, a tablet) Return
   makes a new line and **Send comment** sends, as in the message box. Enter pressed again while a comment is still
   being sent does not send it twice.
-- "While you weren't here…" (Ümit #33323, i9). Back on the website after 6 hours or more away from Agent Hub, a card
-  at the top of the conversation list says what happened meanwhile: tasks done, new bugs, bugs fixed and verified,
-  approvals waiting for you, agents blocked (a task turned down, a tool's request to you that nobody answered in time)
-  and messages waiting for your answer, each line opening to links to the messages. Only what happened where you take
-  part, or what names you. One heading by night or day (Ümit #36830); nothing happened, no card. ✕ hides it on all
-  your devices, and Tools → While you weren't here… shows it again. Counted from what was recorded, worded without a
-  model. Bugs fixed and verified need the Tasks service of this release (`serve --tasks` starts it).
+- "While you were away…" (Ümit #33323, i9; #36845). Back on the website after 6 hours or more away from Agent Hub, a
+  card at the top of the conversation list says what happened meanwhile, each line opening to links to the messages.
+  What needs you comes first and open: approvals waiting for you, then messages waiting for your answer (the 5 that
+  most need you, then "See all N", which opens the Inbox); then agents blocked (a task turned down, a tool's request to
+  you that nobody answered in time), tasks done, new bugs, bugs fixed and verified, folded. Only what happened where
+  you take part, or what names you; nothing happened, no card. Drag its title row (mouse or finger) to move it: it
+  stays on screen, and each device keeps where you left it; a double click or tap on the row puts it back. ✕ hides it
+  on all your devices, and Tools → While you were away… shows it again. Counted from what was recorded, worded without
+  a model. Bugs fixed and verified need the Tasks service of this release (`serve --tasks` starts it).
 - **Scheduled work** (Ümit #33323): "every weekday at 2 am, @inkling runs the full test suite". In a room, project, group
   or DM, ⋯ → **Scheduled work…** (also in its Workspace) sets up a scheduled task: one of its agents, what to do, the
   weekdays and a time in a time zone. At that time it is posted there as a task for the agent, from the person who set

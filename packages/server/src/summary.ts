@@ -1,4 +1,4 @@
-// The morning summary (Ümit #33323, i9: "While you weren't here…"): what happened while a person was away from Agent
+// The morning summary (Ümit #33323, i9: "While you were away…"): what happened while a person was away from Agent
 // Hub, counted from what the Hub and the Tasks service recorded (no model), each thing a link to its message. Away: 6 h
 // or more without a page of theirs in front on any device. Only the page knows when it is in front (its `visible`
 // frames, ui/socket.ts); the last such time is kept here, so a restart of the Hub overnight loses nothing.
@@ -21,7 +21,11 @@ interface PresenceRow {
   dismissed: number;
 }
 
-type Draft = Omit<SummaryItem, "seq" | "conversationId" | "title"> & { message: Message };
+/**
+ * `rank`: waiting messages only, most needing first (Ümit #36842): how many models said the person is needed, then how
+ * sure the surest of them was. Everything else goes newest first.
+ */
+type Draft = Omit<SummaryItem, "seq" | "conversationId" | "title"> & { message: Message; rank?: number };
 
 export class Summary {
   constructor(
@@ -94,7 +98,8 @@ export class Summary {
     };
     const section = (kind: SummaryKind, drafts: Draft[]): SummarySection | undefined => {
       const items: SummaryItem[] = [];
-      for (const { message: m, ...rest } of drafts) {
+      const ranks = new Map<number, number>();
+      for (const { message: m, rank, ...rest } of drafts) {
         const conversation = placeOf(m);
         if (!conversation) continue;
         const task = taskOf(m);
@@ -102,9 +107,10 @@ export class Summary {
         const parent = conversation.parentId ? db.getConversation(conversation.parentId) : null;
         if (!conversation.members.includes(person) && !named.includes(person) && !parent?.members.includes(person)) continue;
         items.push({ ...rest, seq: m.seq, conversationId: conversation.id, title: titleOf(m) });
+        if (rank !== undefined) ranks.set(m.seq, rank);
       }
       if (items.length === 0) return undefined;
-      items.sort((a, b) => b.at - a.at || b.seq - a.seq);
+      items.sort((a, b) => (ranks.get(b.seq) ?? 0) - (ranks.get(a.seq) ?? 0) || b.at - a.at || b.seq - a.seq);
       return {
         kind,
         count: items.length,
@@ -158,16 +164,20 @@ export class Summary {
         return m ? [{ message: m, by: agent, at, why: "expired" }] : [];
       }),
     ];
-    const needs: Draft[] = (this.needs?.list(person).items ?? []).map(({ message: m }) => ({ message: m, by: m.from, at: m.createdAt }));
+    const needs: Draft[] = (this.needs?.list(person).items ?? []).map(({ message: m, verdicts }) => {
+      const yes = Object.values(verdicts).filter((v) => v.needs);
+      return { message: m, by: m.from, at: m.createdAt, rank: yes.length + Math.max(0, ...yes.map((v) => v.p)) };
+    });
 
+    // What needs the person first (Ümit #36842), then what agents could not do, then what happened.
     const sections = [
+      section("approvals", approvals),
+      section("needs", needs),
+      section("blocked", blocked),
       section("done", [...done.values()]),
       section("bugs", filed),
       section("fixed", fixed),
       section("verified", verified),
-      section("approvals", approvals),
-      section("blocked", blocked),
-      section("needs", needs),
     ].filter((s): s is SummarySection => s !== undefined);
     return { away: { from, to, dismissed: row.dismissed === 1 }, sections };
   }

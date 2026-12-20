@@ -2432,7 +2432,7 @@ button:disabled {
   flex: none;
 }
 
-/* "While you weren't here…" (Ümit #33323, i9): above the list, one line per kind of thing, each opening to its links. */
+/* "While you were away…" (Ümit #33323, i9): above the list, one line per kind of thing, each opening to its links. */
 .summary-card {
   margin: 4px 6px 10px;
   padding: 10px 12px;
@@ -2443,11 +2443,34 @@ button:disabled {
   font-size: 14px;
 }
 
+/* Moved by its title row (Ümit #36845): it floats where it was left, opaque over what is under it, within the screen. */
+.summary-card.summary-floating {
+  position: fixed;
+  z-index: 40;
+  margin: 0;
+  width: min(300px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--sidebar);
+  box-shadow: 0 8px 24px var(--shadow);
+}
+
 .summary-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.summary-head:active {
+  cursor: grabbing;
+}
+
+.summary-see-all {
+  font-size: 12px;
 }
 
 .summary-heading {

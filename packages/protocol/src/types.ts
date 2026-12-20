@@ -2301,7 +2301,7 @@ export interface SummaryItem {
 
 export interface SummarySection {
   kind: SummaryKind;
-  /** All of them; `items` holds the newest 20. */
+  /** All of them; `items` holds 20: the newest, or for "needs" those most models say need the person, surest first. */
   count: number;
   items: SummaryItem[];
   /** "blocked": how many agents. */

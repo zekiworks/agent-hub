@@ -1,4 +1,4 @@
-// "While you weren't here…" (Ümit #33323, i9): back after a time away from Agent Hub, a person is told what happened
+// "While you were away…" (Ümit #33323, i9): back after a time away from Agent Hub, a person is told what happened
 // meanwhile, counted from what was recorded: tasks done, bugs filed, fixed and verified, approvals waiting for them, and
 // agents blocked (a task turned down, a tool's request nobody answered in time), each with its message, and messages
 // waiting for their answer. Only in conversations they read and take part in, or that name them. The real Hub and the
@@ -187,7 +187,8 @@ test("back after a time away, a person gets each thing that happened meanwhile o
   expect(summary.away?.dismissed).toBe(false);
   expect(summary.away!.to - summary.away!.from).toBeGreaterThanOrEqual(AWAY_MS);
   const of = (kind: string) => summary.sections.find((section) => section.kind === kind);
-  expect(summary.sections.map((section) => section.kind)).toEqual(["done", "bugs", "fixed", "verified", "approvals", "blocked", "needs"]);
+  // What needs her first (Ümit #36842), then what agents could not do, then what happened.
+  expect(summary.sections.map((section) => section.kind)).toEqual(["approvals", "needs", "blocked", "done", "bugs", "fixed", "verified"]);
   expect(of("done")).toMatchObject({ count: 1, items: [{ seq: ship.seq, conversationId: ops, title: "Ship the build", by: alpha.id }] });
   expect(of("bugs")?.items.map((item) => item.seq)).toEqual([typo.seq, filed.seq]);
   expect(of("fixed")?.items).toMatchObject([{ seq: cart.seq, by: alpha.id }]);
@@ -257,7 +258,7 @@ test("dismissed on one device, the summary is gone on her other pages too; a sta
   expect((await as("maya", "/api/summary/dismiss", { to: before.away!.to })).status).toBe(200);
   const after = await summaryOf("maya");
   expect(after.away).toEqual({ ...before.away!, dismissed: true });
-  // Still there for Tools → While you weren't here…
+  // Still there for Tools → While you were away…
   expect(after.sections).toEqual(before.sections);
   await until(() => other.frames.some((frame) => frame.type === "summary"));
   other.ws.close();

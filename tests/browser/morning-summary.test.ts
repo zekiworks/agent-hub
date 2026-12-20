@@ -1,12 +1,14 @@
-// "While you weren't here…" (Ümit #33323, i9): back on the website after a time away (2.5 s here, 6 h for people), a
-// card at the top of the conversation list says what happened meanwhile, a line per kind of thing, each opening to links
-// that open its message. One heading by night or day (Ümit #36830). × hides it, also after a reload; Tools → "While you
-// weren't here…" shows it again. Nothing happened: no card.
+// "While you were away…" (Ümit #33323, i9; #36845): back on the website after a time away (2.5 s here, 6 h for people),
+// a card at the top of the conversation list says what happened meanwhile, a line per kind of thing, each opening to
+// links that open its message: what needs you first and open, the rest folded; of the messages waiting for your answer
+// the 5 that most need you, then "See all". The same title by night or day. Its title row drags it (mouse or finger),
+// kept per device; a double click or tap puts it back. × hides it, also after a reload; Tools → "While you were
+// away…" shows it again. Nothing happened: no card.
 import { afterAll, beforeAll, expect } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { PostMessageResponse, SummaryResponse } from "@agent-bus/protocol";
+import type { BoxNeedsBody, NeedsResponse, PostMessageResponse, SummaryResponse } from "@agent-bus/protocol";
 import type { Page, WebSocketRoute } from "playwright-core";
 import { startTaskExtension, type TaskExtension } from "../helpers";
 import type { BusConnection } from "../../packages/client/src/connection";
@@ -21,6 +23,10 @@ let hub: TestHub;
 let alpha: { id: string; connection: BusConnection };
 let ship: number;
 let merge: number;
+/** "Waiting for your answer" for zoe: one model says a question needs her, a second only an urgent one. */
+let needsBox: Bun.Server<undefined>;
+/** Zoe's questions, oldest first: the urgent one, then six plain ones. */
+let questions: number[] = [];
 /** When everyone's first page had come and gone. */
 let left: number;
 
@@ -55,7 +61,24 @@ const lines = (page: Page) => page.locator("#summary-card .summary-line").allTex
 beforeAll(async () => {
   dataDir = mkdtempSync(path.join(tmpdir(), "morning-summary-"));
   taskExt = await startTaskExtension(dataDir);
-  hub = startHub({ humans: ["maya", "uma", "bob", "lee", "kim", "ana", "eve", "kai"], dataDir, taskExtension: taskExt.url, summaryAwayMs: AWAY_MS });
+  needsBox = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      const { message } = (await req.json()) as BoxNeedsBody;
+      const asks = message.text.includes("?");
+      const urgent = message.text.includes("urgent");
+      return Response.json({ verdicts: { d1: { needs: asks, p: asks ? 0.7 : 0.1 }, omni: { needs: urgent, p: urgent ? 0.9 : 0.2 } } });
+    },
+  });
+  writeFileSync(path.join(dataDir, "attention-people.txt"), "zoe\n");
+  hub = startHub({
+    humans: ["maya", "uma", "bob", "lee", "kim", "ana", "eve", "kai", "zoe"],
+    dataDir,
+    taskExtension: taskExt.url,
+    boxes: { needs: { url: `http://127.0.0.1:${needsBox.port}`, role: "needs" } },
+    summaryAwayMs: AWAY_MS,
+  });
   alpha = await connectAgent(hub, "alpha");
   const ops = (await post<PostMessageResponse>(hub, "/api/messages", "maya", { from: "maya", to: "@@ops", text: "ops" })).conversation.id;
   for (const human of ["uma", "lee", "kim", "ana", "eve", "kai"]) await post(hub, "/api/messages", human, { from: human, conversationId: ops, text: "here" });
@@ -75,6 +98,7 @@ beforeAll(async () => {
     lookAndGo({ human: "ana" }),
     lookAndGo({ human: "eve" }),
     lookAndGo({ human: "kai" }),
+    lookAndGo({ human: "zoe" }),
   ]);
   left = Date.now();
   // While they are away.
@@ -83,12 +107,22 @@ beforeAll(async () => {
   await alpha.connection.write({ to: "@@ops" }, "@maya May I deploy?", { wake: [], task: { type: "approval" } });
   merge = (await alpha.connection.write({ to: "@@ops" }, "@uma May I merge the release branch?", { wake: [], task: { type: "approval" } })).message.seq;
   for (const human of ["ana", "eve"]) await alpha.connection.write({ to: "@@ops" }, `@${human} May I archive the old logs?`, { wake: [], task: { type: "approval" } });
+  // Seven questions for zoe: the oldest is the one both models say needs her.
+  for (const text of ["urgent: which server do we restore?", ...[1, 2, 3, 4, 5, 6].map((n) => `Question ${n}: which colour?`)]) {
+    questions.push((await alpha.connection.write({ to: "@zoe" }, text, { wake: [] })).message.seq);
+  }
+  const deadline = Date.now() + 10_000;
+  while ((await (await fetch(`${hub.url}/api/needs?from=zoe`, { headers: hub.as("zoe") })).json() as NeedsResponse).items.length < 7) {
+    if (Date.now() > deadline) throw new Error("zoe's questions were never judged");
+    await Bun.sleep(50);
+  }
 }, 60_000);
 
 afterAll(async () => {
   alpha?.connection.close();
   await closeBrowser();
   await hub?.stop();
+  needsBox?.stop(true);
   await taskExt?.stop();
   rmSync(dataDir, { recursive: true, force: true });
 });
@@ -98,8 +132,15 @@ browserTest("back after a night away, the card at the top of the list says what 
   try {
     const card = page.locator("#summary-card");
     await card.waitFor();
-    await expect(card.locator(".summary-heading").textContent()).resolves.toBe("While you weren't here…");
-    expect(await lines(page)).toEqual(["1 task done", "1 approval waiting for you", "1 agent blocked"]);
+    // Back after a night: the same title as by day.
+    await expect(card.locator(".summary-heading").textContent()).resolves.toBe("While you were away…");
+    // What needs her first and open; what happened folded.
+    expect(await lines(page)).toEqual(["1 approval waiting for you", "1 agent blocked", "1 task done"]);
+    expect(await card.locator("details.summary-section").evaluateAll((all) => all.map((d) => [(d as HTMLElement).dataset.kind, (d as HTMLDetailsElement).open]))).toEqual([
+      ["approvals", true],
+      ["blocked", false],
+      ["done", false],
+    ]);
     await expect(card.locator(".summary-meta").filter({ hasText: "alpha turned it down: needs the staging password" }).count()).resolves.toBe(1);
     // A line opens to its links; a link opens the task's conversation at the task.
     await card.getByText("1 task done").click();
@@ -116,10 +157,10 @@ browserTest("back after a night away, the card at the top of the list says what 
     expect(await card.isHidden()).toBe(true);
 
     await page.locator("#tools-btn").click();
-    await page.getByRole("menuitem", { name: "While you weren't here…" }).click();
+    await page.getByRole("menuitem", { name: "While you were away…" }).click();
     const dialog = page.locator("#summary-dialog");
-    await expect(dialog.locator("#summary-title").textContent()).resolves.toBe("While you weren't here…");
-    expect(await dialog.locator(".summary-line").allTextContents()).toEqual(["1 task done", "1 approval waiting for you", "1 agent blocked"]);
+    await expect(dialog.locator("#summary-title").textContent()).resolves.toBe("While you were away…");
+    expect(await dialog.locator(".summary-line").allTextContents()).toEqual(["1 approval waiting for you", "1 agent blocked", "1 task done"]);
     await dialog.getByRole("link", { name: /May I deploy\?/ }).waitFor();
     expect(errors).toEqual([]);
   } finally {
@@ -132,14 +173,38 @@ browserTest("on a phone, back after a day away, the card fits the list and its l
   try {
     const card = page.locator("#summary-card");
     await card.waitFor();
-    await expect(card.locator(".summary-heading").textContent()).resolves.toBe("While you weren't here…");
+    await expect(card.locator(".summary-heading").textContent()).resolves.toBe("While you were away…");
     // She is in @@ops too: its task done and its agent blocked are hers to know as well.
-    expect(await lines(page)).toEqual(["1 task done", "1 approval waiting for you", "1 agent blocked"]);
-    await card.getByText("1 approval waiting for you").click();
+    expect(await lines(page)).toEqual(["1 approval waiting for you", "1 agent blocked", "1 task done"]);
     const box = await card.boundingBox();
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(390);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+    // A finger on the title row drags it to the screen's bottom corner: the card stops wholly on screen. Two taps put
+    // it back, and their click does not open what is under the finger then.
+    const head = card.locator(".summary-head");
+    const at = (await head.boundingBox())!;
+    const cdp = await context.newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", x: number, y: number) =>
+      cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+    const [x0, y0] = [at.x + 40, at.y + at.height / 2];
+    await touch("touchStart", x0, y0);
+    for (let step = 1; step <= 10; step++) await touch("touchMove", x0 + ((385 - x0) * step) / 10, y0 + ((835 - y0) * step) / 10);
+    await touch("touchEnd", 385, 835);
+    expect(await card.evaluate((c) => c.classList.contains("summary-floating"))).toBe(true);
+    const moved = (await card.boundingBox())!;
+    expect(moved.y).toBeGreaterThan(box!.y);
+    expect(Math.abs(moved.y + moved.height - 844)).toBeLessThanOrEqual(1);
+    expect(Math.abs(moved.x + moved.width - 390)).toBeLessThanOrEqual(1);
+    const again = (await head.boundingBox())!;
+    for (let tap = 0; tap < 2; tap++) {
+      await touch("touchStart", again.x + 40, again.y + again.height / 2);
+      await touch("touchEnd", again.x + 40, again.y + again.height / 2);
+    }
+    expect(await card.evaluate((c) => c.classList.contains("summary-floating"))).toBe(false);
+    expect(await page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith("agent-bus.summaryCardAt")))).toBe(false);
+    expect(await page.locator(".app").evaluate((app) => app.classList.contains("phone-list"))).toBe(true);
     await card.getByRole("link", { name: /May I merge the release branch\?/ }).click();
     const message = page.locator(`#message-list .msg[data-seq="${merge}"]`);
     await message.waitFor();
@@ -169,10 +234,10 @@ async function holdNextRead(page: Page): Promise<{ answered: Promise<void>; rele
   return { answered: answered.promise, release: () => gate.resolve() };
 }
 
-/** Tools → While you weren't here…: the page reads its summary again; the dialog is closed at once. */
+/** Tools → While you were away…: the page reads its summary again; the dialog is closed at once. */
 async function readAgain(page: Page): Promise<void> {
   await page.locator("#tools-btn").click();
-  await page.getByRole("menuitem", { name: "While you weren't here…" }).click();
+  await page.getByRole("menuitem", { name: "While you were away…" }).click();
   await page.locator("#summary-close").click();
 }
 
@@ -359,6 +424,59 @@ browserTest("a card dismissed on another device while this page's own dismiss wa
     // The refusal has nothing to show for itself on the page: a moment for it (Codex #35193: the card came back).
     await page.waitForTimeout(300);
     expect(await card.isHidden()).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 30_000);
+
+browserTest("of many messages waiting for an answer the card shows the 5 most needing and See all; dragged by its title it stays on screen, is kept over a reload, and a double click puts it back", async () => {
+  const { page, context, errors } = await comeBack({ human: "zoe" });
+  try {
+    const card = page.locator("#summary-card");
+    await card.waitFor();
+    expect(await lines(page)).toEqual(["7 messages waiting for your answer"]);
+    // Both models say the oldest needs her: it comes first, then the newest of the rest.
+    const shown = await card.locator(".summary-link").evaluateAll((links) => links.map((a) => Number(a.textContent!.match(/^#(\d+)/)![1])));
+    expect(shown).toEqual([0, 6, 5, 4, 3].map((i) => questions[i]!));
+    expect(await card.getByRole("button", { name: "See all 7" }).isVisible()).toBe(true);
+
+    // Dragged by its title row, far past the window's right and bottom: it stays wholly on screen.
+    const head = card.locator(".summary-head");
+    const at = (await head.boundingBox())!;
+    await page.mouse.move(at.x + 40, at.y + at.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(700, 400, { steps: 5 });
+    await page.mouse.move(5000, 5000, { steps: 5 });
+    await page.mouse.up();
+    const corner = (await card.boundingBox())!;
+    expect(Math.abs(corner.x + corner.width - 1280)).toBeLessThanOrEqual(1);
+    expect(Math.abs(corner.y + corner.height - 900)).toBeLessThanOrEqual(1);
+    // Moved back in, then kept where it was left over a reload.
+    await page.mouse.move(corner.x + 40, corner.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(corner.x - 560, corner.y - 312, { steps: 5 });
+    await page.mouse.up();
+    const left = (await card.boundingBox())!;
+    const fetched = page.waitForResponse((res) => res.url().endsWith("/api/summary"));
+    await page.reload();
+    await fetched;
+    await card.waitFor();
+    const kept = (await card.boundingBox())!;
+    expect([Math.round(kept.x), Math.round(kept.y)]).toEqual([Math.round(left.x), Math.round(left.y)]);
+    // Its lists still open and its links still work while it floats.
+    expect(await card.locator(".summary-link").count()).toBe(5);
+
+    // A double click on the title row puts it back atop the list and forgets the place.
+    await card.locator(".summary-heading").dblclick();
+    expect(await card.evaluate((c) => c.classList.contains("summary-floating"))).toBe(false);
+    expect(await page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith("agent-bus.summaryCardAt")))).toBe(false);
+
+    // See all: the Inbox, For me, with every one of them.
+    await card.getByRole("button", { name: "See all 7" }).click();
+    const waiting = page.locator(".needs-list .needs-item");
+    await waiting.first().waitFor();
+    expect(await waiting.count()).toBe(7);
     expect(errors).toEqual([]);
   } finally {
     await context.close();

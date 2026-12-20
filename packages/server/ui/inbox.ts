@@ -13,7 +13,7 @@ import { hooks } from "./hooks";
 import { h } from "./html";
 import { icon } from "./icons";
 import { renderMarkdown } from "./markdown";
-import { closePane, onWorkspaceChange, refreshPane, registerExtension, renderRail, savedState, saveState, tabShown, toggleGlobal, whenStateRestored } from "./pane";
+import { closePane, onWorkspaceChange, openPane, refreshPane, registerExtension, renderRail, savedState, saveState, tabShown, toggleGlobal, whenStateRestored } from "./pane";
 import { navigate, viewHash } from "./routing";
 import { conversationTitle, state } from "./state";
 import { fetchMessage, markCommitLine, mentionNodes } from "./text";
@@ -63,6 +63,16 @@ export async function refreshInbox(): Promise<void> {
   renderRail();
   refreshPane("inbox");
   if (visible) markShownRead();
+}
+
+/** The Inbox on "For me", where "Waiting for your answer" is: the summary's "See all" (Ümit #36842). */
+export function showWaiting(): void {
+  if (box !== "mine") {
+    box = "mine";
+    saveState("inbox", { box, showClosed });
+    void refreshInbox();
+  }
+  openPane("inbox");
 }
 
 /** The window openTask shows, while it shows. */

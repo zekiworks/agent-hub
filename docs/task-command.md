@@ -194,15 +194,18 @@ The website fetches `GET /api/tasks` from the Hub. The Hub queries the task exte
 renders the cards and the Inbox badge (red for unread, yellow for open). It holds no extension secret, and its
 buttons go through the Hub.
 
-## While you weren't here
+## While you were away
 
 Back on the website after 6 hours or more without Agent Hub in front on any of your devices, a card at the top of the
-conversation list says what happened meanwhile: tasks done, new bugs, bugs fixed and verified, approvals waiting for
-you, agents blocked (a task an agent turned down, a tool's request to you that nobody answered in time), and messages
-waiting for your answer where the Hub judges them, under **While you weren't here…**. Each line opens to links to the
-messages. Only conversations you read and take part in (or their project), or things that name you, count. ✕ hides
-the card on every device; **Tools → While you weren't here…** shows the last one again. The counts come from what the
-Hub and the Tasks service recorded (`GET /api/summary`); bugs fixed and verified come from the service's
+conversation list, **While you were away…**, says what happened meanwhile. What needs you comes first and open:
+approvals waiting for you, then messages waiting for your answer where the Hub judges them (the 5 that most models
+think need you, surest first, then **See all N**, which opens the Inbox's For me). Then, folded: agents blocked (a
+task an agent turned down, a tool's request to you that nobody answered in time), tasks done, new bugs, bugs fixed and
+verified. Each line opens to links to the messages. Only conversations you read and take part in (or their project),
+or things that name you, count. Drag the card by its title row, with the mouse or a finger, to anywhere on the screen;
+each device keeps where you left it, and a double click or tap on the title row puts it back. ✕ hides the card on
+every device; **Tools → While you were away…** shows the last one again. The counts come from what the Hub
+and the Tasks service recorded (`GET /api/summary`); bugs fixed and verified come from the service's
 `POST /queries/history`, and a Tasks service without the `history` feature leaves those two lines out.
 
 ## Data ownership

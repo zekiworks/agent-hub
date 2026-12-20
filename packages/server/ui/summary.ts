@@ -1,13 +1,15 @@
-// "While you weren't here…" (Ümit #33323, i9; one heading since Ümit #36830): back after 6 h or more away from Agent
-// Hub, a card at the top of the conversation list says what happened meanwhile (GET /api/summary): tasks done, bugs
-// filed, fixed and verified, approvals waiting for you, agents blocked and messages waiting for your answer, each line
-// opening to links to its messages. Counted on the Hub, worded here from a template: no model, so nothing is misstated
-// and nothing waits on one.
-// × hides it on every device; Tools → "While you weren't here…" shows the last one again.
+// "While you were away…" (Ümit #33323, i9; #36845): back after 6 h or more away from Agent Hub, a card at the top of the
+// conversation list says what happened meanwhile (GET /api/summary). What needs you first and open: approvals waiting
+// for you and messages waiting for your answer (the 5 most needing, then "See all"); then agents blocked, tasks done,
+// bugs filed, fixed and verified, folded. Each line opens to links to its messages. Counted on the Hub, worded here
+// from a template: no model, so nothing is misstated and nothing waits on one. Its title row drags it anywhere on
+// screen, each device keeping where it was left; a double click or tap on the row puts it back. × hides it on every
+// device; Tools → "While you were away…" shows the last one again.
 import type { SummaryItem, SummaryResponse, SummarySection } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { dateTime, errorText } from "./format";
 import { el, h } from "./html";
+import { showWaiting } from "./inbox";
 import { setPhoneList } from "./phones";
 import { conversationTitle, participantDisplayName, state } from "./state";
 
@@ -33,7 +35,11 @@ let confirmedTo: number | undefined;
 /** Why the last dismiss did not go through, on the card of that time away only (Codex #35193: it showed on the next). */
 let dismissError: { to: number; text: string } | undefined;
 
-const HEADING = "While you weren't here…";
+const HEADING = "While you were away…";
+/** Open on the card: what waits on the person (Ümit #36842); the rest folded. */
+const waitsOnYou = (kind: SummarySection["kind"]): boolean => kind === "approvals" || kind === "needs";
+/** Messages waiting for an answer shown in the summary (the most needing first); "See all" opens the Inbox. */
+const NEEDS_SHOWN = 5;
 
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
@@ -93,19 +99,133 @@ function itemRow(kind: SummarySection["kind"], item: SummaryItem): HTMLLIElement
   return li;
 }
 
-/** The sections, each a line that opens to its items (`open`: all open, as in the dialog). */
-function sections(open: boolean): HTMLElement[] {
+/** "See all N": the Inbox's "For me", where every message waiting for an answer is. */
+function seeAll(n: number): HTMLLIElement {
+  const li = h("li", "summary-more");
+  const button = h("button", "link-btn summary-see-all", `See all ${n}`);
+  button.type = "button";
+  button.addEventListener("click", () => {
+    if (dialog.open) dialog.close();
+    showWaiting();
+  });
+  li.append(button);
+  return li;
+}
+
+/** The sections, each a line that opens to its items (`all`: every one open, as in the dialog). */
+function sections(all: boolean): HTMLElement[] {
   return (summary?.sections ?? []).map((section) => {
     const details = h("details", "summary-section");
     details.dataset.kind = section.kind;
-    details.open = open;
+    details.open = all || waitsOnYou(section.kind);
     const list = h("ul", "summary-items");
-    list.append(...section.items.map((item) => itemRow(section.kind, item)));
-    if (section.count > section.items.length) list.append(h("li", "summary-more", `and ${section.count - section.items.length} more`));
+    const items = section.kind === "needs" ? section.items.slice(0, NEEDS_SHOWN) : section.items;
+    list.append(...items.map((item) => itemRow(section.kind, item)));
+    if (section.kind === "needs" && section.count > items.length) list.append(seeAll(section.count));
+    else if (section.count > items.length) list.append(h("li", "summary-more", `and ${section.count - items.length} more`));
     details.append(h("summary", "summary-line", line(section)), list);
     return details;
   });
 }
+
+/** Where the card was left on this device, for this account (Ümit #36845); none: in its place atop the list. */
+type Place = { x: number; y: number };
+const placeKey = (): string => `agent-bus.summaryCardAt.${state.me}`;
+
+function savedPlace(): Place | undefined {
+  try {
+    const value = JSON.parse(localStorage.getItem(placeKey()) ?? "null") as Partial<Place> | null;
+    return value && Number.isFinite(value.x) && Number.isFinite(value.y) ? { x: value.x!, y: value.y! } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function keepPlace(place: Place | undefined): void {
+  try {
+    if (place) localStorage.setItem(placeKey(), JSON.stringify(place));
+    else localStorage.removeItem(placeKey());
+  } catch {
+    // Storage refused: it is where it is until a reload.
+  }
+}
+
+/** The card floating at `place`, kept wholly on screen; undefined: back in its place atop the list. Where it ends up. */
+function putCard(place: Place | undefined): Place | undefined {
+  if (!place) {
+    card.classList.remove("summary-floating");
+    card.style.left = card.style.top = "";
+    return undefined;
+  }
+  card.classList.add("summary-floating");
+  const { width, height } = card.getBoundingClientRect();
+  const x = Math.round(Math.min(Math.max(0, place.x), Math.max(0, innerWidth - width)));
+  const y = Math.round(Math.min(Math.max(0, place.y), Math.max(0, innerHeight - height)));
+  card.style.left = `${x}px`;
+  card.style.top = `${y}px`;
+  return { x, y };
+}
+
+/** When the title row was last tapped without a drag: a second tap soon after puts the card back. */
+let lastTap = 0;
+const DOUBLE_TAP_MS = 400;
+/** How far a press must move before it drags: less is a tap. */
+const DRAG_PX = 4;
+
+/**
+ * The click a tap makes after the card went back atop the list: it would land on whatever is now under the finger (a
+ * conversation in the list), so it is dropped.
+ */
+function dropNextClick(): void {
+  const drop = (event: Event): void => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  addEventListener("click", drop, { capture: true, once: true });
+  setTimeout(() => removeEventListener("click", drop, { capture: true }), DOUBLE_TAP_MS);
+}
+
+/**
+ * The title row drags the card, with a mouse or a finger (touch-action: none on the row only, so the lists still
+ * scroll); the ✕ stays a button. A double click or tap on the row puts the card back and forgets where it was.
+ */
+function draggable(head: HTMLElement): void {
+  head.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || (event.target as Element).closest("button")) return;
+    const start = card.getBoundingClientRect();
+    const [fromX, fromY] = [event.clientX, event.clientY];
+    let at: Place | undefined;
+    head.setPointerCapture(event.pointerId);
+    const move = (e: PointerEvent): void => {
+      if (!at && Math.hypot(e.clientX - fromX, e.clientY - fromY) < DRAG_PX) return;
+      at = putCard({ x: start.left + e.clientX - fromX, y: start.top + e.clientY - fromY });
+    };
+    const end = (e: PointerEvent): void => {
+      head.removeEventListener("pointermove", move);
+      head.removeEventListener("pointerup", end);
+      head.removeEventListener("pointercancel", end);
+      if (at) {
+        keepPlace(at);
+        lastTap = 0;
+      } else if (e.type === "pointerup") {
+        if (e.timeStamp - lastTap < DOUBLE_TAP_MS) {
+          lastTap = 0;
+          keepPlace(undefined);
+          putCard(undefined);
+          dropNextClick();
+        } else lastTap = e.timeStamp;
+      }
+    };
+    head.addEventListener("pointermove", move);
+    head.addEventListener("pointerup", end);
+    head.addEventListener("pointercancel", end);
+  });
+}
+
+// A smaller window keeps a floating card wholly on screen (where it was left is kept as it was).
+addEventListener("resize", () => {
+  if (!card.hidden && card.classList.contains("summary-floating")) putCard(savedPlace());
+});
 
 function render(): void {
   const away = summary?.away;
@@ -120,7 +240,9 @@ function render(): void {
     dismiss.setAttribute("aria-label", "Dismiss");
     dismiss.addEventListener("click", () => dismissCard(away));
     const head = h("div", "summary-head");
+    head.title = "Drag to move; double-click or double-tap to put it back";
     head.append(h("h2", "summary-heading", HEADING), dismiss);
+    draggable(head);
     card.replaceChildren(head, h("div", "summary-when", `Since ${dateTime(away.from)}`), ...sections(false));
     if (dismissError?.to === away.to) {
       const error = h("div", "summary-error", dismissError.text);
@@ -128,6 +250,8 @@ function render(): void {
       card.append(error);
     }
   }
+  // Where this device left it, once it has something to show (its size decides how far it may go).
+  putCard(card.hidden ? undefined : savedPlace());
   if (dialog.open) renderDialog();
 }
 
@@ -159,7 +283,7 @@ function renderDialog(): void {
     return;
   }
   const when = h("p", "dialog-hint", `${dateTime(away.from)} – ${dateTime(away.to)}`);
-  dialogBody.replaceChildren(when, ...(summary!.sections.length > 0 ? sections(true) : [h("p", "", "Nothing happened while you weren't here.")]));
+  dialogBody.replaceChildren(when, ...(summary!.sections.length > 0 ? sections(true) : [h("p", "", "Nothing happened while you were away.")]));
 }
 
 /**
