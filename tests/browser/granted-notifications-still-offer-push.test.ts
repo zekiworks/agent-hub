@@ -45,11 +45,20 @@ afterAll(async () => {
 /**
  * The website as carol in a browser that granted the site notifications before this visit. Headless Chromium has no
  * push service, so the page's PushManager stands in for one: `subscribed` says whether this device is subscribed
- * already when the page opens.
+ * already when the page opens, and the Hub has its subscription then.
  */
 async function openWithGrant(endpoint: string, subscribed: boolean): Promise<Page> {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, permissions: ["notifications"] });
   const session = hub.session("carol");
+  const keys = deviceKeys();
+  if (subscribed) {
+    const res = await fetch(`${hub.url}/api/push/subscribe`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...hub.as("carol") },
+      body: JSON.stringify({ subscription: { endpoint, expirationTime: null, keys } }),
+    });
+    expect(res.ok).toBe(true);
+  }
   await context.addInitScript(
     ([s, endpoint, keys, subscribed]) => {
       if (s) localStorage.setItem("agent-bus.session", s);
@@ -71,7 +80,7 @@ async function openWithGrant(endpoint: string, subscribed: boolean): Promise<Pag
       };
       PushManager.prototype.subscribe = async () => (current = sub) as unknown as PushSubscription;
     },
-    [session ?? "", endpoint, deviceKeys(), subscribed] as const,
+    [session ?? "", endpoint, keys, subscribed] as const,
   );
   const page = await context.newPage();
   await page.goto(`${hub.url}/#/c/all`);

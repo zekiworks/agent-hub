@@ -1,7 +1,7 @@
 // Notifications while Agent Hub is closed (Ümit #13927, #13934): this device subscribes to the bus's Web Push, and the
 // service worker (sw.js) shows them, as a banner on the iPhone or a desktop notification. On an iPhone only a site added
 // to the Home Screen and opened from there may (iOS 16.4+). Off until turned on in Settings, per device.
-import type { PushKeyResponse } from "@agent-bus/protocol";
+import type { PushKeyResponse, PushKnownResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { noteAttention } from "./attention";
 import { openTask, taskTapOf } from "./inbox";
@@ -62,8 +62,48 @@ export async function pushState(): Promise<PushState> {
   if (!supported()) return "unsupported";
   if (Notification.permission === "denied") return "denied";
   const sub = await subscription();
-  if (!sub) localStorage.removeItem(PUSH_KEY);
-  return sub ? "on" : "off";
+  const on = sub !== null && (await hubUses(sub));
+  // Off for this Hub: the page's own notifications (notify.ts) are this device's alerts again.
+  if (!on) localStorage.removeItem(PUSH_KEY);
+  return on ? "on" : "off";
+}
+
+/** The last answer of hubUses (the sidebar asks at every render: notify.ts renderNotifyButton). */
+let checked: { endpoint: string; uses: Promise<boolean> } | undefined;
+
+/**
+ * Whether this Hub notifies the signed-in person through the device's subscription (Can #36028). The browser
+ * keeps one subscription per site, whichever Hub it was made for: one made for another Hub at this address (or for this
+ * one before it was reinstalled with fresh data, so a new key) is still there, and this Hub's pushes to it fail. And
+ * one the Hub has not got for this person (another person on this browser turned them on since, or the push service
+ * said it was gone) gets nothing. Either way notifications are off here, and turning them on mends it.
+ */
+function hubUses(sub: PushSubscription): Promise<boolean> {
+  if (checked?.endpoint !== sub.endpoint) {
+    const uses = (async () => {
+      const { publicKey } = await api<PushKeyResponse>("/api/push/key");
+      return !otherKey(sub, publicKey) && (await knownHere(sub));
+    })();
+    // A failed check is not kept: the next one asks again.
+    uses.catch(() => {
+      if (checked?.uses === uses) checked = undefined;
+    });
+    checked = { endpoint: sub.endpoint, uses };
+  }
+  return checked.uses;
+}
+
+/** The subscription was made for another key than `publicKey` (false where the browser doesn't say which). */
+function otherKey(sub: PushSubscription, publicKey: string): boolean {
+  const key = sub.options.applicationServerKey;
+  if (!key) return false;
+  const made = new Uint8Array(key);
+  const wanted = keyBytes(publicKey);
+  return made.length !== wanted.length || made.some((b, i) => b !== wanted[i]);
+}
+
+async function knownHere(sub: PushSubscription): Promise<boolean> {
+  return (await postJson<PushKnownResponse>("/api/push/known", { endpoint: sub.endpoint })).known;
 }
 
 function keyBytes(base64url: string): Uint8Array<ArrayBuffer> {
@@ -78,10 +118,17 @@ export async function turnPushOn(): Promise<PushState> {
   const reg = await registration;
   if (!reg) return "unsupported";
   const { publicKey } = await api<PushKeyResponse>("/api/push/key");
-  const sub =
-    (await reg.pushManager.getSubscription()) ??
-    (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) }));
+  let sub = await reg.pushManager.getSubscription();
+  // Made for another Hub's key (hubUses), or one the browser doesn't say the key of and this Hub has not got: a new one
+  // for this Hub's key. The Hub forgets the old one, which an older page may have given it (its pushes only fail).
+  if (sub && (otherKey(sub, publicKey) || (!sub.options.applicationServerKey && !(await knownHere(sub))))) {
+    await postJson("/api/push/unsubscribe", { endpoint: sub.endpoint }).catch(() => undefined);
+    await sub.unsubscribe();
+    sub = null;
+  }
+  sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
   await postJson("/api/push/subscribe", { subscription: sub.toJSON() });
+  checked = { endpoint: sub.endpoint, uses: Promise.resolve(true) };
   localStorage.setItem(PUSH_KEY, "1");
   return "on";
 }
@@ -89,6 +136,7 @@ export async function turnPushOn(): Promise<PushState> {
 export async function turnPushOff(): Promise<void> {
   const sub = await subscription();
   localStorage.removeItem(PUSH_KEY);
+  checked = undefined;
   if (!sub) return;
   await postJson("/api/push/unsubscribe", { endpoint: sub.endpoint }).catch(() => undefined);
   await sub.unsubscribe();

@@ -81,6 +81,12 @@ export class WebPush {
     this.db.query("DELETE FROM push_subscriptions WHERE endpoint = ?1 AND human = ?2").run(endpoint, human);
   }
 
+  /** Whether the bus has `endpoint` for `human`: a page shows notifications as on only then (Can #36028). */
+  known(human: string, endpoint: unknown): boolean {
+    if (typeof endpoint !== "string") throw new HttpError(400, "Give the subscription's endpoint");
+    return this.db.query("SELECT 1 FROM push_subscriptions WHERE endpoint = ?1 AND human = ?2").get(endpoint, human) !== null;
+  }
+
   /** A test notification to one of `human`'s devices: the push service's HTTP status. */
   async test(human: string, endpoint: unknown): Promise<number> {
     const row = this.db

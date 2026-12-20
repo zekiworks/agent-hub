@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Notifications on a device that had them from another Hub at the same address work again (Can #36028).
+  A browser keeps one notification subscription per site address: after a Hub there was reinstalled with fresh data,
+  or another Hub took its address, the device kept the old Hub's subscription, the page said notifications were on,
+  and none came. The page now says they are off (Settings → Notifications on this device, the first screen's offer,
+  the top bar's 🔔) whenever this Hub cannot reach the device for the person signed in, also when someone else on the
+  same browser turned them on since; Turn on replaces the old Hub's subscription with one for this Hub.
 - After the sign-in link, the installer offers to pair your phone if the Hub has a working HTTPS address or
   the installer manages the Hub and Tailscale is ready. If you skip pairing, the installer prints a command for later.
 - A bug has a Reporter, who hears what its assignee says on it (Can #35929). Filing a bug makes you its reporter (an

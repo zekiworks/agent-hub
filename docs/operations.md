@@ -14,7 +14,7 @@ else `~/.agent-hub`). A machine set up before 1.0.1 has `~/.agent-bus` and keeps
 | `files/` | every attachment and voice message, by file id |
 | `task-ext/tasks.sqlite`, `task-extension.secret` | with the optional Tasks service: its task database and the secret it shares with the Hub |
 | `status/status.sqlite` | with the optional status extension: the agents' Home updates |
-| `push-vapid.json` | the Hub's Web Push signing key (made once; a new one would silence every subscribed phone until it turns notifications on again) |
+| `push-vapid.json` | the Hub's Web Push signing key (made once; a new one would silence every subscribed phone until it turns notifications on again: its page then shows them as off and offers them) |
 | `attention-people.txt` | the people (one id per line) whose doings with agents' messages are noted, and whom a `box=needs` extension judges agents' messages for (the Inbox's "Waiting for your answer"); nobody unless listed |
 | `attention.jsonl` | those notes: per agent message, seen (how long), tapped, replied, forwarded, marked read, opened from a notification or banner; never the text. The answer key for teaching a small model what needs whom |
 | `finetune/needs-you/live-verdicts.jsonl` | with a `box=needs` extension: each model's verdict on each agent message for a listed person (seq, person, model, needs, p, at) and each "Not needed"; never the text. The verdicts are also in the database (`needs_verdicts`) |

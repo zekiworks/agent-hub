@@ -13,6 +13,7 @@ import {
   type InstructionsResponse,
   type LinkPreviewResponse,
   type PushKeyResponse,
+  type PushKnownResponse,
   type StateResponse,
 } from "@agent-bus/protocol";
 import { AgentTokens } from "./agent-tokens";
@@ -806,6 +807,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       if (method === "POST" && pathname === "/api/push/unsubscribe") {
         push.unsubscribe(viewer.id, (await readJsonObject(req)).endpoint);
         return json({ ok: true });
+      }
+      if (method === "POST" && pathname === "/api/push/known") {
+        return json({ known: push.known(viewer.id, (await readJsonObject(req)).endpoint) } satisfies PushKnownResponse);
       }
       if (method === "POST" && pathname === "/api/push/test") {
         return json({ ok: true, status: await push.test(viewer.id, (await readJsonObject(req)).endpoint) });

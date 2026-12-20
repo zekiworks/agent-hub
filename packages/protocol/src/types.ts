@@ -2204,11 +2204,21 @@ export interface ErrorResponse {
 /**
  * Web Push (Ümit #13927, #13934): a person's device (an iPhone's Home Screen app, a desktop browser) asks to be told of
  * messages for them while Agent Hub is closed. GET /api/push/key gives the bus's VAPID key; the device's subscription
- * goes to POST /api/push/subscribe, and POST /api/push/unsubscribe or /api/push/test name it by `endpoint`.
+ * goes to POST /api/push/subscribe, and POST /api/push/unsubscribe, /api/push/known or /api/push/test name it by
+ * `endpoint`.
  */
 export interface PushKeyResponse {
   /** The bus's VAPID public key (uncompressed P-256 point, base64url): the device's `applicationServerKey`. */
   publicKey: string;
+}
+
+/**
+ * POST /api/push/known: whether the bus has this device's subscription for the signed-in person. A browser keeps one
+ * subscription per site, which may be another Hub's at the same address, or one the bus has forgotten (Can's Galaxy Tab
+ * test); the page shows notifications as on only when the bus has it.
+ */
+export interface PushKnownResponse {
+  known: boolean;
 }
 
 /** A PushSubscription as the browser gives it (`subscription.toJSON()`). */

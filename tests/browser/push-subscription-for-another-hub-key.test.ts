@@ -1,0 +1,182 @@
+// A browser keeps one push subscription per site, whichever Hub made it (Can #36028): after a Hub at the same
+// address was reinstalled with fresh data (a new key), the device's subscription is still the old Hub's, and the new
+// Hub's pushes to it fail. The page must not say notifications are on then: it offers them, and Turn on replaces the old
+// subscription with one for this Hub's key. A subscription this Hub has for the person is left alone.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
+import path from "node:path";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { fullChromePath as chromePath } from "../support/browser";
+import { startHub, type TestHub } from "../support/hub";
+
+if (!chromePath) console.warn("push key tests skipped: no full Chromium (set CHROME_FULL_PATH)");
+const browserTest: typeof test = (chromePath ? test : test.skip) as typeof test;
+
+/** A P-256 public key as an uncompressed point, base64url: a device's p256dh, or another Hub's VAPID key. */
+function p256(): string {
+  const { publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const jwk = publicKey.export({ format: "jwk" });
+  return Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x!, "base64url"), Buffer.from(jwk.y!, "base64url")]).toString("base64url");
+}
+
+const deviceKeys = (): { p256dh: string; auth: string } => ({ p256dh: p256(), auth: randomBytes(16).toString("base64url") });
+
+let hub: TestHub;
+let hubKey: string;
+let browser: Browser;
+// The push service the device's subscriptions point at: it answers the Hub's pushes.
+let pushService: Bun.Server<undefined>;
+
+beforeAll(async () => {
+  pushService = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null, { status: 201 }) });
+  // The test's push service is a local address, which the Hub accepts only with this option.
+  hub = startHub({ humans: ["carol", "dave", "erin", "frank", "gina"], pushAnyEndpoint: true });
+  hubKey = ((await (await fetch(`${hub.url}/api/push/key`, { headers: hub.as("carol") })).json()) as { publicKey: string }).publicKey;
+  if (chromePath) browser = await chromium.launch({ executablePath: chromePath, args: ["--headless=new"] });
+});
+afterAll(async () => {
+  await browser?.close();
+  await hub.stop();
+  pushService.stop(true);
+});
+
+interface Device {
+  /** The subscription the browser has when the page opens, and the key it was made for. */
+  endpoint: string;
+  madeFor: string;
+  keys: { p256dh: string; auth: string };
+  /** The endpoint the push service gives a new subscription. */
+  next: string;
+}
+
+/**
+ * The website as `human` on a device that allowed notifications and was just set up (the first screen's offer is due).
+ * Headless Chromium has no push service, so the page's PushManager stands in for one; `pushLog` records the
+ * subscriptions the page ended and the keys it subscribed with.
+ */
+async function open(human: string, device: Device, stored: Record<string, string> = { "agent-bus.pushOffer": "ask" }): Promise<Page> {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, permissions: ["notifications"] });
+  await context.addInitScript(
+    ([s, human, device, stored]) => {
+      if (s) localStorage.setItem("agent-bus.session", s);
+      localStorage.setItem("agent-bus.profile", human);
+      for (const [key, value] of Object.entries(stored)) localStorage.setItem(key, value);
+      const bytes = (b64: string) => Uint8Array.from(atob(b64.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)).buffer;
+      const text = (key: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(key))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const log = { unsubscribed: [] as string[], subscribedWith: [] as string[] };
+      Reflect.set(window, "pushLog", log);
+      const make = (endpoint: string, key: ArrayBuffer) => {
+        const made = { endpoint, expirationTime: null, keys: device.keys };
+        return {
+          ...made,
+          options: { userVisibleOnly: true, applicationServerKey: key },
+          getKey: () => null,
+          toJSON: () => made,
+          unsubscribe: async () => (log.unsubscribed.push(endpoint), (current = null), true),
+        };
+      };
+      let current: ReturnType<typeof make> | null = make(device.endpoint, bytes(device.madeFor));
+      PushManager.prototype.getSubscription = async () => current as unknown as PushSubscription | null;
+      PushManager.prototype.subscribe = async (options?: PushSubscriptionOptionsInit) => {
+        const key = new Uint8Array(options!.applicationServerKey as Uint8Array).buffer;
+        log.subscribedWith.push(text(key));
+        return (current = make(current?.endpoint ?? device.next, key)) as unknown as PushSubscription;
+      };
+    },
+    [hub.session(human) ?? "", human, device, stored] as const,
+  );
+  const page = await context.newPage();
+  await page.goto(`${hub.url}/#/c/all`);
+  return page;
+}
+
+function device(madeFor: string): Device {
+  return {
+    endpoint: `${pushService.url}push/${crypto.randomUUID()}`,
+    madeFor,
+    keys: deviceKeys(),
+    next: `${pushService.url}push/${crypto.randomUUID()}`,
+  };
+}
+
+/** Gives the Hub `device`'s subscription for `human`, as turning notifications on did. */
+async function subscribed(human: string, d: Device): Promise<void> {
+  const res = await fetch(`${hub.url}/api/push/subscribe`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...hub.as(human) },
+    body: JSON.stringify({ subscription: { endpoint: d.endpoint, expirationTime: null, keys: d.keys } }),
+  });
+  expect(res.ok).toBe(true);
+}
+
+/** Whom the Hub sends each of these endpoints' pushes to. */
+function hubHas(...endpoints: string[]): Record<string, string | undefined> {
+  const db = new Database(path.join(hub.dataDir, "message-bus.sqlite"), { readonly: true });
+  try {
+    const owner = db.query<{ human: string }, [string]>("SELECT human FROM push_subscriptions WHERE endpoint = ?1");
+    return Object.fromEntries(endpoints.map((e) => [e, owner.get(e)?.human]));
+  } finally {
+    db.close();
+  }
+}
+
+const pushLog = (page: Page) => page.evaluate(() => Reflect.get(window, "pushLog") as { unsubscribed: string[]; subscribedWith: string[] });
+const offer = (page: Page) => page.getByRole("dialog", { name: /notification/i });
+
+browserTest("a device subscribed for another Hub at this address is offered notifications, and Turn on subscribes it for this Hub instead", async () => {
+  const d = device(p256());
+  const page = await open("carol", d);
+  try {
+    await offer(page).getByRole("button", { name: "Turn on" }).click({ timeout: 10_000 });
+    await offer(page).getByText(/notifications are on/i).waitFor({ timeout: 5_000 });
+    // The old Hub's subscription is ended, and the new one is made for this Hub's key and given to it.
+    expect(await pushLog(page)).toEqual({ unsubscribed: [d.endpoint], subscribedWith: [hubKey] });
+    expect(hubHas(d.endpoint, d.next)).toEqual({ [d.endpoint]: undefined, [d.next]: "carol" });
+  } finally {
+    await page.context().close();
+  }
+}, 30_000);
+
+browserTest("a device marked as getting notifications from another Hub's subscription loses the mark when the page opens, without any offer", async () => {
+  const d = device(p256());
+  // The first-screen offer is long done: only the start-up check can notice.
+  const page = await open("gina", d, { "agent-bus.pushOffer": "done", "agent-bus.push": "1" });
+  try {
+    await page.waitForFunction(() => localStorage.getItem("agent-bus.push") === null, null, { timeout: 10_000 });
+    expect(await offer(page).count()).toBe(0);
+    expect(await pushLog(page)).toEqual({ unsubscribed: [], subscribedWith: [] });
+  } finally {
+    await page.context().close();
+  }
+}, 30_000);
+
+browserTest("a device this Hub already notifies is not offered notifications again, and its subscription is kept", async () => {
+  const d = device(hubKey);
+  await subscribed("dave", d);
+  const page = await open("dave", d);
+  try {
+    // The offer is settled once the page has looked at this device's subscription.
+    await page.waitForFunction(() => localStorage.getItem("agent-bus.pushOffer") === "done", null, { timeout: 10_000 });
+    expect(await offer(page).isVisible()).toBe(false);
+    expect(await pushLog(page)).toEqual({ unsubscribed: [], subscribedWith: [] });
+    expect(hubHas(d.endpoint)).toEqual({ [d.endpoint]: "dave" });
+  } finally {
+    await page.context().close();
+  }
+}, 30_000);
+
+browserTest("a subscription this Hub has for someone else on the browser is offered again, and Turn on gives it to who is signed in", async () => {
+  const d = device(hubKey);
+  await subscribed("frank", d);
+  const page = await open("erin", d);
+  try {
+    await offer(page).getByRole("button", { name: "Turn on" }).click({ timeout: 10_000 });
+    await offer(page).getByText(/notifications are on/i).waitFor({ timeout: 5_000 });
+    // Made for this Hub's key: the same subscription, now erin's.
+    expect(await pushLog(page)).toEqual({ unsubscribed: [], subscribedWith: [] });
+    expect(hubHas(d.endpoint)).toEqual({ [d.endpoint]: "erin" });
+  } finally {
+    await page.context().close();
+  }
+}, 30_000);
