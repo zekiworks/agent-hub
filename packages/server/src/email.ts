@@ -279,10 +279,12 @@ export class Email {
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
     if (!res.ok) {
-      const said = (await res.json().catch(() => ({}))) as Partial<{ refused: unknown; state: unknown; error: unknown }>;
+      const said = (await res.json().catch(() => ({}))) as Partial<{ refused: unknown; state: unknown; smtp: unknown; error: unknown }>;
       const why = typeof said.error === "string" ? said.error : `HTTP ${res.status}`;
       if (said.refused === true) throw new HttpError(res.status >= 500 ? 502 : res.status, `Not sent: ${why}`);
-      if (said.state === "failed") throw new HttpError(502, `Not sent: ${why}`);
+      // Gmail's refusal before it took the mail is exactly 502 {state: "failed", smtp} (BoxMailRefusal, Codex #36805):
+      // any other error shape, also a JSON one, may follow a send and stays unknown.
+      if (res.status === 502 && said.state === "failed" && "smtp" in said) throw new HttpError(502, `Not sent: ${why}`);
       throw new Error(`the mail service answered HTTP ${res.status}: ${why}`);
     }
     return (await res.json()) as T;

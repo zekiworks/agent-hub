@@ -210,7 +210,7 @@ interface World {
  * The senders list gives Can two addresses and Carol one; Umit has none.
  */
 async function world(
-  limits: { perHour?: number; recipients?: number; hubPerHour?: number; smtp?: number; broken?: "reset" | "500" } = {}
+  limits: { perHour?: number; recipients?: number; hubPerHour?: number; smtp?: number; broken?: "reset" | "500" | "json500" } = {}
 ): Promise<World> {
   const dataDir = mkdtempSync(path.join(tmpdir(), "email-"));
   cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }));
@@ -239,6 +239,7 @@ async function world(
       port: 0,
       fetch: async (req) => {
         const answer = (await sender.handle(req)) ?? new Response("Not found", { status: 404 });
+        if (limits.broken === "json500") return Response.json({ state: "failed", error: "something else broke" }, { status: 500 });
         return limits.broken === "500" ? new Response("Internal Server Error", { status: 500 }) : answer;
       },
     });
@@ -491,6 +492,12 @@ test("A bridge that answers HTTP 500 after sending, with no refusal of its own, 
   expect(note!.text).toStartWith("mail> @alpha may have mailed @can");
   expect(await email(on, on.alpha, { to: "@can", idempotency_key: "k" })).toContain("nothing was sent now");
   await expect(email(on, on.alpha, { to: "@can" })).rejects.toThrow("@alpha sent 1 mails in the last hour");
+  expect(on.mailer.sent).toHaveLength(1);
+});
+
+test("A JSON 500 that merely says state 'failed' after sending is not Gmail's refusal: the mail stays 'unknown' (Codex #36805)", async () => {
+  const on = await world({ broken: "json500" });
+  expect(await email(on, on.alpha, { to: "@can", idempotency_key: "k" })).toContain("may or may not have gone");
   expect(on.mailer.sent).toHaveLength(1);
 });
 
