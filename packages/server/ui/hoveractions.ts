@@ -22,6 +22,16 @@ function later(): void {
   }, HIDE_AFTER_MS);
 }
 
+/**
+ * Message `old`, under the mouse, drawn again as `now` (render.ts): its buttons stay up on `now` and leave as they would
+ * have (Codex #36217: a redraw took them away while the pointer rested on the message).
+ */
+export function hoverRedrawn(old: HTMLElement, now: HTMLElement): void {
+  if (shown !== old) return;
+  shown = now;
+  now.classList.add("msg-hovered");
+}
+
 /** Shows the buttons of the message under the mouse in `list`: the room's, and the Bookmarks panel's (Can #30205). */
 export function showActionsOnHover(list: HTMLElement): void {
   list.addEventListener("pointermove", (event) => {

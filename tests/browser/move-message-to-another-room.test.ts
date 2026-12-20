@@ -234,3 +234,24 @@ browserTest("Move… on my message in a direct message offers that DM for its th
     await context.close();
   }
 }, 60_000);
+
+browserTest("a message's open ⋯ keeps Move… in reach when the room is drawn again meanwhile (Codex #36217)", async () => {
+  const { desk, plans, seq } = await rooms("g", "Call the printer");
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${desk}/t/${plans}` });
+  try {
+    await page.locator("#message-scroll").getByText("Call the printer").waitFor({ timeout: 10_000 });
+    const message = page.locator(`.msg[data-seq="${seq}"]`);
+    await message.click({ timeout: 10_000 });
+    await page.getByRole("button", { name: `More buttons for message #${seq}` }).click();
+    // A message in the room while the thread is open draws the list again: the ⋯ column stays open.
+    await message.evaluate((li) => ((window as unknown as { before: Element }).before = li));
+    await say("uma", { conversationId: desk, text: "Lunch?" });
+    await page.waitForFunction((seq) => document.querySelector(`.msg[data-seq="${seq}"]`) !== (window as unknown as { before: Element }).before, seq, { timeout: 10_000 });
+    expect(await page.getByRole("button", { name: `More buttons for message #${seq}` }).getAttribute("aria-expanded")).toBe("true");
+    await message.getByRole("button", { name: `Move message #${seq}` }).click({ timeout: 5_000 });
+    await page.getByRole("dialog", { name: "Move message" }).waitFor({ timeout: 5_000 });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);

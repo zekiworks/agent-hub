@@ -7,6 +7,7 @@ import { dom, PHONE, restoreReadingPosition } from "./dom";
 import { dateTime, dayFormat, dayKey, errorText, fullFormat, nameList } from "./format";
 import { changeButtons, deleteQuestion, editBox } from "./edit";
 import { h } from "./html";
+import { hoverRedrawn } from "./hoveractions";
 import { hooks } from "./hooks";
 import { icon, setIcon, type IconName } from "./icons";
 import { renderMarkdown } from "./markdown";
@@ -297,11 +298,28 @@ export function renderMessages(): void {
     const [seq, id] = key.split("/");
     nodes.find((n) => n.dataset.seq === seq)?.querySelector(`.msg-file[data-file="${CSS.escape(id!)}"]`)?.replaceWith(file);
   }
+  // A message whose ⋯ column is open, or whose buttons are up under the mouse, keeps them through a redraw (a message
+  // arriving, a "conversations" frame): they closed under the pointer as a person reached for Move… (Codex #36217).
+  for (const old of dom.messageList.querySelectorAll<HTMLElement>(":scope > .msg:is(.msg-hovered, .msg-tapped), :scope > .msg:has(> .msg-actions-open)")) {
+    const now = nodes.find((n) => n.dataset.seq === old.dataset.seq && n.classList.contains("msg"));
+    if (now) keepActions(old, now);
+  }
   dom.messageList.replaceChildren(...nodes);
   // Read up to the thread's own newest message (its sub-threads are read when opened).
   if (inThread) markThreadRead(view.id, state.thread!, threads?.replies.get(state.thread!)?.at(-1)?.seq ?? state.thread!);
   renderSpeaking();
   updateJump();
+}
+
+/** Message `old`'s buttons as they were (⋯ column open, up under the mouse or a finger's tap) on `now`, it drawn again. */
+function keepActions(old: HTMLElement, now: HTMLElement): void {
+  const actions = now.querySelector<HTMLElement>(":scope > .msg-actions");
+  if (actions && old.querySelector(":scope > .msg-actions-open")) {
+    actions.classList.add("msg-actions-open");
+    actions.querySelector(".msg-overflow-btn")?.setAttribute("aria-expanded", "true");
+  }
+  if (old.classList.contains("msg-tapped")) now.classList.add("msg-tapped");
+  hoverRedrawn(old, now);
 }
 
 /**
@@ -605,12 +623,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     voiceReply.type = "button";
     voiceReply.title = "Record a voice reply";
     voiceReply.setAttribute("aria-label", `Record a voice reply to message #${message.seq}`);
-    voiceReply.addEventListener("click", () => {
-      // Its ⋯ row folds, as for a typed reply (Ümit #14607): recording, the screen is for the message box.
-      actions.classList.remove("msg-actions-open");
-      overflow.setAttribute("aria-expanded", "false");
-      startVoiceReply({ kind: "conversation", id: message.conversationId }, message);
-    });
+    voiceReply.addEventListener("click", () => startVoiceReply({ kind: "conversation", id: message.conversationId }, message));
   }
   // Starts a sub-thread at this message (Ümit #23979): in an open thread, on its messages but its first, and not on a
   // sub-thread's start. In ⋯ only, its one place (Ümit #25702, #25942: no ⑂ beside paragraphs or in the visible row).
@@ -623,8 +636,6 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     branch.title = "Start a sub-thread here";
     branch.setAttribute("aria-label", `Start a sub-thread at message #${message.seq}`);
     branch.addEventListener("click", () => {
-      actions.classList.remove("msg-actions-open");
-      overflow.setAttribute("aria-expanded", "false");
       const conv = state.conversations.get(message.conversationId);
       if (conv) startSubThread(conv, message);
     });
@@ -639,8 +650,6 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     nameIt.title = "Name a thread here…";
     nameIt.setAttribute("aria-label", `Name a thread at message #${message.seq}`);
     nameIt.addEventListener("click", () => {
-      actions.classList.remove("msg-actions-open");
-      overflow.setAttribute("aria-expanded", "false");
       const conv = state.conversations.get(message.conversationId);
       if (conv) void nameThreadHere(conv, message);
     });
@@ -655,8 +664,6 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     b.title = action.title(message);
     b.setAttribute("aria-label", action.title(message));
     b.addEventListener("click", () => {
-      actions.classList.remove("msg-actions-open");
-      overflow.setAttribute("aria-expanded", "false");
       action.run(message, selectedIn(li) || selectedAtMenu);
     });
     return b;
@@ -671,6 +678,18 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     if (button) extraColumn.append(button);
   }
   extra.append(extraColumn);
+  // A button pressed in the column folds it, before the button acts (Ümit #14607: recording or writing, the screen is
+  // for the message box). A redraw no longer folds it (Codex #36217: renderMessages keeps it open), so an Edit that
+  // draws its box, or a Delete that asks, would have it over them.
+  extraColumn.addEventListener(
+    "click",
+    (event) => {
+      if (!(event.target instanceof Element) || !event.target.closest("button")) return;
+      actions.classList.remove("msg-actions-open");
+      overflow.setAttribute("aria-expanded", "false");
+    },
+    true
+  );
   const overflow = h("button", "msg-action-btn msg-overflow-btn", "⋯");
   overflow.type = "button";
   overflow.title = "More message actions";
