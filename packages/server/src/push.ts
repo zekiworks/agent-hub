@@ -3,7 +3,8 @@
 // VAPID key (RFC 8292) and encrypts every payload for the device (RFC 8291, aes128gcm): the push service (Apple's,
 // Google's, Mozilla's) only passes ciphertext along. Which messages: a DM, one that @mentions the person, a reply to
 // their message, a task or approval assigned to them (Ümit #33337: an approval's @names are taken off its text, so its
-// assignee was told of it only in a DM); never their own, never in a conversation they set to "none".
+// assignee was told of it only in a DM), a comment by its assignee on a bug they report (Message.notifies; Can #35929);
+// never their own, never in a conversation they set to "none".
 import type { Database } from "bun:sqlite";
 import { createECDH, createPrivateKey, generateKeyPairSync, hkdfSync, randomBytes, sign, createCipheriv, type KeyObject } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -168,7 +169,7 @@ export class WebPush {
         isHuman(id) &&
         id !== message.from &&
         conversation.notify?.[id] !== "none" &&
-        (conversation.kind === "dm" || mentioned.includes(id) || answered === id || assigned.includes(id))
+        (conversation.kind === "dm" || mentioned.includes(id) || answered === id || assigned.includes(id) || !!message.notifies?.includes(id))
     );
   }
 

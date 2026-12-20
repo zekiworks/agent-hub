@@ -50,11 +50,14 @@ const resized = new ResizeObserver((entries) => {
 /** How long a pulse of unread messages lasts; banners leave in the same time (styles.css msg-pulse, answer-leave). */
 export const PULSE_MS = 1600;
 
-/** `message` answers me: it quotes me, mentions me, follows my own last message there, or is in a DM with me. */
+/**
+ * `message` answers me: it quotes me, is for me without naming me (Message.notifies: its assignee's comment on a bug I
+ * report, Can #35929), mentions me, follows my own last message there, or is in a DM with me.
+ */
 export function answersMe(message: Message, conversation: Conversation, previous: Message | undefined): boolean {
   if (!state.me || message.from === state.me) return false;
   if (conversation.kind !== "all" && !conversation.members.includes(state.me)) return false;
-  if (message.quote?.from === state.me) return true;
+  if (message.quote?.from === state.me || message.notifies?.includes(state.me)) return true;
   if (previous?.from === state.me) return true;
   if (conversation.kind === "dm") return true;
   return new RegExp(`(^|[^\\w@])@${state.me}(?![\\w-])`, "i").test(message.text);

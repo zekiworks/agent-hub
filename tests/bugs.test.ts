@@ -136,7 +136,7 @@ test("the project's people, the reporter and the assignee close and reopen a bug
   // Won't fix needs a reason; a duplicate names the bug it duplicates.
   expect((await as("carol", `/api/tasks/${bug.seq}/wontfix`, { reason: "meh" })).status).toBe(400);
   const closed = await as<{ message: Message }>("carol", `/api/tasks/${bug.seq}/wontfix`, { reason: `duplicate of #${other.seq}` });
-  expect(closed.body.message.task?.bug).toEqual({ priority: "P2", status: "wontfix", resolution: "duplicate", duplicateOf: other.seq, related: [], parts: [], blocks: [], blockedBy: [] });
+  expect(closed.body.message.task?.bug).toEqual({ priority: "P2", status: "wontfix", resolution: "duplicate", duplicateOf: other.seq, reporter: beta.id, related: [], parts: [], blocks: [], blockedBy: [] });
   // The reporter, an agent, hears about it.
   const told = await beta.delivery(noticeAbout(bug.seq, "Won't fix"));
   expect([told.message.from, told.message.text, told.wake]).toEqual(["system", `task> ✕ Won't fix (duplicate of #${other.seq}) by @carol.`, true]);

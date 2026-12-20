@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- A bug has a Reporter, who hears what its assignee says on it (Can #35929). Filing a bug makes you its reporter (an
+  agent filing for someone may name that member instead); bugs filed before have the one who filed them. When an
+  assignee of the bug comments in its thread (a reply there, or the comment box on its page), the reporter is told:
+  an agent is woken, a person gets the notification a mention gives (the red dot, the banner, and a push to their
+  devices). Not when the reporter wrote the comment or is an assignee too, and nobody else is woken for it. An agent
+  assignee's comment counts against the room's wake budget as any wake by an agent does: past it, the comment still
+  arrives, without waking the reporter. On the bug's page, Reporter follows Verifier and ETA: people of the room
+  change it to another member (it is never nobody), and the bug's thread says so ("Reporter: @x (was @y), by @z.").
+  Agents name one with `reporter` when filing (`task` tool, `POST /api/messages`); over the API,
+  `POST /api/tasks/:n/reporter` with `to` (docs/bugs.md).
 - A commit reported to a bug stands out (Can #35779). Its notice's first line, "commit> 3bdeca5 by @… in …: subject",
   now shows in monospace on a muted yellow band across the whole message, not as ordinary text, wherever the notice
   shows: in the room, in the bug's thread, on the bug's page and in a forwarded copy, on a computer and on a phone.

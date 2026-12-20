@@ -135,6 +135,7 @@ const manifest = {
     priority: { label: "Priority…" },
     verify: { label: "Verified" },
     verifier: { label: "Verifier…" },
+    reporter: { label: "Reporter…" },
     eta: { label: "ETA…" },
     related: { label: "Related bugs…" },
   },
@@ -153,6 +154,7 @@ const manifest = {
           title: { type: "string" },
           priority: { type: "string", enum: ["P0", "P1", "P2", "P3"] },
           verifier: { type: "string" },
+          reporter: { type: "string" },
           box: { type: "string", enum: ["mine", "assigned"] },
           state: { type: "string", enum: ["open", "all"] },
           message_id: { type: "integer" },
@@ -291,9 +293,12 @@ function drawBug(author: string, task: Task): ExtensionAnnotation {
   // Its ETA (Can #34883): set while it is open by its assignee or any person of its conversation, never by another agent.
   const eta = bug.status === "open" ? ["eta"] : [];
   // Who checks the fix is changed by people of its conversation only, never by an agent (which might be the one whose
-  // fix it checks), and not once it is verified (Codex #34523); set at filing, it may be anyone there.
-  const people = bug.status === "verified" ? shared : [...shared, "verifier", ...eta];
+  // fix it checks), and not once it is verified (Codex #34523); set at filing, it may be anyone there. Who is told of
+  // its comments (Can #35929), as who checks it: people only, but whatever its status, as comments go on after a fix.
+  const people = [...(bug.status === "verified" ? shared : [...shared, "verifier", ...eta]), "reporter"];
   const allowed: Record<string, string[]> = { [PEOPLE]: people, [author]: shared };
+  // A bug kept before reporters (Can #35929) has its writer as its reporter, as the Hub reads it.
+  bug.reporter ??= author;
   if (assignee) {
     const own = bug.status !== "open" ? ["read"] : assignee.state === "open" ? ["accept", "read", ...eta] : ["progress", "read", ...eta];
     allowed[assignee.id] = [...new Set([...shared, ...own])];
@@ -369,10 +374,14 @@ function bugCommand(caller: Caller, conversation: Conversation, raw: string, val
   // Who checks its fix (Can #34365): a member, as the assignee is.
   const verifier = typeof value.verifier === "string" ? value.verifier.trim().replace(/^@/, "").toLowerCase() : "";
   if (verifier && !conversation.members.includes(verifier)) throw new Error(`@${verifier} is not a member of this conversation. Nothing was sent.`);
+  // Who is told of its assignee's comments (Can #35929): the one filing it, or a member named for whom it is filed.
+  const named = typeof value.reporter === "string" ? value.reporter.trim().replace(/^@/, "").toLowerCase() : "";
+  if (named && !conversation.members.includes(named)) throw new Error(`@${named} is not a member of this conversation. Nothing was sent.`);
+  const reporter = named || caller.id;
   const task: Task = {
     type: "bug",
     assignees: assignees.map((id) => ({ id, state: "open" })),
-    bug: { priority: priority as BugPriority, status: "open", ...(verifier ? { verifier } : {}), related: [], parts: [], blocks: [], blockedBy: [] },
+    bug: { priority: priority as BugPriority, status: "open", ...(verifier ? { verifier } : {}), reporter, related: [], parts: [], blocks: [], blockedBy: [] },
   };
   return { post: { text: raw, annotation: draw(caller.id, task), wake: assignees.filter((id) => id !== caller.id) } };
 }
@@ -627,6 +636,18 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
       const text = !to ? `No verifier (was @${was}), by @${by}.` : was ? `Verifier @${to} (was @${was}), by @${by}.` : `Verifier @${to}, by @${by}.`;
       // Set on a fixed bug: there is a fix to check now.
       return { text, wake: bug.status === "fixed" && to ? others([to]) : [] };
+    }
+    case "reporter": {
+      // People only, as the verifier (Can #35929): an agent, perhaps the assignee, never chooses who is told of what it
+      // says. Never nobody: the bug's comments are for someone.
+      if (value.caller.kind !== "person") fail(`Only a person of its conversation changes bug #${seq}'s reporter`, 403);
+      const to = (input.to ?? "").trim().replace(/^@/, "").toLowerCase();
+      if (!to) fail(`A bug always has a reporter: name a member of its conversation. Nothing changed.`);
+      const was = bug.reporter ?? row.author;
+      if (to === was) fail(`@${to} already reports bug #${seq}`, 409);
+      if (!member(value, row, to)) fail(`@${to} is not a member of this conversation. Nothing changed.`);
+      bug.reporter = to;
+      return { text: `Reporter: @${to} (was @${was}), by @${by}.`, wake: [] };
     }
     case "reject":
     case "wontfix": {

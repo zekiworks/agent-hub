@@ -454,7 +454,15 @@ async function writeMessage(
   // last answerer) adds nobody: the extension strips the assignees' @mentions from the text.
   const assigned = extension?.wake.filter((id) => recipients.includes(id)) ?? [];
   const explicit = writer.kind === "agent" && Array.isArray(body.wake) ? listed : [];
-  const wake = forSystem ? [] : extension ? [...new Set([...explicit, ...assigned])] : listed;
+  const asked = forSystem ? [] : extension ? [...new Set([...explicit, ...assigned])] : listed;
+  // A bug's reporter is told of what its assignee says on it (Can #35929): an agent is woken (out of the wake budget as
+  // any wake of an agent's message is), a person notified as of a mention. Nobody else is woken for it. The reporter of
+  // now, for each comment; an agent woken for that alone is marked so, and a self-reply does not wake it again as the
+  // turn's other wakes (Codex #35981: a former reporter went on being woken).
+  const reporter = forSystem ? undefined : reporterToTell(ctx, writer.id, replyToSeq, conversation);
+  const reporterWake = reporter && recipients.includes(reporter) && !asked.includes(reporter) ? reporter : undefined;
+  const wake = reporterWake ? [...asked, reporterWake] : asked;
+  const notifies = reporter && hub.isHuman(reporter) ? [reporter] : undefined;
   // May it be in the wrong room or thread (Ümit #35075)? A person's, by its first line and where they sent that line
   // before; an agent's reply, by the message it answers (a person's flagged one, or an agent's reply to it), so a chain
   // of answers there carries the warning until a person writes in it again. Forwarded copies are not theirs to place.
@@ -497,6 +505,8 @@ async function writeMessage(
       ...(forwarded ? { forwarded } : {}),
       ...(instructions ? { instructions } : {}),
       ...(misplaced ? { misplaced } : {}),
+      ...(reporterWake ? { reporterWake } : {}),
+      ...(notifies ? { notifies } : {}),
     });
     return { message, spent };
   })();
@@ -533,6 +543,23 @@ async function writeMessage(
 }
 
 /**
+ * The reporter of the bug whose thread a reply to `replyToSeq` in `conversation` is in, when `writer` is one of the
+ * bug's assignees and the reporter is neither the writer nor an assignee too (Can #35929); else undefined. Its thread:
+ * the bug's reply chain, as its page and the instructions for agents take it (Hub.instructionsFor).
+ */
+function reporterToTell(ctx: BusContext, writer: string, replyToSeq: number | undefined, conversation: Conversation): string | undefined {
+  if (replyToSeq === undefined) return undefined;
+  const root = ctx.db.chainRootOf(replyToSeq);
+  const bug = root === null ? null : ctx.db.getMessage(root);
+  const task = bug && !bug.deletedAt && bug.conversationId === conversation.id ? bug.task : undefined;
+  const reporter = task?.bug?.reporter;
+  if (!task || !reporter) return undefined;
+  const assignees = task.assignees.map((assignee) => assignee.id);
+  if (!assignees.includes(writer) || reporter === writer || assignees.includes(reporter)) return undefined;
+  return conversation.members.includes(reporter) ? reporter : undefined;
+}
+
+/**
  * The agents a message wakes (Can, 15 Nov): one agent, the best placed, decides who acts next. A person's: in a DM, its
  * agent. Elsewhere the agents it @mentions, plus the agent it answers (the author of the message replied to, else
  * `answeredBy`) when it mentions none or calls in an agent new to the conversation (who lacks the context the answered
@@ -552,9 +579,12 @@ function wakeList(
   const replied = replyToSeq !== undefined ? ctx.db.getMessage(replyToSeq) : undefined;
   const repliedAuthor = replied?.systemSource ?? replied?.from;
   // A self-reply continues the turn that the original message started: wake the same agent(s), for people and agents
-  // alike (Can #16531). This is stored on the original message, so unrelated later writers cannot change the route.
+  // alike (Can #16531). This is stored on the original message, so unrelated later writers cannot change the route. An
+  // agent it woke only as its bug's reporter is not part of that route (Codex #35981): who reports the bug now is told
+  // anew, by the comment's own rule.
+  const reporterOnly = repliedAuthor === writer.id && replied ? ctx.db.reporterWakeOf(replied.seq) : null;
   const selfReplyWake =
-    repliedAuthor === writer.id ? (replied?.wake ?? []).filter((id) => id !== writer.id && recipients.includes(id)) : [];
+    repliedAuthor === writer.id ? (replied?.wake ?? []).filter((id) => id !== writer.id && id !== reporterOnly && recipients.includes(id)) : [];
   const includeSelfReplyWake = (ids: string[]): string[] => [...new Set([...selfReplyWake, ...ids])];
   if (writer.kind === "human") return humanWake();
   function humanWake(): string[] {

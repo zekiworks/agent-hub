@@ -528,16 +528,19 @@ function select(label: string, options: Array<[string, string]>, value: string, 
  * typing narrows the list (names starting with it first, then names containing it). Only a pick, a member's whole name
  * typed or a box emptied by deleting its name changes the value: other text typed and left is never saved (Codex
  * #35339), nor is a box left empty after only an @ or a filter was typed (Codex #35383).
+ *
+ * `someone` (Reporter, Can #35929: a bug always has one): no "nobody" in the list, an emptied box goes back to what it
+ * held, and it shows its value even when that one is no longer a member.
  */
 let memberLists = 0;
-function memberBox(members: readonly string[], value: string, onPick: (id: string) => void = () => {}): { field: HTMLElement; box: HTMLInputElement; set(members: readonly string[], value: string): void } {
+function memberBox(members: readonly string[], value: string, onPick: (id: string) => void = () => {}, someone = false): { field: HTMLElement; box: HTMLInputElement; set(members: readonly string[], value: string): void } {
   const box = h("input", "bug-select bug-member") as HTMLInputElement;
   box.type = "text";
   box.autocomplete = "off";
   box.setAttribute("autocorrect", "off");
   box.autocapitalize = "off";
   box.spellcheck = false;
-  box.placeholder = "nobody";
+  if (!someone) box.placeholder = "nobody";
   const list = h("ul", "forward-choices member-combo bug-member-choices");
   list.id = `bug-members-${++memberLists}`;
   list.setAttribute("role", "listbox");
@@ -564,7 +567,7 @@ function memberBox(members: readonly string[], value: string, onPick: (id: strin
   const rows = (text: string): string[] => {
     const q = text.trim().replace(/^@+/, "").toLowerCase();
     const sorted = [...known].sort();
-    if (!q) return ["", ...sorted];
+    if (!q) return someone ? sorted : ["", ...sorted];
     return [...sorted.filter((m) => m.startsWith(q)), ...sorted.filter((m) => !m.startsWith(q) && m.includes(q))];
   };
   const draw = (): void => {
@@ -673,15 +676,15 @@ function memberBox(members: readonly string[], value: string, onPick: (id: strin
   const settle = (): void => {
     close();
     const text = box.value.trim().replace(/^@+/, "").toLowerCase();
-    if (text === "" && typed) return choose(held);
-    if (text === "" || known.includes(text)) return choose(text);
+    if (text === "" && (typed || someone)) return choose(held);
+    if (text === "" || text === held || known.includes(text)) return choose(text);
     note.textContent = `@${text} is not a member here: pick one from the list.`;
     box.value = held;
     typed = false;
   };
   const set = (now: readonly string[], id: string): void => {
     known = now;
-    held = now.includes(id) ? id : "";
+    held = now.includes(id) || someone ? id : "";
     box.value = held;
     if (open) show("");
     else draw();
@@ -1224,11 +1227,17 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
     }
     if (bug.eta !== undefined) controls.append(h("span", `bug-eta${bug.eta > Date.now() ? "" : " bug-overdue"}`, etaText(bug.eta)));
   }
+  // Who is told of its assignee's comments (Can #35929): changed as Verifier is, by people, to another member only.
+  const reporter = bug.reporter ?? message.from;
+  if (allowed.has("reporter") && conversation) {
+    const told = memberBox(conversation.members, reporter, (v) => attempt(() => act(seq, "reporter", { to: v }), `✓ Saved: @${v} reports it`)(), true);
+    controls.append(labelled("Reporter", told.field, told.box));
+  } else controls.append(h("span", "bug-who", `reporter @${reporter}`));
   root.append(controls);
   const links = linksPart(seq, bug, place, allowed.has("related"), attempt);
   if (links) root.append(...links);
   // Ümit #32528, #32553: after changing the priority she looked for a way to save it and found only Comment.
-  if (allowed.has("priority") || allowed.has("assign") || allowed.has("verifier") || allowed.has("eta")) root.append(h("p", "bug-hint", "Changes here are saved as soon as you make them."));
+  if (allowed.has("priority") || allowed.has("assign") || allowed.has("verifier") || allowed.has("reporter") || allowed.has("eta")) root.append(h("p", "bug-hint", "Changes here are saved as soon as you make them."));
   if (wontfix) {
     wontfix.form.dataset.keep = "wontfix";
     root.append(wontfix.form);

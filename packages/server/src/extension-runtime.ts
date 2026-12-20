@@ -261,8 +261,8 @@ export class ExtensionRuntime {
 
   /**
    * Creates a task from the message-bus API's `task` field and posts it at once: agents' tasks, and bugs from the
-   * website's bug form or an agent (`{type: "bug", assignees?, priority?, title?}`; Can #31580). A bug's title is
-   * returned for its thread: the given one, else the description's first line.
+   * website's bug form or an agent (`{type: "bug", assignees?, verifier?, reporter?, priority?, title?}`; Can #31580). A
+   * bug's title is returned for its thread: the given one, else the description's first line.
    */
   async agentTask(
     writer: ParticipantRecord,
@@ -271,7 +271,7 @@ export class ExtensionRuntime {
     given: unknown
   ): Promise<{ text: string; ext: Record<string, ExtensionAnnotation>; wake: string[]; title?: string; generated?: boolean }> {
     if (!given || typeof given !== "object" || Array.isArray(given)) throw new HttpError(400, "task must be {type?, assignees?}");
-    const value = given as { type?: unknown; assignees?: unknown; priority?: unknown; verifier?: unknown; title?: unknown; titleBy?: unknown; evidence?: unknown };
+    const value = given as { type?: unknown; assignees?: unknown; priority?: unknown; verifier?: unknown; reporter?: unknown; title?: unknown; titleBy?: unknown; evidence?: unknown };
     const taskType = value.type === undefined ? "task" : value.type;
     if (taskType !== "task" && taskType !== "approval" && taskType !== "bug") throw new HttpError(400, "task type must be task, approval or bug");
     const assignees = value.assignees;
@@ -284,6 +284,8 @@ export class ExtensionRuntime {
       // "model": the bug form's generated title, kept as a draft its assignee may replace (Can #32051, #32056).
       if (value.titleBy !== undefined && (value.titleBy !== "model" || value.title === undefined)) throw new HttpError(400, 'titleBy is "model", with a title');
       if (value.verifier !== undefined && (typeof value.verifier !== "string" || value.verifier.length > 80)) throw new HttpError(400, "verifier must be a participant id");
+      // Who is told of its assignee's comments (Can #35929): its writer unless it names a member it is filed for.
+      if (value.reporter !== undefined && (typeof value.reporter !== "string" || value.reporter.length > 80)) throw new HttpError(400, "reporter must be a participant id");
       const answer = await this.call<CommandAnswer>("/commands/task", {
         v: 1,
         caller: { id: writer.id, kind: writer.kind === "human" ? "person" : "agent" },
@@ -293,6 +295,7 @@ export class ExtensionRuntime {
         assignees: assignees ?? [],
         ...(value.priority === undefined ? {} : { priority: value.priority }),
         ...(value.verifier ? { verifier: value.verifier } : {}),
+        ...(value.reporter ? { reporter: value.reporter } : {}),
       });
       const firstLine = text.trim().split("\n")[0]!.replace(/^#+\s*/, "").trim();
       const title = ((value.title as string | undefined)?.trim() || (firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine)).trim();

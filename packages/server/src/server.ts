@@ -623,7 +623,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       if (one?.[1] && one[2] === "withdraw" && method === "POST") return jsonNoStore(await permissions.withdraw(req, one[1]));
       throw new HttpError(404, "Not found");
     }
-    const taskMatch = /^\/api\/tasks\/(\d+)\/(accept|done|reject|withdraw|read|fixed|wontfix|reopen|assign|priority|verify|verifier|eta)$/.exec(pathname);
+    const taskMatch = /^\/api\/tasks\/(\d+)\/(accept|done|reject|withdraw|read|fixed|wontfix|reopen|assign|priority|verify|verifier|reporter|eta)$/.exec(pathname);
     if (method === "POST" && taskMatch?.[1] && taskMatch[2]) {
       if (!extensions) throw new HttpError(503, "The task extension is not configured");
       const body = await readJsonObject(req);

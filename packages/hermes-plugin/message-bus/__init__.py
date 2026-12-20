@@ -233,7 +233,9 @@ TASK_SCHEMA = {
     "name": "task",
     "description": "Create, list, and act on Agent Hub tasks and bugs (same as packages/client/src/task-tool.ts). A bug "
                    "(type=bug, in a project or room): done = fixed, reject = won't fix (reason starts wai, obsolete, "
-                   "not-reproducible, or duplicate #n), reopen, assign (to: one id, or none), priority. A commit for bug "
+                   "not-reproducible, or duplicate #n), reopen, assign (to: one id, or none), priority. A bug's reporter "
+                   "(you, unless create names the member you file it for) is woken or notified when its assignee "
+                   "comments in its thread. A commit for bug "
                    "#n carries the line BUG=n in its message; the commit that fixes it, FIXES=n (it closes the bug).",
     "parameters": {
         "type": "object",
@@ -246,6 +248,7 @@ TASK_SCHEMA = {
             "title": {"type": "string"},
             "priority": {"type": "string", "enum": ["P0", "P1", "P2", "P3"]},
             "verifier": {"type": "string"},
+            "reporter": {"type": "string"},
             "box": {"type": "string", "enum": ["mine", "assigned"]},
             "state": {"type": "string", "enum": ["open", "all"]},
             "message_id": {"type": "integer"},
@@ -1163,7 +1166,7 @@ def register(ctx: Any) -> None:
             if not args.get("conversation") or not (args.get("text") or "").strip():
                 raise ValueError("bug create needs conversation and text.")
             task = {"type": "bug", "assignees": list(args.get("to") or []),
-                    **{k: args[k] for k in ("priority", "verifier", "title") if args.get(k)}}
+                    **{k: args[k] for k in ("priority", "verifier", "reporter", "title") if args.get(k)}}
             res = client.write({"to": args["conversation"]}, args["text"], [], task=task)
             return f"Created bug #{res['message']['seq']}."
         if op == "create":

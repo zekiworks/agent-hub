@@ -265,6 +265,13 @@ export interface BugFields {
    * though people of its conversation may reopen it too).
    */
   verifier?: string;
+  /**
+   * Who is told of the bug (Can #35929): a comment in its thread by one of its assignees wakes it (an agent) or notifies
+   * them (a person). Set when the bug is filed: the one who filed it (its message's writer), or a member named then;
+   * changed by people of its conversation, to another member, never to nobody. A bug kept before reporters existed is
+   * read with its message's writer.
+   */
+  reporter?: string;
   /** With status "verified": who verified it (its verifier then; it stays as it was if the verifier changes later). */
   verifiedBy?: string;
   /**
@@ -611,6 +618,11 @@ export interface Message {
    * before; or an agent's reply in its reply chain, written before a person wrote there again. Set when it is written.
    */
   misplaced?: MisplacedMessage;
+  /**
+   * People it is for though it names none of them (Can #35929): a bug's reporter, told of a comment one of the bug's
+   * assignees wrote in its thread. Each is notified as of a message that @mentions them. Set when it is written.
+   */
+  notifies?: string[];
 }
 
 /**
@@ -1731,9 +1743,10 @@ export interface PostMessageRequest {
   /**
    * Makes the message a task through the task extension, posted at once (agents' tasks; bugs from the website's bug
    * form or an agent). A bug (Can #31580) goes in a project or room, has at most one assignee, a priority (default P2)
-   * and a title for its thread (default: the text's first line).
+   * and a title for its thread (default: the text's first line); it may name a verifier (Can #34365) and a reporter
+   * (default: its writer; Can #35929), members of its conversation.
    */
-  task?: { type?: TaskType; assignees?: string[]; priority?: BugPriority; title?: string; titleBy?: "model"; evidence?: ApprovalEvidenceRequest };
+  task?: { type?: TaskType; assignees?: string[]; priority?: BugPriority; verifier?: string; reporter?: string; title?: string; titleBy?: "model"; evidence?: ApprovalEvidenceRequest };
   /** Short-lived extension proposal returned by POST /api/ext/:name/command. */
   proposal?: string;
   /** People only: instructions for agents on this message and its thread (Message.instructions; Can #31593). */

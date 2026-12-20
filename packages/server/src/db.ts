@@ -165,6 +165,13 @@ export interface NewMessage {
   instructions?: string;
   /** It may be in the wrong room or thread (Message.misplaced; Ümit #35075). */
   misplaced?: MisplacedMessage;
+  /** People it is for though it names none of them (Message.notifies; Can #35929). */
+  notifies?: string[];
+  /**
+   * The agent on `wake` only as its bug's reporter (Can #35929), not asked for otherwise: left out of the wakes a
+   * self-reply to it continues, as the reporter may have changed since (Codex #35981).
+   */
+  reporterWake?: string;
 }
 
 interface ReceiptRow {
@@ -251,6 +258,10 @@ interface MessageRow {
   thread_knots?: string | null;
   /** Message.misplaced as JSON (Ümit #35075); null when it is not flagged. */
   misplaced_json?: string | null;
+  /** Message.notifies as JSON (Can #35929); null when it notifies nobody unnamed. */
+  notifies_json?: string | null;
+  /** NewMessage.reporterWake (Codex #35981); null when nobody was woken only as a bug's reporter. */
+  reporter_wake?: string | null;
 }
 
 interface FileRow {
@@ -720,7 +731,11 @@ function toMessage(
   const ext = row.ext_json ? (JSON.parse(row.ext_json) as MessageExtensions) : undefined;
   const task = ext?.task?.data as Task | undefined;
   // A bug kept before bugs had links reads as having none (Ümit #35344); in its annotation too, as the Tasks service has it.
-  if (task?.bug) bugLinks(task.bug);
+  // One kept before reporters (Can #35929) reads with its message's writer as its reporter, as Tasks draws it.
+  if (task?.bug) {
+    bugLinks(task.bug);
+    task.bug.reporter ??= row.from_id;
+  }
   return {
     seq: row.seq,
     id: row.id,
@@ -749,6 +764,7 @@ function toMessage(
     ...(row.thread_id != null && row.thread_id !== row.seq ? { threadId: row.thread_id } : {}),
     ...(row.thread_knots ? { threadKnots: JSON.parse(row.thread_knots) as number[] } : {}),
     ...(row.misplaced_json ? { misplaced: JSON.parse(row.misplaced_json) as MisplacedMessage } : {}),
+    ...(row.notifies_json ? { notifies: JSON.parse(row.notifies_json) as string[] } : {}),
   };
 }
 /** A stored forwarded copy (Can #12470), its files checked as in files_json. */
@@ -984,6 +1000,10 @@ export class BusDatabase {
     if (!messageColumns.some((c) => c.name === "quote_text")) this.db.exec("ALTER TABLE messages ADD COLUMN quote_text TEXT");
     // Databases created before misplaced messages were flagged lack the column (Ümit #35075; null: not flagged).
     if (!messageColumns.some((c) => c.name === "misplaced_json")) this.db.exec("ALTER TABLE messages ADD COLUMN misplaced_json TEXT");
+    // Databases created before a bug's reporter was told of its comments lack the column (Can #35929; null: nobody).
+    if (!messageColumns.some((c) => c.name === "notifies_json")) this.db.exec("ALTER TABLE messages ADD COLUMN notifies_json TEXT");
+    // Databases created before the wake of a bug's reporter was told apart lack the column (Codex #35981; null: none).
+    if (!messageColumns.some((c) => c.name === "reporter_wake")) this.db.exec("ALTER TABLE messages ADD COLUMN reporter_wake TEXT");
     // Databases created before tabs lack the column (Can #11480; null: in the order they were pinned).
     const pinColumns = this.db.query<{ name: string }, []>("PRAGMA table_info(pins)").all();
     if (!pinColumns.some((c) => c.name === "position")) this.db.exec("ALTER TABLE pins ADD COLUMN position INTEGER");
@@ -1567,6 +1587,11 @@ export class BusDatabase {
   /** The first message of the reply chain message `seq` is in (its stored thread_id); null when there is no such message. */
   chainRootOf(seq: number): number | null {
     return this.db.query<{ thread_id: number | null }, [number]>("SELECT thread_id FROM messages WHERE seq = ?1").get(seq)?.thread_id ?? null;
+  }
+
+  /** The agent message `seq` woke only as its bug's reporter (NewMessage.reporterWake; Codex #35981); null when none. */
+  reporterWakeOf(seq: number): string | null {
+    return this.db.query<{ reporter_wake: string | null }, [number]>("SELECT reporter_wake FROM messages WHERE seq = ?1").get(seq)?.reporter_wake ?? null;
   }
 
   /**
@@ -2695,8 +2720,8 @@ export class BusDatabase {
       const inChain = answered?.thread_id != null && answered.conversation_id === input.conversationId ? answered : null;
       const result = this.db
         .query(
-          `INSERT INTO messages (id, conversation_id, from_id, from_kind, text, files_json, created_at, reply_to_seq, verified, from_session, expires_at, wake_json, ext_json, forwarded_json, quote_text, system_source, instructions, misplaced_json)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)`
+          `INSERT INTO messages (id, conversation_id, from_id, from_kind, text, files_json, created_at, reply_to_seq, verified, from_session, expires_at, wake_json, ext_json, forwarded_json, quote_text, system_source, instructions, misplaced_json, notifies_json, reporter_wake)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)`
         )
         .run(
           id,
@@ -2716,7 +2741,9 @@ export class BusDatabase {
           input.quoteText ?? null,
           input.systemSource ?? null,
           input.instructions ?? null,
-          input.misplaced ? JSON.stringify(input.misplaced) : null
+          input.misplaced ? JSON.stringify(input.misplaced) : null,
+          input.notifies ? JSON.stringify(input.notifies) : null,
+          input.reporterWake ?? null
         );
       const seq = Number(result.lastInsertRowid);
       const threadId = inChain?.thread_id ?? seq;
@@ -2752,6 +2779,7 @@ export class BusDatabase {
         ...(input.forwarded ? { forwarded: input.forwarded } : {}),
         ...(input.instructions ? { instructions: input.instructions } : {}),
         ...(input.misplaced ? { misplaced: input.misplaced } : {}),
+        ...(input.notifies ? { notifies: input.notifies } : {}),
         ...(threadId !== seq ? { threadId } : {}),
         ...(threadKnots ? { threadKnots: JSON.parse(threadKnots) as number[] } : {}),
         expiresAt: input.expiresAt,

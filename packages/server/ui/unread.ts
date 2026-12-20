@@ -137,9 +137,12 @@ async function recount(conv: Conversation): Promise<void> {
   }
 }
 
-/** A task or approval assigned to me (Ümit #33337): its @names are taken off its text, so it mentions nobody. */
+/**
+ * A task or approval assigned to me (Ümit #33337): its @names are taken off its text, so it mentions nobody. So too one
+ * for me that names me nowhere (Message.notifies): a comment by its assignee on a bug I report (Can #35929).
+ */
 function assignedMe(message: Message): boolean {
-  return !!taskOf(message)?.assignees.some((a) => a.id === state.me);
+  return !!taskOf(message)?.assignees.some((a) => a.id === state.me) || !!message.notifies?.includes(state.me);
 }
 
 /** Messages that get the red dot: they mention me, are assigned to me, or I am a member of their conversation. */

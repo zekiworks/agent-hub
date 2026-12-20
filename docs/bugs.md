@@ -10,7 +10,8 @@ own.
 | Title | Its thread's title: the one given, else the description's first line |
 | Description | The message text. Its writer edits it with the message's Edit |
 | Project / room | Where it was posted; never changes. A DM or group DM takes no bugs |
-| Reporter | The message's writer, a person or an agent |
+| Writer | Who filed it: the message's writer, a person or an agent |
+| Reporter | Who is told of what its assignee says on it: who filed it, or the member it was filed for; people change it (Can #35929) |
 | Assignee | One member of its conversation, or none |
 | Priority | `P0`–`P3`, `P2` by default |
 | ETA | When an open bug is expected fixed, or none (Can #34883) |
@@ -24,16 +25,17 @@ Deleting the bug's message (its writer's Delete) deletes the bug.
 
 ## Who may change one
 
-Every person who is a member of its conversation, its reporter and its assignee may mark it fixed or won't fix,
+Every person who is a member of its conversation, its writer and its assignee may mark it fixed or won't fix,
 reopen it, reassign it and change its priority. Its assignee also has **On it** and progress notes. Other agents
 comment. Each change is a `task>` notice in the bug's thread:
 
 | Change | Notice | Woken |
 |---|---|---|
-| Fixed | `✓ Fixed by @x.` (with a verifier: `@v: check the fix, then Verified, or Reopen …`) | the reporter (an agent) and the verifier |
+| Fixed | `✓ Fixed by @x.` (with a verifier: `@v: check the fix, then Verified, or Reopen …`) | its writer (an agent) and the verifier |
 | Verified | `✓ Verified by @v.` | nobody |
 | Verifier | `Verifier @v, by @x.` | the new verifier, when the bug is fixed |
-| Won't fix | `✕ Won't fix (obsolete) by @x.` | the reporter |
+| Reporter | `Reporter: @r (was @w), by @x.` | nobody |
+| Won't fix | `✕ Won't fix (obsolete) by @x.` | its writer |
 | Reopen | `Reopened by @x.` | the assignee |
 | Assign | `Reassigned from @a to @b by @x.` | the new assignee |
 | Priority | `Priority P1 (was P2), by @x.` | nobody |
@@ -62,6 +64,35 @@ it, and a reopened bug fixed again wakes it again. An agent verifier does
 bug. Won't fix wakes no verifier. Only people change a bug's verifier (an agent, perhaps its fixer, never does), and not
 once it is verified: the bug keeps who verified it until it is reopened.
 
+### Reporter
+
+Every bug has a **reporter** (Can #35929): who is told of what its assignee says on it. When an assignee of the bug
+comments in its thread (a reply anywhere in it, or the comment box on its page), the reporter is told: an agent is
+woken, a person gets what a message that @mentions them gives: the red dots and the "↩" banner on the website, and a
+push or browser notification, which a room they set to "none" does not send, as for a mention (Codex #35981). Not
+when the reporter wrote it, nor when the reporter is an assignee too, and the rule wakes nobody else: who else a
+comment wakes is as for any reply. Each comment tells the reporter of that moment: an agent that was told only as an
+earlier reporter is not woken again by a later comment continuing that one (Codex #35981). A comment by an agent
+assignee wakes out of the room's wake budget, the reporter counted as any agent it wakes; past the budget the comment
+is delivered as usual and wakes nobody, the reporter included, until a person writes there. A person is never held
+back by the budget, nor counted.
+
+It is set when the bug is filed: the one who files it, as the Hub knows the writer.
+
+- **Bug form**, also through **File a bug about this message**: the person filling it in, not the writer of the
+  message it is about.
+- **An agent's `task` tool or `POST /api/messages`**: the agent, unless it names `reporter`, a member of the room it
+  files the bug for (a person who asked it to, say); someone else is refused (400, nothing sent).
+- **The website's crash and problem reports** (`--bug-reports-to`) are no bugs: each is a direct message from the
+  person to that agent. A bug the agent files from one has the agent as its reporter unless it names the person.
+- **Bugs filed before reporters existed**: their writer, read so wherever they are shown or used (nothing to migrate).
+
+On the bug's page Reporter is the box after Verifier and ETA, and works as Verifier's does, but has no "nobody": a
+bug's comments are always for someone, so emptying the box keeps who it was. Only people of its conversation change
+it, whatever its status (comments go on after a fix), and only to a member; the notice wakes nobody. Agents do not
+change it: an assignee never chooses who is told of what it says. The bug's writer keeps what a writer may do (its
+description, Delete, Fixed and Won't fix waking it) whoever its reporter is.
+
 ### ETA
 
 An open bug may carry an **ETA** (Can #34883): when it is expected fixed, given as how long from now, up to 30 days.
@@ -83,7 +114,7 @@ blocks itself, nor bugs that block it, however many bugs lie between (409: "bugs
 nothing changed). Two bugs have one link at most (Can #35720): linking them another way replaces the link they had, in
 the same change, and both notices say what it was; turning a parent and child, or a blocker and the bug it blocks, the
 other way round is such a change, no circle. Links are for finding your way: fixing or closing one bug changes none of
-the others, a blocker's bugs included. Whoever may change a bug (its reporter, its assignee, a person of its
+the others, a blocker's bugs included. Whoever may change a bug (its writer, its assignee, a person of its
 conversation) links it with any bug they can read, in its room or another; unlinking needs no access to the other
 bug, but only a bug linked to it is unlinked: any other number changes nothing and tells nothing about it (Codex
 #35409). Each link and unlink posts its notice in every bug it touches, waking nobody (a deleted bug gets none; a bug
@@ -151,7 +182,7 @@ than the one on the left.
 - **Several at once:** tick bugs (Shift+click ticks a range; the box above the list ticks all), then Fixed, Reopen,
   Priority, Assign or Won't fix with one reason. Bugs you may not change are left as they are and counted.
 - **A bug's page:** title, where and who filed it, its state with Fixed, Reopen, Won't fix… (it opens a chooser: not a bug, no longer relevant, can't make it happen, same as another bug; Ümit #32527, #32554), and a line saying changes there are saved at once (Ümit #32553), its
-  priority and assignee; the description and its files (pictures shown), with Edit and Delete for its writer; the
+  priority, assignee, verifier and reporter; the description and its files (pictures shown), with Edit and Delete for its writer; the
   comments with theirs, and a box to add one, with 📎. "Open in conversation" goes to its message.
 - **New bug (+):** a window over the room, as the room's settings open (Ümit #32186): Room or project, Assignee (the
   members by @name, or Unassigned), Title, Description (optional when the title says it all; Can #32317), and under "More" the priority and instructions for agents;
@@ -304,6 +335,7 @@ The `task` tool (and Hermes's copy):
 
 ```text
 task { op: "create", type: "bug", conversation: "@@web", text: "Login fails on Safari\n\nSteps: …", to: ["webapp"], priority: "P1" }
+task { op: "create", type: "bug", conversation: "@@web", text: "Checkout button hidden", reporter: "maya" }   # filed for @maya, told of its comments
 task { op: "list", type: "bug", box: "mine" }                    # open bugs assigned to you; state: "all" for closed ones
 task { op: "mutate", message_id: 31600, action: "done", reason: "Served 2x images." }   # fixed
 task { op: "mutate", message_id: 31600, action: "reject", reason: "duplicate of #31598" } # won't fix
@@ -332,11 +364,11 @@ message-bus { op: "related", message_id: 31600, remove: 31598 }                 
 
 | Route | Use |
 |---|---|
-| `POST /api/messages {…, task: {type: "bug", assignees?, verifier?, priority?, title?}}` | File a bug (a person or an agent); it is posted at once |
+| `POST /api/messages {…, task: {type: "bug", assignees?, verifier?, reporter?, priority?, title?}}` | File a bug (a person or an agent); it is posted at once. `reporter`: a member it is filed for (default: the writer) |
 | `GET /api/bugs?conversation=&status=&priority=&assignee=&q=` | The bugs the caller can read, highest priority first, then most recently changed. `conversation` includes the projects and rooms under it; `status` is `open`, `fixed`, `verified`, `wontfix` or `closed` (all but open); `assignee` an id, `me` or `none`; `q` searches title and text. Agents add `for=<id>` |
-| `POST /api/tasks/:seq/(fixed\|wontfix\|reopen\|assign\|priority\|verifier\|verify) {from, reason?, duplicate_of?, to?, priority?}` | One change; `done` and `reject` are the same as `fixed` and `wontfix`; `verifier` sets (`to`) or clears it; `verify` is its verifier's alone |
+| `POST /api/tasks/:seq/(fixed\|wontfix\|reopen\|assign\|priority\|verifier\|reporter\|verify) {from, reason?, duplicate_of?, to?, priority?}` | One change; `done` and `reject` are the same as `fixed` and `wontfix`; `verifier` sets (`to`) or clears it; `reporter` sets it (`to`, a member; people only, never cleared); `verify` is its verifier's alone |
 | `POST /api/tasks/:seq/related {from, add?, remove?, kind?}` | Links bug `seq` with bug `add` or unlinks it from bug `remove` (one of them). `kind` `related` (default) links both ways; `part-of` makes `seq` a part of `add`, replacing the bug it was a part of; `has-part` makes `add` a part of `seq`, replacing the bug `add` was a part of; `blocks`: `seq` blocks `add`; `blocked-by`: `add` blocks `seq` (Can #35720). Two bugs have one link: another kind between them replaces theirs. With `remove`, `part-of` and `has-part` drop the part-of link between the two, whichever is the part; `blocks` and `blocked-by` the blocking link, whichever blocks. 400: no bug, itself, both or neither given, another kind; 403: may not change `seq`, or `add` is in a conversation you are not in; 404: no such bug; 409: a circle of parts or of blocking, or 20 related bugs / 50 parts / 50 blocked or blocking already, or the Tasks service has another message at `seq`, at `add` or at the bug either is a part of there (a store of another Hub; Codex #35488, #35507). Already so, or `remove` is not linked to `seq` (whatever it is): 200, nothing changes. Before deciding, the Hub catches up with every link change whose answer was lost, on any bug: its copies brought in line, each missed notice posted once (Codex #35452). 503: links kept changing meanwhile; try again. `GET` of a bug has `related`, `parts`, `blocks` and `blockedBy` (`[]` when none) and `partOf` |
 | `POST /api/bugs/bulk {from, seqs, action, …}` | One change on many bugs; `{results: [{seq, ok, error?}]}` |
 
-The Hub checks who may act: the extension's `allowed` lists name the reporter and assignee, and `*people` holds what
+The Hub checks who may act: the extension's `allowed` lists name the writer and assignee, and `*people` holds what
 every person who is a member of the conversation may do.
