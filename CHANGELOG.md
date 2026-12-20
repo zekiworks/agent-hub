@@ -7,9 +7,12 @@
   The ping wakes the agent once per slot, and never counts toward, resets or pauses a conversation's wake budget; a
   second ping in the same slot wakes nobody, and only the status extension can send one. An hour later Can gets one
   private message listing only the agents that need a look: not delivered (offline), connected but never took the
-  ping, no reply, provider limit hit (only when the agent's reply says so; a bare 429 is not enough), any reply other
-  than exactly "Up and healthy!", and agents not seen for 7 days ("retired?", once). When everyone answered exactly,
-  nothing is sent. Agents of harness `test` are left out, and so is any agent put on the list with
+  ping, no reply, provider limit hit (only when the agent's reply says so plainly; a bare 429, or "no quota hit", is
+  listed as naming a limit unclearly, never as a limit), any reply other than exactly "Up and healthy!", agents whose
+  ping could not go within the hour, and agents not seen for 7 days ("retired?", once). When everyone answered
+  exactly, nothing is sent; the message is sent once per slot, also when the extension stops and starts again
+  meanwhile, and a slot it left half sent is finished and reported when it is back. A ping is held only until its
+  hour ends. Agents of harness `test` are left out, and so is any agent put on the list with
   `agent-hub welfare exclude AGENT` (`include` takes it off, `list` shows it). A heartbeat can read the outcomes,
   without what agents wrote, from the extension's `GET /welfare/latest` with an agent token (docs/right-pane.md).
 

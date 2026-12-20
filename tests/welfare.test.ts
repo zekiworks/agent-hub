@@ -37,7 +37,8 @@ interface World {
   dataDir: string;
   /** The status extension as it runs now; `restart` replaces it. */
   welfare: Welfare;
-  restart(): Welfare;
+  /** Starts the extension again on its database, talking to the Hub at `busUrl` (default: the Hub itself). */
+  restart(busUrl?: string): Welfare;
   /** Each message the extension's socket got: whether it answered a ping (else it is a Home update, server.ts). */
   answers: Map<number, boolean>;
 }
@@ -74,10 +75,10 @@ async function world(): Promise<World> {
     dataDir,
     welfare: undefined as never,
     answers: new Map(),
-    restart() {
+    restart(busUrl = bus.url) {
       db?.close();
       db = new Database(path.join(dataDir, "status", "status.sqlite"), { create: true, strict: true });
-      on.welfare = new Welfare({ db, dataDir, busUrl: bus.url, token: TEST_TOKEN, id: "status", reportTo: "can", log: () => {} });
+      on.welfare = new Welfare({ db, dataDir, busUrl, token: TEST_TOKEN, id: "status", reportTo: "can", log: () => {} });
       return on.welfare;
     },
   };
@@ -98,6 +99,35 @@ async function world(): Promise<World> {
   cleanups.push(() => status.close());
   await joined.promise;
   return on;
+}
+
+/**
+ * The Hub behind a stand-in for the network, for what a real one does now and then: each POST /api/messages the
+ * extension sends is shown to `what`, which may say the Hub was unreachable (it never got it), that the Hub's answer
+ * was lost (it wrote it; the extension is told it failed), or that the answer took 40 minutes (the clock moves on).
+ */
+function network(on: World, what: (body: Record<string, any>) => "unreachable" | "answer lost" | "slow" | undefined): string {
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      const body = req.method === "POST" ? await req.text() : undefined;
+      const happens = body !== undefined && url.pathname === "/api/messages" ? what(JSON.parse(body)) : undefined;
+      if (happens === "unreachable") return new Response("unreachable", { status: 503 });
+      const res = await fetch(`${on.bus.url}${url.pathname}${url.search}`, {
+        method: req.method,
+        headers: { "Content-Type": "application/json", "X-Agent-Token": req.headers.get("x-agent-token") ?? "" },
+        ...(body === undefined ? {} : { body }),
+      });
+      const text = await res.text();
+      if (happens === "slow") at(Date.now() + 40 * MIN);
+      if (happens === "answer lost") return new Response("connection reset", { status: 502 });
+      return new Response(text, { status: res.status, headers: { "Content-Type": "application/json" } });
+    },
+  });
+  cleanups.push(() => server.stop(true));
+  return `http://127.0.0.1:${server.port}`;
 }
 
 /** An agent of `harness` (default omp: test agents get no pings); `acks: false` never takes a delivery (a stuck harness). */
@@ -218,18 +248,37 @@ test("only the exact answer is OK, and only a limit named as hit is quota eviden
   expect(exactReply('  "Up and healthy!"\n')).toBe(true);
   expect(exactReply("up and healthy!")).toBe(false);
   expect(exactReply("Up and healthy! Working on the bench.")).toBe(false);
-  expect(quotaEvidence("HTTP 429 Too Many Requests", SLOT)).toBeUndefined();
-  expect(quotaEvidence("Up and healthy! Adding a rate limit to the API today.", SLOT)).toBeUndefined();
+  expect(quotaEvidence("Up and healthy!", SLOT)).toBeUndefined();
+  expect(quotaEvidence("HTTP 429 Too Many Requests", SLOT)).toEqual({ kind: "uncertain", line: "HTTP 429 Too Many Requests" });
+  expect(quotaEvidence("Up and healthy! Adding a rate limit to the API today.", SLOT)?.kind).toBe("uncertain");
   expect(quotaEvidence("Working.\nError: You've hit your usage limit for claude-opus-4-5. Resets in 2 hours.", SLOT)).toEqual({
+    kind: "hit",
     line: "Error: You've hit your usage limit for claude-opus-4-5. Resets in 2 hours.",
     model: "claude-opus-4-5",
     resetAt: SLOT + 2 * HOUR,
   });
   expect(quotaEvidence("429 RESOURCE_EXHAUSTED: quota exceeded for gemini-2.5-pro, try again at 2027-01-05T03:00:00Z", SLOT)).toEqual({
+    kind: "hit",
     line: "429 RESOURCE_EXHAUSTED: quota exceeded for gemini-2.5-pro, try again at 2027-01-05T03:00:00Z",
     model: "gemini-2.5-pro",
     resetAt: Date.UTC(2027, 0, 5, 3, 0),
   });
+});
+
+test("a limit named with a negation or in passing is uncertain, never a provider limit (#36101)", () => {
+  for (const line of [
+    "no quota hit",
+    "Up and healthy, no quota hit.",
+    "I haven't hit my usage limit",
+    "Not rate limited.",
+    "Rate limit exceeded? No.",
+    "The usage limit was never reached",
+    "quota is fine",
+  ]) {
+    expect(quotaEvidence(line, SLOT)).toEqual({ kind: "uncertain", line });
+  }
+  // A plain hit on another line still counts.
+  expect(quotaEvidence("no quota hit before\nError: You've hit your usage limit.", SLOT)?.kind).toBe("hit");
 });
 
 test("each agent's ping wakes it once per slot: not again after the extension restarts, nor by a second ping, and the restart keeps the hour", async () => {
@@ -251,7 +300,7 @@ test("each agent's ping wakes it once per slot: not again after the extension re
 
   // A second ping of the slot (as after a crash between the Hub's answer and the extension's note) is stored, wakes
   // nobody, and names the ping that holds the wake.
-  const again = await send(on, { from: "status", to: `@${alpha.id}`, text: "Welfare ping, reply with \"Up and healthy!\"", welfare: SLOT, holdHours: 1 });
+  const again = await send(on, { from: "status", to: `@${alpha.id}`, text: "Welfare ping, reply with \"Up and healthy!\"", welfare: { slot: SLOT, deadline: SLOT + 61 * MIN }, holdHours: 1 });
   expect(again.status).toBe(200);
   const second = (await again.json()) as PostMessageResponse;
   expect(second.message.wake).toEqual([]);
@@ -315,15 +364,15 @@ test("only the status extension can mark a message as a welfare ping", async () 
   const alpha = await agent(on, "alpha");
   const beta = await agent(on, "beta");
   const before = stored(on);
-  const byAgent = await send(on, { from: alpha.id, to: `@${beta.id}`, text: "Welfare ping", welfare: SLOT, wake: [beta.id] });
+  const byAgent = await send(on, { from: alpha.id, to: `@${beta.id}`, text: "Welfare ping", welfare: { slot: SLOT, deadline: SLOT + HOUR }, wake: [beta.id] });
   expect(byAgent.status).toBe(403);
   expect(await byAgent.text()).toContain("Only the status extension marks welfare pings. Nothing was sent.");
-  const byPerson = await send(on, { from: "carol", to: `@${alpha.id}`, text: "Welfare ping", welfare: SLOT });
+  const byPerson = await send(on, { from: "carol", to: `@${alpha.id}`, text: "Welfare ping", welfare: { slot: SLOT, deadline: SLOT + HOUR } });
   expect(byPerson.status).toBe(403);
   // Refused before anything was made: no DM, no message.
   expect(stored(on)).toEqual(before);
 
-  const byStatus = await send(on, { from: "status", to: `@${alpha.id}`, text: "Welfare ping, reply with \"Up and healthy!\"", welfare: SLOT });
+  const byStatus = await send(on, { from: "status", to: `@${alpha.id}`, text: "Welfare ping, reply with \"Up and healthy!\"", welfare: { slot: SLOT, deadline: SLOT + HOUR } });
   expect(byStatus.status).toBe(200);
   expect((await pinged(alpha)).wake).toBe(true);
 });
@@ -354,13 +403,13 @@ test("an hour after the ping each agent's outcome is told apart, Can gets the ex
   const sent = await reports(on);
   expect(sent.map((m) => m.text)).toEqual([
     [
-      "status> Welfare check of 5 Jan, 02:00 (Istanbul time), 7 agents pinged:",
+      "status> Welfare check of 5 Jan, 02:00 (Istanbul time), 7 agents checked:",
       `- @${away.id}: not delivered: offline the whole hour (last seen 5 Jan, 01:50)`,
       `- @${busy.id}: no reply within the hour (its harness took the ping at 5 Jan, 02:01)`,
       `- @${chatty.id}: replied otherwise: “Up, but my tests fail”`,
       `- @${limited.id}: provider limit: “Error: You've hit your usage limit for claude-opus-4-5. Resets in 2 hours.”`,
       `- @${stuck.id}: connected, but its harness never took the ping (no delivery receipt)`,
-      `- @${throttled.id}: replied otherwise: “HTTP 429 Too Many Requests”`,
+      `- @${throttled.id}: replied otherwise, naming a limit unclearly (not counted as a provider limit): “HTTP 429 Too Many Requests”`,
     ].join("\n"),
   ]);
   expect(sent[0]?.wake).toEqual([]);
@@ -418,7 +467,7 @@ test("system, test and excluded agents get no ping, one not seen for 7 days is t
   await on.welfare.tick();
   expect((await reports(on)).map((m) => m.text)).toEqual([
     [
-      "status> Welfare check of 5 Jan, 02:00 (Istanbul time), 1 agents pinged:",
+      "status> Welfare check of 5 Jan, 02:00 (Istanbul time), 1 agents checked:",
       `- @${old.id}: retired? not seen since 28 Dec, 02:00, so not pinged (agent-hub welfare exclude ${old.id} stops this line)`,
     ].join("\n"),
   ]);
@@ -457,4 +506,83 @@ test("a message in the ping's DM within the hour answers it, quoted or not, and 
 
   // After the hour, an unquoted message is the agent's own again (a Home update).
   expect(on.answers.get(await reply(on, alpha, ping.message.conversationId, "Up and healthy!"))).toBe(false);
+});
+
+test("a slot a stop left half sent is ended when the extension is back: the agent not pinged is unknown, the rest sorted, and Can told (#36101)", async () => {
+  const on = await world();
+  const ann = await agent(on, "ann");
+  const bob = await agent(on, "bob");
+  // The Hub takes ann's ping; bob's never reaches it, and the extension stops there.
+  const stopping = on.restart(network(on, (body) => (body.to === `@${bob.id}` ? "unreachable" : undefined)));
+  at(SLOT + MIN);
+  await stopping.tick();
+  await pinged(ann);
+  expect(stopping.summary()?.state).toBe("pinging");
+
+  // Started again eight hours later.
+  at(SLOT + 8 * HOUR + MIN);
+  const back = on.restart();
+  await back.tick();
+  expect(back.summary(SLOT)).toMatchObject({
+    state: "done",
+    agents: [
+      { id: ann.id, outcome: "no-reply" },
+      { id: bob.id, outcome: "unknown", deliveredAt: null },
+    ],
+  });
+  expect((await reports(on)).map((m) => m.text)).toEqual([
+    [
+      "status> Welfare check of 5 Jan, 02:00 (Istanbul time), 2 agents checked:",
+      `- @${ann.id}: no reply within the hour (its harness took the ping at 5 Jan, 02:01)`,
+      `- @${bob.id}: unknown: not pinged: its ping could not be sent within the hour`,
+    ].join("\n"),
+  ]);
+  // The slot it is back in goes on as usual.
+  expect((await pinged(ann, 2)).wake).toBe(true);
+});
+
+test("pings sent slowly are held only for what is left of the hour, and none goes once it is over (#36101)", async () => {
+  const on = await world();
+  const ann = await agent(on, "ann");
+  const bob = await agent(on, "bob");
+  const cid = await agent(on, "cid");
+  // Each ping takes the Hub 40 minutes to answer: ann's goes at 02:01, bob's at 02:41, and at 03:21 the hour is over.
+  const slow = on.restart(network(on, (body) => (body.welfare ? "slow" : undefined)));
+  at(SLOT + MIN);
+  await slow.tick();
+  expect((await pinged(ann)).message.expiresAt).toBe(SLOT + 61 * MIN);
+  expect((await pinged(bob)).message.expiresAt).toBe(SLOT + 61 * MIN);
+  expect(slow.summary(SLOT)?.agents.find((a) => a.id === cid.id)).toEqual({ id: cid.id, outcome: "unknown", deliveredAt: null, repliedAt: null, replyKind: null });
+  expect(pings(cid)).toEqual([]);
+});
+
+test("the Hub refuses a welfare ping after its hour and never holds one past it (#36101)", async () => {
+  const on = await world();
+  const alpha = await agent(on, "alpha");
+  const late = await send(on, { from: "status", to: `@${alpha.id}`, text: "Welfare ping", welfare: { slot: SLOT - 8 * HOUR, deadline: Date.now() - 1 } });
+  expect(late.status).toBe(409);
+  expect(await late.text()).toContain("This welfare ping's hour is over. Nothing was sent.");
+  const long = await send(on, { from: "status", to: `@${alpha.id}`, text: "Welfare ping", welfare: { slot: SLOT, deadline: Date.now() + 10 * MIN }, holdHours: 24 });
+  expect(long.status).toBe(200);
+  expect(((await long.json()) as PostMessageResponse).message.expiresAt).toBe(Date.now() + 10 * MIN);
+});
+
+test("Can's report of a slot goes once, also when the Hub's answer to it was lost before the extension noted it (#36101)", async () => {
+  const on = await world();
+  const alpha = await agent(on, "alpha");
+  const lossy = on.restart(network(on, (body) => (body.welfare?.report ? "answer lost" : undefined)));
+  at(SLOT + MIN);
+  await lossy.tick();
+  await pinged(alpha);
+  // The hour is over: the Hub writes the report, and the extension hears it failed.
+  at(SLOT + 62 * MIN);
+  await lossy.tick();
+  expect(lossy.summary()?.state).toBe("waiting");
+  expect(await reports(on)).toHaveLength(1);
+
+  // Started again, it sends the same report, and the Hub answers with the one it wrote.
+  const back = on.restart();
+  await back.tick();
+  expect(back.summary()?.state).toBe("done");
+  expect(await reports(on)).toHaveLength(1);
 });

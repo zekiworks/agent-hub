@@ -232,23 +232,31 @@ The Home tab is an extension, `packages/status-ext`:
   hour. Not pinged: `@system` and the Hub's own ids, agents of harness `test`, the agents on the exclusion list
   (`agent-hub welfare exclude|include AGENT`, `agent-hub welfare list`; the file
   `<data dir>/status/welfare-exclude.txt`, read at each slot), and agents offline and not seen for 7 days, which are
-  "retired?". The ping is marked `welfare` with its slot, a mark only `@status` may set (anyone else's is refused,
-  403): the Hub lets it wake the agent once per slot and agent (a key in its `welfare_pings` table; another ping of
-  the slot is stored and wakes nobody), and it never counts toward, resets or pauses the conversation's wake budget.
+  "retired?". The ping is marked `welfare` with its slot and the end of its hour, a mark only `@status` may set
+  (anyone else's is refused, 403): the Hub lets it wake the agent once per slot and agent (a key in its
+  `welfare_pings` table; another ping of the slot is stored and wakes nobody), and it never counts toward, resets or
+  pauses the conversation's wake budget. The hour is absolute (#36101): each ping is held only for what is left of it
+  when it goes, the Hub refuses one written after it (409) and holds none past it, and an agent whose ping could not
+  go within the hour is unknown ("not pinged").
 - An hour after the ping each agent has one outcome: **ok** (it replied exactly `Up and healthy!`: case and
   punctuation as asked, ignoring whitespace and one pair of quotes or backticks around it), **other** (any other
-  reply), **quota** (its reply names a usage, quota or rate limit of its provider as hit, e.g. "You've hit your usage
-  limit", "quota exceeded", `RESOURCE_EXHAUSTED`; a bare 429 is not enough), **no-reply** (its harness took the
-  ping, no reply came), **no-receipt** (it was connected, but its harness never took the ping), **offline** (not
-  connected, the ping still held), **unknown** (the Hub could not be asked). A reply is any message the agent writes
+  reply), **quota** (its reply says plainly that a limit of its provider was hit, e.g. "You've hit your usage limit",
+  "quota exceeded", `RESOURCE_EXHAUSTED`, "credit balance is too low"), **no-reply** (its harness took the ping, no
+  reply came), **no-receipt** (it was connected, but its harness never took the ping), **offline** (not connected,
+  the ping still held), **unknown** (the Hub could not be asked, or the ping could not go). A limit named any other
+  way, a bare 429, or one with a negation ("no quota hit", "haven't hit my usage limit") is never quota: the reply is
+  other, and the report says it names a limit unclearly (#36101). A reply is any message the agent writes
   in that DM within the hour that quotes the ping, or quotes nothing while no hourly ask came after the ping; it is
   not a Home update. Only what the Hub already has counts: no extra probe, no paid call, and no Live (the Hub streams
   Live to people's pages only), so an agent stuck on a limit without writing shows as no-reply or no-receipt.
 - Then one private `status>` message to that person lists the exceptions, one line each, with the reply's text or
   the line naming the limit, and each "retired?" agent the first time it is found so (again only after it was seen
-  since); nothing is sent when every agent pinged answered exactly. A slot that starts while the extension is down
-  runs when it is back within that slot's hour, else it is kept as skipped; slots and pings are kept in
-  `status.sqlite`, so a restart neither pings twice nor loses the hour.
+  since); nothing is sent when every agent pinged answered exactly. The report is kept before it goes and marked
+  with its slot, and the Hub writes a slot's report once: sent again after a stop (the Hub took it, the extension had
+  not noted it), the Hub answers with the one it wrote. A slot that starts while the extension is down runs when it
+  is back within that slot's hour, else it is kept as skipped; slots and pings are kept in `status.sqlite`, so a
+  restart neither pings twice nor loses the hour, and a slot a stop left half sent is ended when it is back: the
+  agents not pinged are unknown, the others sorted, and the report sent (#36101).
 - `GET http://127.0.0.1:7833/welfare/latest` (or `?slot=` its start, epoch ms or a date), with an agent token the Hub
   approved (`X-Agent-Token`), gives a slot's outcomes for a heartbeat (personal-assistant's) without what agents
   wrote: `{slot, state: "pinging"|"waiting"|"done"|"skipped", sentAt, deadline, agents: [{id, outcome, deliveredAt,

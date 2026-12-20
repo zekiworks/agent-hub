@@ -3,6 +3,7 @@
 import {
   ALL_CONVERSATION_ID,
   conversationLabel,
+  isJsonObject,
   mentionedIds,
   MOVED_SYSTEM_SOURCE,
   THREAD_SYSTEM_SOURCE,
@@ -416,18 +417,29 @@ async function writeMessage(
     }
     holdMs = body.holdHours * 3600_000;
   }
-  // The welfare ping's slot, and its one agent (`to: "@AGENT"`): its wake is decided in the insert's transaction.
-  let welfare: { slot: number; agent: string } | undefined;
+  // The welfare mark (Can #35868): a ping `{slot, deadline}` to one agent (`to: "@AGENT"`), its wake decided in the
+  // insert's transaction, or the slot's report `{slot, report: true}` to one person (`to: "@PERSON"`).
+  let welfare: { slot: number; to: string; report: boolean } | undefined;
   if (marksWelfare) {
-    if (typeof body.welfare !== "number" || !Number.isSafeInteger(body.welfare) || body.welfare <= 0) {
-      throw new HttpError(400, "welfare must be its slot's start (epoch milliseconds). Nothing was sent.");
+    const mark = isJsonObject(body.welfare) ? body.welfare : {};
+    const report = mark.report === true;
+    const slot = mark.slot;
+    const deadline = mark.deadline;
+    const moment = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+    if (!moment(slot) || (report ? deadline !== undefined : !moment(deadline))) {
+      throw new HttpError(400, "welfare must be {slot, deadline} (epoch milliseconds), or {slot, report: true}. Nothing was sent.");
     }
     const plain = conversation.kind === "dm" && replyToSeq === undefined && body.task === undefined && body.proposal === undefined;
-    const agent = plain ? conversation.members.find((id) => id !== SYSTEM_AGENT_ID) : undefined;
-    if (agent === undefined || hub.knownParticipant(agent)?.kind !== "agent") {
-      throw new HttpError(400, 'A welfare ping goes to one agent, to: "@AGENT". Nothing was sent.');
+    const to = plain ? conversation.members.find((id) => id !== SYSTEM_AGENT_ID) : undefined;
+    if (to === undefined || (report ? !hub.isHuman(to) : hub.knownParticipant(to)?.kind !== "agent")) {
+      throw new HttpError(400, report ? 'A welfare report goes to one person, to: "@PERSON". Nothing was sent.' : 'A welfare ping goes to one agent, to: "@AGENT". Nothing was sent.');
     }
-    welfare = { slot: body.welfare, agent };
+    if (!report) {
+      // Its hour is absolute (#36101): a ping written after it is refused, and none is held past it.
+      if (moment(deadline) && deadline <= now) throw new HttpError(409, "This welfare ping's hour is over. Nothing was sent.");
+      if (moment(deadline)) holdMs = Math.min(holdMs, deadline - now);
+    }
+    welfare = { slot, to, report };
   }
 
   // Extension proposals are consumed only while their message is written. Agents' legacy task fields run the same
@@ -495,6 +507,14 @@ async function writeMessage(
   // An approval tied to a commit that a newer commit superseded while it was prepared is not posted (Codex #33431);
   // nothing is awaited from here to the insert, so no receipt lands in between.
   if (extension) ctx.extensions?.assertFresh(extension.ext);
+  // The slot's report is written once (#36101): sent again (the extension stopped before it noted the Hub's answer),
+  // the one written is the answer, and nothing new is posted. Nothing is awaited from here to the insert.
+  const reported = welfare?.report ? db.welfareReport(welfare.slot) : undefined;
+  const reportedMessage = reported === undefined ? null : db.getMessage(reported);
+  const reportedIn = reportedMessage ? db.getConversation(reportedMessage.conversationId) : null;
+  if (reportedMessage && reportedIn) {
+    return { message: reportedMessage, conversation: reportedIn, welfare: { seq: reportedMessage.seq }, warnings: [`not sent again: this slot's welfare report is #${reportedMessage.seq}`] };
+  }
   // An agent's wakes come out of the conversation's wake budget (i11; Ümit #34925). An approval's too: what it asks of
   // people is never held back (a person is on no wake list), but the agents it also wakes are counted (Codex #35131).
   // A person's message there starts the budget again; in the insert's transaction, both (wake-budget.ts).
@@ -502,11 +522,11 @@ async function writeMessage(
     let spent: Spent = { wake };
     /** The slot's welfare ping written before this one: it holds the agent's wake. */
     let earlier: number | undefined;
-    if (welfare) {
+    if (welfare && !welfare.report) {
       // Outside the wake budget (Can #35868): never counted, and it never resets or pauses it. One wake per slot and
       // agent, by welfare_pings' key; another ping of the slot is stored and wakes nobody.
-      earlier = db.welfarePing(welfare.slot, welfare.agent);
-      spent = { wake: earlier === undefined && recipients.includes(welfare.agent) ? [welfare.agent] : [] };
+      earlier = db.welfarePing(welfare.slot, welfare.to);
+      spent = { wake: earlier === undefined && recipients.includes(welfare.to) ? [welfare.to] : [] };
     } else if (writer.kind === "human") {
       db.resetWakes(conversation.id);
       if (forkedFrom) db.resetWakes(forkedFrom);
@@ -534,7 +554,8 @@ async function writeMessage(
       ...(reporterWake ? { reporterWake } : {}),
       ...(notifies ? { notifies } : {}),
     });
-    if (welfare && earlier === undefined) db.addWelfarePing(welfare.slot, welfare.agent, message.seq, now);
+    if (welfare?.report) db.addWelfareReport(welfare.slot, message.seq, now);
+    else if (welfare && earlier === undefined) db.addWelfarePing(welfare.slot, welfare.to, message.seq, now);
     return { message, spent, earlier };
   })();
   const { spent, earlier } = written;
@@ -563,7 +584,7 @@ async function writeMessage(
     writer.kind === "agent"
       ? [
           ...(spent.refused ? [`woke nobody: ${spent.refused}`] : []),
-          ...(welfare && earlier !== undefined ? [`woke nobody: @${welfare.agent} had its welfare ping of this slot already (#${earlier})`] : []),
+          ...(welfare && earlier !== undefined ? [`woke nobody: @${welfare.to} had its welfare ping of this slot already (#${earlier})`] : []),
           ...unreadableRefs(ctx, text, updated),
           ...bareNames(ctx.humans, text),
           ...unwokenMentions(mentionedParticipants(ctx, text), recipients, wake),

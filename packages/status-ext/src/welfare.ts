@@ -112,22 +112,41 @@ export function exactReply(text: string): boolean {
   return (quoted ? (quoted[2] ?? "").trim() : trimmed) === "Up and healthy!";
 }
 
-/** A limit named, with what makes it one being hit: a bare 429, or "rate limit" in passing, is no evidence. */
-const LIMIT = /usage limit|quota|rate[ _-]?limit|resource[ _-]?exhausted|credit balance/i;
-const HIT = /exceed|exhausted|reached|\bhit\b|too low|try again|\bresets?\b|insufficient|\bout of\b/i;
+/**
+ * Explicit evidence of a provider limit being hit (#35880, #36101): the error texts providers write ("You've hit your
+ * usage limit", "quota exceeded", RESOURCE_EXHAUSTED, "credit balance is too low"), not a limit named in passing.
+ */
+const LIMIT_HIT = [
+  /\b(?:you|i)(?:'ve| have)?\s+(?:hit|reached|exceeded|exhausted)\s+(?:your|my|the)\s+(?:\w+\s+){0,2}?(?:usage|rate|quota|token|request)\s+limits?\b/i,
+  /\b(?:usage|rate|quota|token|request)\s+limits?\s+(?:has been\s+|was\s+)?(?:reached|exceeded|hit)\b/i,
+  /\bquota\s+(?:has been\s+|was\s+)?(?:exceeded|exhausted)\b/i,
+  /\bexceeded\s+(?:your|the)\s+(?:current\s+)?quota\b/i,
+  /\b(?:insufficient_quota|resource_exhausted|rate_limit_exceeded|usage_limit_reached)\b/i,
+  /\bcredit balance is too low\b/i,
+];
+/** A limit named otherwise, or a bare 429: maybe one, maybe not. */
+const LIMIT_NAMED = /usage limit|quota|rate[ _-]?limit|resource[ _-]?exhausted|credit balance|\b429\b|too many requests/i;
+/** "no quota hit", "haven't hit my usage limit", "Rate limit exceeded? No.": a limit named with a negation is not one. */
+const NEGATION = /\b(?:no|not|never|none|nothing|without)\b|n't\b/i;
 const MODEL = /\b(?:claude|gpt|gemini|qwen|kimi|grok|glm|deepseek|mistral|llama|codex)[\w.:/-]*/i;
 const RESET_AT = /(?:resets?|try again|available again)\s+(?:at|on|after)?\s*(\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:?\d{2}))/i;
 const RESET_IN = /(?:resets?|try again)\s+in\s+(\d+(?:\.\d+)?)\s*(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b/i;
 
 /**
- * Explicit evidence of a provider limit in what the agent wrote at `at` (#35880: tied to its current model and attempt,
- * so only its own reply to this ping counts): the first line naming a usage, quota or rate limit as hit, with the model
- * and the reset time when the line names them.
+ * Provider-limit evidence in what the agent wrote at `at` (#35880: tied to its current model and attempt, so only its
+ * own reply to this ping counts). `hit`: a line that says, plainly and without a negation, that a limit was hit, with
+ * the model and the reset time when it names them. `uncertain`: no such line, but one names a limit or a 429; it is
+ * reported as unclear, never as a limit (#36101).
  */
-export function quotaEvidence(text: string, at: number): { line: string; model?: string; resetAt?: number } | undefined {
+export function quotaEvidence(text: string, at: number): { kind: "hit" | "uncertain"; line: string; model?: string; resetAt?: number } | undefined {
+  let uncertain: string | undefined;
   for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (!LIMIT.test(line) || !HIT.test(line)) continue;
+    const line = raw.trim().slice(0, 300);
+    const hit = LIMIT_HIT.some((pattern) => pattern.test(line));
+    if (!hit || NEGATION.test(line)) {
+      if ((hit || LIMIT_NAMED.test(line)) && uncertain === undefined) uncertain = line;
+      continue;
+    }
     const model = MODEL.exec(line)?.[0].replace(/[.:/-]+$/, "");
     const resetAt = RESET_AT.exec(line);
     const resetIn = RESET_IN.exec(line);
@@ -137,9 +156,9 @@ export function quotaEvidence(text: string, at: number): { line: string; model?:
       : resetIn?.[1] && unit
         ? at + Number(resetIn[1]) * (unit === "h" ? HOUR : unit === "m" ? 60_000 : 1000)
         : undefined;
-    return { line: line.slice(0, 300), ...(model ? { model } : {}), ...(reset !== undefined && Number.isFinite(reset) ? { resetAt: reset } : {}) };
+    return { kind: "hit", line, ...(model ? { model } : {}), ...(reset !== undefined && Number.isFinite(reset) ? { resetAt: reset } : {}) };
   }
-  return undefined;
+  return uncertain === undefined ? undefined : { kind: "uncertain", line: uncertain };
 }
 
 /** The exclusion list's file: one agent id per line; # starts a comment. */
@@ -193,6 +212,8 @@ interface SlotRow {
   sent_at: number | null;
   deadline: number | null;
   report_seq: number | null;
+  /** The report as it was about to be sent ("" for none), kept before sending so a restart sends the same (#36101). */
+  report: string | null;
 }
 
 interface AgentRow {
@@ -224,8 +245,9 @@ export class Welfare {
   constructor(private readonly options: WelfareOptions) {
     this.db = options.db;
     this.db.exec(`
-      -- A slot: sending (its pings go out), sent (the hour runs), done (sorted, Can told when needed), skipped (missed).
-      CREATE TABLE IF NOT EXISTS welfare_slots (slot INTEGER PRIMARY KEY, state TEXT NOT NULL, sent_at INTEGER, deadline INTEGER, report_seq INTEGER);
+      -- A slot: sending (its pings go out), sent (the hour runs), done (sorted, Can told when needed), skipped (missed);
+      -- report: what Can is sent, kept before it goes ("" for nothing).
+      CREATE TABLE IF NOT EXISTS welfare_slots (slot INTEGER PRIMARY KEY, state TEXT NOT NULL, sent_at INTEGER, deadline INTEGER, report TEXT, report_seq INTEGER);
       -- Each agent of a slot, chosen when it starts: its ping (seq, null until the Hub took it) and what became of it.
       CREATE TABLE IF NOT EXISTS welfare_agents (slot INTEGER NOT NULL, agent TEXT NOT NULL, online INTEGER NOT NULL, last_seen_at INTEGER NOT NULL,
         conversation TEXT, seq INTEGER, outcome TEXT, delivered_at INTEGER, replied_at INTEGER, reply_kind TEXT, reply TEXT, evidence TEXT,
@@ -250,16 +272,19 @@ export class Welfare {
   }
 
   /** Starts the slot that is due and sorts the ones whose hour is over; one at a time (the timer may fire meanwhile). */
-  tick(now = Date.now()): Promise<void> {
-    this.running ??= this.round(now).finally(() => (this.running = undefined));
+  tick(): Promise<void> {
+    this.running ??= this.round().finally(() => (this.running = undefined));
     return this.running;
   }
 
-  private async round(now: number): Promise<void> {
+  private async round(): Promise<void> {
     try {
-      await this.start(now);
+      await this.start();
+      // Every slot still sending: the current one, and any a stop left half sent (#36101), which ends below its hour:
+      // the pings it did not send are unknown, and it is sorted and reported as any other.
+      for (const slot of this.db.query<SlotRow, []>("SELECT * FROM welfare_slots WHERE state = 'sending' ORDER BY slot").all()) await this.send(slot);
       if (this.options.ready?.() ?? true) {
-        const due = this.db.query<SlotRow, [number]>("SELECT * FROM welfare_slots WHERE state = 'sent' AND deadline <= ?1 ORDER BY slot").all(now);
+        const due = this.db.query<SlotRow, [number]>("SELECT * FROM welfare_slots WHERE state = 'sent' AND deadline <= ?1 ORDER BY slot").all(Date.now());
         for (const slot of due) await this.finish(slot);
       }
     } catch (error) {
@@ -268,7 +293,8 @@ export class Welfare {
   }
 
   /** The current slot, unless it is known: run while in its first hour, else skipped; and slots missed before it. */
-  private async start(now: number): Promise<void> {
+  private async start(): Promise<void> {
+    const now = Date.now();
     const slot = slotOf(now);
     const newest = this.db.query<{ slot: number | null }, []>("SELECT MAX(slot) AS slot FROM welfare_slots").get()?.slot ?? null;
     // Missed while the extension was down (none before its first slot): kept as skipped, a week back at most.
@@ -286,7 +312,6 @@ export class Welfare {
       }
       await this.choose(slot, now);
     }
-    if ((row?.state ?? "sending") === "sending") await this.send(slot, now);
   }
 
   /** The slot's agents, fixed now: every agent the Hub knows but its own ids, test agents and excluded ones. */
@@ -306,35 +331,37 @@ export class Welfare {
 
   /**
    * The slot's pings not yet taken by the Hub. Again after a restart: the Hub's key keeps it to one wake, and its answer
-   * names the ping that holds it. Not sent by the end of the hour: unknown.
+   * names the ping that holds it. Each is held for what is left of the hour when it goes, as the ones before it took
+   * time (#36101); once the hour is over none goes, and those not sent are unknown.
    */
-  private async send(slot: number, now: number): Promise<void> {
-    const row = this.db.query<SlotRow, [number]>("SELECT * FROM welfare_slots WHERE slot = ?1").get(slot);
-    if (!row?.deadline) return;
-    const due = this.db.query<AgentRow, [number]>("SELECT * FROM welfare_agents WHERE slot = ?1 AND seq IS NULL AND outcome IS NULL ORDER BY agent").all(slot);
-    let failed = 0;
+  private async send(slot: SlotRow): Promise<void> {
+    const deadline = slot.deadline ?? 0;
+    const due = this.db.query<AgentRow, [number]>("SELECT * FROM welfare_agents WHERE slot = ?1 AND seq IS NULL AND outcome IS NULL ORDER BY agent").all(slot.slot);
     for (const agent of due) {
-      if (now >= row.deadline) {
-        this.db.query("UPDATE welfare_agents SET outcome = 'unknown', note = ?3 WHERE slot = ?1 AND agent = ?2").run(slot, agent.agent, "the ping could not be sent within the hour");
-        continue;
-      }
+      const left = deadline - Date.now();
+      if (left <= 0) break;
       try {
         const res = await this.bus<PostMessageResponse>("/api/messages", {
           method: "POST",
-          // Held until the hour is over: a ping that reaches an agent later would wake it for nothing.
-          body: JSON.stringify({ from: this.options.id, to: `@${agent.agent}`, text: WELFARE_TEXT, welfare: slot, holdHours: (row.deadline - now) / HOUR }),
+          // Held until the hour is over, which the Hub keeps too: a ping that reaches an agent later would wake it for nothing.
+          body: JSON.stringify({ from: this.options.id, to: `@${agent.agent}`, text: WELFARE_TEXT, welfare: { slot: slot.slot, deadline }, holdHours: left / HOUR }),
         });
         this.db
           .query("UPDATE welfare_agents SET seq = ?3, conversation = ?4 WHERE slot = ?1 AND agent = ?2")
-          .run(slot, agent.agent, res.welfare?.seq ?? res.message.seq, res.conversation.id);
+          .run(slot.slot, agent.agent, res.welfare?.seq ?? res.message.seq, res.conversation.id);
       } catch (error) {
-        failed++;
         this.log(`ping @${agent.agent}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    if (failed === 0) {
-      this.db.query("UPDATE welfare_slots SET state = 'sent' WHERE slot = ?1 AND state = 'sending'").run(slot);
-      this.log(`${when(slot)}: pinged ${due.length - failed} agents`);
+    if (Date.now() >= deadline) {
+      this.db
+        .query("UPDATE welfare_agents SET outcome = 'unknown', note = ?2 WHERE slot = ?1 AND seq IS NULL AND outcome IS NULL")
+        .run(slot.slot, "not pinged: its ping could not be sent within the hour");
+    }
+    const unsent = this.db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM welfare_agents WHERE slot = ?1 AND seq IS NULL AND outcome IS NULL").get(slot.slot)?.n ?? 0;
+    if (unsent === 0) {
+      this.db.query("UPDATE welfare_slots SET state = 'sent' WHERE slot = ?1 AND state = 'sending'").run(slot.slot);
+      this.log(`${when(slot.slot)}: pings sent`);
     }
   }
 
@@ -384,7 +411,10 @@ export class Welfare {
         unreadable = `its ping's receipt could not be read (${error instanceof Error ? error.message : String(error)})`;
       }
       const first = replies[0];
-      const quota = replies.map((r) => quotaEvidence(r.text, r.at)).find((e) => e !== undefined);
+      const evidence = replies.map((r) => quotaEvidence(r.text, r.at)).filter((e) => e !== undefined);
+      // Only a plain hit is a limit; a limit named unclearly is kept as such, and reported so (#36101).
+      const quota = evidence.find((e) => e.kind === "hit");
+      const named = quota ?? evidence[0];
       const outcome: WelfareOutcome = first
         ? quota
           ? "quota"
@@ -411,18 +441,21 @@ export class Welfare {
           first?.at ?? null,
           first ? (exactReply(first.text) ? "exact" : "other") : null,
           first?.text ?? null,
-          quota?.line ?? null,
+          named?.line ?? null,
           quota?.model ?? null,
           quota?.resetAt ?? null,
           unreadable ?? null
         );
     }
-    const text = this.report(slot.slot);
+    // The report is kept before it goes, and the Hub writes a slot's report once (#36101): after a stop between the
+    // Hub taking it and this note, the same report goes again and the Hub answers with the one it wrote.
+    const text = slot.report ?? this.report(slot.slot) ?? "";
+    if (slot.report === null) this.db.query("UPDATE welfare_slots SET report = ?2 WHERE slot = ?1").run(slot.slot, text);
     let reportSeq: number | null = null;
     if (text) {
       const res = await this.bus<PostMessageResponse>("/api/messages", {
         method: "POST",
-        body: JSON.stringify({ from: this.options.id, to: `@${this.options.reportTo}`, text, wake: [] }),
+        body: JSON.stringify({ from: this.options.id, to: `@${this.options.reportTo}`, text, wake: [], welfare: { slot: slot.slot, report: true } }),
       });
       reportSeq = res.message.seq;
     }
@@ -445,7 +478,9 @@ export class Welfare {
       const line = ((): string | undefined => {
         switch (row.outcome) {
           case "other":
-            return `replied otherwise: ${quote(row.reply ?? "")}`;
+            return row.evidence
+              ? `replied otherwise, naming a limit unclearly (not counted as a provider limit): ${quote(row.reply ?? "")}`
+              : `replied otherwise: ${quote(row.reply ?? "")}`;
           case "quota":
             return `provider limit: ${quote(row.evidence ?? "")}`;
           case "no-reply":
@@ -467,8 +502,8 @@ export class Welfare {
       if (line) lines.push(`- @${row.agent}: ${line}`);
     }
     if (lines.length === 0) return undefined;
-    const pinged = rows.filter((r) => r.outcome !== "retired").length;
-    return [`Welfare check of ${when(slot)} (Istanbul time), ${pinged} agents pinged:`, ...lines].join("\n");
+    const checked = rows.filter((r) => r.outcome !== "retired").length;
+    return [`Welfare check of ${when(slot)} (Istanbul time), ${checked} agents checked:`, ...lines].join("\n");
   }
 
   /** Slot `slot` (else the newest) for Ali's heartbeat: outcomes, times and kinds only, never what an agent wrote. */

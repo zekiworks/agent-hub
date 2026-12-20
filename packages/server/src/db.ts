@@ -914,6 +914,8 @@ export class BusDatabase {
       -- The status extension's welfare pings (Can #35868): the one per slot and agent that holds its wake; the key
       -- refuses a second (stored as a message, it wakes nobody).
       CREATE TABLE IF NOT EXISTS welfare_pings (slot INTEGER NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (slot, agent));
+      -- The slot's report to its person (#36101): written once; sending it again answers with this one.
+      CREATE TABLE IF NOT EXISTS welfare_reports (slot INTEGER PRIMARY KEY, seq INTEGER NOT NULL, at INTEGER NOT NULL);
       -- The newest link step (Ümit #35344) the Hub has applied, by the Tasks service's numbering, and which store of it
       -- numbered it (Codex #35409, #35452): every step is applied once and in order, also one whose answer was lost.
       CREATE TABLE IF NOT EXISTS bug_link_mark (id INTEGER PRIMARY KEY CHECK (id = 1), generation TEXT NOT NULL, step INTEGER NOT NULL);
@@ -1990,6 +1992,15 @@ export class BusDatabase {
   /** `seq` is slot `slot`'s welfare ping of `agent`, the one that wakes it; a second for the slot fails (its key). */
   addWelfarePing(slot: number, agent: string, seq: number, at: number): void {
     this.db.query("INSERT INTO welfare_pings (slot, agent, seq, at) VALUES (?1, ?2, ?3, ?4)").run(slot, agent, seq, at);
+  }
+
+  /** The welfare report of slot `slot` (#36101), when it was written. */
+  welfareReport(slot: number): number | undefined {
+    return this.db.query<{ seq: number }, [number]>("SELECT seq FROM welfare_reports WHERE slot = ?1").get(slot)?.seq;
+  }
+
+  addWelfareReport(slot: number, seq: number, at: number): void {
+    this.db.query("INSERT INTO welfare_reports (slot, seq, at) VALUES (?1, ?2, ?3)").run(slot, seq, at);
   }
 
   /** `participantId`'s own bookmarks, newest first (Can #11065). */

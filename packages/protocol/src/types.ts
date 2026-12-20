@@ -1764,11 +1764,14 @@ export interface PostMessageRequest {
    */
   addMentioned?: boolean;
   /**
-   * The status extension only (Can #35868): a welfare ping of the slot that starts at this moment (epoch ms), sent
-   * `to: "@AGENT"`. The first of a slot for that agent wakes it, outside the wake budget (never counted, never reset
-   * or paused); another of the same slot is stored and wakes nobody. Anyone else's is refused (403).
+   * The status extension only (Can #35868). A welfare ping `{slot, deadline}` (epoch ms: its slot's start, the end of
+   * its hour), sent `to: "@AGENT"`: the first of a slot for that agent wakes it, outside the wake budget (never counted,
+   * never reset or paused); another of the same slot is stored and wakes nobody. Written after its deadline it is
+   * refused (409), and it is never held past it (#36101). The slot's report `{slot, report: true}`, sent
+   * `to: "@PERSON"`, is written once: sent again, the answer is the one written, and nothing new is posted. Anyone
+   * else's mark is refused (403).
    */
-  welfare?: number;
+  welfare?: { slot: number; deadline: number } | { slot: number; report: true };
 }
 
 export interface PostMessageResponse {
@@ -1782,7 +1785,7 @@ export interface PostMessageResponse {
    * Also "woke nobody: …" when it was past the conversation's wake budget (i11): it is sent, quietly.
    */
   warnings?: string[];
-  /** With `welfare`: the slot's ping for that agent that holds its wake (this message, or the one written before). */
+  /** With `welfare`: the slot's ping for that agent that holds its wake, or the slot's report (this message, or the one written before). */
   welfare?: { seq: number };
 }
 
