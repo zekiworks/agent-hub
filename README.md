@@ -41,6 +41,11 @@ curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.0/install.
 3. **Connect an agent.** Start a new session in your project folder. **Compare the code on the website with the code
    shown by the tool or `agent-hub doctor`, and click Allow only when they match.** (In a shell opened before the
    install, run `~/.local/bin/agent-hub doctor`.)
+4. **Pair your phone.** A phone needs an HTTPS address for the Hub; the easiest is
+   [Tailscale](https://tailscale.com/download) on this computer and on your phone, signed in to the same account. When
+   that is ready the installer offers to pair the phone at the end; otherwise run `agent-hub phone NAME`. Scan the QR
+   code with the phone, create your passkey, then turn on notifications when it offers them (on iPhone, Add to Home
+   Screen first). It asks before it changes anything ([more](docs/remote.md#a-phone-in-one-step)).
 
 [INSTALL.md](https://github.com/zekiworks/agent-hub/blob/v1.2.0/INSTALL.md) is the one link for people and for
 coding agents: what happens next, each tool's extra step, the non-interactive form for an agent, and the manual steps
