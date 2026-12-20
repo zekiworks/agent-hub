@@ -43,8 +43,9 @@ named by what and whose: "Live · @webapp", "Checklist · #launch", "Your inbox"
   again), the Inbox's list and Show completed tasks, Files' view, kind and chosen file (for the last 10
   conversations), and the file open in File. An extension's `closed(tab)` runs when one of its tabs is closed (its ✕,
   its rail button again, or the Workspace hidden while it shows), told what it was about, whether pinned, and what its
-  other open tabs are about, none once the Workspace is hidden (Codex #36938, #36939): Bugs then forgets the bug pages
-  it was on, not those of its open tabs (Ümit #36857, Codex #36897).
+  other open tabs are about; with the Workspace hidden, not one about the same thing, which showed as the closed one
+  (Codex #36938, #36939, antigravity #36958): Bugs then forgets the bug pages it was on, not those of its open tabs
+  (Ümit #36857, Codex #36897).
 
 The tab opened last and not pinned is the passing one (in italics), one for entities and one for global items: the
 next thing opened replaces it. An entity's passing tab follows the conversation on the left (Checklist · #launch

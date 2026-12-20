@@ -176,8 +176,9 @@ while the page scrolls (Ümit #35432); + New bug starts the form in the tab's ro
 than the one on the left. Closing Bugs (✕ on its tab or at the top, Esc, or Bugs in the rail again) forgets the bug
 pages it was on: Bugs opens next on the list, with its filters, also after a refresh (Ümit #36857). The tab following
 the conversation forgets every room's page; a tab pinned to a room, that room's. A room another Bugs tab left open in
-the Workspace is about keeps its page and a comment being written on it (Codex #36897); hiding the Workspace (✕ at the
-top, Esc) leaves none open (Codex #36939). 🐞 on a bug's message still opens its page.
+the Workspace is about keeps its page and a comment being written on it, also when the Workspace is hidden (Codex
+#36897, antigravity #36958), except the tab the closed one stood for: the Workspace hidden on a pinned tab that the
+following tab is under forgets that room's page (Codex #36938, #36939). 🐞 on a bug's message still opens its page.
 
 - **List**, as Threads… (Ümit #32254): one search box over the bugs' titles and descriptions that follows the typing,
   "Open only" (ticked at first) and, with a project or room on the left, "Everywhere"; More filters holds status

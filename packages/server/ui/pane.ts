@@ -61,7 +61,8 @@ export interface PaneExtension {
 
 /**
  * A tab closed (PaneExtension.closed): what it was about, whether it was pinned to that or followed the conversation,
- * and what the extension's other tabs, still open, are about: none with the Workspace hidden (Codex #36938, #36939).
+ * and what the extension's other tabs, still open, are about: with the Workspace hidden, not one about the same thing,
+ * which showed as this one (Codex #36938, #36939, antigravity #36958).
  */
 export interface ClosedTab {
   view: View;
@@ -432,17 +433,20 @@ export function closePane(): void {
 }
 
 /**
- * Tells `tab`'s extension its tab was closed (Ümit #36857), with its other tabs still open: none once the Workspace is
- * hidden (✕ at the top, Esc, Hide Workspace, or the last tab gone; Codex #36939), as nothing of it shows then. What
- * it showed is forgotten, so drawn afresh if shown again; with the Workspace hidden, every tab of it is.
+ * Tells `tab`'s extension its tab was closed (Ümit #36857), with its other tabs still open. Once the Workspace is
+ * hidden (✕ at the top, Esc, Hide Workspace, or the last tab gone; Codex #36939), a tab about the same thing (the
+ * passing one hidden under a pinned one, or that pinned one; Can #13093) showed as this one and is closed with it;
+ * tabs about other things still count (antigravity #36958: a pinned Bugs tab's page and comment in another room were
+ * lost). What the closed ones showed is forgotten, so drawn afresh if shown again.
  */
 function tellClosed(tab: Tab): void {
   const extension = extensionOf(tab);
   if (!extension?.closed) return;
+  const shows = subjectKey(tab);
   const others: View[] = [];
   for (const t of tabs) {
     if (t.ext !== tab.ext) continue;
-    if (t === tab || !open) drawnFor.delete(keyOf(t));
+    if (t === tab || (!open && subjectKey(t) === shows)) drawnFor.delete(keyOf(t));
     else others.push(viewOf(t));
   }
   drawnFor.delete(keyOf(tab));
