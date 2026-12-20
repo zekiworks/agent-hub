@@ -1,6 +1,7 @@
-// A bug I filed has ✎ and 🗑 among its message's buttons in the room, as my other messages do (Ümit #36114): its
-// message is the bug's description (edited as on its page) and deleting it deletes the bug (Can #31589). Someone else's
-// bug, and my other tasks (withdrawn, not deleted), have neither.
+// ✎ and 🗑 sit in a message's row beside Reply, not at the end of ⋯ (Ümit #36114, #36244): that column had grown until
+// its last buttons were off screen on a phone and under the room's bottom edge. A bug I filed has them too: its message
+// is the bug's description (edited as on its page) and deleting it deletes the bug (Can #31589). Someone else's bug,
+// and my other tasks (withdrawn, not deleted), have neither.
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -52,7 +53,7 @@ async function until<T>(get: () => Promise<T>, ok: (value: T) => boolean): Promi
   return value;
 }
 
-/** The message's buttons, those in its ⋯ included (✎ and 🗑 are there), shown as the mouse moves over it. */
+/** The message's buttons, those in its ⋯ included, shown as the mouse moves over it. */
 async function buttonsOf(page: Page, seq: number): Promise<string[]> {
   const msg = page.locator(`.msg[data-seq="${seq}"]`);
   await msg.waitFor({ timeout: 10_000 });
@@ -60,12 +61,39 @@ async function buttonsOf(page: Page, seq: number): Promise<string[]> {
   return msg.locator(".msg-actions button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? ""));
 }
 
-/** Clicks `name` in message `seq`'s ⋯. */
-async function inMore(page: Page, seq: number, name: string): Promise<void> {
+/** The buttons in message `seq`'s row, outside ⋯. */
+const rowOf = (page: Page, seq: number): Promise<string[]> =>
+  page.locator(`.msg[data-seq="${seq}"] > .msg-actions > button`).evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? ""));
+
+/** Clicks `name` in message `seq`'s row, shown as the mouse moves over it. */
+async function inRow(page: Page, seq: number, name: string): Promise<void> {
   await page.locator(`.msg[data-seq="${seq}"]`).hover({ position: { x: 20, y: 10 } });
-  await page.getByRole("button", { name: `More buttons for message #${seq}` }).click();
   await page.getByRole("button", { name }).click();
 }
+
+browserTest("on a phone, my latest message, tapped, shows ✎ and 🗑 on screen without opening ⋯", async () => {
+  const seq = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: shop, text: "still missing" })).message.seq;
+  const { page, context, errors } = await openSite(hub, { phone: true, hash: `#/c/${shop}` });
+  try {
+    const msg = page.locator(`.msg[data-seq="${seq}"]`);
+    await msg.click({ position: { x: 30, y: 8 }, timeout: 10_000 });
+    for (const name of [`Edit message #${seq}`, `Delete message #${seq}`]) {
+      const button = page.getByRole("button", { name });
+      await button.waitFor({ state: "visible", timeout: 5_000 });
+      // On screen and not covered (the message box, the room's bottom edge).
+      const hit = await button.evaluate((b) => {
+        const r = b.getBoundingClientRect();
+        const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return r.bottom <= innerHeight && (at === b || b.contains(at));
+      });
+      expect([name, hit]).toEqual([name, true]);
+    }
+    expect(await rowOf(page, seq)).toEqual(expect.arrayContaining([`Edit message #${seq}`, `Delete message #${seq}`]));
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 30_000);
 
 browserTest("my bug in the room has ✎ and 🗑: ✎ edits its description, 🗑 asks about the bug and deletes it; others' bugs and my approvals have neither", async () => {
   const mine = await file("carol", "Till drawer sticks", "The till drawer sticks after a refund.");
@@ -74,16 +102,17 @@ browserTest("my bug in the room has ✎ and 🗑: ✎ edits its description, �
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${shop}`, width: 1280 });
   try {
     expect(await buttonsOf(page, mine)).toEqual(expect.arrayContaining([`Edit message #${mine}`, `Delete message #${mine}`]));
+    expect(await rowOf(page, mine)).toEqual(expect.arrayContaining([`Edit message #${mine}`, `Delete message #${mine}`]));
     expect((await buttonsOf(page, hers)).filter((b) => /^(Edit|Delete) message/.test(b))).toEqual([]);
     expect((await buttonsOf(page, approval)).filter((b) => /^(Edit|Delete) message/.test(b))).toEqual([]);
 
-    await inMore(page, mine, `Edit message #${mine}`);
+    await inRow(page, mine, `Edit message #${mine}`);
     const box = page.getByRole("textbox", { name: `Edit message #${mine}` });
     await box.fill("The till drawer sticks after every refund.");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     expect(await until(() => messageText(mine), (t) => t.includes("every"))).toBe("The till drawer sticks after every refund.");
 
-    await inMore(page, mine, `Delete message #${mine}`);
+    await inRow(page, mine, `Delete message #${mine}`);
     const ask = page.getByRole("group", { name: `Delete message #${mine}?` });
     await ask.getByText(`Delete bug #${mine}?`).waitFor({ timeout: 5_000 });
     await ask.getByRole("button", { name: "Delete", exact: true }).click();

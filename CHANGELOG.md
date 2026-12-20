@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- ✎ and 🗑 on your own messages sit in the message's row next to ↩, not at the bottom of ⋯ (Ümit #36114, #36244): that list
+  had grown until its last buttons were below the screen on a phone, and under the message box on the room's last message.
 - Your own bug has ✎ and 🗑 in its message's ⋯ in the room too, as your other messages do (Ümit #36114): ✎ edits its
   description, as Edit on its page does, and 🗑 asks "Delete bug #N?" and deletes the bug. Others' bugs and your other
   tasks (withdrawn, not deleted) still have neither.

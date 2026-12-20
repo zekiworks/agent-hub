@@ -586,7 +586,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   const ownTask = state.me && (!deleted || state.ownTasks.some((t) => t.seq === message.seq)) ? ownTaskButton(message.seq) : undefined;
   // 📌 for members: pins the message in its conversation, or unpins it (#10757).
   const pin = !deleted && state.conversations.get(message.conversationId)?.members.includes(state.me) ? pinButton(message) : undefined;
-  // ✎ 🗑 on my own messages (Ümit #10890).
+  // ✎ 🗑 on my own messages (Ümit #10890), in the row beside Reply, not at the end of ⋯: the column grew until its last
+  // buttons were off screen (Ümit #36114, #36244: "all, desktop phone both").
   const changes = changeButtons(message);
   const replyBtn = h("button", "msg-action-btn msg-reply-btn");
   setIcon(replyBtn, "reply");
@@ -659,12 +660,12 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     });
     return b;
   });
-  // Visible row: Copy, Mark read/seen, Reply. In More, Forward is first and Task occupies Forward's old position
-  // immediately above voice reply (Can #16356). Icons only, here too (Ümit #19759); each says what it does on hover.
-  // "Should have been reviewed" (⚑) where Review is set up and the message got no notice (Can #23788).
+  // Visible row: Copy, Mark read/seen, Reply, and ✎ 🗑 on my own. In More, Forward is first and Task occupies Forward's
+  // old position immediately above voice reply (Can #16356). Icons only, here too (Ümit #19759); each says what it does
+  // on hover. "Should have been reviewed" (⚑) where Review is set up and the message got no notice (Can #23788).
   const extra = h("div", "msg-actions-extra");
   const extraColumn = h("div", "msg-actions-extra-column");
-  const extraButtons = [...extensionButtons, forward, move, branch, nameIt, speak, bookmark, pin, ownTask, missedReviewButton(message), voiceReply, changes[0], changes[1]];
+  const extraButtons = [...extensionButtons, forward, move, branch, nameIt, speak, bookmark, pin, ownTask, missedReviewButton(message), voiceReply];
   for (const button of extraButtons) {
     if (button) extraColumn.append(button);
   }
@@ -701,6 +702,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   // 🙂 and 🖍 for the paragraph tapped (Ümit #27997, #28009: on a phone, selecting words brings the phone's own menu).
   if (!deleted && state.me && message.text) actions.append(reactButton(message), highlightButton(message));
   if (!deleted) actions.append(replyBtn);
+  actions.append(...changes);
   if (extraColumn.childElementCount > 0) actions.append(overflow, extra);
   if (elsewhere) inItsRoom(actions, [replyBtn, ...changes], message.seq);
   li.addEventListener("mouseenter", () => {
