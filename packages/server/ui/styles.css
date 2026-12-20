@@ -51,6 +51,14 @@ body {
   height: 100%;
 }
 
+/* Safari on an iPhone enlarges a page's text on its own when the phone is turned sideways, and may keep it enlarged
+   after it is turned back, until a reload (Ümit #35521: "suddenly all the texts got bigger"). The page sets its own
+   sizes for a phone, so the text stays as the page sets it. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 button,
 input,
 select,

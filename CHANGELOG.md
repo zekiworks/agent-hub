@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On an iPhone, Safari no longer enlarges all the website's text after the phone is turned sideways, a size that could
+  stay until a reload (Ümit #35521).
 - A room with a title is shown as "#Title" wherever the website names it, as rooms without one are "#name" (Ümit
   #35340): the room list, its header, the New bug, Move and Forward room lists, search, answer banners, the warning
   when a message moved, notifications. A title that already starts with "#" is not doubled; projects, DMs and group
