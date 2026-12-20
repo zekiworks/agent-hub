@@ -6653,9 +6653,11 @@ ul.md-list ul.md-list { list-style: circle; }
     order: 2;
   }
 
+  /* Shown once something is pinned (Ümit #36854): between Files and ⋯, as the markup orders them (Codex #36863). */
   .conv-bar .checklist-btn {
-    order: 3;
-    margin-left: auto;
+    order: 1;
+    width: 44px;
+    height: 44px;
   }
 
   /* Tapped where there is no menu (phones.ts): the whole name, on as many lines as it needs. */
