@@ -18,14 +18,19 @@ export function mentionsMe(text: string): boolean {
 const COMMIT_LINE_RE = /^commit> [^\n]*(?:\n[ \t]*\n|$)/;
 
 /**
- * `nodes` (`message`'s text, rendered) with the first line of @system's commit> notice, "commit> <sha> by @… in <repo>:
- * <subject>" (a commit reported to a bug, extension-runtime.ts), set apart: monospace on a yellow band across the whole
- * message (Can #35779). Only when that line is a paragraph of its own, as the Hub writes it; the rest stays as it is.
+ * `nodes` (`message`'s text, rendered) as @system's commit> notice (a commit reported to a bug, extension-runtime.ts):
+ * all of it monospace (Can #35942: the body and the Files list too), and its first line, "commit> <sha> by @… in
+ * <repo>: <subject>", on a yellow band across the whole message (Can #35779). Only when that line is a paragraph of its
+ * own, as the Hub writes it.
  */
 export function markCommitLine(nodes: Node[], message: { from: string; text: string }): Node[] {
   const first = nodes[0];
-  if (message.from === SYSTEM_AGENT_ID && COMMIT_LINE_RE.test(message.text) && first instanceof HTMLElement && first.classList.contains("md-p"))
-    first.classList.add("md-commit-line");
+  if (message.from !== SYSTEM_AGENT_ID || !COMMIT_LINE_RE.test(message.text) || !(first instanceof HTMLElement) || !first.classList.contains("md-p")) return nodes;
+  first.classList.add("md-commit-line");
+  for (let i = 1; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (node instanceof HTMLElement) node.classList.add("md-commit-body");
+  }
   return nodes;
 }
 

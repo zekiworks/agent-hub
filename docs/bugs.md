@@ -239,7 +239,7 @@ M packages/server/src/auth.ts
 ```
 
 On the website its first line, `commit> …`, is monospace on a yellow band across the whole message, in the room, the
-thread and the bug's page (Can #35779); the rest reads as any message.
+thread and the bug's page (Can #35779); the rest of the notice, its description and Files list, is monospace too (Can #35942).
 
 It is posted by this machine's agent working in that repository (its folder, or one inside or around it), which must
 be a member of the bug's project or room; when there is none, by the bug's assignee if that is one of this machine's

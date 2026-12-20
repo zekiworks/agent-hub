@@ -1,8 +1,8 @@
 // A commit reported to a bug (its commit> notice from @system): the first line, "commit> <sha> by @… in <repo>:
 // <subject>", is monospace on a yellow band across the whole message, not only behind its words (Can #35779), in the
 // room, the bug's thread, on the bug's page and on its Inbox card when taken as My task (Codex #35933), on a computer
-// and a phone. The commit's body and Files list stay as they were, and someone else's message starting "commit> " is
-// not marked.
+// and a phone. The commit's body and Files list are monospace too, without the band (Can #35942), and someone else's
+// message starting "commit> " is not marked.
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -66,6 +66,8 @@ afterAll(async () => {
 interface Looks {
   first: { font: string; background: string };
   next: { font: string; background: string };
+  /** The message's last block: the Files list. */
+  last: { font: string; background: string };
   firstText: string | null;
   gap: number;
 }
@@ -74,11 +76,11 @@ interface Looks {
 async function looks(text: Locator): Promise<Looks> {
   await text.waitFor({ timeout: 10_000 });
   return text.evaluate((box) => {
-    const [first, next] = [box.children[0] as HTMLElement, box.children[1] as HTMLElement];
+    const [first, next, last] = [box.children[0] as HTMLElement, box.children[1] as HTMLElement, box.lastElementChild as HTMLElement];
     const style = (el: HTMLElement) => ({ font: getComputedStyle(el).fontFamily, background: getComputedStyle(el).backgroundColor });
     const outer = getComputedStyle(box);
     const inner = box.getBoundingClientRect().width - parseFloat(outer.paddingLeft) - parseFloat(outer.paddingRight);
-    return { first: style(first), next: style(next), firstText: first.textContent, gap: Math.abs(inner - first.getBoundingClientRect().width) };
+    return { first: style(first), next: style(next), last: style(last), firstText: first.textContent, gap: Math.abs(inner - first.getBoundingClientRect().width) };
   });
 }
 
@@ -87,9 +89,11 @@ function expectCommitLine(seen: Looks): void {
   expect(seen.first.font).toMatch(/monospace/);
   expect(seen.first.background).toBe(YELLOW);
   expect(seen.gap).toBeLessThan(3);
-  // The commit's body: as any message's text.
-  expect(seen.next.font).not.toMatch(/monospace/);
+  // The commit's body and Files list: monospace too (Can #35942), without the band.
+  expect(seen.next.font).toMatch(/monospace/);
   expect(seen.next.background).toBe("rgba(0, 0, 0, 0)");
+  expect(seen.last.font).toMatch(/monospace/);
+  expect(seen.last.background).toBe("rgba(0, 0, 0, 0)");
 }
 
 const notice = (page: Page, within: string) => page.locator(`${within} .msg-text`, { hasText: "commit> 3bdeca5" }).first();

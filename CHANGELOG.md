@@ -5,7 +5,8 @@
 - A commit reported to a bug stands out (Can #35779). Its notice's first line, "commit> 3bdeca5 by @… in …: subject",
   now shows in monospace on a muted yellow band across the whole message, not as ordinary text, wherever the notice
   shows: in the room, in the bug's thread, on the bug's page and in a forwarded copy, on a computer and on a phone.
-  The commit's description and Files list below it look as before, and a message someone types starting "commit> "
+  The commit's description and Files list below it are monospace too, without the band (Can #35942), and a
+  message someone types starting "commit> "
   is not marked.
 
 - A bug can now block other bugs, and a bug's children can be added from its own page (Can #35720). On a bug's page,
