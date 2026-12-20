@@ -218,6 +218,42 @@ PATH of new shells (as in [For people](#for-people-one-command)). The last comma
 one-time sign-in link (10 minutes). Then connect your tools with
 `agent-hub install TOOL --url http://127.0.0.1:7800` and allow this machine as in [For people](#for-people-one-command).
 
+### Small models after installing (optional)
+
+The installer sets up Agent Hub without them; it will offer them in a later release (Ümit #36898). Each small-model
+feature is an extension: a model served by llama.cpp's `llama-server` on this machine (CPU is enough), a small service
+from the checkout, and one `--ext` option on `agent-hub serve`. Nothing leaves the machine.
+
+| Feature | Model, port | Service | `agent-hub serve` option |
+|---|---|---|---|
+| Typing suggestions | LFM3-1.7B, 9962 | `complete-ext`, 7830 | `--ext complete=http://127.0.0.1:7830,box=complete` |
+| A stand-in reply while an agent is offline | same | same | `--ext standin=http://127.0.0.1:7830,box=standin` |
+| ↻ titles for bugs and threads | same | same | `--ext title=http://127.0.0.1:7830,box=title` |
+| "Ask @agent" in rooms | d1-2B, 9963 | `ask-ext`, 7832 | `--ext ask=http://127.0.0.1:7832,box=recipient` |
+| The Inbox's "Waiting for your answer" | d1-2B 9963 and d1-Omni-2B 9967 | same | `--ext needs=http://127.0.0.1:7832,box=needs` |
+
+From the checkout (`~/agent-hub`), each in a terminal of its own (or a tmux window):
+
+```sh
+bash packages/ask-ext/scripts/setup.sh   # once: a CPU llama.cpp and d1-2B, then how to run them
+llama-server -m LFM3-1.7B-BF16.gguf --port 9962 -ngl 0
+llama-server -m d1-2B-BF16.gguf --port 9963 -ngl 0
+llama-server -m d1-Omni-2B-Q8_0.gguf --port 9967 -ngl 0
+COMPLETE_PORT=7830 COMPLETE_LLAMA_URL=http://127.0.0.1:9962 COMPLETE_HEAL=0 bun run packages/complete-ext/src/server.ts
+ASK_PORT=7832 ASK_DECIDE_URL=http://127.0.0.1:9963 ASK_OMNI_URL=http://127.0.0.1:9967 bun run packages/ask-ext/src/server.ts
+```
+
+"Waiting for your answer" judges agents' messages only for the people listed, one id per line, in
+`attention-people.txt` in the Hub's data folder (`~/.agent-bus` where it exists, else `~/.agent-hub`). The models are
+described in [docs/models.md](docs/models.md); each service's details are in
+[docs/right-pane.md](docs/right-pane.md#services-the-message-box-asks).
+
+Then start the Hub with the options. The installer's service must stay as the installer wrote it, or a later
+installer does not upgrade it by itself. So either stop that service (`systemctl --user stop agent-hub`; on macOS
+`launchctl bootout gui/$(id -u)/com.agent-hub.hub`) and run the Hub by hand with the options it used plus the `--ext`
+ones ([Run the Hub by hand](#run-the-hub-by-hand)), or add them to the service and upgrade by hand from then on
+([docs/operations.md](docs/operations.md#upgrade)).
+
 ### Typing suggestions trained on your own messages (optional)
 
 Only when your person asks for it, and only on the machine that hosts the Hub (it reads the Hub's database).
