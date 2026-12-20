@@ -22,8 +22,8 @@
 # (--tools auto connects every tool found, --tools none connects none.)
 # Afterwards, relay these lines of its output to your person, word for word: the one starting "SIGN-IN LINK:" (they
 # open it themselves, on this machine, within 10 minutes: it makes their passkey), the one starting "ALLOW THIS
-# MACHINE:", and every line starting "OVER SSH:", "KEEP RUNNING:", "NEXT FOR" or "TOOL FAILED". It exits non-zero
-# when a tool failed to connect.
+# MACHINE:", and every line starting "OVER SSH:", "KEEP RUNNING:", "PHONE:", "NEXT FOR" or "TOOL FAILED". It exits
+# non-zero when a tool failed to connect.
 # Anything else (a Hub on another machine, HTTPS or Tailscale for phones, typing suggestions): follow
 # https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.0/INSTALL.md
 #
@@ -133,6 +133,29 @@ ask() {
   printf '%s' "$1" >/dev/tty
   answer=""
   IFS= read -r answer </dev/tty || answer=""
+}
+
+# Unlike ask, keep a failed read distinct from Enter. The CLI asks separately before making changes.
+offer_phone() {
+  if have_tty && ([ -t 0 ] && [ -t 1 ]) </dev/tty >/dev/tty &&
+    (cd "$DIR" && TOOL_URL="$TOOL_URL" INSTALL_MODE="$MODE" "$BUN" -e '
+    import { canOfferPhone } from "./packages/cli/src/phone.ts";
+    process.exit(await canOfferPhone(process.env.TOOL_URL, process.env.INSTALL_MODE !== "other") ? 0 : 1);') </dev/null 2>/dev/null &&
+    printf 'Set up your phone now? [Y/n] ' >/dev/tty && IFS= read -r answer </dev/tty; then
+    case "$answer" in
+      ''|[Yy]|[Yy][Ee][Ss])
+        # All installer work is finished. Release our lock before phone can run this installer again.
+        cleanup
+        (cd "$DIR" && "$BUN" run packages/cli/src/bin.ts phone "$NAME" --url "$TOOL_URL" --data-dir "$HUB_DATA") \
+          </dev/tty >/dev/tty && return 0
+        ;;
+    esac
+  fi
+  # AB is for pasting into a new command line (it may start with ~/), not for execution above.
+  phone_cmd="$AB phone $NAME"
+  [ "$TOOL_URL" = http://127.0.0.1:7800 ] || phone_cmd="$phone_cmd --url $(q "$TOOL_URL")"
+  [ "$HUB_DATA" = "$(hub_home)" ] || phone_cmd="$phone_cmd --data-dir $(q "$HUB_DATA")"
+  printf 'PHONE: %s\n' "$phone_cmd"
 }
 
 # A word for sh, in single quotes.
@@ -2379,6 +2402,7 @@ $STOPPED_NOTE"
   for t in $failed_tools; do
     printf 'TOOL FAILED: %s did not connect (its error is above). Retry: %s\n' "$t" "$(update_cmd "$t")"
   done
+  if [ -n "$link" ]; then offer_phone; fi
   [ -z "$failed_tools" ] || exit 1
 }
 

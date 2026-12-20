@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- After the sign-in link, the installer offers to pair your phone if the Hub has a working HTTPS address or
+  the installer manages the Hub and Tailscale is ready. If you skip pairing, the installer prints a command for later.
 - A bug has a Reporter, who hears what its assignee says on it (Can #35929). Filing a bug makes you its reporter (an
   agent filing for someone may name that member instead); bugs filed before have the one who filed them. When an
   assignee of the bug comments in its thread (a reply there, or the comment box on its page), the reporter is told:

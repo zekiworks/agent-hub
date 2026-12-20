@@ -135,6 +135,7 @@ function installedBy(dataDir: string, port: number, commit: string | null = "c0f
     `#!/bin/sh
 printf 'AGENT_HUB_REF=%s AGENT_HUB_NO_SIGNIN_LINK=%s %s\\n' "$AGENT_HUB_REF" "$AGENT_HUB_NO_SIGNIN_LINK" "$*" >> "${root}/installer"
 while [ $# -gt 0 ]; do case "$1" in --public-url) PUBLIC="$2"; shift ;; esac; shift; done
+if [ -L "$XDG_STATE_HOME/agent-hub/install.lock" ]; then echo "outer installer still locked"; exit 1; fi
 old=$(cat "${root}/hub.pid")
 kill "$old"
 while kill -0 "$old" 2>/dev/null; do sleep 0.1; done
@@ -260,6 +261,171 @@ async function instanceAt(url: string): Promise<string | undefined> {
 const linkIn = (out: string, address: string): string | undefined =>
   new RegExp(`${address.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/auth#invite=[A-Za-z0-9_-]+`).exec(out)?.[0];
 
+const offer = "Set up your phone now? [Y/n]";
+const hint = "PHONE: ";
+
+// Pipe the real sign-in and summary sections through sh. The Hub is already running in the fixture;
+// no clone, service manager, user's PATH or real Tailscale. Hold the same PID lock as the outer installer.
+async function installEnd(hub: { url: string; dataDir: string }, answer?: string | null, consent = "n", tty = "/dev/tty") {
+  const source = readFileSync(path.join(import.meta.dir, "../install.sh"), "utf8").replaceAll("/dev/tty", tty);
+  const main = source.indexOf("\nmain() {");
+  const end = source.indexOf("  # 8. The sign-in link", main);
+  if (main < 0 || end < 0) throw new Error("installer sections moved");
+  const script = path.join(root, "end.sh");
+  writeFileSync(script, `${source.slice(0, main)}
+main() {
+  PORT="$TEST_PORT" TOOL_URL="$TEST_URL"
+  NAME=maya MODE="$TEST_MODE" NOHUP_LOG="$XDG_STATE_HOME/agent-hub/hub.log" CMD_NAME=agent-hub AB='~/.local/bin/agent-hub'
+  STATE_DIR="$XDG_STATE_HOME/agent-hub" INSTALL_LOCK="$XDG_STATE_HOME/agent-hub/install.lock"
+  ln -s "$$" "$INSTALL_LOCK"
+  HUB_URL="http://localhost:$PORT" HUB_PUBLIC='' cmd_shadow='' done_tools='' failed_tools=''
+${source.slice(end)}`);
+  mkdirSync(path.join(root, "state/agent-hub"), { recursive: true });
+  for (const tool of ["curl", "sed", "grep", "head", "rm", "ln", "readlink"]) {
+    symlinkSync(Bun.which(tool)!, path.join(bin, tool));
+  }
+  const args = ["sh", "-c", 'curl -qfsS "$SCRIPT" | sh'];
+  const vars = { ...env, SCRIPT: Bun.pathToFileURL(script).href, DIR: path.resolve(import.meta.dir, ".."),
+    BUN: process.execPath, TEST_MODE: env.TEST_MODE ?? "nohup", TEST_URL: hub.url, TEST_PORT: new URL(hub.url).port, HUB_DATA: hub.dataDir };
+  if (answer === null) {
+    const run = Bun.spawn(args, { env: vars, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+    expect(code).toBe(0);
+    return out + err;
+  }
+  let out = "";
+  const decoder = new TextDecoder();
+  let answered = false;
+  let confirmed = false;
+  const run = Bun.spawn(args, {
+    env: vars,
+    terminal: {
+      cols: 200,
+      data(tty, bytes) {
+        out += decoder.decode(bytes, { stream: true });
+        if (!answered && out.includes(offer)) {
+          answered = true;
+          tty.write(answer === undefined ? "\x04" : `${answer}\r`);
+        }
+        if (!confirmed && out.includes("Go ahead? [y/N]")) {
+          confirmed = true;
+          tty.write(`${consent}\r`);
+        }
+      },
+    },
+  });
+  const code = await run.exited;
+  run.terminal?.close();
+  expect(code).toBe(0);
+  return out.replaceAll("\r", "");
+}
+
+test("installer: an external Hub without working HTTPS gets only a hint even when Tailscale is ready", async () => {
+  env.TEST_MODE = "other";
+  fakeTailscale();
+  const hub = startHub();
+  const out = await installEnd(hub, "n");
+  expect(out.includes(offer)).toBe(false);
+  expect(out.split(hint).length).toBe(2);
+  expect(calls()).toEqual([]);
+  expect(invitesIn(hub)).toBe(1);
+});
+
+test("installer: Enter on an external Hub uses its working HTTPS address without Tailscale", async () => {
+  env.TEST_MODE = "other";
+  const httpsPort = await freePort();
+  const hub = startHub({ publicUrls: [HUB_URL], httpsPort });
+  routes.set(HUB_HOST, () => httpsPort);
+  const out = await installEnd(hub, "");
+  expect(out.indexOf("SIGN-IN LINK:")).toBeGreaterThan(-1);
+  expect(out.indexOf(offer)).toBeGreaterThan(out.indexOf("SIGN-IN LINK:"));
+  expect(out.includes(hint)).toBe(false);
+  expect(await passkeyFor(hub.url, linkIn(out, HUB_URL)!)).toEqual({ status: 200, rp: HUB_HOST, human: "maya" });
+}, 15_000);
+
+test("installer: no controlling terminal prints the named command once and never probes Tailscale", async () => {
+  fakeTailscale();
+  const out = await installEnd(startHub(), null);
+  expect(out.includes(offer)).toBe(false);
+  expect(out.split(hint).length).toBe(2);
+  expect(calls()).toEqual([]);
+});
+
+test("installer: the relayed phone command works before PATH setup with custom Hub settings", async () => {
+  const source = readFileSync(path.join(import.meta.dir, "../install.sh"), "utf8");
+  const hub = startHub({ dataDir: path.join(root, "Maya's Hub $HOME") });
+  const out = await installEnd(hub, null);
+  const command = out.split("\n").find(line => line.startsWith(hint))?.slice(hint.length);
+  expect(command?.startsWith("~/.local/bin/agent-hub phone maya ")).toBe(true);
+  expect(source.slice(0, source.indexOf("\nset -")).includes('"PHONE:"')).toBe(true);
+  const local = path.join(root, ".local/bin");
+  mkdirSync(local, { recursive: true });
+  writeFileSync(path.join(local, "agent-hub"), `#!/bin/sh
+printf '%s\\n' "$@"
+`, { mode: 0o755 });
+  const pasted = Bun.spawnSync(["sh", "-c", command!], { env });
+  expect(pasted.exitCode).toBe(0);
+  expect(pasted.stdout.toString().trim().split("\n")).toEqual(["phone", "maya", "--url", hub.url, "--data-dir", hub.dataDir]);
+});
+
+test("installer: signed-out Tailscale and an HTTPS address serving a different Hub only get a hint", async () => {
+  fakeTailscale();
+  writeFileSync(path.join(root, "status.json"), JSON.stringify({ BackendState: "NeedsLogin" }));
+  const httpsPort = await freePort();
+  startHub({ dataDir: path.join(root, "other"), httpsPort });
+  routes.set(HUB_HOST, () => httpsPort);
+  const out = await installEnd(startHub({ publicUrls: [HUB_URL] }), "n");
+  expect(out.includes(offer)).toBe(false);
+  expect(out.includes(hint)).toBe(true);
+});
+
+for (const answer of ["n", "yep", undefined]) {
+  test(`installer: ${answer ?? "terminal EOF"} skips phone without starting the command`, async () => {
+    fakeTailscale();
+    const hub = startHub();
+    const out = await installEnd(hub, answer);
+    expect(out.includes(offer)).toBe(true);
+    expect(out.includes(hint)).toBe(true);
+    expect(calls()).toEqual(["status --json"]);
+    expect(invitesIn(hub)).toBe(1);
+  });
+}
+
+test("installer: nested run omits the offer and hint", async () => {
+  env.AGENT_HUB_NO_SIGNIN_LINK = "1";
+  fakeTailscale();
+  const hub = startHub();
+  const out = await installEnd(hub, "n");
+  expect(out.includes(offer) || out.includes(hint)).toBe(false);
+  expect(calls()).toEqual([]);
+  expect(invitesIn(hub)).toBe(0);
+});
+
+test("installer: declining the CLI's own consent changes nothing", async () => {
+  fakeTailscale();
+  const out = await installEnd(startHub(), "y", "n");
+  expect(out.includes("Nothing was changed")).toBe(true);
+  expect(calls()).toEqual(["status --json", "status --json", "serve status --json"]);
+});
+
+test("installer: a phone command error leaves the install successful", async () => {
+  fakeTailscale();
+  writeFileSync(path.join(root, "serve.json"), "invalid");
+  const hub = startHub();
+  const out = await installEnd(hub, "Y");
+  expect(out.includes(hint)).toBe(true);
+  expect(out.includes("could not read what Tailscale Serve serves")).toBe(true);
+  expect(calls()).toEqual(["status --json", "status --json", "serve status --json"]);
+  expect(invitesIn(hub)).toBe(1);
+});
+
+test("installer: a device that opens but is not a terminal cannot accept the offer", async () => {
+  fakeTailscale();
+  const out = await installEnd(startHub(), "y", "n", "/dev/null");
+  expect(out.includes(hint)).toBe(true);
+  expect(calls()).toEqual([]);
+});
+
 test("a Hub whose HTTPS public address answers gets the phone's setup link there, and nothing is changed", async () => {
   fakeTailscale();
   const httpsPort = await freePort();
@@ -277,7 +443,7 @@ test("a Hub whose HTTPS public address answers gets the phone's setup link there
   expect(out).not.toContain("tailscale serve");
 }, 30_000);
 
-test("with Tailscale here, it says what it will run and asks; no runs nothing, yes serves the Hub's port and gives the Hub the address", async () => {
+async function installedFixture() {
   fakeTailscale();
   const port = await freePort();
   const dataDir = path.join(root, "data");
@@ -294,6 +460,29 @@ test("with Tailscale here, it says what it will run and asks; no runs nothing, y
   // The tailnet name reaches the Hub once Tailscale Serve serves its port.
   const front = serveFront(url);
   routes.set(TS_HOST, () => (calls().includes(`serve --bg ${port}`) ? front : undefined));
+  return { url, port, dataDir };
+}
+
+test("installer: one offer and one QR; both invites work after the nested restart", async () => {
+  const hub = await installedFixture();
+  const out = await installEnd(hub, "yes", "y");
+  expect(out.split(offer).length).toBe(2);
+  expect(out.split("Go ahead? [y/N]").length).toBe(2);
+  expect(out.includes("outer installer still locked")).toBe(false);
+  expect(out.includes(hint)).toBe(false);
+  expect(out.split("Scan this with").length).toBe(2);
+  expect(out.split("Or open this on the phone:").length).toBe(2);
+  expect(out.split("\n").filter((line, i, lines) => line.includes("▀") && !lines[i - 1]?.includes("▀")).length).toBe(1);
+  expect(readFileSync(path.join(root, "installer"), "utf8").includes("AGENT_HUB_NO_SIGNIN_LINK=1")).toBe(true);
+  const desktop = linkIn(out, `http://localhost:${hub.port}`);
+  const phoneLink = linkIn(out, TS_URL);
+  expect(desktop !== undefined && phoneLink !== undefined).toBe(true);
+  expect(await passkeyFor(hub.url, desktop!)).toEqual({ status: 200, rp: "localhost", human: "maya" });
+  expect(await passkeyFor(hub.url, phoneLink!)).toEqual({ status: 200, rp: TS_HOST, human: "maya" });
+}, 60_000);
+
+test("with Tailscale here, it says what it will run and asks; no runs nothing, yes serves the Hub's port and gives the Hub the address", async () => {
+  const { url, port, dataDir } = await installedFixture();
 
   const no = await phoneAtTerminal("n", "--url", url, "--data-dir", dataDir);
   expect(no.code).toBe(1);

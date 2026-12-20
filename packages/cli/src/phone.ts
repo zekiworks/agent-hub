@@ -53,6 +53,27 @@ const ANSWER_MS = 10_000;
 const WARM_TRIES = 10;
 const WARM_GAP_MS = 2_000;
 
+async function workingHttps(site: Site, instance: string, notUsed: string[]): Promise<string | undefined> {
+  // Try the Hub's public addresses first, then its own HTTPS origins.
+  for (const candidate of new Set([...site.publicUrls, ...site.origins])) {
+    if (!phoneAddress(candidate)) continue;
+    const why = await reaches(candidate, instance, 1);
+    if (why === undefined) return candidate;
+    notUsed.push(`${candidate}: ${why}`);
+  }
+  return undefined;
+}
+
+/** Read-only installer check. The command rechecks before offering changes or making an invite. */
+export async function canOfferPhone(local: string, canRestart: boolean): Promise<boolean> {
+  const at = await hubAt(local);
+  if (!("instance" in at)) return false;
+  if (await workingHttps(await hubSite(local), at.instance, [])) return true;
+  if (!canRestart) return false; // The installer cannot add a public address to an externally managed Hub.
+  const ts = tailscale();
+  return ts !== undefined && "host" in ts;
+}
+
 export async function runPhone(o: PhoneOptions): Promise<number> {
   const local = localHub(o.url);
   const data = hubData(o);
@@ -62,19 +83,8 @@ export async function runPhone(o: PhoneOptions): Promise<number> {
   const localUrl = new URL(local);
   const port = localUrl.port || (localUrl.protocol === "https:" ? "443" : "80");
 
-  // An HTTPS address the Hub has (--public-url first, then its own https origins) on a host name a phone reaches, and
-  // that reaches this Hub: nothing to set up. The others are said, and the next one is tried.
-  const https = [...new Set([...site.publicUrls, ...site.origins])].filter(phoneAddress);
   const notUsed: string[] = [];
-  let address: string | undefined;
-  for (const candidate of https) {
-    const why = await reaches(candidate, instance, 1);
-    if (why === undefined) {
-      address = candidate;
-      break;
-    }
-    notUsed.push(`${candidate}: ${why}`);
-  }
+  let address = await workingHttps(site, instance, notUsed);
   if (address === undefined) {
     const ts = tailscale();
     if (ts === undefined) {
