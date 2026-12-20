@@ -4,8 +4,8 @@
 //
 // Nothing wakes an agent twice: the mails done are kept in <data dir>/mail/mail.sqlite by (UIDVALIDITY, UID) and
 // Message-ID, each post carries a key the Hub writes once (idempotencyKey), and a mail whose posts were cut short (a
-// crash, the Hub away) is finished next poll: only the agents it has not reached yet. Then it is marked read in Gmail
-// and labelled hub-posted.
+// crash, the Hub away) is finished next poll from what is stored, also once it is gone from the inbox: only the agents
+// it has not reached yet. Then, where it is still in the inbox, it is marked read in Gmail and labelled hub-posted.
 import type { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { simpleParser, type ParsedMail } from "mailparser";
@@ -81,25 +81,39 @@ export class MailBridge {
     `);
   }
 
-  /** One look at the inbox: new mails examined, cut-short ones finished. */
+  /**
+   * One look: the inbox's new mails examined; then every mail decided on is posted to the agents still missing it from
+   * what was stored, with or without the mailbox (#36741: one archived or moved out of the inbox since, or Gmail not
+   * answering, still reaches them all); only then is it marked in Gmail, where it still is.
+   */
   async poll(): Promise<void> {
-    const senders = readSenders(this.o.sendersFile);
-    const box = await this.o.mailbox.open();
+    let box: MailboxSession | undefined;
+    /** The inbox's UIDs from the first one looked at, once listed. */
+    let present: Set<number> | undefined;
     try {
+      const senders = readSenders(this.o.sendersFile);
+      box = await this.o.mailbox.open();
       const { db } = this.o;
       db.query("INSERT OR IGNORE INTO boxes (uid_validity, first_uid) VALUES (?1, ?2)").run(box.uidValidity, box.uidNext);
       const first = db.query<{ first_uid: number }, [string]>("SELECT first_uid FROM boxes WHERE uid_validity = ?1").get(box.uidValidity)!.first_uid;
-      for (const uid of await box.uids(first)) {
-        const state = db.query<{ state: string }, [string, number]>("SELECT state FROM mails WHERE uid_validity = ?1 AND uid = ?2").get(box.uidValidity, uid)?.state;
+      present = new Set(await box.uids(first));
+      for (const uid of present) {
+        if (db.query("SELECT 1 FROM mails WHERE uid_validity = ?1 AND uid = ?2").get(box.uidValidity, uid)) continue;
         try {
-          if (state === undefined) await this.examine(box, uid, senders);
-          else if (state === "posting") await this.finish(box, uid);
+          await this.examine(box, uid, senders);
         } catch (error) {
           this.log(`mail ${box.uidValidity}/${uid}: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
     } finally {
-      await box.close();
+      await this.drain();
+      if (box) {
+        try {
+          if (present) await this.label(box, present);
+        } finally {
+          await box.close();
+        }
+      }
     }
   }
 
@@ -122,7 +136,7 @@ export class MailBridge {
     const key = `${MAIL_SYSTEM_SOURCE}:${this.o.address}:${id}`;
     const done = this.o.db
       .query<{ uid_validity: string; uid: number }, [string, string | null]>(
-        "SELECT uid_validity, uid FROM mails WHERE state IN ('posting', 'posted') AND (key = ?1 OR (?2 IS NOT NULL AND message_id = ?2))"
+        "SELECT uid_validity, uid FROM mails WHERE state IN ('posting', 'labelling', 'posted') AND (key = ?1 OR (?2 IS NOT NULL AND message_id = ?2))"
       )
       .get(key, messageId ?? null);
     if (done) return this.note(box, uid, "duplicate", `the same mail as ${done.uid_validity}/${done.uid}`, { key, ...(messageId ? { messageId } : {}) });
@@ -136,7 +150,8 @@ export class MailBridge {
     if (!person) return this.note(box, uid, "rejected", `${sender} is not on the senders list`, ids);
     const verdict = authenticated(headers, sender.slice(sender.lastIndexOf("@") + 1));
     if (!verdict.ok) return this.note(box, uid, "rejected", verdict.reason, ids);
-    // From here the sender is who they say: what goes wrong may be told them.
+    // From here the sender is who they say: what goes wrong may be told them. The text is mailparser's: a mail with only
+    // HTML is read as its text rendering (tags, scripts and links' targets gone), never as raw HTML (#36742).
     const route = routing(mail.text ?? "", this.o.defaultAgent);
     if (!route.ok) return this.refuse(box, uid, mail, headers, sender, route.reason, ids);
     const state = await this.hub<StateResponse>(`/api/state?as=${MAIL_SYSTEM_SOURCE}`);
@@ -146,7 +161,9 @@ export class MailBridge {
     const reachable = new Set(state.participants.filter((p) => p.kind === "agent" && !p.retired && p.id !== "system").map((p) => p.id));
     const targets = route.targets.filter((id) => reachable.has(id));
     const unknown = route.targets.filter((id) => !reachable.has(id));
-    const missing = `no agent ${unknown.map((id) => `@${id}`).join(", ")} on the Hub (or not seen for days)`;
+    const missing = route.fallback
+      ? `your first line names no agent, and the default agent @${route.targets[0]} is not on the Hub (or not seen for days)`
+      : `no agent ${unknown.map((id) => `@${id}`).join(", ")} on the Hub (or not seen for days)`;
     if (targets.length === 0) return this.refuse(box, uid, mail, headers, sender, missing, ids);
     // The attachments that fit the caps, in order, uploaded once; the rest named.
     const files: FileRef[] = [];
@@ -198,34 +215,54 @@ export class MailBridge {
       const answered = await this.reply(mail, headers, sender, `${missing}. It went to ${targets.map((id) => `@${id}`).join(", ")}.`).catch((e: unknown) => `answer failed: ${e}`);
       this.log(`mail ${box.uidValidity}/${uid}: ${missing}; ${answered}`);
     }
-    await this.finish(box, uid);
   }
 
   /**
-   * Posts mail `uid` to each of its agents that has not got it yet, as its key tells the Hub, then marks it read and
-   * labelled in Gmail. Cut short, it stays "posting" and the next poll goes on from where it stopped.
+   * Posts each mail decided on (state "posting") to each of its agents that has not got it yet, from what was stored
+   * (its text and its files already on the Hub), as its key tells the Hub; nothing of the mailbox is needed. Cut short,
+   * a mail stays "posting" and the next poll goes on from where it stopped; all posted, it is "labelling".
    */
-  private async finish(box: MailboxSession, uid: number): Promise<void> {
+  private async drain(): Promise<void> {
     const { db } = this.o;
-    const mail = db.query<Posting, [string, number]>("SELECT * FROM mails WHERE uid_validity = ?1 AND uid = ?2").get(box.uidValidity, uid)!;
-    for (const target of JSON.parse(mail.targets) as string[]) {
-      if (db.query("SELECT 1 FROM posts WHERE key = ?1 AND target = ?2").get(mail.key, target)) continue;
-      const res = await this.hub<PostMessageResponse>("/api/messages", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          from: MAIL_SYSTEM_SOURCE,
-          to: `@{${mail.person},${target}}`,
-          text: mail.text,
-          fileIds: JSON.parse(mail.files),
-          idempotencyKey: `${mail.key}:${target}`,
-        }),
-      });
-      db.query("INSERT INTO posts (key, target, seq, at) VALUES (?1, ?2, ?3, ?4)").run(mail.key, target, res.message.seq, Date.now());
-      this.log(`mail ${box.uidValidity}/${uid} is #${res.message.seq} for @${target}`);
+    for (const mail of db.query<Posting, []>("SELECT * FROM mails WHERE state = 'posting' ORDER BY at").all()) {
+      try {
+        for (const target of JSON.parse(mail.targets) as string[]) {
+          if (db.query("SELECT 1 FROM posts WHERE key = ?1 AND target = ?2").get(mail.key, target)) continue;
+          const res = await this.hub<PostMessageResponse>("/api/messages", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              from: MAIL_SYSTEM_SOURCE,
+              to: `@{${mail.person},${target}}`,
+              text: mail.text,
+              fileIds: JSON.parse(mail.files),
+              idempotencyKey: `${mail.key}:${target}`,
+            }),
+          });
+          db.query("INSERT INTO posts (key, target, seq, at) VALUES (?1, ?2, ?3, ?4)").run(mail.key, target, res.message.seq, Date.now());
+          this.log(`mail ${mail.uid_validity}/${mail.uid} is #${res.message.seq} for @${target}`);
+        }
+        db.query("UPDATE mails SET state = 'labelling' WHERE uid_validity = ?1 AND uid = ?2").run(mail.uid_validity, mail.uid);
+      } catch (error) {
+        this.log(`mail ${mail.uid_validity}/${mail.uid}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
-    await box.markPosted(uid);
-    db.query("UPDATE mails SET state = 'posted' WHERE uid_validity = ?1 AND uid = ?2").run(box.uidValidity, uid);
+  }
+
+  /**
+   * Marks each mail posted everywhere read and labelled in Gmail, where it is still in the inbox (`present`, of this
+   * UIDVALIDITY); one archived or moved since is left alone, silently. Then it is "posted".
+   */
+  private async label(box: MailboxSession, present: Set<number>): Promise<void> {
+    const { db } = this.o;
+    for (const mail of db.query<{ uid_validity: string; uid: number }, []>("SELECT uid_validity, uid FROM mails WHERE state = 'labelling'").all()) {
+      try {
+        if (mail.uid_validity === box.uidValidity && present.has(mail.uid)) await box.markPosted(mail.uid);
+        db.query("UPDATE mails SET state = 'posted' WHERE uid_validity = ?1 AND uid = ?2").run(mail.uid_validity, mail.uid);
+      } catch (error) {
+        this.log(`mail ${mail.uid_validity}/${mail.uid}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
   }
 
   /** A mail from an accepted sender that reaches no agent: noted, and the sender told why (when they may be). */
@@ -244,7 +281,8 @@ export class MailBridge {
 
   /**
    * Answers `sender` by mail with `why` (Can #36529), unless the mail is one that must not be answered (noReplyReason)
-   * or they had an answer in the last REPLY_EVERY_MS. Says what happened, for the notes.
+   * or they had an answer in the last REPLY_EVERY_MS. The answer is noted before it is sent (#36741): one Gmail took
+   * before the connection broke, or the bridge stopped, is not sent again right away. Says what happened, for the notes.
    */
   private async reply(mail: ParsedMail, headers: readonly HeaderLine[], sender: string, why: string): Promise<string> {
     const { db } = this.o;
@@ -252,6 +290,7 @@ export class MailBridge {
     if (not) return `not answered: ${not}`;
     const last = db.query<{ at: number }, [string]>("SELECT at FROM replies WHERE sender = ?1").get(sender)?.at;
     if (last !== undefined && Date.now() - last < REPLY_EVERY_MS) return "not answered: answered less than 10 minutes ago";
+    db.query("INSERT OR REPLACE INTO replies (sender, at) VALUES (?1, ?2)").run(sender, Date.now());
     const subject = mail.subject ?? "";
     await this.o.mailer.send({
       to: sender,
@@ -260,7 +299,6 @@ export class MailBridge {
       ...(mail.messageId ? { inReplyTo: mail.messageId, references: mail.messageId } : {}),
       headers: { "Auto-Submitted": "auto-replied" },
     });
-    db.query("INSERT OR REPLACE INTO replies (sender, at) VALUES (?1, ?2)").run(sender, Date.now());
     return "answered";
   }
 

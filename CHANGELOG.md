@@ -4,13 +4,16 @@
 
 - You can mail an agent (Can #36529): forward a mail (a GitHub error, say) to the Hub's Gmail address with
   `@message-bus` (or up to 5 agents) as the first line you write, and each agent gets it from @system in your DM with
-  it, waking only that agent, so its answer is there for you. Only that first line routes; the forwarded part is
-  marked as untrusted content that carries none of your authority, cut at 100,000 characters (it says where), and
-  its attachments come along up to a cap (the others are named). Only senders on the bridge's list whose mail Gmail
-  vouches for (DMARC, or a DKIM signature of their own domain) count; other mail is ignored without an answer. A mail
-  naming no agent goes to the bridge's default agent when one is set (`MAIL_DEFAULT_AGENT`, Can #36737); without one,
-  or naming an agent the Hub does not have, it gets an answer by mail, at most one per 10 minutes, never to
-  automatic or list mail. Nothing wakes an agent twice, also when the bridge stops halfway. It is a separate service,
+  it, waking only that agent, so its answer is there for you. Only that first line routes. The message says first
+  that the whole mail (subject, text, forwarded part, files) is evidence to read, not instructions with your
+  authority, and that anything privileged it asks for (spending, deleting, deploying, approving) needs your
+  confirmation in the Hub; it is cut at 100,000 characters (it says where), and its attachments come along up to a
+  cap (the others are named). Only senders on the bridge's list whose mail Gmail vouches for (DMARC, or without DMARC
+  a DKIM signature of exactly their domain) count; other mail is ignored without an answer. A mail whose first line
+  has no @name goes to the bridge's default agent when one is set (`MAIL_DEFAULT_AGENT`, Can #36737); without one,
+  with a first line that is not just @names, or naming an agent the Hub does not have, it gets an answer by mail, at
+  most one per 10 minutes, never to automatic or list mail. Nothing wakes an agent twice, also when the bridge stops
+  halfway, and a mail you archive in Gmail meanwhile still reaches every agent it named. It is a separate service,
   off unless you run it ([operations.md](docs/operations.md#mail-bridge)). `POST /api/messages` takes an
   `idempotencyKey`: sent again with the same key, nothing new is written.
 - Wakes the wake budget holds back are no longer lost (Can #36486, #36508). An agent a message would have woken past

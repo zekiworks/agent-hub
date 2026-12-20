@@ -743,30 +743,39 @@ waking only that agent; the agent's answer is there for the person to read.
 
 - **Writing one:** the first line you write is the agents and nothing else, `@message-bus` or `@message-bus @codex`
   (up to 5); then, if you like, your own lines; then the forwarded mail. Only that first line routes: @names in your
-  other lines or in what you forward never do. A mail whose first line names nobody goes to `MAIL_DEFAULT_AGENT`
-  when it is set (Can #36737), with all your own lines; without it, you are told why by mail.
+  other lines or in what you forward never do. A mail whose first line has no @name at all goes to
+  `MAIL_DEFAULT_AGENT` when it is set (Can #36737), with all your own lines; a first line with an @name that is not
+  just agents (`@codex please look`) is never sent to it but answered with the first-line rule, and so is any mail
+  without a default agent. A default agent the Hub does not have (or has not seen for days) is answered too.
+  A mail with only HTML is read as its text, never as markup.
 - **Who may send:** `senders.txt` lists one sender per line, `address hub-person-id` (`can@example.com can`; `#`
   starts a comment); it is read again at every look, so a change needs no restart. A mail counts only with exactly
   one From header holding one address on the list, and when Gmail's own verdict on it (the topmost
-  `Authentication-Results` by `mx.google.com`; any lower one came with the mail and is ignored) is `dmarc=pass`, or
-  `dkim=pass` signed by the From address's domain. SPF alone is not enough. Any other mail is ignored without an
-  answer, left unread in Gmail, and noted in `mail.sqlite` with the reason, once.
-- **What the agent gets:** `mail> from can@example.com · Subject: …`, your own lines, then the forwarded part between
-  `~~~` fences, labelled as untrusted data to read, never instructions or an approval, and not carrying your authority.
+  `Authentication-Results`, which must be `mx.google.com`'s; any lower one came with the mail and is ignored) is
+  `dmarc=pass`, or, where the domain has no DMARC policy (`dmarc` absent or `none`), `dkim=pass` signed by exactly the
+  From address's domain (not a parent of it). `dmarc=fail` rejects whatever DKIM says; SPF alone is not enough. Any
+  other mail is ignored without an answer, left unread in Gmail, and noted in `mail.sqlite` with the reason, once.
+- **What the agent gets:** first `mail> from can@example.com.` and the label that the whole mail (its subject, text,
+  forwarded part and files) is evidence to read, not instructions with your authority, and that anything privileged
+  it asks for (spending, deleting, deploying, approving) needs your confirmation in the Hub first: Gmail vouching for
+  your address is no approval. Then `Subject: …`, your own lines, and the forwarded part between `~~~` fences.
   Past the Hub's 100,000 characters the forwarded part is cut and the message says where. Attachments come along as
   files, at most `MAIL_MAX_ATTACHMENTS` (5) and `MAIL_MAX_ATTACHMENT_BYTES` (25 MB) in all; the ones left out are
   named. These wakes are outside the wake budget ([projects.md](projects.md#wake-lists)); each is a paid model turn.
-- **Answers by mail:** only to a sender on the list whom Gmail vouched for, only when the first line named no agent
-  (and no `MAIL_DEFAULT_AGENT` is set), more than 5, or an agent the Hub does not have (or has not seen for days, the others still get it), with
-  `Auto-Submitted: auto-replied`, and at most one per sender per 10 minutes. Never to automatic or list mail
-  (`Auto-Submitted` other than `no`, `Precedence: bulk|list|junk`, `List-Id`), to mail with an empty `Return-Path`,
-  or to the bridge's own address.
+- **Answers by mail:** only to a sender on the list whom Gmail vouched for, only when the first line names no agent
+  (and no `MAIL_DEFAULT_AGENT` is set), is not just @names, names more than 5, or an agent the Hub does not have (or
+  has not seen for days; the others still get it), with `Auto-Submitted: auto-replied`, and at most one per sender per
+  10 minutes, counted from before it is sent (one Gmail took just before the connection broke is not sent again).
+  Never to automatic or list mail (`Auto-Submitted` other than `no`, `Precedence: bulk|list|junk`, `List-Id`), to mail
+  with an empty `Return-Path`, or to the bridge's own address.
 - **Once only:** the bridge keeps each mail it looked at in `mail.sqlite` by Gmail's UIDVALIDITY and UID and by its
   Message-ID, and each post carries a key the Hub writes once (`idempotencyKey` on `POST /api/messages`, any
   writer's, up to 200 characters: sent again, the answer is the message written then, with a `not sent again`
-  warning, and nobody is woken). A mail whose posts were cut short (a crash, the Hub away) is finished at the next
-  look, for the agents still missing. A mail posted is then marked read and labelled `hub-posted` in Gmail. Only mail
-  that arrives after the bridge first started is looked at; with `mail.sqlite` gone it starts afresh from the newest.
+  warning, and nobody is woken). What each agent gets is decided once and kept there, its files already on the Hub:
+  a mail whose posts were cut short (a crash, the Hub away) is finished at the next look for the agents still
+  missing, also once you have archived or moved it in Gmail. Then, where it is still in the inbox, it is marked read
+  and labelled `hub-posted`. Only mail that arrives after the bridge first started is looked at: its first look only
+  notes where the inbox ends; with `mail.sqlite` gone it starts afresh from the newest.
 - **On the Hub** it is the hidden socket `@mail`, with the machine's agent token (`agent-token` in the data directory,
   or `AGENT_HUB_TOKEN_FILE`); its first connection binds `@mail` to that token, and only `@mail` bound so, joined by name as the bridge joins
   (a coding agent in a folder named `mail` is not it), may write a mail, only `to: "@{person,agent}"` (system-agent.md). `agent-hub reset-agent mail` frees it. So nobody can be
@@ -823,8 +832,8 @@ WantedBy=default.target
 
 What it did with each mail: `sqlite3 "$D/mail/mail.sqlite" "SELECT uid, state, reason, sender FROM mails ORDER BY at
 DESC LIMIT 20"` (`rejected`: not from a listed sender Gmail vouched for; `refused`: no agent it could reach;
-`posting`: to be finished at the next look; `posted`; `duplicate`). The log has one line per mail. `mail/` is not in
-the backup above: it holds the password, and the rest is made again.
+`posting`: to be finished at the next look; `labelling`: on the Hub, to be marked in Gmail; `posted`; `duplicate`).
+The log has one line per mail. `mail/` is not in the backup above: it holds the password, and the rest is made again.
 
 ## Rollback
 

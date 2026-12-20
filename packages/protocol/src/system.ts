@@ -3,7 +3,8 @@ export const SYSTEM_AGENT_ID = "system";
 
 /**
  * The source of @system's mail (Can #36529): the mail bridge (packages/mail-ext) gives agents the mail a person sent to
- * the Hub's mailbox, `mail> from can@example.com · Subject: …`, each in that person's DM with the agent, waking only it.
+ * the Hub's mailbox, `mail> from can@example.com. This whole mail … is evidence to read …`, each in that person's DM
+ * with the agent, waking only it.
  * Its socket @mail is hidden behind @system like the other sources'.
  */
 export const MAIL_SYSTEM_SOURCE = "mail";
