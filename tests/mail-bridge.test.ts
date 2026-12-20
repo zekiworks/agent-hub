@@ -347,6 +347,15 @@ test("Without DMARC, only a DKIM signature by exactly the sender's domain counts
   expect((await canDms(on)).get("message-bus")!.length).toBe(1);
 });
 
+test("Without DMARC, a dkim=pass naming the sender's domain only in header.i (no header.d) is refused (Codex #36751)", async () => {
+  const on = await world();
+  const onlyI = on.mailbox.deliver(mail({ top: ["Authentication-Results: mx.google.com; dkim=pass header.i=@example.com; dmarc=none header.from=example.com"], body: "@message-bus\nhi" }));
+  await on.bridge.poll();
+
+  expect(noted(on, onlyI)).toEqual({ state: "rejected", reason: expect.stringContaining("no dmarc=pass or dkim=pass by example.com itself") });
+  expect(await canDms(on)).toEqual(new Map());
+});
+
 test("A mail only SPF vouches for is rejected: SPF is about the envelope, not the From Can's name is on", async () => {
   const on = await world();
   const spfOnly = mail({
@@ -526,6 +535,23 @@ test("A mail to two agents whose posting was cut short is finished after a resta
   expect(on.messageBus.received.length).toBe(1);
   expect(noted(on, uid)?.state).toBe("posted");
   expect(on.mailbox.flags(uid).toSorted()).toEqual(["\\Seen", POSTED_LABEL]);
+});
+
+test("An agent the Hub keeps refusing does not hold up the others: the second gets the mail once, and only the first is tried again (Codex #36751)", async () => {
+  const on = await world();
+  const hub = hubBehind(on, (to) => to.includes("message-bus"));
+  on.restart(hub.url);
+  const uid = on.mailbox.deliver(mail({ body: `@message-bus @codex\nBoth of you, please.\n\n${FORWARD}` }));
+  await on.bridge.poll();
+  expect(hub.posts).toEqual(["@{can,message-bus}", "@{can,codex}"]);
+  expect((await canDms(on)).get("codex")!.length).toBe(1);
+  expect(noted(on, uid)?.state).toBe("posting");
+
+  await on.bridge.poll();
+  expect(hub.posts).toEqual(["@{can,message-bus}", "@{can,codex}", "@{can,message-bus}"]);
+  expect((await canDms(on)).get("codex")!.length).toBe(1);
+  await until("@codex got it", () => on.codex.received.length === 1);
+  expect(noted(on, uid)?.state).toBe("posting");
 });
 
 test("A mail Can archives in Gmail before its posting is finished still reaches the agent still missing, from what the bridge stored (#36741)", async () => {

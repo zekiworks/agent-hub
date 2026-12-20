@@ -89,7 +89,8 @@ export function authenticated(headers: readonly HeaderLine[], fromDomain: string
   if (dmarc && dmarc.result !== "none") return { ok: false, reason: `${GMAIL_AUTHSERV_ID} says dmarc=${dmarc.result} for ${dmarcFrom ?? domain} (${said})` };
   for (const r of gmail.results) {
     if (r.method !== "dkim" || r.result !== "pass") continue;
-    const signer = (r.props["header.d"] ?? r.props["header.i"]?.replace(/^.*@/, ""))?.toLowerCase().replace(/\.$/, "");
+    // The signing domain only (Codex #36751): header.i is an identity the signer asserts, not who signed.
+    const signer = r.props["header.d"]?.toLowerCase().replace(/\.$/, "");
     if (signer === domain) return { ok: true, by: `dkim=pass header.d=${signer}` };
   }
   return { ok: false, reason: `${GMAIL_AUTHSERV_ID} found no dmarc=pass or dkim=pass by ${domain} itself (${said})` };
@@ -149,7 +150,7 @@ export function routing(body: string, fallback?: string): Routing {
     if (fallback && !AT_TOKEN.test(line)) {
       return { ok: true, targets: [fallback], own: first < 0 ? "" : lines.slice(first, start).join("\n").trim(), forwarded, fallback: true };
     }
-    return { ok: false, reason: `the first line you write must name the agents and nothing else, like "@message-bus" (up to ${MAX_TARGETS}), before what you forward` };
+    return { ok: false, reason: `the first line you write must name the agents and nothing else, like "@message-bus" (up to ${MAX_TARGETS}), before what you forward: put the @names alone on line 1 and your note on line 2` };
   }
   const targets = [...new Set([...line.matchAll(new RegExp(`@(${ID})`, "gi"))].map((m) => m[1]!.toLowerCase()))];
   if (targets.length > MAX_TARGETS) return { ok: false, reason: `the first line names ${targets.length} agents; a mail goes to ${MAX_TARGETS} at most` };

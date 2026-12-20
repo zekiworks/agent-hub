@@ -219,15 +219,17 @@ export class MailBridge {
 
   /**
    * Posts each mail decided on (state "posting") to each of its agents that has not got it yet, from what was stored
-   * (its text and its files already on the Hub), as its key tells the Hub; nothing of the mailbox is needed. Cut short,
-   * a mail stays "posting" and the next poll goes on from where it stopped; all posted, it is "labelling".
+   * (its text and its files already on the Hub), as its key tells the Hub; nothing of the mailbox is needed. Each agent
+   * on its own (Codex #36751): one the Hub refuses for good does not hold up the others. Cut short, a mail stays
+   * "posting" and the next poll goes on with the agents still missing; all posted, it is "labelling".
    */
   private async drain(): Promise<void> {
     const { db } = this.o;
     for (const mail of db.query<Posting, []>("SELECT * FROM mails WHERE state = 'posting' ORDER BY at").all()) {
-      try {
-        for (const target of JSON.parse(mail.targets) as string[]) {
-          if (db.query("SELECT 1 FROM posts WHERE key = ?1 AND target = ?2").get(mail.key, target)) continue;
+      let missing = 0;
+      for (const target of JSON.parse(mail.targets) as string[]) {
+        if (db.query("SELECT 1 FROM posts WHERE key = ?1 AND target = ?2").get(mail.key, target)) continue;
+        try {
           const res = await this.hub<PostMessageResponse>("/api/messages", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -241,11 +243,12 @@ export class MailBridge {
           });
           db.query("INSERT INTO posts (key, target, seq, at) VALUES (?1, ?2, ?3, ?4)").run(mail.key, target, res.message.seq, Date.now());
           this.log(`mail ${mail.uid_validity}/${mail.uid} is #${res.message.seq} for @${target}`);
+        } catch (error) {
+          missing++;
+          this.log(`mail ${mail.uid_validity}/${mail.uid} for @${target}: ${error instanceof Error ? error.message : String(error)}`);
         }
-        db.query("UPDATE mails SET state = 'labelling' WHERE uid_validity = ?1 AND uid = ?2").run(mail.uid_validity, mail.uid);
-      } catch (error) {
-        this.log(`mail ${mail.uid_validity}/${mail.uid}: ${error instanceof Error ? error.message : String(error)}`);
       }
+      if (missing === 0) db.query("UPDATE mails SET state = 'labelling' WHERE uid_validity = ?1 AND uid = ?2").run(mail.uid_validity, mail.uid);
     }
   }
 
