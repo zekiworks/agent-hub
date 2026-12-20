@@ -82,7 +82,11 @@ async function open(
         };
       };
       let current: ReturnType<typeof make> | null = make(device.endpoint, bytes(device.madeFor));
-      PushManager.prototype.getSubscription = async () => current as unknown as PushSubscription | null;
+      PushManager.prototype.getSubscription = async () => {
+        // A test sets lookupFails to make the browser's own lookup fail.
+        if (Reflect.get(window, "lookupFails")) throw new DOMException("lookup failed", "AbortError");
+        return current as unknown as PushSubscription | null;
+      };
       PushManager.prototype.subscribe = async (options?: PushSubscriptionOptionsInit) => {
         const key = new Uint8Array(options!.applicationServerKey as Uint8Array).buffer;
         log.subscribedWith.push(text(key));
@@ -204,7 +208,7 @@ browserTest("a failed check with the Hub keeps the mark and the offer, Settings 
     await page.locator("#settings-btn").click({ timeout: 10_000 });
     const again = page.getByRole("button", { name: "Check again" });
     await again.waitFor({ timeout: 10_000 });
-    await page.getByText(/couldn't check with the hub/i).waitFor({ timeout: 5_000 });
+    await page.getByText(/couldn't check whether this device/i).waitFor({ timeout: 5_000 });
     // Nothing was decided on the failed answer: still marked, the first-screen offer still due, no card shown.
     expect(await page.evaluate(() => [localStorage.getItem("agent-bus.push"), localStorage.getItem("agent-bus.pushOffer")])).toEqual(["1", "ask"]);
     expect(await offer(page).count()).toBe(0);
@@ -215,6 +219,32 @@ browserTest("a failed check with the Hub keeps the mark and the offer, Settings 
     expect(await page.evaluate(() => localStorage.getItem("agent-bus.push"))).toBe("1");
     expect(await pushLog(page)).toEqual({ unsubscribed: [], subscribedWith: [] });
     expect(hubHas(d.endpoint)).toEqual({ [d.endpoint]: "hal" });
+    expect(errors).toEqual([]);
+  } finally {
+    await page.context().close();
+  }
+}, 30_000);
+
+browserTest("a failed lookup in the browser is the same: the mark stays, Settings offers Check again, and a later check finds it on", async () => {
+  const d = device(hubKey);
+  await subscribed("hal", d);
+  const errors: string[] = [];
+  const page = await open("hal", d, { "agent-bus.pushOffer": "ask", "agent-bus.push": "1" }, {
+    width: 1280,
+    before: async (p) => {
+      p.on("pageerror", (err) => errors.push(err.message));
+      await p.addInitScript(() => Reflect.set(window, "lookupFails", true));
+    },
+  });
+  try {
+    await page.locator("#settings-btn").click({ timeout: 10_000 });
+    const again = page.getByRole("button", { name: "Check again" });
+    await again.waitFor({ timeout: 10_000 });
+    expect(await page.evaluate(() => [localStorage.getItem("agent-bus.push"), localStorage.getItem("agent-bus.pushOffer")])).toEqual(["1", "ask"]);
+    await page.evaluate(() => Reflect.set(window, "lookupFails", false));
+    await again.click();
+    await page.getByText(/on for this device/i).waitFor({ timeout: 5_000 });
+    expect(await pushLog(page)).toEqual({ unsubscribed: [], subscribedWith: [] });
     expect(errors).toEqual([]);
   } finally {
     await page.context().close();

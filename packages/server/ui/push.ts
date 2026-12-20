@@ -63,12 +63,13 @@ export async function pushState(): Promise<PushState> {
   if (APPLE_TOUCH && !standalone()) return "home-screen-first";
   if (!supported()) return "unsupported";
   if (Notification.permission === "denied") return "denied";
-  const sub = await subscription();
   let on = false;
   try {
+    const sub = await subscription();
     on = sub !== null && (await hubUses(sub));
   } catch {
-    // The Hub didn't answer (Codex #36065): the mark and a pending offer stay; the next check asks again.
+    // The browser or the Hub didn't answer (Codex #36065, #36113): the mark and a pending offer stay; the next check
+    // asks again.
     return "unknown";
   }
   // Off for this Hub: the page's own notifications (notify.ts) are this device's alerts again.
