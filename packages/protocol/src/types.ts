@@ -754,6 +754,13 @@ export interface MoveThreadRequest {
   from: string;
   toConversationId: string;
   intoThread?: number;
+  /**
+   * What the mover confirmed (Codex #36905): the conversation the thread was in and its newest message number then.
+   * Moved since, or a message written in it since, nothing moves (409; for a newer message with `messages` and
+   * `lastSeq`, the thread as it is now). Without them, the thread goes as it is.
+   */
+  expectedConversationId?: string;
+  expectedLastSeq?: number;
 }
 
 /** The thread's first message and the conversation it is in now, how many messages moved, and @system's note left behind. */

@@ -12,7 +12,7 @@
 // thread there under the title in the box, "Existing thread" lists the room's threads and their sub-threads (the
 // untitled ones this page loaded too), those begun after it greyed (POST /api/messages/:seq/move).
 import type { Conversation, Message, MoveMessageResponse, MoveThreadResponse, ThreadsResponse } from "@agent-bus/protocol";
-import { api, postJson } from "./api";
+import { api, ApiError, postJson } from "./api";
 import { dictated } from "./dictate";
 import { PHONE } from "./dom";
 import { errorText } from "./format";
@@ -23,7 +23,7 @@ import { nestedThreads } from "./nestedthreads";
 import { threadHash, viewHash } from "./routing";
 import { pushAddress, replaceAddress } from "./nav";
 import { conversationAddress, conversationTitle, state, type View } from "./state";
-import { knownSubThreads, threadsOf } from "./threads";
+import { knownSubThreads, threadsOf, type Threads } from "./threads";
 import { titleButton, titleRow } from "./titles";
 
 interface Place {
@@ -107,25 +107,26 @@ function messageThreads(id: string, titled: ThreadsResponse["threads"], message:
 }
 
 /**
- * How many messages Move thread takes for thread `root` of conversation `id`, as far as this page knows (antigravity-
- * benchmark #36875, Codex #36876): its first message, its replies and its sub-threads' (counted as their bars count
- * them: what the Hub said, and the replies loaded since). Undefined when the page has not loaded `root`.
+ * Thread `root` as this page knows it (antigravity-benchmark #36875, Codex #36876): how many messages Move thread takes
+ * (its first message, its replies and its sub-threads', counted as their bars count them: what the Hub said, and the
+ * replies loaded since), and its newest message's number, what the mover confirms (Codex #36905). `threads`: the
+ * page's threads, as drawn.
  */
-export function threadSize(id: string, root: number): number | undefined {
-  const messages = state.caches.get(id)?.messages;
-  if (!messages?.some((m) => m.seq === root)) return undefined;
-  const threads = threadsOf(messages);
+export function threadSize(threads: Threads, root: number): { size: number; lastSeq: number } {
   const subs = knownSubThreads(root);
-  const replies = (seq: number): number => {
+  let size = 1;
+  let lastSeq = root;
+  const count = (seq: number): void => {
     const info = threads.info.get(seq) ?? subs.find((s) => s.seq === seq);
     const loaded = threads.replies.get(seq) ?? [];
-    return (info?.replies ?? 0) + (info ? loaded.filter((m) => m.seq > info.lastSeq) : loaded).length;
+    size += (info?.replies ?? 0) + (info ? loaded.filter((m) => m.seq > info.lastSeq) : loaded).length;
+    lastSeq = Math.max(lastSeq, info?.lastSeq ?? 0, info?.latest?.seq ?? 0, loaded.at(-1)?.seq ?? 0);
   };
+  count(root);
   const under = new Set([...threads.parentOf].filter(([, parent]) => parent === root).map(([s]) => s));
   for (const s of subs) under.add(s.seq);
-  let size = 1 + replies(root);
-  for (const s of under) size += replies(s);
-  return size;
+  for (const s of under) count(s);
+  return { size, lastSeq };
 }
 
 /** The move window for thread `root` of `conv`. */
@@ -258,13 +259,24 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
   send.type = "button";
   const actions = h("div", "dialog-actions");
   actions.append(send);
-  // Before Move thread is pressed: that the whole thread goes, how many messages, and where (Codex #36876). The Hub
-  // moves what is in the thread when it is pressed, a reply written since included.
+  // Before Move thread is pressed: that the whole thread goes, how many messages, and where (Codex #36876). What it
+  // says is what the Hub is asked to move (Codex #36905): a message written in it since, or the thread moved, and the
+  // Hub refuses; it then says the thread as it is now (`hub`), to be confirmed again.
   const summary = one ? undefined : h("p", "dialog-hint move-thread-summary");
   summary?.setAttribute("aria-live", "polite");
+  let hub: { size: number; lastSeq: number } | undefined;
+  /** What the summary says now: what Move thread asks the Hub to move, not a reply come in since it was drawn. */
+  let said: { size: number; lastSeq: number } | undefined;
+  /** The thread as the window shows it: this page's count, or the Hub's when that is newer. */
+  const confirmed = (): { size: number; lastSeq: number } | undefined => {
+    const messages = state.caches.get(conv.id)?.messages ?? [];
+    const here = messages.some((m) => m.seq === root) ? threadSize(threadsOf(messages), root) : undefined;
+    return hub && (!here || hub.lastSeq >= here.lastSeq) ? hub : here;
+  };
   const summarize = (): void => {
     if (!summary) return;
-    const size = threadSize(conv.id, root);
+    said = confirmed();
+    const size = said?.size;
     const replies = size === undefined ? "" : size === 1 ? `, 1 message (#${root}, no replies yet)` : `, ${size} messages (#${root} and ${size - 1} repl${size === 2 ? "y" : "ies"})`;
     const thread = into === undefined ? undefined : threads?.find((t) => t.seq === into)?.label;
     const to = !picked ? ": pick the room to move it to" : thread !== undefined && where === "existing" ? ` into "${thread}" in ${picked.label}` : ` to ${picked.label}`;
@@ -294,11 +306,11 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
 
   /** Existing thread for the picked room: its threads the search keeps. */
   const drawThreads = (): void => {
-    summarize();
     threadFilter.hidden = !picked;
     if (!picked) {
       newerHint.hidden = true;
       threadList.replaceChildren(h("p", "dialog-hint", "Pick a room first."));
+      summarize();
       return;
     }
     const q = threadFilter.value.trim().toLowerCase();
@@ -306,6 +318,8 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
     const kept = listed.filter((t) => !q || t.label.toLowerCase().includes(q));
     // A pick the search hides is no pick (Codex #34735): Move would send the thread into one no longer in sight.
     if (into !== undefined && !kept.some((t) => t.seq === into)) into = undefined;
+    // Said after that: a thread the search hid is no longer named (Codex #36905).
+    summarize();
     newerHint.hidden = !kept.some(newer);
     if (threadsLoading) threadList.replaceChildren(h("p", "dialog-hint", "Loading threads…"));
     else if (!threads) threadList.replaceChildren(h("p", "dialog-hint", "Its threads did not load."));
@@ -376,7 +390,6 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
   };
 
   const draw = (): void => {
-    summarize();
     if (shown.length === 0) {
       list.replaceChildren(h("li", "forward-empty", all.length === 0 ? "You are in no other room." : "No room by that name."));
       search.removeAttribute("aria-activedescendant");
@@ -409,6 +422,7 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
       list.querySelector(`#move-thread-choice-${at}`)?.scrollIntoView({ block: "nearest" });
     } else search.removeAttribute("aria-activedescendant");
     syncInto();
+    summarize();
   };
 
   let moving = false;
@@ -444,7 +458,11 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
       const body = { from: state.me, toConversationId: picked.conv.id, ...(intoThread === undefined ? {} : { intoThread }) };
       const res = one
         ? await postJson<MoveMessageResponse>(`/api/messages/${root}/move`, body)
-        : await postJson<MoveThreadResponse>(`/api/messages/${root}/move-thread`, body);
+        : await postJson<MoveThreadResponse>(`/api/messages/${root}/move-thread`, {
+            ...body,
+            expectedConversationId: conv.id,
+            ...(said ? { expectedLastSeq: said.lastSeq } : {}),
+          });
       state.conversations.set(res.conversation.id, res.conversation);
       dialog.close();
       let titleError = "";
@@ -453,7 +471,12 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
       // Moved all the same: it opens there, and says the title did not change, as Rename thread… does.
       if (titleError) alert(`Moved, but not ${one ? "made a thread" : "renamed"}: ${titleError}`);
     } catch (err) {
-      error.textContent = `Not moved: ${errorText(err)}`;
+      // Written in since it was confirmed: the thread as it is now, to be confirmed again (Codex #36905).
+      const now = err instanceof ApiError && err.status === 409 ? err.body : {};
+      const grown = typeof now.messages === "number" && typeof now.lastSeq === "number" ? { size: now.messages, lastSeq: now.lastSeq } : undefined;
+      if (grown) hub = grown;
+      summarize();
+      error.textContent = `Not moved: ${errorText(err)}${grown ? " Press Move thread again to move it all." : ""}`;
       error.hidden = false;
       send.disabled = false;
       send.textContent = sendText;

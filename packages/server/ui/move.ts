@@ -5,7 +5,7 @@
 // ⋯ → "Move…" opens Move thread's window for it (movethread.ts; Ümit #36115: to another room and its threads too). On
 // a thread's first message ⋯ → "Move thread…" opens that window for the whole thread (Ümit #36864).
 // Only messages the bus would move can be dragged; the page redraws from the bus's "changed" frame.
-import type { Message, MoveMessageResponse } from "@agent-bus/protocol";
+import { SYSTEM_AGENT_ID, type Message, type MoveMessageResponse } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { dom, PHONE } from "./dom";
 import { agentMessageInMyRoom } from "./edit";
@@ -45,10 +45,17 @@ export function movable(message: Message, threads: Threads | undefined): boolean
 /**
  * Whether ⋯ on `message`, a thread's first message (or a sub-thread's) I may move (mayMove), moves its whole thread
  * (Ümit #36864: "we should be able to move all the messages from room to room and thread"). Move thread's window and
- * the Hub's checks (POST …/move-thread) as from the conversation's ⋯; a bug's thread goes to another room too, as there.
+ * the Hub's checks (POST …/move-thread) as from the conversation's ⋯; a bug's thread of mine goes to another room too,
+ * as there. An agent's thread goes only with everything in it mine to move too (antigravity-benchmark #36903): not with
+ * another person's message, @system's or an agent's task in it (the Hub checks them all, this the loaded ones).
  */
 export function movableThread(message: Message, threads: Threads | undefined): boolean {
-  return mayMove(message, threads) && startsThread(message, threads);
+  if (!mayMove(message, threads) || !startsThread(message, threads)) return false;
+  if (message.from === state.me) return true;
+  const subs = [...threads.parentOf].filter(([, parent]) => parent === message.seq).map(([s]) => s);
+  return ![message.seq, ...subs].some((s) =>
+    threads.replies.get(s)?.some((m) => m.from !== state.me && (m.fromKind !== "agent" || m.from === SYSTEM_AGENT_ID || !!m.task))
+  );
 }
 
 /** Per loaded page (a new array on every change): the messages answered by one I may not move along with them. */
@@ -315,20 +322,20 @@ async function moveInto(message: Message, into: number, name: string): Promise<v
 
 /**
  * In a movable message's ⋯: "Move…", to a thread of its room or to another room (Ümit #36115); on a thread's first
- * message (`thread`), "Move thread…", saying it takes the whole thread and how many messages this page knows of
- * (antigravity-benchmark #36875: never a whole thread moved from a button that says one message).
+ * message (with the page's `threads`), "Move thread…", saying it takes the whole thread and how many messages this
+ * page knows of (antigravity-benchmark #36875: never a whole thread moved from a button that says one message).
  */
-export function moveButton(message: Message, thread = false): HTMLButtonElement {
+export function moveButton(message: Message, threads?: Threads): HTMLButtonElement {
   const button = h("button", "msg-action-btn msg-move-btn");
   setIcon(button, "corner-down-right");
   button.type = "button";
-  const size = thread ? threadSize(message.conversationId, message.seq) : undefined;
-  const count = size === undefined ? "" : ` (${size} message${size === 1 ? "" : "s"})`;
-  button.title = thread ? `Move thread…${count}` : "Move…";
-  button.setAttribute("aria-label", thread ? `Move thread #${message.seq}${count}` : `Move message #${message.seq}`);
+  const size = threads ? threadSize(threads, message.seq).size : undefined;
+  const count = `(${size} message${size === 1 ? "" : "s"})`;
+  button.title = threads ? `Move thread… ${count}` : "Move…";
+  button.setAttribute("aria-label", threads ? `Move thread #${message.seq} ${count}` : `Move message #${message.seq}`);
   button.addEventListener("click", () => {
     const conv = state.conversations.get(message.conversationId);
-    if (conv && thread) moveThread(conv, message.seq);
+    if (conv && threads) moveThread(conv, message.seq);
     else if (conv) moveMessage(conv, message);
   });
   return button;

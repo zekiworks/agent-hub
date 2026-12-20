@@ -1373,6 +1373,15 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
  * titled thread goes into a newer one too (Ümit #34609): its first message, older than that thread, answers nothing
  * there; it is that thread's sub-thread by its title alone (thread_titles.parent_root). A titled thread with
  * sub-threads of its own does not go (one level of sub-threads).
+ *
+ * A thread an agent began goes by Move's rule for an agent's message (Can #36411, antigravity-benchmark #36903;
+ * othersMessageRefusal), as its first message would alone: by a person in its room, not an agent's task, and only when
+ * everything it carries is that person's to move too (not another person's message, @system's or an agent's task). A
+ * person's thread, mine or another's, carries everything, as ever (Ümit #25686: the room's members keep it in order).
+ *
+ * With `expectedConversationId` and `expectedLastSeq` (Codex #36905), what the mover confirmed: where the thread was
+ * and its newest message then. Moved since, or a message written in it since, nothing moves (409); the 409 for a
+ * newer message carries the thread as it is now (`messages`, `lastSeq`), to be confirmed again.
  */
 export async function moveThread(ctx: BusContext, req: Request, seq: number): Promise<MoveThreadResponse> {
   const { db, hub } = ctx;
@@ -1396,6 +1405,33 @@ export async function moveThread(ctx: BusContext, req: Request, seq: number): Pr
   const sub = root.threadParent !== undefined;
   if (!sub && (db.chainRootOf(seq) !== seq || (db.threadRootOf(seq) !== seq && !db.hasReplies(seq)))) {
     throw new HttpError(400, `#${seq} is not the first message of a thread: open the thread and move it from its ⋯ menu`);
+  }
+  const chain = db.chainSeqs(seq);
+  if (root.fromKind === "agent" && root.from !== writer.id) {
+    for (const n of chain) {
+      const carried = n === seq ? root : db.getMessage(n);
+      if (!carried || (n !== seq && carried.from === writer.id)) continue;
+      const refused = othersMessageRefusal(writer, carried, source, "move");
+      if (refused) throw new HttpError(403, n === seq ? refused : `The thread #${seq} would take #${n} along, and ${refused}`);
+    }
+  }
+  const expectedSource = body.expectedConversationId ?? undefined;
+  if (expectedSource !== undefined && typeof expectedSource !== "string") throw new HttpError(400, "expectedConversationId must be a conversation id");
+  const expectedLast = body.expectedLastSeq ?? undefined;
+  if (expectedLast !== undefined && (typeof expectedLast !== "number" || !Number.isSafeInteger(expectedLast))) {
+    throw new HttpError(400, "expectedLastSeq must be a message number");
+  }
+  if (expectedSource !== undefined && expectedSource !== source.id) {
+    throw new HttpError(409, `The thread #${seq} moved to another conversation since you looked. Nothing was moved.`);
+  }
+  const lastSeq = Math.max(...chain);
+  if (expectedLast !== undefined && lastSeq > expectedLast) {
+    const since = chain.filter((n) => n > expectedLast).length;
+    throw new HttpError(
+      409,
+      `${since === 1 ? "A message was" : `${since} messages were`} written in the thread since you looked: it has ${chain.length} now. Nothing was moved.`,
+      { messages: chain.length, lastSeq }
+    );
   }
   const target = db.getConversation(body.toConversationId.trim());
   if (!target) throw new HttpError(404, `Unknown conversation "${body.toConversationId}"`);

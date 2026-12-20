@@ -244,3 +244,43 @@ test("an agent's message a person moved says so where it is now, on the website'
   expect(entry).toContain("(Moved here by @uma, not by its writer.)");
   expect(history.slice(history.indexOf(`#${mine} @carol`))).not.toContain("Moved here");
 });
+
+test("a person moves an agent's thread only when all of it is theirs or agents' to move: not an agent's bug, nor one carrying another person's reply or an agent's approval, the message that keeps it named; a person's thread, another's too, carries anything (antigravity-benchmark #36903, Ümit #25686)", async () => {
+  const desk = (await send({ from: "carol", to: "#thread-desk", text: "desk opens" })).conversation.id;
+  const moveThread = (seq: number) => postJson(bus, `/api/messages/${seq}/move-thread`, { from: "carol", toConversationId: desk });
+  const refused = (text: string) => JSON.stringify({ error: text });
+
+  // An agent's thread with my reply and another agent's: it goes.
+  const plain = await said(alpha, "the delivery came");
+  await send({ from: "carol", replyToSeq: plain, text: "which boxes?" });
+  await send({ from: beta.id, replyToSeq: plain, text: "the blue ones", wake: [] });
+  expect((await moveThread(plain)).status).toBe(200);
+
+  // Uma's answer in it: the thread stays, the message that keeps it named.
+  const asked = await said(alpha, "the till is short");
+  const hers = (await send({ from: "uma", replyToSeq: asked, text: "I counted twice" })).message.seq;
+  expect(await statusAndText(await moveThread(asked))).toEqual([
+    403,
+    refused(`The thread #${asked} would take #${hers} along, and #${hers} is @uma's; you move only your own messages, the copies you forwarded and agents'`),
+  ]);
+  // An agent's bug begins its thread; an agent's approval answers in one.
+  const bug = await said(alpha, "the scanner beeps twice", { type: "bug" });
+  await send({ from: "carol", replyToSeq: bug, text: "since when?" });
+  expect(await statusAndText(await moveThread(bug))).toEqual([403, refused(`#${bug} is @${alpha.id}'s bug: only its writer moves it`)]);
+  const noted = await said(alpha, "the lights flicker");
+  await send({ from: "carol", replyToSeq: noted, text: "all of them?" });
+  const ask = (await send({ from: beta.id, replyToSeq: noted, text: "@carol may I call the electrician?", task: { type: "approval" }, wake: [] })).message.seq;
+  expect(await statusAndText(await moveThread(noted))).toEqual([
+    403,
+    refused(`The thread #${noted} would take #${ask} along, and #${ask} is @${beta.id}'s approval: only its writer moves it`),
+  ]);
+  for (const seq of [asked, hers, bug, noted, ask]) {
+    expect((await getJson<{ message: Message }>(bus, `/api/messages/${seq}`, "carol")).message.conversationId).toBe(shop);
+  }
+
+  // A person's thread, uma's too, goes with everything in it, as Move thread always moved them (Ümit #25686).
+  const theirs = (await send({ from: "uma", conversationId: shop, text: "my shelf plan" })).message.seq;
+  await send({ from: "carol", replyToSeq: theirs, text: "looks good" });
+  await send({ from: beta.id, replyToSeq: theirs, text: "@carol may I order shelves?", task: { type: "approval" }, wake: [] });
+  expect((await moveThread(theirs)).status).toBe(200);
+});

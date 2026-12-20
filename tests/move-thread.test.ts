@@ -574,3 +574,27 @@ test("a message's receipts waited on are not shown once it moved meanwhile into 
     ws.close();
   }
 });
+
+test("with what the mover confirmed, a message written in the thread since, or the thread moved since, refuses the move (409) and says the thread as it is now; confirmed again, it moves (Codex #36905)", async () => {
+  const { lab, small, root, replies } = await rooms();
+  const seen = replies[1]!.message.seq;
+  const late = await send({ from: "uma", replyToSeq: seen, text: "one more thing" });
+  const confirmed = (lastSeq: number, from = lab) =>
+    postJson(bus, `/api/messages/${root.message.seq}/move-thread`, { from: "carol", toConversationId: small, expectedConversationId: from, expectedLastSeq: lastSeq });
+
+  const grown = await confirmed(seen);
+  expect([grown.status, await grown.json()]).toEqual([
+    409,
+    { error: "A message was written in the thread since you looked: it has 4 now. Nothing was moved.", messages: 4, lastSeq: late.message.seq },
+  ]);
+  const elsewhere = await confirmed(late.message.seq, small);
+  expect([elsewhere.status, await elsewhere.text()]).toEqual([
+    409,
+    JSON.stringify({ error: `The thread #${root.message.seq} moved to another conversation since you looked. Nothing was moved.` }),
+  ]);
+  expect((await getJson<MessagesResponse>(bus, `/api/conversations/${lab}/messages`, "carol")).messages.map((m) => m.seq)).toContain(late.message.seq);
+
+  const res = await confirmed(late.message.seq);
+  expect(res.status).toBe(200);
+  expect(((await res.json()) as MoveThreadResponse).moved).toBe(4);
+});

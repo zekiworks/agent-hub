@@ -45,12 +45,14 @@ export function extensionUrl(name: string): string {
   return `/ext/${encodeURIComponent(name)}/${encodeURIComponent(fileKey)}/`;
 }
 
-/** A request the Hub answered with an error: what it said, and the HTTP status. */
+/** A request the Hub answered with an error: what it said, the HTTP status, and the rest of its answer (HttpError's extra). */
 export class ApiError extends Error {
   readonly status: number;
-  constructor(message: string, status: number) {
+  readonly body: Record<string, unknown>;
+  constructor(message: string, status: number, body: Record<string, unknown> = {}) {
     super(message);
     this.status = status;
+    this.body = body;
   }
 }
 
@@ -78,7 +80,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     const error = isJsonObject(body) && typeof body.error === "string" ? body.error : `${res.status} ${res.statusText}`;
-    throw new ApiError(error, res.status);
+    throw new ApiError(error, res.status, isJsonObject(body) ? body : {});
   }
   return body as T;
 }

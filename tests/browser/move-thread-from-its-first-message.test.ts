@@ -2,26 +2,32 @@
 // missing", had no Move ("we should be able to move all the messages from room to room and thread"). A thread's first
 // message of mine now has "Move thread…" there, saying how many messages go (antigravity-benchmark #36875); it opens
 // Move thread's window, which says the whole thread goes and where before it is pressed (Codex #36876). The Hub moves
-// the thread as it is when pressed, a reply written since included, and refuses a room I am no longer in.
+// what that said: a reply written since, and it refuses, the window saying the thread as it is now, to be confirmed
+// again (Codex #36905); it refuses a room I am no longer in. An agent's thread goes only when all of it is mine or
+// agents' to move (antigravity-benchmark #36903).
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Page } from "playwright-core";
+import type { BusConnection } from "../../packages/client/src/connection";
 import { startTaskExtension, type TaskExtension } from "../helpers";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
-import { post, startHub, type TestHub } from "../support/hub";
+import { connectAgent, post, startHub, type TestHub } from "../support/hub";
 
 let dataDir: string;
 let taskExt: TaskExtension;
 let hub: TestHub;
+let alpha: { id: string; connection: BusConnection };
 // With the task extension: Ümit's thread begins with a bug of hers.
 beforeAll(async () => {
   dataDir = mkdtempSync(path.join(tmpdir(), "move-thread-first-"));
   taskExt = await startTaskExtension(dataDir);
   hub = startHub({ humans: ["umit", "uma"], dataDir, taskExtension: taskExt.url });
+  alpha = await connectAgent(hub, "alpha");
 });
 afterAll(async () => {
+  alpha?.connection.close();
   await closeBrowser();
   await hub.stop();
   await taskExt.stop();
@@ -140,7 +146,7 @@ browserTest("my reply in a thread still moves alone with Move…, while its firs
   }
 }, 60_000);
 
-browserTest("a reply written after Move thread's window opened moves with the thread, and the window counts it once redrawn (Codex #36876)", async () => {
+browserTest("a reply written after Move thread's window said the thread is refused, the window then says the thread as it is now, and Move thread again moves it all (Codex #36905)", async () => {
   const { here, away, root } = await rooms("c");
   const { page, context, errors } = await openSite(hub, { human: "umit", hash: `#/c/${here}/t/${root}` });
   try {
@@ -149,15 +155,108 @@ browserTest("a reply written after Move thread's window opened moves with the th
     await pick(page, "away-c");
     const summary = dialog.locator(".move-thread-summary");
     expect(await summary.textContent()).toBe(`Moves the whole thread, 3 messages (#${root} and 2 replies) to #away-c.`);
+    // On the page behind the window, not in what it said.
     const late = (await say("uma", { replyToSeq: root, text: "Late thought" })).message.seq;
     await page.locator("#message-scroll").getByText("Late thought").waitFor({ state: "attached", timeout: 10_000 });
-    await pick(page, "away-c");
+    const send = dialog.getByRole("button", { name: "Move thread", exact: true });
+    await send.click();
+    const error = dialog.locator(".composer-error");
+    await error.waitFor({ timeout: 10_000 });
+    expect(await error.textContent()).toBe(
+      "Not moved: A message was written in the thread since you looked: it has 4 now. Nothing was moved. Press Move thread again to move it all."
+    );
     expect(await summary.textContent()).toBe(`Moves the whole thread, 4 messages (#${root} and 3 replies) to #away-c.`);
-    // Pressed before the window is drawn again: the Hub takes the thread as it is now, this reply too.
-    const later = (await say("uma", { replyToSeq: late, text: "Later thought" })).message.seq;
+    expect(await where(late)).toMatchObject({ conversationId: here });
+    await send.click();
+    await dialog.waitFor({ state: "detached", timeout: 10_000 });
+    for (const seq of [root, late]) expect(await where(seq)).toMatchObject({ conversationId: away });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("a thread picked in Existing thread and then hidden by Find a thread is no longer named in what Move thread says (Codex #36905)", async () => {
+  const { here, root } = await rooms("e");
+  const { page, context, errors } = await openSite(hub, { human: "umit", hash: `#/c/${here}/t/${root}` });
+  try {
+    await page.locator("#message-scroll").getByText("On the phone only").waitFor({ timeout: 10_000 });
+    const dialog = await moveThreadWindow(page, root, 3);
+    await pick(page, "away-e");
+    await dialog.getByRole("radio", { name: "Existing thread" }).check();
+    await dialog.locator(".threads-item", { hasText: "Phone" }).click();
+    const summary = dialog.locator(".move-thread-summary");
+    expect(await summary.textContent()).toBe(`Moves the whole thread, 3 messages (#${root} and 2 replies) into "Phone" in #away-e.`);
+    await dialog.getByLabel("Find a thread").fill("zzz");
+    expect(await summary.textContent()).toBe(`Moves the whole thread, 3 messages (#${root} and 2 replies) to #away-e.`);
+    await dialog.getByRole("button", { name: "Move thread", exact: true }).click();
+    expect(await dialog.locator(".composer-error").textContent()).toBe("Pick the thread to move it into.");
+    expect(await where(root)).toMatchObject({ conversationId: here });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("Move thread… on a sub-thread's first message counts and moves that sub-thread alone, its thread staying (antigravity-benchmark #36903)", async () => {
+  const { here, away, root, answer, reply } = await rooms("f");
+  const side = (await say("umit", { replyToSeq: root, text: "Which mic?" })).message.seq;
+  await post(hub, `/api/messages/${side}/title`, "umit", { from: "umit", title: "Mic setup", sub: true });
+  const under = (await say("uma", { replyToSeq: side, text: "The usb one" })).message.seq;
+  const { page, context, errors } = await openSite(hub, { human: "umit", hash: `#/c/${here}/t/${root}` });
+  try {
+    await page.locator("#message-scroll").getByText("Which mic?").waitFor({ timeout: 10_000 });
+    // The thread counts its sub-thread's messages; the sub-thread only its own.
+    expect(await (await actions(page, root)).getByRole("button", { name: `Move thread #${root} (5 messages)` }).isVisible()).toBe(true);
+    await page.getByRole("button", { name: `More buttons for message #${root}` }).click();
+    const dialog = await moveThreadWindow(page, side, 2);
+    expect(await dialog.getByRole("heading").textContent()).toBe('Move "Mic setup"');
+    expect(await dialog.locator(".move-thread-summary").textContent()).toBe(`Moves the whole sub-thread, 2 messages (#${side} and 1 reply): pick the room to move it to.`);
+    await pick(page, "away-f");
     await dialog.getByRole("button", { name: "Move thread", exact: true }).click();
     await dialog.waitFor({ state: "detached", timeout: 10_000 });
-    for (const seq of [root, late, later]) expect(await where(seq)).toMatchObject({ conversationId: away });
+    for (const seq of [side, under]) expect(await where(seq)).toMatchObject({ conversationId: away });
+    for (const seq of [root, answer, reply]) expect(await where(seq)).toMatchObject({ conversationId: here });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("an agent's thread offers Move thread… when all of it is mine or agents', not when it is its bug or holds uma's answer, which the Hub refuses too (antigravity-benchmark #36903)", async () => {
+  const { here, away } = await rooms("g");
+  await post(hub, `/api/conversations/${here}/members`, "umit", { from: "umit", ids: [alpha.id] });
+  const write = async (text: string, task?: { type: "bug"; title: string }) =>
+    (await alpha.connection.write({ to: "#here-g" }, text, { wake: [], ...(task ? { task } : {}) })).message.seq;
+  const plain = await write("The delivery came");
+  await say("umit", { replyToSeq: plain, text: "Which boxes?" });
+  const asked = await write("The till is short");
+  const hers = (await say("uma", { replyToSeq: asked, text: "I counted twice" })).message.seq;
+  const bug = await write("The scanner beeps twice", { type: "bug", title: "Scanner beeps" });
+  await say("umit", { replyToSeq: bug, text: "Since when?" });
+  const moveThread = async (seq: number) => {
+    const res = await fetch(`${hub.url}/api/messages/${seq}/move-thread`, {
+      method: "POST",
+      headers: { ...hub.as("umit"), "Content-Type": "application/json" },
+      body: JSON.stringify({ from: "umit", toConversationId: away }),
+    });
+    return [res.status, ((await res.json()) as { error?: string }).error];
+  };
+  const { page, context, errors } = await openSite(hub, { human: "umit", hash: `#/c/${here}/t/${plain}` });
+  try {
+    await page.locator("#message-scroll").getByText("Which boxes?").waitFor({ timeout: 10_000 });
+    expect(await (await actions(page, plain)).getByRole("button", { name: `Move thread #${plain} (2 messages)` }).isVisible()).toBe(true);
+    for (const [seq, text] of [[asked, "I counted twice"], [bug, "Since when?"]] as const) {
+      await page.evaluate((hash) => (location.hash = hash), `#/c/${here}/t/${seq}`);
+      await page.locator("#message-scroll").getByText(text).waitFor({ timeout: 10_000 });
+      expect(await (await actions(page, seq)).locator(".msg-move-btn").count()).toBe(0);
+    }
+    expect(await moveThread(asked)).toEqual([
+      403,
+      `The thread #${asked} would take #${hers} along, and #${hers} is @uma's; you move only your own messages, the copies you forwarded and agents'`,
+    ]);
+    expect(await moveThread(bug)).toEqual([403, `#${bug} is @${alpha.id}'s bug: only its writer moves it`]);
+    expect(await moveThread(plain)).toEqual([200, undefined]);
     expect(errors).toEqual([]);
   } finally {
     await context.close();
