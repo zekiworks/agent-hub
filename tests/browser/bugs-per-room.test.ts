@@ -909,3 +909,47 @@ browserTest("Bugs closed after following the conversation from a room left on a 
     await context.close();
   }
 }, 60_000);
+
+// A Bugs tab pinned to A, and the tab following the conversation, opened in B, back in A under it (the pinned one
+// stands for it, Can #13093). ✕ on the pinned tab leaves the following one showing A: A's page stays (Codex #36939).
+// The Workspace closed shows neither: A's page is forgotten (Codex #36938).
+for (const close of ["pinned tab's ✕", "Workspace's ✕"]) {
+  const workspace = close.startsWith("Workspace");
+  browserTest(`the ${close} on a pinned Bugs tab, the tab following the conversation hidden under it, ${workspace ? "forgets" : "keeps"} that room's bug page (Codex #36938, #36939)`, async () => {
+    const tag = workspace ? "Twin closed" : "Twin kept";
+    const a = await room(`${tag.replace(" ", "-").toLowerCase()}-a`);
+    const b = await room(`${tag.replace(" ", "-").toLowerCase()}-b`);
+    await fileBug(a, `${tag} A bug`);
+    await fileBug(b, `${tag} B bug`);
+    const { page, context, errors } = await openSite(hub, { human: "umit", hash: `#/c/${a}`, width: 1400 });
+    try {
+      await railBugs(page).click({ timeout: 10_000 });
+      await row(page, `${tag} A bug`).click({ timeout: 10_000 });
+      await bugPage(page, `${tag} A bug`).waitFor({ timeout: 10_000 });
+      await page.locator("#pane-tabs .tab.active .tab-pin").click();
+      // The following tab, opened in B beside the pinned one (another tab shown first), follows back to A.
+      await go(page, b);
+      await page.locator('#ws-rail [data-ext="search"]').click();
+      await railBugs(page).click();
+      await showsList(page, `${tag} B bug`);
+      await go(page, a);
+      await bugPage(page, `${tag} A bug`).waitFor({ timeout: 10_000 });
+      if (workspace) {
+        await page.locator("#pane-close").click();
+        await railBugs(page).click();
+        await showsList(page, `${tag} A bug`);
+        await reload(page);
+        await showsList(page, `${tag} A bug`);
+      } else {
+        await page.locator("#pane-tabs .tab.pinned .tab-close").click();
+        await page.locator("#pane-tabs .tab.pinned").waitFor({ state: "detached", timeout: 10_000 });
+        await bugPage(page, `${tag} A bug`).waitFor({ timeout: 10_000 });
+        await reload(page);
+        await bugPage(page, `${tag} A bug`).waitFor({ timeout: 10_000 });
+      }
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
+}

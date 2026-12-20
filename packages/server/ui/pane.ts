@@ -61,7 +61,7 @@ export interface PaneExtension {
 
 /**
  * A tab closed (PaneExtension.closed): what it was about, whether it was pinned to that or followed the conversation,
- * and what the extension's other tabs, still open, are about.
+ * and what the extension's other tabs, still open, are about: none with the Workspace hidden (Codex #36938, #36939).
  */
 export interface ClosedTab {
   view: View;
@@ -431,12 +431,21 @@ export function closePane(): void {
   if (closing) tellClosed(closing);
 }
 
-/** Tells `tab`'s extension its tab was closed (Ümit #36857): what it showed is forgotten, so drawn afresh if shown again. */
+/**
+ * Tells `tab`'s extension its tab was closed (Ümit #36857), with its other tabs still open: none once the Workspace is
+ * hidden (✕ at the top, Esc, Hide Workspace, or the last tab gone; Codex #36939), as nothing of it shows then. What
+ * it showed is forgotten, so drawn afresh if shown again; with the Workspace hidden, every tab of it is.
+ */
 function tellClosed(tab: Tab): void {
   const extension = extensionOf(tab);
   if (!extension?.closed) return;
+  const others: View[] = [];
+  for (const t of tabs) {
+    if (t.ext !== tab.ext) continue;
+    if (t === tab || !open) drawnFor.delete(keyOf(t));
+    else others.push(viewOf(t));
+  }
   drawnFor.delete(keyOf(tab));
-  const others = tabs.filter((t) => t !== tab && t.ext === tab.ext).map(viewOf);
   extension.closed({ view: viewOf(tab), pinned: tab.pinned, others });
 }
 

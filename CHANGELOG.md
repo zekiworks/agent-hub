@@ -4,8 +4,9 @@
 
 - Bugs closed on a bug's page opens next on the list, not on that bug again (Ümit #36857): ✕ on its tab or at the
   top of the Workspace, Esc, or Bugs in the rail again forgets the bug pages it was on, in every room it followed you
-  to, also after a refresh; closing a Bugs tab pinned to a room forgets that room's. A Bugs tab still open keeps its
-  page and the comment being written on it (Codex #36897). A bug's page left open still comes back after a refresh,
+  to, also after a refresh; closing a Bugs tab pinned to a room forgets that room's. Another Bugs tab left open in
+  the Workspace keeps its page and the comment being written on it (Codex #36897); hiding the Workspace leaves none
+  open (Codex #36939). A bug's page left open still comes back after a refresh,
   and 🐞 on a bug's message still opens its page.
 
 - `agent-hub --version` says which release is installed (Ümit #36888).

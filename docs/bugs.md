@@ -175,8 +175,9 @@ does for a bug moved away or deleted since. ← Bugs and + New bug, and the list
 while the page scrolls (Ümit #35432); + New bug starts the form in the tab's room, also in a tab pinned to another room
 than the one on the left. Closing Bugs (✕ on its tab or at the top, Esc, or Bugs in the rail again) forgets the bug
 pages it was on: Bugs opens next on the list, with its filters, also after a refresh (Ümit #36857). The tab following
-the conversation forgets every room's page; a tab pinned to a room, that room's. A room another Bugs tab still open
-is about keeps its page and a comment being written on it (Codex #36897). 🐞 on a bug's message still opens its page.
+the conversation forgets every room's page; a tab pinned to a room, that room's. A room another Bugs tab left open in
+the Workspace is about keeps its page and a comment being written on it (Codex #36897); hiding the Workspace (✕ at the
+top, Esc) leaves none open (Codex #36939). 🐞 on a bug's message still opens its page.
 
 - **List**, as Threads… (Ümit #32254): one search box over the bugs' titles and descriptions that follows the typing,
   "Open only" (ticked at first) and, with a project or room on the left, "Everywhere"; More filters holds status
