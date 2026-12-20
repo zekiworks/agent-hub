@@ -8649,6 +8649,48 @@ mark.msg-highlight {
 .bug-link-count {
   color: var(--muted);
 }
+/* Boxes, choices and buttons side by side on a bug's page and in the New bug form (Can #35720: "align the bottom of
+   input boxes"): one height, their bottoms on one line, a box's name over it; the words beside them (its status,
+   priority, who) in the middle of that line. A finger's size on a phone, as its links are there. */
+.bugs {
+  --bug-box: 32px;
+}
+.bug-form {
+  --bug-box: 42px;
+}
+@media (max-width: 640px) {
+  .bugs {
+    --bug-box: 44px;
+  }
+}
+.bug-controls,
+.bug-wontfix,
+.bug-link-add,
+.bug-form-row {
+  align-items: flex-end;
+}
+.bug-controls .bug-select,
+.bug-wontfix .bug-select,
+.bug-wontfix .bug-dup,
+.bug-link-add .bug-select,
+.bug-form .bug-pair .bug-select,
+.bug-controls > button,
+.bug-controls > span,
+.bug-wontfix > button,
+.bug-link-add > button,
+.bug-form-row > button {
+  box-sizing: border-box;
+  height: var(--bug-box);
+}
+.bug-controls > button,
+.bug-controls > span,
+.bug-wontfix > button,
+.bug-link-add > button,
+.bug-form-row > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 /* A bug filed with a title alone: "No description." as a plain line, no frame (Ümit #32645). */
 .bug-text.bug-text-none {
   border: 0;

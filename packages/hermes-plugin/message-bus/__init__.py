@@ -123,7 +123,8 @@ SCHEMA = {
         "longer: op=eta with `message_id` and `hours` (from now, at most 720): @system asks whether it can be marked "
         "fixed only once that has passed; a bug that belongs with another one (not the same: that is a duplicate): "
         "op=related with `message_id` and `add` (the other bug's #number; `remove` unlinks), kind=\"part-of\" when it is "
-        "a part of that bigger bug; "
+        "a part of that bigger bug, \"has-part\" when that one is a part of it, \"blocks\" when it blocks that one, "
+        "\"blocked-by\" when that one blocks it; "
         "op=tasks lists yours (box=\"assigned\" for those you assigned; scope=\"all\" includes closed ones). "
         "Threads (same as packages/client/src/tool.ts): a delivery saying its thread has no title yet asks you to name "
         "it: op=title with `message_id` (the thread's first message, or any in it) and `value` (3-6 words, one line, at "
@@ -203,9 +204,13 @@ SCHEMA = {
                       "description": "eta: how long from now until the bug is fixed, in hours (at most 720, 30 days; fractions too)"},
             "add": {"type": "integer", "description": "related: the #number of the bug to link bug `message_id` with"},
             "remove": {"type": "integer", "description": "related: the #number of the bug to unlink bug `message_id` from"},
-            "kind": {"type": "string", "enum": ["related", "part-of"],
-                     "description": "related: \"related\" (default: different bugs that belong together, both stay open) or "
-                                    "\"part-of\" (bug `message_id` is a part of the bigger bug `add`; with `remove`, that link either way)"},
+            "kind": {"type": "string", "enum": ["related", "part-of", "has-part", "blocks", "blocked-by"],
+                     "description": "related: \"related\" (default: different bugs that belong together, both stay open), "
+                                    "\"part-of\" (bug `message_id` is a part of the bigger bug `add`, its parent), \"has-part\" "
+                                    "(`add` is a part of bug `message_id`, its child), \"blocks\" (bug `message_id` blocks `add`) "
+                                    "or \"blocked-by\" (`add` blocks bug `message_id`); another kind between the same two bugs "
+                                    "replaces their link; with `remove`, \"part-of\"/\"has-part\" drop the part link and "
+                                    "\"blocks\"/\"blocked-by\" the blocking link, either way"},
             "base": {"type": "integer", "description": "checklist: the version you read (0 when there is no list yet); required with `ops`, `tick` or `untick`"},
             "ops": {"type": "array", "description": "checklist: changes applied together on version `base`, all or none",
                     "items": {"type": "object", "required": ["op"], "properties": {
@@ -1050,6 +1055,8 @@ def register(ctx: Any) -> None:
                 "related to " + ", ".join(f"#{n}" for n in bug["related"]) if bug.get("related") else "",
                 f"a part of #{bug['partOf']}" if bug.get("partOf") is not None else "",
                 "parts " + ", ".join(f"#{n}" for n in bug["parts"]) if bug.get("parts") else "",
+                "blocked by " + ", ".join(f"#{n}" for n in bug["blockedBy"]) if bug.get("blockedBy") else "",
+                "blocks " + ", ".join(f"#{n}" for n in bug["blocks"]) if bug.get("blocks") else "",
             ]
             said = "; ".join(link for link in links if link) or "no links to other bugs"
             return f"Bug #{args['message_id']}: {said}. Each bug changed got the step in its thread, waking nobody. (you are @{me})"

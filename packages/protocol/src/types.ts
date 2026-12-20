@@ -281,19 +281,31 @@ export interface BugFields {
   partOf?: number;
   /** The bugs that are a part of this one (their `partOf`), sorted, at most BUG_PARTS_MAX. */
   parts: number[];
+  /**
+   * The bugs this one blocks (Can #35720): each lists this one in its `blockedBy`. Sorted, at most BUG_BLOCKING_MAX,
+   * never in a circle (a bug blocking, through others, a bug that blocks it).
+   */
+  blocks: number[];
+  /** The bugs that block this one (their `blocks`), sorted, at most BUG_BLOCKING_MAX. */
+  blockedBy: number[];
 }
 
 /** How many bugs one bug may be related to, and how many parts it may have (Ümit #35344, #35348). */
 export const BUG_RELATED_MAX = 20;
 export const BUG_PARTS_MAX = 50;
+/** How many bugs one bug may block, and be blocked by (Can #35720). */
+export const BUG_BLOCKING_MAX = 50;
 
 /**
- * A bug's links as every reader gets them (Ümit #35344): one kept before bugs had links has none, read as []. Filled in
- * place, always in this order, so the Hub's copy and the Tasks service's stay the same data (Codex #34587).
+ * A bug's links as every reader gets them (Ümit #35344): one kept before bugs had links has none, read as []; one kept
+ * before bugs could block others blocks none (Can #35720). Filled in place, always in this order, so the Hub's copy and
+ * the Tasks service's stay the same data (Codex #34587).
  */
 export function bugLinks(bug: BugFields): BugFields {
   bug.related ??= [];
   bug.parts ??= [];
+  bug.blocks ??= [];
+  bug.blockedBy ??= [];
   return bug;
 }
 
@@ -1462,13 +1474,21 @@ export interface TaskActionRequest {
   reason?: string;
 }
 
-/** How two bugs are linked (Ümit #35344, #35348): they belong together, or one is a part of the other. */
-export type BugLinkKind = "related" | "part-of";
+/**
+ * How bug `seq` is linked with another bug `add` (Ümit #35344, #35348, Can #35720), said of `seq`: "related" (they
+ * belong together), "part-of" (`seq` is a part of `add`, its parent), "has-part" (`add` is a part of `seq`, its child),
+ * "blocks" (`seq` blocks `add`), "blocked-by" (`add` blocks `seq`).
+ */
+export const BUG_LINK_KINDS = ["related", "part-of", "has-part", "blocks", "blocked-by"] as const;
+export type BugLinkKind = (typeof BUG_LINK_KINDS)[number];
 
 /**
- * POST /api/tasks/:seq/related (Ümit #35344, #35348): links bug `seq` with bug `add`, or unlinks it from bug `remove`.
- * `kind` "related" (default): both list each other. "part-of": `seq` becomes a part of `add` (replacing the bug it was a
- * part of); with `remove`, the part-of link between the two goes, whichever is the part. Already so: nothing changes.
+ * POST /api/tasks/:seq/related (Ümit #35344, #35348, Can #35720): links bug `seq` with bug `add`, or unlinks it from
+ * bug `remove`. `kind` "related" (default): both list each other. "part-of": `seq` becomes a part of `add` (replacing the
+ * bug it was a part of); "has-part": `add` becomes a part of `seq` (replacing the bug `add` was a part of). "blocks":
+ * `seq` blocks `add`; "blocked-by": `add` blocks `seq`. Two bugs have one link at most: another kind between them
+ * replaces the one they had. With `remove`, "part-of" and "has-part" drop the part link between the two whichever is the
+ * part, "blocks" and "blocked-by" the blocking link whichever blocks. Already so: nothing changes.
  */
 export interface BugRelatedRequest {
   from: string;

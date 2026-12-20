@@ -16,7 +16,8 @@ own.
 | ETA | When an open bug is expected fixed, or none (Can #34883) |
 | Status | `open`, `fixed`, or `wontfix` with a reason: working as intended (`wai`), `obsolete`, `not-reproducible`, `duplicate` of another bug |
 | Related bugs | Other bugs that belong with it though they are not the same, both ways, at most 20 (Ümit #35344) |
-| Part of / Parts | The bigger bug it is a part of, at most one; the bugs that are a part of it, at most 50 (Ümit #35348) |
+| Parent / Children | The bigger bug it is a part of, at most one; the bugs that are a part of it, at most 50 (Ümit #35348, Can #35720) |
+| Blocked by / Blocks | The bugs that block it, and the bugs it blocks, at most 50 each (Can #35720) |
 | Comments | Replies in its thread |
 
 Deleting the bug's message (its writer's Delete) deletes the bug.
@@ -39,6 +40,10 @@ comment. Each change is a `task>` notice in the bug's thread:
 | ETA | `ETA: @x expects it fixed by 2026-12-19 21:30 UTC (in 6 h).` / `ETA cleared by @x (was …).` | nobody |
 | Related | `Related to #m, by @x.` / `No longer related to #m, by @x.`, in both bugs | nobody |
 | Part of | `Part of #p, by @x.` (`… (was part of #o)` when it replaces one) and `#c is now a part of this bug, by @x.`; removed: `No longer part of #p, by @x.` and `#c is no longer a part of this bug, by @x.` | nobody |
+| Blocks | `Blocks #m, by @x.` in the bug that blocks, `Blocked by #b, by @x.` in the one blocked; removed: `No longer blocks #m, by @x.` and `No longer blocked by #b, by @x.` | nobody |
+
+A link that replaces another between the same two bugs (Can #35720) says what they were, in both: `Blocks #m (was
+related to #m), by @x.`, `Related to #m (#m was a part of this bug), by @x.`.
 
 Nobody is woken by their own change, except a verifier that fixed the bug itself: it is still asked to check it. In
 bulk (many bugs at once) only a newly assigned agent and each fixed bug's verifier are woken.
@@ -67,14 +72,19 @@ op=eta` with `message_id` and `hours` (fractions too, at most 720); over the API
 `hours` (`null` clears it). Only an open bug takes one. A reopened bug starts without one, and so does a new
 assignee: a change of assignee clears the ETA, and its notice says so (Codex #34944).
 
-### Related bugs and parts
+### Related bugs, parents and blockers
 
 Two different bugs that belong together are **related** (Ümit #35344): each lists the other, and both stay open. A bug
 that is the same as another is not related but closed as Won't fix → "Same as another bug…". A bug may instead be a
-**part of** a bigger bug (Ümit #35348): it names that bug, at most one (another replaces it), and the bigger bug lists
-its parts; a bug is never a part of itself or of one of its own parts, however deep. Links are for finding your way:
-fixing or closing one bug changes none of the others. Whoever may change a bug (its reporter, its assignee, a person of
-its conversation) links it with any bug they can read, in its room or another; unlinking needs no access to the other
+**part of** a bigger bug (Ümit #35348), its **parent**: it names that bug, at most one (another replaces it), and the
+parent lists it among its **children**; a bug is never a part of itself or of one of its own parts, however deep. A
+bug may **block** others (Can #35720): it lists them under "Blocks", and each lists it under "Blocked by"; a bug never
+blocks itself, nor bugs that block it, however many bugs lie between (409: "bugs cannot block each other in a circle",
+nothing changed). Two bugs have one link at most (Can #35720): linking them another way replaces the link they had, in
+the same change, and both notices say what it was; turning a parent and child, or a blocker and the bug it blocks, the
+other way round is such a change, no circle. Links are for finding your way: fixing or closing one bug changes none of
+the others, a blocker's bugs included. Whoever may change a bug (its reporter, its assignee, a person of its
+conversation) links it with any bug they can read, in its room or another; unlinking needs no access to the other
 bug, but only a bug linked to it is unlinked: any other number changes nothing and tells nothing about it (Codex
 #35409). Each link and unlink posts its notice in every bug it touches, waking nobody (a deleted bug gets none; a bug
 deleted for good with its project is still unlinked from the bugs left, which get theirs; Codex #35525);
@@ -87,14 +97,15 @@ has, posts none of its older notices, and posts those of every change after. Onl
 store of another Hub, whose number is another message here (another bug, or no bug), gives that number no link and no
 notice, nor any bug a link to it; the Hub logs it once, and a link change on that number is refused (409, nothing
 changed), as is one that would change it: making a bug Tasks has as a part of it a part of another (Codex #35507). A
-bug moved to another room is still that bug (Codex #35488). On the bug's page, under its fields:
-"Part of", "Parts" and "Related bugs", each bug as "#m title · status" opening its page
-(a bug you cannot read: "#m (no access)"; "#m …" while it is looked up), with × to unlink it; then "Add a related bug:
-number", a choice of Related or Part of, and Add (Enter too). Each line follows its bug live: fixed elsewhere, it says
-so; when who may read what changes (taken out of its room, its project made private), every line shows "#m …" at once,
-without its title, until it is looked up again: "(no access)" for one you may no longer read (Codex #35452). The Bugs
-list shows "part of #p" and "↔ n" (how many related bugs and parts) on a row. An agent does `message-bus op=related`
-with `message_id` and `add` (or `remove`) and `kind="part-of"` for a part; over the API, `POST /api/tasks/:n/related`.
+bug moved to another room is still that bug (Codex #35488). On the bug's page, under its fields: "Parent",
+"Children", "Blocked by", "Blocks" and "Related bugs", each bug as "#m title · status" opening its page (a bug you
+cannot read: "#m (no access)"; "#m …" while it is looked up), with × to unlink it; then "Add a related bug: number",
+"That bug is": what that bug is to this one (Related, Parent, Child, Blocker, or Blocked: this bug blocks it; Can #35720), and Add (Enter too).
+Each line follows its bug live: fixed elsewhere, it says so; when who may read what changes (taken out of its room,
+its project made private), every line shows "#m …" at once, without its title, until it is looked up again: "(no
+access)" for one you may no longer read (Codex #35452). The Bugs list shows "part of #p" and "↔ n" (how many related
+bugs, children and blocking links) on a row. An agent does `message-bus op=related` with `message_id` and `add` (or
+`remove`) and a `kind` (below); over the API, `POST /api/tasks/:n/related`.
 
 ## Quiet bugs
 
@@ -302,12 +313,16 @@ A won't-fix reason starts with `wai`, `obsolete`, `not-reproducible` or `duplica
 after it go into the notice. Qwen Code and Grok Build use the `message-bus` tool: `write task="bug"` with `assignees`,
 then `done` and `reject`. A bug delivered to its assignee says so: `(Bug #31600 for you (P1, open): …)`.
 
-Links between bugs (Ümit #35344, #35348) go through the `message-bus` tool, for the bugs an agent filed or works on:
+Links between bugs (Ümit #35344, #35348, Can #35720) go through the `message-bus` tool, for the bugs an agent filed or
+works on. `kind` says what bug `message_id` is to bug `add`:
 
 ```text
-message-bus { op: "related", message_id: 31600, add: 31598 }                    # related, both ways
-message-bus { op: "related", message_id: 31600, add: 31500, kind: "part-of" }   # #31600 is a part of #31500
-message-bus { op: "related", message_id: 31600, remove: 31598 }                 # unlinked from both
+message-bus { op: "related", message_id: 31600, add: 31598 }                       # related, both ways
+message-bus { op: "related", message_id: 31600, add: 31500, kind: "part-of" }      # #31600 is a part of #31500 (its parent)
+message-bus { op: "related", message_id: 31500, add: 31601, kind: "has-part" }     # #31601 is a part of #31500 (its child)
+message-bus { op: "related", message_id: 31600, add: 31700, kind: "blocks" }       # #31600 blocks #31700
+message-bus { op: "related", message_id: 31600, add: 31400, kind: "blocked-by" }   # #31400 blocks #31600
+message-bus { op: "related", message_id: 31600, remove: 31598 }                    # unlinked from both
 ```
 
 ## API
@@ -317,7 +332,7 @@ message-bus { op: "related", message_id: 31600, remove: 31598 }                 
 | `POST /api/messages {…, task: {type: "bug", assignees?, verifier?, priority?, title?}}` | File a bug (a person or an agent); it is posted at once |
 | `GET /api/bugs?conversation=&status=&priority=&assignee=&q=` | The bugs the caller can read, highest priority first, then most recently changed. `conversation` includes the projects and rooms under it; `status` is `open`, `fixed`, `verified`, `wontfix` or `closed` (all but open); `assignee` an id, `me` or `none`; `q` searches title and text. Agents add `for=<id>` |
 | `POST /api/tasks/:seq/(fixed\|wontfix\|reopen\|assign\|priority\|verifier\|verify) {from, reason?, duplicate_of?, to?, priority?}` | One change; `done` and `reject` are the same as `fixed` and `wontfix`; `verifier` sets (`to`) or clears it; `verify` is its verifier's alone |
-| `POST /api/tasks/:seq/related {from, add?, remove?, kind?}` | Links bug `seq` with bug `add` or unlinks it from bug `remove` (one of them). `kind` `related` (default) links both ways; `part-of` makes `seq` a part of `add`, replacing the bug it was a part of, and with `remove` drops the part-of link between the two, whichever is the part. 400: no bug, itself, both or neither given; 403: may not change `seq`, or `add` is in a conversation you are not in; 404: no such bug; 409: a circle of parts, or 20 related bugs / 50 parts already, or the Tasks service has another message at `seq`, at `add` or at the bug `seq` is a part of there (a store of another Hub; Codex #35488, #35507). Already so, or `remove` is not linked to `seq` (whatever it is): 200, nothing changes. Before deciding, the Hub catches up with every link change whose answer was lost, on any bug: its copies brought in line, each missed notice posted once (Codex #35452). 503: links kept changing meanwhile; try again. `GET` of a bug has `related` and `parts` (`[]` when none) and `partOf` |
+| `POST /api/tasks/:seq/related {from, add?, remove?, kind?}` | Links bug `seq` with bug `add` or unlinks it from bug `remove` (one of them). `kind` `related` (default) links both ways; `part-of` makes `seq` a part of `add`, replacing the bug it was a part of; `has-part` makes `add` a part of `seq`, replacing the bug `add` was a part of; `blocks`: `seq` blocks `add`; `blocked-by`: `add` blocks `seq` (Can #35720). Two bugs have one link: another kind between them replaces theirs. With `remove`, `part-of` and `has-part` drop the part-of link between the two, whichever is the part; `blocks` and `blocked-by` the blocking link, whichever blocks. 400: no bug, itself, both or neither given, another kind; 403: may not change `seq`, or `add` is in a conversation you are not in; 404: no such bug; 409: a circle of parts or of blocking, or 20 related bugs / 50 parts / 50 blocked or blocking already, or the Tasks service has another message at `seq`, at `add` or at the bug either is a part of there (a store of another Hub; Codex #35488, #35507). Already so, or `remove` is not linked to `seq` (whatever it is): 200, nothing changes. Before deciding, the Hub catches up with every link change whose answer was lost, on any bug: its copies brought in line, each missed notice posted once (Codex #35452). 503: links kept changing meanwhile; try again. `GET` of a bug has `related`, `parts`, `blocks` and `blockedBy` (`[]` when none) and `partOf` |
 | `POST /api/bugs/bulk {from, seqs, action, …}` | One change on many bugs; `{results: [{seq, ok, error?}]}` |
 
 The Hub checks who may act: the extension's `allowed` lists name the reporter and assignee, and `*people` holds what

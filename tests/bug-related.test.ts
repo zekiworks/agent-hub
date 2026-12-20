@@ -1,6 +1,7 @@
 // Bugs linked with other bugs (Ümit #35344): two different bugs that belong together are related, both ways, and stay
-// open; a bug may also be a part of a bigger bug (Ümit #35348), at most one, never in a circle. Each link and unlink
-// posts its step line once in every bug it touches.
+// open; a bug may also be a part of a bigger bug (Ümit #35348), at most one, never in a circle, and block other bugs
+// (Can #35720), never in a circle either; two bugs have one link at most. Each link and unlink posts its step line once
+// in every bug it touches.
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { createHmac } from "node:crypto";
@@ -185,17 +186,133 @@ test("a bug made a part of a bigger bug shows on both; a new bigger bug replaces
   expect(await steps(second, `#${piece} is no longer a part of this bug, by @uma.`)).toBe(1);
 });
 
-test("a bug cannot be a part of one of its own parts, however deep (Ümit #35348)", async () => {
+test("a bug cannot be a part of one of its own parts however deep; its own child made its parent turns the link between the two around instead (Ümit #35348, Can #35720)", async () => {
   const [top, middle, bottom] = [await bug("Release blockers"), await bug("Checkout blockers"), await bug("Pay button dead")];
   expect((await link("carol", bottom, { add: middle, kind: "part-of" })).status).toBe(200);
   expect((await link("carol", middle, { add: top, kind: "part-of" })).status).toBe(200);
-  const direct = await link("carol", middle, { add: bottom, kind: "part-of" });
-  expect([direct.status, direct.body]).toEqual([409, `#${bottom} is a part of bug #${middle}: a bug cannot be a part of its own part. Nothing changed.`]);
   const deep = await link("carol", top, { add: bottom, kind: "part-of" });
   expect([deep.status, deep.body]).toEqual([409, `#${bottom} is a part of bug #${top} (through its parts): a bug cannot be a part of its own part. Nothing changed.`]);
   expect((await fields(top)).partOf).toBeUndefined();
   expect((await fields(bottom)).parts).toEqual([]);
   expect((await fields(middle)).partOf).toBe(top);
+
+  // Two bugs have one link (Can #35720): no circle, as the new link replaces the one between them.
+  expect((await link("carol", middle, { add: bottom, kind: "part-of" })).status).toBe(200);
+  expect(await fields(middle)).toMatchObject({ partOf: bottom, parts: [] });
+  expect((await fields(bottom)).partOf).toBeUndefined();
+  expect([(await fields(bottom)).parts, (await fields(top)).parts]).toEqual([[middle], []]);
+  expect(await steps(middle, `Part of #${bottom} (was part of #${top}; #${bottom} was a part of this bug), by @carol.`)).toBe(1);
+  expect(await steps(bottom, `#${middle} is now a part of this bug (was part of #${middle}), by @carol.`)).toBe(1);
+  expect(await steps(top, `#${middle} is no longer a part of this bug, by @carol.`)).toBe(1);
+});
+
+test("a child picked from its parent's side (has-part) is the same link as part-of: both show it, the child's old parent loses it, each thread once; either side removes it (Can #35720)", async () => {
+  const [parent, child, old] = [await bug("Checkout redesign"), await bug("Checkout button colour"), await bug("Colours")];
+  expect((await link("carol", child, { add: old, kind: "part-of" })).status).toBe(200);
+  expect((await link("carol", parent, { add: child, kind: "has-part" })).status).toBe(200);
+  expect(await fields(child)).toMatchObject({ partOf: parent, parts: [] });
+  expect((await fields(parent)).parts).toEqual([child]);
+  expect((await fields(old)).parts).toEqual([]);
+  expect(await steps(parent, `#${child} is now a part of this bug, by @carol.`)).toBe(1);
+  expect(await steps(child, `Part of #${parent} (was part of #${old}), by @carol.`)).toBe(1);
+  expect(await steps(old, `#${child} is no longer a part of this bug, by @carol.`)).toBe(1);
+  // The same from the child's side: nothing changes.
+  expect((await link("carol", child, { add: parent, kind: "part-of" })).status).toBe(200);
+  expect(await steps(child, `Part of #${parent}, by @carol.`)).toBe(0);
+
+  expect((await link("uma", child, { remove: parent, kind: "has-part" })).status).toBe(200);
+  expect((await fields(child)).partOf).toBeUndefined();
+  expect((await fields(parent)).parts).toEqual([]);
+  expect(await steps(child, `No longer part of #${parent}, by @uma.`)).toBe(1);
+  expect(await steps(parent, `#${child} is no longer a part of this bug, by @uma.`)).toBe(1);
+});
+
+test("a bug that blocks another shows in Blocks on it and in Blocked by on the other, asked from either side; both stay open, fixing the blocker changes nothing else; either side removes it (Can #35720)", async () => {
+  const [blocker, blocked, third] = [await bug("Payments API down"), await bug("Checkout fails"), await bug("Refunds fail")];
+  const itself = await link("carol", blocker, { add: blocker, kind: "blocks" });
+  expect([itself.status, itself.body]).toEqual([400, `Bug #${blocker} cannot block itself`]);
+
+  expect((await link("carol", blocker, { add: blocked, kind: "blocks" })).status).toBe(200);
+  expect(await fields(blocker)).toMatchObject({ blocks: [blocked], blockedBy: [], related: [] });
+  expect(await fields(blocked)).toMatchObject({ blocks: [], blockedBy: [blocker], related: [] });
+  expect(await steps(blocker, `Blocks #${blocked}, by @carol.`)).toBe(1);
+  expect(await steps(blocked, `Blocked by #${blocker}, by @carol.`)).toBe(1);
+  // The same from the blocked bug's side: nothing changes, nothing is posted again.
+  expect((await link("uma", blocked, { add: blocker, kind: "blocked-by" })).status).toBe(200);
+  expect(await steps(blocked, `Blocked by #${blocker}, by @uma.`)).toBe(0);
+  expect((await link("carol", third, { add: blocker, kind: "blocked-by" })).status).toBe(200);
+  expect((await fields(blocker)).blocks).toEqual([blocked, third]);
+  expect(await steps(third, `Blocked by #${blocker}, by @carol.`)).toBe(1);
+
+  // Links only: the blocker fixed, the bugs it blocks stay open and still list it.
+  expect((await as("carol", `/api/tasks/${blocker}/fixed`, {})).status).toBe(200);
+  expect(await fields(blocked)).toMatchObject({ status: "open", blockedBy: [blocker] });
+
+  expect((await link("uma", blocked, { remove: blocker, kind: "blocks" })).status).toBe(200);
+  expect((await fields(blocker)).blocks).toEqual([third]);
+  expect((await fields(blocked)).blockedBy).toEqual([]);
+  expect(await steps(blocker, `No longer blocks #${blocked}, by @uma.`)).toBe(1);
+  expect(await steps(blocked, `No longer blocked by #${blocker}, by @uma.`)).toBe(1);
+});
+
+test("another kind of link between the same two bugs replaces theirs in the same change, each thread saying what it was (Can #35720)", async () => {
+  const [a, b] = [await bug("Search slow"), await bug("Index rebuild slow")];
+  const shown = async () => [await fields(a), await fields(b)].map(({ related, partOf, parts, blocks, blockedBy }) => ({ related, partOf, parts, blocks, blockedBy }));
+  expect((await link("carol", a, { add: b })).status).toBe(200);
+
+  expect((await link("carol", a, { add: b, kind: "blocks" })).status).toBe(200);
+  expect(await shown()).toEqual([
+    { related: [], partOf: undefined, parts: [], blocks: [b], blockedBy: [] },
+    { related: [], partOf: undefined, parts: [], blocks: [], blockedBy: [a] },
+  ]);
+  expect(await steps(a, `Blocks #${b} (was related to #${b}), by @carol.`)).toBe(1);
+  expect(await steps(b, `Blocked by #${a} (was related to #${a}), by @carol.`)).toBe(1);
+
+  // Turned around: no circle, the one link replaced.
+  expect((await link("carol", a, { add: b, kind: "blocked-by" })).status).toBe(200);
+  expect((await shown()).map(({ blocks, blockedBy }) => [blocks, blockedBy])).toEqual([[[], [b]], [[a], []]]);
+  expect(await steps(a, `Blocked by #${b} (was blocking #${b}), by @carol.`)).toBe(1);
+  expect(await steps(b, `Blocks #${a} (was blocked by #${a}), by @carol.`)).toBe(1);
+
+  expect((await link("carol", b, { add: a, kind: "has-part" })).status).toBe(200);
+  expect(await shown()).toEqual([
+    { related: [], partOf: b, parts: [], blocks: [], blockedBy: [] },
+    { related: [], partOf: undefined, parts: [a], blocks: [], blockedBy: [] },
+  ]);
+  expect(await steps(b, `#${a} is now a part of this bug (was blocking #${a}), by @carol.`)).toBe(1);
+  expect(await steps(a, `Part of #${b} (was blocked by #${b}), by @carol.`)).toBe(1);
+
+  expect((await link("uma", a, { add: b })).status).toBe(200);
+  expect(await shown()).toEqual([
+    { related: [b], partOf: undefined, parts: [], blocks: [], blockedBy: [] },
+    { related: [a], partOf: undefined, parts: [], blocks: [], blockedBy: [] },
+  ]);
+  expect(await steps(a, `Related to #${b} (was part of #${b}), by @uma.`)).toBe(1);
+  expect(await steps(b, `Related to #${a} (#${a} was a part of this bug), by @uma.`)).toBe(1);
+});
+
+test("bugs cannot block each other in a circle, however long: refused, nothing changed (Can #35720)", async () => {
+  const [x, y, z] = [await bug("Build broken"), await bug("Deploy broken"), await bug("Release blocked")];
+  expect((await link("carol", x, { add: y, kind: "blocks" })).status).toBe(200);
+  expect((await link("carol", y, { add: z, kind: "blocks" })).status).toBe(200);
+  for (const [seq, body] of [[z, { add: x, kind: "blocks" }], [x, { add: z, kind: "blocked-by" }]] as const) {
+    const circle = await link("carol", seq, body);
+    expect([circle.status, circle.body]).toEqual([409, `#${x} blocks bug #${z} through the bugs it blocks: bugs cannot block each other in a circle. Nothing changed.`]);
+  }
+  expect((await fields(z)).blocks).toEqual([]);
+  expect((await fields(x)).blockedBy).toEqual([]);
+  expect(await steps(z, `Blocks #${x}, by @carol.`)).toBe(0);
+});
+
+test("an agent links the bug it works on with kind has-part, blocks and blocked-by of op=related; another kind is refused (Can #35720)", async () => {
+  const [a, b, c, d] = [await bug("Upload stalls"), await bug("Proxy timeout"), await bug("Storage quota"), await bug("Upload progress bar")];
+  const tool = new BusTool(fixer.connection);
+  expect(await tool.run({ op: "related", message_id: a, add: b, kind: "blocks" }, dataDir)).toContain(`Bug #${a}: blocks #${b}.`);
+  expect(await tool.run({ op: "related", message_id: a, add: c, kind: "blocked-by" }, dataDir)).toContain(`Bug #${a}: blocked by #${c}; blocks #${b}.`);
+  expect(await tool.run({ op: "related", message_id: a, add: d, kind: "has-part" }, dataDir)).toContain(`Bug #${a}: parts #${d}; blocked by #${c}; blocks #${b}.`);
+  expect([(await fields(b)).blockedBy, (await fields(c)).blocks, (await fields(d)).partOf]).toEqual([[a], [a], a]);
+  const unknown = await link("carol", a, { add: b, kind: "child" });
+  expect([unknown.status, unknown.body]).toEqual([400, "kind must be one of related, part-of, has-part, blocks, blocked-by"]);
 });
 
 test("unlinking a number not linked to the bug changes nothing and answers the same whatever that number is, a bug in a room the person cannot read included (Codex #35409)", async () => {
@@ -288,6 +405,8 @@ async function lossyHub(name: string, copyOf?: { dir: string; room: string }) {
           return [bug.related, bug.partOf ?? null, bug.parts];
         })
       ),
+    /** Each bug's blocks and blocked by on the Hub (Can #35720). */
+    blocking: (...seqs: number[]) => Promise.all(seqs.map(async (seq) => fields(seq, "carol", on).then((bug) => [bug.blocks, bug.blockedBy]))),
     /** Each bug's related, part of and parts in the Tasks service itself. */
     tasks: async (...seqs: number[]) => {
       const body = JSON.stringify({ v: 1, kind: "bug" });
@@ -421,6 +540,40 @@ test("a new bigger bug whose answer was lost, then a link change on other bugs: 
     expect(await lost.lines(first, `#${piece} is no longer a part of this bug`)).toBe(1);
     expect(await lost.lines(second, `#${piece} is now a part of this bug`)).toBe(1);
     expect([await lost.lines(x, `Related to #${y}`), await lost.lines(y, `Related to #${x}`)]).toEqual([1, 1]);
+  } finally {
+    await lost.stop();
+  }
+}, 30_000);
+
+test("a blocking link replacing a related one, and a child picked from its new parent's side, whose answers were lost: at the next link change every bug they touched shows them, each thread once; one edited meanwhile keeps its link; a Hub started again agrees (Can #35720)", async () => {
+  const lost = await lossyHub("blocking");
+  try {
+    const [a, b, child, old, parent, x, y] = [await lost.file("A"), await lost.file("B"), await lost.file("Child"), await lost.file("Old"), await lost.file("Parent"), await lost.file("X"), await lost.file("Y")];
+    expect(await lost.link(a, { add: b })).toBe(200);
+    expect(await lost.link(child, { add: old, kind: "part-of" })).toBe(200);
+    lost.lose();
+    expect(await lost.link(a, { add: b, kind: "blocks" })).toBe(502);
+    // Edited while the Hub still shows them related: Tasks keeps the block.
+    expect(await lost.edit(b, "B, edited")).toBe(200);
+    lost.lose();
+    expect(await lost.link(parent, { add: child, kind: "has-part" })).toBe(502);
+    expect(await lost.link(x, { add: y })).toBe(200);
+    const want = async () => {
+      expect(await lost.blocking(a, b)).toEqual([[[b], []], [[], [a]]]);
+      expect(await lost.links(a, b, child, old, parent)).toEqual([[[], null, []], [[], null, []], [[], parent, []], [[], null, []], [[], null, [child]]]);
+      for (const [seq, text] of [
+        [a, `Blocks #${b} (was related to #${b})`],
+        [b, `Blocked by #${a} (was related to #${a})`],
+        [child, `Part of #${parent} (was part of #${old})`],
+        [old, `#${child} is no longer a part of this bug`],
+        [parent, `#${child} is now a part of this bug`],
+      ] as const) {
+        expect([seq, text, await lost.lines(seq, text)]).toEqual([seq, text, 1]);
+      }
+    };
+    await want();
+    await lost.restart();
+    await want();
   } finally {
     await lost.stop();
   }

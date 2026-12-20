@@ -5,9 +5,9 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Database } from "bun:sqlite";
-import type { BugLinkKind, BugPriority, BugResolution, Conversation, ExtensionAnnotation, Message, Task, TaskAssignee, TasksResponse } from "@agent-bus/protocol";
+import type { BugFields, BugLinkKind, BugPriority, BugResolution, Conversation, ExtensionAnnotation, Message, Task, TaskAssignee, TasksResponse } from "@agent-bus/protocol";
 import { hubEnv, hubHome } from "../../protocol/src/home";
-import { BUG_ETA_MAX_HOURS, BUG_PARTS_MAX, BUG_PRIORITIES as PRIORITIES, BUG_RELATED_MAX, bugLinks, etaWords } from "../../protocol/src/types";
+import { BUG_BLOCKING_MAX, BUG_ETA_MAX_HOURS, BUG_LINK_KINDS, BUG_PARTS_MAX, BUG_PRIORITIES as PRIORITIES, BUG_RELATED_MAX, bugLinks, etaWords } from "../../protocol/src/types";
 
 const PORT = Number(process.env.TASK_EXT_PORT ?? 7834);
 const DATA = hubEnv("DATA_DIR") ?? hubHome();
@@ -372,7 +372,7 @@ function bugCommand(caller: Caller, conversation: Conversation, raw: string, val
   const task: Task = {
     type: "bug",
     assignees: assignees.map((id) => ({ id, state: "open" })),
-    bug: { priority: priority as BugPriority, status: "open", ...(verifier ? { verifier } : {}), related: [], parts: [] },
+    bug: { priority: priority as BugPriority, status: "open", ...(verifier ? { verifier } : {}), related: [], parts: [], blocks: [], blockedBy: [] },
   };
   return { post: { text: raw, annotation: draw(caller.id, task), wake: assignees.filter((id) => id !== caller.id) } };
 }
@@ -395,6 +395,8 @@ function keepEvent(value: Record<string, unknown>): void {
     const bug = task.bug!;
     bug.related = links.related;
     bug.parts = links.parts;
+    bug.blocks = links.blocks;
+    bug.blockedBy = links.blockedBy;
     if (links.partOf === undefined) delete bug.partOf;
     else bug.partOf = links.partOf;
   }
@@ -690,27 +692,66 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
 /** A bug's links as stored: sorted, each number once. */
 const sorted = (seqs: Iterable<number>): number[] => [...new Set(seqs)].sort((a, b) => a - b);
 
+/** Each kind of link as the other bug has it (Can #35720): a part's parent has it as its part, a blocker's bug is blocked. */
+const INVERSE: Record<BugLinkKind, BugLinkKind> = { related: "related", "part-of": "has-part", "has-part": "part-of", blocks: "blocked-by", "blocked-by": "blocks" };
+
+/** The links bug `x` has to bug `y`, by kind as said of `x`: one at most, but a store from before Can #35720 may have more. */
+function linksTo(x: BugFields, y: number): BugLinkKind[] {
+  const has: Record<BugLinkKind, boolean> = {
+    related: x.related.includes(y),
+    "part-of": x.partOf === y,
+    "has-part": x.parts.includes(y),
+    blocks: x.blocks.includes(y),
+    "blocked-by": x.blockedBy.includes(y),
+  };
+  return BUG_LINK_KINDS.filter((kind) => has[kind]);
+}
+
+/** Bug `x` without any link to bug `y`. */
+function unlinkFrom(x: BugFields, y: number): void {
+  x.related = x.related.filter((n) => n !== y);
+  x.parts = x.parts.filter((n) => n !== y);
+  x.blocks = x.blocks.filter((n) => n !== y);
+  x.blockedBy = x.blockedBy.filter((n) => n !== y);
+  if (x.partOf === y) delete x.partOf;
+}
+
+/** How the step line of a bug says the link it had to bug `y` that a link of another kind replaced (Can #35720). */
+function wasLinked(kind: BugLinkKind, y: number): string {
+  if (kind === "related") return `was related to #${y}`;
+  if (kind === "part-of") return `was part of #${y}`;
+  if (kind === "has-part") return `#${y} was a part of this bug`;
+  return kind === "blocks" ? `was blocking #${y}` : `was blocked by #${y}`;
+}
+
 /**
- * POST /actions/related (Ümit #35344, #35348): bug `seq` linked with another bug (`input.add`) or unlinked from it
- * (`input.remove`), every bug it touches changed in one transaction. Kind "related": two different bugs that belong
- * together, each listing the other. Kind "part-of": `seq` becomes a part of the other (its one `partOf`, replacing any
- * it had; the other lists it in `parts`), never of itself nor of one of its own parts, however deep; removed, the
- * part-of link between the two goes, whichever is the part. Already so: nothing changes. The Hub has checked
- * `allowed` on `seq` and that the caller reads the bug added, on its copies brought in line with `linkSteps` first. It
- * answers with `linkSteps`: this change's steps (none when nothing changed), and any the Hub has not applied.
+ * POST /actions/related (Ümit #35344, #35348, Can #35720): bug `seq` linked with another bug (`input.add`) or unlinked
+ * from it (`input.remove`), every bug it touches changed in one transaction. Kind "related": two different bugs that
+ * belong together, each listing the other. Kind "part-of": `seq` becomes a part of the other (its one `partOf`,
+ * replacing any it had; the other lists it in `parts`); "has-part": the other becomes a part of `seq` likewise; never a
+ * part of itself nor of one of its own parts, however deep; removed, the part-of link between the two goes, whichever
+ * is the part. Kind "blocks": `seq` blocks the other (in its `blocks`, the other's `blockedBy`); "blocked-by": the
+ * other blocks `seq`; never in a circle; removed, the blocking link between the two goes, whichever blocks. Two bugs
+ * have one link at most (Can #35720): a link of another kind between them replaces theirs, and each line says what it
+ * was. Already so: nothing changes. The Hub has checked `allowed` on `seq` and that the caller reads the bug added, on
+ * its copies brought in line with `linkSteps` first. It answers with `linkSteps`: this change's steps (none when
+ * nothing changed), and any the Hub has not applied.
  */
 function relate(value: ActionBody): LinkSteps {
   const { seq, caller } = value;
   const by = caller.id;
   const input = value.input ?? {};
   const kind = input.kind ?? "related";
-  if (kind !== "related" && kind !== "part-of") fail('kind must be "related" or "part-of". Nothing changed.');
+  if (!BUG_LINK_KINDS.includes(kind)) fail(`kind must be one of ${BUG_LINK_KINDS.join(", ")}. Nothing changed.`);
   const adding = input.add !== undefined;
   const other = adding ? input.add : input.remove;
   if (adding === (input.remove !== undefined) || typeof other !== "number" || !Number.isSafeInteger(other) || other < 1) {
     fail("Give add or remove: the other bug's number. Nothing changed.");
   }
-  if (other === seq) fail(kind === "related" ? `Bug #${seq} cannot be related to itself. Nothing changed.` : `Bug #${seq} cannot be a part of itself. Nothing changed.`);
+  if (other === seq) {
+    const what = kind === "related" ? "be related to" : kind === "blocks" || kind === "blocked-by" ? "block" : "be a part of";
+    fail(`Bug #${seq} cannot ${what} itself. Nothing changed.`);
+  }
   const found = new Map<number, { row: TaskRow; task: Task }>();
   const find = (n: number): { row: TaskRow; task: Task } | undefined => {
     if (!found.has(n)) {
@@ -742,52 +783,81 @@ function relate(value: ActionBody): LinkSteps {
   same(seq);
   if (theirs) same(other);
   const said = new Map<number, string>();
-  const say = (n: number, text: string): void => void said.set(n, `${text}, by @${by}.`);
-  if (kind === "related") {
-    const linked = mine.related.includes(other) && (!theirs || theirs.related.includes(seq));
-    if (adding === linked) return linkSteps(value);
-    if (adding) {
-      const added = bugOf(other);
+  const say = (n: number, text: string, was: string[] = []): void => void said.set(n, `${text}${was.length > 0 ? ` (${was.join("; ")})` : ""}, by @${by}.`);
+  if (adding) {
+    const added = bugOf(other);
+    const [had, hadThere] = [linksTo(mine, other), linksTo(added, seq)];
+    if (had.length === 1 && had[0] === kind && hadThere.length === 1 && hadThere[0] === INVERSE[kind]) return linkSteps(value);
+    // One link between two bugs (Can #35720): whatever they had goes in this same change, each line saying what it was.
+    const was = new Map([
+      [seq, had.map((k) => wasLinked(k, other))],
+      [other, hadThere.map((k) => wasLinked(k, seq))],
+    ]);
+    unlinkFrom(mine, other);
+    unlinkFrom(added, seq);
+    if (kind === "related") {
       for (const [n, bug] of [[seq, mine], [other, added]] as const) {
-        if (!bug.related.includes(n === seq ? other : seq) && bug.related.length >= BUG_RELATED_MAX) fail(`Bug #${n} is already related to ${BUG_RELATED_MAX} bugs, the most it may be. Nothing changed.`, 409);
+        if (bug.related.length >= BUG_RELATED_MAX) fail(`Bug #${n} is already related to ${BUG_RELATED_MAX} bugs, the most it may be. Nothing changed.`, 409);
       }
       mine.related = sorted([...mine.related, other]);
       added.related = sorted([...added.related, seq]);
-      say(seq, `Related to #${other}`);
-      say(other, `Related to #${seq}`);
-    } else {
-      mine.related = mine.related.filter((n) => n !== other);
-      say(seq, `No longer related to #${other}`);
-      if (theirs) {
-        theirs.related = theirs.related.filter((n) => n !== seq);
-        say(other, `No longer related to #${seq}`);
+      say(seq, `Related to #${other}`, was.get(seq));
+      say(other, `Related to #${seq}`, was.get(other));
+    } else if (kind === "part-of" || kind === "has-part") {
+      const [part, whole] = kind === "part-of" ? [seq, other] : [other, seq];
+      const [ofPart, ofWhole] = [bugOf(part), bugOf(whole)];
+      // No circle (Ümit #35348): the bigger bug is not the part's part, nor a part of one of its parts; the link between
+      // the two, gone above, aside (Can #35720): made the other way round, it is replaced, no circle.
+      const below = new Set<number>();
+      const next = [...ofPart.parts];
+      while (next.length > 0) {
+        const n = next.pop()!;
+        if (below.has(n)) continue;
+        below.add(n);
+        next.push(...(find(n)?.task.bug?.parts ?? []));
       }
+      if (below.has(whole)) fail(`#${whole} is a part of bug #${part} (through its parts): a bug cannot be a part of its own part. Nothing changed.`, 409);
+      if (ofWhole.parts.length >= BUG_PARTS_MAX) fail(`Bug #${whole} already has ${BUG_PARTS_MAX} parts, the most it may have. Nothing changed.`, 409);
+      // The part's bigger bug till now, another than `whole`: it is a part of one bug at most.
+      const before = ofPart.partOf;
+      const old = before === undefined ? undefined : find(before)?.task.bug;
+      if (before !== undefined && old) {
+        old.parts = old.parts.filter((n) => n !== part);
+        say(before, `#${part} is no longer a part of this bug`);
+      }
+      ofPart.partOf = whole;
+      ofWhole.parts = sorted([...ofWhole.parts, part]);
+      say(part, `Part of #${whole}`, [...(before === undefined ? [] : [`was part of #${before}`]), ...was.get(part)!]);
+      say(whole, `#${part} is now a part of this bug`, was.get(whole));
+    } else {
+      const [blocker, blocked] = kind === "blocks" ? [seq, other] : [other, seq];
+      const [ofBlocker, ofBlocked] = [bugOf(blocker), bugOf(blocked)];
+      // No circle (Can #35720): the bug to be blocked does not block, through the bugs it blocks, the one blocking it.
+      const ahead = new Set<number>();
+      const next = [...ofBlocked.blocks];
+      while (next.length > 0) {
+        const n = next.pop()!;
+        if (ahead.has(n)) continue;
+        ahead.add(n);
+        next.push(...(find(n)?.task.bug?.blocks ?? []));
+      }
+      if (ahead.has(blocker)) fail(`#${blocked} blocks bug #${blocker} through the bugs it blocks: bugs cannot block each other in a circle. Nothing changed.`, 409);
+      if (ofBlocker.blocks.length >= BUG_BLOCKING_MAX) fail(`Bug #${blocker} already blocks ${BUG_BLOCKING_MAX} bugs, the most it may. Nothing changed.`, 409);
+      if (ofBlocked.blockedBy.length >= BUG_BLOCKING_MAX) fail(`Bug #${blocked} is already blocked by ${BUG_BLOCKING_MAX} bugs, the most it may be. Nothing changed.`, 409);
+      ofBlocker.blocks = sorted([...ofBlocker.blocks, blocked]);
+      ofBlocked.blockedBy = sorted([...ofBlocked.blockedBy, blocker]);
+      say(blocker, `Blocks #${blocked}`, was.get(blocker));
+      say(blocked, `Blocked by #${blocker}`, was.get(blocked));
     }
-  } else if (adding) {
-    if (mine.partOf === other) return linkSteps(value);
-    // No circle (Ümit #35348): the bigger bug is not this one's part, nor a part of one of its parts.
-    const below = new Set<number>();
-    const next = [...mine.parts];
-    while (next.length > 0) {
-      const n = next.pop()!;
-      if (below.has(n)) continue;
-      below.add(n);
-      next.push(...(find(n)?.task.bug?.parts ?? []));
+  } else if (kind === "related") {
+    if (!mine.related.includes(other) && !theirs?.related.includes(seq)) return linkSteps(value);
+    mine.related = mine.related.filter((n) => n !== other);
+    say(seq, `No longer related to #${other}`);
+    if (theirs) {
+      theirs.related = theirs.related.filter((n) => n !== seq);
+      say(other, `No longer related to #${seq}`);
     }
-    if (below.has(other)) fail(`#${other} is a part of bug #${seq}${mine.parts.includes(other) ? "" : " (through its parts)"}: a bug cannot be a part of its own part. Nothing changed.`, 409);
-    const bigger = bugOf(other);
-    if (bigger.parts.length >= BUG_PARTS_MAX) fail(`Bug #${other} already has ${BUG_PARTS_MAX} parts, the most it may have. Nothing changed.`, 409);
-    const was = mine.partOf;
-    const old = was === undefined ? undefined : find(was)?.task.bug;
-    if (was !== undefined && old) {
-      old.parts = old.parts.filter((n) => n !== seq);
-      say(was, `#${seq} is no longer a part of this bug`);
-    }
-    mine.partOf = other;
-    bigger.parts = sorted([...bigger.parts, seq]);
-    say(seq, was === undefined ? `Part of #${other}` : `Part of #${other} (was part of #${was})`);
-    say(other, `#${seq} is now a part of this bug`);
-  } else {
+  } else if (kind === "part-of" || kind === "has-part") {
     const [part, whole] = mine.partOf === other ? [seq, other] : (theirs ? theirs.partOf === seq : mine.parts.includes(other)) ? [other, seq] : [];
     if (part === undefined || whole === undefined) return linkSteps(value);
     const [ofPart, ofWhole] = [find(part)?.task.bug, find(whole)?.task.bug];
@@ -798,6 +868,18 @@ function relate(value: ActionBody): LinkSteps {
     if (ofWhole) {
       ofWhole.parts = ofWhole.parts.filter((n) => n !== part);
       say(whole, `#${part} is no longer a part of this bug`);
+    }
+  } else {
+    const [blocker, blocked] = mine.blocks.includes(other) || theirs?.blockedBy.includes(seq) ? [seq, other] : mine.blockedBy.includes(other) || theirs?.blocks.includes(seq) ? [other, seq] : [];
+    if (blocker === undefined || blocked === undefined) return linkSteps(value);
+    const [ofBlocker, ofBlocked] = [find(blocker)?.task.bug, find(blocked)?.task.bug];
+    if (ofBlocker) {
+      ofBlocker.blocks = ofBlocker.blocks.filter((n) => n !== blocked);
+      say(blocker, `No longer blocks #${blocked}`);
+    }
+    if (ofBlocked) {
+      ofBlocked.blockedBy = ofBlocked.blockedBy.filter((n) => n !== blocker);
+      say(blocked, `No longer blocked by #${blocker}`);
     }
   }
   for (const n of said.keys()) same(n);
@@ -882,7 +964,7 @@ function linkSteps(value: ActionBody | Record<string, unknown>): LinkSteps {
   for (const row of rows) {
     messages[row.seq] = messageOf(row);
     const bug = taskData(JSON.parse(row.annotation_json) as ExtensionAnnotation).bug!;
-    for (const n of [...bug.related, ...bug.parts, ...(bug.partOf === undefined ? [] : [bug.partOf])]) {
+    for (const n of [...bug.related, ...bug.parts, ...(bug.partOf === undefined ? [] : [bug.partOf]), ...bug.blocks, ...bug.blockedBy]) {
       const linked = messages[n] ? undefined : bugRow(n);
       if (linked) messages[n] = messageOf(linked);
     }

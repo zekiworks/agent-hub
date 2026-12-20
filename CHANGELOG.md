@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- A bug can now block other bugs, and a bug's children can be added from its own page (Can #35720). On a bug's page,
+  "That bug is" beside "Add a related bug" says what the other bug is to this one: Related, Parent (this bug becomes a
+  part of it, as "Part of" did), Child (it becomes a part of this bug), Blocker (it blocks this bug) or Blocked (this bug
+  blocks it). The page shows them under Parent, Children, Blocked by, Blocks and Related bugs, and the other bug's page
+  shows this one under the matching heading; × removes a link from both. Blocking is never in a circle: a bug cannot
+  block, through other bugs, a bug that blocks it, and such a link is refused with nothing changed. Two bugs have one
+  link at most: linking them another way replaces the link they had, and both bugs' notices say what it was ("Blocks
+  #m (was related to #m)"). Links only: fixing a blocker changes nothing else. On a bug's page and in the New bug form,
+  boxes, choices and buttons side by side are now one height with their bottoms on one line (the number, "That bug is" and
+  Add; Fixed, Won't fix and Priority; Assignee, Verifier and Priority). Agents use `message-bus op=related` with
+  `kind="has-part"`, `"blocks"` or `"blocked-by"`; "related" and "part-of" work as before (docs/bugs.md).
 - Answer banners are no longer cut off (Can #35690). Before, the stack of "↩ @… in …" banners stopped at a fixed
   height, and a banner past it showed only its first line, with no sign that more were there. Now every banner shown
   is whole, with its ✕ in reach; the ones that do not fit are counted under them, "▾ 2 more answers", and pressing

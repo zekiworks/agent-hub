@@ -2,7 +2,7 @@
 // what is under a project), or every bug the person can read. A list with filters and multi-select for bulk changes; a
 // bug's own page with its state, description and comments; and the form that files one (+). A bug is a task message
 // of type "bug" (docs/bugs.md): every change goes through the Hub's task routes, and the list follows live updates.
-import { type BugFields, type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
+import { type BugFields, type BugLinkKind, type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
 import { api, ApiError, isGone, postJson } from "./api";
 import { renderFile } from "./attachments";
 import { destinationText, pastedName } from "./composer";
@@ -974,6 +974,8 @@ function row(message: Message, index: number, messages: Message[], place: PanePl
   const who = message.task!.assignees[0] ? `@${message.task!.assignees[0].id}` : "unassigned";
   const where = conversation ? conversationTitle(conversation) : "";
   const meta = h("span", "threads-meta");
+  // How many other bugs it is linked with, its parent aside (Ümit #35344, #35348; blocking too, Can #35720).
+  const linked = bug.related.length + bug.parts.length + bug.blocks.length + bug.blockedBy.length;
   meta.append(
     `#${message.seq} · `,
     h("span", `bug-pri bug-${bug.priority.toLowerCase()}`, `${bug.priority} ${PRIORITY_MEANING[bug.priority]}`),
@@ -981,7 +983,7 @@ function row(message: Message, index: number, messages: Message[], place: PanePl
     h("span", "bug-status", statusText(message)),
     // Its links to other bugs, in brief (Ümit #35344, #35348).
     ...(bug.partOf !== undefined ? [" · ", h("span", "bug-link-count", `part of #${bug.partOf}`)] : []),
-    ...(bug.related.length + bug.parts.length > 0 ? [" · ", h("span", "bug-link-count", `↔ ${bug.related.length + bug.parts.length}`)] : []),
+    ...(linked > 0 ? [" · ", h("span", "bug-link-count", `↔ ${linked}`)] : []),
     // Its ETA, or that it passed (Can #34883).
     ...(bug.status === "open" && bug.eta !== undefined
       ? [" · ", bug.eta > Date.now() ? h("span", "bug-eta", `ETA in ${span(bug.eta - Date.now())}`) : h("span", "bug-eta bug-overdue", "overdue")]
@@ -1424,14 +1426,15 @@ export function linkedBugsStale(): void {
 }
 
 /**
- * Bug `seq`'s links to other bugs, under its fields (Ümit #35344, #35348): the bigger bug it is a part of, its parts,
- * and the bugs related to it, each "#M title · status" opening that bug ("#M (no access)" alone for one the viewer may
- * not read, "#M …" until it is known), with × to unlink; then a box to add one, as a related bug or as the bigger bug
- * this one is a part of. `may`: the viewer may change the links. Nothing when there are none and the viewer may not
- * add one.
+ * Bug `seq`'s links to other bugs, under its fields (Ümit #35344, #35348, Can #35720): its parent (the bigger bug it is
+ * a part of), its children (its parts), the bugs blocking it, those it blocks, and the bugs related to it, each "#M
+ * title · status" opening that bug ("#M (no access)" alone for one the viewer may not read, "#M …" until it is known),
+ * with × to unlink; then a box to add one, and what that bug is to this one: Related, Parent, Child, Blocker or
+ * Blocking. The headings say Parent and Children as the choice does (Can #35720). `may`: the viewer may change the
+ * links. Nothing when there are none and the viewer may not add one.
  */
 function linksPart(seq: number, bug: BugFields, place: PanePlace, may: boolean, attempt: (work: () => Promise<void>, saved?: string) => () => void): HTMLElement[] | undefined {
-  if (!may && bug.partOf === undefined && bug.related.length === 0 && bug.parts.length === 0) return undefined;
+  if (!may && bug.partOf === undefined && bug.related.length + bug.parts.length + bug.blocks.length + bug.blockedBy.length === 0) return undefined;
   const item = (other: number, unlink: Record<string, unknown>, saved: string): HTMLElement => {
     const li = h("li", "bug-link");
     const linked = linkedBug(other);
@@ -1455,11 +1458,13 @@ function linksPart(seq: number, bug: BugFields, place: PanePlace, may: boolean, 
     return row;
   };
   const parts: HTMLElement[] = [];
-  if (bug.partOf !== undefined) parts.push(group("Part of", [item(bug.partOf, { remove: bug.partOf, kind: "part-of" }, `✓ Saved: no longer part of #${bug.partOf}`)]));
-  if (bug.parts.length > 0) parts.push(group("Parts", bug.parts.map((n) => item(n, { remove: n, kind: "part-of" }, `✓ Saved: #${n} is no longer a part of it`))));
+  if (bug.partOf !== undefined) parts.push(group("Parent", [item(bug.partOf, { remove: bug.partOf, kind: "part-of" }, `✓ Saved: no longer part of #${bug.partOf}`)]));
+  if (bug.parts.length > 0) parts.push(group("Children", bug.parts.map((n) => item(n, { remove: n, kind: "has-part" }, `✓ Saved: #${n} is no longer a part of it`))));
+  if (bug.blockedBy.length > 0) parts.push(group("Blocked by", bug.blockedBy.map((n) => item(n, { remove: n, kind: "blocked-by" }, `✓ Saved: no longer blocked by #${n}`))));
+  if (bug.blocks.length > 0) parts.push(group("Blocks", bug.blocks.map((n) => item(n, { remove: n, kind: "blocks" }, `✓ Saved: no longer blocks #${n}`))));
   if (bug.related.length > 0 || may) parts.push(group("Related bugs", bug.related.map((n) => item(n, { remove: n }, `✓ Saved: no longer related to #${n}`))));
   if (!may) return parts;
-  // A number and how it is linked; Enter adds it as Add does.
+  // A number and what that bug is to this one (Can #35720); Enter adds it as Add does.
   const form = h("form", "bug-links bug-link-add");
   form.dataset.keep = "links";
   const number = h("input", "bug-select bug-link-number") as HTMLInputElement;
@@ -1467,11 +1472,15 @@ function linksPart(seq: number, bug: BugFields, place: PanePlace, may: boolean, 
   number.inputMode = "numeric";
   number.autocomplete = "off";
   number.placeholder = "number";
-  const kind = select("Link as", [["related", "Related"], ["part-of", "Part of"]], "related", () => {});
+  // "That bug is …": each choice says what the other bug is to this one, so no direction reads backwards (Can #35720;
+  // "Blocked", not "Blocking": that bug is the one this bug blocks).
+  const kinds: Array<[BugLinkKind, string]> = [["related", "Related"], ["part-of", "Parent"], ["has-part", "Child"], ["blocked-by", "Blocker"], ["blocks", "Blocked"]];
+  const kind = select("That bug is", kinds, "related", () => {});
   const add = h("button", "link-btn", "Add");
   add.type = "submit";
   const note = h("span", "bug-note");
-  form.append(labelled("Add a related bug: number", number), kind, add, note);
+  // The choice under its name as the number is under its own, so the two boxes and Add line up (Can #35720).
+  form.append(labelled("Add a related bug: number", number), labelled("That bug is", kind), add, note);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const typed = /^\s*#?(\d+)\s*$/.exec(number.value)?.[1];
@@ -1481,11 +1490,18 @@ function linksPart(seq: number, bug: BugFields, place: PanePlace, may: boolean, 
     }
     note.textContent = "";
     const other = Number(typed);
-    const partOf = kind.value === "part-of";
+    const chosen = kind.value as BugLinkKind;
+    const saved: Record<BugLinkKind, string> = {
+      related: `related to #${other}`,
+      "part-of": `part of #${other}`,
+      "has-part": `#${other} is a part of it`,
+      "blocked-by": `blocked by #${other}`,
+      blocks: `blocks #${other}`,
+    };
     attempt(async () => {
-      await act(seq, "related", { add: other, ...(partOf ? { kind: "part-of" } : {}) });
+      await act(seq, "related", { add: other, ...(chosen === "related" ? {} : { kind: chosen }) });
       number.value = "";
-    }, partOf ? `✓ Saved: part of #${other}` : `✓ Saved: related to #${other}`)();
+    }, `✓ Saved: ${saved[chosen]}`)();
   });
   return [...parts, form];
 }

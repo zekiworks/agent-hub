@@ -5,6 +5,7 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import type {
   ApprovalEvidence,
   ApprovalEvidenceStatus,
+  BugLinkKind,
   BugReviewResponse,
   CommitReview,
   ReviewStanding,
@@ -19,7 +20,7 @@ import type {
   Task,
   TasksResponse,
 } from "@agent-bus/protocol";
-import { SYSTEM_AGENT_ID, bugLinks, etaWords, taskOf } from "@agent-bus/protocol";
+import { BUG_LINK_KINDS, SYSTEM_AGENT_ID, bugLinks, etaWords, taskOf } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
 import type { ParticipantRecord, PermissionRow, StoredReview } from "./db";
 import { mayRead } from "./conversations";
@@ -155,6 +156,8 @@ function withLinks(held: ExtensionAnnotation, drawn: ExtensionAnnotation, same: 
   const links = bugLinks({ ...(drawn.data as Task).bug! });
   bug.related = [...links.related.filter(same), ...bug.related.filter(foreign)].sort((a, b) => a - b);
   bug.parts = [...links.parts.filter(same), ...bug.parts.filter(foreign)].sort((a, b) => a - b);
+  bug.blocks = [...links.blocks.filter(same), ...bug.blocks.filter(foreign)].sort((a, b) => a - b);
+  bug.blockedBy = [...links.blockedBy.filter(same), ...bug.blockedBy.filter(foreign)].sort((a, b) => a - b);
   const partOf = links.partOf !== undefined && same(links.partOf) ? links.partOf : bug.partOf !== undefined && foreign(bug.partOf) ? bug.partOf : undefined;
   if (partOf === undefined) delete bug.partOf;
   else bug.partOf = partOf;
@@ -739,9 +742,9 @@ export class ExtensionRuntime {
   }
 
   /**
-   * POST /api/tasks/:seq/related (Ümit #35344, #35348): links bug `seq` with another bug, or unlinks them. The writer
-   * may change bug `seq` (its `allowed`, as for its assignee or priority) and reads the bug it adds, in its room or
-   * any other; one it unlinks it need not read, but only one linked to `seq` is unlinked (any other number: nothing
+   * POST /api/tasks/:seq/related (Ümit #35344, #35348, Can #35720): links bug `seq` with another bug, or unlinks them.
+   * The writer may change bug `seq` (its `allowed`, as for its assignee or priority) and reads the bug it adds, in its
+   * room or any other; one it unlinks it need not read, but only one linked to `seq` is unlinked (any other number: nothing
    * changes, and nothing is looked up about it; Codex #35409). First the Hub catches up with every link change the
    * extension made that it has not applied (an answer lost, of this change or any other; Codex #35452), so all of it is
    * checked on bugs as they are, under the locks of every bug it may change. The extension changes those at once and
@@ -754,14 +757,17 @@ export class ExtensionRuntime {
     if (!writer) throw new HttpError(400, `Unknown participant "${body.from}"`);
     const verified = this.ctx.checkWriter(req, writer);
     const reader = { id: writer.id, kind: writer.kind === "human" ? "human" : "agent" } as const;
-    const kind = body.kind ?? "related";
-    if (kind !== "related" && kind !== "part-of") throw new HttpError(400, 'kind must be "related" or "part-of"');
+    const kind = (body.kind ?? "related") as BugLinkKind;
+    if (!BUG_LINK_KINDS.includes(kind)) throw new HttpError(400, `kind must be one of ${BUG_LINK_KINDS.join(", ")}`);
     const { add, remove } = body;
     const other = add ?? remove;
     if ((add === undefined) === (remove === undefined) || typeof other !== "number" || !Number.isSafeInteger(other) || other < 1) {
       throw new HttpError(400, "Give add or remove: the other bug's number");
     }
-    if (other === seq) throw new HttpError(400, kind === "related" ? `Bug #${seq} cannot be related to itself` : `Bug #${seq} cannot be a part of itself`);
+    if (other === seq) {
+      const what = kind === "related" ? "be related to" : kind === "blocks" || kind === "blocked-by" ? "block" : "be a part of";
+      throw new HttpError(400, `Bug #${seq} cannot ${what} itself`);
+    }
     return this.inLine([seq, other], async (locked) => {
       const message = this.ctx.db.getMessage(seq);
       const conversation = message ? this.ctx.db.getConversation(message.conversationId) : null;
@@ -772,18 +778,21 @@ export class ExtensionRuntime {
       const people = writer.kind === "human" && conversation.members.includes(writer.id) ? (annotation.allowed["*people"] ?? []) : [];
       if (![...(annotation.allowed[writer.id] ?? []), ...people].includes("related")) throw new HttpError(403, `@${writer.id} may not change bug #${seq}`);
       // Unlinking: only a bug linked to this one, before anything is looked up about it (Codex #35409).
-      if (remove !== undefined && !(kind === "related" ? bug.related.includes(other) : bug.partOf === other || bug.parts.includes(other))) return { message };
+      const linked = kind === "related" ? bug.related.includes(other) : kind === "part-of" || kind === "has-part" ? bug.partOf === other || bug.parts.includes(other) : bug.blocks.includes(other) || bug.blockedBy.includes(other);
+      if (remove !== undefined && !linked) return { message };
+      const target = add === undefined ? undefined : this.ctx.db.getMessage(other);
       if (add !== undefined) {
-        const target = this.ctx.db.getMessage(other);
         const where = target ? this.ctx.db.getConversation(target.conversationId) : null;
         if (!target || target.deletedAt || !where) throw new HttpError(404, `There is no bug #${other}`);
         // As GET /api/messages/:seq says it (numbers are sequential): it exists, in a conversation the writer is not in.
         if (!mayRead(this.ctx, where, reader)) throw new HttpError(403, `#${other} is in a conversation you are not in`);
         if (taskOf(target)?.type !== "bug") throw new HttpError(400, `#${other} is not a bug`);
       }
-      // Every bug it may change is locked: the two, and the bug `seq` is a part of now (a new one replaces it).
-      if (bug.partOf !== undefined && !locked.has(bug.partOf)) {
-        locked.add(bug.partOf);
+      // Every bug it may change is locked: the two, the bug `seq` is a part of now (a new one replaces it), and the bug
+      // the other is a part of now when it becomes a part of `seq` (Can #35720).
+      const parents = [bug.partOf, ...(kind === "has-part" && target ? [taskOf(target)?.bug?.partOf] : [])].filter((n): n is number => n !== undefined && !locked.has(n));
+      if (parents.length > 0) {
+        for (const n of parents) locked.add(n);
         return undefined;
       }
       // The Hub's own message of every bug it locked (Codex #35488, #35507): the two, and the bug `seq` is a part of here;

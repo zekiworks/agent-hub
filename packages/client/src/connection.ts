@@ -363,8 +363,9 @@ export class BusConnection {
   }
 
   /**
-   * Links bug #seq with another bug (`add`) or unlinks it (`remove`), Ümit #35344, #35348: `kind` "related" (default),
-   * or "part-of" (#seq a part of `add`).
+   * Links bug #seq with another bug (`add`) or unlinks it (`remove`), Ümit #35344, #35348, Can #35720: `kind` "related"
+   * (default), "part-of" (#seq a part of `add`), "has-part" (`add` a part of #seq), "blocks" (#seq blocks `add`) or
+   * "blocked-by" (`add` blocks #seq).
    */
   bugRelated(seq: number, link: Omit<BugRelatedRequest, "from">): Promise<{ message: Message }> {
     return this.request<{ message: Message }>(`/api/tasks/${seq}/related`, {
