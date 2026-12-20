@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Answer banners are no longer cut off (Can #35690). Before, the stack of "↩ @… in …" banners stopped at a fixed
+  height, and a banner past it showed only its first line, with no sign that more were there. Now every banner shown
+  is whole, with its ✕ in reach; the ones that do not fit are counted under them, "▾ 2 more answers", and pressing
+  it (or Enter on it) shows the next ones, then the first ones again. On a desktop the stack uses up to 60% of the
+  window's height (at least as much as before), so a tall window shows more banners at once; a phone shows about one.
+  A banner you expanded with More stays shown and may take more room; one you are writing a reply in stays shown
+  while "more answers" goes through the others, and a banner that grows (a reply refused with its reasons) fits the
+  stack again. With the phone keyboard leaving room for one line only, the count sits in that line beside ✕. Closing
+  a banner, marking it seen or opening its conversation updates the count and leaves the banners shown where they are.
+
 - Bugs keeps its screen per project or room (Ümit #35420, #35448). Before, the bug page left open under one room
   showed under every other room's Bugs too, so switching rooms looked stuck on that bug. Now each room comes back to
   its own list, with its filters, or to the bug page last open there, after a room change and after a refresh. A room

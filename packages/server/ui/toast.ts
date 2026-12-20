@@ -25,6 +25,27 @@ import { placeConfirmed } from "./misplaced";
 import { dictated } from "./dictate";
 
 let box: HTMLElement | undefined;
+/**
+ * "▾ N more answers" under the banners that fit whole (Can #35690), the banner the shown page starts with, and the one
+ * its last press showed: that one stays shown, also next to a reply that takes all the room, until the next press or
+ * until it goes (Codex #35740: the next refit hid it again, and the next press showed it again, never the others).
+ */
+let moreButton: HTMLButtonElement | undefined;
+let firstShown: HTMLElement | undefined;
+let paged: HTMLElement | undefined;
+/**
+ * Each banner's height when the stack was last fitted. A banner that grows or shrinks since (a refused reply's
+ * reasons, a count, a note) fits the stack again (Codex #35714); fit()'s own showing and hiding changes none of these.
+ */
+const fitted = new WeakMap<Element, number>();
+let refit = 0;
+const resized = new ResizeObserver((entries) => {
+  if (refit || !entries.some(({ target }) => target.isConnected && !(target as HTMLElement).hidden && (target as HTMLElement).offsetHeight !== fitted.get(target))) return;
+  refit = requestAnimationFrame(() => {
+    refit = 0;
+    place(savedPosition());
+  });
+});
 
 /** How long a pulse of unread messages lasts; banners leave in the same time (styles.css msg-pulse, answer-leave). */
 export const PULSE_MS = 1600;
@@ -56,8 +77,11 @@ function savedPosition(): Position | undefined {
   return undefined;
 }
 
-/** Fit even a moved or expanded stack inside the visual viewport, so ✕ remains reachable. */
-function place(position: Position | undefined): void {
+/**
+ * Fit even a moved or expanded stack inside the visual viewport, so ✕ remains reachable. `keep`: a banner that stays
+ * shown (its More was pressed, its reply box opened); by default the one with the focus.
+ */
+function place(position: Position | undefined, keep?: HTMLElement): void {
   if (!box) return;
   const vv = window.visualViewport;
   const top = vv?.offsetTop ?? 0;
@@ -71,10 +95,18 @@ function place(position: Position | undefined): void {
   // If the keyboard leaves almost no room above the composer, at least the 44 px close control can still fit.
   const limit = Math.max(Math.min(bottom, top + 60), Math.min(bottom, composerTop));
   const phone = PHONE.matches;
-  const room = Math.max(0, Math.min(phone ? 260 : 420, limit - top - 16));
+  // A tall desktop window shows more banners, up to 60% of what is visible so the conversation stays readable beside
+  // them (Can #35690: a fixed 420 px cut the third one); never less than the 420 px it had. A phone keeps 260 px: one
+  // whole banner and "N more" leave the messages under them in sight.
+  const cap = phone ? 260 : Math.max(420, Math.round(height * 0.6));
+  const available = Math.max(0, limit - top - 16);
+  const room = Math.min(cap, available);
   box.style.maxWidth = `${Math.max(0, right - left - 16)}px`;
-  box.style.maxHeight = `${room}px`;
+  // The banners shown fit in `room`; only one alone taller than that (expanded, a reply being written in it) takes what
+  // is available, and scrolls past that.
+  box.style.maxHeight = `${available}px`;
   box.classList.toggle("answer-toasts-tight", room < 140);
+  fit(room, keep ?? document.activeElement?.closest<HTMLElement>(".answer-toast") ?? undefined);
   const r = box.getBoundingClientRect();
   const maxX = Math.max(left + 8, right - r.width - 8);
   const maxY = Math.max(top + 8, limit - r.height - 8);
@@ -85,6 +117,77 @@ function place(position: Position | undefined): void {
   const startX = beside ? Math.max(left + 8, Math.min(maxX, pane.left - r.width - 8)) : maxX;
   box.style.left = `${Math.round(Math.min(Math.max(position?.x ?? startX, left + 8), maxX))}px`;
   box.style.top = `${Math.round(Math.min(Math.max(position?.y ?? top + (phone ? 108 : 150), top + 8), maxY))}px`;
+}
+
+/**
+ * No banner is shown cut (Can #35690: the last one showed only its first line, the rest hidden in a scroll box with no
+ * sign of it). A banner with a reply written in it always shows (its draft is never put away), then the banners from
+ * `firstShown` on that fit whole in `room` px; the others are hidden and counted by "▾ N more answers" under them,
+ * which shows the next ones. Paging by whole banners, not scrolling: a scrolled stack cuts one at its edges again.
+ * `keep` and `paged` (or else the page's first banner, when no reply holds the room) show even when taller than
+ * `room`; only what must show and is taller than the screen leaves (the keyboard is up) scrolls, ✕ kept at the top.
+ */
+function fit(room: number, keep: HTMLElement | undefined): void {
+  if (!box || !moreButton) return;
+  const toasts = [...box.querySelectorAll<HTMLElement>(":scope > .answer-toast")];
+  for (const toast of toasts) toast.hidden = false;
+  moreButton.hidden = false;
+  box.classList.remove("answer-toasts-squeezed");
+  for (const toast of toasts) fitted.set(toast, toast.offsetHeight);
+  const gap = parseFloat(getComputedStyle(box).rowGap) || 0;
+  /** What a banner takes in the stack, with the gap after it. */
+  const cost = (toast: HTMLElement) => fitted.get(toast)! + gap;
+  // Too low for a first line and the count under it (Codex #35714: the count covered ✕): the count goes into the
+  // first line, between who answered and ✕, and takes no room of its own.
+  const squeezed = room < 2 * moreButton.offsetHeight + gap;
+  const row = squeezed ? 0 : moreButton.offsetHeight + gap;
+  const pinned = toasts.filter(holdsReply);
+  const others = toasts.filter((toast) => !pinned.includes(toast));
+  const budget = room + gap - pinned.reduce((sum, toast) => sum + cost(toast), 0);
+  /** The index in `others` after the last one that fits from `from` on, room left for the count if any stay hidden. */
+  const end = (from: number, must: boolean): number => {
+    let used = 0;
+    let to = from;
+    while (to < others.length && (used + cost(others[to]!) <= budget || (must && to === from))) used += cost(others[to++]!);
+    if (from === 0 && to === others.length) return to;
+    while (to > from + (must ? 1 : 0) && used + row > budget) used -= cost(others[--to]!);
+    return to;
+  };
+  const must = pinned.length === 0;
+  // All fit: from the first. Otherwise from where "N more" went (the next one, if a reply was written in that one
+  // since), and from the one "N more" showed or `keep` if it would be hidden.
+  const at = firstShown ? toasts.indexOf(firstShown) : -1;
+  let from = end(0, must) === others.length ? 0 : Math.max(0, others.findIndex((toast) => toasts.indexOf(toast) >= at));
+  let to = end(from, must);
+  for (const shown of [paged, keep]) {
+    const i = shown ? others.indexOf(shown) : -1;
+    if (i >= 0 && (i < from || i >= to)) to = end((from = i), true);
+  }
+  if (to > from) firstShown = others[from];
+  let hidden = 0;
+  others.forEach((toast, i) => {
+    toast.hidden = i < from || i >= to;
+    // One fading out while hidden is gone already: not counted.
+    if (toast.hidden && !toast.classList.contains("answer-toast-leaving")) hidden++;
+  });
+  moreButton.hidden = hidden === 0;
+  moreButton.lastChild!.textContent = `${hidden} more answer${hidden === 1 ? "" : "s"}`;
+  box.classList.toggle("answer-toasts-squeezed", squeezed);
+}
+
+/**
+ * "▾ N more answers": the banners after the shown ones, or from the first again after the last (Can #35690). Always
+ * one not shown before, also when a long banner or a reply takes all the room; scrolled to the top of the stack, where
+ * it is seen also when a reply above it takes the room on screen (Codex #35740).
+ */
+function showMore(): void {
+  if (!box) return;
+  const others = [...box.querySelectorAll<HTMLElement>(":scope > .answer-toast")].filter((toast) => !holdsReply(toast));
+  const last = others.findLastIndex((toast) => !toast.hidden);
+  const next = last < 0 ? (firstShown && others.includes(firstShown) ? firstShown : others[0]!) : (others[last + 1] ?? others[0]!);
+  firstShown = paged = next;
+  place(savedPosition(), next);
+  box.scrollTop += next.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientTop;
 }
 
 /**
@@ -158,10 +261,34 @@ window.visualViewport?.addEventListener("resize", () => place(savedPosition()));
  * page was away) from the message's own thread fields.
  */
 export function showAnswer(message: Message, conversation: Conversation, at?: DeliveryWhere): void {
-  if (!box) {
+  if (!box || !moreButton) {
     box = h("div", "answer-toasts");
     box.setAttribute("aria-live", "polite");
+    // A real button, last in the stack, so the keyboard reaches it after the banners; ▾ is not part of its name.
+    moreButton = h("button", "answer-toasts-more");
+    moreButton.type = "button";
+    moreButton.title = "Show the answers that do not fit here";
+    const arrow = h("span", "", "▾ ");
+    arrow.setAttribute("aria-hidden", "true");
+    moreButton.append(arrow, h("span", "", ""));
+    moreButton.addEventListener("click", showMore);
+    tapOnTouchEnd(moreButton);
+    box.append(moreButton);
     document.body.append(box);
+    // A banner coming, or going in any way (✕, ✓ Seen, opened, faded out, replaced), fits the stack again and counts
+    // what does not fit (Can #35690). The page shown stays where it is (Codex #35714: opening a hidden banner before
+    // it moved the page on): if its first banner went, it starts with that one's neighbour.
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.removedNodes) {
+          resized.unobserve(node as Element);
+          if (node === paged) paged = undefined;
+          if (node !== firstShown) continue;
+          firstShown = [record.nextSibling, record.previousSibling].find((n): n is HTMLElement => n instanceof HTMLElement && n.classList.contains("answer-toast"));
+        }
+      }
+      place(savedPosition());
+    }).observe(box, { childList: true });
   }
   const text = message.text.replace(/\s+/g, " ").trim();
   // A newer answer in the same conversation takes the old banner's place and counts it.
@@ -212,7 +339,8 @@ export function showAnswer(message: Message, conversation: Conversation, at?: De
   });
   tapOnTouchEnd(dismiss);
   toast.append(head, open);
-  box.append(toast);
+  resized.observe(toast);
+  moreButton.before(toast);
   const row = h("div", "answer-toast-row");
   if (body.scrollHeight > body.clientHeight + 1) {
     const more = h("button", "link-btn answer-toast-more", "More");
@@ -220,7 +348,7 @@ export function showAnswer(message: Message, conversation: Conversation, at?: De
     more.addEventListener("click", () => {
       const expanded = body.classList.toggle("expanded");
       more.textContent = expanded ? "Less" : "More";
-      place(savedPosition());
+      place(savedPosition(), toast);
     });
     row.append(more);
   }
@@ -293,7 +421,6 @@ export function showAnswer(message: Message, conversation: Conversation, at?: De
   row.prepend(seen, reply, voice, listen, take, copy);
   for (const button of row.querySelectorAll("button")) tapOnTouchEnd(button);
   toast.append(row);
-  place(savedPosition());
 }
 
 /**
@@ -331,6 +458,11 @@ export function clearAnswersFor(conversationId: string): void {
     if (toast.dataset.conversation !== conversationId || toast.classList.contains("answer-toast-leaving")) continue;
     // One with a reply written in it, or on its way, stays until sent or closed (codex-ui #12361).
     if (holdsReply(toast)) continue;
+    // One not shown goes at once, nothing to see fade; the count drops with it (Can #35690).
+    if (toast.hidden) {
+      toast.remove();
+      continue;
+    }
     toast.classList.add("answer-toast-leaving");
     // A timer, not animationend: with reduced motion there is no animation to end.
     setTimeout(() => toast.remove(), PULSE_MS);
@@ -380,7 +512,7 @@ function replyIn(toast: HTMLElement, message: Message, conversation: Conversatio
   moved.setAttribute("role", "alert");
   form.append(moved, dictated(input), send, note);
   toast.append(form);
-  place(savedPosition());
+  place(savedPosition(), toast);
   input.focus();
   let sending = false;
   const submit = async () => {

@@ -7492,6 +7492,48 @@ ul.md-list ul.md-list { list-style: circle; }
   }
 }
 
+/* "▾ N more answers" under the banners that fit whole (toast.ts; Can #35690: the last one was cut off with no sign of
+ * the others). It stays at the bottom while one banner taller than the stack scrolls. */
+.answer-toasts-more {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--panel-raised);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.45);
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.answer-toasts-more:hover {
+  background: color-mix(in srgb, var(--text) 12%, var(--panel-raised));
+}
+
+/* Squeezed (the keyboard leaves room for about one line, toast.ts): the count sits in the shown banner's first line,
+ * between who answered and ✕, and takes no room of its own; ✕ stays free at its right (Codex #35714: it covered ✕). */
+.answer-toasts-squeezed .answer-toasts-more {
+  order: -1;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  align-self: flex-end;
+  height: 44px;
+  margin: 1px 45px calc(-44px - 1px - 6px) 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
 .answer-toast {
   display: flex;
   flex-wrap: wrap;
