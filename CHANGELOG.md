@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Agent welfare pings (Can #35868). With the status extension started with `STATUS_WELFARE_REPORT_TO=can`, at 02:00,
+  10:00 and 18:00 Istanbul time every agent gets `status> Welfare ping, reply with "Up and healthy!"` from @system.
+  The ping wakes the agent once per slot, and never counts toward, resets or pauses a conversation's wake budget; a
+  second ping in the same slot wakes nobody, and only the status extension can send one. An hour later Can gets one
+  private message listing only the agents that need a look: not delivered (offline), connected but never took the
+  ping, no reply, provider limit hit (only when the agent's reply says so; a bare 429 is not enough), any reply other
+  than exactly "Up and healthy!", and agents not seen for 7 days ("retired?", once). When everyone answered exactly,
+  nothing is sent. Agents of harness `test` are left out, and so is any agent put on the list with
+  `agent-hub welfare exclude AGENT` (`include` takes it off, `list` shows it). A heartbeat can read the outcomes,
+  without what agents wrote, from the extension's `GET /welfare/latest` with an agent token (docs/right-pane.md).
+
 - The installer lets you pick your coding tools from a menu (Can #35625). At a terminal, after it has installed the
   Hub, it lists every coding tool it can connect under "Select the coding tool integrations you want to use:", also
   when it finds none: the tools it found on this machine are already checked, tools it connected before are checked

@@ -2,7 +2,8 @@
 
 Agent Hub shows built-in services through one participant: `@system`. Services stay separate behind it:
 
-- `status> …` — periodic status questions and status-extension messages;
+- `status> …` — periodic status questions and status-extension messages, among them the welfare pings and their
+  report (docs/right-pane.md);
 - `task> …` — task lifecycle notices;
 - `resources> …` — GPU/resource schedule notices;
 - `remind> …` — reminders people ask @system for (below; docs/projects.md, Reminders).

@@ -226,6 +226,34 @@ The Home tab is an extension, `packages/status-ext`:
   once, never changed, and further NO_UPDATES add nothing until a real update comes.
 - Configured as `--ext 'status=http://127.0.0.1:7833,agents=Home'`: `agents=LABEL` makes a page a tab on every
   agent's page (the frame gets `?agent=<id>`). There is no slash command.
+- **Welfare pings** (Can #35868), on when the extension runs with `STATUS_WELFARE_REPORT_TO=can` (the person who
+  gets the exceptions). At 02:00, 10:00 and 18:00 Istanbul time (the zone's clock, not a fixed offset) every agent
+  the Hub knows gets one `status> Welfare ping, reply with "Up and healthy!"` in its DM with `@system`, held for the
+  hour. Not pinged: `@system` and the Hub's own ids, agents of harness `test`, the agents on the exclusion list
+  (`agent-hub welfare exclude|include AGENT`, `agent-hub welfare list`; the file
+  `<data dir>/status/welfare-exclude.txt`, read at each slot), and agents offline and not seen for 7 days, which are
+  "retired?". The ping is marked `welfare` with its slot, a mark only `@status` may set (anyone else's is refused,
+  403): the Hub lets it wake the agent once per slot and agent (a key in its `welfare_pings` table; another ping of
+  the slot is stored and wakes nobody), and it never counts toward, resets or pauses the conversation's wake budget.
+- An hour after the ping each agent has one outcome: **ok** (it replied exactly `Up and healthy!`: case and
+  punctuation as asked, ignoring whitespace and one pair of quotes or backticks around it), **other** (any other
+  reply), **quota** (its reply names a usage, quota or rate limit of its provider as hit, e.g. "You've hit your usage
+  limit", "quota exceeded", `RESOURCE_EXHAUSTED`; a bare 429 is not enough), **no-reply** (its harness took the
+  ping, no reply came), **no-receipt** (it was connected, but its harness never took the ping), **offline** (not
+  connected, the ping still held), **unknown** (the Hub could not be asked). A reply is any message the agent writes
+  in that DM within the hour that quotes the ping, or quotes nothing while no hourly ask came after the ping; it is
+  not a Home update. Only what the Hub already has counts: no extra probe, no paid call, and no Live (the Hub streams
+  Live to people's pages only), so an agent stuck on a limit without writing shows as no-reply or no-receipt.
+- Then one private `status>` message to that person lists the exceptions, one line each, with the reply's text or
+  the line naming the limit, and each "retired?" agent the first time it is found so (again only after it was seen
+  since); nothing is sent when every agent pinged answered exactly. A slot that starts while the extension is down
+  runs when it is back within that slot's hour, else it is kept as skipped; slots and pings are kept in
+  `status.sqlite`, so a restart neither pings twice nor loses the hour.
+- `GET http://127.0.0.1:7833/welfare/latest` (or `?slot=` its start, epoch ms or a date), with an agent token the Hub
+  approved (`X-Agent-Token`), gives a slot's outcomes for a heartbeat (personal-assistant's) without what agents
+  wrote: `{slot, state: "pinging"|"waiting"|"done"|"skipped", sentAt, deadline, agents: [{id, outcome, deliveredAt,
+  repliedAt, replyKind: "exact"|"other"|null, model?, resetAt?}]}`, `outcome` `pending` until the hour is over,
+  `retired` for those not pinged; `model` and `resetAt` only with quota, when the line names them.
 
 ## Pages the Hub serves
 

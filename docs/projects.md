@@ -343,8 +343,10 @@ wake list (`Message.wake`) get a turn for it, the others take it in at their nex
   again; a reply to the notice, or a message naming no agent, wakes the agent who wrote last. Never counted and never
   held back: what people do (their messages, their steps on tasks and bugs, their comments, their reminders), what an
   approval or a relayed permission request asks of people and its decision (the agents an approval also wakes are
-  counted), `resources>` notices (GPU booking included) and the quiet-bug question. Counting is part of writing the
-  message, so agents writing at the same moment never get past the budget together.
+  counted), `resources>` notices (GPU booking included), the quiet-bug question, and the status extension's welfare
+  pings, which have their own cap of one wake per agent per slot (Can #35868; [right-pane.md](right-pane.md#home-the-status-extension)) and never
+  reset or pause the count either. Counting is part of writing the message, so agents writing at the same moment never
+  get past the budget together.
 - The website shows under each message which agents it asked to wake ("woke beta", "woke nobody"). This is the wake
   list, not a confirmation from the tool: whether a turn starts depends on the tool (see the README's tool table).
   The sender's receipts are delivery, seen and expiry.

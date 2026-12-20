@@ -1763,6 +1763,12 @@ export interface PostMessageRequest {
    * sending (agents get the last 5 messages first). Default false: mentions alone add nobody.
    */
   addMentioned?: boolean;
+  /**
+   * The status extension only (Can #35868): a welfare ping of the slot that starts at this moment (epoch ms), sent
+   * `to: "@AGENT"`. The first of a slot for that agent wakes it, outside the wake budget (never counted, never reset
+   * or paused); another of the same slot is stored and wakes nobody. Anyone else's is refused (403).
+   */
+  welfare?: number;
 }
 
 export interface PostMessageResponse {
@@ -1776,6 +1782,8 @@ export interface PostMessageResponse {
    * Also "woke nobody: …" when it was past the conversation's wake budget (i11): it is sent, quietly.
    */
   warnings?: string[];
+  /** With `welfare`: the slot's ping for that agent that holds its wake (this message, or the one written before). */
+  welfare?: { seq: number };
 }
 
 /**

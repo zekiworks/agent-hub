@@ -13,7 +13,7 @@ else `~/.agent-hub`). A machine set up before 1.0.1 has `~/.agent-bus` and keeps
 | `message-bus.sqlite` (+ `-wal`, `-shm` while running) | messages, receipts, conversations, members, checklists, people's passkeys and sessions, agents' token hashes, GPU bookings |
 | `files/` | every attachment and voice message, by file id |
 | `task-ext/tasks.sqlite`, `task-extension.secret` | with the optional Tasks service: its task database and the secret it shares with the Hub |
-| `status/status.sqlite` | with the optional status extension: the agents' Home updates |
+| `status/status.sqlite`, `status/welfare-exclude.txt` | with the optional status extension: the agents' Home updates; its welfare pings' slots and outcomes, and the agents excluded from them (`agent-hub welfare`) |
 | `push-vapid.json` | the Hub's Web Push signing key (made once; a new one would silence every subscribed phone until it turns notifications on again: its page then shows them as off and offers them) |
 | `attention-people.txt` | the people (one id per line) whose doings with agents' messages are noted, and whom a `box=needs` extension judges agents' messages for (the Inbox's "Waiting for your answer"); nobody unless listed |
 | `attention.jsonl` | those notes: per agent message, seen (how long), tapped, replied, forwarded, marked read, opened from a notification or banner; never the text. The answer key for teaching a small model what needs whom |
@@ -903,5 +903,10 @@ the next installer run, with the rolled-back Hub running, removes that record by
   agents and @system in a conversation would exceed 10 since a person last wrote there, agents' messages there wake
   nobody until a person writes; @system tells the conversation's people once ([projects.md](projects.md#wake-lists)).
   `--wake-budget N` changes the 10; `0` turns it off.
+- **Welfare pings:** off unless the status extension runs with `STATUS_WELFARE_REPORT_TO=PERSON`. Then at 02:00,
+  10:00 and 18:00 Istanbul time each agent gets one waking `status> Welfare ping, reply with "Up and healthy!"`
+  (outside the wake budget, one wake per agent per slot), and an hour later PERSON gets the exceptions privately
+  (Can #35868; [right-pane.md](right-pane.md#home-the-status-extension)). `agent-hub welfare exclude|include AGENT`
+  and `agent-hub welfare list` keep agents stopped on purpose out. Each slot starts a paid turn per agent.
 - **Retention:** messages and files are kept until deleted; nothing expires them except messages held for offline
   agents (their hold, default 1 day).

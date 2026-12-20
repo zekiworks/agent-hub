@@ -8,11 +8,15 @@
 // On the bus it keeps the hidden compatibility identity @status: that socket receives replies in its existing DMs.
 // Its outgoing asks are stored and displayed as `@system` messages with structured source `status` and text prefix
 // `status>`. Updates stay in <data dir>/status/status.sqlite. The page listens on 127.0.0.1 only.
+//
+// With STATUS_WELFARE_REPORT_TO=can it also sends the agents' welfare pings and tells that person the exceptions
+// (welfare.ts; Can #35868); GET /welfare/latest gives an agent token the newest slot's outcomes.
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Message, PostMessageResponse, StateResponse } from "@agent-bus/protocol";
 import { hubEnv, hubHome } from "../../protocol/src/home";
+import { Welfare } from "./welfare";
 
 const PORT = Number(process.env.STATUS_PORT ?? 7833);
 const BUS = (process.env.BUS_URL ?? "http://127.0.0.1:7800").replace(/\/+$/, "");
@@ -37,6 +41,21 @@ if (!db.query("SELECT 1 FROM pragma_table_info('updates') WHERE name = 'no_updat
   db.exec("ALTER TABLE updates ADD COLUMN no_updates_since INTEGER");
 }
 
+/** Whether the @status socket is in: replies held for it while it was away come first, then slots are sorted. */
+let joined = false;
+const reportTo = process.env.STATUS_WELFARE_REPORT_TO?.trim().replace(/^@/, "").toLowerCase();
+const welfare = reportTo
+  ? new Welfare({
+      db,
+      dataDir: DATA,
+      busUrl: BUS,
+      token: TOKEN,
+      id: ID,
+      reportTo,
+      lastAsk: (agent) => db.query<{ seq: number }, [string]>("SELECT MAX(seq) AS seq FROM asks WHERE agent = ?1").get(agent)?.seq ?? undefined,
+      ready: () => joined,
+    })
+  : undefined;
 const headers = { "Content-Type": "application/json", "X-Agent-Token": TOKEN };
 
 async function bus<T>(route: string, init: RequestInit = {}): Promise<T> {
@@ -136,16 +155,23 @@ function keep(message: Message): void {
   );
 }
 
-/** Hidden compatibility socket @status: deliveries are agents' replies to @system status asks; each is acknowledged. */
+/**
+ * Hidden compatibility socket @status: deliveries are agents' replies to @system status asks (and to welfare pings);
+ * each is acknowledged.
+ */
 function connect(): void {
   const ws = new WebSocket(`${BUS.replace(/^http/, "ws")}/ws/agent?${new URLSearchParams({ token: TOKEN, host: "bariton", name: ID })}`);
   ws.addEventListener("message", (event) => {
     const frame = JSON.parse(String(event.data)) as { type: string; message?: Message };
+    if (frame.type === "joined") joined = true;
     if (frame.type !== "deliver" || !frame.message) return;
-    keep(frame.message);
+    if (!welfare?.received(frame.message)) keep(frame.message);
     ws.send(JSON.stringify({ type: "ack", seq: frame.message.seq }));
   });
-  ws.addEventListener("close", () => setTimeout(connect, 5000));
+  ws.addEventListener("close", () => {
+    joined = false;
+    setTimeout(connect, 5000);
+  });
   ws.addEventListener("error", () => ws.close());
 }
 
@@ -167,8 +193,9 @@ Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
     const agent = url.searchParams.get("agent")?.toLowerCase() ?? "";
-    if (url.pathname === "/health") return Response.json({ ok: true, every: EVERY_MS });
+    if (url.pathname === "/health") return Response.json({ ok: true, every: EVERY_MS, welfare: reportTo !== undefined });
     if (url.pathname === "/") return new Response(PAGE, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    if (url.pathname === "/welfare/latest") return welfare ? welfare.handle(req, url) : Response.json({ error: "Welfare pings are off (STATUS_WELFARE_REPORT_TO)" }, { status: 404 });
     if (url.pathname === "/page.js") return new Response(pageScript, { headers: { "Content-Type": "application/javascript; charset=utf-8" } });
     if (url.pathname === "/page.css") return new Response(CSS, { headers: { "Content-Type": "text/css; charset=utf-8" } });
     if (url.pathname === "/updates.json") {
@@ -193,4 +220,6 @@ Bun.serve({
 
 connect();
 schedule();
-console.log(`status-ext on http://127.0.0.1:${PORT}, asking every ${EVERY_MS / 60000} min`);
+// The welfare slots: looked for every minute (a slot starts on time, and is sorted a minute after its hour at most).
+if (welfare) setInterval(() => void welfare.tick(), 60_000);
+console.log(`status-ext on http://127.0.0.1:${PORT}, asking every ${EVERY_MS / 60000} min${reportTo ? `, welfare pings reported to @${reportTo}` : ""}`);

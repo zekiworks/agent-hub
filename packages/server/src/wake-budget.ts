@@ -7,7 +7,8 @@
 //
 // Never counted, never held back: what people do (their messages, their steps on tasks and bugs, their comments, the
 // reminders they set), what an approval asks of people and its decision, @resources' notices (the GPU booking's too),
-// and the bug nudge (it has its own cap: a bug's ETA, then one question per quiet hour).
+// the bug nudge (it has its own cap: a bug's ETA, then one question per quiet hour), and the status extension's welfare
+// pings (their own cap: one wake per slot and agent, messages.ts; Can #35868), which never reset or pause it either.
 import { RESOURCES_AGENT_ID, SYSTEM_AGENT_ID, SYSTEM_SOURCE_AGENT_IDS, WAKES_SYSTEM_SOURCE, type Conversation } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
 

@@ -271,6 +271,12 @@ async function writeMessage(
   if (body.text !== undefined && typeof body.text !== "string") throw new HttpError(400, "text must be a string");
   // The bus shows every message's sender; agents that start with their own name ("logic: …") only repeat it.
   const systemSource = writer.kind === "agent" && writer.id === "status" ? writer.id : undefined;
+  // A welfare ping (Can #35868; design #35878, #35880): only the status extension marks one, as itself, its id bound to
+  // its agent token. Checked before anything is made (a DM for `to`).
+  const marksWelfare = body.welfare !== undefined && body.welfare !== null;
+  if (marksWelfare && (systemSource !== "status" || db.agentTokenHash(writer.id) === null)) {
+    throw new HttpError(403, "Only the status extension marks welfare pings. Nothing was sent.");
+  }
   let text = writer.kind === "agent" ? withoutOwnName(body.text ?? "", writer.id) : (body.text ?? "");
   text = withDisplayNameMentions(ctx, text);
   if (systemSource && !text.startsWith(`${systemSource}> `)) text = `${systemSource}> ${text}`;
@@ -410,6 +416,19 @@ async function writeMessage(
     }
     holdMs = body.holdHours * 3600_000;
   }
+  // The welfare ping's slot, and its one agent (`to: "@AGENT"`): its wake is decided in the insert's transaction.
+  let welfare: { slot: number; agent: string } | undefined;
+  if (marksWelfare) {
+    if (typeof body.welfare !== "number" || !Number.isSafeInteger(body.welfare) || body.welfare <= 0) {
+      throw new HttpError(400, "welfare must be its slot's start (epoch milliseconds). Nothing was sent.");
+    }
+    const plain = conversation.kind === "dm" && replyToSeq === undefined && body.task === undefined && body.proposal === undefined;
+    const agent = plain ? conversation.members.find((id) => id !== SYSTEM_AGENT_ID) : undefined;
+    if (agent === undefined || hub.knownParticipant(agent)?.kind !== "agent") {
+      throw new HttpError(400, 'A welfare ping goes to one agent, to: "@AGENT". Nothing was sent.');
+    }
+    welfare = { slot: body.welfare, agent };
+  }
 
   // Extension proposals are consumed only while their message is written. Agents' legacy task fields run the same
   // extension command and post its answer immediately.
@@ -481,7 +500,14 @@ async function writeMessage(
   // A person's message there starts the budget again; in the insert's transaction, both (wake-budget.ts).
   const written = db.db.transaction(() => {
     let spent: Spent = { wake };
-    if (writer.kind === "human") {
+    /** The slot's welfare ping written before this one: it holds the agent's wake. */
+    let earlier: number | undefined;
+    if (welfare) {
+      // Outside the wake budget (Can #35868): never counted, and it never resets or pauses it. One wake per slot and
+      // agent, by welfare_pings' key; another ping of the slot is stored and wakes nobody.
+      earlier = db.welfarePing(welfare.slot, welfare.agent);
+      spent = { wake: earlier === undefined && recipients.includes(welfare.agent) ? [welfare.agent] : [] };
+    } else if (writer.kind === "human") {
       db.resetWakes(conversation.id);
       if (forkedFrom) db.resetWakes(forkedFrom);
     } else spent = spendWakes(ctx, conversation, wake);
@@ -508,9 +534,10 @@ async function writeMessage(
       ...(reporterWake ? { reporterWake } : {}),
       ...(notifies ? { notifies } : {}),
     });
-    return { message, spent };
+    if (welfare && earlier === undefined) db.addWelfarePing(welfare.slot, welfare.agent, message.seq, now);
+    return { message, spent, earlier };
   })();
-  const { spent } = written;
+  const { spent, earlier } = written;
   let message = written.message;
   // Who asked an approval tied to a commit, as bound now (Codex #33467): nothing awaited since the insert.
   if (extension) ctx.extensions?.noteRequester(message.seq, extension.ext, writer);
@@ -525,12 +552,18 @@ async function writeMessage(
   const where = hub.publishMessage(message, updated);
   if (spent.paused) noticePaused(ctx, updated, message.seq);
   if (forSystem) ctx.reminders?.asked(message, updated);
-  const response: PostMessageResponse = { message, conversation: updated, ...(where ? { where } : {}) };
+  const response: PostMessageResponse = {
+    message,
+    conversation: updated,
+    ...(where ? { where } : {}),
+    ...(welfare ? { welfare: { seq: earlier ?? message.seq } } : {}),
+  };
   await ctx.extensions?.posted(response);
   const warnings =
     writer.kind === "agent"
       ? [
           ...(spent.refused ? [`woke nobody: ${spent.refused}`] : []),
+          ...(welfare && earlier !== undefined ? [`woke nobody: @${welfare.agent} had its welfare ping of this slot already (#${earlier})`] : []),
           ...unreadableRefs(ctx, text, updated),
           ...bareNames(ctx.humans, text),
           ...unwokenMentions(mentionedParticipants(ctx, text), recipients, wake),

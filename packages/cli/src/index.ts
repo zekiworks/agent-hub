@@ -29,6 +29,7 @@ import { runTicketed } from "./run";
 import { runPhone } from "./phone";
 import { startTasks, type TasksProcess } from "./tasks";
 import { hubEnv, hubHome } from "../../protocol/src/home";
+import { readExclusions, setExcluded } from "../../status-ext/src/welfare";
 
 const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir DIR [--existing-data]] --humans carol,uma
                        [--https-port 7843 --tls-cert FILE --tls-key FILE] [--gpudash URL]
@@ -43,6 +44,8 @@ const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir
        agent-hub approve|deny CODE [--data-dir DIR]
        agent-hub reset-agent AGENT [--data-dir DIR]
        agent-hub rename-agent AGENT NEW-ID [--path FOLDER] [--data-dir DIR]
+       agent-hub welfare exclude|include AGENT [--data-dir DIR]
+       agent-hub welfare list [--data-dir DIR]
        agent-hub run [--bus URL] RESERVATION[,RESERVATION…] -- COMMAND [ARGS…]
        agent-hub install HARNESS [--url http://HUB:7800] [--dir DIR] [--build-only] [--force] [--name NAME --session-key KEY]
        agent-hub uninstall HARNESS [--dir DIR]
@@ -189,6 +192,11 @@ reset-agent: unbind AGENT from its agent token (lost token file, agent moved to 
 rename-agent: give AGENT the id NEW-ID everywhere the Hub keeps it (messages, conversations, its project @@AGENT,
   checklists, bookings); @AGENT stays an alias that still reaches it. --path also moves where it lives, so the harness
   started in FOLDER joins as NEW-ID with its history (the old folder's session is then refused). Stop the Hub first.
+
+welfare: the status extension's welfare pings (Can #35868: at 02:00, 10:00 and 18:00 Istanbul time each agent gets
+  @system's 'Welfare ping, reply with "Up and healthy!"', and the exceptions go to one person). exclude: AGENT gets
+  none from the next slot on (stopped or retired on purpose); include: it gets them again; list: the excluded agents.
+  The list is DATA-DIR/status/welfare-exclude.txt; the running extension reads it at each slot.
 
 run: start COMMAND on the GPUs of active reservations only (CUDA_VISIBLE_DEVICES), marked as theirs.
   --bus defaults to $AGENT_HUB_URL or http://127.0.0.1:${DEFAULT_BUS_PORT}.
@@ -465,6 +473,14 @@ export async function runCli(argv: string[]): Promise<number> {
       return 1;
     }
   }
+  if (command === "welfare") {
+    try {
+      return runWelfare(rest);
+    } catch (error) {
+      console.error(`agent-hub welfare: ${error instanceof Error ? error.message : String(error)}`);
+      return 1;
+    }
+  }
   if (command === "add-person") {
     try {
       return runAddPerson(rest);
@@ -699,6 +715,38 @@ function runResetAgent(args: string[]): number {
   db.close();
   if (changed === 0) throw new Error(`No agent @${agent}`);
   console.log(`@${agent} is free: the next agent that joins as it binds it to its token.`);
+  return 0;
+}
+
+/** agent-hub welfare exclude|include AGENT, welfare list (Can #35868): the agents the welfare pings leave out. */
+function runWelfare(args: string[]): number {
+  let dataDir = defaultDataDir();
+  const words: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    if (arg === "--data-dir") dataDir = args[++i] ?? "";
+    else if (arg.startsWith("--")) throw new Error(`Unknown option "${arg}"`);
+    else words.push(arg);
+  }
+  const [action, name] = words;
+  if (action === "list" && words.length === 1) {
+    const ids = [...readExclusions(dataDir)].sort();
+    console.log(ids.length === 0 ? "No agent is excluded from welfare pings." : ids.map((id) => `@${id}`).join("\n"));
+    return 0;
+  }
+  if ((action !== "exclude" && action !== "include") || !name || words.length !== 2) {
+    throw new Error("Give exclude or include and the agent's id, e.g. agent-hub welfare exclude webapp (or agent-hub welfare list)");
+  }
+  const agent = name.replace(/^@/, "").toLowerCase();
+  if (action === "exclude") {
+    const db = openBusDatabase(dataDir);
+    const known = db.query("SELECT 1 FROM participants WHERE id = ?1 AND kind = 'agent'").get(agent);
+    db.close();
+    if (!known) throw new Error(`No agent @${agent}`);
+  }
+  const changed = setExcluded(dataDir, agent, action === "exclude");
+  if (action === "exclude") console.log(changed ? `@${agent} gets no welfare pings from the next slot on.` : `@${agent} is excluded already.`);
+  else console.log(changed ? `@${agent} gets welfare pings again from the next slot on.` : `@${agent} was not excluded.`);
   return 0;
 }
 
