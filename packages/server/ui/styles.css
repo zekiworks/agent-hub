@@ -6700,10 +6700,11 @@ ul.md-list ul.md-list { list-style: circle; }
   }
 
   /* Keep one familiar gear beside the room name for adding people or agents and changing settings (Ümit #16151).
-     Search, details, pins and Workspace stay in the name menu instead of competing with the title. */
+     Search, details and Workspace stay in the name menu instead of competing with the title. The pin shows, with its
+     count, once something is pinned here (Ümit #36854: "where are the pinned texts?"); with nothing pinned it stays in ⋯. */
   .conv-bar .conv-search-btn,
   .conv-bar .details-btn,
-  .conv-bar .checklist-btn,
+  .conv-bar .checklist-btn:not(.pinned),
   .conv-parent {
     display: none !important;
   }
