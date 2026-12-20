@@ -11,6 +11,7 @@ import { setSuggestionsOn, suggestionBox, suggestionsOn } from "./suggest";
 import { autoSendMs, chosenMicrophone, microphones, setAutoSendMs, setChosenMicrophone, setVoiceIntoBox, voiceIntoBox } from "./voice";
 import { NOTIFY_BUTTON_SHOWN_KEY, renderNotifyButton } from "./notify";
 import { pushState, testPush, turnPushOff, turnPushOn, type PushState } from "./push";
+import { unblockHint } from "./unblock";
 import { setThreadsOn, threadsOn } from "./threads";
 import { hooks } from "./hooks";
 
@@ -288,7 +289,7 @@ function notificationsSetting(): HTMLElement {
     "home-screen-first":
       "On the iPhone: Share (the square with the arrow) → Add to Home Screen, then open Agent Hub from that icon " +
       "and turn them on here. Safari itself can't take them.",
-    denied: "Notifications are blocked for this site: allow them in the browser's (or the iPhone's) settings for Agent Hub, then come back.",
+    denied: unblockHint(navigator.userAgent, "press Check again (reload the page if it still says blocked)."),
     off: "Off on this device.",
     on: "On for this device: a banner when a message needs you, even with Agent Hub closed.",
     unknown: "Couldn't check whether this device gets the Hub's notifications.",

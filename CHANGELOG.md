@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- When the browser blocks the Hub's notifications, Settings and the "Turn on notifications?" offer say where to allow
+  them in that browser (Edge, Chrome, Chrome on Android, Firefox, Safari, iPhone), not just "the browser's settings"
+  (Ümit #36369): Edge on Windows 11 blocked them without ever asking.
 
 - ✎ and 🗑 on your own messages sit in the message's row next to ↩, not at the bottom of ⋯ (Ümit #36114, #36244): that list
   had grown until its last buttons were below the screen on a phone, and under the message box on the room's last message.

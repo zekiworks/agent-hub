@@ -6,6 +6,7 @@ import { PUSH_OFFER_KEY } from "./api";
 import { errorText } from "./format";
 import { h } from "./html";
 import { pushState, turnPushOn } from "./push";
+import { unblockHint } from "./unblock";
 
 /** Shows the offer when the sign-in page asked for it (auth.ts) and there is something to turn on here. */
 export async function offerPush(): Promise<void> {
@@ -66,7 +67,7 @@ function offerCard(): HTMLElement {
         }
         what.textContent =
           state === "denied"
-            ? "Notifications are blocked for this site: allow them in the browser's (or the phone's) settings for Agent Hub, then turn them on in Settings → Notifications on this device."
+            ? unblockHint(navigator.userAgent, "turn them on in Settings → Notifications on this device.")
             : "Not turned on. You can turn them on later in Settings → Notifications on this device.";
         actions.replaceChildren(close);
       },
