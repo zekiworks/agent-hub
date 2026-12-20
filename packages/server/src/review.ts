@@ -165,16 +165,27 @@ export class Review {
     const agents = reviewers.filter((id) => !this.ctx.hub.isHuman(id));
     const said = typeof answer.text === "string" && answer.text.trim() ? answer.text.trim().slice(0, 600) : `#${message.seq} may need a review.`;
     const recipients = recipientsFor(this.ctx, now, SYSTEM_AGENT_ID).map((p) => p.id);
-    const woken = recipients.filter((id) => agents.includes(id));
-    // Woken reviewers are asked for an answer: told only that a message "may need a review", with "reply only if
-    // needed" under every delivery, they said nothing (Ümit #33693).
-    const ask =
-      woken.length > 0
-        ? ` ${woken.map((id) => `@${id}`).join(", ")}: you review this room. Read #${message.seq} and reply to it with your review, one line if nothing needs to change.`
-        : "";
-    // The reviewers' wakes come out of the conversation's wake budget, as any @system notice's (i11; wake-budget.ts).
+    // A reviewer the message itself woke has it already: no second turn for it (Ümit #36467: #36454 asked @codex for a
+    // review and got a notice asking him again). Who it woke, not whom it names: a wake the budget held is not one.
+    const awake = new Set(message.wake ?? []);
+    const toWake = recipients.filter((id) => agents.includes(id) && !awake.has(id));
+    if (toWake.length === 0 && people.length === 0) return;
+    // The reviewers' wakes come out of the conversation's wake budget, as any @system notice's (i11; wake-budget.ts);
+    // none is exempt, or a reviewer's reply flagged in turn could go round past it (Codex #36473).
     const { notice, spent } = this.ctx.db.db.transaction(() => {
-      const spent = spendWakes(this.ctx, now, woken);
+      const spent = spendWakes(this.ctx, now, toWake);
+      const woken = spent.wake.filter((id) => toWake.includes(id));
+      const held = toWake.filter((id) => !woken.includes(id));
+      // Woken reviewers are asked for an answer: told only that a message "may need a review", with "reply only if
+      // needed" under every delivery, they said nothing (Ümit #33693). Those the budget held are told so, not asked as
+      // though they had a turn (Ümit #36467: "woke nobody" under a notice that asked them).
+      const ask =
+        (woken.length > 0
+          ? ` ${woken.map((id) => `@${id}`).join(", ")}: you review this room. Read #${message.seq} and reply to it with your review, one line if nothing needs to change.`
+          : "") +
+        (held.length > 0
+          ? ` ${held.map((id) => `@${id}`).join(", ")}: not woken, as agents here have used their wakes since a person last wrote; you read this at your next turn here.`
+          : "");
       const notice = this.ctx.db.insertMessage({
         conversationId: now.id,
         from: SYSTEM_AGENT_ID,

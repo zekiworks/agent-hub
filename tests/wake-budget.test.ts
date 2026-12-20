@@ -261,13 +261,27 @@ test("@system's review> notices and an extension's notices count like agents' me
   const reviewer = await agent(on, "reviewer");
   reviewerId = reviewer.id;
   const start = await carolWrites(on, { to: `@{${coder.id},${reviewer.id}}`, text: "Send your work for review." });
-  const reviews: boolean[] = [];
+  const reviews: Array<{ wake: boolean; text: string }> = [];
   for (let i = 1; i <= 11; i++) {
     const patch = await coder.connection.write({ replyToSeq: start.message.seq }, `Patch ${i}.`, { wake: [] });
-    reviews.push((await delivered(reviewer, (m) => m.systemSource === "review" && m.quote?.seq === patch.message.seq)).wake);
+    const d = await delivered(reviewer, (m) => m.systemSource === "review" && m.quote?.seq === patch.message.seq);
+    reviews.push({ wake: d.wake, text: d.message.text });
   }
-  expect(reviews).toEqual([...Array(10).fill(true), false]);
+  expect(reviews.map((r) => r.wake)).toEqual([...Array(10).fill(true), false]);
+  // Woken, it is asked for its review; held by the budget, it is told so, not asked as if it had a turn (Ümit #36467).
+  expect(reviews[0]!.text).toContain(`@${reviewer.id}: you review this room.`);
+  expect(reviews[10]!.text).toContain(`@${reviewer.id}: not woken, as agents here have used their wakes since a person last wrote`);
+  expect(reviews[10]!.text).not.toContain("you review this room");
   expect((await pausedNotices(on, start.conversation.id)).length).toBe(1);
+
+  // A person writes, so wakes resume. A patch that wakes the reviewer itself gets no notice asking it again; one that
+  // only names it (no wake) still does (Ümit #36467, Codex #36473: who it woke, not whom it names).
+  await carolWrites(on, { replyToSeq: start.message.seq, text: "Carry on." });
+  const asking = await coder.connection.write({ replyToSeq: start.message.seq }, `Patch 12, @${reviewer.id} please look.`, { wake: [reviewer.id] });
+  expect(asking.message.wake).toEqual([reviewer.id]);
+  const naming = await coder.connection.write({ replyToSeq: start.message.seq }, `Patch 13, for @${reviewer.id} later.`, { wake: [] });
+  expect((await delivered(reviewer, (m) => m.systemSource === "review" && m.quote?.seq === naming.message.seq)).wake).toBe(true);
+  expect(reviewer.received.some((d) => d.message.systemSource === "review" && d.message.quote?.seq === asking.message.seq)).toBe(false);
 
   // The demos page's service, posting into @all and waking the coder each time.
   const secret = readFileSync(path.join(on.dataDir, "demos-extension.secret"), "utf8").trim();

@@ -209,11 +209,16 @@ test("a person's reply to a review notice wakes the agent before it, not @system
   const answer = await send(b, { from: "carol", replyToSeq: notice!.seq, text: "Why switch?" });
   expect(answer.message.wake).toEqual(["webapp"]);
 
-  // The flagged message is a person's: no agent up the chain, so the last agent who wrote there (codex), not the notice.
+  // The flagged message is a person's: no agent up the chain, so the last agent who wrote there (webapp), not the
+  // notice. Carol's message wakes that agent; were it codex, the reviewer, it would get no notice asking it again (Ümit
+  // #36467).
+  await send(b, { from: "webapp", conversationId: id, text: "Noted.", wake: [] });
   const mine = await send(b, { from: "carol", conversationId: id, text: "We switch the eval to the new model." });
+  expect(mine.message.wake).toEqual(["webapp"]);
   const mineNotice = await noticeFor(b, id, mine.message.seq);
+  expect(mineNotice?.wake).toEqual(["codex"]);
   const again = await send(b, { from: "carol", replyToSeq: mineNotice!.seq, text: "Who checks this?" });
-  expect(again.message.wake).toEqual(["codex"]);
+  expect(again.message.wake).toEqual(["webapp"]);
 });
 
 // Grading the notices (Can #23788, #23790): a room's people say, each for themselves, whether a notice was right (✓
