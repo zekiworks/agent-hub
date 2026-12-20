@@ -2557,9 +2557,10 @@ export class BusDatabase {
    * reply, the messages under it do not. With `movable` (Ümit #34192, #34609), only the threads thread `movable.seq`
    * may go into: titled, not sub-threads, not deleted, not itself. An untitled thread goes only into an older one: those
    * are chosen first, before the limit, so newer activity does not crowd them out (Codex #34328), and newer ones fill
-   * the rest (listed, not to be picked); then all of them most recently active first, as ever.
+   * the rest (listed, not to be picked); then all of them most recently active first, as ever. With `subThreads`, for
+   * one message moving (Ümit #36115, Codex #36217: it goes into a sub-thread too), sub-threads are listed as well.
    */
-  titledThreads(conversationId: string, limit: number, words: string[] = [], movable?: { seq: number; titled: boolean }): ThreadSummary[] {
+  titledThreads(conversationId: string, limit: number, words: string[] = [], movable?: { seq: number; titled: boolean; subThreads?: boolean }): ThreadSummary[] {
     // From the stored thread fields (Can #29812): a thread's messages share its thread_id (index messages_thread); a
     // sub-thread's are those whose last knot is its start; a thread keeps those with no knot and its sub-threads' starts
     // (one moved in from before the thread began included, Ümit #34609).
@@ -2581,7 +2582,7 @@ export class BusDatabase {
                 MAX(CASE WHEN c.own THEN c.seq END) AS last_seq, MAX(c.seq) AS active,
                 ${words.length ? "group_concat(c.text, ' ')" : "NULL"} AS body
          FROM members c JOIN thread_titles t ON t.root_seq = c.root
-         ${movable === undefined ? "" : "JOIN messages r ON r.seq = c.root WHERE t.parent_root IS NULL AND r.deleted_at IS NULL AND c.root != ?3"}
+         ${movable === undefined ? "" : `JOIN messages r ON r.seq = c.root WHERE ${movable.subThreads ? "" : "t.parent_root IS NULL AND "}r.deleted_at IS NULL AND c.root != ?3`}
          GROUP BY c.root ORDER BY ${olderFirst ? "c.root > ?3, " : ""}MAX(c.seq) DESC LIMIT ?2`
       )
       .all(...(movable === undefined ? [conversationId, words.length ? -1 : limit] : [conversationId, words.length ? -1 : limit, movable.seq]));

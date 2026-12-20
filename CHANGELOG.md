@@ -8,6 +8,9 @@
   give) or **Existing thread** (one of its threads or sub-threads begun before the message). It moves with its
   number, time, text and files, only that room's members see it from then on, the room it left keeps a `moved>` line
   from @system that notifies nobody, and it opens where it is now. The same messages as before can move: your own, not
+  a thread's first message, and not a reply others answer. A message in a direct message or @all lists that
+  conversation first, for its threads only. A task (an approval, a task or a bug) stays in its room: its window lists
+  only that room, for its threads. Dragging a message onto a thread's bar works as before.
   a thread's first message, and not a reply others answer. Dragging a message onto a thread's bar works as before.
 - When the browser blocks the Hub's notifications, Settings and the "Turn on notifications?" offer say where to allow
   them in that browser (Edge, Chrome, Chrome on Android, Firefox, Safari, iPhone), not just "the browser's settings"

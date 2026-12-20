@@ -2,17 +2,28 @@
 // message of mine (not a thread's first, nobody answering it) moves in Move thread's window: ⋯ → Move…, the rooms I am
 // in, then Where ("Choose room", "New thread", "Existing thread"); it goes there and opens where it is now.
 import { afterAll, beforeAll, expect } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { Page } from "playwright-core";
+import { startTaskExtension, type TaskExtension } from "../helpers";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
 import { post, startHub, type TestHub } from "../support/hub";
 
+let dataDir: string;
+let taskExt: TaskExtension;
 let hub: TestHub;
-beforeAll(() => {
-  hub = startHub({ humans: ["carol", "uma"] });
+// With the task extension: an approval of carol's is one of the messages (Codex #36217).
+beforeAll(async () => {
+  dataDir = mkdtempSync(path.join(tmpdir(), "move-message-"));
+  taskExt = await startTaskExtension(dataDir);
+  hub = startHub({ humans: ["carol", "uma"], dataDir, taskExtension: taskExt.url });
 });
 afterAll(async () => {
   await closeBrowser();
   await hub.stop();
+  await taskExt.stop();
+  rmSync(dataDir, { recursive: true, force: true });
 });
 
 const say = (from: string, body: Record<string, unknown>) => post(hub, "/api/messages", from, { wake: [], ...body, from });
@@ -138,6 +149,86 @@ browserTest("Move… in its own room offers only Existing thread, the threads be
     await page.waitForFunction((seq) => location.hash.endsWith(`/t/${seq}`), budget, { timeout: 10_000 });
     await page.locator("#message-scroll").getByText("Book the venue").waitFor({ timeout: 10_000 });
     expect(await where(seq)).toMatchObject({ conversationId: desk, threadId: budget });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("Move… on my task offers only its own room's threads: a task stays in its room (Codex #36217)", async () => {
+  const { desk, budget } = await rooms("d", "Book the hall");
+  const ask = (await say("carol", { conversationId: desk, text: "@uma may I book the hall?", task: { type: "approval" } })).message.seq;
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${desk}` });
+  try {
+    await page.locator("#message-scroll").getByText("may I book the hall?").waitFor({ timeout: 10_000 });
+    const dialog = await moveTo(page, ask, "desk-d");
+    expect(await dialog.locator(".forward-choice .forward-label").allTextContents()).toEqual(["✓ #desk-d"]);
+    expect(await dialog.getByText("A task stays in its room: it moves only into one of the room's threads.").isVisible()).toBe(true);
+    expect(await whereRows(page)).toEqual(["○ Choose room (not here)", "○ New thread (not here)", "◉ Existing thread"]);
+    // Other rooms are not even found by name.
+    await dialog.getByLabel("Move to").fill("studio-d");
+    expect(await dialog.locator(".forward-empty").textContent()).toBe("No room by that name.");
+    await dialog.getByLabel("Move to").fill("");
+    await dialog.locator(".forward-choice").click();
+    await dialog.locator(".threads-item", { hasText: "Budget" }).click();
+    await dialog.getByRole("button", { name: "Move", exact: true }).click();
+    await dialog.waitFor({ state: "detached", timeout: 10_000 });
+    await page.waitForFunction((seq) => location.hash.endsWith(`/t/${seq}`), budget, { timeout: 10_000 });
+    expect(await where(ask)).toMatchObject({ conversationId: desk, threadId: budget });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("Move…'s Existing thread offers another room's thread begun before the message though 200 newer ones are more active, and moves it there (Codex #36217)", async () => {
+  const { studio, roadmap, desk, plans, seq } = await rooms("e", "Keep the old receipts");
+  for (let i = 0; i < 200; i++) {
+    const newer = (await say("carol", { conversationId: studio, text: `newer ${i}` })).message.seq;
+    await post(hub, `/api/messages/${newer}/title`, "carol", { from: "carol", title: `Newer ${i}` });
+  }
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${desk}/t/${plans}` });
+  try {
+    await page.locator("#message-scroll").getByText("Keep the old receipts").waitFor({ timeout: 10_000 });
+    const dialog = await moveTo(page, seq, "studio-e");
+    await dialog.getByRole("radio", { name: "Existing thread" }).check();
+    await dialog.getByLabel("Find a thread").fill("Roadmap");
+    const row = dialog.locator(".threads-item", { hasText: "Roadmap" });
+    await row.waitFor({ timeout: 10_000 });
+    expect(await row.isDisabled()).toBe(false);
+    await row.click();
+    await dialog.getByRole("button", { name: "Move", exact: true }).click();
+    await dialog.waitFor({ state: "detached", timeout: 10_000 });
+    await page.waitForFunction((seq) => location.hash.endsWith(`/t/${seq}`), roadmap, { timeout: 10_000 });
+    expect(await where(seq)).toMatchObject({ conversationId: studio, threadId: roadmap });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("Move… on my message in a direct message offers that DM for its threads only, and moves it into one (Codex #36217)", async () => {
+  await post(hub, "/api/settings", "carol", { from: "carol", key: "threads", value: true });
+  const dm = (await say("carol", { to: "@uma", text: "hi uma" })).conversation.id;
+  await say("uma", { conversationId: dm, text: "hi carol" });
+  const trip = (await say("carol", { conversationId: dm, text: "The trip" })).message.seq;
+  await post(hub, `/api/messages/${trip}/title`, "carol", { from: "carol", title: "Trip" });
+  const seq = (await say("carol", { conversationId: dm, text: "Bring the charger" })).message.seq;
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${dm}` });
+  try {
+    await page.locator("#message-scroll").getByText("Bring the charger").waitFor({ timeout: 10_000 });
+    const message = page.locator(`.msg[data-seq="${seq}"]`);
+    await message.click({ timeout: 10_000 });
+    await page.getByRole("button", { name: `More buttons for message #${seq}` }).click();
+    await message.getByRole("button", { name: `Move message #${seq}` }).click();
+    const dialog = page.getByRole("dialog", { name: "Move message" });
+    await dialog.getByText("this direct message", { exact: true }).click();
+    expect(await whereRows(page)).toEqual(["○ Choose room (not here)", "○ New thread (not here)", "◉ Existing thread"]);
+    await dialog.locator(".threads-item", { hasText: "Trip" }).click();
+    await dialog.getByRole("button", { name: "Move", exact: true }).click();
+    await dialog.waitFor({ state: "detached", timeout: 10_000 });
+    await page.waitForFunction((seq) => location.hash.endsWith(`/t/${seq}`), trip, { timeout: 10_000 });
+    expect(await where(seq)).toMatchObject({ conversationId: dm, threadId: trip });
     expect(errors).toEqual([]);
   } finally {
     await context.close();

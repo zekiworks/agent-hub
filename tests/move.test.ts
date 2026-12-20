@@ -4,10 +4,10 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { ForwardResponse, MessagesResponse, MoveMessageResponse, PostMessageResponse, ViewerServerFrame } from "@agent-bus/protocol";
+import type { ForwardResponse, MessagesResponse, MoveMessageResponse, PostMessageResponse, ThreadsResponse, ViewerServerFrame } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { BusConnection } from "../packages/client/src/connection";
-import { getJson, postJson, startBus, viewerSocket } from "./helpers";
+import { busFetch, getJson, postJson, startBus, startTaskExtension, viewerSocket } from "./helpers";
 
 let dataDir = "";
 let bus: BusServerHandle;
@@ -220,4 +220,50 @@ test("to another room: refused for a room I am not in, a reply others answer, a 
   const here = (await getJson<MessagesResponse>(bus, `/api/conversations/${id}/messages`, "carol")).messages;
   expect(here.filter((m) => [root, reply, loose.message.seq].includes(m.seq)).map((m) => m.conversationId)).toEqual([id, id, id]);
   expect(here.some((m) => m.systemSource === "moved")).toBe(false);
+});
+
+test("a task of mine stays in its room: refused to another room, into a thread of its own room as before (Codex #36217)", async () => {
+  // A Hub with the task extension: tasks need it.
+  await bus.stop();
+  const taskExt = await startTaskExtension(dataDir);
+  closers.push(() => void taskExt.stop());
+  bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"], taskExtension: taskExt.url });
+  const { id, root } = await lab();
+  await send({ from: "uma", to: "#lab", text: "here" });
+  const small = (await send({ from: "carol", to: "#small", text: "small opens" })).conversation.id;
+  const ask = await send({ from: "carol", conversationId: id, text: "@uma may I restart the queue?", task: { type: "approval" } });
+  expect(ask.message.task).toBeDefined();
+  const away = await moveTo(ask.message.seq, "carol", small);
+  expect([away.status, await away.text()]).toEqual([400, expect.stringContaining(`#${ask.message.seq} is a task: it stays in its room`)]);
+  // Its own room: into a thread there, as before.
+  const here = await moved(ask.message.seq, "carol", root);
+  expect(here.message).toMatchObject({ conversationId: id, threadId: root });
+  const there = (await getJson<MessagesResponse>(bus, `/api/conversations/${small}/messages`, "carol")).messages;
+  expect(there.some((m) => m.seq === ask.message.seq)).toBe(false);
+});
+
+test("the threads a message may go into (before=SEQ): those begun before it, sub-threads too, ahead of many newer ones; deleted ones not (Codex #36217)", async () => {
+  const small = (await send({ from: "carol", to: "#small", text: "small opens" })).conversation.id;
+  const title = (seq: number, text: string, sub = false) => postJson(bus, `/api/messages/${seq}/title`, { from: "carol", title: text, ...(sub ? { sub: true } : {}) });
+  const archive = await send({ from: "carol", conversationId: small, text: "the archive" });
+  expect((await title(archive.message.seq, "Archive")).status).toBe(200);
+  const side = await send({ from: "carol", replyToSeq: archive.message.seq, text: "the side topic" });
+  expect((await title(side.message.seq, "Side", true)).status).toBe(200);
+  const gone = await send({ from: "carol", conversationId: small, text: "gone" });
+  expect((await title(gone.message.seq, "Gone")).status).toBe(200);
+  expect((await postJson(bus, `/api/messages/${gone.message.seq}/delete`, { from: "carol" })).status).toBe(200);
+  const { loose } = await lab();
+  // 200 titled threads begun after the message, all more recently active: the list's whole limit.
+  for (let i = 0; i < 200; i++) {
+    const newer = await send({ from: "carol", conversationId: small, text: `newer ${i}` });
+    await title(newer.message.seq, `Newer ${i}`);
+  }
+  const listed = (await getJson<ThreadsResponse>(bus, `/api/conversations/${small}/threads?before=${loose.message.seq}`, "carol")).threads;
+  expect(listed.length).toBe(200);
+  expect(listed.filter((t) => t.seq < loose.message.seq).map((t) => [t.seq, t.title, t.parent])).toEqual([
+    [archive.message.seq, "Archive", undefined],
+    [side.message.seq, "Side", archive.message.seq],
+  ]);
+  expect((await busFetch(bus, `/api/conversations/${small}/threads?before=x`, {}, "carol")).status).toBe(400);
+  expect((await moveTo(loose.message.seq, "carol", small, side.message.seq)).status).toBe(200);
 });

@@ -708,7 +708,7 @@ export const THREAD_TITLE_CHARS = 80;
  * group the person is in, as Move thread moves a thread: into its thread `intoThread`, or into the room as it is; @system
  * leaves a `moved>` note where it was. 403 for another's or an agent's message, or a room the person is not in; 400 for
  * a message that starts a thread or has replies in one, a thread of another conversation than the one named, the thread
- * it is in, or a thread begun after it.
+ * it is in, a thread begun after it, or a task (it or an answer moving with it) to another room (Codex #36217).
  */
 export interface MoveMessageRequest {
   from: string;

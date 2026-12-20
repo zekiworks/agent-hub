@@ -32,16 +32,25 @@ interface Place {
   hint: string;
 }
 
-/** The rooms, projects and groups I am in, `here` first (only into one of its threads), then the most recently active. */
-function places(here: string): Place[] {
+/**
+ * The rooms, projects and groups I am in, `here` first (only into one of its threads), then the most recently active.
+ * One message's own conversation is listed whatever it is, a DM or @all too, for its threads alone; and a task's is
+ * the only one: it stays in its room (Codex #36217).
+ */
+function places(here: Conversation, one?: Message): Place[] {
   return Array.from(state.conversations.values())
-    .filter((c) => (c.kind === "group" || c.kind === "project") && c.members.includes(state.me) && !c.archived && !c.preview)
-    .sort((a, b) => (a.id === here ? -1 : b.id === here ? 1 : b.lastMessageAt - a.lastMessageAt))
+    .filter((c) =>
+      one && c.id === here.id
+        ? true
+        : !one?.task && (c.kind === "group" || c.kind === "project") && c.members.includes(state.me) && !c.archived && !c.preview
+    )
+    .sort((a, b) => (a.id === here.id ? -1 : b.id === here.id ? 1 : b.lastMessageAt - a.lastMessageAt))
     .map((c) => {
       const label = conversationTitle(c);
       const address = conversationAddress(c);
-      const kind = c.kind === "project" && !c.room ? "project" : c.kind === "group" ? "group" : "room";
-      return { conv: c, label, hint: c.id === here ? `this ${kind}` : address && label !== address ? address : kind };
+      const kind =
+        c.kind === "dm" ? "direct message" : c.kind === "all" ? "conversation" : c.kind === "project" && !c.room ? "project" : c.kind === "group" ? "group" : "room";
+      return { conv: c, label, hint: c.id === here.id ? `this ${kind}` : address && label !== address ? address : kind };
     });
 }
 
@@ -75,19 +84,20 @@ interface Into {
 
 /**
  * The threads `message` may go into in room `id` (Ümit #24785, #36115), newest activity first: the room's titled
- * threads and sub-threads (`titled`, from the Hub) and its untitled ones as far as this page loaded them (Can #29928: a
- * thread's replies load when opened); not the thread it is in.
+ * threads and sub-threads (`titled`, from the Hub, those begun before it first: GET …/threads?before=) and its untitled
+ * ones as far as this page loaded them (Can #29928: a thread's replies load when opened); not the thread it is in, nor
+ * one whose first message was deleted.
  */
 function messageThreads(id: string, titled: ThreadsResponse["threads"], message: Message): Into[] {
   const all = new Map<number, Into & { lastSeq: number }>(titled.map((t) => [t.seq, { seq: t.seq, label: t.title, lastSeq: t.lastSeq, parent: t.parent }]));
   const messages = state.caches.get(id)?.messages ?? [];
   const loaded = threadsOf(messages);
   for (const root of new Set([...loaded.replies.keys(), ...loaded.info.keys()])) {
-    if (all.has(root)) continue;
+    const first = messages.find((m) => m.seq === root);
+    if (all.has(root) || first?.deletedAt) continue;
     const replies = loaded.replies.get(root) ?? [];
     const info = loaded.info.get(root);
     const since = info ? replies.filter((m) => m.seq > info.lastSeq) : replies;
-    const first = messages.find((m) => m.seq === root);
     const words = (first?.text ?? "").replace(/\s+/g, " ").trim();
     const label = first?.threadTitle ?? `Thread of @${first?.from ?? "?"}: ${words.length > 60 ? `${words.slice(0, 59)}…` : words || "(file)"}`;
     all.set(root, { seq: root, label, lastSeq: since.at(-1)?.seq ?? info?.lastSeq ?? root, parent: loaded.parentOf.get(root) ?? info?.parent });
@@ -110,7 +120,7 @@ export function moveMessage(conv: Conversation, message: Message): void {
 function moveWindow(conv: Conversation, root: number, one?: Message): void {
   if (!state.me) return;
   const title = one ? undefined : state.caches.get(conv.id)?.messages.find((m) => m.seq === root)?.threadTitle;
-  const all = places(conv.id);
+  const all = places(conv, one);
   let shown = all;
   let picked: Place | undefined;
   const dialog = h("dialog", "dialog forward-dialog move-thread-dialog");
@@ -125,9 +135,11 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
   const hint = h(
     "p",
     "dialog-hint",
-    one
-      ? "The message moves to the room you pick; only that room's members will see it."
-      : "The thread, its replies and its sub-threads move to the room you pick; only that room's members will see it."
+    one?.task
+      ? "A task stays in its room: it moves only into one of the room's threads."
+      : one
+        ? "The message moves to the room you pick; only that room's members will see it."
+        : "The thread, its replies and its sub-threads move to the room you pick; only that room's members will see it."
   );
   // Which message, as "Move into a thread…" showed it (Ümit #24785).
   const words = one ? (one.text || one.forwarded?.text || "").replace(/\s+/g, " ").trim() : "";
@@ -298,7 +310,8 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
     drawWhere();
     let loaded: Into[] | undefined;
     try {
-      const path = `/api/conversations/${encodeURIComponent(place.conv.id)}/threads${one ? "" : `?movable=${root}`}`;
+      // A message's: those begun before it first, sub-threads too (Codex #36217: a room's many newer ones hid them).
+      const path = `/api/conversations/${encodeURIComponent(place.conv.id)}/threads?${one ? "before" : "movable"}=${root}`;
       const found = (await api<ThreadsResponse>(path)).threads;
       loaded = one ? messageThreads(place.conv.id, found, one) : found.map((t) => ({ seq: t.seq, label: t.title }));
     } catch (err) {

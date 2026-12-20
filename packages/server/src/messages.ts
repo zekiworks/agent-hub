@@ -827,14 +827,20 @@ export function getThreads(ctx: BusContext, conversationId: string, url: URL, re
   const words = (url.searchParams.get("q") ?? "").split(/\s+/).filter(Boolean).slice(0, 10);
   // `movable=SEQ` (Ümit #34192, #34609, Codex #34328): only the threads thread SEQ may move into (titled, not
   // sub-threads, not deleted, not itself; for an untitled SEQ the older ones first, see titledThreads), chosen before
-  // the limit. Whether SEQ has a title is all that is read of it, and only for a reader of its room.
+  // the limit. Whether SEQ has a title is all that is read of it, and only for a reader of its room. `before=SEQ`
+  // (Ümit #36115, Codex #36217): the threads and sub-threads message SEQ may move into, not deleted, those begun before
+  // it chosen first, so a room's many newer threads do not crowd them out; nothing of SEQ is read.
   const movable = url.searchParams.get("movable");
-  const seq = movable === null ? undefined : Number(movable);
-  if (seq !== undefined && (!Number.isSafeInteger(seq) || seq < 1)) throw new HttpError(400, "movable must be a message number");
-  const mover = seq === undefined ? undefined : ctx.db.getMessage(seq);
+  const before = url.searchParams.get("before");
+  if (movable !== null && before !== null) throw new HttpError(400, "movable and before go one at a time");
+  const seq = movable === null && before === null ? undefined : Number(movable ?? before);
+  if (seq !== undefined && (!Number.isSafeInteger(seq) || seq < 1)) throw new HttpError(400, `${movable === null ? "before" : "movable"} must be a message number`);
+  if (seq === undefined) return { threads: ctx.db.titledThreads(conversation.id, MAX_THREADS, words) };
+  if (before !== null) return { threads: ctx.db.titledThreads(conversation.id, MAX_THREADS, words, { seq, titled: false, subThreads: true }) };
+  const mover = ctx.db.getMessage(seq);
   const from = mover ? ctx.db.getConversation(mover.conversationId) : null;
   const titled = !!mover?.threadTitle && !!from && mayRead(ctx, from, reader);
-  return { threads: ctx.db.titledThreads(conversation.id, MAX_THREADS, words, seq === undefined ? undefined : { seq, titled }) };
+  return { threads: ctx.db.titledThreads(conversation.id, MAX_THREADS, words, { seq, titled }) };
 }
 
 export function getMessages(
@@ -1159,6 +1165,10 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
   const across = target.id !== conversation.id;
   // To another room by Move thread's rules: a member of both, and only to a room, project or group.
   if (across) {
+    // A task (an approval, a task, a bug), this message or an answer that would go with it, stays in its room: the
+    // Tasks list keeps where it was asked, and an assignee outside the new room could no longer answer it (Codex #36217).
+    const task = db.chainSeqs(seq).find((n) => db.getMessage(n)?.task);
+    if (task !== undefined) throw new HttpError(400, `#${task} is a task: it stays in its room${task === seq ? "" : `, and #${seq} with it`}`);
     if (conversation.kind !== "all" && !conversation.members.includes(writer.id)) {
       throw new HttpError(403, `You are not in ${conversationLabel(conversation)}: only its members move its messages`);
     }

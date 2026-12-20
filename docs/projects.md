@@ -213,12 +213,17 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   ghost of it follows the finger, the bar under the finger is outlined, the list scrolls when the finger is near its
   top or bottom edge, and letting go on a bar moves it there (anywhere else, nothing happens); a finger that moves at
   once still scrolls, a tap still taps; "Moved into "Title"" says so. ⋯ on the message → **Move…** (Ümit #36115)
-  opens Move thread's window for it: the rooms, projects and groups I am in, then **Where**: **Choose room** (into the
-  picked room as it is, in no thread), **New thread** (a thread there under the name in its box, which it needs) or
+  opens Move thread's window for it: the rooms, projects and groups I am in (its own conversation first, a DM or @all
+  too), then **Where**: **Choose room** (into the picked room as it is, in no thread), **New thread** (a thread there
+  under the name in its box, which it needs) or
   **Existing thread** (that room's threads newest first with their sub-threads indented, this room's untitled ones
-  too, with a "Find a thread" box; those begun after the message are greyed with "A message goes only into a thread
-  begun before it"); in its own room only Existing thread. Then **Move**, and it opens where it is now. Into a thread
-  it goes on at its end (it answers the thread's newest message written before it); its number, time, text and files
+  too, with a "Find a thread" box; those begun before the message are fetched first, so a room's many newer threads do
+  not hide them (`GET …/threads?before=SEQ`), and those begun after it are greyed with "A message goes only into a
+  thread begun before it"); in its own conversation only Existing thread. A task (an approval, a task or a bug, or a
+  message whose answers moving with it hold one) stays in its room (Codex #36217): its window lists only that room,
+  with "A task stays in its room: it moves only into one of the room's threads.", and the Hub refuses it elsewhere
+  (`#N is a task: it stays in its room`). Then **Move**, and it opens where it is now. Into a thread it goes on at its
+  end (it answers the thread's newest message written before it); its number, time, text and files
   stay, and nobody is notified again. To another room it stops answering what it answered there, only that room's
   members see it from then on, and the room it left keeps @system's line `moved> @umit moved the message #14 to
   #small-models`, notifying nobody. Not for others' or agents' messages, a thread's first message, a reply others
