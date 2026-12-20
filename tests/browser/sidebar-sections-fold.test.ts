@@ -8,13 +8,14 @@ import { connectAgent, post, startHub, type TestHub } from "../support/hub";
 
 let hub: TestHub;
 let alpha: { id: string; connection: BusConnection };
-let yard = "";
+let yardStart = 0;
 
 beforeAll(async () => {
   hub = startHub({ humans: ["carol", "uma"] });
   alpha = await connectAgent(hub, "alpha");
-  yard = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to: "#yard", text: "the yard" })).conversation.id;
-  await post(hub, `/api/conversations/${yard}/members`, "carol", { from: "carol", ids: [alpha.id] });
+  const yard = await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to: "#yard", text: "the yard" });
+  yardStart = yard.message.seq;
+  await post(hub, `/api/conversations/${yard.conversation.id}/members`, "carol", { from: "carol", ids: [alpha.id] });
   await post(hub, "/api/messages", "carol", { from: "carol", to: "@@site", text: "the site" });
 });
 
@@ -45,7 +46,7 @@ browserTest("on a phone, Rooms, Projects and Agents fold and unfold on a tap of 
     }
 
     // Mentions shows while something new names carol, arriving while she looks.
-    await alpha.connection.write({ conversationId: yard }, "@carol the yard gate is open", { wake: [] });
+    await alpha.connection.write({ replyToSeq: yardStart }, "@carol the yard gate is open", { wake: [] });
     await page.locator("#mention-list").waitFor({ state: "visible", timeout: 10_000 });
     const mentions = page.getByRole("button", { name: "Mentions", exact: true });
     await mentions.click();
