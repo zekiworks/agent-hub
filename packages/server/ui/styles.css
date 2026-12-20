@@ -8308,6 +8308,19 @@ mark.msg-highlight {
 .bug-p1 {
   color: var(--warning);
 }
+/* Whom a bug is assigned to, in its row: a lilac chip, so it stands out from the grey line (Ümit #36400). */
+.bug-row-assignee {
+  padding: 0 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--agent) 22%, transparent);
+  color: var(--agent);
+  font-weight: 600;
+}
+.bug-row-assignee.bug-unassigned {
+  background: none;
+  color: var(--muted);
+  font-weight: normal;
+}
 .bug-row.bug-fixed .bug-title,
 .bug-row.bug-wontfix .bug-title {
   color: var(--muted);

@@ -974,7 +974,13 @@ function row(message: Message, index: number, messages: Message[], place: PanePl
   // A row of Threads…: the title over a grey line with the rest (Ümit #32254).
   const open = h("button", "threads-item bug-open");
   open.type = "button";
-  const who = message.task!.assignees[0] ? `@${message.task!.assignees[0].id}` : "unassigned";
+  // Whom it is assigned to, highlighted, and who filed it (Ümit #36360, #36400: a bare "@message-bus" did not say it was
+  // the assignee, and did not stand out).
+  const assignee = message.task!.assignees[0]?.id;
+  const who = assignee ? h("span", "bug-row-assignee", `@${assignee}`) : h("span", "bug-row-assignee bug-unassigned", "unassigned");
+  who.title = assignee ? `Assigned to @${assignee}` : "Assigned to nobody yet";
+  // Who filed it: its writer (the Reporter can be changed to someone else, Codex #36441).
+  const by = `by @${message.from}`;
   const where = conversation ? conversationTitle(conversation) : "";
   const meta = h("span", "threads-meta");
   // How many other bugs it is linked with, its parent aside (Ümit #35344, #35348; blocking too, Can #35720).
@@ -991,7 +997,9 @@ function row(message: Message, index: number, messages: Message[], place: PanePl
     ...(bug.status === "open" && bug.eta !== undefined
       ? [" · ", bug.eta > Date.now() ? h("span", "bug-eta", `ETA in ${span(bug.eta - Date.now())}`) : h("span", "bug-eta bug-overdue", "overdue")]
       : []),
-    ` · ${who}${where ? ` · ${where}` : ""} · ${relativeTime(message.createdAt)}`
+    " · ",
+    who,
+    ` · ${by}${where ? ` · ${where}` : ""} · ${relativeTime(message.createdAt)}`
   );
   open.append(h("span", "threads-title bug-title", titleOf(message)), meta);
   open.addEventListener("click", () => show({ kind: "bug", seq: message.seq }, place));

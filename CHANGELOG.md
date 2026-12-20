@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Each bug in the Bugs list shows whom it is assigned to in a lilac chip, then who filed it ("by @umit") (Ümit #36360,
+  #36400).
 - One message of yours moves to another room too, not only into another thread of its own room (Ümit #36115). ⋯ on
   the message → **Move…** (it was **Move into a thread…**) opens the same window as Move thread…: pick one of your
   rooms, then Where: **Choose room** (into that room as it is), **New thread** (a thread there under the name you

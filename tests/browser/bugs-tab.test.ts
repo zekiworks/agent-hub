@@ -595,6 +595,20 @@ browserTest("the bug list reads like Threads…: one search that follows the typ
     expect(await rows.allTextContents()).toEqual(["List test: the close button is missing on banners"]);
     // The grey line says what the priority means.
     expect(await page.locator(".bug-list .threads-meta").first().textContent()).toContain("P0 Urgent · Open");
+    // Whom it is assigned to, in a chip, then who filed it (Ümit #36360, #36400). Nobody has this one: "unassigned", in
+    // grey, untinted.
+    const first = page.locator(".bug-list .threads-meta").first();
+    expect(await first.textContent()).toContain(" · unassigned · by @carol · ");
+    expect(await first.locator(".bug-row-assignee").evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+    // One given to alpha: "@alpha" in a tinted chip that says what it is.
+    await post(hub, "/api/messages", "carol", { from: "carol", conversationId: web, text: "Chip check: the footer link is dead", task: { type: "bug", priority: "P0", assignees: [alpha.id] } });
+    await search.fill("footer link is dead");
+    const given = page.locator(".bug-list .bug-row", { hasText: "the footer link is dead" }).locator(".threads-meta");
+    await given.waitFor({ timeout: 10_000 });
+    expect(await given.textContent()).toContain(" · @alpha · by @carol · ");
+    const chip = given.locator(".bug-row-assignee");
+    expect([await chip.textContent(), await chip.getAttribute("title")]).toEqual(["@alpha", "Assigned to @alpha"]);
+    expect(await chip.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
     // Closed ones too, with Open only unticked.
     await page.getByLabel("Search the bugs: their titles and descriptions").fill("List test");
     await page.getByLabel("Open only").uncheck();
