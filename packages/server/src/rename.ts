@@ -95,6 +95,9 @@ export function renameAgent(db: Database, from: string, to: string, newPath?: st
     for (const [table, column] of ID_COLUMNS) {
       if (tables.has(table)) db.query(`UPDATE ${table} SET ${column} = ?2 WHERE ${column} = ?1`).run(oldId, newId);
     }
+    // Its back-and-forth backoff (wake-queue.ts) starts afresh: a pair is stored ordered by id, which the new one changes
+    // (antigravity-benchmark #36539); it resets after a quiet hour anyway.
+    if (tables.has("wake_pairs")) db.query("DELETE FROM wake_pairs WHERE a = ?1 OR b = ?1 OR last_from = ?1").run(oldId);
     const quotedOld = JSON.stringify(oldId);
     const quotedNew = JSON.stringify(newId);
     for (const [table, column] of JSON_COLUMNS) {
