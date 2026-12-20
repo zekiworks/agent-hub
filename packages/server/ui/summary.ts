@@ -99,10 +99,10 @@ function itemRow(kind: SummarySection["kind"], item: SummaryItem): HTMLLIElement
   return li;
 }
 
-/** "See all N": the Inbox's "For me", where every message waiting for an answer is. */
-function seeAll(n: number): HTMLLIElement {
+/** "See all": the Inbox's "For me", where every message waiting for an answer is (also those from before). */
+function seeAll(): HTMLLIElement {
   const li = h("li", "summary-more");
-  const button = h("button", "link-btn summary-see-all", `See all ${n}`);
+  const button = h("button", "link-btn summary-see-all", "See all in your Inbox");
   button.type = "button";
   button.addEventListener("click", () => {
     if (dialog.open) dialog.close();
@@ -121,7 +121,7 @@ function sections(all: boolean): HTMLElement[] {
     const list = h("ul", "summary-items");
     const items = section.kind === "needs" ? section.items.slice(0, NEEDS_SHOWN) : section.items;
     list.append(...items.map((item) => itemRow(section.kind, item)));
-    if (section.kind === "needs" && section.count > items.length) list.append(seeAll(section.count));
+    if (section.kind === "needs" && section.count > items.length) list.append(seeAll());
     else if (section.count > items.length) list.append(h("li", "summary-more", `and ${section.count - items.length} more`));
     details.append(h("summary", "summary-line", line(section)), list);
     return details;

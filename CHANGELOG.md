@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `agent-hub --version` says which release is installed (Ümit #36888).
 - Agents can mail you (Can #36773): when you ask, an agent sends a mail with `message-bus op=email` to the Hub's
   people by @id (never to an address it gives), with a subject, Markdown text and files; it arrives from "Hilde Agent
   Hub", formatted, its pictures shown in it and other files attached, and ends with "— Sent by @agent from Hilde
@@ -220,9 +221,10 @@
   being sent does not send it twice.
 - "While you were away…" (Ümit #33323, i9; #36845). Back on the website after 6 hours or more away from Agent Hub, a
   card at the top of the conversation list says what happened meanwhile, each line opening to links to the messages.
-  What needs you comes first and open: approvals waiting for you, then messages waiting for your answer (the 5 that
-  most need you, then "See all N", which opens the Inbox); then agents blocked (a task turned down, a tool's request to
-  you that nobody answered in time), tasks done, new bugs, bugs fixed and verified, folded. Only what happened where
+  What needs you comes first and open: approvals waiting for you, then messages waiting for your answer that came while
+  you were away (the 5 that most need you, then "See all in your Inbox", where also older ones wait, up to 7 days, Ümit
+  #36888); then agents blocked (a task turned down, a tool's request to you that nobody answered in time), tasks done,
+  new bugs, bugs fixed and verified, folded. Only what happened where
   you take part, or what names you; nothing happened, no card. Drag its title row (mouse or finger) to move it: it
   stays on screen, and each device keeps where you left it; a double click or tap on the row puts it back. ✕ hides it
   on all your devices, and Tools → While you were away… shows it again. Counted from what was recorded, worded without

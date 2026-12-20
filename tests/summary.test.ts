@@ -146,6 +146,10 @@ test("back after a time away, a person gets each thing that happened meanwhile o
   const between = (await alpha.connection.write({ to: `@${beta.id}` }, "Tidy the logs", { wake: [], task: { type: "task", assignees: [beta.id] } })).message;
   const umas = await post("uma", { to: `@${alpha.id}`, text: "Water the plants", task: { type: "task", assignees: [alpha.id] } });
 
+  // Waiting for her answer from before she left: in her Inbox, not in what happened while she was away (Ümit #36888).
+  const earlier = (await alpha.connection.write({ to: "@@ops" }, "@maya Which region do the old logs go to?", { wake: [] })).message;
+  await until(async () => (await as<NeedsResponse>("maya", "/api/needs")).body.items.some((item) => item.message.seq === earlier.seq));
+
   const left = leave(await inFront("maya"));
   await alpha.connection.taskAction(ship.seq, "done");
   await beta.connection.taskAction(keys.seq, "reject", "needs the staging password");
@@ -203,7 +207,7 @@ test("back after a time away, a person gets each thing that happened meanwhile o
   // A tool's request shows that it was asked, never what: neither its command nor where it would run.
   expect(JSON.stringify(summary)).not.toContain("make deploy");
   expect(JSON.stringify(summary)).not.toContain(FOLDER);
-  expect(of("needs")?.items).toMatchObject([{ seq: region.seq, by: alpha.id }]);
+  expect(of("needs")).toMatchObject({ count: 1, items: [{ seq: region.seq, by: alpha.id }] });
   for (const item of summary.sections.flatMap((section) => section.items)) {
     if (item.seq !== deploy.seq) expect(item.at).toBeGreaterThanOrEqual(summary.away!.from);
     expect([between.seq, umas.seq]).not.toContain(item.seq);

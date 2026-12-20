@@ -452,7 +452,7 @@ browserTest("of many messages waiting for an answer the card shows the 5 most ne
     // Both models say the oldest needs her: it comes first, then the newest of the rest.
     const shown = await card.locator(".summary-link").evaluateAll((links) => links.map((a) => Number(a.textContent!.match(/^#(\d+)/)![1])));
     expect(shown).toEqual([0, 6, 5, 4, 3].map((i) => questions[i]!));
-    expect(await card.getByRole("button", { name: "See all 7" }).isVisible()).toBe(true);
+    expect(await card.getByRole("button", { name: "See all in your Inbox" }).isVisible()).toBe(true);
 
     // Dragged by its title row, far past the window's right and bottom: it stays wholly on screen.
     const head = card.locator(".summary-head");
@@ -486,7 +486,7 @@ browserTest("of many messages waiting for an answer the card shows the 5 most ne
     expect(await page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith("agent-bus.summaryCardAt")))).toBe(false);
 
     // See all: the Inbox, For me, with every one of them.
-    await card.getByRole("button", { name: "See all 7" }).click();
+    await card.getByRole("button", { name: "See all in your Inbox" }).click();
     const waiting = page.locator(".needs-list .needs-item");
     await waiting.first().waitFor();
     expect(await waiting.count()).toBe(7);

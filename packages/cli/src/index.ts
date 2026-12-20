@@ -30,6 +30,7 @@ import { runPhone } from "./phone";
 import { startTasks, type TasksProcess } from "./tasks";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 import { readExclusions, setExcluded } from "../../status-ext/src/welfare";
+import hubPackage from "../../../package.json";
 
 const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir DIR [--existing-data]] --humans carol,uma
                        [--https-port 7843 --tls-cert FILE --tls-key FILE] [--gpudash URL]
@@ -58,6 +59,7 @@ const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir
        agent-hub train-suggestions [--data-dir DIR] [--people carol,uma] [--gpu N | --cpu] [--test-days 4] [--model-out FILE]
                                [--llama-cpp DIR] [--python FILE] [--max-gib N] [--install-weekly] [--smoke]
                                [--corrections FILE] [--test-corrections FILE] [--test-only FILE]
+       agent-hub --version
 
 install / uninstall: put this machine's HARNESS on the Hub, or take it off. HARNESS is one of
   omp, pi           an extension file in ~/.omp/agent/extensions or ~/.pi/agent/extensions that loads this checkout
@@ -472,6 +474,11 @@ export async function runCli(argv: string[]): Promise<number> {
   if (command === undefined || command === "help" || command === "--help" || command === "-h") {
     console.log(USAGE);
     return command === undefined ? 1 : 0;
+  }
+  // Which release this checkout is (Ümit #36888: checked after an install).
+  if (command === "--version" || command === "-v" || command === "version") {
+    console.log(hubPackage.version);
+    return 0;
   }
   if (command === "agents" || command === "approve" || command === "deny") {
     try {

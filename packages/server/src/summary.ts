@@ -164,9 +164,11 @@ export class Summary {
         return m ? [{ message: m, by: agent, at, why: "expired" }] : [];
       }),
     ];
-    const needs: Draft[] = (this.needs?.list(person).items ?? []).map(({ message: m, verdicts }) => {
+    // Only those that came while away (Ümit #36888: the Inbox's 7 days overstated it under this title); the Inbox has all.
+    const needs: Draft[] = (this.needs?.list(person).items ?? []).flatMap(({ message: m, verdicts }) => {
+      if (m.createdAt < from) return [];
       const yes = Object.values(verdicts).filter((v) => v.needs);
-      return { message: m, by: m.from, at: m.createdAt, rank: yes.length + Math.max(0, ...yes.map((v) => v.p)) };
+      return [{ message: m, by: m.from, at: m.createdAt, rank: yes.length + Math.max(0, ...yes.map((v) => v.p)) }];
     });
 
     // What needs the person first (Ümit #36842), then what agents could not do, then what happened.
