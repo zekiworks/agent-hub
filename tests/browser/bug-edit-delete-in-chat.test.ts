@@ -123,3 +123,26 @@ browserTest("my bug in the room has ✎ and 🗑: ✎ edits its description, �
     await context.close();
   }
 }, 40_000);
+
+browserTest("with ⋯ open, ✎ and 🗑 in the row fold it: the edit box and the delete question are not under it (Codex #36385)", async () => {
+  const seq = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: shop, text: "a note to fix" })).message.seq;
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${shop}`, width: 1280 });
+  try {
+    const more = page.getByRole("button", { name: `More buttons for message #${seq}` });
+    for (const name of [`Edit message #${seq}`, `Delete message #${seq}`]) {
+      await page.locator(`.msg[data-seq="${seq}"]`).hover({ position: { x: 20, y: 10 } });
+      await more.click();
+      expect(await more.getAttribute("aria-expanded")).toBe("true");
+      await page.getByRole("button", { name }).click();
+      expect(await more.getAttribute("aria-expanded")).toBe("false");
+      // What it opened takes a click: nothing of ⋯ over it.
+      const target = name.startsWith("Edit")
+        ? page.getByRole("button", { name: "Cancel", exact: true })
+        : page.getByRole("group", { name: `Delete message #${seq}?` }).getByRole("button", { name: "Cancel", exact: true });
+      await target.click({ timeout: 5_000 });
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 30_000);

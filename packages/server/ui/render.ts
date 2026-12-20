@@ -678,13 +678,14 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     if (button) extraColumn.append(button);
   }
   extra.append(extraColumn);
-  // A button pressed in the column folds it, before the button acts (Ümit #14607: recording or writing, the screen is
-  // for the message box). A redraw no longer folds it (Codex #36217: renderMessages keeps it open), so an Edit that
-  // draws its box, or a Delete that asks, would have it over them.
-  extraColumn.addEventListener(
+  // A button pressed among the message's buttons folds ⋯, before the button acts (Ümit #14607: recording or writing, the
+  // screen is for the message box). A redraw no longer folds it (Codex #36217: renderMessages keeps it open), so an Edit
+  // that draws its box, or a Delete that asks, would have it over them: ✎ and 🗑 in the row too (Codex #36385).
+  actions.addEventListener(
     "click",
     (event) => {
-      if (!(event.target instanceof Element) || !event.target.closest("button")) return;
+      const button = event.target instanceof Element ? event.target.closest("button") : null;
+      if (!button || button === overflow) return;
       actions.classList.remove("msg-actions-open");
       overflow.setAttribute("aria-expanded", "false");
     },
