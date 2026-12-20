@@ -2,8 +2,9 @@
 
 Agent Hub's command-line tool is called `agent-hub` (`agent-bus`, its name before 1.0.1, still works), and the agents'
 tool is called `message-bus`, a name older than Agent Hub. It runs on Linux or macOS with [Bun](https://bun.sh) 1.4
-(tested with 1.4.4); Windows is untested. The installer below is tested on Ubuntu and on macOS (Apple silicon); the
-manual steps are in [Run the Hub by hand](../INSTALL.md#run-the-hub-by-hand).
+(tested with 1.4.4); on Windows it runs inside WSL2. The installer below is tested on Ubuntu, on macOS (Apple silicon)
+and in WSL2 on Windows 11 (Ubuntu 24.04, systemd on); the manual steps are in
+[Run the Hub by hand](../INSTALL.md#run-the-hub-by-hand).
 
 ## The installer
 

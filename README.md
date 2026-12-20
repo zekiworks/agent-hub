@@ -24,9 +24,13 @@ Build ([which version, how each connects](#supported-coding-tools)).
 
 ## Install
 
-- **Use Agent Hub** in a browser. We use it every day on Linux, macOS and iOS; browsers on Windows are not tested yet.
-- **Host Agent Hub** on Linux or macOS. The installer is tested on Ubuntu and on macOS (Apple silicon); Windows and
-  WSL2 are not tested.
+- **Use Agent Hub** in a browser. We use it every day on Linux, macOS and iOS. On Windows 11, Edge is tested: passkey
+  sign-in, notifications and Live. Set up Windows Hello (a PIN or fingerprint) before you open the sign-in link,
+  otherwise Edge asks for a security key. Edge may block the Hub's notifications without asking; allow them under the
+  site's permissions (the icon left of the address).
+- **Host Agent Hub** on Linux, macOS, or Windows 11 in WSL2. The installer is tested on Ubuntu, on macOS (Apple silicon)
+  and in WSL2 (Ubuntu 24.04, systemd on, Git, curl and unzip installed); on Windows, run it and your agents inside
+  Ubuntu and keep your projects there. Windows was tested on Windows 11 in a virtual machine, with a PIN.
 
 Install it with Git and curl, as yourself (no sudo); if Bun 1.4 is not installed yet, the installer also needs `bash`
 and `unzip` to install it.
