@@ -18,7 +18,7 @@ import { renderSidebar } from "./sidebar";
 import { ownTaskButton, renderTaskBadge } from "./inbox";
 import { linkPreviewsFor } from "./linkpreview";
 import { forwardButton, renderForwarded, renderForwards } from "./forward";
-import { draggableMessage, movable, moveButton, moveTarget } from "./move";
+import { draggableMessage, movable, movableThread, moveButton, moveTarget } from "./move";
 import { moveMessage, moveThread } from "./movethread";
 import { updateJump } from "./jump";
 import { messageActionsFor, renderPane } from "./pane";
@@ -599,9 +599,9 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   // ↪ shows it to someone else (Can #12470).
   const forward = state.me && !deleted ? forwardButton(message) : undefined;
   // Into another thread of the room (Ümit #24785), or to another room (Ümit #36115): my own messages, and agents' in a
-  // conversation I am in (Can #36411), that are no thread's start.
+  // conversation I am in (Can #36411). A thread's first message moves with its whole thread (Ümit #36864).
   const canMove = movable(message, threads);
-  const move = canMove ? moveButton(message) : undefined;
+  const move = canMove ? moveButton(message) : movableThread(message, threads) ? moveButton(message, true) : undefined;
   // ☆ saves it in my own bookmarks, ★ drops it (Can #11065); a deleted one keeps its ★ so it can still be dropped here.
   const bookmark = !deleted || isBookmarked(message.seq) ? bookmarkButton(message) : undefined;
   // Take it as a task for myself, into my inbox (Can #12197); people only.

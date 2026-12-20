@@ -228,14 +228,16 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   stay, and nobody is notified again. To another room it stops answering what it answered there, only that room's
   members see it from then on, and the room it left keeps @system's line `moved> @umit moved the message #14 to
   #small-models` (an agent's: `moved> @umit moved @codex's message #14 to #small-models`), notifying nobody. Not for
-  other people's messages, a thread's first message, a reply others
+  other people's messages, a thread's first message (its ⋯ has **Move thread…**, below), a reply others
   answer in its thread, a thread begun after the message, a room I am not in, or a DM; a loose message's agent answers
   go with it (`POST /api/messages/:seq/move {from, intoThread, toConversationId}`). An agent's message goes only when
   everything that would go with it is mine to move too (Codex #36475): an @system notice or an agent's task under it
   keeps it where it is (`#N would take #M along, and #M is @system's: …`). Where it lands it shows "Moved here by
   @umit" under its name, and agents reading it are told "(Moved here by @umit, not by its writer.)"; where it was is
   not said (`movedBy` on the message).
-- **Moving a thread to another room or into another thread:** in an open thread, ⋯ → **Move thread…** lists the
+- **Moving a thread to another room or into another thread:** in an open thread, ⋯ → **Move thread…**, or ⋯ on the
+  thread's (or a sub-thread's) first message when it is mine or an agent's in a conversation I am in → **Move thread…**
+  (Ümit #36864; its label says how many messages this page knows the thread has, "Move thread… (3 messages)"), lists the
   rooms, projects and groups I am in under "Rooms" (this one first, newest first after it), with a search box, and
   under them, always there and laid out as Forward's (Ümit #34609), **Where**: **Choose room** (a thread of its own in
   the picked room, its title kept; picked for another room), **New thread** (the same, under the title in its box, its
@@ -257,7 +259,12 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   (`moved> @umit moved the thread "Title" #12 (4 messages) to #small-models`, its sub-threads' messages counted) that
   notifies nobody, and the thread opens in its new room. Only for someone in both rooms, and not into a DM. An open
   sub-thread's ⋯ has the same entry: the sub-thread alone moves and arrives as a thread of its own (`moved> @umit moved
-  the sub-thread …`; Ümit #27583) (`POST /api/messages/:seq/move-thread {from, toConversationId}`).
+  the sub-thread …`; Ümit #27583) (`POST /api/messages/:seq/move-thread {from, toConversationId}`). Above **Move
+  thread** the window says what goes and where, as the page knows it when drawn: "Moves the whole thread, 3 messages
+  (#12 and 2 replies) to #small-models." (Codex #36876). The Hub moves the thread as it is when **Move thread** is
+  pressed: a reply written after the window opened goes too; a room I am no longer in by then is refused ("Not
+  moved: You are not a member of that room: …"), the thread staying where it was. A thread that holds a bug or other
+  task moves with it, as from the thread's ⋯; only a single message that is or carries a task stays in its room.
 - **A sub-thread as a thread of its own:** when a sub-thread has grown too big for its thread, its ⋯ → **Make it a
   thread of its own** turns it into a thread of the same room, with its name, numbers and replies; its first message no
   longer quotes the thread's message it branched from, and @system notes it in the room (`moved> @umit made the

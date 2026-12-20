@@ -2,7 +2,8 @@
 // thread of its room (POST /api/messages/:seq/move). With a mouse I drag it onto a thread's bar in the room, or onto a
 // sub-thread's bar in its open thread (Threads… is a modal window, so no place to drop on); with a
 // finger I hold it a moment until it lifts, then drag it onto a bar (Ümit #25019); or, from the keyboard or on a phone,
-// ⋯ → "Move…" opens Move thread's window for it (movethread.ts; Ümit #36115: to another room and its threads too).
+// ⋯ → "Move…" opens Move thread's window for it (movethread.ts; Ümit #36115: to another room and its threads too). On
+// a thread's first message ⋯ → "Move thread…" opens that window for the whole thread (Ümit #36864).
 // Only messages the bus would move can be dragged; the page redraws from the bus's "changed" frame.
 import type { Message, MoveMessageResponse } from "@agent-bus/protocol";
 import { postJson } from "./api";
@@ -11,26 +12,43 @@ import { agentMessageInMyRoom } from "./edit";
 import { errorText } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
-import { moveMessage } from "./movethread";
+import { moveMessage, moveThread, threadSize } from "./movethread";
 import { state } from "./state";
 import { threadsOf, type Threads } from "./threads";
 
 /** The dragged message's own type on the drag, so a drop on the message box or elsewhere takes no text from it. */
 const MOVE_TYPE = "application/x-agent-hub-move";
 
+/** Whether I may move `message` by the bus's rule: mine, or an agent's in a conversation I am in (Can #36411), not deleted. Threads on only. */
+function mayMove(message: Message, threads: Threads | undefined): threads is Threads {
+  return !!threads && !!state.me && !message.deletedAt && (message.from === state.me || agentMessageInMyRoom(message));
+}
+
+/** Whether `message` begins a thread (titled, or answered), or a sub-thread: Move thread takes it with all of it. */
+export function startsThread(message: Message, threads: Threads | undefined): boolean {
+  return !!threads && (!!message.threadTitle || threads.replies.has(message.seq) || threads.info.has(message.seq));
+}
+
 /**
- * Whether I may move `message` into a thread, by the bus's rule: mine, or an agent's in a conversation I am in (Can
- * #36411; agentMessageInMyRoom), not deleted, not a thread's first message, not a reply that others in its thread
- * answer (moving those would break or split their thread). Threads on only.
+ * Whether I may move `message` into a thread, by the bus's rule (mayMove), not a thread's first message, not a reply
+ * that others in its thread answer (moving those would break or split their thread).
  */
 export function movable(message: Message, threads: Threads | undefined): boolean {
-  if (!threads || !state.me || message.deletedAt || (message.from !== state.me && !agentMessageInMyRoom(message))) return false;
-  if (message.threadTitle || threads.replies.has(message.seq) || threads.info.has(message.seq)) return false;
+  if (!mayMove(message, threads) || startsThread(message, threads)) return false;
   // An agent's message takes what answers it along: not offered under an answer I may not move with it, such as an
   // @system notice (Codex #36475; the Hub checks every message that would go, these the loaded ones it answers).
   if (message.from !== state.me && heldDown(message.conversationId).has(message.seq)) return false;
   const root = threads.rootOf.get(message.seq) ?? message.seq;
   return root === message.seq || !threads.replies.get(root)?.some((m) => m.quote?.seq === message.seq);
+}
+
+/**
+ * Whether ⋯ on `message`, a thread's first message (or a sub-thread's) I may move (mayMove), moves its whole thread
+ * (Ümit #36864: "we should be able to move all the messages from room to room and thread"). Move thread's window and
+ * the Hub's checks (POST …/move-thread) as from the conversation's ⋯; a bug's thread goes to another room too, as there.
+ */
+export function movableThread(message: Message, threads: Threads | undefined): boolean {
+  return mayMove(message, threads) && startsThread(message, threads);
 }
 
 /** Per loaded page (a new array on every change): the messages answered by one I may not move along with them. */
@@ -295,16 +313,23 @@ async function moveInto(message: Message, into: number, name: string): Promise<v
   notice(`Moved into ${name}`);
 }
 
-/** In a movable message's ⋯: "Move…", to a thread of its room or to another room (Ümit #36115). */
-export function moveButton(message: Message): HTMLButtonElement {
+/**
+ * In a movable message's ⋯: "Move…", to a thread of its room or to another room (Ümit #36115); on a thread's first
+ * message (`thread`), "Move thread…", saying it takes the whole thread and how many messages this page knows of
+ * (antigravity-benchmark #36875: never a whole thread moved from a button that says one message).
+ */
+export function moveButton(message: Message, thread = false): HTMLButtonElement {
   const button = h("button", "msg-action-btn msg-move-btn");
   setIcon(button, "corner-down-right");
   button.type = "button";
-  button.title = "Move…";
-  button.setAttribute("aria-label", `Move message #${message.seq}`);
+  const size = thread ? threadSize(message.conversationId, message.seq) : undefined;
+  const count = size === undefined ? "" : ` (${size} message${size === 1 ? "" : "s"})`;
+  button.title = thread ? `Move thread…${count}` : "Move…";
+  button.setAttribute("aria-label", thread ? `Move thread #${message.seq}${count}` : `Move message #${message.seq}`);
   button.addEventListener("click", () => {
     const conv = state.conversations.get(message.conversationId);
-    if (conv) moveMessage(conv, message);
+    if (conv && thread) moveThread(conv, message.seq);
+    else if (conv) moveMessage(conv, message);
   });
   return button;
 }

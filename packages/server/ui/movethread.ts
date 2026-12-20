@@ -23,7 +23,7 @@ import { nestedThreads } from "./nestedthreads";
 import { threadHash, viewHash } from "./routing";
 import { pushAddress, replaceAddress } from "./nav";
 import { conversationAddress, conversationTitle, state, type View } from "./state";
-import { threadsOf } from "./threads";
+import { knownSubThreads, threadsOf } from "./threads";
 import { titleButton, titleRow } from "./titles";
 
 interface Place {
@@ -104,6 +104,28 @@ function messageThreads(id: string, titled: ThreadsResponse["threads"], message:
   }
   const current = threadsOf(state.caches.get(message.conversationId)?.messages ?? []).rootOf.get(message.seq) ?? message.seq;
   return [...all.values()].filter((t) => t.seq !== current && t.seq !== message.seq).sort((a, b) => b.lastSeq - a.lastSeq);
+}
+
+/**
+ * How many messages Move thread takes for thread `root` of conversation `id`, as far as this page knows (antigravity-
+ * benchmark #36875, Codex #36876): its first message, its replies and its sub-threads' (counted as their bars count
+ * them: what the Hub said, and the replies loaded since). Undefined when the page has not loaded `root`.
+ */
+export function threadSize(id: string, root: number): number | undefined {
+  const messages = state.caches.get(id)?.messages;
+  if (!messages?.some((m) => m.seq === root)) return undefined;
+  const threads = threadsOf(messages);
+  const subs = knownSubThreads(root);
+  const replies = (seq: number): number => {
+    const info = threads.info.get(seq) ?? subs.find((s) => s.seq === seq);
+    const loaded = threads.replies.get(seq) ?? [];
+    return (info?.replies ?? 0) + (info ? loaded.filter((m) => m.seq > info.lastSeq) : loaded).length;
+  };
+  const under = new Set([...threads.parentOf].filter(([, parent]) => parent === root).map(([s]) => s));
+  for (const s of subs) under.add(s.seq);
+  let size = 1 + replies(root);
+  for (const s of under) size += replies(s);
+  return size;
 }
 
 /** The move window for thread `root` of `conv`. */
@@ -236,7 +258,19 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
   send.type = "button";
   const actions = h("div", "dialog-actions");
   actions.append(send);
-  dialog.append(head, ...preview, hint, toRow, list, whereRow, error, actions);
+  // Before Move thread is pressed: that the whole thread goes, how many messages, and where (Codex #36876). The Hub
+  // moves what is in the thread when it is pressed, a reply written since included.
+  const summary = one ? undefined : h("p", "dialog-hint move-thread-summary");
+  summary?.setAttribute("aria-live", "polite");
+  const summarize = (): void => {
+    if (!summary) return;
+    const size = threadSize(conv.id, root);
+    const replies = size === undefined ? "" : size === 1 ? `, 1 message (#${root}, no replies yet)` : `, ${size} messages (#${root} and ${size - 1} repl${size === 2 ? "y" : "ies"})`;
+    const thread = into === undefined ? undefined : threads?.find((t) => t.seq === into)?.label;
+    const to = !picked ? ": pick the room to move it to" : thread !== undefined && where === "existing" ? ` into "${thread}" in ${picked.label}` : ` to ${picked.label}`;
+    summary.textContent = `Moves the whole ${parentOf === undefined ? "thread" : "sub-thread"}${replies}${to}.`;
+  };
+  dialog.append(head, ...preview, hint, toRow, list, whereRow, ...(summary ? [summary] : []), error, actions);
 
   /** One of Existing thread's threads: picked with ✓, as Forward's thread list; a sub-thread indented under its thread. */
   const choice = (value: number, label: string, meta: string, disabled: boolean, sub: boolean): HTMLButtonElement => {
@@ -260,6 +294,7 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
 
   /** Existing thread for the picked room: its threads the search keeps. */
   const drawThreads = (): void => {
+    summarize();
     threadFilter.hidden = !picked;
     if (!picked) {
       newerHint.hidden = true;
@@ -341,6 +376,7 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
   };
 
   const draw = (): void => {
+    summarize();
     if (shown.length === 0) {
       list.replaceChildren(h("li", "forward-empty", all.length === 0 ? "You are in no other room." : "No room by that name."));
       search.removeAttribute("aria-activedescendant");
