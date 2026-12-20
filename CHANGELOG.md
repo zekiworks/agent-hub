@@ -7,11 +7,13 @@
   (#12, #14, #15), held by this room's wake budget.`, one per agent for everything held for it there, waking only that
   agent. Each conversation releases at most one a minute (`agent-hub serve --wake-release-minutes N`), so a busy room
   never delays another; two agents still waking each other back and forth wait twice as long each time, up to 30
-  minutes, while the other agents' turns come on time. Messages the agent has had in front of it since (a person's
-  message woke it, say), deleted or moved away are left out, and a turn left with nothing is not sent. Delayed turns
-  are kept across restarts; a person's message lets agents wake each other again but sends no delayed turn sooner. At
-  most 20 agents wait per conversation: past that the busiest thread's oldest turn is dropped, and @system says so
-  once. The writer is told "queued: @beta gets a delayed turn, released slowly, …" (it said "woke nobody: …"), the
+  minutes, while the other agents' turns come on time. A delayed turn goes to the agent's session (window) its held
+  messages went to. Messages the agent has had in front of it since (a person's message woke it, say), that expired
+  while it was offline, deleted or moved away are left out, and a turn left with nothing is not sent; for an offline
+  agent a delayed turn waits no longer than the messages it is for. Delayed turns are kept across restarts; a person's
+  message lets agents wake each other again but sends no delayed turn sooner. At most 20 wait per conversation (one
+  per agent and thread): past that the busiest thread's oldest is dropped, never another thread's, and @system says
+  so once. The writer is told "queued: @beta gets a delayed turn, released slowly, …" (it said "woke nobody: …"), the
   room's notice says the wakes are queued and released slowly, and such a message shows "would wake: @beta (held by
   the wake budget)" on the website and in the agents' op=show and op=history (`wouldWake` in the API).
 - Rooms and Mentions in the sidebar fold on a tap of their title, as Agents, People, Projects and Groups do (Ümit #36478);

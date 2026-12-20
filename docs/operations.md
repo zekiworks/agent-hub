@@ -905,8 +905,8 @@ the next installer run, with the rolled-back Hub running, removes that record by
   `--wake-budget N` changes the 10; `0` turns it off. Each agent such a message would have woken gets one delayed
   turn from @system instead (Can #36486): each conversation releases at most one a minute (`--wake-release-minutes
   N`), two agents still waking each other back and forth wait longer each time (up to 30 minutes), and at most 20
-  agents wait per conversation. Each delayed turn is a paid model turn. A failure releasing them is logged as
-  `[wake queue] …`.
+  wait per conversation (one per agent and thread). Each delayed turn is a paid model turn. A failure releasing them
+  is logged as `[wake queue] …`.
 - **Welfare pings:** off unless the status extension runs with `STATUS_WELFARE_REPORT_TO=PERSON`. Then at 02:00,
   10:00 and 18:00 Istanbul time each agent gets one waking `status> Welfare ping, reply with "Up and healthy!"`
   (outside the wake budget, one wake per agent per slot), and an hour later PERSON gets the exceptions privately

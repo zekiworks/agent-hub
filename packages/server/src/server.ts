@@ -140,7 +140,8 @@ export interface BusServerOptions {
   /**
    * Owed turns of agents whose wakes the wake budget held (Can #36486; wake-queue.ts): a conversation releases one per
    * `releaseMs` (`--wake-release-minutes`, default 1 minute), two agents waking each other back and forth back off up
-   * to `backoffMaxMs` (30 min), at most `cap` agents (20) are owed a turn per conversation; tests move the clock.
+   * to `backoffMaxMs` (30 min), at most `cap` debts (20; an agent's per thread) are owed per conversation; tests move
+   * the clock.
    */
   wakeQueue?: WakeQueueOptions;
   /**

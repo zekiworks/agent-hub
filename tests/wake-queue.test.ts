@@ -319,3 +319,106 @@ test("past the cap the busiest thread drops its own oldest turn, never another t
   await settle();
   expect((await nudges(on, id)).length).toBe(2);
 });
+
+test("a delayed turn goes to the session of the agent its held messages went to, not the one active since (Codex #36543)", async () => {
+  const on = await world();
+  const a = await agent(on, "alpha");
+  const one = await agent(on, "beta");
+  const two = await agent(on, "beta");
+  expect(two.id).toBe(one.id);
+  const start = await room(on, [a, one]);
+  const id = start.conversation.id;
+  // Window two writes; alpha's answer goes back to window two, quietly (the budget is spent).
+  const said = await two.connection.write({ replyToSeq: start.message.seq }, "Window two here.", { wake: [] });
+  expect(said.message.fromSession).toBe(two.connection.session!);
+  const held = await say(a, said.message.seq, "Window two, this one is yours.", [two]);
+  expect(held.message.receipts.find((r) => r.to === two.id)?.session).toBe(two.connection.session!);
+  // Window one becomes the active one; speaking there covers nothing.
+  await one.connection.write({ replyToSeq: start.message.seq }, "Window one, back at work.", { wake: [] });
+  clock += MIN;
+  expect(await nudgeTexts(on, id, 1)).toEqual([delayed(two, [held.message.seq])]);
+  const [nudge] = await nudges(on, id);
+  expect(nudge!.receipts.map((r) => [r.to, r.session])).toEqual([[two.id, two.connection.session]]);
+  expect((await until(async () => two.received.find((d) => d.message.seq === nudge!.seq), Boolean, "window two's nudge"))!.wake).toBe(true);
+  expect(one.received.some((d) => d.message.seq === nudge!.seq)).toBe(false);
+});
+
+test("a held message that expired before its offline agent came back is no turn, and the delayed turn is held no longer than what it is for (Codex #36543)", async () => {
+  const on = await world();
+  const [a, b, c] = [await agent(on, "alpha"), await agent(on, "beta"), await agent(on, "gamma")];
+  const start = await room(on, [a, c, b]);
+  const id = start.conversation.id;
+  b.connection.close();
+  // Held for offline beta under a second (holdHours), and for half an hour.
+  const gone = await a.connection.write({ replyToSeq: start.message.seq }, "Quick one.", { wake: [b.id], holdHours: 0.0002 });
+  const kept = await a.connection.write({ replyToSeq: start.message.seq }, "Before the evening.", { wake: [b.id], holdHours: 0.5 });
+  expect([gone.message.wouldWake, kept.message.wouldWake]).toEqual([[b.id], [b.id]]);
+  await until(
+    async () => (await page(on, id)).find((m) => m.seq === gone.message.seq)?.receipts.find((r) => r.to === b.id)?.expired,
+    (expired) => expired === true,
+    "the quick one expired for beta"
+  );
+  clock += MIN;
+  expect(await nudgeTexts(on, id, 1)).toEqual([delayed(b, [kept.message.seq])]);
+  const [nudge] = await nudges(on, id);
+  expect(nudge!.expiresAt).toBe(kept.message.expiresAt);
+  // Beta comes back: woken for what it was owed, never given what expired.
+  const back = await agent(on, "beta");
+  expect((await until(async () => back.received.find((d) => d.message.seq === nudge!.seq), Boolean, "beta's nudge"))!.wake).toBe(true);
+  expect(back.received.map((d) => d.message.seq)).toContain(kept.message.seq);
+  expect(back.received.map((d) => d.message.seq)).not.toContain(gone.message.seq);
+});
+
+test("past the cap a noisy thread sheds only its own work: an agent's quiet handoff in another thread stays owed (Codex #36543)", async () => {
+  const on = await world({ wakeQueue: { cap: 2 } });
+  const [a, b, c, d] = [await agent(on, "alpha"), await agent(on, "beta"), await agent(on, "gamma"), await agent(on, "delta")];
+  const start = await room(on, [a, b, c, d]);
+  const id = start.conversation.id;
+  // carol starts a side thread; her message restarts the budget, which alpha spends again.
+  const side = await carolWrites(on, { conversationId: id, text: "A side question." });
+  expect((await say(a, start.message.seq, "On it.", [c])).message.wake).toEqual([c.id]);
+  clock += 1000;
+  const handoff = await say(a, side.message.seq, "Beta, the side question is yours.", [b]);
+  clock += 1000;
+  // Two debts too many, all in the start's thread: it drops two of its own (beta's and delta's there), never the handoff.
+  const noisy = await say(a, start.message.seq, "Everyone, look at this.", [b, c, d]);
+  expect(noisy.warnings?.[0]).toBe(
+    `queued: @${c.id} gets a delayed turn, released slowly, as ${REFUSED}; @${b.id}, @${d.id} not queued: too many agents here wait for a delayed turn`
+  );
+  expect((await page(on, id)).filter((m) => m.systemSource === "wakes" && m.text.includes("Too many")).map((m) => m.text)).toEqual([
+    `wakes> Too many agents here wait for a delayed turn: dropped @${b.id} (#${noisy.message.seq}), @${d.id} (#${noisy.message.seq}), the oldest of the busiest thread; they read those at their next turn. Not said again until a person writes here. @carol`,
+  ]);
+  clock += MIN;
+  expect(await nudgeTexts(on, id, 1)).toEqual([delayed(b, [handoff.message.seq])]);
+  clock += MIN;
+  expect(await nudgeTexts(on, id, 2)).toEqual([delayed(b, [handoff.message.seq]), delayed(c, [noisy.message.seq])]);
+});
+
+test("a turn the agent has had already takes no room under the cap (Codex #36543)", async () => {
+  const on = await world({ wakeQueue: { cap: 2 } });
+  const [a, b, c, d] = [await agent(on, "alpha"), await agent(on, "beta"), await agent(on, "gamma"), await agent(on, "delta")];
+  const start = await room(on, [a, b, c, d]);
+  const id = start.conversation.id;
+  // A turn released just now: the room releases nothing (nor looks at its turns) for another minute.
+  const warmUp = await say(a, start.message.seq, "Gamma, warm up.", [c]);
+  clock += MIN;
+  expect(await nudgeTexts(on, id, 1)).toEqual([delayed(c, [warmUp.message.seq])]);
+  const side = await carolWrites(on, { conversationId: id, text: "A side question." });
+  expect((await say(a, start.message.seq, "On it.", [c])).message.wake).toEqual([c.id]);
+  const held = await say(a, side.message.seq, "Beta, the side question is yours.", [b]);
+  // carol's message wakes beta: the held message reaches its model, so beta is owed nothing for it any more.
+  await carolWrites(on, { replyToSeq: held.message.seq, text: `@${b.id} go ahead.` });
+  await until(
+    async () => (await page(on, id)).find((m) => m.seq === held.message.seq)?.receipts.find((r) => r.to === b.id)?.seenAt,
+    (seenAt) => typeof seenAt === "number",
+    "beta saw the held message"
+  );
+  expect((await say(a, start.message.seq, "Gamma, start the docs.", [c])).message.wake).toEqual([c.id]);
+  const more = await say(a, start.message.seq, "Gamma and delta, the docs.", [c, d]);
+  expect(more.warnings?.[0]).toBe(`queued: @${c.id}, @${d.id} get a delayed turn, released slowly, as ${REFUSED}`);
+  expect((await page(on, id)).some((m) => m.systemSource === "wakes" && m.text.includes("Too many"))).toBe(false);
+  clock += MIN;
+  await nudgeTexts(on, id, 2);
+  clock += MIN;
+  expect((await nudgeTexts(on, id, 3)).slice(1).sort()).toEqual([delayed(c, [more.message.seq]), delayed(d, [more.message.seq])].sort());
+});

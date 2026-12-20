@@ -3,20 +3,25 @@
 // held message's `wouldWake` names it; Can #36508), across restarts. The Hub releases owed turns slowly: each
 // conversation at most one per `releaseMs` (default a minute), the turn owed longest first, each as one @system nudge
 // (`wakes> @x delayed: 2 messages for you since your last turn (#a, #b), held by this room's wake budget.`) that
-// answers the newest of them and wakes only that agent. A nudge is never counted against the budget; what an agent
-// it woke writes is, so a pair of agents still waking each other has its wakes held again. Only such a pair (the same
-// two agents' held wakes going back and forth in the conversation) backs off: its turns wait twice as long each time,
-// up to `backoffMaxMs` (30 min), and are forgotten after `backoffResetMs` (an hour) with no held wake between them.
-// Other turns are released at the steady rate meanwhile, never behind them. A person's message there restarts the
-// budget but releases nothing at once.
+// answers the newest of them and wakes only that agent. A turn is the agent's and the session its held messages went
+// to (a reply to what its session 2 wrote went to session 2; Codex #36543): the nudge goes there too, as a message
+// would, and each session gets its own. A nudge is never counted against the budget; what an agent it woke writes is,
+// so a pair of agents still waking each other has its wakes held again. Only such a pair (the same two agents' held
+// wakes going back and forth in the conversation) backs off: its turns wait twice as long each time, up to
+// `backoffMaxMs` (30 min), and are forgotten after `backoffResetMs` (an hour) with no held wake between them. Other
+// turns are released at the steady rate meanwhile, never behind them. A person's message there restarts the budget but
+// releases nothing at once.
 //
-// Before a turn is released, the messages it was for are looked at again: one the agent has had in front of its model
-// since (its receipt is seen: an unwoken delivery reached its next turn, which a person's message waking it starts),
-// one that woke it after all (a handoff), one deleted or moved to another conversation, and all of them when the
-// agent may no longer read the conversation or muted it (nothing there wakes it), are dropped; nothing left, no nudge.
-// At most `cap` agents (20) are owed a turn per conversation: past it the oldest turn of the thread that holds the most
-// is dropped (a noisy thread drops its own, never another's handoff), and @system says so once per paused stretch.
-import { SYSTEM_AGENT_ID, WAKES_SYSTEM_SOURCE, type Conversation, type Message } from "@agent-bus/protocol";
+// The messages a turn is for are looked at again before it is released, and before the cap is applied: one the agent
+// has had in front of its model since (its receipt is seen: an unwoken delivery reached its next turn, which a
+// person's message waking it starts), one that expired before reaching it (it stayed offline past the message's hold),
+// one that woke it after all (a handoff), one deleted or moved to another conversation, and all of them when the agent
+// may no longer read the conversation or muted it (nothing there wakes it), are dropped; nothing left, no nudge. A
+// nudge for an offline agent is held no longer than the messages it never received were (Codex #36543). At most `cap`
+// debts (an agent's held messages in one thread; 20) are owed per conversation: past it the oldest debt of the thread
+// that holds the most is dropped, so a noisy thread sheds its own work, never another thread's handoff to the same
+// agent, and @system says so once per paused stretch.
+import { SYSTEM_AGENT_ID, WAKES_SYSTEM_SOURCE, type Conversation, type Message, type Receipt } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
 import { canRead } from "./conversations";
 
@@ -31,7 +36,7 @@ export interface WakeQueueOptions {
   backoffMaxMs?: number;
   /** Two agents' back and forth is forgotten after this long with no held wake between them. Default 1 h. */
   backoffResetMs?: number;
-  /** Agents owed a turn per conversation at most. Default 20. */
+  /** Debts (an agent's held messages in one thread) owed per conversation at most. Default 20. */
   cap?: number;
 }
 
@@ -45,9 +50,13 @@ const NUDGE_HOLD_MS = 24 * 3600_000;
 /** The held messages a nudge names one by one; more are counted. */
 const NAMED_SEQS = 12;
 
-/** What the queue did with a held message's wakes: who is owed a turn for it now, and the turns the cap dropped. */
+/**
+ * What the queue did with a held message's wakes: who is owed a turn for it now, who is not because the cap dropped it
+ * at once, and every debt the cap dropped (an agent's held messages in one thread).
+ */
 export interface Owed {
   queued: string[];
+  lost: string[];
   dropped: Array<{ agent: string; seqs: number[] }>;
 }
 
@@ -62,7 +71,7 @@ export function wakeQueueSettings(options: WakeQueueOptions = {}): Required<Wake
     return ms;
   };
   const cap = options.cap ?? DEFAULT_CAP;
-  if (!Number.isSafeInteger(cap) || cap < 1) throw new Error(`wakeQueue.cap must be a whole number of agents, 1 or more, not ${cap}`);
+  if (!Number.isSafeInteger(cap) || cap < 1) throw new Error(`wakeQueue.cap must be a whole number of debts, 1 or more, not ${cap}`);
   return {
     now: options.now ?? Date.now,
     checkMs: period("checkMs", options.checkMs, DEFAULT_CHECK_MS),
@@ -77,7 +86,15 @@ interface OwedRow {
   agent: string;
   seq: number;
   by_id: string;
+  thread: number;
   at: number;
+}
+
+/** An owed row still owed: the session of the agent its message went to, and how long a nudge for it may be held. */
+interface Held extends OwedRow {
+  session: number | undefined;
+  /** Its message's offline deadline when it never reached the agent; else none. */
+  deadline: number;
 }
 
 export class WakeQueue {
@@ -106,8 +123,9 @@ export class WakeQueue {
   /**
    * In the transaction that wrote `message` in `conversation`, by `by` (the agent whose message or step it is, else
    * @system): each agent its held wakes would have woken (`wouldWake` less `wake`) is owed a turn for it, coalesced
-   * with any turn it is owed there already; then the cap. `isAgent`: whether `by` is an agent, whose held wakes back
-   * and forth with another count toward their backoff.
+   * with any turn it is owed there already; then what is no longer owed is dropped, and then the cap is applied
+   * (Codex #36543: a covered row takes no room). `isAgent`: whether `by` is an agent, whose held wakes back and forth
+   * with another count toward their backoff.
    */
   hold(conversation: Conversation, message: Message, by: string, isAgent: boolean): Owed {
     const db = this.ctx.db.db;
@@ -118,8 +136,11 @@ export class WakeQueue {
       add.run(conversation.id, agent, message.seq, by, message.threadId ?? message.seq, now);
       if (isAgent) this.backAndForth(conversation.id, by, agent, now);
     }
-    const dropped = this.trim(conversation.id, message.threadId ?? message.seq);
-    return { queued: agents.filter((id) => !dropped.some((d) => d.agent === id)), dropped };
+    const held = this.owedIn(conversation);
+    const dropped = this.trim(conversation.id, message.threadId ?? message.seq, held);
+    const lost = agents.filter((id) => dropped.some((d) => d.agent === id && d.seqs.includes(message.seq)));
+    const queued = agents.filter((id) => !lost.includes(id) && held.some((row) => row.agent === id && row.seq === message.seq));
+    return { queued, lost, dropped };
   }
 
   /** True the first time this paused stretch of `conversationId` (a person's message starts another) asks. */
@@ -155,45 +176,62 @@ export class WakeQueue {
 
   /** `conversationId`'s owed turns looked at again; the one owed longest that is due now is released. */
   private releaseIn(conversationId: string, now: number): void {
-    const db = this.ctx.db.db;
     const conversation = this.ctx.db.getConversation(conversationId);
     if (!conversation) {
-      db.query("DELETE FROM owed_wakes WHERE conversation_id = ?1").run(conversationId);
+      this.ctx.db.db.query("DELETE FROM owed_wakes WHERE conversation_id = ?1").run(conversationId);
       return;
     }
-    const rows = db
-      .query<OwedRow, [string]>("SELECT agent, seq, by_id, at FROM owed_wakes WHERE conversation_id = ?1 ORDER BY seq")
-      .all(conversationId);
-    const turns = new Map<string, OwedRow[]>();
-    const drop = db.query("DELETE FROM owed_wakes WHERE conversation_id = ?1 AND agent = ?2 AND seq = ?3");
-    const messages = new Map<number, Message | null>();
-    for (const row of rows) {
-      if (!messages.has(row.seq)) messages.set(row.seq, this.ctx.db.getMessage(row.seq));
-      if (!this.stillOwed(conversation, row.agent, messages.get(row.seq) ?? null)) {
-        drop.run(conversationId, row.agent, row.seq);
-        continue;
-      }
-      turns.set(row.agent, [...(turns.get(row.agent) ?? []), row]);
+    // One turn per agent and the session its held messages went to (Codex #36543).
+    const turns = new Map<string, Held[]>();
+    for (const row of this.owedIn(conversation, true)) {
+      const key = `${row.agent} ${row.session ?? ""}`;
+      turns.set(key, [...(turns.get(key) ?? []), row]);
     }
-    const since = (turn: OwedRow[]) => Math.min(...turn.map((row) => row.at));
+    const since = (turn: Held[]) => Math.min(...turn.map((row) => row.at));
     const ready = [...turns.entries()]
-      .filter(([agent, turn]) => since(turn) + this.waitOf(conversationId, agent, turn, now) <= now)
+      .filter(([, turn]) => since(turn) + this.waitOf(conversationId, turn[0]!.agent, turn, now) <= now)
       .sort(([a, x], [b, y]) => since(x) - since(y) || a.localeCompare(b));
     const next = ready[0];
-    if (next) this.nudge(conversation, next[0], next[1].map((row) => row.seq));
+    if (next) this.nudge(conversation, next[1]);
   }
 
   /**
-   * Whether `agent` still needs a turn for `message`: it is there, not deleted, still asked to wake `agent` and did not
-   * after all, `agent` may read the conversation and did not mute it, and the message never reached its model (its
-   * receipt is not seen).
+   * `conversation`'s owed rows still owed, oldest message first; the others are dropped. `releasing`: also those of an
+   * agent that muted the conversation now; while it is only held, it may unmute first (Codex #35131).
    */
-  private stillOwed(conversation: Conversation, agent: string, message: Message | null): boolean {
-    if (!message || message.deletedAt || message.conversationId !== conversation.id) return false;
-    if (!message.wouldWake?.includes(agent) || message.wake?.includes(agent)) return false;
-    if (!canRead(this.ctx, conversation, { id: agent, kind: "agent" }) || conversation.notify?.[agent] === "none") return false;
+  private owedIn(conversation: Conversation, releasing = false): Held[] {
+    const db = this.ctx.db.db;
+    const rows = db
+      .query<OwedRow, [string]>("SELECT agent, seq, by_id, thread, at FROM owed_wakes WHERE conversation_id = ?1 ORDER BY seq")
+      .all(conversation.id);
+    const drop = db.query("DELETE FROM owed_wakes WHERE conversation_id = ?1 AND agent = ?2 AND seq = ?3");
+    const messages = new Map<number, Message | null>();
+    const held: Held[] = [];
+    for (const row of rows) {
+      if (!messages.has(row.seq)) messages.set(row.seq, this.ctx.db.getMessage(row.seq));
+      const message = messages.get(row.seq) ?? null;
+      const muted = releasing && conversation.notify?.[row.agent] === "none";
+      const receipt = message && !muted ? this.owedReceipt(conversation, row.agent, message) : undefined;
+      if (!message || !receipt) {
+        drop.run(conversation.id, row.agent, row.seq);
+        continue;
+      }
+      held.push({ ...row, session: receipt.session, deadline: receipt.deliveredAt === null ? message.expiresAt : Infinity });
+    }
+    return held;
+  }
+
+  /**
+   * `agent`'s receipt of `message` when it still needs a turn for it: the message is there, not deleted, still asked
+   * to wake `agent` and did not after all, `agent` may read the conversation, and the message never reached its model
+   * (its receipt is not seen) nor expired before reaching it (Codex #36543).
+   */
+  private owedReceipt(conversation: Conversation, agent: string, message: Message): Receipt | undefined {
+    if (message.deletedAt || message.conversationId !== conversation.id) return undefined;
+    if (!message.wouldWake?.includes(agent) || message.wake?.includes(agent)) return undefined;
+    if (!canRead(this.ctx, conversation, { id: agent, kind: "agent" })) return undefined;
     const receipt = message.receipts.find((r) => r.to === agent);
-    return receipt !== undefined && receipt.seenAt === null;
+    return receipt && receipt.seenAt === null && !receipt.expired ? receipt : undefined;
   }
 
   /**
@@ -232,41 +270,46 @@ export class WakeQueue {
   }
 
   /**
-   * Past the cap, the turns dropped, one at a time: the oldest of the thread whose turns are the most (a turn's thread:
-   * that of the newest message it is for), `thread` (the held message's) when it ties, else the thread owed longest.
+   * Past the cap, the debts dropped, one at a time (a debt: an agent's rows in one thread, of `held`, the rows still
+   * owed): the oldest of the thread with the most debts, `thread` (the held message's) when it ties, else the thread
+   * owed longest. Only that thread's rows go: the agent keeps what other threads hold for it (Codex #36543).
    */
-  private trim(conversationId: string, thread: number): Owed["dropped"] {
-    const db = this.ctx.db.db;
-    const turns = db
-      .query<{ agent: string; thread: number; since: number }, [string]>(
-        `SELECT o.agent, o.thread, t.since FROM owed_wakes o
-         JOIN (SELECT agent, MIN(at) AS since, MAX(seq) AS newest FROM owed_wakes WHERE conversation_id = ?1 GROUP BY agent) t
-           ON t.agent = o.agent AND t.newest = o.seq
-         WHERE o.conversation_id = ?1 ORDER BY t.since, o.agent`
-      )
-      .all(conversationId);
+  private trim(conversationId: string, thread: number, held: Held[]): Owed["dropped"] {
+    const byDebt = new Map<string, { agent: string; thread: number; since: number }>();
+    for (const row of held) {
+      const key = `${row.agent} ${row.thread}`;
+      const debt = byDebt.get(key);
+      if (!debt) byDebt.set(key, { agent: row.agent, thread: row.thread, since: row.at });
+      else debt.since = Math.min(debt.since, row.at);
+    }
+    const debts = [...byDebt.values()].sort((x, y) => x.since - y.since || x.agent.localeCompare(y.agent));
     const dropped: Owed["dropped"] = [];
-    while (turns.length > this.settings.cap) {
+    while (debts.length > this.settings.cap) {
       const counts = new Map<number, number>();
-      for (const turn of turns) counts.set(turn.thread, (counts.get(turn.thread) ?? 0) + 1);
+      for (const debt of debts) counts.set(debt.thread, (counts.get(debt.thread) ?? 0) + 1);
       const most = Math.max(...counts.values());
-      // Oldest first: the first turn of a thread with the most is the oldest of the thread owed longest.
-      const busiest = counts.get(thread) === most ? thread : turns.find((turn) => counts.get(turn.thread) === most)!.thread;
-      const at = turns.findIndex((turn) => turn.thread === busiest);
-      const [turn] = turns.splice(at, 1);
-      const seqs = db
-        .query<{ seq: number }, [string, string]>("DELETE FROM owed_wakes WHERE conversation_id = ?1 AND agent = ?2 RETURNING seq")
-        .all(conversationId, turn!.agent)
+      // Oldest first: the first debt of a thread with the most is the oldest of the thread owed longest.
+      const busiest = counts.get(thread) === most ? thread : debts.find((debt) => counts.get(debt.thread) === most)!.thread;
+      const [debt] = debts.splice(debts.findIndex((d) => d.thread === busiest), 1);
+      const seqs = this.ctx.db.db
+        .query<{ seq: number }, [string, string, number]>("DELETE FROM owed_wakes WHERE conversation_id = ?1 AND agent = ?2 AND thread = ?3 RETURNING seq")
+        .all(conversationId, debt!.agent, debt!.thread)
         .map((row) => row.seq)
         .sort((x, y) => x - y);
-      dropped.push({ agent: turn!.agent, seqs });
+      dropped.push({ agent: debt!.agent, seqs });
     }
     return dropped;
   }
 
-  /** `agent`'s turn released: @system's nudge, a reply to the newest of `seqs` that wakes it alone. */
-  private nudge(conversation: Conversation, agent: string, seqs: number[]): void {
+  /**
+   * `turn` released (an agent's rows for one session of it, oldest first): @system's nudge, a reply to the newest that
+   * wakes the agent alone, in that session. For an offline agent it is held as long as the message it never received
+   * that is held longest, at most a day; for messages it has, a day (Codex #36543: never past what it is for).
+   */
+  private nudge(conversation: Conversation, turn: Held[]): void {
     const { db, hub } = this.ctx;
+    const { agent, session } = turn[0]!;
+    const seqs = turn.map((row) => row.seq);
     const named = seqs.slice(-NAMED_SEQS).map((seq) => `#${seq}`);
     const more = seqs.length > NAMED_SEQS ? `${seqs.length - NAMED_SEQS} earlier, ` : "";
     const count = `${seqs.length} message${seqs.length === 1 ? "" : "s"}`;
@@ -280,12 +323,15 @@ export class WakeQueue {
         files: [],
         createdAt,
         recipients: [agent],
+        ...(session === undefined ? {} : { sessions: new Map([[agent, session]]) }),
         replyToSeq: seqs.at(-1)!,
         wake: [agent],
         systemSource: WAKES_SYSTEM_SOURCE,
-        expiresAt: createdAt + NUDGE_HOLD_MS,
+        expiresAt: Math.min(createdAt + NUDGE_HOLD_MS, Math.max(...turn.map((row) => row.deadline))),
       });
-      db.db.query("DELETE FROM owed_wakes WHERE conversation_id = ?1 AND agent = ?2").run(conversation.id, agent);
+      db.db
+        .query("DELETE FROM owed_wakes WHERE conversation_id = ?1 AND agent = ?2 AND seq IN (SELECT value FROM json_each(?3))")
+        .run(conversation.id, agent, JSON.stringify(seqs));
       db.db
         .query("INSERT INTO wake_queues (conversation_id, released_at) VALUES (?1, ?2) ON CONFLICT (conversation_id) DO UPDATE SET released_at = excluded.released_at")
         .run(conversation.id, this.now());

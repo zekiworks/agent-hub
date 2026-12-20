@@ -72,7 +72,7 @@ export function heldWarning(spent: Spent): string | undefined {
   if (!spent.refused) return undefined;
   const names = (ids: string[]) => ids.map((id) => `@${id}`).join(", ");
   const queued = spent.owed?.queued ?? [];
-  const lost = (spent.wouldWake ?? []).filter((id) => spent.owed?.dropped.some((d) => d.agent === id));
+  const lost = spent.owed?.lost ?? [];
   const full = lost.length > 0 ? `; ${names(lost)} not queued: too many agents here wait for a delayed turn` : "";
   if (queued.length === 0) return `woke nobody: ${spent.refused}${full}`;
   return `queued: ${names(queued)} ${queued.length === 1 ? "gets" : "get"} a delayed turn, released slowly, as ${spent.refused}${full}`;
