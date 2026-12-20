@@ -1233,11 +1233,14 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
   const after = into === undefined ? null : db.threadMessageBefore(into, seq);
   if (into !== undefined && after === null) throw new HttpError(400, `#${seq} was written before the thread ${thread} began: it goes only into a thread older than itself`);
   if (!across) {
-    db.setReplyTo(seq, after);
-    // Its writer did not put it there: said on it where it is now (Codex #36475).
-    if (others) db.setMovedBy(seq, writer.id);
-    // A person put it where it belongs, with anything under it: no longer flagged as in the wrong place (Ümit #35075).
-    db.clearMisplaced(db.chainSeqs(seq));
+    // All or nothing: an interrupted write never leaves it reparented without saying who moved it (Codex #36502).
+    db.db.transaction(() => {
+      db.setReplyTo(seq, after);
+      // Its writer did not put it there: said on it where it is now (Codex #36475).
+      if (others) db.setMovedBy(seq, writer.id);
+      // A person put it where it belongs, with anything under it: no longer flagged as in the wrong place (Ümit #35075).
+      db.clearMisplaced(db.chainSeqs(seq));
+    })();
     const moved = db.getMessage(seq) ?? message;
     hub.messageChanged(moved, conversation);
     return { message: moved, conversation };
