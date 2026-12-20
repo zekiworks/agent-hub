@@ -1153,6 +1153,8 @@ function checkedTitle(value: unknown, field: string): string {
  * answers the thread's newest message written before it (its last one, for a message newer than the thread), so it
  * lands at the end there; its number, time, text and files stay, and nobody is notified or woken again. A loose
  * message's answers (agents'; a person's would make it a thread) go with it. Open pages get it in a "changed" frame.
+ * An agent's message moved by a person takes along only what that person may move too (Codex #36475: not @system's
+ * notices under it, nor an agent's task), and says who moved it where it is now (Message.movedBy).
  *
  * With `toConversationId` (Ümit #36115: "moving a paragraph in to another room and another thread like moving a thread"),
  * it goes to that room, project or group, as Move thread takes a thread there (moveThread: the same rooms, the same
@@ -1184,6 +1186,14 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
   if (others) {
     const refused = othersMessageRefusal(writer, message, conversation, "move");
     if (refused) throw new HttpError(403, refused);
+    // Everything that would go with it (its answers, theirs, a sub-thread under it) is this person's to move too, by the
+    // same rule (Codex #36475): an @system notice or an agent's task under an agent's message does not go along unasked.
+    for (const n of db.chainSeqs(seq)) {
+      const carried = n === seq ? undefined : db.getMessage(n);
+      if (!carried || carried.from === writer.id) continue;
+      const blocked = othersMessageRefusal(writer, carried, conversation, "move");
+      if (blocked) throw new HttpError(403, `#${seq} would take #${n} along, and ${blocked}`);
+    }
   }
   if (message.deletedAt) throw new HttpError(409, `#${seq} is deleted`);
   const target = toId === undefined ? conversation : db.getConversation(toId.trim());
@@ -1224,6 +1234,8 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
   if (into !== undefined && after === null) throw new HttpError(400, `#${seq} was written before the thread ${thread} began: it goes only into a thread older than itself`);
   if (!across) {
     db.setReplyTo(seq, after);
+    // Its writer did not put it there: said on it where it is now (Codex #36475).
+    if (others) db.setMovedBy(seq, writer.id);
     // A person put it where it belongs, with anything under it: no longer flagged as in the wrong place (Ümit #35075).
     db.clearMisplaced(db.chainSeqs(seq));
     const moved = db.getMessage(seq) ?? message;
@@ -1234,6 +1246,7 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
   const { moved, note } = db.db.transaction(() => {
     // What it answered stays where it was: that quote would show the old room's text in the new one.
     db.setReplyTo(seq, null);
+    if (others) db.setMovedBy(seq, writer.id);
     // With its answers (a loose message's agents'), as Move thread moves a thread's chain.
     const moved = db.moveThread(seq, target.id);
     if (after !== null) db.setReplyTo(seq, after);

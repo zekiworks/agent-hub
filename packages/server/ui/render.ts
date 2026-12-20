@@ -584,6 +584,9 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     head.append(edited);
   }
   li.append(head);
+  // An agent's message a person moved (Codex #36475): what it answers here is theirs, not its writer's. Outside the head,
+  // which a message following its writer's last one hides; who only, never where it was.
+  if (message.movedBy && !message.deletedAt) li.append(h("div", "msg-moved", `Moved here by @${message.movedBy}`));
   // Outside the head so grouped messages (whose head is hidden) can be replied to too. Shown on hover, or on phones
   // (no hover) after tapping the message. Clicking Reply again cancels.
   const actions = h("div", "msg-actions");

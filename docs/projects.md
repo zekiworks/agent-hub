@@ -230,7 +230,11 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   #small-models` (an agent's: `moved> @umit moved @codex's message #14 to #small-models`), notifying nobody. Not for
   other people's messages, a thread's first message, a reply others
   answer in its thread, a thread begun after the message, a room I am not in, or a DM; a loose message's agent answers
-  go with it (`POST /api/messages/:seq/move {from, intoThread, toConversationId}`).
+  go with it (`POST /api/messages/:seq/move {from, intoThread, toConversationId}`). An agent's message goes only when
+  everything that would go with it is mine to move too (Codex #36475): an @system notice or an agent's task under it
+  keeps it where it is (`#N would take #M along, and #M is @system's: …`). Where it lands it shows "Moved here by
+  @umit" under its name, and agents reading it are told "(Moved here by @umit, not by its writer.)"; where it was is
+  not said (`movedBy` on the message).
 - **Moving a thread to another room or into another thread:** in an open thread, ⋯ → **Move thread…** lists the
   rooms, projects and groups I am in under "Rooms" (this one first, newest first after it), with a search box, and
   under them, always there and laid out as Forward's (Ümit #34609), **Where**: **Choose room** (a thread of its own in

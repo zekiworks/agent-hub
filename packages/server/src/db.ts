@@ -252,6 +252,8 @@ interface MessageRow {
   deleted_at?: number | null;
   /** Who deleted it when not its writer (Can #36411); null: its writer did, or it is not deleted. */
   deleted_by?: string | null;
+  /** The person who last moved it when not its writer (Codex #36475); null: never moved by anyone else. */
+  moved_by?: string | null;
   forwarded_json?: string | null;
   instructions?: string | null;
   /** The first message of its reply chain (itself for a first message); null only before the startup backfill. */
@@ -759,6 +761,7 @@ function toMessage(
     ...(row.edited_at ? { editedAt: row.edited_at } : {}),
     ...(row.deleted_at ? { deletedAt: row.deleted_at } : {}),
     ...(row.deleted_at && row.deleted_by ? { deletedBy: row.deleted_by } : {}),
+    ...(row.moved_by ? { movedBy: row.moved_by } : {}),
     ...(row.forwarded_json ? { forwarded: parseForwarded(row.forwarded_json) } : {}),
     ...(row.instructions ? { instructions: row.instructions } : {}),
     ...(forwards.length > 0 ? { forwards } : {}),
@@ -972,6 +975,8 @@ export class BusDatabase {
     if (!messageColumns.some((c) => c.name === "deleted_at")) this.db.exec("ALTER TABLE messages ADD COLUMN deleted_at INTEGER");
     // Who deleted an agent's message when not its writer (Can #36411; null: its writer, or not deleted).
     if (!messageColumns.some((c) => c.name === "deleted_by")) this.db.exec("ALTER TABLE messages ADD COLUMN deleted_by TEXT");
+    // Who moved an agent's message when not its writer (Codex #36475; null: nobody else did).
+    if (!messageColumns.some((c) => c.name === "moved_by")) this.db.exec("ALTER TABLE messages ADD COLUMN moved_by TEXT");
     // Databases created before forwarding lack the column (Can #12470; null: not a forwarded copy).
     if (!messageColumns.some((c) => c.name === "forwarded_json")) this.db.exec("ALTER TABLE messages ADD COLUMN forwarded_json TEXT");
     // Which conversations show each file, so a private room's files are its members' (Can #29469): kept by triggers as
@@ -1869,6 +1874,11 @@ export class BusDatabase {
       this.db.query("UPDATE messages SET reply_to_seq = ?2, quote_text = NULL WHERE seq = ?1").run(seq, replyTo);
       this.refreshThreadFields(seq);
     })();
+  }
+
+  /** Person `by` moved message `seq`, not its writer (Can #36411, Codex #36475). Callers check who may. */
+  setMovedBy(seq: number, by: string): void {
+    this.db.query("UPDATE messages SET moved_by = ?2 WHERE seq = ?1").run(seq, by);
   }
 
   /**

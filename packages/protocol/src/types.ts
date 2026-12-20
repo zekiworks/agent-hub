@@ -580,6 +580,11 @@ export interface Message {
    */
   deletedBy?: string;
   /**
+   * The person who last moved it, an agent's message, into a thread or to another room (Can #36411, Codex #36475): it
+   * may now answer a message its writer never saw, so it says it was put there by them. Only who; never where it was.
+   */
+  movedBy?: string;
+  /**
    * A message forwarded to someone who may not read its conversation, or to another conversation (Can #12470): the
    * original as it was then. Its text here is the forwarder's note ("" for none). Later edits or deletes of the
    * original do not change it.

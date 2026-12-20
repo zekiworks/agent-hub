@@ -1,6 +1,7 @@
 // A person deletes or moves an agent's message as their own (Can #36411: "Move and delete makes sense; edit requires
 // more justification"): on an agent's message in a room I am in, 🗑 in its row beside ↩ and ⋯ → Move…, no ✎; on
-// another person's, none of them. Deleted, it reads "Message deleted by @carol" for everyone.
+// another person's, none of them. Deleted, it reads "Message deleted by @carol" for everyone; moved, it says who moved
+// it where it is now (Codex #36475).
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -74,6 +75,26 @@ browserTest("an agent's message has 🗑 beside ↩ and Move… in ⋯, another 
     const gone = page.locator(`.msg[data-seq="${its}"] .msg-deleted-text`);
     await gone.waitFor({ timeout: 5_000 });
     expect(await gone.textContent()).toBe("Message deleted by @carol");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 30_000);
+
+browserTest("an agent's message moved into a thread by a person says \"Moved here by @uma\" there; my own moved message says nothing", async () => {
+  const root = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: shop, text: "Paper orders" })).message.seq;
+  await post(hub, `/api/messages/${root}/title`, "carol", { from: "carol", title: "Paper orders" });
+  const its = (await alpha.connection.write({ to: "@@shop" }, "Ordered 20 reams", { wake: [] })).message.seq;
+  const mine = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: shop, text: "And envelopes" })).message.seq;
+  await post(hub, `/api/messages/${its}/move`, "uma", { from: "uma", intoThread: root });
+  await post(hub, `/api/messages/${mine}/move`, "carol", { from: "carol", intoThread: root });
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${shop}/t/${root}`, width: 1280 });
+  try {
+    const moved = page.locator(`.msg[data-seq="${its}"] .msg-moved`);
+    await moved.waitFor({ timeout: 10_000 });
+    expect(await moved.textContent()).toBe("Moved here by @uma");
+    await page.locator(`.msg[data-seq="${mine}"]`).waitFor({ timeout: 5_000 });
+    expect(await page.locator(`.msg[data-seq="${mine}"] .msg-moved`).count()).toBe(0);
     expect(errors).toEqual([]);
   } finally {
     await context.close();

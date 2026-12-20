@@ -50,7 +50,8 @@ const statusAndText = async (res: Response): Promise<[number, string]> => [res.s
 beforeAll(async () => {
   dataDir = mkdtempSync(path.join(tmpdir(), "mb-moderate-"));
   taskExt = await startTaskExtension(dataDir);
-  bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma", "dan"], taskExtension: taskExt.url });
+  // A wake budget of 1: an agent's second wake in a row makes @system answer it (wakes>), a notice under an agent's message.
+  bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma", "dan"], taskExtension: taskExt.url, wakeBudget: 1 });
   [alpha, beta] = [await agent("alpha"), await agent("beta")];
   shop = (await send({ from: "carol", to: "@@shop", text: "the shop" })).conversation.id;
   expect((await postJson(bus, `/api/conversations/${shop}/members`, { from: "carol", ids: ["uma", alpha.id, beta.id] })).status).toBe(200);
@@ -181,4 +182,52 @@ test("refused (403, saying why): another person's message, @system's notice, an 
     expect([seq, message.deletedAt, message.threadId]).toEqual([seq, undefined, undefined]);
   }
   expect((await getJson<{ message: Message }>(bus, `/api/messages/${its}`, "carol")).message.text).toBe("alpha's count");
+});
+
+test("an agent's message with @system's notice under it does not take the notice along, into a thread or to another room; nothing moves (Codex #36475)", async () => {
+  const stock = (await send({ from: "carol", to: "@@stock", text: "the stock room" })).conversation.id;
+  expect((await postJson(bus, `/api/conversations/${stock}/members`, { from: "carol", ids: [alpha.id, beta.id] })).status).toBe(200);
+  const root = (await send({ from: "carol", conversationId: stock, text: "counts" })).message.seq;
+  expect((await postJson(bus, `/api/messages/${root}/title`, { from: "carol", title: "Counts" })).status).toBe(200);
+  const lab = (await send({ from: "carol", to: "#stock-lab", text: "lab opens" })).conversation.id;
+  // The second wake past the budget: @system's wakes> notice answers it, and no person replied, so it is in no thread.
+  await send({ from: alpha.id, conversationId: stock, text: "beta, count shelf 1", wake: [beta.id] });
+  const loose = (await send({ from: alpha.id, conversationId: stock, text: "beta, count shelf 2", wake: [beta.id] })).message.seq;
+  const messages = async () => (await getJson<MessagesResponse>(bus, `/api/conversations/${stock}/messages`, "carol")).messages;
+  const notice = (await messages()).find((m) => m.systemSource === "wakes" && m.quote?.seq === loose)?.seq;
+  expect(notice).toBeNumber();
+
+  for (const body of [{ intoThread: root }, { toConversationId: lab }]) {
+    const [status, text] = await statusAndText(await moveTo(loose, "carol", body));
+    expect([status, text]).toEqual([403, expect.stringContaining(`#${loose} would take #${notice} along, and #${notice} is @system's`)]);
+  }
+  const after = await messages();
+  expect(after.filter((m) => m.seq === loose || m.seq === notice).map((m) => [m.seq, m.conversationId, m.threadId, m.quote?.seq, m.movedBy])).toEqual([
+    [loose, stock, undefined, undefined, undefined],
+    [notice, stock, loose, loose, undefined],
+  ]);
+});
+
+test("an agent's message a person moved says so where it is now, on the website's data and to agents reading it, without where it was (Codex #36475)", async () => {
+  const root = (await send({ from: "carol", conversationId: shop, text: "returns" })).message.seq;
+  expect((await postJson(bus, `/api/messages/${root}/title`, { from: "carol", title: "Returns" })).status).toBe(200);
+  const desk = (await send({ from: "carol", to: "#front-desk", text: "front desk opens" })).conversation.id;
+  expect((await postJson(bus, `/api/conversations/${desk}/members`, { from: "carol", ids: [beta.id] })).status).toBe(200);
+  const here = await said(alpha, "two returns came back today");
+  const there = await said(alpha, "the desk lamp is broken");
+  const mine = (await send({ from: "carol", conversationId: shop, text: "my own note" })).message.seq;
+  expect((await moveTo(here, "uma", { intoThread: root })).status).toBe(200);
+  expect((await moveTo(there, "carol", { toConversationId: desk })).status).toBe(200);
+  expect((await moveTo(mine, "carol", { intoThread: root })).status).toBe(200);
+  const read = async (seq: number) => (await getJson<{ message: Message }>(bus, `/api/messages/${seq}`, "carol")).message;
+  expect([(await read(here)).movedBy, (await read(there)).movedBy, (await read(mine)).movedBy]).toEqual(["uma", "carol", undefined]);
+
+  const tool = new BusTool(beta.conn);
+  const shown = await tool.run({ op: "show", message_id: there }, dataDir);
+  expect(shown).toContain("(Moved here by @carol, not by its writer.)");
+  expect(shown).not.toContain("shop");
+  const history = await tool.run({ op: "history", to: "@@shop", limit: 5 }, dataDir);
+  const entry = history.slice(history.indexOf(`#${here} @${alpha.id}`));
+  expect(entry).toContain("(Moved here by @uma, not by its writer.)");
+  expect(history.slice(history.indexOf(`#${mine} @carol`))).not.toContain("Moved here");
 });

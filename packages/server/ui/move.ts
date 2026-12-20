@@ -26,8 +26,24 @@ const MOVE_TYPE = "application/x-agent-hub-move";
 export function movable(message: Message, threads: Threads | undefined): boolean {
   if (!threads || !state.me || message.deletedAt || (message.from !== state.me && !agentMessageInMyRoom(message))) return false;
   if (message.threadTitle || threads.replies.has(message.seq) || threads.info.has(message.seq)) return false;
+  // An agent's message takes what answers it along: not offered under an answer I may not move with it, such as an
+  // @system notice (Codex #36475; the Hub checks every message that would go, these the loaded ones it answers).
+  if (message.from !== state.me && heldDown(message.conversationId).has(message.seq)) return false;
   const root = threads.rootOf.get(message.seq) ?? message.seq;
   return root === message.seq || !threads.replies.get(root)?.some((m) => m.quote?.seq === message.seq);
+}
+
+/** Per loaded page (a new array on every change): the messages answered by one I may not move along with them. */
+const heldDownBy = new WeakMap<readonly Message[], Set<number>>();
+
+function heldDown(conversationId: string): Set<number> {
+  const messages = state.caches.get(conversationId)?.messages ?? [];
+  let held = heldDownBy.get(messages);
+  if (!held) {
+    held = new Set(messages.filter((m) => m.quote && m.from !== state.me && !m.deletedAt && !agentMessageInMyRoom(m)).map((m) => m.quote!.seq));
+    heldDownBy.set(messages, held);
+  }
+  return held;
 }
 
 /** The thread `message` is in now (its chain's first message; itself when it is in none), from the loaded page. */

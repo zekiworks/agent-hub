@@ -4885,6 +4885,12 @@ ul.md-list ul.md-list { list-style: circle; }
   font-size: 11.5px;
 }
 
+/* An agent's message a person moved (render.ts; Codex #36475). */
+.msg-moved {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
 .msg-deleted-text {
   color: var(--muted);
   font-style: italic;
