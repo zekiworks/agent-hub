@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Rooms and Mentions in the sidebar fold on a tap of their title, as Agents, People, Projects and Groups do (Ümit #36478);
+  folded, Mentions keeps its count, and each stays folded on this device.
 - A review notice no longer asks a reviewer the message already woke (Ümit #36467), or one it was handed to while the
   review models decided (Codex #36485), and when the room has used its wakes it says the reviewers were not woken,
   instead of asking them as if they had been. A message deleted or moved to another room meanwhile gets no notice.

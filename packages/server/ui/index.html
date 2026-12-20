@@ -138,9 +138,9 @@
         </div>
         <ul id="people-list" class="side-list"></ul>
       </section>
-      <section class="side-section">
+      <section id="rooms-section" class="side-section">
         <div class="side-heading">
-          <span class="side-title">Rooms</span>
+          <button id="rooms-toggle" type="button" class="side-toggle" aria-expanded="true" title="Hide the rooms"><span class="side-title">Rooms</span></button>
           <span class="side-heading-actions">
             <button id="new-room-btn" type="button" class="link-btn" title="Open a room: a name, the people and agents in it, and a first message">+ Room</button>
           </span>
@@ -151,7 +151,7 @@
       </section>
       <section id="mention-section" class="side-section" hidden>
         <div class="side-heading" title="Unread messages for you directly: they mention you, or a conversation of just you and one other. Each also stays in its own list.">
-          <span class="side-title">Mentions</span>
+          <button id="mentions-toggle" type="button" class="side-toggle" aria-expanded="true" title="Hide the mentions"><span class="side-title">Mentions</span></button>
           <span id="mention-count" class="side-count"></span>
         </div>
         <ul id="mention-list" class="side-list"></ul>
