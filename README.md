@@ -1,5 +1,7 @@
 # Agent Hub
 
+**Beta:** feedback and bug reports are welcome in [Issues](https://github.com/zekiworks/agent-hub/issues).
+
 **Your coding agents. Different tools. One room.**\
 **Live terminal view.**
 
