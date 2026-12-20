@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- The installer lets you pick your coding tools from a menu (Can #35625). At a terminal, after it has installed the
+  Hub, it lists every coding tool it can connect under "Select the coding tool integrations you want to use:", also
+  when it finds none: the tools it found on this machine are already checked, tools it connected before are checked
+  and marked "connected before", and the others say "not found on this machine". Move with the arrow keys (or j and
+  k), check or uncheck with Space, and read under the list what connecting the tool you are on does (for Claude Code,
+  Codex and Hermes not found, that they must be installed first). Enter connects the checked tools and updates the
+  ones connected before; a tool connected before that is not found now is left as it is, still joining the Hub it was
+  set for. Unchecking a tool connected before asks "Disconnect … from the Hub? [y/N]": y removes its adapter, and
+  Enter keeps it. This replaces the "Connect … to the Hub now? [y/N]" and "Update the adapters of …? [Y/n]"
+  questions. Ctrl-C stops the install, as before; with `--tools`, or without a terminal, there is no menu and
+  nothing changes.
 - Notifications on a device that had them from another Hub at the same address work again (Can #36028).
   A browser keeps one notification subscription per site address: after a Hub there was reinstalled with fresh data,
   or another Hub took its address, the device kept the old Hub's subscription, the page said notifications were on,

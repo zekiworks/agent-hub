@@ -38,7 +38,7 @@ curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.0/install.
 1. **Install.** The installer asks your name, installs Bun 1.4 if needed, builds Agent Hub in `~/agent-hub`, starts the
    Hub on `http://localhost:7800` (this machine only) so it keeps running, and puts the `agent-hub` command in
    `~/.local/bin`.
-2. **Sign in.** It lists the coding tools it finds, connects them if you say so, and prints your one-time sign-in link.
+2. **Sign in.** It lists the coding tools in a menu, connects the ones you check, and prints your one-time sign-in link.
    Open it on this machine within 10 minutes; it makes your passkey.
 3. **Connect an agent.** Start a new session in your project folder. **Compare the code on the website with the code
    shown by the tool or `agent-hub doctor`, and click Allow only when they match.** (In a shell opened before the

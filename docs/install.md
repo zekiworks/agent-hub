@@ -19,14 +19,18 @@ clones Agent Hub v1.2.0 into `~/agent-hub` (`AGENT_HUB_DIR` changes that on the 
 checkout is updated), and builds it. It then starts the Hub on `127.0.0.1:7800` (this machine only) as a systemd user
 service (`agent-hub.service`) on Linux, a LaunchAgent (`com.agent-hub.hub`) on macOS, or in the background
 with `nohup` where neither is available, and checks that it answers. Next it puts `agent-hub` (and `agent-bus`) in
-`~/.local/bin`, and adds that folder to the PATH of new shells if needed. Then it lists the coding tools it finds and
-connects them if you say so (`--tools auto`, `--tools none`, or a list such as `--tools codex,claude`). Last, it
+`~/.local/bin`, and adds that folder to the PATH of new shells if needed. Then, at a terminal, it shows a menu of
+the coding tools it can connect, "Select the coding tool integrations you want to use:", with the tools it finds on
+this machine already checked (it lists them all also when it finds none): the arrow keys (or j and k) move, Space checks or unchecks, the tool you are on is
+described under the list, and Enter connects the checked tools. Without a terminal it connects none and prints the
+commands; `--tools auto`, `--tools none` or a list such as `--tools codex,claude` decides without the menu. Last, it
 checks that the Hub accepts a sign-in link and prints your one-time link. With `--public-url https://…` it gives the
 Hub its HTTPS address for phones
 ([remote.md](remote.md)). Running the same release's installer again reuses what is there (a different
 `--public-url`, or `--public-url ""`, rewrites the service and restarts the Hub); a later release's
 installer upgrades the Hub it started and restarts it, after a backup, if its service is unchanged since install,
-and updates the adapters of the tools it connected before (at a terminal it asks first)
+and updates the adapters of the tools it connected before (at a terminal they show checked and "connected before"
+in the menu; unchecking one asks whether to disconnect it, and the default keeps it)
 ([Upgrade](operations.md#upgrade)).
 [INSTALL.md](../INSTALL.md) has what comes next and the manual steps.
 

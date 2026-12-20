@@ -509,9 +509,10 @@ restart.
 
 Either way, then update the command and the adapters. If you upgraded the Hub's machine with the newer installer, it
 already updated the checkout, put `agent-hub` beside `agent-bus`, and updated the adapters of the tools it connected
-before (at a terminal it asks first). To choose tools, pass `--tools LIST` (such as `--tools codex,claude`; `--tools
-auto` also connects every other tool it finds), re-run it later with `--tools`, or run `agent-hub install TOOL`. Tools
-connected by hand, including any installed with `--dir`, are not on its list: run `agent-hub install TOOL` for each,
+before (at a terminal they show checked in its menu; unchecking one asks whether to disconnect it). To choose tools, pass
+`--tools LIST` (such as `--tools codex,claude`; `--tools auto` also connects every other tool it finds), re-run it
+later with `--tools`, or run `agent-hub install TOOL`. Tools connected by hand, including any installed with
+`--dir`, are not on its list: run `agent-hub install TOOL` for each,
 with the same `--dir` and other options, even after an installer upgrade. If you upgraded the Hub's machine by hand:
 if it was set up before 1.0.1, first run `bun run agent-hub install cli` in the checkout so `agent-hub` is added
 beside `agent-bus` (data and token stay in `~/.agent-bus`); then, either way, run `agent-hub install TOOL` for each

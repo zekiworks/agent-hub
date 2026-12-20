@@ -103,12 +103,14 @@ Agent Hub installer.
 
   --name NAME     your name on the Hub (lowercase letters, digits, - and _); asked when not given. On a Hub this
                   installer set up for others, NAME is added to it as it runs (agent-hub add-person)
-  --tools LIST    which coding tools to connect: auto (all found), none, or a list such as codex,claude. Without it:
-                  a first install asks at a terminal, otherwise connects none (the commands are printed); a re-run
-                  or upgrade updates the tools it connected before (asked [Y/n] at a terminal) and asks [y/N] about
-                  others found. --tools none connects and updates none. Tools: omp, pi, claude, codex, copilot,
-                  opencode, antigravity, qwen, grok, hermes (Hermes then needs the chat Hub messages go into: asked
-                  when you pick the tools at the prompt; otherwise agent-hub install hermes --session-key KEY)
+  --tools LIST    which coding tools to connect: auto (all found), none, or a list such as codex,claude. Without it,
+                  at a terminal a menu lists every tool, those found and those connected before checked (arrow keys
+                  move, Space checks or unchecks, Enter connects the checked ones and updates those connected
+                  before; unchecking one connected before asks whether to disconnect it); without a terminal it
+                  updates the tools it connected before and connects none other (the commands are printed). --tools
+                  none connects and updates none. Tools: omp, pi, claude, codex, copilot, opencode, antigravity,
+                  qwen, grok, hermes (Hermes then needs the chat Hub messages go into: asked when you pick the tools
+                  in the menu; otherwise agent-hub install hermes --session-key KEY)
   --live yes|no   whether you watch the Live of this machine's agents on the website, now and any that join later
                   (their prompts, tool results and the messages others send them). Asked once at a terminal when not
                   given (only y or yes gives it); without one, not given (the command is printed). no takes back an
@@ -2100,15 +2102,15 @@ $STOPPED_NOTE"
     note "Found: $(printf '%s' "$found" | tr ' ' ',')."
   fi
   # The tools this installer connected before (saved in $STATE_DIR/tools), known names only: without --tools, a run
-  # updates the adapters of those still connected (asked [Y/n] at a terminal) and connects no other tool unless the
-  # person says so ([y/N]). A saved tool no longer on this machine, or whose adapter was taken off (agent-hub uninstall
-  # TOOL), is left off, and off the list: an update never connects a tool again.
+  # updates the adapters of those still connected (at a terminal, unless the person unchecks them in the menu) and
+  # connects no other tool unless the person checks it. A saved tool no longer on this machine, or whose adapter was
+  # taken off (agent-hub uninstall TOOL), is left off, and off the list: an update never connects a tool again.
   saved_tools=""
   for t in $(cat "$STATE_DIR/tools" 2>/dev/null || true); do
     case " $KNOWN_TOOLS " in *" $t "*) case " $saved_tools " in *" $t "*) ;; *) saved_tools="$saved_tools $t" ;; esac ;; esac
   done
   saved_tools="${saved_tools# }"
-  # 1 when the person picked the tools at the prompt: the grok install may then ask them about leader mode too.
+  # 1 when the person picked the tools at the menu or prompt: the grok install may then ask them about leader mode too.
   picked=0
   updating=""
   kept=""
@@ -2160,7 +2162,49 @@ $STOPPED_NOTE"
       fi
     fi
   fi
-  if [ -n "$updating" ]; then
+  # At a terminal without --tools, a menu (Can #35625; packages/cli/src/tool-menu.ts): every tool this installer can
+  # connect, the ones found and the ones connected before checked (shown also when none is found), the focused one
+  # described under the list; Enter connects or updates the checked ones. A tool connected before is whatever $kept
+  # says, its adapter still installed: one not on this run's PATH stays as it is when checked (its note above says how
+  # to update it), so its own Hub URL is never replaced (Codex #35719); one unchecked is disconnected only if the
+  # person says so (#35669). The end of input on the terminal updates the ones connected before and connects nothing
+  # new, as the questions below did; Ctrl-C stops the install, as at any question. A release without the menu, or a
+  # menu that fails or is killed, asks those questions instead.
+  menu=0
+  disconnect=""
+  if [ -z "$TOOLS" ] && [ -f "$DIR/packages/cli/src/tool-menu.ts" ] && have_tty; then
+    tty_mode=$(stty -g </dev/tty 2>/dev/null) || tty_mode=""
+    menu_rc=0
+    menu_out=$(cd "$DIR" && "$BUN" run packages/cli/src/tool-menu.ts --tools "$(printf '%s' "$KNOWN_TOOLS" | tr ' ' ',')" \
+      --found "$(printf '%s' "$found" | tr ' ' ',')" --connected "$(printf '%s' "$kept" | tr ' ' ',')" </dev/null) ||
+      menu_rc=$?
+    case "$menu_rc" in
+      0)
+        picked=1 menu=1
+        ticked=" $(printf '%s' "$menu_out" | tr '\n' ' ') "
+        chosen=""
+        for t in $ticked; do
+          case " $kept " in *" $t "*) case " $updating " in *" $t "*) ;; *) continue ;; esac ;; esac
+          chosen="$chosen $t"
+        done
+        for t in $kept; do
+          case "$ticked" in *" $t "*) continue ;; esac
+          ask "Disconnect $t from the Hub (removes its adapter: $AB uninstall $t)? [y/N] "
+          case "$answer" in [yY] | [yY][eE][sS]) disconnect="$disconnect $t" ;; esac
+        done
+        ;;
+      129 | 130 | 143) exit "$menu_rc" ;;
+      *)
+        # Killed or crashed, it may have left the terminal unechoed and the cursor hidden.
+        [ -z "$tty_mode" ] || stty "$tty_mode" </dev/tty 2>/dev/null || true
+        printf '\033[?25h' >/dev/tty
+        warn "The tools menu did not finish (see above); asking instead."
+        ;;
+    esac
+  fi
+  if [ "$menu" -eq 1 ]; then
+    :
+  elif [ -n "$updating" ]; then
     others=""
     for t in $found; do case " $updating " in *" $t "*) ;; *) others="$others $t" ;; esac; done
     others="${others# }"
@@ -2221,6 +2265,25 @@ $STOPPED_NOTE"
   done
   done_tools="${done_tools# }"
   failed_tools="${failed_tools# }"
+  # The tools the person unchecked in the menu and said to disconnect: their adapters removed (agent-hub uninstall), and
+  # off this installer's list, so a later run neither updates nor names them; one that fails stays, with a retry line.
+  failed_off=""
+  for t in $disconnect; do
+    say "Disconnecting $t: $CMD_NAME uninstall $t"
+    if hub_cli uninstall "$t"; then
+      grep -vxF "$t" "$STATE_DIR/tools" >"$STATE_DIR/tools.tmp" || [ $? -eq 1 ] || die "could not write $STATE_DIR/tools"
+      if [ -s "$STATE_DIR/tools.tmp" ]; then
+        mv "$STATE_DIR/tools.tmp" "$STATE_DIR/tools" || die "could not write $STATE_DIR/tools"
+      else
+        rm -f "$STATE_DIR/tools.tmp" "$STATE_DIR/tools"
+      fi
+      k=""
+      for u in $kept; do [ "$u" = "$t" ] || k="$k $u"; done
+      kept="${k# }"
+    else
+      failed_off="$failed_off $t"
+    fi
+  done
   for t in $found; do
     case " $done_tools $failed_tools " in
       *" $t "*) ;;
@@ -2403,8 +2466,11 @@ $STOPPED_NOTE"
   for t in $failed_tools; do
     printf 'TOOL FAILED: %s did not connect (its error is above). Retry: %s\n' "$t" "$(update_cmd "$t")"
   done
+  for t in $failed_off; do
+    printf 'TOOL FAILED: %s did not disconnect (its error is above). Retry: %s uninstall %s\n' "$t" "$AB" "$t"
+  done
   if [ -n "$link" ]; then offer_phone; fi
-  [ -z "$failed_tools" ] || exit 1
+  [ -z "$failed_tools$failed_off" ] || exit 1
 }
 
 # Everything runs from main, so `curl | sh` has read the whole script before any command can read stdin.

@@ -10,7 +10,7 @@
 # systemd: systemd is PID 1 (a --privileged container) and maya's user manager runs, so the Hub is a user unit.
 # Checks, in order: without --name and a terminal it stops before changing anything; the first run installs Bun,
 # builds, starts the Hub and prints a sign-in link the Hub accepts for maya; the second run (over SSH) reuses all of it;
-# another name is added to the running Hub (no restart) and gets a link; the Hub runs its Tasks service; with a terminal it asks the name, about the tools found and about Live (once);
+# another name is added to the running Hub (no restart) and gets a link; the Hub runs its Tasks service; with a terminal it asks the name, shows the tools menu and asks about Live (once);
 # the coding-agent form connects a tool and `agent-hub doctor` reaches the Hub; a tool that fails to connect gives a retry line and exit 1; a
 # stopped Hub is started again; v1.0.1 over the running Hub backs up before the code changes; v1.0.2 over a stopped Hub,
 # without AGENT_HUB_DIR, backs up and upgrades the checkout the Hub runs from; a conflicting AGENT_HUB_DIR is refused;
@@ -441,14 +441,33 @@ check "the saved people are unchanged (maya)" as_maya '[ "$(cat ~/.local/state/a
 rc=0; install_run leo-again "--name leo --tools none" || rc=$?
 check "again: exits 0, leo already a person" sh -c "[ \"\$1\" -eq 0 ] && grep -q 'leo is a person on this Hub already' '$TMP/leo-again.log'" _ "$rc"
 
-echo "== with a terminal, as curl | sh in a terminal: asks the name, whether to connect qwen and whether to watch Live (answers: Maya, n, y)"
+echo "== with a terminal and no coding tool on this machine: the tools menu still lists them all, unchecked; Enter connects none (answers: Enter; n to Live)"
+check "terminal run exits 0" run_log notools 'printf "\nn\n" | script -qec "sh -s -- --name leo </srv/install.sh" /dev/null'
+check "found none" has notools "None of: omp,pi,claude,codex,copilot,opencode,antigravity,qwen,grok,hermes."
+check "showed the tools menu" has notools "Select the coding tool integrations you want to use:"
+check "every tool unchecked, not found" sh -c "[ \"\$(grep -cE '\[ \] (omp \(oh-my-pi\)|Codex|Hermes Agent) +not found on this machine' '$TMP/notools.log')\" -ge 3 ] && ! grep -qE '\[x\]' '$TMP/notools.log'"
+check "connected nothing" lacks notools "Connecting "
+echo "== the same, checking Codex, which is not on this machine: it fails and says why, with a retry line (#35718)"
+rc=0; run_log notfound 'printf "jjj \n" | script -qec "sh -s -- --name leo </srv/install.sh" /dev/null' || rc=$?
+check "exits 1" [ "$rc" -eq 1 ]
+# (The description wraps at the terminal's width: 80 columns here, script(1) having no size to copy.)
+check "the menu said Codex needs its command" has notfound "codex command, so install Codex first"
+check "it tried, as asked" has notfound "codex was not found on this machine; installing its adapter anyway, as asked."
+check "and said why it could not" has notfound "Could not run codex"
+check "with a retry line" grep -q '^TOOL FAILED: codex did not connect (its error is above). Retry: .*install codex --url http://127.0.0.1:7800' "$TMP/notfound.log"
+
+echo "== with a terminal, as curl | sh in a terminal: asks the name, shows the tools menu with qwen checked, asks whether to watch Live (answers: Maya; Space unchecks qwen, Enter; y)"
 as_maya 'mkdir -p ~/bin && printf "#!/bin/sh\necho qwen 0.28.0\n" > ~/bin/qwen && chmod +x ~/bin/qwen'
 # script(1) gives the run a terminal; stdin is still the script itself, so the answers come through /dev/tty.
-check "terminal run exits 0" run_log tty 'printf "Maya\nn\ny\n" | PATH=$HOME/bin:$PATH script -qec "sh </srv/install.sh" /dev/null'
+# The menu (Can #35625) reads the keys typed ahead one at a time, so the Live answer after them is left for its question.
+check "terminal run exits 0" run_log tty 'printf "Maya\n \ny\n" | PATH=$HOME/bin:$PATH script -qec "sh </srv/install.sh" /dev/null'
 check "asked the name" has tty "Your name on the Hub"
-check "asked about the tools found" has tty "Connect qwen to the Hub now? [y/N]"
-check "after n, printed the command instead" has tty "install qwen --url http://127.0.0.1:7800"
-check "after n, connected nothing" as_maya '[ ! -e ~/.qwen/settings.json ]'
+check "showed the tools menu" has tty "Select the coding tool integrations you want to use:"
+check "with qwen, found, checked" grep -qE '\[x\] Qwen Code +found' "$TMP/tty.log"
+check "and a tool not found listed unchecked" grep -qE '\[ \] Codex +not found on this machine' "$TMP/tty.log"
+check "Space unchecked qwen" grep -qE '\[ \] Qwen Code +found' "$TMP/tty.log"
+check "with qwen unchecked, printed the command instead" has tty "install qwen --url http://127.0.0.1:7800"
+check "with qwen unchecked, connected nothing" as_maya '[ ! -e ~/.qwen/settings.json ]'
 check "asked about Live: this account's agents, future projects too, not other accounts (Ümit #33597, Codex #33814)" has tty "Let maya watch on the website the Live of every agent this account (maya) runs on this machine, including future projects?"
 check "after y, maya watches this machine's agents' Live, and has no role" as_maya 'out=$(~/.local/bin/agent-hub live maya) && printf "%s\n" "$out" | grep -q "^maya watches every agent of machine " && ! printf "%s\n" "$out" | grep -q universal_reader'
 # (Not at a line's start: under script(1) the answers typed ahead are echoed earlier, so the prompt's line runs on.)
@@ -474,11 +493,25 @@ check "agent-hub doctor reaches the Hub" grep -Eiq '(bus|hub) http://127\.0\.0\.
 run_log doctor-old '"$HOME/.local/bin/agent-bus" doctor' || true
 check "agent-bus doctor (the earlier name) too" grep -Eiq '(bus|hub) http://127\.0\.0\.1:7800: (reachable|this machine is not allowed)' "$TMP/doctor-old.log"
 
-echo "== with a terminal, connecting the tools found and answering y to Grok's leader-mode question"
-check "terminal run exits 0" run_log ttyleader 'printf "y\ny\n" | PATH=$HOME/bin:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
-check "asked to update the adapters connected before" has ttyleader "Update the adapters of qwen,grok, connected before? [Y/n]"
+echo "== with a terminal, Enter in the tools menu updating the tools connected before, and y to Grok's leader-mode question"
+check "terminal run exits 0" run_log ttyleader 'printf "\ny\n" | PATH=$HOME/bin:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
+check "the menu showed the adapters connected before, checked" sh -c "grep -qE '\[x\] Qwen Code +connected before' '$TMP/ttyleader.log' && grep -qE '\[x\] Grok Build +connected before' '$TMP/ttyleader.log'"
 check "updated grok asking the person (no --no-leader), keeping its Hub URL" grep -qE "^==> Updating grok's adapter \(connected before; it keeps its Hub URL\): agent-hub install grok.?\$" "$TMP/ttyleader.log"
 check "turned on Grok's leader mode as answered" as_maya 'grep -q "use_leader = true" ~/.grok/config.toml'
+
+echo "== with a terminal, unchecking qwen and grok, connected before (#35669): asked whether to disconnect each; n keeps both"
+check "terminal run exits 0" run_log keepconn 'printf " j \nn\nn\n" | PATH=$HOME/bin:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
+check "asked whether to disconnect qwen" has keepconn "Disconnect qwen from the Hub (removes its adapter: ~/.local/bin/agent-hub uninstall qwen)? [y/N]"
+check "and grok" has keepconn "Disconnect grok from the Hub (removes its adapter: ~/.local/bin/agent-hub uninstall grok)? [y/N]"
+check "after n, disconnected and updated neither" sh -c "! grep -qE 'Disconnecting |Updating qwen|Updating grok' '$TMP/keepconn.log'"
+check "both still on its list, qwen still naming the Hub" as_maya '[ "$(cat ~/.local/state/agent-hub/tools)" = "$(printf "qwen\ngrok")" ] && grep -q "http://127.0.0.1:7800" ~/.qwen/settings.json'
+check "and it said how to update them later" has keepconn "To update qwen later: ~/.local/bin/agent-hub install qwen"
+echo "== the same, answering y for qwen (and n for grok): qwen's adapter is removed and off the list"
+check "terminal run exits 0" run_log dropconn 'printf " j \ny\nn\n" | PATH=$HOME/bin:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
+check "disconnected qwen" has dropconn "Disconnecting qwen: agent-hub uninstall qwen"
+check "qwen's settings name no Hub, and only grok is on the list" as_maya '! grep -q "7800" ~/.qwen/settings.json 2>/dev/null && [ "$(cat ~/.local/state/agent-hub/tools)" = grok ]'
+check "the uninstall steps no longer name qwen, and it says how to connect it again" sh -c "! grep -qE '^ +~/.local/bin/agent-hub uninstall qwen' '$TMP/dropconn.log' && grep -q 'To connect qwen later: ~/.local/bin/agent-hub install qwen --url http://127.0.0.1:7800' '$TMP/dropconn.log'"
+check "grok kept" as_maya 'grep -q "agent-hub" ~/.grok/config.toml'
 
 echo "== a tool that fails to connect: --tools claude, with a claude that fails"
 as_maya 'mkdir -p ~/bin2 && printf "#!/bin/sh\necho claude broke >&2\nexit 1\n" > ~/bin2/claude && chmod +x ~/bin2/claude'
@@ -1827,13 +1860,23 @@ rc=0; run_log repoint 'PATH=$HOME/bin:$PATH sh -s -- --name maya </srv/install.s
 check "exits 0" [ "$rc" -eq 0 ]
 check "it updated qwen's adapter" has repoint "Updating qwen's adapter (connected before; it keeps its Hub URL): agent-hub install qwen"
 check "which still names http://localhost:7800, not 127.0.0.1" as_maya 'grep -q "http://localhost:7800" ~/.qwen/settings.json && ! grep -q "http://127.0.0.1:7800" ~/.qwen/settings.json'
-echo "== at a terminal, answering n to updating qwen (and to connecting grok): the update command keeps qwen's own URL"
+echo "== at a terminal, unchecking qwen (connected before) and grok (found) in the tools menu: the update command keeps qwen's own URL"
 HUB_DIR=/home/maya/hub100
-check "terminal run exits 0" run_log declined 'printf "n\nn\n" | PATH=$HOME/bin:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
+# Space on qwen (listed first), j down to grok, Space, Enter; n: qwen is not disconnected (#35669).
+check "terminal run exits 0" run_log declined 'printf " j \nn\n" | PATH=$HOME/bin:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
+check "asked whether to disconnect qwen" has declined "Disconnect qwen from the Hub (removes its adapter: ~/.local/bin/agent-hub uninstall qwen)? [y/N]"
 check "offers to update qwen later with its own URL" has declined "To update qwen later: ~/.local/bin/agent-hub install qwen --url http://localhost:7800"
 check "never offers to connect qwen to 127.0.0.1" lacks declined "To connect qwen later"
 check "but offers grok, never connected, this Hub" has declined "To connect grok later: ~/.local/bin/agent-hub install grok --url http://127.0.0.1:7800"
 check "qwen's adapter is untouched" as_maya 'grep -q "http://localhost:7800" ~/.qwen/settings.json'
+echo "== at a terminal, qwen (connected to http://localhost:7800) off this run's PATH, grok found: the menu shows qwen as connected, and keeping it checked leaves its URL (Codex #35719)"
+as_maya 'mkdir -p ~/bin4 && ln -sf ~/bin/grok ~/bin4/grok'
+# j down to grok (found, never connected) and uncheck it, Enter.
+check "terminal run exits 0" run_log offpath 'printf "j \n" | PATH=$HOME/bin4:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
+check "qwen listed as connected before, not found now, and checked" grep -qE '\[x\] Qwen Code +connected before, not found now' "$TMP/offpath.log"
+check "neither connected nor updated it" sh -c "! grep -qE 'Connecting qwen|Updating qwen|Disconnect qwen' '$TMP/offpath.log'"
+check "its adapter still names http://localhost:7800" as_maya 'grep -q "http://localhost:7800" ~/.qwen/settings.json && ! grep -q "http://127.0.0.1:7800" ~/.qwen/settings.json'
+check "and the update line keeps that URL" has offpath "Update it later: ~/.local/bin/agent-hub install qwen --url http://localhost:7800"
 echo "== --tools none, then --tools grok: qwen, saved and still installed, gets the update line with its own URL"
 for sel in none grok; do
   rc=0; run_log "seltools-$sel" "PATH=\$HOME/bin:\$PATH sh -s -- --name maya --tools $sel </srv/install.sh" || rc=$?

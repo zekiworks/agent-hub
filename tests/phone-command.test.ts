@@ -278,7 +278,7 @@ main() {
   NAME=maya MODE="$TEST_MODE" NOHUP_LOG="$XDG_STATE_HOME/agent-hub/hub.log" CMD_NAME=agent-hub AB='~/.local/bin/agent-hub'
   STATE_DIR="$XDG_STATE_HOME/agent-hub" INSTALL_LOCK="$XDG_STATE_HOME/agent-hub/install.lock"
   ln -s "$$" "$INSTALL_LOCK"
-  HUB_URL="http://localhost:$PORT" HUB_PUBLIC='' cmd_shadow='' done_tools='' failed_tools=''
+  HUB_URL="http://localhost:$PORT" HUB_PUBLIC='' cmd_shadow='' done_tools='' failed_tools='' failed_off=''
 ${source.slice(end)}`);
   mkdirSync(path.join(root, "state/agent-hub"), { recursive: true });
   for (const tool of ["curl", "sed", "grep", "head", "rm", "ln", "readlink"]) {

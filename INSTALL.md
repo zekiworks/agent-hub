@@ -27,8 +27,9 @@ It asks your name on the Hub (short and lowercase, e.g. `maya`), then:
    `~/.profile` (made if missing), to `~/.bash_profile`, `~/.bash_login`, `~/.bashrc` and `~/.zshrc` where they exist,
    and to `~/.zprofile` (on macOS or where zsh is installed), so new shells find it. In the shell you are in, or
    when another `agent-hub` comes first on your PATH, use `~/.local/bin/agent-hub`, as the commands it prints do;
-5. lists the coding tools it finds (OMP, Pi, Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity, Qwen Code,
-   Grok Build) and asks whether to connect them now (the default is no; it then prints the command for each);
+5. lists the coding tools it can connect in a menu (OMP, Pi, Claude Code, Codex, GitHub Copilot, OpenCode,
+   Antigravity, Qwen Code, Grok Build, Hermes), the ones it finds already checked: the arrow keys move, Space checks or
+   unchecks, Enter connects the checked ones (it prints the command for each one found but left unchecked);
 6. prints your sign-in link, after checking that the running Hub accepts it.
 
 Running it again is safe: it reuses what is there. If this machine's Hub was set up for someone else, it stops
@@ -36,7 +37,7 @@ without a link and says how to add you. The installer of a newer release upgrade
 long as the Hub's service is unchanged since install (otherwise it stops and you upgrade by hand,
 [docs/operations.md](docs/operations.md#upgrade)): before the code changes, it stops the Hub (if it runs) and backs up
 its data to `~/agent-bus-backup-…`; then it builds the new version, starts the Hub on it, and updates the adapters of
-the tools it connected before (at a terminal it asks first). It only moves forward:
+the tools it connected before (in the menu; unchecking one asks whether to disconnect it). It only moves forward:
 the installer of an older release, or of one on another line, refuses (the current one may already have changed the
 database); change to it by hand from a backup as in [docs/operations.md](docs/operations.md#restore). At the end it
 prints how to stop, start and uninstall the Hub and where its log is; uninstalling leaves the checkout and the Hub's
@@ -71,8 +72,8 @@ one it connected:
   mode, a DM can wake an idle session; if a quiet message is already waiting, the DM waits until Grok next calls
   `message-bus`. See [docs/harnesses/universal-mcp.md](docs/harnesses/universal-mcp.md).
 - **Qwen Code** wakes with version 0.28; the 1.0 previews read messages at the next turn.
-- **Hermes** gets Hub messages in one chat, its `session_key`: the script asks for it when you pick the tools at its
-  prompt (never with `--tools`); otherwise set it with `agent-hub install hermes --session-key KEY` (`agent-hub doctor` lists the chats Hermes knows), then restart
+- **Hermes** gets Hub messages in one chat, its `session_key`: the script asks for it when you pick Hermes in its
+  menu (never with `--tools`); otherwise set it with `agent-hub install hermes --session-key KEY` (`agent-hub doctor` lists the chats Hermes knows), then restart
   its gateway (`hermes gateway restart`). See [docs/harnesses/hermes.md](docs/harnesses/hermes.md).
 
 A tool that fails to connect does not stop the rest: the script still prints the sign-in link, then a `TOOL FAILED:`
