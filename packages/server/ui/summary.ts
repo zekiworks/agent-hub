@@ -168,6 +168,8 @@ function putCard(place: Place | undefined): Place | undefined {
 
 /** When the title row was last tapped without a drag: a second tap soon after puts the card back. */
 let lastTap = 0;
+/** While a drag moves the card, it alone places it. */
+let dragging = false;
 const DOUBLE_TAP_MS = 400;
 /** How far a press must move before it drags: less is a tap. */
 const DRAG_PX = 4;
@@ -198,9 +200,11 @@ function draggable(head: HTMLElement): void {
     head.setPointerCapture(event.pointerId);
     const move = (e: PointerEvent): void => {
       if (!at && Math.hypot(e.clientX - fromX, e.clientY - fromY) < DRAG_PX) return;
+      dragging = true;
       at = putCard({ x: start.left + e.clientX - fromX, y: start.top + e.clientY - fromY });
     };
     const end = (e: PointerEvent): void => {
+      dragging = false;
       head.removeEventListener("pointermove", move);
       head.removeEventListener("pointerup", end);
       head.removeEventListener("pointercancel", end);
@@ -222,10 +226,15 @@ function draggable(head: HTMLElement): void {
   });
 }
 
-// A smaller window keeps a floating card wholly on screen (where it was left is kept as it was).
-addEventListener("resize", () => {
-  if (!card.hidden && card.classList.contains("summary-floating")) putCard(savedPlace());
-});
+/**
+ * A floating card kept wholly on screen when the window or the card changes size (Codex #36849: a section unfolded
+ * near the bottom grew it past the screen). Where it was left stays as it was: a smaller card goes back there.
+ */
+function keepOnScreen(): void {
+  if (!dragging && !card.hidden && card.classList.contains("summary-floating")) putCard(savedPlace());
+}
+addEventListener("resize", keepOnScreen);
+new ResizeObserver(keepOnScreen).observe(card);
 
 function render(): void {
   const away = summary?.away;

@@ -197,6 +197,19 @@ browserTest("on a phone, back after a day away, the card fits the list and its l
     expect(moved.y).toBeGreaterThan(box!.y);
     expect(Math.abs(moved.y + moved.height - 844)).toBeLessThanOrEqual(1);
     expect(Math.abs(moved.x + moved.width - 390)).toBeLessThanOrEqual(1);
+    // A folded section unfolded down there grows the card: it moves up to stay on screen, its last link reachable
+    // (Codex #36849).
+    await card.getByText("1 task done").click();
+    const ship = card.getByRole("link", { name: /Ship the build/ });
+    await ship.waitFor();
+    await page.waitForFunction(() => {
+      const r = document.getElementById("summary-card")!.getBoundingClientRect();
+      return r.bottom <= innerHeight + 1;
+    });
+    const grown = (await card.boundingBox())!;
+    expect(grown.height).toBeGreaterThan(moved.height);
+    const link = (await ship.boundingBox())!;
+    expect(link.y + link.height).toBeLessThanOrEqual(844 + 1);
     const again = (await head.boundingBox())!;
     for (let tap = 0; tap < 2; tap++) {
       await touch("touchStart", again.x + 40, again.y + again.height / 2);
