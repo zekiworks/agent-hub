@@ -36,10 +36,11 @@ export interface PaneExtension {
   /** It became visible (true) or stopped being visible (false): e.g. Live streams only while seen. */
   shown?(visible: boolean): void;
   /**
-   * Its tab was closed: its ✕, its rail button pressed again, or the Workspace hidden while it showed (✕ at the top,
-   * Esc, Hide Workspace). Not a refresh, nor another tab shown. Bugs forgets the bug page it was on (Ümit #36865).
+   * One of its tabs was closed: its ✕, its rail button pressed again, or the Workspace hidden while it showed (✕ at the
+   * top, Esc, Hide Workspace). Not a refresh, nor another tab shown. Bugs forgets the bug pages it was on (Ümit #36857),
+   * not those of its other tabs still open (Codex #36897). The tab is drawn afresh if shown again.
    */
-  closed?(): void;
+  closed?(tab: ClosedTab): void;
   /**
    * What a tab of it is about, when that is not simply the conversation: Live is about one agent, the same in its DM,
    * a group with it, or a draft to it. Two tabs about the same subject are the same tab (Can #13093, #13103).
@@ -56,6 +57,16 @@ export interface PaneExtension {
   rail?: RailButton;
   /** Its button in every message's ⋯ where it applies (Can #32103, #32109), e.g. Bugs' "File a bug about this message". */
   messageAction?: MessageAction;
+}
+
+/**
+ * A tab closed (PaneExtension.closed): what it was about, whether it was pinned to that or followed the conversation,
+ * and what the extension's other tabs, still open, are about.
+ */
+export interface ClosedTab {
+  view: View;
+  pinned: boolean;
+  others: View[];
 }
 
 /**
@@ -402,7 +413,7 @@ export function toggleGlobal(id: string): void {
     if (!active) open = false;
     save();
     renderPane();
-    extensionOf(leaving)?.closed?.();
+    tellClosed(leaving);
   } else openPane(id);
 }
 
@@ -413,11 +424,20 @@ export function tabShown(id: string): boolean {
 
 /** Hides the Workspace; its pinned tabs stay for the next time. */
 export function closePane(): void {
-  const closing = open && active ? extensionOf(active) : undefined;
+  const closing = open ? active : undefined;
   open = false;
   save();
   renderPane();
-  closing?.closed?.();
+  if (closing) tellClosed(closing);
+}
+
+/** Tells `tab`'s extension its tab was closed (Ümit #36857): what it showed is forgotten, so drawn afresh if shown again. */
+function tellClosed(tab: Tab): void {
+  const extension = extensionOf(tab);
+  if (!extension?.closed) return;
+  drawnFor.delete(keyOf(tab));
+  const others = tabs.filter((t) => t !== tab && t.ext === tab.ext).map(viewOf);
+  extension.closed({ view: viewOf(tab), pinned: tab.pinned, others });
 }
 
 function closeTab(tab: Tab): void {
@@ -430,7 +450,7 @@ function closeTab(tab: Tab): void {
   if (!active) open = false;
   save();
   renderPane();
-  extensionOf(tab)?.closed?.();
+  tellClosed(tab);
 }
 
 /** What a tab shows, for telling two tabs of the same thing apart: its extension's subject, else its conversation. */

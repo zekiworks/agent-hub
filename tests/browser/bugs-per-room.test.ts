@@ -3,7 +3,8 @@
 // or the bug page last open there, after a room change and after a refresh; a bug opened from Everywhere or since
 // moved or deleted is not shown under another room; another room's late answers and rows never show; and on a phone
 // ← Bugs stays in reach on a long bug page (Ümit #35432, #35448). Bugs closed on a bug's page forgets it: opened again,
-// also after a refresh, it shows the list (Ümit #36865), and a page still loading then stays closed (Codex #36876).
+// also after a refresh, it shows the list (Ümit #36857), and a page still loading then stays closed (Codex #36876);
+// another Bugs tab still open keeps its page and its unsent comment (Codex #36897).
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -154,7 +155,7 @@ browserTest("on a phone, Bugs opened from the rail in another room shows that ro
     await showsList(page, "Phone second bug");
     await closeBugs();
 
-    // Bugs was closed on the first room's bug (its rail button again): forgotten, its list (Ümit #36865).
+    // Bugs was closed on the first room's bug (its rail button again): forgotten, its list (Ümit #36857).
     await openBugs(first);
     await showsList(page, "Phone first bug");
     // A bug's page left open comes back after a refresh (Can #34667).
@@ -749,7 +750,7 @@ browserTest("on a phone, a bug's page closed with ✕ is forgotten: Bugs opens a
     await openBugs();
     await showsList(page, "Closed card bug");
 
-    // The bug's page in the Workspace, closed with ✕: Bugs opens again on the list (Ümit #36865).
+    // The bug's page in the Workspace, closed with ✕: Bugs opens again on the list (Ümit #36857).
     await row(page, "Closed card bug").tap({ timeout: 10_000 });
     await bugPage(page, "Closed card bug").waitFor({ timeout: 10_000 });
     await closeBugs();
@@ -767,6 +768,14 @@ browserTest("on a phone, a bug's page closed with ✕ is forgotten: Bugs opens a
     await page.reload();
     await openBugs();
     await showsList(page, "Closed card bug");
+    // After all that, 🐞 on the bug's message still opens that bug's own page, not the list (antigravity-benchmark #36894).
+    // On a phone the Workspace covers the room, and the room's address alone does not hide it: ✕ first, as she would.
+    await closeBugs();
+    const again = page.locator(`.msg[data-seq="${seq}"]`);
+    await again.tap({ timeout: 10_000 });
+    await page.getByRole("button", { name: `More buttons for message #${seq}` }).tap();
+    await again.getByRole("button", { name: `Open bug #${seq}'s page` }).tap();
+    await page.getByRole("dialog", { name: "Bugs" }).getByRole("heading", { name: "Closed card bug" }).waitFor({ timeout: 10_000 });
     expect(errors).toEqual([]);
   } finally {
     await context.close();
@@ -792,6 +801,109 @@ browserTest("a bug's page closed while it still loads stays closed: its late ans
     expect(await bugPage(page, "Pending card bug").count()).toBe(0);
     await reload(page);
     await showsList(page, "Pending card bug");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+/**
+ * The Bugs of the room on the left on bug "<tag> kept A bug", its list searched for "kept", pinned; then room `b`'s
+ * Bugs beside it, on bug "<tag> B bug" with a comment being written (Codex #36897).
+ */
+async function twoBugsTabs(page: Page, b: string, tag: string): Promise<void> {
+  await railBugs(page).click({ timeout: 10_000 });
+  await search(page).filter({ visible: true }).fill("kept");
+  await row(page, `${tag} other A bug`).waitFor({ state: "hidden", timeout: 10_000 });
+  await row(page, `${tag} kept A bug`).click({ timeout: 10_000 });
+  await bugPage(page, `${tag} kept A bug`).waitFor({ timeout: 10_000 });
+  await page.locator("#pane-tabs .tab.active .tab-pin").click();
+  await go(page, b);
+  // Another tab shown first, so Bugs opens a tab for this room beside the pinned one rather than closing it.
+  await page.locator('#ws-rail [data-ext="search"]').click();
+  await railBugs(page).click();
+  await row(page, `${tag} B bug`).click({ timeout: 10_000 });
+  await bugPage(page, `${tag} B bug`).waitFor({ timeout: 10_000 });
+  await comment(page).filter({ visible: true }).fill("Not sent yet");
+}
+
+for (const order of ["closing the pinned tab while another Bugs tab shows", "closing the pinned tab shown, which reveals another Bugs tab"]) {
+  browserTest(`${order} keeps the other tab's bug page and its unsent comment, and only the closed room's page is forgotten (Codex #36897)`, async () => {
+    const tag = order.includes("reveals") ? "Reveal" : "Beside";
+    const a = await room(`${tag.toLowerCase()}-a`);
+    const b = await room(`${tag.toLowerCase()}-b`);
+    await fileBug(a, `${tag} kept A bug`);
+    await fileBug(a, `${tag} other A bug`);
+    await fileBug(b, `${tag} B bug`);
+    const { page, context, errors } = await openSite(hub, { human: "umit", hash: `#/c/${a}`, width: 1400 });
+    try {
+      await twoBugsTabs(page, b, tag);
+      if (tag === "Reveal") {
+        await page.locator("#pane-tabs .tab.pinned .tab-open").click();
+        await bugPage(page, `${tag} kept A bug`).waitFor({ timeout: 10_000 });
+        await page.locator("#pane-tabs .tab.active .tab-close").click();
+      } else await page.locator("#pane-tabs .tab.pinned .tab-close").click();
+      // B's page, with what was being written on it.
+      await bugPage(page, `${tag} B bug`).waitFor({ timeout: 10_000 });
+      await page.waitForTimeout(300);
+      expect(await bugPage(page, `${tag} B bug`).isVisible()).toBe(true);
+      expect(await comment(page).filter({ visible: true }).inputValue()).toBe("Not sent yet");
+      // A's Bugs, its page forgotten: its list, still searched.
+      await go(page, a);
+      await showsList(page, `${tag} kept A bug`);
+      expect(await row(page, `${tag} other A bug`).filter({ visible: true }).count()).toBe(0);
+      expect(await search(page).filter({ visible: true }).inputValue()).toBe("kept");
+      // And B's page still there coming back.
+      await go(page, b);
+      await bugPage(page, `${tag} B bug`).waitFor({ timeout: 10_000 });
+      expect(await comment(page).filter({ visible: true }).inputValue()).toBe("Not sent yet");
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
+}
+
+browserTest("Bugs closed after following the conversation from a room left on a bug's page forgets that page too, while a pinned Bugs tab keeps its own and its unsent comment", async () => {
+  const pinnedRoom = await room("follow-pinned");
+  const x = await room("follow-x");
+  const y = await room("follow-y");
+  await fileBug(pinnedRoom, "Follow pinned bug");
+  await fileBug(x, "Follow X bug");
+  await fileBug(y, "Follow Y bug");
+  const { page, context, errors } = await openSite(hub, { human: "umit", hash: `#/c/${pinnedRoom}`, width: 1400 });
+  // Another tab shown first, so Bugs opens the tab following the conversation beside the pinned one, not closing it.
+  const openBugs = async () => {
+    await page.locator('#ws-rail [data-ext="search"]').click();
+    await railBugs(page).click();
+  };
+  try {
+    await railBugs(page).click({ timeout: 10_000 });
+    await row(page, "Follow pinned bug").click({ timeout: 10_000 });
+    await bugPage(page, "Follow pinned bug").waitFor({ timeout: 10_000 });
+    await page.locator("#pane-tabs .tab.active .tab-pin").click();
+    await comment(page).filter({ visible: true }).fill("Pinned draft");
+
+    // Bugs follows from X, left on its bug's page, to Y, and is closed there: Bugs closed (Ümit #36857).
+    await go(page, x);
+    await openBugs();
+    await row(page, "Follow X bug").click({ timeout: 10_000 });
+    await bugPage(page, "Follow X bug").waitFor({ timeout: 10_000 });
+    await go(page, y);
+    await showsList(page, "Follow Y bug");
+    await page.locator("#pane-tabs .tab.active .tab-close").click();
+
+    // The pinned tab still has its bug's page and what was being written on it.
+    await page.locator("#pane-tabs .tab.pinned .tab-open").click();
+    await bugPage(page, "Follow pinned bug").waitFor({ timeout: 10_000 });
+    expect(await comment(page).filter({ visible: true }).inputValue()).toBe("Pinned draft");
+
+    // Back in X, Bugs gives X's list, after a refresh too.
+    await go(page, x);
+    await openBugs();
+    await showsList(page, "Follow X bug");
+    await reload(page);
+    await showsList(page, "Follow X bug");
     expect(errors).toEqual([]);
   } finally {
     await context.close();

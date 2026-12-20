@@ -41,8 +41,10 @@ named by what and whose: "Live · @webapp", "Checklist · #launch", "Your inbox"
   503) keeps it: it says so with Try again, and the next refresh tries again. Kept so: Bugs' list or bug page and its
   filters, per project or room (the last 12; not the New bug window), Search's words and where it searches (searched
   again), the Inbox's list and Show completed tasks, Files' view, kind and chosen file (for the last 10
-  conversations), and the file open in File. An extension's `closed()` runs when its tab is closed (its ✕, its rail
-  button again, or the Workspace hidden while it shows): Bugs then forgets the bug's page it was on (Ümit #36865).
+  conversations), and the file open in File. An extension's `closed(tab)` runs when one of its tabs is closed (its ✕,
+  its rail button again, or the Workspace hidden while it shows), told what it was about, whether pinned, and what its
+  other open tabs are about: Bugs then forgets the bug pages it was on, not those of its open tabs (Ümit #36857, Codex
+  #36897).
 
 The tab opened last and not pinned is the passing one (in italics), one for entities and one for global items: the
 next thing opened replaces it. An entity's passing tab follows the conversation on the left (Checklist · #launch

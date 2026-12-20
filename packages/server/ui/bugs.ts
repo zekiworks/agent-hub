@@ -12,7 +12,7 @@ import { h } from "./html";
 import { setIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { dictated } from "./dictate";
-import { closePaneDialog, onWorkspaceChange, openPaneDialog, paneDialogShows, paneView, refreshPane, registerExtension, savedState, saveState, tabShown, whenStateRestored, type PanePlace } from "./pane";
+import { closePaneDialog, onWorkspaceChange, openPaneDialog, paneDialogShows, paneView, refreshPane, registerExtension, savedState, saveState, tabShown, whenStateRestored, type ClosedTab, type PanePlace } from "./pane";
 import { placeConfirmed } from "./misplaced";
 import { TOUCH, uploadFile } from "./send";
 import { conversationTitle, hasProjectColor, projectColor, state, type View } from "./state";
@@ -228,19 +228,26 @@ function remember(): void {
 }
 
 /**
- * The Workspace's Bugs closed (Ümit #36865: bug #36854's page, closed with ✕, was still there when she opened Bugs
- * again): every room's bug page is forgotten, so Bugs opens next on the room's list, after a refresh too; the filters
- * stay. A page still loading then is no longer shown, so its late answer is dropped (loadPage; Codex #36876). A bug's
- * page left open, not closed, still comes back after a refresh (Can #34667).
+ * A Workspace Bugs tab closed (Ümit #36857: bug #36854's page, closed with ✕, was still there when she opened Bugs
+ * again): the bug pages it was on are forgotten, so Bugs opens there next on the room's list, after a refresh too; the
+ * filters stay. The passing tab, following the conversation, closed is Bugs closed: every room's page goes. A pinned
+ * one was on its own room's only. Either way the rooms of the other Bugs tabs still open keep theirs, with the comment
+ * being written (Codex #36897). A page still loading then is no longer shown, so its late answer is dropped (loadPage;
+ * Codex #36876). A bug's page left open, not closed, still comes back after a refresh (Can #34667).
  */
-function forgetPages(): void {
-  restoring = undefined;
-  if (screens.pane.kind === "bug") screens.pane = { kind: "list" };
-  for (const [room, kept] of rooms) if (kept.screen.kind === "bug") rooms.set(room, { ...kept, screen: { kind: "list" } });
-  if (here === undefined) saveState("bugs", { rooms: [...rooms] });
-  else remember();
+function forgetPages({ view, pinned, others }: ClosedTab): void {
+  const roomOf = (v: View) => projectOf(v)?.id ?? EVERYWHERE;
+  const open = new Set(others.map(roomOf));
+  const forget = (room: string) => !open.has(room) && (!pinned || room === roomOf(view));
+  for (const [room, kept] of rooms) if (kept.screen.kind === "bug" && forget(room)) rooms.set(room, { ...kept, screen: { kind: "list" } });
+  if (here !== undefined && forget(here)) {
+    restoring = undefined;
+    if (screens.pane.kind === "bug") screens.pane = { kind: "list" };
+    remember();
+    // Still shown, by the passing Bugs tab a closed pinned one stood for (pane.ts, Can #13093): its list now.
+    if (tabShown("bugs")) refreshPane("bugs");
+  } else saveState("bugs", { rooms: [...rooms] });
   shownBugs();
-  refreshPane("bugs");
 }
 
 /**
