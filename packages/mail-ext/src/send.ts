@@ -7,13 +7,14 @@
 // Message-ID, result), with the Message-ID → address, person and agent it went to (Codex #36783), so an answer by mail
 // comes back to that agent even when the send's result is unknown. The same send id again is answered from there and
 // sends nothing (Codex #36775). A mail whose acceptance is uncertain (the connection broke after it was handed over) is
-// "unknown", never sent again. Over a whole-Hub cap an hour, nothing is sent.
+// "unknown", never sent again. Gmail may take a mail for some of its people and refuse others' addresses: the Hub is
+// told each person's outcome (Codex #36792). Over a whole-Hub cap an hour, nothing is sent.
 import type { Database } from "bun:sqlite";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { EMAIL_MAX_BYTES, EMAIL_MAX_FILES, EMAIL_MAX_SUBJECT, MAX_TEXT_LENGTH, type BoxMailBody, type BoxMailNotesBody, type BoxMailResponse } from "../../protocol/src/types";
-import { readSenders, SEND_SCHEMA } from "./bridge";
-import type { Mailer } from "./mailbox";
+import { EMAIL_MAX_BYTES, EMAIL_MAX_FILES, EMAIL_MAX_SUBJECT, MAX_TEXT_LENGTH, type BoxMailBody, type BoxMailNotesBody, type BoxMailResponse, type EmailOutcome } from "../../protocol/src/types";
+import { readSenders, sendTables } from "./bridge";
+import type { Mailer, SentTo } from "./mailbox";
 import { renderMail } from "./render";
 
 /** The Hub signs each body when it sends it: one older than this is not taken. */
@@ -37,18 +38,20 @@ export interface SenderOptions {
 
 interface SendRow {
   state: "sending" | "sent" | "unknown" | "failed" | "refused";
+  recipients: string;
   message_id: string | null;
   error: string | null;
+  outcomes: string | null;
 }
 
 /**
- * Whether a send that threw may still have gone: the server gave no answer (no `responseCode`) and the mail had been
- * handed over (nodemailer's `command` "DATA") or it is not known how far it got (no `command`).
+ * Whether a send that threw may still have gone (Codex #36792): the server gave no answer (no `responseCode`: an
+ * answer is a refusal), and the mailer says the message had been handed over, or does not say how far it got.
  */
 export function uncertain(error: unknown): boolean {
-  const e = (error ?? {}) as { responseCode?: unknown; command?: unknown };
+  const e = (error ?? {}) as { responseCode?: unknown; handedOver?: unknown };
   if (typeof e.responseCode === "number") return false;
-  return e.command === undefined || e.command === "DATA";
+  return e.handedOver !== false;
 }
 
 export class MailSender {
@@ -60,7 +63,7 @@ export class MailSender {
   constructor(options: SenderOptions) {
     this.o = options;
     this.log = options.log ?? ((line) => console.log(`${new Date().toISOString()} ${line}`));
-    options.db.exec(SEND_SCHEMA);
+    sendTables(options.db);
   }
 
   /** `POST /send` and `POST /notes` from the Hub; undefined for any other request. */
@@ -105,13 +108,15 @@ export class MailSender {
     }
     if (typeof body.at !== "number" || Math.abs(Date.now() - body.at) > MAX_AGE_MS) return refusal(400, "the Hub's request is too old");
     // The same send again: what came of it, and nothing sent now (Codex #36775).
-    const earlier = db.query<SendRow, [string]>("SELECT state, message_id, error FROM sends WHERE id = ?1").get(body.id);
+    const earlier = db.query<SendRow, [string]>("SELECT state, recipients, message_id, error, outcomes FROM sends WHERE id = ?1").get(body.id);
     if (earlier) {
       if (earlier.state === "sending" && this.inFlight.has(body.id)) return refusal(409, "that mail is being sent");
       if (earlier.state === "sending") db.query("UPDATE sends SET state = 'unknown' WHERE id = ?1").run(body.id);
-      if (earlier.state === "sent") return Response.json({ state: "sent", messageId: earlier.message_id! } satisfies BoxMailResponse);
-      if (earlier.state === "sending" || earlier.state === "unknown") return Response.json({ state: "unknown", messageId: earlier.message_id! } satisfies BoxMailResponse);
-      return refusal(earlier.state === "refused" ? 400 : 502, earlier.error ?? "not sent");
+      if (earlier.state === "refused" || earlier.state === "failed") return refusal(earlier.state === "refused" ? 400 : 502, earlier.error ?? "not sent");
+      const people: Record<string, EmailOutcome> = earlier.outcomes
+        ? JSON.parse(earlier.outcomes)
+        : Object.fromEntries((JSON.parse(earlier.recipients) as string[]).map((person) => [person, "unknown"]));
+      return Response.json({ state: earlier.state === "sent" ? "sent" : "unknown", messageId: earlier.message_id!, people } satisfies BoxMailResponse);
     }
     const subject = String(body.subject ?? "").replace(/\s+/g, " ").trim().slice(0, EMAIL_MAX_SUBJECT);
     const files = body.files.map((f) => ({ name: String(f.name), mimeType: String(f.mimeType), content: Buffer.from(String(f.content), "base64") }));
@@ -126,6 +131,9 @@ export class MailSender {
     if (!subject || typeof body.text !== "string" || !body.text.trim() || body.text.length > MAX_TEXT_LENGTH) return refuse(400, "a mail needs a subject and a text");
     const bytes = files.reduce((sum, f) => sum + f.content.length, 0);
     if (files.length > EMAIL_MAX_FILES || bytes > EMAIL_MAX_BYTES) return refuse(400, `a mail carries at most ${EMAIL_MAX_FILES} files and ${EMAIL_MAX_BYTES / 1024 / 1024} MB`);
+    // An image is named by its file's name in the text (render.ts): two files of one name would be one picture.
+    const twice = files.find((f, i) => files.findIndex((g) => g.name === f.name) !== i);
+    if (twice) return refuse(400, `two files are named ${twice.name}`);
     // Each person's first address on the senders list: the only addresses mail ever goes to.
     const addressOf = new Map<string, string>();
     for (const [address, person] of readSenders(this.o.sendersFile)) if (!addressOf.has(person)) addressOf.set(person, address);
@@ -152,8 +160,9 @@ export class MailSender {
     })();
     if (over) return refuse(429, `the Hub's mail service sends at most ${this.o.perHour} mails an hour, and has; try again later`);
     this.inFlight.add(body.id);
+    let sentTo: SentTo;
     try {
-      await this.o.mailer.send({
+      sentTo = await this.o.mailer.send({
         to: addresses.join(", "),
         subject,
         text: mail.text,
@@ -168,16 +177,27 @@ export class MailSender {
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
       const state = uncertain(error) ? "unknown" : "failed";
-      db.query("UPDATE sends SET state = ?2, error = ?3 WHERE id = ?1").run(body.id, state, why);
+      const people = Object.fromEntries(body.to.map((person) => [person, "unknown" as const]));
+      db.query("UPDATE sends SET state = ?2, error = ?3, outcomes = ?4 WHERE id = ?1").run(body.id, state, why, state === "unknown" ? JSON.stringify(people) : null);
       this.log(`send ${body.id} by @${body.agent} ${messageId}: ${state}: ${why}`);
-      if (state === "unknown") return Response.json({ state: "unknown", messageId } satisfies BoxMailResponse);
+      if (state === "unknown") return Response.json({ state: "unknown", messageId, people } satisfies BoxMailResponse);
       return refusal(502, `Gmail did not take it: ${why}`);
     } finally {
       this.inFlight.delete(body.id);
     }
-    db.query("UPDATE sends SET state = 'sent' WHERE id = ?1").run(body.id);
-    this.log(`send ${body.id} by @${body.agent} to ${body.to.map((p) => `@${p}`).join(", ")}: sent ${messageId}`);
-    return Response.json({ state: "sent", messageId } satisfies BoxMailResponse);
+    // Each person by their address: taken, refused, or (neither said) not known.
+    const people: Record<string, EmailOutcome> = Object.fromEntries(
+      body.to.map((person, i) => [person, sentTo.rejected.includes(addresses[i]!) ? "refused" : sentTo.accepted.includes(addresses[i]!) ? "sent" : "unknown"])
+    );
+    db.transaction(() => {
+      db.query("UPDATE sends SET state = 'sent', outcomes = ?2 WHERE id = ?1").run(body.id, JSON.stringify(people));
+      // Nothing went to a refused address: no answer from it is one to this mail.
+      body.to.forEach((person, i) => {
+        if (people[person] === "refused") db.query("DELETE FROM sent_mails WHERE message_id = ?1 AND address = ?2").run(messageId, addresses[i]!);
+      });
+    })();
+    this.log(`send ${body.id} by @${body.agent} ${messageId}: ${body.to.map((p) => `@${p} ${people[p]}`).join(", ")}`);
+    return Response.json({ state: "sent", messageId, people } satisfies BoxMailResponse);
   }
 }
 

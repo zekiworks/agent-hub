@@ -14,7 +14,7 @@ import type { Conversation, Message, MessagesResponse, StateResponse } from "@ag
 import type { BusServerHandle } from "@agent-bus/server";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
 import { MailBridge } from "../packages/mail-ext/src/bridge";
-import { POSTED_LABEL, type Mailbox, type MailboxSession, type Mailer, type OutgoingMail } from "../packages/mail-ext/src/mailbox";
+import { POSTED_LABEL, type Mailbox, type MailboxSession, type Mailer, type OutgoingMail, type SentTo } from "../packages/mail-ext/src/mailbox";
 import { getJson, startBus, TEST_TOKEN } from "./helpers";
 
 const cleanups: Array<() => unknown> = [];
@@ -75,9 +75,10 @@ class FakeMailer implements Mailer {
   readonly sent: OutgoingMail[] = [];
   /** Gmail takes the mail, then the connection breaks before the bridge hears so. */
   breaksAfterSending = false;
-  async send(mail: OutgoingMail): Promise<void> {
+  async send(mail: OutgoingMail): Promise<SentTo> {
     this.sent.push(mail);
     if (this.breaksAfterSending) throw new Error("Connection closed unexpectedly");
+    return { accepted: [mail.to], rejected: [] };
   }
 }
 

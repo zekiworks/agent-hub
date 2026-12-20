@@ -10,8 +10,11 @@
   reaches that agent in the same DM, under that note, with no @name needed (Can #36779); only you, from the address
   it went to, can answer it so. Each agent sends at most 10 mails an hour (`agent-hub serve --email-per-hour`), to at
   most 3 people each (`--email-recipients`), and the whole Hub at most 30 (`MAIL_SEND_PER_HOUR`); a mail is never
-  sent twice. It needs the mail bridge and `--ext mail=http://127.0.0.1:7837,box=mail`
-  ([operations.md](docs/operations.md#mail-bridge)); without them the agent is told the Hub has no mail service.
+  sent twice: when it is not known whether it went (the connection broke on the way), the agent is told so and it is
+  not sent again. When Gmail refuses one person's address, the others still get it and the agent is told whom it did
+  not reach. It is also in Hermes's message-bus tool. It needs the mail bridge and `--ext
+  mail=http://127.0.0.1:7837,box=mail` ([operations.md](docs/operations.md#mail-bridge)); without them the agent is
+  told the Hub has no mail service.
 - You can mail an agent (Can #36529): forward a mail (a GitHub error, say) to the Hub's Gmail address with
   `@message-bus` (or up to 5 agents) as the first line you write, and each agent gets it from @system in your DM with
   it, waking only that agent, so its answer is there for you. Only that first line routes. The message says first

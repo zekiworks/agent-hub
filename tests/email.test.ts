@@ -4,10 +4,12 @@
 // agent as a reply to @system's note of the mail (Can #36779, Codex #36783, antigravity #36784).
 //
 // A real Hub in this process with `--ext mail=…,box=mail`, the bridge's real sender and mail bridge on its own
-// mail.sqlite, and a fake Gmail (mailbox and SMTP) in place of packages/mail-ext/src/mailbox.ts's adapters.
+// mail.sqlite, and a fake Gmail (mailbox and SMTP) in place of packages/mail-ext/src/mailbox.ts's adapters; or, where
+// what nodemailer does matters (Codex #36792), the bridge's real SMTP mailer against an SMTP server on this machine.
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import net, { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Conversation, Message, MessagesResponse, StateResponse } from "@agent-bus/protocol";
@@ -15,7 +17,7 @@ import type { BusServerHandle } from "@agent-bus/server";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
 import { BusTool } from "../packages/client/src/tool";
 import { MailBridge } from "../packages/mail-ext/src/bridge";
-import type { Mailbox, MailboxSession, Mailer, OutgoingMail } from "../packages/mail-ext/src/mailbox";
+import { smtpMailer, type Mailbox, type MailboxSession, type Mailer, type OutgoingMail, type SentTo } from "../packages/mail-ext/src/mailbox";
 import { MailSender } from "../packages/mail-ext/src/send";
 import { getJson, postJson, startBus, TEST_TOKEN } from "./helpers";
 
@@ -37,10 +39,90 @@ async function until(what: string, check: () => boolean | Promise<boolean>): Pro
 class FakeMailer implements Mailer {
   readonly sent: OutgoingMail[] = [];
   fail: Error | undefined;
-  async send(mail: OutgoingMail): Promise<void> {
+  async send(mail: OutgoingMail): Promise<SentTo> {
     this.sent.push(mail);
     if (this.fail) throw this.fail;
+    return { accepted: mail.to.split(", "), rejected: [] };
   }
+}
+
+/**
+ * An SMTP server on this machine that answers as Gmail's would, refusing `refuse`'s addresses at RCPT; `drop` breaks
+ * the connection at RCPT, or once the whole message is in, before its answer. `messages`: the messages it got whole.
+ */
+async function fakeSmtp(o: { refuse?: string[]; drop?: "at-rcpt" | "after-message" } = {}): Promise<{ port: number; messages: number }> {
+  const seen = { port: 0, messages: 0 };
+  const server = net.createServer((socket) => {
+    let data = false;
+    let buffer = "";
+    socket.on("error", () => {});
+    socket.write("220 smtp.test ESMTP\r\n");
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString("latin1");
+      for (;;) {
+        if (data) {
+          const end = buffer.indexOf("\r\n.\r\n");
+          if (end < 0) return;
+          buffer = buffer.slice(end + 5);
+          data = false;
+          seen.messages++;
+          if (o.drop === "after-message") return void socket.destroy();
+          socket.write("250 2.0.0 OK queued\r\n");
+          continue;
+        }
+        const end = buffer.indexOf("\r\n");
+        if (end < 0) return;
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const verb = line.slice(0, 4).toUpperCase();
+        if (verb === "EHLO") socket.write("250-smtp.test\r\n250 8BITMIME\r\n");
+        else if (verb === "RCPT") {
+          if (o.drop === "at-rcpt") return void socket.destroy();
+          const address = /<([^>]*)>/.exec(line)?.[1]?.toLowerCase() ?? "";
+          socket.write(o.refuse?.includes(address) ? "550 5.1.1 The email account that you tried to reach does not exist\r\n" : "250 2.1.5 OK\r\n");
+        } else if (verb === "DATA") {
+          data = true;
+          socket.write("354 Go ahead\r\n");
+        } else if (verb === "QUIT") return void socket.end("221 2.0.0 closing connection\r\n");
+        else socket.write("250 OK\r\n");
+      }
+    });
+  });
+  const listening = Promise.withResolvers<void>();
+  server.listen(0, "127.0.0.1", listening.resolve);
+  await listening.promise;
+  cleanups.push(() => server.close());
+  seen.port = (server.address() as AddressInfo).port;
+  return seen;
+}
+
+/**
+ * The bridge's sender behind a connection that breaks: each request is handled (the mail sent and kept), then the
+ * connection is reset before the answer, as when the bridge or the network fails right after the send.
+ */
+async function resettingBox(sender: MailSender): Promise<number> {
+  const server = net.createServer((socket) => {
+    let buffer = Buffer.alloc(0);
+    socket.on("error", () => {});
+    socket.on("data", async (chunk) => {
+      buffer = Buffer.concat([buffer, Buffer.from(chunk)]);
+      const head = buffer.indexOf("\r\n\r\n");
+      if (head < 0) return;
+      const lines = buffer.subarray(0, head).toString().split("\r\n");
+      const headers = new Headers(lines.slice(1).map((l) => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()] as [string, string]));
+      const length = Number(headers.get("content-length") ?? 0);
+      if (buffer.length < head + 4 + length) return;
+      const body = buffer.subarray(head + 4, head + 4 + length);
+      buffer = Buffer.alloc(0);
+      await sender.handle(new Request(`http://127.0.0.1${lines[0]!.split(" ")[1]}`, { method: "POST", headers, body }));
+      socket.resetAndDestroy();
+    });
+  });
+  const listening = Promise.withResolvers<void>();
+  server.listen(0, "127.0.0.1", listening.resolve);
+  await listening.promise;
+  cleanups.push(() => server.close());
+  return (server.address() as AddressInfo).port;
 }
 
 /** Gmail's inbox: the mails people send the Hub's address. */
@@ -120,10 +202,13 @@ interface World {
 }
 
 /**
- * A Hub with Can, Carol and Umit and agents @alpha and @beta, its mail box the bridge's sender on a fake Gmail. The
- * senders list gives Can two addresses and Carol one; Umit has none.
+ * A Hub with Can, Carol and Umit and agents @alpha and @beta, its mail box the bridge's sender on a fake Gmail (or,
+ * with `smtp`, the real SMTP mailer against that server's port; with `resetting`, behind a connection that breaks).
+ * The senders list gives Can two addresses and Carol one; Umit has none.
  */
-async function world(limits: { perHour?: number; recipients?: number; hubPerHour?: number } = {}): Promise<World> {
+async function world(
+  limits: { perHour?: number; recipients?: number; hubPerHour?: number; smtp?: number; resetting?: boolean } = {}
+): Promise<World> {
   const dataDir = mkdtempSync(path.join(tmpdir(), "email-"));
   cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }));
   mkdirSync(path.join(dataDir, "mail"));
@@ -134,7 +219,7 @@ async function world(limits: { perHour?: number; recipients?: number; hubPerHour
   const mailer = new FakeMailer();
   const sender = new MailSender({
     db,
-    mailer,
+    mailer: limits.smtp ? smtpMailer({ host: "127.0.0.1", port: limits.smtp, secure: false, ignoreTLS: true }, "hildeagenthub@gmail.com") : mailer,
     address: "hildeagenthub@gmail.com",
     hubName: "Hilde Agent Hub",
     sendersFile,
@@ -143,14 +228,19 @@ async function world(limits: { perHour?: number; recipients?: number; hubPerHour
     perHour: limits.hubPerHour ?? 30,
     log: () => {},
   });
-  const box = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async (req) => (await sender.handle(req)) ?? new Response("Not found", { status: 404 }) });
-  cleanups.push(() => box.stop(true));
+  let port: number;
+  if (limits.resetting) port = await resettingBox(sender);
+  else {
+    const box = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async (req) => (await sender.handle(req)) ?? new Response("Not found", { status: 404 }) });
+    cleanups.push(() => box.stop(true));
+    port = box.port!;
+  }
   const bus = startBus({
     host: "127.0.0.1",
     port: 0,
     dataDir,
     humans: ["can", "carol", "umit"],
-    boxes: { mail: { url: `http://127.0.0.1:${box.port}`, role: "mail" } },
+    boxes: { mail: { url: `http://127.0.0.1:${port}`, role: "mail" } },
     email: { ...(limits.perHour ? { perHour: limits.perHour } : {}), ...(limits.recipients ? { recipients: limits.recipients } : {}) },
   });
   cleanups.push(() => bus.stop());
@@ -176,7 +266,7 @@ async function world(limits: { perHour?: number; recipients?: number; hubPerHour
   mkdirSync(folder);
   writeFileSync(path.join(folder, "chart.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]));
   writeFileSync(path.join(folder, "report.pdf"), "%PDF-1.4 numbers");
-  return { bus, dataDir, boxUrl: `http://127.0.0.1:${box.port}`, folder, mailer, mailbox, bridge, db, alpha, beta };
+  return { bus, dataDir, boxUrl: `http://127.0.0.1:${port}`, folder, mailer, mailbox, bridge, db, alpha, beta };
 }
 
 /** The messages of `person`'s DM with `agent`, oldest first. */
@@ -306,17 +396,79 @@ test("The same idempotency_key again sends nothing and answers as the first call
   expect(on.mailer.sent).toHaveLength(2);
 });
 
-test("A mail whose connection broke after Gmail took it is 'unknown': the agent is told, and it is never sent again", async () => {
+test("An idempotency_key used for one mail is refused for another, and nothing is sent (Codex #36792)", async () => {
   const on = await world();
-  on.mailer.fail = Object.assign(new Error("Connection closed unexpectedly"), { code: "ECONNECTION", command: "DATA" });
+  await email(on, on.alpha, { to: "@can", idempotency_key: "weekly-1" });
+  await expect(email(on, on.alpha, { to: "@can", subject: "Monthly numbers", idempotency_key: "weekly-1" })).rejects.toThrow(
+    'idempotencyKey "weekly-1" was used for a different mail. Nothing was sent: give a new mail a new key.'
+  );
+  await expect(email(on, on.alpha, { to: "@can", files: ["chart.png"], idempotency_key: "weekly-1" })).rejects.toThrow("was used for a different mail");
+  expect(on.mailer.sent).toHaveLength(1);
+  // The same mail again, its file uploaded again under a new id, is the same mail.
+  await email(on, on.alpha, { to: "@can", files: ["chart.png"], idempotency_key: "weekly-2" });
+  expect(await email(on, on.alpha, { to: "@can", files: ["chart.png"], idempotency_key: "weekly-2" })).toContain("nothing was sent now");
+  expect(on.mailer.sent).toHaveLength(2);
+});
+
+test("Two files of one name are refused: the text could not say which picture it means (Codex #36792)", async () => {
+  const on = await world();
+  mkdirSync(path.join(on.folder, "march"));
+  writeFileSync(path.join(on.folder, "march", "chart.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 9]));
+  await expect(email(on, on.alpha, { to: "@can", message: "![chart](chart.png)", files: ["chart.png", "march/chart.png"] })).rejects.toThrow(
+    "Two files are named chart.png: give each file of a mail a name of its own. Nothing was sent."
+  );
+  expect(on.mailer.sent).toEqual([]);
+});
+
+test("A mail whose SMTP connection drops after the whole message, before Gmail's answer, is 'unknown', told, and never sent again; one dropped before it went out is not sent (Codex #36792)", async () => {
+  const smtp = await fakeSmtp({ drop: "after-message" });
+  const on = await world({ smtp: smtp.port });
   const result = await email(on, on.alpha, { to: "@can", idempotency_key: "k" });
 
   expect(result).toContain("may or may not have gone");
+  expect(smtp.messages).toBe(1);
   expect(on.db.query("SELECT state FROM sends").all()).toEqual([{ state: "unknown" }]);
   const [note] = await dm(on, "can", "alpha");
   expect(note!.text).toStartWith("mail> @alpha may have mailed @can");
-  on.mailer.fail = undefined;
   expect(await email(on, on.alpha, { to: "@can", idempotency_key: "k" })).toContain("may or may not have gone");
+  expect(smtp.messages).toBe(1);
+
+  // Dropped at RCPT, before DATA: nothing was handed over, so it is plainly not sent.
+  const early = await fakeSmtp({ drop: "at-rcpt" });
+  const other = await world({ smtp: early.port });
+  await expect(email(other, other.alpha, { to: "@can" })).rejects.toThrow("Not sent: Gmail did not take it");
+  expect(other.db.query("SELECT state FROM sends").all()).toEqual([{ state: "failed" }]);
+  expect(await dm(other, "can", "alpha")).toEqual([]);
+});
+
+test("When Gmail refuses one person's address, only the other is mailed and noted, and the agent is told whom it did not reach (Codex #36792)", async () => {
+  const smtp = await fakeSmtp({ refuse: ["carol@example.com"] });
+  const on = await world({ smtp: smtp.port });
+  const result = await email(on, on.alpha, { to: "@{can,carol}", idempotency_key: "k" });
+
+  expect(result).toContain('Mailed @can: "Weekly numbers"');
+  expect(result).toContain("NOT MAILED: Gmail refused the address of @carol.");
+  expect(await dm(on, "can", "alpha")).toHaveLength(1);
+  expect(await dm(on, "carol", "alpha")).toEqual([]);
+  // Asked again with the same key: the same answer, per person, and nothing sent.
+  const again = await email(on, on.alpha, { to: "@{can,carol}", idempotency_key: "k" });
+  expect(again).toContain("Mailed @can");
+  expect(again).toContain("NOT MAILED: Gmail refused the address of @carol.");
+  expect(smtp.messages).toBe(1);
+  expect(on.db.query("SELECT outcomes FROM sends").all()).toEqual([{ outcomes: '{"can":"sent","carol":"refused"}' }]);
+});
+
+test("When the bridge's answer to the Hub is lost after it sent the mail, the Hub says 'unknown', counts it, and never sends it again (Codex #36792)", async () => {
+  const on = await world({ resetting: true, perHour: 1 });
+  const result = await email(on, on.alpha, { to: "@can", idempotency_key: "k" });
+
+  expect(result).toContain("may or may not have gone");
+  expect(on.mailer.sent).toHaveLength(1);
+  const [note] = await dm(on, "can", "alpha");
+  expect(note!.text).toStartWith("mail> @alpha may have mailed @can");
+  expect(await email(on, on.alpha, { to: "@can", idempotency_key: "k" })).toContain("nothing was sent now");
+  // It counts toward @alpha's hour: the next mail is refused.
+  await expect(email(on, on.alpha, { to: "@can" })).rejects.toThrow("@alpha sent 1 mails in the last hour");
   expect(on.mailer.sent).toHaveLength(1);
 });
 

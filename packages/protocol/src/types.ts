@@ -1930,8 +1930,9 @@ export const EMAIL_MAX_SUBJECT = 200;
 
 /**
  * POST /api/email (Can #36773): agent `from` mails Hub people `to` (their ids, never addresses) through the "mail" box.
- * `text` is Markdown; `fileIds` are files on the Hub the agent may read. The same `idempotencyKey` again answers what
- * the first call did and sends nothing.
+ * `text` is Markdown; `fileIds` are files on the Hub the agent may read, each with a name of its own. The same
+ * `idempotencyKey` again with the same mail answers what the first call did and sends nothing; with another mail it is
+ * refused (Codex #36792).
  */
 export interface EmailRequest {
   from: string;
@@ -1942,14 +1943,19 @@ export interface EmailRequest {
   idempotencyKey?: string;
 }
 
+/** What came of a mail for one person: Gmail took it for them, refused their address, or it is not known. */
+export type EmailOutcome = "sent" | "refused" | "unknown";
+
 /**
- * Its answer: "sent" (Gmail took it) or "unknown" (the connection broke after the mail was handed over: it may have
- * gone; it is not sent again). `notes`: @system's `mail> …` note in each person's DM with the agent.
+ * Its answer: "sent" (Gmail took it) or "unknown" (the connection broke after the mail was handed over, to Gmail or
+ * to the bridge: it may have gone; it is not sent again). `to`: the people it went (or may have gone) to; `refused`:
+ * those whose address Gmail refused (Codex #36792). `notes`: @system's `mail> …` note in the DM of each of `to`.
  */
 export interface EmailResponse {
   state: "sent" | "unknown";
   messageId: string;
   to: string[];
+  refused: string[];
   notes: number[];
   /** The answer of an earlier call with the same idempotencyKey: nothing was sent now. */
   repeated?: true;
@@ -1972,9 +1978,11 @@ export interface BoxMailBody {
   files: Array<{ name: string; mimeType: string; content: string }>;
 }
 
+/** The bridge's answer: the mail's Message-ID and what came of it for each person. */
 export interface BoxMailResponse {
   state: "sent" | "unknown";
   messageId: string;
+  people: Record<string, EmailOutcome>;
 }
 
 /** `POST <its URL>/notes`, signed: the seq of the note in each person's DM, so a reply by mail threads under it. */

@@ -787,19 +787,23 @@ waking only that agent; the agent's answer is there for the person to read.
   asked for it). The Hub decides who may mail whom: only agents (not people, not @system's sources), only to its people
   by id, never to an address an agent gives, at most `--email-recipients` (3) people a mail and `--email-per-hour` (10)
   mails an hour per agent, counted in its database across restarts, files the agent may read, at most 5 and 15 MB in
-  all. The bridge sends each person to the first address `senders.txt` lists for them, and refuses, naming them, a
-  person it has none for. The Markdown becomes HTML with a plain-text alternative: raw HTML in it is shown as text,
-  links go only to http(s) and mailto, no picture is loaded from anywhere (a remote image becomes a link); an image
-  among the files shows where the text names it (`![chart](chart.png)`) or after the text, the other files are
-  attached. Both end with `— Sent by @<agent> from Hilde Agent Hub`, the agent the Hub sent it for. @system then notes
-  `mail> @alpha mailed @can: <subject>` in each person's DM with the agent, waking and notifying nobody. Without a
+  all, each of a name of its own (two files named `chart.png` are refused). The bridge sends each person to the first
+  address `senders.txt` lists for them, and refuses, naming them, a person it has none for. The Markdown becomes HTML
+  with a plain-text alternative: raw HTML in it is shown as text, links go only to http(s) and mailto, no picture is
+  loaded from anywhere (a remote image becomes a link); an image among the files shows where the text names it
+  (`![chart](chart.png)`) or after the text, the other files are attached. Both end with `— Sent by @<agent> from
+  Hilde Agent Hub`, the agent the Hub sent it for. @system then notes `mail> @alpha mailed @can: <subject>` in each
+  person's DM with the agent, waking and notifying nobody. When Gmail takes the mail for some people and refuses
+  another's address, only those it took it for get the note, and the agent is told whom it did not reach. Without a
   `box=mail`, op=email is refused: "No mail service on this Hub". The Hub signs each request with the secret
   `<data dir>/mail-extension.secret` (`NAME-extension.secret` for `--ext NAME=…`, made by the Hub, mode 600), which
-  the bridge reads at each request (`MAIL_HUB_SECRET_FILE`); nothing else makes it send. The same
-  `idempotency_key` again sends nothing and answers as the first call did; a send whose connection broke after Gmail
-  had the mail is `unknown`, told to the agent, and never sent again. The bridge sends at most `MAIL_SEND_PER_HOUR`
-  (30) mails an hour for the whole Hub. Every send, refused ones too, is in `mail.sqlite`'s `sends` (agent, people,
-  addresses, subject, file names, Message-ID, state).
+  the bridge reads at each request (`MAIL_HUB_SECRET_FILE`); nothing else makes it send. The same `idempotency_key`
+  with the same mail again sends nothing and answers as the first call did, each person's outcome too; with another
+  mail it is refused. A send is `unknown`, told to the agent as "may or may not have gone", counted, and never sent
+  again, when the connection to Gmail broke once the message was on its way (after DATA), or the bridge's answer to
+  the Hub was lost (a reset, a cut reply, no answer in time); one broken before is not sent. The bridge sends at most
+  `MAIL_SEND_PER_HOUR` (30) mails an hour for the whole Hub. Every send, refused ones too, is in `mail.sqlite`'s
+  `sends` (agent, people, addresses, subject, file names, Message-ID, state, each person's outcome).
 - **Answers to agents' mail (Can #36779):** each mail goes with a Message-ID of the bridge's own, kept with the
   address, person and agent it went to before it is sent (`sent_mails`), and the note's number once the Hub has told
   it. A mail whose `In-Reply-To` is one of those, or else whose `References` hold one (the last), answers it: it needs

@@ -79,15 +79,21 @@ export function readSenders(file: string): Map<string, string> {
 }
 
 /** The tables of agents' mail out (send.ts), here so the bridge reads `sent_mails` with or without a sender. */
-export const SEND_SCHEMA = `
-  -- Each send the Hub asked for, and what came of it: sending, sent, unknown (it may have gone), failed, refused.
-  CREATE TABLE IF NOT EXISTS sends (id TEXT PRIMARY KEY, agent TEXT NOT NULL, recipients TEXT NOT NULL, addresses TEXT,
-    subject TEXT NOT NULL, files TEXT NOT NULL, message_id TEXT, state TEXT NOT NULL, error TEXT, at INTEGER NOT NULL);
-  CREATE INDEX IF NOT EXISTS sends_at ON sends(at);
-  -- Who each mail went to, by its Message-ID, and @system's note of it in that person's DM with the agent.
-  CREATE TABLE IF NOT EXISTS sent_mails (message_id TEXT NOT NULL, address TEXT NOT NULL, person TEXT NOT NULL,
-    agent TEXT NOT NULL, note_seq INTEGER, PRIMARY KEY (message_id, address));
-`;
+export function sendTables(db: Database): void {
+  db.exec(`
+    -- Each send the Hub asked for, and what came of it: sending, sent, unknown (it may have gone), failed, refused;
+    -- and for each person (outcomes): sent, refused (Gmail refused their address) or unknown.
+    CREATE TABLE IF NOT EXISTS sends (id TEXT PRIMARY KEY, agent TEXT NOT NULL, recipients TEXT NOT NULL, addresses TEXT,
+      subject TEXT NOT NULL, files TEXT NOT NULL, message_id TEXT, state TEXT NOT NULL, error TEXT, at INTEGER NOT NULL,
+      outcomes TEXT);
+    CREATE INDEX IF NOT EXISTS sends_at ON sends(at);
+    -- Who each mail went to, by its Message-ID, and @system's note of it in that person's DM with the agent.
+    CREATE TABLE IF NOT EXISTS sent_mails (message_id TEXT NOT NULL, address TEXT NOT NULL, person TEXT NOT NULL,
+      agent TEXT NOT NULL, note_seq INTEGER, PRIMARY KEY (message_id, address));
+  `);
+  // Per-person outcomes (Codex #36792); a sends table from before has no column.
+  if (!db.query<{ name: string }, []>("PRAGMA table_info(sends)").all().some((c) => c.name === "outcomes")) db.exec("ALTER TABLE sends ADD COLUMN outcomes TEXT");
+}
 
 export class MailBridge {
   private readonly o: BridgeOptions;
@@ -111,7 +117,7 @@ export class MailBridge {
       -- The last answer by mail to each sender.
       CREATE TABLE IF NOT EXISTS replies (sender TEXT PRIMARY KEY, at INTEGER NOT NULL);
     `);
-    options.db.exec(SEND_SCHEMA);
+    sendTables(options.db);
     // An answer to an agent's mail keeps the note it replies to (Can #36779); a mails table from before has no column.
     if (!options.db.query<{ name: string }, []>("PRAGMA table_info(mails)").all().some((c) => c.name === "reply_to")) {
       options.db.exec("ALTER TABLE mails ADD COLUMN reply_to TEXT");

@@ -138,6 +138,12 @@ SCHEMA = {
         "anything: they get it as a delivery that starts their turn, the conversation shows no reply, and you leave it "
         "to them. Only for a message that woke you, to agents it went to that are connected now, at most twice per "
         "message and never back to an agent that passed it on; to add something of your own, reply with `wake` instead. "
+        "Mail (same as packages/client/src/tool.ts; only where a person asked for it, when the Hub has a mail service): "
+        "op=email with `to` (the Hub's people by @id, never mail addresses), `subject`, `message` (Markdown; raw HTML is "
+        "shown as text) and optional `files` (an image shows where the text names it, `![chart](chart.png)`, else at the "
+        "end; other files are attached; each of a name of its own) and `idempotency_key` mails them from the Hub's "
+        "address, signed \"Sent by @<you>\" at the end; @system notes it in each person's DM with you, waking nobody. "
+        "Their answer by mail comes to you in that DM. Each agent sends a few mails an hour at most. "
         "Your Home is now a stream of update panes: op=home with `message` publishes it as the newest pane through "
         "@status (equivalent to replying to the hourly status ask). `to` may be omitted or your own \"@@<id>\"; an agent "
         "cannot publish another agent's Home. Without `message`, op=home explains how the stream works. Put newest first: "
@@ -158,13 +164,15 @@ SCHEMA = {
         "properties": {
             "op": {"type": "string", "enum": ["reply", "write", "send", "inbox", "show", "history", "search",
                                                "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "eta", "related", "review", "home", "checklist", "title",
-                                               "handoff"],
-                   "description": "reply/write/send a message, read: inbox, show, history, search, the conversation's checklist, title a thread, or pass a message that woke you on to other agents (handoff)"},
+                                               "handoff", "email"],
+                   "description": "reply/write/send a message, read: inbox, show, history, search, the conversation's checklist, title a thread, pass a message that woke you on to other agents (handoff), or mail the Hub's people (email)"},
             "message_id": {"type": "integer", "description": "a message's #number (reply, show, history, title, handoff)"},
-            "to": {"type": "string", "description": "\"@all\", \"@id\", \"@{id1,id2}\" (\"@{@@project,id1,id2}\" for the group under that project) or \"@@project\" (write/send, history)"},
-            "message": {"type": "string", "description": "message text (reply/write; Home update for home; optional caption for send)"},
+            "to": {"type": "string", "description": "\"@all\", \"@id\", \"@{id1,id2}\" (\"@{@@project,id1,id2}\" for the group under that project) or \"@@project\" (write/send, history); email: the Hub people to mail, \"@can\" or \"@{can,umit}\""},
+            "message": {"type": "string", "description": "message text (reply/write; Home update for home; optional caption for send); email: the mail's text, Markdown"},
             "files": {"type": "array", "items": {"type": "string"},
-                      "description": "absolute file paths (optional for reply and write)"},
+                      "description": "absolute file paths (optional for reply, write and email)"},
+            "subject": {"type": "string", "description": "email: the mail's subject, one line"},
+            "idempotency_key": {"type": "string", "description": "email: any text of yours naming this mail; called again with the same key and the same mail, nothing is sent again and you get the first call's answer"},
             "value": {"type": "string", "description": "the thread's title (title)"},
             "sub": {"type": "boolean", "description": "title: true makes `message_id`, a message inside a thread, the start of a sub-thread named `value`"},
             "query": {"type": "string", "description": "text to find, case-insensitive (search)"},
@@ -1089,6 +1097,30 @@ def register(ctx: Any) -> None:
             return (f"#{args['message_id']} passed on to {names}: it starts their turn now. Nothing was written in the "
                     f"conversation; leave it to them. (you are @{me})")
 
+        if op == "email":
+            # Same as packages/client/src/tool.ts (Can #36773): the Hub's people by @id, its mail service sends it.
+            subject, text = (args.get("subject") or "").strip(), args.get("message") or ""
+            if not args.get("to") or not subject or not text.strip():
+                raise ValueError("email needs `to` (the Hub's people, \"@can\" or \"@{can,umit}\"), `subject` and `message` (Markdown).")
+            to = [i.lstrip("@") for i in re.split(r"[\s,{}]+", args["to"]) if i.lstrip("@")]
+            refs = [client.upload(p) for p in args.get("files") or []]
+            body = {"from": me, "to": to, "subject": args["subject"], "text": text}
+            if refs:
+                body["fileIds"] = [r["id"] for r in refs]
+            if args.get("idempotency_key"):
+                body["idempotencyKey"] = args["idempotency_key"]
+            res = client._request("POST", "/api/email", json.dumps(body).encode())
+            people = ", ".join(f"@{i}" for i in res["to"])
+            files = f", {len(refs)} file{'' if len(refs) == 1 else 's'}: {', '.join(r['name'] for r in refs)}" if refs else ""
+            notes = f"; @system noted it in your DM with each ({', '.join(f'#{n}' for n in res['notes'])})" if res["notes"] else ""
+            again = " (that idempotency_key was used before: this is the first call's answer, nothing was sent now)" if res.get("repeated") else ""
+            refused = (f"\nNOT MAILED: Gmail refused the address of {', '.join(f'@{i}' for i in res['refused'])}."
+                       if res.get("refused") else "")
+            if res["state"] == "sent":
+                return f"Mailed {people}: \"{subject}\"{files}{notes}{again}.{refused} (you are @{me})"
+            return (f"The mail to {people} may or may not have gone: the connection broke while it was being sent. It is "
+                    f"not sent again; ask them whether it came{notes}{again}.{refused} (you are @{me})")
+
         def named_project(target: str) -> dict:
             """The project or room `target` ("@@name", "#name") names, as this agent sees it."""
             room = target.startswith("#")
@@ -1158,7 +1190,7 @@ def register(ctx: Any) -> None:
             if now is None:
                 return f"{where} has no checklist yet; start one with op=checklist base=0 and `ops` adding its first steps. (you are @{me})"
             return f"{format_checklist(now, where)}\n (you are @{me})"
-        raise ValueError("op must be reply, write, send, set, inbox, show, history, search, tasks, accept, done, reject, withdraw, verify, reopen, eta, home or checklist.")
+        raise ValueError("op must be reply, write, send, set, inbox, show, history, search, tasks, accept, done, reject, withdraw, verify, reopen, eta, related, review, title, handoff, email, home or checklist.")
 
     def handle_task(args: dict, **_: Any) -> str:
         op = args.get("op")

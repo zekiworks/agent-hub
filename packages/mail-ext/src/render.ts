@@ -37,15 +37,13 @@ export function footer(agent: string, hubName: string): string {
 
 /**
  * `text` (Markdown) of `agent`, with `files`: the HTML and text a mail carries, and its attachments. An image the text
- * names by its file name (`![chart](chart.png)`) is shown there; the other images follow the text; other files are
- * attached.
+ * names by its file name (`![chart](chart.png)`) is shown there (the first file of that name; the Hub and the bridge
+ * take no two of one name); the other images follow the text; other files are attached. Each image has a cid of its
+ * own, by its place among the files (Codex #36792).
  */
 export function renderMail(agent: string, text: string, files: readonly MailFile[], hubName: string): RenderedMail {
-  const inline = new Map<string, string>();
-  files.forEach((f, i) => {
-    if (INLINE_TYPES[f.mimeType.toLowerCase()] === true && !inline.has(f.name)) inline.set(f.name, `img${i + 1}.${crypto.randomUUID()}@hilde-agent-hub`);
-  });
-  const shown = new Set<string>();
+  const cids = files.map((f, i) => (INLINE_TYPES[f.mimeType.toLowerCase()] === true ? `img${i + 1}.${crypto.randomUUID()}@hilde-agent-hub` : undefined));
+  const shown = new Set<number>();
   const image = (cid: string, alt: string) => `<img src="cid:${escapeHtml(cid)}" alt="${escapeHtml(alt)}" style="max-width:100%;height:auto">`;
   const marked = new Marked({ gfm: true, breaks: true, async: false });
   marked.use({
@@ -67,10 +65,10 @@ export function renderMail(agent: string, text: string, files: readonly MailFile
         } catch {
           // Not percent-encoded: the name as written.
         }
-        const cid = inline.get(name);
-        if (cid) {
-          shown.add(name);
-          return image(cid, text || name);
+        const i = files.findIndex((f, at) => f.name === name && cids[at] !== undefined);
+        if (i >= 0) {
+          shown.add(i);
+          return image(cids[i]!, text || name);
         }
         const target = safeHref(href);
         return target ? `<a href="${escapeHtml(target)}">${escapeHtml(text || target)}</a>` : escapeHtml(text);
@@ -78,7 +76,7 @@ export function renderMail(agent: string, text: string, files: readonly MailFile
     },
   });
   const body = marked.parse(text) as string;
-  const rest = [...inline].filter(([name]) => !shown.has(name)).map(([name, cid]) => `<p>${image(cid, name)}</p>`);
+  const rest = files.flatMap((f, i) => (cids[i] !== undefined && !shown.has(i) ? [`<p>${image(cids[i], f.name)}</p>`] : []));
   const sign = footer(agent, hubName);
   const html =
     `<!doctype html><html><head><meta charset="utf-8"></head>` +
@@ -89,6 +87,6 @@ export function renderMail(agent: string, text: string, files: readonly MailFile
   return {
     html,
     text: `${text.trimEnd()}\n\n${sign}\n`,
-    attachments: files.map((f) => ({ filename: f.name, content: f.content, contentType: f.mimeType, ...(inline.has(f.name) ? { cid: inline.get(f.name)! } : {}) })),
+    attachments: files.map((f, i) => ({ filename: f.name, content: f.content, contentType: f.mimeType, ...(cids[i] ? { cid: cids[i] } : {}) })),
   };
 }

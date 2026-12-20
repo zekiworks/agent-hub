@@ -49,12 +49,19 @@ export interface OutgoingMail {
   headers: Record<string, string>;
 }
 
+/** The addresses (lowercased) the server took a mail for, and those it refused, of a mail it took for some. */
+export interface SentTo {
+  accepted: string[];
+  rejected: string[];
+}
+
 /**
- * Sends a mail; throws when it was not sent. An error carrying no answer of the server's (`responseCode`) from after
- * the mail was handed over (nodemailer's `command` "DATA", or none) leaves it unknown whether it went (send.ts).
+ * Sends a mail; throws when it was not sent to anyone. The error may carry the server's answer (`responseCode`: it said
+ * no) and `handedOver`: whether the message had been handed over (DATA sent) when it failed. One with no answer of the
+ * server's that was handed over, or that does not say, leaves it unknown whether it went (send.ts).
  */
 export interface Mailer {
-  send(mail: OutgoingMail): Promise<void>;
+  send(mail: OutgoingMail): Promise<SentTo>;
 }
 
 /** The Gmail label of each mail the bridge put on the Hub (one label for all: one per message would bury the rest). */
@@ -107,24 +114,55 @@ export function gmailMailbox(user: string, password: string): Mailbox {
   };
 }
 
-/** Mail from `user` through Gmail's SMTP with TLS (smtp.gmail.com:465), with the same password. */
-export function gmailMailer(user: string, password: string): Mailer {
-  const transport = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass: password }, logger: false });
+/** An SMTP server to send through. */
+export interface SmtpServer {
+  host: string;
+  port: number;
+  /** TLS from the start (465); else plain, upgraded with STARTTLS unless `ignoreTLS`. */
+  secure: boolean;
+  auth?: { user: string; pass: string };
+  ignoreTLS?: boolean;
+}
+
+/** Mail from `from` through `server`, one connection per mail. */
+export function smtpMailer(server: SmtpServer, from: string): Mailer {
+  const address = (a: string | { address: string }): string => (typeof a === "string" ? a : a.address).toLowerCase();
   return {
     async send(mail) {
-      await transport.sendMail({
-        from: mail.fromName ? { name: mail.fromName, address: user } : user,
-        to: mail.to,
-        subject: mail.subject,
-        text: mail.text,
-        headers: mail.headers,
-        ...(mail.html ? { html: mail.html } : {}),
-        ...(mail.attachments ? { attachments: mail.attachments } : {}),
-        ...(mail.replyTo ? { replyTo: mail.replyTo } : {}),
-        ...(mail.messageId ? { messageId: mail.messageId } : {}),
-        ...(mail.inReplyTo ? { inReplyTo: mail.inReplyTo } : {}),
-        ...(mail.references ? { references: mail.references } : {}),
-      });
+      // Whether the message was handed over (Codex #36792): nodemailer reports a connection dropped while it waits for
+      // the server's answer to the message as a connection error ("CONN"), like one before anything was sent. Its
+      // transaction log names each command as it goes out; once DATA has, a dropped connection may have delivered it.
+      let handedOver = false;
+      const watch = (entry: { tnx?: string } | undefined, line: unknown) => {
+        if (entry?.tnx === "client" && line === "DATA") handedOver = true;
+      };
+      const logger = { trace: watch, debug: watch, info: watch, warn: watch, error: watch, fatal: watch, level: () => {} };
+      const transport = nodemailer.createTransport({ ...server, logger, transactionLog: true });
+      try {
+        const info = await transport.sendMail({
+          from: mail.fromName ? { name: mail.fromName, address: from } : from,
+          to: mail.to,
+          subject: mail.subject,
+          text: mail.text,
+          headers: mail.headers,
+          ...(mail.html ? { html: mail.html } : {}),
+          ...(mail.attachments ? { attachments: mail.attachments } : {}),
+          ...(mail.replyTo ? { replyTo: mail.replyTo } : {}),
+          ...(mail.messageId ? { messageId: mail.messageId } : {}),
+          ...(mail.inReplyTo ? { inReplyTo: mail.inReplyTo } : {}),
+          ...(mail.references ? { references: mail.references } : {}),
+        });
+        return { accepted: info.accepted.map(address), rejected: info.rejected.map(address) };
+      } catch (error) {
+        throw Object.assign(error instanceof Error ? error : new Error(String(error)), { handedOver });
+      } finally {
+        transport.close();
+      }
     },
   };
+}
+
+/** Mail from `user` through Gmail's SMTP with TLS (smtp.gmail.com:465), with the same password. */
+export function gmailMailer(user: string, password: string): Mailer {
+  return smtpMailer({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass: password } }, user);
 }

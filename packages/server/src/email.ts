@@ -2,10 +2,13 @@
 // Hub's "mail" box (`--ext mail=http://127.0.0.1:7837,box=mail`, the mail bridge), which sends it from the Hub's
 // Gmail address. The Hub decides who may send what to whom: only agents (not people, not @system's sources), only to
 // Hub people by id (the bridge maps each to the address its senders list gives them; no address ever comes from an
-// agent), files the agent may read, at most so many mails an hour per agent. Each send is kept here, so a call again
-// with the same idempotencyKey answers what the first did and sends nothing (Codex #36775). Once sent, @system notes
-// it in each person's DM with the agent, waking and notifying nobody: `mail> @alpha mailed @can: <subject>`.
-import { createHmac } from "node:crypto";
+// agent), files the agent may read, each of a name of its own, at most so many mails an hour per agent. Each send is
+// kept here, so a call again with the same idempotencyKey answers what the first did and sends nothing (Codex #36775);
+// the same key with another mail is refused (Codex #36792). Once sent, @system notes it in the DM of each person it
+// went to with the agent, waking and notifying nobody: `mail> @alpha mailed @can: <subject>`; a person whose address
+// Gmail refused gets no note, and the agent is told (Codex #36792). A send whose answer from the bridge was lost after
+// it may have reached it is "unknown", counted, and never sent again.
+import { createHash, createHmac } from "node:crypto";
 import path from "node:path";
 import {
   EMAIL_MAX_BYTES,
@@ -18,6 +21,7 @@ import {
   type BoxMailBody,
   type BoxMailNotesBody,
   type BoxMailResponse,
+  type EmailOutcome,
   type EmailResponse,
   type FileRef,
 } from "@agent-bus/protocol";
@@ -51,6 +55,8 @@ interface SendRow {
   status: number | null;
   error: string | null;
   at: number;
+  fingerprint: string | null;
+  outcomes: string | null;
 }
 
 export class Email {
@@ -68,10 +74,15 @@ export class Email {
     ctx.db.db.exec(`
       CREATE TABLE IF NOT EXISTS email_sends (
         id TEXT PRIMARY KEY, agent TEXT NOT NULL, idempotency_key TEXT, recipients TEXT NOT NULL, subject TEXT NOT NULL,
-        files TEXT NOT NULL, state TEXT NOT NULL, message_id TEXT, notes TEXT, status INTEGER, error TEXT, at INTEGER NOT NULL);
+        files TEXT NOT NULL, state TEXT NOT NULL, message_id TEXT, notes TEXT, status INTEGER, error TEXT, at INTEGER NOT NULL,
+        fingerprint TEXT, outcomes TEXT);
       CREATE UNIQUE INDEX IF NOT EXISTS email_sends_key ON email_sends(agent, idempotency_key) WHERE idempotency_key IS NOT NULL;
       CREATE INDEX IF NOT EXISTS email_sends_agent ON email_sends(agent, at);
     `);
+    // What the mail was and what came of it for each person (Codex #36792); a table from before has neither.
+    const columns = ctx.db.db.query<{ name: string }, []>("PRAGMA table_info(email_sends)").all();
+    if (!columns.some((c) => c.name === "fingerprint")) ctx.db.db.exec("ALTER TABLE email_sends ADD COLUMN fingerprint TEXT");
+    if (!columns.some((c) => c.name === "outcomes")) ctx.db.db.exec("ALTER TABLE email_sends ADD COLUMN outcomes TEXT");
   }
 
   /** POST /api/email {from, to, subject, text, fileIds?, idempotencyKey?}. */
@@ -93,10 +104,6 @@ export class Email {
         throw new HttpError(400, `idempotencyKey must be text of 1 to ${MAX_KEY} characters. Nothing was sent.`);
       }
       key = body.idempotencyKey;
-      const earlier = ctx.db.db
-        .query<SendRow, [string, string]>("SELECT * FROM email_sends WHERE agent = ?1 AND idempotency_key = ?2")
-        .get(agent, key);
-      if (earlier) return this.earlier(earlier, key);
     }
     // Hub people by id, never addresses (Can #36773): the bridge has each one's address.
     if (!Array.isArray(body.to) || body.to.length === 0 || !body.to.every((id): id is string => typeof id === "string")) {
@@ -127,8 +134,20 @@ export class Email {
       if (!file || !mayReadFile(ctx, id, { id: agent, kind: "agent" })) throw new HttpError(400, `Unknown file "${id}". Nothing was sent.`);
       files.push(file);
     }
+    // The text names an image by its file's name (`![chart](chart.png)`): two of one name would be one picture (Codex #36792).
+    const twice = files.find((f, i) => files.findIndex((g) => g.name === f.name) !== i);
+    if (twice) throw new HttpError(400, `Two files are named ${twice.name}: give each file of a mail a name of its own. Nothing was sent.`);
     const bytes = files.reduce((sum, f) => sum + f.size, 0);
     if (bytes > EMAIL_MAX_BYTES) throw new HttpError(400, `The files are ${mb(bytes)}; a mail carries at most ${mb(EMAIL_MAX_BYTES)}. Nothing was sent.`);
+    // The mail itself, files by their content: a retry uploads them again under new ids.
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify({ to: to.toSorted(), subject, text, files: files.map((f) => [f.name, f.sha256]) }))
+      .digest("hex");
+    if (key !== undefined) {
+      const earlier = ctx.db.db.query<SendRow, [string, string]>("SELECT * FROM email_sends WHERE agent = ?1 AND idempotency_key = ?2").get(agent, key);
+      if (earlier) return this.earlier(earlier, key, fingerprint);
+    }
+    const contents = await Promise.all(files.map(async (f) => Buffer.from(await Bun.file(path.join(ctx.filesDir, f.id)).arrayBuffer()).toString("base64")));
 
     // Counted and noted at once (no await in between): calls side by side never pass the limit together.
     const id = `e_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -144,10 +163,11 @@ export class Email {
         throw new HttpError(429, `@${agent} sent ${recent.length} mails in the last hour, the most this Hub allows; the next can go at ${next} UTC. Nothing was sent.`);
       }
       ctx.db.db
-        .query("INSERT INTO email_sends (id, agent, idempotency_key, recipients, subject, files, state, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'sending', ?7)")
-        .run(id, agent, key ?? null, JSON.stringify(to), subject, JSON.stringify(files.map((f) => f.name)), now);
+        .query("INSERT INTO email_sends (id, agent, idempotency_key, recipients, subject, files, state, at, fingerprint) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'sending', ?7, ?8)")
+        .run(id, agent, key ?? null, JSON.stringify(to), subject, JSON.stringify(files.map((f) => f.name)), now, fingerprint);
     })();
 
+    const unknown = Object.fromEntries(to.map((person) => [person, "unknown" as const]));
     let answer: BoxMailResponse;
     try {
       answer = await this.call<BoxMailResponse>("/send", {
@@ -159,31 +179,38 @@ export class Email {
         to,
         subject,
         text,
-        files: await Promise.all(
-          files.map(async (f) => ({ name: f.name, mimeType: f.mimeType, content: Buffer.from(await Bun.file(path.join(ctx.filesDir, f.id)).arrayBuffer()).toString("base64") }))
-        ),
+        files: files.map((f, i) => ({ name: f.name, mimeType: f.mimeType, content: contents[i]! })),
       } satisfies BoxMailBody);
     } catch (error) {
-      // Not sent (refused, or the bridge not there), or no answer in time: it may have gone, so it stays "unknown".
-      const failed = error instanceof HttpError ? error : new HttpError(502, `The mail service is not answering: ${error instanceof Error ? error.message : String(error)}`);
-      const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
-      if (timedOut) {
-        return this.noted(id, agent, to, subject, "unknown", "");
+      // The bridge said no, or nothing reached it (its port refused the connection): not sent, and not counted.
+      const refused = error instanceof Error && "code" in error && error.code === "ECONNREFUSED";
+      if (error instanceof HttpError || refused) {
+        const failed = error instanceof HttpError ? error : new HttpError(502, `The mail service is not answering: ${error.message}. Nothing was sent.`);
+        ctx.db.db.query("UPDATE email_sends SET state = 'failed', status = ?2, error = ?3 WHERE id = ?1").run(id, failed.status, failed.message);
+        throw failed;
       }
-      ctx.db.db.query("UPDATE email_sends SET state = 'failed', status = ?2, error = ?3 WHERE id = ?1").run(id, failed.status, failed.message);
-      throw failed;
+      // No answer, or a broken one (a reset, a timeout, a cut reply), after the request may have reached the bridge,
+      // which keeps what it sent: it may have gone, so it is "unknown", counted, and never sent again (Codex #36792).
+      console.error(`[mail] ${id}: ${error instanceof Error ? error.message : String(error)}; it may have gone`);
+      return this.noted(id, agent, subject, "unknown", "", unknown);
     }
-    return this.noted(id, agent, to, subject, answer.state === "sent" ? "sent" : "unknown", answer.messageId);
+    const people = answer.people && typeof answer.people === "object" ? answer.people : unknown;
+    return this.noted(id, agent, subject, answer.state === "sent" ? "sent" : "unknown", typeof answer.messageId === "string" ? answer.messageId : "", people);
   }
 
-  /** Notes the send in each person's DM with the agent, keeps the notes' seqs, and tells the bridge them (for replies). */
-  private async noted(id: string, agent: string, to: string[], subject: string, state: "sent" | "unknown", messageId: string): Promise<EmailResponse> {
+  /**
+   * Notes the send in the DM with the agent of each person it went (or may have gone) to, keeps that and each person's
+   * outcome, and tells the bridge the notes (for replies).
+   */
+  private async noted(id: string, agent: string, subject: string, state: "sent" | "unknown", messageId: string, people: Record<string, EmailOutcome>): Promise<EmailResponse> {
     const { ctx } = this;
     const notes: Record<string, number> = {};
-    for (const person of to) {
+    for (const [person, outcome] of Object.entries(people)) {
+      if (outcome === "refused") continue;
       const now = Date.now();
       const dm = ctx.db.dmOf(person, agent, now);
-      const did = state === "sent" ? `@${agent} mailed @${person}` : `@${agent} may have mailed @${person} (the mail service lost the connection while sending; it is not sent again)`;
+      const did =
+        outcome === "sent" ? `@${agent} mailed @${person}` : `@${agent} may have mailed @${person} (the connection broke while it was being sent; it is not sent again)`;
       const note = ctx.db.insertMessage({
         conversationId: dm.id,
         from: SYSTEM_AGENT_ID,
@@ -200,30 +227,32 @@ export class Email {
       ctx.hub.showMessage(note, ctx.db.getConversation(dm.id) ?? dm);
       notes[person] = note.seq;
     }
-    this.finish(id, state, messageId || null, notes);
+    this.ctx.db.db
+      .query("UPDATE email_sends SET state = ?2, message_id = ?3, notes = ?4, outcomes = ?5 WHERE id = ?1")
+      .run(id, state, messageId || null, JSON.stringify(notes), JSON.stringify(people));
     if (messageId) {
       await this.call("/notes", { v: 1, kind: "mail-notes", id, notes } satisfies BoxMailNotesBody).catch((error: unknown) =>
         console.error(`[mail] notes of ${id}: ${error instanceof Error ? error.message : String(error)}`)
       );
     }
-    return { state, messageId, to, notes: Object.values(notes) };
+    return answerOf(state, messageId, people, notes);
   }
 
-  private finish(id: string, state: "sent" | "unknown", messageId: string | null, notes: Record<string, number> | null): void {
-    this.ctx.db.db
-      .query("UPDATE email_sends SET state = ?2, message_id = ?3, notes = ?4 WHERE id = ?1")
-      .run(id, state, messageId, notes ? JSON.stringify(notes) : null);
-  }
-
-  /** What the call with this key did, again; nothing is sent (Codex #36775). */
-  private earlier(row: SendRow, key: string): EmailResponse {
+  /** What the call with this key did, again, when it is the same mail; nothing is sent (Codex #36775, #36792). */
+  private earlier(row: SendRow, key: string, fingerprint: string): EmailResponse {
+    if (row.fingerprint !== null && row.fingerprint !== fingerprint) {
+      throw new HttpError(409, `idempotencyKey ${JSON.stringify(key)} was used for a different mail. Nothing was sent: give a new mail a new key.`);
+    }
     const again = `idempotencyKey ${JSON.stringify(key)} was used before: nothing was sent now`;
     // Still sending past its time, the Hub stopped while it was with the bridge: it may have gone.
     const state = row.state === "sending" && Date.now() - row.at > SEND_TIMEOUT_MS ? "unknown" : row.state;
     if (state === "sending") throw new HttpError(409, `${again}; that mail is still being sent.`);
     if (state === "failed") throw new HttpError(row.status ?? 400, `${again}. Then: ${row.error ?? "not sent"}`);
-    const notes = row.notes ? (JSON.parse(row.notes) as Record<string, number>) : {};
-    return { state, messageId: row.message_id ?? "", to: JSON.parse(row.recipients) as string[], notes: Object.values(notes), repeated: true };
+    const people: Record<string, EmailOutcome> = row.outcomes
+      ? JSON.parse(row.outcomes)
+      : Object.fromEntries((JSON.parse(row.recipients) as string[]).map((person) => [person, state]));
+    const notes: Record<string, number> = row.notes ? JSON.parse(row.notes) : {};
+    return { ...answerOf(state, row.message_id ?? "", people, notes), repeated: true };
   }
 
   /** A signed POST to the mail box; its refusal comes back as the Hub's, with its words. */
@@ -243,6 +272,18 @@ export class Email {
     }
     return (await res.json()) as T;
   }
+}
+
+/** The agent's answer: whom it went (or may have gone) to, whose address Gmail refused, and the notes. */
+function answerOf(state: "sent" | "unknown", messageId: string, people: Record<string, EmailOutcome>, notes: Record<string, number>): EmailResponse {
+  const persons = Object.keys(people);
+  return {
+    state,
+    messageId,
+    to: persons.filter((p) => people[p] !== "refused"),
+    refused: persons.filter((p) => people[p] === "refused"),
+    notes: Object.values(notes),
+  };
 }
 
 function mb(bytes: number): string {

@@ -140,7 +140,7 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
   { name: "message", type: "string", description: "message text (reply/write; optional caption for send); the comment (comment); email: the mail's text, Markdown" },
   { name: "files", type: "string[]", description: "file paths, relative to the project folder or absolute (optional for reply, write and email)" },
   { name: "subject", type: "string", description: "email: the mail's subject, one line" },
-  { name: "idempotency_key", type: "string", description: "email: any text of yours naming this mail; called again with the same key, nothing is sent again and you get the first call's answer" },
+  { name: "idempotency_key", type: "string", description: "email: any text of yours naming this mail; called again with the same key and the same mail, nothing is sent again and you get the first call's answer (another mail with it is refused)" },
   { name: "value", type: "string", description: "the thread's title (title); publish: which file of the message (its name), when it shared several" },
   { name: "sub", type: "boolean", description: "title: true makes `message_id`, a message inside a thread, the start of a sub-thread named `value`" },
   { name: "query", type: "string", description: "text to find, case-insensitive (search)" },
@@ -329,7 +329,7 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "that shared it (`file> …`). " +
     "Mail (only where a person asked for it, when the Hub has a mail service): op=email with `to` (the Hub's people by " +
     "@id, never mail addresses), `subject`, `message` (Markdown; raw HTML is shown as text) and optional `files` (an " +
-    "image shows where the text names it, `![chart](chart.png)`, else at the end; other files are attached) and " +
+    "image shows where the text names it, `![chart](chart.png)`, else at the end; other files are attached; each of a name of its own) and " +
     "`idempotency_key` mails them from the Hub's address, signed \"Sent by @<you>\" at the end; @system notes it in each " +
     "person's DM with you, waking nobody. Their answer by mail comes to you in that DM. Each agent sends a few mails an " +
     "hour at most. " +
@@ -1048,10 +1048,12 @@ export class BusTool {
         const files = refs.length > 0 ? `, ${refs.length} file${refs.length === 1 ? "" : "s"}: ${refs.map((f) => f.name).join(", ")}` : "";
         const notes = res.notes.length > 0 ? `; @system noted it in your DM with each (${res.notes.map((seq) => `#${seq}`).join(", ")})` : "";
         const again = res.repeated ? " (that idempotency_key was used before: this is the first call's answer, nothing was sent now)" : "";
+        // Gmail may take a mail for some and refuse others' addresses (Codex #36792): those got nothing.
+        const refused = res.refused.length > 0 ? `\nNOT MAILED: Gmail refused the address of ${res.refused.map((id) => `@${id}`).join(", ")}.` : "";
         return result(
-          res.state === "sent"
+          (res.state === "sent"
             ? `Mailed ${people}: "${params.subject.trim()}"${files}${notes}${again}.`
-            : `The mail to ${people} may or may not have gone: the mail service lost Gmail's connection while sending. It is not sent again; ask them whether it came${notes}${again}.`
+            : `The mail to ${people} may or may not have gone: the connection broke while it was being sent. It is not sent again; ask them whether it came${notes}${again}.`) + refused
         );
       }
       case "projects": {
