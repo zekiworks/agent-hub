@@ -474,3 +474,45 @@ test("a reviewer whose held wake of a message was queued or released as a delaye
   clock += MIN;
   expect(await nudgeTexts(on, id, 2)).toEqual([delayed(b, [first.message.seq]), delayed(b, [second.message.seq])]);
 });
+
+test("a reviewer that saw a message its held wake was for, in a turn a person's message gave it, gets no review notice for it (Codex #36575)", async () => {
+  // The review extension wants beta to review the patch; its answer waits for the test.
+  const decided = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  let reviewer = "";
+  const box = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const { message } = (await req.json()) as { message: { text: string } };
+      if (!message.text.startsWith("Patch")) return Response.json({ reviewers: [] });
+      await decided.promise;
+      answered.resolve();
+      return Response.json({ reviewers: [reviewer], text: "May need a review." });
+    },
+  });
+  cleanups.push(() => box.stop(true));
+  const on = await world({ boxes: { review: { url: `http://127.0.0.1:${box.port}`, role: "review" } } });
+  const [a, b, c] = [await agent(on, "alpha"), await agent(on, "beta"), await agent(on, "gamma")];
+  reviewer = b.id;
+  const start = await room(on, [a, b, c]);
+  const id = start.conversation.id;
+  // Alpha's wake of beta is held; carol then wakes beta, whose turn has the patch in front of it.
+  const patch = await say(a, start.message.seq, "Patch 1.", [b]);
+  expect(patch.message.wouldWake).toEqual([b.id]);
+  expect((await carolWrites(on, { replyToSeq: patch.message.seq, text: `@${b.id} have a look.` })).message.wake).toEqual([b.id]);
+  await until(
+    async () => (await page(on, id)).find((m) => m.seq === patch.message.seq)?.receipts.find((r) => r.to === b.id)?.seenAt,
+    (seenAt) => typeof seenAt === "number",
+    "beta saw the patch"
+  );
+  // The queue looks: beta is owed nothing for it now, and gets no delayed turn.
+  clock += MIN;
+  await settle();
+  expect(await nudges(on, id)).toEqual([]);
+  decided.resolve();
+  await answered.promise;
+  await settle();
+  const reviews = (await page(on, id)).filter((m) => m.systemSource === "review");
+  expect(reviews.map((m) => m.wake)).toEqual([]);
+  expect(b.received.some((d) => d.message.systemSource === "review" && d.wake)).toBe(false);
+});

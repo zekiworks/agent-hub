@@ -196,7 +196,9 @@ export class WakeQueue {
     const turns = new Map<string, Held[]>();
     for (const row of this.owedIn(conversation, true)) {
       const key = `${row.agent} ${row.session ?? ""}`;
-      turns.set(key, [...(turns.get(key) ?? []), row]);
+      const turn = turns.get(key);
+      if (turn) turn.push(row);
+      else turns.set(key, [row]);
     }
     const since = (turn: Held[]) => Math.min(...turn.map((row) => row.at));
     const ready = [...turns.entries()]

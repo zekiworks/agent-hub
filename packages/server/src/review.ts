@@ -174,7 +174,10 @@ export class Review {
     // review and got a notice asking him again). Who it woke, not whom it names: a wake the budget held is not one. Who
     // it wakes now, after any handoff, and who handed it on, as each was woken by it before (Codex #36485). Whose held
     // wake of it is owed a delayed turn, or was given one while the models decided (Codex #36544): that turn covers it.
-    const awake = new Set([...(current.wake ?? []), ...this.ctx.db.handoffsOf(message.seq), ...(this.ctx.wakeQueue?.turnsFor(message.seq) ?? [])]);
+    // Whose held wake of it is covered by a turn it had since (its receipt seen, so the queue dropped it; Codex #36575):
+    // only those it would have woken, not every member who has seen it.
+    const seen = (current.wouldWake ?? []).filter((id) => current.receipts.some((r) => r.to === id && r.seenAt !== null));
+    const awake = new Set([...(current.wake ?? []), ...this.ctx.db.handoffsOf(message.seq), ...(this.ctx.wakeQueue?.turnsFor(message.seq) ?? []), ...seen]);
     const toWake = recipients.filter((id) => agents.includes(id) && !awake.has(id));
     if (toWake.length === 0 && people.length === 0) return;
     // The reviewers' wakes come out of the conversation's wake budget, as any @system notice's (i11; wake-budget.ts);
