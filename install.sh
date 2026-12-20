@@ -22,8 +22,8 @@
 # (--tools auto connects every tool found, --tools none connects none.)
 # Afterwards, relay these lines of its output to your person, word for word: the one starting "SIGN-IN LINK:" (they
 # open it themselves, on this machine, within 10 minutes: it makes their passkey), the one starting "ALLOW THIS
-# MACHINE:", and every line starting "OVER SSH:", "KEEP RUNNING:", "PHONE:", "NEXT FOR" or "TOOL FAILED". It exits
-# non-zero when a tool failed to connect.
+# MACHINE:", and every line starting "OVER SSH:", "KEEP RUNNING:", "PHONE:", "NEXT FOR" or "TOOL FAILED".
+# Include the indented requirements line below "PHONE:". It exits non-zero when a tool failed to connect.
 # Anything else (a Hub on another machine, HTTPS or Tailscale for phones, typing suggestions): follow
 # https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.0/INSTALL.md
 #
@@ -156,6 +156,7 @@ offer_phone() {
   [ "$TOOL_URL" = http://127.0.0.1:7800 ] || phone_cmd="$phone_cmd --url $(q "$TOOL_URL")"
   [ "$HUB_DATA" = "$(hub_home)" ] || phone_cmd="$phone_cmd --data-dir $(q "$HUB_DATA")"
   printf 'PHONE: %s\n' "$phone_cmd"
+  printf '       (needs Tailscale or an HTTPS address: %s/docs/remote.md)\n' "$DOCS"
 }
 
 # A word for sh, in single quotes.

@@ -357,6 +357,9 @@ test("installer: the relayed phone command works before PATH setup with custom H
   const out = await installEnd(hub, null);
   const command = out.split("\n").find(line => line.startsWith(hint))?.slice(hint.length);
   expect(command?.startsWith("~/.local/bin/agent-hub phone maya ")).toBe(true);
+  const docs = source.match(/^DOCS="(.+)"$/m)?.[1];
+  expect(docs).toMatch(/^https:\/\//);
+  expect(out.includes(`${hint}${command}\n       (needs Tailscale or an HTTPS address: ${docs}/docs/remote.md)\n`)).toBe(true);
   expect(source.slice(0, source.indexOf("\nset -")).includes('"PHONE:"')).toBe(true);
   const local = path.join(root, ".local/bin");
   mkdirSync(local, { recursive: true });
