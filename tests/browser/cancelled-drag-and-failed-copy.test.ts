@@ -98,7 +98,8 @@ async function looksAfterClick(page: Page, button: Locator, ms: number): Promise
 /** The "Copy the whole message" button of the message showing `text`. */
 async function copyButtonOf(page: Page, text: string): Promise<Locator> {
   const message = page.getByText(text);
-  await message.hover();
+  // At the text's start: the message above's buttons, shown while the mouse rests on them, reach over the right of it.
+  await message.hover({ position: { x: 4, y: 4 } });
   const buttons = page.getByRole("button", { name: /^Copy the whole message/ });
   const n = await buttons.count();
   const box = (await message.boundingBox())!;

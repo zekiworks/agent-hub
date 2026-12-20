@@ -54,19 +54,24 @@ const settleLooking = () => Bun.sleep(SEEN_WAIT_MS + 500);
 async function subscribe(person: string): Promise<void> {
   const ecdh = createECDH("prime256v1");
   ecdh.generateKeys();
-  const subscription = { endpoint: `http://127.0.0.1:${service.port}/push/${person}`, keys: { p256dh: ecdh.getPublicKey().toString("base64url"), auth: Buffer.alloc(16, 7).toString("base64url") } };
+  const subscription = { endpoint: endpointOf(person), keys: { p256dh: ecdh.getPublicKey().toString("base64url"), auth: Buffer.alloc(16, 7).toString("base64url") } };
   await post(hub, "/api/push/subscribe", person, { from: person, subscription });
 }
 
 type Shown = Array<{ title: string; tag?: string; url?: string }>;
 
+/** The endpoint `person`'s device subscribed with (subscribe). */
+const endpointOf = (person: string): string => `http://127.0.0.1:${service.port}/push/${person}`;
+
 /**
  * `person`'s Agent Hub, in front on conversation `at`, notifications allowed. `push`: this browser has the Hub's push
- * on. Like a phone's browser, `new Notification` throws; what the page shows through its service worker is recorded.
+ * on: marked, and holding the subscription the Hub has for `person` (the page checks that at start, Can #36028; headless
+ * Chromium has no push service, so PushManager stands in). Like a phone's browser, `new Notification` throws; what the
+ * page shows through its service worker is recorded.
  */
 async function openPage(person: string, at: string, push: boolean, width = 1280): Promise<{ page: Page; context: BrowserContext; errors: string[]; shown: () => Promise<Shown> }> {
   const site = await openSite(hub, { human: person, hash: `#/c/${at}`, width });
-  await site.context.addInitScript((pushOn: boolean) => {
+  await site.context.addInitScript(([pushOn, endpoint]: readonly [boolean, string]) => {
     const shown: Shown = [];
     (window as unknown as { shown: Shown }).shown = shown;
     class PhoneNotification {
@@ -80,9 +85,13 @@ async function openPage(person: string, at: string, push: boolean, width = 1280)
     ServiceWorkerRegistration.prototype.showNotification = async function (title: string, options?: NotificationOptions) {
       shown.push({ title, tag: options?.tag, url: (options?.data as { url?: string } | undefined)?.url });
     };
-    if (pushOn) localStorage.setItem("agent-bus.push", "1");
-    else localStorage.removeItem("agent-bus.push");
-  }, push);
+    if (pushOn) {
+      localStorage.setItem("agent-bus.push", "1");
+      // A browser that doesn't say a subscription's key: the page asks the Hub whether it has this endpoint.
+      const sub = { endpoint, expirationTime: null, options: { userVisibleOnly: true, applicationServerKey: null }, toJSON: () => ({ endpoint }), unsubscribe: async () => true };
+      PushManager.prototype.getSubscription = async () => sub as unknown as PushSubscription;
+    } else localStorage.removeItem("agent-bus.push");
+  }, [push, endpointOf(person)] as const);
   await site.page.reload();
   await site.page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
   await site.page.waitForLoadState("networkidle");
