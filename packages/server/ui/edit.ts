@@ -20,9 +20,12 @@ function autosize(box: HTMLTextAreaElement): void {
 let editing: { seq: number; text: string; caret: number; error?: string; busy?: boolean } | undefined;
 let deleting: { seq: number; error?: string; busy?: boolean } | undefined;
 
-/** One of mine that can change: not a task (those are withdrawn), not deleted. */
+/**
+ * One of mine that can change: not deleted, and not a task (those are withdrawn), except a bug, whose message is its
+ * description and deleting it deletes the bug, as on its page (Can #31589, Ümit #36114).
+ */
 export function changeable(message: Message): boolean {
-  return message.from === state.me && !message.task && !message.deletedAt;
+  return message.from === state.me && (!message.task || message.task.type === "bug") && !message.deletedAt;
 }
 
 /** ✎ and 🗑 for my own messages. */
@@ -130,7 +133,8 @@ export function deleteQuestion(message: Message): HTMLElement | undefined {
   box.setAttribute("role", "group");
   box.setAttribute("aria-label", `Delete message #${message.seq}?`);
   const note = agentsNote(message);
-  box.append(h("span", "msg-delete-text", `Delete this message?${note ? ` ${note}` : ""}`));
+  const question = message.task?.type === "bug" ? `Delete bug #${message.seq}? Its message is deleted; the replies stay.` : "Delete this message?";
+  box.append(h("span", "msg-delete-text", `${question}${note ? ` ${note}` : ""}`));
   const yes = h("button", "btn btn-danger", now.busy ? "Deleting…" : "Delete");
   yes.type = "button";
   yes.disabled = !!now.busy;

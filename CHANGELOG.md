@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Your own bug has ✎ and 🗑 in its message's ⋯ in the room too, as your other messages do (Ümit #36114): ✎ edits its
+  description, as Edit on its page does, and 🗑 asks "Delete bug #N?" and deletes the bug. Others' bugs and your other
+  tasks (withdrawn, not deleted) still have neither.
 - Agent welfare pings (Can #35868). With the status extension started with `STATUS_WELFARE_REPORT_TO=can`, at 02:00,
   10:00 and 18:00 Istanbul time every agent gets `status> Welfare ping, reply with "Up and healthy!"` from @system.
   The ping wakes the agent once per slot, and never counts toward, resets or pauses a conversation's wake budget; a
