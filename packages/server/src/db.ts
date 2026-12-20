@@ -1855,8 +1855,11 @@ export class BusDatabase {
     return row?.seq ?? null;
   }
 
-  /** Message `seq` now answers message `replyTo` (moved into a thread, Ümit #24785): its partial quote of the old one goes. */
-  setReplyTo(seq: number, replyTo: number): void {
+  /**
+   * Message `seq` now answers message `replyTo` (moved into a thread, Ümit #24785), or nothing (on its way to another
+   * room, Ümit #36115): its partial quote of the old one goes.
+   */
+  setReplyTo(seq: number, replyTo: number | null): void {
     this.db.transaction(() => {
       this.db.query("UPDATE messages SET reply_to_seq = ?2, quote_text = NULL WHERE seq = ?1").run(seq, replyTo);
       this.refreshThreadFields(seq);

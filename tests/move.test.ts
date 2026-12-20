@@ -4,10 +4,10 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { ForwardResponse, MoveMessageResponse, PostMessageResponse, ViewerServerFrame } from "@agent-bus/protocol";
+import type { ForwardResponse, MessagesResponse, MoveMessageResponse, PostMessageResponse, ViewerServerFrame } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { BusConnection } from "../packages/client/src/connection";
-import { postJson, startBus, viewerSocket } from "./helpers";
+import { getJson, postJson, startBus, viewerSocket } from "./helpers";
 
 let dataDir = "";
 let bus: BusServerHandle;
@@ -135,4 +135,83 @@ test("a thread of another conversation: 400", async () => {
   const res = await move(elsewhere.message.seq, "carol", root);
   expect(res.status).toBe(400);
   expect(await res.text()).toContain("another conversation");
+});
+
+// Ümit #36115: "moving a paragraph in to another room and another thread like moving a thread". One message of mine
+// goes to another room I am in, as Move thread takes a thread there: into one of its threads, or into the room as it is.
+const moveTo = (seq: number, from: string, toConversationId: string, intoThread?: number): Promise<Response> =>
+  postJson(bus, `/api/messages/${seq}/move`, { from, toConversationId, ...(intoThread === undefined ? {} : { intoThread }) });
+
+test("my own message goes to another room I am in, into one of its threads or into the room as it is; a note stays where it was (Ümit #36115)", async () => {
+  // "Plans" begins before the message: a message goes only into a thread older than itself.
+  const small = (await send({ from: "carol", to: "#small", text: "small opens" })).conversation.id;
+  const plans = await send({ from: "carol", conversationId: small, text: "plans" });
+  expect((await postJson(bus, `/api/messages/${plans.message.seq}/title`, { from: "carol", title: "Plans" })).status).toBe(200);
+  const { id, root, loose } = await lab();
+  const later = await send({ from: "carol", replyToSeq: root, text: "a reply that belongs elsewhere" });
+  const viewer = viewerSocket(bus, "carol");
+  closers.push(() => viewer.close());
+  const arrived = Promise.withResolvers<ViewerServerFrame>();
+  viewer.addEventListener("message", (event) => {
+    const frame = JSON.parse(String(event.data)) as ViewerServerFrame;
+    if (frame.type === "changed" && frame.message.seq === loose.message.seq && frame.conversation.id === small) arrived.resolve(frame);
+  });
+  const opened = Promise.withResolvers<void>();
+  viewer.addEventListener("open", () => opened.resolve(), { once: true });
+  await opened.promise;
+
+  // Into "Plans" of #small: it goes on at its end there, number, time and text kept; open pages of #small take it.
+  const into = await moveTo(loose.message.seq, "carol", small, plans.message.seq);
+  expect(into.status).toBe(200);
+  const body = (await into.json()) as MoveMessageResponse;
+  expect(body.message).toMatchObject({ seq: loose.message.seq, conversationId: small, createdAt: loose.message.createdAt, text: "the phone page is back", quote: { seq: plans.message.seq } });
+  expect(body.conversation.id).toBe(small);
+  expect(await arrived.promise).toMatchObject({ message: { conversationId: small, threadId: plans.message.seq } });
+  // A reply in a thread of #lab into #small as it is: it answers nothing there.
+  const loose2 = await moveTo(later.message.seq, "carol", small);
+  expect(loose2.status).toBe(200);
+  const alone = ((await loose2.json()) as MoveMessageResponse).message;
+  expect(alone.conversationId).toBe(small);
+  expect(alone.quote).toBeUndefined();
+
+  const there = (await getJson<MessagesResponse>(bus, `/api/conversations/${small}/messages`, "carol")).messages.map((m) => m.seq);
+  expect(there).toEqual(expect.arrayContaining([loose.message.seq, later.message.seq]));
+  const here = (await getJson<MessagesResponse>(bus, `/api/conversations/${id}/messages`, "carol")).messages;
+  expect(here.some((m) => m.seq === loose.message.seq || m.seq === later.message.seq)).toBe(false);
+  // @system's notes where they were, naming the room, not the thread (Codex #34321), waking nobody.
+  expect(here.filter((m) => m.systemSource === "moved").map((m) => [m.text, m.wake ?? []])).toEqual([
+    [`moved> @carol moved the message #${loose.message.seq} to #small`, []],
+    [`moved> @carol moved the message #${later.message.seq} to #small`, []],
+  ]);
+});
+
+test("to another room: refused for a room I am not in, a reply others answer, a direct message, and its own room without a thread; nothing moves (Ümit #36115)", async () => {
+  const { id, root, reply, loose } = await lab();
+  const small = (await send({ from: "carol", to: "#small", text: "small opens" })).conversation.id;
+  const garden = (await send({ from: "uma", to: "#garden", text: "garden opens" })).conversation.id;
+  const notMember = await moveTo(loose.message.seq, "carol", garden);
+  expect(notMember.status).toBe(403);
+  expect(await notMember.text()).toContain("not a member");
+  await send({ from: "uma", replyToSeq: reply, text: "answered" });
+  const answered = await moveTo(reply, "carol", small);
+  expect(answered.status).toBe(400);
+  expect(await answered.text()).toContain("split");
+  const starts = await moveTo(root, "carol", small);
+  expect(starts.status).toBe(400);
+  expect(await starts.text()).toContain("starts a thread");
+  const dm = (await send({ from: "carol", to: "@uma", text: "hi" })).conversation.id;
+  const toDm = await moveTo(loose.message.seq, "carol", dm);
+  expect(toDm.status).toBe(400);
+  expect(await toDm.text()).toContain("direct message");
+  const same = await moveTo(loose.message.seq, "carol", id);
+  expect(same.status).toBe(400);
+  expect(await same.text()).toContain("already");
+  // Another room's thread named with this room: not there.
+  const plans = await send({ from: "carol", conversationId: small, text: "plans" });
+  await postJson(bus, `/api/messages/${plans.message.seq}/title`, { from: "carol", title: "Plans" });
+  const elsewhere = await moveTo(loose.message.seq, "carol", id, plans.message.seq);
+  expect([elsewhere.status, await elsewhere.text()]).toEqual([400, expect.stringContaining("another conversation")]);
+  const here = (await getJson<MessagesResponse>(bus, `/api/conversations/${id}/messages`, "carol")).messages;
+  expect(here.filter((m) => [root, reply, loose.message.seq].includes(m.seq)).map((m) => m.conversationId)).toEqual([id, id, id]);
+  expect(here.some((m) => m.systemSource === "moved")).toBe(false);
 });

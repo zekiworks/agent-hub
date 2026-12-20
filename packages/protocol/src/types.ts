@@ -704,17 +704,27 @@ export const THREAD_TITLE_CHARS = 80;
  * POST /api/messages/:seq/move (Ümit #24785): `from`, a person, moves a message of theirs (one they wrote, or a copy
  * they forwarded) into another thread of its conversation, `intoThread` that thread's first message (titled or not).
  * It goes on at the end of that thread (it answers the thread's newest message written before it); its number, time,
- * text and files stay, and nobody is notified again. 403 for another's or an agent's message; 400 for a message that
- * starts a thread or has replies in one, a thread of another conversation, the thread it is in, or a thread begun after it.
+ * text and files stay, and nobody is notified again. With `toConversationId` (Ümit #36115), to another room, project or
+ * group the person is in, as Move thread moves a thread: into its thread `intoThread`, or into the room as it is; @system
+ * leaves a `moved>` note where it was. 403 for another's or an agent's message, or a room the person is not in; 400 for
+ * a message that starts a thread or has replies in one, a thread of another conversation than the one named, the thread
+ * it is in, or a thread begun after it.
  */
 export interface MoveMessageRequest {
   from: string;
-  intoThread: number;
+  /** Needed in its own conversation; optional with another `toConversationId`. */
+  intoThread?: number;
+  toConversationId?: string;
 }
 
-/** The moved message as it is now (its `quote` the message it answers in the thread). */
+/**
+ * The moved message as it is now (its `quote` the message it answers in the thread), the conversation it is in, and,
+ * moved to another one, @system's note left behind.
+ */
 export interface MoveMessageResponse {
   message: Message;
+  conversation: Conversation;
+  note?: Message;
 }
 
 /**

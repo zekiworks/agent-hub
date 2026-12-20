@@ -17,8 +17,8 @@ import { renderSidebar } from "./sidebar";
 import { ownTaskButton, renderTaskBadge } from "./inbox";
 import { linkPreviewsFor } from "./linkpreview";
 import { forwardButton, renderForwarded, renderForwards } from "./forward";
-import { draggableMessage, movable, moveButton, moveTarget, openMove } from "./move";
-import { moveThread } from "./movethread";
+import { draggableMessage, movable, moveButton, moveTarget } from "./move";
+import { moveMessage, moveThread } from "./movethread";
 import { updateJump } from "./jump";
 import { messageActionsFor, renderPane } from "./pane";
 import { isPinned, setMessagePinned } from "./pins";
@@ -577,7 +577,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   const copy = quoted && !deleted ? copyButton(message) : undefined;
   // ↪ shows it to someone else (Can #12470).
   const forward = state.me && !deleted ? forwardButton(message) : undefined;
-  // Into another thread of the room (Ümit #24785): my own messages that are no thread's start.
+  // Into another thread of the room (Ümit #24785), or to another room (Ümit #36115): my own messages that are no
+  // thread's start.
   const canMove = movable(message, threads);
   const move = canMove ? moveButton(message) : undefined;
   // ☆ saves it in my own bookmarks, ★ drops it (Can #11065); a deleted one keeps its ★ so it can still be dropped here.
@@ -815,8 +816,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
  * "⚠ May be in the wrong place: @umit usually sends "v3 room" somewhere else" on a person's message whose first line
  * names a room or thread they send that line elsewhere (Ümit #35075). Where is not said (Codex #35131: everyone who
  * reads the message sees this; the writer was told where before sending). For the writer, Move… where the Hub already
- * moves it: a thread's first message to another room (Move thread…), or a message into another thread of this room
- * (Move into a thread…).
+ * moves it: a thread's first message to another room (Move thread…), or a message to another room or thread (Move…,
+ * Ümit #36115).
  */
 function misplacedRow(message: Message, canMove: boolean, threads: Threads | undefined): HTMLElement | undefined {
   const flag = message.misplaced;
@@ -827,7 +828,7 @@ function misplacedRow(message: Message, canMove: boolean, threads: Threads | und
   const row = h("div", "msg-misplaced", `⚠ May be in the wrong place: ${who} "${flag.header}" somewhere else`);
   const conv = state.conversations.get(message.conversationId);
   const startsThread = !!threads && (threads.replies.has(message.seq) || threads.info.has(message.seq));
-  const move = !mine ? undefined : conv && startsThread ? () => moveThread(conv, message.seq) : canMove ? () => openMove(message) : undefined;
+  const move = !mine ? undefined : conv && startsThread ? () => moveThread(conv, message.seq) : conv && canMove ? () => moveMessage(conv, message) : undefined;
   if (move) {
     const button = h("button", "link-btn msg-misplaced-move", "Move…");
     button.type = "button";

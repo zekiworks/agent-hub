@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- One message of yours moves to another room too, not only into another thread of its own room (Ümit #36115). ⋯ on
+  the message → **Move…** (it was **Move into a thread…**) opens the same window as Move thread…: pick one of your
+  rooms, then Where: **Choose room** (into that room as it is), **New thread** (a thread there under the name you
+  give) or **Existing thread** (one of its threads or sub-threads begun before the message). It moves with its
+  number, time, text and files, only that room's members see it from then on, the room it left keeps a `moved>` line
+  from @system that notifies nobody, and it opens where it is now. The same messages as before can move: your own, not
+  a thread's first message, and not a reply others answer. Dragging a message onto a thread's bar works as before.
 - When the browser blocks the Hub's notifications, Settings and the "Turn on notifications?" offer say where to allow
   them in that browser (Edge, Chrome, Chrome on Android, Firefox, Safari, iPhone), not just "the browser's settings"
   (Ümit #36369): Edge on Windows 11 blocked them without ever asking.

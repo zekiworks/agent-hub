@@ -30,7 +30,8 @@ export const FILE_SYSTEM_SOURCE = "file";
 
 /**
  * The source of @system's note where a thread was (Ümit #25686): `moved> @umit moved the thread "Voice tests" #12 (4
- * messages) to #small-models`, waking and notifying nobody.
+ * messages) to #small-models`, waking and notifying nobody; or a message (Ümit #36115): `moved> @umit moved the message
+ * #14 to #small-models`.
  */
 export const MOVED_SYSTEM_SOURCE = "moved";
 

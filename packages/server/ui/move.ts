@@ -2,16 +2,16 @@
 // thread of its room (POST /api/messages/:seq/move). With a mouse I drag it onto a thread's bar in the room, or onto a
 // sub-thread's bar in its open thread (Threads… is a modal window, so no place to drop on); with a
 // finger I hold it a moment until it lifts, then drag it onto a bar (Ümit #25019); or, from the keyboard or on a phone,
-// ⋯ → "Move into a thread…" picks the thread from a list. Only messages the bus would move can be dragged; the page
-// redraws from the bus's "changed" frame.
-import type { Message, MoveMessageResponse, ThreadsResponse } from "@agent-bus/protocol";
-import { api, postJson } from "./api";
+// ⋯ → "Move…" opens Move thread's window for it (movethread.ts; Ümit #36115: to another room and its threads too).
+// Only messages the bus would move can be dragged; the page redraws from the bus's "changed" frame.
+import type { Message, MoveMessageResponse } from "@agent-bus/protocol";
+import { postJson } from "./api";
 import { dom, PHONE } from "./dom";
 import { errorText } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
+import { moveMessage } from "./movethread";
 import { state } from "./state";
-import { nestedThreads } from "./nestedthreads";
 import { threadsOf, type Threads } from "./threads";
 
 /** The dragged message's own type on the drag, so a drop on the message box or elsewhere takes no text from it. */
@@ -277,178 +277,16 @@ async function moveInto(message: Message, into: number, name: string): Promise<v
   notice(`Moved into ${name}`);
 }
 
-/** A thread a message can be moved into, as the picker lists it. */
-interface Choice {
-  seq: number;
-  title: string | undefined;
-  /** What the list shows: its title, else its first message's start. */
-  label: string;
-  lastSeq: number;
-  replies: number;
-  /** A sub-thread's thread (Ümit #23979): listed under it. */
-  parent?: number;
-}
-
-/**
- * The room's threads, newest first, each sub-thread under its thread: its titled ones (from the bus, the whole room)
- * and the untitled ones on the loaded page, without the one the message is in and those begun after it (`later` counts
- * them).
- */
-async function choicesFor(message: Message): Promise<{ choices: Choice[]; later: number }> {
-  const { threads } = await api<ThreadsResponse>(`/api/conversations/${encodeURIComponent(message.conversationId)}/threads`);
-  const all = new Map<number, Choice>(
-    threads.map((t) => [t.seq, { seq: t.seq, title: t.title, label: t.title, lastSeq: t.lastSeq, replies: t.replies, parent: t.parent }])
-  );
-  const messages = state.caches.get(message.conversationId)?.messages ?? [];
-  const loaded = threadsOf(messages);
-  // The room's untitled threads too, as far as loaded or summarized (Can #29928: a thread's replies load when opened).
-  for (const root of new Set([...loaded.replies.keys(), ...loaded.info.keys()])) {
-    if (all.has(root)) continue;
-    const replies = loaded.replies.get(root) ?? [];
-    const info = loaded.info.get(root);
-    const since = info ? replies.filter((m) => m.seq > info.lastSeq) : replies;
-    const first = messages.find((m) => m.seq === root);
-    const words = (first?.text ?? "").replace(/\s+/g, " ").trim();
-    const label = `Thread of @${first?.from ?? "?"}: ${words.length > 60 ? `${words.slice(0, 59)}…` : words || "(file)"}`;
-    const lastSeq = since.at(-1)?.seq ?? info?.lastSeq ?? root;
-    all.set(root, { seq: root, title: first?.threadTitle, label, lastSeq, replies: (info?.replies ?? 0) + since.length, parent: loaded.parentOf.get(root) ?? info?.parent });
-  }
-  const root = loaded.rootOf.get(message.seq) ?? message.seq;
-  const sorted = [...all.values()].filter((c) => c.seq !== root && c.seq !== message.seq).sort((a, b) => b.lastSeq - a.lastSeq);
-  const choices = sorted.filter((c) => canGoInto(message, root, c.seq));
-  return { choices, later: sorted.length - choices.length };
-}
-
-/**
- * "Move into a thread…": the room's threads newest first, a search over their names (its label above the box, nothing
- * written inside: Ümit #24163), one picked, then Move. ✕ closes, as in Forward (no Cancel).
- */
-export function openMove(message: Message): void {
-  const dialog = h("dialog", "dialog threads-dialog move-dialog");
-  const head = h("div", "group-head");
-  const close = h("button", "link-btn dialog-x", "✕");
-  close.type = "button";
-  close.title = "Close (Esc)";
-  close.setAttribute("aria-label", "Close");
-  close.addEventListener("click", () => dialog.close());
-  head.append(h("h2", "", `Move #${message.seq} into a thread`), close);
-  const words = (message.text || message.forwarded?.text || "").replace(/\s+/g, " ").trim();
-  const preview = h("p", "dialog-hint forward-preview", `@${message.from}: ${words.length > 120 ? `${words.slice(0, 119)}…` : words || "(no text)"}`);
-  const filter = h("input", "threads-filter");
-  filter.type = "search";
-  filter.autocomplete = "off";
-  filter.setAttribute("autocorrect", "off");
-  filter.autocapitalize = "off";
-  filter.spellcheck = false;
-  const filterLabel = h("label", "threads-filter-label", "Find a thread");
-  filterLabel.append(filter);
-  const list = h("div", "threads-list forward-thread-list move-thread-list");
-  list.setAttribute("role", "radiogroup");
-  list.setAttribute("aria-label", "The thread to move it into");
-  list.append(h("p", "dialog-hint", "Loading…"));
-  const later = h("p", "dialog-hint");
-  later.hidden = true;
-  const error = h("div", "composer-error");
-  error.hidden = true;
-  error.setAttribute("role", "alert");
-  const send = h("button", "btn btn-primary", "Move");
-  send.type = "button";
-  const actions = h("div", "dialog-actions");
-  actions.append(send);
-  dialog.append(head, preview, filterLabel, list, later, error, actions);
-
-  let choices: Choice[] = [];
-  let picked: Choice | undefined;
-  // The search's matches, each sub-thread under its thread, indented, as in Threads… (Ümit #25702).
-  const shown = (): { thread: Choice; sub: boolean }[] => {
-    const q = filter.value.trim().toLowerCase();
-    return nestedThreads(choices.filter((c) => !q || c.label.toLowerCase().includes(q)));
-  };
-  const draw = (): void => {
-    const now = shown();
-    if (now.length === 0) {
-      list.replaceChildren(h("p", "dialog-hint", choices.length === 0 ? "No other thread here to move it into." : "No thread by that name."));
-      return;
-    }
-    list.replaceChildren(
-      ...now.map(({ thread: c, sub }) => {
-        const on = c.seq === picked?.seq;
-        const b = h("button", `threads-item${sub ? " threads-item-sub" : ""}${on ? " picked" : ""}`);
-        b.type = "button";
-        b.setAttribute("role", "radio");
-        b.setAttribute("aria-checked", String(on));
-        b.append(
-          h("span", "threads-title", `${on ? "✓ " : ""}${sub ? "↳ " : ""}${c.label}`),
-          h("span", "threads-meta", `#${c.seq} · ${c.replies === 1 ? "1 reply" : `${c.replies} replies`}`)
-        );
-        b.addEventListener("click", () => {
-          picked = c;
-          error.hidden = true;
-          draw();
-          list.querySelector<HTMLElement>(".threads-item.picked")?.focus();
-        });
-        return b;
-      })
-    );
-  };
-  let moving = false;
-  const go = async (): Promise<void> => {
-    if (moving) return;
-    if (!picked) {
-      error.textContent = "Pick the thread to move it into.";
-      error.hidden = false;
-      return;
-    }
-    moving = true;
-    send.disabled = true;
-    try {
-      await moveInto(message, picked.seq, threadName(picked.seq, picked.title));
-      dialog.close();
-    } catch (err) {
-      error.textContent = errorText(err);
-      error.hidden = false;
-      send.disabled = false;
-    } finally {
-      moving = false;
-    }
-  };
-  filter.addEventListener("input", draw);
-  // Enter in the search picks the first thread shown; with one picked, it moves.
-  filter.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || event.isComposing) return;
-    event.preventDefault();
-    const now = shown();
-    const first = now[0]?.thread;
-    if (picked && now.some(({ thread }) => thread.seq === picked?.seq)) void go();
-    else if (first) {
-      picked = first;
-      draw();
-    }
-  });
-  send.addEventListener("click", () => void go());
-  dialog.addEventListener("close", () => dialog.remove());
-  document.body.append(dialog);
-  dialog.showModal();
-  // Phones: no keyboard over the list until the search is tapped (as in Forward).
-  if (!PHONE.matches) filter.focus();
-  void choicesFor(message).then(
-    (found) => {
-      choices = found.choices;
-      later.hidden = found.later === 0;
-      later.textContent = `${found.later === 1 ? "A thread" : `${found.later} threads`} begun after this message ${found.later === 1 ? "is" : "are"} not listed: a message goes only into a thread older than itself.`;
-      draw();
-    },
-    (err) => list.replaceChildren(h("p", "dialog-hint", `Not loaded: ${errorText(err)}`))
-  );
-}
-
-/** In a movable message's ⋯: "Move into a thread…". */
+/** In a movable message's ⋯: "Move…", to a thread of its room or to another room (Ümit #36115). */
 export function moveButton(message: Message): HTMLButtonElement {
   const button = h("button", "msg-action-btn msg-move-btn");
   setIcon(button, "corner-down-right");
   button.type = "button";
-  button.title = "Move into a thread…";
-  button.setAttribute("aria-label", `Move message #${message.seq} into a thread`);
-  button.addEventListener("click", () => openMove(message));
+  button.title = "Move…";
+  button.setAttribute("aria-label", `Move message #${message.seq}`);
+  button.addEventListener("click", () => {
+    const conv = state.conversations.get(message.conversationId);
+    if (conv) moveMessage(conv, message);
+  });
   return button;
 }

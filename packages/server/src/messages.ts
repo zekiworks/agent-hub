@@ -1117,50 +1117,119 @@ function checkedTitle(value: unknown, field: string): string {
 /**
  * POST /api/messages/:seq/move {from, intoThread} (Ümit #24785): a person moves a message of theirs (one they wrote, or
  * a copy they forwarded: its writer is its forwarder) into another thread of the same conversation, `intoThread` that
- * thread's first message (titled or not). Only where it is in the chain changes: it now answers the thread's newest
- * message written before it (its last one, for a message newer than the thread), so it lands at the end there; its
- * number, time, text and files stay, and nobody is notified or woken again. A loose message's answers (agents'; a person's
- * would make it a thread) go with it. Open pages get it in a "changed" frame.
+ * thread's first message (titled or not, a sub-thread's start too). Only where it is in the chain changes: it now
+ * answers the thread's newest message written before it (its last one, for a message newer than the thread), so it
+ * lands at the end there; its number, time, text and files stay, and nobody is notified or woken again. A loose
+ * message's answers (agents'; a person's would make it a thread) go with it. Open pages get it in a "changed" frame.
+ *
+ * With `toConversationId` (Ümit #36115: "moving a paragraph in to another room and another thread like moving a thread"),
+ * it goes to that room, project or group, as Move thread takes a thread there (moveThread: the same rooms, the same
+ * `moved>` note where it was, the same frames): into its thread `intoThread`, else into the room as it is (no thread).
+ * It stops answering the message it answered where it was. The same room needs `intoThread`: it is in it already.
  */
 export async function moveMessage(ctx: BusContext, req: Request, seq: number): Promise<MoveMessageResponse> {
-  const { db } = ctx;
+  const { db, hub } = ctx;
   const body = await readJsonObject(req);
   if (typeof body.from !== "string") throw new HttpError(400, "from must be a participant id");
-  const writer = ctx.hub.knownParticipant(body.from.trim().toLowerCase());
+  const writer = hub.knownParticipant(body.from.trim().toLowerCase());
   if (!writer) throw new HttpError(400, `Unknown participant "${body.from}"`);
   ctx.checkWriter(req, writer);
-  const into = body.intoThread;
-  if (typeof into !== "number" || !Number.isSafeInteger(into) || into < 1) throw new HttpError(400, "intoThread must be a thread's first message number");
+  const toId = body.toConversationId ?? undefined;
+  if (toId !== undefined && (typeof toId !== "string" || toId.trim() === "")) throw new HttpError(400, "toConversationId must be a conversation id");
+  const into = body.intoThread ?? undefined;
+  if (into !== undefined && (typeof into !== "number" || !Number.isSafeInteger(into) || into < 1)) {
+    throw new HttpError(400, "intoThread must be a thread's first message number");
+  }
+  // In its own conversation it goes into a thread: only another room named needs none.
+  if (into === undefined && toId === undefined) throw new HttpError(400, "intoThread must be a thread's first message number");
   const message = db.getMessage(seq);
   const conversation = message ? db.getConversation(message.conversationId) : null;
   if (!message || !conversation || !mayRead(ctx, conversation, { id: writer.id, kind: writer.kind === "human" ? "human" : "agent" })) {
     throw new HttpError(404, `Unknown message ${seq}`);
   }
-  if (writer.kind !== "human") throw new HttpError(403, "Only a person moves a message into a thread");
+  if (writer.kind !== "human") throw new HttpError(403, "Only a person moves a message");
   if (message.from !== writer.id) {
     const whose = message.fromKind === "agent" ? `an agent's (@${message.from})` : `@${message.from}'s`;
     throw new HttpError(403, `#${seq} is ${whose}: you move only your own messages and the copies you forwarded`);
   }
   if (message.deletedAt) throw new HttpError(409, `#${seq} is deleted`);
+  const target = toId === undefined ? conversation : db.getConversation(toId.trim());
+  if (!target) throw new HttpError(404, `Unknown conversation "${toId}"`);
+  const label = conversationLabel(target);
+  const across = target.id !== conversation.id;
+  // To another room by Move thread's rules: a member of both, and only to a room, project or group.
+  if (across) {
+    if (conversation.kind !== "all" && !conversation.members.includes(writer.id)) {
+      throw new HttpError(403, `You are not in ${conversationLabel(conversation)}: only its members move its messages`);
+    }
+    if (target.kind !== "group" && target.kind !== "project") {
+      throw new HttpError(400, `A message moves only to a room, project or group, not to ${target.kind === "dm" ? "a direct message" : "@all"}`);
+    }
+    if (!target.members.includes(writer.id)) throw new HttpError(403, "You are not a member of that room: a message moves only to a room you are in");
+  } else if (into === undefined) throw new HttpError(400, `#${seq} is in ${label} already: pick one of its threads, or another room`);
   if (into === seq) throw new HttpError(400, `#${seq} cannot go into itself`);
-  const target = db.getMessage(into);
-  if (!target) throw new HttpError(400, `There is no thread #${into}`);
-  if (target.conversationId !== conversation.id) throw new HttpError(400, `#${into} is in another conversation: a message moves only into a thread of its own`);
-  if (db.threadRootOf(into) !== into) throw new HttpError(400, `#${into} is not the first message of a thread`);
-  const thread = target.threadTitle ? `"${target.threadTitle}"` : `#${into}`;
   const current = db.threadRootOf(seq);
-  if (current === into) throw new HttpError(400, `#${seq} is in the thread ${thread} already`);
+  let thread = "";
+  if (into !== undefined) {
+    const intoMessage = db.getMessage(into);
+    if (!intoMessage) throw new HttpError(400, `There is no thread #${into}`);
+    if (intoMessage.conversationId !== target.id) throw new HttpError(400, `#${into} is in another conversation, not ${label}: pick its room to move it there`);
+    if (db.threadRootOf(into) !== into) throw new HttpError(400, `#${into} is not the first message of a thread`);
+    thread = intoMessage.threadTitle ? `"${intoMessage.threadTitle}"` : `#${into}`;
+    if (current === into) throw new HttpError(400, `#${seq} is in the thread ${thread} already`);
+  }
   if (current === seq) throw new HttpError(400, `#${seq} starts a thread of its own: moving it would break that thread`);
   if (current !== null && db.hasReplies(seq)) throw new HttpError(400, `#${seq} has replies in its thread: moving it would split that thread`);
   // A reply is always newer than what it answers (the threads are built that way).
-  const after = db.threadMessageBefore(into, seq);
-  if (after === null) throw new HttpError(400, `#${seq} was written before the thread ${thread} began: it goes only into a thread older than itself`);
-  db.setReplyTo(seq, after);
-  // A person put it where it belongs, with anything under it: no longer flagged as in the wrong place (Ümit #35075).
-  db.clearMisplaced(db.chainSeqs(seq));
-  const moved = db.getMessage(seq) ?? message;
-  ctx.hub.messageChanged(moved, conversation);
-  return { message: moved };
+  const after = into === undefined ? null : db.threadMessageBefore(into, seq);
+  if (into !== undefined && after === null) throw new HttpError(400, `#${seq} was written before the thread ${thread} began: it goes only into a thread older than itself`);
+  if (!across) {
+    db.setReplyTo(seq, after);
+    // A person put it where it belongs, with anything under it: no longer flagged as in the wrong place (Ümit #35075).
+    db.clearMisplaced(db.chainSeqs(seq));
+    const moved = db.getMessage(seq) ?? message;
+    hub.messageChanged(moved, conversation);
+    return { message: moved, conversation };
+  }
+  const now = Date.now();
+  const { moved, note } = db.db.transaction(() => {
+    // What it answered stays where it was: that quote would show the old room's text in the new one.
+    db.setReplyTo(seq, null);
+    // With its answers (a loose message's agents'), as Move thread moves a thread's chain.
+    const moved = db.moveThread(seq, target.id);
+    if (after !== null) db.setReplyTo(seq, after);
+    db.clearMisplaced(moved);
+    const answers = moved.length - 1;
+    const note = db.insertMessage({
+      conversationId: conversation.id,
+      from: SYSTEM_AGENT_ID,
+      fromKind: "agent",
+      // The thread it went into is named only there (Codex #34321).
+      text: `${MOVED_SYSTEM_SOURCE}> @${writer.id} moved the message #${seq}${answers > 0 ? ` and ${answers === 1 ? "its answer" : `its ${answers} answers`}` : ""} to ${label}`,
+      files: [],
+      createdAt: now,
+      recipients: [],
+      wake: [],
+      systemSource: MOVED_SYSTEM_SOURCE,
+      expiresAt: now + NOTICE_HOLD_MS,
+    });
+    return { moved, note };
+  })();
+  const from = db.getConversation(conversation.id) ?? conversation;
+  const to = db.getConversation(target.id) ?? target;
+  for (const n of moved) {
+    const changed = db.getMessage(n);
+    if (!changed) continue;
+    // As moveThread: the room it left only drops it, nothing of where it went (Codex #34321); the new room takes it.
+    const { quote: _quote, threadId: _threadId, threadKnots: _knots, threadParent: _parent, ...leaving } = changed;
+    hub.messageChanged(leaving, from);
+    hub.messageChanged(changed, to);
+  }
+  // Shown, not delivered: no agent is woken and nobody is notified.
+  hub.showMessage(note, from);
+  // The rooms' order in the list, and pinned messages, changed with it.
+  hub.conversationsChanged();
+  return { message: db.getMessage(seq) ?? message, conversation: to, note };
 }
 
 /**

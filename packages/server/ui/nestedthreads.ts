@@ -1,6 +1,6 @@
 // Threads as lists show them, each sub-thread under its thread; no page state, so tests use it as the lists do.
 /**
- * Threads as a list shows them (Threads…, Forward's "Existing thread", "Move into a thread…"; Ümit #23979, #25702):
+ * Threads as a list shows them (Threads…, Forward's "Existing thread", a message's Move…; Ümit #23979, #25702, #36115):
  * in the list's order, each sub-thread right under its thread (`sub`: indented, ↳); one whose thread is not listed
  * stands on its own, still marked.
  */

@@ -6,7 +6,12 @@
 // a thread" box: it goes in as its sub-thread or its replies; Ümit #34192, this room's too). The Hub moves the thread's
 // first message and every reply, numbers kept, and leaves @system's `moved>` note in the room it left (POST
 // /api/messages/:seq/move-thread); then the thread (or the one it went into) opens where it is now.
-import type { Conversation, MoveThreadResponse, ThreadsResponse } from "@agent-bus/protocol";
+//
+// One message of mine moves in the same window (Ümit #36115: "moving a paragraph in to another room and another thread
+// like moving a thread"), from its ⋯ "Move…": "Choose room" puts it in the room as it is, "New thread" makes it a
+// thread there under the title in the box, "Existing thread" lists the room's threads and their sub-threads (the
+// untitled ones this page loaded too), those begun after it greyed (POST /api/messages/:seq/move).
+import type { Conversation, Message, MoveMessageResponse, MoveThreadResponse, ThreadsResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { dictated } from "./dictate";
 import { PHONE } from "./dom";
@@ -14,9 +19,11 @@ import { errorText } from "./format";
 import { h } from "./html";
 import { hooks } from "./hooks";
 import { loadEarlierUntil, loadMessages } from "./loading";
+import { nestedThreads } from "./nestedthreads";
 import { threadHash, viewHash } from "./routing";
 import { pushAddress, replaceAddress } from "./nav";
 import { conversationAddress, conversationTitle, state, type View } from "./state";
+import { threadsOf } from "./threads";
 import { titleButton, titleRow } from "./titles";
 
 interface Place {
@@ -38,38 +45,93 @@ function places(here: string): Place[] {
     });
 }
 
-/** Opens thread `root` in conversation `id`, where it has just moved: loaded afresh, back to its first message. */
-async function openMoved(id: string, root: number): Promise<void> {
+/**
+ * Opens thread `root` in conversation `id`, where it has just moved: loaded afresh, back to its first message. With
+ * `inRoom`, `root` is a message that went into the room as it is (Ümit #36115): the room opens at it.
+ */
+async function openMoved(id: string, root: number, inRoom = false): Promise<void> {
   state.caches.delete(id);
   await loadMessages(id);
   const view: View = { kind: "conversation", id };
   pushAddress(viewHash(view));
   hooks.applyView(view);
   await loadEarlierUntil(id, root);
+  if (inRoom) return hooks.showMessage(root);
   replaceAddress(threadHash(id, root));
   hooks.applyView(view);
 }
 
 /** Why an untitled thread cannot go into a newer one (its messages would answer messages written after them). */
 const UNTITLED_NEWER = "Give this thread a title to move it into a newer thread";
+/** Why a message cannot go into a newer thread (Ümit #24785: it would answer a message written after it). */
+const MESSAGE_NEWER = "A message goes only into a thread begun before it";
+
+/** One of Existing thread's threads: its first message, its name, and its thread when it is a sub-thread. */
+interface Into {
+  seq: number;
+  label: string;
+  parent?: number;
+}
+
+/**
+ * The threads `message` may go into in room `id` (Ümit #24785, #36115), newest activity first: the room's titled
+ * threads and sub-threads (`titled`, from the Hub) and its untitled ones as far as this page loaded them (Can #29928: a
+ * thread's replies load when opened); not the thread it is in.
+ */
+function messageThreads(id: string, titled: ThreadsResponse["threads"], message: Message): Into[] {
+  const all = new Map<number, Into & { lastSeq: number }>(titled.map((t) => [t.seq, { seq: t.seq, label: t.title, lastSeq: t.lastSeq, parent: t.parent }]));
+  const messages = state.caches.get(id)?.messages ?? [];
+  const loaded = threadsOf(messages);
+  for (const root of new Set([...loaded.replies.keys(), ...loaded.info.keys()])) {
+    if (all.has(root)) continue;
+    const replies = loaded.replies.get(root) ?? [];
+    const info = loaded.info.get(root);
+    const since = info ? replies.filter((m) => m.seq > info.lastSeq) : replies;
+    const first = messages.find((m) => m.seq === root);
+    const words = (first?.text ?? "").replace(/\s+/g, " ").trim();
+    const label = first?.threadTitle ?? `Thread of @${first?.from ?? "?"}: ${words.length > 60 ? `${words.slice(0, 59)}…` : words || "(file)"}`;
+    all.set(root, { seq: root, label, lastSeq: since.at(-1)?.seq ?? info?.lastSeq ?? root, parent: loaded.parentOf.get(root) ?? info?.parent });
+  }
+  const current = threadsOf(state.caches.get(message.conversationId)?.messages ?? []).rootOf.get(message.seq) ?? message.seq;
+  return [...all.values()].filter((t) => t.seq !== current && t.seq !== message.seq).sort((a, b) => b.lastSeq - a.lastSeq);
+}
 
 /** The move window for thread `root` of `conv`. */
 export function moveThread(conv: Conversation, root: number): void {
+  moveWindow(conv, root);
+}
+
+/** The move window for `message` of `conv`, mine and movable (move.ts movable; Ümit #36115). */
+export function moveMessage(conv: Conversation, message: Message): void {
+  moveWindow(conv, message.seq, message);
+}
+
+/** The move window for thread `root` of `conv`, or, with `one`, for that message alone (`root` its number). */
+function moveWindow(conv: Conversation, root: number, one?: Message): void {
   if (!state.me) return;
-  const title = state.caches.get(conv.id)?.messages.find((m) => m.seq === root)?.threadTitle;
+  const title = one ? undefined : state.caches.get(conv.id)?.messages.find((m) => m.seq === root)?.threadTitle;
   const all = places(conv.id);
   let shown = all;
   let picked: Place | undefined;
   const dialog = h("dialog", "dialog forward-dialog move-thread-dialog");
-  dialog.setAttribute("aria-label", "Move thread");
+  dialog.setAttribute("aria-label", one ? "Move message" : "Move thread");
   const close = h("button", "link-btn dialog-x", "✕");
   close.type = "button";
   close.title = "Close (Esc)";
   close.setAttribute("aria-label", "Close");
   close.addEventListener("click", () => dialog.close());
   const head = h("div", "group-head");
-  head.append(h("h2", "", title ? `Move "${title}"` : `Move thread #${root}`), close);
-  const hint = h("p", "dialog-hint", "The thread, its replies and its sub-threads move to the room you pick; only that room's members will see it.");
+  head.append(h("h2", "", one ? `Move #${root}` : title ? `Move "${title}"` : `Move thread #${root}`), close);
+  const hint = h(
+    "p",
+    "dialog-hint",
+    one
+      ? "The message moves to the room you pick; only that room's members will see it."
+      : "The thread, its replies and its sub-threads move to the room you pick; only that room's members will see it."
+  );
+  // Which message, as "Move into a thread…" showed it (Ümit #24785).
+  const words = one ? (one.text || one.forwarded?.text || "").replace(/\s+/g, " ").trim() : "";
+  const preview = one ? [h("p", "dialog-hint forward-preview", `@${one.from}: ${words.length > 120 ? `${words.slice(0, 119)}…` : words || "(no text)"}`)] : [];
   const search = h("input", "forward-search");
   search.type = "search";
   search.setAttribute("aria-label", "Move to");
@@ -118,7 +180,7 @@ export function moveThread(conv: Conversation, root: number): void {
   const hereHint = h("div", "forward-where-box");
   hereHint.append(h("p", "dialog-hint", "It is in this room already"));
   // New thread: the thread under the title in this box, its own to begin with, with Forward's 🎤 and ↻ (from its
-  // messages, as Rename thread…).
+  // messages, as Rename thread…; a message's from it, as "Name a thread here…").
   const threadTitle = h("input", "forward-thread-title");
   threadTitle.type = "text";
   threadTitle.autocomplete = "off";
@@ -139,9 +201,11 @@ export function moveThread(conv: Conversation, root: number): void {
   const threadList = h("div", "threads-list forward-thread-list");
   threadList.setAttribute("role", "radiogroup");
   threadList.setAttribute("aria-label", "The thread to move it into");
-  // An untitled thread's messages become replies there, so it goes only into an older thread (Ümit #34609): the newer
-  // ones are listed, not to be picked, and this says why.
-  const newerHint = h("p", "dialog-hint", UNTITLED_NEWER);
+  // An untitled thread's messages become replies there, so it goes only into an older thread (Ümit #34609), and so does
+  // a message (Ümit #24785): the newer ones are listed, not to be picked, and this says why.
+  const newerReason = one ? MESSAGE_NEWER : UNTITLED_NEWER;
+  const newer = (t: Into): boolean => t.seq > root && (!!one || !title);
+  const newerHint = h("p", "dialog-hint", newerReason);
   const oldBox = h("div", "forward-where-box");
   oldBox.append(threadFilter, newerHint, threadList);
   whereRow.append(inRoom.row, asNew.row, newBox, hereHint, intoOld.row, oldBox);
@@ -150,27 +214,28 @@ export function moveThread(conv: Conversation, root: number): void {
   let threadsFor = "";
   let threadsLoad = 0;
   let threadsLoading = false;
-  let threads: ThreadsResponse["threads"] | undefined;
+  let threads: Into[] | undefined;
   /** Existing thread's pick: a thread's first message, or nothing yet. */
   let into: number | undefined;
   // A sub-thread is under this thread already: going "into" it again would only move it.
-  const parentOf = state.caches.get(conv.id)?.messages.find((m) => m.seq === root)?.threadParent;
-  const send = h("button", "btn btn-primary", "Move thread");
+  const parentOf = one ? undefined : state.caches.get(conv.id)?.messages.find((m) => m.seq === root)?.threadParent;
+  const sendText = one ? "Move" : "Move thread";
+  const send = h("button", "btn btn-primary", sendText);
   send.type = "button";
   const actions = h("div", "dialog-actions");
   actions.append(send);
-  dialog.append(head, hint, toRow, list, whereRow, error, actions);
+  dialog.append(head, ...preview, hint, toRow, list, whereRow, error, actions);
 
-  /** One of Existing thread's threads: picked with ✓, as Forward's thread list. */
-  const choice = (value: number, label: string, meta: string, disabled = false): HTMLButtonElement => {
+  /** One of Existing thread's threads: picked with ✓, as Forward's thread list; a sub-thread indented under its thread. */
+  const choice = (value: number, label: string, meta: string, disabled: boolean, sub: boolean): HTMLButtonElement => {
     const on = value === into;
-    const b = h("button", `threads-item${on ? " picked" : ""}`);
+    const b = h("button", `threads-item${sub ? " threads-item-sub" : ""}${on ? " picked" : ""}`);
     b.type = "button";
     b.setAttribute("role", "radio");
     b.setAttribute("aria-checked", String(on));
     b.disabled = disabled;
-    if (disabled) b.title = UNTITLED_NEWER;
-    b.append(h("span", "threads-title", `${on ? "✓ " : ""}${label}`), h("span", "threads-meta", meta));
+    if (disabled) b.title = newerReason;
+    b.append(h("span", "threads-title", `${on ? "✓ " : ""}${sub ? "↳ " : ""}${label}`), h("span", "threads-meta", meta));
     b.addEventListener("click", () => {
       into = value;
       // Picking a thread is choosing Existing thread: another room then keeps it, with no thread picked (Codex #34857).
@@ -191,15 +256,15 @@ export function moveThread(conv: Conversation, root: number): void {
     }
     const q = threadFilter.value.trim().toLowerCase();
     const listed = (threads ?? []).filter((t) => t.seq !== parentOf);
-    const kept = listed.filter((t) => !q || t.title.toLowerCase().includes(q));
+    const kept = listed.filter((t) => !q || t.label.toLowerCase().includes(q));
     // A pick the search hides is no pick (Codex #34735): Move would send the thread into one no longer in sight.
     if (into !== undefined && !kept.some((t) => t.seq === into)) into = undefined;
-    // An untitled thread's newer ones (begun after its first message) are listed, not to be picked.
-    newerHint.hidden = !!title || !kept.some((t) => t.seq > root);
+    newerHint.hidden = !kept.some(newer);
     if (threadsLoading) threadList.replaceChildren(h("p", "dialog-hint", "Loading threads…"));
     else if (!threads) threadList.replaceChildren(h("p", "dialog-hint", "Its threads did not load."));
-    else if (kept.length === 0) threadList.replaceChildren(h("p", "dialog-hint", listed.length === 0 ? "No other titled thread there yet." : "No thread by that name."));
-    else threadList.replaceChildren(...kept.map((t) => choice(t.seq, t.title, `#${t.seq}`, !title && t.seq > root)));
+    else if (kept.length === 0) {
+      threadList.replaceChildren(h("p", "dialog-hint", listed.length > 0 ? "No thread by that name." : one ? "No other thread there yet." : "No other titled thread there yet."));
+    } else threadList.replaceChildren(...nestedThreads(kept).map(({ thread: t, sub }) => choice(t.seq, t.label, `#${t.seq}`, newer(t), sub)));
   };
 
   /** Where as picked: this room only into one of its threads, and each choice's box only while it is picked. */
@@ -216,7 +281,10 @@ export function moveThread(conv: Conversation, root: number): void {
     drawThreads();
   };
 
-  /** The picked room's threads it may go into (see GET …/threads?movable=). Moving waits until they are there. */
+  /**
+   * The picked room's threads it may go into (a thread's: see GET …/threads?movable=; a message's: messageThreads).
+   * Moving waits until they are there.
+   */
   const loadThreads = async (place: Place): Promise<void> => {
     const load = ++threadsLoad;
     threadsFor = place.conv.id;
@@ -228,9 +296,11 @@ export function moveThread(conv: Conversation, root: number): void {
     where = place.conv.id === conv.id ? "existing" : (whereChosen ?? "room");
     send.disabled = true;
     drawWhere();
-    let loaded: ThreadsResponse["threads"] | undefined;
+    let loaded: Into[] | undefined;
     try {
-      loaded = (await api<ThreadsResponse>(`/api/conversations/${encodeURIComponent(place.conv.id)}/threads?movable=${root}`)).threads;
+      const path = `/api/conversations/${encodeURIComponent(place.conv.id)}/threads${one ? "" : `?movable=${root}`}`;
+      const found = (await api<ThreadsResponse>(path)).threads;
+      loaded = one ? messageThreads(place.conv.id, found, one) : found.map((t) => ({ seq: t.seq, label: t.title }));
     } catch (err) {
       if (load !== threadsLoad) return;
       error.textContent = `Could not load its threads: ${errorText(err)}`;
@@ -307,6 +377,13 @@ export function moveThread(conv: Conversation, root: number): void {
       error.hidden = false;
       return;
     }
+    // A message is a thread there only under a title (a thread keeps its own).
+    if (one && where === "new" && !threadTitle.value.trim()) {
+      error.textContent = "Name the new thread.";
+      error.hidden = false;
+      threadTitle.focus();
+      return;
+    }
     const intoThread = where === "existing" ? into : undefined;
     // New thread's title, when it is not the one it has: given once it is there, as Forward titles a file it sends.
     const retitle = where === "new" && threadTitle.value.trim() && threadTitle.value.trim() !== title ? threadTitle.value.trim() : "";
@@ -315,23 +392,22 @@ export function moveThread(conv: Conversation, root: number): void {
     send.textContent = "Moving…";
     error.hidden = true;
     try {
-      const res = await postJson<MoveThreadResponse>(`/api/messages/${root}/move-thread`, {
-        from: state.me,
-        toConversationId: picked.conv.id,
-        ...(intoThread === undefined ? {} : { intoThread }),
-      });
+      const body = { from: state.me, toConversationId: picked.conv.id, ...(intoThread === undefined ? {} : { intoThread }) };
+      const res = one
+        ? await postJson<MoveMessageResponse>(`/api/messages/${root}/move`, body)
+        : await postJson<MoveThreadResponse>(`/api/messages/${root}/move-thread`, body);
       state.conversations.set(res.conversation.id, res.conversation);
       dialog.close();
       let titleError = "";
       if (retitle) await postJson(`/api/messages/${root}/title`, { from: state.me, title: retitle }).catch((err) => (titleError = errorText(err)));
-      await openMoved(res.conversation.id, intoThread ?? root);
+      await openMoved(res.conversation.id, intoThread ?? root, !!one && where === "room");
       // Moved all the same: it opens there, and says the title did not change, as Rename thread… does.
-      if (titleError) alert(`Moved, but not renamed: ${titleError}`);
+      if (titleError) alert(`Moved, but not ${one ? "made a thread" : "renamed"}: ${titleError}`);
     } catch (err) {
       error.textContent = `Not moved: ${errorText(err)}`;
       error.hidden = false;
       send.disabled = false;
-      send.textContent = "Move thread";
+      send.textContent = sendText;
     } finally {
       moving = false;
     }

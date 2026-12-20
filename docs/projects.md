@@ -155,7 +155,7 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   answers #n from @umit. It begins …`) until a person writes on that reply chain again (above the reply, up to her
   message, or below it; not elsewhere in the thread). The website shows "⚠ May be in the wrong place: @umit usually
   sends "v3 room" somewhere else" on the message ("you usually send" to its writer), and to the writer Move… where the
-  Hub already moves it (a thread's first message: Move thread…; a message of yours into another thread of the room);
+  Hub already moves it (a thread's first message: Move thread…; a message of yours: to another thread or room);
   a person moving it, or its thread, clears the flag on everything moved. Before such a message goes, from the message
   box, a banner's reply, a bug's comment box or as a voice message (its text after 🎤), the website asks its writer
   "This starts "v3 room", which you usually send to Bench upgrades › v3medium and big models. Send here anyway?" (POST
@@ -205,18 +205,25 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   its first one when needed); with threads off, its first message in the room.
 - **Writing in an open thread:** the message answers the thread's newest one, so the chain goes on; ↩ on any message
   in it still answers that one.
-- **Moving a message into a thread:** my own message (or a copy I forwarded) can go into another thread of its
-  conversation, titled or not. With a mouse, drag it by its frame (the hand cursor; its text still selects as before)
-  onto a thread's bar in the room; the bar under it is outlined, and Esc cancels. With a finger (Ümit #25019), press
-  and hold its frame or name line (not its text, links, buttons or files) a moment until it lifts, then drag it: a
+- **Moving a message into a thread or to another room:** my own message (or a copy I forwarded) can go into another
+  thread of its conversation, titled or not. With a mouse, drag it by its frame (the hand cursor; its text still
+  selects as before) onto a thread's bar in the room; the bar under it is outlined, and Esc cancels. With a finger
+  (Ümit #25019), press and hold its frame or name line (not its text, links, buttons or files) a moment until it
+  lifts, then drag it: a
   ghost of it follows the finger, the bar under the finger is outlined, the list scrolls when the finger is near its
   top or bottom edge, and letting go on a bar moves it there (anywhere else, nothing happens); a finger that moves at
-  once still scrolls, a tap still taps. From the keyboard or on a phone, ⋯
-  on the message → **Move into a thread…** lists the room's threads newest first, with a "Find a thread" box; pick
-  one, then **Move**. It goes on at the end of that thread (it answers the thread's newest message written before it)
-  and "Moved into "Title"" says so; its number, time, text and files stay, and nobody is notified again. Not for
-  others' or agents' messages, a thread's first message, a reply others answer in its thread, or a thread begun after
-  the message; a loose message's agent answers go with it (`POST /api/messages/:seq/move {from, intoThread}`).
+  once still scrolls, a tap still taps; "Moved into "Title"" says so. ⋯ on the message → **Move…** (Ümit #36115)
+  opens Move thread's window for it: the rooms, projects and groups I am in, then **Where**: **Choose room** (into the
+  picked room as it is, in no thread), **New thread** (a thread there under the name in its box, which it needs) or
+  **Existing thread** (that room's threads newest first with their sub-threads indented, this room's untitled ones
+  too, with a "Find a thread" box; those begun after the message are greyed with "A message goes only into a thread
+  begun before it"); in its own room only Existing thread. Then **Move**, and it opens where it is now. Into a thread
+  it goes on at its end (it answers the thread's newest message written before it); its number, time, text and files
+  stay, and nobody is notified again. To another room it stops answering what it answered there, only that room's
+  members see it from then on, and the room it left keeps @system's line `moved> @umit moved the message #14 to
+  #small-models`, notifying nobody. Not for others' or agents' messages, a thread's first message, a reply others
+  answer in its thread, a thread begun after the message, a room I am not in, or a DM; a loose message's agent answers
+  go with it (`POST /api/messages/:seq/move {from, intoThread, toConversationId}`).
 - **Moving a thread to another room or into another thread:** in an open thread, ⋯ → **Move thread…** lists the
   rooms, projects and groups I am in under "Rooms" (this one first, newest first after it), with a search box, and
   under them, always there and laid out as Forward's (Ümit #34609), **Where**: **Choose room** (a thread of its own in
@@ -259,7 +266,7 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   sub-thread already starts below can start one.
 - **Name a thread here…** in a message's ⋯ in the room (Ümit #25883), while it is in no titled thread: the name makes
   its reply chain a thread (just the message, if it has none) and opens it.
-  Threads…, Forward's "Existing thread" list and **Move into a thread…** list sub-threads indented under their thread
+  Threads…, Forward's "Existing thread" list and a message's **Move…** list sub-threads indented under their thread
   ("↳ Name"); a message moved or forwarded into a thread goes on at the end of the thread's own messages, not into one
   of its sub-threads, and one dragged onto a sub-thread's bar in the open thread goes into that sub-thread.
 - **Quotes (threads on or off):** a reply to the message shown right above it shows no quote of it; one to a paragraph
