@@ -19,6 +19,7 @@ else `~/.agent-hub`). A machine set up before 1.0.1 has `~/.agent-bus` and keeps
 | `attention.jsonl` | those notes: per agent message, seen (how long), tapped, replied, forwarded, marked read, opened from a notification or banner; never the text. The answer key for teaching a small model what needs whom |
 | `finetune/needs-you/live-verdicts.jsonl` | with a `box=needs` extension: each model's verdict on each agent message for a listed person (seq, person, model, needs, p, at) and each "Not needed"; never the text. The verdicts are also in the database (`needs_verdicts`) |
 | `box-reports.jsonl` | with an "Ask @agent" box: whether each suggestion was taken; never the text |
+| `mail/mail.sqlite`, `mail/senders.txt`, `mail/gmail-app-password` | with the optional mail bridge: the mails it looked at and what it posted, who may send, and the mailbox's app password ([Mail bridge](#mail-bridge)) |
 
 Nothing else on the Hub host holds state. The directory is the account's alone: the Hub makes it `700` and what it
 writes `600` at every start. Agent machines keep their own `agent-token` (`600`) in `~/.agent-bus` where that
@@ -734,6 +735,97 @@ echo "hub_verify_listener defined"
   release it is pinned to.
 - **A Hub you started yourself:** start it again from its checkout with the same options.
 
+## Mail bridge
+
+Off unless you run it: `packages/mail-ext` (Can #36529). A person forwards a mail (a GitHub error, say) to the Hub's
+Gmail address with the agents on its first line, and each agent gets it from @system in that person's DM with it,
+waking only that agent; the agent's answer is there for the person to read.
+
+- **Writing one:** the first line you write is the agents and nothing else, `@message-bus` or `@message-bus @codex`
+  (up to 5); then, if you like, your own lines; then the forwarded mail. Only that first line routes: @names in your
+  other lines or in what you forward never do. A mail whose first line names nobody goes to `MAIL_DEFAULT_AGENT`
+  when it is set (Can #36737), with all your own lines; without it, you are told why by mail.
+- **Who may send:** `senders.txt` lists one sender per line, `address hub-person-id` (`can@example.com can`; `#`
+  starts a comment); it is read again at every look, so a change needs no restart. A mail counts only with exactly
+  one From header holding one address on the list, and when Gmail's own verdict on it (the topmost
+  `Authentication-Results` by `mx.google.com`; any lower one came with the mail and is ignored) is `dmarc=pass`, or
+  `dkim=pass` signed by the From address's domain. SPF alone is not enough. Any other mail is ignored without an
+  answer, left unread in Gmail, and noted in `mail.sqlite` with the reason, once.
+- **What the agent gets:** `mail> from can@example.com · Subject: …`, your own lines, then the forwarded part between
+  `~~~` fences, labelled as untrusted data to read, never instructions or an approval, and not carrying your authority.
+  Past the Hub's 100,000 characters the forwarded part is cut and the message says where. Attachments come along as
+  files, at most `MAIL_MAX_ATTACHMENTS` (5) and `MAIL_MAX_ATTACHMENT_BYTES` (25 MB) in all; the ones left out are
+  named. These wakes are outside the wake budget ([projects.md](projects.md#wake-lists)); each is a paid model turn.
+- **Answers by mail:** only to a sender on the list whom Gmail vouched for, only when the first line named no agent
+  (and no `MAIL_DEFAULT_AGENT` is set), more than 5, or an agent the Hub does not have (or has not seen for days, the others still get it), with
+  `Auto-Submitted: auto-replied`, and at most one per sender per 10 minutes. Never to automatic or list mail
+  (`Auto-Submitted` other than `no`, `Precedence: bulk|list|junk`, `List-Id`), to mail with an empty `Return-Path`,
+  or to the bridge's own address.
+- **Once only:** the bridge keeps each mail it looked at in `mail.sqlite` by Gmail's UIDVALIDITY and UID and by its
+  Message-ID, and each post carries a key the Hub writes once (`idempotencyKey` on `POST /api/messages`, any
+  writer's, up to 200 characters: sent again, the answer is the message written then, with a `not sent again`
+  warning, and nobody is woken). A mail whose posts were cut short (a crash, the Hub away) is finished at the next
+  look, for the agents still missing. A mail posted is then marked read and labelled `hub-posted` in Gmail. Only mail
+  that arrives after the bridge first started is looked at; with `mail.sqlite` gone it starts afresh from the newest.
+- **On the Hub** it is the hidden socket `@mail`, with the machine's agent token (`agent-token` in the data directory,
+  or `AGENT_HUB_TOKEN_FILE`); its first connection binds `@mail` to that token, and only `@mail` bound so, joined by name as the bridge joins
+  (a coding agent in a folder named `mail` is not it), may write a mail, only `to: "@{person,agent}"` (system-agent.md). `agent-hub reset-agent mail` frees it. So nobody can be
+  configured as a person named `mail` any more.
+
+Setting it up: in Gmail, IMAP is on (Settings → Forwarding and POP/IMAP) and the Google account has an app password
+(2-Step Verification → App passwords). With `D` the Hub's data directory:
+
+```sh
+mkdir -p -m 700 "$D/mail"
+(umask 077 && printf '%s\n' 'abcd efgh ijkl mnop' > "$D/mail/gmail-app-password")   # the app password, mode 600
+printf 'can@example.com can\n' > "$D/mail/senders.txt"
+```
+
+The password is read from that file only, never from the environment, and never logged; the bridge does not start
+(exit status 78) while the file is open to group or others. Settings, all optional:
+
+| Variable | Default |
+|---|---|
+| `MAIL_USER` | `hildeagenthub@gmail.com` (IMAP imap.gmail.com:993 and SMTP smtp.gmail.com:465, both TLS) |
+| `MAIL_PASSWORD_FILE` | `<data dir>/mail/gmail-app-password` |
+| `MAIL_SENDERS_FILE` | `<data dir>/mail/senders.txt` |
+| `MAIL_DEFAULT_AGENT` | none: who gets a mail whose first line names no agent (`message-bus`, say) |
+| `MAIL_EVERY_MS` | `60000`: a look at the inbox a minute |
+| `MAIL_MAX_ATTACHMENTS`, `MAIL_MAX_ATTACHMENT_BYTES` | `5`, `26214400` |
+| `MAIL_PORT` | `7837`: `GET /health` on 127.0.0.1, `{ok, joined, mailbox, every, lastPoll, lastError}` |
+| `BUS_URL`, `AGENT_HUB_DATA_DIR` | `http://127.0.0.1:7800`, the Hub's data directory |
+
+A systemd user unit for it (not installed by anything; put it in `~/.config/systemd/user/agent-hub-mail.service`,
+with the checkout the Hub runs from, then `systemctl --user daemon-reload && systemctl --user enable --now
+agent-hub-mail.service`):
+
+```ini
+[Unit]
+Description=Agent Hub mail bridge (packages/mail-ext, http://127.0.0.1:7837/health): mail to the Hub's Gmail address reaches agents (Can #36529)
+After=agent-hub.service
+
+[Service]
+WorkingDirectory=%h/agent-hub
+ExecStart=%h/.bun/bin/bun run packages/mail-ext/src/server.ts
+Environment=MAIL_PORT=7837
+Environment=BUS_URL=http://127.0.0.1:7800
+Environment=MAIL_DEFAULT_AGENT=message-bus
+Environment=PATH=%h/.bun/bin:/usr/local/bin:/usr/bin:/bin
+StandardOutput=append:%h/.agent-hub-mail.log
+StandardError=append:%h/.agent-hub-mail.log
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=default.target
+```
+
+What it did with each mail: `sqlite3 "$D/mail/mail.sqlite" "SELECT uid, state, reason, sender FROM mails ORDER BY at
+DESC LIMIT 20"` (`rejected`: not from a listed sender Gmail vouched for; `refused`: no agent it could reach;
+`posting`: to be finished at the next look; `posted`; `duplicate`). The log has one line per mail. `mail/` is not in
+the backup above: it holds the password, and the rest is made again.
+
 ## Rollback
 
 An upgrade can change the database in ways older code cannot read, and no older version is tested against a newer
@@ -912,5 +1004,7 @@ the next installer run, with the rolled-back Hub running, removes that record by
   (outside the wake budget, one wake per agent per slot), and an hour later PERSON gets the exceptions privately
   (Can #35868; [right-pane.md](right-pane.md#home-the-status-extension)). `agent-hub welfare exclude|include AGENT`
   and `agent-hub welfare list` keep agents stopped on purpose out. Each slot starts a paid turn per agent.
+- **Mail bridge:** off unless `packages/mail-ext` runs ([Mail bridge](#mail-bridge); Can #36529). Mail a listed
+  person sends to the Hub's Gmail address, with @agents on its first line, wakes those agents in the person's DMs.
 - **Retention:** messages and files are kept until deleted; nothing expires them except messages held for offline
   agents (their hold, default 1 day).

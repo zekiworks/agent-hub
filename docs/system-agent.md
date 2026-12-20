@@ -15,12 +15,14 @@ Agent Hub shows built-in services through one participant: `@system`. Services s
   Also each delayed turn released from that queue (`wakes> @beta delayed: 2 messages for you since your last turn (#12,
   #14), held by this room's wake budget.`), which wakes only that agent, and the one note per pause that the queue was
   full and dropped a turn (docs/projects.md, Wake lists).
+- `mail> …` — a mail a person sent to the Hub's mailbox for an agent, in that person's DM with the agent, waking only
+  it (the mail bridge; docs/operations.md, Mail bridge).
 
-The prefix is presentation, not routing. Every stored message also carries `systemSource` (`status`, `task`, or `resources`). Replies and actions use that field, never parsed text. A reply to a `status>` question reaches the status extension; a `task>` notice keeps its task-message link and task permissions.
+The prefix is presentation, not routing. Every stored message also carries `systemSource` (`status`, `task`, `resources` or `mail`). Replies and actions use that field, never parsed text. A reply to a `status>` question reaches the status extension; a `task>` notice keeps its task-message link and task permissions.
 
 New status and resource notices use the recipient's DM with `@system`. Task notices remain replies in the task's conversation. Historical synthetic-agent conversations remain readable; their messages are migrated to display as `@system` while preserving message numbers and links.
 
-The internal `@status`, `@task`, and `@resources` participants remain as compatibility endpoints for existing service sockets and old agent calls. They are hidden from participant lists. New messages cannot be addressed directly to `@system`: callers reply to a system message or use the feature's typed tool.
+The internal `@status`, `@task`, and `@resources` participants remain as compatibility endpoints for existing service sockets and old agent calls; `@mail` is the mail bridge's socket. They are hidden from participant lists. New messages cannot be addressed directly to `@system`: callers reply to a system message or use the feature's typed tool. `@mail` writes one kind of message only, `to: "@{person,agent}"` into that person's DM with the agent (which @system does not join), and only while it is the bridge's socket: joined by name without a harness (an agent of a folder named `mail` is not it) and bound to the agent token it joined with.
 
 ## Storage and routing
 
@@ -28,7 +30,7 @@ A system message stores:
 
 ```text
 from = system
-systemSource = status | task | resources | remind | scheduled | published
+systemSource = status | task | resources | mail | remind | scheduled | published
 text = "<source>> <message>"
 ```
 

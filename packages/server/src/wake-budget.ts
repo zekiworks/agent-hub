@@ -10,7 +10,8 @@
 // reminders they set), what an approval asks of people and its decision, @resources' notices (the GPU booking's too),
 // the bug nudge (it has its own cap: a bug's ETA, then one question per quiet hour), the status extension's welfare
 // pings (their own cap: one wake per slot and agent, messages.ts; Can #35868), which never reset or pause it either,
-// and the owed turns' own nudges (their own pace).
+// the mail bridge's mails (one wake per mail and agent, by its idempotency key; Can #36529), neither, and the owed
+// turns' own nudges (their own pace).
 import { RESOURCES_AGENT_ID, SYSTEM_AGENT_ID, SYSTEM_SOURCE_AGENT_IDS, WAKES_SYSTEM_SOURCE, type Conversation, type Message } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
 import type { Owed } from "./wake-queue";

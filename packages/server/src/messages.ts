@@ -5,6 +5,8 @@ import {
   conversationLabel,
   isJsonObject,
   mentionedIds,
+  MAIL_SYSTEM_SOURCE,
+  MAX_TEXT_LENGTH,
   MOVED_SYSTEM_SOURCE,
   THREAD_SYSTEM_SOURCE,
   RESOURCES_AGENT_ID,
@@ -42,7 +44,6 @@ import { inheritedMisplaced, misplacedCheck, misplacedFlag, placeFor } from "./m
 import { systemCommand } from "./reminders";
 import { heldWarning, noticeHeld, owe, spendWakes, type Spent } from "./wake-budget";
 
-const MAX_TEXT_LENGTH = 100_000;
 /** Instructions for agents (a message's or a kind's; Can #31593) stay short: each comes with every delivery in a thread. */
 export const MAX_INSTRUCTIONS = 1000;
 /** The longest a writer may have a message held for offline recipients. */
@@ -51,6 +52,8 @@ const MAX_HOLD_HOURS = 168;
 const NOTICE_HOLD_MS = 24 * 3600_000;
 /** How often one message is handed on (op=handoff) at most (i11; Ümit #34925): enough to find its agent, not a loop. */
 const MAX_HANDOFFS = 2;
+/** The longest idempotencyKey (Can #36529): the mail bridge's are "mail:<mailbox>:<Gmail message id>:<agent>". */
+const MAX_IDEMPOTENCY_KEY = 200;
 
 const SYSTEM_SOURCES = new Set<string>(SYSTEM_SOURCE_AGENT_IDS);
 /** `text` without a leading "<id>:" / "@<id> –" naming the writer itself (any case, `:`, `-` or `–`). */
@@ -197,6 +200,29 @@ function conversationFor(ctx: BusContext, writer: ParticipantRecord, parsed: Ret
 }
 
 /**
+ * The mail bridge's DM for `body` (Can #36529): `to: "@{person,agent}"` names the person who sent the mail and one
+ * agent, and the message goes into their DM (made if new), from @system, which does not join it. That is all the bridge
+ * writes: a reply, a conversation id, a session, a wake list, a task or a welfare mark is refused. So is any post as
+ * @mail unless @mail is the bridge's socket: joined by name, without a harness, and bound to its agent token (else any
+ * approved token could write as it, and a coding agent in a folder named "mail" would be it).
+ */
+function mailDm(ctx: BusContext, body: Record<string, unknown>): { person: string; agent: string } {
+  const self = ctx.db.getParticipant(MAIL_SYSTEM_SOURCE);
+  if (ctx.db.agentTokenHash(MAIL_SYSTEM_SOURCE) === null || self?.path !== null || self.harness !== null) {
+    throw new HttpError(403, `@${MAIL_SYSTEM_SOURCE} writes once the mail bridge has joined as it with its agent token. Nothing was sent.`);
+  }
+  const only = 'The mail bridge writes a mail to "@{person,agent}" and nothing else. Nothing was sent.';
+  const extra = ["toSession", "wake", "task", "proposal", "welfare", "instructions"].some((field) => body[field] !== undefined && body[field] !== null);
+  if (typeof body.to !== "string" || extra) throw new HttpError(400, only);
+  const parsed = ctx.knownAddress(body.to);
+  const ids = parsed.kind === "ids" && parsed.project === undefined && parsed.sessions.size === 0 ? parsed.ids : [];
+  const person = ids.find((id) => ctx.hub.isHuman(id));
+  const agent = ids.find((id) => id !== SYSTEM_AGENT_ID && !SYSTEM_SOURCES.has(id) && ctx.hub.knownParticipant(id)?.kind === "agent");
+  if (ids.length !== 2 || person === undefined || agent === undefined) throw new HttpError(400, only);
+  return { person, agent };
+}
+
+/**
  * POST /api/messages {from, to | conversationId | replyToSeq, text, fileIds?, toSession?, holdHours?}. Agents that
  * are offline get it when they come back, within `holdHours` (default 24); after that it expires for them.
  */
@@ -271,7 +297,10 @@ async function writeMessage(
 
   if (body.text !== undefined && typeof body.text !== "string") throw new HttpError(400, "text must be a string");
   // The bus shows every message's sender; agents that start with their own name ("logic: …") only repeat it.
-  const systemSource = writer.kind === "agent" && writer.id === "status" ? writer.id : undefined;
+  const systemSource = writer.kind === "agent" && (writer.id === "status" || writer.id === MAIL_SYSTEM_SOURCE) ? writer.id : undefined;
+  // The mail bridge's one kind of message (Can #36529): a mail, into its sender's DM with one agent. Checked before
+  // anything is made (the DM).
+  const mail = systemSource === MAIL_SYSTEM_SOURCE ? mailDm(ctx, body) : undefined;
   // A welfare ping (Can #35868; design #35878, #35880): only the status extension marks one, as itself, its id bound to
   // its agent token. Checked before anything is made (a DM for `to`).
   const marksWelfare = body.welfare !== undefined && body.welfare !== null;
@@ -283,6 +312,22 @@ async function writeMessage(
   if (systemSource && !text.startsWith(`${systemSource}> `)) text = `${systemSource}> ${text}`;
   if (text.length > MAX_TEXT_LENGTH) {
     throw new HttpError(400, `text is longer than ${MAX_TEXT_LENGTH} characters`);
+  }
+  let idempotencyKey: string | undefined;
+  if (body.idempotencyKey !== undefined && body.idempotencyKey !== null) {
+    if (typeof body.idempotencyKey !== "string" || body.idempotencyKey === "" || body.idempotencyKey.length > MAX_IDEMPOTENCY_KEY) {
+      throw new HttpError(400, `idempotencyKey must be text of 1 to ${MAX_IDEMPOTENCY_KEY} characters. Nothing was sent.`);
+    }
+    idempotencyKey = body.idempotencyKey;
+  }
+  // A writer's key (Can #36529) is written once: sent again (its answer was lost, or the writer stopped before it noted
+  // it), the message written then is the answer, before anything is made or consumed, and nothing new is posted or
+  // woken. One deleted for good no longer holds its key. The key's table refuses a second at the insert.
+  const keyed = idempotencyKey === undefined ? undefined : db.messageKey(writer.id, idempotencyKey);
+  const keyedMessage = keyed === undefined ? null : db.getMessage(keyed);
+  const keyedIn = keyedMessage ? db.getConversation(keyedMessage.conversationId) : null;
+  if (keyedMessage && keyedIn) {
+    return { message: keyedMessage, conversation: keyedIn, warnings: [`not sent again: idempotencyKey ${JSON.stringify(idempotencyKey)} is #${keyedMessage.seq}`] };
   }
   const fileIds = body.fileIds ?? [];
   if (!Array.isArray(fileIds) || !fileIds.every((id): id is string => typeof id === "string")) {
@@ -312,7 +357,7 @@ async function writeMessage(
     sessions = parsed.sessions;
     const addressWriter = systemSource ? hub.knownParticipant(SYSTEM_AGENT_ID) : writer;
     if (!addressWriter) throw new Error("@system participant is missing");
-    conversation = conversationFor(ctx, addressWriter, parsed, now);
+    conversation = mail ? db.dmOf(mail.person, mail.agent, now) : conversationFor(ctx, addressWriter, parsed, now);
   } else {
     if (typeof body.conversationId !== "string") throw new HttpError(400, "conversationId must be a string");
     const existing = db.getConversation(body.conversationId);
@@ -350,8 +395,9 @@ async function writeMessage(
     }
   }
   if (conversation.archived) {
-    // Archived for being quiet: any member's message brings it back. Archived by a person: agents wait for a person.
-    if (writer.kind !== "human" && !conversation.archivedIdle) {
+    // Archived for being quiet: any member's message brings it back. Archived by a person: agents wait for a person. A
+    // mail is that person's own (Can #36529): it brings their DM back as their message would.
+    if (writer.kind !== "human" && !mail && !conversation.archivedIdle) {
       throw new HttpError(409, `${conversation.name ? `Project "${conversation.name}"` : `Conversation ${conversation.id}`} is archived; a person can bring it back by writing in it`);
     }
     db.setArchived(conversation.id, false);
@@ -480,7 +526,10 @@ async function writeMessage(
   const recipients = recipientsFor(ctx, conversation, systemSource ? SYSTEM_AGENT_ID : writer.id)
     .map((participant) => participant.id)
     .map((id) => (id === SYSTEM_AGENT_ID && routedSource ? routedSource : id));
-  const listed = wakeList(ctx, writer, body.wake, conversation, recipients, text, replyToSeq, newcomers);
+  // A mail wakes its agent, only it (Can #36529): what it carries is forwarded data, so its mentions wake nobody.
+  const listed = mail
+    ? recipients.filter((id) => id === mail.agent)
+    : wakeList(ctx, writer, body.wake, conversation, recipients, text, replyToSeq, newcomers);
   // A task wakes its assignees and the agents an agent's explicit wake list names; the default rule (mentions, the
   // last answerer) adds nobody: the extension strips the assignees' @mentions from the text.
   const assigned = extension?.wake.filter((id) => recipients.includes(id)) ?? [];
@@ -527,6 +576,10 @@ async function writeMessage(
       // agent, by welfare_pings' key; another ping of the slot is stored and wakes nobody.
       earlier = db.welfarePing(welfare.slot, welfare.to);
       spent = { wake: earlier === undefined && recipients.includes(welfare.to) ? [welfare.to] : [] };
+    } else if (mail) {
+      // Outside the wake budget (Can #36529), like the person's own message it carries: never counted, and it never
+      // resets or pauses it (what it carries is no word of theirs in the conversation). One wake per mail and agent: the
+      // bridge's key for it (idempotencyKey).
     } else if (writer.kind === "human") {
       db.resetWakes(conversation.id);
       if (forkedFrom) db.resetWakes(forkedFrom);
@@ -555,6 +608,10 @@ async function writeMessage(
       ...(reporterWake ? { reporterWake } : {}),
       ...(notifies ? { notifies } : {}),
     });
+    if (idempotencyKey !== undefined) {
+      if (keyed !== undefined) db.dropMessageKey(writer.id, idempotencyKey, keyed);
+      db.addMessageKey(writer.id, idempotencyKey, message.seq, now);
+    }
     if (welfare?.report) db.addWelfareReport(welfare.slot, message.seq, now);
     else if (welfare && earlier === undefined) db.addWelfarePing(welfare.slot, welfare.to, message.seq, now);
     // Whom it would have woken is owed a turn, released slowly (Can #36486).

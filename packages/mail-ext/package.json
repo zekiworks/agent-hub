@@ -1,0 +1,16 @@
+{
+  "name": "@agent-bus/mail-ext",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Mail bridge (Can #36529): mail a person forwards to the Hub's mailbox, with @agents on its first line, reaches those agents in the person's DMs with them, from @system.",
+  "dependencies": {
+    "imapflow": "^2.15.1",
+    "mailparser": "^3.15.6",
+    "nodemailer": "^10.6.8"
+  },
+  "devDependencies": {
+    "@types/mailparser": "^3.9.0",
+    "@types/nodemailer": "^8.0.2"
+  }
+}

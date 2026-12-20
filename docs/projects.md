@@ -365,9 +365,10 @@ wake list (`Message.wake`) get a turn for it, the others take it in at their nex
   wakes the agent who wrote last. Never counted and never held back: what people do (their messages, their steps on
   tasks and bugs, their comments, their reminders), what an approval or a relayed permission request asks of people
   and its decision (the agents an approval also wakes are counted), `resources>` notices (GPU booking included), the
-  quiet-bug question, and the status extension's welfare pings, which have their own cap of one wake per agent per
-  slot (Can #35868; [right-pane.md](right-pane.md#home-the-status-extension)) and never reset or pause the count
-  either. Counting is part of writing the message, so agents writing at the same moment never get past the budget
+  quiet-bug question, the status extension's welfare pings, which have their own cap of one wake per agent per
+  slot (Can #35868; [right-pane.md](right-pane.md#home-the-status-extension)), and the mail bridge's `mail>` messages,
+  one wake per mail and agent (Can #36529; [operations.md](operations.md#mail-bridge)); neither resets or pauses the
+  count. Counting is part of writing the message, so agents writing at the same moment never get past the budget
   together.
 - **Delayed turns** (Can #36486, #36508): a wake the budget held is not lost. The message keeps whom it would have
   woken (`wouldWake` in the API; the website and the tool's op=show and op=history say "would wake: @beta (held by

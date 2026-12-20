@@ -1,8 +1,15 @@
 /** The one visible identity for notices produced by bus extensions and built-in services. */
 export const SYSTEM_AGENT_ID = "system";
 
+/**
+ * The source of @system's mail (Can #36529): the mail bridge (packages/mail-ext) gives agents the mail a person sent to
+ * the Hub's mailbox, `mail> from can@example.com · Subject: …`, each in that person's DM with the agent, waking only it.
+ * Its socket @mail is hidden behind @system like the other sources'.
+ */
+export const MAIL_SYSTEM_SOURCE = "mail";
+
 /** Internal source agents kept for compatibility and reply delivery, but hidden behind @system in participant lists. */
-export const SYSTEM_SOURCE_AGENT_IDS = ["status", "task", "resources"] as const;
+export const SYSTEM_SOURCE_AGENT_IDS = ["status", "task", "resources", MAIL_SYSTEM_SOURCE] as const;
 
 /**
  * The source of @system's reminders (Can #24370): "@system ping me tomorrow …" from a person is answered and, at the

@@ -927,6 +927,8 @@ export class BusDatabase {
       CREATE TABLE IF NOT EXISTS welfare_pings (slot INTEGER NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (slot, agent));
       -- The slot's report to its person (#36101): written once; sending it again answers with this one.
       CREATE TABLE IF NOT EXISTS welfare_reports (slot INTEGER PRIMARY KEY, seq INTEGER NOT NULL, at INTEGER NOT NULL);
+      -- Writers' idempotency keys (Can #36529): the message each key wrote; the key refuses a second.
+      CREATE TABLE IF NOT EXISTS message_keys (writer TEXT NOT NULL, key TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (writer, key));
       -- The newest link step (Ümit #35344) the Hub has applied, by the Tasks service's numbering, and which store of it
       -- numbered it (Codex #35409, #35452): every step is applied once and in order, also one whose answer was lost.
       CREATE TABLE IF NOT EXISTS bug_link_mark (id INTEGER PRIMARY KEY CHECK (id = 1), generation TEXT NOT NULL, step INTEGER NOT NULL);
@@ -2045,6 +2047,21 @@ export class BusDatabase {
 
   addWelfareReport(slot: number, seq: number, at: number): void {
     this.db.query("INSERT INTO welfare_reports (slot, seq, at) VALUES (?1, ?2, ?3)").run(slot, seq, at);
+  }
+
+  /** The message `writer` wrote with idempotency key `key` (Can #36529), when there was one. */
+  messageKey(writer: string, key: string): number | undefined {
+    return this.db.query<{ seq: number }, [string, string]>("SELECT seq FROM message_keys WHERE writer = ?1 AND key = ?2").get(writer, key)?.seq;
+  }
+
+  /** `seq` is the message `writer`'s key `key` wrote; a second for the key fails (its primary key). */
+  addMessageKey(writer: string, key: string, seq: number, at: number): void {
+    this.db.query("INSERT INTO message_keys (writer, key, seq, at) VALUES (?1, ?2, ?3, ?4)").run(writer, key, seq, at);
+  }
+
+  /** Frees `writer`'s key `key` from message `seq`, deleted for good: only that one, never a key written since. */
+  dropMessageKey(writer: string, key: string, seq: number): void {
+    this.db.query("DELETE FROM message_keys WHERE writer = ?1 AND key = ?2 AND seq = ?3").run(writer, key, seq);
   }
 
   /** `participantId`'s own bookmarks, newest first (Can #11065). */

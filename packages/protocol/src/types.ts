@@ -2,6 +2,8 @@ export const PROTOCOL_VERSION = "2.0.0";
 export const DEFAULT_BUS_PORT = 7800;
 /** The single conversation every agent receives. */
 export const ALL_CONVERSATION_ID = "all";
+/** The longest a message's text may be, in characters: longer is refused (the mail bridge cuts a mail to it; Can #36529). */
+export const MAX_TEXT_LENGTH = 100_000;
 
 export type ParticipantKind = "agent" | "human";
 
@@ -1801,6 +1803,13 @@ export interface PostMessageRequest {
    * else's mark is refused (403).
    */
   welfare?: { slot: number; deadline: number } | { slot: number; report: true };
+  /**
+   * A key of the writer's own for this message (up to 200 characters; Can #36529): the Hub keeps it with the message, so
+   * a retry of a post whose answer was lost writes nothing new. Sent again with the same key, by the same writer, the
+   * answer is the message written then (wherever it is now, also deleted), with a `not sent again` warning, and nobody
+   * is woken again. The mail bridge sends one per mail and agent.
+   */
+  idempotencyKey?: string;
 }
 
 export interface PostMessageResponse {
