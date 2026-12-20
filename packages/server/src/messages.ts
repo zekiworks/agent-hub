@@ -1173,6 +1173,8 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
   if (into !== undefined) {
     const intoMessage = db.getMessage(into);
     if (!intoMessage) throw new HttpError(400, `There is no thread #${into}`);
+    // As Move thread: a thread whose first message was deleted takes nothing more (antigravity-benchmark #36212).
+    if (intoMessage.deletedAt) throw new HttpError(400, `#${into} is deleted: pick another thread`);
     if (intoMessage.conversationId !== target.id) throw new HttpError(400, `#${into} is in another conversation, not ${label}: pick its room to move it there`);
     if (db.threadRootOf(into) !== into) throw new HttpError(400, `#${into} is not the first message of a thread`);
     thread = intoMessage.threadTitle ? `"${intoMessage.threadTitle}"` : `#${into}`;

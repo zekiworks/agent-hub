@@ -211,6 +211,12 @@ test("to another room: refused for a room I am not in, a reply others answer, a 
   await postJson(bus, `/api/messages/${plans.message.seq}/title`, { from: "carol", title: "Plans" });
   const elsewhere = await moveTo(loose.message.seq, "carol", id, plans.message.seq);
   expect([elsewhere.status, await elsewhere.text()]).toEqual([400, expect.stringContaining("another conversation")]);
+  // A thread whose first message was deleted: no longer one to go into.
+  const gone = await send({ from: "carol", conversationId: small, text: "old plans" });
+  await postJson(bus, `/api/messages/${gone.message.seq}/title`, { from: "carol", title: "Old plans" });
+  expect((await postJson(bus, `/api/messages/${gone.message.seq}/delete`, { from: "carol" })).status).toBe(200);
+  const intoGone = await moveTo(loose.message.seq, "carol", small, gone.message.seq);
+  expect([intoGone.status, await intoGone.text()]).toEqual([400, expect.stringContaining("deleted")]);
   const here = (await getJson<MessagesResponse>(bus, `/api/conversations/${id}/messages`, "carol")).messages;
   expect(here.filter((m) => [root, reply, loose.message.seq].includes(m.seq)).map((m) => m.conversationId)).toEqual([id, id, id]);
   expect(here.some((m) => m.systemSource === "moved")).toBe(false);
