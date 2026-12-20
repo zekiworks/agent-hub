@@ -291,15 +291,18 @@ function notificationsSetting(): HTMLElement {
     denied: "Notifications are blocked for this site: allow them in the browser's (or the iPhone's) settings for Agent Hub, then come back.",
     off: "Off on this device.",
     on: "On for this device: a banner when a message needs you, even with Agent Hub closed.",
+    unknown: "Couldn't check with the Hub whether this device gets its notifications.",
   };
   // Blocked by the browser: the page cannot open its settings, so it says where, and checks again after (Ümit #19338:
-  // this used to be a "Notifications blocked" button in the top bar).
+  // this used to be a "Notifications blocked" button in the top bar). The same when the Hub didn't answer (Codex #36065).
   const again = h("button", "link-btn", "Check again");
   again.type = "button";
-  again.addEventListener("click", () => void pushState().then((state) => show(state, state === "denied" ? "Still blocked." : "")));
+  again.addEventListener("click", () =>
+    void pushState().then((state) => show(state, state === "denied" ? "Still blocked." : state === "unknown" ? "Still no answer." : ""))
+  );
   const show = (state: PushState, note = ""): void => {
     line.textContent = `${TEXT[state]}${note ? ` ${note}` : ""}`;
-    buttons.replaceChildren(...(state === "off" ? [on] : state === "on" ? [test, " · ", off] : state === "denied" ? [again] : []));
+    buttons.replaceChildren(...(state === "off" ? [on] : state === "on" ? [test, " · ", off] : state === "denied" || state === "unknown" ? [again] : []));
     renderNotifyButton();
   };
   // The "🔔 Enable notifications" button in the top bar: off unless asked for here (Ümit #19652).

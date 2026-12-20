@@ -17,7 +17,9 @@ export type PushState =
   | "home-screen-first"
   | "denied"
   | "off"
-  | "on";
+  | "on"
+  /** Subscribed, but asking the Hub whether it still uses the subscription failed: nothing changes until it answers. */
+  | "unknown";
 
 const APPLE_TOUCH = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const standalone = (): boolean =>
@@ -62,7 +64,13 @@ export async function pushState(): Promise<PushState> {
   if (!supported()) return "unsupported";
   if (Notification.permission === "denied") return "denied";
   const sub = await subscription();
-  const on = sub !== null && (await hubUses(sub));
+  let on = false;
+  try {
+    on = sub !== null && (await hubUses(sub));
+  } catch {
+    // The Hub didn't answer (Codex #36065): the mark and a pending offer stay; the next check asks again.
+    return "unknown";
+  }
   // Off for this Hub: the page's own notifications (notify.ts) are this device's alerts again.
   if (!on) localStorage.removeItem(PUSH_KEY);
   return on ? "on" : "off";

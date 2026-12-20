@@ -31,7 +31,7 @@ let pushService: Bun.Server<undefined>;
 beforeAll(async () => {
   pushService = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null, { status: 201 }) });
   // The test's push service is a local address, which the Hub accepts only with this option.
-  hub = startHub({ humans: ["carol", "dave", "erin", "frank", "gina"], pushAnyEndpoint: true });
+  hub = startHub({ humans: ["carol", "dave", "erin", "frank", "gina", "hal"], pushAnyEndpoint: true });
   hubKey = ((await (await fetch(`${hub.url}/api/push/key`, { headers: hub.as("carol") })).json()) as { publicKey: string }).publicKey;
   if (chromePath) browser = await chromium.launch({ executablePath: chromePath, args: ["--headless=new"] });
 });
@@ -55,8 +55,13 @@ interface Device {
  * Headless Chromium has no push service, so the page's PushManager stands in for one; `pushLog` records the
  * subscriptions the page ended and the keys it subscribed with.
  */
-async function open(human: string, device: Device, stored: Record<string, string> = { "agent-bus.pushOffer": "ask" }): Promise<Page> {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, permissions: ["notifications"] });
+async function open(
+  human: string,
+  device: Device,
+  stored: Record<string, string> = { "agent-bus.pushOffer": "ask" },
+  { width = 390, before }: { width?: number; before?: (page: Page) => Promise<unknown> } = {},
+): Promise<Page> {
+  const context = await browser.newContext({ viewport: { width, height: 844 }, permissions: ["notifications"] });
   await context.addInitScript(
     ([s, human, device, stored]) => {
       if (s) localStorage.setItem("agent-bus.session", s);
@@ -87,6 +92,7 @@ async function open(human: string, device: Device, stored: Record<string, string
     [hub.session(human) ?? "", human, device, stored] as const,
   );
   const page = await context.newPage();
+  await before?.(page);
   await page.goto(`${hub.url}/#/c/all`);
   return page;
 }
@@ -176,6 +182,40 @@ browserTest("a subscription this Hub has for someone else on the browser is offe
     // Made for this Hub's key: the same subscription, now erin's.
     expect(await pushLog(page)).toEqual({ unsubscribed: [], subscribedWith: [] });
     expect(hubHas(d.endpoint)).toEqual({ [d.endpoint]: "erin" });
+  } finally {
+    await page.context().close();
+  }
+}, 30_000);
+
+browserTest("a failed check with the Hub keeps the mark and the offer, Settings says so with Check again, and a later check finds it on", async () => {
+  const d = device(hubKey);
+  await subscribed("hal", d);
+  let failing = true;
+  const errors: string[] = [];
+  // The Hub's answer fails from the start: the start-up check and the first-screen offer get no answer either.
+  const page = await open("hal", d, { "agent-bus.pushOffer": "ask", "agent-bus.push": "1" }, {
+    width: 1280,
+    before: async (p) => {
+      p.on("pageerror", (err) => errors.push(err.message));
+      await p.route("**/api/push/known", (route) => (failing ? route.fulfill({ status: 503, body: "down" }) : route.continue()));
+    },
+  });
+  try {
+    await page.locator("#settings-btn").click({ timeout: 10_000 });
+    const again = page.getByRole("button", { name: "Check again" });
+    await again.waitFor({ timeout: 10_000 });
+    await page.getByText(/couldn't check with the hub/i).waitFor({ timeout: 5_000 });
+    // Nothing was decided on the failed answer: still marked, the first-screen offer still due, no card shown.
+    expect(await page.evaluate(() => [localStorage.getItem("agent-bus.push"), localStorage.getItem("agent-bus.pushOffer")])).toEqual(["1", "ask"]);
+    expect(await offer(page).count()).toBe(0);
+    failing = false;
+    await again.click();
+    await page.getByText(/on for this device/i).waitFor({ timeout: 5_000 });
+    // The failure was not kept as the answer, and the device's subscription was neither replaced nor given up.
+    expect(await page.evaluate(() => localStorage.getItem("agent-bus.push"))).toBe("1");
+    expect(await pushLog(page)).toEqual({ unsubscribed: [], subscribedWith: [] });
+    expect(hubHas(d.endpoint)).toEqual({ [d.endpoint]: "hal" });
+    expect(errors).toEqual([]);
   } finally {
     await page.context().close();
   }

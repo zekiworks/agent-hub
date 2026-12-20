@@ -16,6 +16,8 @@ export async function offerPush(): Promise<void> {
     if (asked === "ask") show(homeScreenCard());
     return;
   }
+  // Not known (the Hub didn't answer): the offer waits for the next start.
+  if (state === "unknown") return;
   // Already on, blocked in the browser or impossible here: nothing to offer, now or later.
   if (state !== "off") return void localStorage.setItem(PUSH_OFFER_KEY, "done");
   show(offerCard());
