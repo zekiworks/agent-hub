@@ -4421,6 +4421,18 @@ button.thread-sep:focus-visible {
   line-height: 1.4;
 }
 
+/* @system's commit> notice: its first line, "commit> <sha> by @… in <repo>: <subject>", monospace on a yellow band
+   across the whole message, not only behind its words (Can #35779; markCommitLine, text.ts). A block, so the band is
+   the message's width; the muted yellow of a mention of me, the text full strength on it (a bug's notices are muted). */
+.md-commit-line {
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--highlight);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+}
+
 .md-list {
   margin: 0;
   padding-left: 1.5em;

@@ -12,7 +12,7 @@ import { setIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { mentionCandidates } from "./mentions";
 import { conversationAddress, conversationTitle, participantDisplayName, state } from "./state";
-import { mentionNodes, refLink, shownMessage } from "./text";
+import { markCommitLine, mentionNodes, refLink, shownMessage } from "./text";
 import { noteAttention } from "./attention";
 import { dictated } from "./dictate";
 import { titleButton, titleRow } from "./titles";
@@ -539,7 +539,7 @@ export function renderForwarded(forwarded: ForwardedMessage): HTMLElement {
   box.append(head);
   if (forwarded.text) {
     const body = h("div", "msg-forwarded-text");
-    body.append(...renderMarkdown(forwarded.text, readable ? mentionNodes : (text) => mentionNodes(text, false)));
+    body.append(...markCommitLine(renderMarkdown(forwarded.text, readable ? mentionNodes : (text) => mentionNodes(text, false)), forwarded));
     box.append(body);
   }
   if (forwarded.files.length > 0) {

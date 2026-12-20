@@ -1,5 +1,5 @@
 // Inline nodes of message text: @mentions highlighted, #n message references linked.
-import { ALL_CONVERSATION_ID, mentionedIds, mentionSpans, titledName, type Conversation, type Message } from "@agent-bus/protocol";
+import { ALL_CONVERSATION_ID, mentionedIds, mentionSpans, SYSTEM_AGENT_ID, titledName, type Conversation, type Message } from "@agent-bus/protocol";
 import { api } from "./api";
 import { dom, holdInView, showInView } from "./dom";
 import { hooks } from "./hooks";
@@ -12,6 +12,21 @@ import { noteAttention } from "./attention";
 /** `text` mentions me as `@me` or inside `@{…}`. */
 export function mentionsMe(text: string): boolean {
   return mentionedIds(text).includes(state.me);
+}
+
+// The commit> notice's first line, then a blank line or nothing (markCommitLine).
+const COMMIT_LINE_RE = /^commit> [^\n]*(?:\n[ \t]*\n|$)/;
+
+/**
+ * `nodes` (`message`'s text, rendered) with the first line of @system's commit> notice, "commit> <sha> by @… in <repo>:
+ * <subject>" (a commit reported to a bug, extension-runtime.ts), set apart: monospace on a yellow band across the whole
+ * message (Can #35779). Only when that line is a paragraph of its own, as the Hub writes it; the rest stays as it is.
+ */
+export function markCommitLine(nodes: Node[], message: { from: string; text: string }): Node[] {
+  const first = nodes[0];
+  if (message.from === SYSTEM_AGENT_ID && COMMIT_LINE_RE.test(message.text) && first instanceof HTMLElement && first.classList.contains("md-p"))
+    first.classList.add("md-commit-line");
+  return nodes;
 }
 
 /**

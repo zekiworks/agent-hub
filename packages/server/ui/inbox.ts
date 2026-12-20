@@ -16,7 +16,7 @@ import { renderMarkdown } from "./markdown";
 import { closePane, onWorkspaceChange, refreshPane, registerExtension, renderRail, savedState, saveState, tabShown, toggleGlobal, whenStateRestored } from "./pane";
 import { navigate, viewHash } from "./routing";
 import { conversationTitle, state } from "./state";
-import { fetchMessage, mentionNodes } from "./text";
+import { fetchMessage, markCommitLine, mentionNodes } from "./text";
 import { closeWindowButton } from "./dialogs";
 import { dictated } from "./dictate";
 
@@ -324,8 +324,7 @@ function renderOwnTasks(root: HTMLElement): boolean {
     void fetchMessage(own.seq).then(
       ({ message, conversation }) => {
         from.replaceChildren(...mentionNodes(` #${own.seq} from @${message.from}`), inWhere(conversation));
-        const body = message.deletedAt ? "(message deleted)" : message.text;
-        text.replaceChildren(...inline(body.length > 600 ? `${body.slice(0, 599)}…` : body));
+        text.replaceChildren(...preview(message));
       },
       (error) => (text.textContent = `(${errorText(error)})`)
     );
@@ -405,7 +404,7 @@ function waitingCard(item: NeedsResponse["items"][number], byId: Map<string, Con
   if (conversation) head.append(inWhere(conversation));
   head.append(h("span", "inbox-when", ` · ${dateTime(message.createdAt)}`));
   const text = h("div", "inbox-text");
-  text.append(...inline(message.text.length > 600 ? `${message.text.slice(0, 599)}…` : message.text));
+  text.append(...preview(message));
   const actions = h("div", "inbox-actions needs-actions");
   const button = (label: string, className: string, title: string, run: () => void) => {
     const value = h("button", `btn inbox-btn ${className}`, label);
@@ -539,6 +538,15 @@ function inline(text: string): Node[] {
   const nodes = renderMarkdown(text, mentionNodes);
   const only = nodes[0];
   return nodes.length === 1 && only instanceof HTMLElement && only.classList.contains("md-p") ? Array.from(only.childNodes) : nodes;
+}
+
+/**
+ * A message's text on an Inbox card: its first 600 characters, inline; a commit> notice's first line on its band, as in
+ * its conversation (Can #35779, Codex #35933: a commit notice taken as My task showed it plain).
+ */
+function preview(message: Message): Node[] {
+  const body = message.deletedAt ? "(message deleted)" : message.text;
+  return markCommitLine(inline(body.length > 600 ? `${body.slice(0, 599)}…` : body), message);
 }
 
 /** "@beta: accepted · @carol: open", each state its colour. */

@@ -16,7 +16,7 @@ import { closePaneDialog, onWorkspaceChange, openPaneDialog, paneDialogShows, pa
 import { placeConfirmed } from "./misplaced";
 import { TOUCH, uploadFile } from "./send";
 import { conversationTitle, hasProjectColor, projectColor, state, type View } from "./state";
-import { mentionNodes } from "./text";
+import { markCommitLine, mentionNodes } from "./text";
 import { refetchMessage, replyExpected } from "./threads";
 import { hasTitleModel, suggestTitle, titleButton } from "./titles";
 
@@ -1294,7 +1294,7 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
     if (reply.deletedAt) continue;
     const item = h("li", `bug-comment${reply.from === "system" ? " bug-notice" : ""}`);
     const text = h("div", "bug-comment-text");
-    text.append(...renderMarkdown(reply.text, mentionNodes), ...filesOf(reply));
+    text.append(...markCommitLine(renderMarkdown(reply.text, mentionNodes), reply), ...filesOf(reply));
     item.append(h("div", "bug-comment-head", `@${reply.from} · ${relativeTime(reply.createdAt)}`), text);
     comments.append(item);
   }

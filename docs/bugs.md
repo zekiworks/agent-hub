@@ -238,6 +238,9 @@ Files:
 M packages/server/src/auth.ts
 ```
 
+On the website its first line, `commit> …`, is monospace on a yellow band across the whole message, in the room, the
+thread and the bug's page (Can #35779); the rest reads as any message.
+
 It is posted by this machine's agent working in that repository (its folder, or one inside or around it), which must
 be a member of the bug's project or room; when there is none, by the bug's assignee if that is one of this machine's
 agents, wherever it works (Can #32079: an agent committing from a worktree outside its folder was never matched). The same commit is never posted twice to a bug; a rebased or amended commit

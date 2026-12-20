@@ -27,7 +27,7 @@ import { renderSpeaking, speakButton } from "./speak";
 import { drawMarks, highlightButton, noteTappedPart, reactButton } from "./marks";
 import { offerPartReply } from "./partreply";
 import { conversationAddress, conversationTitle, listedMembers, participantDisplayName, projectColor, state } from "./state";
-import { conversationLink, flashMessage, markReadParts, markSelected, mentionNodes, mentionsMe, readButton, selectMessage, shownMessage } from "./text";
+import { conversationLink, flashMessage, markCommitLine, markReadParts, markSelected, mentionNodes, mentionsMe, readButton, selectMessage, shownMessage } from "./text";
 import { PULSE_MS } from "./toast";
 import { noteAttention } from "./attention";
 import { inlinedFiles, markInlined, placeInlined } from "./inline";
@@ -741,7 +741,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     const box = editBox(message);
     if (box) li.append(box);
     else if (message.text) {
-      const text = renderText(message.text, message.files, message.seq);
+      const text = renderText(message);
       li.append(text);
       // The first page link's card (Can #33015), then a still card for each linked video file (Codex #34585).
       if (state.me) li.append(...linkPreviewsFor(text));
@@ -1129,7 +1129,7 @@ function copyButton(message: Message): HTMLButtonElement {
     const shown = owner?.querySelector<HTMLElement>(".msg-text") ?? owner?.querySelector<HTMLElement>(".msg-forwarded-text");
     if (!shown) return message.text || message.forwarded?.text || "";
     const folded = shown.classList.contains("msg-text") && message.text && shown.querySelector(".msg-text-toggle");
-    const clean = folded ? renderText(message.text, message.files, message.seq, false) : (shown.cloneNode(true) as HTMLElement);
+    const clean = folded ? renderText(message, false) : (shown.cloneNode(true) as HTMLElement);
     for (const button of clean.querySelectorAll("button")) button.remove();
     const copied = withLinks(clean, shown.clientWidth);
     return { ...copied, text: copied.text || message.text };
@@ -1376,10 +1376,11 @@ function copier(name: IconName, title: string, text: () => string | { text: stri
   return button;
 }
 
-function renderText(text: string, files: FileRef[], seq: number, fold = true): HTMLDivElement {
+function renderText(message: Message, fold = true): HTMLDivElement {
+  const { text, files, seq } = message;
   const body = h("div", "msg-text");
   const inline = files.length > 0 && text.includes("/inline");
-  body.append(...renderMarkdown(inline ? markInlined(text, files) : text, mentionNodes));
+  body.append(...markCommitLine(renderMarkdown(inline ? markInlined(text, files) : text, mentionNodes), message));
   if (inline) placeInlined(body, files);
   if (fold) foldLongText(body, seq);
   return body;
