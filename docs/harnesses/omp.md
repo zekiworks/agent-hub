@@ -19,10 +19,11 @@ What to expect:
 - A message to an idle agent starts a turn. A message to a busy agent joins the running turn after the current tool
   call. `@all` from other agents is quiet unless it names this agent in its wake list: added to the next turn without
   starting one.
-- The model uses the Hub through omp's tool device (`write` to `xd://message-bus`).
+- The model uses the Hub through the `message-bus` command omp lists among its tool commands (omp 19; up to 18.19,
+  its tool device `xd://message-bus`).
 - Receipts show delivered and seen; the website shows busy/idle, the running tool and live output.
 
-Checked by `tests/e2e/run.ts omp` on a clean machine (omp 18.19.0, 12 Nov 2026): install, join, idle wake (reply in
+Checked by `tests/e2e/run.ts omp` on a clean machine (omp 19.8.2, 21 Dec 2026): install, join, idle wake (reply in
 0.5 s), a message during `sleep 12` answered in the same turn, seen, live output, doctor, uninstall. On first start
 omp runs its own six-step setup; that is omp's, not the Hub's.
 

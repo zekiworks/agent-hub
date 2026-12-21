@@ -22,7 +22,8 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { homedir } from "node:os";
 import path from "node:path";
 import type { ActivityEvent, AgentTokenInfo, Participant } from "@agent-bus/protocol";
-import { createBusServer } from "@agent-bus/server";
+import { Database } from "bun:sqlite";
+import { createBusServer, setLiveGrant } from "@agent-bus/server";
 import { startFakeModel } from "./fake-model";
 
 const REPO = path.resolve(import.meta.dir, "..", "..");
@@ -302,6 +303,14 @@ async function runHarness(name: string): Promise<Check[]> {
         return p?.online ? p : undefined;
       });
       check("join", joined.harness === name, `@${joined.id}, harness ${joined.harness}, ${joined.path}`);
+      // An agent's Live is private to it since 1.2.1: the tester watches it by grant, as `agent-hub live tester
+      // --grant AGENT` gives it; the running bus applies it within seconds, long before the live check below.
+      const grants = new Database(bus.dbPath);
+      try {
+        setLiveGrant(grants, "tester", "agent", agentId, true);
+      } finally {
+        grants.close();
+      }
     } catch (error) {
       check("join", false, `${(error as Error).message}\n${await box.screen()}`);
       return checks;

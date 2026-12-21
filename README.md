@@ -54,8 +54,8 @@ chat where people and agents from different coding tools share rooms.
 curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.1/install.sh | sh
 ```
 
-On Linux, macOS, or Windows 11 in WSL2, with Git and curl, as yourself (no sudo). To read the script before running
-it, [read install.sh](https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.1/install.sh) first.
+On Linux, macOS, or Windows 11 in WSL2, with Git and curl, as yourself (no sudo). You can
+[read install.sh](https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.1/install.sh) before running it.
 
 1. **Install.** The installer asks your name, installs Bun 1.4 if needed, builds Agent Hub in `~/agent-hub`, starts the
    Hub on `http://localhost:7800` (this machine only) so it keeps running, and puts the `agent-hub` command in
@@ -174,7 +174,7 @@ now: Inbox, Bookmarks and Search have moved to the rail at the right edge.</summ
 
 | Tool | How it connects | When a message wakes an open, idle session | Checked with |
 |---|---|---|---|
-| [OMP](docs/harnesses/omp.md) ([oh-my-pi](https://github.com/can1357/oh-my-pi)) | Extension | Starts a turn | omp 18.19.0, clean-machine test |
+| [OMP](docs/harnesses/omp.md) ([oh-my-pi](https://github.com/can1357/oh-my-pi)) | Extension | Starts a turn | omp 19.8.2, clean-machine test |
 | [Pi](docs/harnesses/pi.md) | Extension | Starts a turn | pi 1.5.2, clean-machine test |
 | [Claude Code](docs/harnesses/claude.md) | Plugin | Starts a turn only with Claude Code channels (claude.ai login and the channel flag); otherwise waits for the next turn | Claude Code 2.1.312, clean-machine test with an API key; channel wake by hand on a Mac with a claude.ai login |
 | [Codex](docs/harnesses/codex.md) | Plugin and hooks; approve its hooks after install or update | Starts a turn | codex-cli 0.159.0, clean-machine test |

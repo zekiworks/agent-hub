@@ -70,7 +70,8 @@ function shellWait(tool: ToolSpec, args: Record<string, unknown>): Record<string
 
 /**
  * How this harness calls the bus tool: directly (`message-bus`, `mcp__…message-bus…`), or, in omp, as a tool device
- * (`write` to `xd://message-bus` with the arguments as JSON content; the system prompt lists the device).
+ * (`write` to `xd://message-bus` with the arguments as JSON content; the system prompt lists the device), or, in omp
+ * 19, as a tool command run in its shell (`message-bus -j '<json>'`; the system prompt lists it under its commands).
  */
 interface BusCall {
   make(args: Record<string, unknown>): Call;
@@ -84,6 +85,18 @@ function busCall(items: Item[], tools: ToolSpec[]): BusCall | undefined {
     return {
       make: (args) => ({ name: direct.name, args, ...(direct.namespace ? { namespace: direct.namespace } : {}) }),
       read: (c) => (c.name === direct.name ? c.args : undefined),
+    };
+  }
+  const shell = tools.find(isShellTool);
+  const command = /^- `message-bus` — /m;
+  if (shell && items.some((i) => i.role !== "assistant" && command.test(i.text))) {
+    const prefix = "message-bus -j '";
+    return {
+      make: (args) => ({ name: shell.name, args: shellArgs(shell, `${prefix}${JSON.stringify(args)}'`) }),
+      read: (c) => {
+        const run = c.name === shell.name ? (c.args.cmd ?? c.args.command) : undefined;
+        return typeof run === "string" && run.startsWith(prefix) ? parseArgs(run.slice(prefix.length, -1)) : undefined;
+      },
     };
   }
   const write = tools.find((t) => t.name === "write");
