@@ -5,6 +5,7 @@ import { BRAND } from "./brand";
 import { setReplyTo, updateComposerState } from "./composer";
 import { dom, nearBottom, PHONE, restoreReadingPosition } from "./dom";
 import { dateTime, dayFormat, dayKey, errorText, fullFormat, nameList } from "./format";
+import { shareAllFilesButton } from "./file-share";
 import { changeButtons, deleteQuestion, editBox } from "./edit";
 import { h } from "./html";
 import { hoverRedrawn } from "./hoveractions";
@@ -637,6 +638,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   const copy = quoted && !deleted ? copyButton(message) : undefined;
   // ↪ shows it to someone else (Can #12470).
   const forward = state.me && !deleted ? forwardButton(message) : undefined;
+  // Every file at once to another app, beside Forward (Ümit #37402: seven demo films for WhatsApp, Mail or X).
+  const shareAll = deleted ? undefined : shareAllFilesButton(message.seq, [...message.files, ...(message.forwarded?.files ?? [])]);
   // Into another thread of the room (Ümit #24785), or to another room (Ümit #36115): my own messages, and agents' in a
   // conversation I am in (Can #36411). A thread's first message moves with its whole thread (Ümit #36864).
   const canMove = movable(message, threads);
@@ -716,7 +719,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   // on hover. "Should have been reviewed" (⚑) where Review is set up and the message got no notice (Can #23788).
   const extra = h("div", "msg-actions-extra");
   const extraColumn = h("div", "msg-actions-extra-column");
-  const extraButtons = [...extensionButtons, forward, move, branch, nameIt, speak, bookmark, pin, ownTask, missedReviewButton(message), voiceReply];
+  const extraButtons = [...extensionButtons, forward, shareAll, move, branch, nameIt, speak, bookmark, pin, ownTask, missedReviewButton(message), voiceReply];
   for (const button of extraButtons) {
     if (button) extraColumn.append(button);
   }
@@ -728,7 +731,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     "click",
     (event) => {
       const button = event.target instanceof Element ? event.target.closest("button") : null;
-      if (!button || button === overflow) return;
+      // Share all files' first tap only fetches: ⋯ stays open for the tap that shares (Ümit #37402).
+      if (!button || button === overflow || button.dataset.keepMenu !== undefined) return;
       actions.classList.remove("msg-actions-open");
       overflow.setAttribute("aria-expanded", "false");
     },

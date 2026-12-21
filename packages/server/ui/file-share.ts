@@ -1,5 +1,5 @@
 import type { FileRef } from "@agent-bus/protocol";
-import { withCurrentKey } from "./api";
+import { fileUrl, withCurrentKey } from "./api";
 import { homeScreenApp, PHONE } from "./dom";
 import { errorText } from "./format";
 import { h } from "./html";
@@ -59,6 +59,102 @@ export function shareFileButton(file: FileRef, url: string, surface: "row" | "vi
     } finally {
       draw(ready ? "ready" : "idle");
       button.disabled = false;
+    }
+  });
+  return button;
+}
+
+/** A message's files fetched for "Share all files", by message: kept apart from its button, which a redraw replaces. */
+let allFiles: { seq: number; files?: File[] } | undefined;
+/** How each Share all files button on the page draws itself, so the one drawn again in its place shows the fetch too. */
+const shareAllDraws = new WeakMap<HTMLButtonElement, () => void>();
+
+function drawShareAllOf(seq: number): void {
+  for (const button of document.querySelectorAll<HTMLButtonElement>(`.msg-share-all-btn[data-seq="${seq}"]`)) shareAllDraws.get(button)?.();
+}
+
+/** Each file downloads, as one file's Share does where the browser cannot share. */
+function downloadEach(files: FileRef[]): void {
+  for (const file of files) {
+    const download = h("a");
+    download.href = fileUrl(file.id);
+    download.download = file.name;
+    download.target = "_blank";
+    download.rel = "noopener";
+    download.click();
+  }
+}
+
+/**
+ * In a message with two or more files, ⋯ → "Share all files (7)": every file in one share sheet (Ümit #37402: seven demo
+ * films to send on to WhatsApp, Mail or X, one Share each). As one file's Share, the files are fetched on the first tap
+ * and shared on it while the browser still allows; otherwise the button says Ready and the next tap shares. Where the
+ * browser cannot share files (Chrome on Linux), or refuses these (Chrome: more than 10 files or 50 MB together), each
+ * file downloads instead.
+ */
+export function shareAllFilesButton(seq: number, files: FileRef[]): HTMLButtonElement | undefined {
+  if (files.length < 2) return undefined;
+  // Safari and Chrome look at neither the files' contents nor their kind here; those are checked when shared.
+  const shareable = typeof navigator.share === "function" && !!navigator.canShare?.({ files: files.map((f) => new File([], f.name, { type: f.mimeType })) });
+  const button = h("button", "msg-action-btn msg-share-all-btn");
+  button.type = "button";
+  button.dataset.seq = String(seq);
+  const draw = () => {
+    const mine = allFiles?.seq === seq ? allFiles : undefined;
+    const state = !mine ? "idle" : mine.files ? "ready" : "loading";
+    const label = state === "loading" ? "Getting the files…" : state === "ready" ? "Ready — tap Share again" : `Share all files (${files.length})`;
+    setIcon(button, "share");
+    button.title = state !== "idle" ? label : shareable ? `${label} with another app` : `${label}: this browser cannot share files, so each downloads`;
+    button.setAttribute("aria-label", label);
+    button.classList.toggle("file-share-ready", state === "ready");
+    button.disabled = state === "loading";
+    // Its ⋯ stays open through the tap that only fetches, for the tap that shares (render.ts folds it on any other).
+    if (shareable && state !== "ready") button.dataset.keepMenu = "";
+    else delete button.dataset.keepMenu;
+  };
+  shareAllDraws.set(button, draw);
+  draw();
+  button.addEventListener("click", async (event) => {
+    // Its icon is drawn again at once: the message took the tap for one on its text and closed its buttons.
+    event.stopPropagation();
+    const ready = allFiles?.seq === seq ? allFiles.files : undefined;
+    if (!ready && !shareable) return downloadEach(files);
+    try {
+      let shared = ready;
+      if (!shared) {
+        allFiles = { seq };
+        drawShareAllOf(seq);
+        const fetched = await Promise.all(
+          files.map(async (file) => {
+            const res = await fetch(withCurrentKey(fileUrl(file.id)));
+            if (!res.ok) throw new Error(`${file.name}: HTTP ${res.status}`);
+            return new File([await res.blob()], file.name, { type: file.mimeType });
+          })
+        );
+        // Another message's Share all files took its place meanwhile.
+        if (allFiles?.seq !== seq) return;
+        allFiles.files = shared = fetched;
+        // Drawn again meanwhile (a message arrived): the button now in its place says Ready.
+        if (!button.isConnected) return;
+      }
+      button.disabled = true;
+      // The files alone, as one file's Share: with a title the iPhone's Copy adds it as an item of its own.
+      await navigator.share({ files: shared });
+      allFiles = undefined;
+    } catch (error) {
+      const refused = error instanceof DOMException && error.name === "NotAllowedError";
+      if (refused && ready) {
+        // Shared right on its tap, so not refused for want of one: the browser does not take these files (Chrome:
+        // more than 10, or 50 MB together).
+        allFiles = undefined;
+        downloadEach(files);
+      } else if (!(refused && allFiles?.seq === seq && allFiles.files)) {
+        // A refusal right after the fetch only wants the next tap; anything else starts over.
+        if (allFiles?.seq === seq) allFiles = undefined;
+        if (!(error instanceof DOMException && error.name === "AbortError")) alert(`Could not share the files: ${errorText(error)}`);
+      }
+    } finally {
+      drawShareAllOf(seq);
     }
   });
   return button;

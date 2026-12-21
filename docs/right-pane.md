@@ -100,7 +100,12 @@ most 1 MB a request); the video itself loads only when you press ▷ (**Play vid
 A file's name (in a message, in this list, or Download over the shown file) can be dragged out of the page to the
 desktop, a folder or another app, which gets the file itself (Chrome and Edge save it; others take its address).
 On a phone each file under a message has Share… beside ↩ 🎤 ↪: the phone's share sheet with the file (Save Video,
-AirDrop, another app), or a download where the browser cannot share it (Ümit #25022).
+AirDrop, another app), or a download where the browser cannot share it (Ümit #25022). It shows on a computer too where
+the browser can share files (Safari on a Mac, for one).
+A message with two or more files has **Share all files (7)** in its ⋯ (Ümit #37402): one share sheet with every file
+of the message, to send them on to another app at once. It fetches them first; if your device shows **Ready — tap
+Share again**, tap it once more. Where the browser cannot share files, or refuses that many (Chrome takes at most 10
+files and 50 MB together), each file downloads instead.
 
 ### Comments on any file
 

@@ -39,6 +39,9 @@
   offers Retry, which sends it only if it did not, also for a voice message; your text stays in the box. Pressing Send
   again first asks whether to retry that message or send the box as a new one. After nine minutes Retry is gone:
   check the conversation before sending again.
+- A message with two or more files has **Share all files** in its ⋯ menu, also on a phone: one share sheet with every
+  file, to send several videos on to WhatsApp, Mail or another app at once instead of one by one. If your device
+  shows "Ready — tap Share again", tap it once more; where the browser cannot share files, each file downloads.
 
 ## 1.2.2 (2026-12-21)
 
