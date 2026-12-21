@@ -1,5 +1,6 @@
 // Overlapping `install cli --force` runs never lose the person's file or an earlier backup, and an install or
-// uninstall killed while writing the Qwen or Grok settings never leaves a partial, unparsable config.
+// uninstall killed while writing the Qwen or Grok settings, or while deleting the adapter, never leaves a partial,
+// unparsable config, an adapter folder the next install refuses, or a copy of the config beside it.
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -80,12 +81,18 @@ const HARNESSES: Harness[] = [
 // The moments a config can be left half-written or half-replaced: cutting a file to length, and moving one over it.
 // The command is killed at the 1st, 2nd, … such call (of any file; strace counts each thread's apart), until it runs to
 // the end without being killed. One of those kills must land while the config's replacement is being made beside it.
-const KILL_POINTS = ["ftruncate,truncate", "rename,renameat,renameat2"];
+// Deleting files too: an uninstall killed while deleting the adapter folder left it half-deleted, without its
+// package.json, and the next install refused it as not Agent Hub's.
+const KILL_POINTS = [
+  { syscalls: "ftruncate,truncate", replacesConfig: true },
+  { syscalls: "rename,renameat,renameat2", replacesConfig: true },
+  { syscalls: "unlink,unlinkat,rmdir", replacesConfig: false },
+];
 
 for (const h of HARNESSES) {
   for (const step of ["install", "uninstall"] as const) {
-    test.skipIf(!STRACE)(`${step} ${h.name} killed while writing its config leaves a whole config_case234`, async () => {
-      for (const syscalls of KILL_POINTS) {
+    test.skipIf(!STRACE)(`${step} ${h.name} killed while writing its config or deleting its adapter leaves a whole config, and the next install succeeds and leaves nothing of its own beside it_case234`, async () => {
+      for (const { syscalls, replacesConfig } of KILL_POINTS) {
         let finished = false;
         let midReplace = false;
         for (let n = 1; n <= 20 && !finished; n++) {
@@ -93,6 +100,9 @@ for (const h of HARNESSES) {
           const config = join(home, h.file);
           mkdirSync(resolve(config, ".."), { recursive: true });
           writeFileSync(config, h.before);
+          // The person's own files named like the installer's temporary files: no cleanup may take them (Codex #37161).
+          const theirs = [`${basename(config)}.agent-hub-tmp-notes`, `${basename(config)}.agent-hub-tmp-2147483646`];
+          for (const name of theirs) writeFileSync(join(dirname(config), name), "mine\n");
           if (step === "uninstall") await cli(home, "install", h.name, "--url", URL, ...h.flags);
           const args = step === "install" ? ["install", h.name, "--url", URL, ...h.flags] : ["uninstall", h.name];
           const r = await run(
@@ -101,8 +111,13 @@ for (const h of HARNESSES) {
           );
           finished = r.code === 0;
           const where = `${step} ${h.name} killed at ${syscalls} call ${n} (exit ${r.code})`;
+          // Not finished means killed there (SIGKILL: 128 + 9), not failed for some other reason.
+          if (!finished) expect(r.code, `${where}:\n${r.output}`).toBe(137);
           expect(existsSync(config), where).toBe(true);
-          midReplace ||= !finished && readdirSync(dirname(config)).some((name) => name.startsWith(`${basename(config)}.agent-hub-tmp-`));
+          // The installer's own temporary copy (`<config>.agent-hub-tmp-<pid>-<uuid>`, replaceFile), not the person's
+          // lookalikes planted above (Codex #37256).
+          const ours = new RegExp(`^${basename(config).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.agent-hub-tmp-\\d+-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`);
+          midReplace ||= !finished && readdirSync(dirname(config)).some((name) => ours.test(name));
           const text = readFileSync(config, "utf8");
           expect(() => h.parse(text), `${where}:\n${text}`).not.toThrow();
 
@@ -110,10 +125,13 @@ for (const h of HARNESSES) {
           const after = readFileSync(config, "utf8");
           expect(() => h.parse(after), `${where}, then install:\n${after}`).not.toThrow();
           expect(after, where).toContain("agent-hub");
+          // The next install removes the temporary copy of the config a killed run left beside it, and only that.
+          expect(readdirSync(dirname(config)).sort(), `${where}, then install`).toEqual([basename(config), ...theirs].sort());
+          for (const name of theirs) expect(readFileSync(join(dirname(config), name), "utf8"), `${where}, then install`).toBe("mine\n");
           rmSync(home, { recursive: true, force: true });
         }
         expect(finished, `${step} ${h.name} was still being killed after 20 ${syscalls} calls`).toBe(true);
-        expect(midReplace, `${step} ${h.name}: no ${syscalls} kill landed while its config was being replaced`).toBe(true);
+        if (replacesConfig) expect(midReplace, `${step} ${h.name}: no ${syscalls} kill landed while its config was being replaced`).toBe(true);
       }
     }, 60_000);
   }

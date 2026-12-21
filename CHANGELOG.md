@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `agent-hub uninstall qwen` or `uninstall grok` interrupted partway (killed, or the machine went down) no longer
+  leaves a half-deleted adapter folder that the next `agent-hub install` refused ("… is not the @agent-bus/qwen-mcp
+  plugin; not touching it") until you deleted it by hand, nor a full copy of your settings file named
+  `settings.json.agent-hub-tmp-…` or `config.toml.agent-hub-tmp-…` beside it: the next install or uninstall finishes
+  removing both. It removes only the copies that run recorded, never your own files with such names (Codex #37161).
 - The website no longer looks as if it refreshed itself (Can #37151). Back in a desktop tab after a few seconds in
   another tab or window, it keeps its connection and draws nothing again (it went on hearing everything meanwhile, and checks the connection still works; if not, it connects afresh within seconds);
   a phone back in front still connects afresh. When the website does reconnect (a phone, the Hub restarting), the

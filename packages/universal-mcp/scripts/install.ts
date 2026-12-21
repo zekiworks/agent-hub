@@ -30,7 +30,6 @@ import {
   installBusUrl,
   jsRuntime,
   manifestName,
-  removeOwnedDir,
   writeJson,
   writeMetadata,
   writePrivateJson,
@@ -285,7 +284,7 @@ function writeJsonEntry(plan: JsonPlan, snapshot: string, journal: string): void
  * Takes the installation at `target` out of a JSON config: only the entry and hooks that run its files. Its snapshot
  * is applied only while the active entry runs its server: a copy of an adapter folder carries the same snapshot.
  */
-function removeJsonEntry(definition: Definition, target: string, snapshot?: ConfigSnapshot): boolean {
+function removeJsonEntry(definition: Definition, target: string, snapshot: ConfigSnapshot | undefined, journal: string): boolean {
   const file = definition.config!;
   if (!existsSync(file)) return false;
   const current = readFileSync(file, "utf8");
@@ -293,14 +292,14 @@ function removeJsonEntry(definition: Definition, target: string, snapshot?: Conf
   const entry = object(config[definition.key!])["agent-hub"];
   const hadManagedEntry = managedEntry(entry) && runs(entry, serverFile(target));
   if (hadManagedEntry && snapshot && current === snapshot.installed) {
-    if (snapshot.originalExists) replaceFile(file, snapshot.original);
+    if (snapshot.originalExists) replaceFile(file, snapshot.original, journal);
     else rmSync(file);
     return true;
   }
   const hadManagedHook = definition.command === "qwen" && removeManagedQwenHooks(config, inboxHookFile(target));
   if (!hadManagedEntry && !hadManagedHook) return false;
   if (hadManagedEntry) dropJsonServer(config, definition.key!, snapshot?.original);
-  replaceFile(file, jsonText(config));
+  replaceFile(file, jsonText(config), journal);
   return true;
 }
 
@@ -722,7 +721,7 @@ function writeGrokEntry(plan: GrokPlan, installed: string, snapshot: string, jou
  * target's server.mjs, and its leader line. With no block, the snapshot is used only if what it installed ran this
  * target (a copy of an adapter folder carries another's). Either line ending; the file keeps its own.
  */
-function removeGrokEntry(definition: Definition, target: string, snapshot?: ConfigSnapshot): boolean {
+function removeGrokEntry(definition: Definition, target: string, snapshot: ConfigSnapshot | undefined, journal: string): boolean {
   const file = definition.config!;
   if (!existsSync(file)) return false;
   const raw = readFileSync(file, "utf8");
@@ -732,7 +731,7 @@ function removeGrokEntry(definition: Definition, target: string, snapshot?: Conf
   const hasBlock = (current.match(GROK_BLOCK) ?? []).length > 0;
   if (hasBlock ? !blockRuns(current, server) : !(snapshot && blockRuns(snapshot.installed, server))) return false;
   if (snapshot && raw === snapshot.installed) {
-    if (snapshot.originalExists) replaceFile(file, snapshot.original);
+    if (snapshot.originalExists) replaceFile(file, snapshot.original, journal);
     else rmSync(file);
     return true;
   }
@@ -753,7 +752,7 @@ function removeGrokEntry(definition: Definition, target: string, snapshot?: Conf
     const handWritten = withoutBlock === current && object(parsed.mcp_servers)["agent-hub"] !== undefined;
     checkGrokEdit(file, parsed, parseToml(cleaned, `${file} with Agent Hub's block removed`, hint), handWritten, null, hint);
   }
-  replaceFile(file, /^\r?\n$/.test(cleaned) ? "" : cleaned);
+  replaceFile(file, /^\r?\n$/.test(cleaned) ? "" : cleaned, journal);
   return true;
 }
 
@@ -766,8 +765,13 @@ interface ConfigEdit {
   write(snapshot: string, journal: string): void;
 }
 
-/** Inside a transaction folder an install made (`<target>.agent-hub-tx-XXXXXX`): marks it, and only it, as removable. */
+/**
+ * Inside a transaction folder an install or uninstall made (`<target>.agent-hub-tx-XXXXXX`): marks it, and only it, as
+ * removable. Holds the process's pid.
+ */
 const TX_MARK = ".agent-hub-tx";
+/** In an uninstall's transaction folder: the adapter it is deleting, moved there in one rename. */
+const REMOVED = "removed";
 /** In a transaction folder: the harness config's exact bytes before the install edited it. */
 const SETTINGS_BEFORE = "settings-before.json";
 
@@ -790,13 +794,32 @@ function settingsBefore(tx: string): SettingsBefore | undefined {
   }
 }
 
+/** Makes a transaction folder beside `target`, marked as this process's, for its journal and the adapters it moves. */
+function openTransaction(target: string): string {
+  mkdirSync(path.dirname(target), { recursive: true });
+  const tx = mkdtempSync(`${target}.agent-hub-tx-`);
+  chmodSync(tx, 0o700);
+  writeFileSync(path.join(tx, TX_MARK), String(process.pid));
+  return tx;
+}
+
 /**
- * Clears what an earlier, interrupted install of `target` left: transaction folders carrying the marker whose process
- * is gone. The working adapter, if that install had already moved it into its folder, goes back first. An install that
- * had staged its config edit (a snapshot in `new`) but not put its adapter in place is rolled back: the config goes
- * back to its bytes from before when it still holds exactly what that install wrote. A config that is neither those
- * bytes nor what the install wrote was changed by someone since: it stays as it is, and the folder is retired, holding
- * only those earlier bytes for the person, so no later run acts on it again.
+ * Deletes a transaction folder, its marker last: a run killed while deleting it leaves the rest marked, for the next
+ * install or uninstall to finish deleting, never an unmarked part of an adapter that nothing would remove.
+ */
+function removeTransaction(tx: string): void {
+  for (const entry of readdirSync(tx)) if (entry !== TX_MARK) rmSync(path.join(tx, entry), { recursive: true, force: true });
+  rmSync(tx, { recursive: true, force: true });
+}
+
+/**
+ * Clears what an earlier, interrupted install or uninstall of `target` left: transaction folders carrying the marker
+ * whose process is gone, with the temporary config files their journals list and an adapter an uninstall had moved
+ * there to delete. The working adapter, if an install had already moved it into its folder, goes back first. An
+ * install that had staged its config edit (a snapshot in `new`) but not put its adapter in place is rolled back: the
+ * config goes back to its bytes from before when it still holds exactly what that install wrote. A config that is
+ * neither those bytes nor what the install wrote was changed by someone since: it stays as it is, and the folder is
+ * retired, holding only those earlier bytes for the person, so no later run acts on it again.
  */
 function recoverTransactions(target: string, owner: string): void {
   const parent = path.dirname(target);
@@ -826,7 +849,7 @@ function recoverTransactions(target: string, owner: string): void {
       }
     }
     if (!retire) {
-      rmSync(tx, { recursive: true, force: true });
+      removeTransaction(tx);
       continue;
     }
     retireTransaction(tx, before!.file);
@@ -914,10 +937,7 @@ async function installTransaction(name: UniversalAdapterName, opts: UniversalIns
   // Built in a transaction folder of its own beside the installed adapter, which keeps working, with its snapshot,
   // until the new one is complete and the harness config points at it. A failure takes back the config edit and puts
   // the previous adapter back. Only that folder, which this install made and marked, is ever removed.
-  mkdirSync(path.dirname(target), { recursive: true });
-  const tx = mkdtempSync(`${target}.agent-hub-tx-`);
-  chmodSync(tx, 0o700);
-  writeFileSync(path.join(tx, TX_MARK), String(process.pid));
+  const tx = openTransaction(target);
   const staging = path.join(tx, "new");
   const journal = path.join(tx, TEMPS);
   const replaced = path.join(tx, "previous");
@@ -977,14 +997,14 @@ async function installTransaction(name: UniversalAdapterName, opts: UniversalIns
       retireTransaction(tx, configFileName);
     } else if (undone) {
       try {
-        rmSync(tx, { recursive: true, force: true });
+        removeTransaction(tx);
       } catch {
         // Left marked; the next run clears it.
       }
     }
     throw error;
   }
-  rmSync(tx, { recursive: true, force: true });
+  removeTransaction(tx);
   if (turnedOn) console.log(`Grok leader mode is on: use_leader = true under [cli] in ${definition.config}.`);
   if (asked) console.log(`Installed ${definition.title} Agent Hub adapter in ${target} (Hub ${url}).`);
   else console.log(`Built ${definition.title} Agent Hub adapter in ${target} (Hub ${url}); ${definition.config} not changed (--build-only).`);
@@ -997,16 +1017,35 @@ function uninstallTransaction(name: UniversalAdapterName, opts: InstallOptions):
   const owned = manifestName(manifest(target)) === ownedName(name);
   if (existsSync(target) && !owned) throw new Error(`${target} exists and is not the ${ownedName(name)} plugin; not touching it. Nothing was changed.`);
   const snapshot = owned ? readConfigSnapshot(target) : undefined;
-  // Only what belongs to the installation at `target`: another one (another --dir) keeps its entry and hooks.
-  const changed = definition.kind === "json" ? removeJsonEntry(definition, target, snapshot) : removeGrokEntry(definition, target, snapshot);
-  // The adapter goes only once the config no longer runs it: deleting it first would break the harness.
-  if (owned && configRuns(definition, target)) {
-    throw new Error(
-      `${definition.config} still runs ${serverFile(target)} after Agent Hub took out what it recognises, so ${target} was kept ` +
-        `and the harness keeps working. Remove the agent-hub entry from ${definition.config} by hand, then run this again.`,
-    );
+  // In a transaction folder of its own, as an install: the config edit lists its temporary file there before making
+  // it, and the adapter is moved there in one rename before it is deleted. An uninstall killed partway so leaves no
+  // copy of the config beside it, no half-deleted adapter at `target` that the next install refuses as not its own,
+  // and the next install or uninstall removes exactly what the folder lists and holds (Codex #37161).
+  const tx = openTransaction(target);
+  let changed = false;
+  try {
+    const journal = path.join(tx, TEMPS);
+    // Only what belongs to the installation at `target`: another one (another --dir) keeps its entry and hooks.
+    changed = definition.kind === "json"
+      ? removeJsonEntry(definition, target, snapshot, journal)
+      : removeGrokEntry(definition, target, snapshot, journal);
+    // The adapter goes only once the config no longer runs it: deleting it first would break the harness.
+    if (owned && configRuns(definition, target)) {
+      throw new Error(
+        `${definition.config} still runs ${serverFile(target)} after Agent Hub took out what it recognises, so ${target} was kept ` +
+          `and the harness keeps working. Remove the agent-hub entry from ${definition.config} by hand, then run this again.`,
+      );
+    }
+    if (owned) renameSync(target, path.join(tx, REMOVED));
+  } catch (error) {
+    try {
+      removeTransaction(tx);
+    } catch {
+      // Left marked; the next run clears it.
+    }
+    throw error;
   }
-  removeOwnedDir(target, manifest(target), ownedName(name), "plugin");
+  removeTransaction(tx);
   if (owned || changed) console.log(`Removed ${definition.title} Agent Hub adapter.`);
   else console.log(`No ${definition.title} Agent Hub adapter in ${target}, and nothing in ${definition.config} runs one there: nothing removed.`);
 }
