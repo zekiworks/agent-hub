@@ -64,6 +64,7 @@ git -C "$REPO" show "$released:install.sh" >"$TMP/install-1.0.0.sh"
 git init -q --bare "$TMP/agent-hub.git"
 git -C "$REPO" push -q "$TMP/agent-hub.git" "$snapshot:refs/tags/v1.0.0" "$snapshot:refs/heads/main" "$released:refs/tags/release-1.0.0"
 git -C "$TMP/agent-hub.git" symbolic-ref HEAD refs/heads/main
+git -C "$TMP/agent-hub.git" config uploadpack.allowFilter true
 # make_tag TAG VERSION TABLE: the previous tag with PROTOCOL_VERSION (which /api/health reports) set to VERSION, a
 # table TABLE the server creates at start, and "<!-- smoke VERSION -->" in the website's index.html (the built bundle).
 git clone -q "$TMP/agent-hub.git" "$TMP/work"
@@ -353,6 +354,10 @@ check "and made nothing at its AGENT_HUB_DIR" sh -c "! grep -qx other-hub-made '
 check "installed Bun" has first "Bun is missing: installing Bun"
 check "bun is at ~/.bun/bin/bun" as_maya '"$HOME/.bun/bin/bun" --version >/dev/null'
 check "cloned v1.0.0 into a path with a space and &" as_maya '[ "$(git -C "$AGENT_HUB_DIR" rev-parse HEAD)" = "$(git -C /srv/agent-hub.git rev-parse "v1.0.0^{commit}")" ]'
+check "clean install leaves the demos on the server" as_maya 'cd "$AGENT_HUB_DIR" && test -f docs/operations.md && test ! -e docs/media &&
+  test "$(git config remote.origin.partialclonefilter)" = blob:none &&
+  git rev-list --objects --missing=print HEAD^{tree} -- docs/media/ | grep -q "^?" &&
+  test -z "$(git status --porcelain)"'
 check "built the website" as_maya '[ -f "$AGENT_HUB_DIR/packages/server/public/app.js" ]'
 check "installed agent-hub, and agent-bus (its name before 1.0.1)" as_maya '[ -x ~/.local/bin/agent-hub ] && [ -x ~/.local/bin/agent-bus ]'
 check "named agent-hub in what it printed" sh -c "grep -q '^==> Installing the agent-hub command' '$TMP/first.log' && grep -q 'agent-hub doctor prints it too)' '$TMP/first.log' && ! grep -q 'agent-bus doctor\|agent-bus install' '$TMP/first.log'"
@@ -754,7 +759,9 @@ as_maya '"$HOME/.bun/bin/bun" /srv/smoke-db.ts mark m1 "$HOME/.agent-bus/message
 as_maya 'git -C "$CHECKOUT" tag -f v1.0.3 v1.0.0 >/dev/null'
 refs_before=$(as_maya 'git -C "$CHECKOUT" show-ref --tags')
 REF=v1.0.1
-rc=0; install_run upgrade1 "--name maya --tools none" || rc=$?
+# Once the Hub stops, checkout must not need the network to read the new release.
+as_maya 'mkdir -p ~/offline-checkout && printf "#!/bin/sh\ncase \" \$* \" in *\" checkout \"*) export GIT_ALLOW_PROTOCOL=none ;; esac\nexec /usr/bin/git \"\$@\"\n" >~/offline-checkout/git && chmod +x ~/offline-checkout/git'
+rc=0; run_log upgrade1 'PATH="$HOME/offline-checkout:$PATH" sh -s -- --name maya --tools none </srv/install.sh' || rc=$?
 check "upgrade run exits 0" [ "$rc" -eq 0 ]
 check "said it upgrades" has upgrade1 "Upgrading this machine's Hub to v1.0.1"
 check "backed up before checking out v1.0.1" [ "$(line_of upgrade1 "Backed up the Hub's data")" -lt "$(line_of upgrade1 "Now at v1.0.1")" ]

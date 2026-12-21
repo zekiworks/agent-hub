@@ -1088,6 +1088,25 @@ backup_data() {
   note "Backed up the Hub's data to $BACKUP/hub.tar (restore: $DOCS/docs/operations.md#restore)"
 }
 
+# A filtered fetch gets the commits and trees, not the files. Fetch the target's missing
+# files together while the old Hub still runs, so checkout needs no network after it stops.
+prefetch_release() {
+  [ "$(git -C "$REPO_DIR" config --get remote.origin.partialclonefilter || true)" = blob:none ] || return 0
+  # blob:none survives sparse-checkout disable. Only skip files when the active
+  # worktree still has exactly the non-cone rules used by a fresh install.
+  set -- "$1^{tree}" -- .
+  if [ "$(git -C "$REPO_DIR" config --bool core.sparseCheckout)" = true ] &&
+     [ "$(git -C "$REPO_DIR" config --bool core.sparseCheckoutCone)" = false ] &&
+     rules=$(git -C "$REPO_DIR" rev-parse --path-format=absolute --git-path info/sparse-checkout) &&
+     [ -f "$rules" ] && printf '%s\n' '/*' '!/docs/media/' | cmp -s - "$rules"; then
+    set -- "$@" ':(exclude)docs/media/'
+  fi
+  objects=$(git -C "$REPO_DIR" rev-list --objects --no-object-names --missing=print "$@") || return 1
+  missing=$(printf '%s\n' "$objects" | sed -n 's/^?//p') || return 1
+  [ -z "$missing" ] || printf '%s\n' "$missing" |
+    git -C "$REPO_DIR" fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules --stdin origin
+}
+
 # resolve_ref: the commit $REF names in the checkout: the release tag as fetched by this installer, else a local tag,
 # a branch of origin, or a commit.
 resolve_ref() {
@@ -1750,9 +1769,16 @@ main() {
     # moved into place: a run that ends before that leaves nothing behind. Until then git works in REPO_DIR, the
     # clone there; DIR stays the checkout's own path, which running Hub processes are compared with.
     CLONE_TMP=$(mktemp -d "$(dirname "$DIR")/.agent-hub-clone.XXXXXX") || die "could not create a folder next to $DIR"
-    git clone --quiet --no-checkout "$REPO" "$CLONE_TMP/agent-hub" </dev/null || die "git clone $REPO failed"
-    fresh=1
     REPO_DIR="$CLONE_TMP/agent-hub"
+    # Keep the commits and tags for upgrades and recovery, but not the history of the demo films.
+    # Before Git 2.35, sparse-checkout set needed a separate init that could populate the worktree.
+    if git --version | awk -F '[ .]' '{ exit !($3 > 2 || ($3 == 2 && $4 >= 35)) }'; then
+      git clone --quiet --no-checkout --filter=blob:none "$REPO" "$REPO_DIR" </dev/null || die "git clone $REPO failed"
+      git -C "$REPO_DIR" sparse-checkout set --no-cone '/*' '!/docs/media/' </dev/null || die "could not set up the sparse checkout"
+    else
+      git clone --quiet --no-checkout "$REPO" "$REPO_DIR" </dev/null || die "git clone $REPO failed"
+    fi
+    fresh=1
     # The way back of a pending record must be a commit of this new clone too.
     if [ -n "$rec_prev" ] && ! git -C "$REPO_DIR" cat-file -e "$rec_prev^{commit}" 2>/dev/null; then
       die "$recovery names \"$rec_prev\" as the way back, but it is not a commit of $REPO. Check it; delete that file only once the Hub runs the version you want on the data you want."
@@ -1764,6 +1790,11 @@ main() {
     commit="$RESUME_DB"
   elif [ -n "$RESUME_DB" ] && [ "$RESUME_DB" != "$commit" ]; then
     die "$HUB_DATA/message-bus.sqlite was created by an install of $(git -C "$REPO_DIR" rev-parse --short "$RESUME_DB" 2>/dev/null || printf '%s' "$RESUME_DB") that was interrupted, not of $REF. Finish that one first (AGENT_HUB_REF=$RESUME_DB with the same command), then upgrade. Nothing was changed."
+  fi
+
+  prefetch_release "$commit" || die "could not download the files for $REF"
+  if [ -n "$rec_prev" ] && [ "$rec_prev" != "$commit" ]; then
+    prefetch_release "$rec_prev" || die "could not download the files for recovery to $rec_prev"
   fi
 
   # Tasks inside the Hub and adding a person to a running Hub came in the same release: an older one (a way back, an
