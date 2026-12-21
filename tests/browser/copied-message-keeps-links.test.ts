@@ -31,7 +31,10 @@ afterAll(async () => {
 
 /** What reached the clipboard once something other than NOTHING did: its plain text and the links of its rich text. */
 async function clipboard(page: Page): Promise<{ text: string; html: string; links: Array<[string, string]> }> {
-  await page.waitForFunction(async (nothing) => (await navigator.clipboard.readText()) !== nothing, NOTHING, { timeout: 5000 });
+  // Asked from here until it changes: a page-side wait on an async check takes its promise for a yes.
+  for (const end = Date.now() + 5_000; Date.now() < end && (await page.evaluate(() => navigator.clipboard.readText())) === NOTHING; ) {
+    await Bun.sleep(50);
+  }
   return page.evaluate(async () => {
     const text = await navigator.clipboard.readText();
     const item = (await navigator.clipboard.read()).find((i) => i.types.includes("text/html"));

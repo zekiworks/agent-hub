@@ -45,8 +45,12 @@ async function clickCopyNear(page: Page, text: string): Promise<void> {
 async function copy(page: Page, text: string): Promise<string> {
   await page.evaluate(() => navigator.clipboard.writeText("(nothing copied)"));
   await clickCopyNear(page, text);
-  await page.waitForFunction(async () => (await navigator.clipboard.readText()) !== "(nothing copied)", null, { timeout: 5000 });
-  return page.evaluate(() => navigator.clipboard.readText());
+  // Asked from here until it changes: a page-side wait on an async check took its promise for a yes and read too soon.
+  for (const end = Date.now() + 5_000; Date.now() < end; await Bun.sleep(50)) {
+    const now = await page.evaluate(() => navigator.clipboard.readText());
+    if (now !== "(nothing copied)") return now;
+  }
+  return "(nothing copied)";
 }
 
 const tidy = (s: string) => s.replace(/\n\s*\n/g, "\n").trim();
