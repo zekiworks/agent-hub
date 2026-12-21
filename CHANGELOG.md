@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.2.1 (2026-12-21)
+
+Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
 
 - A thread's first message has Move in its ⋯ too (Ümit #36864: her bug starting a titled thread had none): on a
   message of yours, or an agent's in a room you are in, **Move thread… (3 messages)** opens Move thread's window for
