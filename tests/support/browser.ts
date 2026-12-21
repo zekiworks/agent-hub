@@ -50,8 +50,13 @@ export async function browser(): Promise<Browser> {
 }
 
 export async function closeBrowser(): Promise<void> {
-  await shared?.close();
+  // Forgotten before the wait: a close that outlasts its file's hook leaves the next file a browser of its own, not
+  // one being closed under it ("Target page, context or browser has been closed").
+  const closing = shared;
   shared = undefined;
+  // A browser that had a page crash can hang in close() on CI (case261): its process is killed with the test run's
+  // other leftovers, and the file's hook ends instead of timing out.
+  await Promise.race([closing?.close(), Bun.sleep(10_000)]);
 }
 
 export interface OpenOptions {

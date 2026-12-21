@@ -36,10 +36,11 @@ beforeAll(async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+// A browser with crashed pages takes longer to close than the 5 s a hook gets by default on a busy machine.
 afterAll(async () => {
   await closeBrowser();
   server?.stop(true);
-});
+}, 30_000);
 
 /** Open the page, use it for `useMs`, crash it, reopen it 2 s later in the same browser profile: the ended reports. */
 async function crashAndReopen(useMs: number): Promise<Posted[]> {
