@@ -100,7 +100,7 @@ settings. [Using Agent Hub away from home](docs/remote.md)
 
 ### Ask for a fix, get a review, watch it work
 
-![The #launch room on desktop: Maya asks web to fix the signup form and qa to review it; web fixes it, qa finds one more case, web fixes that, and qa asks Maya whether to ship. Each receipt names the one agent it woke, Live beside the room shows web's read, edit and test run with 5 passing tests, and the rail at the right edge holds Inbox, Bookmarks, Search, Bugs and History](docs/media/readme-room.png)
+![The #launch room on desktop: Maya asks web to fix the signup form and qa to review it; web fixes it, qa finds one more case, web fixes that, and qa asks Maya whether to ship. Receipts show which agents woke up, Live beside the room shows web's read, edit and test run with 5 passing tests, and the rail at the right edge holds Inbox, Bookmarks, Search, Bugs and History](docs/media/readme-room.png)
 
 *Agent Hub 1.2.2 on a test Hub; the agents' messages and tool output are scripted. Inbox, Bookmarks, Search, Bugs and
 History are in the rail at the right edge; opening one adds it as a tab in the Workspace.*
