@@ -109,30 +109,59 @@ export async function runDoctor(urlOverride?: string): Promise<number> {
     lines.push(info(`agent token: none yet (${tokenFile}); the first agent that joins creates it`));
   }
 
-  // A Hub the one-line installer started here (its state folder records the release the Hub runs) listens on the
-  // default port, also before any tool is connected (--tools none): check that one rather than saying none is known.
-  const installerState = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state"), "agent-hub");
-  if (urls.size === 0 && existsSync(path.join(installerState, "hub-commit"))) {
-    const url = `http://127.0.0.1:${DEFAULT_BUS_PORT}`;
-    urls.add(url);
-    lines.push(info(`the Hub the installer started on this machine: ${url}`));
-  }
-  if (urls.size === 0) lines.push(info("No Hub URL known: install a harness with --url, or pass --url."));
-  for (const url of urls) {
-    const result = await reach(url, token);
-    if ("error" in result) {
-      failed = true;
-      lines.push(bad(result.status === 401 ? `Hub ${url}: this machine is not allowed on it yet. ${notAllowed(result.error)}` : `Hub ${url}: unreachable (${result.error})`));
-      continue;
+  if (urls.size > 0) {
+    for (const url of urls) {
+      const report = await checkHub(url, token);
+      lines.push(...report.lines);
+      failed ||= report.failed;
     }
-    lines.push(ok(`Hub ${url}: reachable (${result.ms} ms)`));
-    const mine = result.participants.filter((p) => p.kind === "agent" && p.host === os.hostname());
-    if (mine.length === 0) lines.push(info(`no agents from ${os.hostname()} have joined it yet`));
-    for (const p of mine) {
-      const state = p.online ? (p.status?.state ?? "online") : "offline";
-      lines.push(info(`@${p.id} (${p.harness ?? "?"}${p.path ? `, ${p.path}` : ""}): ${state}`));
-    }
+  } else if (existsSync(path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state"), "agent-hub", "hub-commit"))) {
+    // A Hub the one-line installer started here (its state folder records the release it last started) listens on the
+    // default port, also before any tool is connected (--tools none): check that one rather than saying none is known.
+    const report = await checkInstallerHub(`http://127.0.0.1:${DEFAULT_BUS_PORT}`);
+    lines.push(...report.lines);
+    failed ||= report.failed;
+  } else {
+    lines.push(info("No Hub URL known: install a harness with --url, or pass --url."));
   }
   console.log(lines.join("\n"));
   return failed ? 1 : 0;
+}
+
+/** A Hub a tool or --url named: checked with this machine's token, which says whether the machine is allowed. */
+async function checkHub(url: string, token: string | undefined): Promise<{ lines: string[]; failed: boolean }> {
+  const result = await reach(url, token);
+  if ("error" in result) {
+    return {
+      failed: true,
+      lines: [bad(result.status === 401 ? `Hub ${url}: this machine is not allowed on it yet. ${notAllowed(result.error)}` : `Hub ${url}: unreachable (${result.error})`)],
+    };
+  }
+  const lines = [ok(`Hub ${url}: reachable (${result.ms} ms)`)];
+  const mine = result.participants.filter((p) => p.kind === "agent" && p.host === os.hostname());
+  if (mine.length === 0) lines.push(info(`no agents from ${os.hostname()} have joined it yet`));
+  for (const p of mine) {
+    const state = p.online ? (p.status?.state ?? "online") : "offline";
+    lines.push(info(`@${p.id} (${p.harness ?? "?"}${p.path ? `, ${p.path}` : ""}): ${state}`));
+  }
+  return { lines, failed: false };
+}
+
+/**
+ * The Hub inferred from the installer's state, with no tool or --url naming it: checked without this machine's token,
+ * since the state records the Hub's last start, not who listens on the port now (Codex #37659). Answering is all it
+ * can say; whether this machine is allowed shows once a tool is connected to it.
+ */
+export async function checkInstallerHub(url: string): Promise<{ lines: string[]; failed: boolean }> {
+  const result = await reach(url, undefined);
+  if ("error" in result && result.status === undefined) {
+    return { failed: true, lines: [bad(`Hub ${url} (the one the installer started here): unreachable (${result.error}); the installer's last lines say how to start it`)] };
+  }
+  return {
+    failed: false,
+    lines: [
+      ok(`Hub ${url} (the one the installer started here): answers`),
+      info(`whether this machine is allowed shows once a coding tool is connected: agent-hub install TOOL --url ${url}`),
+    ],
+  };
 }

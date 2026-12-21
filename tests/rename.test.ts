@@ -9,7 +9,7 @@ import { agentToken } from "../packages/client/src/connection";
 import { installBusUrl, isOwnedFile, OWNED_MARK } from "../packages/client/src/install";
 import { envBusUrl } from "../packages/client/src/runtime";
 import { isScratchFolder } from "../packages/client/src/tool";
-import { hubFolderNote } from "../packages/cli/src/doctor";
+import { checkInstallerHub, hubFolderNote } from "../packages/cli/src/doctor";
 import { harness } from "../packages/cli/src/harnesses";
 import { startBus } from "./helpers";
 
@@ -220,13 +220,41 @@ test("doctor right after a one-line install with no tool connected checks the in
   const home = path.join(dir, "home");
   mkdirSync(path.join(home, ".local", "state", "agent-hub"), { recursive: true });
   writeFileSync(path.join(home, ".local", "state", "agent-hub", "hub-commit"), "abc1234\n");
+  // This machine's token from an earlier Hub: the inferred Hub is checked without it (below, checkInstallerHub).
+  mkdirSync(path.join(home, ".agent-hub"));
+  writeFileSync(path.join(home, ".agent-hub", "agent-token"), "earlier-token\n", { mode: 0o600 });
   const bin = path.join(import.meta.dir, "..", "packages", "cli", "src", "bin.ts");
   const res = Bun.spawnSync([process.execPath, bin, "doctor"], { env: { HOME: home, PATH: "/usr/bin:/bin" } });
   const out = res.stdout.toString();
-  expect(out).toContain("the Hub the installer started on this machine: http://127.0.0.1:7800");
-  // Whatever answers on this machine's port (nothing, or a Hub that has not allowed this test's machine), it is checked.
-  expect(out).toMatch(/Hub http:\/\/127\.0\.0\.1:7800: /);
+  expect(out).toContain("Hub http://127.0.0.1:7800 (the one the installer started here): ");
   expect(out).not.toContain("No Hub URL known");
+});
+
+test("the installer's Hub, inferred from its state, is checked without this machine's token (Codex #37659)", async () => {
+  const seen: Array<string | null> = [];
+  const server = Bun.serve({
+    port: 0,
+    fetch(req) {
+      seen.push(req.headers.get("x-agent-token"));
+      return Response.json({ error: "Sign in" }, { status: 401 });
+    },
+  });
+  try {
+    const url = `http://127.0.0.1:${server.port}`;
+    const report = await checkInstallerHub(url);
+    expect(seen).toEqual([null]);
+    expect(report.failed).toBe(false);
+    expect(report.lines.join("\n")).toContain(`Hub ${url} (the one the installer started here): answers`);
+  } finally {
+    server.stop(true);
+  }
+  // A leftover state folder with no Hub on the port any more: unreachable, and the report fails.
+  const closed = Bun.serve({ port: 0, fetch: () => new Response("") });
+  const gone = `http://127.0.0.1:${closed.port}`;
+  closed.stop(true);
+  const report = await checkInstallerHub(gone);
+  expect(report.failed).toBe(true);
+  expect(report.lines.join("\n")).toContain(`Hub ${gone} (the one the installer started here): unreachable`);
 });
 
 test("a startup file that cannot be written does not stop install cli: the others get the line, and it says how to run it", () => {
