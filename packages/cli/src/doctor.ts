@@ -148,15 +148,24 @@ async function checkHub(url: string, token: string | undefined): Promise<{ lines
 }
 
 /**
- * The Hub inferred from the installer's state, with no tool or --url naming it: checked without this machine's token,
- * since the state records the Hub's last start, not who listens on the port now (Codex #37659). Answering is all it
- * can say; whether this machine is allowed shows once a tool is connected to it.
+ * The Hub inferred from the installer's state, with no tool or --url naming it: the state records the Hub's last
+ * start, not who listens on the port now, so it gets no token (Codex #37659) and only the anonymous health check the
+ * installer itself uses: a Hub's own answer (ok, its protocol version), not a redirect or any other listener's
+ * (Codex #37662). Whether this machine is allowed shows once a tool is connected to it.
  */
 export async function checkInstallerHub(url: string): Promise<{ lines: string[]; failed: boolean }> {
-  const result = await reach(url, undefined);
-  if ("error" in result && result.status === undefined) {
-    return { failed: true, lines: [bad(`Hub ${url} (the one the installer started here): unreachable (${result.error}); the installer's last lines say how to start it`)] };
+  const where = `Hub ${url} (the one the installer started here)`;
+  let problem: string | undefined;
+  try {
+    const res = await fetch(`${url}/api/health`, { redirect: "manual", signal: AbortSignal.timeout(4000) });
+    const body: unknown = res.ok ? await res.json().catch(() => undefined) : undefined;
+    const healthy =
+      typeof body === "object" && body !== null && "ok" in body && body.ok === true && "version" in body && typeof body.version === "string";
+    if (!healthy) problem = res.ok ? "something else answers on that port, not an Agent Hub" : `HTTP ${res.status} from its health check`;
+  } catch (error) {
+    problem = `unreachable (${error instanceof Error ? error.message : String(error)})`;
   }
+  if (problem) return { failed: true, lines: [bad(`${where}: ${problem}; the installer's last lines say how to start it`)] };
   return {
     failed: false,
     lines: [

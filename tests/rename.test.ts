@@ -230,25 +230,42 @@ test("doctor right after a one-line install with no tool connected checks the in
   expect(out).not.toContain("No Hub URL known");
 });
 
-test("the installer's Hub, inferred from its state, is checked without this machine's token (Codex #37659)", async () => {
+test("the installer's Hub, inferred from its state, passes doctor only on a Hub's own health answer, without the token", async () => {
   const seen: Array<string | null> = [];
-  const server = Bun.serve({
-    port: 0,
-    fetch(req) {
-      seen.push(req.headers.get("x-agent-token"));
-      return Response.json({ error: "Sign in" }, { status: 401 });
-    },
-  });
-  try {
-    const url = `http://127.0.0.1:${server.port}`;
-    const report = await checkInstallerHub(url);
-    expect(seen).toEqual([null]);
-    expect(report.failed).toBe(false);
-    expect(report.lines.join("\n")).toContain(`Hub ${url} (the one the installer started here): answers`);
-  } finally {
-    server.stop(true);
+  const listen = (answer: () => Response) =>
+    Bun.serve({
+      port: 0,
+      fetch(req) {
+        seen.push(req.headers.get("x-agent-token"));
+        return answer();
+      },
+    });
+  const check = async (answer: () => Response) => {
+    const server = listen(answer);
+    try {
+      const url = `http://127.0.0.1:${server.port}`;
+      return { url, ...(await checkInstallerHub(url)) };
+    } finally {
+      server.stop(true);
+    }
+  };
+  // A Hub (Codex #37659: no token sent to an address only inferred from the installer's state).
+  const hub = await check(() => Response.json({ ok: true, version: "2.0.0", uptimeMs: 1, lanUrls: [], instance: "x" }));
+  expect(hub.failed).toBe(false);
+  expect(hub.lines.join("\n")).toContain(`Hub ${hub.url} (the one the installer started here): answers`);
+  // Anything else on the port (Codex #37662): a 404, a 503, a redirect, another service's JSON.
+  for (const answer of [
+    () => new Response("not found", { status: 404 }),
+    () => Response.json({ ok: true, version: "2.0.0" }, { status: 503 }),
+    () => new Response(null, { status: 302, headers: { Location: "https://example.com/api/health" } }),
+    () => Response.json({ status: "up" }),
+  ]) {
+    const other = await check(answer);
+    expect(other.failed).toBe(true);
+    expect(other.lines.join("\n")).toContain(`Hub ${other.url} (the one the installer started here): `);
   }
-  // A leftover state folder with no Hub on the port any more: unreachable, and the report fails.
+  expect(seen.every((token) => token === null)).toBe(true);
+  // A leftover state folder with nothing on the port any more.
   const closed = Bun.serve({ port: 0, fetch: () => new Response("") });
   const gone = `http://127.0.0.1:${closed.port}`;
   closed.stop(true);
