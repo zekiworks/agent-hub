@@ -16,6 +16,25 @@
   pictures, link previews and video stills stay as they were instead of loading again, and the top bar no longer grows
   a line while it says "offline — retrying". Reading further up, the messages in view stay where they are when a reply
   takes a thread from above them down to the bottom, or a reconnect brings older messages.
+- A Qwen Code or Grok Build agent's Live tab says "online · Qwen Code does not report busy or idle" instead of
+  advising a restart that showed no more: those tools never report it. Other tools keep the restart advice.
+- **Add a device** says beside the QR code when its address is no use to a phone: `localhost` or `127.0.0.1` (this
+  computer's own), or plain http (no passkeys or notifications), with how to give the Hub an HTTPS address
+  (`agent-hub phone NAME` on the Hub's computer). The QR code stays.
+- Settings no longer names Whisper and LFM as writing your voice messages when the Hub has no speech-to-text: it says
+  voice messages go out as the recording only, and how whoever runs the Hub adds it (`serve --stt-url`).
+- `agent-hub doctor` on a machine the Hub has not allowed yet says what to do (start an agent here, then allow the
+  machine on Agent Hub's website or run `agent-hub approve CODE` on the Hub's computer), instead of "Sign in (passkey,
+  /auth) or send an approved agent token (X-Agent-Token)". A machine waiting with a code is told "allow it on Agent
+  Hub's website, or run `agent-hub approve CODE` on the Hub's computer" with its code filled in, no longer "bus
+  website … on the bus's host".
+- `agent-hub phone` links its help as a full address you can open
+  (https://github.com/zekiworks/agent-hub/blob/main/docs/remote.md), not as `docs/remote.md`.
+- The message-bus tool says "1 message sent to you" (and "1 message, oldest first", "1 matching message") instead of
+  "1 messages".
+- Settings → Notifications turns to Off at once when **Send me a test** finds the device gone from its push service
+  (HTTP 404 or 410, after which the Hub stops sending to it), says why, and offers **Turn on**; it used to say "On for
+  this device" until the page was reloaded.
 
 ## 1.2.1 (2026-12-21)
 

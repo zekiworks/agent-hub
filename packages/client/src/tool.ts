@@ -791,12 +791,13 @@ export class BusTool {
           `${woke(res)}.` +
           (res.warnings ?? []).map((w) => `\nWARNING: ${w}.`).join("")
       );
-    /** Messages of a read result, newest kept when the page is too large. */
-    const listed = (res: ReadResponse, what: string): string => {
+    /** Messages of a read result, newest kept when the page is too large; "1 message" or "N messages", then `after`. */
+    const listed = (res: ReadResponse, after: string): string => {
       const byId = new Map(res.conversations.map((c) => [c.id, c]));
       const entries = res.messages.map((m) => formatReadMessage(m, byId.get(m.conversationId), READ_TEXT_CHARS));
       const { text, dropped } = withinBudget(entries, "\n\n");
-      return `${res.messages.length} ${what}${dropped ? ` (${dropped} older ones left out; use a smaller limit)` : ""}:\n\n${text}\n`;
+      const n = res.messages.length;
+      return `${n} message${n === 1 ? "" : "s"}${after}${dropped ? ` (${dropped} older ones left out; use a smaller limit)` : ""}:\n\n${text}\n`;
     };
     switch (params.op) {
       case "reply": {
@@ -823,7 +824,7 @@ export class BusTool {
         const text =
           res.messages.length === 0
             ? `No messages for you${params.since ? ` after #${params.since}` : ""}.`
-            : listed(res, "messages sent to you");
+            : listed(res, " sent to you");
         // A message returned by this tool is now in the model's context. Report that fact so a turn-boundary Inbox
         // hook does not inject it again later.
         for (const message of res.messages) conn.markSeen(message.seq);
@@ -848,7 +849,7 @@ export class BusTool {
         else throw new Error("history needs `to` (an address) or `message_id` (that message's conversation).");
         const res = await conn.history(target, params.limit ?? 20, params.scope === "all");
         if (res.messages.length === 0) return result("No messages in that conversation yet.");
-        return result(listed(res, "messages, oldest first"));
+        return result(listed(res, ", oldest first"));
       }
       case "search": {
         if (!params.query?.trim() && !params.sender) throw new Error("search needs `query` and/or `sender`.");
@@ -857,7 +858,8 @@ export class BusTool {
         const byId = new Map(res.conversations.map((c) => [c.id, c]));
         const hits = res.messages.map((m) => formatSearchHit(m, byId.get(m.conversationId), params.query ?? ""));
         const { text, dropped } = withinBudget(hits, "\n");
-        return result(`${res.messages.length} matching messages, oldest first${dropped ? ` (${dropped} older ones left out)` : ""}:\n${text}\n`);
+        const n = res.messages.length;
+        return result(`${n} matching message${n === 1 ? "" : "s"}, oldest first${dropped ? ` (${dropped} older ones left out)` : ""}:\n${text}\n`);
       }
       case "resources": {
         const res = await conn.resources();

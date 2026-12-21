@@ -12,6 +12,12 @@ import { mentionNodes } from "./text";
 /** If the agent sends no replay within this long, its session predates live output. */
 const NO_STREAM_AFTER_MS = 3000;
 
+/**
+ * Coding tools whose adapter never reports busy or idle (README, "See what is happening"): the MCP bridge of Qwen Code
+ * and Grok Build. Restarting them shows no more, so the State line says so instead (1.2.2 new-user pass).
+ */
+const NO_STATUS_HARNESSES = new Set(["qwen", "grok"]);
+
 /** The extension's own elements: the status list, who can watch, then the live output under a small head. */
 const info = h("div", "live-info");
 /**
@@ -111,7 +117,12 @@ export function renderLive(): void {
   if (!agent.online) {
     rows.push(["State", `offline · last seen ${relativeTime(agent.lastSeenAt)}`]);
   } else if (!status) {
-    rows.push(["State", "online · no status reported (session started before status reporting; restart it to see more)"]);
+    rows.push([
+      "State",
+      agent.harness && NO_STATUS_HARNESSES.has(agent.harness)
+        ? `online · ${toolName(agent.harness)} does not report busy or idle`
+        : "online · no status reported (session started before status reporting; restart it to see more)",
+    ]);
   } else {
     rows.push(["State", h("span", `agent-state agent-${status.state}-text`, `${status.state} for ${elapsed(status.since)}`)]);
     if (status.state === "busy" && status.tool) {

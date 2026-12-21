@@ -991,17 +991,18 @@ def register(ctx: Any) -> None:
         scope = "all" if args.get("scope") == "all" else "mine"
         limit = int(args.get("limit") or 20)
 
-        def listed(res: dict, what: str) -> str:
+        def listed(res: dict, after: str) -> str:
             by_id = {c["id"]: c for c in res["conversations"]}
             text, dropped = within_budget([format_read_message(m, by_id, READ_TEXT_CHARS) for m in res["messages"]], "\n\n")
             more = f" ({dropped} older ones left out; use a smaller limit)" if dropped else ""
-            return f"{len(res['messages'])} {what}{more}:\n\n{text}\n (you are @{me})"
+            n = len(res["messages"])
+            return f"{n} message{'' if n == 1 else 's'}{after}{more}:\n\n{text}\n (you are @{me})"
 
         if op == "inbox":
             res = client.get("/api/inbox", {"for": me, "sinceSeq": args.get("since") or 0, "limit": limit})
             if not res["messages"]:
                 return f"No messages for you{' after #' + str(args['since']) if args.get('since') else ''}. (you are @{me})"
-            return listed(res, "messages sent to you")
+            return listed(res, " sent to you")
         if op == "show":
             if args.get("message_id") is None:
                 raise ValueError("show needs `message_id`.")
@@ -1021,7 +1022,7 @@ def register(ctx: Any) -> None:
             else:
                 raise ValueError("history needs `to` (an address) or `message_id` (that message's conversation).")
             res = client.get("/api/history", params)
-            return listed(res, "messages, oldest first") if res["messages"] else f"No messages in that conversation yet. (you are @{me})"
+            return listed(res, ", oldest first") if res["messages"] else f"No messages in that conversation yet. (you are @{me})"
         if op == "search":
             if not (args.get("query") or "").strip() and not args.get("sender"):
                 raise ValueError("search needs `query` and/or `sender`.")
@@ -1032,7 +1033,8 @@ def register(ctx: Any) -> None:
             by_id = {c["id"]: c for c in res["conversations"]}
             text, dropped = within_budget([format_search_hit(m, by_id, args.get("query") or "") for m in res["messages"]], "\n")
             more = f" ({dropped} older ones left out)" if dropped else ""
-            return f"{len(res['messages'])} matching messages, oldest first{more}:\n{text}\n (you are @{me})"
+            n = len(res["messages"])
+            return f"{n} matching message{'' if n == 1 else 's'}, oldest first{more}:\n{text}\n (you are @{me})"
         if op == "tasks":
             box = "assigned" if args.get("box") == "assigned" else "mine"
             res = client.get("/api/tasks", {"for": me, "box": box, "state": "all" if scope == "all" else "open"})

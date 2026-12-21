@@ -201,8 +201,27 @@ async function busAddresses(site: Site): Promise<string[]> {
 
 let linkTimer: ReturnType<typeof setInterval> | undefined;
 
+const REMOTE_DOCS = "https://github.com/zekiworks/agent-hub/blob/main/docs/remote.md";
+
+/**
+ * What a phone can't do with `address` (1.2.2 new-user pass: the QR showed http://localhost without a word): this
+ * computer's own address opens nothing on another device, and plain http has no passkeys or notifications. Said as
+ * `agent-hub phone` says it; the QR stays, since the page can't know what another device reaches.
+ */
+function addressWarning(address: string, me: string): string {
+  const { protocol, hostname } = new URL(address);
+  const fix = `give the Hub an HTTPS address first: on the Hub's computer, run agent-hub phone ${me} (${REMOTE_DOCS}).`;
+  if (hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "[::1]" || /^127\./.test(hostname)) {
+    return `A phone can't open ${hostname}: it is this computer's own address. Choose another address above, or ${fix}`;
+  }
+  if (protocol === "http:") {
+    return `Plain http: a device on this network can sign in, but a phone needs HTTPS for passkeys and notifications. For a phone, ${fix}`;
+  }
+  return "";
+}
+
 /** "Add a device": a one-time code as a QR code; the list of devices refreshes when it is used. */
-async function showLink(site: Site): Promise<void> {
+async function showLink(site: Site, me: string): Promise<void> {
   clearInterval(linkTimer);
   const before = new Set(await renderDevices());
   const { code, expiresAt } = await postJson<{ code: string; expiresAt: number }>("/api/auth/link", {});
@@ -217,6 +236,9 @@ async function showLink(site: Site): Promise<void> {
     const a = el<HTMLAnchorElement>("auth-link-url");
     a.href = url;
     a.textContent = url;
+    const warning = el("auth-link-warning");
+    warning.textContent = addressWarning(select.value, me);
+    warning.hidden = warning.textContent === "";
   };
   select.onchange = draw;
   draw();
@@ -343,12 +365,13 @@ async function boot(): Promise<void> {
     }
     return;
   }
-  if (state.me) {
+  const me = state.me;
+  if (me) {
     el("auth-link-btn").addEventListener("click", () => {
       msg.textContent = "";
-      showLink(state).catch((err: Error) => (msg.textContent = err.message));
+      showLink(state, me).catch((err: Error) => (msg.textContent = err.message));
     });
-    return renderMe(state.me);
+    return renderMe(me);
   }
   if (!secure && window.isSecureContext && !passkeyHost) {
     show("auth-otherhost");

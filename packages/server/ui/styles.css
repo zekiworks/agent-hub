@@ -7495,6 +7495,11 @@ ul.md-list ul.md-list { list-style: circle; }
 .auth-link a {
   overflow-wrap: anywhere;
 }
+/* The address in the QR is no use to a phone (auth.ts, addressWarning): said in the warning colour, never muted. */
+.auth-link .auth-link-warning {
+  color: var(--warning);
+  overflow-wrap: anywhere;
+}
 
 /* Hovering a #message reference shows its message in a transient banner-like card beside the reference (text.ts;
  * Can #15519). It never catches the pointer, so leaving the reference removes it immediately. */

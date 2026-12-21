@@ -53,16 +53,30 @@ function render(): void {
     micModeSetting(),
     notificationsSetting(),
     decisionModelsSetting(me?.settings.needsInbox),
-    voiceLanguageSetting(me?.settings.voiceLanguage),
-    h("h3", "", "Voice messages in English are written by"),
-    select,
-    h(
-      "p",
-      "dialog-hint",
-      "Whisper detects the language first; only English goes to the model chosen here, and every other language stays " +
-        "with Whisper. Both run on this Hub's computer; the measurements are in the project's docs (docs/models.md)."
-    ),
-    note,
+    // Who writes voice messages out, only where the Hub has speech-to-text: without it the models named here never run
+    // (1.2.2 new-user pass), and the recording stays audio.
+    ...(state.speechToText
+      ? [
+          voiceLanguageSetting(me?.settings.voiceLanguage),
+          h("h3", "", "Voice messages in English are written by"),
+          select,
+          h(
+            "p",
+            "dialog-hint",
+            "Whisper detects the language first; only English goes to the model chosen here, and every other language stays " +
+              "with Whisper. Both run on this Hub's computer; the measurements are in the project's docs (docs/models.md)."
+          ),
+          note,
+        ]
+      : [
+          h("h3", "", "Voice messages"),
+          h(
+            "p",
+            "dialog-hint",
+            "This Hub has no speech-to-text, so voice messages go out as the recording only, without their text (agents " +
+              "get the recording, which few of them can play). Whoever runs the Hub can add it: serve --stt-url (docs/operations.md)."
+          ),
+        ]),
     voiceRecordingSetting(),
     routingSetting(),
     suggestionSetting(),
@@ -328,7 +342,16 @@ function notificationsSetting(): HTMLElement {
   test.addEventListener("click", () => {
     testPush().then(
       () => show("on", "Sent: it should show in a moment."),
-      (err) => show("on", `The test failed: ${errorText(err)}`)
+      // Shown as the Hub has it now: Off at once when the failure made it drop this device (1.2.2 new-user pass).
+      (err) =>
+        void pushState().then((state) =>
+          show(
+            state,
+            state === "off"
+              ? `The test failed (${errorText(err)}), so the Hub stopped sending to this device. Turn on to get them again.`
+              : `The test failed: ${errorText(err)}`
+          )
+        )
     );
   });
   void pushState().then((state) => show(state));

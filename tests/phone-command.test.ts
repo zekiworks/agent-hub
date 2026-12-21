@@ -513,13 +513,15 @@ test("with Tailscale here, it says what it will run and asks; no runs nothing, y
   expect(await passkeyFor(url, link!)).toEqual({ status: 200, rp: TS_HOST, human: "maya" });
 }, 60_000);
 
-test("without Tailscale and without an HTTPS address, it says what to do and fails, making no link", async () => {
+test("without Tailscale and without an HTTPS address, it says what to do, with a docs link that opens, and fails, making no link", async () => {
   const hub = startHub();
   const { code, out } = await phone("--url", hub.url, "--data-dir", hub.dataDir);
   expect(code).toBe(1);
   expect(out).toContain("HTTPS");
   expect(out).toContain("Tailscale");
   expect(out).toContain("--public-url");
+  // The whole address, not "docs/remote.md": whoever runs this has no checkout to look in (1.2.2 new-user pass).
+  expect(out).toContain("(https://github.com/zekiworks/agent-hub/blob/main/docs/remote.md)");
   expect(out).not.toContain("#invite=");
 }, 30_000);
 

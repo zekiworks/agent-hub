@@ -151,10 +151,19 @@ export async function turnPushOff(): Promise<void> {
   await sub.unsubscribe();
 }
 
-/** Has the bus send this device a test notification; throws when the push service refused it. */
+/**
+ * Has the bus send this device a test notification; throws when the push service refused it. A refused test asks the
+ * Hub again at the next pushState: a push service that says the device is gone (404, 410) makes the Hub forget its
+ * subscription (server push.ts), and Settings said "On" until a reload (1.2.2 new-user pass).
+ */
 export async function testPush(): Promise<void> {
   const sub = await subscription();
   if (!sub) throw new Error("This device is not subscribed");
-  const { status } = await postJson<{ status: number }>("/api/push/test", { endpoint: sub.endpoint });
-  if (status < 200 || status >= 300) throw new Error(`the push service answered HTTP ${status}`);
+  try {
+    const { status } = await postJson<{ status: number }>("/api/push/test", { endpoint: sub.endpoint });
+    if (status < 200 || status >= 300) throw new Error(`the push service answered HTTP ${status}`);
+  } catch (err) {
+    checked = undefined;
+    throw err;
+  }
 }

@@ -57,6 +57,8 @@ export const state = {
   roles: [] as HumanRole[],
   /** Agents whose Live I was granted without universal_reader (Ümit #33597). */
   liveAgents: [] as string[],
+  /** The Hub writes voice messages out (it has a speech-to-text service): Settings names the models only then. */
+  speechToText: false,
   /** My own tasks (Can #12197): messages I took as a task for myself; open first. The bus keeps them, only I see them. */
   ownTasks: [] as OwnTask[],
   /** My read marks as the Hub keeps them (Can #32710), raised as I read in any of my browsers. */

@@ -82,9 +82,13 @@ export class BusContext {
     const hash = token ? tokenHash(token) : undefined;
     const state = hash ? this.tokens.state(hash) : undefined;
     if (hash && state === "pending") {
-      throw new HttpError(401, `This machine's agent token waits to be allowed: code ${this.tokens.codeOf(hash)} (bus website, or \`agent-hub approve <code>\` on the bus's host)`);
+      const code = this.tokens.codeOf(hash);
+      throw new HttpError(
+        401,
+        `This machine's agent token waits to be allowed: code ${code} (allow it on Agent Hub's website, or run \`agent-hub approve ${code}\` on the Hub's computer)`
+      );
     }
-    if (state === "denied") throw new HttpError(401, "This machine's agent token was denied or revoked on this bus");
+    if (state === "denied") throw new HttpError(401, "This machine's agent token was denied or revoked on this Hub");
     throw new HttpError(401, "Sign in (passkey, /auth) or send an approved agent token (X-Agent-Token)");
   }
 

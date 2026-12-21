@@ -503,6 +503,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
           : {}),
         ...(extensions ? { commands: await extensions.commands().catch(() => []) } : {}),
         uiVersion: website.version(),
+        ...(options.sttUrl ? { speechToText: true } : {}),
         // A person's own bookmarks (Can #11065), tasks (Can #12197), read marks (Can #32710) and tabs (Can #11480): theirs
         // alone, in their own state.
         ...(viewer.kind === "human"

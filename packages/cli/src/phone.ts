@@ -53,6 +53,12 @@ const ANSWER_MS = 10_000;
 const WARM_TRIES = 10;
 const WARM_GAP_MS = 2_000;
 
+/**
+ * Where setting up an HTTPS address is explained: a link that opens from the terminal, since the person running this
+ * has no checkout to find docs/remote.md in (1.2.2 new-user pass).
+ */
+const REMOTE_DOCS = "https://github.com/zekiworks/agent-hub/blob/main/docs/remote.md";
+
 async function workingHttps(site: Site, instance: string, notUsed: string[]): Promise<string | undefined> {
   // Try the Hub's public addresses first, then its own HTTPS origins.
   for (const candidate of new Set([...site.publicUrls, ...site.origins])) {
@@ -98,7 +104,7 @@ export async function runPhone(o: PhoneOptions): Promise<number> {
         "a phone needs an HTTPS address for this Hub (passkeys and notifications work only over HTTPS), and it has none: " +
           "no --public-url on a host name, and Tailscale is not installed here. Easiest: install Tailscale on this " +
           "computer and on the phone, signed in to the same account (https://tailscale.com/download), then run agent-hub " +
-          "phone again. Or give the Hub an HTTPS address of your own with --public-url (docs/remote.md)."
+          `phone again. Or give the Hub an HTTPS address of your own with --public-url (${REMOTE_DOCS}).`
       );
     }
     if ("problem" in ts) throw new Error(ts.problem);
@@ -112,7 +118,7 @@ export async function runPhone(o: PhoneOptions): Promise<number> {
       throw new Error(
         `Tailscale Serve already serves something else at ${address}: ${route.other} (tailscale serve status). ` +
           "agent-hub phone does not replace it. Move that elsewhere, or give the Hub another HTTPS address with " +
-          "--public-url (docs/remote.md), then run agent-hub phone again."
+          `--public-url (${REMOTE_DOCS}), then run agent-hub phone again.`
       );
     }
     if (route === "none") {
@@ -128,14 +134,14 @@ export async function runPhone(o: PhoneOptions): Promise<number> {
       if (installed === undefined) {
         byHand =
           `Then give the Hub that address: add --public-url ${address} to the command that starts it, restart it ` +
-          "(docs/remote.md), and run agent-hub phone again for the code.";
+          `(${REMOTE_DOCS}), and run agent-hub phone again for the code.`;
       } else if (!installed.ref) {
         // Unpinned, the installer would install its default release rather than reconfigure the one that runs.
         byHand =
           `Then give the Hub that address with the installer of the release it runs: the installer did not record which ` +
           `one that is (${installed.stateDir}/hub-commit), so agent-hub phone does not run it. Run, with that release's ` +
           `tag or commit: AGENT_HUB_REF=RELEASE sh ${shownWord(installed.script)} --name ${human} --tools none ` +
-          `--public-url ${address} (docs/remote.md), then agent-hub phone again for the code.`;
+          `--public-url ${address} (${REMOTE_DOCS}), then agent-hub phone again for the code.`;
       } else {
         const installer = installerStep(installed, human, address);
         // The installer keeps one public address: giving it this one would replace the Hub's own (Codex #34654).

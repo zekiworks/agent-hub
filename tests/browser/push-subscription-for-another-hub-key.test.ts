@@ -25,13 +25,18 @@ const deviceKeys = (): { p256dh: string; auth: string } => ({ p256dh: p256(), au
 let hub: TestHub;
 let hubKey: string;
 let browser: Browser;
-// The push service the device's subscriptions point at: it answers the Hub's pushes.
+// The push service the device's subscriptions point at: it answers the Hub's pushes, and says a device under /gone/
+// is no longer there (HTTP 410), as a push service does for an ended subscription.
 let pushService: Bun.Server<undefined>;
 
 beforeAll(async () => {
-  pushService = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null, { status: 201 }) });
+  pushService = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req) => new Response(null, { status: new URL(req.url).pathname.startsWith("/gone/") ? 410 : 201 }),
+  });
   // The test's push service is a local address, which the Hub accepts only with this option.
-  hub = startHub({ humans: ["carol", "dave", "erin", "frank", "gina", "hal"], pushAnyEndpoint: true });
+  hub = startHub({ humans: ["carol", "dave", "erin", "frank", "gina", "hal", "ivy"], pushAnyEndpoint: true });
   hubKey = ((await (await fetch(`${hub.url}/api/push/key`, { headers: hub.as("carol") })).json()) as { publicKey: string }).publicKey;
   if (chromePath) browser = await chromium.launch({ executablePath: chromePath, args: ["--headless=new"] });
 });
@@ -246,6 +251,31 @@ browserTest("a failed lookup in the browser is the same: the mark stays, Setting
     await page.getByText(/on for this device/i).waitFor({ timeout: 5_000 });
     expect(await pushLog(page)).toEqual({ unsubscribed: [], subscribedWith: [] });
     expect(errors).toEqual([]);
+  } finally {
+    await page.context().close();
+  }
+}, 30_000);
+
+browserTest("a test the push service answers with 410 turns Settings to Off at once, says why, and offers Turn on", async () => {
+  // 1.2.2 new-user pass: the Hub forgot the subscription, but Settings said "On for this device" until a reload.
+  const d = { ...device(hubKey), endpoint: `${pushService.url}gone/${crypto.randomUUID()}` };
+  await subscribed("ivy", d);
+  const page = await open("ivy", d, { "agent-bus.pushOffer": "done", "agent-bus.push": "1" }, { width: 1280 });
+  try {
+    await page.locator("#settings-btn").click({ timeout: 10_000 });
+    const settings = page.locator("#settings-dialog");
+    await settings.getByText(/on for this device/i).waitFor({ timeout: 10_000 });
+    await settings.getByRole("button", { name: "Send me a test" }).click();
+    await settings
+      .getByText(
+        "Off on this device. The test failed (the push service answered HTTP 410), so the Hub stopped sending to this " +
+          "device. Turn on to get them again."
+      )
+      .waitFor({ timeout: 10_000 });
+    expect(await settings.getByRole("button", { name: "Turn on" }).isVisible()).toBe(true);
+    expect(await settings.getByRole("button", { name: "Send me a test" }).count()).toBe(0);
+    expect(hubHas(d.endpoint)).toEqual({ [d.endpoint]: undefined });
+    expect(await page.evaluate(() => localStorage.getItem("agent-bus.push"))).toBeNull();
   } finally {
     await page.context().close();
   }

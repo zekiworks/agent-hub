@@ -567,7 +567,8 @@ test("read ops: inbox, show, history and search, mine by default and all on requ
   expect(inbox).toContain("2 messages sent to you");
   expect(inbox).toContain(`#${first.seq} @carol (verified) → @{alpha,carol}`);
   expect(inbox).not.toContain("[message-bus]"); // read results must not look like deliveries
-  expect(await text({ op: "inbox", since: first.seq })).toContain("1 messages sent to you");
+  // One message is "1 message", not "1 messages" (1.2.2 new-user pass).
+  expect(await text({ op: "inbox", since: first.seq })).toContain("1 message sent to you");
 
   expect(await text({ op: "show", message_id: first.seq })).toContain("first: please look at the GPU 3 claim");
   // Agents' conversations alpha is not in: readable with scope "all"; a person's DM never.
@@ -582,14 +583,14 @@ test("read ops: inbox, show, history and search, mine by default and all on requ
   expect(history).toContain("first: please look");
   expect(history).not.toContain("second,");
   expect(await text({ op: "history", to: "@{beta,carol}" })).toContain("second, with the long report");
-  expect(await text({ op: "history", message_id: second.seq })).toContain("1 messages, oldest first");
+  expect(await text({ op: "history", message_id: second.seq })).toContain("1 message, oldest first");
   await expect(alpha.run({ op: "history", to: "@nobody" })).rejects.toThrow(/Unknown id nobody/);
   await expect(alpha.run({ op: "history", to: "@gamma" })).rejects.toThrow(/No conversation of @alpha with @gamma/);
   gamma.ws.close();
 
   // Search: alpha's conversations and @all by default; every conversation with scope "all".
   const mine = await text({ op: "search", query: "gpu 3" });
-  expect(mine).toContain("1 matching messages");
+  expect(mine).toContain("1 matching message, oldest first");
   expect(mine).toContain("@carol → @{alpha,carol}: first: please look at the GPU 3 claim");
   expect(await text({ op: "search", query: "gpu 3", scope: "all" })).toContain("2 matching messages");
   expect(await text({ op: "search", sender: "beta", scope: "all" })).toContain("private to gamma");

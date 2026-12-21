@@ -29,6 +29,19 @@ async function reach(url: string, token: string | undefined): Promise<{ ms: numb
 }
 
 /**
+ * What a person does about a Hub that answers 401 to this machine (1.2.2 new-user pass: doctor printed the Hub's "Sign
+ * in (passkey, /auth) or send an approved agent token (X-Agent-Token)"). A token the Hub knows gets the Hub's own
+ * words, which name its code or say it was denied; otherwise the Hub has had no request from this machine yet.
+ */
+function notAllowed(error: string): string {
+  if (error.startsWith("This machine's agent token")) return `${error}.`;
+  return (
+    "Start an agent here: the Hub then shows it a code. Allow this machine on Agent Hub's website (your account " +
+    "page, Machines on the Hub), or run agent-hub approve CODE on the Hub's computer."
+  );
+}
+
+/**
  * Both Hub folders on this machine: Agent Hub uses ~/.agent-bus (hubHome). Fine when ~/.agent-hub holds nothing of
  * its own; but a machine first set up with 1.0.1 keeps its token and data in ~/.agent-hub, and a ~/.agent-bus made
  * later (a 1.0.0 install, e.g. during a rollback) moves it there without a word: a new token, an empty Hub (review R5).
@@ -101,7 +114,7 @@ export async function runDoctor(urlOverride?: string): Promise<number> {
     const result = await reach(url, token);
     if ("error" in result) {
       failed = true;
-      lines.push(bad(result.status === 401 ? `Hub ${url}: this machine is not allowed on it yet (${result.error})` : `Hub ${url}: unreachable (${result.error})`));
+      lines.push(bad(result.status === 401 ? `Hub ${url}: this machine is not allowed on it yet. ${notAllowed(result.error)}` : `Hub ${url}: unreachable (${result.error})`));
       continue;
     }
     lines.push(ok(`Hub ${url}: reachable (${result.ms} ms)`));

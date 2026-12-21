@@ -3,7 +3,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isJsonObject, type AgentTokenInfo, type FileRef, type PostMessageResponse } from "@agent-bus/protocol";
@@ -170,6 +170,43 @@ test("an unknown agent token waits (pending frame, 401 naming its code) and join
   await viewer.take("agent-tokens");
   expect((await get("/api/state", { "X-Agent-Token": "new-machine" })).status).toBe(200);
 });
+
+test("agent-hub doctor on a machine the Hub has not allowed says what to do: allow it on the Hub's website, or approve its code on the Hub's computer", async () => {
+  // 1.2.2 new-user pass: doctor printed "Sign in (passkey, /auth) or send an approved agent token (X-Agent-Token)",
+  // and a waiting machine's code came with "(bus website, or `agent-hub approve <code>` on the bus's host)".
+  const home = mkdtempSync(path.join(tmpdir(), "mb-access-doctor-"));
+  const tokenFile = path.join(home, "agent-token");
+  const bin = path.join(import.meta.dir, "..", "packages", "cli", "src", "bin.ts");
+  const doctor = async (): Promise<string> => {
+    const run = Bun.spawn([process.execPath, bin, "doctor", "--url", bus.url], {
+      env: { HOME: home, PATH: "/usr/bin:/bin", AGENT_HUB_TOKEN_FILE: tokenFile },
+      stdout: "pipe",
+    });
+    const out = await new Response(run.stdout).text();
+    expect(await run.exited).toBe(1);
+    return out;
+  };
+  try {
+    // No agent has joined from here: the Hub has no request from this machine.
+    const none = await doctor();
+    expect(none).toContain(
+      "this machine is not allowed on it yet. Start an agent here: the Hub then shows it a code. Allow this machine on " +
+        "Agent Hub's website (your account page, Machines on the Hub), or run agent-hub approve CODE on the Hub's computer."
+    );
+    expect(none).not.toContain("X-Agent-Token");
+
+    // An agent of this machine asked: doctor names its code and where to allow it.
+    const code = String((await agent("newcomer", "doctor-machine").take("pending")).code);
+    writeFileSync(tokenFile, "doctor-machine\n", { mode: 0o600 });
+    const waiting = await doctor();
+    expect(waiting).toContain(
+      `this machine is not allowed on it yet. This machine's agent token waits to be allowed: code ${code} (allow it on ` +
+        `Agent Hub's website, or run \`agent-hub approve ${code}\` on the Hub's computer).`
+    );
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 30_000);
 
 test("approveAgentToken (in-process) and a decision in the database (agent-bus approve) also admit waiting sockets", async () => {
   const inProcess = agent("one", "machine-one");

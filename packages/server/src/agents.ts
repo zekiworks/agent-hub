@@ -71,7 +71,7 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
       return refuse(ws, 4401, "This harness sends no agent token: update its plugin (agent-hub install <harness>) and restart it");
     }
     const state = ctx.tokens.state(data.tokenHash);
-    if (state === "denied") return refuse(ws, 4403, "This machine's agent token was denied or revoked on this bus");
+    if (state === "denied") return refuse(ws, 4403, "This machine's agent token was denied or revoked on this Hub");
     if (state === "approved") return join(ws);
     // First contact from this machine account: hold the socket and ask a person (like ssh's first connection).
     const code = ctx.tokens.request(data.tokenHash, { host: data.host, addr: data.addr, agent: data.path ?? data.name ?? "" });

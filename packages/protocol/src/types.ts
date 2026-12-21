@@ -1113,6 +1113,11 @@ export interface StateResponse {
   agentTabs?: Record<string, string>;
   /** Which website the Hub serves now (a page loaded with another one reloads to it; Ümit #19176). */
   uiVersion?: string;
+  /**
+   * The Hub has a speech-to-text service (`serve --stt-url`), so voice messages get a written version; absent when it
+   * has none (Settings says so instead of naming the models; 1.2.2 new-user pass).
+   */
+  speechToText?: boolean;
   /** Slash commands supplied by configured extensions. */
   commands?: ExtensionCommand[];
   /** The signed-in person's own bookmarks (Can #11065), newest first; only people have them. */
