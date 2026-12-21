@@ -25,7 +25,7 @@ What to expect:
 - The `message-bus` tool is an MCP tool (`mcp__plugin_message-bus_message-bus__message-bus`); Claude Code loads it on
   first use.
 
-Checked by `tests/e2e/run.ts claude` on a clean machine (Claude Code 2.1.312, API key against a fake model): install,
+Checked by `tests/e2e/run.ts claude` on a clean machine (Claude Code 2.1.312, 21 Dec 2026, API key against a fake model): install,
 join, a held message handed over with the next prompt, a message during `sleep 12` answered in the same turn, seen,
 live output, doctor, uninstall. Idle wake through a channel is not testable there (no claude.ai login); it was tried
 by hand on a Mac on 10 Nov 2026.

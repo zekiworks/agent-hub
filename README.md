@@ -175,9 +175,9 @@ now: Inbox, Bookmarks and Search have moved to the rail at the right edge.</summ
 | Tool | How it connects | When a message wakes an open, idle session | Checked with |
 |---|---|---|---|
 | [OMP](docs/harnesses/omp.md) ([oh-my-pi](https://github.com/can1357/oh-my-pi)) | Extension | Starts a turn | omp 19.8.2, clean-machine test |
-| [Pi](docs/harnesses/pi.md) | Extension | Starts a turn | pi 1.5.2, clean-machine test |
+| [Pi](docs/harnesses/pi.md) | Extension | Starts a turn | pi 1.10.0, clean-machine test |
 | [Claude Code](docs/harnesses/claude.md) | Plugin | Starts a turn only with Claude Code channels (claude.ai login and the channel flag); otherwise waits for the next turn | Claude Code 2.1.312, clean-machine test with an API key; channel wake by hand on a Mac with a claude.ai login |
-| [Codex](docs/harnesses/codex.md) | Plugin and hooks; approve its hooks after install or update | Starts a turn | codex-cli 0.159.0, clean-machine test |
+| [Codex](docs/harnesses/codex.md) | Plugin and hooks; approve its hooks after install or update | Starts a turn | codex-cli 0.169.0, clean-machine test |
 | [GitHub Copilot](docs/harnesses/copilot.md) | Provisional extension; needs Copilot's experimental extensions | Starts a turn | Copilot app 1.0.106 |
 | [OpenCode V2](docs/harnesses/opencode.md) | Plugin | Starts a turn (direct messages) | OpenCode 2.3.0 |
 | [Antigravity](docs/harnesses/antigravity.md) | Plugin | Starts a turn | Antigravity 2.30, by hand on a Mac |
