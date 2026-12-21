@@ -1,0 +1,64 @@
+// Release check (Ümit #37462 item 5): the release in the root package.json is the one every install command, the
+// installer's own pins and the plugins that carry the Hub's release name. 1.2.1 shipped with an INSTALL.md that still
+// said v1.2.0, and docs/remote.md kept a v1.2.0 command into 1.2.1; this fails the commit that would tag such a mix.
+// Release notes of older releases (docs/releases/) keep the version they describe.
+import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+const ROOT = path.resolve(import.meta.dir, "..");
+const read = (file: string): string => readFileSync(path.join(ROOT, file), "utf8");
+function versionOf(file: string): string {
+  const manifest: unknown = JSON.parse(read(file));
+  if (manifest && typeof manifest === "object" && "version" in manifest && typeof manifest.version === "string") return manifest.version;
+  throw new Error(`${file} has no version`);
+}
+const release = versionOf("package.json");
+
+function docs(dir: string): string[] {
+  return readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
+    const rel = path.join(dir, entry.name);
+    if (entry.isDirectory()) return rel === path.join("docs", "releases") ? [] : docs(rel);
+    return entry.name.endsWith(".md") ? [rel] : [];
+  });
+}
+
+/** Every release a file pins: install.sh and INSTALL.md addresses, blob links and `git checkout`/`clone` refs. */
+function pinned(text: string): string[] {
+  const found = [
+    ...text.matchAll(/zekiworks\/agent-hub\/(?:blob\/)?v(\d+\.\d+\.\d+)\/(?:install\.sh|INSTALL\.md|docs\/)/g),
+    ...text.matchAll(/--(?:branch|detach) v(\d+\.\d+\.\d+)/g),
+  ];
+  return found.map((m) => m[1] ?? "");
+}
+
+describe(`every install command and pin says ${release}`, () => {
+  for (const file of ["README.md", "INSTALL.md", "install.sh", ...docs("docs")]) {
+    test(file, () => {
+      expect(pinned(read(file)).filter((v) => v !== release)).toEqual([]);
+    });
+  }
+
+  test("the installer's REF_DEFAULT and DOCS", () => {
+    const script = read("install.sh");
+    expect(/^REF_DEFAULT="v([^"]+)"/m.exec(script)?.[1]).toBe(release);
+    expect(/^DOCS=\S*\/blob\/v([\d.]+)/m.exec(script)?.[1]).toBe(release);
+  });
+
+  test("the README's install command and upgrade notes", () => {
+    const readme = read("README.md");
+    expect(pinned(readme).length).toBeGreaterThan(0);
+    expect(/Upgrading\? See the \[([\d.]+) notes\]\(docs\/releases\/v([\d.]+)\.md/.exec(readme)?.slice(1)).toEqual([release, release]);
+  });
+
+  test("the plugins named after the Hub's release", () => {
+    for (const file of [
+      "packages/antigravity-plugin/package.json",
+      "packages/antigravity-plugin/plugin.json",
+      "packages/claude-plugin/package.json",
+      "packages/copilot-plugin/package.json",
+    ]) {
+      expect([file, versionOf(file)]).toEqual([file, release]);
+    }
+  });
+});
