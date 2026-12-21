@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { Participant } from "@agent-bus/protocol";
+import { DEFAULT_BUS_PORT, type Participant } from "@agent-bus/protocol";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 import { HARNESSES } from "./harnesses";
 
@@ -109,6 +109,14 @@ export async function runDoctor(urlOverride?: string): Promise<number> {
     lines.push(info(`agent token: none yet (${tokenFile}); the first agent that joins creates it`));
   }
 
+  // A Hub the one-line installer started here (its state folder records the release the Hub runs) listens on the
+  // default port, also before any tool is connected (--tools none): check that one rather than saying none is known.
+  const installerState = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state"), "agent-hub");
+  if (urls.size === 0 && existsSync(path.join(installerState, "hub-commit"))) {
+    const url = `http://127.0.0.1:${DEFAULT_BUS_PORT}`;
+    urls.add(url);
+    lines.push(info(`the Hub the installer started on this machine: ${url}`));
+  }
   if (urls.size === 0) lines.push(info("No Hub URL known: install a harness with --url, or pass --url."));
   for (const url of urls) {
     const result = await reach(url, token);

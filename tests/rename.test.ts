@@ -216,6 +216,19 @@ test("doctor with an agent token it cannot read reports it, keeps the rest of th
   expect(out).toContain("No Hub URL known");
 });
 
+test("doctor right after a one-line install with no tool connected checks the installer's Hub, not 'no Hub URL known'", () => {
+  const home = path.join(dir, "home");
+  mkdirSync(path.join(home, ".local", "state", "agent-hub"), { recursive: true });
+  writeFileSync(path.join(home, ".local", "state", "agent-hub", "hub-commit"), "abc1234\n");
+  const bin = path.join(import.meta.dir, "..", "packages", "cli", "src", "bin.ts");
+  const res = Bun.spawnSync([process.execPath, bin, "doctor"], { env: { HOME: home, PATH: "/usr/bin:/bin" } });
+  const out = res.stdout.toString();
+  expect(out).toContain("the Hub the installer started on this machine: http://127.0.0.1:7800");
+  // Whatever answers on this machine's port (nothing, or a Hub that has not allowed this test's machine), it is checked.
+  expect(out).toMatch(/Hub http:\/\/127\.0\.0\.1:7800: /);
+  expect(out).not.toContain("No Hub URL known");
+});
+
 test("a startup file that cannot be written does not stop install cli: the others get the line, and it says how to run it", () => {
   const home = path.join(dir, "home");
   mkdirSync(home);
