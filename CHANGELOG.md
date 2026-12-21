@@ -33,8 +33,9 @@
 - The message-bus tool says "1 message sent to you" (and "1 message, oldest first", "1 matching message") instead of
   "1 messages".
 - Settings → Notifications turns to Off at once when **Send me a test** finds the device gone from its push service
-  (HTTP 404 or 410, after which the Hub stops sending to it), says why, and offers **Turn on**; it used to say "On for
-  this device" until the page was reloaded.
+  (HTTP 404 or 410, after which the Hub stops sending to it), says why, and offers **Turn on**, which subscribes the
+  device afresh so notifications work again (Codex #37451); it used to say "On for this device" until the page was
+  reloaded. A push service that fails (5xx) or doesn't answer leaves the device subscribed.
 
 ## 1.2.1 (2026-12-21)
 

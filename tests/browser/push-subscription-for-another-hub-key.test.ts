@@ -25,18 +25,20 @@ const deviceKeys = (): { p256dh: string; auth: string } => ({ p256dh: p256(), au
 let hub: TestHub;
 let hubKey: string;
 let browser: Browser;
-// The push service the device's subscriptions point at: it answers the Hub's pushes, and says a device under /gone/
-// is no longer there (HTTP 410), as a push service does for an ended subscription.
+// The push service the device's subscriptions point at: it answers the Hub's pushes. A device under /gone/ or
+// /missing/ is no longer there (410, 404), as a push service says of an ended subscription; /broken/ is the push
+// service failing (503), which says nothing about the device.
 let pushService: Bun.Server<undefined>;
+const PUSH_ANSWERS: Record<string, number> = { gone: 410, missing: 404, broken: 503 };
 
 beforeAll(async () => {
   pushService = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: (req) => new Response(null, { status: new URL(req.url).pathname.startsWith("/gone/") ? 410 : 201 }),
+    fetch: (req) => new Response(null, { status: PUSH_ANSWERS[new URL(req.url).pathname.split("/")[1] ?? ""] ?? 201 }),
   });
   // The test's push service is a local address, which the Hub accepts only with this option.
-  hub = startHub({ humans: ["carol", "dave", "erin", "frank", "gina", "hal", "ivy"], pushAnyEndpoint: true });
+  hub = startHub({ humans: ["carol", "dave", "erin", "frank", "gina", "hal", "ivy", "jack", "kim", "lea"], pushAnyEndpoint: true });
   hubKey = ((await (await fetch(`${hub.url}/api/push/key`, { headers: hub.as("carol") })).json()) as { publicKey: string }).publicKey;
   if (chromePath) browser = await chromium.launch({ executablePath: chromePath, args: ["--headless=new"] });
 });
@@ -256,27 +258,67 @@ browserTest("a failed lookup in the browser is the same: the mark stays, Setting
   }
 }, 30_000);
 
-browserTest("a test the push service answers with 410 turns Settings to Off at once, says why, and offers Turn on", async () => {
-  // 1.2.2 new-user pass: the Hub forgot the subscription, but Settings said "On for this device" until a reload.
-  const d = { ...device(hubKey), endpoint: `${pushService.url}gone/${crypto.randomUUID()}` };
-  await subscribed("ivy", d);
-  const page = await open("ivy", d, { "agent-bus.pushOffer": "done", "agent-bus.push": "1" }, { width: 1280 });
-  try {
-    await page.locator("#settings-btn").click({ timeout: 10_000 });
-    const settings = page.locator("#settings-dialog");
-    await settings.getByText(/on for this device/i).waitFor({ timeout: 10_000 });
-    await settings.getByRole("button", { name: "Send me a test" }).click();
-    await settings
-      .getByText(
-        "Off on this device. The test failed (the push service answered HTTP 410), so the Hub stopped sending to this " +
-          "device. Turn on to get them again."
-      )
-      .waitFor({ timeout: 10_000 });
-    expect(await settings.getByRole("button", { name: "Turn on" }).isVisible()).toBe(true);
-    expect(await settings.getByRole("button", { name: "Send me a test" }).count()).toBe(0);
-    expect(hubHas(d.endpoint)).toEqual({ [d.endpoint]: undefined });
-    expect(await page.evaluate(() => localStorage.getItem("agent-bus.push"))).toBeNull();
-  } finally {
-    await page.context().close();
-  }
-}, 30_000);
+// 1.2.2 new-user pass: the Hub forgot the subscription, but Settings said "On for this device" until a reload. And Turn
+// on then gave the Hub the same dead endpoint again, so the next test failed too (Codex #37451): the browser's
+// subscription is ended, and Turn on makes a new one.
+for (const [status, path, human] of [[410, "gone", "ivy"], [404, "missing", "jack"]] as const) {
+  browserTest(`a test the push service answers with ${status} turns Settings to Off at once, and Turn on subscribes anew so the next test works`, async () => {
+    const d = { ...device(hubKey), endpoint: `${pushService.url}${path}/${crypto.randomUUID()}` };
+    await subscribed(human, d);
+    const page = await open(human, d, { "agent-bus.pushOffer": "done", "agent-bus.push": "1" }, { width: 1280 });
+    try {
+      await page.locator("#settings-btn").click({ timeout: 10_000 });
+      const settings = page.locator("#settings-dialog");
+      await settings.getByText(/on for this device/i).waitFor({ timeout: 10_000 });
+      await settings.getByRole("button", { name: "Send me a test" }).click();
+      await settings
+        .getByText(
+          `Off on this device. The test failed (the push service answered HTTP ${status}), so the Hub stopped sending to ` +
+            "this device. Turn on to get them again."
+        )
+        .waitFor({ timeout: 10_000 });
+      expect(await settings.getByRole("button", { name: "Send me a test" }).count()).toBe(0);
+      expect(hubHas(d.endpoint)).toEqual({ [d.endpoint]: undefined });
+      expect(await page.evaluate(() => localStorage.getItem("agent-bus.push"))).toBeNull();
+      expect(await pushLog(page)).toEqual({ unsubscribed: [d.endpoint], subscribedWith: [] });
+
+      await settings.getByRole("button", { name: "Turn on" }).click();
+      await settings.getByText(/on for this device/i).waitFor({ timeout: 10_000 });
+      // A new subscription, at a new endpoint, is the one the Hub has now.
+      expect(d.next).not.toBe(d.endpoint);
+      expect(await pushLog(page)).toEqual({ unsubscribed: [d.endpoint], subscribedWith: [hubKey] });
+      expect(hubHas(d.endpoint, d.next)).toEqual({ [d.endpoint]: undefined, [d.next]: human });
+      await settings.getByRole("button", { name: "Send me a test" }).click();
+      await settings.getByText("Sent: it should show in a moment.", { exact: false }).waitFor({ timeout: 10_000 });
+    } finally {
+      await page.context().close();
+    }
+  }, 30_000);
+}
+
+// A push service that failed, or that the Hub could not reach, says nothing about the device: its subscription stays,
+// in the browser and on the Hub, and Settings still says On.
+for (const [what, endpoint, human] of [
+  ["answers 503", () => `${pushService.url}broken/${crypto.randomUUID()}`, "kim"],
+  ["does not answer", () => `http://127.0.0.1:9/push/${crypto.randomUUID()}`, "lea"],
+] as const) {
+  browserTest(`a test whose push service ${what} keeps the subscription and leaves Settings On`, async () => {
+    const d = { ...device(hubKey), endpoint: endpoint() };
+    await subscribed(human, d);
+    const page = await open(human, d, { "agent-bus.pushOffer": "done", "agent-bus.push": "1" }, { width: 1280 });
+    try {
+      await page.locator("#settings-btn").click({ timeout: 10_000 });
+      const settings = page.locator("#settings-dialog");
+      await settings.getByText(/on for this device/i).waitFor({ timeout: 10_000 });
+      await settings.getByRole("button", { name: "Send me a test" }).click();
+      await settings.getByText(/The test failed: /).waitFor({ timeout: 15_000 });
+      expect(await settings.getByText(/on for this device/i).count()).toBe(1);
+      expect(await settings.getByRole("button", { name: "Send me a test" }).count()).toBe(1);
+      expect(await pushLog(page)).toEqual({ unsubscribed: [], subscribedWith: [] });
+      expect(hubHas(d.endpoint)).toEqual({ [d.endpoint]: human });
+      expect(await page.evaluate(() => localStorage.getItem("agent-bus.push"))).toBe("1");
+    } finally {
+      await page.context().close();
+    }
+  }, 30_000);
+}
