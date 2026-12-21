@@ -15,6 +15,7 @@ let hub: TestHub;
 let bridge: ReturnType<typeof Bun.serve>;
 let db: Database;
 let mail: MailService;
+let ahead = 0;
 
 beforeAll(() => {
   bridge = Bun.serve({
@@ -25,6 +26,7 @@ beforeAll(() => {
   const url = `http://127.0.0.1:${bridge.port}`;
   hub = startHub({
     humans: ["can", "carol"],
+    auth: { now: () => Date.now() + ahead },
     boxes: { mail: { url, role: "mail" } },
     extensions: { mail: url },
     launchers: { mail: "Email settings…" },
@@ -52,10 +54,19 @@ afterAll(async () => {
 browserTest("The admin opens and saves Email settings through Tools; other people have no such item", async () => {
   const admin = await openSite(hub, { human: "can", width: 1280 });
   try {
+    await admin.page.clock.install();
+    await admin.page.reload();
     await admin.page.getByRole("button", { name: "Tools" }).click();
     await admin.page.getByRole("menuitem", { name: "Email settings…" }).click();
     const frame = admin.page.frameLocator("iframe[title='Email settings…']");
     await frame.getByLabel("Sender name").fill("Dispatch desk", { timeout: 15_000 });
+    // Keep the form open across a key change. The original URL must stop working even as Save succeeds.
+    const original = await admin.page.locator("iframe[title='Email settings…']").getAttribute("src");
+    ahead = 2 * 3600_000;
+    expect((await fetch(new URL(original!, hub.url))).status).toBe(403);
+    const renewed = admin.page.waitForResponse((r) => new URL(r.url()).pathname === "/api/auth/state" && r.ok());
+    await admin.page.clock.fastForward("01:00:00");
+    await renewed;
     await frame.getByRole("button", { name: "Save", exact: true }).click();
     await frame.getByText("Saved, and in use.").waitFor({ timeout: 5000 });
     expect(mail.settings.outgoing.senderName).toBe("Dispatch desk");
@@ -63,6 +74,7 @@ browserTest("The admin opens and saves Email settings through Tools; other peopl
     if (SHOTS) await admin.page.screenshot({ path: path.join(SHOTS, "email-settings-1280.png") });
   } finally {
     await admin.context.close();
+    ahead = 0;
   }
 
   const other = await openSite(hub, { human: "carol", width: 1280 });

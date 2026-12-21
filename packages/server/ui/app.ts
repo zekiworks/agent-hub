@@ -536,8 +536,8 @@ async function boot(): Promise<void> {
   // (Codex #34757: after a sign-out, the next person signed in here saw the last one's searches and filters).
   restoreState(signedIn);
   void loadAgentRequests();
-  // File keys last half a day at least (auth.ts); pages stay open longer.
-  setInterval(() => void loadAuth().catch(() => undefined), 3600_000);
+  // Admin page keys rotate hourly. Renew before expiry, even on a page opened just before the hour.
+  setInterval(() => void loadAuth().catch(() => undefined), 30 * 60_000);
   if (state.me) loadReadMarkers();
   connectViewer({
     onOpen: (reconnected) => {

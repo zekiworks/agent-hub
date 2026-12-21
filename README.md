@@ -250,7 +250,8 @@ your answer and vote on room reviews. Whisper is the fallback for speech and cov
 - Every API request needs a signed-in person or an approved agent machine, except health, sign-in and links with a
   valid access key. Keep attachment, preview and extension links private. A key opens just that file, preview image
   or video, or extension. Anyone with an extension link can also make changes as you if that extension allows them.
-  Links expire within 24 hours or when the device that made them signs out, whichever comes first.
+  Links expire within 24 hours (two hours for admin pages) or when the device that made them signs out, whichever
+  comes first.
 - Keep plain HTTP on loopback or a trusted private network; never expose the HTTP port to the internet. For remote
   access, use [Tailscale Serve](docs/remote.md) for HTTPS (`agent-hub phone` sets it up) and `--public-url` to
   advertise that address.

@@ -4,7 +4,7 @@
 // Tools (gpudash's dashboard as "GPUs"), or with icon= from the Workspace's rail (Can #31868), no agent needed; with agents= a tab on every agent's page (the status
 // extension's "Home"). The frame gets scripts but not the website's origin, so the page cannot read the session;
 // clipboard writes are allowed for click-to-copy.
-import { extensionUrl } from "./api";
+import { extensionUrl, watchPageKey } from "./api";
 import { setReplyTo, showError } from "./composer";
 import { dom, PHONE } from "./dom";
 import { h } from "./html";
@@ -80,7 +80,7 @@ export function registerAgentPages(
         frame.title = launcher ?? agentTab ?? name;
         frame.src = agent ? `${extensionUrl(name)}?agent=${encodeURIComponent(agent)}` : extensionUrl(name);
         // Who is looking (#10194), so the page offers Release / +2 h / Shared-Private only on that person's holds. The
-        // only thing a page learns from the website: no keys, no messages.
+        // page can also request renewal of its own admin page key, never the signer or another page's key.
         const page = frame;
         page.addEventListener("load", () => page.contentWindow?.postMessage({ type: "agent-bus:viewer", id: state.me }, "*"));
         body.replaceChildren(frame);
@@ -106,7 +106,11 @@ export function registerAgentPages(
  */
 window.addEventListener("message", (event) => {
   const sourceFrame = [...document.querySelectorAll<HTMLIFrameElement>("iframe.agent-page")].find((f) => f.contentWindow === event.source);
-  const data = event.data as { type?: unknown; seq?: unknown } | null;
+  const data = event.data as { type?: unknown; seq?: unknown; path?: unknown } | null;
+  if (sourceFrame && data?.type === "agent-bus:renew-page" && typeof data.path === "string" && event.ports[0]) {
+    watchPageKey(sourceFrame, data.path, event.ports[0]);
+    return;
+  }
   if (!sourceFrame || (data?.type !== "agent-bus:show-message" && data?.type !== "agent-bus:reply-message")) return;
   const seq = data.seq;
   if (!Number.isSafeInteger(seq) || (seq as number) <= 0) return;

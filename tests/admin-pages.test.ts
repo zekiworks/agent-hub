@@ -55,8 +55,9 @@ test("An admin page accepts its own admin frame key and session only, checking t
   const body = JSON.stringify({ settings: {} });
   const admin = (await getJson<{ linkSigner: LinkSigner }>(bus, "/api/auth/state", "can")).linkSigner;
   const user = (await getJson<{ linkSigner: LinkSigner }>(bus, "/api/auth/state", "carol")).linkSigner;
-  const can = linkKey(admin, "extension", "mail");
-  for (const key of [linkKey(admin, "file", "mail"), linkKey(admin, "extension", "demos"), linkKey(user, "extension", "mail")]) {
+  const can = admin.adminKeys!.mail!;
+  expect(user.adminKeys).toBeUndefined();
+  for (const key of [linkKey(admin, "file", "mail"), linkKey(admin, "extension", "demos"), linkKey(admin, "extension", "mail"), linkKey(user, "extension", "mail")]) {
     expect((await fetch(`${bus.url}/ext/mail/${key}/`)).status).toBe(403);
     expect((await fetch(`${bus.url}/ext/mail/${key}/api/settings`, { method: "POST", body })).status).toBe(403);
   }

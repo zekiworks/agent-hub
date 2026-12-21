@@ -7,7 +7,8 @@
   it was found.
 - Each attachment, preview image, preview video and extension now has its own access key. Signing out on a device
   ends its links even if another device stays signed in. Old links stop working on upgrade: reload any open Hub tabs.
-  Keep extension links private, as they also allow the changes you can make on that page.
+  Keep extension links private, as they also allow the changes you can make on that page. Admin links expire within
+  two hours; Email settings stays open without losing unsaved changes when its key renews.
 - Email settings: the mail bridge's settings, with nothing written into its code: its mailboxes (any provider's IMAP
   and SMTP, always encrypted), the password (never shown again, and asked for again when the address or a server's
   host, port or security changes), sending on or off, the sender name, how many mails an hour, where each person's

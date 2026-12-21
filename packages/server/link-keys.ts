@@ -7,6 +7,8 @@ import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 export interface LinkSigner {
   prefix: string;
   secret: string;
+  /** Server-issued page keys, not a credential for minting admin keys. */
+  adminKeys?: Record<string, string>;
 }
 
 export type LinkKind = "file" | "image" | "video" | "extension";

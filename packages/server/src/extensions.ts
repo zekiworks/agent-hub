@@ -57,9 +57,9 @@ export async function forwardExtension(
     ? auth.humanOf(req)
     : req.headers.has("Authorization") || req.headers.has("X-Agent-Token")
       ? undefined
-      : auth.humanOfLink(match[2], "extension", name);
-  if (admin && (!person || !auth.hasRole(person, "admin"))) return new Response("Admins only", { status: 403 });
-  if (!person) return new Response("Sign in again (the key ran out)", { status: 401 });
+      : auth.humanOfLink(match[2], "extension", name, admin);
+  if (admin && (!person || !auth.hasRole(person, "admin"))) return new Response("Admin access required. Reopen this page in Agent Hub.", { status: 403 });
+  if (!person) return new Response("This link expired. Reopen this page in Agent Hub.", { status: 401 });
   // GET and HEAD for any page. POST only where the page takes changes from the person viewing it: it arrives with who
   // that is, signed, so the page needs no sign-in (gpudash's /api/book/…, docs/gpu-booking-extension.md; a page
   // configured with `posts`, its own /api/…).

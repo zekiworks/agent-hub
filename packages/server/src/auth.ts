@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
   label TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
-  last_seen_at INTEGER NOT NULL
+  last_seen_at INTEGER NOT NULL,
+  link_id TEXT
 );
 CREATE TABLE IF NOT EXISTS auth_invites (
   token_hash TEXT PRIMARY KEY,
@@ -327,6 +328,12 @@ export class HumanAuth {
   ) {
     this.now = options.now ?? Date.now;
     ensureAuthSchema(db);
+    // A public, opaque lookup id independent of the token hash and the id used to sign a device out.
+    if (!db.query<{ name: string }, []>("PRAGMA table_info(auth_sessions)").all().some((c) => c.name === "link_id")) {
+      db.exec("ALTER TABLE auth_sessions ADD COLUMN link_id TEXT");
+    }
+    db.exec("CREATE UNIQUE INDEX IF NOT EXISTS auth_session_links ON auth_sessions(link_id)");
+    db.exec("UPDATE auth_sessions SET link_id = lower(hex(randomblob(16))) WHERE link_id IS NULL");
     let row = db.query<{ secret: string }, []>("SELECT secret FROM auth_secret").get();
     if (!row) {
       row = { secret: b64url(new Uint8Array(randomBytes(32))) };
@@ -581,7 +588,7 @@ export class HumanAuth {
     const now = this.now();
     const t = token();
     this.db
-      .query("INSERT INTO auth_sessions (token_hash, human, label, created_at, expires_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, ?5, ?4)")
+      .query("INSERT INTO auth_sessions (token_hash, human, label, created_at, expires_at, last_seen_at, link_id) VALUES (?1, ?2, ?3, ?4, ?5, ?4, lower(hex(randomblob(16))))")
       .run(hash(t), human, label.slice(0, 120), now, now + SESSION_MS);
     return t;
   }
@@ -604,26 +611,34 @@ export class HumanAuth {
   }
 
   /** For a signed-in request only. Stable until the next half-day so reconnecting doesn't reload every picture. */
-  linkSigner(req: Request): LinkSigner {
-    const half = LINK_KEY_MS / 2;
-    const expires = (Math.floor(this.now() / half) + 2) * half;
-    return this.signer(`${expires}.${hash(sessionToken(req)!)}`);
+  linkSigner(req: Request, adminPages?: readonly string[]): LinkSigner {
+    const session = this.db.query<{ link_id: string }, [string]>("SELECT link_id FROM auth_sessions WHERE token_hash = ?1").get(hash(sessionToken(req)!))!;
+    const now = this.now();
+    const prefix = (interval: number) => `${(Math.floor(now / interval) + 2) * interval}.${session.link_id}`;
+    const links = this.signer(prefix(LINK_KEY_MS / 2), false);
+    if (adminPages?.length) {
+      // Never give the browser the admin signer. A normal link signer cannot make even a short-lived admin key.
+      const admin = this.signer(prefix(60 * MIN), true);
+      links.adminKeys = Object.fromEntries(adminPages.map((name) => [name, linkKey(admin, "extension", name)]));
+    }
+    return links;
   }
 
-  private signer(prefix: string): LinkSigner {
-    return { prefix, secret: createHmac("sha256", this.secret).update(`links:${prefix}`).digest("base64url") };
+  private signer(prefix: string, admin: boolean): LinkSigner {
+    const purpose = admin ? "admin" : "links";
+    return { prefix, secret: createHmac("sha256", this.secret).update(`${purpose}:${prefix}`).digest("base64url") };
   }
 
   /** The exact issuing session must still exist. Reading a link never extends that session. */
-  humanOfLink(key: string, kind: LinkKind, target: string): string | undefined {
-    const match = /^(\d+)\.([a-f0-9]{64})\.[a-f0-9]{64}$/.exec(key);
+  humanOfLink(key: string, kind: LinkKind, target: string, admin = false): string | undefined {
+    const match = /^(\d+)\.([a-f0-9]{32})\.[a-f0-9]{64}$/.exec(key);
     const now = this.now();
     if (!match || Number(match[1]) <= now) return undefined;
     const prefix = `${match[1]}.${match[2]}`;
-    const expected = linkKey(this.signer(prefix), kind, target);
+    const expected = linkKey(this.signer(prefix, admin), kind, target);
     if (!timingSafeEqual(Buffer.from(expected), Buffer.from(key))) return undefined;
     return this.db.query<{ human: string }, [string, number]>(
-      "SELECT human FROM auth_sessions WHERE token_hash = ?1 AND expires_at > ?2"
+      "SELECT human FROM auth_sessions WHERE link_id = ?1 AND expires_at > ?2"
     ).get(match[2]!, now)?.human;
   }
 

@@ -21,12 +21,34 @@ export const WORKSPACE_STATE_KEY = "agent-bus.workspaceState";
 export const WORKSPACE_LAYOUT_KEY = "agent-bus.workspaceLayout";
 
 let signer: LinkSigner | undefined;
+const pagePorts = new WeakMap<HTMLIFrameElement, MessagePort>();
+
+/** Reply only on the port from the page that knows its original path, not a window that could have navigated. */
+export function watchPageKey(frame: HTMLIFrameElement, path: string, port: MessagePort): void {
+  if (new URL(frame.src).pathname !== path) return;
+  pagePorts.get(frame)?.close();
+  pagePorts.set(frame, port);
+  renewPageKey(frame, port);
+}
+
+function renewPageKey(frame: HTMLIFrameElement, port: MessagePort): void {
+  const [, , name, key] = new URL(frame.src).pathname.split("/");
+  const current = name && signer?.adminKeys?.[name];
+  // Never forward the next signed-in device's key to a frame left from a previous session.
+  if (current && current.split(".")[1] === key?.split(".")[1]) port.postMessage(current);
+}
 
 export function setLinkSigner(next: LinkSigner | undefined): void {
-  if (next?.secret === signer?.secret) return;
   const previous = signer;
   signer = next;
   if (!previous || !next || typeof document === "undefined") return;
+  if (next.adminKeys) {
+    for (const frame of document.querySelectorAll<HTMLIFrameElement>("iframe.agent-page")) {
+      const port = pagePorts.get(frame);
+      if (port) renewPageKey(frame, port);
+    }
+  }
+  if (next.secret === previous.secret) return;
   // Pictures not shown yet (lazy, further up or down) would ask with the key they were drawn with, by then perhaps run
   // out (Codex #37194): they take this one. Those already shown keep theirs, so nothing on screen loads again.
   for (const img of document.querySelectorAll<HTMLImageElement>('img[loading="lazy"]')) {
@@ -69,7 +91,8 @@ export function linkPreviewVideoUrl(video: string): string {
 
 /** A frame's relative requests carry the key for that extension, never the signer. */
 export function extensionUrl(name: string): string {
-  return `/ext/${encodeURIComponent(name)}/${signer ? linkKey(signer, "extension", name) : ""}/`;
+  const key = signer ? signer.adminKeys?.[name] ?? linkKey(signer, "extension", name) : "";
+  return `/ext/${encodeURIComponent(name)}/${key}/`;
 }
 
 /** A request the Hub answered with an error: what it said, the HTTP status, and the rest of its answer (HttpError's extra). */

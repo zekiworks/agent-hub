@@ -289,6 +289,14 @@ a transparent background. The Hub lists the names in `GET /api/state` (`extensio
   checks the viewer's admin role on every request. A page that uses relative URLs
   (`app.js`, `api/stream`, not `/app.js`) carries it along with no code of its own; `/ext/NAME/KEY` without the
   slash is redirected to the slashed address.
+- Admin links expire within two hours. A direct client with an admin session can use `/ext/NAME/-/…` with
+  `Authorization: Bearer <session>` instead of a key. Do not put the session in a URL.
+- An admin frame can keep edits across key changes, as Email settings does. Send the parent
+  `{ type: "agent-bus:renew-page", path: location.pathname }` with a `MessageChannel` port, targeting
+  `location.origin`. The other port receives fresh keys for that page and session only. Use the new key in the
+  base path for subsequent requests. Otherwise reopen the page when its link expires.
+- Opening the link in a new tab keeps the same sandbox as the frame. Scripts and popups work; forms, downloads
+  and access to the Hub's browser storage do not. Use buttons and `fetch` for changes.
 - GET and HEAD; server-sent event streams pass through unbuffered, and byte ranges too (`Range` and `If-Range` go to
   the page, its `206`, `Content-Range` and `Accept-Ranges` come back), so a video plays and seeks, also on an iPhone.
   Only the page's content headers come back (no cookies); CORS is open, since the frame runs without the website's

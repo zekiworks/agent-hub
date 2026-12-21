@@ -21,8 +21,20 @@ let settings: MailSettings;
 let typed: Record<string, string> = {};
 let errors: Record<string, string> = {};
 
+// Keep unsaved fields (including passwords) in this document as the Hub renews the short-lived page key.
+// Only the Hub on this URL's origin can receive the port. Never send form data through it.
+let base = new URL(".", location.href);
+if (window.parent !== window) {
+  const channel = new MessageChannel();
+  channel.port1.onmessage = ({ data }) => {
+    if (typeof data === "string" && /^\d+\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(data)) base = new URL(`../${data}/`, base);
+  };
+  window.parent.postMessage({ type: "agent-bus:renew-page", path: location.pathname }, location.origin, [channel.port2]);
+}
+
 async function call<T>(route: string, body: unknown): Promise<T & { errors?: Record<string, string>; error?: string }> {
-  const res = await fetch(route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const res = await fetch(new URL(route, base), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (res.status === 401 || res.status === 403) throw new Error("Check your admin access and reopen Email settings in Agent Hub.");
   const answer = (await res.json().catch(() => ({ error: `HTTP ${res.status}` }))) as T & { errors?: Record<string, string>; error?: string };
   if (!res.ok && !answer.errors) throw new Error(answer.error ?? `HTTP ${res.status}`);
   return answer;

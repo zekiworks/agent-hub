@@ -1219,7 +1219,7 @@ function copyButton(message: Message): HTMLButtonElement {
  * What a copy of `shown` (a message's text, or part of it, not in the page) puts on the clipboard (Ümit #34455): its
  * rich text and its text as shown. Both only from what was written: formatting, and links written in the message to
  * other sites, which keep their address; the Hub's own links (#123, a room, a file) become their words, and pictures,
- * players, buttons and every other attribute go, so no file key or signed address leaves with it (Codex #34466). In
+ * players, buttons and every other attribute go, so no signed address leaves with it (Codex #34466). In
  * the plain text each such link whose words are not its address is followed by it in brackets ("Busy day
  * (https://…)"), so a place that pastes plain text keeps where it pointed.
  */
@@ -1284,7 +1284,7 @@ export function keepLinksWhenCopied(root: HTMLElement): void {
       const whole = link && range.toString().trim() === (link.textContent ?? "").trim();
       part.append(whole ? link.cloneNode(true) : range.cloneContents());
     }
-    // Also any with a picture or player in it, whose address carries the viewer's file key (Codex #34480).
+    // Also any with a picture or player in it, whose address carries a key for that item (Codex #34480).
     const media = part.querySelector("img, picture, video, audio, source, iframe, object, embed");
     if (!media && ![...part.querySelectorAll("a[href]")].some((a) => outsideLink(a) && namesOtherThanItsAddress(a))) return;
     const copied = withLinks(part, text.clientWidth);

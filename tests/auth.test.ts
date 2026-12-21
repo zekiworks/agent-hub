@@ -417,6 +417,42 @@ test("Sign Up refuses a name someone has: a person with or without a passkey, an
   expect((await call("/api/auth/login/verify", { credential: second.get(login.body as never) })).status).toBe(403);
 });
 
+test("a pre-upgrade device keeps its session but its links reveal neither the device id nor the session token", () => {
+  const db = new Database(":memory:");
+  const token = "pre-upgrade-session";
+  const hash = createHash("sha256").update(token).digest("hex");
+  db.exec(`CREATE TABLE auth_sessions (token_hash TEXT PRIMARY KEY, human TEXT NOT NULL, label TEXT NOT NULL,
+    created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL)`);
+  db.query("INSERT INTO auth_sessions VALUES (?, 'carol', 'desktop', 0, 999999, 0)").run(hash);
+  const options = { rpId: "localhost", origins: () => [], humans: ["carol"], now: () => 1 };
+  const auth = new HumanAuth(db, options);
+  const req = new Request("http://localhost/", { headers: { Authorization: `Bearer ${token}` } });
+  const key = linkKey(auth.linkSigner(req), "file", "a");
+  expect(key).not.toContain(hash.slice(0, 12));
+  expect(key).not.toContain(token);
+  const restarted = new HumanAuth(db, options);
+  expect(restarted.humanOfLink(key, "file", "a")).toBe("carol");
+  restarted.endSession("carol", hash.slice(0, 12));
+  expect(restarted.humanOfLink(key, "file", "a")).toBeUndefined();
+  db.close();
+});
+
+test("an admin key lasts at most two hours while ordinary links keep working", () => {
+  let now = Date.UTC(2026, 11, 21, 9);
+  const auth = new HumanAuth(new Database(":memory:"), { rpId: "localhost", origins: () => [], humans: ["carol"], now: () => now });
+  const req = new Request("http://localhost/", { headers: { Authorization: `Bearer ${auth.signIn("carol", "desktop")}` } });
+  const links = auth.linkSigner(req, ["mail"]);
+  const admin = links.adminKeys!.mail!;
+  const file = linkKey(links, "file", "a");
+  now += 2 * 3600_000 - 1;
+  expect(auth.humanOfLink(admin, "extension", "mail", true)).toBe("carol");
+  expect(auth.humanOfLink(admin, "extension", "other", true)).toBeUndefined();
+  expect(auth.humanOfLink(admin, "extension", "mail")).toBeUndefined();
+  now++;
+  expect(auth.humanOfLink(admin, "extension", "mail", true)).toBeUndefined();
+  expect(auth.humanOfLink(file, "file", "a")).toBe("carol");
+});
+
 test("a file key is the same all through each half-day and opens files until the end of the next (Can #37151: a new key at every reconnect loaded every picture again)", () => {
   let now = Date.UTC(2026, 11, 21, 9, 0);
   const auth = new HumanAuth(new Database(":memory:"), { rpId: "localhost", origins: () => [], humans: ["carol"], now: () => now });

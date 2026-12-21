@@ -14,7 +14,7 @@ function deviceLabel(req: Request): string {
 /** Answers a request under /api/auth/; `site` is what the website needs to know to offer passkeys. */
 export async function handleAuth(
   auth: HumanAuth,
-  site: { rpId: string; httpsPort: number | undefined; publicUrls: string[] },
+  site: { rpId: string; httpsPort: number | undefined; publicUrls: string[]; adminPages?: readonly string[] },
   req: Request,
   url: URL
 ): Promise<Response> {
@@ -33,7 +33,7 @@ export async function handleAuth(
       // Whether the sign-in page offers Sign up (`--sign-up`; off unless given, Ümit #34409).
       signUp: !!auth.signups,
       enrolled: auth.enrolled(),
-      ...(me ? { linkSigner: auth.linkSigner(req) } : {}),
+      ...(me ? { linkSigner: auth.linkSigner(req, site.adminPages?.length && auth.hasRole(me, "admin") ? site.adminPages : undefined) } : {}),
     });
   }
   if (method !== "POST" && method !== "GET") throw new HttpError(405, "Method not allowed");

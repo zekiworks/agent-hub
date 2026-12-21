@@ -748,7 +748,7 @@ mailbox's password in `<data dir>/mail/credentials.json` (both mode 600). Until 
 sends nothing.
 
 - **Where:** **Tools → Email settings…**, for the Hub's admins. Keep the page link private: its key lets anyone
-  with the link change Email settings as you until it expires or you sign out on that device. It opens no other
+  with the link change Email settings as you for up to two hours, or until you sign out on that device. It opens no other
   extension, and file and preview links never open it. Alternatively, edit `settings.json` (and `credentials.json`,
   `{"m1": {"password": …, "address": …, "imap": {host, port, security}, "smtp": {…}}}`) and restart the bridge; a
   file that does not check out stops it, naming the field. Saved from the page, they apply at the next look or send,

@@ -66,7 +66,7 @@ function htmlView(text: string, toggle: HTMLButtonElement): HTMLElement[] {
 /**
  * A link to `file` dragged out of the page (Ümit #25022) gives the file itself: Chrome and Edge save it where it is
  * dropped (the desktop, a folder, another app) from "DownloadURL"; other browsers and apps take its address. The
- * address carries the person's file key, as the link does.
+ * address carries the key for this file, as the link does.
  */
 export function dragOut(link: HTMLAnchorElement, file: FileRef): void {
   link.addEventListener("dragstart", (event) => {

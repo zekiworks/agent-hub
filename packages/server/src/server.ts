@@ -444,7 +444,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       };
       return json(health);
     }
-    if (pathname.startsWith("/api/auth/")) return handleAuth(auth, { rpId, httpsPort: boundHttpsPort, publicUrls: options.publicUrls ?? [] }, req, url);
+    if (pathname.startsWith("/api/auth/")) {
+      return handleAuth(auth, { rpId, httpsPort: boundHttpsPort, publicUrls: options.publicUrls ?? [], adminPages: options.extensionAdmins }, req, url);
+    }
     // Extensions' own calls (gpudash's notices, "changed", agents' folders; others' notices): signed with their
     // secret, not signed in.
     const extensionCall = (await scheduleExt?.handleCall(req, url)) ?? (await signedExtensions.handleNotice(req, url));
