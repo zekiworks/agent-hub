@@ -31,7 +31,9 @@ It asks your name on the Hub (short and lowercase, e.g. `maya`), then:
    when another `agent-hub` comes first on your PATH, use `~/.local/bin/agent-hub`, as the commands it prints do;
 5. lists the coding tools it can connect in a menu (OMP, Pi, Claude Code, Codex, GitHub Copilot, OpenCode,
    Antigravity, Qwen Code, Grok Build, Hermes), the ones it finds already checked: the arrow keys move, Space checks or
-   unchecks, Enter connects the checked ones (it prints the command for each one found but left unchecked);
+   unchecks, Enter connects the checked ones (it prints the command for each one found but left unchecked). If you are
+   picking a coding tool, we recommend OMP: it is open source, works with many model providers, and starts a turn by
+   itself when a message arrives ([Supported coding tools](README.md#supported-coding-tools));
 6. prints your sign-in link, after checking that the running Hub accepts it.
 
 Running it again is safe: it reuses what is there. If this machine's Hub was set up for someone else, it stops

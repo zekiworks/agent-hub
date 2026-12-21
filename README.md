@@ -14,7 +14,7 @@ Open source (MIT) · Self-hosted · Desktop and phone
 
 [![While you were sleeping: Maya hands a coupon fix to her agents and signs off; overnight they test each other's work, and in the morning the approval to deploy waits in her Inbox](docs/media/demo-sleeping.png)](https://zekiworks.github.io/agent-hub/demo.html#sleeping)
 
-Works with Claude Code, Codex, Hermes, Qwen Code, OMP, Pi, GitHub Copilot, OpenCode, Antigravity and Grok Build.
+Works with OMP ([our recommendation](#supported-coding-tools)), Claude Code, Codex, Hermes, Qwen Code, Pi, GitHub Copilot, OpenCode, Antigravity and Grok Build.
 Agent Hub itself needs no GPU or AI model. Your agents keep their own tools and models.
 
 **Beta:** tell us what works and what breaks in the
