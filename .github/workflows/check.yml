@@ -9,11 +9,43 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bunx tsc --noEmit -p packages/server/tsconfig.json
-      - run: bun test tests
+      # The website's tests run in the browser job below, with a Chrome to run them in.
+      - run: bun test tests --path-ignore-patterns='tests/browser/**'
+  # The website in a real headless Chrome (tests/support/browser.ts): without one every browser test is skipped, so
+  # CI never ran them. Three shards side by side keep the ~11 minutes of browser tests off the wait.
+  browser:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun run build:ui
+      # Playwright's Chromium for the lockfile's playwright-core: the headless shell (CHROME_PATH) for most tests, the
+      # full browser (CHROME_FULL_PATH) for notification tests. Running each fails the job when one is missing, rather
+      # than letting the tests skip. Noto Sans, Ubuntu's own sans-serif: without it the page is drawn in another font
+      # whose letter widths move the tests' boxes onto other lines than on the desktops the tests were written on.
+      - name: Install Chrome
+        run: |
+          bunx playwright-core install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends fonts-noto-core
+          fc-match sans-serif
+          shell=$(echo ~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell)
+          full=$(echo ~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome)
+          "$shell" --version
+          "$full" --version
+          echo "CHROME_PATH=$shell" >> "$GITHUB_ENV"
+          echo "CHROME_FULL_PATH=$full" >> "$GITHUB_ENV"
+      - run: bun test tests/browser --shard=${{ matrix.shard }}/3

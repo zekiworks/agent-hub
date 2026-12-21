@@ -18,5 +18,8 @@ bun run typecheck
 bun test tests
 ```
 
+The website's tests in `tests/browser` run in Playwright's Chromium (`bunx playwright-core install chromium`, or set
+`CHROME_PATH` and `CHROME_FULL_PATH`); without it they are skipped, but the pull request's checks run them.
+
 Changes people notice go in [CHANGELOG.md](CHANGELOG.md) under **Unreleased**, in plain words for the people who use
 the Hub. Keep one change per pull request.
