@@ -106,6 +106,11 @@ export interface BusServerOptions {
    * (`--ext demos=…,notices=g_…`), signed with the same secret.
    */
   extensionNotices?: Record<string, string>;
+  /**
+   * Pages only the Hub's owners see and open (`--ext mail=…,owner`; Can #37896): listed in /api/state, served under
+   * /ext/… and POSTed to only for a person with the owner role (`agent-hub role NAME --grant owner`).
+   */
+  extensionOwners?: string[];
   /** Which of them are a tab on every agent's page: name → its label (`--ext status=…,agents=Home`; Can #14261). */
   agentTabs?: Record<string, string>;
   /**
@@ -486,6 +491,11 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         .map((c) => (mayRead(ctx, c, viewer) ? c : { ...c, preview: true as const, pinnedMessages: undefined }));
       // The agents a person may watch by grant (Ümit #33597); universal_reader watches all of them anyway.
       const liveAgents = viewer.kind === "human" && viewer.universal !== true ? auth.liveAgents(viewer.id) : [];
+      // Pages of the Hub's owners alone (`--ext …,owner`; Can #37896) are not even listed for anyone else.
+      const ownerPages = viewer.kind === "human" && auth.hasRole(viewer.id, "owner");
+      const pages = <T>(map: Record<string, T> | undefined): Record<string, T> =>
+        Object.fromEntries(Object.entries(map ?? {}).filter(([name]) => ownerPages || !options.extensionOwners?.includes(name)));
+      const [pageUrls, launchers, railIcons, agentTabs] = [pages(options.extensions), pages(options.launchers), pages(options.railIcons), pages(options.agentTabs)];
       const state: StateResponse = {
         // Agents' "doing" lines: for agents (they get them on their own sockets too), and among people for universal_reader
         // and, of the agents they may watch, for those granted Live (Can #29471, Ümit #33597), as on the viewer socket
@@ -494,10 +504,10 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
           viewer.kind === "agent" || viewer.universal === true ? ctx.hub.listParticipants() : redactActivity(ctx.hub.listParticipants(), new Set(liveAgents)),
         conversations,
         humans,
-        ...(options.extensions && Object.keys(options.extensions).length > 0 ? { extensions: Object.keys(options.extensions) } : {}),
-        ...(options.launchers && Object.keys(options.launchers).length > 0 ? { launchers: options.launchers } : {}),
-        ...(options.railIcons && Object.keys(options.railIcons).length > 0 ? { railIcons: options.railIcons } : {}),
-        ...(options.agentTabs && Object.keys(options.agentTabs).length > 0 ? { agentTabs: options.agentTabs } : {}),
+        ...(Object.keys(pageUrls).length > 0 ? { extensions: Object.keys(pageUrls) } : {}),
+        ...(Object.keys(launchers).length > 0 ? { launchers } : {}),
+        ...(Object.keys(railIcons).length > 0 ? { railIcons } : {}),
+        ...(Object.keys(agentTabs).length > 0 ? { agentTabs } : {}),
         ...(options.boxes && Object.keys(options.boxes).length > 0
           ? { boxes: Object.fromEntries(Object.entries(options.boxes).map(([name, box]) => [name, box.role])) }
           : {}),
@@ -893,14 +903,22 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
           return json({ error: "Expected a WebSocket upgrade" }, 400);
         }
         if (pathname.startsWith("/ext/")) {
-          const forwarded = await forwardExtension(req, url, options.extensions ?? {}, auth, {
-            // gpudash books as the viewer while it runs the schedule (its /api/book/…); a page with `posts`, its /api/….
-            allows: (name, rest) => (name === "gpudash" && scheduleExt !== undefined && rest.startsWith("/api/book/")) || signedExtensions.allows(name, rest),
-            sign: (name, person, body) =>
-              name === "gpudash" && scheduleExt
-                ? { "X-Bus-Viewer": person, "X-Bus-Signature": scheduleExt.sign(`${person}\n${body}`) }
-                : signedExtensions.viewer(name, person, body),
-          });
+          const forwarded = await forwardExtension(
+            req,
+            url,
+            options.extensions ?? {},
+            auth,
+            {
+              // gpudash books as the viewer while it runs the schedule (its /api/book/…); a page with `posts`, its /api/….
+              allows: (name, rest) => (name === "gpudash" && scheduleExt !== undefined && rest.startsWith("/api/book/")) || signedExtensions.allows(name, rest),
+              sign: (name, person, body) =>
+                name === "gpudash" && scheduleExt
+                  ? { "X-Bus-Viewer": person, "X-Bus-Signature": scheduleExt.sign(`${person}\n${body}`) }
+                  : signedExtensions.viewer(name, person, body),
+            },
+            // A page of the Hub's owners (`owner`; Can #37896): nobody else gets it, nor signs a POST to it.
+            (name, person) => !options.extensionOwners?.includes(name) || auth.hasRole(person, "owner")
+          );
           if (forwarded) return forwarded;
         }
         if (pathname.startsWith("/api/")) {

@@ -1,11 +1,20 @@
-// The mail bridge (Can #36529): each poll it reads the Hub's mailbox, and a mail an allowlisted person sent (Gmail
-// vouching it is theirs) whose first line names @agents becomes one message from @system in that person's DM with each
-// agent, waking only it, where the person sees the answer. Every other mail is left as it is, noted here with why.
+// The mail bridge (Can #36529): each poll it reads one of the Hub's mailboxes, and a mail an allowlisted person sent
+// (their provider vouching it is theirs) whose first line names @agents becomes one message from @system in that
+// person's DM with each agent, waking only it, where the person sees the answer. Every other mail is left as it is,
+// noted here with why. A mail whose first line names no agent goes to the agent of the mailbox's first matching rule
+// (Can #37909; the old default agent is a rule for all mail).
 //
-// Nothing wakes an agent twice: the mails done are kept in <data dir>/mail/mail.sqlite by (UIDVALIDITY, UID) and
-// Message-ID, each post carries a key the Hub writes once (idempotencyKey), and a mail whose posts were cut short (a
+// Mail from outside (Can #37909, #37914, #37920): a public mailbox takes mail from anyone, and a forwarding mailbox takes
+// mail Google forwarded from an address its rule names (googleForward). The first matching rule names the agent; the
+// mail goes into the room #mail-<name> of that address (the Hub makes it, with the Hub's owners and the agent), marked
+// external with its sender's verdict, never in a person's DM, never answered by mail, never routed by @names in it,
+// never matched to a thread by In-Reply-To. It wakes the agent at most so many times an hour per mailbox and per rule;
+// past that, and for automatic or bulk mail unless the rule opts in, it arrives quietly (or the rule drops bulk mail).
+//
+// Nothing wakes an agent twice: the mails done are kept in <data dir>/mail/mail.sqlite by (mailbox, UIDVALIDITY, UID)
+// and Message-ID, each post carries a key the Hub writes once (idempotencyKey), and a mail whose posts were cut short (a
 // crash, the Hub away) is finished next poll from what is stored, also once it is gone from the inbox: only the agents
-// it has not reached yet. Then, where it is still in the inbox, it is marked read in Gmail and labelled hub-posted.
+// it has not reached yet. Then, where it is still in the inbox, it is marked read (and in Gmail labelled hub-posted).
 //
 // An answer to an agent's mail (Can #36779; send.ts) needs no @name: it is known by the Message-ID it answers, and goes
 // to that agent in the same DM, as a reply to @system's note of the mail there. Only the person the mail went to,
@@ -15,26 +24,64 @@ import { readFileSync } from "node:fs";
 import { simpleParser, type ParsedMail } from "mailparser";
 import type { FileRef, PostMessageResponse, StateResponse } from "../../protocol/src/types";
 import { MAIL_SYSTEM_SOURCE } from "../../protocol/src/system";
-import { authenticated, mailText, noReplyReason, replyRouting, routing, size, type HeaderLine } from "./mail";
+import {
+  authenticated,
+  bulkReason,
+  claimsForward,
+  firstRule,
+  GOOGLE_FORWARDING_CONFIRMATION,
+  googleForward,
+  mailText,
+  noReplyReason,
+  replyRouting,
+  routing,
+  size,
+  type HeaderLine,
+  type Rule,
+} from "./mail";
 import type { Mailbox, MailboxSession, Mailer } from "./mailbox";
 
 /** At most one answer by mail to a sender in this long (Can #36529). */
 export const REPLY_EVERY_MS = 10 * 60_000;
+const HOUR_MS = 3600_000;
+/** At most this many notes to the Hub's owner about forwards an hour (Codex #37936): forged ones may come in floods. */
+const FLAGS_PER_HOUR = 10;
+
+/** "forward": people forward to it with @agents on the first line (Can #36529); "public": anyone writes to it (Can #37909). */
+export type MailboxKind = "forward" | "public";
 
 export interface BridgeOptions {
   /** <data dir>/mail/mail.sqlite. */
   db: Database;
   mailbox: Mailbox;
-  mailer: Mailer;
+  /** Answers to senders of a forwarding mailbox; none: none are sent. */
+  mailer?: Mailer;
   busUrl: string;
   /** The agent token the bridge's socket @mail joined with. */
   token: string;
-  /** The mailbox's own address: never answered, and part of each post's key. */
+  /** The mailbox's own address: never answered, part of each post's key, and of its UIDs' place in mail.sqlite. */
   address: string;
-  /** Lines "address hub-person-id": who may send. Read again each poll. */
-  sendersFile: string;
-  /** Who gets a mail whose first line names no agent (Can #36737), else such a mail is answered with why not. */
-  defaultAgent?: string;
+  /** Default "forward". */
+  kind?: MailboxKind;
+  /** Who may send to a forwarding mailbox: address (lowercased) → Hub person. */
+  senders: ReadonlyMap<string, string>;
+  /**
+   * Where each person's mail may go (Codex #37901): person → their one address. An answer goes to a sender only when
+   * that is their address here; one whose mail is off gets none (Codex #37908, #37907).
+   */
+  recipients: ReadonlyMap<string, string>;
+  /** Whether mail may go out at all (answers too), and how many an hour from the whole Hub (send.ts counts the same). */
+  sending: boolean;
+  perHour: number;
+  /**
+   * The receiving provider's authserv-id whose verdict counts (Codex #37901): undefined, a forwarding mailbox reads
+   * nothing; a public one shows its mail's verdict as not checked.
+   */
+  authservId: string | undefined;
+  /** The mailbox's dispatch rules, in order (Can #37909). */
+  rules: readonly Rule[];
+  /** Mail from outside wakes agents at most this often an hour, for the whole mailbox (Can #37914). */
+  wakesPerHour: number;
   maxAttachments: number;
   maxAttachmentBytes: number;
   log?: (line: string) => void;
@@ -45,12 +92,16 @@ interface Posting {
   uid_validity: string;
   uid: number;
   key: string;
-  person: string;
+  /** The person whose DM it goes in; null for mail from outside, which goes in `room`. */
+  person: string | null;
   targets: string;
   text: string;
   files: string;
   /** An answer to an agent's mail: that agent → @system's note of the mail, which the post replies to. */
   reply_to: string | null;
+  /** Mail from outside: the room it goes in (Can #37914), and whether it wakes nobody. */
+  room: string | null;
+  quiet: number | null;
 }
 
 /** The Hub's refusal of a request, with its HTTP status. */
@@ -68,7 +119,7 @@ function messageIds(value: string | string[] | undefined): string[] {
   return [...(Array.isArray(value) ? value.join(" ") : (value ?? "")).matchAll(/<[^<>\s]+>/g)].map((m) => m[0]);
 }
 
-/** The senders file: address → Hub person; "#" starts a comment. */
+/** A senders file (lines "address hub-person"; "#" starts a comment): address → Hub person. Read once, to seed settings. */
 export function readSenders(file: string): Map<string, string> {
   const senders = new Map<string, string>();
   for (const line of readFileSync(file, "utf8").split("\n")) {
@@ -76,6 +127,15 @@ export function readSenders(file: string): Map<string, string> {
     if (address?.includes("@") && person) senders.set(address.toLowerCase(), person.replace(/^@/, "").toLowerCase());
   }
   return senders;
+}
+
+/**
+ * The room mail from outside to or forwarded from `address` goes in (Can #37914): #mail-<its name before the @>, one
+ * per address, so mail to info@… is in #mail-info.
+ */
+export function mailRoom(address: string): string {
+  const name = address.slice(0, address.indexOf("@") < 0 ? undefined : address.indexOf("@")).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return `mail-${name || "inbox"}`;
 }
 
 /** The tables of agents' mail out (send.ts), here so the bridge reads `sent_mails` with or without a sender. */
@@ -90,9 +150,64 @@ export function sendTables(db: Database): void {
     -- Who each mail went to, by its Message-ID, and @system's note of it in that person's DM with the agent.
     CREATE TABLE IF NOT EXISTS sent_mails (message_id TEXT NOT NULL, address TEXT NOT NULL, person TEXT NOT NULL,
       agent TEXT NOT NULL, note_seq INTEGER, PRIMARY KEY (message_id, address));
+    -- The bridge's answers to senders, when each went (Codex #37901): they count in the Hub's mails an hour.
+    CREATE TABLE IF NOT EXISTS auto_replies (at INTEGER NOT NULL);
   `);
   // Per-person outcomes (Codex #36792); a sends table from before has no column.
   if (!db.query<{ name: string }, []>("PRAGMA table_info(sends)").all().some((c) => c.name === "outcomes")) db.exec("ALTER TABLE sends ADD COLUMN outcomes TEXT");
+}
+
+/** Mails that went out (or may have) in the hour before `now`: agents' sends and the bridge's answers (Codex #37901). */
+export function mailsInHour(db: Database, now: number): number {
+  const sends = db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM sends WHERE at > ?1 AND state IN ('sending', 'sent', 'unknown')").get(now - HOUR_MS)!.n;
+  return sends + db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM auto_replies WHERE at > ?1").get(now - HOUR_MS)!.n;
+}
+
+/** The bridge's own tables (and sendTables), made or brought up to date. */
+export function bridgeTables(db: Database): void {
+  db.exec(`
+    -- Per UIDVALIDITY of a mailbox's inbox ("<address>|<uidvalidity>"): the first UID the bridge looks at (mail from
+    -- before it started is left alone).
+    CREATE TABLE IF NOT EXISTS boxes (uid_validity TEXT PRIMARY KEY, first_uid INTEGER NOT NULL);
+    -- Each mail looked at: rejected (not from an allowlisted, authenticated sender), refused (its first line named
+    -- no agent it could reach, or no rule took it), dropped (bulk mail a rule drops), duplicate (another UID of a mail
+    -- done), posting, posted.
+    CREATE TABLE IF NOT EXISTS mails (uid_validity TEXT NOT NULL, uid INTEGER NOT NULL, key TEXT, message_id TEXT,
+      sender TEXT, person TEXT, state TEXT NOT NULL, reason TEXT, targets TEXT, text TEXT, files TEXT, at INTEGER NOT NULL,
+      PRIMARY KEY (uid_validity, uid));
+    CREATE INDEX IF NOT EXISTS mails_key ON mails(key);
+    CREATE INDEX IF NOT EXISTS mails_message_id ON mails(message_id);
+    -- The Hub message each agent got for a mail.
+    CREATE TABLE IF NOT EXISTS posts (key TEXT NOT NULL, target TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (key, target));
+    -- The last answer by mail to each sender.
+    CREATE TABLE IF NOT EXISTS replies (sender TEXT PRIMARY KEY, at INTEGER NOT NULL);
+    -- Each wake mail from outside cost, by mailbox and rule (Can #37914).
+    CREATE TABLE IF NOT EXISTS wakes (mailbox TEXT NOT NULL, rule TEXT NOT NULL, at INTEGER NOT NULL);
+    -- Google's forwards verified while their rule was off (Codex #37936): a rule is turned on only after one.
+    CREATE TABLE IF NOT EXISTS forward_proofs (forwarder TEXT NOT NULL, domain TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (forwarder, domain));
+    -- Each note to the Hub's owner about a forward (Codex #37936), so a flood of forged ones is told only so often.
+    CREATE TABLE IF NOT EXISTS flags (at INTEGER NOT NULL);
+  `);
+  sendTables(db);
+  // An answer to an agent's mail keeps the note it replies to (Can #36779); mail from outside its room and whether it
+  // wakes (Can #37914). A mails table from before has none of these columns.
+  const columns = db.query<{ name: string }, []>("PRAGMA table_info(mails)").all().map((c) => c.name);
+  if (!columns.includes("reply_to")) db.exec("ALTER TABLE mails ADD COLUMN reply_to TEXT");
+  if (!columns.includes("room")) db.exec("ALTER TABLE mails ADD COLUMN room TEXT");
+  if (!columns.includes("quiet")) db.exec("ALTER TABLE mails ADD COLUMN quiet INTEGER");
+}
+
+/**
+ * The rows of the one mailbox the bridge read before Email settings (Can #37896), whose UIDVALIDITY stood alone, put
+ * under `address`, as every mailbox's are now: its next poll goes on where the last one stopped.
+ */
+export function scopeLegacyRows(db: Database, address: string): void {
+  bridgeTables(db);
+  const scope = `${address.toLowerCase()}|`;
+  db.transaction(() => {
+    db.query("UPDATE boxes SET uid_validity = ?1 || uid_validity WHERE instr(uid_validity, '|') = 0").run(scope);
+    db.query("UPDATE mails SET uid_validity = ?1 || uid_validity WHERE instr(uid_validity, '|') = 0").run(scope);
+  })();
 }
 
 export class MailBridge {
@@ -100,28 +215,19 @@ export class MailBridge {
   private readonly log: (line: string) => void;
 
   constructor(options: BridgeOptions) {
-    this.o = options;
+    this.o = { ...options };
     this.log = options.log ?? ((line) => console.log(`${new Date().toISOString()} ${line}`));
-    options.db.exec(`
-      -- Per UIDVALIDITY of the inbox: the first UID the bridge looks at (mail from before it started is left alone).
-      CREATE TABLE IF NOT EXISTS boxes (uid_validity TEXT PRIMARY KEY, first_uid INTEGER NOT NULL);
-      -- Each mail looked at: rejected (not from an allowlisted, authenticated sender), refused (its first line named
-      -- no agent it could reach), duplicate (another UID of a mail done), posting, posted.
-      CREATE TABLE IF NOT EXISTS mails (uid_validity TEXT NOT NULL, uid INTEGER NOT NULL, key TEXT, message_id TEXT,
-        sender TEXT, person TEXT, state TEXT NOT NULL, reason TEXT, targets TEXT, text TEXT, files TEXT, at INTEGER NOT NULL,
-        PRIMARY KEY (uid_validity, uid));
-      CREATE INDEX IF NOT EXISTS mails_key ON mails(key);
-      CREATE INDEX IF NOT EXISTS mails_message_id ON mails(message_id);
-      -- The Hub message each agent got for a mail.
-      CREATE TABLE IF NOT EXISTS posts (key TEXT NOT NULL, target TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (key, target));
-      -- The last answer by mail to each sender.
-      CREATE TABLE IF NOT EXISTS replies (sender TEXT PRIMARY KEY, at INTEGER NOT NULL);
-    `);
-    sendTables(options.db);
-    // An answer to an agent's mail keeps the note it replies to (Can #36779); a mails table from before has no column.
-    if (!options.db.query<{ name: string }, []>("PRAGMA table_info(mails)").all().some((c) => c.name === "reply_to")) {
-      options.db.exec("ALTER TABLE mails ADD COLUMN reply_to TEXT");
-    }
+    bridgeTables(options.db);
+  }
+
+  /** Email settings changed (Can #37896): the next poll reads with these, no restart. */
+  configure(changes: Partial<Omit<BridgeOptions, "db" | "log">>): void {
+    Object.assign(this.o, changes);
+  }
+
+  /** Where this mailbox's UIDs are kept: "<address>|". */
+  private get scope(): string {
+    return `${this.o.address.toLowerCase()}|`;
   }
 
   /**
@@ -142,33 +248,39 @@ export class MailBridge {
 
   /**
    * One look: the inbox's new mails examined; then every mail decided on is posted to the agents still missing it from
-   * what was stored, with or without the mailbox (#36741: one archived or moved out of the inbox since, or Gmail not
-   * answering, still reaches them all); only then is it marked in Gmail, where it still is.
+   * what was stored, with or without the mailbox (#36741: one archived or moved out of the inbox since, or the provider
+   * not answering, still reaches them all); only then is it marked in the mailbox, where it still is. A forwarding
+   * mailbox without a trusted authserv-id reads nothing (Codex #37901): no sender could be told from a forger.
    */
   async poll(): Promise<void> {
+    if (this.o.authservId === undefined && this.o.kind !== "public") {
+      await this.drain();
+      return;
+    }
     let box: MailboxSession | undefined;
     /** The inbox's UIDs from the first one looked at, once listed. */
     let present: Set<number> | undefined;
+    let validity = "";
     try {
-      const senders = readSenders(this.o.sendersFile);
       box = await this.o.mailbox.open();
+      validity = this.scope + box.uidValidity;
       const { db } = this.o;
-      db.query("INSERT OR IGNORE INTO boxes (uid_validity, first_uid) VALUES (?1, ?2)").run(box.uidValidity, box.uidNext);
-      const first = db.query<{ first_uid: number }, [string]>("SELECT first_uid FROM boxes WHERE uid_validity = ?1").get(box.uidValidity)!.first_uid;
+      db.query("INSERT OR IGNORE INTO boxes (uid_validity, first_uid) VALUES (?1, ?2)").run(validity, box.uidNext);
+      const first = db.query<{ first_uid: number }, [string]>("SELECT first_uid FROM boxes WHERE uid_validity = ?1").get(validity)!.first_uid;
       present = new Set(await box.uids(first));
       for (const uid of present) {
-        if (db.query("SELECT 1 FROM mails WHERE uid_validity = ?1 AND uid = ?2").get(box.uidValidity, uid)) continue;
+        if (db.query("SELECT 1 FROM mails WHERE uid_validity = ?1 AND uid = ?2").get(validity, uid)) continue;
         try {
-          await this.examine(box, uid, senders);
+          await this.examine(box, validity, uid);
         } catch (error) {
-          this.log(`mail ${box.uidValidity}/${uid}: ${error instanceof Error ? error.message : String(error)}`);
+          this.log(`mail ${validity}/${uid}: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
     } finally {
       await this.drain();
       if (box) {
         try {
-          if (present) await this.label(box, present);
+          if (present) await this.label(box, validity, present);
         } finally {
           await box.close();
         }
@@ -176,21 +288,21 @@ export class MailBridge {
     }
   }
 
-  private note(box: MailboxSession, uid: number, state: string, reason: string, fields: { key?: string; messageId?: string; sender?: string } = {}): void {
+  private note(validity: string, uid: number, state: string, reason: string, fields: { key?: string; messageId?: string; sender?: string } = {}): void {
     this.o.db
       .query("INSERT INTO mails (uid_validity, uid, key, message_id, sender, state, reason, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
-      .run(box.uidValidity, uid, fields.key ?? null, fields.messageId ?? null, fields.sender ?? null, state, reason, Date.now());
-    this.log(`mail ${box.uidValidity}/${uid} ${state}: ${reason}`);
+      .run(validity, uid, fields.key ?? null, fields.messageId ?? null, fields.sender ?? null, state, reason, Date.now());
+    this.log(`mail ${validity}/${uid} ${state}: ${reason}`);
   }
 
-  private async examine(box: MailboxSession, uid: number, senders: Map<string, string>): Promise<void> {
+  private async examine(box: MailboxSession, validity: string, uid: number): Promise<void> {
     const raw = await box.fetch(uid);
     if (!raw) return;
     const mail = await simpleParser(raw.source);
     const headers = mail.headerLines as readonly HeaderLine[];
     const messageId = mail.messageId;
-    // The mail's own id: Gmail's (it always has one); else its Message-ID, hashed, as one may be far longer than the
-    // Hub's keys (200 characters with the agent's id).
+    // The mail's own id: the provider's (Gmail always has one); else its Message-ID, hashed, as one may be far longer
+    // than the Hub's keys (200 characters with the agent's id).
     const id = raw.gmailId ?? (messageId ? new Bun.CryptoHasher("sha256").update(messageId).digest("hex") : `${box.uidValidity}/${uid}`);
     const key = `${MAIL_SYSTEM_SOURCE}:${this.o.address}:${id}`;
     const done = this.o.db
@@ -198,39 +310,120 @@ export class MailBridge {
         "SELECT uid_validity, uid FROM mails WHERE state IN ('posting', 'labelling', 'posted') AND (key = ?1 OR (?2 IS NOT NULL AND message_id = ?2))"
       )
       .get(key, messageId ?? null);
-    if (done) return this.note(box, uid, "duplicate", `the same mail as ${done.uid_validity}/${done.uid}`, { key, ...(messageId ? { messageId } : {}) });
-    // Who sent it: one From header with one address, on the list, and Gmail's own verdict that it is theirs.
+    if (done) return this.note(validity, uid, "duplicate", `the same mail as ${done.uid_validity}/${done.uid}`, { key, ...(messageId ? { messageId } : {}) });
+    // Who sent it: one From header with one address; then, for a forwarding mailbox, on the list, and the provider's
+    // own verdict that it is theirs.
     const froms = headers.filter((h) => h.key === "from").length;
     const addresses = mail.from?.value ?? [];
     const sender = addresses.length === 1 && !addresses[0]!.group ? addresses[0]!.address?.toLowerCase() : undefined;
     const ids = { key, ...(messageId ? { messageId } : {}), ...(sender ? { sender } : {}) };
-    if (froms !== 1 || !sender) return this.note(box, uid, "rejected", `${froms} From headers with ${addresses.length} addresses: one of each, please`, ids);
-    const person = senders.get(sender);
-    if (!person) return this.note(box, uid, "rejected", `${sender} is not on the senders list`, ids);
-    const verdict = authenticated(headers, sender.slice(sender.lastIndexOf("@") + 1));
-    if (!verdict.ok) return this.note(box, uid, "rejected", verdict.reason, ids);
-    // From here the sender is who they say: what goes wrong may be told them. The text is mailparser's: a mail with only
-    // HTML is read as its text rendering (tags, scripts and links' targets gone), never as raw HTML (#36742).
+    if (froms !== 1 || !sender) return this.note(validity, uid, "rejected", `${froms} From headers with ${addresses.length} addresses: one of each, please`, ids);
+    // Google's forwarding confirmation carries a code that confirms a forward to this mailbox (Codex #37936): nothing of
+    // it is read on, posted, logged or kept, only that it came.
+    if (sender === GOOGLE_FORWARDING_CONFIRMATION) return this.note(validity, uid, "rejected", "Google's forwarding confirmation: not read", { key });
+    const domain = sender.slice(sender.lastIndexOf("@") + 1);
+    const subject = mail.subject ?? "";
+    if (this.o.kind === "public") {
+      const rule = firstRule(this.o.rules, sender, subject);
+      if (!rule) return this.note(validity, uid, "refused", "no rule of this mailbox takes it", ids);
+      const checked = this.o.authservId === undefined ? undefined : authenticated(headers, domain, this.o.authservId);
+      const verdict = !checked ? "sender not checked: no trusted authserv-id" : checked.ok ? `sender verified: ${checked.by}` : `sender not verified: ${checked.reason}`;
+      return this.external(validity, uid, mail, headers, sender, rule, this.o.address, verdict, ids);
+    }
+    const authservId = this.o.authservId!;
+    // Mail Google forwarded from an address a rule names, of mail from its sender domain (Can #37920, Codex #37936): its
+    // From is the original sender's, on no list. A rule is off until one real forward was verified: that one is kept
+    // as the proof the owner may turn it on by, and told them, never posted.
+    /** Why each rule's forward is not proven. */
+    const unproven = new Map<Rule, string>();
+    const forwards = this.o.rules.filter((rule) => rule.match === "google-forward");
+    for (const rule of forwards) {
+      const forward = googleForward(headers, domain, { forwarder: rule.value, senderDomain: rule.senderDomain }, this.o.address, authservId);
+      if (forward.ok && rule.enabled) return this.external(validity, uid, mail, headers, sender, rule, `${rule.value} (forwarded to ${this.o.address})`, forward.by, ids);
+      if (forward.ok) {
+        this.o.db.query("INSERT OR REPLACE INTO forward_proofs (forwarder, domain, at) VALUES (?1, ?2, ?3)").run(rule.value, rule.senderDomain, Date.now());
+        const told = await this.flag(key, `a mail from ${sender} that Google forwarded from ${rule.value} was verified (${forward.by}). Its rule is off, so it was not posted: you may turn the rule on in Email settings now.`);
+        return this.note(validity, uid, "rejected", `a forward by Google from ${rule.value}, verified; its rule is off; ${told}`, ids);
+      }
+      unproven.set(rule, forward.reason);
+    }
+    const person = this.o.senders.get(sender);
+    if (!person) {
+      // One that says it is such a forward and is not proven never reaches the room: the owner alone is told (Codex #37936).
+      const claimed = forwards.find((rule) => unproven.has(rule) && claimsForward(headers, rule.value));
+      if (claimed) {
+        const reason = unproven.get(claimed)!;
+        const told = await this.flag(key, `a mail from ${sender} says Google forwarded it from ${claimed.value}, which is not proven: ${reason}. It was not posted.`);
+        return this.note(validity, uid, "rejected", `says it is a forward by Google from ${claimed.value}, not proven: ${reason}; ${told}`, ids);
+      }
+      const notForwarded = unproven.values().next().value;
+      return this.note(validity, uid, "rejected", `${sender} is not on the senders list${notForwarded ? `, nor a forward by Google: ${notForwarded}` : ""}`, ids);
+    }
+    const verdict = authenticated(headers, domain, authservId);
+    if (!verdict.ok) return this.note(validity, uid, "rejected", verdict.reason, ids);
+    // From here the sender is who they say: what goes wrong may be told them (when their mail may go to that address).
+    // The text is mailparser's: a mail with only HTML is read as its text rendering (tags, scripts and links' targets
+    // gone), never as raw HTML (#36742).
     const answer = this.answerTo(mail, sender, person);
     // Someone else's answer to an agent's mail (a forward of it, say) reaches nobody, and is not answered: an answer
     // would tell them of the thread (Codex #36783).
-    if (answer === "stranger") return this.note(box, uid, "refused", "it answers an agent's mail that went to another address", ids);
-    const route = answer ? replyRouting(mail.text ?? "", answer.agent) : routing(mail.text ?? "", this.o.defaultAgent);
-    if (!route.ok) return this.refuse(box, uid, mail, headers, sender, route.reason, ids);
+    if (answer === "stranger") return this.note(validity, uid, "refused", "it answers an agent's mail that went to another address", ids);
+    const route = answer ? replyRouting(mail.text ?? "", answer.agent) : routing(mail.text ?? "", firstRule(this.o.rules, sender, subject)?.agent);
+    if (!route.ok) return this.refuse(validity, uid, mail, headers, sender, person, route.reason, ids);
     // The agent whose mail it answers gets it under @system's note of that mail, once the Hub has told the note.
     const replyTo = answer && answer.note !== null && route.targets.includes(answer.agent) ? { [answer.agent]: answer.note } : null;
     const state = await this.hub<StateResponse>(`/api/state?as=${MAIL_SYSTEM_SOURCE}`);
     if (!state.participants.some((p) => p.kind === "human" && p.id === person)) {
-      return this.note(box, uid, "rejected", `the senders list names @${person} for ${sender}: nobody of that id on the Hub`, ids);
+      return this.note(validity, uid, "rejected", `the senders list names @${person} for ${sender}: nobody of that id on the Hub`, ids);
     }
     const reachable = new Set(state.participants.filter((p) => p.kind === "agent" && !p.retired && p.id !== "system").map((p) => p.id));
     const targets = route.targets.filter((id) => reachable.has(id));
     const unknown = route.targets.filter((id) => !reachable.has(id));
     const missing = route.fallback
-      ? `your first line names no agent, and the default agent @${route.targets[0]} is not on the Hub (or not seen for days)`
+      ? `your first line names no agent, and the agent this mailbox's rule names, @${route.targets[0]}, is not on the Hub (or not seen for days)`
       : `no agent ${unknown.map((id) => `@${id}`).join(", ")} on the Hub (or not seen for days)`;
-    if (targets.length === 0) return this.refuse(box, uid, mail, headers, sender, missing, ids);
-    // The attachments that fit the caps, in order, uploaded once; the rest named.
+    if (targets.length === 0) return this.refuse(validity, uid, mail, headers, sender, person, missing, ids);
+    const { files, dropped } = await this.upload(mail);
+    const text = mailText({
+      from: sender,
+      subject,
+      person,
+      own: route.own,
+      forwarded: route.forwarded,
+      dropped,
+      caps: `${this.o.maxAttachments} files, ${size(this.o.maxAttachmentBytes)} in all`,
+    });
+    this.o.db
+      .query(
+        `INSERT INTO mails (uid_validity, uid, key, message_id, sender, person, state, reason, targets, text, files, reply_to, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'posting', ?7, ?8, ?9, ?10, ?11, ?12)`
+      )
+      .run(
+        validity,
+        uid,
+        key,
+        messageId ?? null,
+        sender,
+        person,
+        `${verdict.by}${unknown.length > 0 ? `; ${missing}` : ""}`,
+        JSON.stringify(targets),
+        text,
+        JSON.stringify(files.map((f) => f.id)),
+        replyTo ? JSON.stringify(replyTo) : null,
+        Date.now()
+      );
+    this.log(`mail ${validity}/${uid} from ${sender} (${verdict.by}) for ${targets.map((id) => `@${id}`).join(", ")}`);
+    if (unknown.length > 0) {
+      // The agents it reaches get it regardless: an answer that fails is noted, not tried again.
+      const answered = await this.reply(mail, headers, sender, person, `${missing}. It went to ${targets.map((id) => `@${id}`).join(", ")}.`).catch(
+        (e: unknown) => `answer failed: ${e}`
+      );
+      this.log(`mail ${validity}/${uid}: ${missing}; ${answered}`);
+    }
+  }
+
+  /** The attachments that fit the caps, in order, uploaded once; the rest named. */
+  private async upload(mail: ParsedMail): Promise<{ files: FileRef[]; dropped: string[] }> {
     const files: FileRef[] = [];
     const dropped: string[] = [];
     let total = 0;
@@ -247,51 +440,72 @@ export class MailBridge {
       const { file } = await this.hub<{ file: FileRef }>(`/api/files?${query}`, { method: "POST", body, headers: { "Content-Type": a.contentType } });
       files.push(file);
     }
-    const text = mailText({
-      from: sender,
-      subject: mail.subject ?? "",
-      person,
-      own: route.own,
-      forwarded: route.forwarded,
-      dropped,
-      caps: `${this.o.maxAttachments} files, ${size(this.o.maxAttachmentBytes)} in all`,
-    });
-    this.o.db
-      .query(
-        `INSERT INTO mails (uid_validity, uid, key, message_id, sender, person, state, reason, targets, text, files, reply_to, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'posting', ?7, ?8, ?9, ?10, ?11, ?12)`
-      )
-      .run(
-        box.uidValidity,
-        uid,
-        key,
-        messageId ?? null,
-        sender,
-        person,
-        `${verdict.by}${unknown.length > 0 ? `; ${missing}` : ""}`,
-        JSON.stringify(targets),
-        text,
-        JSON.stringify(files.map((f) => f.id)),
-        replyTo ? JSON.stringify(replyTo) : null,
-        Date.now()
-      );
-    this.log(`mail ${box.uidValidity}/${uid} from ${sender} (${verdict.by}) for ${targets.map((id) => `@${id}`).join(", ")}`);
-    if (unknown.length > 0) {
-      // The agents it reaches get it regardless: an answer that fails is noted, not tried again.
-      const answered = await this.reply(mail, headers, sender, `${missing}. It went to ${targets.map((id) => `@${id}`).join(", ")}.`).catch((e: unknown) => `answer failed: ${e}`);
-      this.log(`mail ${box.uidValidity}/${uid}: ${missing}; ${answered}`);
-    }
+    return { files, dropped };
   }
 
   /**
-   * Posts each mail decided on (state "posting") to each of its agents that has not got it yet, from what was stored
-   * (its text and its files already on the Hub), as its key tells the Hub; nothing of the mailbox is needed. Each agent
-   * on its own (Codex #36751): one the Hub refuses for good does not hold up the others. Cut short, a mail stays
-   * "posting" and the next poll goes on with the agents still missing; all posted, it is "labelling".
+   * Mail from outside (Can #37909, #37914, #37920), which `rule` takes: into the room of the address it came to or
+   * was forwarded from, for the rule's agent, marked external with `verdict`. No answer by mail, no @names read in it,
+   * no thread matched. Bulk mail the rule drops is noted and dropped; bulk mail it does not opt in to, and mail past
+   * the mailbox's or the rule's wakes this hour, arrives quietly.
+   */
+  private async external(
+    validity: string,
+    uid: number,
+    mail: ParsedMail,
+    headers: readonly HeaderLine[],
+    sender: string,
+    rule: Rule,
+    to: string,
+    verdict: string,
+    ids: { key: string; messageId?: string; sender?: string }
+  ): Promise<void> {
+    const bulk = bulkReason(headers);
+    if (bulk && rule.bulk === "drop") return this.note(validity, uid, "dropped", `${bulk}: the rule for @${rule.agent} drops bulk mail`, ids);
+    const state = await this.hub<StateResponse>(`/api/state?as=${MAIL_SYSTEM_SOURCE}`);
+    if (!state.participants.some((p) => p.kind === "agent" && !p.retired && p.id === rule.agent)) {
+      return this.note(validity, uid, "refused", `the rule names @${rule.agent}: no such agent on the Hub (or not seen for days)`, ids);
+    }
+    const { files, dropped } = await this.upload(mail);
+    const room = mailRoom(rule.match === "google-forward" ? rule.value : this.o.address);
+    const text = mailText({
+      from: sender,
+      subject: mail.subject ?? "",
+      person: "",
+      own: "",
+      forwarded: (mail.text ?? "").trim(),
+      dropped,
+      caps: `${this.o.maxAttachments} files, ${size(this.o.maxAttachmentBytes)} in all`,
+      external: { mailbox: to, verdict },
+    });
+    const { db } = this.o;
+    const now = Date.now();
+    const why = db.transaction((): string | undefined => {
+      if (bulk && rule.bulk !== "wake") return bulk;
+      const count = (where: string, value: string) =>
+        db.query<{ n: number }, [string, number]>(`SELECT COUNT(*) AS n FROM wakes WHERE ${where} = ?1 AND at > ?2`).get(value, now - HOUR_MS)!.n;
+      if (count("mailbox", this.o.address) >= this.o.wakesPerHour) return `${this.o.wakesPerHour} wakes this hour for ${this.o.address}`;
+      if (rule.wakesPerHour !== null && count("rule", rule.id) >= rule.wakesPerHour) return `${rule.wakesPerHour} wakes this hour for the rule`;
+      db.query("INSERT INTO wakes (mailbox, rule, at) VALUES (?1, ?2, ?3)").run(this.o.address, rule.id, now);
+      return undefined;
+    })();
+    db.query(
+      `INSERT INTO mails (uid_validity, uid, key, message_id, sender, state, reason, targets, text, files, room, quiet, at)
+       VALUES (?1, ?2, ?3, ?4, ?5, 'posting', ?6, ?7, ?8, ?9, ?10, ?11, ?12)`
+    ).run(validity, uid, ids.key, ids.messageId ?? null, sender, `external: ${verdict}${why ? `; quiet: ${why}` : ""}`, JSON.stringify([rule.agent]), text, JSON.stringify(files.map((f) => f.id)), room, why ? 1 : 0, now);
+    this.log(`mail ${validity}/${uid} external from ${sender} for @${rule.agent} in #${room}${why ? ` (quiet: ${why})` : ""}`);
+  }
+
+  /**
+   * Posts each mail of this mailbox decided on (state "posting") to each of its agents that has not got it yet, from
+   * what was stored (its text and its files already on the Hub), as its key tells the Hub; nothing of the mailbox is
+   * needed. Each agent on its own (Codex #36751): one the Hub refuses for good does not hold up the others. Cut short,
+   * a mail stays "posting" and the next poll goes on with the agents still missing; all posted, it is "labelling".
    */
   private async drain(): Promise<void> {
     const { db } = this.o;
-    for (const mail of db.query<Posting, []>("SELECT * FROM mails WHERE state = 'posting' ORDER BY at").all()) {
+    const mails = db.query<Posting, [string]>("SELECT * FROM mails WHERE state = 'posting' AND substr(uid_validity, 1, length(?1)) = ?1 ORDER BY at").all(this.scope);
+    for (const mail of mails) {
       let missing = 0;
       const replyTo = mail.reply_to ? (JSON.parse(mail.reply_to) as Record<string, number>) : {};
       for (const target of JSON.parse(mail.targets) as string[]) {
@@ -302,7 +516,8 @@ export class MailBridge {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               from: MAIL_SYSTEM_SOURCE,
-              to: `@{${mail.person},${target}}`,
+              // Mail from outside: into its room, for the agent (Can #37914); else the person's DM with it.
+              ...(mail.room ? { to: `@${target}`, room: mail.room, ...(mail.quiet ? { quiet: true } : {}) } : { to: `@{${mail.person},${target}}` }),
               ...(replyToSeq === undefined ? {} : { replyToSeq }),
               text: mail.text,
               fileIds: JSON.parse(mail.files),
@@ -329,14 +544,17 @@ export class MailBridge {
   }
 
   /**
-   * Marks each mail posted everywhere read and labelled in Gmail, where it is still in the inbox (`present`, of this
-   * UIDVALIDITY); one archived or moved since is left alone, silently. Then it is "posted".
+   * Marks each mail of this mailbox posted everywhere read (and labelled, in Gmail), where it is still in the inbox
+   * (`present`, of this UIDVALIDITY); one archived or moved since is left alone, silently. Then it is "posted".
    */
-  private async label(box: MailboxSession, present: Set<number>): Promise<void> {
+  private async label(box: MailboxSession, validity: string, present: Set<number>): Promise<void> {
     const { db } = this.o;
-    for (const mail of db.query<{ uid_validity: string; uid: number }, []>("SELECT uid_validity, uid FROM mails WHERE state = 'labelling'").all()) {
+    const mails = db
+      .query<{ uid_validity: string; uid: number }, [string]>("SELECT uid_validity, uid FROM mails WHERE state = 'labelling' AND substr(uid_validity, 1, length(?1)) = ?1")
+      .all(this.scope);
+    for (const mail of mails) {
       try {
-        if (mail.uid_validity === box.uidValidity && present.has(mail.uid)) await box.markPosted(mail.uid);
+        if (mail.uid_validity === validity && present.has(mail.uid)) await box.markPosted(mail.uid);
         db.query("UPDATE mails SET state = 'posted' WHERE uid_validity = ?1 AND uid = ?2").run(mail.uid_validity, mail.uid);
       } catch (error) {
         this.log(`mail ${mail.uid_validity}/${mail.uid}: ${error instanceof Error ? error.message : String(error)}`);
@@ -346,39 +564,80 @@ export class MailBridge {
 
   /** A mail from an accepted sender that reaches no agent: noted, and the sender told why (when they may be). */
   private async refuse(
-    box: MailboxSession,
+    validity: string,
     uid: number,
     mail: ParsedMail,
     headers: readonly HeaderLine[],
     sender: string,
+    person: string,
     why: string,
     ids: { key: string; messageId?: string; sender?: string }
   ): Promise<void> {
-    const answered = await this.reply(mail, headers, sender, `${why}. Nothing was posted on the Hub.`);
-    this.note(box, uid, "refused", `${why}; ${answered}`, ids);
+    const answered = await this.reply(mail, headers, sender, person, `${why}. Nothing was posted on the Hub.`);
+    this.note(validity, uid, "refused", `${why}; ${answered}`, ids);
   }
 
   /**
-   * Answers `sender` by mail with `why` (Can #36529), unless the mail is one that must not be answered (noReplyReason)
-   * or they had an answer in the last REPLY_EVERY_MS. The answer is noted before it is sent (#36741): one Gmail took
-   * before the connection broke, or the bridge stopped, is not sent again right away. Says what happened, for the notes.
+   * Answers `sender` (`person`'s) by mail with `why` (Can #36529), unless the mail is one that must not be answered
+   * (noReplyReason) or they had an answer in the last REPLY_EVERY_MS. The Hub's rules for mail out hold here too (Codex
+   * #37901, #37908): only while sending is on, only to the one address `person`'s mail goes to (none when theirs is
+   * off; an alias they also send from gets none, never one sent elsewhere), and within the Hub's mails an hour. The
+   * answer is noted before it is sent (#36741): one the provider took before the connection broke, or the bridge
+   * stopped, is not sent again right away. Says what happened, for the notes.
    */
-  private async reply(mail: ParsedMail, headers: readonly HeaderLine[], sender: string, why: string): Promise<string> {
+  private async reply(mail: ParsedMail, headers: readonly HeaderLine[], sender: string, person: string, why: string): Promise<string> {
     const { db } = this.o;
     const not = noReplyReason(headers, sender, this.o.address);
     if (not) return `not answered: ${not}`;
+    if (!this.o.sending || !this.o.mailer) return "not answered: the Hub's mail sending is off";
+    const to = this.o.recipients.get(person);
+    if (to === undefined) return `not answered: @${person}'s mail is off`;
+    if (to !== sender) return `not answered: @${person}'s mail goes to another address than ${sender}`;
     const last = db.query<{ at: number }, [string]>("SELECT at FROM replies WHERE sender = ?1").get(sender)?.at;
     if (last !== undefined && Date.now() - last < REPLY_EVERY_MS) return "not answered: answered less than 10 minutes ago";
-    db.query("INSERT OR REPLACE INTO replies (sender, at) VALUES (?1, ?2)").run(sender, Date.now());
+    const now = Date.now();
+    const over = db.transaction(() => {
+      if (mailsInHour(db, now) >= this.o.perHour) return true;
+      db.query("INSERT OR REPLACE INTO replies (sender, at) VALUES (?1, ?2)").run(sender, now);
+      db.query("INSERT INTO auto_replies (at) VALUES (?1)").run(now);
+      return false;
+    })();
+    if (over) return `not answered: the Hub sends at most ${this.o.perHour} mails an hour, and has`;
     const subject = mail.subject ?? "";
+    const example = this.o.rules.find((r) => r.match !== "google-forward")?.agent ?? "agent-name";
     await this.o.mailer.send({
       to: sender,
       subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`,
-      text: `Your mail to the Hub: ${why}\n\nWrite the agents on your first line, like "@message-bus", then forward or write what they should read.`,
+      text: `Your mail to the Hub: ${why}\n\nWrite the agents on your first line, like "@${example}", then forward or write what they should read.`,
       ...(mail.messageId ? { inReplyTo: mail.messageId, references: mail.messageId } : {}),
       headers: { "Auto-Submitted": "auto-replied" },
     });
     return "answered";
+  }
+
+  /**
+   * Tells the Hub's owner `text`, privately (Codex #37936): a note from @system in their DM with it, waking nobody,
+   * once for mail `key`, at most FLAGS_PER_HOUR an hour. Says what happened, for the notes.
+   */
+  private async flag(key: string, text: string): Promise<string> {
+    const { db } = this.o;
+    const now = Date.now();
+    const over = db.transaction(() => {
+      if (db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM flags WHERE at > ?1").get(now - HOUR_MS)!.n >= FLAGS_PER_HOUR) return true;
+      db.query("INSERT INTO flags (at) VALUES (?1)").run(now);
+      return false;
+    })();
+    if (over) return `the owner was not told: ${FLAGS_PER_HOUR} such notes this hour already`;
+    try {
+      await this.hub<PostMessageResponse>("/api/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ from: MAIL_SYSTEM_SOURCE, flag: true, text, idempotencyKey: `${key}:flag` }),
+      });
+      return "the owner was told";
+    } catch (error) {
+      return `telling the owner failed: ${error instanceof Error ? error.message : String(error)}`;
+    }
   }
 
   private async hub<T>(route: string, init: RequestInit = {}): Promise<T> {

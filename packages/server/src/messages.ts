@@ -38,6 +38,7 @@ import {
   WAKES_SYSTEM_SOURCE,
 } from "@agent-bus/protocol";
 import { createHash } from "node:crypto";
+import { holdersOf } from "./auth";
 import type { BusContext } from "./context";
 import { addMembers, canRead, canSee, checkedProjectName, leave, mayRead, type Reader } from "./conversations";
 import { DEFAULT_HOLD_MS, GENERATED_TITLE_BY, type ParticipantRecord } from "./db";
@@ -202,28 +203,53 @@ function conversationFor(ctx: BusContext, writer: ParticipantRecord, parsed: Ret
 }
 
 /**
+ * Where a mail goes: a person's DM with an agent (perhaps under a note), or, from outside, an agent's mail room; or the
+ * bridge's private note to the Hub's owner, in their DM with @system.
+ */
+type MailPlace = { person: string; agent: string; replyTo?: number } | { agent: string; room: string; quiet: boolean } | { owner: string };
+
+/**
  * The mail bridge's DM for `body` (Can #36529): `to: "@{person,agent}"` names the person who sent the mail and one
  * agent, and the message goes into their DM (made if new), from @system, which does not join it. That is all the bridge
  * writes, besides `replyToSeq` (Can #36779, antigravity #36784): a person's answer by mail to an agent's mail goes in as a
- * reply to @system's note of that mail, a message of exactly that DM. A conversation id, a session, a wake list, a task
- * or a welfare mark is refused. So is any post as @mail unless @mail is the bridge's socket: joined by name, without a
- * harness, and bound to its agent token (else any approved token could write as it, and a coding agent in a folder
- * named "mail" would be it).
+ * reply to @system's note of that mail, a message of exactly that DM; mail from outside (Can #37909, #37914): `to:
+ * "@agent"` with `room: "mail-…"` (and `quiet`), never in a person's DM, never a reply; and `flag: true` with no `to`
+ * (Codex #37936): a note for the Hub's owner alone (the first given the role), in their DM with @system, waking
+ * nobody. A conversation id, a session, a wake list, a task or a welfare mark is refused. So is any post as @mail
+ * unless @mail is the bridge's socket: joined by name, without a harness, and bound to its agent token (else any
+ * approved token could write as it, and a coding agent in a folder named "mail" would be it).
  */
-function mailDm(ctx: BusContext, body: Record<string, unknown>): { person: string; agent: string; replyTo?: number } {
+function mailDm(ctx: BusContext, body: Record<string, unknown>): MailPlace {
   const self = ctx.db.getParticipant(MAIL_SYSTEM_SOURCE);
   if (ctx.db.agentTokenHash(MAIL_SYSTEM_SOURCE) === null || self?.path !== null || self.harness !== null) {
     throw new HttpError(403, `@${MAIL_SYSTEM_SOURCE} writes once the mail bridge has joined as it with its agent token. Nothing was sent.`);
   }
-  const only = 'The mail bridge writes a mail to "@{person,agent}" and nothing else. Nothing was sent.';
+  const only = 'The mail bridge writes a mail to "@{person,agent}", or from outside to "@agent" with room "mail-…", or a flag for the owner, and nothing else. Nothing was sent.';
   const extra = ["toSession", "wake", "task", "proposal", "welfare", "instructions", "quoteText", "expectedConversationId", "expectedThreadRoot"].some(
     (field) => body[field] !== undefined && body[field] !== null
   );
+  if (body.flag !== undefined && body.flag !== null) {
+    if (body.flag !== true || extra || body.to != null || body.room != null || body.quiet != null || body.replyToSeq != null || body.conversationId != null) {
+      throw new HttpError(400, only);
+    }
+    const owner = holdersOf(ctx.db.db, "owner").find((id) => ctx.hub.isHuman(id));
+    if (owner === undefined) throw new HttpError(409, "The Hub has no owner to tell (agent-hub role NAME --grant owner). Nothing was sent.");
+    return { owner };
+  }
   if (typeof body.to !== "string" || extra) throw new HttpError(400, only);
   const parsed = ctx.knownAddress(body.to);
   const ids = parsed.kind === "ids" && parsed.project === undefined && parsed.sessions.size === 0 ? parsed.ids : [];
   const person = ids.find((id) => ctx.hub.isHuman(id));
   const agent = ids.find((id) => id !== SYSTEM_AGENT_ID && !SYSTEM_SOURCES.has(id) && ctx.hub.knownParticipant(id)?.kind === "agent");
+  const room = body.room ?? null;
+  if (room !== null || (body.quiet !== undefined && body.quiet !== null)) {
+    // Mail from outside: one agent, its mail room, no reply to anything (Can #37914: no thread is matched for it).
+    const quiet = body.quiet ?? false;
+    if (typeof room !== "string" || !/^mail-[a-z0-9][a-z0-9-]*$/.test(room) || typeof quiet !== "boolean" || ids.length !== 1 || agent === undefined || body.replyToSeq != null) {
+      throw new HttpError(400, only);
+    }
+    return { agent, room, quiet };
+  }
   if (ids.length !== 2 || person === undefined || agent === undefined) throw new HttpError(400, only);
   if (body.replyToSeq === undefined || body.replyToSeq === null) return { person, agent };
   // Deleted or moved to another conversation since, the note is no place for the answer: the bridge posts it plainly.
@@ -233,6 +259,23 @@ function mailDm(ctx: BusContext, body: Record<string, unknown>): { person: strin
     throw new HttpError(400, `The mail bridge replies only to a message of @${person}'s DM with @${agent}. Nothing was sent.`);
   }
   return { person, agent, replyTo: note.seq };
+}
+
+/**
+ * The room #`name` mail from outside goes in (Can #37914): private, made by the first of the Hub's owners (`agent-hub
+ * role NAME --grant owner`) with the other owners and `agent` in it; once there, `agent` is added when not in it yet.
+ * A project of that name is no such room, and a Hub with no owner has nobody to read it: refused.
+ */
+function mailRoom(ctx: BusContext, name: string, agent: string, now: number): Conversation {
+  const { db, hub } = ctx;
+  const existing = db.projectByName(name);
+  if (existing && !existing.room) throw new HttpError(409, `"${name}" is a project, not a room for mail. Nothing was sent.`);
+  if (existing) return existing.members.includes(agent) ? existing : addMembers(ctx, existing, [agent]);
+  const owners = holdersOf(db.db, "owner").filter((id) => hub.isHuman(id));
+  if (owners.length === 0) throw new HttpError(409, "The Hub has no owner to read mail from outside (agent-hub role NAME --grant owner). Nothing was sent.");
+  const created = db.createProject(name, owners[0]!, now, true);
+  db.updateProject(created.id, { visibility: "private" });
+  return addMembers(ctx, db.getConversation(created.id) ?? created, [...owners.slice(1), agent]);
 }
 
 /**
@@ -269,10 +312,10 @@ async function writeMessage(
   // The bus shows every message's sender; agents that start with their own name ("logic: …") only repeat it.
   const systemSource = writer.kind === "agent" && (writer.id === "status" || writer.id === MAIL_SYSTEM_SOURCE) ? writer.id : undefined;
   // The mail bridge's one kind of message (Can #36529): a mail, into its sender's DM with one agent, perhaps as a reply
-  // there (Can #36779). Checked before anything is made (the DM).
+  // there (Can #36779), or from outside into the agent's mail room (Can #37914). Checked before anything is made.
   const mail = systemSource === MAIL_SYSTEM_SOURCE ? mailDm(ctx, body) : undefined;
   // A reply goes to the conversation of the message it answers (then it is a conversationId post) and quotes it.
-  let replyToSeq: number | undefined = mail?.replyTo;
+  let replyToSeq: number | undefined = mail && "replyTo" in mail ? mail.replyTo : undefined;
   let quoteText: string | undefined;
   if (!mail && body.replyToSeq !== undefined && body.replyToSeq !== null) {
     if (typeof body.replyToSeq !== "number" || !Number.isSafeInteger(body.replyToSeq)) {
@@ -309,7 +352,8 @@ async function writeMessage(
     if (part && (ofFile || words.includes(plainWords(part)))) quoteText = part;
   } else if (body.quoteText != null) throw new HttpError(400, "quoteText goes with replyToSeq");
   else if (body.expectedConversationId != null || body.expectedThreadRoot != null) throw new HttpError(400, "expectedConversationId and expectedThreadRoot go with replyToSeq");
-  const hasTo = body.to !== undefined && body.to !== null;
+  // The mail bridge's note to the owner (Codex #37936) names no conversation: it goes in their DM with @system.
+  const hasTo = (body.to !== undefined && body.to !== null) || (mail !== undefined && "owner" in mail);
   const hasConversation = body.conversationId !== undefined && body.conversationId !== null;
   if (hasTo === hasConversation) throw new HttpError(400, "Give exactly one of to, conversationId or replyToSeq");
 
@@ -361,7 +405,8 @@ async function writeMessage(
   let conversation: Conversation;
   /** A DM between others a person answered: their message went to a group DM (below), and counts as written there too. */
   let forkedFrom: string | undefined;
-  if (hasTo) {
+  if (mail && "owner" in mail) conversation = db.dmOf(SYSTEM_AGENT_ID, mail.owner, now);
+  else if (hasTo) {
     if (typeof body.to !== "string") throw new HttpError(400, "to must be an address string");
     if (body.to.trim().toLowerCase() === `@${SYSTEM_AGENT_ID}`) {
       throw new HttpError(400, "Reply to a system message or use its feature tool; @system does not accept new DMs");
@@ -370,7 +415,11 @@ async function writeMessage(
     sessions = parsed.sessions;
     const addressWriter = systemSource ? hub.knownParticipant(SYSTEM_AGENT_ID) : writer;
     if (!addressWriter) throw new Error("@system participant is missing");
-    conversation = mail ? db.dmOf(mail.person, mail.agent, now) : conversationFor(ctx, addressWriter, parsed, now);
+    conversation = !mail
+      ? conversationFor(ctx, addressWriter, parsed, now)
+      : "room" in mail
+        ? mailRoom(ctx, mail.room, mail.agent, now)
+        : db.dmOf(mail.person, mail.agent, now);
   } else {
     if (typeof body.conversationId !== "string") throw new HttpError(400, "conversationId must be a string");
     const existing = db.getConversation(body.conversationId);
@@ -539,9 +588,10 @@ async function writeMessage(
   const recipients = recipientsFor(ctx, conversation, systemSource ? SYSTEM_AGENT_ID : writer.id)
     .map((participant) => participant.id)
     .map((id) => (id === SYSTEM_AGENT_ID && routedSource ? routedSource : id));
-  // A mail wakes its agent, only it (Can #36529): what it carries is forwarded data, so its mentions wake nobody.
+  // A mail wakes its agent, only it (Can #36529): what it carries is forwarded data, so its mentions wake nobody. Mail
+  // from outside the bridge marks quiet wakes nobody (Can #37914: past its wakes an hour, or bulk).
   const listed = mail
-    ? recipients.filter((id) => id === mail.agent)
+    ? recipients.filter((id) => "agent" in mail && id === mail.agent && !("quiet" in mail && mail.quiet))
     : wakeList(ctx, writer, body.wake, conversation, recipients, text, replyToSeq, newcomers);
   // A task wakes its assignees and the agents an agent's explicit wake list names; the default rule (mentions, the
   // last answerer) adds nobody: the extension strips the assignees' @mentions from the text.

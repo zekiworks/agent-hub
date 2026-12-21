@@ -33,13 +33,17 @@ export interface ViewerPosts {
   sign(name: string, person: string, body: string): Record<string, string>;
 }
 
-/** `/ext/<name>/<key>/<path>` → the page's answer, or undefined when the path is not one of these. */
+/**
+ * `/ext/<name>/<key>/<path>` → the page's answer, or undefined when the path is not one of these. `opens`: whether the
+ * key's person may open page `name` at all (Can #37896: a page configured with `owner` is the Hub's owners' alone).
+ */
 export async function forwardExtension(
   req: Request,
   url: URL,
   extensions: Record<string, string>,
   auth: HumanAuth,
-  posts?: ViewerPosts
+  posts?: ViewerPosts,
+  opens?: (name: string, person: string) => boolean
 ): Promise<Response | undefined> {
   const match = /^\/ext\/([a-z0-9][a-z0-9_-]*)\/([^/]+)(\/.*)?$/.exec(url.pathname);
   if (!match?.[1] || !match[2]) return undefined;
@@ -47,7 +51,9 @@ export async function forwardExtension(
   const target = extensions[name];
   if (!target) return new Response("Unknown extension", { status: 404 });
   const key = decodeURIComponent(match[2]);
-  if (!auth.checkFileKey(key)) return new Response("Sign in again (the key ran out)", { status: 401 });
+  const person = auth.humanOfFileKey(key);
+  if (person === undefined) return new Response("Sign in again (the key ran out)", { status: 401 });
+  if (opens && !opens(name, person)) return new Response("Only the Hub's owners open this page", { status: 403 });
   // GET and HEAD for any page. POST only where the page takes changes from the person viewing it: it arrives with who
   // that is, signed, so the page needs no sign-in (gpudash's /api/book/…, docs/gpu-booking-extension.md; a page
   // configured with `posts`, its own /api/…).
@@ -59,7 +65,7 @@ export async function forwardExtension(
     if (Number(req.headers.get("content-length") ?? 0) > MAX_POST_BYTES) return new Response("Too large", { status: 413 });
     const body = await req.text();
     if (body.length > MAX_POST_BYTES) return new Response("Too large", { status: 413 });
-    post = { body, headers: posts.sign(name, key.split(".")[1] ?? "", body) };
+    post = { body, headers: posts.sign(name, person, body) };
   } else if (req.method !== "GET" && req.method !== "HEAD") return new Response("Only GET", { status: 405 });
   // Without the trailing slash the page's relative URLs would lose the key: send it to the slashed address.
   if (match[3] === undefined) return Response.redirect(`${url.pathname}/${url.search}`, 302);

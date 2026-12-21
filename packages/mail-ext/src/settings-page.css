@@ -1,0 +1,171 @@
+/* The Email settings page (settings-page.ts) in the Workspace frame, 360 to 700 px wide: the website's dark colours. */
+:root {
+  color-scheme: dark;
+  --bg: #1e1f22;
+  --card: #26282c;
+  --line: #3a3d42;
+  --text: #ece9e4;
+  --dim: #a7a29a;
+  --accent: #b9a3e3;
+  --bad: #f08a7e;
+  --good: #8fd19e;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.45 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+main {
+  padding: 12px 14px 72px;
+  max-width: 720px;
+}
+h1 {
+  font-size: 18px;
+  margin: 4px 0 12px;
+}
+h2 {
+  font-size: 15px;
+  margin: 22px 0 8px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 4px;
+}
+h3 {
+  font-size: 14px;
+  margin: 16px 0 4px;
+}
+.card,
+.rule {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  padding: 8px 10px;
+  margin: 0 0 12px;
+}
+legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 6px 0;
+  min-width: 0;
+}
+.field label {
+  color: var(--dim);
+  font-size: 12px;
+}
+.field.check label {
+  color: var(--text);
+  font-size: 14px;
+}
+.row,
+.rule {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+}
+.row > .field {
+  flex: 1 1 120px;
+}
+.rule > .field {
+  flex: 1 1 130px;
+}
+.rule > .field.check {
+  flex: 0 0 auto;
+  align-self: center;
+}
+input,
+select,
+textarea {
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: inherit;
+}
+input[type="checkbox"] {
+  width: auto;
+}
+textarea {
+  font-family: ui-monospace, monospace;
+}
+.hint {
+  color: var(--dim);
+  font-size: 12px;
+  margin: 2px 0;
+}
+.error {
+  color: var(--bad);
+  font-size: 12px;
+  margin: 2px 0;
+}
+.status {
+  font-size: 12px;
+  margin: 2px 0 6px;
+}
+.status.on,
+.result.ok {
+  color: var(--good);
+}
+.status.off,
+.result.bad {
+  color: var(--bad);
+}
+.result {
+  font-size: 12px;
+  min-height: 1em;
+  margin: 4px 0;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+  align-self: flex-end;
+}
+button {
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1e1f22;
+  font-weight: 600;
+}
+button.quiet {
+  color: var(--dim);
+}
+.people {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 0 10px;
+}
+.bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+.bar .result {
+  margin: 0;
+}

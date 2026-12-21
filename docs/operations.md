@@ -19,7 +19,7 @@ else `~/.agent-hub`). A machine set up before 1.0.1 has `~/.agent-bus` and keeps
 | `attention.jsonl` | those notes: per agent message, seen (how long), tapped, replied, forwarded, marked read, opened from a notification or banner; never the text. The answer key for teaching a small model what needs whom |
 | `finetune/needs-you/live-verdicts.jsonl` | with a `box=needs` extension: each model's verdict on each agent message for a listed person (seq, person, model, needs, p, at) and each "Not needed"; never the text. The verdicts are also in the database (`needs_verdicts`) |
 | `box-reports.jsonl` | with an "Ask @agent" box: whether each suggestion was taken; never the text |
-| `mail/mail.sqlite`, `mail/senders.txt`, `mail/gmail-app-password` | with the optional mail bridge: the mails it looked at and what it posted, who may send, and the mailbox's app password ([Mail bridge](#mail-bridge)) |
+| `mail/mail.sqlite`, `mail/settings.json`, `mail/credentials.json` | with the optional mail bridge: the mails it looked at and what it posted, its Email settings, and each mailbox's password ([Mail bridge](#mail-bridge)) |
 
 Nothing else on the Hub host holds state. The directory is the account's alone: the Hub makes it `700` and what it
 writes `600` at every start. Agent machines keep their own `agent-token` (`600`) in `~/.agent-bus` where that
@@ -738,20 +738,72 @@ echo "hub_verify_listener defined"
 ## Mail bridge
 
 Off unless you run it: `packages/mail-ext` (Can #36529). A person forwards a mail (a GitHub error, say) to the Hub's
-Gmail address with the agents on its first line, and each agent gets it from @system in that person's DM with it,
+mailbox with the agents on its first line, and each agent gets it from @system in that person's DM with it,
 waking only that agent; the agent's answer is there for the person to read.
+
+### Email settings
+
+Everything about the bridge is set by the Hub's owner in **Tools → Email settings…**, kept by the bridge in
+`<data dir>/mail/settings.json`, each mailbox's password in `<data dir>/mail/credentials.json` (both mode 600), and
+used from the next look or send, with no restart. Until it is set, the bridge reads and sends nothing.
+
+- **Who sees it:** a person with the `owner` role (`agent-hub role can --grant owner`, on the Hub's machine), on a
+  Hub started with `--ext "mail=http://127.0.0.1:7837,box=mail,launcher=Email settings…,posts,owner"`. The Hub lists
+  the item, serves the page and passes on its changes only for owners; everyone else gets 403, and the bridge takes
+  only changes the Hub signed for a viewer. Owners are also the people in the rooms of mail from outside (below).
+- **Mailboxes** (one or more): address, display name, IMAP and SMTP host, port and security (TLS or STARTTLS; mail
+  is never read or sent unencrypted; a new mailbox starts with Gmail's servers), the password (written, never shown
+  again), and the trusted authserv-id: the name the provider signs its `Authentication-Results` with (Gmail's is
+  `mx.google.com`). A sender is believed to be who the mail says only on that verdict, so a forwarding mailbox reads
+  nothing until one is set, and Gmail's counts only while the mailbox is read at `imap.gmail.com`. Changing a
+  mailbox's address, IMAP host or SMTP host needs its password typed again: the saved one is never sent to another
+  account or server, not even by "Test connection". "Test connection" signs in to IMAP or SMTP and out again,
+  sending nothing; only "Send a test mail to me" sends one, to your own address under Outgoing.
+- **Kinds:** a *forwarding* mailbox takes mail from the allowed senders, routed by its first line, as below; a
+  *public* one takes mail from anyone, routed by its rules alone, into a room (below).
+- **Outgoing:** sending on or off, the mailbox to send from, from address, sender name (in From and each mail's
+  footer; without one the address signs), reply-to, mails an hour for the whole Hub (agents' mail and the bridge's
+  answers together), and where each person's mail goes: one address each, or none. Agents mail only those addresses,
+  and an address someone may send from (an allowed sender) is never one their mail goes to.
+- **Incoming:** the allowed senders (address and Hub person), attachment limits, how often the mailboxes are read,
+  and each mailbox's dispatch rules, in order: all mail, sender address, sender domain, subject words or a subject
+  regular expression, each to an @agent, each on or off. On a forwarding mailbox the first matching rule names the
+  agent of a mail whose first line names none (what `MAIL_DEFAULT_AGENT` was: a rule for all mail).
+- **Mail from outside:** a public mailbox's mail, and on a forwarding mailbox mail Google forwarded (below), goes
+  into the private room `#mail-<name>` of the address it came to or was forwarded from (`#mail-info`), made with the
+  Hub's owners and the rule's agent, never into a person's DM. It is marked external with its sender's verdict
+  (`mail> external mail from … (sender verified: dmarc=pass)`), and it is never answered by mail, never routed by
+  @names in it, and never matched to a thread by `In-Reply-To`. It wakes the agent at most so many times an hour per
+  mailbox and per rule; past that, and for automatic or bulk mail (`Precedence: bulk|list|junk`, `Auto-Submitted`)
+  unless the rule says wake, it arrives quietly; a rule may drop bulk mail instead.
+- **Google's forwards:** a rule "Forwarded by Google from ADDRESS, sender domain DOMAIN → @agent" takes mail a
+  Google Workspace address forwards to a forwarding mailbox with its original From (a GitHub notification sent to
+  `info@…`). It counts only when the receiving provider's own verdict says `arc=pass`, Google sealed the forward
+  (the newest `ARC-Seal` is `d=google.com`), Google's `X-Forwarded-For`/`X-Forwarded-To` name ADDRESS and the
+  mailbox, the verdict's `spf=pass` envelope is ADDRESS's own forward (`info+caf_=…@…`), and DKIM passes for DOMAIN,
+  the From's domain. Another domain needs a rule of its own. A mail that says it is such a forward and is not proven
+  never reaches the room: the owner alone is told, in their DM with @system (at most 10 such notes an hour). A rule
+  starts off and can be turned on only after one real forward it takes has been verified (the owner is told when
+  one is). Google's forwarding confirmation mail is never read: its code is in no room, note or log.
+- **First values:** on its first start with no settings, the bridge takes them, once, from what ran it before:
+  `MAIL_USER` (else the address its own records in `mail.sqlite` carry), the password file (`MAIL_PASSWORD_FILE`,
+  else `<data dir>/mail/gmail-app-password`; one open to group or others stops it with exit status 78), the senders
+  file (`MAIL_SENDERS_FILE`, else `senders.txt`; each person's mail goes to their first address there),
+  `MAIL_DEFAULT_AGENT`, `MAIL_HUB_NAME`, `MAIL_SEND_PER_HOUR`, `MAIL_MAX_ATTACHMENTS(_BYTES)`, `MAIL_EVERY_MS`, and
+  `MAIL_GOOGLE_FORWARDS` (`info@zekiworks.ai/github.com=message-bus,…`: rules for Google's forwards, off). After that
+  those variables and files are not read; delete the password file once you are happy.
 
 - **Writing one:** the first line you write is the agents and nothing else, `@message-bus` or `@message-bus @codex`
   (up to 5); then, if you like, your own lines; then the forwarded mail. Only that first line routes: @names in your
-  other lines or in what you forward never do. A mail whose first line has no @name at all goes to
-  `MAIL_DEFAULT_AGENT` when it is set (Can #36737), with all your own lines; a first line with an @name that is not
+  other lines or in what you forward never do. A mail whose first line has no @name at all goes to the agent of the
+  mailbox's first matching rule (Can #36737, #37909), with all your own lines; a first line with an @name that is not
   just agents (`@codex please look`) is never sent to it but answered with the first-line rule, and so is any mail
-  without a default agent. A default agent the Hub does not have (or has not seen for days) is answered too.
+  no rule takes. A rule's agent the Hub does not have (or has not seen for days) is answered too.
   A mail with only HTML is read as its text, never as markup.
-- **Who may send:** `senders.txt` lists one sender per line, `address hub-person-id` (`can@example.com can`; `#`
-  starts a comment); it is read again at every look, so a change needs no restart. A mail counts only with exactly
-  one From header holding one address on the list, and when Gmail's own verdict on it (the topmost
-  `Authentication-Results`, which must be `mx.google.com`'s; any lower one came with the mail and is ignored) is
+- **Who may send:** the allowed senders in Email settings, one address and Hub person each (`can@example.com can`);
+  a change applies at the next look. A mail counts only with exactly
+  one From header holding one address on the list, and when the provider's own verdict on it (the topmost
+  `Authentication-Results`, which must be the trusted authserv-id's; any lower one came with the mail and is ignored) is
   `dmarc=pass`, or, where the domain has no DMARC policy (`dmarc` absent or `none`), `dkim=pass` signed by exactly the
   From address's domain (not a parent of it). `dmarc=fail` rejects whatever DKIM says; SPF alone is not enough. Any
   other mail is ignored without an answer, left unread in Gmail, and noted in `mail.sqlite` with the reason, once.
@@ -762,8 +814,9 @@ waking only that agent; the agent's answer is there for the person to read.
   Past the Hub's 100,000 characters the forwarded part is cut and the message says where. Attachments come along as
   files, at most `MAIL_MAX_ATTACHMENTS` (5) and `MAIL_MAX_ATTACHMENT_BYTES` (25 MB) in all; the ones left out are
   named. These wakes are outside the wake budget ([projects.md](projects.md#wake-lists)); each is a paid model turn.
-- **Answers by mail:** only to a sender on the list whom Gmail vouched for, only when the first line names no agent
-  (and no `MAIL_DEFAULT_AGENT` is set), is not just @names, names more than 5, or an agent the Hub does not have (or
+- **Answers by mail:** only to a sender on the list whom the provider vouched for, only from the address their mail goes
+  to (an alias gets none, a person whose mail is off gets none), only while sending is on and within the Hub's mails an
+  hour, only when the first line names no agent no rule takes, is not just @names, names more than 5, or an agent the Hub does not have (or
   has not seen for days; the others still get it), with `Auto-Submitted: auto-replied`, and at most one per sender per
   10 minutes, counted from before it is sent (one Gmail took just before the connection broke is not sent again).
   Never to automatic or list mail (`Auto-Submitted` other than `no`, `Precedence: bulk|list|junk`, `List-Id`), to mail
@@ -782,17 +835,17 @@ waking only that agent; the agent's answer is there for the person to read.
   configured as a person named `mail` any more.
 - **Agents' mail to people (Can #36773):** with the Hub started with `--ext mail=http://127.0.0.1:7837,box=mail`, an
   agent's `message-bus op=email` (`to` the Hub's people as `@can` or `@{can,carol}`, `subject`, `message` in Markdown,
-  optional `files` and `idempotency_key`) is sent from the Hub's Gmail address as "Hilde Agent Hub
-  <hildeagenthub@gmail.com>", Reply-To the same, with `X-Agent-Hub-Agent: <agent>` and no `Auto-Submitted` (a person
+  optional `files` and `idempotency_key`) is sent from the sending mailbox as "<sender name> <from address>",
+  Reply-To the reply-to of Email settings, with `X-Agent-Hub-Agent: <agent>` and no `Auto-Submitted` (a person
   asked for it). The Hub decides who may mail whom: only agents (not people, not @system's sources), only to its people
   by id, never to an address an agent gives, at most `--email-recipients` (3) people a mail and `--email-per-hour` (10)
   mails an hour per agent, counted in its database across restarts, files the agent may read, at most 5 and 15 MB in
-  all, each of a name of its own (two files named `chart.png` are refused). The bridge sends each person to the first
-  address `senders.txt` lists for them, and refuses, naming them, a person it has none for. The Markdown becomes HTML
+  all, each of a name of its own (two files named `chart.png` are refused). The bridge sends each person to the one
+  address Email settings give their mail, and refuses, naming them, a person whose mail is off. The Markdown becomes HTML
   with a plain-text alternative: raw HTML in it is shown as text, links go only to http(s) and mailto, no picture is
   loaded from anywhere (a remote image becomes a link); an image among the files shows where the text names it
   (`![chart](chart.png)`) or after the text, the other files are attached. Both end with `— Sent by @<agent> from
-  Hilde Agent Hub`, the agent the Hub sent it for. @system then notes `mail> @alpha mailed @can: <subject>` in each
+  <sender name>` (else the from address), the agent the Hub sent it for. @system then notes `mail> @alpha mailed @can: <subject>` in each
   person's DM with the agent, waking and notifying nobody. When Gmail takes the mail for some people and refuses
   another's address, only those it took it for get the note, and the agent is told whom it did not reach. Without a
   `box=mail`, op=email is refused: "No mail service on this Hub". The Hub signs each request with the secret
@@ -818,30 +871,16 @@ waking only that agent; the agent's answer is there for the person to read.
   the bridge never sent is routed as any mail.
 
 Setting it up: in Gmail, IMAP is on (Settings → Forwarding and POP/IMAP) and the Google account has an app password
-(2-Step Verification → App passwords). With `D` the Hub's data directory:
-
-```sh
-mkdir -p -m 700 "$D/mail"
-(umask 077 && printf '%s\n' 'abcd efgh ijkl mnop' > "$D/mail/gmail-app-password")   # the app password, mode 600
-printf 'can@example.com can\n' > "$D/mail/senders.txt"
-```
-
-The password is read from that file only, never from the environment, and never logged; the bridge does not start
-(exit status 78) while the file is open to group or others. Settings, all optional:
+(2-Step Verification → App passwords). Start the bridge, give yourself the owner role (`agent-hub role NAME --grant
+owner`), start the Hub with `--ext "mail=http://127.0.0.1:7837,box=mail,launcher=Email settings…,posts,owner"`, then
+fill in Tools → Email settings…. Its environment:
 
 | Variable | Default |
 |---|---|
-| `MAIL_USER` | `hildeagenthub@gmail.com` (IMAP imap.gmail.com:993 and SMTP smtp.gmail.com:465, both TLS) |
-| `MAIL_PASSWORD_FILE` | `<data dir>/mail/gmail-app-password` |
-| `MAIL_SENDERS_FILE` | `<data dir>/mail/senders.txt` |
-| `MAIL_DEFAULT_AGENT` | none: who gets a mail whose first line names no agent (`message-bus`, say) |
-| `MAIL_EVERY_MS` | `60000`: a look at the inbox a minute |
-| `MAIL_MAX_ATTACHMENTS`, `MAIL_MAX_ATTACHMENT_BYTES` | `5`, `26214400` |
-| `MAIL_PORT` | `7837`: `GET /health` on 127.0.0.1, `{ok, joined, mailbox, every, lastPoll, lastError}`; the Hub's signed `POST /send` and `/notes` |
-| `MAIL_HUB_SECRET_FILE` | `<data dir>/mail-extension.secret`: the Hub's secret for its `--ext mail=…,box=mail` |
-| `MAIL_HUB_NAME` | `Hilde Agent Hub`: the name in agents' mail's From and footer |
-| `MAIL_SEND_PER_HOUR` | `30`: agents' mails the whole Hub sends in an hour |
+| `MAIL_PORT` | `7837`: `GET /health` on 127.0.0.1, `{ok, joined, mailboxes, sending, every, lastPoll, lastError}` (each mailbox's and sending's reason when off, else null); the Hub's signed `POST /send` and `/notes`; the Email settings page |
+| `MAIL_HUB_SECRET_FILE` | `<data dir>/mail-extension.secret`: the Hub's secret for its `--ext mail=…` |
 | `BUS_URL`, `AGENT_HUB_DATA_DIR` | `http://127.0.0.1:7800`, the Hub's data directory |
+| `MAIL_USER`, `MAIL_PASSWORD_FILE`, `MAIL_SENDERS_FILE`, `MAIL_DEFAULT_AGENT`, `MAIL_HUB_NAME`, `MAIL_SEND_PER_HOUR`, `MAIL_MAX_ATTACHMENTS`, `MAIL_MAX_ATTACHMENT_BYTES`, `MAIL_EVERY_MS`, `MAIL_GOOGLE_FORWARDS` | first values only, read once when there are no settings yet (Email settings, above) |
 
 A systemd user unit for it (not installed by anything; put it in `~/.config/systemd/user/agent-hub-mail.service`,
 with the checkout the Hub runs from, then `systemctl --user daemon-reload && systemctl --user enable --now

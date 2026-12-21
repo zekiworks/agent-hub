@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- Email settings: the Hub's owner sets up the mail bridge in Tools → Email settings… instead of in environment
+  variables and files: its mailboxes (any provider's IMAP and SMTP, always encrypted), the password (never shown again,
+  and asked for again when the address or a server changes), sending on or off, the sender name, how many mails an
+  hour, where each person's mail goes, who may send, attachment limits, and each mailbox's rules for which agent gets
+  a mail. "Test connection" checks a server without sending anything; "Send a test mail to me" sends one to you.
+  Changes apply at once. A bridge that ran before keeps its mailbox, password and senders.
+- Only the people who run the Hub see Email settings: give the new `owner` role with
+  `agent-hub role NAME --grant owner`. An extension page can be kept to them with `--ext …,owner`.
+- The bridge reads a mailbox only once its provider's sign on sender checks is set (Gmail's counts only for Gmail),
+  answers a sender only at the one address their mail goes to and only while sending is on, and starts with nothing
+  set when there is nothing to take over.
+- A public mailbox takes mail from anyone and hands it by its rules to an agent in a private room of that mailbox,
+  marked as mail from outside, never answered and never woken for more than so many mails an hour; newsletters and
+  automatic mail arrive quietly or are dropped.
+- Mail a Google Workspace address forwards to the Hub's mailbox (GitHub's notifications, say) can go to an agent in
+  that address's room once Google's own forwarding seal is checked; until one real forward has been checked, such a
+  rule stays off, and a mail that only pretends to be such a forward is shown to the owner alone.
+
 ## 1.2.2 (2026-12-21)
 
 Details: [docs/releases/v1.2.2.md](docs/releases/v1.2.2.md).

@@ -1,6 +1,7 @@
-// The mail bridge's mailbox and outgoing mail (Can #36529): what the bridge needs of them, and thin adapters to Gmail
-// over IMAP (imapflow) and SMTP (nodemailer), both over TLS. The bridge's rules (bridge.ts) are tested against a fake
-// of these interfaces; nothing here decides anything.
+// The mail bridge's mailbox and outgoing mail (Can #36529): what the bridge needs of them, and thin adapters to any
+// provider's IMAP (imapflow) and SMTP (nodemailer), always encrypted: TLS from the start, or STARTTLS required (Can
+// #37896: the servers come from Email settings). The bridge's rules (bridge.ts) are tested against a fake of these
+// interfaces; nothing here decides anything.
 import { statSync, readFileSync } from "node:fs";
 import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
@@ -8,7 +9,7 @@ import nodemailer from "nodemailer";
 /** One mail as the mailbox has it. */
 export interface RawMail {
   source: Buffer;
-  /** Gmail's own id for the message (X-GM-MSGID), the same in every folder and session. */
+  /** The provider's own id for the message (Gmail's X-GM-MSGID, else the server's OBJECTID), the same in every folder. */
   gmailId?: string;
 }
 
@@ -39,7 +40,7 @@ export interface OutgoingMail {
   /** The HTML alternative of `text` (agents' mail, Can #36773); `attachments` with a `cid` show in it. */
   html?: string;
   attachments?: Array<{ filename: string; content: Buffer; contentType: string; cid?: string }>;
-  /** The name shown with the bridge's address in From (agents' mail: "Hilde Agent Hub"). */
+  /** The name shown with the bridge's address in From (agents' mail: the sender name of Email settings). */
   fromName?: string;
   replyTo?: string;
   /** The mail's own Message-ID, made by the bridge so an answer to it is known (Can #36779). */
@@ -62,9 +63,11 @@ export interface SentTo {
  */
 export interface Mailer {
   send(mail: OutgoingMail): Promise<SentTo>;
+  /** Signs in to the server and out again, sending nothing ("Test connection", Can #37896). */
+  verify?(): Promise<void>;
 }
 
-/** The Gmail label of each mail the bridge put on the Hub (one label for all: one per message would bury the rest). */
+/** The label (Gmail) of each mail the bridge put on the Hub (one label for all: one per message would bury the rest). */
 export const POSTED_LABEL = "hub-posted";
 
 /**
@@ -82,12 +85,27 @@ export function readPassword(file: string): string {
   return password;
 }
 
-/** Gmail's inbox of `user` over IMAP with TLS (imap.gmail.com:993). */
-export function gmailMailbox(user: string, password: string): Mailbox {
+/** A mail server: its host, port, and how the connection is encrypted (Can #37896). */
+export interface ServerSettings {
+  host: string;
+  port: number;
+  /** "tls": TLS from the start (IMAP 993, SMTP 465); "starttls": plain, upgraded with STARTTLS, which is required. */
+  security: "tls" | "starttls";
+}
+
+/** The inbox of `user` at `server` over IMAP, always encrypted. */
+export function imapMailbox(server: ServerSettings, user: string, password: string): Mailbox {
   return {
     async open() {
       // logger: false: imapflow's own log would carry the session, the login included.
-      const client = new ImapFlow({ host: "imap.gmail.com", port: 993, secure: true, auth: { user, pass: password }, logger: false });
+      const client = new ImapFlow({
+        host: server.host,
+        port: server.port,
+        secure: server.security === "tls",
+        ...(server.security === "starttls" ? { doSTARTTLS: true } : {}),
+        auth: { user, pass: password },
+        logger: false,
+      });
       await client.connect();
       const lock = await client.getMailboxLock("INBOX");
       const inbox = client.mailbox;
@@ -103,7 +121,8 @@ export function gmailMailbox(user: string, password: string): Mailbox {
         },
         async markPosted(uid) {
           await client.messageFlagsAdd(String(uid), ["\\Seen"], { uid: true });
-          await client.messageFlagsAdd(String(uid), [POSTED_LABEL], { uid: true, useLabels: true });
+          // Labels are Gmail's (X-GM-EXT-1); elsewhere read is all.
+          if (client.capabilities.has("X-GM-EXT-1")) await client.messageFlagsAdd(String(uid), [POSTED_LABEL], { uid: true, useLabels: true });
         },
         async close() {
           lock.release();
@@ -118,10 +137,16 @@ export function gmailMailbox(user: string, password: string): Mailbox {
 export interface SmtpServer {
   host: string;
   port: number;
-  /** TLS from the start (465); else plain, upgraded with STARTTLS unless `ignoreTLS`. */
+  /** TLS from the start (465); else plain, upgraded with STARTTLS unless `ignoreTLS`, required with `requireTLS`. */
   secure: boolean;
   auth?: { user: string; pass: string };
   ignoreTLS?: boolean;
+  requireTLS?: boolean;
+}
+
+/** `server` from Email settings as nodemailer takes it, signed in as `user`: never unencrypted. */
+export function smtpServer(server: ServerSettings, user: string, password: string): SmtpServer {
+  return { host: server.host, port: server.port, secure: server.security === "tls", ...(server.security === "starttls" ? { requireTLS: true } : {}), auth: { user, pass: password } };
 }
 
 /** Mail from `from` through `server`, one connection per mail. */
@@ -159,10 +184,13 @@ export function smtpMailer(server: SmtpServer, from: string): Mailer {
         transport.close();
       }
     },
+    async verify() {
+      const transport = nodemailer.createTransport({ ...server, logger: false });
+      try {
+        await transport.verify();
+      } finally {
+        transport.close();
+      }
+    },
   };
-}
-
-/** Mail from `user` through Gmail's SMTP with TLS (smtp.gmail.com:465), with the same password. */
-export function gmailMailer(user: string, password: string): Mailer {
-  return smtpMailer({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass: password } }, user);
 }

@@ -1,7 +1,8 @@
 // Agents' mail out (Can #36773): the Hub's `POST /send` (its "mail" box), signed with the secret the Hub keeps at
 // `<data dir>/NAME-extension.secret`; nobody else can make the bridge send. The Hub has decided the agent may mail
-// these people; the bridge maps each person to the first address its senders list gives them (never an address from
-// anywhere else), renders the Markdown (render.ts), and sends it from the Hub's address with its own Message-ID.
+// these people; the bridge maps each person to the one address Email settings give their mail (Codex #37901: never an
+// address from anywhere else, and an address they send from is no address their mail goes to), renders the Markdown
+// (render.ts), and sends it from the Hub's address with its own Message-ID. Sending off, nothing goes (Can #37896).
 //
 // Each request is kept in mail.sqlite before anything is sent (antigravity #36777: who, to whom, subject, files,
 // Message-ID, result), with the Message-ID → address, person and agent it went to (Codex #36783), so an answer by mail
@@ -13,25 +14,30 @@ import type { Database } from "bun:sqlite";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { EMAIL_MAX_BYTES, EMAIL_MAX_FILES, EMAIL_MAX_SUBJECT, MAX_TEXT_LENGTH, type BoxMailBody, type BoxMailNotesBody, type BoxMailRefusal, type BoxMailResponse, type EmailOutcome } from "../../protocol/src/types";
-import { readSenders, sendTables } from "./bridge";
+import { mailsInHour, sendTables } from "./bridge";
 import type { Mailer, SentTo } from "./mailbox";
 import { renderMail } from "./render";
 
 /** The Hub signs each body when it sends it: one older than this is not taken. */
 const MAX_AGE_MS = 5 * 60_000;
-const HOUR_MS = 3600_000;
 
 export interface SenderOptions {
   db: Database;
-  mailer: Mailer;
-  /** The mailbox's address: From and Reply-To, so an answer comes back through the bridge. */
-  address: string;
-  /** The name in From and in the footer: "Hilde Agent Hub". */
-  hubName: string;
-  sendersFile: string;
+  /** None: no mailbox to send from (Email settings not done). */
+  mailer?: Mailer;
+  /** From (Email settings' from address, else the sending mailbox's), and the domain of each Message-ID. */
+  from: string;
+  /** The name in From and in the footer (Email settings' sender name, else the from address). */
+  senderName: string;
+  /** Reply-To, so an answer comes back through the bridge. */
+  replyTo: string;
+  /** Where each person's mail goes (Codex #37901): person → their one address; a person not here gets none. */
+  recipients: ReadonlyMap<string, string>;
+  /** Why nothing is sent now (sending off, no mailbox; Can #37896), else undefined. */
+  off?: string;
   /** The Hub's `<data dir>/NAME-extension.secret`, read at each request (the Hub may make it after the bridge started). */
   secretFile: string;
-  /** Mails the whole Hub may send in an hour (antigravity #36777). */
+  /** Mails the whole Hub may send in an hour (antigravity #36777), the bridge's answers to senders included. */
   perHour: number;
   log?: (line: string) => void;
 }
@@ -61,9 +67,15 @@ export class MailSender {
   private readonly inFlight = new Set<string>();
 
   constructor(options: SenderOptions) {
-    this.o = options;
+    this.o = { ...options };
     this.log = options.log ?? ((line) => console.log(`${new Date().toISOString()} ${line}`));
     sendTables(options.db);
+  }
+
+  /** Email settings changed (Can #37896): the next request sends with these, no restart. */
+  configure(changes: Partial<Omit<SenderOptions, "db" | "log" | "secretFile">>): void {
+    // `off` and `mailer` may go away: assigned as given, undefined included.
+    Object.assign(this.o, changes);
   }
 
   /** `POST /send` and `POST /notes` from the Hub; undefined for any other request. */
@@ -136,22 +148,22 @@ export class MailSender {
     // An image is named by its file's name in the text (render.ts): two files of one name would be one picture.
     const twice = files.find((f, i) => files.findIndex((g) => g.name === f.name) !== i);
     if (twice) return refuse(400, `two files are named ${twice.name}`);
-    // Each person's first address on the senders list: the only addresses mail ever goes to.
-    const addressOf = new Map<string, string>();
-    for (const [address, person] of readSenders(this.o.sendersFile)) if (!addressOf.has(person)) addressOf.set(person, address);
-    const missing = body.to.filter((person) => !addressOf.has(person));
+    const mailer = this.o.mailer;
+    if (this.o.off !== undefined || !mailer) return refuse(503, `the Hub's mail is not sent now: ${this.o.off ?? "no mailbox to send from"} (Email settings)`);
+    // Each person's one address in Email settings: the only addresses mail ever goes to.
+    const missing = body.to.filter((person) => !this.o.recipients.has(person));
     if (missing.length > 0) {
-      return refuse(400, `${missing.map((p) => `@${p}`).join(", ")} ${missing.length === 1 ? "has" : "have"} no mail address on the mail bridge's senders list`);
+      return refuse(400, `${missing.map((p) => `@${p}`).join(", ")} ${missing.length === 1 ? "has" : "have"} no mail address in the mail bridge's settings (or their mail is off)`);
     }
-    const addresses = body.to.map((person) => addressOf.get(person)!);
-    const mail = renderMail(body.agent, body.text, files, this.o.hubName);
-    const messageId = `<${crypto.randomUUID()}@hilde-agent-hub>`;
+    const addresses = body.to.map((person) => this.o.recipients.get(person)!);
+    const domain = this.o.from.slice(this.o.from.lastIndexOf("@") + 1);
+    const mail = renderMail(body.agent, body.text, files, this.o.senderName || this.o.from, domain);
+    const messageId = `<${crypto.randomUUID()}@${domain}>`;
     // Counted and kept before anything is sent: calls side by side never pass the cap, and an answer to a mail whose
     // send is cut short still finds its agent (Codex #36783).
     const now = Date.now();
     const over = db.transaction(() => {
-      const recent = db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM sends WHERE at > ?1 AND state IN ('sending', 'sent', 'unknown')").get(now - HOUR_MS)!.n;
-      if (recent >= this.o.perHour) return true;
+      if (mailsInHour(db, now) >= this.o.perHour) return true;
       db.query("INSERT INTO sends (id, agent, recipients, addresses, subject, files, message_id, state, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'sending', ?8)").run(
         body.id, audit.agent, audit.to, JSON.stringify(addresses), audit.subject, audit.files, messageId, now
       );
@@ -164,14 +176,14 @@ export class MailSender {
     this.inFlight.add(body.id);
     let sentTo: SentTo;
     try {
-      sentTo = await this.o.mailer.send({
+      sentTo = await mailer.send({
         to: addresses.join(", "),
         subject,
         text: mail.text,
         html: mail.html,
         attachments: mail.attachments,
-        fromName: this.o.hubName,
-        replyTo: this.o.address,
+        ...(this.o.senderName ? { fromName: this.o.senderName } : {}),
+        replyTo: this.o.replyTo,
         messageId,
         // Mail a person asked an agent to send, not an automatic answer: no Auto-Submitted, but who wrote it.
         headers: { "X-Agent-Hub-Agent": body.agent },
@@ -218,7 +230,7 @@ function refusal(status: number, error: string): Response {
   return Response.json({ refused: true, error } satisfies BoxMailRefusal, { status });
 }
 
-/** Gmail refused the mail before taking it (its answer `smtp`, or a connection lost before DATA): not sent. */
+/** The mail server refused the mail before taking it (its answer `smtp`, or a connection lost before DATA): not sent. */
 function smtpFailure(why: string, smtp: number | null): Response {
-  return Response.json({ state: "failed", smtp, error: `Gmail did not take it: ${why}` } satisfies BoxMailRefusal, { status: 502 });
+  return Response.json({ state: "failed", smtp, error: `the mail server did not take it: ${why}` } satisfies BoxMailRefusal, { status: 502 });
 }

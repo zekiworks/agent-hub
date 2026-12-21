@@ -207,7 +207,8 @@ interface World {
  * A Hub with Can, Carol and Umit and agents @alpha and @beta, its mail box the bridge's sender on a fake Gmail (or,
  * with `smtp`, the real SMTP mailer against that server's port). `broken`: the bridge handles each request (sends,
  * keeps), then its answer is lost: the connection reset, or an HTTP 500 that is no refusal of its own.
- * The senders list gives Can two addresses and Carol one; Umit has none.
+ * Email settings let Can send from two addresses and Carol from one, and give each one address their mail goes to;
+ * Umit has none.
  */
 async function world(
   limits: { perHour?: number; recipients?: number; hubPerHour?: number; smtp?: number; broken?: "reset" | "500" | "json500" } = {}
@@ -215,17 +216,26 @@ async function world(
   const dataDir = mkdtempSync(path.join(tmpdir(), "email-"));
   cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }));
   mkdirSync(path.join(dataDir, "mail"));
-  const sendersFile = path.join(dataDir, "mail", "senders.txt");
-  writeFileSync(sendersFile, "can@example.com can\ncan.other@example.com can\ncarol@example.com carol\n");
+  // Can sends from two addresses and Carol from one; their mail goes to one each (Email settings), Umit's nowhere.
+  const senders = new Map([
+    ["can@example.com", "can"],
+    ["can.other@example.com", "can"],
+    ["carol@example.com", "carol"],
+  ]);
+  const recipients = new Map([
+    ["can", "can@example.com"],
+    ["carol", "carol@example.com"],
+  ]);
   const db = new Database(path.join(dataDir, "mail", "mail.sqlite"), { create: true, strict: true });
   cleanups.push(() => db.close());
   const mailer = new FakeMailer();
   const sender = new MailSender({
     db,
     mailer: limits.smtp ? smtpMailer({ host: "127.0.0.1", port: limits.smtp, secure: false, ignoreTLS: true }, "hildeagenthub@gmail.com") : mailer,
-    address: "hildeagenthub@gmail.com",
-    hubName: "Hilde Agent Hub",
-    sendersFile,
+    from: "hildeagenthub@gmail.com",
+    senderName: "Hilde Agent Hub",
+    replyTo: "hildeagenthub@gmail.com",
+    recipients,
     // The secret the Hub makes for its box `mail` (server.ts), read at each request.
     secretFile: path.join(dataDir, "mail-extension.secret"),
     perHour: limits.hubPerHour ?? 30,
@@ -266,7 +276,13 @@ async function world(
     busUrl: bus.url,
     token: TEST_TOKEN,
     address: "hildeagenthub@gmail.com",
-    sendersFile,
+    senders,
+    recipients,
+    sending: true,
+    perHour: limits.hubPerHour ?? 30,
+    authservId: "mx.google.com",
+    rules: [],
+    wakesPerHour: 20,
     maxAttachments: 5,
     maxAttachmentBytes: 25 * 1024 * 1024,
     log: () => {},
@@ -302,10 +318,10 @@ test("An agent's op=email reaches Can by mail: HTML and text signed by the agent
   expect(result).toContain('Mailed @can: "Weekly numbers", 2 files: chart.png, report.pdf');
   expect(on.mailer.sent).toHaveLength(1);
   const sent = on.mailer.sent[0]!;
-  // To Can's first address on the senders list; from and answered to the Hub's own, so the answer comes back.
+  // To Can's one address in Email settings; from and answered to the Hub's own, so the answer comes back.
   expect(sent).toMatchObject({ to: "can@example.com", subject: "Weekly numbers", fromName: "Hilde Agent Hub", replyTo: "hildeagenthub@gmail.com" });
   expect(sent.headers).toEqual({ "X-Agent-Hub-Agent": "alpha" });
-  expect(sent.messageId).toMatch(/^<[0-9a-f-]{36}@hilde-agent-hub>$/);
+  expect(sent.messageId).toMatch(/^<[0-9a-f-]{36}@gmail\.com>$/);
   expect(sent.html).toContain("<strong>up</strong>");
   expect(sent.html).toContain("<li>one</li>");
   const [png, pdf] = sent.attachments!;
@@ -361,9 +377,9 @@ test("Markdown in an agent's mail adds no markup: scripts and raw HTML show as t
   expect(html).toContain('<a href="https://example.com/a?b=1">site</a>');
 });
 
-test("A person without an address on the bridge's senders list is refused by name, and nothing is sent", async () => {
+test("A person without an address in the bridge's Email settings is refused by name, and nothing is sent", async () => {
   const on = await world();
-  await expect(email(on, on.alpha, { to: "@{can,umit}" })).rejects.toThrow("@umit has no mail address on the mail bridge's senders list");
+  await expect(email(on, on.alpha, { to: "@{can,umit}" })).rejects.toThrow("@umit has no mail address in the mail bridge's settings (or their mail is off)");
   expect(on.mailer.sent).toEqual([]);
   expect(await dm(on, "can", "alpha")).toEqual([]);
   expect(on.db.query("SELECT state FROM sends").all()).toEqual([{ state: "refused" }]);
@@ -447,7 +463,7 @@ test("A mail whose SMTP connection drops after the whole message, before Gmail's
   // Dropped at RCPT, before DATA: nothing was handed over, so it is plainly not sent.
   const early = await fakeSmtp({ drop: "at-rcpt" });
   const other = await world({ smtp: early.port });
-  await expect(email(other, other.alpha, { to: "@can" })).rejects.toThrow("Not sent: Gmail did not take it");
+  await expect(email(other, other.alpha, { to: "@can" })).rejects.toThrow("Not sent: the mail server did not take it");
   expect(other.db.query("SELECT state FROM sends").all()).toEqual([{ state: "failed" }]);
   expect(await dm(other, "can", "alpha")).toEqual([]);
 });
@@ -540,7 +556,7 @@ test("Two calls at once with one idempotency_key send one mail; the other gets i
 test("A mail Gmail refused is reported to the agent as not sent", async () => {
   const on = await world();
   on.mailer.fail = Object.assign(new Error("Invalid login"), { responseCode: 535, command: "AUTH PLAIN" });
-  await expect(email(on, on.alpha, { to: "@can" })).rejects.toThrow("Not sent: Gmail did not take it: Invalid login");
+  await expect(email(on, on.alpha, { to: "@can" })).rejects.toThrow("Not sent: the mail server did not take it: Invalid login");
   expect(await dm(on, "can", "alpha")).toEqual([]);
   expect(on.db.query("SELECT state FROM sends").all()).toEqual([{ state: "failed" }]);
 });

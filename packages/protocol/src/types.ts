@@ -1845,6 +1845,13 @@ export interface PostMessageRequest {
    * is woken again. The mail bridge sends one per mail and agent.
    */
   idempotencyKey?: string;
+  /**
+   * The mail bridge only (Can #37909, #37914): mail from outside goes, `to: "@AGENT"`, into the private room #ROOM (a
+   * name "mail-…"), made if new with the Hub's owners and the agent in it, and the agent added if not in it yet.
+   * `quiet`: it wakes nobody.
+   */
+  room?: string;
+  quiet?: boolean;
 }
 
 export interface PostMessageResponse {
@@ -2040,8 +2047,10 @@ export interface BoxMailNotesBody {
  * `agent-hub role NAME --grant ROLE`.
  * `universal_reader`: reads any data source whatever its owner; today that is every agent's Live, which is otherwise
  * private to its agent.
+ * `owner` (Can #37896): a person who runs the Hub. Only owners see and open pages configured with `--ext …,owner` (the
+ * mail bridge's Email settings), and the mail bridge's rooms are made with them in. People only.
  */
-export const HUMAN_ROLES = ["universal_reader"] as const;
+export const HUMAN_ROLES = ["universal_reader", "owner"] as const;
 export type HumanRole = (typeof HUMAN_ROLES)[number];
 
 /** A room's review settings, kept by the "review" extension: who reviews, and the decision models ("host:port"). */

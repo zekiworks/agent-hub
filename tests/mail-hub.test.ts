@@ -9,7 +9,8 @@ import path from "node:path";
 import type { MessagesResponse, PostMessageResponse } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
-import { getJson, postJson, startBus, TEST_TOKEN } from "./helpers";
+import { setRole } from "../packages/server/src/auth";
+import { busFetch, getJson, postJson, startBus, TEST_TOKEN } from "./helpers";
 
 const cleanups: Array<() => unknown> = [];
 
@@ -143,4 +144,38 @@ test("@mail's answer to an agent's mail replies to a message of exactly that per
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: "The mail bridge replies only to a message of @can's DM with @alpha. Nothing was sent." });
   }
+});
+
+test("@mail's mail from outside goes only into a private #mail- room, made with the Hub's owners and the agent, never a person's DM or a thread", async () => {
+  const { bus, dataDir } = hub();
+  await agent(bus, "mail", { bridge: true });
+  const codex = await agent(bus, "codex");
+  const outside = { from: "mail", to: "@codex", room: "mail-info", text: "external mail from notifications@github.com" };
+  // A Hub with no owner has nobody to read it: refused, and no room is made.
+  const unread = await postJson(bus, "/api/messages", outside);
+  expect(unread.status).toBe(409);
+  const db = new Database(path.join(dataDir, "message-bus.sqlite"));
+  setRole(db, "carol", "owner", true);
+  db.close();
+
+  const posted = await send(bus, outside);
+  expect(posted.conversation).toMatchObject({ kind: "project", room: true, name: "mail-info", visibility: "private" });
+  expect(posted.conversation.members.toSorted()).toEqual(["carol", "codex"]);
+  expect(posted.message).toMatchObject({ from: "system", systemSource: "mail", wake: ["codex"] });
+  await until("@codex got it", () => codex.received.length === 1);
+  // Quiet: delivered, waking nobody (past its wakes an hour, or bulk).
+  const quiet = await send(bus, { ...outside, quiet: true, text: "a newsletter" });
+  expect(quiet.conversation.id).toBe(posted.conversation.id);
+  expect(quiet.message.wake).toEqual([]);
+  // Never into a DM with a person, under a note, in a room of another name, or for two agents.
+  for (const wrong of [
+    { ...outside, to: "@{can,codex}" },
+    { ...outside, replyToSeq: posted.message.seq },
+    { ...outside, room: "hilde-hub" },
+    { ...outside, room: undefined, quiet: true },
+  ]) {
+    expect((await postJson(bus, "/api/messages", wrong)).status).toBe(400);
+  }
+  // Can, no owner, is not in it and does not read it.
+  expect((await busFetch(bus, `/api/conversations/${posted.conversation.id}/messages`, {}, "can")).status).toBe(404);
 });

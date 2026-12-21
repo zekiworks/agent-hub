@@ -183,6 +183,12 @@ export function rolesOf(db: Database, human: string): HumanRole[] {
   return HUMAN_ROLES.filter((role) => held.includes(role));
 }
 
+/** Who holds `role` now (Can #37896: the Hub's owners), first given first. */
+export function holdersOf(db: Database, role: HumanRole): string[] {
+  ensureAuthSchema(db);
+  return db.query<{ human: string }, [string]>("SELECT human FROM auth_roles WHERE role = ?1 ORDER BY granted_at, human").all(role).map((r) => r.human);
+}
+
 /**
  * Gives `human` `role` (`on`) or takes it away. Only someone with the Hub's database can: `agent-hub role`, on the Hub's
  * machine, as `agent-hub invite`. A running Hub applies it within seconds (a revoked reader's Live stops).
@@ -606,11 +612,6 @@ export class HumanAuth {
     const half = FILE_KEY_MS / 2;
     const expires = (Math.floor(this.now() / half) + 2) * half;
     return `${expires}.${human}.${this.sign(`${expires}.${human}`)}`;
-  }
-
-  /** Whether `key` is a file key this bus made, not expired, for a human who still has a session. */
-  checkFileKey(key: string): boolean {
-    return this.humanOfFileKey(key) !== undefined;
   }
 
   /** The person a file key was made for, while it is valid and they are still signed in somewhere. */

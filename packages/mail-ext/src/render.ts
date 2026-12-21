@@ -30,7 +30,10 @@ function safeHref(href: string): string | undefined {
   return /^(https?:\/\/|mailto:)/i.test(trimmed) ? trimmed : undefined;
 }
 
-/** "— Sent by @alpha from Hilde Agent Hub": who sent it, from the Hub's request, never from the agent's text. */
+/**
+ * "— Sent by @alpha from Team Hub": who sent it, from the Hub's request, never from the agent's text; `hubName` is the
+ * sender name of Email settings (Can #37896).
+ */
 export function footer(agent: string, hubName: string): string {
   return `— Sent by @${agent} from ${hubName}`;
 }
@@ -39,10 +42,10 @@ export function footer(agent: string, hubName: string): string {
  * `text` (Markdown) of `agent`, with `files`: the HTML and text a mail carries, and its attachments. An image the text
  * names by its file name (`![chart](chart.png)`) is shown there (the first file of that name; the Hub and the bridge
  * take no two of one name); the other images follow the text; other files are attached. Each image has a cid of its
- * own, by its place among the files (Codex #36792).
+ * own, by its place among the files (Codex #36792), at `domain` (the sending address's).
  */
-export function renderMail(agent: string, text: string, files: readonly MailFile[], hubName: string): RenderedMail {
-  const cids = files.map((f, i) => (INLINE_TYPES[f.mimeType.toLowerCase()] === true ? `img${i + 1}.${crypto.randomUUID()}@hilde-agent-hub` : undefined));
+export function renderMail(agent: string, text: string, files: readonly MailFile[], hubName: string, domain: string): RenderedMail {
+  const cids = files.map((f, i) => (INLINE_TYPES[f.mimeType.toLowerCase()] === true ? `img${i + 1}.${crypto.randomUUID()}@${domain}` : undefined));
   const shown = new Set<number>();
   const image = (cid: string, alt: string) => `<img src="cid:${escapeHtml(cid)}" alt="${escapeHtml(alt)}" style="max-width:100%;height:auto">`;
   const marked = new Marked({ gfm: true, breaks: true, async: false });

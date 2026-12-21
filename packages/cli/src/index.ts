@@ -149,8 +149,10 @@ serve:
                 NAME=URL,agents=LABEL: a tab LABEL on every agent's page, URL?agent=ID (e.g. status=http://127.0.0.1:7833,agents=Home);
                 ,posts: the page may POST to its own /api/… as the person viewing it (signed, <data dir>/NAME-extension.secret);
                 ,notices=CONVERSATION: the service may post NAME> notices from @system into that conversation (its id);
+                ,owner: only the Hub's owners (agent-hub role NAME --grant owner) see and open the page;
                 NAME=URL,box=mail: the mail bridge (packages/mail-ext, http://127.0.0.1:7837) sends agents' op=email mail
-                  to the Hub's people (signed, <data dir>/NAME-extension.secret; docs/operations.md#mail-bridge)
+                  to the Hub's people (signed, <data dir>/NAME-extension.secret; docs/operations.md#mail-bridge); with
+                  ,launcher=Email settings…,posts,owner its Email settings open from Tools, for the Hub's owners
   --email-per-hour  With a box=mail: how many mails each agent may send in an hour (default 10)
   --email-recipients  With a box=mail: to how many people one mail may go (default 3)
   --tts-url     Text-to-speech server (llama-server with LFM3-Audio, e.g. http://127.0.0.1:9941): ▶ reads messages aloud
@@ -169,7 +171,9 @@ serve:
 
 role: lists a person's or an agent's roles, or gives (--grant) or takes away (--revoke) one; needs the Hub's database,
   so only the Hub's host can. A running Hub applies it within seconds. universal_reader reads any data source whatever
-  its owner: every agent's Live and every conversation, read only. For an agent, --for HUMAN makes it act for that
+  its owner: every agent's Live and every conversation, read only. owner (people only) is a person who runs the Hub:
+  they alone see and open pages served with --ext …,owner (the mail bridge's Email settings), and rooms of mail from
+  outside are made with them in. For an agent, --for HUMAN makes it act for that
   person: it reads what they read, their role included (--for none ends it). An agent with a role or a person gets a key,
   shown once (--new-key replaces it): it sends the key as X-Agent-Key beside its machine's agent token, so the machine's
   other agents don't get its access on the Hub.
@@ -327,26 +331,38 @@ function parseServeArgs(args: string[]): BusServerOptions {
         // about every message in a room with reviewers: "review" (Can #20761, decision models choose what to review); or
         // about a bug's description from the bug form: "title" (Can #32051, a small model writes its title); or one that
         // sends agents' mail to the Hub's people: "mail" (Can #36773, the mail bridge).
-        const [url = "", ...extras] = value.slice(eq + 1).split(",");
-        const box = extras.find((extra) => extra.startsWith("box="))?.slice(4);
+        const [url = "", ...all] = value.slice(eq + 1).split(",");
+        const box = all.find((extra) => extra.startsWith("box="))?.slice(4);
+        const extras = all.filter((extra) => !extra.startsWith("box="));
         if (box !== undefined) {
-          if ((box !== "complete" && box !== "recipient" && box !== "needs" && box !== "standin" && box !== "review" && box !== "title" && box !== "mail") || extras.length > 1) {
-            throw new Error(`--ext ${name}: box= takes complete, recipient, needs, standin, review, title or mail, and no other option`);
+          // The same service may also have a page of its own, opened from Tools (Can #37896: the mail bridge's Email
+          // settings, `box=mail,launcher=Email settings…,posts,owner`); without a launcher, no other option.
+          if (
+            (box !== "complete" && box !== "recipient" && box !== "needs" && box !== "standin" && box !== "review" && box !== "title" && box !== "mail") ||
+            all.length - extras.length > 1 ||
+            (extras.length > 0 && !extras.some((extra) => extra.startsWith("launcher=")))
+          ) {
+            throw new Error(`--ext ${name}: box= takes complete, recipient, needs, standin, review, title or mail, and no other option but a page's (launcher=…)`);
           }
           (options.boxes ??= {})[name] = { url, role: box };
-          break;
+          if (extras.length === 0) break;
         }
         (options.extensions ??= {})[name] = url;
         // ",agents=Label": a tab on every agent's page (its @@project and its DM), the frame told which agent with
         // ?agent=ID (Can #14261). ",posts": the page POSTs to its own /api/… as its viewer; ",notices=CONVERSATION": the
-        // service posts NAME> notices into that conversation (Can #24338).
+        // service posts NAME> notices into that conversation (Can #24338). ",owner": only the Hub's owners see and open
+        // the page (Can #37896).
         for (const extra of extras) {
           if (extra === "posts") {
             (options.extensionPosts ??= []).push(name);
             continue;
           }
+          if (extra === "owner") {
+            (options.extensionOwners ??= []).push(name);
+            continue;
+          }
           const [key = "", label = ""] = extra.split(/=(.*)/s);
-          if (!label) throw new Error(`--ext ${name}: "${extra}" is not an option here (launcher=Label, icon=ICON, agents=Label, posts or notices=CONVERSATION)`);
+          if (!label) throw new Error(`--ext ${name}: "${extra}" is not an option here (launcher=Label, icon=ICON, agents=Label, posts, owner or notices=CONVERSATION)`);
           if (key === "launcher") (options.launchers ??= {})[name] = label;
           else if (key === "icon") {
             // An icon of the website's (a name) or an SVG the page serves (a path under its URL; Can #31868).
@@ -357,7 +373,7 @@ function parseServeArgs(args: string[]): BusServerOptions {
           }
           else if (key === "agents") (options.agentTabs ??= {})[name] = label;
           else if (key === "notices") (options.extensionNotices ??= {})[name] = label;
-          else throw new Error(`--ext ${name}: unknown option "${extra}" (launcher=, icon=, agents=, posts, notices= or box=)`);
+          else throw new Error(`--ext ${name}: unknown option "${extra}" (launcher=, icon=, agents=, posts, owner, notices= or box=)`);
         }
         if (options.railIcons?.[name] !== undefined && options.launchers?.[name] === undefined) {
           throw new Error(`--ext ${name}: icon= goes with launcher= (a rail button opens a global item)`);
@@ -878,6 +894,8 @@ function runRole(args: string[]): number {
     if (change) {
       const role = HUMAN_ROLES.find((r) => r === change.role);
       if (!role) throw new Error(`Unknown role "${change.role}": the roles are ${HUMAN_ROLES.join(", ")}`);
+      // The Hub's owner is a person who runs it (Can #37896): no agent opens their pages or reads mail from outside.
+      if (role === "owner" && change.on && kind !== "human") throw new Error("owner is for people: an agent cannot run the Hub");
       setRole(db, id, role, change.on);
     }
     if (forHuman !== undefined) setDelegate(db, id, forHuman ?? undefined);
