@@ -21,7 +21,8 @@ jobs:
   # The website in a real headless Chrome (tests/support/browser.ts): without one every browser test is skipped, so
   # CI never ran them. Three shards side by side keep the ~11 minutes of browser tests off the wait.
   browser:
-    runs-on: ubuntu-latest
+    # playwright-core 1.58 cannot install its dependencies on ubuntu-latest (26.04) yet
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
