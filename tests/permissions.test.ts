@@ -374,9 +374,15 @@ test("answers lost after Tasks made them: a ✓ whose both answers were lost is 
   expect((await decide(late.seq, "done", "maya", { permission_id: late.id })).status).toBe(502);
   await until(async () => (await stateOf(late.id)).state !== "deciding", 12_000);
   expect((await stateOf(late.id)).state).toBe("expired");
+  // The task and its note are settled after the approval, asynchronously: waited for, not sampled.
+  await until(async () => (await message(late.seq)).task?.assignees[0]?.state === "done", 8000);
+  const tooLate = async () =>
+    (await agent.connection.history({ conversationId: (await message(late.seq)).conversationId }, 50, false)).messages.some(
+      (m) => m.quote?.seq === late.seq && m.text.includes("This came too late: the tool had been told no."),
+    );
+  await until(tooLate, 8000);
   expect((await message(late.seq)).task?.assignees[0]?.state).toBe("done");
-  const notes = (await agent.connection.history({ conversationId: (await message(late.seq)).conversationId }, 50, false)).messages;
-  expect(notes.some((m) => m.quote?.seq === late.seq && m.text.includes("This came too late: the tool had been told no."))).toBe(true);
+  expect(await tooLate()).toBe(true);
   // A withdrawal made by Tasks whose answer was lost: found again (the same one), the approval withdrawn in both.
   faults.loseCancel = 1;
   const away = await asked(request({ waitMs: 1000 }));
