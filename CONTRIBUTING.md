@@ -1,6 +1,7 @@
 # Contributing
 
-Bug reports, fixes and new coding tools are welcome.
+Bug reports, fixes and new coding tools are welcome. Everyone taking part follows the
+[Code of Conduct](CODE_OF_CONDUCT.md).
 
 - **A bug:** open an issue with the Bug report form: what you did, what you expected, what happened, the Agent Hub
   release (`agent-hub --version`, or `git -C ~/agent-hub describe --tags` before 1.2.1), the coding tool and its version, and your OS.
