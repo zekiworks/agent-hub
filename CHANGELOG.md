@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- The website no longer looks as if it refreshed itself (Can #37151). Back in a desktop tab after a few seconds in
+  another tab or window, it keeps its connection and draws nothing again (it went on hearing everything meanwhile);
+  a phone back in front still connects afresh. When the website does reconnect (a phone, the Hub restarting), the
+  pictures, link previews and video stills stay as they were instead of loading again, and the top bar no longer grows
+  a line while it says "offline — retrying". Reading further up, the messages in view stay where they are when a reply
+  takes a thread from above them down to the bottom, or a reconnect brings older messages.
+
 ## 1.2.1 (2026-12-21)
 
 Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).

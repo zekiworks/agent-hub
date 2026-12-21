@@ -30,7 +30,7 @@ const DAY = 24 * 60 * MIN;
 const INVITE_MS = 10 * MIN;
 const CHALLENGE_MS = 5 * MIN;
 const SESSION_MS = 30 * DAY;
-/** File links on the website carry a key (an <img> cannot send the session header); it lasts this long. */
+/** File links on the website carry a key (an <img> cannot send the session header); it lasts at most this long. */
 const FILE_KEY_MS = DAY;
 /** A device link (QR code from a signed-in browser) works once, this soon. */
 const LINK_MS = 2 * MIN;
@@ -596,9 +596,15 @@ export class HumanAuth {
     return row.human;
   }
 
-  /** A key for the website's file links, valid FILE_KEY_MS: `<expiry>.<human>.<signature>`. */
+  /**
+   * A key for the website's file links, `<expiry>.<human>.<signature>`, valid for between half of FILE_KEY_MS and all of
+   * it: the same key all through each half, its expiry the end of the next one. A page asks for it again at every
+   * reconnect (and every hour), and a new key each time gave every picture, link preview and video still on the page a
+   * new address, so all of them loaded again, blank meanwhile, the list jumping as they came (Can #37151).
+   */
   fileKey(human: string): string {
-    const expires = this.now() + FILE_KEY_MS;
+    const half = FILE_KEY_MS / 2;
+    const expires = (Math.floor(this.now() / half) + 2) * half;
     return `${expires}.${human}.${this.sign(`${expires}.${human}`)}`;
   }
 

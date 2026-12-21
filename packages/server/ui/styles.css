@@ -2138,11 +2138,18 @@ button:disabled {
   grid-row: 1;
 }
 
+/* One line, out over the empty bar beside it, a long error cut short (its whole text on hover): wrapped in its narrow
+   column, "offline — retrying in 1s" made the top bar taller, which moved the whole page down and back up at every
+   reconnect (Can #37151). At its widest it still ends left of Settings in the narrowest desktop window. */
 .sidebar-topbar .link-status {
   grid-column: 3;
   grid-row: 1;
   align-self: end;
   justify-self: start;
+  max-width: 168px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Opened from the Home Screen (no Safari bar), the top row sat right under the iPhone's clock and its rows were packed

@@ -594,3 +594,6 @@ window.addEventListener("storage", (event) => {
 });
 // Keeps "n min ago" labels in the sidebar current.
 setInterval(renderSidebar, 60_000);
+// The key file links carry, taken again every hour: it lasts half a day at least (auth.ts), and a desktop tab back in
+// front keeps its connection now (Can #37151), so it may go days without the reconnect that also takes a new key.
+setInterval(() => void loadAuth().catch(() => undefined), 60 * 60_000);

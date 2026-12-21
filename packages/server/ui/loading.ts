@@ -244,14 +244,11 @@ export async function loadEarlier(): Promise<void> {
     const page = await fetchPage(id, cursor, AbortSignal.timeout(LOAD_TIMEOUT_MS));
     // A page from before a reconnect, or for a list loaded afresh since, is out of date (Codex #33934).
     if (state.reconnects !== at || state.caches.get(id) !== cache) return;
-    const previousHeight = dom.messageScroll.scrollHeight;
     cache.messages = mergeMessages(without(gone, page.messages), cache.messages);
     cache.hasEarlier = page.earlier;
     cache.before = page.cursor;
-    if (isCurrent(id)) {
-      renderMessages();
-      dom.messageScroll.scrollTop += dom.messageScroll.scrollHeight - previousHeight;
-    }
+    // The messages in view stay where they were, the earlier ones above them (renderMessages keeps the place).
+    if (isCurrent(id)) renderMessages();
   } catch (err) {
     showError(`Could not load earlier messages: ${errorText(err)}`);
   } finally {

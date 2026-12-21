@@ -3,7 +3,7 @@ import { mentionedIds, RETIRED_AFTER_DAYS, senderLabel, type Conversation, type 
 import { renderFile } from "./attachments";
 import { BRAND } from "./brand";
 import { setReplyTo, updateComposerState } from "./composer";
-import { dom, PHONE, restoreReadingPosition } from "./dom";
+import { dom, nearBottom, PHONE, restoreReadingPosition } from "./dom";
 import { dateTime, dayFormat, dayKey, errorText, fullFormat, nameList } from "./format";
 import { changeButtons, deleteQuestion, editBox } from "./edit";
 import { h } from "./html";
@@ -252,6 +252,10 @@ export function renderMessages(): void {
     replaceAddress(viewHash(view));
     state.thread = undefined;
   }
+  // Reading further up, the messages in view stay where they are (Can #37151): a thread above them going down to its
+  // new reply, or older messages a refresh after a reconnect brought, moved them by the height of what changed above.
+  // The browser keeps a view in place by a node it showed, and every node here is new. Taken before anything changes.
+  const place = nearBottom() ? undefined : readingPlace();
   renderCrumb(view.id, inThread ? shown[0] : undefined, threads, cache.messages);
   dom.loadEarlier.hidden = !cache.hasEarlier || !!inThread;
   // In a thread (not a sub-thread: one level), each message but its first can start a sub-thread (Ümit #23979), except
@@ -305,10 +309,38 @@ export function renderMessages(): void {
     if (now) keepActions(old, now);
   }
   dom.messageList.replaceChildren(...nodes);
+  if (place) keepPlace(place);
   // Read up to the thread's own newest message (its sub-threads are read when opened).
   if (inThread) markThreadRead(view.id, state.thread!, threads?.replies.get(state.thread!)?.at(-1)?.seq ?? state.thread!);
   renderSpeaking();
   updateJump();
+}
+
+/** The messages in view, from the top, each with where its top was on the screen. */
+function readingPlace(): Array<{ seq: string; top: number }> {
+  const view = dom.messageScroll.getBoundingClientRect();
+  const place: Array<{ seq: string; top: number }> = [];
+  for (const li of dom.messageList.querySelectorAll<HTMLElement>(":scope > .msg")) {
+    const box = li.getBoundingClientRect();
+    if (box.top >= view.bottom) break;
+    if (box.bottom > view.top && li.dataset.seq) place.push({ seq: li.dataset.seq, top: box.top });
+  }
+  return place;
+}
+
+/**
+ * Scrolls the list drawn again so that the first of `place` still among the same messages is where it was: one that
+ * went elsewhere (a thread gone down to its new reply) is passed over.
+ */
+function keepPlace(place: Array<{ seq: string; top: number }>): void {
+  const drawn = place.map(({ seq }) => dom.messageList.querySelector<HTMLElement>(`:scope > .msg[data-seq="${seq}"]`));
+  for (const [i, li] of drawn.entries()) {
+    if (!li) continue;
+    const next = drawn.slice(i + 1).find((n) => n);
+    if (next && !(li.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+    dom.messageScroll.scrollTop += li.getBoundingClientRect().top - place[i]!.top;
+    return;
+  }
 }
 
 /** Message `old`'s buttons as they were (⋯ column open, up under the mouse or a finger's tap) on `now`, it drawn again. */
