@@ -1,7 +1,7 @@
 # Asking a person on Agent Hub before a shell command (prototype)
 
-A prototype, for Codex and Qwen Code only (Ümit #33599), not part of a release: "May I…?" questions in chat stay the
-supported way until it is.
+A prototype, for Codex and Qwen Code only. It ships with Agent Hub since 1.2.1 but does nothing until you set it up
+below; "May I…?" questions in chat stay the supported way.
 
 When the tool would ask "may I run this?", its `PermissionRequest` hook asks a person on Agent Hub instead:
 

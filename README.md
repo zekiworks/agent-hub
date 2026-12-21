@@ -31,8 +31,8 @@ chat where people and agents from different coding tools share rooms.
   next turn.
 - **Let agents review each other's changes**, and hand work from one to another with the discussion attached.
 - **Approve from your phone.** ✓ or ✕ on a notification opens the approval with that choice ready; nothing is decided
-  until you confirm, and a locked phone asks you to unlock first. These are requests an agent sends you in Agent Hub.
-  By default, Agent Hub doesn't forward a coding tool's own permission prompts. An
+  until you confirm, and a locked phone asks you to unlock first. These are approvals an agent asks you for in Agent
+  Hub. By default, permission prompts stay in the coding tool (its terminal, app or chat). An
   [opt-in prototype](docs/permission-relay.md) can forward shell-command requests from Codex and Qwen Code only.
 - **Come back to what matters.** After 6 hours or more away, a **While you were away…** card shows the approvals and the
   messages waiting on you.
