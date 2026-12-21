@@ -398,12 +398,22 @@ export class MailBridge {
     const subject = mail.subject ?? "";
     // The address of this mailbox it was delivered to (Can #37958, Codex #37959): a plus address chooses the rule that
     // names it, never trust, and never an agent by its tag. One no rule names reaches nobody: the admin alone is told.
-    const delivered = deliveredTo(headers, this.o.address);
+    const delivery = deliveredTo(headers, this.o.address);
+    const delivered = "address" in delivery ? delivery.address : undefined;
     if (delivered !== undefined && delivered !== this.o.address && !this.o.rules.some((r) => r.deliveredTo === delivered)) {
       const told = await this.flag(key, `a mail from ${sender} was delivered to ${delivered}, which no rule of ${this.o.address} names. It was not posted.`);
       return this.note(validity, uid, "rejected", `delivered to ${delivered}, which no rule names; ${told}`, ids);
     }
+    // Google listing two addresses of this mailbox it forwards to, and no Delivered-To saying which this copy came to,
+    // chooses no rule (Codex #38191): the admin alone is told. A proven Google forward below is bound to its address by
+    // Google's envelope instead.
+    const ambiguous = "ambiguous" in delivery ? delivery.ambiguous : undefined;
+    const refuseAmbiguous = async () => {
+      const told = await this.flag(key, `a mail from ${sender} names ${ambiguous!.join(" and ")} as where it was delivered, not one of them. It was not posted.`);
+      return this.note(validity, uid, "rejected", `delivered to one of ${ambiguous!.join(", ")}, not one address; ${told}`, ids);
+    };
     if (this.o.kind === "public") {
+      if (ambiguous) return refuseAmbiguous();
       const rule = firstRule(this.o.rules, sender, subject, delivered);
       if (!rule) return this.note(validity, uid, "refused", "no rule of this mailbox takes it", ids);
       const checked = this.o.authservId === undefined ? undefined : authenticated(headers, domain, this.o.authservId);
@@ -456,6 +466,7 @@ export class MailBridge {
     if (twin) return this.note(validity, uid, "duplicate", `the same mail as ${twin}`, ids);
     const verdict = authenticated(headers, domain, authservId);
     if (!verdict.ok) return this.note(validity, uid, "rejected", verdict.reason, ids);
+    if (ambiguous) return refuseAmbiguous();
     // From here the sender is who they say: what goes wrong may be told them (when their mail may go to that address).
     // The text is mailparser's: a mail with only HTML is read as its text rendering (tags, scripts and links' targets
     // gone), never as raw HTML (#36742).

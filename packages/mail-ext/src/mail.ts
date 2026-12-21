@@ -301,18 +301,31 @@ export function ofMailbox(address: string, mailbox: string): boolean {
 }
 
 /**
- * The address of `mailbox` a mail was delivered to, lowercased (Can #37958, Codex #37959): the topmost Delivered-To
- * (the receiving provider writes its own on top), else Google's topmost X-Forwarded-To, when that is the mailbox or one
- * of its plus addresses; else undefined. To and Cc never count. It only chooses a rule, never trust: anyone may write
- * to a plus address.
+ * The addresses Google's X-Forwarded-To lists, lowercased: every address the forwarding account sends its mail on to
+ * ("hildeagenthub+message-bus@gmail.com, someone@example.com"), one forward each.
  */
-export function deliveredTo(headers: readonly HeaderLine[], mailbox: string): string | undefined {
-  for (const key of ["delivered-to", "x-forwarded-to"]) {
-    const top = headers.find((h) => h.key === key);
-    const address = top ? headerValue(top).toLowerCase().replace(/^<|>$/g, "") : undefined;
-    if (address && ofMailbox(address, mailbox)) return address;
-  }
-  return undefined;
+function forwardTargets(line: HeaderLine): string[] {
+  return headerValue(line)
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .map((a) => a.replace(/^<|>$/g, ""))
+    .filter((a) => a.includes("@"));
+}
+
+/**
+ * The address of `mailbox` a mail was delivered to, lowercased (Can #37958, Codex #37959): the topmost Delivered-To
+ * (the receiving provider writes its own on top, one address), else the one address of Google's topmost
+ * X-Forwarded-To that is the mailbox or one of its plus addresses; else none. Two such addresses in that list and no
+ * Delivered-To of the mailbox say no one address: `ambiguous` (Codex #38191), never whichever comes first. To and Cc
+ * never count. It only chooses a rule, never trust: anyone may write to a plus address.
+ */
+export function deliveredTo(headers: readonly HeaderLine[], mailbox: string): { address?: string } | { ambiguous: string[] } {
+  const delivered = headers.find((h) => h.key === "delivered-to");
+  const address = delivered ? headerValue(delivered).toLowerCase().replace(/^<|>$/g, "") : undefined;
+  if (address && ofMailbox(address, mailbox)) return { address };
+  const forwarded = headers.find((h) => h.key === "x-forwarded-to");
+  const ours = [...new Set(forwarded ? forwardTargets(forwarded).filter((a) => ofMailbox(a, mailbox)) : [])];
+  return ours.length > 1 ? { ambiguous: ours } : { address: ours[0] };
 }
 
 /** `tag=value` pairs of an ARC-Seal (RFC 8617), tags lowercased. */
@@ -341,8 +354,8 @@ export const GOOGLE_FORWARDING_CONFIRMATION = "forwarding-noreply@google.com";
  *   Workspace may seal as the forwarding domain, zekiworks.ai, or as google.com), with cv=pass (cv=none only as the
  *   first, i=1): the forwarder sealed the mail as it forwarded it;
  * - Google's forwarding headers, the topmost X-Forwarded-For (it names the forwarding address first) and
- *   X-Forwarded-To, name `forwarder` and `mailbox`. Never these alone: anyone can write them (lower ones came with the
- *   mail and are ignored, as Authentication-Results below the top);
+ *   X-Forwarded-To (one of the addresses it lists), name `forwarder` and `mailbox`. Never these alone: anyone can
+ *   write them (lower ones came with the mail and are ignored, as Authentication-Results below the top);
  * - that same trusted verdict binds the forwarding address and this mailbox (Codex #37936, #37956): spf=pass for
  *   Google's envelope sender of a forward from `forwarder` to `mailbox`, exactly, as Google writes it: `forwarder` with
  *   the tag "+caf_=" and `mailbox`, its "@" an "=" (info+caf_=hildeagenthub=gmail.com@zekiworks.ai);
@@ -375,7 +388,7 @@ export function googleForward(
   const forwardedTo = headers.find((h) => h.key === "x-forwarded-to");
   const by = forwardedFor ? headerValue(forwardedFor).toLowerCase().split(/[\s,]+/)[0] : undefined;
   if (by !== forwarder) return { ok: false, reason: `Google's X-Forwarded-For names ${by ?? "nobody"}, not ${forwarder}` };
-  if (!forwardedTo || headerValue(forwardedTo).toLowerCase() !== mailbox.toLowerCase()) return { ok: false, reason: `Google's X-Forwarded-To does not name ${mailbox}` };
+  if (!forwardedTo || !forwardTargets(forwardedTo).includes(mailbox.toLowerCase())) return { ok: false, reason: `Google's X-Forwarded-To does not name ${mailbox}` };
   const at = forwarder.lastIndexOf("@");
   const expected = `${forwarder.slice(0, at)}+caf_=${mailbox.toLowerCase().replace("@", "=")}${forwarder.slice(at)}`;
   const envelope = verdict.results.find((r) => r.method === "spf" && r.result === "pass")?.props["smtp.mailfrom"]?.toLowerCase() ?? "";

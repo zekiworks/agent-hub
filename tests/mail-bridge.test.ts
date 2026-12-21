@@ -1195,6 +1195,52 @@ test("A rule for mail delivered to a plus address takes Google's forwards to tha
   expect(on.codex.received).toEqual([]);
 });
 
+test("A forward from an address that Google sends on to several addresses counts for the mailbox among them, wherever it is in the list, and for no mailbox not in it", async () => {
+  const forward = rule("google-forward", "info@zekiworks.ai", "message-bus", { senderDomain: "github.com", deliveredTo: "hildeagenthub+message-bus@gmail.com" });
+  const on = await world({ rules: [forward] });
+  grantAdmin(on.bus, "can");
+  prove(on, forward);
+  // As Gmail wrote it on a real forward: info@ forwards to the Hub's plus address and to a person's own address.
+  const listed = (to: string) =>
+    plusForward("message-bus").map((h) =>
+      h
+        .replace("X-Forwarded-To: hildeagenthub+message-bus@gmail.com", `X-Forwarded-To: ${to}`)
+        .replace("X-Forwarded-For: info@zekiworks.ai hildeagenthub+message-bus@gmail.com", `X-Forwarded-For: info@zekiworks.ai ${to}`)
+    );
+  const first = on.mailbox.deliver(github({ top: listed("hildeagenthub+message-bus@gmail.com, can@example.com") }));
+  // Without Gmail's Delivered-To of the plus address on top: Google's envelope still binds it to its address.
+  const second = on.mailbox.deliver(github({ top: listed("can@example.com, hildeagenthub+message-bus@gmail.com").slice(1) }));
+  const absent = on.mailbox.deliver(github({ top: listed("can@example.com, hildeagenthub+message-bus@gmail.com.example") }));
+  await on.bridge.poll();
+  expect(noted(on, first)?.state).toBe("posted");
+  expect(noted(on, second)?.state).toBe("posted");
+  expect(noted(on, absent)?.reason).toBe(
+    "says it is a forward by Google from info@zekiworks.ai, not proven: Google's X-Forwarded-To does not name hildeagenthub+message-bus@gmail.com; the admin was told"
+  );
+});
+
+test("Without a Delivered-To of the mailbox, the one plus address Google's X-Forwarded-To lists chooses the rule; two of them choose none, in either order, and the admin alone is told (Codex #38191)", async () => {
+  const on = await world({
+    kind: "public",
+    rules: [rule("all", "", "codex", { deliveredTo: "hildeagenthub+codex@gmail.com" }), rule("all", "", "message-bus", { deliveredTo: "hildeagenthub+message-bus@gmail.com" })],
+  });
+  grantAdmin(on.bus, "can");
+  const verified = "Authentication-Results: mx.google.com; dkim=pass header.i=@github.com; dmarc=pass header.from=github.com";
+  const forwardedTo = (to: string, delivered?: string) => github({ top: [...(delivered ? [`Delivered-To: ${delivered}`] : []), verified, `X-Forwarded-To: ${to}`] });
+  const one = on.mailbox.deliver(forwardedTo("someone@example.com, hildeagenthub+codex@gmail.com"));
+  const both = on.mailbox.deliver(forwardedTo("hildeagenthub+codex@gmail.com, hildeagenthub+message-bus@gmail.com"));
+  const reversed = on.mailbox.deliver(forwardedTo("hildeagenthub+message-bus@gmail.com, hildeagenthub+codex@gmail.com"));
+  const told = on.mailbox.deliver(forwardedTo("hildeagenthub+codex@gmail.com, hildeagenthub+message-bus@gmail.com", "hildeagenthub+message-bus@gmail.com"));
+  await on.bridge.poll();
+  expect(noted(on, one)?.state).toBe("posted");
+  expect(noted(on, both)).toMatchObject({ state: "rejected", reason: "delivered to one of hildeagenthub+codex@gmail.com, hildeagenthub+message-bus@gmail.com, not one address; the admin was told" });
+  expect(noted(on, reversed)).toMatchObject({ state: "rejected", reason: "delivered to one of hildeagenthub+message-bus@gmail.com, hildeagenthub+codex@gmail.com, not one address; the admin was told" });
+  expect(noted(on, told)?.state).toBe("posted");
+  expect((await room(on, "mail-hildeagenthub-gmail-com-codex"))!.messages).toHaveLength(1);
+  expect((await room(on, "mail-hildeagenthub-gmail-com-message-bus"))!.messages).toHaveLength(1);
+  expect(await adminNotes(on)).toEqual([expect.stringContaining("not one of them. It was not posted."), expect.stringContaining("not one of them. It was not posted.")]);
+});
+
 test("Each route has a room of its own: info@'s forwards to two agents' plus addresses never share their mail, and a route whose rule names another agent takes the one before out (Codex #37965, #37966)", async () => {
   const toMessageBus = rule("google-forward", "info@zekiworks.ai", "message-bus", { senderDomain: "github.com", deliveredTo: "hildeagenthub+message-bus@gmail.com" });
   const toCodex = rule("google-forward", "info@zekiworks.ai", "codex", { senderDomain: "github.com", deliveredTo: "hildeagenthub+codex@gmail.com" });
