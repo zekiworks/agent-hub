@@ -2,7 +2,7 @@
 import { registerAgentPages } from "./agentpages";
 import { answersMe, showAnswer } from "./toast";
 import { FILE_SYSTEM_SOURCE, PUBLISHED_SYSTEM_SOURCE, type Conversation, type DeliveryWhere, type Message, type MessagesResponse, type StateResponse } from "@agent-bus/protocol";
-import { api } from "./api";
+import { api, isGone } from "./api";
 import { showError } from "./composer";
 import { dom, nearBottom, scrollToBottom } from "./dom";
 import { errorText } from "./format";
@@ -227,6 +227,8 @@ async function loadOnce(conversationId: string, refresh: boolean, tries: number)
   const heldFrom = refresh && held?.folded === folded ? held.messages[0]?.seq : undefined;
   // What the list held as this load began: an entry replaced or added since came live meanwhile and wins over the page.
   const before = new Set(held?.messages ?? []);
+  // The chains it held whole then (the cache's own set grows as threads open meanwhile).
+  const heldChains = new Set(held?.chains);
   try {
     let page = await fetchPage(conversationId, undefined, AbortSignal.timeout(LOAD_TIMEOUT_MS));
     let fetched = page.messages;
@@ -238,23 +240,41 @@ async function loadOnce(conversationId: string, refresh: boolean, tries: number)
     }
     // The open thread stays on screen through a refresh (Can #37484): its whole chain comes with the room's pages. The
     // room came back holding only the thread's first message, so the pane emptied to "Loading the thread…", loaded the
-    // thread again and showed it from its newest reply, the place read lost. One that cannot be fetched now (moved
-    // away meanwhile) is left to the render, which asks for it as for any thread opened (loadChain).
-    const thread = refresh && folded && isCurrent(conversationId) && mine() ? state.thread : undefined;
-    const chain = thread === undefined ? undefined : await fetchChain(conversationId, thread).catch(() => undefined);
-    if (chain) fetched = mergeMessages(fetched, chain.messages);
+    // thread again and showed it from its newest reply, the place read lost. A thread opened while this was asked is
+    // fetched too, unless its chain loaded meanwhile, which is kept (Codex #37543). One moved away or no longer allowed is
+    // left to the render, which asks for it as for any thread opened (loadChain); any other failure fails the refresh,
+    // which keeps the list on screen and tries again.
+    const open = () => (refresh && folded && mine() && isCurrent(conversationId) ? state.thread : undefined);
+    const since = () => {
+      const now = state.caches.get(conversationId);
+      return now?.folded === folded ? [...(now.chains ?? [])].filter((root) => !heldChains.has(root)) : [];
+    };
+    const chains = new Set<number>();
+    const asked = new Set<number>();
+    for (let seq = open(); seq !== undefined && !asked.has(seq) && !chains.has(seq) && !since().includes(seq); seq = open()) {
+      asked.add(seq);
+      try {
+        const chain = await fetchChain(conversationId, seq);
+        fetched = mergeMessages(fetched, chain.messages);
+        chains.add(chain.root);
+      } catch (err) {
+        if (!isGone(err)) throw err;
+      }
+    }
     if (!mine()) return;
     const cache = state.caches.get(conversationId);
     // Live frames that arrived while loading are kept over the page: those in `pending`, and, during a refresh, those
     // added to the list on screen (Codex #27603: a message delivered meanwhile vanished when the page came). A refresh
     // keeps nothing else of the list: the pages fetched are the room now. Other threads opened load afresh.
     const kept = !cache || cache.folded !== folded ? [] : refresh ? cache.messages.filter((m) => !before.has(m)) : cache.messages;
+    // Chains loaded meanwhile came with their messages, which are among those kept.
+    if (refresh) for (const root of since()) chains.add(root);
     state.caches.set(conversationId, {
       messages: mergeMessages(without(gone, fetched), [...without(gone, pending), ...kept]),
       hasEarlier: page.earlier,
       folded,
       ...(page.cursor === undefined ? {} : { before: page.cursor }),
-      ...(chain ? { chains: new Set([chain.root]) } : {}),
+      ...(chains.size > 0 ? { chains } : {}),
     });
     state.stale.delete(conversationId);
     sharedFilesLoaded(conversationId, fetched);

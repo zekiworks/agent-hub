@@ -4,7 +4,7 @@
 // which the page took for a stop), and the refresh after the reconnect forgot the open thread's replies: the pane
 // emptied to "Loading the thread…", loaded the thread again and showed it from its top, the place read lost.
 import { afterAll, beforeAll, expect } from "bun:test";
-import type { Page } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 import type { PostMessageResponse } from "@agent-bus/protocol";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
 import { post, startHub, type TestHub } from "../support/hub";
@@ -31,6 +31,7 @@ declare global {
 let hub: TestHub;
 let room = "";
 let thread = 0;
+let other = 0;
 
 const say = (body: Record<string, unknown>) => post<PostMessageResponse>(hub, "/api/messages", "uma", { wake: [], from: "uma", ...body });
 
@@ -41,6 +42,8 @@ beforeAll(async () => {
   // A long thread among others, and more than a page of the room after it.
   thread = (await say({ conversationId: room, text: "The long thread" })).message.seq;
   for (let r = 0; r < 45; r++) await say({ replyToSeq: thread, text: `Reply ${r}: ${"some words about the mix ".repeat(4)}` });
+  other = (await say({ conversationId: room, text: "The other long thread" })).message.seq;
+  for (let r = 0; r < 45; r++) await say({ replyToSeq: other, text: `Other ${r}: ${"some words about the master ".repeat(4)}` });
   for (let i = 0; i < 40; i++) {
     const topic = (await say({ conversationId: room, text: `Topic ${i}` })).message.seq;
     if (i % 5 === 0) await say({ replyToSeq: topic, text: `Answer on topic ${i}` });
@@ -52,8 +55,8 @@ afterAll(async () => {
 });
 
 /** The open thread read from half way up, and the page's visibility made switchable (headless Chrome never hides a tab). */
-async function readThread(page: Page): Promise<void> {
-  await page.locator("#message-scroll").getByText("Reply 44:").waitFor({ timeout: 10_000 });
+async function readThread(page: Page, last = "Reply 44:"): Promise<void> {
+  await page.locator("#message-scroll").getByText(last).waitFor({ timeout: 10_000 });
   await page.evaluate(async () => {
     const s = document.getElementById("message-scroll")!;
     // Half way up until it stays there: a view that just left the bottom while the thread was still being laid out
@@ -65,6 +68,7 @@ async function readThread(page: Page): Promise<void> {
       await new Promise((r) => setTimeout(r, 200));
       held = Math.abs(s.scrollTop - middle) < 1 ? held + 1 : 0;
     }
+    if (window.__returnSamePage) return;
     window.__returnHidden = false;
     window.__returnSamePage = true;
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (window.__returnHidden ? "hidden" : "visible") });
@@ -105,6 +109,25 @@ async function watch(page: Page): Promise<() => Promise<Seen>> {
   return () => page.evaluate(() => window.__returnSeen!());
 }
 
+/** 6 s in the background, script halted, while `written` is replied to the thread; then back in front. */
+async function away(page: Page, context: BrowserContext, written: string): Promise<void> {
+  await setHidden(page, true);
+  // A browser holds back a background page's timers (budget throttling, a frozen tab, a phone's page in the
+  // background): its script halts. Chrome freezes no tab shown in front (Page.setWebLifecycleState does nothing
+  // here); a debugger stop halts it.
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Debugger.enable");
+  await cdp.send("Debugger.pause");
+  await say({ replyToSeq: thread, text: written });
+  // A real absence: the page judges how long it was away by its own clock.
+  await Bun.sleep(6_000);
+  await cdp.send("Debugger.resume");
+  await cdp.send("Debugger.disable");
+  await setHidden(page, false);
+}
+
+const chainUrl = (seq: number) => new RegExp(`/api/conversations/[^/]+/threads/${seq}/messages`);
+
 const live = (page: Page) => page.waitForFunction(() => document.getElementById("link-status")?.dataset.state === "live", null, { timeout: 10_000 });
 
 for (const phone of [false, true]) {
@@ -118,20 +141,8 @@ for (const phone of [false, true]) {
       let connected = 0;
       page.on("websocket", () => connected++);
       const seen = await watch(page);
-      await setHidden(page, true);
-      // A browser holds back a background page's timers (budget throttling, a frozen tab, a phone's page in the
-      // background): its script halts. Chrome freezes no tab shown in front (Page.setWebLifecycleState does nothing
-      // here); a debugger stop halts it.
-      const cdp = await context.newCDPSession(page);
-      await cdp.send("Debugger.enable");
-      await cdp.send("Debugger.pause");
       const written = `Written while ${phone ? "the phone" : "the tab"} was away`;
-      await say({ replyToSeq: thread, text: written });
-      // A real absence: the page judges how long it was away by its own clock.
-      await Bun.sleep(6_000);
-      await cdp.send("Debugger.resume");
-      await cdp.send("Debugger.disable");
-      await setHidden(page, false);
+      await away(page, context, written);
       await page.locator("#message-scroll").getByText(written).waitFor({ state: "attached", timeout: 10_000 });
       await live(page);
       await Bun.sleep(2_000);
@@ -150,3 +161,69 @@ for (const phone of [false, true]) {
     }
   }, 60_000);
 }
+
+// Codex #37543: a refresh that cannot fetch the open thread for a moment fails as a whole and tries again, the list kept
+// on screen meanwhile; before, the thread fell back to loading afresh, the pane emptied and the place read was lost.
+browserTest("a phone whose first fetch of the open thread fails after the return keeps it on screen where it was read, and the next try brings the reply", async () => {
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${room}/t/${thread}`, phone: true });
+  try {
+    await readThread(page);
+    const seen = await watch(page);
+    let failed = 0;
+    await page.route(chainUrl(thread), (route) => (failed++ === 0 ? route.fulfill({ status: 503, body: "{}" }) : route.continue()));
+    const written = "Written while the phone was away, fetched on the second try";
+    await away(page, context, written);
+    await page.locator("#message-scroll").getByText(written).waitFor({ state: "attached", timeout: 15_000 });
+    // The next try, 5 s on.
+    for (let t = 0; failed < 2 && t < 150; t++) await Bun.sleep(100);
+    await Bun.sleep(1_500);
+    const now = await seen();
+    expect(failed).toBe(2);
+    expect(now.empty).toEqual([]);
+    expect(now.blank).toBe(0);
+    expect(now.moved).toBeLessThan(1);
+    expect(await page.evaluate(() => window.__returnSamePage)).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+// Codex #37543: another thread opened while the refresh fetched the first one stays as it was read; before, the refresh
+// dropped the chain it had loaded, so it emptied and loaded again.
+browserTest("a thread opened while the refresh after a phone's return is still fetching the previous one stays where it is read and is fetched once", async () => {
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${room}/t/${thread}`, phone: true });
+  try {
+    await readThread(page);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let reached!: () => void;
+    const asked = new Promise<void>((r) => (reached = r));
+    let otherFetched = 0;
+    page.on("request", (r) => void (chainUrl(other).test(r.url()) && otherFetched++));
+    await page.route(chainUrl(thread), async (route) => {
+      reached();
+      await held;
+      await route.continue();
+    });
+    await away(page, context, "Written while the phone was away, before the other thread opened");
+    await asked;
+    await page.evaluate((hash) => (location.hash = hash), `#/c/${room}/t/${other}`);
+    await readThread(page, "Other 44:");
+    const seen = await watch(page);
+    const done = page.waitForResponse(chainUrl(thread));
+    release();
+    await done;
+    await live(page);
+    await Bun.sleep(2_000);
+    const now = await seen();
+    expect(otherFetched).toBe(1);
+    expect(now.empty).toEqual([]);
+    expect(now.blank).toBe(0);
+    expect(now.moved).toBeLessThan(1);
+    expect(page.url()).toContain(`/t/${other}`);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
