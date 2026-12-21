@@ -65,8 +65,8 @@ function render(): void {
             "dialog-hint",
             "LFM3-Audio-2B is the default for English: about four times faster than Whisper on a CPU, with nearly the same " +
               "accuracy. Whisper detects the language first; English goes to the model chosen here when this Hub runs " +
-              "LFM3-Audio, and every other language stays with Whisper. Both run on this Hub's computer; the measurements " +
-              "are in the project's docs (docs/models.md)."
+              "LFM3-Audio, and every other language stays with Whisper. Without LFM3-Audio, or if it fails, Whisper writes " +
+              "English too. The measurements are in the project's docs (docs/models.md)."
           ),
           note,
         ]

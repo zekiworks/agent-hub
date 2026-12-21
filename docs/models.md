@@ -24,7 +24,7 @@ LFM3-Audio gets 55% of words wrong and Granite Speech has no Turkish, so Turkish
 
 ## Small models
 
-The reference Hub uses **LFM3-1.7B** for typing suggestions, **d1-2B** for the optional suggestion of which agent to
+The defaults are **LFM3-1.7B** for typing suggestions, **d1-2B** for the optional suggestion of which agent to
 ask, **d1-2B with d1-Omni-2B** for the Inbox's "Waiting for your answer" picks (GLiDE-2B is a choice beside them), and
 **LFM3-Audio-2B** to read messages aloud.
 

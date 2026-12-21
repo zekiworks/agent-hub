@@ -37,7 +37,7 @@ browserTest("on a Hub without speech-to-text, Settings says voice messages go ou
   const text = await settingsText(plain);
   expect(text).toContain("This Hub has no speech-to-text, so voice messages go out as the recording only, without their text");
   expect(text).not.toContain("Voice messages in English are written by");
-  expect(text).not.toContain("Both run on this Hub's computer");
+  expect(text).not.toContain("Voice messages in English are written by");
   expect(text).not.toContain("My voice messages are in");
 }, 60_000);
 
@@ -45,6 +45,6 @@ browserTest("on a Hub with speech-to-text, Settings offers the voice language an
   const text = await settingsText(withStt);
   expect(text).toContain("My voice messages are in");
   expect(text).toContain("Voice messages in English are written by");
-  expect(text).toContain("Both run on this Hub's computer");
+  expect(text).toContain("Without LFM3-Audio, or if it fails, Whisper writes English too.");
   expect(text).not.toContain("This Hub has no speech-to-text");
 }, 60_000);
