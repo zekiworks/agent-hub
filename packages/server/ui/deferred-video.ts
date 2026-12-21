@@ -1,3 +1,4 @@
+import { withCurrentKey } from "./api";
 import { h } from "./html";
 import { setIcon } from "./icons";
 
@@ -36,7 +37,7 @@ export function deferredVideo(name: string, url: string, playerClass: string): [
     const focused = document.activeElement === play;
     play.remove();
     video.hidden = false;
-    video.src = url;
+    video.src = withCurrentKey(url);
     if (focused) video.focus({ preventScroll: true });
   });
   play.addEventListener("click", (event) => {

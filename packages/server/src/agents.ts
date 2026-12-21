@@ -265,6 +265,7 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
       hub.addViewer(ws);
       return;
     }
+    if (frame.type === "ping") return sendFrame(ws, { type: "pong" });
     if (frame.type === "visible") {
       // The person's time in front, for the morning summary (Ümit #33323, i9): a page coming to the front while none of
       // theirs was there may end a time away; one in front (every 30 s), or leaving it, moves their last time there.

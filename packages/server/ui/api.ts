@@ -23,7 +23,24 @@ export const WORKSPACE_LAYOUT_KEY = "agent-bus.workspaceLayout";
 let fileKey = "";
 
 export function setFileKey(key: string): void {
+  if (key === fileKey) return;
+  const had = fileKey !== "";
   fileKey = key;
+  if (!had || typeof document === "undefined") return;
+  // Pictures not shown yet (lazy, further up or down) would ask with the key they were drawn with, by then perhaps run
+  // out (Codex #37194): they take this one. Those already shown keep theirs, so nothing on screen loads again.
+  for (const img of document.querySelectorAll<HTMLImageElement>('img[loading="lazy"]')) {
+    const src = img.getAttribute("src") ?? "";
+    if (img.naturalWidth === 0 && /[?&]k=/.test(src)) img.src = withCurrentKey(src);
+  }
+}
+
+/**
+ * `url` (made by the functions below) with the key as it is now: an address drawn hours ago carries the key of then,
+ * which lasts half a day at least (auth.ts). A player or link loaded only when used takes this (Codex #37194).
+ */
+export function withCurrentKey(url: string): string {
+  return fileKey ? url.replace(/([?&]k=)[^&#]*/, `$1${encodeURIComponent(fileKey)}`) : url;
 }
 
 export function fileUrl(fileId: string): string {

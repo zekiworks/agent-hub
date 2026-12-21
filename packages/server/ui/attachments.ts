@@ -1,6 +1,6 @@
 // Attachments of a message: download links, image previews with a viewer, markdown and text files in the right pane.
 import { formatBytes, type FileRef, type Message } from "@agent-bus/protocol";
-import { fileUrl } from "./api";
+import { fileUrl, withCurrentKey } from "./api";
 import { FILE_PART, setReplyTo } from "./composer";
 import { deferredVideo } from "./deferred-video";
 import { dom, homeScreenApp, PHONE, STACKED } from "./dom";
@@ -11,6 +11,20 @@ import { sendFileButton } from "./forward";
 import { setIcon, type IconName } from "./icons";
 import { copyImage, copyImageButton, canCopyImages, showCopied } from "./image-copy";
 import { startVoiceReply } from "./voice";
+
+// A file link takes the key as it is now when it is used (Codex #37194): one drawn hours ago may carry a key run out.
+// Before the click, so a new tab, a download or "Copy link" from the menu gets it too.
+for (const type of ["pointerdown", "keydown"] as const) {
+  document.addEventListener(
+    type,
+    (event) => {
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href*="k="]') : null;
+      const href = link?.getAttribute("href");
+      if (link && href?.startsWith("/api/")) link.setAttribute("href", withCurrentKey(href));
+    },
+    true
+  );
+}
 
 /** A small icon button on a file's row. */
 function fileButton(icon: IconName, title: string, label: string, act: () => void): HTMLButtonElement {
@@ -169,7 +183,7 @@ const nearView = new IntersectionObserver(
       const media = entry.target as HTMLMediaElement;
       nearView.unobserve(media);
       const url = mediaUrls.get(media);
-      if (url) media.src = url;
+      if (url) media.src = withCurrentKey(url);
     }
   },
   // The message list scrolls inside its own box, which clips: the margin only reaches beyond it with it as the root.
@@ -199,7 +213,8 @@ function showLightboxImage(index: number): void {
   const image = lightboxImages[index];
   if (!image) return;
   lightboxIndex = index;
-  const { file, url } = image;
+  const { file } = image;
+  const url = withCurrentKey(image.url);
   const several = lightboxImages.length > 1;
   dom.lightboxImg.src = url;
   dom.lightboxImg.alt = file.name;

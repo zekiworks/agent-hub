@@ -1044,6 +1044,8 @@ export type ViewerServerFrame =
   | { type: "scheduled"; conversationId: string }
   /** Agent tokens changed: a new request to join, or one allowed, denied or revoked (GET /api/agent-tokens). */
   | { type: "agent-tokens" }
+  /** The answer to the page's "ping": its socket still carries frames both ways (Can #37151). */
+  | { type: "pong" }
   | { type: "error"; error: string };
 
 /**
@@ -1065,7 +1067,12 @@ export type ViewerClientFrame =
    * The page, in front, shows message `seq` on screen (Codex #33345, #33381, #33383: only the page knows; another
    * room, another thread or sub-thread, a window over it, a chain still in the room). Its person gets no push of it.
    */
-  | { type: "seen"; seq: number };
+  | { type: "seen"; seq: number }
+  /**
+   * A desktop tab back in front keeps its socket (Can #37151) but asks whether it still works: no "pong" soon, it
+   * connects afresh (a connection dead without a "close", a network gone while it was in the background).
+   */
+  | { type: "ping" };
 
 /** A machine account's agent token as people see it: the hub stores its hash; `id` is the hash's first 12 characters. */
 export interface AgentTokenInfo {

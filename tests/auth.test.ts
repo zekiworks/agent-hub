@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { deliveryHeaderSeqs, type Message } from "@agent-bus/protocol";
 import { addPerson, createBusServer, createInvite, type BusServerHandle } from "@agent-bus/server";
+import { HumanAuth } from "../packages/server/src/auth";
 import { formatDelivery, formatReadMessage } from "../packages/client/src/tool";
 
 // ---- A minimal CBOR encoder (what authenticators emit) ----
@@ -413,4 +414,21 @@ test("Sign Up refuses a name someone has: a person with or without a passkey, an
   check.close();
   const login = await call("/api/auth/login/options", {});
   expect((await call("/api/auth/login/verify", { credential: second.get(login.body as never) })).status).toBe(403);
+});
+
+test("a file key is the same all through each half-day and opens files until the end of the next (Can #37151: a new key at every reconnect loaded every picture again)", () => {
+  let now = Date.UTC(2026, 11, 21, 9, 0);
+  const auth = new HumanAuth(new Database(":memory:"), { rpId: "localhost", origins: () => [], humans: ["carol"], now: () => now });
+  auth.signIn("carol", "test");
+  const morning = auth.fileKey("carol");
+  now = Date.UTC(2026, 11, 21, 11, 59, 59);
+  expect(auth.fileKey("carol")).toBe(morning);
+  now = Date.UTC(2026, 11, 21, 12, 0);
+  const afternoon = auth.fileKey("carol");
+  expect(afternoon).not.toBe(morning);
+  now = Date.UTC(2026, 11, 21, 23, 59, 59);
+  expect(auth.humanOfFileKey(morning)).toBe("carol");
+  now = Date.UTC(2026, 11, 22, 0, 0, 1);
+  expect(auth.humanOfFileKey(morning)).toBeUndefined();
+  expect(auth.humanOfFileKey(afternoon)).toBe("carol");
 });

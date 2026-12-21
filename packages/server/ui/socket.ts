@@ -63,6 +63,9 @@ function connect(): void {
       return;
     }
     if (!isJsonObject(frame)) return;
+    // Any frame shows the socket works: a "ping" waiting on it is answered.
+    if (ws === socket) clearTimeout(pingTimer ?? undefined);
+    if (frame.type === "pong") return;
     handlers?.onFrame(frame as ViewerServerFrame);
   });
   ws.addEventListener("close", () => {
@@ -109,7 +112,33 @@ function resume(): void {
   const away = hiddenAt === undefined ? 0 : Date.now() - hiddenAt;
   const stopped = Math.max(longestStop, Date.now() - ranAt) >= RESUME_RECONNECT_MS;
   hiddenAt = undefined;
-  if (socket && socket.readyState === WebSocket.OPEN && (away < RESUME_RECONNECT_MS || (!TOUCH_DEVICE.matches && !stopped))) return;
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    if (away < RESUME_RECONNECT_MS) return;
+    if (!TOUCH_DEVICE.matches && !stopped) return checkAlive(socket);
+  }
+  reconnectNow();
+}
+
+/** A kept socket answers a "ping" this soon, or the page connects afresh. */
+const PING_TIMEOUT_MS = 3000;
+let pingTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * A desktop tab's kept socket may have died without a "close" (a network gone while it was in the background, Codex and
+ * antigravity on #37151): it asks, and with no frame back soon it connects afresh.
+ */
+function checkAlive(ws: WebSocket): void {
+  clearTimeout(pingTimer ?? undefined);
+  ws.send(JSON.stringify({ type: "ping" } satisfies ViewerClientFrame));
+  pingTimer = setTimeout(() => {
+    pingTimer = null;
+    if (socket === ws) reconnectNow();
+  }, PING_TIMEOUT_MS);
+}
+
+function reconnectNow(): void {
+  clearTimeout(pingTimer ?? undefined);
+  pingTimer = null;
   clearTimeout(reconnectTimer ?? undefined);
   reconnectTimer = null;
   const old = socket;

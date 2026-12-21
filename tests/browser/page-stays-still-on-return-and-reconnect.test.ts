@@ -161,7 +161,18 @@ async function watch(page: Page): Promise<() => Promise<Seen & { fetched: string
 
 const live = (page: Page) => page.waitForFunction(() => document.getElementById("link-status")?.dataset.state === "live", null, { timeout: 10_000 });
 
+/**
+ * The file key changes at 00:00 and 12:00 UTC (auth.ts), and with it every picture's address on a page that loads
+ * again: a test that counts pictures loaded again waits out a change that would fall inside it.
+ */
+async function clearOfKeyChange(): Promise<void> {
+  const half = 12 * 3600_000;
+  const left = half - (Date.now() % half);
+  if (left < 60_000) await Bun.sleep(left + 1000);
+}
+
 browserTest("a desktop tab back in front after 6 s away keeps its connection: it hears what came meanwhile, and nothing is drawn or loaded again or moves", async () => {
+  await clearOfKeyChange();
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${room}` });
   try {
     await readRoom(page);
@@ -184,8 +195,38 @@ browserTest("a desktop tab back in front after 6 s away keeps its connection: it
     await context.close();
   }
 }, 60_000);
+browserTest("a desktop tab whose kept connection died without a close while it was away connects afresh within seconds of coming back, and shows what came meanwhile", async () => {
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${room}` });
+  try {
+    // The page's connection through a relay the test can silence both ways, as a network gone in the background does:
+    // the connection then open stays silent; one opened after works.
+    const silenced: Array<() => void> = [];
+    await context.routeWebSocket(/\/ws\/viewer/, (ws) => {
+      const server = ws.connectToServer();
+      let dead = false;
+      silenced.push(() => (dead = true));
+      ws.onMessage((m) => !dead && server.send(m));
+      server.onMessage((m) => !dead && ws.send(m));
+    });
+    await page.reload();
+    await readRoom(page);
+    let connected = 0;
+    page.on("websocket", () => connected++);
+    await setHidden(page, true);
+    for (const silence of silenced) silence();
+    await say({ conversationId: room, text: "Written while the connection was gone" });
+    await Bun.sleep(6_000);
+    await setHidden(page, false);
+    await page.locator("#message-scroll").getByText("Written while the connection was gone").waitFor({ state: "attached", timeout: 8_000 });
+    expect(connected).toBe(1);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
 
 browserTest("a phone back in front after 6 s away connects afresh and shows what came meanwhile (Ümit #14473), keeping every picture: none loads again or shows blank, and the place read stays", async () => {
+  await clearOfKeyChange();
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${room}`, phone: true });
   try {
     await readRoom(page);
@@ -210,6 +251,7 @@ browserTest("a phone back in front after 6 s away connects afresh and shows what
 }, 60_000);
 
 browserTest("a connection that drops and comes back (a Hub restarting) moves nothing: the top bar keeps its height while it says offline, no picture loads again, the place read stays", async () => {
+  await clearOfKeyChange();
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${room}` });
   try {
     // The page's connection through a relay the test can drop, as a Hub restart does.

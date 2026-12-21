@@ -533,7 +533,7 @@ async function boot(): Promise<void> {
   // (Codex #34757: after a sign-out, the next person signed in here saw the last one's searches and filters).
   restoreState(signedIn);
   void loadAgentRequests();
-  // File keys last a day; pages stay open longer.
+  // File keys last half a day at least (auth.ts); pages stay open longer.
   setInterval(() => void loadAuth().catch(() => undefined), 3600_000);
   if (state.me) loadReadMarkers();
   connectViewer({
@@ -594,6 +594,3 @@ window.addEventListener("storage", (event) => {
 });
 // Keeps "n min ago" labels in the sidebar current.
 setInterval(renderSidebar, 60_000);
-// The key file links carry, taken again every hour: it lasts half a day at least (auth.ts), and a desktop tab back in
-// front keeps its connection now (Can #37151), so it may go days without the reconnect that also takes a new key.
-setInterval(() => void loadAuth().catch(() => undefined), 60 * 60_000);
