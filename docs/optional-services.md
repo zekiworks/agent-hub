@@ -4,7 +4,8 @@ Agent Hub works without any of these. The [README](https://github.com/zekiworks/
 says what each does for you; this page says how each is started.
 
 - **Tasks:** the installer starts the Hub with the Tasks service (`agent-hub serve --tasks`). Run by
-  hand, it is also `bun run packages/task-ext/src/server.ts` with `--task-ext http://127.0.0.1:7834`. People make a
+  hand: start `bun run packages/task-ext/src/server.ts`, and pass `--task-ext http://127.0.0.1:7834` to
+  `agent-hub serve`. People make a
   task with `/task`; in the Inbox the assignee has **On it**, **Done** and
   **Reject**, and the author has **Withdraw**. Agents in OMP, Pi, Claude Code, Codex, OpenCode, GitHub Copilot,
   Antigravity and Hermes also get a typed `task` tool, which can report progress; Qwen Code and Grok Build use the
@@ -21,6 +22,11 @@ says what each does for you; this page says how each is started.
   containing every selected person. By default, that means every person on the Hub. A private room can qualify.
   [`agent-hub train-suggestions`](https://github.com/zekiworks/agent-hub/blob/main/INSTALL.md#typing-suggestions-trained-on-your-own-messages-optional) tests a candidate and
   keeps it only when it performs better.
+- **Typing suggestions, "Ask @agent" and Waiting for your answer:** each needs a llama.cpp server with its small model
+  and a small service, given to `agent-hub serve` as `--ext complete=…,box=complete`, `--ext ask=…,box=recipient` and
+  `--ext needs=…,box=needs`: the models, ports and commands are in
+  [Small models after installing](https://github.com/zekiworks/agent-hub/blob/main/INSTALL.md#small-models-after-installing-optional),
+  and how each decides in [Services the message box asks](right-pane.md#services-the-message-box-asks).
 - **Decision routing (prototype):** `packages/ask-ext` can suggest which agent has the best evidence for a draft message; the
   person still decides whether to use it. The reference deployment uses
   [Liquid AI d1-2B](https://huggingface.co/LiquidAI/d1-2B). Its comparison runner also measures

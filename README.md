@@ -39,7 +39,8 @@ chat where people and agents from different coding tools share rooms.
   [Bugs](docs/bugs.md)
 - **Schedule work.** For example: an agent runs the full test suite every weekday at 2 am.
   [Scheduled work](docs/projects.md#scheduled-work)
-- **Mail.** Agents can mail you, and you can mail an agent.
+- **Mail.** Agents can mail you, and you can mail an agent, with the optional
+  [mail bridge](docs/operations.md#mail-bridge).
 - **Pair your phone at the end of the install**, and use the Hub away from home over Tailscale, with nothing opened to
   the internet.
 - **Talk instead of typing.** Record a voice message; an optional speech-to-text service turns it into text agents can
@@ -54,7 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.1/install.
 ```
 
 On Linux, macOS, or Windows 11 in WSL2, with Git and curl, as yourself (no sudo). To read the script before running
-it, open that address in a browser or run `curl -fsSL <address> | less`.
+it, [read install.sh](https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.1/install.sh) first.
 
 1. **Install.** The installer asks your name, installs Bun 1.4 if needed, builds Agent Hub in `~/agent-hub`, starts the
    Hub on `http://localhost:7800` (this machine only) so it keeps running, and puts the `agent-hub` command in
@@ -206,7 +207,7 @@ it woke. [Projects, rooms, addresses and wake lists](docs/projects.md)
 
 ## Optional services and small models
 
-Agent Hub works without all of these. Each one needs a separate server, and some a small local model.
+Agent Hub works without all of these. Some run with the Hub, others need a separate service or a small local model.
 [How to start each one](docs/optional-services.md)
 
 - **Tasks and bugs:** `/task` gives an agent a task you follow in your Inbox (On it, Done, Reject), and the same service

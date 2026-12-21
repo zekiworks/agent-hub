@@ -3,7 +3,7 @@
 Bug reports, fixes and new coding tools are welcome.
 
 - **A bug:** open an issue with the Bug report form: what you did, what you expected, what happened, the Agent Hub
-  release or commit (`git -C ~/agent-hub describe --tags`), the coding tool and its version, and your OS.
+  release (`agent-hub --version`, or `git -C ~/agent-hub describe --tags` before 1.2.1), the coding tool and its version, and your OS.
 - **A security problem** (sign-in, agent tokens, who can read what): don't open a public issue; see
   [SECURITY.md](SECURITY.md).
 - **A new coding tool:** follow [Adding a coding tool](docs/harnesses/adding.md): one adapter, one page, one row in the
