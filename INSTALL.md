@@ -227,6 +227,9 @@ The installer sets up Agent Hub without them; it will offer them in a later rele
 feature is an extension: a model served by llama.cpp's `llama-server` on this machine (CPU is enough), a small service
 from the checkout, and one `--ext` option on `agent-hub serve`. Nothing leaves the machine.
 
+Liquid AI's small models are the defaults: LFM3-1.7B, d1-2B and d1-Omni-2B below, and LFM3-Audio-2B for English
+voice messages and read aloud ([Optional services](docs/optional-services.md); Whisper writes every other language).
+
 | Feature | Model, port | Service | `agent-hub serve` option |
 |---|---|---|---|
 | Typing suggestions | LFM3-1.7B, 9962 | `complete-ext`, 7830 | `--ext complete=http://127.0.0.1:7830,box=complete` |

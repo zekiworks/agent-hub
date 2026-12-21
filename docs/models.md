@@ -5,18 +5,18 @@ optional services use and the alternatives that were measured.
 
 ## Speech to text
 
-`packages/stt` uses faster-whisper large-v3-turbo. Each person can let
-[Liquid AI LFM3-Audio-2B](https://huggingface.co/LiquidAI/LFM3-Audio-2B) write their English instead (Settings). That
-choice works only when the operator runs an LFM3-Audio server (llama-server) and sets `STT_LIQUID_URL` for
-`packages/stt`; without it, English stays with Whisper. Other languages always use Whisper, which also picks the
-language.
+English goes to [Liquid AI LFM3-Audio-2B](https://huggingface.co/LiquidAI/LFM3-Audio-2B) by default: about four times
+faster than Whisper on a CPU (0.4 s against 1.5 s per recording) with nearly the same accuracy (5.3% against 4.9%
+wrong words, table below). It needs an LFM3-Audio server (llama-server) and `STT_LIQUID_URL` set for `packages/stt`.
+faster-whisper large-v3-turbo is the fallback: it picks the language, writes every other language, and writes English
+where no LFM3-Audio server is set, when it fails, and for anyone who chose Whisper in Settings.
 
 Measured on the same 100 English [FLEURS](https://huggingface.co/datasets/google/fleurs) recordings on CPU:
 
 | Model | Wrong words | Wrong words, numbers as digits or words both counted right | Time per recording |
 |---|---|---|---|
-| Whisper large-v3-turbo (default) | 4.9% | 4.7% | 1.5 s |
-| LFM3-Audio-2B (supported for English; needs `STT_LIQUID_URL`) | 5.3% | 5.0% | 0.4 s |
+| Whisper large-v3-turbo (fallback; every other language) | 4.9% | 4.7% | 1.5 s |
+| LFM3-Audio-2B (default for English; needs `STT_LIQUID_URL`) | 5.3% | 5.0% | 0.4 s |
 | [IBM Granite Speech 5.0 2B](https://huggingface.co/ibm-granite/granite-speech-5.0-2b) (audio.cpp Q8_0; not supported) | 5.6% | 4.1% | 0.9 s |
 
 Granite writes numbers out ("seventy" for 70), which explains the difference between the two columns. In Turkish,

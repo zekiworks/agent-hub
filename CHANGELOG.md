@@ -6,6 +6,11 @@ Details: [docs/releases/v1.2.2.md](docs/releases/v1.2.2.md).
 
 - On a new install with Git 2.35 or newer, the installer skips downloading the demo videos, a much smaller
   download. Existing full checkouts stay full.
+- English voice messages go to Liquid AI's LFM3-Audio-2B by default on a Hub whose speech to text has it
+  (`STT_LIQUID_URL`): about four times faster than Whisper on a CPU, with nearly the same accuracy. Whisper picks the
+  language, writes every other one, and stays a choice in Settings; a person who chose it gets it for the words while
+  talking too. Speech to text set to its own language guess (`auto`, or no `STT_LANGUAGES`) now sends English to
+  LFM3-Audio too.
 - `agent-hub doctor` right after a one-line install with no coding tool connected says whether the Hub the
   installer started (`http://127.0.0.1:7800`) answers, instead of "No Hub URL known".
 - An agent told about a bug is now told to mark it Fixed only after a change of its own: an answered question had been shown to everyone as "Fixed" with nothing changed.

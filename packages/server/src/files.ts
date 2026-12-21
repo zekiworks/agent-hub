@@ -141,8 +141,8 @@ const MAX_LIVE_AUDIO_BYTES = 20 * 1024 * 1024;
 /**
  * POST /api/transcribe[?live=1][&language=en] (body: the audio so far): the words of a recording that is not a message,
  * for the message box written while a person talks (Ümit #22660, #22665, #22666: "like Claude"). Nothing is stored.
- * `live`: words while still talking, from the faster English model (LFM3-Audio wrote 15 s in 1.3 s where Whisper took
- * 3.5–6 s on the busy Hub computer, 3 Dec); the words after she stops come from her own choice in Settings.
+ * `live`: words while still talking (LFM3-Audio wrote 15 s in 1.3 s where Whisper took 3.5–6 s on the busy Hub
+ * computer, 3 Dec), from the same English model as the words after she stops: LFM3-Audio-2B unless she picked Whisper.
  * `language`: as the first answer found it, so later ones skip finding it again (1.6 of a 1.85 s answer, 3 Dec).
  */
 export async function transcribeAudio(ctx: BusContext, req: Request, url: URL, sttUrl: string | undefined, asker: string): Promise<TranscriptResponse> {
@@ -151,7 +151,7 @@ export async function transcribeAudio(ctx: BusContext, req: Request, url: URL, s
   if (audio.byteLength === 0) throw new HttpError(400, "Body is empty");
   if (audio.byteLength > MAX_LIVE_AUDIO_BYTES) throw new HttpError(413, "Recording is too long to write out live");
   const language = url.searchParams.get("language") ?? "";
-  return speechToText(ctx, audio, sttUrl, asker, url.searchParams.get("live") === "1", /^[a-z]{2}$/.test(language) ? language : undefined);
+  return speechToText(ctx, audio, sttUrl, asker, /^[a-z]{2}$/.test(language) ? language : undefined);
 }
 
 async function speechToText(
@@ -159,7 +159,6 @@ async function speechToText(
   audio: Blob | ArrayBuffer,
   sttUrl: string | undefined,
   asker?: string,
-  fast = false,
   language?: string
 ): Promise<TranscriptResponse> {
   if (!sttUrl) throw new HttpError(503, "This Hub has no speech-to-text service (serve --stt-url)");
@@ -172,7 +171,10 @@ async function speechToText(
     const names = `${ctx.hub.knownIds().map((id) => (ctx.hub.isHuman(id) ? id.charAt(0).toUpperCase() + id.slice(1) : id)).join(", ")}.`;
     const query = new URLSearchParams({ hotwords: names });
     const settings = asker ? ctx.db.getParticipant(asker)?.settings : undefined;
-    if (fast || settings?.englishSpeech === "liquid") query.set("english", "liquid");
+    // English goes to LFM3-Audio-2B unless the person picked Whisper, for the words while talking too (Ümit #37743: LFM
+    // models are the defaults, Whisper a person's choice; Codex #37745); the service uses it only when it has an
+    // LFM3-Audio server (its STT_LIQUID_URL), else Whisper writes it.
+    if (settings?.englishSpeech !== "whisper") query.set("english", "liquid");
     // The person's own voice language, if set (codex-ui #10803); else (or "auto") the one already found in this
     // recording; else the service's rule.
     const chosen = settings?.voiceLanguage && settings.voiceLanguage !== "auto" ? settings.voiceLanguage : (language ?? settings?.voiceLanguage);

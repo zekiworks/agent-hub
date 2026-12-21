@@ -5,7 +5,7 @@ webm/opus, Safari's mp4/aac, wav, mp3, ...). Listens on loopback only: the bus s
 
     {"text": "...", "language": "tr", "duration": 4.2, "engine": "whisper"}
 
-With `?english=liquid` and STT_LIQUID_URL set (a llama-server running LiquidAI's LFM3-Audio), audio Whisper judges
+With `?english=liquid` (what the Hub sends unless the person picked Whisper) and STT_LIQUID_URL set (a llama-server running LiquidAI's LFM3-Audio), audio Whisper judges
 English is written by Liquid instead (compactor, 14 Nov, 100 FLEURS en_us clips: 5.3% word errors vs Whisper's 4.9%,
 0.4 s vs 1.5 s per clip); everything else, and Liquid failing, stays with Whisper. Liquid detects no language itself
 and is far worse in Turkish (55%), so Whisper always picks the language first.
@@ -131,9 +131,14 @@ class Handler(BaseHTTPRequestHandler):
                     scores = dict(probabilities)
                     other = max(LANGUAGES[1:], key=lambda code: scores.get(code, 0.0), default=None)
                     language = other if other and scores.get(other, 0.0) >= OTHER_LANGUAGE_MIN else LANGUAGES[0]
+                # Whisper's own guess ("auto", or no STT_LANGUAGES) still decides whether Liquid writes it: English by
+                # default goes to LFM3-Audio-2B (Ümit #37743), Whisper then transcribing with its own guess as before.
+                heard = language
+                if heard is None and english_by_liquid:
+                    heard, _, _ = model.detect_language(samples, vad_filter=True)
             duration = len(samples) / 16000
             global liquid_rested_until
-            if english_by_liquid and language == "en" and time.monotonic() >= liquid_rested_until:
+            if english_by_liquid and heard == "en" and time.monotonic() >= liquid_rested_until:
                 try:
                     # LFM3-Audio writes 15 s in about a second; a server that takes much longer is stuck or starved
                     # (Ümit #22762, 3 Dec: Hilde's speech server crawled at ~1 token/s and every voice message and live

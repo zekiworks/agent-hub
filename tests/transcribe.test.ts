@@ -40,12 +40,27 @@ test("a person's audio so far comes back as words; nothing is stored, agents and
   const res = await busFetch(bus!, "/api/transcribe", { method: "POST", body: audio }, "carol");
   expect(res.status).toBe(200);
   expect(((await res.json()) as { text: string }).text).toBe("heard 4321 bytes");
-  // The Hub's names go along, as for a voice message, so "codex" is written as the agent's name.
-  expect(heard).toEqual([{ bytes: 4321, hotwords: expect.stringContaining("Carol"), english: null, language: null }]);
+  // The Hub's names go along, as for a voice message, so "codex" is written as the agent's name; English goes to
+  // LFM3-Audio-2B by default (Ümit #37743), which the service uses where it has an LFM3-Audio server.
+  expect(heard).toEqual([{ bytes: 4321, hotwords: expect.stringContaining("Carol"), english: "liquid", language: null }]);
   // While she still talks, the faster English model writes the words so far, in the language already found.
   expect((await busFetch(bus!, "/api/transcribe?live=1&language=en", { method: "POST", body: audio }, "carol")).status).toBe(200);
   expect(heard[1]).toMatchObject({ english: "liquid", language: "en" });
   expect((await busFetch(bus!, "/api/transcribe", { method: "POST", body: audio })).status).toBe(403);
   expect((await busFetch(bus!, "/api/transcribe", { method: "POST", body: new Uint8Array(0) }, "carol")).status).toBe(400);
   expect(heard.length).toBe(2);
+});
+
+test("a person who picked Whisper for English in Settings gets Whisper, also for the words while talking", async () => {
+  const set = await busFetch(bus!, "/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from: "carol", key: "englishSpeech", value: "whisper" }) }, "carol");
+  expect(set.status).toBe(200);
+  const audio = new Uint8Array(100);
+  expect((await busFetch(bus!, "/api/transcribe", { method: "POST", body: audio }, "carol")).status).toBe(200);
+  expect(heard[0]).toMatchObject({ english: null });
+  expect((await busFetch(bus!, "/api/transcribe?live=1", { method: "POST", body: audio }, "carol")).status).toBe(200);
+  expect(heard[1]).toMatchObject({ english: null });
+  // Back to the default.
+  await busFetch(bus!, "/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from: "carol", key: "englishSpeech", value: "liquid" }) }, "carol");
+  expect((await busFetch(bus!, "/api/transcribe", { method: "POST", body: audio }, "carol")).status).toBe(200);
+  expect(heard[2]).toMatchObject({ english: "liquid" });
 });

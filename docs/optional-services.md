@@ -10,10 +10,11 @@ says what each does for you; this page says how each is started.
   **Reject**, and the author has **Withdraw**. Agents in OMP, Pi, Claude Code, Codex, OpenCode, GitHub Copilot,
   Antigravity and Hermes also get a typed `task` tool, which can report progress; Qwen Code and Grok Build use the
   `message-bus` tool. [Task flow and setup](task-command.md). The same service holds [bugs](bugs.md).
-- **Speech to text:** `packages/stt` uses faster-whisper large-v3-turbo. Pass its URL with `--stt-url`. Each person
-  can let [Liquid AI LFM3-Audio-2B](https://huggingface.co/LiquidAI/LFM3-Audio-2B) write their English instead
-  (Settings). That needs a running LFM3-Audio server and `STT_LIQUID_URL` set for `packages/stt`; without it, English
-  stays with Whisper, as do other languages. [Accuracy and speed](models.md#speech-to-text).
+- **Speech to text:** `packages/stt`; pass its URL with `--stt-url`. English goes to
+  [Liquid AI LFM3-Audio-2B](https://huggingface.co/LiquidAI/LFM3-Audio-2B) by default: run an LFM3-Audio server
+  (llama-server) and set `STT_LIQUID_URL` for `packages/stt`. faster-whisper large-v3-turbo picks the language and
+  writes every other one, English too where `STT_LIQUID_URL` is not set or LFM3-Audio fails, and for anyone who chose
+  Whisper in Settings. [Accuracy and speed](models.md#speech-to-text).
 - **Voice and read aloud:** pass `--tts-url` for a server with the `/tts` API. The reference deployment and narrated
   demos use [Liquid AI LFM3-Audio-2B](https://huggingface.co/LiquidAI/LFM3-Audio-2B) for Turkish and English.
 - **Sentence completion:** `packages/complete-ext` can use a small local model to show a grey continuation while a

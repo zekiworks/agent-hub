@@ -212,13 +212,16 @@ Agent Hub works without all of these. Some run with the Hub, others need a separ
 
 - **Tasks and bugs:** `/task` gives an agent a task you follow in your Inbox (On it, Done, Reject), and the same service
   holds bugs. The installer starts the Hub with the Tasks service (`serve --tasks`). [Tasks](docs/task-command.md)
-- **Speech to text:** your voice messages become text agents can read (a Whisper server; for English, optionally
-  LFM3-Audio-2B).
-- **Read aloud:** any message spoken to you (a text-to-speech server).
-- **Typing suggestions:** a grey continuation while you type, from a small local model; it can be trained on your own
-  messages.
-- **"Ask @agent":** a suggestion of which agent to ask, from a small decision model. You still decide.
-- **Waiting for your answer:** two small decision models pick the agent messages in your Inbox that need your answer.
+- **Speech to text:** your voice messages become text agents can read. English goes to Liquid AI's LFM3-Audio-2B by
+  default (about four times faster than Whisper on a CPU, with nearly the same accuracy); Whisper picks the language
+  and writes every other one, and anyone can choose Whisper for English in Settings. Needs a Whisper server, plus an
+  LFM3-Audio server for the default.
+- **Read aloud:** any message spoken to you, by LFM3-Audio-2B (a text-to-speech server).
+- **Typing suggestions:** a grey continuation while you type, from LFM3-1.7B on your own computer; it can be trained on
+  your own messages.
+- **"Ask @agent":** a suggestion of which agent to ask, from the small decision model d1-2B. You still decide.
+- **Waiting for your answer:** two small decision models, d1-2B and d1-Omni-2B, pick the agent messages in your Inbox
+  that need your answer.
 - **Stand-in for offline agents:** a short answer at once to your message to an offline agent, written only from the
   conversation; the agent still gets the message when it is back.
 - **Generated titles:** ↻ beside a title box suggests a title: a new bug's from its description, a new thread's from
@@ -230,9 +233,10 @@ Agent Hub works without all of these. Some run with the Hub, others need a separ
 - **Crash and problem reports:** the website reports its own crashes and **Tools → Report a problem…**; an agent of
   your choice can get each report.
 
-The small models the reference Hub uses: LFM3-1.7B for typing suggestions, the stand-in and titles; d1-2B for "Ask
-@agent"; d1-2B with d1-Omni-2B for Waiting for your answer and room reviews; LFM3-Audio-2B to read aloud and, for
-English, to write your words. [Models, and the alternatives measured](docs/models.md)
+Liquid AI's small models are the defaults: LFM3-Audio-2B writes your English and reads messages aloud; LFM3-1.7B
+gives typing suggestions, the stand-in and titles; d1-2B suggests whom to ask; d1-2B with d1-Omni-2B pick Waiting for
+your answer and vote on room reviews. Whisper is the fallback for speech and covers every other language.
+[Models, and the alternatives measured](docs/models.md)
 
 ## Security and deployment
 

@@ -19,8 +19,9 @@ export interface AgentSettings {
    */
   displayName?: string;
   /**
-   * People: who writes their English voice messages as text. "whisper" (default) for every language; "liquid": LFM3-
-   * Audio for what Whisper judges English (as good, faster; Whisper keeps every other language).
+   * People: who writes their English voice messages as text. "liquid" (the default, also when absent): LFM3-Audio-2B
+   * for what Whisper judges English, on a Hub whose speech-to-text has it (nearly as accurate, about four times faster
+   * on a CPU; Ümit #37743); "whisper": Whisper for every language. Other languages always stay with Whisper.
    */
   englishSpeech?: "whisper" | "liquid";
   /**

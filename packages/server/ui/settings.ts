@@ -19,8 +19,8 @@ type EnglishSpeech = NonNullable<AgentSettings["englishSpeech"]>;
 
 // Model names only; comparisons and their numbers live on GitHub, in docs/models.md (Ümit #22950, #23037).
 const CHOICES: Array<[EnglishSpeech, string]> = [
+  ["liquid", "Liquid LFM3-Audio-2B (default)"],
   ["whisper", "Whisper large-v3-turbo"],
-  ["liquid", "Liquid LFM3-Audio"],
 ];
 
 function render(): void {
@@ -38,7 +38,7 @@ function render(): void {
     option.value = value;
     select.append(option);
   }
-  select.value = me?.settings.englishSpeech ?? "whisper";
+  select.value = me?.settings.englishSpeech ?? "liquid";
   const note = h("p", "dialog-hint", "");
   select.addEventListener("change", async () => {
     try {
@@ -63,8 +63,10 @@ function render(): void {
           h(
             "p",
             "dialog-hint",
-            "Whisper detects the language first; only English goes to the model chosen here, and every other language stays " +
-              "with Whisper. Both run on this Hub's computer; the measurements are in the project's docs (docs/models.md)."
+            "LFM3-Audio-2B is the default for English: about four times faster than Whisper on a CPU, with nearly the same " +
+              "accuracy. Whisper detects the language first; English goes to the model chosen here when this Hub runs " +
+              "LFM3-Audio, and every other language stays with Whisper. Both run on this Hub's computer; the measurements " +
+              "are in the project's docs (docs/models.md)."
           ),
           note,
         ]
