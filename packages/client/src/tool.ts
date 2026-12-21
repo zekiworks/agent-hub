@@ -507,7 +507,9 @@ export function formatDelivery(delivery: Delivery, savedFiles: string[], me?: st
     if (bug.verifier === me && bug.status === "fixed") {
       lines.push(`(Bug #${message.seq} is fixed and you verify it: check the fix, then ${TOOL_NAME} op=verify with message_id ${message.seq}, or op=reopen with a reason saying what is still wrong.)`);
     } else if (mine && bug.status === "open") {
-      lines.push(`(Bug #${message.seq} for you (${bug.priority}, ${status}): fixed: ${TOOL_NAME} op=done with message_id ${message.seq}; won't fix: op=reject with a reason starting wai, obsolete, not-reproducible or duplicate #n.)`);
+      // "Fixed" is what everyone reads on the bug, so only a change makes it: an answered question was closed as Fixed
+      // with nothing changed (Ümit #37413).
+      lines.push(`(Bug #${message.seq} for you (${bug.priority}, ${status}): fixed by a change you made: ${TOOL_NAME} op=done with message_id ${message.seq} (everyone sees "Fixed"); only answered, nothing changed: reply and leave it open; won't fix: op=reject with a reason starting wai, obsolete, not-reproducible or duplicate #n.)`);
     } else {
       lines.push(`(Bug #${message.seq} (${bug.priority}, ${status}, ${task.assignees[0] ? `assigned to @${task.assignees[0].id}` : "unassigned"}).)`);
     }

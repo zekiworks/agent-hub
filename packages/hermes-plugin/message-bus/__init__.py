@@ -537,9 +537,10 @@ def format_delivery(frame: dict, saved_files: list[str], me: str | None = None) 
             why = f"duplicate of #{bug.get('duplicateOf')}" if bug.get("resolution") == "duplicate" else bug.get("resolution")
             status = f"won't fix, {why}"
         if mine and bug["status"] == "open":
-            lines.append(f"(Bug #{message['seq']} for you ({bug['priority']}, {status}): fixed: {TOOL_NAME} op=done with "
-                         f"message_id {message['seq']}; won't fix: op=reject with a reason starting wai, obsolete, "
-                         f"not-reproducible or duplicate #n.)")
+            lines.append(f"(Bug #{message['seq']} for you ({bug['priority']}, {status}): fixed by a change you made: "
+                         f"{TOOL_NAME} op=done with message_id {message['seq']} (everyone sees \"Fixed\"); only answered, "
+                         f"nothing changed: reply and leave it open; won't fix: op=reject with a reason starting wai, "
+                         f"obsolete, not-reproducible or duplicate #n.)")
         else:
             who = f"assigned to @{task['assignees'][0]['id']}" if task["assignees"] else "unassigned"
             lines.append(f"(Bug #{message['seq']} ({bug['priority']}, {status}, {who}).)")

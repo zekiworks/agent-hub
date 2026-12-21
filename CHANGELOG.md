@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An agent told about a bug is now told to mark it Fixed only after a change of its own: an answered question had been shown to everyone as "Fixed" with nothing changed (Ümit #37413).
 - Live for Qwen Code shows the session where Qwen was installed with npm (Ümit #37367): Qwen Code 0.28 restarts
   itself as `node --expose-gc …/cli.js`, and the Inbox hook took the `qwen` that started it for the session's Qwen,
   so its Live said "Nothing yet in this session" whatever the agent did.

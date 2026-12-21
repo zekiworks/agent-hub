@@ -111,7 +111,7 @@ test("an agent files a bug in a project: titled by its first line, its assignee 
 
   const delivered = await alpha.delivery((delivery) => delivery.message.seq === bug.seq);
   expect(delivered.wake).toBe(true);
-  expect(formatDelivery(delivered, [], alpha.id)).toContain(`(Bug #${bug.seq} for you (P1, open): fixed: message-bus op=done with message_id ${bug.seq}`);
+  expect(formatDelivery(delivered, [], alpha.id)).toContain(`(Bug #${bug.seq} for you (P1, open): fixed by a change you made: message-bus op=done with message_id ${bug.seq} (everyone sees "Fixed"); only answered, nothing changed: reply and leave it open;`);
   const toGamma = await gamma.delivery((delivery) => delivery.message.seq === bug.seq);
   expect(toGamma.wake).toBe(false);
   expect(formatDelivery(toGamma, [], gamma.id)).toContain(`(Bug #${bug.seq} (P1, open, assigned to @${alpha.id}).)`);
