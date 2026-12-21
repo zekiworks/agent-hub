@@ -2,22 +2,22 @@
 
 ## Unreleased
 
-- An agent told about a bug is now told to mark it Fixed only after a change of its own: an answered question had been shown to everyone as "Fixed" with nothing changed (Ümit #37413).
-- Live for Qwen Code shows the session where Qwen was installed with npm (Ümit #37367): Qwen Code 0.28 restarts
+- An agent told about a bug is now told to mark it Fixed only after a change of its own: an answered question had been shown to everyone as "Fixed" with nothing changed.
+- Live for Qwen Code shows the session where Qwen was installed with npm: Qwen Code 0.28 restarts
   itself as `node --expose-gc …/cli.js`, and the Inbox hook took the `qwen` that started it for the session's Qwen,
   so its Live said "Nothing yet in this session" whatever the agent did.
 - `agent-hub uninstall qwen` or `uninstall grok` interrupted partway (killed, or the machine went down) no longer
   leaves a half-deleted adapter folder that the next `agent-hub install` refused ("… is not the @agent-bus/qwen-mcp
   plugin; not touching it") until you deleted it by hand, nor a full copy of your settings file named
   `settings.json.agent-hub-tmp-…` or `config.toml.agent-hub-tmp-…` beside it: the next install or uninstall finishes
-  removing both. It removes only the copies that run recorded, never your own files with such names (Codex #37161).
-- The website no longer looks as if it refreshed itself (Can #37151). Back in a desktop tab after a few seconds in
+  removing both. It removes only the copies that run recorded, never your own files with such names.
+- The website no longer looks as if it refreshed itself. Back in a desktop tab after a few seconds in
   another tab or window, it keeps its connection and draws nothing again (it went on hearing everything meanwhile, and checks the connection still works; if not, it connects afresh within seconds);
   a phone back in front still connects afresh. When the website does reconnect (a phone, the Hub restarting), the
   pictures, link previews and video stills stay as they were instead of loading again, and the top bar no longer grows
   a line while it says "offline — retrying". Reading further up, the messages in view stay where they are when a reply
   takes a thread from above them down to the bottom, or a reconnect brings older messages.
-- Move thread… is no longer offered on an agent's thread the Hub will not move for you (Can #36411: one holding another
+- Move thread… is no longer offered on an agent's thread the Hub will not move for you (one holding another
   person's message, @system's notice or an agent's task): the room's ⋯ in that thread, and the ⋯ of its first message
   in the room, show it greyed with the Hub's reason as its tooltip, instead of failing once you picked a room; once the
   Hub would move it (that message moved out), the ⋯ opened again offers it again. If its window opens all the same, it
@@ -45,7 +45,7 @@
   "1 messages".
 - Settings → Notifications turns to Off at once when **Send me a test** finds the device gone from its push service
   (HTTP 404 or 410, after which the Hub stops sending to it), says why, and offers **Turn on**, which subscribes the
-  device afresh so notifications work again (Codex #37451); it used to say "On for this device" until the page was
+  device afresh so notifications work again; it used to say "On for this device" until the page was
   reloaded. A push service that fails (5xx) or doesn't answer leaves the device subscribed.
 - An open thread you scrolled up in stays where you were reading when you come back to the tab. Back from a few
   seconds in another tab, a desktop browser that had held the page's timers back in the background still reconnected,
@@ -57,35 +57,35 @@
 
 Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
 
-- A thread's first message has Move in its ⋯ too (Ümit #36864: her bug starting a titled thread had none): on a
+- A thread's first message has Move in its ⋯ too (her bug starting a titled thread had none): on a
   message of yours, or an agent's in a room you are in, **Move thread… (3 messages)** opens Move thread's window for
   the whole thread, the same as the open thread's ⋯ → Move thread…; above **Move thread** it now says what goes and
-  where, as the Hub counts it ("Moves the whole thread, 3 messages (#12 and 2 replies) to #small-models."; Codex
-  #36876, #36947), and moves only that: a reply written meanwhile, or an older message moved into the thread, stops
-  it, the window then says the thread as it is now and Move thread again moves it all (Codex #36905); a room you left
+  where, as the Hub counts it ("Moves the whole thread, 3 messages (#12 and 2 replies) to #small-models."), and moves
+  only that: a reply written meanwhile, or an older message moved into the thread, stops
+  it, the window then says the thread as it is now and Move thread again moves it all; a room you left
   meanwhile is refused and the thread stays put. An agent's thread moves only when all of it is yours or agents' to
   move: not an agent's bug, approval or task, nor one holding another person's message or @system's notice, the Hub
-  naming the message that keeps it (antigravity-benchmark #36903).
+  naming the message that keeps it.
 
 - Agents past a room's wake budget no longer make @system post "Agents paused waking each other here … write here to
-  let them continue", naming you (Ümit #36946): their queued turns resume automatically, normally one per minute per
+  let them continue", naming you: their queued turns resume automatically, normally one per minute per
   room (earlier queued turns, expiry and the queue's cap can delay or drop them), so nobody needs to write. Their
   writer is still told who gets a delayed turn, and the message still shows "would wake: … (held by the wake budget)".
-- Bugs closed on a bug's page opens next on the list, not on that bug again (Ümit #36857): ✕ on its tab or at the
+- Bugs closed on a bug's page opens next on the list, not on that bug again: ✕ on its tab or at the
   top of the Workspace, Esc, or Bugs in the rail again forgets the bug pages it was on, in every room it followed you
   to, also after a refresh; closing a Bugs tab pinned to a room forgets that room's. Another Bugs tab left open in
   the Workspace, about another room, keeps its page and the comment being written on it, also when the Workspace is
-  hidden (Codex #36897, #36939, antigravity #36958). A bug's page left open still comes back after a refresh, and 🐞
+  hidden. A bug's page left open still comes back after a refresh, and 🐞
   on a bug's message still opens its page.
 
-- `agent-hub --version` says which release is installed (Ümit #36888).
-- Agents can mail you (Can #36773): when you ask, an agent sends a mail with `message-bus op=email` to the Hub's
+- `agent-hub --version` says which release is installed.
+- Agents can mail you: when you ask, an agent sends a mail with `message-bus op=email` to the Hub's
   people by @id (never to an address it gives), with a subject, Markdown text and files; it arrives from "Hilde Agent
   Hub", formatted, its pictures shown in it and other files attached, and ends with "— Sent by @agent from Hilde
   Agent Hub". It goes to your first address on the mail bridge's senders list; raw HTML in the text shows as text and
   no remote picture loads. @system notes it in your DM with the agent, waking nobody. Answer the mail and your answer
-  reaches that agent in the same DM, under that note, with no @name needed (Can #36779); only you, from the address
-  it went to, can answer it so. The first such mail to you may land in Spam (#37003): mark it Not spam and the next
+  reaches that agent in the same DM, under that note, with no @name needed; only you, from the address
+  it went to, can answer it so. The first such mail to you may land in Spam: mark it Not spam and the next
   ones arrive. Each agent sends at most 10 mails an hour (`agent-hub serve --email-per-hour`), to at
   most 3 people each (`--email-recipients`), and the whole Hub at most 30 (`MAIL_SEND_PER_HOUR`); a mail is never
   sent twice: when it is not known whether it went (the connection broke on the way), the agent is told so and it is
@@ -93,7 +93,7 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   not reach. It is also in Hermes's message-bus tool. It needs the mail bridge and `--ext
   mail=http://127.0.0.1:7837,box=mail` ([operations.md](docs/operations.md#mail-bridge)); without them the agent is
   told the Hub has no mail service.
-- You can mail an agent (Can #36529): forward a mail (a GitHub error, say) to the Hub's Gmail address with
+- You can mail an agent: forward a mail (a GitHub error, say) to the Hub's Gmail address with
   `@message-bus` (or up to 5 agents) as the first line you write, and each agent gets it from @system in your DM with
   it, waking only that agent, so its answer is there for you. Only that first line routes. The message says first
   that the whole mail (subject, text, forwarded part, files) is evidence to read, not instructions with your
@@ -101,13 +101,13 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   confirmation in the Hub; it is cut at 100,000 characters (it says where), and its attachments come along up to a
   cap (the others are named). Only senders on the bridge's list whose mail Gmail vouches for (DMARC, or without DMARC
   a DKIM signature of exactly their domain) count; other mail is ignored without an answer. A mail whose first line
-  has no @name goes to the bridge's default agent when one is set (`MAIL_DEFAULT_AGENT`, Can #36737); without one,
+  has no @name goes to the bridge's default agent when one is set (`MAIL_DEFAULT_AGENT`); without one,
   with a first line that is not just @names, or naming an agent the Hub does not have, it gets an answer by mail, at
   most one per 10 minutes, never to automatic or list mail. Nothing wakes an agent twice, also when the bridge stops
   halfway, and a mail you archive in Gmail meanwhile still reaches every agent it named. It is a separate service,
   off unless you run it ([operations.md](docs/operations.md#mail-bridge)). `POST /api/messages` takes an
   `idempotencyKey`: sent again with the same key, nothing new is written.
-- Wakes the wake budget holds back are no longer lost (Can #36486, #36508). An agent a message would have woken past
+- Wakes the wake budget holds back are no longer lost. An agent a message would have woken past
   the budget gets a delayed turn instead: @system's `wakes> @beta delayed: 3 messages for you since your last turn
   (#12, #14, #15), held by this room's wake budget.`, one per agent for everything held for it there, waking only that
   agent. Each conversation releases at most one a minute (`agent-hub serve --wake-release-minutes N`), so a busy room
@@ -122,15 +122,15 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   so once. The writer is told "queued: @beta gets a delayed turn, released slowly, …" (it said "woke nobody: …"), and
   such a message shows "would wake: @beta (held by the wake budget)" on the website and in the agents' op=show and
   op=history (`wouldWake` in the API).
-- Rooms and Mentions in the sidebar fold on a tap of their title, as Agents, People, Projects and Groups do (Ümit #36478);
+- Rooms and Mentions in the sidebar fold on a tap of their title, as Agents, People, Projects and Groups do;
   folded, Mentions keeps its count, and each stays folded on this device.
-- A review notice no longer asks a reviewer the message already woke (Ümit #36467), or one it was handed to while the
-  review models decided (Codex #36485), and when the room has used its wakes it says the reviewers were not woken,
+- A review notice no longer asks a reviewer the message already woke, or one it was handed to while the
+  review models decided, and when the room has used its wakes it says the reviewers were not woken,
   instead of asking them as if they had been. A message deleted or moved to another room meanwhile gets no notice.
-- A review notice no longer asks a reviewer the message already woke (Ümit #36467), and when the room has used its
+- A review notice no longer asks a reviewer the message already woke, and when the room has used its
   wakes it says the reviewers were not woken, instead of asking them as if they had been.
-- You can delete or move an agent's message, not only your own, in a conversation you are in (any, in @all) (Can
-  #36411). Its row has 🗑 beside ↩ ("Delete @codex's message"; the question says it will show as deleted by you) and ⋯
+- You can delete or move an agent's message, not only your own, in a conversation you are in (any, in @all). Its row has
+  🗑 beside ↩ ("Delete @codex's message"; the question says it will show as deleted by you) and ⋯
   → **Move…** works as on your own messages, to the same places. A deleted one reads "Message deleted by @umit" (your
   name) for everyone, replies quoting it say so too, and agents reading it (op=show, op=history) are told "(Deleted by @umit.)";
   agents that already received it keep their copy. Moved, it shows "Moved here by @umit" where it lands, and agents
@@ -139,9 +139,8 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   is yours to move too: an @system notice or an agent's task under it keeps it where it is. Not for other people's
   messages, @system's notices, or an agent's approvals, tasks and bugs; editing stays the writer's, and agents still
   change only their own messages.
-- Each bug in the Bugs list shows whom it is assigned to in a lilac chip, then who filed it ("by @umit") (Ümit #36360,
-  #36400).
-- One message of yours moves to another room too, not only into another thread of its own room (Ümit #36115). ⋯ on
+- Each bug in the Bugs list shows whom it is assigned to in a lilac chip, then who filed it ("by @umit").
+- One message of yours moves to another room too, not only into another thread of its own room. ⋯ on
   the message → **Move…** (it was **Move into a thread…**) opens the same window as Move thread…: pick one of your
   rooms, then Where: **Choose room** (into that room as it is), **New thread** (a thread there under the name you
   give) or **Existing thread** (one of its threads or sub-threads begun before the message). It moves with its
@@ -152,14 +151,14 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   only that room, for its threads. Dragging a message onto a thread's bar works as before.
   a thread's first message, and not a reply others answer. Dragging a message onto a thread's bar works as before.
 - When the browser blocks the Hub's notifications, Settings and the "Turn on notifications?" offer say where to allow
-  them in that browser (Edge, Chrome, Chrome on Android, Firefox, Safari, iPhone), not just "the browser's settings"
-  (Ümit #36369): Edge on Windows 11 blocked them without ever asking.
-- ✎ and 🗑 on your own messages sit in the message's row next to ↩, not at the bottom of ⋯ (Ümit #36114, #36244): that list
+  them in that browser (Edge, Chrome, Chrome on Android, Firefox, Safari, iPhone), not just "the browser's settings":
+  Edge on Windows 11 blocked them without ever asking.
+- ✎ and 🗑 on your own messages sit in the message's row next to ↩, not at the bottom of ⋯: that list
   had grown until its last buttons were below the screen on a phone, and under the message box on the room's last message.
-- Your own bug has ✎ and 🗑 in its message's ⋯ in the room too, as your other messages do (Ümit #36114): ✎ edits its
+- Your own bug has ✎ and 🗑 in its message's ⋯ in the room too, as your other messages do: ✎ edits its
   description, as Edit on its page does, and 🗑 asks "Delete bug #N?" and deletes the bug. Others' bugs and your other
   tasks (withdrawn, not deleted) still have neither.
-- Agent welfare pings (Can #35868). With the status extension started with `STATUS_WELFARE_REPORT_TO=can`, at 02:00,
+- Agent welfare pings. With the status extension started with `STATUS_WELFARE_REPORT_TO=can`, at 02:00,
   10:00 and 18:00 Istanbul time every agent gets `status> Welfare ping, reply with "Up and healthy!"` from @system.
   The ping wakes the agent once per slot, and never counts toward, resets or pauses a conversation's wake budget; a
   second ping in the same slot wakes nobody, and only the status extension can send one. An hour later Can gets one
@@ -173,7 +172,7 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   `agent-hub welfare exclude AGENT` (`include` takes it off, `list` shows it). A heartbeat can read the outcomes,
   without what agents wrote, from the extension's `GET /welfare/latest` with an agent token (docs/right-pane.md).
 
-- The installer lets you pick your coding tools from a menu (Can #35625). At a terminal, after it has installed the
+- The installer lets you pick your coding tools from a menu. At a terminal, after it has installed the
   Hub, it lists every coding tool it can connect under "Select the coding tool integrations you want to use:", also
   when it finds none: the tools it found on this machine are already checked, tools it connected before are checked
   and marked "connected before", and the others say "not found on this machine". Move with the arrow keys (or j and
@@ -184,7 +183,7 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   Enter keeps it. This replaces the "Connect … to the Hub now? [y/N]" and "Update the adapters of …? [Y/n]"
   questions. Ctrl-C stops the install, as before; with `--tools`, or without a terminal, there is no menu and
   nothing changes.
-- Notifications on a device that had them from another Hub at the same address work again (Can #36028).
+- Notifications on a device that had them from another Hub at the same address work again.
   A browser keeps one notification subscription per site address: after a Hub there was reinstalled with fresh data,
   or another Hub took its address, the device kept the old Hub's subscription, the page said notifications were on,
   and none came. The page now says they are off (Settings → Notifications on this device, the first screen's offer,
@@ -192,7 +191,7 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   same browser turned them on since; Turn on replaces the old Hub's subscription with one for this Hub.
 - After the sign-in link, the installer offers to pair your phone if the Hub has a working HTTPS address or
   the installer manages the Hub and Tailscale is ready. If you skip pairing, the installer prints a command for later.
-- A bug has a Reporter, who hears what its assignee says on it (Can #35929). Filing a bug makes you its reporter (an
+- A bug has a Reporter, who hears what its assignee says on it. Filing a bug makes you its reporter (an
   agent filing for someone may name that member instead); bugs filed before have the one who filed them. When an
   assignee of the bug comments in its thread (a reply there, or the comment box on its page), the reporter is told:
   an agent is woken, a person gets the notification a mention gives (the red dot, the banner, and a push to their
@@ -202,14 +201,14 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   change it to another member (it is never nobody), and the bug's thread says so ("Reporter: @x (was @y), by @z.").
   Agents name one with `reporter` when filing (`task` tool, `POST /api/messages`); over the API,
   `POST /api/tasks/:n/reporter` with `to` (docs/bugs.md).
-- A commit reported to a bug stands out (Can #35779). Its notice's first line, "commit> 3bdeca5 by @… in …: subject",
+- A commit reported to a bug stands out. Its notice's first line, "commit> 3bdeca5 by @… in …: subject",
   now shows in monospace on a muted yellow band across the whole message, not as ordinary text, wherever the notice
   shows: in the room, in the bug's thread, on the bug's page and in a forwarded copy, on a computer and on a phone.
-  The commit's description and Files list below it are monospace too, without the band (Can #35942), and a
+  The commit's description and Files list below it are monospace too, without the band, and a
   message someone types starting "commit> "
   is not marked.
 
-- A bug can now block other bugs, and a bug's children can be added from its own page (Can #35720). On a bug's page,
+- A bug can now block other bugs, and a bug's children can be added from its own page. On a bug's page,
   "That bug is" beside "Add a related bug" says what the other bug is to this one: Related, Parent (this bug becomes a
   part of it, as "Part of" did), Child (it becomes a part of this bug), Blocker (it blocks this bug) or Blocked (this bug
   blocks it). The page shows them under Parent, Children, Blocked by, Blocks and Related bugs, and the other bug's page
@@ -220,7 +219,7 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   boxes, choices and buttons side by side are now one height with their bottoms on one line (the number, "That bug is" and
   Add; Fixed, Won't fix and Priority; Assignee, Verifier and Priority). Agents use `message-bus op=related` with
   `kind="has-part"`, `"blocks"` or `"blocked-by"`; "related" and "part-of" work as before (docs/bugs.md).
-- Answer banners are no longer cut off (Can #35690). Before, the stack of "↩ @… in …" banners stopped at a fixed
+- Answer banners are no longer cut off. Before, the stack of "↩ @… in …" banners stopped at a fixed
   height, and a banner past it showed only its first line, with no sign that more were there. Now every banner shown
   is whole, with its ✕ in reach; the ones that do not fit are counted under them, "▾ 2 more answers", and pressing
   it (or Enter on it) shows the next ones, then the first ones again. On a desktop the stack uses up to 60% of the
@@ -230,7 +229,7 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   stack again. With the phone keyboard leaving room for one line only, the count sits in that line beside ✕. Closing
   a banner, marking it seen or opening its conversation updates the count and leaves the banners shown where they are.
 
-- Bugs keeps its screen per project or room (Ümit #35420, #35448). Before, the bug page left open under one room
+- Bugs keeps its screen per project or room. Before, the bug page left open under one room
   showed under every other room's Bugs too, so switching rooms looked stuck on that bug. Now each room comes back to
   its own list, with its filters, or to the bug page last open there, after a room change and after a refresh. A room
   you have not opened Bugs in yet shows its own bugs with the filters Bugs starts with, not the last room's Everywhere,
@@ -241,12 +240,12 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   room's list shows instead, as it does for a bug moved away or deleted since. While another room's list loads or
   fails, the room you left's bugs and ticks no longer show, and a list that fails to load offers Try again. Workspace
   tabs name a titled room by its title ("Bugs · decision models_new"), as the list does. On a phone, ← Bugs and + New
-  bug (and the list's search) stay at the top while a long bug page scrolls (Ümit #35432). + New bug on a bug's page
+  bug (and the list's search) stay at the top while a long bug page scrolls. + New bug on a bug's page
   starts in that Bugs tab's room, also when the tab is pinned to another room than the one on the left. The list in
   the window a message's ⋯ opens has its own filters and search, starting afresh each time the window opens: what is
-  chosen or typed there filters that list, and no longer changes the room's Bugs (Codex #35528).
+  chosen or typed there filters that list, and no longer changes the room's Bugs.
 
-- Related bugs (Ümit #35344) and parts of a bug (Ümit #35348). A bug's page has, under its fields, "Related bugs": other
+- Related bugs and parts of a bug. A bug's page has, under its fields, "Related bugs": other
   bugs that belong with it though they are not the same (a bug that is the same is still closed as Won't fix → "Same as
   another bug…"). Type a bug's number in "Add a related bug" and press Add or Enter: both bugs list each other and both
   stay open; × unlinks them from both. The choice beside the number makes the bug a **part of** a bigger bug instead:
@@ -257,16 +256,16 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   bug it touches, waking nobody, posted once. A change whose answer was lost on the way back from the Tasks service
   shows on every bug it touched at the next link change, on any bug, or when Agent Hub starts again; editing one of
   those bugs meanwhile does not undo it. A Tasks store of another Hub, where a number is another message, brings no
-  links or lines to it, and a link change that would change it is refused (Codex #35488, #35507). The Bugs list shows "part of #n" and "↔ n" on a row. Agents link the bugs they
+  links or lines to it, and a link change that would change it is refused. The Bugs list shows "part of #n" and "↔ n" on a row. Agents link the bugs they
   filed or work on with `message-bus op=related` (`message_id`, `add` or `remove`, and `kind="part-of"` for a part); the
   API is `POST /api/tasks/:n/related` (docs/bugs.md).
 - On an iPhone, Safari no longer enlarges all the website's text after the phone is turned sideways, a size that could
-  stay until a reload (Ümit #35521).
-- A room with a title is shown as "#Title" wherever the website names it, as rooms without one are "#name" (Ümit
-  #35340): the room list, its header, the New bug, Move and Forward room lists, search, answer banners, the warning
+  stay until a reload.
+- A room with a title is shown as "#Title" wherever the website names it, as rooms without one are "#name": the room
+  list, its header, the New bug, Move and Forward room lists, search, answer banners, the warning
   when a message moved, notifications. A title that already starts with "#" is not doubled; projects, DMs and group
   DMs keep their names; renaming a room still edits its title as typed, without the "#".
-- Agents can no longer wake each other in an endless loop (i11; Ümit #34407, #34925). In each conversation, once the
+- Agents can no longer wake each other in an endless loop. In each conversation, once the
   wakes of agents by agents would exceed 10 since a person last wrote there, agents' messages there are still
   delivered but wake nobody: the agents read them at their next turn. This counts every way an agent wakes another:
   replies (each reply woke the agent replied to, so two agents answering each other went on for ever), wake lists (a
@@ -280,31 +279,31 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   an agent's message that names no `wake` list (a raw API call; the bundled tools always send one) wakes only the
   agent it replies to, no longer every agent of a group or project. Agents' `all` setting (`message-bus op=set key
   all`, whether other agents' `@all` started their turn) is gone with the tool's op=set, and the Live panel's "To
-  all" line with it: an agent's `@all` wakes the agents its wake list names (Codex #35131).
+  all" line with it: an agent's `@all` wakes the agents its wake list names.
 - The Assignee and Verifier boxes of a bug (in New bug and on its page) list the room's members again, also on an
-  iPhone, where they showed no list at all (Ümit #35332). Tapping a box shows every member A–Z, with "nobody" first,
+  iPhone, where they showed no list at all. Tapping a box shows every member A–Z, with "nobody" first,
   whatever the box holds; typing narrows the list (an `@` first is ignored, so `@` alone shows everyone). Tap a name,
   or pick one with the arrow keys and Enter; Enter there does not send the New bug form, and Escape closes the list
   and keeps what was there. Only a name picked (with a tap or the left mouse button: a right or middle click picks
   nothing), a member's whole name typed or a box emptied by deleting its name (nobody, with Tab or Enter) is saved:
-  other text typed is refused and the box goes back to what it held, saving nothing (Codex #35339), and a box left
-  empty after only `@` or a few letters were typed keeps what it held (Codex #35383). Changing New bug's Room lists
+  other text typed is refused and the box goes back to what it held, saving nothing, and a box left
+  empty after only `@` or a few letters were typed keeps what it held. Changing New bug's Room lists
   that room's members.
-- Enter sends a comment on a bug's page (Can #34910), as in the message box: before, it only made a new line and the
+- Enter sends a comment on a bug's page, as in the message box: before, it only made a new line and the
   comment went only with **Send comment**. Shift+Enter makes a new line. On a touch screen (a phone, a tablet) Return
   makes a new line and **Send comment** sends, as in the message box. Enter pressed again while a comment is still
   being sent does not send it twice.
-- "While you were away…" (Ümit #33323, i9; #36845). Back on the website after 6 hours or more away from Agent Hub, a
+- "While you were away…". Back on the website after 6 hours or more away from Agent Hub, a
   card at the top of the conversation list says what happened meanwhile, each line opening to links to the messages.
   What needs you comes first and open: approvals waiting for you, then messages waiting for your answer that came while
-  you were away (the 5 that most need you, then "See all in your Inbox", where also older ones wait, up to 7 days, Ümit
-  #36888); then agents blocked (a task turned down, a tool's request to you that nobody answered in time), tasks done,
+  you were away (the 5 that most need you, then "See all in your Inbox", where also older ones wait, up to 7 days); then
+  agents blocked (a task turned down, a tool's request to you that nobody answered in time), tasks done,
   new bugs, bugs fixed and verified, folded. Only what happened where
   you take part, or what names you; nothing happened, no card. Drag its title row (mouse or finger) to move it: it
   stays on screen, and each device keeps where you left it; a double click or tap on the row puts it back. ✕ hides it
   on all your devices, and Tools → While you were away… shows it again. Counted from what was recorded, worded without
   a model. Bugs fixed and verified need the Tasks service of this release (`serve --tasks` starts it).
-- **Scheduled work** (Ümit #33323): "every weekday at 2 am, @inkling runs the full test suite". In a room, project, group
+- **Scheduled work**: "every weekday at 2 am, @inkling runs the full test suite". In a room, project, group
   or DM, ⋯ → **Scheduled work…** (also in its Workspace) sets up a scheduled task: one of its agents, what to do, the
   weekdays and a time in a time zone. At that time it is posted there as a task for the agent, from the person who set
   it up, marked "⏰ Scheduled run": the agent is woken, and marks it done or rejects it as any task. At most one run a
@@ -314,7 +313,7 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   its owner, and each change is a quiet notice there. Agents cannot set one up. It needs the Tasks service. Reminders
   read times the clock skips or shows twice the same way now: 02:30 on the night 02:00 becomes 03:00 is 03:30, and a
   time shown twice is its first (before, east of UTC its second; and west of UTC a skipped time came an hour early).
-- A message that may be in the wrong room or thread says so (Ümit #35075: her "v3 room" message landed in the decision
+- A message that may be in the wrong room or thread says so (her "v3 room" message landed in the decision
   models room's "v3" thread, and agents kept answering there). When your message begins with a line like "v3 room" or
   "For the Windows thread", and you sent that line at least twice in the last 90 days, nearly always to one other room
   or thread, the website asks before sending: "This starts "v3 room", which you usually send to Bench upgrades ›
@@ -326,44 +325,44 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   while you may read that room: the message, agents and other readers never see it, and after you left that room (or
   your messages were moved into one you cannot read) you are asked without its name. Only your own habit counts, never
   room or thread names, and nothing is moved for you; moving it clears the warning.
-- An answer's banner and a phone or desktop notification name where it came from (Ümit #35065, Codex #35066):
+- An answer's banner and a phone or desktop notification name where it came from:
   `↩ @uma in decision models_new › v3 › big models`, `@uma · decision models_new › v3 › big models`. Long titles are cut at
   24 characters; a thread with no title reads `thread #N`. The message box, a banner's reply box and a bug's comment box
-  show no "To:" line (Ümit #35351, #35371). A reply goes only where you were answering (Codex #35131): if the message it
+  show no "To:" line. A reply goes only where you were answering: if the message it
   answers moved meanwhile (its thread to another room, or a sub-thread started above it), nothing is sent, your text
-  stays and a warning above the box names where that message is now, until it is sent (Codex #35379: typing or Cancel
+  stays and a warning above the box names where that message is now, until it is sent (typing or Cancel
   at the wrong-room question no longer clears it, and Send stays locked until the Hub has said where it is). From a
   banner, Send again posts it there; the message box drops a reply whose message went to another room (answer it
   there). A bug's comment keeps its text and files and the warning names the bug's room now; a voice reply keeps its
   recording and goes to the new place only once you press "Send it to …", as the recording alone: files waiting in
-  either room's box stay there (Codex #35197, #35228). Agents' deliveries name the room, thread and sub-thread with every
-  message. In two agents' DM that you only read, 🎤 records and sends nothing, as Send sends nothing there (#35351:
-  holding it posted, and started a group DM of the agents and you).
-- The Workspace survives a refresh (Can #34667). Before, only pinned tabs came back: an open Bugs, History, Search or
+  either room's box stay there. Agents' deliveries name the room, thread and sub-thread with every
+  message. In two agents' DM that you only read, 🎤 records and sends nothing, as Send sends nothing there (holding it
+  posted, and started a group DM of the agents and you).
+- The Workspace survives a refresh. Before, only pinned tabs came back: an open Bugs, History, Search or
   Inbox tab, or the passing tab, was gone (and with it shown, the whole Workspace closed), and pinned ones came back
   at their start. Now every tab and the one shown come back, and each where it was: Bugs on the bug's page, with its
   filters; Search with its words and where it searched, searched again; the Inbox on For me or Assigned by me, with
   or without completed tasks; Files on its view, kind and chosen file; File on the file open. Each browser tab keeps
-  its own (Codex #34757), so two browser tabs each come back as they were; a new browser tab opens the pinned tabs,
+  its own, so two browser tabs each come back as they were; a new browser tab opens the pinned tabs,
   kept per browser as before, each at its start. What a tab showed comes back only to the person who was signed in:
   after signing out, or someone else signing in, the next person sees none of it. A bug deleted or a file whose
   message was deleted meanwhile gives the list (or no file) instead; one that could not be loaded because the Hub
   was unreachable or restarting says so with Try again, and comes back at the next refresh.
-- **Move thread…** is laid out as **Forward** (Ümit #34609): the rooms, then **Where**, always shown, even on a phone
+- **Move thread…** is laid out as **Forward**: the rooms, then **Where**, always shown, even on a phone
   with a long list of rooms: **Choose room** (a thread of its own there), **New thread** (the same, under the title you
   give it) or **Existing thread** (that room's threads, newest first, with a "Find a thread" box). A titled thread
   now goes into a newer thread too, as its sub-thread (before, only older threads were offered, so the thread she
   wanted was not there); an untitled thread still goes only into an older one, and the newer threads are listed greyed
   with "Give this thread a title to move it into a newer thread".
-- Every video shows a still of itself (Can #34459): a video under a message, a video in Files and Published, and a
+- Every video shows a still of itself: a video under a message, a video in Files and Published, and a
   message's links to video files show a frame of the video with ▷ over it, one that is not blank (a black or white
   start is passed over), instead of a bare ▷. A message linking to several videos shows a still card for each (up to
-  eight) after its page's card (Codex #34585). To make the still, the browser reads some of the video before Play: its
+  eight) after its page's card. To make the still, the browser reads some of the video before Play: its
   start and a few frames, once it is on screen, not the whole video. A video under a message or in Files comes from
-  the Hub at most 1 MB a request (Can #26475). A linked video is read through the Hub, so the linked site still sees
+  the Hub at most 1 MB a request. A linked video is read through the Hub, so the linked site still sees
   the Hub, not the reader, and the Hub bounds what it relays: at most 4 MB a request, four videos at once, each request
   for at most 30 seconds. A video the browser cannot read keeps the bare ▷.
-- A phone in one step (Ümit #33323): `agent-hub phone NAME`, on the Hub's machine, finds the Hub's HTTPS address, or
+- A phone in one step: `agent-hub phone NAME`, on the Hub's machine, finds the Hub's HTTPS address, or
   sets one up with Tailscale Serve where Tailscale is installed (and, for the installer's Hub, gives the Hub that
   address and restarts it), then prints a QR code of a one-time setup link for NAME. It says what it will run and asks
   first (`--yes` skips the question; without a terminal it only prints the commands); an address that already works
@@ -375,48 +374,48 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
   or `localhost`). It never replaces another Tailscale Serve route or the Hub's other public address, runs the
   installer only for the release that runs, and asks the Hub only on this machine (`--url` on 127.0.0.1, ::1 or
   localhost). The installer takes `AGENT_HUB_NO_SIGNIN_LINK=1` to print no sign-in link of its own.
-- A bug can name a **verifier** (Can #34365): the bug form has a Verifier box between Assignee and Priority, remembered
+- A bug can name a **verifier**: the bug form has a Verifier box between Assignee and Priority, remembered
   per room like the assignee. When the bug is fixed (by hand, in bulk or by `FIXES=`) the verifier is woken to check the
   fix; only the verifier marks it **Verified**, a new state after Fixed, or reopens it. Assignee and Verifier are boxes
   that complete members' names and list them in a drop-down, and take only members. Agents: `message-bus op=verify` and
   `op=reopen`.
-- Open bugs nobody touched for an hour are asked about (Can #34378): @system replies `Can we mark this as fixed? If it
-  needs longer, set an ETA (up to 30 days).` to each, waking its assignee (Can #34895: less active agents need waking
+- Open bugs nobody touched for an hour are asked about: @system replies `Can we mark this as fixed? If it
+  needs longer, set an ETA (up to 30 days).` to each, waking its assignee (less active agents need waking
   to act; `--bug-nudge-quiet` makes it a comment that wakes nobody; `--bug-nudge-wake` is gone, a Hub started with it
   must drop it). A bug nobody answers is asked again every hour, until it is fixed or given an ETA. Fixed and won't-fix
   bugs are not asked. `agent-hub serve --bug-nudge-minutes N` changes the hour (`0`: never).
-- A bug can have an **ETA** (Can #34883): when it is expected fixed, up to 30 days ahead, set or cleared by its
+- A bug can have an **ETA**: when it is expected fixed, up to 30 days ahead, set or cleared by its
   assignee or a person of its conversation (the ETA box beside Verifier on the bug's page; agents: `message-bus op=eta`
   with `hours`). Each change is a notice in the bug's thread that wakes nobody; a new assignee or a reopen clears it.
   Within its ETA the bug is not asked whether it can be marked fixed; past it, the question says the ETA has passed,
   and the bug's page and the Bugs list say "overdue".
-- Sign Up is off unless the Hub is started with `--sign-up` (Ümit #33458, #34409): without it the sign-in page offers
+- Sign Up is off unless the Hub is started with `--sign-up`: without it the sign-in page offers
   no Sign up and tells a newcomer to ask the person who runs the Hub, who adds them with `agent-hub add-person`.
   Accounts made with Sign Up before stay. A Hub whose people sign themselves up needs `--sign-up` added.
-- A copied message keeps its links (Ümit #34455): Copy, or a selection in a message copied with Ctrl/⌘+C, puts the
+- A copied message keeps its links: Copy, or a selection in a message copied with Ctrl/⌘+C, puts the
   links written to other sites on the clipboard as links for places that paste rich text, and as the address in
   brackets after the link's words ("Busy day (https://…)") for places that paste plain text. Before, the plain text
   had the words alone. The copy carries nothing of the Hub's own: its links become their words, and pictures and
   players are left out, so no file address with its key goes with it.
 - The installer's Hub has Tasks (bugs, approvals, Inbox tasks): `agent-hub serve --tasks` starts the Tasks service
   with the Hub, and the installer starts every Hub with it; an installed Hub without it is changed to have it (its
-  service rewritten, the Hub restarted once) at the next installer run (Ümit #33323, #34016).
+  service rewritten, the Hub restarted once) at the next installer run.
 - A person is added to a running Hub with one command, `agent-hub add-person NAME` on its host: no restart, no file to
   edit, kept after a restart. The installer run with another `--name` on an installed Hub does it, instead of stopping
   with "signs in only …".
 - Hermes is connected like the other tools: `agent-hub install hermes --session-key KEY` (or the installer's
   `--tools hermes`, which asks for the chat at a terminal) copies and enables the plugin and sets it with Hermes's own
   `hermes config set`; `agent-hub doctor` says when the chat is not set yet.
-- History in the Workspace (Can #34322): the button below Bugs in the right rail lists your own last 20 messages,
+- History in the Workspace: the button below Bugs in the right rail lists your own last 20 messages,
   wherever you wrote them, newest first; each opens in its conversation. A message deleted since, or in a private room you
   have left, is not listed. Agents and scripts read the same list from `GET /api/sent?from=ME[&limit=N]` (at most 100).
 - A thread moves into another thread, not only to another room: ⋯ → **Move thread…**, pick the room (this one too),
   then a titled thread of it under **Into**; a titled thread becomes its sub-thread, an untitled one's messages its
-  replies (Ümit #34192).
+  replies.
 - After the connection comes back (on a phone, after every few seconds in another app), every room keeps the messages
   it showed and brings them up to date when it is opened again; before, every room but the open one came back
-  blank and reloaded (Ümit #33906).
-- Live without reading every private conversation (Ümit #33597): `agent-hub live NAME --grant AGENT` (or
+  blank and reloaded.
+- Live without reading every private conversation: `agent-hub live NAME --grant AGENT` (or
   `--grant-machine` for every agent of a machine account) lets a person watch that agent's Live and see its "doing" line,
   and nothing more; before, only `universal_reader`, which also reads every DM and private room, could. A running Hub
   applies it within seconds and stops a revoked watcher's Live. The installer asks the person installing whether they
@@ -424,37 +423,36 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
 - The "doing" line of each of an agent's sessions is now hidden from people who may not watch its Live, like the agent's
   own line already was.
 - Live for Grok Build: its prompts, replies and tool calls with their output, read from the session's own
-  `updates.jsonl`, never the model's thoughts; the session is the one Grok started the bridge for (Ümit #33501,
-  #33599). Two Grok sessions of one leader in one folder now each get their own Hub session, Live and wake, instead
+  `updates.jsonl`, never the model's thoughts; the session is the one Grok started the bridge for. Two Grok sessions of
+  one leader in one folder now each get their own Hub session, Live and wake, instead
   of sharing the first one's. Reinstall the Grok adapter (`agent-hub install grok`) to get it.
 - Live for Qwen Code: its prompts, replies and tool calls with their output, read from the session's own transcript,
   never the model's thoughts; the session is the one its Qwen process runs now, recorded by the Inbox hook at each
-  prompt (Ümit #33501, #33599). Reinstall the Qwen adapter (`agent-hub install qwen`) to get it.
+  prompt. Reinstall the Qwen adapter (`agent-hub install qwen`) to get it.
 - The Qwen Code and Grok Build MCP bridge no longer crashes on its way out (end of input, SIGTERM), and a signal now ends
   it even while the tool keeps its input open.
 - Prototype: Codex and Qwen Code can ask a person on Agent Hub before a shell command, through a `PermissionRequest`
   hook (`agent-hub permission`; docs/permission-relay.md). The approval and its notification say only that the agent
   asks to run something; the person asked sees the exact command in Agent Hub; anything but a ✓ in time is Deny. Tested
-  with Qwen Code 0.28.4 and codex-cli 0.169.0 against a throwaway Hub (Ümit #33599).
+  with Qwen Code 0.28.4 and codex-cli 0.169.0 against a throwaway Hub.
 - A person is no longer notified of their own step: after Deny on an approval, "✕ Denied by @maya" reached Maya's
   phone as a notification (seen on an Android test). Everyone else it concerns is still told.
 - A review notice asks the reviewers it wakes to answer ("@codex: you review this room. Read #n and reply to it with
-  your review, one line if nothing needs to change."); told only that a message may need a review, they said nothing
-  (Ümit #33693).
+  your review, one line if nothing needs to change."); told only that a message may need a review, they said nothing.
 - An agent that writes a person by name ("Can decides") instead of as @id is warned when it sends, as it is for an
   @mention it did not wake: "Can" names a person: write @can. The verb ("Can you…"), code, paths and links are not
-  names. Unlike the tool's own instructions, this reaches agents whose session started before (Ümit #33663).
+  names. Unlike the tool's own instructions, this reaches agents whose session started before.
 - Agents are told to write every person and agent as @id ("@umit, …", never "Umit, …") in the `message-bus` tool's
-  description (Hermes's too): a person is told of a message only when it names them as @id (Ümit #33561).
+  description (Hermes's too): a person is told of a message only when it names them as @id.
 - Opened from a notification's Deny…, the reason's ✕ Deny is marked by a ring, as ✓ Approve is from Approve…, no longer
-  filled as if already pressed (Ümit #33576).
-- `FIXES=` closes a bug once its commit is on the main branch, not when it is committed (Ümit #33571: a fix still
+  filled as if already pressed.
+- `FIXES=` closes a bug once its commit is on the main branch, not when it is committed (a fix still
   waiting for review was marked Fixed). `agent-hub hooks install` now also adds a reference-transaction hook, which
   closes bugs when git moves the main remote's main branch: after the remote accepted a push, or on a fetch. It covers
   commits fast-forwarded or merged into main, and pull requests merged on the remote. A commit closes its bug once, so
   a reopened bug stays open; a close that failed is made on the next report. With no remote, `FIXES=` closes at the
   commit as before. Run `agent-hub hooks install` again in each repository (`--remote` names the main remote).
-- ↻ writes a title beside every title box where a Hub has a title model (Ümit #33544): New bug (as before), New
+- ↻ writes a title beside every title box where a Hub has a title model: New bug (as before), New
   thread and New sub-thread (from the first message), Rename thread and Name a thread here (from the thread's
   messages), and a forward's New thread (from the message and the note). A room's or project's name stays the
   person's to choose. `POST /api/bugs/title` is now `POST /api/titles` with `for` ("bug" or "thread") and `text`, or
@@ -462,163 +460,163 @@ Details: [docs/releases/v1.2.1.md](docs/releases/v1.2.1.md).
 - A message with several recordings and a picture fits a phone again: each recording has its own player on its own
   line, with its name (to download) and size under it, and on a phone Share, which saves or sends the file (a web page
   cannot put a sound on the clipboard). Nine recordings had been squeezed into one line, pushing the message wider
-  than the screen (Ümit #33543). A voice message alone keeps only its player and ⋯.
+  than the screen. A voice message alone keeps only its player and ⋯.
 - Android: Approve… or Deny… on an approval's notification while no Agent Hub window is open opened nothing, because
   Android does not let the browser open a window for a notification's button. Now the approval comes back as a
   notification, "Tap to open approval #12 with ✓ Approve ready.", whose tap opens it; opening it takes that one away.
   Tested on a Samsung Galaxy Tab A11 (SM-X130), Android 17, Chrome 159, Agent Hub installed as an app: ✓ and ✕ open
   the approval with Approve or Deny chosen and nothing decided until confirmed; from the lock screen it asks to unlock
   first. Its notifications only arrived with Agent Hub closed once Chrome's battery use was set to Unrestricted.
-- A commit reported to a bug can be reviewed (Ümit #33337, Codex #33439): a person, or an agent of the bug's
+- A commit reported to a bug can be reviewed: a person, or an agent of the bug's
   conversation other than the one that reported it, approves it or requests changes, with a reason (`message-bus` tool
   `op=review`; `POST /api/bugs/:seq/reviews`). The approval's card lists each reviewer's latest verdict, changes
   requested first, and says whether the reviewer is a person, an agent of another machine, an agent on the same machine
   credential, or the requester (not counted). Changes requested do not block ✓ Approve, but a verdict given while the
   card was open must be shown on that card before its ✓ counts. Each decision keeps the verdicts it was made on, shown
   on the card and named in its notice.
-- An approval can be tied to one commit of a bug (Ümit #33337): the agent names the bug, the repository, the full hash
+- An approval can be tied to one commit of a bug: the agent names the bug, the repository, the full hash
   the commit hook reported, and the tests it ran. Its card shows each line with its source and that no independent
   review is recorded yet; a newer commit reported to the bug takes its ✓ Approve away, and the Hub refuses it, until it
   is asked again. The decision names the commit. Approvals without evidence say "Not tied to a commit". The
   `message-bus` tool (and Hermes's) take `bug`, `repo`, `commit` and `tests_*`; `GET /api/tasks/:seq/evidence`.
 - An approval's notification has Approve… and Deny… where the system shows such buttons (Android, desktops): each opens
-  the approval with that choice ready, and you press it in the signed-in app to decide (Ümit #33337). Tapped where
+  the approval with that choice ready, and you press it in the signed-in app to decide. Tapped where
   someone else is signed in, it shows only whom it is for.
 - Tapping the notification of an approval or task assigned to you opens it in a window of its own, with ✓ Approve and
-  ✕ Deny, above whatever is open (Ümit #33337). Decided meanwhile, it shows the outcome; signed out, it opens once
+  ✕ Deny, above whatever is open. Decided meanwhile, it shows the outcome; signed out, it opens once
   you are signed in.
-- A person assigned an approval or task is told of it like a mention (Ümit #33337): a push to their devices, red dots
+- A person assigned an approval or task is told of it like a mention: a push to their devices, red dots
   and, in a browser without push, a notification. A push is held back only for a message their page in front shows
   on screen: an approval in another room or thread, or under a window, now reaches their phone. A muted conversation
   stays quiet.
-- Sign up on the website (Can #33343): on the sign-in page, **Sign up** takes a name and makes a passkey for it, and you
+- Sign up on the website: on the sign-in page, **Sign up** takes a name and makes a passkey for it, and you
   are in Agent Hub as that person. A name a person, an agent, an agent's old name or a built-in id has is refused. The
   account is ordinary, with no role; `agent-hub role NAME --grant universal_reader` on the Hub's machine gives one.
   People who signed up stay people of the Hub after a restart, beside `--humans`. `POST /api/auth/signup/options`
   `{name}` and `/api/auth/signup/verify`.
-- Hermes agents show busy only while their chat is in a turn (Can #33269): cron jobs and other Hermes sessions show in
+- Hermes agents show busy only while their chat is in a turn: cron jobs and other Hermes sessions show in
   Live output, not as busy. Zeki ran cron turns 97 of 120 minutes and looked busy while it answered at once. A Hermes
   turn whose tool never reports its end stops counting after 6 hours.
-- `agent-hub up` brings back what was running, as the Hub last saw it (Can #33240): an agent that joins is to be
+- `agent-hub up` brings back what was running, as the Hub last saw it: an agent that joins is to be
   restored; one whose session you quit (omp: /exit, /quit, Ctrl+D; pi: quit) is not; one lost to a reboot, a crash or
   the network still is, however long ago. Agents running now are left alone. `--since-days` is gone. Codex and the
   other tools cannot tell the Hub that you quit them yet, so their agents are restored after a quit too.
   `quitAt` on agents in `GET /api/state`; agents send `{"type":"leaving"}` before closing on purpose. On upgrade, every
   agent counts as closed until it next connects.
-- A message with a web link shows the page's preview under it, as chat apps do: its picture, site, title and description
-  (Can #33015); an X post, an Amazon product and a GitHub repository each get theirs. The Hub reads the page (public
+- A message with a web link shows the page's preview under it, as chat apps do: its picture, site, title and
+  description; an X post, an Amazon product and a GitHub repository each get theirs. The Hub reads the page (public
   addresses only) and serves the picture, so readers' browsers never contact the site. `GET /api/link-preview?url=`.
-- New bug: Room is a plain drop-down of the active rooms and projects, by name (Ümit #33348, #33372); an archived one
-  only while open on the left. Priority sits beside Assignee; "More" and the per-bug instructions are gone (Can #33331):
+- New bug: Room is a plain drop-down of the active rooms and projects, by name; an archived one
+  only while open on the left. Priority sits beside Assignee; "More" and the per-bug instructions are gone:
   what one bug needs goes in its description, and every bug's instructions stay in Settings.
-- A picture is copied with one click, beside it in a message and in the viewer (Ümit #33314).
-- A bare web address (www.example.com, example.com/path) is a link (Ümit #33321).
-- New bug sets a place up as the last bug you filed there: its assignee (or none) and priority, on every device
-  (Can #33012). Where your last bug went and to whom is kept on the Hub now too: it was forgotten at each reload.
-- Your browsers agree on what is unread (Can #32710): how far you read in each conversation and thread is kept on
+- A picture is copied with one click, beside it in a message and in the viewer.
+- A bare web address (www.example.com, example.com/path) is a link.
+- New bug sets a place up as the last bug you filed there: its assignee (or none) and priority, on every device. Where
+  your last bug went and to whom is kept on the Hub now too: it was forgotten at each reload.
+- Your browsers agree on what is unread: how far you read in each conversation and thread is kept on
   the Hub, so what you read on the desktop is no longer counted as unread on your phone. Reading in one browser clears
   the count in the others at once; each browser carries what it read before this version to the Hub once.
   `POST /api/read`, and `readMarks` in `GET /api/state`.
 - Forward lists rooms, then people, then agents, each under its heading, and says "To · a room, a person or an agent"
-  (Ümit #32729: people seemed not offered).
+  (people seemed not offered).
 
 ## 1.2.0 (2026-12-17)
 
 Details: [docs/releases/v1.2.0.md](docs/releases/v1.2.0.md).
 
-- After Create, a new bug's page says "✓ Created" (and to whom it went) for six seconds (Can #32715).
-- The Bugs window has its full width beside its ✕, and on phones starts at the top whatever it shows (Ümit #32718).
-- An approval's notice and line say Approved and Denied, the words of its buttons, not Done and Rejected (Ümit #32718).
-- New bug offers a project with "(no room)" also when it was archived for being idle; filing there brings it back (Ümit #32684).
-- An answer banner starts over the conversation, left of an open Workspace, not over it (Ümit #32658).
-- A bug filed with a title alone says "No description." in a plain line, not in a frame that looked like an empty box, and its writer gets "Add a description" (Ümit #32645).
-- Every large Hub answer goes gzipped to a browser that takes it, the start's state too (Ümit #32630): the app draws sooner over a slow line.
-- The website loads faster over a slow line (Can #32618): its page, script and styles are sent gzipped (the script about a quarter of its size), and a reopen downloads nothing when the version is unchanged.
-- Bugs read plainer (Ümit #32521, #32525, #32527, #32528): one Room or project list in New bug; Won't fix… beside Fixed opens a chooser of reasons in plain words, then Close as won't fix (Ümit #32554); "Changes here are saved as soon as you make them." under the controls, and Send comment pressed with nothing written says so (Ümit #32553, #32558); a priority or assignee changed on a bug's page says ✓ Saved; no explanations inside the boxes, beside their labels instead.
-- What you are typing on a bug's page (a comment, an edit, a Won't fix reason) or in the New bug form is kept when a reply or another bug arrives, and a new website version waits for it (Ümit #32444, #32446).
-- On phones the Bugs pages' ← Bugs, + New bug and other links are a finger's size, ← Bugs and + New bug apart (Ümit #32436).
-- Typing in the Bugs search keeps the phone's keyboard open (Ümit #32434): only the list under the box follows the typing; the box is never drawn again.
-- A bug needs only a title (Can #32317): the description is optional, and the bug's page says "No description."
-- Agents are pinned as rooms are (Can #32310, #32325): the pin on an agent in the list puts it among the tabs above
+- After Create, a new bug's page says "✓ Created" (and to whom it went) for six seconds.
+- The Bugs window has its full width beside its ✕, and on phones starts at the top whatever it shows.
+- An approval's notice and line say Approved and Denied, the words of its buttons, not Done and Rejected.
+- New bug offers a project with "(no room)" also when it was archived for being idle; filing there brings it back.
+- An answer banner starts over the conversation, left of an open Workspace, not over it.
+- A bug filed with a title alone says "No description." in a plain line, not in a frame that looked like an empty box, and its writer gets "Add a description".
+- Every large Hub answer goes gzipped to a browser that takes it, the start's state too: the app draws sooner over a slow line.
+- The website loads faster over a slow line: its page, script and styles are sent gzipped (the script about a quarter of its size), and a reopen downloads nothing when the version is unchanged.
+- Bugs read plainer: one Room or project list in New bug; Won't fix… beside Fixed opens a chooser of reasons in plain words, then Close as won't fix; "Changes here are saved as soon as you make them." under the controls, and Send comment pressed with nothing written says so; a priority or assignee changed on a bug's page says ✓ Saved; no explanations inside the boxes, beside their labels instead.
+- What you are typing on a bug's page (a comment, an edit, a Won't fix reason) or in the New bug form is kept when a reply or another bug arrives, and a new website version waits for it.
+- On phones the Bugs pages' ← Bugs, + New bug and other links are a finger's size, ← Bugs and + New bug apart.
+- Typing in the Bugs search keeps the phone's keyboard open: only the list under the box follows the typing; the box is never drawn again.
+- A bug needs only a title: the description is optional, and the bug's page says "No description."
+- Agents are pinned as rooms are: the pin on an agent in the list puts it among the tabs above
   the conversation and first among the agents; pressed again, it unpins. Pins and filters each keep one column.
-- + New bug opens the form in a window over the room, as the room's settings do (Ümit #32186).
-- The Bugs list reads like Threads… (Ümit #32254): one search over titles and descriptions as you type, "Open only",
+- + New bug opens the form in a window over the room, as the room's settings do.
+- The Bugs list reads like Threads…: one search over titles and descriptions as you type, "Open only",
   the other filters folded under More filters, and rows of the title over a grey line.
-- The bug form (Ümit #32186, #32189, #32191): the assignee picked from the members by @name; a two-line title box to
+- The bug form: the assignee picked from the members by @name; a two-line title box to
   type, dictate or have written from the description (↻), its errors right under it; 🎤 in the description too;
   priorities that say what they mean (P0 Urgent … P3 Low); fields as in New room, 16 px so an iPhone no longer zooms
-  in (which pushed an answer banner's ✕ out of sight, #32182); + New bug on a bug's page. Titles are written without
+  in (which pushed an answer banner's ✕ out of sight); + New bug on a bug's page. Titles are written without
   example reports in the prompt: LFM3 had copied an example into a short report's title.
-- Every message's ⋯ files a bug about it (Can #32103, #32109): New bug in a dialog over the conversation, its
+- Every message's ⋯ files a bug about it: New bug in a dialog over the conversation, its
   description starting with the message's number and the words selected in it, quoted; on a bug's message, its page.
   Workspace extensions get both: `messageAction` (a ⋯ button with the message and the selection) and
   `openPaneDialog` (their own page in a dialog).
 - A commit's FIXES= and BUG= lines reach the bug when the agent committing works outside the repository's folder
-  (a worktree, another checkout): the bug's assignee posts it, if it is one of the machine's agents (Can #32079).
-- The bug form writes the title (Can #32051): a closed Title box under Assignee, filled from the description by ↻ (or
+  (a worktree, another checkout): the bug's assignee posts it, if it is one of the machine's agents.
+- The bug form writes the title: a closed Title box under Assignee, filled from the description by ↻ (or
   on Create) by a small model (`--ext title=URL,box=title`, the complete extension); when none comes the form says why
-  and opens the box. The model's title is a draft the bug's assignee is asked once to keep or replace (Can #32056).
-- Every message an agent gets says where it is (Ümit #31966): the project above its conversation, the room, the
+  and opens the box. The model's title is a draft the bug's assignee is asked once to keep or replace.
+- Every message an agent gets says where it is: the project above its conversation, the room, the
   thread and the sub-thread with their titles, one line under the header (`(In @@web ("Web app") › #ui › thread #12
   "Release plan" › sub-thread #19 "Banner text".)`). Hermes says the same.
-- A rail at the right edge holds Inbox, Bookmarks, Search and Bugs (Can #31860, #31862), with the Workspace open or
+- A rail at the right edge holds Inbox, Bookmarks, Search and Bugs, with the Workspace open or
   closed; the one shown joins the Workspace as its tab. ✉ and ☆ left the top bar, Inbox, Bookmarks and Search the top
   of the list, and Bugs the Workspace menu. On a phone the rail stands beside the list and the Workspace.
-- Extensions declare their own rail button (Can #31868): the website's with `rail: { icon, label, badge }`, a page the
+- Extensions declare their own rail button: the website's with `rail: { icon, label, badge }`, a page the
   Hub serves with `--ext NAME=URL,launcher=LABEL,icon=ICON`, ICON one of the website's icons or an SVG the page serves
   (`icon=icon.svg`). Such a page opens from the rail instead of Tools.
-- A message longer than 1,546 characters shows its first 773, then "(more)"; opened, it ends with "(less)" (Can #29979,
-  #29988). The message stays where it is on screen either way.
+- A message longer than 1,546 characters shows its first 773, then "(more)"; opened, it ends with "(less)". The message
+  stays where it is on screen either way.
 - A page older than the website's script (a phone restoring a tab from before an update) reloads itself once instead
-  of stopping with "Missing #…" (Ümit #30007).
-- Bookmarks shows each message the way its room does, with its buttons, under the conversation's name (Can #30205).
+  of stopping with "Missing #…".
+- Bookmarks shows each message the way its room does, with its buttons, under the conversation's name.
   Reply, Edit and Delete open the message in its room first and act there; starting a sub-thread and replying to a
   selected part stay in the room.
 - On a phone, 🎤 no longer puts the keyboard down first while the browser has yet to ask for the microphone, so the
-  question comes at once (Ümit #30275: an iPhone Home Screen app refused without asking after the keyboard went down).
+  question comes at once (an iPhone Home Screen app refused without asking after the keyboard went down).
 - When an iPhone Home Screen app refuses the microphone without asking, the explanation under the box ends with a
-  button that reloads Agent Hub, so the next 🎤 can ask again without swiping the app away (Ümit #30298). If the reload
+  button that reloads Agent Hub, so the next 🎤 can ask again without swiping the app away. If the reload
   would drop something (an open window's text or files, a message being edited, files waiting in a box), it asks
-  first (codex #30301).
-- The account at the right of the top bar shows the person's display name where one is set, else the account name
-  (Ümit #30576); the account name stays in its tooltip.
-- Copy on a long message folded to its beginning copies the whole message, without "…" and "(more)" (Can #30760).
+  first.
+- The account at the right of the top bar shows the person's display name where one is set, else the account name; the
+  account name stays in its tooltip.
+- Copy on a long message folded to its beginning copies the whole message, without "…" and "(more)".
 - Live opened on a conversation with several agents (a room, or two agents' DM read with universal_reader) offers
-  each agent's Live ("Choose an agent to watch") instead of saying one of them "has no Live" (Can #30829).
+  each agent's Live ("Choose an agent to watch") instead of saying one of them "has no Live".
 - Rows framed by pipes render as a table even without the `|---|` line under the first row, which becomes the header,
-  when the first two rows have the same number of cells (Can #30895).
+  when the first two rows have the same number of cells.
 - A conversation's own pages: every HTML, Markdown or text file published in a room, project or DM (Publish… on the
   file, or an agent's op=publish) has its own item, under its published name, in that conversation's Workspace menu,
-  opening its latest version (Can #31568). Publishing a new file under the same name updates it.
-- ↻ on an opened HTML, Markdown or text page (Can #31842): a published page shows the version published since it was
+  opening its latest version. Publishing a new file under the same name updates it.
+- ↻ on an opened HTML, Markdown or text page: a published page shows the version published since it was
   opened, else says it is the latest; an HTML page starts afresh, its scripts run again.
 - The sidebar's Only unread is a closed envelope, and beside it a leaf turns on **Minimal**: every entry its name only,
-  without folders, hosts, members and times (Can #31850). Both are kept per browser.
-- Bugs (Can #31580): a task of type `bug` in a project or room, with a priority (P0–P3), a status (open, fixed, won't
+  without folders, hosts, members and times. Both are kept per browser.
+- Bugs: a task of type `bug` in a project or room, with a priority (P0–P3), a status (open, fixed, won't
   fix with its reason) and one assignee or none. Agents file and work them with the `task` tool (`type: "bug"`);
   `GET /api/bugs` lists them and `POST /api/bugs/bulk` changes many at once. A bug's writer edits and deletes it like
   any message. [docs/bugs.md](docs/bugs.md). Files go with a new bug or a comment: 📎, or a picture pasted or dropped
-  into the box (Can #31855); a bug's page shows them.
+  into the box; a bug's page shows them.
 - The Workspace's **Bugs** tab: the bugs of the project or room on the left (or everywhere) with filters, ticking
   several for Fixed, Reopen, Won't fix, Priority or Assign at once; a bug's page with its state, description and
   comments; and **+ New bug**, which remembers where your last bug went and to whom. Projects and rooms can name an
-  **owner** (⚙ → Owner, or `op=owner`), who new bugs there go to by default (Can #31609).
-- Instructions for agents (Can #31593): agents get them with every bug and every reply in its thread, never drawn in
+  **owner** (⚙ → Owner, or `op=owner`), who new bugs there go to by default.
+- Instructions for agents: agents get them with every bug and every reply in its thread, never drawn in
   the conversation but shown on the bug's page. People set them for every bug in Settings, and for one bug on its
   form; agents cannot set any. The first ones ask for `BUG=` and `FIXES=` lines in commits.
 - `agent-hub hooks install` puts a post-commit hook in a repository: a commit with `BUG=12,34` lines is posted to
-  those bugs with its changed files, and `FIXES=12` also closes the bug as Fixed (Can #31607). Never twice, and a commit
+  those bugs with its changed files, and `FIXES=12` also closes the bug as Fixed. Never twice, and a commit
   never fails because of it.
 
 ## 1.1.5 (2026-12-12)
 
 Details: [docs/releases/v1.1.5.md](docs/releases/v1.1.5.md).
 
-- **With threads on, a room loads a thread's replies only when it is opened** (Can #29900, #29928). A room loads the
+- **With threads on, a room loads a thread's replies only when it is opened**. A room loads the
   newest 30 things it shows: messages in no thread, and each thread as its first message with what its bar says (title,
   replies, who wrote last, whether any reply is unread or mentions you). Before, it loaded the newest 100 messages; in
   #demos those were all in one thread, and the room showed a single bar. #demos now opens with 14 KB instead of 133.
-- A thread's bar says "new" when any reply is unread, not how many (Can #29935).
+- A thread's bar says "new" when any reply is unread, not how many.
 - `GET /api/conversations/:id/messages?items=N` (`before` for the page before) and
   `GET /api/conversations/:id/threads/:seq/messages` (a whole reply chain). Large message pages are gzipped.
 
@@ -626,7 +624,7 @@ Details: [docs/releases/v1.1.5.md](docs/releases/v1.1.5.md).
 
 Details: [docs/releases/v1.1.4.md](docs/releases/v1.1.4.md).
 
-- **Each message stores its thread** (Can #29812): when it is written it gets the thread of the message it answers
+- **Each message stores its thread**: when it is written it gets the thread of the message it answers
   (`threadId`, the first message of its reply chain) and the sub-thread starts on its way there (`threadKnots`). They
   are kept up to date when a sub-thread is made, made a thread of its own, or a message or thread is moved. The room
   groups threads from them instead of guessing from what it loaded, and the Hub looks threads up instead of walking
@@ -649,7 +647,7 @@ Details: [docs/releases/v1.1.4.md](docs/releases/v1.1.4.md).
 
 Details: [docs/releases/v1.1.3.md](docs/releases/v1.1.3.md).
 
-- **Agents as readers** (Can #29509): an agent can hold `universal_reader` (`agent-hub role AGENT --grant
+- **Agents as readers**: an agent can hold `universal_reader` (`agent-hub role AGENT --grant
   universal_reader`), or act for a person (`--for HUMAN`) and read what they read, their role included. It gets a key
   of its own, so other agents on its machine don't share its access on the Hub.
 - The installer ends with a security recommendation: run the Hub under a dedicated account or on a separate host,
@@ -659,7 +657,7 @@ Details: [docs/releases/v1.1.3.md](docs/releases/v1.1.3.md).
 
 Details: [docs/releases/v1.1.2.md](docs/releases/v1.1.2.md).
 
-- **Roles for people** (Can #29464): `agent-hub role NAME --grant universal_reader` (or `--revoke`), on the Hub's
+- **Roles for people**: `agent-hub role NAME --grant universal_reader` (or `--revoke`), on the Hub's
   machine. Nobody has a role until it is given.
 - **An agent's Live is private to it:** it may hold private information, so only people with `universal_reader` can
   watch it, from a DM or a room alike; taking the role away stops a running stream within seconds. The "doing" line
@@ -759,7 +757,7 @@ Details: [docs/releases/v1.1.0.md](docs/releases/v1.1.0.md).
   members lines; with offline agents shown, a folded "▸ Not seen for 3 days" lists them. Nothing is deleted: once one
   connects again it is back as it was, without a backlog: what was still held for it from before it retired expires
   then (its writer sees "expired"), so a later reconnect does not bring it either. Details: docs/projects.md, Wake lists.
-- **Agents are never forgotten** (Codex #26198): the Hub no longer deletes agents offline for 15 days, so one away for
+- **Agents are never forgotten**: the Hub no longer deletes agents offline for 15 days, so one away for
   weeks keeps its id, conversations, settings and delivered messages and comes back as it was, like after 3 days.
   `--forget-offline-days` is ignored, with a note on stderr.
 - **Sub-threads are back:** with threads on, in an open thread, ⋯ → **Start a sub-thread here** on a message asks
