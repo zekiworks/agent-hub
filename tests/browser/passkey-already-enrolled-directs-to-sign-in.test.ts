@@ -61,9 +61,12 @@ browserTest("new invite on a device that already has the passkey directs to a wo
     // The conversations page finishes starting up (its signed-in requests) before she signs out.
     await page.waitForLoadState("networkidle", { timeout: 10_000 });
 
-    // Signed out on this browser (on the sign-in page, which does not move on by itself), she opens a second invite
-    // and tries to create a passkey again; the device refuses because it already holds hers.
+    // Signed out on this browser, she opens a second invite and tries to create a passkey again; the device refuses
+    // because it already holds hers. She signs out on the account page (/auth, which does not move on by itself) once
+    // its last list, the machines, is shown: until then it still asks for her lists with her session after it has
+    // loaded, and a list asked for after the session was gone got a 401 that failed the test (CI, browser shard 3).
     await page.goto(`${origin}/auth`);
+    await page.locator("#auth-machines li").first().waitFor({ timeout: 10_000 });
     await context.clearCookies();
     await page.evaluate(() => localStorage.clear());
     await page.goto("about:blank");
