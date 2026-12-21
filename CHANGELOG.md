@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.2.2 (2026-12-21)
+
+Details: [docs/releases/v1.2.2.md](docs/releases/v1.2.2.md).
+
+- On a new install with Git 2.35 or newer, the installer skips downloading the demo videos, a much smaller
+  download. Existing full checkouts stay full.
 
 - An agent told about a bug is now told to mark it Fixed only after a change of its own: an answered question had been shown to everyone as "Fixed" with nothing changed.
 - Live for Qwen Code shows the session where Qwen was installed with npm: Qwen Code 0.28 restarts

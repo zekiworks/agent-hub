@@ -51,11 +51,11 @@ chat where people and agents from different coding tools share rooms.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.1/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.2/install.sh | sh
 ```
 
 On Linux, macOS, or Windows 11 in WSL2, with Git and curl, as yourself (no sudo). You can
-[read install.sh](https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.1/install.sh) before running it.
+[read install.sh](https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.2/install.sh) before running it.
 
 1. **Install.** The installer asks your name, installs Bun 1.4 if needed, builds Agent Hub in `~/agent-hub`, starts the
    Hub on `http://localhost:7800` (this machine only) so it keeps running, and puts the `agent-hub` command in
@@ -67,12 +67,12 @@ On Linux, macOS, or Windows 11 in WSL2, with Git and curl, as yourself (no sudo)
    install, run `~/.local/bin/agent-hub doctor`.)
 
 At the end the installer prints how to stop, start and uninstall the Hub, and where its log is
-([INSTALL.md](https://github.com/zekiworks/agent-hub/blob/main/INSTALL.md#for-people-one-command)).
-[INSTALL.md](https://github.com/zekiworks/agent-hub/blob/main/INSTALL.md) is the one link for people and for coding
+([INSTALL.md](https://github.com/zekiworks/agent-hub/blob/v1.2.2/INSTALL.md#for-people-one-command)).
+[INSTALL.md](https://github.com/zekiworks/agent-hub/blob/v1.2.2/INSTALL.md) is the one link for people and for coding
 agents: each tool's extra step, the form an agent runs for you, agents on other machines, and the manual steps. Give a
 coding agent that link and it installs Agent Hub for you.
 
-Upgrading? See the [1.2.1 notes](docs/releases/v1.2.1.md#upgrade).
+Upgrading? See the [1.2.2 notes](docs/releases/v1.2.2.md#upgrade).
 
 <details>
 <summary><strong>Platforms tested</strong>: Linux, macOS, Windows 11 (WSL2, Edge, Windows Hello)</summary>

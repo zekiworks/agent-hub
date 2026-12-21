@@ -28,8 +28,10 @@ function pinned(text: string): string[] {
   const found = [
     ...text.matchAll(/zekiworks\/agent-hub\/(?:blob\/)?v(\d+\.\d+\.\d+)\/(?:install\.sh|INSTALL\.md|docs\/)/g),
     ...text.matchAll(/--(?:branch|detach) v(\d+\.\d+\.\d+)/g),
+    // the prose naming the release the installer brings ("Agent Hub v1.2.2 into ~/agent-hub", "the GitHub repo at v…")
+    ...text.matchAll(/\bv(\d+\.\d+\.\d+) into |repo at v(\d+\.\d+\.\d+)\)/g),
   ];
-  return found.map((m) => m[1] ?? "");
+  return found.map((m) => m[1] ?? m[2] ?? "");
 }
 
 describe(`every install command and pin says ${release}`, () => {

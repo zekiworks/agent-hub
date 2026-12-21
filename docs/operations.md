@@ -457,7 +457,7 @@ if you run them, then run the installer of the newer release, with the same name
 put its tag, `vX.Y.Z`, in place of `v1.2.1`):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.1/install.sh | sh -s -- --name NAME
+curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.2/install.sh | sh -s -- --name NAME
 ```
 
 It stops the Hub, backs up its data to `~/agent-bus-backup-…/hub.tar` (restore it as [above](#restore)), then updates
