@@ -146,16 +146,16 @@ test("@mail's answer to an agent's mail replies to a message of exactly that per
   }
 });
 
-test("@mail's mail from outside goes only into the Hub's own private room of its whole address, made with the Hub's owners and the agent; never a room found by its name, a person's DM or a thread (Codex #37956)", async () => {
+test("@mail's mail from outside goes only into the Hub's own private room of its whole address, made with the Hub's admins and the agent; never a room found by its name, a person's DM or a thread (Codex #37956)", async () => {
   const { bus, dataDir } = hub();
   await agent(bus, "mail", { bridge: true });
   const codex = await agent(bus, "codex");
   const outside = { from: "mail", to: "@codex", mailbox: "info@zekiworks.ai", deliveredTo: "hildeagenthub@gmail.com", rule: "r1", text: "external mail from notifications@github.com" };
-  // A Hub with no owner has nobody to read it: refused, and no room is made.
+  // A Hub with no admin has nobody to read it: refused, and no room is made.
   const unread = await postJson(bus, "/api/messages", outside);
   expect(unread.status).toBe(409);
   const db = new Database(path.join(dataDir, "message-bus.sqlite"));
-  setRole(db, "carol", "owner", true);
+  setRole(db, "carol", "admin", true);
   db.close();
   // An open room someone made with the name the mail's room would have is not taken for it.
   const lookalike = await send(bus, { from: "can", to: "#mail-info-zekiworks-ai", text: "our open room" });
@@ -189,26 +189,26 @@ test("@mail's mail from outside goes only into the Hub's own private room of its
   ]) {
     expect((await postJson(bus, "/api/messages", wrong)).status).toBe(400);
   }
-  // Can, no owner, is not in it and does not read it.
+  // Can, no admin, is not in it and does not read it.
   expect((await busFetch(bus, `/api/conversations/${posted.conversation.id}/messages`, {}, "can")).status).toBe(404);
   expect((await getJson<MessagesResponse>(bus, `/api/conversations/${lookalike.conversation.id}/messages`, "can")).messages.map((m) => m.text)).toEqual(["our open room"]);
 });
 
-/** The notes @system left `owner` in their DM with it. */
-async function notesTo(bus: BusServerHandle, owner: string): Promise<string[]> {
-  const { conversations } = await getJson<StateResponse>(bus, "/api/state", owner);
-  const dm = conversations.find((c) => c.kind === "dm" && c.members.includes("system") && c.members.includes(owner));
-  return dm ? (await getJson<MessagesResponse>(bus, `/api/conversations/${dm.id}/messages`, owner)).messages.map((m) => m.text) : [];
+/** The notes @system left `admin` in their DM with it. */
+async function notesTo(bus: BusServerHandle, admin: string): Promise<string[]> {
+  const { conversations } = await getJson<StateResponse>(bus, "/api/state", admin);
+  const dm = conversations.find((c) => c.kind === "dm" && c.members.includes("system") && c.members.includes(admin));
+  return dm ? (await getJson<MessagesResponse>(bus, `/api/conversations/${dm.id}/messages`, admin)).messages.map((m) => m.text) : [];
 }
 
-test("@mail posts in its room only while it is private with exactly the Hub's owners and its agent; else nothing is posted and the owner alone is told, once (Codex #37956)", async () => {
+test("@mail posts in its room only while it is private with exactly the Hub's admins and its agent; else nothing is posted and the admin alone is told, once (Codex #37956)", async () => {
   const { bus, dataDir } = hub();
   await agent(bus, "mail", { bridge: true });
   await agent(bus, "codex");
   await agent(bus, "beta");
   const grant = (person: string) => {
     const db = new Database(path.join(dataDir, "message-bus.sqlite"));
-    setRole(db, person, "owner", true);
+    setRole(db, person, "admin", true);
     db.close();
   };
   grant("carol");
@@ -226,30 +226,30 @@ test("@mail posts in its room only while it is private with exactly the Hub's ow
   await refused("#mail-info-zekiworks-ai is open now, not private");
   await refused("#mail-info-zekiworks-ai is open now, not private");
   expect(await notesTo(bus, "carol")).toEqual([
-    "mail> mail from outside to info@zekiworks.ai delivered to hildeagenthub@gmail.com is not posted: #mail-info-zekiworks-ai is open now, not private. It waits until #mail-info-zekiworks-ai is private again, with exactly the Hub's owners and its agent in it.",
+    "mail> mail from outside to info@zekiworks.ai delivered to hildeagenthub@gmail.com is not posted: #mail-info-zekiworks-ai is open now, not private. It waits until #mail-info-zekiworks-ai is private again, with exactly the Hub's admins and its agent in it.",
   ]);
   await change("project", { from: "carol", visibility: "discoverable" });
   await refused("is discoverable now, not private");
   await change("project", { from: "carol", visibility: "private" });
   expect((await send(bus, outside)).conversation.id).toBe(room);
 
-  // Someone who is no owner added; then an owner granted who is not in it; then an agent no mail goes to.
+  // Someone who is no admin added; then an admin granted who is not in it; then an agent no mail goes to.
   await change("members", { from: "carol", ids: ["can"] });
-  await refused("@can, who is not one of the Hub's owners, is in #mail-info-zekiworks-ai");
+  await refused("@can, who is not one of the Hub's admins, is in #mail-info-zekiworks-ai");
   grant("can");
   expect((await send(bus, outside)).conversation.id).toBe(room);
   await change("leave", { from: "can" });
-  await refused("the Hub's owner @can is not in #mail-info-zekiworks-ai");
+  await refused("the Hub's admin @can is not in #mail-info-zekiworks-ai");
   await change("members", { from: "carol", ids: ["can", "beta"] });
   await refused("@beta was added to #mail-info-zekiworks-ai, and no mail goes to it");
   await change("remove", { from: "carol", id: "beta" });
   expect((await send(bus, outside)).conversation.id).toBe(room);
-  // Each problem told Carol, the first owner, once; nobody else, and nothing reached the room meanwhile.
+  // Each problem told Carol, the first admin, once; nobody else, and nothing reached the room meanwhile.
   expect((await notesTo(bus, "carol")).map((t) => t.replace(/^mail> mail from outside to info@zekiworks\.ai delivered to hildeagenthub@gmail\.com is not posted: (.*?)\. It waits.*$/, "$1"))).toEqual([
     "#mail-info-zekiworks-ai is open now, not private",
     "#mail-info-zekiworks-ai is discoverable now, not private",
-    "@can, who is not one of the Hub's owners, is in #mail-info-zekiworks-ai",
-    "the Hub's owner @can is not in #mail-info-zekiworks-ai",
+    "@can, who is not one of the Hub's admins, is in #mail-info-zekiworks-ai",
+    "the Hub's admin @can is not in #mail-info-zekiworks-ai",
     "@beta was added to #mail-info-zekiworks-ai, and no mail goes to it",
   ]);
   expect(await notesTo(bus, "can")).toEqual([]);
@@ -262,7 +262,7 @@ test("@mail's rooms are one per route: info@'s mail delivered to two plus addres
   await agent(bus, "codex");
   await agent(bus, "beta");
   const db = new Database(path.join(dataDir, "message-bus.sqlite"));
-  setRole(db, "carol", "owner", true);
+  setRole(db, "carol", "admin", true);
   db.close();
   const outside = (to: string, tag: string) => ({ from: "mail", to, mailbox: "info@zekiworks.ai", deliveredTo: `hildeagenthub+${tag}@gmail.com`, rule: tag, text: `external mail for ${to}` });
 

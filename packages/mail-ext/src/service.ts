@@ -1,12 +1,12 @@
 // The mail bridge with its Email settings (Can #37896): one MailBridge per mailbox and the MailSender, configured from
 // settings.ts and configured again whenever the settings are saved, with no restart; and the settings page, which the
-// Hub shows in its Workspace from Tools → Email settings (`--ext mail=URL,box=mail,launcher=Email settings…,posts,owner`).
+// Hub shows in its Workspace from Tools → Email settings (`--ext mail=URL,box=mail,launcher=Email settings…,posts,admin`).
 //
-// Only the Hub's owners reach the page (Codex #37901, #37956): the Hub lists it for them, and serves it and forwards its
-// POSTs only with an owner's own session, never the website's file key (so, until keys scoped to one page exist, not
+// Only the Hub's admins reach the page (Codex #37901, #37956): the Hub lists it for them, and serves it and forwards its
+// POSTs only with an admin's own session, never the website's file key (so, until keys scoped to one page exist, not
 // in the website's frame); and here every request of the page's API must still carry the viewer the Hub signed
 // (X-Bus-Viewer, X-Bus-Signature: HMAC-SHA256 of "<person>\n<body>" with <data dir>/mail-extension.secret), which the
-// Hub signs for owners alone. The page's API is POST only, so every request is signed, reads too. No password ever
+// Hub signs for admins alone. The page's API is POST only, so every request is signed, reads too. No password ever
 // leaves the bridge: the page is told only whether one is saved. "Test connection" signs in and out; only "Send a test
 // mail to me" sends anything, and only to the viewer's own address in the form.
 import type { Database } from "bun:sqlite";
@@ -146,8 +146,8 @@ export class MailService {
   /**
    * Proof is evidence, not consent (Codex #37965, #37966): a rule for Google's forwards that is on without a real forward
    * verified for its mailbox, provider, authserv-id and itself as they are now (the proofs of before were dropped, or
-   * the files were edited) is turned off, and saved so: it waits for the owner across restarts. Its next real forward
-   * is kept as the proof and told the owner, never posted, and none after it is until the owner turns it on again.
+   * the files were edited) is turned off, and saved so: it waits for the admin across restarts. Its next real forward
+   * is kept as the proof and told the admin, never posted, and none after it is until the admin turns it on again.
    */
   private hold(): void {
     let held = false;
@@ -234,7 +234,7 @@ export class MailService {
     if (req.method !== "POST" || !route.startsWith("/api/")) return undefined;
     const text = await req.text();
     const viewer = this.viewer(req, text);
-    if (!viewer) return Response.json({ error: "Only the Hub's owner changes Email settings, through the Hub." }, { status: 403 });
+    if (!viewer) return Response.json({ error: "Only the Hub's admin changes Email settings, through the Hub." }, { status: 403 });
     let body: Record<string, unknown>;
     try {
       body = JSON.parse(text || "{}") as Record<string, unknown>;

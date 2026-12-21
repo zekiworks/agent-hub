@@ -7,7 +7,7 @@
 // Mail from outside (Can #37909, #37914, #37920): a public mailbox takes mail from anyone, and a forwarding mailbox takes
 // mail Google forwarded from an address its rule names (googleForward). The first matching rule names the agent; the
 // mail goes into the room of its route, the address it came to or was forwarded from and the address of this mailbox it
-// was delivered to, and of its rule: two rules never share a room (the Hub makes it once, with the Hub's owners and the
+// was delivered to, and of its rule: two rules never share a room (the Hub makes it once, with the Hub's admins and the
 // rule's agent, and posts there only while it stays so: Codex #37956, #37965, #37966, #37972), marked external with
 // its sender's verdict, never in a person's DM, never answered by mail, never routed by @names in it, never matched to
 // a thread by In-Reply-To. It wakes the agent at most so many times an hour per mailbox and per rule of that mailbox;
@@ -49,7 +49,7 @@ import type { Mailbox, MailboxSession, Mailer } from "./mailbox";
 /** At most one answer by mail to a sender in this long (Can #36529). */
 export const REPLY_EVERY_MS = 10 * 60_000;
 const HOUR_MS = 3600_000;
-/** At most this many notes to the Hub's owner about forwards an hour (Codex #37936): forged ones may come in floods. */
+/** At most this many notes to the Hub's admin about forwards an hour (Codex #37936): forged ones may come in floods. */
 const FLAGS_PER_HOUR = 10;
 
 /** "forward": people forward to it with @agents on the first line (Can #36529); "public": anyone writes to it (Can #37909). */
@@ -199,7 +199,7 @@ export function bridgeTables(db: Database): void {
     -- its provider and authserv-id, the rule's forwarding address, sender domain and sealers): a rule acts on such
     -- forwards only with one for all of these as they are now.
     CREATE TABLE IF NOT EXISTS forward_proofs (scope TEXT PRIMARY KEY, at INTEGER NOT NULL);
-    -- Each note to the Hub's owner about a forward (Codex #37936), so a flood of forged ones is told only so often.
+    -- Each note to the Hub's admin about a forward (Codex #37936), so a flood of forged ones is told only so often.
     CREATE TABLE IF NOT EXISTS flags (at INTEGER NOT NULL);
     -- Each mailbox's intake as last applied (Codex #37957), by address: why it is off (NULL: read), and whether its next
     -- look starts at the inbox's end, leaving what came while it was off alone.
@@ -239,7 +239,7 @@ export class MailBridge {
   /**
    * The rules for Google's forwards this generation acts on (Codex #37965, #37966): on, and proven when it began. A
    * proof is evidence, not consent: the forward that proves a rule is never posted, and neither is any after it until
-   * the rule is given on again (MailService turns a rule on without its proof off, so only the owner does that).
+   * the rule is given on again (MailService turns a rule on without its proof off, so only the admin does that).
    */
   private consented: ReadonlySet<Rule>;
   /** Settings saved since this generation began: the next poll's. */
@@ -397,7 +397,7 @@ export class MailBridge {
     const domain = sender.slice(sender.lastIndexOf("@") + 1);
     const subject = mail.subject ?? "";
     // The address of this mailbox it was delivered to (Can #37958, Codex #37959): a plus address chooses the rule that
-    // names it, never trust, and never an agent by its tag. One no rule names reaches nobody: the owner alone is told.
+    // names it, never trust, and never an agent by its tag. One no rule names reaches nobody: the admin alone is told.
     const delivered = deliveredTo(headers, this.o.address);
     if (delivered !== undefined && delivered !== this.o.address && !this.o.rules.some((r) => r.deliveredTo === delivered)) {
       const told = await this.flag(key, `a mail from ${sender} was delivered to ${delivered}, which no rule of ${this.o.address} names. It was not posted.`);
@@ -414,8 +414,8 @@ export class MailBridge {
     // Mail Google forwarded from an address a rule names, to the address the rule is for (this mailbox, or one of its
     // plus addresses), of mail from its sender domain (Can #37920, Codex #37936): its From is the original sender's, on
     // no list. A rule acts only once one real forward was verified for this mailbox, provider, authserv-id and the rule
-    // as it is (Codex #37956), and the owner turned it on after that (Codex #37965, #37966: a proof is evidence, not
-    // consent): the forward that proves it is kept as the proof, told the owner, and never posted.
+    // as it is (Codex #37956), and the admin turned it on after that (Codex #37965, #37966: a proof is evidence, not
+    // consent): the forward that proves it is kept as the proof, told the admin, and never posted.
     /** Why each rule's forward is not proven. */
     const unproven = new Map<Rule, string>();
     const forwards = this.o.rules.filter((rule) => rule.match === "google-forward");
@@ -440,7 +440,7 @@ export class MailBridge {
     }
     const person = this.o.senders.get(sender);
     if (!person) {
-      // One that says it is such a forward and is not proven never reaches the room: the owner alone is told (Codex #37936).
+      // One that says it is such a forward and is not proven never reaches the room: the admin alone is told (Codex #37936).
       const claimed = forwards.find((rule) => unproven.has(rule) && claimsForward(headers, rule.value));
       if (claimed) {
         const reason = unproven.get(claimed)!;
@@ -744,7 +744,7 @@ export class MailBridge {
   }
 
   /**
-   * Tells the Hub's owner `text`, privately (Codex #37936): a note from @system in their DM with it, waking nobody,
+   * Tells the Hub's admin `text`, privately (Codex #37936): a note from @system in their DM with it, waking nobody,
    * once for mail `key`, at most FLAGS_PER_HOUR an hour. Says what happened, for the notes.
    */
   private async flag(key: string, text: string): Promise<string> {
@@ -755,16 +755,16 @@ export class MailBridge {
       db.query("INSERT INTO flags (at) VALUES (?1)").run(now);
       return false;
     })();
-    if (over) return `the owner was not told: ${FLAGS_PER_HOUR} such notes this hour already`;
+    if (over) return `the admin was not told: ${FLAGS_PER_HOUR} such notes this hour already`;
     try {
       await this.hub<PostMessageResponse>("/api/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ from: MAIL_SYSTEM_SOURCE, flag: true, text, idempotencyKey: `${key}:flag` }),
       });
-      return "the owner was told";
+      return "the admin was told";
     } catch (error) {
-      return `telling the owner failed: ${error instanceof Error ? error.message : String(error)}`;
+      return `telling the admin failed: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
 

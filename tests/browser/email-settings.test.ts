@@ -1,6 +1,6 @@
-// Email settings in Tools (Can #37896): the Hub's owner has Tools → Email settings…, the mail bridge's own page in the
+// Email settings in Tools (Can #37896): the Hub's admin has Tools → Email settings…, the mail bridge's own page in the
 // Workspace; anyone else has no such item. Until keys scoped to one page exist (Codex #37956, #37465.20), the Hub opens
-// that page only with an owner's own session, which a frame cannot send: the owner sees why it is not there yet, and
+// that page only with an admin's own session, which a frame cannot send: the admin sees why it is not there yet, and
 // the bridge never hears of the frame's request.
 import { afterAll, beforeAll, expect } from "bun:test";
 import { Database } from "bun:sqlite";
@@ -30,10 +30,10 @@ beforeAll(() => {
     extensions: { mail: url },
     launchers: { mail: "Email settings…" },
     extensionPosts: ["mail"],
-    extensionOwners: ["mail"],
+    extensionAdmins: ["mail"],
   });
   const roles = new Database(path.join(hub.dataDir, "message-bus.sqlite"));
-  setRole(roles, "can", "owner", true);
+  setRole(roles, "can", "admin", true);
   roles.close();
 });
 
@@ -43,18 +43,18 @@ afterAll(async () => {
   bridge.stop(true);
 });
 
-browserTest("The Hub's owner finds Email settings in Tools, which says it opens once keys scoped to one page exist; anyone else has no such item", async () => {
-  const owner = await openSite(hub, { human: "can", width: 1280 });
+browserTest("The Hub's admin finds Email settings in Tools, which says it opens once keys scoped to one page exist; anyone else has no such item", async () => {
+  const admin = await openSite(hub, { human: "can", width: 1280 });
   try {
-    await owner.page.getByRole("button", { name: "Tools" }).click();
-    await owner.page.getByRole("menuitem", { name: "Email settings…" }).click();
-    const frame = owner.page.frameLocator("iframe[title='Email settings…']");
+    await admin.page.getByRole("button", { name: "Tools" }).click();
+    await admin.page.getByRole("menuitem", { name: "Email settings…" }).click();
+    const frame = admin.page.frameLocator("iframe[title='Email settings…']");
     await frame.getByText("does not open here yet: it will once keys scoped to one page exist").waitFor({ timeout: 15_000 });
     expect(await frame.getByRole("heading", { name: "Email settings" }).count()).toBe(0);
     expect(heard).toEqual([]);
-    if (SHOTS) await owner.page.screenshot({ path: path.join(SHOTS, "email-settings-1280.png") });
+    if (SHOTS) await admin.page.screenshot({ path: path.join(SHOTS, "email-settings-1280.png") });
   } finally {
-    await owner.context.close();
+    await admin.context.close();
   }
 
   const other = await openSite(hub, { human: "carol", width: 1280 });

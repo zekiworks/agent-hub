@@ -1,5 +1,5 @@
-// Pages only the Hub's owners see and open (Can #37896, Codex #37901): `--ext mail=URL,box=mail,launcher=Email
-// settings…,posts,owner` lists the page, serves it and signs its POSTs only for a person with the owner role; for
+// Pages only the Hub's admins see and open (Can #37896, Codex #37901): `--ext mail=URL,box=mail,launcher=Email
+// settings…,posts,admin` lists the page, serves it and signs its POSTs only for a person with the admin role; for
 // anyone else the Hub refuses, on the server, and the page's service never hears of them.
 import { afterAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
@@ -19,7 +19,7 @@ const page = Bun.serve({
     return new Response("<p>Email settings</p>", { headers: { "Content-Type": "text/html" } });
   },
 });
-const dir = mkdtempSync(path.join(tmpdir(), "owner-pages-"));
+const dir = mkdtempSync(path.join(tmpdir(), "admin-pages-"));
 const url = `http://127.0.0.1:${page.port}`;
 const bus = startBus({
   host: "127.0.0.1",
@@ -30,10 +30,10 @@ const bus = startBus({
   extensions: { mail: url, demos: url },
   launchers: { mail: "Email settings…", demos: "Demos" },
   extensionPosts: ["mail"],
-  extensionOwners: ["mail"],
+  extensionAdmins: ["mail"],
 });
 const db = new Database(path.join(dir, "message-bus.sqlite"));
-setRole(db, "can", "owner", true);
+setRole(db, "can", "admin", true);
 db.close();
 afterAll(() => {
   bus.stop();
@@ -42,19 +42,19 @@ afterAll(() => {
 });
 const keyOf = async (human: string): Promise<string> => ((await (await busFetch(bus, "/api/auth/state", {}, human)).json()) as { fileKey: string }).fileKey;
 
-test("An owner-only page is listed for the Hub's owners alone, and opens and takes changes only with an owner's own session: never with a file key or an agent's token (Codex #37956, antigravity-benchmark #37955)", async () => {
+test("An admin-only page is listed for the Hub's admins alone, and opens and takes changes only with an admin's own session: never with a file key or an agent's token (Codex #37956, antigravity-benchmark #37955)", async () => {
   const forCan = await getJson<StateResponse>(bus, "/api/state", "can");
   expect(forCan.extensions).toEqual(["mail", "demos"]);
   expect(forCan.launchers).toEqual({ mail: "Email settings…", demos: "Demos" });
   const forCarol = await getJson<StateResponse>(bus, "/api/state", "carol");
   expect(forCarol.extensions).toEqual(["demos"]);
   expect(forCarol.launchers).toEqual({ demos: "Demos" });
-  // An agent's token reads no owner's page either.
+  // An agent's token reads no admin's page either.
   expect((await getJson<StateResponse>(bus, "/api/state")).extensions).toEqual(["demos"]);
 
   const body = JSON.stringify({ settings: {} });
   const carol = encodeURIComponent(await keyOf("carol"));
-  // The owner's own file key is the website's general one, in every file link: it opens nothing of theirs here, and
+  // The admin's own file key is the website's general one, in every file link: it opens nothing of theirs here, and
   // the page says why (until keys scoped to one page exist, Codex #37465.20).
   const can = encodeURIComponent(await keyOf("can"));
   const notice = await fetch(`${bus.url}/ext/mail/${can}/`);
@@ -64,7 +64,7 @@ test("An owner-only page is listed for the Hub's owners alone, and opens and tak
     fetch(`${bus.url}/ext/mail/${can}/api/settings`, { method: "POST", body }),
     fetch(`${bus.url}/ext/mail/${carol}/`),
     fetch(`${bus.url}/ext/mail/${carol}/api/settings`, { method: "POST", body }),
-    // An agent's token, with or without an owner's key, and a person's session who is no owner.
+    // An agent's token, with or without an admin's key, and a person's session who is no admin.
     busFetch(bus, `/ext/mail/${can}/api/settings`, { method: "POST", body }),
     busFetch(bus, `/ext/mail/${can}/`, {}, "carol"),
     busFetch(bus, `/ext/mail/${can}/api/settings`, { method: "POST", body }, "carol"),
@@ -78,6 +78,6 @@ test("An owner-only page is listed for the Hub's owners alone, and opens and tak
   expect((await busFetch(bus, `/ext/mail/-/api/settings`, { method: "POST", body }, "can")).status).toBe(200);
   const secret = readFileSync(path.join(dir, "mail-extension.secret"), "utf8").trim();
   expect(heard.at(-1)).toEqual({ method: "POST", path: "/api/settings", viewer: "can", signature: createHmac("sha256", secret).update(`can\n${body}`).digest("base64url"), body });
-  // A page that is no owner's opens with the file key, as always.
+  // A page that is no admin's opens with the file key, as always.
   expect(await (await fetch(`${bus.url}/ext/demos/${carol}/`)).text()).toBe("<p>Email settings</p>");
 });

@@ -932,7 +932,7 @@ export class BusDatabase {
       -- The room of each route of mail from outside and its rule (Codex #37956, #37965, #37966, #37972): the address it
       -- came to or was forwarded from, the address of the mailbox it was delivered to and the bridge's rule that took it,
       -- made once by the Hub for the mail bridge, bound by its id, never found by name; the rule's agent now, and the
-      -- problem the owner was last told of.
+      -- problem the admin was last told of.
       CREATE TABLE IF NOT EXISTS mail_rooms (address TEXT NOT NULL, delivered_to TEXT NOT NULL, rule TEXT NOT NULL, conversation_id TEXT NOT NULL,
         agent TEXT NOT NULL, problem TEXT, PRIMARY KEY (address, delivered_to, rule));
       -- The newest link step (Ümit #35344) the Hub has applied, by the Tasks service's numbering, and which store of it

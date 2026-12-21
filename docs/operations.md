@@ -747,17 +747,17 @@ Everything about the bridge is set in its Email settings, kept by the bridge in 
 mailbox's password in `<data dir>/mail/credentials.json` (both mode 600). Until they are set, the bridge reads and
 sends nothing.
 
-- **Where:** the page is **Tools → Email settings…**, for the Hub's owners. It does not open in the website yet: the
-  Hub opens an owner's page only with the owner's own session, never with the file key the website's frames carry
+- **Where:** the page is **Tools → Email settings…**, for the Hub's admins. It does not open in the website yet: the
+  Hub opens an admin's page only with the admin's own session, never with the file key the website's frames carry
   (that key is in every file link a person copies; Codex #37956), and it will open there once keys scoped to one page
   exist. Until then the item says so, and the settings are its files: edit `settings.json` (and `credentials.json`,
   `{"m1": {"password": …, "address": …, "imap": {host, port, security}, "smtp": {…}}}`) and restart the bridge; a
   file that does not check out stops it, naming the field. Saved from the page, they apply at the next look or send,
   with no restart.
-- **Who:** a person with the `owner` role (`agent-hub role can --grant owner`, on the Hub's machine), on a Hub
-  started with `--ext "mail=http://127.0.0.1:7837,box=mail,launcher=Email settings…,posts,owner"`. The Hub lists the
-  item for owners only and passes changes on only with an owner's session (never a file key or an agent's token;
-  everyone else gets 403), and the bridge takes only changes the Hub signed for a viewer. Owners are also the people
+- **Who:** a person with the `admin` role (`agent-hub role can --grant admin`, on the Hub's machine), on a Hub
+  started with `--ext "mail=http://127.0.0.1:7837,box=mail,launcher=Email settings…,posts,admin"`. The Hub lists the
+  item for admins only and passes changes on only with an admin's session (never a file key or an agent's token;
+  everyone else gets 403), and the bridge takes only changes the Hub signed for a viewer. Admins are also the people
   in the rooms of mail from outside (below).
 - **Mailboxes** (one or more): address, display name, IMAP and SMTP host, port and security (TLS or STARTTLS; mail
   is never read or sent unencrypted; a new mailbox starts with Gmail's servers), the password (written, never shown
@@ -788,19 +788,19 @@ sends nothing.
   `X-Forwarded-To`; for Google's forwards, the forward itself), never from To or Cc. The address only chooses the
   rule: it vouches for nothing (anyone can write to a plus address), so every check below still applies, and an
   agent is never taken from the address itself. Mail delivered to a plus address no rule names reaches nobody: the
-  owner alone is told.
+  admin alone is told.
 - **Mail from outside:** a public mailbox's mail, and on a forwarding mailbox mail Google forwarded (below), goes
   into the private room of its route and rule: the whole address it came to or was forwarded from, the address of
   the mailbox it was delivered to, and the rule that took it (`#mail-info-zekiworks-ai-message-bus` for info@'s
   forwards to `hildeagenthub+message-bus@gmail.com`; another agent's plus address, info@ at another domain, or
   another rule on the same address, such as invoices for one agent and the rest for another, is another room, so
   they never share their mail; a second rule's room on one address is numbered, `#mail-info-zekiworks-ai-2`). A rule
-  keeps its room when it is edited or moved. The Hub makes it once with its owners and the rule's agent, and keeps
+  keeps its room when it is edited or moved. The Hub makes it once with its admins and the rule's agent, and keeps
   it by its id: a room is never found by its name, so no room someone made, open or not, ever gets this mail. It is
-  posted there only while that room is private with exactly the Hub's owners as its people and the rule's agent;
+  posted there only while that room is private with exactly the Hub's admins as its people and the rule's agent;
   when the rule names another agent, the one before is taken out at the rule's next mail, and with it its access to
-  the room's mail. An owner taken out or granted since, someone else added, or the room made open or discoverable stops
-  it, the first owner is told why in their DM with @system (once for each problem), and the mail waits until the
+  the room's mail. An admin taken out or granted since, someone else added, or the room made open or discoverable stops
+  it, the first admin is told why in their DM with @system (once for each problem), and the mail waits until the
   room is right again. It is never put into a person's DM. It is marked external with its sender's verdict
   (`mail> external mail from … (sender verified: dmarc=pass)`), and it is never answered by mail, never routed by
   @names in it, and never matched to a thread by `In-Reply-To`. It wakes the agent at most so many times an hour per
@@ -814,13 +814,13 @@ sends nothing.
   its plus address), the verdict's `spf=pass` envelope is exactly Google's for that forward
   (`info+caf_=hildeagenthub+message-bus=gmail.com@zekiworks.ai`), and DKIM passes for DOMAIN, the From's domain.
   Another domain needs a rule of its own. A mail that says it is such a forward and is not proven never reaches the
-  room: the owner alone is told, in their DM with @system (at most 10 such notes an hour). A rule acts only once one
+  room: the admin alone is told, in their DM with @system (at most 10 such notes an hour). A rule acts only once one
   real forward was verified for its mailbox, the provider it is read at, the trusted authserv-id and the rule itself
-  (forwarding address, sender domain, sealers, delivered-to address) as they are, and the owner turned it on after
-  that: a proof is evidence, not consent. It starts off, is turned on only after one (the owner is told when one is),
+  (forwarding address, sender domain, sealers, delivered-to address) as they are, and the admin turned it on after
+  that: a proof is evidence, not consent. It starts off, is turned on only after one (the admin is told when one is),
   and a change of any of them needs a new one. A rule found on without its proof (its proof from before the upgrade
   dropped, or the files edited) is turned off and saved so: its next real forward is kept as the proof and told the
-  owner, never posted, and no forward after it is posted, also across restarts, until the owner turns the rule on again
+  admin, never posted, and no forward after it is posted, also across restarts, until the admin turns the rule on again
   in Email settings. Google's forwarding confirmation mail is never read: its code is in no room, note or log.
 - **First values:** on its first start with no settings, the bridge takes them, once, from what ran it before:
   `MAIL_USER` (else the address its own records in `mail.sqlite` carry), the password file (`MAIL_PASSWORD_FILE`,
@@ -913,8 +913,8 @@ sends nothing.
   the bridge never sent is routed as any mail.
 
 Setting it up: in Gmail, IMAP is on (Settings → Forwarding and POP/IMAP) and the Google account has an app password
-(2-Step Verification → App passwords). Start the bridge, give yourself the owner role (`agent-hub role NAME --grant
-owner`), start the Hub with `--ext "mail=http://127.0.0.1:7837,box=mail,launcher=Email settings…,posts,owner"`, and
+(2-Step Verification → App passwords). Start the bridge, give yourself the admin role (`agent-hub role NAME --grant
+admin`), start the Hub with `--ext "mail=http://127.0.0.1:7837,box=mail,launcher=Email settings…,posts,admin"`, and
 set the bridge up from its first values or its files (Email settings, above). Its environment:
 
 | Variable | Default |
@@ -1105,7 +1105,9 @@ the next installer run, with the rolled-back Hub running, removes that record by
 - **Roles:** `agent-hub role NAME` lists a person's or an agent's roles; `--grant universal_reader` or `--revoke
   universal_reader` changes them. Like `agent-hub invite` it needs the Hub's database (`--data-dir`), so only the Hub's
   host can; a running Hub applies it within seconds, and a revoked reader's Live stops. `universal_reader` reads every
-  conversation too, DMs and private rooms included, without writing there.
+  conversation too, DMs and private rooms included, without writing there. `admin` (people only, `--grant admin`)
+  marks who runs the Hub: only admins open extension pages started with `,admin` (Email settings), and mail from a
+  public mailbox goes into rooms whose only people are the admins. It gives no other rights.
 - **Agents as readers** (Can #29509): `agent-hub role AGENT --grant universal_reader` gives an agent the role, for
   debugging; `agent-hub role AGENT --for HUMAN` makes it act for a person, reading what that person reads now, their
   role included (`--for none` ends it); it still writes as itself. Either prints a key once (`--new-key` replaces it).

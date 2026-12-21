@@ -205,9 +205,9 @@ function conversationFor(ctx: BusContext, writer: ParticipantRecord, parsed: Ret
 /**
  * Where a mail goes: a person's DM with an agent (perhaps under a note), or, from outside, the room of its route and
  * rule: the mailbox `address` it came to or was forwarded from, the address of the Hub's mailbox it was delivered to,
- * and the id of the bridge's rule that took it; or the bridge's private note to the Hub's owner, in their DM with @system.
+ * and the id of the bridge's rule that took it; or the bridge's private note to the Hub's admin, in their DM with @system.
  */
-type MailPlace = { person: string; agent: string; replyTo?: number } | { agent: string; address: string; deliveredTo: string; rule: string; quiet: boolean } | { owner: string };
+type MailPlace = { person: string; agent: string; replyTo?: number } | { agent: string; address: string; deliveredTo: string; rule: string; quiet: boolean } | { admin: string };
 
 /**
  * The mail bridge's DM for `body` (Can #36529): `to: "@{person,agent}"` names the person who sent the mail and one
@@ -217,7 +217,7 @@ type MailPlace = { person: string; agent: string; replyTo?: number } | { agent: 
  * "@agent"` with `mailbox: ADDRESS`, `deliveredTo: ADDRESS` and `rule: ID` (and `quiet`), the address it came to or
  * was forwarded from, the address of the Hub's mailbox it was delivered to and the bridge's rule that took it, into
  * that route's and rule's room (mailRoom), never in a person's DM, never a reply; and `flag: true` with no `to`
- * (Codex #37936): a note for the Hub's owner alone (the first given the role), in their DM with @system, waking
+ * (Codex #37936): a note for the Hub's admin alone (the first given the role), in their DM with @system, waking
  * nobody. A conversation id, a session, a wake list, a task or a welfare mark is refused. So is any post as @mail
  * unless @mail is the bridge's socket: joined by name, without a harness, and bound to its agent token (else any
  * approved token could write as it, and a coding agent in a folder named "mail" would be it).
@@ -227,7 +227,7 @@ function mailDm(ctx: BusContext, body: Record<string, unknown>): MailPlace {
   if (ctx.db.agentTokenHash(MAIL_SYSTEM_SOURCE) === null || self?.path !== null || self.harness !== null) {
     throw new HttpError(403, `@${MAIL_SYSTEM_SOURCE} writes once the mail bridge has joined as it with its agent token. Nothing was sent.`);
   }
-  const only = 'The mail bridge writes a mail to "@{person,agent}", or from outside to "@agent" with its mailbox, the address it was delivered to and its rule, or a flag for the owner, and nothing else. Nothing was sent.';
+  const only = 'The mail bridge writes a mail to "@{person,agent}", or from outside to "@agent" with its mailbox, the address it was delivered to and its rule, or a flag for the admin, and nothing else. Nothing was sent.';
   const extra = ["toSession", "wake", "task", "proposal", "welfare", "instructions", "quoteText", "expectedConversationId", "expectedThreadRoot"].some(
     (field) => body[field] !== undefined && body[field] !== null
   );
@@ -235,9 +235,9 @@ function mailDm(ctx: BusContext, body: Record<string, unknown>): MailPlace {
     if (body.flag !== true || extra || body.to != null || body.mailbox != null || body.deliveredTo != null || body.rule != null || body.quiet != null || body.replyToSeq != null || body.conversationId != null) {
       throw new HttpError(400, only);
     }
-    const owner = holdersOf(ctx.db.db, "owner").find((id) => ctx.hub.isHuman(id));
-    if (owner === undefined) throw new HttpError(409, "The Hub has no owner to tell (agent-hub role NAME --grant owner). Nothing was sent.");
-    return { owner };
+    const admin = holdersOf(ctx.db.db, "admin").find((id) => ctx.hub.isHuman(id));
+    if (admin === undefined) throw new HttpError(409, "The Hub has no admin to tell (agent-hub role NAME --grant admin). Nothing was sent.");
+    return { admin };
   }
   if (typeof body.to !== "string" || extra) throw new HttpError(400, only);
   const parsed = ctx.knownAddress(body.to);
@@ -274,18 +274,18 @@ function mailDm(ctx: BusContext, body: Record<string, unknown>): MailPlace {
  * `rule` that took it. One per route and rule: info@'s forwards to hildeagenthub+message-bus@ and to another agent's
  * plus address are two rooms, never sharing their mail, and so are info@ at two domains, and two rules on one address
  * (invoices for one agent, the rest for another): no agent ever reads another rule's mail. Made by the Hub once,
- * private, with the Hub's owners and `agent` in it, and bound to the route and rule by its id: a room is never found by
+ * private, with the Hub's admins and `agent` in it, and bound to the route and rule by its id: a room is never found by
  * its name, so no existing room, open or not, ever gets mail. At every mail the room must still be what it was made
- * as: a private room whose people are exactly the Hub's owners now, and whose one agent is the rule's (taken out, it
+ * as: a private room whose people are exactly the Hub's admins now, and whose one agent is the rule's (taken out, it
  * stays out until mail is for it again). The rule's agent changed (it names another now), the one before is taken out,
  * so it reads none of the room's mail any more. Else nothing is posted (the bridge tries again at its next look) and
- * the first owner is told why, privately, once for each new problem: an owner taken out or one granted the role since,
+ * the first admin is told why, privately, once for each new problem: an admin taken out or one granted the role since,
  * someone else added, the room made open or discoverable, or a project again. A room deleted is made anew.
  */
 async function mailRoom(ctx: BusContext, req: Request, address: string, deliveredTo: string, rule: string, agent: string, now: number): Promise<Conversation> {
   const { db, hub } = ctx;
-  const owners = holdersOf(db.db, "owner").filter((id) => hub.isHuman(id));
-  if (owners.length === 0) throw new HttpError(409, "The Hub has no owner to read mail from outside (agent-hub role NAME --grant owner). Nothing was sent.");
+  const admins = holdersOf(db.db, "admin").filter((id) => hub.isHuman(id));
+  if (admins.length === 0) throw new HttpError(409, "The Hub has no admin to read mail from outside (agent-hub role NAME --grant admin). Nothing was sent.");
   const bound = db.db
     .query<{ conversation_id: string; agent: string; problem: string | null }, [string, string, string]>(
       "SELECT conversation_id, agent, problem FROM mail_rooms WHERE address = ?1 AND delivered_to = ?2 AND rule = ?3"
@@ -299,12 +299,12 @@ async function mailRoom(ctx: BusContext, req: Request, address: string, delivere
     const base = `mail-${address}${tag ? `-${tag}` : ""}`.replace(/[^a-z0-9]+/g, "-").slice(0, 44).replace(/-+$/, "");
     let name = base;
     for (let n = 2; db.projectByName(name) || hub.knownParticipant(name); n++) name = `${base}-${n}`;
-    const created = db.createProject(name, owners[0]!, now, true);
+    const created = db.createProject(name, admins[0]!, now, true);
     db.updateProject(created.id, { visibility: "private" });
     db.db
       .query("INSERT OR REPLACE INTO mail_rooms (address, delivered_to, rule, conversation_id, agent, problem) VALUES (?1, ?2, ?3, ?4, ?5, NULL)")
       .run(address, deliveredTo, rule, created.id, agent);
-    return addMembers(ctx, db.getConversation(created.id) ?? created, [...owners.slice(1), agent]);
+    return addMembers(ctx, db.getConversation(created.id) ?? created, [...admins.slice(1), agent]);
   }
   const people = room.members.filter((id) => hub.isHuman(id));
   const label = room.name ? `#${room.name}` : room.id;
@@ -314,10 +314,10 @@ async function mailRoom(ctx: BusContext, req: Request, address: string, delivere
       ? `${label} is no room any more`
       : room.visibility !== "private"
         ? `${label} is ${room.visibility ?? "open"} now, not private`
-        : (owners
+        : (admins
             .filter((id) => !people.includes(id))
-            .map((id) => `the Hub's owner @${id} is not in ${label}`)[0] ??
-          people.filter((id) => !owners.includes(id)).map((id) => `@${id}, who is not one of the Hub's owners, is in ${label}`)[0] ??
+            .map((id) => `the Hub's admin @${id} is not in ${label}`)[0] ??
+          people.filter((id) => !admins.includes(id)).map((id) => `@${id}, who is not one of the Hub's admins, is in ${label}`)[0] ??
           room.members
             .filter((id) => !hub.isHuman(id) && id !== bound.agent && id !== agent)
             .map((id) => `@${id} was added to ${label}, and no mail goes to it`)[0]);
@@ -326,11 +326,11 @@ async function mailRoom(ctx: BusContext, req: Request, address: string, delivere
       await writeMessage(ctx, req, {
         from: MAIL_SYSTEM_SOURCE,
         flag: true,
-        text: `mail from outside to ${route} is not posted: ${problem}. It waits until ${label} is private again, with exactly the Hub's owners and its agent in it.`,
+        text: `mail from outside to ${route} is not posted: ${problem}. It waits until ${label} is private again, with exactly the Hub's admins and its agent in it.`,
       });
       db.db.query("UPDATE mail_rooms SET problem = ?4 WHERE address = ?1 AND delivered_to = ?2 AND rule = ?3").run(address, deliveredTo, rule, problem);
     }
-    throw new HttpError(409, `Mail from outside to ${route} is not posted: ${problem}. Nothing was sent; the Hub's owner was told.`);
+    throw new HttpError(409, `Mail from outside to ${route} is not posted: ${problem}. Nothing was sent; the Hub's admin was told.`);
   }
   db.db.query("UPDATE mail_rooms SET agent = ?4, problem = NULL WHERE address = ?1 AND delivered_to = ?2 AND rule = ?3").run(address, deliveredTo, rule, agent);
   const current = bound.agent !== agent && room.members.includes(bound.agent) ? leave(ctx, room, bound.agent) : room;
@@ -411,8 +411,8 @@ async function writeMessage(
     if (part && (ofFile || words.includes(plainWords(part)))) quoteText = part;
   } else if (body.quoteText != null) throw new HttpError(400, "quoteText goes with replyToSeq");
   else if (body.expectedConversationId != null || body.expectedThreadRoot != null) throw new HttpError(400, "expectedConversationId and expectedThreadRoot go with replyToSeq");
-  // The mail bridge's note to the owner (Codex #37936) names no conversation: it goes in their DM with @system.
-  const hasTo = (body.to !== undefined && body.to !== null) || (mail !== undefined && "owner" in mail);
+  // The mail bridge's note to the admin (Codex #37936) names no conversation: it goes in their DM with @system.
+  const hasTo = (body.to !== undefined && body.to !== null) || (mail !== undefined && "admin" in mail);
   const hasConversation = body.conversationId !== undefined && body.conversationId !== null;
   if (hasTo === hasConversation) throw new HttpError(400, "Give exactly one of to, conversationId or replyToSeq");
 
@@ -464,7 +464,7 @@ async function writeMessage(
   let conversation: Conversation;
   /** A DM between others a person answered: their message went to a group DM (below), and counts as written there too. */
   let forkedFrom: string | undefined;
-  if (mail && "owner" in mail) conversation = db.dmOf(SYSTEM_AGENT_ID, mail.owner, now);
+  if (mail && "admin" in mail) conversation = db.dmOf(SYSTEM_AGENT_ID, mail.admin, now);
   else if (hasTo) {
     if (typeof body.to !== "string") throw new HttpError(400, "to must be an address string");
     if (body.to.trim().toLowerCase() === `@${SYSTEM_AGENT_ID}`) {

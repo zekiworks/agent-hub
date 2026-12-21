@@ -7,7 +7,7 @@
 //
 // Everything else is in Email settings (Can #37896; settings.ts, service.ts): the mailboxes, their servers and
 // passwords, the mail out and the intake, kept in <data dir>/mail/settings.json and credentials.json (mode 600), read
-// at start, and set by the Hub's owner in Tools → Email settings once that page opens in the website (Codex #37956:
+// at start, and set by the Hub's admin in Tools → Email settings once that page opens in the website (Codex #37956:
 // until keys scoped to one page exist, it does not; the files are edited instead). Until they are set it reads and
 // sends nothing. On its first start with no settings, it takes them from what ran it before: MAIL_USER (else the
 // address its own records in mail.sqlite carry), the password file (MAIL_PASSWORD_FILE, else <data dir>/mail/gmail-app-password;
@@ -20,7 +20,7 @@
 // write to the Hub's people (Can #36773; send.ts): the Hub's `POST /send` and `/notes`, signed with the secret in
 // MAIL_HUB_SECRET_FILE (default <data dir>/mail-extension.secret, which the Hub makes for
 // `--ext mail=http://127.0.0.1:7837,box=mail`), and serves the Email settings page (with
-// `launcher=Email settings…,posts,owner` on that --ext).
+// `launcher=Email settings…,posts,admin` on that --ext).
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";

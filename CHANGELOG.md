@@ -8,10 +8,10 @@
   mail goes (one address per person), who may send, attachment limits, and each mailbox's rules for which agent gets
   a mail. A bridge that ran before keeps its mailbox, password and senders, and keeps a copy of its records from
   before. A mailbox turned off and on again skips the mail that came meanwhile, unless you tick that it reads it too.
-- Tools → Email settings… is there for the people who run the Hub (the new `owner` role,
-  `agent-hub role NAME --grant owner`), but does not open in the website yet: until it can open there safely, the
-  settings are the bridge's files (docs/operations.md, Mail bridge). An extension page can be kept to owners with
-  `--ext …,owner`.
+- Tools → Email settings… is there for the people who run the Hub (the new `admin` role,
+  `agent-hub role NAME --grant admin`), but does not open in the website yet: until it can open there safely, the
+  settings are the bridge's files (docs/operations.md, Mail bridge). An extension page can be kept to admins with
+  `--ext …,admin`.
 - The bridge reads a mailbox only once its provider's sign on sender checks is set (Gmail's counts only for Gmail),
   answers a sender only at the one address their mail goes to and only while sending is on, and starts with nothing
   set when there is nothing to take over.
@@ -19,14 +19,14 @@
   marked as mail from outside, never answered and never woken for more than so many mails an hour; newsletters and
   automatic mail arrive quietly or are dropped. Two rules on one address (invoices for one agent, the rest for
   another) have two rooms, so neither agent sees the other's mail; a rule keeps its room when you edit or move it.
-  The room must stay private with just the Hub's owners and its agent in it: otherwise nothing is posted, and the
-  owner is told. When a rule names another agent, the one before leaves the room, and its mail with it.
+  The room must stay private with just the Hub's admins and its agent in it: otherwise nothing is posted, and the
+  admin is told. When a rule names another agent, the one before leaves the room, and its mail with it.
 - Mail a Google Workspace address forwards to the Hub's mailbox (GitHub's notifications, say), or to one of its plus
   addresses (`hub+message-bus@gmail.com`, one Gmail filter per agent), can go to an agent in a room of that address
   and plus address alone, so two agents' forwards never share a room, and one notification forwarded to both reaches
   each. A rule stays off until one real forward to that mailbox has been checked and you turn it on, and again after
   the mailbox or its servers change; a rule found on without that check is turned off until you turn it on again. A
-  mail that only pretends to be such a forward, or that came to a plus address no rule names, is shown to the owner
+  mail that only pretends to be such a forward, or that came to a plus address no rule names, is shown to the admin
   alone.
 
 ## 1.2.2 (2026-12-21)

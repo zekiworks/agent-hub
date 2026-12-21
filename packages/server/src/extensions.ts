@@ -34,8 +34,8 @@ export interface ViewerPosts {
 }
 
 /**
- * `/ext/<name>/<key>/<path>` → the page's answer, or undefined when the path is not one of these. `owners`: the pages
- * of the Hub's owners alone (`--ext …,owner`; Can #37896).
+ * `/ext/<name>/<key>/<path>` → the page's answer, or undefined when the path is not one of these. `admins`: the pages
+ * of the Hub's admins alone (`--ext …,admin`; Can #37896).
  */
 export async function forwardExtension(
   req: Request,
@@ -43,7 +43,7 @@ export async function forwardExtension(
   extensions: Record<string, string>,
   auth: HumanAuth,
   posts?: ViewerPosts,
-  owners: readonly string[] = []
+  admins: readonly string[] = []
 ): Promise<Response | undefined> {
   const match = /^\/ext\/([a-z0-9][a-z0-9_-]*)\/([^/]+)(\/.*)?$/.exec(url.pathname);
   if (!match?.[1] || !match[2]) return undefined;
@@ -51,16 +51,16 @@ export async function forwardExtension(
   const target = extensions[name];
   if (!target) return new Response("Unknown extension", { status: 404 });
   let person: string | undefined;
-  if (owners.includes(name)) {
-    // An owner's page (Codex #37956, antigravity-benchmark #37955) opens only with an owner's own session
+  if (admins.includes(name)) {
+    // An admin's page (Codex #37956, antigravity-benchmark #37955) opens only with an admin's own session
     // (Authorization: Bearer), never with the key in its path: that is the website's general file key, in every file
     // link a person copies, so whoever got one (an agent, say) would open the page, and sign its changes, as them. An
     // agent's token is no session either. A frame cannot send the session, so in the website the page says why it is
     // not there yet; it opens there once keys scoped to one page exist (Codex #37465.20).
     person = auth.humanOf(req);
-    if (person === undefined || !auth.hasRole(person, "owner")) {
+    if (person === undefined || !auth.hasRole(person, "admin")) {
       return new Response(
-        "This page is for the Hub's owners, signed in with their own session, and does not open here yet: it will once keys scoped to one page exist. Until then its service is set up from its own files.",
+        "This page is for the Hub's admins, signed in with their own session, and does not open here yet: it will once keys scoped to one page exist. Until then its service is set up from its own files.",
         { status: 403, headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } }
       );
     }

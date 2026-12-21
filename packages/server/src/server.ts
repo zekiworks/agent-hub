@@ -107,10 +107,10 @@ export interface BusServerOptions {
    */
   extensionNotices?: Record<string, string>;
   /**
-   * Pages only the Hub's owners see and open (`--ext mail=…,owner`; Can #37896): listed in /api/state for owners, and
-   * served under /ext/… and POSTed to only with an owner's own session, never the file key (Codex #37956).
+   * Pages only the Hub's admins see and open (`--ext mail=…,admin`; Can #37896): listed in /api/state for admins, and
+   * served under /ext/… and POSTed to only with an admin's own session, never the file key (Codex #37956).
    */
-  extensionOwners?: string[];
+  extensionAdmins?: string[];
   /** Which of them are a tab on every agent's page: name → its label (`--ext status=…,agents=Home`; Can #14261). */
   agentTabs?: Record<string, string>;
   /**
@@ -491,10 +491,10 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         .map((c) => (mayRead(ctx, c, viewer) ? c : { ...c, preview: true as const, pinnedMessages: undefined }));
       // The agents a person may watch by grant (Ümit #33597); universal_reader watches all of them anyway.
       const liveAgents = viewer.kind === "human" && viewer.universal !== true ? auth.liveAgents(viewer.id) : [];
-      // Pages of the Hub's owners alone (`--ext …,owner`; Can #37896) are not even listed for anyone else.
-      const ownerPages = viewer.kind === "human" && auth.hasRole(viewer.id, "owner");
+      // Pages of the Hub's admins alone (`--ext …,admin`; Can #37896) are not even listed for anyone else.
+      const adminPages = viewer.kind === "human" && auth.hasRole(viewer.id, "admin");
       const pages = <T>(map: Record<string, T> | undefined): Record<string, T> =>
-        Object.fromEntries(Object.entries(map ?? {}).filter(([name]) => ownerPages || !options.extensionOwners?.includes(name)));
+        Object.fromEntries(Object.entries(map ?? {}).filter(([name]) => adminPages || !options.extensionAdmins?.includes(name)));
       const [pageUrls, launchers, railIcons, agentTabs] = [pages(options.extensions), pages(options.launchers), pages(options.railIcons), pages(options.agentTabs)];
       const state: StateResponse = {
         // Agents' "doing" lines: for agents (they get them on their own sockets too), and among people for universal_reader
@@ -916,8 +916,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
                   ? { "X-Bus-Viewer": person, "X-Bus-Signature": scheduleExt.sign(`${person}\n${body}`) }
                   : signedExtensions.viewer(name, person, body),
             },
-            // A page of the Hub's owners (`owner`; Can #37896): only an owner's own session opens it (Codex #37956).
-            options.extensionOwners
+            // A page of the Hub's admins (`admin`; Can #37896): only an admin's own session opens it (Codex #37956).
+            options.extensionAdmins
           );
           if (forwarded) return forwarded;
         }

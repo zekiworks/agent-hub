@@ -1,6 +1,6 @@
 // Email settings (Can #37896): the mail bridge's mailboxes, its mail out and its intake, kept by the bridge in
 // <data dir>/mail/settings.json and each mailbox's password in <data dir>/mail/credentials.json (both mode 600), set by
-// the Hub's owner in Tools → Email settings (service.ts) and applied at once. Nothing here is a used default address
+// the Hub's admin in Tools → Email settings (service.ts) and applied at once. Nothing here is a used default address
 // or name: a bridge with no settings reads and sends nothing. Its first values come from what ran it before (the
 // environment and files of <data dir>/mail/), once, so a bridge from before keeps working after the upgrade.
 //

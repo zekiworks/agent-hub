@@ -1850,8 +1850,8 @@ export interface PostMessageRequest {
    * route and rule (Codex #37956, #37965, #37966, #37972): the mailbox MAILBOX (the whole address it came to or was
    * forwarded from), DELIVERED_TO (the address of the Hub's mailbox it was delivered to, one of its plus addresses
    * perhaps) and RULE (the id of the bridge's rule that took it, 1 to 16 lowercase letters and digits: two rules never
-   * share a room), which the Hub makes once with its owners and the agent in it and keeps by its id; refused (409, the
-   * owner told) while that room is not private with exactly the owners and the rule's agent in it. The rule's agent
+   * share a room), which the Hub makes once with its admins and the agent in it and keeps by its id; refused (409, the
+   * admin told) while that room is not private with exactly the admins and the rule's agent in it. The rule's agent
    * changed, the one before is taken out. `quiet`: it wakes nobody.
    */
   mailbox?: string;
@@ -2053,10 +2053,10 @@ export interface BoxMailNotesBody {
  * `agent-hub role NAME --grant ROLE`.
  * `universal_reader`: reads any data source whatever its owner; today that is every agent's Live, which is otherwise
  * private to its agent.
- * `owner` (Can #37896): a person who runs the Hub. Only owners see and open pages configured with `--ext …,owner` (the
+ * `admin` (Can #37896): a person who runs the Hub. Only admins see and open pages configured with `--ext …,admin` (the
  * mail bridge's Email settings), and the mail bridge's rooms are made with them in. People only.
  */
-export const HUMAN_ROLES = ["universal_reader", "owner"] as const;
+export const HUMAN_ROLES = ["universal_reader", "admin"] as const;
 export type HumanRole = (typeof HUMAN_ROLES)[number];
 
 /** A room's review settings, kept by the "review" extension: who reviews, and the decision models ("host:port"). */

@@ -183,7 +183,7 @@ export function rolesOf(db: Database, human: string): HumanRole[] {
   return HUMAN_ROLES.filter((role) => held.includes(role));
 }
 
-/** Who holds `role` now (Can #37896: the Hub's owners), first given first. */
+/** Who holds `role` now (Can #37896: the Hub's admins), first given first. */
 export function holdersOf(db: Database, role: HumanRole): string[] {
   ensureAuthSchema(db);
   return db.query<{ human: string }, [string]>("SELECT human FROM auth_roles WHERE role = ?1 ORDER BY granted_at, human").all(role).map((r) => r.human);

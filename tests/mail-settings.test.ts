@@ -1,7 +1,7 @@
 // Email settings (Can #37896; reviewed by Codex #37901 and antigravity-benchmark #37902): the mail bridge's
-// mailboxes, its mail out and its intake, kept by the bridge in its data folder and set by the Hub's owner from Tools →
+// mailboxes, its mail out and its intake, kept by the bridge in its data folder and set by the Hub's admin from Tools →
 // Email settings. Here the bridge's service on its own (packages/mail-ext/src/service.ts), with no network: a fake
-// IMAP and SMTP in place of the real adapters, and requests signed as the Hub signs them for its owners.
+// IMAP and SMTP in place of the real adapters, and requests signed as the Hub signs them for its admins.
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHmac } from "node:crypto";
@@ -125,7 +125,7 @@ const LEGACY = {
   env: { MAIL_USER: "hildeagenthub@gmail.com", MAIL_DEFAULT_AGENT: "@message-bus", MAIL_GOOGLE_FORWARDS: "info@zekiworks.ai/github.com=message-bus" },
 };
 
-/** A Gmail mailbox read and sent from, as the owner saves it. */
+/** A Gmail mailbox read and sent from, as the admin saves it. */
 function gmail(): MailSettings {
   return {
     mailboxes: [
@@ -181,7 +181,7 @@ test("On its first start, Email settings take what ran the bridge before, so it 
       smtp: { host: "smtp.gmail.com", port: 465, security: "tls" },
       authservId: "mx.google.com",
       // Google's forwards from info@ of GitHub's mail (MAIL_GOOGLE_FORWARDS) are there, for mail delivered to the
-      // mailbox's plus address of their agent (Can #37958), sealed by info@'s domain or Google, off until the owner
+      // mailbox's plus address of their agent (Can #37958), sealed by info@'s domain or Google, off until the admin
       // turns them on; the default agent is the rule for all mail.
       rules: [
         {
@@ -541,7 +541,7 @@ test("A mailbox removed while it is read stops at its next mail, as at any save:
   const b = bridge(LEGACY);
   await b.service.poll();
   b.servers.inbox = [1, 2];
-  // The owner removes the mailbox while its first new mail is fetched.
+  // The admin removes the mailbox while its first new mail is fetched.
   b.servers.beforeFetch = async (uid) => {
     if (uid !== 1) return;
     const settings = structuredClone(b.service.settings);
