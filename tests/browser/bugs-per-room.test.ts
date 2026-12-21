@@ -38,13 +38,19 @@ const pagePriority = (page: Page) => page.locator(".bug-page").getByLabel("Prior
 /** Whether the bug page's controls, or its comment box, do nothing now (inside an inert part). */
 const inert = (page: Page, selector: string) => page.locator(`.bug-page ${selector}`).evaluate((el) => el.closest("[inert]") !== null);
 
-/** Bug `seq`'s page as loaded from now on: each load held until the test lets it go. */
-async function holdPage(page: Page, seq: number): Promise<Route[]> {
+/**
+ * Bug `seq`'s page as loaded from now on: each load held until the test lets it go, and sent on once `release()` is
+ * called. The route stays until the page closes: page.unroute turns Chrome's request interception off, and a request the
+ * page starts meanwhile (the room's list, asked for at once when a held load answers 403) could then never be answered.
+ */
+async function holdPage(page: Page, seq: number): Promise<{ held: Route[]; release: () => void }> {
   const held: Route[] = [];
+  let holding = true;
   await page.route(`**/threads/${seq}/messages*`, (route) => {
+    if (!holding) return route.continue();
     held.push(route);
   });
-  return held;
+  return { held, release: () => void (holding = false) };
 }
 
 /** Room `id`'s Bugs as kept in this browser tab (Can #34667). */
@@ -385,7 +391,7 @@ browserTest("a room's bug page given back is inert until checked, a comment bein
     await comment(page).fill("half written");
     await go(page, other);
     await showsList(page, "Checked other bug");
-    const held = await holdPage(page, seq);
+    const { held, release } = await holdPage(page, seq);
     await go(page, checked);
     await until(() => held.length > 0);
     await page.locator('.bug-page[aria-busy="true"]').waitFor({ timeout: 10_000 });
@@ -393,8 +399,8 @@ browserTest("a room's bug page given back is inert until checked, a comment bein
     expect(await inert(page, ".bug-reply")).toBe(true);
     expect(await inert(page, ".bug-nav")).toBe(false);
     expect(await comment(page).inputValue()).toBe("half written");
+    release();
     for (const route of held) await route.continue();
-    await page.unroute(`**/threads/${seq}/messages*`);
     await page.locator(".bug-page:not([aria-busy])").waitFor({ timeout: 10_000 });
     expect(await inert(page, ".bug-controls")).toBe(false);
     expect(await inert(page, ".bug-reply")).toBe(false);
@@ -419,7 +425,7 @@ browserTest("an older load of a room's bug page, answering after a newer one, do
     expect(before).not.toBe("P0");
     await go(page, other);
     await showsList(page, "Order other bug");
-    const held = await holdPage(page, seq);
+    const { held, release } = await holdPage(page, seq);
     // Coming back loads it: that answer, as the bug is now, held.
     await go(page, first);
     await until(() => held.length === 1);
@@ -427,14 +433,13 @@ browserTest("an older load of a room's bug page, answering after a newer one, do
     await go(page, other);
     await showsList(page, "Order other bug");
     await post(hub, `/api/tasks/${seq}/priority`, "umit", { from: "umit", priority: "P0" });
-    // Coming back again loads it anew, and that answer comes first.
+    // Coming back again loads it anew, and that answer comes first: sent on, as are the loads the change itself makes
+    // (its frames may reach the page after it is back in the room, under load, each loading the page again).
+    release();
     await go(page, first);
-    await until(() => held.length === 2);
-    await held[1]!.continue();
     await page.locator(".bug-page:not([aria-busy])").waitFor({ timeout: 10_000 });
     expect(await pagePriority(page).inputValue()).toBe("P0");
     await held[0]!.fulfill({ response: older });
-    await page.unroute(`**/threads/${seq}/messages*`);
     await page.waitForTimeout(500);
     expect(await pagePriority(page).inputValue()).toBe("P0");
     expect(errors).toEqual([]);
@@ -457,13 +462,13 @@ browserTest("a room's bug page no longer readable when given back gives that roo
     await comment(page).fill("about the lost bug");
     await go(page, other);
     await showsList(page, "Lost other bug");
-    const held = await holdPage(page, seq);
+    const { held, release } = await holdPage(page, seq);
     await go(page, lost);
     await until(() => held.length > 0);
     await page.locator('.bug-page[aria-busy="true"]').waitFor({ timeout: 10_000 });
     expect(await inert(page, ".bug-controls")).toBe(true);
+    release();
     for (const route of held) await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: "Not a member of #lost-a" }) });
-    await page.unroute(`**/threads/${seq}/messages*`);
     await showsList(page, "Still readable bug");
     expect(await bugPage(page, "Lost bug").count()).toBe(0);
     await row(page, "Still readable bug").click();
@@ -564,7 +569,7 @@ browserTest("a comment and its file on a room's bug wait, hidden, while its page
   const comeBack = async (then: (route: Route) => Promise<void>) => {
     await go(page, other);
     await showsList(page, "Flaky other bug");
-    const held = await holdPage(page, seq);
+    const { held, release } = await holdPage(page, seq);
     await go(page, flaky);
     await until(() => held.length === 1);
     await held[0]!.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "The Hub is restarting" }) });
@@ -574,8 +579,8 @@ browserTest("a comment and its file on a room's bug wait, hidden, while its page
     expect(await form.evaluate((el) => ({ hidden: (el as HTMLElement).hidden, inert: el.closest("[inert]") !== null }))).toEqual({ hidden: true, inert: true });
     await retry.click();
     await until(() => held.length === 2);
+    release();
     await then(held[1]!);
-    await page.unroute(`**/threads/${seq}/messages*`);
   };
   try {
     await railBugs(page).click({ timeout: 10_000 });
@@ -788,14 +793,14 @@ browserTest("a bug's page closed while it still loads stays closed: its late ans
   const { page, context, errors } = await openSite(hub, { human: "umit", hash: `#/c/${id}`, width: 1400 });
   try {
     await railBugs(page).click({ timeout: 10_000 });
-    const held = await holdPage(page, seq);
+    const { held, release } = await holdPage(page, seq);
     await row(page, "Pending card bug").click({ timeout: 10_000 });
     await until(() => held.length > 0);
     await page.locator("#pane-close").click();
     await railBugs(page).click();
     await showsList(page, "Pending card bug");
+    release();
     for (const route of held) await route.continue();
-    await page.unroute(`**/threads/${seq}/messages*`);
     await page.waitForTimeout(500);
     await showsList(page, "Pending card bug");
     expect(await bugPage(page, "Pending card bug").count()).toBe(0);
