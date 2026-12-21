@@ -1,7 +1,8 @@
 // "Share all files" in a message's ⋯ (Ümit #37402: seven demo films to send on to WhatsApp, Mail or X, one Share each):
 // one share sheet with every file of the message. The test browser has no share sheet, so navigator.share is a stand-in
 // that, as iPhone Safari's, refuses a call made after the tap's handler went on waiting (the files were still loading)
-// and takes one made right on a tap. Where the browser cannot share files, or refuses these, each file downloads.
+// and takes one made right on a tap. Where the browser cannot share files, or refuses these, each file downloads. The
+// button says in words what it does and how far it got: a phone has no hover for its title (Codex #37504).
 import { afterAll, beforeAll, expect } from "bun:test";
 import type { Locator, Page } from "playwright-core";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
@@ -32,6 +33,8 @@ beforeAll(async () => {
   const sent = await post(hub, "/api/messages", "maya", { from: "maya", to: "#general", text: "the demo films", fileIds: ids });
   chat = (sent.conversation?.id ?? sent.message?.conversationId ?? sent.conversationId)!;
   await post(hub, "/api/messages", "maya", { from: "maya", to: "#general", text: "one film only", fileIds: [await upload("single.mp4", "video/mp4", 500)] });
+  const batch = [await upload("clip a.mp4", "video/mp4", 700), await upload("clip b.mp4", "video/mp4", 800)];
+  await post(hub, "/api/messages", "maya", { from: "maya", to: "#general", text: "the second batch", fileIds: batch });
 });
 afterAll(async () => {
   await closeBrowser();
@@ -71,13 +74,17 @@ async function open(mode: "sheet" | "refuses" | "none", phone: boolean): Promise
   return page;
 }
 
-/** The message's ⋯ column, opened as a person does: hover and click on a computer, tap the message then ⋯ on a phone. */
+/**
+ * The message's ⋯ column, opened as a person does: hover and click on a computer, tap the message then ⋯ on a phone. A
+ * column left open shows again with the message's buttons; ⋯ is pressed only when it is closed.
+ */
 async function openMore(page: Page, text: string, phone: boolean): Promise<Locator> {
   const message = page.locator("li.msg", { hasText: text }).first();
   await message.getByText(text).waitFor({ timeout: 10_000 });
   if (phone) await message.getByText(text).tap();
   else await message.hover();
   const more = message.locator(".msg-overflow-btn");
+  if ((await more.getAttribute("aria-expanded")) === "true") return message;
   if (phone) await more.tap();
   else await more.click();
   return message;
@@ -85,6 +92,8 @@ async function openMore(page: Page, text: string, phone: boolean): Promise<Locat
 
 const shares = (page: Page) => page.evaluate(() => (window as unknown as { shares: ShareCall[] }).shares);
 const downloads = (page: Page) => page.evaluate(() => (window as unknown as { downloads: { name: string; href: string }[] }).downloads);
+/** The words a button shows on screen, as someone without hover sees them; nothing while it is not on screen. */
+const shownText = (button: Locator) => button.evaluate((b: HTMLElement) => (b.checkVisibility() ? b.innerText.trim() : ""));
 
 browserTest("on a phone, Share all files fetches every file on the first tap and shares them all at once on the second", async () => {
   const page = await open("sheet", true);
@@ -94,16 +103,29 @@ browserTest("on a phone, Share all files fetches every file on the first tap and
 
     const message = await openMore(page, "the demo films", true);
     const shareAll = message.getByRole("button", { name: "Share all files (3)" });
+    expect(await shownText(shareAll)).toBe("Share all files (3)");
+    // The files take a while: the button says so, in words.
+    const { promise: answered, resolve: answer } = Promise.withResolvers<void>();
+    await page.route(/\/api\/files\//, async (route) => {
+      await answered;
+      await route.continue();
+    });
     await shareAll.tap();
+    const loading = message.getByRole("button", { name: "Getting the files…" });
+    await loading.waitFor({ state: "visible", timeout: 10_000 });
+    expect(await shownText(loading)).toBe("Getting the files…");
+    answer();
     // The fetch outlasted the tap, so the sheet refused; ⋯ stays open with the button saying so.
     const ready = message.getByRole("button", { name: "Ready — tap Share again" });
     await ready.waitFor({ state: "visible", timeout: 10_000 });
+    expect(await shownText(ready)).toBe("Ready — tap Share again");
     expect((await shares(page)).map((c) => c.onTap)).toEqual([false]);
 
     // A message arriving redraws the list: the files fetched and ⋯ open stay.
     await post(hub, "/api/messages", "maya", { from: "maya", to: "#general", text: "meanwhile" });
     await page.getByText("meanwhile").waitFor({ timeout: 10_000 });
     await ready.waitFor({ state: "visible", timeout: 10_000 });
+    expect(await shownText(ready)).toBe("Ready — tap Share again");
 
     await ready.tap();
     await message.getByRole("button", { name: "Share all files (3)" }).waitFor({ state: "attached", timeout: 10_000 });
@@ -116,11 +138,47 @@ browserTest("on a phone, Share all files fetches every file on the first tap and
   }
 }, 30_000);
 
+browserTest("Share all files on a second message lets go of the first's files: the first offers Share all files again and fetches anew", async () => {
+  const page = await open("sheet", true);
+  try {
+    const first = await openMore(page, "the demo films", true);
+    await first.getByRole("button", { name: "Share all files (3)" }).tap();
+    await first.getByRole("button", { name: "Ready — tap Share again" }).waitFor({ state: "visible", timeout: 10_000 });
+
+    const second = await openMore(page, "the second batch", true);
+    await second.getByRole("button", { name: "Share all files (2)" }).tap();
+    const secondReady = second.getByRole("button", { name: "Ready — tap Share again" });
+    await secondReady.waitFor({ state: "visible", timeout: 10_000 });
+    expect(await shownText(secondReady)).toBe("Ready — tap Share again");
+
+    // The first message's files were let go: its button no longer says Ready, and a tap fetches them again.
+    await openMore(page, "the demo films", true);
+    const again = first.locator(".msg-share-all-btn");
+    await again.waitFor({ state: "visible", timeout: 10_000 });
+    expect(await shownText(again)).toBe("Share all files (3)");
+    await again.tap();
+    await first.getByRole("button", { name: "Ready — tap Share again" }).waitFor({ state: "visible", timeout: 10_000 });
+    await first.getByRole("button", { name: "Ready — tap Share again" }).tap();
+    await first.getByRole("button", { name: "Share all files (3)" }).waitFor({ state: "visible", timeout: 10_000 });
+    const calls = await shares(page);
+    expect(calls.map((c) => [c.onTap, c.files.map((f) => f.name)])).toEqual([
+      [false, FILES.map((f) => f.name)],
+      [false, ["clip a.mp4", "clip b.mp4"]],
+      [false, FILES.map((f) => f.name)],
+      [true, FILES.map((f) => f.name)],
+    ]);
+  } finally {
+    await page.context().close();
+  }
+}, 30_000);
+
 browserTest("where the browser cannot share files, Share all files downloads each file of the message", async () => {
   const page = await open("none", false);
   try {
     const message = await openMore(page, "the demo films", false);
-    await message.getByRole("button", { name: "Share all files (3)" }).click();
+    const shareAll = message.getByRole("button", { name: "Share all files (3)" });
+    expect(await shownText(shareAll)).toBe("Share all files (3)");
+    await shareAll.click();
     await page.waitForFunction(() => (window as unknown as { downloads: unknown[] }).downloads.length >= 3, undefined, { timeout: 10_000 });
     const got = await downloads(page);
     expect(got.map((d) => d.name)).toEqual(FILES.map((f) => f.name));

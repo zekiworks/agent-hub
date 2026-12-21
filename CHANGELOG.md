@@ -41,7 +41,8 @@
   check the conversation before sending again.
 - A message with two or more files has **Share all files** in its ⋯ menu, also on a phone: one share sheet with every
   file, to send several videos on to WhatsApp, Mail or another app at once instead of one by one. If your device
-  shows "Ready — tap Share again", tap it once more; where the browser cannot share files, each file downloads.
+  shows "Ready — tap Share again", tap it once more. Where the browser cannot share files, they download one by one
+  instead, where the browser allows that.
 
 ## 1.2.2 (2026-12-21)
 

@@ -103,9 +103,10 @@ On a phone each file under a message has Share… beside ↩ 🎤 ↪: the phone
 AirDrop, another app), or a download where the browser cannot share it (Ümit #25022). It shows on a computer too where
 the browser can share files (Safari on a Mac, for one).
 A message with two or more files has **Share all files (7)** in its ⋯ (Ümit #37402): one share sheet with every file
-of the message, to send them on to another app at once. It fetches them first; if your device shows **Ready — tap
-Share again**, tap it once more. Where the browser cannot share files, or refuses that many (Chrome takes at most 10
-files and 50 MB together), each file downloads instead.
+of the message, to send them on to another app at once. It fetches them first (**Getting the files…**); if your
+device then shows **Ready — tap Share again**, tap it once more. Where the browser cannot share files, or refuses that
+many (Chrome takes at most 10 files and 50 MB together), the files download one by one instead, where the browser
+allows that.
 
 ### Comments on any file
 
