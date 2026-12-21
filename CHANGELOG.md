@@ -27,7 +27,6 @@
   page and on everyone else's open page, also one still loading the room, without reloading. Making a sub-thread a
   thread of its own does too. A thread left with no reply from a person (and no title) shows as a message again, with
   no bar, and its ⋯ moves it as a message.
-  page and on everyone else's open page, without reloading. Making a sub-thread a thread of its own does too.
 - A Qwen Code or Grok Build agent's Live tab says "online · Qwen Code does not report busy or idle" instead of
   advising a restart that showed no more: those tools never report it. Other tools keep the restart advice.
 - **Add a device** says beside the QR code when its address is no use to a phone: `localhost` or `127.0.0.1` (this
@@ -48,6 +47,11 @@
   (HTTP 404 or 410, after which the Hub stops sending to it), says why, and offers **Turn on**, which subscribes the
   device afresh so notifications work again (Codex #37451); it used to say "On for this device" until the page was
   reloaded. A push service that fails (5xx) or doesn't answer leaves the device subscribed.
+- An open thread you scrolled up in stays where you were reading when you come back to the tab. Back from a few
+  seconds in another tab, a desktop browser that had held the page's timers back in the background still reconnected,
+  and every reconnect (a phone back in front, the Hub restarting) emptied the thread to "Loading the thread…" and
+  showed it again from another place. Now a desktop tab keeps its connection while it still answers, and a reconnect
+  refreshes the open thread in place, with the replies written meanwhile.
 
 ## 1.2.1 (2026-12-21)
 

@@ -92,34 +92,27 @@ window.addEventListener("online", () => {
   connect();
 });
 
-/** Away longer than this, a page coming back reconnects rather than trust its socket (a desktop one: if stopped meanwhile). */
+/** Away longer than this, a page coming back reconnects rather than trust its socket (a desktop one: if it is dead). */
 const RESUME_RECONNECT_MS = 5000;
 let hiddenAt: number | undefined;
 /** A phone or tablet, which stops a page in the background. */
 const TOUCH_DEVICE = window.matchMedia("(hover: none) and (pointer: coarse)");
-/** When the page last ran a timer, and the longest it went without since it was hidden: a stopped page runs none. */
-let ranAt = Date.now();
-let longestStop = 0;
-setInterval(() => {
-  const now = Date.now();
-  longestStop = Math.max(longestStop, now - ranAt);
-  ranAt = now;
-}, 1000);
 
 // A phone stops a page in the background (the Home Screen app above all) and its socket dies without a "close": back
 // in front, the page said "live" and showed nothing new (Ümit #14473, #14475: no messages, the bus had no connection
 // of hers). Coming back after a while it connects afresh; the fresh connection reloads what it missed (onOpen).
-// A desktop tab in the background runs on and hears all that comes on its socket: it keeps it, unless it was stopped
-// meanwhile (a sleeping laptop; a tab the browser froze, or held its timers back for minutes). Reconnecting every
-// time it came back after 5 s (another tab, another window over it) loaded everything again and drew the whole page
-// anew, the link saying "reconnecting…" (Can #37151).
+// A desktop tab in the background hears all that comes on its socket, also when the browser held it back meanwhile
+// (its frames wait for it): it keeps the socket if the socket still answers (checkAlive). Reconnecting every time it
+// came back after 5 s (another tab, another window over it) loaded everything again and drew the whole page anew, the
+// link saying "reconnecting…" (Can #37151). Nor does a gap in its timers tell a dead socket: Chrome holds back the
+// timers of a busy background tab for seconds (budget throttling), so a desktop Mac tab back from 10 s on GitHub still
+// reconnected (Can #37484).
 function resume(): void {
   const away = hiddenAt === undefined ? 0 : Date.now() - hiddenAt;
-  const stopped = Math.max(longestStop, Date.now() - ranAt) >= RESUME_RECONNECT_MS;
   hiddenAt = undefined;
   if (socket && socket.readyState === WebSocket.OPEN) {
     if (away < RESUME_RECONNECT_MS) return;
-    if (!TOUCH_DEVICE.matches && !stopped) return checkAlive(socket);
+    if (!TOUCH_DEVICE.matches) return checkAlive(socket);
   }
   reconnectNow();
 }
@@ -131,7 +124,7 @@ let pingId = 0;
 
 /**
  * A desktop tab's kept socket may have died without a "close" (a network gone while it was in the background, Codex and
- * antigravity on #37151): it asks, and without the answer soon it connects afresh.
+ * antigravity on #37151; a sleeping laptop): it asks, and without the answer soon it connects afresh.
  */
 function checkAlive(ws: WebSocket): void {
   clearTimeout(pingTimer ?? undefined);
@@ -156,10 +149,8 @@ function reconnectNow(): void {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") {
-    hiddenAt = Date.now();
-    longestStop = 0;
-  } else resume();
+  if (document.visibilityState === "hidden") hiddenAt = Date.now();
+  else resume();
   sayVisible();
 });
 // Back from the page cache (iOS keeps the whole page and its dead socket).

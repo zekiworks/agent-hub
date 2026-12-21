@@ -236,17 +236,25 @@ async function loadOnce(conversationId: string, refresh: boolean, tries: number)
       fetched = mergeMessages(page.messages, fetched);
       covered = !page.earlier || page.messages.length === 0 || page.cursor! <= heldFrom!;
     }
+    // The open thread stays on screen through a refresh (Can #37484): its whole chain comes with the room's pages. The
+    // room came back holding only the thread's first message, so the pane emptied to "Loading the thread…", loaded the
+    // thread again and showed it from its newest reply, the place read lost. One that cannot be fetched now (moved
+    // away meanwhile) is left to the render, which asks for it as for any thread opened (loadChain).
+    const thread = refresh && folded && isCurrent(conversationId) && mine() ? state.thread : undefined;
+    const chain = thread === undefined ? undefined : await fetchChain(conversationId, thread).catch(() => undefined);
+    if (chain) fetched = mergeMessages(fetched, chain.messages);
     if (!mine()) return;
     const cache = state.caches.get(conversationId);
     // Live frames that arrived while loading are kept over the page: those in `pending`, and, during a refresh, those
     // added to the list on screen (Codex #27603: a message delivered meanwhile vanished when the page came). A refresh
-    // keeps nothing else of the list: the pages fetched are the room now. Opened threads load afresh.
+    // keeps nothing else of the list: the pages fetched are the room now. Other threads opened load afresh.
     const kept = !cache || cache.folded !== folded ? [] : refresh ? cache.messages.filter((m) => !before.has(m)) : cache.messages;
     state.caches.set(conversationId, {
       messages: mergeMessages(without(gone, fetched), [...without(gone, pending), ...kept]),
       hasEarlier: page.earlier,
       folded,
       ...(page.cursor === undefined ? {} : { before: page.cursor }),
+      ...(chain ? { chains: new Set([chain.root]) } : {}),
     });
     state.stale.delete(conversationId);
     sharedFilesLoaded(conversationId, fetched);
@@ -347,6 +355,16 @@ export function loadThreadStart(id: string, seq: number): void {
   void loadEarlierUntil(id, seq).finally(() => threadStarts.delete(key));
 }
 
+/** The whole reply chain of message `seq` of room `id` (its thread and sub-threads), and the chain's first message. */
+async function fetchChain(id: string, seq: number): Promise<{ messages: Message[]; root: number }> {
+  const url = `/api/conversations/${encodeURIComponent(id)}/threads/${seq}/messages`;
+  const res = await api<MessagesResponse>(url, { signal: AbortSignal.timeout(LOAD_TIMEOUT_MS) });
+  // The chain by its first message: the oldest's own chain, not itself when that is a sub-thread moved in from before
+  // the thread began (Ümit #34609).
+  const oldest = res.messages[0];
+  return { messages: res.messages, root: oldest ? (oldest.threadId ?? oldest.seq) : seq };
+}
+
 /**
  * The whole reply chain of message `seq` (its thread and sub-threads), once at a time for a list: a thread opened in a
  * room that loaded only its first message (Can #29928). Then the room is drawn again. A chain that cannot be loaded
@@ -363,16 +381,12 @@ export function loadChain(id: string, seq: number): Promise<void> {
   if (running && running.at === at && running.asked === asked) return running.load;
   const { gone, stop } = watchMoves(id);
   const current = () => (state.reconnects === at && state.caches.get(id) === asked ? asked : undefined);
-  const url = `/api/conversations/${encodeURIComponent(id)}/threads/${seq}/messages`;
-  const load: Promise<void> = api<MessagesResponse>(url, { signal: AbortSignal.timeout(LOAD_TIMEOUT_MS) })
-    .then((res) => {
+  const load: Promise<void> = fetchChain(id, seq)
+    .then((chain) => {
       const cache = current();
       if (!cache) return;
-      cache.messages = mergeMessages(cache.messages, without(gone, res.messages));
-      // The chain by its first message: the oldest's own chain, not itself when that is a sub-thread moved in from
-      // before the thread began (Ümit #34609).
-      const oldest = res.messages[0];
-      (cache.chains ??= new Set()).add(oldest ? (oldest.threadId ?? oldest.seq) : seq);
+      cache.messages = mergeMessages(cache.messages, without(gone, chain.messages));
+      (cache.chains ??= new Set()).add(chain.root);
     })
     .catch((err: unknown) => {
       const cache = current();
