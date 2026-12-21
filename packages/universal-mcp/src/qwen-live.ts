@@ -78,9 +78,15 @@ function parentOf(pid: number): { pid: number; argv: string[] } | undefined {
   return { pid: ppid, argv: (cmd.stdout ?? "").trim().split(/\s+/) };
 }
 
-/** Qwen itself: `qwen`, or node running Qwen's script; not a shell or hook whose arguments merely say "qwen". */
+/**
+ * Qwen itself: `qwen`, or node running Qwen's script; not a shell or hook whose arguments merely say "qwen". The
+ * runtime's long options before the script are skipped: Qwen Code 0.28 installed with npm restarts itself as
+ * `node --expose-gc …/@qwen-code/qwen-code/cli.js`, and that process starts the bridge (Ümit #37367).
+ */
 function isQwen(argv: string[]): boolean {
-  return argv.slice(0, 2).some((arg) => path.basename(arg) === "qwen" || arg.includes("/@qwen-code/qwen-code/"));
+  const [program, ...rest] = argv;
+  const script = rest.find((arg) => !arg.startsWith("--"));
+  return [program, script].some((arg) => arg !== undefined && (path.basename(arg) === "qwen" || arg.includes("/@qwen-code/qwen-code/")));
 }
 
 /** The recorded binding in `file`, if it is one; anything else is no binding. */

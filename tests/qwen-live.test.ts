@@ -331,6 +331,43 @@ describe("the hook and the bridge", () => {
     }
     }, 30_000);
 
+  test("Qwen restarted by its launcher as `node --expose-gc …/cli.js` is the process the hook records, the one its bridge runs under", async () => {
+    // Qwen Code 0.28 installed with npm restarts itself in a child process with runtime options; that child starts the
+    // bridge and runs the hook. Recorded for the launcher instead, Live showed nothing (Ümit #37367).
+    const cli = path.join(base, "lib", "node_modules", "@qwen-code", "qwen-code", "cli.js");
+    mkdirSync(path.dirname(cli), { recursive: true });
+    const command = `${process.execPath} ${record()} --harness qwen --url ${hub.url}`;
+    writeFileSync(
+      cli,
+      `const { spawnSync } = require("node:child_process");
+console.log(process.pid);
+spawnSync("sh", ["-c", ${JSON.stringify(command)}], { input: ${JSON.stringify(JSON.stringify({ session_id: SESSION }))}, stdio: ["pipe", "ignore", "inherit"] });
+console.log("hook-done");
+for await (const _ of process.stdin) break;
+`
+    );
+    const launcher = path.join(base, "launcher", "qwen");
+    mkdirSync(path.dirname(launcher), { recursive: true });
+    // The launcher stays the restarted Qwen's parent, as Qwen's own does.
+    writeFileSync(launcher, `#!/bin/sh\n${process.execPath} --smol ${cli}\n`);
+    chmodSync(launcher, 0o755);
+    const child = Bun.spawn([launcher], { cwd: project, env: env(home), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    const reader = child.stdout.getReader();
+    let said = "";
+    while (!said.includes("hook-done\n")) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      said += new TextDecoder().decode(chunk.value);
+    }
+    const restarted = Number(said.split("\n")[0]);
+    const start = processStart(restarted);
+    child.stdin.end();
+    await child.exited;
+    expect(start).toBeDefined();
+    expect(JSON.parse(readFileSync(bindingOf(restarted), "utf8"))).toEqual({ session: SESSION, pid: restarted, start });
+    expect(existsSync(bindingOf(child.pid))).toBe(false);
+  }, 30_000);
+
   /** The bridge as Qwen starts it (its parent here: this test process), in the project, for `session`. */
   function startBridge(session: string) {
     bind(process.pid, session);

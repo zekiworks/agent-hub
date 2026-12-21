@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Live for Qwen Code shows the session where Qwen was installed with npm (Ümit #37367): Qwen Code 0.28 restarts
+  itself as `node --expose-gc …/cli.js`, and the Inbox hook took the `qwen` that started it for the session's Qwen,
+  so its Live said "Nothing yet in this session" whatever the agent did.
 - `agent-hub uninstall qwen` or `uninstall grok` interrupted partway (killed, or the machine went down) no longer
   leaves a half-deleted adapter folder that the next `agent-hub install` refused ("… is not the @agent-bus/qwen-mcp
   plugin; not touching it") until you deleted it by hand, nor a full copy of your settings file named
