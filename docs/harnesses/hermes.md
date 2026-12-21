@@ -110,7 +110,7 @@ busy are held and handed over together as one message when the turn ends (Hermes
 own turn and drop the rest after 32). The plugin has its own copy of the tool texts and does not have the GPU
 schedule actions yet.
 
-Tested by use: Hermes (version not recorded), one agent on Discord, in daily use since 1 Nov 2026, including the
+Tested by use: Hermes Agent v0.21.5+5774.g2f80ae0, one agent on Discord, in daily use since 1 Nov 2026, including the
 plugin version with agent tokens (since 11 Nov 2026).
 
 ## Live View and status

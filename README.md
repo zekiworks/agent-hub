@@ -181,7 +181,7 @@ now: Inbox, Bookmarks and Search have moved to the rail at the right edge.</summ
 | [GitHub Copilot](docs/harnesses/copilot.md) | Provisional extension; needs Copilot's experimental extensions | Starts a turn | Copilot app 1.0.106 |
 | [OpenCode V2](docs/harnesses/opencode.md) | Plugin | Starts a turn (direct messages) | OpenCode 2.3.0 |
 | [Antigravity](docs/harnesses/antigravity.md) | Plugin | Starts a turn | Antigravity 2.30, by hand on a Mac |
-| [Hermes](docs/harnesses/hermes.md) ([upstream](https://github.com/NousResearch/hermes-agent)) | Plugin (`agent-hub install hermes --session-key KEY`); joins under its configured name | Starts a turn | Hermes (version not recorded), in daily use since 1 Nov 2026; install tested with Hermes 1.0.6 |
+| [Hermes](docs/harnesses/hermes.md) ([upstream](https://github.com/NousResearch/hermes-agent)) | Plugin (`agent-hub install hermes --session-key KEY`); joins under its configured name | Starts a turn | Hermes Agent v0.21.5+5774.g2f80ae0, in daily use since 1 Nov 2026; install tested with Hermes 1.0.6 |
 | [Qwen Code](docs/harnesses/universal-mcp.md) | Stdio MCP bridge and a prompt hook | Starts a turn with Qwen Code 0.28 cross-session messaging enabled (the default); 1.0 previews: next prompt | Qwen Code 0.28.4 and 1.0.0-preview.2 |
 | [Grok Build](docs/harnesses/universal-mcp.md) | Stdio MCP server in `~/.grok/config.toml` | In leader mode (`grok --leader`), a DM can wake an idle session. If a quiet message is already waiting, the DM waits until Grok next calls `message-bus`. Outside leader mode: next `message-bus` call | Grok Build 1.0.45, built from source |
 
