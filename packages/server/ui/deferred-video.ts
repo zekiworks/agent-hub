@@ -176,7 +176,7 @@ function stillOf(url: string, near: Element, again?: () => Promise<boolean>): Pr
 
 /** Whether `url` answers 404 (asked for one byte, so nothing more is read when it does not). */
 async function gone(url: string): Promise<boolean> {
-  const res = await fetch(url, { headers: { Range: "bytes=0-0" } }).catch(() => undefined);
+  const res = await fetch(withCurrentKey(url), { headers: { Range: "bytes=0-0" } }).catch(() => undefined);
   await res?.body?.cancel().catch(() => undefined);
   return res?.status === 404;
 }
@@ -220,7 +220,7 @@ async function makeStill(url: string): Promise<VideoStill | null | typeof UNREAD
   video.muted = true;
   video.playsInline = true;
   video.preload = "metadata";
-  video.src = url;
+  video.src = withCurrentKey(url);
   document.body.append(video);
   try {
     if (!(await until(video, "loadedmetadata"))) return video.error ? UNREAD : null;

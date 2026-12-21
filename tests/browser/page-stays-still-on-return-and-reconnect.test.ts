@@ -45,6 +45,8 @@ const picture = (hue: number) =>
 let site: ReturnType<typeof Bun.serve>;
 let hub: TestHub;
 let room = "";
+/** How far the Hub's clock for file keys and sessions runs ahead of the real one. */
+let ahead = 0;
 
 const say = (body: Record<string, unknown>) => post<PostMessageResponse>(hub, "/api/messages", "uma", { wake: [], from: "uma", ...body });
 
@@ -59,7 +61,7 @@ beforeAll(async () => {
       return new Response("Not found", { status: 404 });
     },
   });
-  hub = startHub({ humans: ["carol", "uma"], linkPreviewHosts: [`127.0.0.1:${site.port}`] });
+  hub = startHub({ humans: ["carol", "uma"], linkPreviewHosts: [`127.0.0.1:${site.port}`], auth: { now: () => Date.now() + ahead } });
   const upload = async (name: string, type: string, body: Blob | string) => {
     const res = await fetch(`${hub.url}/api/files?from=uma&name=${encodeURIComponent(name)}`, { method: "POST", headers: { ...hub.as("uma"), "Content-Type": type }, body });
     if (!res.ok) throw new Error(`upload: HTTP ${res.status}`);
@@ -194,7 +196,8 @@ browserTest("a desktop tab back in front after 6 s away keeps its connection: it
   } finally {
     await context.close();
   }
-}, 60_000);
+  // A wait for a key change (up to 61 s) comes on top of the test's own minute.
+}, 125_000);
 browserTest("a desktop tab whose kept connection died without a close while it was away connects afresh within seconds of coming back, and shows what came meanwhile", async () => {
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${room}` });
   try {
@@ -248,7 +251,7 @@ browserTest("a phone back in front after 6 s away connects afresh and shows what
   } finally {
     await context.close();
   }
-}, 60_000);
+}, 125_000);
 
 browserTest("a connection that drops and comes back (a Hub restarting) moves nothing: the top bar keeps its height while it says offline, no picture loads again, the place read stays", async () => {
   await clearOfKeyChange();
@@ -279,7 +282,7 @@ browserTest("a connection that drops and comes back (a Hub restarting) moves not
   } finally {
     await context.close();
   }
-}, 60_000);
+}, 125_000);
 
 browserTest("reading further up, a reply that takes a thread from above the view down to the bottom leaves the messages in view where they are", async () => {
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${room}` });
@@ -299,6 +302,43 @@ browserTest("reading further up, a reply that takes a thread from above the view
     expect((await seen()).moved).toBeLessThan(1);
     expect(errors).toEqual([]);
   } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("a page drawn before its file key ran out opens what it shows with the new key: a file link, a video's Play (Codex #37242)", async () => {
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${room}` });
+  try {
+    // The page's clock, to bring its hourly key refresh on at once.
+    await page.clock.install();
+    await page.reload();
+    await readRoom(page);
+    const hrefNow = () =>
+      page.evaluate(() => {
+        const link = document.querySelector<HTMLAnchorElement>("#message-list .file-link")!;
+        link.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        return link.getAttribute("href")!;
+      });
+    const status = (url: string) => page.evaluate((u) => fetch(u).then((res) => res.status), url);
+    const drawn = await hrefNow();
+    expect(await status(drawn)).toBe(200);
+    // A day and a half later: the key the page was drawn with has run out.
+    ahead = 36 * 3600_000;
+    expect(await status(drawn)).not.toBe(200);
+    await page.clock.fastForward("01:00:00");
+    await page.waitForFunction((old) => {
+      const link = document.querySelector<HTMLAnchorElement>("#message-list .file-link")!;
+      link.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      return link.getAttribute("href") !== old;
+    }, drawn, { timeout: 10_000 });
+    expect(await status(await hrefNow())).toBe(200);
+    // The video, drawn with the old key, plays with the new one.
+    await page.locator("#message-list .video-play").first().click();
+    await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>("#message-list video.msg-video-player")?.readyState ?? 0) >= 1, null, { timeout: 10_000 });
+    expect(await page.evaluate(() => document.querySelector<HTMLVideoElement>("#message-list video.msg-video-player")!.error)).toBeNull();
+    expect(errors).toEqual([]);
+  } finally {
+    ahead = 0;
     await context.close();
   }
 }, 60_000);

@@ -2,6 +2,7 @@
 // message, and in the viewer. The picture goes on the clipboard as PNG, the one image type every browser writes; a
 // JPEG, WebP or GIF is redrawn as PNG first. Where the browser cannot write pictures to the clipboard, no button.
 import type { FileRef } from "@agent-bus/protocol";
+import { withCurrentKey } from "./api";
 import { h } from "./html";
 import { setIcon } from "./icons";
 
@@ -27,7 +28,7 @@ async function asPng(blob: Blob): Promise<Blob> {
  */
 export async function copyImage(url: string): Promise<boolean> {
   try {
-    const png = fetch(url, { credentials: "same-origin" })
+    const png = fetch(withCurrentKey(url), { credentials: "same-origin" })
       .then((res) => (res.ok ? res.blob() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then(asPng);
     await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);

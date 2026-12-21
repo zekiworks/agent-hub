@@ -167,7 +167,7 @@ export interface BusServerOptions {
    * is opened at (passkeys are bound to it; default localhost); `origins` defaults to https://<rpId>:<https port>
    * and http://localhost:<port>.
    */
-  auth?: { rpId?: string; origins?: string[] };
+  auth?: { rpId?: string; origins?: string[]; now?: () => number };
   /** @system's reminders (Can #24370): the time zone they are read in (default the process's TZ); tests move the clock. */
   reminders?: ReminderOptions;
   /** Scheduled work (Ümit #33323): how often due runs are looked for (default 30 s); tests move the clock. */
@@ -271,6 +271,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     origins: () =>
       options.auth?.origins ?? [...(boundHttpsPort ? [`https://${rpId}:${boundHttpsPort}`] : []), `http://localhost:${boundPort}`],
     publicUrls: options.publicUrls,
+    // Tests move the clock file keys and sessions are read by (Codex #37242: a key change on a page already drawn).
+    ...(options.auth?.now ? { now: options.auth.now } : {}),
   });
   const tokens = new AgentTokens(db.db);
   tokens.approveBound();

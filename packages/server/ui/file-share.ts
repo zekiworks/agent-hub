@@ -1,4 +1,5 @@
 import type { FileRef } from "@agent-bus/protocol";
+import { withCurrentKey } from "./api";
 import { homeScreenApp, PHONE } from "./dom";
 import { errorText } from "./format";
 import { h } from "./html";
@@ -40,7 +41,7 @@ export function shareFileButton(file: FileRef, url: string, surface: "row" | "vi
     try {
       if (!ready) {
         draw("loading");
-        const res = await fetch(url);
+        const res = await fetch(withCurrentKey(url));
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const blob = await res.blob();
         if (!button.isConnected) return;

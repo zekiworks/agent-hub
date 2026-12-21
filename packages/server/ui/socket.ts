@@ -63,9 +63,14 @@ function connect(): void {
       return;
     }
     if (!isJsonObject(frame)) return;
-    // Any frame shows the socket works: a "ping" waiting on it is answered.
-    if (ws === socket) clearTimeout(pingTimer ?? undefined);
-    if (frame.type === "pong") return;
+    // Only the answer to the "ping" waiting shows the socket carries frames both ways: frames queued before it do not.
+    if (frame.type === "pong") {
+      if (ws === socket && frame.id === pingId) {
+        clearTimeout(pingTimer ?? undefined);
+        pingTimer = null;
+      }
+      return;
+    }
     handlers?.onFrame(frame as ViewerServerFrame);
   });
   ws.addEventListener("close", () => {
@@ -122,14 +127,16 @@ function resume(): void {
 /** A kept socket answers a "ping" this soon, or the page connects afresh. */
 const PING_TIMEOUT_MS = 3000;
 let pingTimer: ReturnType<typeof setTimeout> | null = null;
+let pingId = 0;
 
 /**
  * A desktop tab's kept socket may have died without a "close" (a network gone while it was in the background, Codex and
- * antigravity on #37151): it asks, and with no frame back soon it connects afresh.
+ * antigravity on #37151): it asks, and without the answer soon it connects afresh.
  */
 function checkAlive(ws: WebSocket): void {
   clearTimeout(pingTimer ?? undefined);
-  ws.send(JSON.stringify({ type: "ping" } satisfies ViewerClientFrame));
+  pingId++;
+  ws.send(JSON.stringify({ type: "ping", id: pingId } satisfies ViewerClientFrame));
   pingTimer = setTimeout(() => {
     pingTimer = null;
     if (socket === ws) reconnectNow();
