@@ -5,6 +5,9 @@
 - The installer's tool menu marks OMP as recommended, and its description says why: open source, many model
   providers, and it starts a turn by itself when a message arrives. At 40 columns each tool still says whether
   it was found.
+- Each attachment, preview image, preview video and extension now has its own access key. Signing out on a device
+  ends its links even if another device stays signed in. Old links stop working on upgrade: reload any open Hub tabs.
+  Keep extension links private, as they also allow the changes you can make on that page.
 - Email settings: the mail bridge's settings, with nothing written into its code: its mailboxes (any provider's IMAP
   and SMTP, always encrypted), the password (never shown again, and asked for again when the address or a server's
   host, port or security changes), sending on or off, the sender name, how many mails an hour, where each person's
@@ -12,8 +15,7 @@
   a mail. A bridge that ran before keeps its mailbox, password and senders, and keeps a copy of its records from
   before. A mailbox turned off and on again skips the mail that came meanwhile, unless you tick that it reads it too.
 - Tools → Email settings… is there for the people who run the Hub (the new `admin` role,
-  `agent-hub role NAME --grant admin`), but does not open in the website yet: until it can open there safely, the
-  settings are the bridge's files (docs/operations.md, Mail bridge). An extension page can be kept to admins with
+  `agent-hub role NAME --grant admin`). An extension page can be kept to admins with
   `--ext …,admin`.
 - The bridge reads a mailbox only once its provider's sign on sender checks is set (Gmail's counts only for Gmail),
   answers a sender only at the one address their mail goes to and only while sending is on, and starts with nothing

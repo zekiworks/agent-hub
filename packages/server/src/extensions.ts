@@ -1,6 +1,6 @@
 // Agents' own web pages in the website's right pane (docs/right-pane.md): `serve --ext gpudash=http://127.0.0.1:3420`
 // makes /ext/gpudash/<key>/… forward to that page. A frame cannot send the sign-in header, so the key rides in the
-// path: the signed file key the website already holds (a day long, only while its person's session is). Relative
+// path: a key for this extension alone, valid only while its issuing session is (at most a day). Relative
 // URLs on the page carry it along. GET and HEAD, with byte ranges (video); streams (server-sent events) pass through
 // as they come. POST only where the page may write (gpudash's /api/book/…, or its own /api/… for a page configured
 // with `posts`), with the viewer signed in X-Bus-Viewer / X-Bus-Signature.
@@ -50,24 +50,16 @@ export async function forwardExtension(
   const name = match[1];
   const target = extensions[name];
   if (!target) return new Response("Unknown extension", { status: 404 });
-  let person: string | undefined;
-  if (admins.includes(name)) {
-    // An admin's page (Codex #37956, antigravity-benchmark #37955) opens only with an admin's own session
-    // (Authorization: Bearer), never with the key in its path: that is the website's general file key, in every file
-    // link a person copies, so whoever got one (an agent, say) would open the page, and sign its changes, as them. An
-    // agent's token is no session either. A frame cannot send the session, so in the website the page says why it is
-    // not there yet; it opens there once keys scoped to one page exist (Codex #37465.20).
-    person = auth.humanOf(req);
-    if (person === undefined || !auth.hasRole(person, "admin")) {
-      return new Response(
-        "This page is for the Hub's admins, signed in with their own session, and does not open here yet: it will once keys scoped to one page exist. Until then its service is set up from its own files.",
-        { status: 403, headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } }
-      );
-    }
-  } else {
-    person = auth.humanOfFileKey(decodeURIComponent(match[2]));
-    if (person === undefined) return new Response("Sign in again (the key ran out)", { status: 401 });
-  }
+  // A frame carries only its own page key. Direct admin clients use a session with "-" instead of a key.
+  // Never mix a supplied identity with the viewer whose key is in the path.
+  const admin = admins.includes(name);
+  const person = admin && match[2] === "-"
+    ? auth.humanOf(req)
+    : req.headers.has("Authorization") || req.headers.has("X-Agent-Token")
+      ? undefined
+      : auth.humanOfLink(match[2], "extension", name);
+  if (admin && (!person || !auth.hasRole(person, "admin"))) return new Response("Admins only", { status: 403 });
+  if (!person) return new Response("Sign in again (the key ran out)", { status: 401 });
   // GET and HEAD for any page. POST only where the page takes changes from the person viewing it: it arrives with who
   // that is, signed, so the page needs no sign-in (gpudash's /api/book/…, docs/gpu-booking-extension.md; a page
   // configured with `posts`, its own /api/…).
@@ -108,6 +100,10 @@ export async function forwardExtension(
   }
   // The frame runs without the website's origin (sandbox), so its requests are cross-origin: allowed above (CORS).
   out.set("X-Content-Type-Options", "nosniff");
+  out.set("Referrer-Policy", "no-referrer");
+  // Opening a frame URL in a new tab must not give its scripts the Hub's origin and session storage.
+  out.set("Content-Security-Policy", "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox");
+  if (admin) out.set("Cache-Control", "no-store");
   if (res.headers.get("content-type")?.startsWith("text/event-stream")) out.set("X-Accel-Buffering", "no");
   return new Response(res.body, { status: res.status, headers: out });
 }

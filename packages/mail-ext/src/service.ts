@@ -3,8 +3,7 @@
 // Hub shows in its Workspace from Tools → Email settings (`--ext mail=URL,box=mail,launcher=Email settings…,posts,admin`).
 //
 // Only the Hub's admins reach the page (Codex #37901, #37956): the Hub lists it for them, and serves it and forwards its
-// POSTs only with an admin's own session, never the website's file key (so, until keys scoped to one page exist, not
-// in the website's frame); and here every request of the page's API must still carry the viewer the Hub signed
+// POSTs only with an admin's session or its key for this page; here the API still requires the viewer the Hub signed
 // (X-Bus-Viewer, X-Bus-Signature: HMAC-SHA256 of "<person>\n<body>" with <data dir>/mail-extension.secret), which the
 // Hub signs for admins alone. The page's API is POST only, so every request is signed, reads too. No password ever
 // leaves the bridge: the page is told only whether one is saved. "Test connection" signs in and out; only "Send a test

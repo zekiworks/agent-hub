@@ -283,10 +283,10 @@ serves (`icon=icon.svg`, fetched as `/ext/NAME/KEY/icon.svg`), drawn in the rail
 a transparent background. The Hub lists the names in `GET /api/state` (`extensions`; `launchers`: name → label;
 `railIcons`: name → icon) and serves each page at `/ext/NAME/KEY/…`, forwarding to `URL/…`:
 
-- Signed-in people only. A frame cannot send the session header, so the key rides in the path: the signed file key
-  the website already holds. It is valid for between half a day and a day (the Hub hands out the same key for half a
-  day at a time), and only while its person has at least one signed-in session; anyone holding it can open the page
-  until then. A page that uses relative URLs
+- A frame cannot send the session header, so the key rides in the path. It opens only the named extension, not
+  attachments, previews or other extensions. It expires within 24 hours or when the issuing device signs out.
+  Keep the link private: anyone holding it can use the page, including its permitted changes, as you. An admin page
+  checks the viewer's admin role on every request. A page that uses relative URLs
   (`app.js`, `api/stream`, not `/app.js`) carries it along with no code of its own; `/ext/NAME/KEY` without the
   slash is redirected to the slashed address.
 - GET and HEAD; server-sent event streams pass through unbuffered, and byte ranges too (`Range` and `If-Range` go to

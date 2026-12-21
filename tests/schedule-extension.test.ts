@@ -7,7 +7,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { MessagesResponse, StateResponse } from "@agent-bus/protocol";
-import { busFetch, postJson, startBus } from "./helpers";
+import { linkKey, type LinkSigner } from "../packages/server/link-keys";
+import { busFetch, getJson, postJson, startBus } from "./helpers";
 
 const dir = mkdtempSync(path.join(tmpdir(), "bus-gpudash-"));
 const seen: Array<{ path: string; body: string; signature: string | null; viewer: string | null }> = [];
@@ -77,7 +78,8 @@ test("gpudash's notice reaches the holder from the system agent; an unsigned one
 });
 
 test("the gpudash page books as the person viewing it; other POSTs through a page stay refused", async () => {
-  const key = ((await (await busFetch(bus, "/api/auth/state", {}, "carol")).json()) as { fileKey: string }).fileKey;
+  const { linkSigner } = await getJson<{ linkSigner: LinkSigner }>(bus, "/api/auth/state", "carol");
+  const key = linkKey(linkSigner, "extension", "gpudash");
   const at = (rest: string, body: string) => fetch(`${bus.url}/ext/gpudash/${encodeURIComponent(key)}${rest}`, { method: "POST", body });
   const body = JSON.stringify({ resource: "gpu-1", hours: 1 });
   expect((await at("/api/book/reserve", body)).status).toBe(200);

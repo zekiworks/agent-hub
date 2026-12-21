@@ -11,6 +11,7 @@
     "build:ui": "bun run scripts/build-ui.ts"
   },
   "dependencies": {
-    "@agent-bus/protocol": "workspace:*"
+    "@agent-bus/protocol": "workspace:*",
+    "@noble/hashes": "2.5.1"
   }
 }

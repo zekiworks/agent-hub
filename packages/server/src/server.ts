@@ -108,7 +108,7 @@ export interface BusServerOptions {
   extensionNotices?: Record<string, string>;
   /**
    * Pages only the Hub's admins see and open (`--ext mail=…,admin`; Can #37896): listed in /api/state for admins, and
-   * served under /ext/… and POSTed to only with an admin's own session, never the file key (Codex #37956).
+   * served under /ext/… and POSTed to only with an admin's session or its key for that page.
    */
   extensionAdmins?: string[];
   /** Which of them are a tab on every agent's page: name → its label (`--ext status=…,agents=Home`; Can #14261). */
@@ -451,20 +451,23 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     if (extensionCall) return extensionCall;
     // File links on the website carry a key instead of the session header (an <img> cannot send one).
     const fileMatch = /^\/api\/files\/([^/]+)$/.exec(pathname);
-    const fileKey = url.searchParams.get("k");
+    const key = method === "GET" ? url.searchParams.get("k") : null;
     // A video's still reader (Can #34459) gets the file a part at a time (Can #26475).
     const stillRead = url.searchParams.has("still") ? { range: req.headers.get("range") } : undefined;
-    const keyHuman = method === "GET" && fileMatch?.[1] && fileKey ? auth.humanOfFileKey(fileKey) : undefined;
-    if (keyHuman !== undefined) {
-      const universal = auth.hasRole(keyHuman, "universal_reader");
-      return getFile(ctx, decodeURIComponent(fileMatch![1]!), { id: keyHuman, kind: "human", ...(universal ? { universal } : {}) }, stillRead);
+    if (key && fileMatch?.[1]) {
+      const id = decodeURIComponent(fileMatch[1]);
+      const human = auth.humanOfLink(key, "file", id);
+      if (human) {
+        const universal = auth.hasRole(human, "universal_reader");
+        return getFile(ctx, id, { id: human, kind: "human", ...(universal ? { universal } : {}) }, stillRead);
+      }
     }
-    // A link preview's picture (Can #33015), in an <img> too, and a linked video in a <video> (Can #34459): the same key.
-    if (method === "GET" && pathname === "/api/link-preview/image" && fileKey && auth.humanOfFileKey(fileKey) !== undefined) {
-      return linkPreviews.image(url.searchParams.get("url") ?? "");
-    }
-    if (method === "GET" && pathname === "/api/link-preview/video" && fileKey && auth.humanOfFileKey(fileKey) !== undefined) {
-      return linkPreviews.video(url.searchParams.get("url") ?? "", req.headers.get("range"), req.signal);
+    if (key && (pathname === "/api/link-preview/image" || pathname === "/api/link-preview/video")) {
+      const target = url.searchParams.get("url") ?? "";
+      const kind = pathname === "/api/link-preview/image" ? "image" : "video";
+      if (auth.humanOfLink(key, kind, target)) {
+        return kind === "image" ? linkPreviews.image(target) : linkPreviews.video(target, req.headers.get("range"), req.signal);
+      }
     }
     const reader = ctx.requireReader(req);
     // People read as themselves; an agent token reads what agents may (see canRead), or as one of its agents (`as`).
@@ -916,7 +919,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
                   ? { "X-Bus-Viewer": person, "X-Bus-Signature": scheduleExt.sign(`${person}\n${body}`) }
                   : signedExtensions.viewer(name, person, body),
             },
-            // A page of the Hub's admins (`admin`; Can #37896): only an admin's own session opens it (Codex #37956).
+            // Check the admin role again on every request, including signed writes.
             options.extensionAdmins
           );
           if (forwarded) return forwarded;

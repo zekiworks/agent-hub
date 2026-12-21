@@ -1,9 +1,10 @@
 // Email settings in Tools (Can #37896): the Hub's admin has Tools → Email settings…, the mail bridge's own page in the
-// Workspace; anyone else has no such item. Until keys scoped to one page exist (Codex #37956, #37465.20), the Hub opens
-// that page only with an admin's own session, which a frame cannot send: the admin sees why it is not there yet, and
-// the bridge never hears of the frame's request.
+// Workspace; anyone else has no such item. Exercise the sandboxed frame through the Hub to the real bridge with
+// empty settings, no mailbox and sending off.
 import { afterAll, beforeAll, expect } from "bun:test";
 import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { MailService, realConnector } from "../../packages/mail-ext/src/service";
 import path from "node:path";
 import { setRole } from "../../packages/server/src/auth";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
@@ -12,16 +13,14 @@ import { startHub, type TestHub } from "../support/hub";
 const SHOTS = process.env.EMAIL_SETTINGS_SHOTS;
 let hub: TestHub;
 let bridge: ReturnType<typeof Bun.serve>;
-const heard: string[] = [];
+let db: Database;
+let mail: MailService;
 
 beforeAll(() => {
   bridge = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    fetch: (req) => {
-      heard.push(new URL(req.url).pathname);
-      return new Response("<h1>Email settings</h1>", { headers: { "Content-Type": "text/html" } });
-    },
+    fetch: async (req) => (await mail.handle(req)) ?? new Response(null, { status: 404 }),
   });
   const url = `http://127.0.0.1:${bridge.port}`;
   hub = startHub({
@@ -35,23 +34,32 @@ beforeAll(() => {
   const roles = new Database(path.join(hub.dataDir, "message-bus.sqlite"));
   setRole(roles, "can", "admin", true);
   roles.close();
+  const dir = path.join(hub.dataDir, "mail");
+  mkdirSync(dir, { mode: 0o700 });
+  db = new Database(":memory:");
+  const token = crypto.randomUUID();
+  hub.approveAgent(token);
+  mail = new MailService({ dir, db, busUrl: hub.url, token, secretFile: path.join(hub.dataDir, "mail-extension.secret"), connector: realConnector });
 });
 
 afterAll(async () => {
   await closeBrowser();
   await hub.stop();
   bridge.stop(true);
+  db.close();
 });
 
-browserTest("The Hub's admin finds Email settings in Tools, which says it opens once keys scoped to one page exist; anyone else has no such item", async () => {
+browserTest("The admin opens and saves Email settings through Tools; other people have no such item", async () => {
   const admin = await openSite(hub, { human: "can", width: 1280 });
   try {
     await admin.page.getByRole("button", { name: "Tools" }).click();
     await admin.page.getByRole("menuitem", { name: "Email settings…" }).click();
     const frame = admin.page.frameLocator("iframe[title='Email settings…']");
-    await frame.getByText("does not open here yet: it will once keys scoped to one page exist").waitFor({ timeout: 15_000 });
-    expect(await frame.getByRole("heading", { name: "Email settings" }).count()).toBe(0);
-    expect(heard).toEqual([]);
+    await frame.getByLabel("Sender name").fill("Dispatch desk", { timeout: 15_000 });
+    await frame.getByRole("button", { name: "Save", exact: true }).click();
+    await frame.getByText("Saved, and in use.").waitFor({ timeout: 5000 });
+    expect(mail.settings.outgoing.senderName).toBe("Dispatch desk");
+    expect(mail.settings.outgoing.sending).toBe(false);
     if (SHOTS) await admin.page.screenshot({ path: path.join(SHOTS, "email-settings-1280.png") });
   } finally {
     await admin.context.close();

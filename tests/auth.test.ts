@@ -8,6 +8,7 @@ import path from "node:path";
 import { deliveryHeaderSeqs, type Message } from "@agent-bus/protocol";
 import { addPerson, createBusServer, createInvite, type BusServerHandle } from "@agent-bus/server";
 import { HumanAuth } from "../packages/server/src/auth";
+import { linkKey } from "../packages/server/link-keys";
 import { formatDelivery, formatReadMessage } from "../packages/client/src/tool";
 
 // ---- A minimal CBOR encoder (what authenticators emit) ----
@@ -157,7 +158,7 @@ test("enroll with an invite, then the session writes as that human (verified); a
   const { session } = await enroll("carol");
   const state = (await call("/api/auth/state", undefined, session)).body;
   expect(state).toMatchObject({ me: "carol", enrolled: ["carol"] });
-  expect(state.fileKey).toBeString();
+  expect(state.linkSigner).toBeDefined();
   expect("mode" in state).toBe(false);
   expect((await call("/api/auth/state")).body).toMatchObject({ me: null });
 
@@ -419,16 +420,17 @@ test("Sign Up refuses a name someone has: a person with or without a passkey, an
 test("a file key is the same all through each half-day and opens files until the end of the next (Can #37151: a new key at every reconnect loaded every picture again)", () => {
   let now = Date.UTC(2026, 11, 21, 9, 0);
   const auth = new HumanAuth(new Database(":memory:"), { rpId: "localhost", origins: () => [], humans: ["carol"], now: () => now });
-  auth.signIn("carol", "test");
-  const morning = auth.fileKey("carol");
+  const req = new Request("http://localhost/", { headers: { Authorization: `Bearer ${auth.signIn("carol", "test")}` } });
+  const key = () => linkKey(auth.linkSigner(req), "file", "a");
+  const morning = key();
   now = Date.UTC(2026, 11, 21, 11, 59, 59);
-  expect(auth.fileKey("carol")).toBe(morning);
+  expect(key()).toBe(morning);
   now = Date.UTC(2026, 11, 21, 12, 0);
-  const afternoon = auth.fileKey("carol");
+  const afternoon = key();
   expect(afternoon).not.toBe(morning);
   now = Date.UTC(2026, 11, 21, 23, 59, 59);
-  expect(auth.humanOfFileKey(morning)).toBe("carol");
-  now = Date.UTC(2026, 11, 22, 0, 0, 1);
-  expect(auth.humanOfFileKey(morning)).toBeUndefined();
-  expect(auth.humanOfFileKey(afternoon)).toBe("carol");
+  expect(auth.humanOfLink(morning, "file", "a")).toBe("carol");
+  now = Date.UTC(2026, 11, 22, 0);
+  expect(auth.humanOfLink(morning, "file", "a")).toBeUndefined();
+  expect(auth.humanOfLink(afternoon, "file", "a")).toBe("carol");
 });

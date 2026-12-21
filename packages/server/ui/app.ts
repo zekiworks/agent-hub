@@ -1,6 +1,7 @@
 // The conversations page (index.html): wires the modules together, routes between views and boots.
 import { QUOTE_TEXT_CHARS, SYSTEM_AGENT_ID, type Conversation, type Message, type ViewerServerFrame } from "@agent-bus/protocol";
-import { api, PROFILE_KEY, SESSION_KEY, setFileKey } from "./api";
+import type { LinkSigner } from "../link-keys";
+import { api, PROFILE_KEY, SESSION_KEY, setLinkSigner } from "./api";
 import { reportProblem, reportStartRetries, startCrashLog } from "./crashlog";
 import { bookmarksChanged } from "./bookmarks";
 import { bugsChanged, linkedBugsStale } from "./bugs";
@@ -450,9 +451,9 @@ let account: string | undefined;
  * bus is signed in, so without a session the page goes to the sign-in page.
  */
 async function loadAuth(): Promise<string | undefined> {
-  const auth = await api<{ me: string | null; fileKey?: string }>("/api/auth/state");
+  const auth = await api<{ me: string | null; linkSigner?: LinkSigner }>("/api/auth/state");
+  setLinkSigner(auth.linkSigner);
   if (!auth.me) return undefined;
-  setFileKey(auth.fileKey ?? "");
   account = auth.me;
   drawAccount();
   return auth.me;

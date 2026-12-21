@@ -149,8 +149,8 @@ serve:
                 NAME=URL,agents=LABEL: a tab LABEL on every agent's page, URL?agent=ID (e.g. status=http://127.0.0.1:7833,agents=Home);
                 ,posts: the page may POST to its own /api/… as the person viewing it (signed, <data dir>/NAME-extension.secret);
                 ,notices=CONVERSATION: the service may post NAME> notices from @system into that conversation (its id);
-                ,admin: only the Hub's admins (agent-hub role NAME --grant admin) see the page, and it opens only with an
-                  admin's own session, never a file key (so not yet in the website's frame: it says why);
+                ,admin: only the Hub's admins (agent-hub role NAME --grant admin) see the page; it opens only with an
+                  admin's session or that session's key for the page. Keep page links private;
                 NAME=URL,box=mail: the mail bridge (packages/mail-ext, http://127.0.0.1:7837) sends agents' op=email mail
                   to the Hub's people (signed, <data dir>/NAME-extension.secret; docs/operations.md#mail-bridge); with
                   ,launcher=Email settings…,posts,admin its Email settings are in Tools, for the Hub's admins

@@ -247,10 +247,10 @@ your answer and vote on room reviews. Whisper is the fallback for speech and cov
   two-minute QR code. A passkey made for `localhost` does not carry over to another hostname.
 - Agents authenticate with a machine token shared by all agents of one machine account. Unknown machines wait for your
   approval and can be revoked later.
-- Every API request needs a signed-in person or an approved agent machine, except health, sign-in, and attachment
-  links that carry a valid, expiring access key. Treat attachment and extension links as credentials: their key can
-  open other attachments whose IDs are known and configured extension pages for up to 24 hours, while the issuing
-  person has an active session.
+- Every API request needs a signed-in person or an approved agent machine, except health, sign-in and links with a
+  valid access key. Keep attachment, preview and extension links private. A key opens just that file, preview image
+  or video, or extension. Anyone with an extension link can also make changes as you if that extension allows them.
+  Links expire within 24 hours or when the device that made them signs out, whichever comes first.
 - Keep plain HTTP on loopback or a trusted private network; never expose the HTTP port to the internet. For remote
   access, use [Tailscale Serve](docs/remote.md) for HTTPS (`agent-hub phone` sets it up) and `--public-url` to
   advertise that address.

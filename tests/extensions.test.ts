@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Message, StateResponse } from "@agent-bus/protocol";
+import { linkKey, type LinkSigner } from "../packages/server/link-keys";
 import { agentSocketUrl, busFetch, getJson, startBus } from "./helpers";
 
 const VIDEO = new Uint8Array(1000).map((_, i) => i % 256);
@@ -56,8 +57,8 @@ const bus = startBus({
 const secretFile = path.join(dir, "demos-extension.secret");
 const secret = readFileSync(secretFile, "utf8").trim();
 const sign = (body: string): string => createHmac("sha256", secret).update(body).digest("base64url");
-const keyOf = async (human: string): Promise<string> =>
-  ((await (await busFetch(bus, "/api/auth/state", {}, human)).json()) as { fileKey: string }).fileKey;
+const keyOf = async (human: string, page: string): Promise<string> =>
+  linkKey((await getJson<{ linkSigner: LinkSigner }>(bus, "/api/auth/state", human)).linkSigner, "extension", page);
 afterAll(() => {
   bus.stop();
   page.stop(true);
@@ -66,7 +67,7 @@ afterAll(() => {
 
 test("an agent's page: listed in the state, served under /ext/<name>/<key>/ to signed-in people only, GET only", async () => {
   expect(((await (await busFetch(bus, "/api/state", {}, "carol")).json()) as StateResponse).extensions).toEqual(["dash", "demos"]);
-  const key = await keyOf("carol");
+  const key = await keyOf("carol", "dash");
   const at = (rest: string, init?: RequestInit) => fetch(`${bus.url}/ext/dash/${encodeURIComponent(key)}${rest}`, { ...init, redirect: "manual" });
 
   const res = await at("/app.js?v=2");
@@ -84,13 +85,16 @@ test("an agent's page: listed in the state, served under /ext/<name>/<key>/ to s
   // Without a valid key, or for a page not configured: refused.
   expect((await fetch(`${bus.url}/ext/dash/${encodeURIComponent(`${key}x`)}/`)).status).toBe(401);
   expect((await fetch(`${bus.url}/ext/other/${encodeURIComponent(key)}/`)).status).toBe(404);
+  expect((await fetch(`${bus.url}/ext/demos/${key}/`)).status).toBe(401);
+  expect((await fetch(`${bus.url}/ext/demos/${key}/api/comments`, { method: "POST", body: "{}" })).status).toBe(401);
+  expect(posted).toEqual([]);
   // Signing out ends the key too.
   await busFetch(bus, "/api/auth/logout", { method: "POST" }, "carol");
   expect((await at("/")).status).toBe(401);
 });
 
 test("a video plays and seeks through the page's address: the byte range goes there and its 206 comes back", async () => {
-  const key = await keyOf("uma");
+  const key = await keyOf("uma", "demos");
   const res = await fetch(`${bus.url}/ext/demos/${encodeURIComponent(key)}/video.mp4`, { headers: { Range: "bytes=100-199" } });
   expect(res.status).toBe(206);
   expect(res.headers.get("content-range")).toBe("bytes 100-199/1000");
@@ -102,7 +106,7 @@ test("a video plays and seeks through the page's address: the byte range goes th
 test("a page configured with posts POSTs to its own /api/ as the person viewing it, signed with its own secret", async () => {
   expect(statSync(secretFile).mode & 0o777).toBe(0o600);
   expect(secret.length).toBeGreaterThanOrEqual(32);
-  const key = await keyOf("uma");
+  const key = await keyOf("uma", "demos");
   const at = (rest: string, init?: RequestInit) => fetch(`${bus.url}/ext/demos/${encodeURIComponent(key)}${rest}`, init);
   const body = JSON.stringify({ text: "nice cut", viewer: "carol" });
   const res = await at("/api/comments", { method: "POST", body });

@@ -747,17 +747,16 @@ Everything about the bridge is set in its Email settings, kept by the bridge in 
 mailbox's password in `<data dir>/mail/credentials.json` (both mode 600). Until they are set, the bridge reads and
 sends nothing.
 
-- **Where:** the page is **Tools → Email settings…**, for the Hub's admins. It does not open in the website yet: the
-  Hub opens an admin's page only with the admin's own session, never with the file key the website's frames carry
-  (that key is in every file link a person copies; Codex #37956), and it will open there once keys scoped to one page
-  exist. Until then the item says so, and the settings are its files: edit `settings.json` (and `credentials.json`,
+- **Where:** **Tools → Email settings…**, for the Hub's admins. Keep the page link private: its key lets anyone
+  with the link change Email settings as you until it expires or you sign out on that device. It opens no other
+  extension, and file and preview links never open it. Alternatively, edit `settings.json` (and `credentials.json`,
   `{"m1": {"password": …, "address": …, "imap": {host, port, security}, "smtp": {…}}}`) and restart the bridge; a
   file that does not check out stops it, naming the field. Saved from the page, they apply at the next look or send,
   with no restart.
 - **Who:** a person with the `admin` role (`agent-hub role can --grant admin`, on the Hub's machine), on a Hub
   started with `--ext "mail=http://127.0.0.1:7837,box=mail,launcher=Email settings…,posts,admin"`. The Hub lists the
-  item for admins only and passes changes on only with an admin's session (never a file key or an agent's token;
-  everyone else gets 403), and the bridge takes only changes the Hub signed for a viewer. Admins are also the people
+  item for admins only and checks the admin role on every request, with a session or its key for that page.
+  The bridge takes only changes the Hub signed for a viewer. Admins are also the people
   in the rooms of mail from outside (below).
 - **Mailboxes** (one or more): address, display name, IMAP and SMTP host, port and security (TLS or STARTTLS; mail
   is never read or sent unencrypted; a new mailbox starts with Gmail's servers), the password (written, never shown

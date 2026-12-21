@@ -2,7 +2,7 @@
 // agent token. Agent tokens the bus has not seen wait for a person's decision; file links carry a signed key.
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { createHmac } from "node:crypto";
+import { linkKey, type LinkSigner } from "../packages/server/link-keys";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -296,31 +296,37 @@ test("a viewer gets nothing before it signs in; a bad auth frame closes it (4401
   expect(await pendingToken.closeCode).toBe(4401);
 });
 
-test("file links: a valid key reads the file without a header; a tampered or expired key does not", async () => {
+test("a file key opens its own attachment only, until the issuing device signs out", async () => {
   const upload = await busFetch(bus, "/api/files?from=carol&name=a.txt", { method: "POST", body: "secret bytes" }, "carol");
   const { file } = (await upload.json()) as { file: FileRef };
-  const state = (await (await get("/api/auth/state", identity(bus, "carol"))).json()) as { fileKey?: string };
-  const key = state.fileKey!;
-  expect(key).toBeString();
-  expect("fileKey" in ((await (await get("/api/auth/state")).json()) as object)).toBe(false);
-
-  const withKey = (k: string) => get(`/api/files/${file.id}?k=${encodeURIComponent(k)}`);
-  const ok = await withKey(key);
-  expect(ok.status).toBe(200);
-  expect(await ok.text()).toBe("secret bytes");
-  const [expires, human, signature] = key.split(".") as [string, string, string];
-  expect((await withKey(`${expires}.uma.${signature}`)).status).toBe(401);
-  expect((await withKey(`${Number(expires) + 1}.${human}.${signature}`)).status).toBe(401);
-  expect((await withKey(`${expires}.${human}.${signature.slice(0, -1)}${signature.endsWith("A") ? "B" : "A"}`)).status).toBe(401);
-  // Expired but properly signed (with the bus's own secret): refused.
-  const db = new Database(bus.dbPath, { readonly: true });
-  const secret = db.query<{ secret: string }, []>("SELECT secret FROM auth_secret").get()!.secret;
-  db.close();
-  const past = Date.now() - 1000;
-  const expired = `${past}.${human}.${createHmac("sha256", Buffer.from(secret, "base64url")).update(`${past}.${human}`).digest("base64url")}`;
-  expect((await withKey(expired)).status).toBe(401);
-  // A key only opens files: other routes still need a header.
-  expect((await get(`/api/state?k=${encodeURIComponent(key)}`)).status).toBe(401);
+  const state = await get("/api/auth/state", identity(bus, "carol"));
+  expect(state.headers.get("cache-control")).toBe("no-store");
+  const { linkSigner } = (await state.json()) as { linkSigner: LinkSigner };
+  const key = linkKey(linkSigner, "file", file.id);
+  expect("linkSigner" in ((await (await get("/api/auth/state")).json()) as object)).toBe(false);
+  const other = await busFetch(bus, "/api/files?from=carol&name=b.txt", { method: "POST", body: "other bytes" }, "carol");
+  const { file: second } = (await other.json()) as { file: FileRef };
+  const read = (k: string, id = file.id) => get(`/api/files/${id}?k=${encodeURIComponent(k)}`);
+  expect(await (await read(key)).text()).toBe("secret bytes");
+  expect(await (await read(linkKey(linkSigner, "file", second.id), second.id)).text()).toBe("other bytes");
+  expect((await read(key, second.id)).status).toBe(401);
+  expect((await read(linkKey(linkSigner, "extension", file.id))).status).toBe(401);
+  expect((await read(linkKey(linkSigner, "image", file.id))).status).toBe(401);
+  expect((await read(`${key}.extra`)).status).toBe(401);
+  expect((await read(`${key.slice(0, -1)}${key.endsWith("0") ? "1" : "0"}`)).status).toBe(401);
+  expect((await read(`${Number(key.split(".")[0]) + 1}${key.slice(key.indexOf("."))}`)).status).toBe(401);
+  expect((await get(`/api/state?k=${key}`)).status).toBe(401);
+  const target = "https://example.com/media?a=1&b=2";
+  for (const kind of ["image", "video"] as const) {
+    const path = `/api/link-preview/${kind}?url=${encodeURIComponent(target)}`;
+    for (const wrong of [key, linkKey(linkSigner, kind, target + "0"), linkKey(linkSigner, kind === "image" ? "video" : "image", target)]) {
+      expect((await get(`${path}&k=${wrong}`)).status).toBe(401);
+    }
+  }
+  const otherDevice = bus.signIn("carol");
+  await busFetch(bus, "/api/auth/logout", { method: "POST" }, "carol");
+  expect((await read(key)).status).toBe(401);
+  expect((await get(`/api/files/${file.id}`, { Authorization: `Bearer ${otherDevice}` })).status).toBe(200);
 });
 
 test("tokens agents had bound to their ids before approval existed are approved at startup", async () => {

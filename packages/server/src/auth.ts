@@ -6,6 +6,7 @@ import type { Database } from "bun:sqlite";
 import { HUMAN_ROLES, slugifyId, type HumanRole } from "@agent-bus/protocol";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
+import { linkKey, type LinkKind, type LinkSigner } from "../link-keys";
 import {
   b64url,
   SUPPORTED_ALGS,
@@ -30,8 +31,8 @@ const DAY = 24 * 60 * MIN;
 const INVITE_MS = 10 * MIN;
 const CHALLENGE_MS = 5 * MIN;
 const SESSION_MS = 30 * DAY;
-/** File links on the website carry a key (an <img> cannot send the session header); it lasts at most this long. */
-const FILE_KEY_MS = DAY;
+/** An image or frame cannot send the session header. Its own link lasts at most this long. */
+const LINK_KEY_MS = DAY;
 /** A device link (QR code from a signed-in browser) works once, this soon. */
 const LINK_MS = 2 * MIN;
 
@@ -313,7 +314,7 @@ export interface CredentialInfo {
 export class HumanAuth {
   private readonly challenges = new Map<string, Challenge>();
   private readonly now: () => number;
-  /** Signs file keys; made once per database. */
+  /** Derives each session's link signer; made once per database. */
   private readonly secret: Buffer;
   /** Set by the server once the Hub exists; Sign Up is refused without it. */
   signups?: SignupHooks;
@@ -602,30 +603,28 @@ export class HumanAuth {
     return row.human;
   }
 
-  /**
-   * A key for the website's file links, `<expiry>.<human>.<signature>`, valid for between half of FILE_KEY_MS and all of
-   * it: the same key all through each half, its expiry the end of the next one. A page asks for it again at every
-   * reconnect (and every hour), and a new key each time gave every picture, link preview and video still on the page a
-   * new address, so all of them loaded again, blank meanwhile, the list jumping as they came (Can #37151).
-   */
-  fileKey(human: string): string {
-    const half = FILE_KEY_MS / 2;
+  /** For a signed-in request only. Stable until the next half-day so reconnecting doesn't reload every picture. */
+  linkSigner(req: Request): LinkSigner {
+    const half = LINK_KEY_MS / 2;
     const expires = (Math.floor(this.now() / half) + 2) * half;
-    return `${expires}.${human}.${this.sign(`${expires}.${human}`)}`;
+    return this.signer(`${expires}.${hash(sessionToken(req)!)}`);
   }
 
-  /** The person a file key was made for, while it is valid and they are still signed in somewhere. */
-  humanOfFileKey(key: string): string | undefined {
-    const [expires, human, signature] = key.split(".");
-    if (!expires || !human || !signature || Number(expires) < this.now()) return undefined;
-    const expected = Buffer.from(this.sign(`${expires}.${human}`));
-    const given = Buffer.from(signature);
-    if (expected.length !== given.length || !timingSafeEqual(expected, given)) return undefined;
-    return this.db.query("SELECT 1 FROM auth_sessions WHERE human = ?1 AND expires_at > ?2").get(human, this.now()) !== null ? human : undefined;
+  private signer(prefix: string): LinkSigner {
+    return { prefix, secret: createHmac("sha256", this.secret).update(`links:${prefix}`).digest("base64url") };
   }
 
-  private sign(text: string): string {
-    return createHmac("sha256", this.secret).update(text).digest("base64url");
+  /** The exact issuing session must still exist. Reading a link never extends that session. */
+  humanOfLink(key: string, kind: LinkKind, target: string): string | undefined {
+    const match = /^(\d+)\.([a-f0-9]{64})\.[a-f0-9]{64}$/.exec(key);
+    const now = this.now();
+    if (!match || Number(match[1]) <= now) return undefined;
+    const prefix = `${match[1]}.${match[2]}`;
+    const expected = linkKey(this.signer(prefix), kind, target);
+    if (!timingSafeEqual(Buffer.from(expected), Buffer.from(key))) return undefined;
+    return this.db.query<{ human: string }, [string, number]>(
+      "SELECT human FROM auth_sessions WHERE token_hash = ?1 AND expires_at > ?2"
+    ).get(match[2]!, now)?.human;
   }
 
   logout(req: Request): void {

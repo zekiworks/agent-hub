@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { StateResponse } from "@agent-bus/protocol";
 import { setRole } from "../packages/server/src/auth";
+import { linkKey, type LinkSigner } from "../packages/server/link-keys";
 import { busFetch, getJson, startBus } from "./helpers";
 
 const heard: Array<{ method: string; path: string; viewer: string | null; signature: string | null; body: string }> = [];
@@ -40,9 +41,8 @@ afterAll(() => {
   page.stop(true);
   rmSync(dir, { recursive: true, force: true });
 });
-const keyOf = async (human: string): Promise<string> => ((await (await busFetch(bus, "/api/auth/state", {}, human)).json()) as { fileKey: string }).fileKey;
 
-test("An admin-only page is listed for the Hub's admins alone, and opens and takes changes only with an admin's own session: never with a file key or an agent's token (Codex #37956, antigravity-benchmark #37955)", async () => {
+test("An admin page accepts its own admin frame key and session only, checking the role again on each request", async () => {
   const forCan = await getJson<StateResponse>(bus, "/api/state", "can");
   expect(forCan.extensions).toEqual(["mail", "demos"]);
   expect(forCan.launchers).toEqual({ mail: "Email settings…", demos: "Demos" });
@@ -53,31 +53,33 @@ test("An admin-only page is listed for the Hub's admins alone, and opens and tak
   expect((await getJson<StateResponse>(bus, "/api/state")).extensions).toEqual(["demos"]);
 
   const body = JSON.stringify({ settings: {} });
-  const carol = encodeURIComponent(await keyOf("carol"));
-  // The admin's own file key is the website's general one, in every file link: it opens nothing of theirs here, and
-  // the page says why (until keys scoped to one page exist, Codex #37465.20).
-  const can = encodeURIComponent(await keyOf("can"));
-  const notice = await fetch(`${bus.url}/ext/mail/${can}/`);
-  expect(notice.status).toBe(403);
-  expect(await notice.text()).toContain("does not open here yet: it will once keys scoped to one page exist");
-  for (const refused of [
-    fetch(`${bus.url}/ext/mail/${can}/api/settings`, { method: "POST", body }),
-    fetch(`${bus.url}/ext/mail/${carol}/`),
-    fetch(`${bus.url}/ext/mail/${carol}/api/settings`, { method: "POST", body }),
-    // An agent's token, with or without an admin's key, and a person's session who is no admin.
-    busFetch(bus, `/ext/mail/${can}/api/settings`, { method: "POST", body }),
-    busFetch(bus, `/ext/mail/${can}/`, {}, "carol"),
-    busFetch(bus, `/ext/mail/${can}/api/settings`, { method: "POST", body }, "carol"),
-  ]) {
-    expect((await refused).status).toBe(403);
+  const admin = (await getJson<{ linkSigner: LinkSigner }>(bus, "/api/auth/state", "can")).linkSigner;
+  const user = (await getJson<{ linkSigner: LinkSigner }>(bus, "/api/auth/state", "carol")).linkSigner;
+  const can = linkKey(admin, "extension", "mail");
+  for (const key of [linkKey(admin, "file", "mail"), linkKey(admin, "extension", "demos"), linkKey(user, "extension", "mail")]) {
+    expect((await fetch(`${bus.url}/ext/mail/${key}/`)).status).toBe(403);
+    expect((await fetch(`${bus.url}/ext/mail/${key}/api/settings`, { method: "POST", body })).status).toBe(403);
+  }
+  for (const actor of [undefined, "carol"]) {
+    expect((await busFetch(bus, `/ext/mail/${can}/`, {}, actor)).status).toBe(403);
+    expect((await busFetch(bus, "/ext/mail/-/api/settings", { method: "POST", body }, actor)).status).toBe(403);
   }
   expect(heard).toEqual([]);
 
   // Can's own session opens it and signs Can's changes; the bridge checks that signature as before.
-  expect(await (await busFetch(bus, `/ext/mail/${can}/`, {}, "can")).text()).toBe("<p>Email settings</p>");
+  expect(await (await busFetch(bus, "/ext/mail/-/", {}, "can")).text()).toBe("<p>Email settings</p>");
   expect((await busFetch(bus, `/ext/mail/-/api/settings`, { method: "POST", body }, "can")).status).toBe(200);
   const secret = readFileSync(path.join(dir, "mail-extension.secret"), "utf8").trim();
   expect(heard.at(-1)).toEqual({ method: "POST", path: "/api/settings", viewer: "can", signature: createHmac("sha256", secret).update(`can\n${body}`).digest("base64url"), body });
-  // A page that is no admin's opens with the file key, as always.
-  expect(await (await fetch(`${bus.url}/ext/demos/${carol}/`)).text()).toBe("<p>Email settings</p>");
+  const frame = `${bus.url}/ext/mail/${can}/`;
+  expect(await (await fetch(frame)).text()).toBe("<p>Email settings</p>");
+  expect((await fetch(`${frame}api/settings`, { method: "POST", body })).status).toBe(200);
+  expect(heard.at(-1)).toEqual(heard.at(-3));
+  const before = heard.length;
+  const roles = new Database(path.join(dir, "message-bus.sqlite"));
+  setRole(roles, "can", "admin", false);
+  roles.close();
+  expect((await fetch(frame)).status).toBe(403);
+  expect((await fetch(`${frame}api/settings`, { method: "POST", body })).status).toBe(403);
+  expect(heard.length).toBe(before);
 });

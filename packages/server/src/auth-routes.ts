@@ -1,7 +1,7 @@
 // Human authentication routes, /api/auth/* (open without a session: the sign-in page needs them). The passkey
 // ceremonies and sessions are in auth.ts.
 import type { HumanAuth } from "./auth";
-import { HttpError, json, readJsonObject } from "./http";
+import { HttpError, json, jsonNoStore, readJsonObject } from "./http";
 
 /** A short label for a session or passkey: the browser's user agent, as the human sees it in the list. */
 function deviceLabel(req: Request): string {
@@ -22,7 +22,7 @@ export async function handleAuth(
   const method = req.method;
   if (method === "GET" && pathname === "/api/auth/state") {
     const me = auth.humanOf(req) ?? null;
-    return json({
+    return jsonNoStore({
       rpId: site.rpId,
       origins: auth.origins(),
       publicUrls: site.publicUrls,
@@ -33,7 +33,7 @@ export async function handleAuth(
       // Whether the sign-in page offers Sign up (`--sign-up`; off unless given, Ümit #34409).
       signUp: !!auth.signups,
       enrolled: auth.enrolled(),
-      ...(me ? { fileKey: auth.fileKey(me) } : {}),
+      ...(me ? { linkSigner: auth.linkSigner(req) } : {}),
     });
   }
   if (method !== "POST" && method !== "GET") throw new HttpError(405, "Method not allowed");

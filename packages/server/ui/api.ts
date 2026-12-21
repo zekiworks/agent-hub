@@ -1,5 +1,6 @@
 // HTTP calls and the browser-wide keys shared by the conversations page (app.ts) and the sign-in page (auth.ts).
 import { isJsonObject } from "@agent-bus/protocol";
+import { linkKey, type LinkSigner } from "../link-keys";
 
 /** The human this browser writes as (set at passkey sign-in). */
 export const PROFILE_KEY = "agent-bus.profile";
@@ -19,14 +20,13 @@ export const WORKSPACE_STATE_KEY = "agent-bus.workspaceState";
 /** This browser tab's Workspace layout (pane.ts): its tabs and the one shown, also forgotten on signing out here. */
 export const WORKSPACE_LAYOUT_KEY = "agent-bus.workspaceLayout";
 
-/** The key file links carry (GET /api/auth/state hands it out; an <img> cannot send the session header). */
-let fileKey = "";
+let signer: LinkSigner | undefined;
 
-export function setFileKey(key: string): void {
-  if (key === fileKey) return;
-  const had = fileKey !== "";
-  fileKey = key;
-  if (!had || typeof document === "undefined") return;
+export function setLinkSigner(next: LinkSigner | undefined): void {
+  if (next?.secret === signer?.secret) return;
+  const previous = signer;
+  signer = next;
+  if (!previous || !next || typeof document === "undefined") return;
   // Pictures not shown yet (lazy, further up or down) would ask with the key they were drawn with, by then perhaps run
   // out (Codex #37194): they take this one. Those already shown keep theirs, so nothing on screen loads again.
   for (const img of document.querySelectorAll<HTMLImageElement>('img[loading="lazy"]')) {
@@ -35,8 +35,8 @@ export function setFileKey(key: string): void {
   }
 }
 
-/** The Hub's own addresses that carry the file key: files, and link previews' pictures and videos. */
-const KEYED = /^\/api\/(files\/|link-preview\/)[^#]*[?&]k=/;
+/** Match only addresses constructed here. Preserve suffixes such as &still when refreshing the key. */
+const KEYED = /^\/api\/(?:files\/([^/?#]+)\?|link-preview\/(image|video)\?url=([^&#]*)&)k=([^&#]*)/;
 
 /**
  * `url` (made by the functions below) with the key as it is now: an address drawn hours ago carries the key of then,
@@ -44,26 +44,32 @@ const KEYED = /^\/api\/(files\/|link-preview\/)[^#]*[?&]k=/;
  * viewer, links, Copy, Share, video stills. Any other address is left as it is.
  */
 export function withCurrentKey(url: string): string {
-  return fileKey && KEYED.test(url) ? url.replace(/([?&]k=)[^&#]*/, `$1${encodeURIComponent(fileKey)}`) : url;
+  if (!signer) return url;
+  const match = KEYED.exec(url);
+  if (!match || match[4]!.startsWith(`${signer.prefix}.`)) return url;
+  const refreshed = match[1] ? fileUrl(decodeURIComponent(match[1])) : previewUrl(match[2] as "image" | "video", decodeURIComponent(match[3]!));
+  return refreshed + url.slice(match[0].length);
 }
 
 export function fileUrl(fileId: string): string {
-  return `/api/files/${encodeURIComponent(fileId)}${fileKey ? `?k=${encodeURIComponent(fileKey)}` : ""}`;
+  return `/api/files/${encodeURIComponent(fileId)}${signer ? `?k=${linkKey(signer, "file", fileId)}` : ""}`;
 }
 
-/** A link preview's picture, loaded through the Hub (Can #33015) with the file key, as an <img> sends no header. */
+function previewUrl(kind: "image" | "video", url: string): string {
+  return `/api/link-preview/${kind}?url=${encodeURIComponent(url)}${signer ? `&k=${linkKey(signer, kind, url)}` : ""}`;
+}
+
 export function linkPreviewImageUrl(image: string): string {
-  return `/api/link-preview/image?url=${encodeURIComponent(image)}${fileKey ? `&k=${encodeURIComponent(fileKey)}` : ""}`;
+  return previewUrl("image", image);
 }
 
-/** A linked video, relayed by the Hub (Can #34459) for a still of it, with the file key, as a <video> sends no header. */
 export function linkPreviewVideoUrl(video: string): string {
-  return `/api/link-preview/video?url=${encodeURIComponent(video)}${fileKey ? `&k=${encodeURIComponent(fileKey)}` : ""}`;
+  return previewUrl("video", video);
 }
 
-/** Where an agent's page configured with `serve --ext NAME=URL` is served; the key rides in the path (frames send no header). */
+/** A frame's relative requests carry the key for that extension, never the signer. */
 export function extensionUrl(name: string): string {
-  return `/ext/${encodeURIComponent(name)}/${encodeURIComponent(fileKey)}/`;
+  return `/ext/${encodeURIComponent(name)}/${signer ? linkKey(signer, "extension", name) : ""}/`;
 }
 
 /** A request the Hub answered with an error: what it said, the HTTP status, and the rest of its answer (HttpError's extra). */
