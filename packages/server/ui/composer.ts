@@ -44,8 +44,15 @@ export function destinationText(conv: Conversation, threads: readonly PathThread
   return group ? `group DM ${conversationTitle(group)}` : `new group DM with ${nameList(conv.members.map(participantDisplayName))}`;
 }
 
-export function showError(text: string): void {
+/** Shows `text` under the box, with a button for `action` when given (Retry for an unconfirmed message, send.ts). */
+export function showError(text: string, action?: { label: string; run: () => void }): void {
   dom.composerError.textContent = text;
+  if (action) {
+    const button = h("button", "link-btn", action.label);
+    button.type = "button";
+    button.addEventListener("click", action.run);
+    dom.composerError.append(" ", button);
+  }
   dom.composerError.hidden = false;
 }
 

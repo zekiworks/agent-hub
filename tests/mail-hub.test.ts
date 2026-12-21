@@ -76,6 +76,72 @@ test("A message sent again with the same idempotencyKey is written once and wake
   expect(bad.status).toBe(400);
 });
 
+test("A person's send tried again with its idempotencyKey (the website's retry, Ümit #38190) is one message and one wake; the key with another message is refused", async () => {
+  const { bus } = hub();
+  const alpha = await agent(bus, "alpha");
+  const body = { from: "can", to: "@alpha", text: "Ship it", idempotencyKey: "0f8e1c2a-web" };
+  const first = await send(bus, body);
+  const again = await send(bus, body);
+  expect(again.message.seq).toBe(first.message.seq);
+  expect(again.conversation.id).toBe(first.conversation.id);
+  // Carol's key is her own.
+  const carols = await send(bus, { ...body, from: "carol" });
+  expect(carols.message.seq).not.toBe(first.message.seq);
+  // The key again with other text, or for another conversation, posts nothing.
+  const otherText = await postJson(bus, "/api/messages", { ...body, text: "Ship it now" });
+  expect(otherText.status).toBe(409);
+  const refused: { error: string } = await otherText.json();
+  expect(refused.error).toContain(`was used for a different message (#${first.message.seq})`);
+  const otherPlace = await postJson(bus, "/api/messages", { ...body, to: "@carol" });
+  expect(otherPlace.status).toBe(409);
+  const { messages } = await getJson<MessagesResponse>(bus, `/api/conversations/${first.conversation.id}/messages`, "can");
+  expect(messages.map((m) => m.seq)).toEqual([first.message.seq]);
+  // A later message reaches @alpha right after the first: the retry woke it for nothing in between.
+  const later = await send(bus, { from: "can", to: "@alpha", text: "Thanks" });
+  await until("@alpha got the later one", () => alpha.received.some((d) => d.message.seq === later.message.seq));
+  expect(alpha.received.map((d) => d.message.seq).filter((seq) => seq !== carols.message.seq)).toEqual([first.message.seq, later.message.seq]);
+});
+
+test("A key sent again with other files, in another order, or another reply, quote or session is refused; the same post again answers the first (Codex #38254)", async () => {
+  const { bus } = hub();
+  await agent(bus, "alpha");
+  const upload = async (name: string): Promise<string> => {
+    const res = await busFetch(bus, `/api/files?from=can&name=${name}`, { method: "POST", body: name, headers: { "Content-Type": "text/plain" } }, "can");
+    const { file }: { file: { id: string } } = await res.json();
+    return file.id;
+  };
+  const [a, b] = [await upload("a.txt"), await upload("b.txt")];
+  const asked = await send(bus, { from: "can", to: "@alpha", text: "Run the bench now" });
+  const other = await send(bus, { from: "can", to: "@alpha", text: "Or the tests" });
+  const body = { from: "can", replyToSeq: asked.message.seq, quoteText: "bench", text: "Ship it", fileIds: [a, b], idempotencyKey: "web-2" };
+  const first = await send(bus, body);
+  const again = await send(bus, body);
+  expect(again.message.seq).toBe(first.message.seq);
+  for (const changed of [{ fileIds: [b, a] }, { fileIds: [a] }, { replyToSeq: other.message.seq }, { quoteText: "now" }, { toSession: 2 }]) {
+    const res = await postJson(bus, "/api/messages", { ...body, ...changed });
+    expect([JSON.stringify(changed), res.status]).toEqual([JSON.stringify(changed), 409]);
+  }
+  const { messages } = await getJson<MessagesResponse>(bus, `/api/conversations/${first.conversation.id}/messages`, "can");
+  expect(messages.map((m) => m.seq)).toEqual([asked.message.seq, other.message.seq, first.message.seq]);
+});
+
+test("A reply sent, its answer lost and its thread moved since: sent again with its key it answers the reply, not 'Nothing was sent' (Codex #38254)", async () => {
+  const { bus } = hub();
+  const lab = (await send(bus, { from: "can", to: "#lab", text: "lab opens" })).conversation.id;
+  const small = (await send(bus, { from: "can", to: "#small", text: "small opens" })).conversation.id;
+  const root = await send(bus, { from: "can", conversationId: lab, text: "the plan" });
+  const body = { from: "can", replyToSeq: root.message.seq, expectedConversationId: lab, expectedThreadRoot: root.message.seq, text: "agreed", idempotencyKey: "web-3" };
+  const reply = await send(bus, body);
+  expect((await postJson(bus, `/api/messages/${root.message.seq}/move-thread`, { from: "can", toConversationId: small })).status).toBe(200);
+  const again = await send(bus, body);
+  expect([again.message.seq, again.conversation.id]).toEqual([reply.message.seq, small]);
+  // A new key is a new message, and the reply would land elsewhere than the box said: refused as before.
+  const fresh = await postJson(bus, "/api/messages", { ...body, idempotencyKey: "web-4" });
+  expect(fresh.status).toBe(409);
+  const refused: { error: string } = await fresh.json();
+  expect(refused.error).toContain("moved to another conversation");
+});
+
 test("@mail's message goes into the person's DM with the agent, from @system, waking only that agent, outside the wake budget", async () => {
   const { bus } = hub({ wakeBudget: 1 });
   await agent(bus, "mail", { bridge: true });

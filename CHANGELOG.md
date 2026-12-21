@@ -34,6 +34,11 @@
   the mailbox or its servers change; a rule found on without that check is turned off until you turn it on again. A
   mail that only pretends to be such a forward, or that came to a plus address no rule names, is shown to the admin
   alone.
+- Sending a message tries again by itself for about 10 seconds when the connection drops (a phone that just woke,
+  say), and never posts it twice. If no try got an answer, the page says it could not confirm the message arrived and
+  offers Retry, which sends it only if it did not, also for a voice message; your text stays in the box. Pressing Send
+  again first asks whether to retry that message or send the box as a new one. After nine minutes Retry is gone:
+  check the conversation before sending again.
 
 ## 1.2.2 (2026-12-21)
 

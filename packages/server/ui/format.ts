@@ -1,12 +1,20 @@
 // Pure text helpers of the conversations page: names, paths, times.
 import type { Participant } from "@agent-bus/protocol";
 
+/**
+ * Whether `err` is fetch() failing outright, with no answer from the Hub: "Failed to fetch" / "Load failed" /
+ * "NetworkError…" (offline, the Hub restarting, or a dead connection the phone just woke to; Ümit #38190).
+ */
+export function noConnection(err: unknown): boolean {
+  return err instanceof TypeError && /fetch|load failed|network/i.test(err.message);
+}
+
+/** Said when the Hub could not be reached: true also when it is up and the connection dropped (Ümit #38190). */
+export const UNREACHED = "Could not reach Agent Hub (the connection dropped, or the Hub is restarting).";
+
 export function errorText(err: unknown): string {
-  // fetch() failing outright (offline, the bus restarting) says "Failed to fetch" / "Load failed" / "NetworkError…":
-  // say what it means for the person (launch check, 16 Nov).
-  if (err instanceof TypeError && /fetch|load failed|network/i.test(err.message)) {
-    return "No connection to Agent Hub right now (offline, or it is restarting). Nothing was lost: try again in a moment.";
-  }
+  // Said for what it means for the person, not in the browser's own words (launch check, 16 Nov).
+  if (noConnection(err)) return `${UNREACHED} Nothing was lost: try again in a moment.`;
   return err instanceof Error ? err.message : String(err);
 }
 

@@ -1842,7 +1842,9 @@ export interface PostMessageRequest {
    * A key of the writer's own for this message (up to 200 characters; Can #36529): the Hub keeps it with the message, so
    * a retry of a post whose answer was lost writes nothing new. Sent again with the same key, by the same writer, the
    * answer is the message written then (wherever it is now, also deleted), with a `not sent again` warning, and nobody
-   * is woken again. The mail bridge sends one per mail and agent.
+   * is woken again; with another message (other text, place, reply, quote, session or files) it is refused (409) and
+   * nothing is sent, except for the mail bridge's. The mail bridge sends one per mail and agent; the website one per
+   * Send, with each try and its Retry (Ümit #38190, Codex #38254): a person's key is kept 10 minutes.
    */
   idempotencyKey?: string;
   /**

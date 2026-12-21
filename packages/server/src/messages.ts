@@ -57,6 +57,8 @@ const NOTICE_HOLD_MS = 24 * 3600_000;
 const MAX_HANDOFFS = 2;
 /** The longest idempotencyKey (Can #36529): the mail bridge's are "mail:<mailbox>:<Gmail message id>:<agent>". */
 const MAX_IDEMPOTENCY_KEY = 200;
+/** How long a person's idempotencyKey is kept (Ümit #38190): the website's tries of one send are over in seconds. */
+const PERSON_KEY_MS = 10 * 60_000;
 
 const SYSTEM_SOURCES = new Set<string>(SYSTEM_SOURCE_AGENT_IDS);
 /** `text` without a leading "<id>:" / "@<id> –" naming the writer itself (any case, `:`, `-` or `–`). */
@@ -373,6 +375,48 @@ async function writeMessage(
   // The mail bridge's one kind of message (Can #36529): a mail, into its sender's DM with one agent, perhaps as a reply
   // there (Can #36779), or from outside into the agent's mail room (Can #37914). Checked before anything is made.
   const mail = systemSource === MAIL_SYSTEM_SOURCE ? mailDm(ctx, body) : undefined;
+  let idempotencyKey: string | undefined;
+  if (body.idempotencyKey !== undefined && body.idempotencyKey !== null) {
+    if (typeof body.idempotencyKey !== "string" || body.idempotencyKey === "" || body.idempotencyKey.length > MAX_IDEMPOTENCY_KEY) {
+      throw new HttpError(400, `idempotencyKey must be text of 1 to ${MAX_IDEMPOTENCY_KEY} characters. Nothing was sent.`);
+    }
+    idempotencyKey = body.idempotencyKey;
+  }
+  // A writer's key (Can #36529) is written once: sent again (its answer was lost, or the writer stopped before it noted
+  // it), the message written then is the answer, before anything is made or consumed, and nothing new is posted or
+  // woken. One deleted for good no longer holds its key. The key's table refuses a second at the insert. The key with
+  // another message (text, place, reply, quote, session or files, in order) is refused (Ümit #38190, Codex #38254):
+  // that would be answered as the old one. Not the mail bridge's: its retry of a reply may go plainly (bridge.ts drain).
+  // Looked up before where a reply goes is checked: a reply sent, then its thread moved, is no "Nothing was sent".
+  const fingerprint =
+    idempotencyKey === undefined || mail
+      ? null
+      : createHash("sha256")
+          .update(
+            JSON.stringify({
+              text: body.text ?? "",
+              to: body.to ?? null,
+              conversationId: body.conversationId ?? null,
+              replyToSeq: body.replyToSeq ?? null,
+              quoteText: body.quoteText ?? null,
+              toSession: body.toSession ?? null,
+              fileIds: body.fileIds ?? [],
+            })
+          )
+          .digest("hex");
+  const keyed = idempotencyKey === undefined ? null : db.messageKey(writer.id, idempotencyKey);
+  const keyedMessage = keyed === null ? null : db.getMessage(keyed.seq);
+  const keyedIn = keyedMessage ? db.getConversation(keyedMessage.conversationId) : null;
+  if (keyed && keyedMessage && keyedIn) {
+    if (keyed.fingerprint !== null && keyed.fingerprint !== fingerprint) {
+      throw new HttpError(409, `idempotencyKey ${JSON.stringify(idempotencyKey)} was used for a different message (#${keyedMessage.seq}). Nothing was sent: give a new message a new key.`);
+    }
+    // Moved since into a conversation the writer may not read: it is not shown to them.
+    if (!mail && !canRead(ctx, keyedIn, writer)) {
+      throw new HttpError(403, `idempotencyKey ${JSON.stringify(idempotencyKey)}'s message is in a conversation you cannot read. Nothing new was sent.`);
+    }
+    return { message: keyedMessage, conversation: keyedIn, warnings: [`not sent again: idempotencyKey ${JSON.stringify(idempotencyKey)} is #${keyedMessage.seq}`] };
+  }
   // A reply goes to the conversation of the message it answers (then it is a conversationId post) and quotes it.
   let replyToSeq: number | undefined = mail && "replyTo" in mail ? mail.replyTo : undefined;
   let quoteText: string | undefined;
@@ -428,22 +472,6 @@ async function writeMessage(
   if (systemSource && !text.startsWith(`${systemSource}> `)) text = `${systemSource}> ${text}`;
   if (text.length > MAX_TEXT_LENGTH) {
     throw new HttpError(400, `text is longer than ${MAX_TEXT_LENGTH} characters`);
-  }
-  let idempotencyKey: string | undefined;
-  if (body.idempotencyKey !== undefined && body.idempotencyKey !== null) {
-    if (typeof body.idempotencyKey !== "string" || body.idempotencyKey === "" || body.idempotencyKey.length > MAX_IDEMPOTENCY_KEY) {
-      throw new HttpError(400, `idempotencyKey must be text of 1 to ${MAX_IDEMPOTENCY_KEY} characters. Nothing was sent.`);
-    }
-    idempotencyKey = body.idempotencyKey;
-  }
-  // A writer's key (Can #36529) is written once: sent again (its answer was lost, or the writer stopped before it noted
-  // it), the message written then is the answer, before anything is made or consumed, and nothing new is posted or
-  // woken. One deleted for good no longer holds its key. The key's table refuses a second at the insert.
-  const keyed = idempotencyKey === undefined ? undefined : db.messageKey(writer.id, idempotencyKey);
-  const keyedMessage = keyed === undefined ? null : db.getMessage(keyed);
-  const keyedIn = keyedMessage ? db.getConversation(keyedMessage.conversationId) : null;
-  if (keyedMessage && keyedIn) {
-    return { message: keyedMessage, conversation: keyedIn, warnings: [`not sent again: idempotencyKey ${JSON.stringify(idempotencyKey)} is #${keyedMessage.seq}`] };
   }
   const fileIds = body.fileIds ?? [];
   if (!Array.isArray(fileIds) || !fileIds.every((id): id is string => typeof id === "string")) {
@@ -731,8 +759,10 @@ async function writeMessage(
       ...(notifies ? { notifies } : {}),
     });
     if (idempotencyKey !== undefined) {
-      if (keyed !== undefined) db.dropMessageKey(writer.id, idempotencyKey, keyed);
-      db.addMessageKey(writer.id, idempotencyKey, message.seq, now);
+      if (keyed !== null) db.dropMessageKey(writer.id, idempotencyKey, keyed.seq);
+      // A person's keys are the website's, one per message: only the last minutes' are kept (Ümit #38190).
+      if (writer.kind === "human") db.dropMessageKeysBefore(writer.id, now - PERSON_KEY_MS);
+      db.addMessageKey(writer.id, idempotencyKey, message.seq, now, fingerprint);
     }
     if (welfare?.report) db.addWelfareReport(welfare.slot, message.seq, now);
     else if (welfare && earlier === undefined) db.addWelfarePing(welfare.slot, welfare.to, message.seq, now);

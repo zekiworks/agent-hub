@@ -12,7 +12,7 @@ import { errorText, nameList } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { viewHash } from "./routing";
-import { placeConfirmedIn, postToView, uploadFile } from "./send";
+import { deliver, EXPIRED_TEXT, placeConfirmedIn, postToView, replayable, UNCONFIRMED_TEXT, Unconfirmed, uploadFile } from "./send";
 import { spokenMentions } from "./spoken";
 import { conversationTitle, state, type View } from "./state";
 import { refetchMessage, replyExpected, replyPath } from "./threads";
@@ -952,6 +952,28 @@ function offerResend(file: File, duration: number, view: View, chosen: Chosen, a
 }
 
 /**
+ * Every try of its post went unanswered (Codex #38254): it may have arrived. Retry replays that very post, with its key,
+ * so it is posted only if it did not; once the Hub no longer knows the key she is told to look first, and Send it again
+ * is a new message.
+ */
+function offerUnconfirmed(file: File, duration: number, view: View, chosen: Chosen, attached: readonly File[], unsent: Unconfirmed, said: string | undefined): void {
+  const fresh = replayable(unsent);
+  const again = h("button", "link-btn", fresh ? "Retry" : "Send it again");
+  again.type = "button";
+  const drop = h("button", "link-btn", "Discard");
+  drop.type = "button";
+  dom.voiceBar.replaceChildren(`Your voice message (${clock(duration)}): ${fresh ? UNCONFIRMED_TEXT : EXPIRED_TEXT} `, again, " · ", drop);
+  dom.voiceBar.hidden = false;
+  again.addEventListener("click", () => {
+    // Its window ended while offered (a tab frozen in the background): never replayed.
+    if (fresh && !replayable(unsent)) return offerUnconfirmed(file, duration, view, chosen, attached, unsent, said);
+    hideStatus();
+    void send(file, duration, view, chosen, attached, fresh ? { unsent, said } : undefined);
+  });
+  drop.addEventListener("click", hideStatus);
+}
+
+/**
  * Not sent because the message it answers moved meanwhile (409, Codex #35197): the recording is kept, and goes only once
  * she confirms the place that message is in now. "Send it again" would aim at the old place, refused every time. Moved
  * to another conversation, it goes as the recording alone (Codex #35228): the files staged with it stay in the box
@@ -1031,28 +1053,40 @@ export function microphoneError(err: unknown): string {
 /**
  * Sends the recording to `view` as `chosen` says, with `attached`: the files waiting in its box when it was first sent
  * (Ümit #14611: a screenshot stayed behind after the voice message went), the same ones again on a retry (Codex
- * #35228: another box's files never go with it). Sent, they leave their box.
+ * #35228: another box's files never go with it). Sent, they leave their box. With `replay`, the post that could not
+ * be confirmed goes again as it was, with its key (Codex #38254).
  */
-async function send(file: File, duration: number, view: View, chosen: Chosen, attached: readonly File[]): Promise<void> {
+async function send(
+  file: File,
+  duration: number,
+  view: View,
+  chosen: Chosen,
+  attached: readonly File[],
+  replay?: { unsent: Unconfirmed; said: string | undefined }
+): Promise<void> {
   // Only the microphone waits for this one: the box and Send stay usable while it uploads and is written out
   // (Ümit #21639, #21640: "the message box gets frozen" during a slow transcription).
   dom.voiceBtn.disabled = true;
+  let said = replay?.said;
   try {
     showStatus(`Sending the voice message (${clock(duration)})…`);
-    const ref = await uploadFile(file);
-    const others: string[] = [];
-    for (const extra of attached) others.push((await uploadFile(extra)).id);
-    showStatus("Turning speech into text…");
-    const said = await transcribe(ref.id);
-    // "mention codex" said in it becomes @codex, so it wakes and notifies like a typed mention (Can #19278).
-    const text = said === undefined ? "🎤 (voice message: the recording only; its text could not be made)" : said ? `🎤 ${spokenMentions(said, spokenNames())}` : "🎤 (voice message: no speech recognized)";
-    // Asked first when its first line names a room or thread said elsewhere as a rule (Ümit #35075), as typed ones are;
-    // Cancel keeps the recording, to send again or discard.
-    if (!(await placeConfirmedIn(view, text, chosen))) {
-      offerResend(file, duration, view, chosen, attached, "you chose not to send it here.");
-      return;
+    if (replay) await deliver(view, replay.unsent.request, chosen, replay.unsent.since);
+    else {
+      const ref = await uploadFile(file);
+      const others: string[] = [];
+      for (const extra of attached) others.push((await uploadFile(extra)).id);
+      showStatus("Turning speech into text…");
+      said = await transcribe(ref.id);
+      // "mention codex" said in it becomes @codex, so it wakes and notifies like a typed mention (Can #19278).
+      const text = said === undefined ? "🎤 (voice message: the recording only; its text could not be made)" : said ? `🎤 ${spokenMentions(said, spokenNames())}` : "🎤 (voice message: no speech recognized)";
+      // Asked first when its first line names a room or thread said elsewhere as a rule (Ümit #35075), as typed ones
+      // are; Cancel keeps the recording, to send again or discard.
+      if (!(await placeConfirmedIn(view, text, chosen))) {
+        offerResend(file, duration, view, chosen, attached, "you chose not to send it here.");
+        return;
+      }
+      await postToView(view, text, [ref.id, ...others], chosen);
     }
-    await postToView(view, text, [ref.id, ...others], chosen);
     unstage(attached);
     // A voice reply to a message answers it: its banner goes and its conversation counts as read, as for a typed reply
     // in the banner (toast.ts; Ümit #19819: in the demos Maya answers banners by voice).
@@ -1077,6 +1111,7 @@ async function send(file: File, duration: number, view: View, chosen: Chosen, at
       }, chosen.reply ? 4000 : 8000);
     } else hideStatus();
   } catch (err) {
+    if (err instanceof Unconfirmed) return offerUnconfirmed(file, duration, view, chosen, attached, err, said);
     // "Nothing was lost: try again" is not true of a recording; the offer below says what is kept.
     const why = errorText(err).replace(/ Nothing was lost: try again in a moment\.$/, "").replace(/\.$/, "");
     const now = err instanceof ApiError && err.status === 409 && chosen.reply ? await refetchMessage(chosen.reply.seq).catch(() => undefined) : undefined;

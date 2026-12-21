@@ -28,7 +28,7 @@ import { navigate, parseHash, parseThread, takeLatestEntry, threadHash, viewHash
 import { pushAddress, replaceAddress } from "./nav";
 import { threadsOf, threadsOn } from "./threads";
 import "./commands";
-import "./send";
+import { offerRetry } from "./send";
 import "./convmenu";
 import { checklistChanged } from "./checklist";
 import { scheduledChanged, scheduledTaskChanged } from "./scheduled";
@@ -122,7 +122,11 @@ function applyView(view: View): void {
   // "/", so every reopen showed #all).
   if (state.me && resolved.kind === "conversation") localStorage.setItem(`${LAST_PLACE_KEY}.${state.me}`, location.hash || viewHash(resolved));
   renderAll();
-  if (changed) loadDraft();
+  if (changed) {
+    loadDraft();
+    // Back where a message could not be confirmed: its Retry is offered again (Codex #38254).
+    offerRetry();
+  }
   if (latest || changed) {
     const key = placeKey(resolved, thread);
     if (latest) readingAt.delete(key);

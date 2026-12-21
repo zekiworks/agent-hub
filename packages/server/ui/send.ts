@@ -20,13 +20,15 @@ import {
   renderStaged,
   setReplyTo,
   showError,
+  stagedFor,
   unstage,
   updateComposerState,
   type Chosen,
 } from "./composer";
+import { askChoice } from "./dialogs";
 import { dom, PHONE } from "./dom";
 import { draftThread, readDraft, saveDraft } from "./drafts";
-import { errorText } from "./format";
+import { errorText, noConnection } from "./format";
 import { chosenSession } from "./live";
 import { loadMessages, receive } from "./loading";
 import { closeMention, handleMentionKey, updateMention } from "./mentions";
@@ -48,10 +50,73 @@ export async function uploadFile(file: File): Promise<FileRef> {
   return res.file;
 }
 
+/** The waits between automatic tries of a send that got no answer (Ümit #38190): about 10 s in all. */
+const RETRY_WAITS = [500, 1500, 3000, 5000];
+/**
+ * No automatic try this long after the first (Codex #38254): a tab frozen in the background (iOS stops its timers) and
+ * woken much later would post what its person may have given up on, perhaps after the Hub forgot its key.
+ */
+const RETRY_FOR_MS = 30_000;
+/** How long an unconfirmed message may be replayed with its key: under the Hub's 10 minutes (PERSON_KEY_MS). */
+const REPLAY_MS = 9 * 60_000;
+
+const UNCONFIRMED_LEAD = "Couldn't confirm your message was delivered (the connection dropped)";
+export const UNCONFIRMED_TEXT = `${UNCONFIRMED_LEAD}. Retry sends it only if it didn't arrive.`;
+export const EXPIRED_TEXT = "Couldn't confirm delivery. Check the conversation before sending again.";
+const RETRY_EARLIER = "Retry the earlier message";
+
+/**
+ * `attempt`, tried again while it gets no answer at all (Ümit #38190: a phone just woken sent its first request down a
+ * dead connection while the Hub was up, and the one try failed), never after `until`. An answer of the Hub's, an error
+ * too, is final.
+ */
+async function retried<T>(attempt: () => Promise<T>, until = Date.now() + RETRY_FOR_MS): Promise<T> {
+  for (const wait of RETRY_WAITS) {
+    try {
+      return await attempt();
+    } catch (err) {
+      if (!noConnection(err)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      if (Date.now() > until) throw err;
+    }
+  }
+  return attempt();
+}
+
+/**
+ * Every try of a message's post went unanswered (Codex #38254): one may have reached the Hub. `request`, with its
+ * idempotencyKey, is what Retry replays (it posts only if nothing arrived), first tried at `since`.
+ */
+export class Unconfirmed extends Error {
+  readonly request: PostMessageRequest;
+  readonly since: number;
+  constructor(request: PostMessageRequest, since: number) {
+    super(UNCONFIRMED_TEXT);
+    this.request = request;
+    this.since = since;
+  }
+}
+
+/** Whether `unsent` may still be replayed: the Hub still knows its key, so what did arrive is not posted twice. */
+export function replayable(unsent: Unconfirmed): boolean {
+  return Date.now() < unsent.since + REPLAY_MS;
+}
+
+/**
+ * A message's idempotencyKey, made once per Send and sent with each of its tries and replays: one that reached the Hub
+ * but whose answer was lost is not posted twice (Ümit #38190). randomUUID is missing on a Hub over plain http (a
+ * tailnet address) and in older Safari.
+ */
+function sendKey(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /**
  * Posts `text` and `fileIds` to `view` (as a reply to `chosen`, taken when sending or recording started; a checklist
  * item goes in front as a quote), to the session picked on an agent's page, kept for the chosen hours, and shows it.
  * The reply it answered is cleared, not a newer one picked meanwhile. Typed text and staged files are the caller's.
+ * With a new key: each call is a new message.
  */
 export async function postToView(view: View, text: string, fileIds: string[], chosen: Chosen): Promise<void> {
   const { reply: replyTo, item } = chosen;
@@ -89,9 +154,21 @@ export async function postToView(view: View, text: string, fileIds: string[], ch
   if (session !== undefined) request.toSession = session;
   const hold = holdHours();
   if (hold !== undefined) request.holdHours = hold;
+  request.idempotencyKey = sendKey();
+  await deliver(view, request, chosen);
+}
 
-  const res = await postJson<PostMessageResponse>("/api/messages", request);
-  if (proposal) clearProposal();
+/**
+ * Posts `request` as postToView made it for `view` and `chosen`, tried again while unanswered, and shows it. Every try
+ * unanswered: Unconfirmed. Replayed (Retry) with the `since` of its first try, never past its key's window.
+ */
+export async function deliver(view: View, request: PostMessageRequest, chosen: Chosen, since = Date.now()): Promise<void> {
+  const { reply: replyTo, item } = chosen;
+  const until = Math.min(Date.now() + RETRY_FOR_MS, since + REPLAY_MS);
+  const res = await retried(() => postJson<PostMessageResponse>("/api/messages", request), until).catch((err: unknown) => {
+    throw noConnection(err) ? new Unconfirmed(request, since) : err;
+  });
+  if (request.proposal && proposalId() === request.proposal) clearProposal();
   if (replyTo) noteAttention(replyTo.seq, "replied");
   // Clear the reply this message answered, not a newer one chosen meanwhile (a message or a checklist item).
   const same = (replyTo && state.replyTo?.seq === replyTo.seq) || (item && state.itemReply === item);
@@ -132,6 +209,105 @@ async function replyMoved(reply: Message, refused: string): Promise<void> {
   showError(`${refused} #${reply.seq} is now in ${destinationText(now.conversation, replyPath(now.conversation.id, now.message, now.where))}; your text is still here.`);
 }
 
+/** Where the box is now: the conversation, or a thread of it (its draft is its own; codex-ui #14246). */
+function placeNow(): string {
+  return `${viewHash(state.view)}/${draftThread(state.view) ?? ""}`;
+}
+
+interface Pending {
+  view: View;
+  thread: number | null;
+  text: string;
+  files: File[];
+  chosen: Chosen;
+  unsent: Unconfirmed;
+}
+
+/**
+ * The message each place (conversation and thread) last could not confirm (Codex #38254), for its Retry: kept per
+ * place, so a send elsewhere never touches it. A new Send from the place asks first: Retry it, or send anew.
+ */
+const pending = new Map<string, Pending>();
+
+/** The message waiting for Retry, as its offer and question name it: its text, shortened, and its files. */
+function waitingText({ text, files }: Pending): string {
+  const line = text.trim().replace(/\s+/g, " ");
+  const quoted = line.length > 60 ? `"${line.slice(0, 59)}…"` : line ? `"${line}"` : "";
+  return [quoted, ...files.map((f) => `📎 ${f.name}`)].filter(Boolean).join(" ");
+}
+
+/**
+ * Clears `text` and `files`, sent from `at`, from the box of that place: another one opened meanwhile keeps its draft,
+ * and text typed after Send stays (codex-ui #11711).
+ */
+function clearSent(at: string, view: View, thread: number | null, text: string, files: readonly File[]): void {
+  const stillThere = placeNow() === at;
+  const left = stillThere ? dom.input.value : readDraft(view, thread);
+  const rest = left === text ? "" : left.startsWith(text) ? left.slice(text.length).replace(/^\n+/, "") : left;
+  saveDraft(view, rest, thread);
+  unstage(files);
+  if (stillThere) {
+    dom.input.value = rest;
+    autosize();
+    // What was suggested for the sent text is no suggestion for what comes next (codex-ui #12875).
+    draftReplaced();
+  }
+}
+
+/**
+ * Under the box of a place whose last message could not be confirmed (Codex #38254): Retry, while the Hub knows its key;
+ * after that only the advice to look first, and it is never replayed. Called on arriving at a place too.
+ */
+export function offerRetry(): void {
+  const at = placeNow();
+  const unconfirmed = pending.get(at);
+  if (!unconfirmed) return;
+  if (!replayable(unconfirmed.unsent)) {
+    pending.delete(at);
+    showError(EXPIRED_TEXT);
+    return;
+  }
+  showError(`${UNCONFIRMED_LEAD}: ${waitingText(unconfirmed)}. Retry sends it only if it didn't arrive.`, { label: "Retry", run: () => void retry(at) });
+  // Retry goes when its window ends, if it is still offered then (a frozen tab: retry() checks again).
+  setTimeout(() => {
+    if (pending.get(at) === unconfirmed && placeNow() === at && dom.composerError.textContent?.startsWith(UNCONFIRMED_LEAD)) offerRetry();
+  }, unconfirmed.unsent.since + REPLAY_MS - Date.now());
+}
+
+/**
+ * Replays the message place `at` could not confirm, with its key: it is posted only if it did not arrive. Its box is
+ * cleared only while it holds just that message: an edited draft, and files staged since, stay as they are.
+ */
+async function retry(at: string): Promise<void> {
+  const unconfirmed = pending.get(at);
+  if (!unconfirmed || state.sending) return;
+  if (!replayable(unconfirmed.unsent)) return offerRetry();
+  const { view, thread, text, files, chosen, unsent } = unconfirmed;
+  state.sending = true;
+  hideError();
+  updateComposerState();
+  renderStaged();
+  try {
+    await deliver(view, unsent.request, chosen, unsent.since);
+    pending.delete(at);
+    const staged = stagedFor(viewHash(view));
+    const box = placeNow() === at ? dom.input.value : readDraft(view, thread);
+    if (box === text && staged.length === files.length && files.every((f) => staged.includes(f))) clearSent(at, view, thread, text, files);
+    else unstage(files);
+  } catch (err) {
+    if (err instanceof Unconfirmed) offerRetry();
+    else {
+      pending.delete(at);
+      showError(errorText(err));
+      if (err instanceof ApiError && err.status === 409 && chosen.reply) void replyMoved(chosen.reply, errorText(err));
+    }
+  } finally {
+    state.sending = false;
+    renderStaged();
+    updateComposerState();
+  }
+}
+
 async function send(): Promise<void> {
   // Read-only while 🎤 writes into it: what is there is not her message yet (voice.ts finishIntoBox; Ümit #22806).
   if (state.sending || !state.me || dom.input.readOnly || readOnlyHere()) return;
@@ -139,14 +315,27 @@ async function send(): Promise<void> {
   const text = dom.input.value;
   if (!text.trim() && state.staged.length === 0) return;
   const view = state.view;
-  // The place it was written in: the conversation, or a thread of it (its draft is its own; codex-ui #14246).
   const thread = draftThread(view);
-  const place = () => `${viewHash(state.view)}/${draftThread(state.view) ?? ""}`;
-  const sentFrom = `${viewHash(view)}/${thread ?? ""}`;
+  const sentFrom = placeNow();
   // Taken now: a reply picked or a conversation opened while files upload belongs to the next message (codex-ui
   // #11603, #11711), and so do files added meanwhile.
   const chosen = chosenNow(view);
   const files = [...state.staged];
+  // The message this place could not confirm may have arrived: asked first whether to replay it or send this anew
+  // (Codex review of #38254), so Send never quietly posts what may then appear twice. Cancel leaves both as they are.
+  const waiting = pending.get(sentFrom);
+  if (waiting && replayable(waiting.unsent)) {
+    const choice = await askChoice(
+      "Your last message may already have arrived",
+      ["Retry it, or send this as a new message (it may then appear twice)?", `Waiting: ${waitingText(waiting)}`],
+      [RETRY_EARLIER, "Send as new"]
+    );
+    // Another room or thread opened under the question (history, a link) took its own draft and files along: neither
+    // choice is about it, so nothing is sent (Codex #38276).
+    if (choice === null || placeNow() !== sentFrom) return;
+    if (choice === RETRY_EARLIER) return retry(sentFrom);
+  }
+  pending.delete(sentFrom);
   state.sending = true;
   hideError();
   updateComposerState();
@@ -163,21 +352,12 @@ async function send(): Promise<void> {
       }
     }
     await postToView(view, text, fileIds, chosen);
-    // Clear what was sent, from the conversation it was sent in: another one opened meanwhile keeps its draft, and
-    // text typed after Send stays (codex-ui #11711).
-    const stillThere = place() === sentFrom;
-    const left = stillThere ? dom.input.value : readDraft(view, thread);
-    const rest = left === text ? "" : left.startsWith(text) ? left.slice(text.length).replace(/^\n+/, "") : left;
-    saveDraft(view, rest, thread);
-    unstage(files);
-    if (stillThere) {
-      dom.input.value = rest;
-      autosize();
-      // What was suggested for the sent text is no suggestion for what comes next (codex-ui #12875).
-      draftReplaced();
-    }
+    clearSent(sentFrom, view, thread, text, files);
   } catch (err) {
-    showError(errorText(err));
+    if (err instanceof Unconfirmed) {
+      pending.set(sentFrom, { view, thread, text, files, chosen, unsent: err });
+      if (placeNow() === sentFrom) offerRetry();
+    } else showError(errorText(err));
     if (err instanceof ApiError && err.status === 409 && chosen.reply) void replyMoved(chosen.reply, errorText(err));
   } finally {
     state.sending = false;
@@ -185,7 +365,7 @@ async function send(): Promise<void> {
     updateComposerState();
     // Not on a phone: focused from code, the box got no keyboard, and tapping the already-focused box brought none
     // either (Ümit #24465: "after I send, I can't type"). A keyboard that was up stays up (the touch handlers below).
-    if (place() === sentFrom && !TOUCH.matches) dom.input.focus();
+    if (placeNow() === sentFrom && !TOUCH.matches) dom.input.focus();
   }
 }
 

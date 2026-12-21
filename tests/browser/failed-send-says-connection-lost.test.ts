@@ -1,6 +1,7 @@
 // A message that cannot reach the Hub (the Hub is down or the network dropped the request) tells the person that the
 // connection failed, in words, instead of the browser's bare "Failed to fetch" / "Load failed" / "NetworkError…", and
-// keeps what they typed; a send the Hub itself refuses still shows the Hub's explanation.
+// keeps what they typed; a send the Hub itself refuses still shows the Hub's explanation. The website tries a send
+// again for about 10 s before it says so (Ümit #38190).
 import { afterAll, beforeAll, expect } from "bun:test";
 import type { Page } from "playwright-core";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
@@ -43,7 +44,7 @@ async function sendAndReadError(page: Page): Promise<string> {
   const before = (await page.evaluate(newAlerts, [])) ?? [];
   await messageBox(page).fill(TEXT);
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  const shown = await page.waitForFunction(newAlerts, before, { timeout: 10_000 });
+  const shown = await page.waitForFunction(newAlerts, before, { timeout: 20_000 });
   return ((await shown.jsonValue()) as string[])[0]!;
 }
 

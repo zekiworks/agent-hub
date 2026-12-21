@@ -927,8 +927,9 @@ export class BusDatabase {
       CREATE TABLE IF NOT EXISTS welfare_pings (slot INTEGER NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (slot, agent));
       -- The slot's report to its person (#36101): written once; sending it again answers with this one.
       CREATE TABLE IF NOT EXISTS welfare_reports (slot INTEGER PRIMARY KEY, seq INTEGER NOT NULL, at INTEGER NOT NULL);
-      -- Writers' idempotency keys (Can #36529): the message each key wrote; the key refuses a second.
-      CREATE TABLE IF NOT EXISTS message_keys (writer TEXT NOT NULL, key TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (writer, key));
+      -- Writers' idempotency keys (Can #36529): the message each key wrote, and a hash of what it asked to post (Ümit
+      -- #38190: the key again with another message is refused); the key refuses a second.
+      CREATE TABLE IF NOT EXISTS message_keys (writer TEXT NOT NULL, key TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, fingerprint TEXT, PRIMARY KEY (writer, key));
       -- The room of each route of mail from outside and its rule (Codex #37956, #37965, #37966, #37972): the address it
       -- came to or was forwarded from, the address of the mailbox it was delivered to and the bridge's rule that took it,
       -- made once by the Hub for the mail bridge, bound by its id, never found by name; the rule's agent now, and the
@@ -946,6 +947,10 @@ export class BusDatabase {
     const permissionColumns = this.db.query<{ name: string }, []>("PRAGMA table_info(permission_requests)").all();
     if (!permissionColumns.some((c) => c.name === "cancelled")) this.db.exec("ALTER TABLE permission_requests ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0");
     if (!permissionColumns.some((c) => c.name === "claim_action")) this.db.exec("ALTER TABLE permission_requests ADD COLUMN claim_action TEXT");
+    // Keys kept before Ümit #38190 have no hash of their message: any message with them answers as before.
+    if (!this.db.query<{ name: string }, []>("PRAGMA table_info(message_keys)").all().some((c) => c.name === "fingerprint")) {
+      this.db.exec("ALTER TABLE message_keys ADD COLUMN fingerprint TEXT");
+    }
     // A commit's receipt as reported (Ümit #33337, Codex #33424, #33431): its repository, who reported it and with which
     // tool; one per bug, repository and hash (the same hash reported in a fork is another receipt); the rowid orders
     // receipts. Rows from before keep their order with repository "" and tie no approval.
@@ -2055,14 +2060,22 @@ export class BusDatabase {
     this.db.query("INSERT INTO welfare_reports (slot, seq, at) VALUES (?1, ?2, ?3)").run(slot, seq, at);
   }
 
-  /** The message `writer` wrote with idempotency key `key` (Can #36529), when there was one. */
-  messageKey(writer: string, key: string): number | undefined {
-    return this.db.query<{ seq: number }, [string, string]>("SELECT seq FROM message_keys WHERE writer = ?1 AND key = ?2").get(writer, key)?.seq;
+  /** The message `writer` wrote with idempotency key `key` (Can #36529), when there was one, and the hash of what it asked to post. */
+  messageKey(writer: string, key: string): { seq: number; fingerprint: string | null } | null {
+    return this.db.query<{ seq: number; fingerprint: string | null }, [string, string]>("SELECT seq, fingerprint FROM message_keys WHERE writer = ?1 AND key = ?2").get(writer, key);
   }
 
-  /** `seq` is the message `writer`'s key `key` wrote; a second for the key fails (its primary key). */
-  addMessageKey(writer: string, key: string, seq: number, at: number): void {
-    this.db.query("INSERT INTO message_keys (writer, key, seq, at) VALUES (?1, ?2, ?3, ?4)").run(writer, key, seq, at);
+  /**
+   * `seq` is the message `writer`'s key `key` wrote, with the hash of what it asked to post (none for the mail bridge's);
+   * a second for the key fails (its primary key).
+   */
+  addMessageKey(writer: string, key: string, seq: number, at: number, fingerprint: string | null): void {
+    this.db.query("INSERT INTO message_keys (writer, key, seq, at, fingerprint) VALUES (?1, ?2, ?3, ?4, ?5)").run(writer, key, seq, at, fingerprint);
+  }
+
+  /** Forgets `writer`'s keys written before `before` (a person's: the website's retries are over within seconds). */
+  dropMessageKeysBefore(writer: string, before: number): void {
+    this.db.query("DELETE FROM message_keys WHERE writer = ?1 AND at < ?2").run(writer, before);
   }
 
   /** Frees `writer`'s key `key` from message `seq`, deleted for good: only that one, never a key written since. */
