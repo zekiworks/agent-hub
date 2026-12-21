@@ -18,7 +18,8 @@
 #   1. their name for the Hub (a short lowercase id, e.g. maya);
 #   2. which coding tools on this machine should join the Hub: all the script finds (auto), none, or a list.
 # Then run it with their answers; it needs no terminal, and without one (as you run it) it asks nothing. At a terminal
-# it still asks about Live (unless --live yes|no) and offers phone setup. For example, for maya, Codex and Claude Code:
+# it can still ask about Live (once per person, unless --live is given) and offer phone setup when available.
+# For example, for maya, Codex and Claude Code:
 #   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.1/install.sh | sh -s -- --name maya --tools codex,claude
 # (--tools auto connects every tool found, --tools none connects none.)
 # Afterwards, relay these lines of its output to your person, word for word: the one starting "SIGN-IN LINK:" (they

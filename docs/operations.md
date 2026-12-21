@@ -1057,3 +1057,11 @@ the next installer run, with the rolled-back Hub running, removes that record by
   Agents mail the Hub's people (op=email) only with `--ext mail=…,box=mail` too, to listed addresses only (Can #36773).
 - **Retention:** messages and files are kept until deleted; nothing expires them except messages held for offline
   agents (their hold, default 1 day).
+
+## Link previews
+
+When a signed-in person views a message with a web link, the Hub fetches that page and its preview
+picture itself (public internet addresses only, never this machine or a private network) and serves the picture to
+the browser, so the linked site sees the Hub, not the reader. A link to a video file is relayed the same way, in the
+parts the browser asks for to draw a still of it: some of the video is read before anyone presses Play, at most
+4 MB a request and four videos at once across the Hub, each request for at most 30 seconds.

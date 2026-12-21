@@ -109,8 +109,8 @@ the error and the command to your person; don't guess around it.
 
    NAME and TOOLS are your person's answers from step 2: TOOLS is `auto`, `none`, or a list such as `codex,claude`.
    With `--name` and `--tools` it needs no terminal, and when you run it (without one) it asks nothing. At a terminal
-   it still asks whether your person watches the Live of this machine's agents (unless `--live yes` or `--live no`
-   is given) and offers to set up their phone.
+   it can still ask whether your person watches the Live of this machine's agents (once per person, unless `--live`
+   is given) and offer phone setup when the Hub can take a phone.
 4. Relay these lines of its output to your person, word for word: `SIGN-IN LINK:` (they open it themselves, on this
    machine, within 10 minutes: it makes their passkey), `ALLOW THIS MACHINE:`, and every line starting `OVER SSH:`,
    `KEEP RUNNING:`, `PHONE:` (with the indented line below it, which says what the phone needs), `NEXT FOR` or
