@@ -3,7 +3,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 const REPO = resolve(import.meta.dir, "../..");
 const BIN = join(REPO, "packages/cli/src/bin.ts");
@@ -25,6 +25,10 @@ function env(home: string): Record<string, string | undefined> {
   const e: Record<string, string | undefined> = { ...process.env, HOME: home };
   delete e.GROK_HOME;
   delete e.QWEN_HOME;
+  // No Bun transpiler cache: a fresh HOME has none, and Bun fills it with renames from its worker threads, which strace
+  // counts per thread. They took the kills meant for the installer's calls: on 4 CPUs (CI) a thread can make 20 or more,
+  // so a run was still being killed at call 20; on more CPUs no rename kill ever reached the installer.
+  e.BUN_RUNTIME_TRANSPILER_CACHE_PATH = "0";
   return e;
 }
 
@@ -74,7 +78,8 @@ const HARNESSES: Harness[] = [
   { name: "grok", file: ".grok/config.toml", before: `[models]\ndefault = "dspark"\n`, flags: ["--no-leader"], parse: (t) => Bun.TOML.parse(t) },
 ];
 // The moments a config can be left half-written or half-replaced: cutting a file to length, and moving one over it.
-// The command is killed at the 1st, 2nd, … such call (of any file), until it runs to the end without being killed.
+// The command is killed at the 1st, 2nd, … such call (of any file; strace counts each thread's apart), until it runs to
+// the end without being killed. One of those kills must land while the config's replacement is being made beside it.
 const KILL_POINTS = ["ftruncate,truncate", "rename,renameat,renameat2"];
 
 for (const h of HARNESSES) {
@@ -82,6 +87,7 @@ for (const h of HARNESSES) {
     test.skipIf(!STRACE)(`${step} ${h.name} killed while writing its config leaves a whole config_case234`, async () => {
       for (const syscalls of KILL_POINTS) {
         let finished = false;
+        let midReplace = false;
         for (let n = 1; n <= 20 && !finished; n++) {
           const home = tempDir(`settings-kill-${h.name}-`);
           const config = join(home, h.file);
@@ -96,6 +102,7 @@ for (const h of HARNESSES) {
           finished = r.code === 0;
           const where = `${step} ${h.name} killed at ${syscalls} call ${n} (exit ${r.code})`;
           expect(existsSync(config), where).toBe(true);
+          midReplace ||= !finished && readdirSync(dirname(config)).some((name) => name.startsWith(`${basename(config)}.agent-hub-tmp-`));
           const text = readFileSync(config, "utf8");
           expect(() => h.parse(text), `${where}:\n${text}`).not.toThrow();
 
@@ -106,6 +113,7 @@ for (const h of HARNESSES) {
           rmSync(home, { recursive: true, force: true });
         }
         expect(finished, `${step} ${h.name} was still being killed after 20 ${syscalls} calls`).toBe(true);
+        expect(midReplace, `${step} ${h.name}: no ${syscalls} kill landed while its config was being replaced`).toBe(true);
       }
     }, 60_000);
   }
