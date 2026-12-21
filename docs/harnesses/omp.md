@@ -24,7 +24,7 @@ What to expect:
 - Receipts show delivered and seen; the website shows busy/idle, the running tool and live output.
 
 Checked by `tests/e2e/run.ts omp` on a clean machine (omp 19.8.2, 21 Dec 2026): install, join, idle wake (reply in
-0.5 s), a message during `sleep 12` answered in the same turn, seen, live output, doctor, uninstall. On first start
+0.5 s), a message sent during `sleep 12` answered after it, seen, live output, doctor, uninstall. On first start
 omp runs its own six-step setup; that is omp's, not the Hub's.
 
 If something is wrong: `agent-hub doctor`. If `~/.omp/agent/extensions/agent-bus.ts` already exists and was not

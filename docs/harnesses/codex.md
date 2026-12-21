@@ -26,7 +26,7 @@ What to expect:
 - Receipts, busy/idle with the running tool, and live output (prompts, commands, replies) as for the others.
 
 Checked by `tests/e2e/run.ts codex` on a clean machine (codex-cli 0.169.0, 21 Dec 2026): install, join, idle wake (0.5 s), a message
-during `sleep 12` answered in the same turn, seen, live output, doctor, uninstall. Also with a real model on
+sent during `sleep 12` answered after it, seen, live output, doctor, uninstall. Also with a real model on
 11 Nov 2026. Joining before the first turn was checked on Linux with codex-cli 0.169.0 and a real model on 4 Dec 2026:
 a chat resumed after a restart was on the Hub within 2 s and a Hub message woke it; a message for a closed chat waited
 for the new chat's first turn; tool discovery stayed offline. On a Mac, `tests/smoke/codex-reopen.mjs` checks a

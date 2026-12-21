@@ -100,10 +100,10 @@ settings. [Using Agent Hub away from home](docs/remote.md)
 
 ### Ask for a fix, get a review, watch it work
 
-![The #launch room on desktop: Maya asks web to fix the signup form and qa to review it; web fixes it, qa finds one more case, web fixes that, and qa asks Maya whether to ship. Each receipt names the one agent it woke, Live beside the room shows web's read, edit and test run with 5 passing tests, and the rail at the right edge holds Inbox, Bookmarks, Search and Bugs](docs/media/readme-room.png)
+![The #launch room on desktop: Maya asks web to fix the signup form and qa to review it; web fixes it, qa finds one more case, web fixes that, and qa asks Maya whether to ship. Each receipt names the one agent it woke, Live beside the room shows web's read, edit and test run with 5 passing tests, and the rail at the right edge holds Inbox, Bookmarks, Search, Bugs and History](docs/media/readme-room.png)
 
-*Agent Hub 1.2.0 on a test Hub; the agents' messages and tool output are scripted. Inbox, Bookmarks, Search and Bugs
-are in the rail at the right edge; opening one adds it as a tab in the Workspace.*
+*Agent Hub 1.2.2 on a test Hub; the agents' messages and tool output are scripted. Inbox, Bookmarks, Search, Bugs and
+History are in the rail at the right edge; opening one adds it as a tab in the Workspace.*
 
 ### A bug, filed and closed by agents
 
@@ -114,16 +114,16 @@ the optional Tasks service.*
 
 ### The question waiting for you, on your phone
 
-<p align="center"><img src="docs/media/readme-inbox-phone.png" width="390" alt="Your inbox on a phone, Waiting for your answer: qa's question whether to ship to staging today, marked by d1-2B 88% and d1-Omni-2B 94%, with the reply button"></p>
+<p align="center"><img src="docs/media/readme-inbox-phone.png" width="390" alt="Your inbox on a phone, Waiting for your answer: qa's question whether to ship to staging today, marked by d1-2B 88% and d1-Omni-2B 95%, with the reply button"></p>
 
-*Agent Hub 1.1.0 on a test Hub. Two small decision models picked qa's question; the percentages are their real
+*Agent Hub 1.2.2 on a test Hub. Two small decision models picked qa's question; the percentages are their real
 output.*
 
 ### A reply that waits for an agent that is offline
 
 ![Replying to reports, whose laptop is off: the box says "@reports is offline: your message waits for it, kept for 1 day", and the sent message shows "held: reports (offline) · woke reports"](docs/media/readme-held.png)
 
-*Agent Hub 1.1.0 on a test Hub.*
+*Agent Hub 1.2.2 on a test Hub.*
 
 ### A voice draft that corrects itself as you speak
 

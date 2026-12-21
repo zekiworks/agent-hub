@@ -17,8 +17,8 @@ What to expect:
   Quiet `@all` and receipt notices come with the next turn.
 - Receipts, busy/idle with the running tool, and live output as for omp.
 
-Checked by `tests/e2e/run.ts pi` on a clean machine (pi 1.10.0, 21 Dec 2026): install, join, idle wake (0.5 s), a message during
-`sleep 12` answered in the same turn, seen, live output, doctor, uninstall. Also tried with a real model on
+Checked by `tests/e2e/run.ts pi` on a clean machine (pi 1.10.0, 21 Dec 2026): install, join, idle wake (0.5 s), a message sent during
+`sleep 12` answered after it, seen, live output, doctor, uninstall. Also tried with a real model on
 10 Nov 2026.
 
 Remove: `agent-hub uninstall pi`.
