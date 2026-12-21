@@ -16,14 +16,17 @@ const dataDir = path.join(scratch, "data");
 
 /**
  * Copies what the Hub's server and website run from (the server package and the protocol it imports, without installed
- * or generated folders; the checkout's installed modules are linked) into `install`.
+ * or generated folders; the checkout's installed modules, its own and each package's, are linked) into `install`.
  */
 function installHub(): void {
   for (const pkg of ["server", "protocol"]) {
-    cpSync(path.join(checkout, "packages", pkg), path.join(install, "packages", pkg), {
+    const from = path.join(checkout, "packages", pkg);
+    const to = path.join(install, "packages", pkg);
+    cpSync(from, to, {
       recursive: true,
       filter: (src) => !["node_modules", ".venv", "__pycache__"].includes(path.basename(src)),
     });
+    if (existsSync(path.join(from, "node_modules"))) symlinkSync(path.join(from, "node_modules"), path.join(to, "node_modules"));
   }
   for (const file of ["package.json", "tsconfig.json", "tsconfig.base.json"]) {
     if (existsSync(path.join(checkout, file))) copyFileSync(path.join(checkout, file), path.join(install, file));
