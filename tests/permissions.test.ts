@@ -73,6 +73,12 @@ beforeAll(async () => {
   hub = startHub({ humans: ["maya", "uma"], dataDir, taskExtension: `http://127.0.0.1:${proxy.port}` });
   hub.approveAgent(TOKEN);
   hub.approveAgent(OTHER_TOKEN);
+  // The Hub loads the Tasks service's manifest after it starts listening; an ask before that is refused (503) as if
+  // approvals were not supported. Ready once the Hub lists Tasks' "task" command to a signed-in person.
+  await until(async () => {
+    const state = (await (await fetch(`${hub.url}/api/state`, { headers: hub.as("maya") })).json()) as { commands?: { name: string }[] };
+    return (state.commands ?? []).some((c) => c.name === "task");
+  }, 10_000);
   const deliveries: Delivery[] = [];
   agent = { ...(await join(TOKEN, FOLDER, "codex", deliveries)), deliveries };
   qwen = await join(TOKEN, QWEN_FOLDER, "qwen");
