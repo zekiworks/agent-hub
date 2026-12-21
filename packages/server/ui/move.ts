@@ -47,7 +47,8 @@ export function movable(message: Message, threads: Threads | undefined): boolean
  * (Ümit #36864: "we should be able to move all the messages from room to room and thread"). Move thread's window and
  * the Hub's checks (POST …/move-thread) as from the conversation's ⋯; a bug's thread of mine goes to another room too,
  * as there. An agent's thread goes only with everything in it mine to move too (antigravity-benchmark #36903): not with
- * another person's message, @system's or an agent's task in it (the Hub checks them all, this the loaded ones).
+ * another person's message, @system's or an agent's task in it (this checks the loaded ones; ⋯ asks the Hub about all
+ * of them as it opens, offerMoveThread, Can #36411).
  */
 export function movableThread(message: Message, threads: Threads | undefined): boolean {
   if (!mayMove(message, threads) || !startsThread(message, threads)) return false;
@@ -345,7 +346,8 @@ function threadSize(threads: Threads, root: number): number {
  * page knows of (antigravity-benchmark #36875: never a whole thread moved from a button that says one message).
  */
 export function moveButton(message: Message, threads?: Threads): HTMLButtonElement {
-  const button = h("button", "msg-action-btn msg-move-btn");
+  // Its own class on a thread's: the Hub's refusal stays on it through a redraw (render.ts keepActions; Can #36411).
+  const button = h("button", threads ? "msg-action-btn msg-move-btn msg-move-thread-btn" : "msg-action-btn msg-move-btn");
   setIcon(button, "corner-down-right");
   button.type = "button";
   const size = threads ? threadSize(threads, message.seq) : undefined;

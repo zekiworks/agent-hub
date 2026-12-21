@@ -166,6 +166,46 @@ export function movedDuringLoad(conversationId: string, seq: number, away: boole
   }
 }
 
+/** Rooms whose threads are counted again after a move (threadsMoved): waiting for the move's frames, or counting, or
+ *  counting with another move come in meanwhile (counted once more after). */
+const recounts = new Map<string, "waiting" | "counting" | "again">();
+/** How long a recount waits for the rest of a move's frames (one per message moved), to ask the Hub once. */
+const RECOUNT_WAIT_MS = 100;
+
+/**
+ * A move put a message of room `id` in another thread or room (a "changed" frame with `moved`): the threads it left
+ * and joined have other sizes now. Their bars count what the Hub said as the room loaded and the replies loaded since,
+ * so they kept the old sizes until a reload (a reply moved in older than a thread's newest, or out of a thread whose
+ * replies are not loaded). The Hub counts them again, back to the oldest message held as a refresh does; the list
+ * itself stays as the frames left it, so an open thread is not loaded again under the reader.
+ */
+export function threadsMoved(id: string): void {
+  if (!state.caches.get(id)?.folded) return;
+  const now = recounts.get(id);
+  if (now === "counting") recounts.set(id, "again");
+  if (now) return;
+  recounts.set(id, "waiting");
+  setTimeout(() => void recount(id), RECOUNT_WAIT_MS);
+}
+
+async function recount(id: string): Promise<void> {
+  recounts.set(id, "counting");
+  const from = state.caches.get(id)?.messages[0]?.seq;
+  try {
+    // fetchPage notes what each page says of its threads; the messages are the frames' already.
+    let page = await fetchPage(id, undefined, AbortSignal.timeout(LOAD_TIMEOUT_MS));
+    for (let n = 0; from !== undefined && page.earlier && page.cursor! > from && n < MAX_GAP_PAGES; n++) {
+      page = await fetchPage(id, page.cursor, AbortSignal.timeout(LOAD_TIMEOUT_MS));
+    }
+  } catch {
+    // The bars keep the sizes they had, as before; the room's next load counts them.
+  }
+  const again = recounts.get(id) === "again";
+  recounts.delete(id);
+  if (again) threadsMoved(id);
+  else if (isCurrent(id)) renderMessages();
+}
+
 const without = (gone: Set<number>, list: Message[]) => (gone.size === 0 ? list : list.filter((m) => !gone.has(m.seq)));
 
 async function loadOnce(conversationId: string, refresh: boolean, tries: number): Promise<void> {

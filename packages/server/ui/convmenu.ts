@@ -18,7 +18,7 @@ import { isTab, setTab } from "./tabs";
 import { makeOwnThread, newThread, renameThread, showThreads } from "./threadlist";
 import { KINDS, openFiles } from "./files";
 import { openThread, threadsOn } from "./threads";
-import { moveThread } from "./movethread";
+import { moveThread, offerMoveThread } from "./movethread";
 import { openPane } from "./pane";
 import { scheduledApplies } from "./scheduled";
 
@@ -406,7 +406,9 @@ function openNameMenu(): void {
     // leave its thread, here or to another room, as a thread of its own (Ümit #27583: one grown too big for its thread).
     const sub = state.caches.get(conv.id)?.messages.find((m) => m.seq === thread)?.threadParent !== undefined;
     if (sub) item("Make it a thread of its own", () => void makeOwnThread(conv, thread));
-    item("Move thread…", () => moveThread(conv, thread));
+    // As the Hub would move it (Can #36411): an agent's thread it refuses, disabled with why.
+    const move = item("Move thread…", () => moveThread(conv, thread));
+    offerMoveThread(thread, () => move);
   }
   if (inMenu(dom.checklistBtn)) item("Pinned messages and checklist", () => dom.checklistBtn.click());
   // What the agents here are given at set times (Ümit #33323: "every weekday at 2 am, @inkling runs the full test

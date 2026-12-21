@@ -19,7 +19,7 @@ import { ownTaskButton, renderTaskBadge } from "./inbox";
 import { linkPreviewsFor } from "./linkpreview";
 import { forwardButton, renderForwarded, renderForwards } from "./forward";
 import { draggableMessage, movable, movableThread, moveButton, moveTarget } from "./move";
-import { moveMessage, moveThread } from "./movethread";
+import { moveMessage, moveThread, offerMoveThread } from "./movethread";
 import { updateJump } from "./jump";
 import { messageActionsFor, renderPane } from "./pane";
 import { isPinned, setMessagePinned } from "./pins";
@@ -349,6 +349,13 @@ function keepActions(old: HTMLElement, now: HTMLElement): void {
   if (actions && old.querySelector(":scope > .msg-actions-open")) {
     actions.classList.add("msg-actions-open");
     actions.querySelector(".msg-overflow-btn")?.setAttribute("aria-expanded", "true");
+    // Move thread… the Hub refused as this ⋯ opened stays so (offerMoveThread; Can #36411).
+    const refused = old.querySelector<HTMLButtonElement>(".msg-move-thread-btn:disabled");
+    const move = actions.querySelector<HTMLButtonElement>(".msg-move-thread-btn");
+    if (refused && move) {
+      move.disabled = true;
+      move.title = refused.title;
+    }
   }
   if (old.classList.contains("msg-tapped")) now.classList.add("msg-tapped");
   hoverRedrawn(old, now);
@@ -633,7 +640,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   // Into another thread of the room (Ümit #24785), or to another room (Ümit #36115): my own messages, and agents' in a
   // conversation I am in (Can #36411). A thread's first message moves with its whole thread (Ümit #36864).
   const canMove = movable(message, threads);
-  const move = canMove ? moveButton(message) : threads && movableThread(message, threads) ? moveButton(message, threads) : undefined;
+  const wholeThread = !canMove && !!threads && movableThread(message, threads);
+  const move = canMove ? moveButton(message) : wholeThread ? moveButton(message, threads) : undefined;
   // ☆ saves it in my own bookmarks, ★ drops it (Can #11065); a deleted one keeps its ★ so it can still be dropped here.
   const bookmark = !deleted || isBookmarked(message.seq) ? bookmarkButton(message) : undefined;
   // Take it as a task for myself, into my inbox (Can #12197); people only.
@@ -737,6 +745,13 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     const open = actions.classList.toggle("msg-actions-open");
     overflow.setAttribute("aria-expanded", String(open));
     if (!open) return;
+    // Move thread… as the Hub would move it now (Can #36411): in the room only the thread's first message is loaded, so
+    // only the Hub sees what the thread carries. Answered after a redraw, it goes on the message drawn now.
+    if (wholeThread) {
+      offerMoveThread(message.seq, () =>
+        li.isConnected ? (move ?? null) : dom.messageList.querySelector<HTMLButtonElement>(`:scope > .msg[data-seq="${message.seq}"] .msg-move-thread-btn`)
+      );
+    }
     bounceActionColumn(extraColumn);
     const keepVisible = () => {
       if (!actions.classList.contains("msg-actions-open")) return;

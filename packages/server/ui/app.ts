@@ -15,7 +15,7 @@ import "./group";
 import { hooks } from "./hooks";
 import { setIcon } from "./icons";
 import { applyActivity, applyLiveDenied, setLiveAgents, syncWatch } from "./live";
-import { knownUntil, loadChain, loadEarlierUntil, loadMessages, loadState, missedBanners, movedDuringLoad, receive } from "./loading";
+import { knownUntil, loadChain, loadEarlierUntil, loadMessages, loadState, missedBanners, movedDuringLoad, receive, threadsMoved } from "./loading";
 import { loadAgentRequests } from "./machines";
 import { closeMention, refreshMention } from "./mentions";
 import { setDetails, setPhoneList, wasOnPhoneList } from "./phones";
@@ -318,6 +318,8 @@ function handleFrame(frame: ViewerServerFrame): void {
       break;
     case "changed":
       messageChanged(frame.message, frame.conversation);
+      // Moved: the room's threads it left or joined, counted again by the Hub (the other room gets a frame of its own).
+      if (frame.moved) threadsMoved(frame.conversation.id);
       if (frame.message.ext?.task) void refreshInbox();
       bugsChanged(frame.message);
       historyChanged(frame.message);

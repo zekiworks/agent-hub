@@ -111,6 +111,25 @@ export function moveThread(conv: Conversation, root: number): void {
   moveWindow(conv, root);
 }
 
+/**
+ * Move thread… for thread `root` in a ⋯ (the room's, or its first message's), as the Hub would move it for me (GET
+ * …/move-thread `refused`; Can #36411): one it refuses, an agent's thread carrying another person's message, @system's
+ * or an agent's task, is disabled with why, instead of failing once a room is picked. `button`: that item as it is when
+ * the Hub answers (a message's ⋯ may have been drawn again meanwhile). Until the Hub answers (or when it cannot) it
+ * stays as it is: its window asks the Hub too, and says why there.
+ */
+export function offerMoveThread(root: number, button: () => HTMLButtonElement | null): void {
+  api<MoveThreadSummary>(`/api/messages/${root}/move-thread`).then(
+    ({ refused }) => {
+      const item = button();
+      if (!refused || !item) return;
+      item.disabled = true;
+      item.title = refused;
+    },
+    () => undefined
+  );
+}
+
 /** The move window for `message` of `conv`, mine and movable (move.ts movable; Ümit #36115). */
 export function moveMessage(conv: Conversation, message: Message): void {
   moveWindow(conv, message.seq, message);
@@ -239,18 +258,23 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
   // Before Move thread is pressed: that the whole thread goes, how many messages, and where (Codex #36876), as the Hub
   // counts it (GET …/move-thread), whether or not this page has its messages (Codex #36947); Move thread waits for that
   // count and holds the Hub to exactly those messages (`revision`): one in it since, written or moved in, and it refuses,
-  // saying the thread as it is now, to be confirmed again (Codex #36905).
+  // saying the thread as it is now, to be confirmed again (Codex #36905). A thread the Hub would not move for me says
+  // why instead, and Move thread stays disabled (Can #36411).
   const summary = one ? undefined : h("p", "dialog-hint move-thread-summary");
   summary?.setAttribute("aria-live", "polite");
   let counted: MoveThreadSummary | undefined;
   let countError = "";
   /** Moving waits for the picked room's threads, and a thread's move for the Hub's count of it. */
-  const ready = (): boolean => !threadsLoading && (!!one || counted !== undefined);
+  const ready = (): boolean => !threadsLoading && (!!one || (counted !== undefined && !counted.refused));
   send.disabled = !ready();
   const summarize = (): void => {
     if (!summary) return;
     if (!counted) {
       summary.textContent = countError ? `Could not count the thread's messages: ${countError}` : "Counting the thread's messages…";
+      return;
+    }
+    if (counted.refused) {
+      summary.textContent = `Not movable: ${counted.refused}`;
       return;
     }
     const size = counted.messages;

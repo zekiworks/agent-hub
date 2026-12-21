@@ -261,7 +261,8 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   sub-thread's ⋯ has the same entry: the sub-thread alone moves and arrives as a thread of its own (`moved> @umit moved
   the sub-thread …`; Ümit #27583) (`POST /api/messages/:seq/move-thread {from, toConversationId}`). Above **Move
   thread** the window says what goes and where, as the Hub counts it when the window opens ("Counting the thread's
-  messages…" until then, and no **Move thread**; `GET /api/messages/:seq/move-thread` gives `{messages, revision}`):
+  messages…" until then, and no **Move thread**; `GET /api/messages/:seq/move-thread` gives `{messages, revision}`,
+  and `refused` when the Hub would not move it for me):
   "Moves the whole thread, 3 messages (#12 and 2 replies) to #small-models." (Codex #36876, #36947). The Hub moves
   only those messages (Codex #36905; the page sends `expectedConversationId` and `expectedRevision`): a message in the
   thread since, written or an older one moved in, and nothing moves (409, "The thread changed since you looked: it
@@ -271,8 +272,15 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   too, with everything in it (Ümit #25686); a thread that holds a bug or other task moves with it. An agent's thread
   goes by Move's rule for its messages (antigravity-benchmark #36903): not an agent's bug, approval or task, and not
   when it holds another person's message, @system's notice or an agent's task (`The thread #N would take #M along, and
-  #M is @uma's; …`); its first message's ⋯ then has no Move thread…. Only a single message that is or carries a task
-  stays in its room.
+  #M is @uma's; …`). Such a thread is not offered (Can #36411): its first message's ⋯ has no Move thread… when the
+  page has the message that keeps it loaded (in the open thread), and otherwise (in the room, where only a thread's
+  first message is loaded) the ⋯ asks the Hub as it opens, as the open thread's ⋯ → **Move thread…** does: greyed,
+  its tooltip the Hub's reason. The window, opened all the same, says "Not movable: …" and **Move thread** stays
+  greyed. Only a single message that is or carries a task stays in its room.
+- **Thread bars after a move:** a message or thread moved into or out of a thread (Move…, a drag, Move thread…, Make
+  it a thread of its own) shows on every open page of the rooms involved, the mover's and others', with those
+  threads' bars counting their replies anew at once, not after a reload: the move's `changed` frames carry `moved`,
+  and the page asks the Hub to count that room's threads again.
 - **A sub-thread as a thread of its own:** when a sub-thread has grown too big for its thread, its ⋯ → **Make it a
   thread of its own** turns it into a thread of the same room, with its name, numbers and replies; its first message no
   longer quotes the thread's message it branched from, and @system notes it in the room (`moved> @umit made the

@@ -792,10 +792,11 @@ export class Hub {
   /**
    * A message was edited or deleted by its writer (Ümit #10890), or an agent's deleted by a person (Can #36411): viewers
    * show it as it is now. Agents that already received it keep their copy (a delivery cannot be taken back); held ones
-   * get the new text, deleted ones nothing.
+   * get the new text, deleted ones nothing. `moved`: a move put it in another thread or room, whose threads' sizes the
+   * open pages ask for again (the frame carries no sizes: they are counted for each reader).
    */
-  messageChanged(message: Message, conversation: Conversation): void {
-    const frame = JSON.stringify({ type: "changed", message, conversation } satisfies ViewerServerFrame);
+  messageChanged(message: Message, conversation: Conversation, moved = false): void {
+    const frame = JSON.stringify({ type: "changed", message, conversation, ...(moved ? { moved: true as const } : {}) } satisfies ViewerServerFrame);
     for (const ws of this.viewersOf(conversation)) ws.send(frame);
     // A deleted message leaves the pinned list, which is part of the conversation.
     if (message.deletedAt) this.conversationsChanged();

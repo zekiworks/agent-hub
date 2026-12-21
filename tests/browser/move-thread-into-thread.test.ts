@@ -386,8 +386,8 @@ browserTest("a thread that took in a sub-thread from before it began stays at it
       expect(order).not.toContain(old);
     };
     await scroll.getByText("A room note between them").waitFor({ timeout: 10_000 });
-    // Moved while the room is open: placed from what the page holds (its bar's count, as for any move into a thread,
-    // from the Hub's on the next load).
+    // Moved while the room is open: placed from what the page holds, then by the Hub's count, asked again at once (its
+    // bar's count too, as for any move into a thread).
     await post(hub, `/api/messages/${old}/move-thread`, "carol", { from: "carol", toConversationId: room, intoThread: plan });
     await page.locator(`#message-list > li[data-seq="${old}"]`).waitFor({ state: "detached", timeout: 10_000 });
     const live = await listed(page);

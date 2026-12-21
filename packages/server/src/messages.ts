@@ -1314,7 +1314,7 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
       db.clearMisplaced(db.chainSeqs(seq));
     })();
     const moved = db.getMessage(seq) ?? message;
-    hub.messageChanged(moved, conversation);
+    hub.messageChanged(moved, conversation, true);
     return { message: moved, conversation };
   }
   const now = Date.now();
@@ -1349,8 +1349,8 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
     if (!changed) continue;
     // As moveThread: the room it left only drops it, nothing of where it went (Codex #34321); the new room takes it.
     const { quote: _quote, threadId: _threadId, threadKnots: _knots, threadParent: _parent, ...leaving } = changed;
-    hub.messageChanged(leaving, from);
-    hub.messageChanged(changed, to);
+    hub.messageChanged(leaving, from, true);
+    hub.messageChanged(changed, to, true);
   }
   // Shown, not delivered: no agent is woken and nobody is notified.
   hub.showMessage(note, from);
@@ -1368,14 +1368,39 @@ function threadSummary(chain: number[]): MoveThreadSummary {
 }
 
 /**
+ * Why `writer` may not move thread `root` (its first message) of `source`, carrying `chain` (chainSeqs), or undefined
+ * when they may, wherever it goes (Ümit #25686, Can #36411): a person in its room. A thread an agent began goes by
+ * Move's rule for an agent's message (antigravity-benchmark #36903; othersMessageRefusal), as its first message would
+ * alone: not an agent's task, and only when everything it carries is that person's to move too (not another person's
+ * message, @system's or an agent's task). A person's thread, mine or another's, carries everything, as ever (Ümit
+ * #25686: the room's members keep it in order). Move thread's POST refuses by it, and its GET says it, so every Move
+ * thread… of the page offers only what the Hub moves.
+ */
+function threadMoveRefusal(ctx: BusContext, writer: { id: string; kind: string }, root: Message, source: Conversation, chain: number[]): string | undefined {
+  if (writer.kind !== "human") return "Only a person moves a thread";
+  if (source.kind !== "all" && !source.members.includes(writer.id)) return `You are not in ${conversationLabel(source)}: only its members move its threads`;
+  if (root.fromKind !== "agent" || root.from === writer.id) return undefined;
+  for (const n of chain) {
+    const carried = n === root.seq ? root : ctx.db.getMessage(n);
+    if (!carried || (n !== root.seq && carried.from === writer.id)) continue;
+    const refused = othersMessageRefusal(writer, carried, source, "move");
+    if (refused) return n === root.seq ? refused : `The thread #${root.seq} would take #${n} along, and ${refused}`;
+  }
+  return undefined;
+}
+
+/**
  * GET /api/messages/:seq/move-thread (Codex #36947): thread `seq` as Move thread would take it now, for its window to
- * show before Move thread is pressed, whether or not the page has its messages; the move then holds to it.
+ * show before Move thread is pressed, whether or not the page has its messages; the move then holds to it. With why
+ * the Hub would not move it for `reader` (threadMoveRefusal), so the page does not offer a move it refuses (Can #36411).
  */
 export function moveThreadSummary(ctx: BusContext, seq: number, reader: Reader): MoveThreadSummary {
   const root = ctx.db.getMessage(seq);
   const conversation = root ? ctx.db.getConversation(root.conversationId) : null;
   if (!root || !conversation || !mayRead(ctx, conversation, reader)) throw new HttpError(404, `Unknown message ${seq}`);
-  return threadSummary(ctx.db.chainSeqs(seq));
+  const chain = ctx.db.chainSeqs(seq);
+  const refused = threadMoveRefusal(ctx, reader, root, conversation, chain);
+  return { ...threadSummary(chain), ...(refused ? { refused } : {}) };
 }
 
 /**
@@ -1395,10 +1420,8 @@ export function moveThreadSummary(ctx: BusContext, seq: number, reader: Reader):
  * there; it is that thread's sub-thread by its title alone (thread_titles.parent_root). A titled thread with
  * sub-threads of its own does not go (one level of sub-threads).
  *
- * A thread an agent began goes by Move's rule for an agent's message (Can #36411, antigravity-benchmark #36903;
- * othersMessageRefusal), as its first message would alone: by a person in its room, not an agent's task, and only when
- * everything it carries is that person's to move too (not another person's message, @system's or an agent's task). A
- * person's thread, mine or another's, carries everything, as ever (Ümit #25686: the room's members keep it in order).
+ * Who may move it, wherever it goes: threadMoveRefusal (a person in its room; a thread an agent began only when all it
+ * carries is theirs to move too, Can #36411), as GET …/move-thread tells the page beforehand.
  *
  * With `expectedConversationId` and `expectedRevision` (Codex #36905, #36947), what the mover confirmed: where the
  * thread was and exactly which messages it carried then (moveThreadSummary). Moved since, or a message in it since (one
@@ -1421,20 +1444,12 @@ export async function moveThread(ctx: BusContext, req: Request, seq: number): Pr
   if (!root || !source || !mayRead(ctx, source, { id: writer.id, kind: writer.kind === "human" ? "human" : "agent" })) {
     throw new HttpError(404, `Unknown message ${seq}`);
   }
-  if (writer.kind !== "human") throw new HttpError(403, "Only a person moves a thread");
-  if (source.kind !== "all" && !source.members.includes(writer.id)) throw new HttpError(403, `You are not in ${conversationLabel(source)}: only its members move its threads`);
+  const chain = db.chainSeqs(seq);
+  const refused = threadMoveRefusal(ctx, writer, root, source, chain);
+  if (refused) throw new HttpError(403, refused);
   const sub = root.threadParent !== undefined;
   if (!sub && (db.chainRootOf(seq) !== seq || (db.threadRootOf(seq) !== seq && !db.hasReplies(seq)))) {
     throw new HttpError(400, `#${seq} is not the first message of a thread: open the thread and move it from its ⋯ menu`);
-  }
-  const chain = db.chainSeqs(seq);
-  if (root.fromKind === "agent" && root.from !== writer.id) {
-    for (const n of chain) {
-      const carried = n === seq ? root : db.getMessage(n);
-      if (!carried || (n !== seq && carried.from === writer.id)) continue;
-      const refused = othersMessageRefusal(writer, carried, source, "move");
-      if (refused) throw new HttpError(403, n === seq ? refused : `The thread #${seq} would take #${n} along, and ${refused}`);
-    }
   }
   const expectedSource = body.expectedConversationId ?? undefined;
   if (expectedSource !== undefined && typeof expectedSource !== "string") throw new HttpError(400, "expectedConversationId must be a conversation id");
@@ -1512,14 +1527,14 @@ export async function moveThread(ctx: BusContext, req: Request, seq: number): Pr
     const message = db.getMessage(n);
     if (!message) continue;
     if (to.id === from.id) {
-      hub.messageChanged(message, to);
+      hub.messageChanged(message, to, true);
       continue;
     }
     // The room it left only drops it: nothing of where it went (the thread there, the message it now answers) reaches
     // people who may not read that room (Codex #34321).
     const { quote: _quote, threadId: _threadId, threadKnots: _knots, threadParent: _parent, ...leaving } = message;
-    hub.messageChanged(leaving, from);
-    hub.messageChanged(message, to);
+    hub.messageChanged(leaving, from, true);
+    hub.messageChanged(message, to, true);
   }
   // Shown, not delivered: no agent is woken and nobody is notified (publishMessage would push to the @mentioned mover).
   hub.showMessage(note, from);
@@ -1571,7 +1586,7 @@ export async function ownThread(ctx: BusContext, req: Request, seq: number): Pro
     });
   })();
   const message = db.getMessage(seq) ?? start;
-  hub.messageChanged(message, conversation);
+  hub.messageChanged(message, conversation, true);
   // Shown, not delivered, as moveThread's note.
   hub.showMessage(note, conversation);
   return { message, note };

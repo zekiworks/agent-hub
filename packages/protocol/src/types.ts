@@ -766,11 +766,14 @@ export interface MoveThreadRequest {
 
 /**
  * GET /api/messages/:seq/move-thread (Codex #36947): thread `seq` as Move thread would take it now: how many messages,
- * and a revision of exactly which (opaque; it changes with any of them).
+ * and a revision of exactly which (opaque; it changes with any of them). `refused`: why the Hub would not move it for
+ * the reader (Can #36411: an agent's thread carrying another person's message, @system's or an agent's task; a room
+ * they are not in), as POST would answer (403); absent when it would. Every Move thread… offers itself by this.
  */
 export interface MoveThreadSummary {
   messages: number;
   revision: string;
+  refused?: string;
 }
 
 /** The thread's first message and the conversation it is in now, how many messages moved, and @system's note left behind. */
@@ -1010,9 +1013,11 @@ export type ViewerServerFrame =
    * A message was edited or deleted by its writer (or deleted by a person, an agent's: `deletedBy`; Can #36411), or its
    * thread was titled (root): the message as it is now (replies
    * quoting it refresh too). Its thread moved to another room (Ümit #25686): `conversation` is the old room, where it
-   * goes, while `message.conversationId` names the new one, where the same frame brings it.
+   * goes, while `message.conversationId` names the new one, where the same frame brings it. `moved`: it changed thread
+   * or room (Move…, Move thread…, a sub-thread made a thread of its own): the threads it left and joined have other
+   * sizes now, which the page asks for again.
    */
-  | { type: "changed"; message: Message; conversation: Conversation }
+  | { type: "changed"; message: Message; conversation: Conversation; moved?: true }
   /** The viewer's own bookmarks changed (another of their pages, or this one): the list as it is now. */
   | { type: "bookmarks"; bookmarks: Bookmark[] }
   /** The viewer's own tasks changed (another of their pages, or this one): the list as it is now. */

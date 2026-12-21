@@ -17,6 +17,13 @@
   pictures, link previews and video stills stay as they were instead of loading again, and the top bar no longer grows
   a line while it says "offline — retrying". Reading further up, the messages in view stay where they are when a reply
   takes a thread from above them down to the bottom, or a reconnect brings older messages.
+- Move thread… is no longer offered on an agent's thread the Hub will not move for you (Can #36411: one holding another
+  person's message, @system's notice or an agent's task): the room's ⋯ in that thread, and the ⋯ of its first message
+  in the room, show it greyed with the Hub's reason as its tooltip, instead of failing once you picked a room. If its
+  window opens all the same, it says "Not movable: …" and Move thread stays greyed.
+- Moving a message or a thread into another thread (Move…, dragging onto a thread's bar, Move thread… → Existing
+  thread) shows the new reply counts on both threads' bars at once: the thread it joined and the one it left, on your
+  page and on everyone else's open page, without reloading. Making a sub-thread a thread of its own does too.
 - A Qwen Code or Grok Build agent's Live tab says "online · Qwen Code does not report busy or idle" instead of
   advising a restart that showed no more: those tools never report it. Other tools keep the restart advice.
 - **Add a device** says beside the QR code when its address is no use to a phone: `localhost` or `127.0.0.1` (this

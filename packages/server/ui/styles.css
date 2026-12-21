@@ -3747,6 +3747,12 @@ button:disabled {
   color: var(--accent);
 }
 
+/* Move thread… the Hub would refuse (movethread.ts offerMoveThread; Can #36411): greyed, its tooltip saying why. */
+.msg-action-btn.msg-move-btn:disabled {
+  border-color: var(--border);
+  color: var(--muted);
+}
+
 /* Whole-message Copy names itself on phones, then visibly confirms the tap (render.ts; Ümit #15385). */
 .msg-copy-label {
   display: none;
