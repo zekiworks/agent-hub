@@ -274,13 +274,16 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   when it holds another person's message, @system's notice or an agent's task (`The thread #N would take #M along, and
   #M is @uma's; …`). Such a thread is not offered (Can #36411): its first message's ⋯ has no Move thread… when the
   page has the message that keeps it loaded (in the open thread), and otherwise (in the room, where only a thread's
-  first message is loaded) the ⋯ asks the Hub as it opens, as the open thread's ⋯ → **Move thread…** does: greyed,
-  its tooltip the Hub's reason. The window, opened all the same, says "Not movable: …" and **Move thread** stays
-  greyed. Only a single message that is or carries a task stays in its room.
+  first message is loaded) the ⋯ asks the Hub each time it opens, as the open thread's ⋯ → **Move thread…** does:
+  greyed, its tooltip the Hub's reason, and offered again once the Hub would move it (the message that kept it moved
+  out). The window, opened all the same, says "Not movable: …" and **Move thread** stays greyed. Only a single message
+  that is or carries a task stays in its room.
 - **Thread bars after a move:** a message or thread moved into or out of a thread (Move…, a drag, Move thread…, Make
   it a thread of its own) shows on every open page of the rooms involved, the mover's and others', with those
   threads' bars counting their replies anew at once, not after a reload: the move's `changed` frames carry `moved`,
-  and the page asks the Hub to count that room's threads again.
+  and the page asks the Hub to count that room's threads again (also while it is still loading the room; an answer to
+  a request asked earlier never undoes a later one's). A thread left with no person's reply and no title is a message
+  again: no bar, and its ⋯ moves it as a message.
 - **A sub-thread as a thread of its own:** when a sub-thread has grown too big for its thread, its ⋯ → **Make it a
   thread of its own** turns it into a thread of the same room, with its name, numbers and replies; its first message no
   longer quotes the thread's message it branched from, and @system notes it in the room (`moved> @umit made the

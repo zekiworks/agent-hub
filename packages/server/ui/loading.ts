@@ -16,7 +16,7 @@ import { publishedChanged } from "./published";
 import { renderSidebar } from "./sidebar";
 import { draftConversation, isCurrent, type MessageCache, mergeMessages, PAGE_SIZE, state } from "./state";
 import { shownMessage } from "./text";
-import { noteThreads, threadsOn } from "./threads";
+import { askThreads, noteThreads, threadsOn } from "./threads";
 import { isForMe, isUrgent, markRead, viewingNow } from "./unread";
 import { noteUiVersion } from "./update";
 
@@ -38,11 +38,13 @@ interface Page {
 async function fetchPage(id: string, cursor?: number, signal?: AbortSignal): Promise<Page> {
   const folded = threadsOn();
   const at = cursor === undefined ? "" : folded ? `&before=${cursor}` : `&beforeSeq=${cursor}`;
+  const ask = askThreads();
   const res = await api<MessagesResponse>(
     `/api/conversations/${encodeURIComponent(id)}/messages?${folded ? `items=${ROOM_ITEMS}` : `limit=${PAGE_SIZE}`}${at}`,
     signal ? { signal } : {}
   );
-  noteThreads(res.threads);
+  // Folded, a page names each thread among its items: one it does not name is no thread (Codex #37430).
+  noteThreads(res.threads, ask, folded ? res.messages : undefined);
   if (folded) return { messages: res.messages, earlier: res.before !== undefined, ...(res.before === undefined ? {} : { cursor: res.before }) };
   const first = res.messages[0]?.seq;
   return { messages: res.messages, earlier: res.messages.length >= PAGE_SIZE, ...(first === undefined ? {} : { cursor: first }) };
@@ -177,10 +179,14 @@ const RECOUNT_WAIT_MS = 100;
  * and joined have other sizes now. Their bars count what the Hub said as the room loaded and the replies loaded since,
  * so they kept the old sizes until a reload (a reply moved in older than a thread's newest, or out of a thread whose
  * replies are not loaded). The Hub counts them again, back to the oldest message held as a refresh does; the list
- * itself stays as the frames left it, so an open thread is not loaded again under the reader.
+ * itself stays as the frames left it, so an open thread is not loaded again under the reader. Answers count in the
+ * order they were asked (noteThreads; Codex #37430): a load begun before the move and answered after this count changes
+ * nothing it said, and a count begun before another move is followed by one more, whose answer stands.
  */
 export function threadsMoved(id: string): void {
-  if (!state.caches.get(id)?.folded) return;
+  // A room still loading is counted too: its load may have been asked before the move (Codex #37430).
+  const cache = state.caches.get(id);
+  if (cache ? !cache.folded : !(state.loading.has(id) && threadsOn())) return;
   const now = recounts.get(id);
   if (now === "counting") recounts.set(id, "again");
   if (now) return;

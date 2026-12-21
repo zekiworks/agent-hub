@@ -39,7 +39,7 @@ async function rooms(tag: string) {
   const asked = await write("The till is short");
   const hers = (await say("uma", { replyToSeq: asked, text: "I counted twice" })).message.seq;
   const reason = `The thread #${asked} would take #${hers} along, and #${hers} is @uma's; you move only your own messages, the copies you forwarded and agents'`;
-  return { here, away, plain, asked, reason };
+  return { here, away, plain, asked, hers, reason };
 }
 
 /** The Hub's answer to the page's GET …/move-thread of thread `root`, once it came. */
@@ -127,6 +127,47 @@ browserTest("Move thread's window opened on that thread before the Hub answered 
     expect(await dialog.locator(".composer-error").isVisible()).toBe(false);
     expect(await roomOf(asked)).toBe(here);
     release();
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("Move thread… the Hub refused is enabled again when the ⋯ opens after uma's answer moved out of the thread (Codex #37430)", async () => {
+  const { here, asked, hers, reason } = await rooms("e");
+  // Ümit's own answer keeps it a thread once uma's has gone.
+  await say("umit", { replyToSeq: asked, text: "Me too" });
+  const hersNow = (await say("uma", { to: "#uma-e", text: "Uma's room" })).conversation.id;
+  const { page, context, errors } = await openSite(hub, { human: "umit", hash: `#/c/${here}` });
+  try {
+    const first = page.locator(`#message-scroll .msg[data-seq="${asked}"]`);
+    await first.locator(".thread-bar", { hasText: "2 replies" }).waitFor({ timeout: 10_000 });
+    await page.waitForFunction(() => document.getElementById("link-status")?.dataset.state === "live", null, { timeout: 10_000 });
+    await first.hover();
+    const more = page.getByRole("button", { name: `More buttons for message #${asked}` });
+    await more.click();
+    const move = first.locator(".msg-move-thread-btn");
+    await first.locator(".msg-move-thread-btn:disabled").waitFor({ timeout: 10_000 });
+    expect(await move.getAttribute("title")).toBe(reason);
+    // Uma takes her answer to a room of her own; the room is drawn again with ⋯ still open, Move thread… still refused:
+    // as the thread is counted again, and as the Hub's "conversations" frame a moment later reloads the state.
+    const stateLoaded = page.waitForResponse((res) => res.url().endsWith("/api/state"), { timeout: 10_000 });
+    await post(hub, `/api/messages/${hers}/move`, "uma", { from: "uma", toConversationId: hersNow });
+    await first.locator(".thread-bar", { hasText: "1 reply" }).waitFor({ timeout: 10_000 });
+    await stateLoaded;
+    await page.evaluate(() => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      return promise;
+    });
+    expect(await move.isDisabled()).toBe(true);
+    // Closed and opened again: the Hub moves it now.
+    await more.click();
+    const answered = hubAnswered(page, asked);
+    await more.click();
+    await answered;
+    await first.locator(".msg-move-thread-btn:enabled").waitFor({ timeout: 10_000 });
+    expect(await move.getAttribute("title")).toBe("Move thread… (2 messages)");
     expect(errors).toEqual([]);
   } finally {
     await context.close();

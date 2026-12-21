@@ -18,10 +18,38 @@ const SINCE_KEY = "agent-bus.threadsSince";
 
 /** What the Hub said of threads (MessagesResponse.threads): their bars, without their replies loaded. By first message. */
 const knownThreads = new Map<number, ThreadInfo>();
+/**
+ * Which request (askThreads) last said something of each first message, kept or dropped (Codex #37430): an answer that
+ * comes late, to a request asked before one already answered (a room's load begun before a move, answered after the
+ * count the move asked for), changes nothing that later one said.
+ */
+const saidBy = new Map<number, number>();
+let asked = 0;
 
-/** Keeps what a page of messages said of its threads. */
-export function noteThreads(threads: readonly ThreadInfo[] | undefined): void {
-  for (const thread of threads ?? []) knownThreads.set(thread.seq, thread);
+/** The number of a request for a page of messages, in the order they are asked: noteThreads keeps the latest's word. */
+export function askThreads(): number {
+  return ++asked;
+}
+
+/**
+ * Keeps what a page of messages, asked as request `ask` (askThreads), said of its threads. `items`: with threads on,
+ * the page's messages (the room's items there), each named among `threads` when it is a thread: one it does not name is
+ * none, or no longer (Codex #37430: an untitled thread whose last person's reply moved out is a message again, with no
+ * bar, moved as a message).
+ */
+export function noteThreads(threads: readonly ThreadInfo[] | undefined, ask: number, items?: readonly Message[]): void {
+  for (const thread of threads ?? []) {
+    if ((saidBy.get(thread.seq) ?? 0) > ask) continue;
+    knownThreads.set(thread.seq, thread);
+    saidBy.set(thread.seq, ask);
+  }
+  if (!items) return;
+  const named = new Set(threads?.map((t) => t.seq));
+  for (const m of items) {
+    if (named.has(m.seq) || (saidBy.get(m.seq) ?? 0) > ask) continue;
+    knownThreads.delete(m.seq);
+    saidBy.set(m.seq, ask);
+  }
 }
 
 /** The sub-threads of thread `root` the Hub has told of (its bar in the room shows their unread replies too). */

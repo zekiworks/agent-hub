@@ -353,6 +353,8 @@ export function moveButton(message: Message, threads?: Threads): HTMLButtonEleme
   const size = threads ? threadSize(threads, message.seq) : undefined;
   const count = `(${size} message${size === 1 ? "" : "s"})`;
   button.title = threads ? `Move thread… ${count}` : "Move…";
+  // Its tooltip again once the Hub, having refused the move, allows it (movethread.ts offerMoveThread; Codex #37430).
+  if (threads) button.dataset.title = button.title;
   button.setAttribute("aria-label", threads ? `Move thread #${message.seq} ${count}` : `Move message #${message.seq}`);
   button.addEventListener("click", () => {
     const conv = state.conversations.get(message.conversationId);

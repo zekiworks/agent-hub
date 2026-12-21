@@ -19,10 +19,14 @@
   takes a thread from above them down to the bottom, or a reconnect brings older messages.
 - Move thread… is no longer offered on an agent's thread the Hub will not move for you (Can #36411: one holding another
   person's message, @system's notice or an agent's task): the room's ⋯ in that thread, and the ⋯ of its first message
-  in the room, show it greyed with the Hub's reason as its tooltip, instead of failing once you picked a room. If its
-  window opens all the same, it says "Not movable: …" and Move thread stays greyed.
+  in the room, show it greyed with the Hub's reason as its tooltip, instead of failing once you picked a room; once the
+  Hub would move it (that message moved out), the ⋯ opened again offers it again. If its window opens all the same, it
+  says "Not movable: …" and Move thread stays greyed.
 - Moving a message or a thread into another thread (Move…, dragging onto a thread's bar, Move thread… → Existing
   thread) shows the new reply counts on both threads' bars at once: the thread it joined and the one it left, on your
+  page and on everyone else's open page, also one still loading the room, without reloading. Making a sub-thread a
+  thread of its own does too. A thread left with no reply from a person (and no title) shows as a message again, with
+  no bar, and its ⋯ moves it as a message.
   page and on everyone else's open page, without reloading. Making a sub-thread a thread of its own does too.
 - A Qwen Code or Grok Build agent's Live tab says "online · Qwen Code does not report busy or idle" instead of
   advising a restart that showed no more: those tools never report it. Other tools keep the restart advice.

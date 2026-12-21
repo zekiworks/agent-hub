@@ -111,20 +111,32 @@ export function moveThread(conv: Conversation, root: number): void {
   moveWindow(conv, root);
 }
 
+/** Each thread's latest asking of the Hub by a ⋯ opening (offerMoveThread); dropped once answered. */
+const offers = new Map<number, number>();
+let offered = 0;
+
 /**
- * Move thread… for thread `root` in a ⋯ (the room's, or its first message's), as the Hub would move it for me (GET
- * …/move-thread `refused`; Can #36411): one it refuses, an agent's thread carrying another person's message, @system's
- * or an agent's task, is disabled with why, instead of failing once a room is picked. `button`: that item as it is when
- * the Hub answers (a message's ⋯ may have been drawn again meanwhile). Until the Hub answers (or when it cannot) it
- * stays as it is: its window asks the Hub too, and says why there.
+ * Move thread… for thread `root` in a ⋯ (the room's, or its first message's), as the Hub would move it for me now (GET
+ * …/move-thread `refused`; Can #36411), asked at each opening: one it refuses, an agent's thread carrying another
+ * person's message, @system's or an agent's task, is disabled with why, instead of failing once a room is picked; one
+ * it moves (again: the message that kept it moved out since) is enabled, its tooltip its own (`data-title`, else none;
+ * Codex #37430). Only the latest opening's answer counts. `button`: that item as it is when the Hub answers (a
+ * message's ⋯ may have been drawn again meanwhile). Until the Hub answers (or when it cannot) it stays as it is: its
+ * window asks the Hub too, and says why there.
  */
 export function offerMoveThread(root: number, button: () => HTMLButtonElement | null): void {
+  const asked = ++offered;
+  offers.set(root, asked);
   api<MoveThreadSummary>(`/api/messages/${root}/move-thread`).then(
     ({ refused }) => {
+      if (offers.get(root) !== asked) return;
+      offers.delete(root);
       const item = button();
-      if (!refused || !item) return;
-      item.disabled = true;
-      item.title = refused;
+      if (!item) return;
+      item.disabled = !!refused;
+      const title = refused ?? item.dataset.title;
+      if (title) item.title = title;
+      else item.removeAttribute("title");
     },
     () => undefined
   );
