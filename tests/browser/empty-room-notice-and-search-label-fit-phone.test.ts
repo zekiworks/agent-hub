@@ -61,7 +61,8 @@ browserTest("Search's This conversation label for a long-named room stays on a p
     // Back to the list, then Search, as a person on a phone gets there.
     await page.getByTitle("Conversations", { exact: true }).filter({ visible: true }).tap({ timeout: 5_000 });
     await page.getByRole("button", { name: /^\W*Search$/ }).tap({ timeout: 5_000 });
-    const label = page.getByText(`This conversation (${UNBROKEN})`);
+    // A room's name shows with "#" first, titled rooms too (rooms show # before their names).
+    const label = page.getByText(`This conversation (#${UNBROKEN})`);
     await label.waitFor({ timeout: 5_000 });
     const edge = await label.evaluate((el) => ({ right: el.getBoundingClientRect().right, screen: innerWidth }));
     expect(edge.right).toBeLessThanOrEqual(edge.screen);
