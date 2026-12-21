@@ -107,8 +107,8 @@ export interface BusServerOptions {
    */
   extensionNotices?: Record<string, string>;
   /**
-   * Pages only the Hub's owners see and open (`--ext mail=…,owner`; Can #37896): listed in /api/state, served under
-   * /ext/… and POSTed to only for a person with the owner role (`agent-hub role NAME --grant owner`).
+   * Pages only the Hub's owners see and open (`--ext mail=…,owner`; Can #37896): listed in /api/state for owners, and
+   * served under /ext/… and POSTed to only with an owner's own session, never the file key (Codex #37956).
    */
   extensionOwners?: string[];
   /** Which of them are a tab on every agent's page: name → its label (`--ext status=…,agents=Home`; Can #14261). */
@@ -916,8 +916,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
                   ? { "X-Bus-Viewer": person, "X-Bus-Signature": scheduleExt.sign(`${person}\n${body}`) }
                   : signedExtensions.viewer(name, person, body),
             },
-            // A page of the Hub's owners (`owner`; Can #37896): nobody else gets it, nor signs a POST to it.
-            (name, person) => !options.extensionOwners?.includes(name) || auth.hasRole(person, "owner")
+            // A page of the Hub's owners (`owner`; Can #37896): only an owner's own session opens it (Codex #37956).
+            options.extensionOwners
           );
           if (forwarded) return forwarded;
         }

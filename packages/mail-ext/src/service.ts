@@ -2,8 +2,9 @@
 // settings.ts and configured again whenever the settings are saved, with no restart; and the settings page, which the
 // Hub shows in its Workspace from Tools → Email settings (`--ext mail=URL,box=mail,launcher=Email settings…,posts,owner`).
 //
-// Only the Hub's owners reach the page (Codex #37901): the Hub lists it, serves it and forwards its POSTs only for a
-// person holding the owner role, and here every request of the page's API must carry the viewer the Hub signed
+// Only the Hub's owners reach the page (Codex #37901, #37956): the Hub lists it for them, and serves it and forwards its
+// POSTs only with an owner's own session, never the website's file key (so, until keys scoped to one page exist, not
+// in the website's frame); and here every request of the page's API must still carry the viewer the Hub signed
 // (X-Bus-Viewer, X-Bus-Signature: HMAC-SHA256 of "<person>\n<body>" with <data dir>/mail-extension.secret), which the
 // Hub signs for owners alone. The page's API is POST only, so every request is signed, reads too. No password ever
 // leaves the bridge: the page is told only whether one is saved. "Test connection" signs in and out; only "Send a test
@@ -14,7 +15,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { StateResponse } from "../../protocol/src/types";
 import { MAIL_SYSTEM_SOURCE } from "../../protocol/src/system";
-import { MailBridge } from "./bridge";
+import { bridgeTables, MailBridge } from "./bridge";
+import { forwardProofScope } from "./mail";
 import { imapMailbox, smtpMailer, smtpServer, type Mailbox, type Mailer, type ServerSettings } from "./mailbox";
 import { MailSender } from "./send";
 import {
@@ -24,6 +26,7 @@ import {
   loadSettings,
   newMailbox,
   publicView,
+  retype,
   saveSettings,
   seedSettings,
   sendingOff,
@@ -92,12 +95,14 @@ export class MailService {
       perHour: 0,
       ...(o.log ? { log: o.log } : {}),
     });
+    bridgeTables(o.db);
     this.apply();
   }
 
   /** The bridges and the sender configured from the settings now: what changed applies from the next poll or send. */
   private apply(): void {
     const s = this.settings;
+    this.intake();
     const senders = new Map(Object.entries(s.incoming.senders));
     const recipients = new Map(Object.entries(s.outgoing.recipients));
     const off = sendingOff(s, this.credentials);
@@ -113,6 +118,7 @@ export class MailService {
         // Answers to senders go out as any mail does (Codex #37901): through the sending mailbox, while sending is on.
         ...(m.kind === "forward" && mailer ? { mailer } : { mailer: undefined }),
         address: m.address,
+        provider: m.imap.host,
         kind: m.kind,
         senders,
         recipients,
@@ -130,6 +136,35 @@ export class MailService {
     }
   }
 
+  /**
+   * Each mailbox's intake as it is now, kept by address (Codex #37957). One read again after it was off (no password,
+   * another server, no rule on, removed, …) starts at its inbox's end at its next look, the mail that came meanwhile
+   * left alone, unless the mailbox says to read that too (readWhileOff). A bridge that was only stopped is not off: it
+   * reads on where it stopped.
+   */
+  private intake(): void {
+    const { db } = this.o;
+    db.transaction(() => {
+      const addresses = new Set<string>();
+      for (const m of this.settings.mailboxes) {
+        if (!m.address) continue;
+        addresses.add(m.address);
+        const off = intakeOff(m, this.credentials) ?? null;
+        const before = db.query<{ off: string | null }, [string]>("SELECT off FROM intake WHERE mailbox = ?1").get(m.address);
+        const resumed = before !== null && before.off !== null && off === null;
+        db.query("INSERT INTO intake (mailbox, off, skip) VALUES (?1, ?2, 0) ON CONFLICT (mailbox) DO UPDATE SET off = ?2, skip = CASE WHEN ?3 = 1 THEN ?4 ELSE skip END").run(
+          m.address,
+          off,
+          resumed ? 1 : 0,
+          resumed && !m.readWhileOff ? 1 : 0
+        );
+      }
+      for (const { mailbox } of db.query<{ mailbox: string }, []>("SELECT mailbox FROM intake WHERE off IS NULL").all()) {
+        if (!addresses.has(mailbox)) db.query("UPDATE intake SET off = 'removed' WHERE mailbox = ?1").run(mailbox);
+      }
+    })();
+  }
+
   get everyMs(): number {
     return this.settings.incoming.everySeconds * 1000;
   }
@@ -142,8 +177,10 @@ export class MailService {
   /** One look at each mailbox that is read; the errors of those that failed, by address. */
   async poll(): Promise<string[]> {
     const errors: string[] = [];
-    for (const m of this.settings.mailboxes) {
-      if (intakeOff(m, this.credentials) !== undefined) continue;
+    for (const id of this.settings.mailboxes.map((m) => m.id)) {
+      // As the settings are now (Codex #37956): one saved while another mailbox was read applies to this one.
+      const m = this.settings.mailboxes.find((b) => b.id === id);
+      if (!m || intakeOff(m, this.credentials) !== undefined) continue;
       try {
         await this.bridges.get(m.id)?.poll();
       } catch (error) {
@@ -218,16 +255,17 @@ export class MailService {
     const typed = body.passwords !== null && typeof body.passwords === "object" ? (body.passwords as Record<string, unknown>) : {};
     const bound = bindPasswords(valid.settings, this.credentials, typed);
     if ("errors" in bound) return bound;
-    // A rule for Google's forwards is turned on only after one real forward it takes was verified (Codex #37936); one
-    // on already stays on.
+    // A rule for Google's forwards is on only with a real forward verified for this mailbox, its provider and
+    // authserv-id, and the rule as it is (Codex #37936, #37956): a change of any of them needs a new one, also for a
+    // rule that was on (turn it off to save the change; you are told when the next forward is verified).
     const errors: Record<string, string> = {};
     valid.settings.mailboxes.forEach((m, i) =>
       m.rules.forEach((r, j) => {
         if (r.match !== "google-forward" || !r.enabled) return;
-        const before = this.settings.mailboxes.find((b) => b.id === m.id)?.rules.find((o) => o.id === r.id);
-        if (before?.enabled && before.value === r.value && before.senderDomain === r.senderDomain) return;
-        if (this.o.db.query("SELECT 1 FROM forward_proofs WHERE forwarder = ?1 AND domain = ?2").get(r.value, r.senderDomain) === null) {
-          errors[`mailboxes.${i}.rules.${j}.enabled`] = `Not yet: it is turned on after one real mail Google forwarded from ${r.value} from ${r.senderDomain} has been verified (none so far; you will be told when one is).`;
+        const scope = forwardProofScope({ address: m.address, provider: m.imap.host, authservId: trustedAuthserv(m) ?? "" }, r);
+        if (this.o.db.query("SELECT 1 FROM forward_proofs WHERE scope = ?1").get(scope) === null) {
+          errors[`mailboxes.${i}.rules.${j}.enabled`] =
+            `Not yet: it is on only after one real mail Google forwarded from ${r.value} to ${r.deliveredTo || m.address} from ${r.senderDomain} has been verified for this mailbox, its servers, authserv-id and this rule as they are now (none so far; you will be told when one is).`;
         }
       })
     );
@@ -258,12 +296,7 @@ export class MailService {
     const password = (typeof typed === "string" ? typed.replace(/\s+/g, "") : "") || (credentialFits(m, this.credentials[m.id]) ? this.credentials[m.id]!.password : "");
     if (!password) {
       const saved = this.credentials[m.id];
-      return Response.json({
-        ok: false,
-        message: saved
-          ? `Enter the password again: the saved one was given for ${saved.address} at ${saved.imapHost} and ${saved.smtpHost}, and is never sent to another account or server.`
-          : "Enter the password first.",
-      });
+      return Response.json({ ok: false, message: saved ? retype(saved) : "Enter the password first." });
     }
     const server = body.server === "smtp" ? m.smtp : m.imap;
     try {

@@ -4,11 +4,12 @@
 //
 //   MAIL_PORT=7837 BUS_URL=http://127.0.0.1:7800 bun run packages/mail-ext/src/server.ts
 //
-// Everything else is in Email settings (Can #37896; settings.ts, service.ts): the Hub's owner sets the mailboxes, their
-// servers and passwords, the mail out and the intake in the Hub's Tools → Email settings, kept in
-// <data dir>/mail/settings.json and credentials.json (mode 600) and applied at once. Until then it reads and sends
-// nothing. On its first start with no settings, it takes them from what ran it before: MAIL_USER (else the address its
-// own records in mail.sqlite carry), the password file (MAIL_PASSWORD_FILE, else <data dir>/mail/gmail-app-password;
+// Everything else is in Email settings (Can #37896; settings.ts, service.ts): the mailboxes, their servers and
+// passwords, the mail out and the intake, kept in <data dir>/mail/settings.json and credentials.json (mode 600), read
+// at start, and set by the Hub's owner in Tools → Email settings once that page opens in the website (Codex #37956:
+// until keys scoped to one page exist, it does not; the files are edited instead). Until they are set it reads and
+// sends nothing. On its first start with no settings, it takes them from what ran it before: MAIL_USER (else the
+// address its own records in mail.sqlite carry), the password file (MAIL_PASSWORD_FILE, else <data dir>/mail/gmail-app-password;
 // one others can read stops it, with exit status 78), MAIL_SENDERS_FILE (else <data dir>/mail/senders.txt),
 // MAIL_DEFAULT_AGENT, MAIL_HUB_NAME, MAIL_SEND_PER_HOUR, MAIL_MAX_ATTACHMENTS(_BYTES), MAIL_EVERY_MS, and
 // MAIL_GOOGLE_FORWARDS ("address=agent,…", rules for Google's forwards, off until turned on).

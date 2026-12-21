@@ -6,7 +6,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { MessagesResponse, PostMessageResponse } from "@agent-bus/protocol";
+import type { MessagesResponse, PostMessageResponse, StateResponse } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
 import { setRole } from "../packages/server/src/auth";
@@ -146,20 +146,23 @@ test("@mail's answer to an agent's mail replies to a message of exactly that per
   }
 });
 
-test("@mail's mail from outside goes only into a private #mail- room, made with the Hub's owners and the agent, never a person's DM or a thread", async () => {
+test("@mail's mail from outside goes only into the Hub's own private room of its whole address, made with the Hub's owners and the agent; never a room found by its name, a person's DM or a thread (Codex #37956)", async () => {
   const { bus, dataDir } = hub();
   await agent(bus, "mail", { bridge: true });
   const codex = await agent(bus, "codex");
-  const outside = { from: "mail", to: "@codex", room: "mail-info", text: "external mail from notifications@github.com" };
+  const outside = { from: "mail", to: "@codex", mailbox: "info@zekiworks.ai", text: "external mail from notifications@github.com" };
   // A Hub with no owner has nobody to read it: refused, and no room is made.
   const unread = await postJson(bus, "/api/messages", outside);
   expect(unread.status).toBe(409);
   const db = new Database(path.join(dataDir, "message-bus.sqlite"));
   setRole(db, "carol", "owner", true);
   db.close();
+  // An open room someone made with the name the mail's room would have is not taken for it.
+  const lookalike = await send(bus, { from: "can", to: "#mail-info-zekiworks-ai", text: "our open room" });
 
   const posted = await send(bus, outside);
-  expect(posted.conversation).toMatchObject({ kind: "project", room: true, name: "mail-info", visibility: "private" });
+  expect(posted.conversation.id).not.toBe(lookalike.conversation.id);
+  expect(posted.conversation).toMatchObject({ kind: "project", room: true, name: "mail-info-zekiworks-ai-2", visibility: "private" });
   expect(posted.conversation.members.toSorted()).toEqual(["carol", "codex"]);
   expect(posted.message).toMatchObject({ from: "system", systemSource: "mail", wake: ["codex"] });
   await until("@codex got it", () => codex.received.length === 1);
@@ -167,15 +170,83 @@ test("@mail's mail from outside goes only into a private #mail- room, made with 
   const quiet = await send(bus, { ...outside, quiet: true, text: "a newsletter" });
   expect(quiet.conversation.id).toBe(posted.conversation.id);
   expect(quiet.message.wake).toEqual([]);
-  // Never into a DM with a person, under a note, in a room of another name, or for two agents.
+  // info@ at another domain is another room.
+  const other = await send(bus, { ...outside, mailbox: "info@example.org" });
+  expect(other.conversation).toMatchObject({ name: "mail-info-example-org", visibility: "private" });
+  expect(other.conversation.id).not.toBe(posted.conversation.id);
+  // Never into a DM with a person, under a note, for a room by name, for something not an address, or for two agents.
   for (const wrong of [
     { ...outside, to: "@{can,codex}" },
     { ...outside, replyToSeq: posted.message.seq },
-    { ...outside, room: "hilde-hub" },
-    { ...outside, room: undefined, quiet: true },
+    { ...outside, mailbox: undefined, room: "mail-info-zekiworks-ai" },
+    { ...outside, mailbox: "mail-info-zekiworks-ai" },
+    { ...outside, mailbox: undefined, quiet: true },
   ]) {
     expect((await postJson(bus, "/api/messages", wrong)).status).toBe(400);
   }
   // Can, no owner, is not in it and does not read it.
   expect((await busFetch(bus, `/api/conversations/${posted.conversation.id}/messages`, {}, "can")).status).toBe(404);
+  expect((await getJson<MessagesResponse>(bus, `/api/conversations/${lookalike.conversation.id}/messages`, "can")).messages.map((m) => m.text)).toEqual(["our open room"]);
+});
+
+/** The notes @system left `owner` in their DM with it. */
+async function notesTo(bus: BusServerHandle, owner: string): Promise<string[]> {
+  const { conversations } = await getJson<StateResponse>(bus, "/api/state", owner);
+  const dm = conversations.find((c) => c.kind === "dm" && c.members.includes("system") && c.members.includes(owner));
+  return dm ? (await getJson<MessagesResponse>(bus, `/api/conversations/${dm.id}/messages`, owner)).messages.map((m) => m.text) : [];
+}
+
+test("@mail posts in its room only while it is private with exactly the Hub's owners and its agents; else nothing is posted and the owner alone is told, once (Codex #37956)", async () => {
+  const { bus, dataDir } = hub();
+  await agent(bus, "mail", { bridge: true });
+  await agent(bus, "codex");
+  await agent(bus, "beta");
+  const grant = (person: string) => {
+    const db = new Database(path.join(dataDir, "message-bus.sqlite"));
+    setRole(db, person, "owner", true);
+    db.close();
+  };
+  grant("carol");
+  const outside = { from: "mail", to: "@codex", mailbox: "info@zekiworks.ai", text: "external mail" };
+  const room = (await send(bus, outside)).conversation.id;
+  const refused = async (problem: string) => {
+    const res = await postJson(bus, "/api/messages", outside);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: expect.stringContaining(problem) });
+  };
+  const change = async (action: string, body: Record<string, unknown>) => expect((await postJson(bus, `/api/conversations/${room}/${action}`, body)).status).toBe(200);
+
+  // Made open: refused, again and again, and Carol is told once.
+  await change("project", { from: "carol", visibility: "open" });
+  await refused("#mail-info-zekiworks-ai is open now, not private");
+  await refused("#mail-info-zekiworks-ai is open now, not private");
+  expect(await notesTo(bus, "carol")).toEqual([
+    "mail> mail from outside to info@zekiworks.ai is not posted: #mail-info-zekiworks-ai is open now, not private. It waits until #mail-info-zekiworks-ai is private again, with exactly the Hub's owners and its agents in it.",
+  ]);
+  await change("project", { from: "carol", visibility: "discoverable" });
+  await refused("is discoverable now, not private");
+  await change("project", { from: "carol", visibility: "private" });
+  expect((await send(bus, outside)).conversation.id).toBe(room);
+
+  // Someone who is no owner added; then an owner granted who is not in it; then an agent no mail goes to.
+  await change("members", { from: "carol", ids: ["can"] });
+  await refused("@can, who is not one of the Hub's owners, is in #mail-info-zekiworks-ai");
+  grant("can");
+  expect((await send(bus, outside)).conversation.id).toBe(room);
+  await change("leave", { from: "can" });
+  await refused("the Hub's owner @can is not in #mail-info-zekiworks-ai");
+  await change("members", { from: "carol", ids: ["can", "beta"] });
+  await refused("@beta was added to #mail-info-zekiworks-ai, and no mail goes to it");
+  await change("remove", { from: "carol", id: "beta" });
+  expect((await send(bus, outside)).conversation.id).toBe(room);
+  // Each problem told Carol, the first owner, once; nobody else, and nothing reached the room meanwhile.
+  expect((await notesTo(bus, "carol")).map((t) => t.replace(/^mail> mail from outside to info@zekiworks\.ai is not posted: (.*?)\. It waits.*$/, "$1"))).toEqual([
+    "#mail-info-zekiworks-ai is open now, not private",
+    "#mail-info-zekiworks-ai is discoverable now, not private",
+    "@can, who is not one of the Hub's owners, is in #mail-info-zekiworks-ai",
+    "the Hub's owner @can is not in #mail-info-zekiworks-ai",
+    "@beta was added to #mail-info-zekiworks-ai, and no mail goes to it",
+  ]);
+  expect(await notesTo(bus, "can")).toEqual([]);
+  expect((await getJson<MessagesResponse>(bus, `/api/conversations/${room}/messages`, "carol")).messages.filter((m) => m.systemSource === "mail")).toHaveLength(4);
 });

@@ -5,10 +5,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHmac } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BoxMailBody } from "@agent-bus/protocol";
+import { forwardProofScope } from "../packages/mail-ext/src/mail";
 import type { Mailbox, MailboxSession, Mailer, OutgoingMail, ServerSettings } from "../packages/mail-ext/src/mailbox";
 import { MailService, type Connector } from "../packages/mail-ext/src/service";
 import { readLegacy, type MailSettings } from "../packages/mail-ext/src/settings";
@@ -135,6 +136,7 @@ function gmail(): MailSettings {
         authservId: "mx.google.com",
         rules: [],
         wakesPerHour: 20,
+        readWhileOff: false,
       },
     ],
     outgoing: { mailbox: "m1", from: "", senderName: "Team Hub", replyTo: "", perHour: 30, sending: true, recipients: { can: "can@example.com" } },
@@ -175,12 +177,26 @@ test("On its first start, Email settings take what ran the bridge before, so it 
       imap: { host: "imap.gmail.com", port: 993, security: "tls" },
       smtp: { host: "smtp.gmail.com", port: 465, security: "tls" },
       authservId: "mx.google.com",
-      // Google's forwards from info@ of GitHub's mail (MAIL_GOOGLE_FORWARDS) are there, off until the owner turns them on; the default agent is the rule for all mail.
+      // Google's forwards from info@ of GitHub's mail (MAIL_GOOGLE_FORWARDS) are there, for mail delivered to the
+      // mailbox's plus address of their agent (Can #37958), sealed by info@'s domain or Google, off until the owner
+      // turns them on; the default agent is the rule for all mail.
       rules: [
-        { id: "g1", match: "google-forward", value: "info@zekiworks.ai", senderDomain: "github.com", agent: "message-bus", enabled: false, wakesPerHour: null, bulk: "quiet" },
-        { id: "all", match: "all", value: "", senderDomain: "", agent: "message-bus", enabled: true, wakesPerHour: null, bulk: "quiet" },
+        {
+          id: "g1",
+          match: "google-forward",
+          value: "info@zekiworks.ai",
+          senderDomain: "github.com",
+          sealers: ["zekiworks.ai", "google.com"],
+          deliveredTo: "hildeagenthub+message-bus@gmail.com",
+          agent: "message-bus",
+          enabled: false,
+          wakesPerHour: null,
+          bulk: "quiet",
+        },
+        { id: "all", match: "all", value: "", senderDomain: "", sealers: [], deliveredTo: "", agent: "message-bus", enabled: true, wakesPerHour: null, bulk: "quiet" },
       ],
       wakesPerHour: 20,
+      readWhileOff: false,
     },
   ]);
   // Each person's mail to their first address on the old list, as it went; sending on, as it was.
@@ -234,19 +250,24 @@ test("The password is only ever written: no answer of Email settings carries it,
   expect(statSync(path.join(b.dir, "credentials.json")).mode & 0o777).toBe(0o600);
 });
 
-test("A saved password is never sent to another server or account: a change of address, IMAP host or SMTP host needs it typed again", async () => {
+test("A saved password is never sent to another server or account: a change of address, or of a server's host, port or security, needs it typed again (antigravity-benchmark #37955)", async () => {
   const b = bridge(LEGACY);
   for (const change of [
     (s: MailSettings) => (s.mailboxes[0]!.imap.host = "imap.example.org"),
     (s: MailSettings) => (s.mailboxes[0]!.smtp.host = "smtp.example.org"),
+    (s: MailSettings) => (s.mailboxes[0]!.imap.port = 1993),
+    (s: MailSettings) => (s.mailboxes[0]!.smtp.port = 587),
+    (s: MailSettings) => (s.mailboxes[0]!.smtp.security = "starttls"),
+    (s: MailSettings) => (s.mailboxes[0]!.imap.security = "starttls"),
     (s: MailSettings) => (s.mailboxes[0]!.address = "other@gmail.com"),
   ]) {
     const settings = structuredClone(b.service.settings);
+    settings.mailboxes[0]!.rules = [];
     change(settings);
     const saved = await b.call("/api/settings", { settings });
     expect(saved.status).toBe(400);
-    expect(saved.body.errors["mailboxes.0.password"]).toStartWith(
-      "Enter the password again: the saved one was given for hildeagenthub@gmail.com at imap.gmail.com and smtp.gmail.com, and is never sent to another account or server."
+    expect(saved.body.errors["mailboxes.0.password"]).toBe(
+      "Enter the password again: the saved one was given for hildeagenthub@gmail.com at imap.gmail.com:993 (TLS) and smtp.gmail.com:465 (TLS), and is never sent to another account or server."
     );
     for (const server of ["imap", "smtp"]) {
       const tested = await b.call("/api/test", { settings, mailbox: "m1", server });
@@ -291,6 +312,8 @@ test("Saved settings apply at once, with no restart: sending off refuses the nex
 
   settings.outgoing.sending = true;
   settings.mailboxes[0]!.address = "hub@example.org";
+  // The forward rule's plus address is one of the mailbox's (Can #37958): it moves with it.
+  settings.mailboxes[0]!.rules[0]!.deliveredTo = "hub+message-bus@example.org";
   expect((await b.call("/api/settings", { settings, passwords: { m1: "pw" } })).status).toBe(200);
   await b.service.poll();
   expect(b.servers.signIns.map((s) => s.user)).toEqual(["hub@example.org"]);
@@ -388,18 +411,140 @@ test("A password file others can read stops the first start, as it always did, a
   );
 });
 
-test("A rule for Google's forwards is turned on only after one real forward it takes was verified", async () => {
+test("A rule for Google's forwards is on only with a real forward verified for its mailbox, provider, authserv-id and itself as they are: a change of any needs a new one, also while it is on (Codex #37956)", async () => {
   const b = bridge(LEGACY);
   const settings = structuredClone(b.service.settings);
-  settings.mailboxes[0]!.rules[0]!.enabled = true;
+  const m = settings.mailboxes[0]!;
+  m.rules[0]!.enabled = true;
   const early = await b.call("/api/settings", { settings });
   expect(early.status).toBe(400);
-  expect(early.body.errors["mailboxes.0.rules.0.enabled"]).toStartWith("Not yet: it is turned on after one real mail Google forwarded from info@zekiworks.ai from github.com has been verified");
+  expect(early.body.errors["mailboxes.0.rules.0.enabled"]).toStartWith(
+    "Not yet: it is on only after one real mail Google forwarded from info@zekiworks.ai to hildeagenthub+message-bus@gmail.com from github.com has been verified"
+  );
   // The bridge verified one while the rule was off (mail-bridge.test.ts): now it may be turned on.
-  b.db.query("INSERT INTO forward_proofs (forwarder, domain, at) VALUES ('info@zekiworks.ai', 'github.com', 1)").run();
+  b.db.query("INSERT INTO forward_proofs (scope, at) VALUES (?1, 1)").run(forwardProofScope({ address: m.address, provider: m.imap.host, authservId: m.authservId }, m.rules[0]!));
   expect((await b.call("/api/settings", { settings })).status).toBe(200);
   expect(b.service.settings.mailboxes[0]!.rules[0]!.enabled).toBe(true);
-  // Another sender domain is another rule, which waits for its own proof.
-  settings.mailboxes[0]!.rules.unshift({ id: "g2", match: "google-forward", value: "info@zekiworks.ai", senderDomain: "slack.com", agent: "message-bus", enabled: true, wakesPerHour: null, bulk: "quiet" });
-  expect((await b.call("/api/settings", { settings })).body.errors).toEqual({ "mailboxes.0.rules.0.enabled": expect.stringContaining("from slack.com") });
+  // Each of these is another mailbox, provider, authserv-id or rule: the rule, on, waits for its own proof.
+  for (const change of [
+    (s: MailSettings) => {
+      s.mailboxes[0]!.address = "hub@gmail.com";
+      s.mailboxes[0]!.rules[0]!.deliveredTo = "hub+message-bus@gmail.com";
+    },
+    (s: MailSettings) => (s.mailboxes[0]!.imap.host = "imap.googlemail.com"),
+    (s: MailSettings) => (s.mailboxes[0]!.authservId = "mx.example.org"),
+    (s: MailSettings) => (s.mailboxes[0]!.rules[0]!.deliveredTo = "hildeagenthub+codex@gmail.com"),
+    (s: MailSettings) => (s.mailboxes[0]!.rules[0]!.sealers = ["google.com"]),
+    (s: MailSettings) => (s.mailboxes[0]!.rules[0]!.senderDomain = "slack.com"),
+  ]) {
+    const next = structuredClone(b.service.settings);
+    change(next);
+    const saved = await b.call("/api/settings", { settings: next, passwords: { m1: "pw-typed-again" } });
+    expect(saved.status).toBe(400);
+    expect(Object.keys(saved.body.errors)).toEqual(["mailboxes.0.rules.0.enabled"]);
+  }
+  expect(b.service.settings.mailboxes[0]!.address).toBe("hildeagenthub@gmail.com");
+});
+
+test("Two people's mail never goes to one address: saving refuses it, naming whose it is (Codex #37957)", async () => {
+  const b = bridge(LEGACY);
+  const settings = structuredClone(b.service.settings);
+  settings.outgoing.recipients = { can: "shared@example.com", umit: " Shared@Example.com " };
+  const saved = await b.call("/api/settings", { settings });
+  expect(saved.status).toBe(400);
+  expect(saved.body.errors).toEqual({ "outgoing.recipients.umit": "@can's mail goes to shared@example.com already: one address is one person's" });
+  expect(b.service.settings.outgoing.recipients).toEqual({ can: "can@example.com", umit: "umit@example.com" });
+});
+
+test("A rule's delivered-to address is its mailbox's own or one of its plus addresses, and a forward's sealers are domains (Can #37958, antigravity-benchmark #37955)", async () => {
+  const b = bridge(LEGACY);
+  const settings = structuredClone(b.service.settings);
+  settings.mailboxes[0]!.rules[0]!.deliveredTo = "someone+message-bus@gmail.com";
+  settings.mailboxes[0]!.rules[0]!.sealers = ["not a domain"];
+  settings.mailboxes[0]!.rules[1]!.deliveredTo = "hildeagenthub@example.org";
+  const saved = await b.call("/api/settings", { settings });
+  expect(saved.status).toBe(400);
+  expect(saved.body.errors).toEqual({
+    "mailboxes.0.rules.0.deliveredTo": '"someone+message-bus@gmail.com" is not hildeagenthub@gmail.com or one of its plus addresses, like hildeagenthub+agent@gmail.com',
+    "mailboxes.0.rules.0.sealers": "up to 5 domains, like google.com",
+    "mailboxes.0.rules.1.deliveredTo": '"hildeagenthub@example.org" is not hildeagenthub@gmail.com or one of its plus addresses, like hildeagenthub+agent@gmail.com',
+  });
+});
+
+test("A mailbox read again after it was off starts where its inbox ends, unless it says to read what came meanwhile too (Codex #37957)", async () => {
+  for (const readWhileOff of [false, true]) {
+    const b = bridge(LEGACY);
+    await b.service.poll();
+    const settings = structuredClone(b.service.settings);
+    settings.mailboxes[0]!.authservId = "";
+    expect((await b.call("/api/settings", { settings })).status).toBe(200);
+    expect(b.service.status().mailboxes.m1).toBe("no trusted authserv-id: give your provider's");
+    // Mail comes while it is off: nothing reads it.
+    b.servers.inbox = [1, 2];
+    await b.service.poll();
+    expect(b.servers.fetched).toEqual([]);
+    settings.mailboxes[0]!.authservId = "mx.google.com";
+    settings.mailboxes[0]!.readWhileOff = readWhileOff;
+    expect((await b.call("/api/settings", { settings })).status).toBe(200);
+    await b.service.poll();
+    expect(b.servers.fetched).toEqual(readWhileOff ? [1, 2] : []);
+    if (!readWhileOff) {
+      // What comes from then on is read.
+      b.servers.inbox = [1, 2, 3];
+      await b.service.poll();
+      expect(b.servers.fetched).toEqual([3]);
+    }
+  }
+});
+
+test("The first start's migration of mail.sqlite is one transaction after a backup: stopped halfway it changes nothing, and done again it finishes once (antigravity-benchmark #37955)", async () => {
+  const data = mkdtempSync(path.join(tmpdir(), "mail-settings-"));
+  cleanups.push(() => rmSync(data, { recursive: true, force: true }));
+  const dir = path.join(data, "mail");
+  mkdirSync(dir, { mode: 0o700 });
+  for (const [name, content] of Object.entries(LEGACY.files)) writeFileSync(path.join(dir, name), content, { mode: 0o600 });
+  const file = path.join(dir, "mail.sqlite");
+  const db = new Database(file, { create: true, strict: true });
+  cleanups.push(() => db.close());
+  db.exec(`CREATE TABLE boxes (uid_validity TEXT PRIMARY KEY, first_uid INTEGER NOT NULL);
+    CREATE TABLE mails (uid_validity TEXT NOT NULL, uid INTEGER NOT NULL, key TEXT, message_id TEXT, sender TEXT, person TEXT, state TEXT NOT NULL,
+      reason TEXT, targets TEXT, text TEXT, files TEXT, at INTEGER NOT NULL, PRIMARY KEY (uid_validity, uid));
+    INSERT INTO boxes VALUES ('640', 3);
+    INSERT INTO mails (uid_validity, uid, key, sender, state, at) VALUES ('640', 4, 'mail:hildeagenthub@gmail.com:18851169868', 'can@example.com', 'posted', 1);
+    -- The power goes out as the mails are put under the address, after the boxes were.
+    CREATE TRIGGER power_cut BEFORE UPDATE ON mails BEGIN SELECT RAISE(ABORT, 'power cut'); END;`);
+  const start = () =>
+    new MailService({ dir, db, busUrl: "http://127.0.0.1:9", token: "t", secretFile: "/nonexistent", connector: new FakeServers(), legacy: readLegacy(dir, LEGACY.env), log: () => {} });
+  const rows = (on: Database) => ({
+    boxes: on.query("SELECT uid_validity, first_uid FROM boxes").all(),
+    mails: on.query("SELECT uid_validity, uid FROM mails").all(),
+    columns: on.query<{ name: string }, []>("PRAGMA table_info(mails)").all().map((c) => c.name),
+  });
+  const before = rows(db);
+
+  expect(start).toThrow("power cut");
+  // Nothing of it happened: no settings, the rows and the tables as they were; the copy from before is kept.
+  expect(existsSync(path.join(dir, "settings.json"))).toBe(false);
+  expect(rows(db)).toEqual(before);
+  expect(db.query("SELECT name FROM sqlite_master WHERE name = 'intake'").get()).toBeNull();
+  const backup = `${file}.before-email-settings`;
+  expect(statSync(backup).mode & 0o777).toBe(0o600);
+  const copy = new Database(backup, { readonly: true });
+  expect(rows(copy)).toEqual(before);
+  copy.close();
+
+  // Started again, it does it all, once.
+  db.exec("DROP TRIGGER power_cut");
+  start();
+  const migrated = rows(db);
+  expect(migrated.boxes).toEqual([{ uid_validity: "hildeagenthub@gmail.com|640", first_uid: 3 }]);
+  expect(migrated.mails).toEqual([{ uid_validity: "hildeagenthub@gmail.com|640", uid: 4 }]);
+  expect(migrated.columns).toContain("room");
+  // Done again (the settings not yet written when it stopped), nothing changes, and the copy is still the first one.
+  rmSync(path.join(dir, "settings.json"));
+  start();
+  expect(rows(db)).toEqual(migrated);
+  const kept = new Database(backup, { readonly: true });
+  expect(rows(kept)).toEqual(before);
+  kept.close();
 });

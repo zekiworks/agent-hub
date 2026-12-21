@@ -5,14 +5,15 @@
 // environment and files of <data dir>/mail/), once, so a bridge from before keeps working after the upgrade.
 //
 // A mailbox's password is written, never read back to anyone, and belongs to the account and servers it was given for
-// (Codex #37901, antigravity #37902): a change of address, IMAP host or SMTP host needs it typed again, and the saved
-// one is never sent to another server or account. A forwarding mailbox reads nothing until the receiving provider's
-// authserv-id is trusted (Codex #37901): Gmail's (mx.google.com) counts only while the mailbox is read at Gmail.
+// (Codex #37901, antigravity #37902, #37955): a change of address, or of either server's host, port or security, needs
+// it typed again, and the saved one is never sent to another server or account. A forwarding mailbox reads nothing
+// until the receiving provider's authserv-id is trusted (Codex #37901): Gmail's (mx.google.com) counts only while the
+// mailbox is read at Gmail.
 import type { Database } from "bun:sqlite";
-import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { bridgeTables, readSenders, scopeLegacyRows, type MailboxKind } from "./bridge";
-import { BULK_ACTIONS, GMAIL_AUTHSERV_ID, RULE_MATCHES, type Rule } from "./mail";
+import { BULK_ACTIONS, GMAIL_AUTHSERV_ID, ofMailbox, RULE_MATCHES, trustedSealers, type Rule } from "./mail";
 import { readPassword, type ServerSettings } from "./mailbox";
 
 /** Gmail's servers: the servers a new mailbox starts with, as the form shows them (TLS, as every default is). */
@@ -32,6 +33,11 @@ export interface MailboxSettings {
   rules: Rule[];
   /** Mail from outside wakes agents at most this often an hour (Can #37914). */
   wakesPerHour: number;
+  /**
+   * When it is read again after being off (Codex #37957): also the mail that came meanwhile; else (the default) only
+   * what comes from then on.
+   */
+  readWhileOff: boolean;
 }
 
 export interface MailSettings {
@@ -59,12 +65,12 @@ export interface MailSettings {
   };
 }
 
-/** A mailbox's password and the account and servers it was given for. */
+/** A mailbox's password and the account and servers (host, port and security each) it was given for. */
 export interface Credential {
   password: string;
   address: string;
-  imapHost: string;
-  smtpHost: string;
+  imap: ServerSettings;
+  smtp: ServerSettings;
 }
 
 /** By mailbox id. */
@@ -84,7 +90,7 @@ export function blankSettings(): MailSettings {
 
 /** A new mailbox as the form adds it: Gmail's servers and verdict, no rules, no address. */
 export function newMailbox(id: string, kind: MailboxKind = "forward"): MailboxSettings {
-  return { id, kind, address: "", displayName: "", imap: { ...GMAIL_IMAP }, smtp: { ...GMAIL_SMTP }, authservId: GMAIL_AUTHSERV_ID, rules: [], wakesPerHour: 20 };
+  return { id, kind, address: "", displayName: "", imap: { ...GMAIL_IMAP }, smtp: { ...GMAIL_SMTP }, authservId: GMAIL_AUTHSERV_ID, rules: [], wakesPerHour: 20, readWhileOff: false };
 }
 
 /** The authserv-id whose verdict counts for `m`, else undefined: none given, or Gmail's for a mailbox not at Gmail. */
@@ -95,9 +101,15 @@ export function trustedAuthserv(m: MailboxSettings): string | undefined {
   return id;
 }
 
-/** Whether `c` was given for `m`'s account and servers as they are. */
+/** Whether `c` was given for `m`'s account and servers as they are: address, and each server's host, port and security. */
 export function credentialFits(m: MailboxSettings, c: Credential | undefined): boolean {
-  return c !== undefined && c.address === m.address && c.imapHost === m.imap.host && c.smtpHost === m.smtp.host;
+  const same = (a: ServerSettings | undefined, b: ServerSettings) => a !== undefined && a.host === b.host && a.port === b.port && a.security === b.security;
+  return c !== undefined && c.address === m.address && same(c.imap, m.imap) && same(c.smtp, m.smtp);
+}
+
+/** A server as the form shows it: "imap.gmail.com:993 (TLS)". */
+export function serverLabel(s: ServerSettings): string {
+  return `${s.host}:${s.port} (${s.security === "tls" ? "TLS" : "STARTTLS"})`;
 }
 
 /** Why `m` is not read now, else undefined. */
@@ -182,45 +194,65 @@ export function readLegacy(dir: string, env: Record<string, string | undefined>)
  * The first settings, from `legacy` (Can #37896, antigravity #37902): the one Gmail mailbox the bridge read, as the
  * address it ran as (MAIL_USER; else the one its own records in mail.sqlite carry: it ran without MAIL_USER on the
  * address it was built with), its password, its senders, each person's mail to their first address on that list (as
- * it went before), the default agent as a rule for all mail, and sending on, as it was. Its rows in mail.sqlite are put
- * under that address. Without a password or an address: nothing set, everything off.
+ * it went before), the default agent as a rule for all mail, and sending on, as it was. Each Google forward becomes a
+ * rule for mail delivered to the mailbox's plus address of its agent (Can #37958: hildeagenthub+message-bus@gmail.com,
+ * which one Gmail filter forwards to), off until a real forward is verified. Without a password or an address:
+ * nothing set, everything off.
+ *
+ * mail.sqlite is brought up to date and its rows put under that address in one transaction (antigravity-benchmark
+ * #37955), after a copy of it from before is kept beside it (mail.sqlite.before-email-settings, made once): stopped
+ * halfway, nothing of it happened, and the next start does it again; done twice, the second changes nothing. The
+ * settings are written after it (MailService): until they are, every start does it again, the same way.
  */
 export function seedSettings(legacy: Legacy, db: Database): { settings: MailSettings; credentials: Credentials } {
-  bridgeTables(db);
-  const settings = blankSettings();
-  const recorded = db.query<{ key: string }, []>("SELECT key FROM mails WHERE key LIKE 'mail:%@%:%' ORDER BY at DESC LIMIT 1").get()?.key.split(":")[1];
-  const address = legacy.address ?? recorded;
-  settings.incoming = {
-    senders: Object.fromEntries(legacy.senders),
-    maxAttachments: legacy.maxAttachments ?? settings.incoming.maxAttachments,
-    maxAttachmentBytes: legacy.maxAttachmentBytes ?? settings.incoming.maxAttachmentBytes,
-    everySeconds: legacy.everyMs !== undefined ? Math.round(legacy.everyMs / 1000) : settings.incoming.everySeconds,
-  };
-  const recipients: Record<string, string> = {};
-  for (const [from, person] of legacy.senders) recipients[person] ??= from;
-  settings.outgoing = { ...settings.outgoing, recipients, perHour: legacy.perHour ?? settings.outgoing.perHour, senderName: legacy.name ?? "" };
-  const credentials: Credentials = {};
-  if (address) {
-    const rules: Rule[] = legacy.googleForwards.map((f, i) => ({
-      id: `g${i + 1}`,
-      match: "google-forward",
-      value: f.address,
-      senderDomain: f.domain,
-      agent: f.agent,
-      enabled: false,
-      wakesPerHour: null,
-      bulk: "quiet",
-    }));
-    if (legacy.defaultAgent) rules.push({ id: "all", match: "all", value: "", senderDomain: "", agent: legacy.defaultAgent, enabled: true, wakesPerHour: null, bulk: "quiet" });
-    settings.mailboxes.push({ ...newMailbox("m1"), address, displayName: legacy.name ?? "", rules });
-    settings.outgoing.mailbox = "m1";
-    if (legacy.password) {
-      credentials.m1 = { password: legacy.password, address, imapHost: GMAIL_IMAP.host, smtpHost: GMAIL_SMTP.host };
-      settings.outgoing.sending = true;
-    }
-    scopeLegacyRows(db, address);
+  const old = db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('boxes', 'mails')").all().length > 0;
+  const backup = `${db.filename}.before-email-settings`;
+  if (old && db.filename && db.filename !== ":memory:" && !existsSync(backup)) {
+    db.query("VACUUM INTO ?1").run(backup);
+    chmodSync(backup, 0o600);
   }
-  return { settings, credentials };
+  return db.transaction(() => {
+    bridgeTables(db);
+    const settings = blankSettings();
+    const recorded = db.query<{ key: string }, []>("SELECT key FROM mails WHERE key LIKE 'mail:%@%:%' ORDER BY at DESC LIMIT 1").get()?.key.split(":")[1];
+    const address = legacy.address ?? recorded;
+    settings.incoming = {
+      senders: Object.fromEntries(legacy.senders),
+      maxAttachments: legacy.maxAttachments ?? settings.incoming.maxAttachments,
+      maxAttachmentBytes: legacy.maxAttachmentBytes ?? settings.incoming.maxAttachmentBytes,
+      everySeconds: legacy.everyMs !== undefined ? Math.round(legacy.everyMs / 1000) : settings.incoming.everySeconds,
+    };
+    const recipients: Record<string, string> = {};
+    for (const [from, person] of legacy.senders) recipients[person] ??= from;
+    settings.outgoing = { ...settings.outgoing, recipients, perHour: legacy.perHour ?? settings.outgoing.perHour, senderName: legacy.name ?? "" };
+    const credentials: Credentials = {};
+    if (address) {
+      const at = address.lastIndexOf("@");
+      const rules: Rule[] = legacy.googleForwards.map((f, i) => ({
+        id: `g${i + 1}`,
+        match: "google-forward",
+        value: f.address,
+        senderDomain: f.domain,
+        sealers: trustedSealers(f.address, []),
+        deliveredTo: `${address.slice(0, at)}+${f.agent}${address.slice(at)}`,
+        agent: f.agent,
+        enabled: false,
+        wakesPerHour: null,
+        bulk: "quiet",
+      }));
+      if (legacy.defaultAgent) {
+        rules.push({ id: "all", match: "all", value: "", senderDomain: "", sealers: [], deliveredTo: "", agent: legacy.defaultAgent, enabled: true, wakesPerHour: null, bulk: "quiet" });
+      }
+      settings.mailboxes.push({ ...newMailbox("m1"), address, displayName: legacy.name ?? "", rules });
+      settings.outgoing.mailbox = "m1";
+      if (legacy.password) {
+        credentials.m1 = { password: legacy.password, address, imap: { ...GMAIL_IMAP }, smtp: { ...GMAIL_SMTP } };
+        settings.outgoing.sending = true;
+      }
+      scopeLegacyRows(db, address);
+    }
+    return { settings, credentials };
+  })();
 }
 
 /** `content` written to `file` whole or not at all, mode 600 from the start. */
@@ -323,6 +355,7 @@ export function validate(input: unknown, hub?: HubPeople): { settings: MailSetti
     if (authservId && !HOST.test(authservId)) fail(`${at}.authservId`, `"${authservId}" is not an authserv-id (a host name, like ${GMAIL_AUTHSERV_ID})`);
     const displayName = text(m.displayName);
     if (/[\r\n]/.test(displayName) || displayName.length > 100) fail(`${at}.displayName`, "one line of at most 100 characters");
+    const address = email(`${at}.address`, m.address, true);
     const rawRules = Array.isArray(m.rules) ? m.rules : [];
     if (rawRules.length > 50) fail(`${at}.rules`, "at most 50 rules");
     let catchAll = false;
@@ -364,10 +397,22 @@ export function validate(input: unknown, hub?: HubPeople): { settings: MailSetti
           }
           break;
       }
+      // The ARC sealers a forward's rule trusts (antigravity-benchmark #37955): given, else its domain's and Google's.
+      const rawSealers = typeof r.sealers === "string" ? r.sealers.split(/[\s,]+/) : Array.isArray(r.sealers) ? r.sealers : [];
+      const given = rawSealers.map((s) => text(s).toLowerCase()).filter((s) => s !== "");
+      if (given.some((s) => !HOST.test(s)) || given.length > 5) fail(`${rat}.sealers`, "up to 5 domains, like google.com");
+      const sealers = match === "google-forward" ? trustedSealers(value, given) : [];
+      // The address of this mailbox the rule is for (Can #37958): the mailbox or one of its plus addresses, or any.
+      const deliveredTo = text(r.deliveredTo).toLowerCase();
+      if (deliveredTo && address && !ofMailbox(deliveredTo, address)) {
+        const sign = address.lastIndexOf("@");
+        fail(`${rat}.deliveredTo`, `"${deliveredTo}" is not ${address} or one of its plus addresses, like ${address.slice(0, sign)}+agent${address.slice(sign)}`);
+      }
       const enabled = r.enabled !== false;
-      // A rule after an enabled one for all mail never matches (Google's forwards are looked at first, whatever their place).
+      // A rule after an enabled one for all mail never matches (Google's forwards are looked at first, whatever their
+      // place); one for mail delivered to an address takes only that, so it is no rule for all mail.
       if (catchAll && match !== "google-forward") fail(`${rat}.match`, "it comes after a rule for all mail, so it never matches: move it up");
-      if (match === "all" && enabled) catchAll = true;
+      if (match === "all" && enabled && !deliveredTo) catchAll = true;
       const bulk = BULK_ACTIONS.find((x) => x === r.bulk);
       if (r.bulk !== undefined && !bulk) fail(`${rat}.bulk`, `one of ${BULK_ACTIONS.join(", ")}`);
       const capped = r.wakesPerHour !== null && r.wakesPerHour !== undefined && r.wakesPerHour !== "";
@@ -376,6 +421,8 @@ export function validate(input: unknown, hub?: HubPeople): { settings: MailSetti
         match: match ?? "all",
         value,
         senderDomain,
+        sealers,
+        deliveredTo,
         agent: agent(`${rat}.agent`, r.agent),
         enabled,
         wakesPerHour: capped ? int(`${rat}.wakesPerHour`, r.wakesPerHour, 0, 1000, "wakes") : null,
@@ -385,13 +432,14 @@ export function validate(input: unknown, hub?: HubPeople): { settings: MailSetti
     return {
       id,
       kind,
-      address: email(`${at}.address`, m.address, true),
+      address,
       displayName,
       imap: server(`${at}.imap`, m.imap),
       smtp: server(`${at}.smtp`, m.smtp),
       authservId,
       rules,
       wakesPerHour: int(`${at}.wakesPerHour`, m.wakesPerHour ?? 20, 0, 1000, "wakes"),
+      readWhileOff: m.readWhileOff === true,
     };
   });
   mailboxes.forEach((m, i) => {
@@ -410,6 +458,10 @@ export function validate(input: unknown, hub?: HubPeople): { settings: MailSetti
     if (!address) continue;
     const id = person(`outgoing.recipients.${who}`, who);
     recipients[id] = email(`outgoing.recipients.${who}`, address);
+    // One address is one person's (Codex #37957): a mail to two people at one address would go there twice, and the
+    // bridge keeps who each mail went to by its address.
+    const first = Object.keys(recipients).find((other) => other !== id && recipients[other] === recipients[id]);
+    if (first !== undefined) fail(`outgoing.recipients.${who}`, `@${first}'s mail goes to ${recipients[id]} already: one address is one person's`);
   }
   const sending = out.sending === true;
   if (sending && !sendingMailbox) fail("outgoing.mailbox", "sending needs a mailbox to send from");
@@ -440,11 +492,16 @@ export function validate(input: unknown, hub?: HubPeople): { settings: MailSetti
   return Object.keys(errors).length > 0 ? { errors } : { settings };
 }
 
+/** Why a saved password must be typed again for another account or server (Codex #37901, antigravity #37955). */
+export function retype(old: Credential): string {
+  return `Enter the password again: the saved one was given for ${old.address} at ${old.imap ? serverLabel(old.imap) : "another IMAP server"} and ${old.smtp ? serverLabel(old.smtp) : "another SMTP server"}, and is never sent to another account or server.`;
+}
+
 /**
- * The passwords `next` signs in with (Codex #37901, antigravity #37902): one typed now (spaces dropped: Gmail shows app
- * passwords in groups of four) for that mailbox as it is; else the saved one while it was given for the same address,
- * IMAP host and SMTP host; else, with one saved for another, why it must be typed again. Sending needs the sending
- * mailbox's password.
+ * The passwords `next` signs in with (Codex #37901, antigravity #37902, #37955): one typed now (spaces dropped: Gmail
+ * shows app passwords in groups of four) for that mailbox as it is; else the saved one while it was given for the same
+ * address and the same servers (host, port and security); else, with one saved for another, why it must be typed
+ * again. Sending needs the sending mailbox's password.
  */
 export function bindPasswords(
   next: MailSettings,
@@ -456,12 +513,9 @@ export function bindPasswords(
   next.mailboxes.forEach((m, i) => {
     const password = typeof typed[m.id] === "string" ? (typed[m.id] as string).replace(/\s+/g, "") : "";
     const old = saved[m.id];
-    if (password) credentials[m.id] = { password, address: m.address, imapHost: m.imap.host, smtpHost: m.smtp.host };
+    if (password) credentials[m.id] = { password, address: m.address, imap: { ...m.imap }, smtp: { ...m.smtp } };
     else if (old && credentialFits(m, old)) credentials[m.id] = old;
-    else if (old) {
-      errors[`mailboxes.${i}.password`] =
-        `Enter the password again: the saved one was given for ${old.address} at ${old.imapHost} and ${old.smtpHost}, and is never sent to another account or server.`;
-    }
+    else if (old) errors[`mailboxes.${i}.password`] = retype(old);
   });
   const sender = next.mailboxes.findIndex((m) => m.id === next.outgoing.mailbox);
   if (next.outgoing.sending && sender >= 0 && !credentials[next.outgoing.mailbox] && !errors[`mailboxes.${sender}.password`]) {

@@ -149,10 +149,11 @@ serve:
                 NAME=URL,agents=LABEL: a tab LABEL on every agent's page, URL?agent=ID (e.g. status=http://127.0.0.1:7833,agents=Home);
                 ,posts: the page may POST to its own /api/… as the person viewing it (signed, <data dir>/NAME-extension.secret);
                 ,notices=CONVERSATION: the service may post NAME> notices from @system into that conversation (its id);
-                ,owner: only the Hub's owners (agent-hub role NAME --grant owner) see and open the page;
+                ,owner: only the Hub's owners (agent-hub role NAME --grant owner) see the page, and it opens only with an
+                  owner's own session, never a file key (so not yet in the website's frame: it says why);
                 NAME=URL,box=mail: the mail bridge (packages/mail-ext, http://127.0.0.1:7837) sends agents' op=email mail
                   to the Hub's people (signed, <data dir>/NAME-extension.secret; docs/operations.md#mail-bridge); with
-                  ,launcher=Email settings…,posts,owner its Email settings open from Tools, for the Hub's owners
+                  ,launcher=Email settings…,posts,owner its Email settings are in Tools, for the Hub's owners
   --email-per-hour  With a box=mail: how many mails each agent may send in an hour (default 10)
   --email-recipients  With a box=mail: to how many people one mail may go (default 3)
   --tts-url     Text-to-speech server (llama-server with LFM3-Audio, e.g. http://127.0.0.1:9941): ▶ reads messages aloud
@@ -172,7 +173,7 @@ serve:
 role: lists a person's or an agent's roles, or gives (--grant) or takes away (--revoke) one; needs the Hub's database,
   so only the Hub's host can. A running Hub applies it within seconds. universal_reader reads any data source whatever
   its owner: every agent's Live and every conversation, read only. owner (people only) is a person who runs the Hub:
-  they alone see and open pages served with --ext …,owner (the mail bridge's Email settings), and rooms of mail from
+  they alone see pages served with --ext …,owner (the mail bridge's Email settings), and rooms of mail from
   outside are made with them in. For an agent, --for HUMAN makes it act for that
   person: it reads what they read, their role included (--for none ends it). An agent with a role or a person gets a key,
   shown once (--new-key replaces it): it sends the key as X-Agent-Key beside its machine's agent token, so the machine's

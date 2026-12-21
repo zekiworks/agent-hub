@@ -1846,11 +1846,12 @@ export interface PostMessageRequest {
    */
   idempotencyKey?: string;
   /**
-   * The mail bridge only (Can #37909, #37914): mail from outside goes, `to: "@AGENT"`, into the private room #ROOM (a
-   * name "mail-…"), made if new with the Hub's owners and the agent in it, and the agent added if not in it yet.
-   * `quiet`: it wakes nobody.
+   * The mail bridge only (Can #37909, #37914): mail from outside goes, `to: "@AGENT"`, into the private room of the
+   * mailbox MAILBOX (the whole address it came to or was forwarded from; Codex #37956), which the Hub makes once with
+   * its owners and the agent in it and keeps by its id; refused (409, the owner told) while that room is not private
+   * with exactly the owners and its agents in it. `quiet`: it wakes nobody.
    */
-  room?: string;
+  mailbox?: string;
   quiet?: boolean;
 }
 

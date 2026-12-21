@@ -2,23 +2,28 @@
 
 ## Unreleased
 
-- Email settings: the Hub's owner sets up the mail bridge in Tools → Email settings… instead of in environment
-  variables and files: its mailboxes (any provider's IMAP and SMTP, always encrypted), the password (never shown again,
-  and asked for again when the address or a server changes), sending on or off, the sender name, how many mails an
-  hour, where each person's mail goes, who may send, attachment limits, and each mailbox's rules for which agent gets
-  a mail. "Test connection" checks a server without sending anything; "Send a test mail to me" sends one to you.
-  Changes apply at once. A bridge that ran before keeps its mailbox, password and senders.
-- Only the people who run the Hub see Email settings: give the new `owner` role with
-  `agent-hub role NAME --grant owner`. An extension page can be kept to them with `--ext …,owner`.
+- Email settings: the mail bridge's settings, with nothing written into its code: its mailboxes (any provider's IMAP
+  and SMTP, always encrypted), the password (never shown again, and asked for again when the address or a server's
+  host, port or security changes), sending on or off, the sender name, how many mails an hour, where each person's
+  mail goes (one address per person), who may send, attachment limits, and each mailbox's rules for which agent gets
+  a mail. A bridge that ran before keeps its mailbox, password and senders, and keeps a copy of its records from
+  before. A mailbox turned off and on again skips the mail that came meanwhile, unless you tick that it reads it too.
+- Tools → Email settings… is there for the people who run the Hub (the new `owner` role,
+  `agent-hub role NAME --grant owner`), but does not open in the website yet: until it can open there safely, the
+  settings are the bridge's files (docs/operations.md, Mail bridge). An extension page can be kept to owners with
+  `--ext …,owner`.
 - The bridge reads a mailbox only once its provider's sign on sender checks is set (Gmail's counts only for Gmail),
   answers a sender only at the one address their mail goes to and only while sending is on, and starts with nothing
   set when there is nothing to take over.
-- A public mailbox takes mail from anyone and hands it by its rules to an agent in a private room of that mailbox,
-  marked as mail from outside, never answered and never woken for more than so many mails an hour; newsletters and
-  automatic mail arrive quietly or are dropped.
-- Mail a Google Workspace address forwards to the Hub's mailbox (GitHub's notifications, say) can go to an agent in
-  that address's room once Google's own forwarding seal is checked; until one real forward has been checked, such a
-  rule stays off, and a mail that only pretends to be such a forward is shown to the owner alone.
+- A public mailbox takes mail from anyone and hands it by its rules to an agent in the private room of that mailbox's
+  address, marked as mail from outside, never answered and never woken for more than so many mails an hour;
+  newsletters and automatic mail arrive quietly or are dropped. The room must stay private with just the Hub's owners
+  and its agents in it: otherwise nothing is posted, and the owner is told.
+- Mail a Google Workspace address forwards to the Hub's mailbox (GitHub's notifications, say), or to one of its plus
+  addresses (`hub+message-bus@gmail.com`, one Gmail filter per agent), can go to an agent in that address's room once
+  the forward is proven; a rule stays off until one real forward to that mailbox has been checked, and again after
+  the mailbox or its servers change. A mail that only pretends to be such a forward, or that came to a plus address
+  no rule names, is shown to the owner alone.
 
 ## 1.2.2 (2026-12-21)
 

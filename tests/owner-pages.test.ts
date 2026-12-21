@@ -42,7 +42,7 @@ afterAll(() => {
 });
 const keyOf = async (human: string): Promise<string> => ((await (await busFetch(bus, "/api/auth/state", {}, human)).json()) as { fileKey: string }).fileKey;
 
-test("An owner-only page is listed, served and posted to for the Hub's owners alone: others are refused by the Hub, never reaching the page", async () => {
+test("An owner-only page is listed for the Hub's owners alone, and opens and takes changes only with an owner's own session: never with a file key or an agent's token (Codex #37956, antigravity-benchmark #37955)", async () => {
   const forCan = await getJson<StateResponse>(bus, "/api/state", "can");
   expect(forCan.extensions).toEqual(["mail", "demos"]);
   expect(forCan.launchers).toEqual({ mail: "Email settings…", demos: "Demos" });
@@ -52,16 +52,32 @@ test("An owner-only page is listed, served and posted to for the Hub's owners al
   // An agent's token reads no owner's page either.
   expect((await getJson<StateResponse>(bus, "/api/state")).extensions).toEqual(["demos"]);
 
+  const body = JSON.stringify({ settings: {} });
   const carol = encodeURIComponent(await keyOf("carol"));
-  expect((await fetch(`${bus.url}/ext/mail/${carol}/`)).status).toBe(403);
-  const posted = await fetch(`${bus.url}/ext/mail/${carol}/api/settings`, { method: "POST", body: "{}" });
-  expect(posted.status).toBe(403);
+  // The owner's own file key is the website's general one, in every file link: it opens nothing of theirs here, and
+  // the page says why (until keys scoped to one page exist, Codex #37465.20).
+  const can = encodeURIComponent(await keyOf("can"));
+  const notice = await fetch(`${bus.url}/ext/mail/${can}/`);
+  expect(notice.status).toBe(403);
+  expect(await notice.text()).toContain("does not open here yet: it will once keys scoped to one page exist");
+  for (const refused of [
+    fetch(`${bus.url}/ext/mail/${can}/api/settings`, { method: "POST", body }),
+    fetch(`${bus.url}/ext/mail/${carol}/`),
+    fetch(`${bus.url}/ext/mail/${carol}/api/settings`, { method: "POST", body }),
+    // An agent's token, with or without an owner's key, and a person's session who is no owner.
+    busFetch(bus, `/ext/mail/${can}/api/settings`, { method: "POST", body }),
+    busFetch(bus, `/ext/mail/${can}/`, {}, "carol"),
+    busFetch(bus, `/ext/mail/${can}/api/settings`, { method: "POST", body }, "carol"),
+  ]) {
+    expect((await refused).status).toBe(403);
+  }
   expect(heard).toEqual([]);
 
-  const can = encodeURIComponent(await keyOf("can"));
-  expect(await (await fetch(`${bus.url}/ext/mail/${can}/`)).text()).toBe("<p>Email settings</p>");
-  const body = JSON.stringify({ settings: {} });
-  expect((await fetch(`${bus.url}/ext/mail/${can}/api/settings`, { method: "POST", body })).status).toBe(200);
+  // Can's own session opens it and signs Can's changes; the bridge checks that signature as before.
+  expect(await (await busFetch(bus, `/ext/mail/${can}/`, {}, "can")).text()).toBe("<p>Email settings</p>");
+  expect((await busFetch(bus, `/ext/mail/-/api/settings`, { method: "POST", body }, "can")).status).toBe(200);
   const secret = readFileSync(path.join(dir, "mail-extension.secret"), "utf8").trim();
   expect(heard.at(-1)).toEqual({ method: "POST", path: "/api/settings", viewer: "can", signature: createHmac("sha256", secret).update(`can\n${body}`).digest("base64url"), body });
+  // A page that is no owner's opens with the file key, as always.
+  expect(await (await fetch(`${bus.url}/ext/demos/${carol}/`)).text()).toBe("<p>Email settings</p>");
 });

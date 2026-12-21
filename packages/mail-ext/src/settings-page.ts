@@ -144,6 +144,7 @@ function mailboxCard(m: MailboxSettings, i: number): HTMLElement {
       "The name your provider signs its Authentication-Results header with (Gmail: mx.google.com). The bridge believes a sender is who the mail says only on that verdict; anyone can write such a header into a mail, so only the provider's own, topmost one counts. A forwarding mailbox reads nothing until this is set, and Gmail's counts only while the mailbox is read at imap.gmail.com."
     ),
     field("Wakes an hour for mail from outside", `${at}.wakesPerHour`, number(m.wakesPerHour, { min: "0" }), (v) => (m.wakesPerHour = Number(v)), "Past this, mail from outside still arrives, quietly."),
+    check("When read again after being off, also read the mail that arrived while off", `${at}.readWhileOff`, m.readWhileOff, (on) => (m.readWhileOff = on)),
     el("div", { cls: "buttons" }, button("Test IMAP connection", () => void test("imap")), button("Test SMTP connection", () => void test("smtp")), button("Remove mailbox", () => {
       settings.mailboxes.splice(i, 1);
       render();
@@ -175,6 +176,10 @@ function ruleRow(m: MailboxSettings, mi: number, r: Rule, j: number): HTMLElemen
     r.match === "google-forward"
       ? field("Sender domain (one per rule)", `${at}.senderDomain`, text(r.senderDomain, { placeholder: "github.com" }), (v) => (r.senderDomain = v))
       : el("span", { cls: "spacer" }),
+    r.match === "google-forward"
+      ? field("Trusted sealers", `${at}.sealers`, text(r.sealers.join(", "), { placeholder: "its domain, google.com" }), (v) => (r.sealers = v.split(/[\s,]+/).filter((s) => s !== "")))
+      : el("span", { cls: "spacer" }),
+    field("Delivered to", `${at}.deliveredTo`, text(r.deliveredTo, { placeholder: "any address of this mailbox" }), (v) => (r.deliveredTo = v)),
     field("→ @agent", `${at}.agent`, agent, (v) => (r.agent = v)),
     field("Wakes an hour", `${at}.wakesPerHour`, number(r.wakesPerHour, { min: "0", placeholder: "no cap" }), (v) => (r.wakesPerHour = v === "" ? null : Number(v))),
     field("Bulk", `${at}.bulk`, select(r.bulk, BULK), (v) => (r.bulk = v as Rule["bulk"])),
@@ -266,7 +271,7 @@ function render(): void {
         }),
         ...m.rules.map((r, j) => ruleRow(m, mi, r, j)),
         button("Add rule", () => {
-          m.rules.push({ id: newId(), match: "all", value: "", senderDomain: "", agent: "", enabled: true, wakesPerHour: null, bulk: "quiet" });
+          m.rules.push({ id: newId(), match: "all", value: "", senderDomain: "", sealers: [], deliveredTo: "", agent: "", enabled: true, wakesPerHour: null, bulk: "quiet" });
           render();
         })
       )

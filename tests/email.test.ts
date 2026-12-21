@@ -276,6 +276,7 @@ async function world(
     busUrl: bus.url,
     token: TEST_TOKEN,
     address: "hildeagenthub@gmail.com",
+    provider: "imap.gmail.com",
     senders,
     recipients,
     sending: true,

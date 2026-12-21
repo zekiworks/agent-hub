@@ -237,14 +237,30 @@ export interface Rule {
    * another domain needs a rule of its own. "" for other rules.
    */
   senderDomain: string;
+  /**
+   * A google-forward rule's trusted ARC sealers (antigravity-benchmark #37955), lowercased; empty: the forwarding
+   * address's domain and google.com (trustedSealers). Empty for other rules.
+   */
+  sealers: string[];
+  /**
+   * The mailbox's address, or one of its plus addresses, the rule takes mail delivered to (Can #37958, Codex #37959:
+   * hildeagenthub+message-bus@gmail.com, one Gmail filter per agent); "" for mail delivered to any. Read from the
+   * provider's delivery record (deliveredTo), for a google-forward rule from Google's forward itself; never from To or
+   * Cc. It only chooses the rule: it never vouches for anything.
+   */
+  deliveredTo: string;
   agent: string;
   enabled: boolean;
   wakesPerHour: number | null;
   bulk: BulkAction;
 }
 
-/** Whether `rule` matches a mail from `sender` (lowercased) with `subject`; a google-forward rule never does here. */
-export function ruleMatches(rule: Rule, sender: string, subject: string): boolean {
+/**
+ * Whether `rule` matches a mail from `sender` (lowercased) with `subject`, delivered to `delivered` (deliveredTo); a
+ * google-forward rule never does here.
+ */
+export function ruleMatches(rule: Rule, sender: string, subject: string, delivered?: string): boolean {
+  if (rule.deliveredTo && rule.deliveredTo !== delivered) return false;
   const value = rule.value.trim().toLowerCase();
   switch (rule.match) {
     case "all":
@@ -271,8 +287,31 @@ export function ruleMatches(rule: Rule, sender: string, subject: string): boolea
 }
 
 /** The first enabled one of `rules` that matches, else undefined. */
-export function firstRule(rules: readonly Rule[], sender: string, subject: string): Rule | undefined {
-  return rules.find((rule) => rule.enabled && ruleMatches(rule, sender, subject));
+export function firstRule(rules: readonly Rule[], sender: string, subject: string, delivered?: string): Rule | undefined {
+  return rules.find((rule) => rule.enabled && ruleMatches(rule, sender, subject, delivered));
+}
+
+/** Whether `address` is `mailbox` itself or one of its plus addresses, "local+tag@domain" (Can #37958). */
+export function ofMailbox(address: string, mailbox: string): boolean {
+  const split = (a: string): [string, string] => [a.slice(0, a.lastIndexOf("@")).toLowerCase(), a.slice(a.lastIndexOf("@") + 1).toLowerCase()];
+  const [local, domain] = split(address);
+  const [own, ownDomain] = split(mailbox);
+  return address.includes("@") && domain === ownDomain && (local === own || (local.startsWith(`${own}+`) && local.length > own.length + 1));
+}
+
+/**
+ * The address of `mailbox` a mail was delivered to, lowercased (Can #37958, Codex #37959): the topmost Delivered-To
+ * (the receiving provider writes its own on top), else Google's topmost X-Forwarded-To, when that is the mailbox or one
+ * of its plus addresses; else undefined. To and Cc never count. It only chooses a rule, never trust: anyone may write
+ * to a plus address.
+ */
+export function deliveredTo(headers: readonly HeaderLine[], mailbox: string): string | undefined {
+  for (const key of ["delivered-to", "x-forwarded-to"]) {
+    const top = headers.find((h) => h.key === key);
+    const address = top ? headerValue(top).toLowerCase().replace(/^<|>$/g, "") : undefined;
+    if (address && ofMailbox(address, mailbox)) return address;
+  }
+  return undefined;
 }
 
 /** `tag=value` pairs of an ARC-Seal (RFC 8617), tags lowercased. */
@@ -297,26 +336,30 @@ export const GOOGLE_FORWARDING_CONFIRMATION = "forwarding-noreply@google.com";
  * - the From address is at `senderDomain`, exactly;
  * - the receiving provider's own verdict (the topmost Authentication-Results, by `authservId`) says arc=pass: the
  *   chain of seals the mail came with holds;
- * - the newest ARC-Seal (the highest i=) is google.com's, with cv=pass (cv=none only as the first, i=1): Google sealed
- *   the mail as it forwarded it;
+ * - the newest ARC-Seal (the highest i=) is by one of the rule's trusted sealers (antigravity-benchmark #37955: Google
+ *   Workspace may seal as the forwarding domain, zekiworks.ai, or as google.com), with cv=pass (cv=none only as the
+ *   first, i=1): the forwarder sealed the mail as it forwarded it;
  * - Google's forwarding headers, the topmost X-Forwarded-For (it names the forwarding address first) and
  *   X-Forwarded-To, name `forwarder` and `mailbox`. Never these alone: anyone can write them (lower ones came with the
  *   mail and are ignored, as Authentication-Results below the top);
- * - that same trusted verdict binds the forwarding address itself (Codex #37936): spf=pass for Google's envelope sender
- *   of the forward, `forwarder` with its "+caf_=…" tag (info+caf_=hildeagenthub=gmail.com@zekiworks.ai), or `forwarder`;
+ * - that same trusted verdict binds the forwarding address and this mailbox (Codex #37936, #37956): spf=pass for
+ *   Google's envelope sender of a forward from `forwarder` to `mailbox`, exactly, as Google writes it: `forwarder` with
+ *   the tag "+caf_=" and `mailbox`, its "@" an "=" (info+caf_=hildeagenthub=gmail.com@zekiworks.ai);
  * - and dkim=pass signed by `senderDomain` (header.d, else header.i's domain).
  *
- * Else why not. The shapes are Gmail's documented forwarding headers (no raw sample was kept to compare with).
+ * Else why not. The shapes are Gmail's documented forwarding headers; a rule acts on them only after one real forward
+ * passed (forward proofs, bridge.ts).
  */
 export function googleForward(
   headers: readonly HeaderLine[],
   fromDomain: string,
-  rule: { forwarder: string; senderDomain: string },
+  rule: { forwarder: string; senderDomain: string; sealers: readonly string[] },
   mailbox: string,
   authservId: string
 ): { ok: true; by: string } | { ok: false; reason: string } {
   const forwarder = rule.forwarder.toLowerCase();
   const domain = rule.senderDomain.toLowerCase();
+  const sealers = trustedSealers(rule.forwarder, rule.sealers);
   if (fromDomain.toLowerCase() !== domain) return { ok: false, reason: `the rule for Google's forwards from ${forwarder} takes mail from ${domain}, not ${fromDomain}` };
   const top = headers.find((h) => h.key === "authentication-results");
   const verdict = top ? parseAuthenticationResults(headerValue(top)) : undefined;
@@ -324,25 +367,55 @@ export function googleForward(
   if (!verdict.results.some((r) => r.method === "arc" && r.result === "pass")) return { ok: false, reason: `${authservId} does not say arc=pass` };
   const seals = headers.filter((h) => h.key === "arc-seal").map((h) => tags(headerValue(h)));
   const newest = seals.reduce<Record<string, string> | undefined>((best, s) => (Number(s.i) > Number(best?.i ?? 0) ? s : best), undefined);
-  if (!newest || newest.d?.toLowerCase() !== "google.com") return { ok: false, reason: "the newest ARC-Seal is not google.com's" };
-  if (!(newest.cv === "pass" || (newest.cv === "none" && newest.i === "1"))) return { ok: false, reason: `google.com's ARC-Seal says cv=${newest.cv ?? "nothing"}` };
+  const sealer = newest?.d?.toLowerCase();
+  if (!newest || !sealer || !sealers.includes(sealer)) return { ok: false, reason: `the newest ARC-Seal is ${sealer ? `${sealer}'s` : "nobody's"}, not one of ${sealers.join(", ")}` };
+  if (!(newest.cv === "pass" || (newest.cv === "none" && newest.i === "1"))) return { ok: false, reason: `${sealer}'s ARC-Seal says cv=${newest.cv ?? "nothing"}` };
   const forwardedFor = headers.find((h) => h.key === "x-forwarded-for");
   const forwardedTo = headers.find((h) => h.key === "x-forwarded-to");
   const by = forwardedFor ? headerValue(forwardedFor).toLowerCase().split(/[\s,]+/)[0] : undefined;
   if (by !== forwarder) return { ok: false, reason: `Google's X-Forwarded-For names ${by ?? "nobody"}, not ${forwarder}` };
   if (!forwardedTo || headerValue(forwardedTo).toLowerCase() !== mailbox.toLowerCase()) return { ok: false, reason: `Google's X-Forwarded-To does not name ${mailbox}` };
   const at = forwarder.lastIndexOf("@");
+  const expected = `${forwarder.slice(0, at)}+caf_=${mailbox.toLowerCase().replace("@", "=")}${forwarder.slice(at)}`;
   const envelope = verdict.results.find((r) => r.method === "spf" && r.result === "pass")?.props["smtp.mailfrom"]?.toLowerCase() ?? "";
-  const envelopeAt = envelope.lastIndexOf("@");
-  const bound = envelope.slice(envelopeAt) === forwarder.slice(at) && envelope.slice(0, envelopeAt).split("+")[0] === forwarder.slice(0, at);
-  if (!bound) return { ok: false, reason: `${authservId} found no spf=pass for ${forwarder}'s own forward` };
+  if (envelope !== expected) return { ok: false, reason: `${authservId} found no spf=pass for ${expected}, Google's envelope of ${forwarder}'s forward to ${mailbox}` };
   const signed = verdict.results.some((r) => {
     if (r.method !== "dkim" || r.result !== "pass") return false;
     const signer = (r.props["header.d"] ?? r.props["header.i"]?.slice(r.props["header.i"].lastIndexOf("@") + 1))?.toLowerCase().replace(/\.$/, "");
     return signer === domain;
   });
   if (!signed) return { ok: false, reason: `${authservId} found no dkim=pass by ${domain}` };
-  return { ok: true, by: `forwarded by Google from ${forwarder}, arc=pass, dkim=pass by ${domain}` };
+  return { ok: true, by: `forwarded by Google from ${forwarder}, sealed by ${sealer}, arc=pass, dkim=pass by ${domain}` };
+}
+
+/**
+ * The ARC sealers a google-forward rule trusts (antigravity-benchmark #37955): its own, else the forwarding address's
+ * domain (a Google Workspace domain seals as itself) and google.com.
+ */
+export function trustedSealers(forwarder: string, sealers: readonly string[]): string[] {
+  if (sealers.length > 0) return sealers.map((s) => s.toLowerCase());
+  return [...new Set([forwarder.slice(forwarder.lastIndexOf("@") + 1).toLowerCase(), "google.com"])];
+}
+
+/**
+ * What a forward proof is for (Codex #37956): the receiving mailbox (and the plus address of it the rule is for), the
+ * provider it is read at (its IMAP host), the authserv-id trusted there, and the rule's forwarding address, sender
+ * domain and sealers. A rule acts on Google's forwards only while a real one was verified for all of these as they
+ * are: a change of any needs a new one.
+ */
+export function forwardProofScope(
+  mailbox: { address: string; provider: string; authservId: string },
+  rule: Pick<Rule, "value" | "senderDomain" | "sealers" | "deliveredTo">
+): string {
+  return JSON.stringify([
+    mailbox.address.toLowerCase(),
+    rule.deliveredTo.toLowerCase(),
+    mailbox.provider.toLowerCase(),
+    mailbox.authservId.toLowerCase(),
+    rule.value.toLowerCase(),
+    rule.senderDomain.toLowerCase(),
+    trustedSealers(rule.value, rule.sealers).toSorted(),
+  ]);
 }
 
 /** Whether a mail says it is a forward from `forwarder` (its forwarding headers, To or Delivered-To name it): true or not. */

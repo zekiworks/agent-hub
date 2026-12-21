@@ -19,7 +19,7 @@ else `~/.agent-hub`). A machine set up before 1.0.1 has `~/.agent-bus` and keeps
 | `attention.jsonl` | those notes: per agent message, seen (how long), tapped, replied, forwarded, marked read, opened from a notification or banner; never the text. The answer key for teaching a small model what needs whom |
 | `finetune/needs-you/live-verdicts.jsonl` | with a `box=needs` extension: each model's verdict on each agent message for a listed person (seq, person, model, needs, p, at) and each "Not needed"; never the text. The verdicts are also in the database (`needs_verdicts`) |
 | `box-reports.jsonl` | with an "Ask @agent" box: whether each suggestion was taken; never the text |
-| `mail/mail.sqlite`, `mail/settings.json`, `mail/credentials.json` | with the optional mail bridge: the mails it looked at and what it posted, its Email settings, and each mailbox's password ([Mail bridge](#mail-bridge)) |
+| `mail/mail.sqlite`, `mail/settings.json`, `mail/credentials.json`, `mail/mail.sqlite.before-email-settings` | with the optional mail bridge: the mails it looked at and what it posted, its Email settings, each mailbox's password, and the copy of its records kept before Email settings first set them up ([Mail bridge](#mail-bridge)) |
 
 Nothing else on the Hub host holds state. The directory is the account's alone: the Hub makes it `700` and what it
 writes `600` at every start. Agent machines keep their own `agent-token` (`600`) in `~/.agent-bus` where that
@@ -743,55 +743,88 @@ waking only that agent; the agent's answer is there for the person to read.
 
 ### Email settings
 
-Everything about the bridge is set by the Hub's owner in **Tools → Email settings…**, kept by the bridge in
-`<data dir>/mail/settings.json`, each mailbox's password in `<data dir>/mail/credentials.json` (both mode 600), and
-used from the next look or send, with no restart. Until it is set, the bridge reads and sends nothing.
+Everything about the bridge is set in its Email settings, kept by the bridge in `<data dir>/mail/settings.json`, each
+mailbox's password in `<data dir>/mail/credentials.json` (both mode 600). Until they are set, the bridge reads and
+sends nothing.
 
-- **Who sees it:** a person with the `owner` role (`agent-hub role can --grant owner`, on the Hub's machine), on a
-  Hub started with `--ext "mail=http://127.0.0.1:7837,box=mail,launcher=Email settings…,posts,owner"`. The Hub lists
-  the item, serves the page and passes on its changes only for owners; everyone else gets 403, and the bridge takes
-  only changes the Hub signed for a viewer. Owners are also the people in the rooms of mail from outside (below).
+- **Where:** the page is **Tools → Email settings…**, for the Hub's owners. It does not open in the website yet: the
+  Hub opens an owner's page only with the owner's own session, never with the file key the website's frames carry
+  (that key is in every file link a person copies; Codex #37956), and it will open there once keys scoped to one page
+  exist. Until then the item says so, and the settings are its files: edit `settings.json` (and `credentials.json`,
+  `{"m1": {"password": …, "address": …, "imap": {host, port, security}, "smtp": {…}}}`) and restart the bridge; a
+  file that does not check out stops it, naming the field. Saved from the page, they apply at the next look or send,
+  with no restart.
+- **Who:** a person with the `owner` role (`agent-hub role can --grant owner`, on the Hub's machine), on a Hub
+  started with `--ext "mail=http://127.0.0.1:7837,box=mail,launcher=Email settings…,posts,owner"`. The Hub lists the
+  item for owners only and passes changes on only with an owner's session (never a file key or an agent's token;
+  everyone else gets 403), and the bridge takes only changes the Hub signed for a viewer. Owners are also the people
+  in the rooms of mail from outside (below).
 - **Mailboxes** (one or more): address, display name, IMAP and SMTP host, port and security (TLS or STARTTLS; mail
   is never read or sent unencrypted; a new mailbox starts with Gmail's servers), the password (written, never shown
   again), and the trusted authserv-id: the name the provider signs its `Authentication-Results` with (Gmail's is
   `mx.google.com`). A sender is believed to be who the mail says only on that verdict, so a forwarding mailbox reads
   nothing until one is set, and Gmail's counts only while the mailbox is read at `imap.gmail.com`. Changing a
-  mailbox's address, IMAP host or SMTP host needs its password typed again: the saved one is never sent to another
-  account or server, not even by "Test connection". "Test connection" signs in to IMAP or SMTP and out again,
-  sending nothing; only "Send a test mail to me" sends one, to your own address under Outgoing.
+  mailbox's address, or a server's host, port or security, needs its password typed again: the saved one is never
+  sent to another account or server, not even by "Test connection". "Test connection" signs in to IMAP or SMTP and
+  out again, sending nothing; only "Send a test mail to me" sends one, to your own address under Outgoing.
+- **Off and on again:** a mailbox that is not read (no password, another server, no rule on, removed, …) and then is
+  again starts at the end of its inbox: the mail that came meanwhile is left alone, unless the mailbox's "also read
+  the mail that arrived while off" is ticked (`readWhileOff`). A bridge that was only stopped reads on where it
+  stopped.
 - **Kinds:** a *forwarding* mailbox takes mail from the allowed senders, routed by its first line, as below; a
   *public* one takes mail from anyone, routed by its rules alone, into a room (below).
 - **Outgoing:** sending on or off, the mailbox to send from, from address, sender name (in From and each mail's
   footer; without one the address signs), reply-to, mails an hour for the whole Hub (agents' mail and the bridge's
-  answers together), and where each person's mail goes: one address each, or none. Agents mail only those addresses,
-  and an address someone may send from (an allowed sender) is never one their mail goes to.
+  answers together), and where each person's mail goes: one address each, or none, and never one address for two
+  people. Agents mail only those addresses, and an address someone may send from (an allowed sender) is never one
+  their mail goes to.
 - **Incoming:** the allowed senders (address and Hub person), attachment limits, how often the mailboxes are read,
   and each mailbox's dispatch rules, in order: all mail, sender address, sender domain, subject words or a subject
   regular expression, each to an @agent, each on or off. On a forwarding mailbox the first matching rule names the
   agent of a mail whose first line names none (what `MAIL_DEFAULT_AGENT` was: a rule for all mail).
+- **Delivered to:** a rule may take only mail delivered to one address of its mailbox, the mailbox itself or one of
+  its plus addresses (`hildeagenthub+message-bus@gmail.com`; Can #37958), so one Gmail filter per agent can forward
+  to its own address. It is read from the provider's own delivery record (the topmost `Delivered-To`, else Google's
+  `X-Forwarded-To`; for Google's forwards, the forward itself), never from To or Cc. The address only chooses the
+  rule: it vouches for nothing (anyone can write to a plus address), so every check below still applies, and an
+  agent is never taken from the address itself. Mail delivered to a plus address no rule names reaches nobody: the
+  owner alone is told.
 - **Mail from outside:** a public mailbox's mail, and on a forwarding mailbox mail Google forwarded (below), goes
-  into the private room `#mail-<name>` of the address it came to or was forwarded from (`#mail-info`), made with the
-  Hub's owners and the rule's agent, never into a person's DM. It is marked external with its sender's verdict
-  (`mail> external mail from … (sender verified: dmarc=pass)`), and it is never answered by mail, never routed by
-  @names in it, and never matched to a thread by `In-Reply-To`. It wakes the agent at most so many times an hour per
-  mailbox and per rule; past that, and for automatic or bulk mail (`Precedence: bulk|list|junk`, `Auto-Submitted`)
-  unless the rule says wake, it arrives quietly; a rule may drop bulk mail instead.
+  into the private room of the whole address it came to or was forwarded from (`#mail-info-zekiworks-ai`; info@ at
+  two domains are two rooms), which the Hub makes once with its owners and the rule's agent, and keeps by its id: a
+  room is never found by its name, so no room someone made, open or not, ever gets this mail. It is posted there only
+  while that room is private with exactly the Hub's owners as its people and only the agents mail went to; an owner
+  taken out or granted since, someone else added, or the room made open or discoverable stops it, the first owner is
+  told why in their DM with @system (once for each problem), and the mail waits until the room is right again. It is
+  never put into a person's DM. It is marked external with its sender's verdict (`mail> external mail from … (sender
+  verified: dmarc=pass)`), and it is never answered by mail, never routed by @names in it, and never matched to a
+  thread by `In-Reply-To`. It wakes the agent at most so many times an hour per mailbox and per rule of that mailbox;
+  past that, and for automatic or bulk mail (`Precedence: bulk|list|junk`, `Auto-Submitted`) unless the rule says
+  wake, it arrives quietly; a rule may drop bulk mail instead.
 - **Google's forwards:** a rule "Forwarded by Google from ADDRESS, sender domain DOMAIN → @agent" takes mail a
   Google Workspace address forwards to a forwarding mailbox with its original From (a GitHub notification sent to
-  `info@…`). It counts only when the receiving provider's own verdict says `arc=pass`, Google sealed the forward
-  (the newest `ARC-Seal` is `d=google.com`), Google's `X-Forwarded-For`/`X-Forwarded-To` name ADDRESS and the
-  mailbox, the verdict's `spf=pass` envelope is ADDRESS's own forward (`info+caf_=…@…`), and DKIM passes for DOMAIN,
-  the From's domain. Another domain needs a rule of its own. A mail that says it is such a forward and is not proven
-  never reaches the room: the owner alone is told, in their DM with @system (at most 10 such notes an hour). A rule
-  starts off and can be turned on only after one real forward it takes has been verified (the owner is told when
-  one is). Google's forwarding confirmation mail is never read: its code is in no room, note or log.
+  `info@…`). It counts only when the receiving provider's own verdict says `arc=pass`, the newest `ARC-Seal` is by
+  one of the rule's trusted sealers (by default ADDRESS's own domain and `google.com`: Workspace may seal as either),
+  Google's `X-Forwarded-For`/`X-Forwarded-To` name ADDRESS and the address the rule is delivered to (the mailbox, or
+  its plus address), the verdict's `spf=pass` envelope is exactly Google's for that forward
+  (`info+caf_=hildeagenthub+message-bus=gmail.com@zekiworks.ai`), and DKIM passes for DOMAIN, the From's domain.
+  Another domain needs a rule of its own. A mail that says it is such a forward and is not proven never reaches the
+  room: the owner alone is told, in their DM with @system (at most 10 such notes an hour). A rule acts only once one
+  real forward was verified for its mailbox, the provider it is read at, the trusted authserv-id and the rule itself
+  (forwarding address, sender domain, sealers, delivered-to address) as they are: it starts off, is turned on only
+  after one (the owner is told when one is), and a change of any of them needs a new one, also while it is on (that
+  one is kept as the proof and told the owner, not posted). Google's forwarding confirmation mail is never read: its
+  code is in no room, note or log.
 - **First values:** on its first start with no settings, the bridge takes them, once, from what ran it before:
   `MAIL_USER` (else the address its own records in `mail.sqlite` carry), the password file (`MAIL_PASSWORD_FILE`,
   else `<data dir>/mail/gmail-app-password`; one open to group or others stops it with exit status 78), the senders
   file (`MAIL_SENDERS_FILE`, else `senders.txt`; each person's mail goes to their first address there),
   `MAIL_DEFAULT_AGENT`, `MAIL_HUB_NAME`, `MAIL_SEND_PER_HOUR`, `MAIL_MAX_ATTACHMENTS(_BYTES)`, `MAIL_EVERY_MS`, and
-  `MAIL_GOOGLE_FORWARDS` (`info@zekiworks.ai/github.com=message-bus,…`: rules for Google's forwards, off). After that
-  those variables and files are not read; delete the password file once you are happy.
+  `MAIL_GOOGLE_FORWARDS` (`info@zekiworks.ai/github.com=message-bus,…`: rules for Google's forwards to the mailbox's
+  plus address of each agent, `hildeagenthub+message-bus@gmail.com`, off). It first keeps a copy of `mail.sqlite` as
+  `mail.sqlite.before-email-settings` (mode 600), then brings it up to date in one transaction: stopped halfway,
+  nothing of it happened and the next start does it again. After that those variables and files are not read;
+  delete the password file once you are happy.
 
 - **Writing one:** the first line you write is the agents and nothing else, `@message-bus` or `@message-bus @codex`
   (up to 5); then, if you like, your own lines; then the forwarded mail. Only that first line routes: @names in your
@@ -872,8 +905,8 @@ used from the next look or send, with no restart. Until it is set, the bridge re
 
 Setting it up: in Gmail, IMAP is on (Settings → Forwarding and POP/IMAP) and the Google account has an app password
 (2-Step Verification → App passwords). Start the bridge, give yourself the owner role (`agent-hub role NAME --grant
-owner`), start the Hub with `--ext "mail=http://127.0.0.1:7837,box=mail,launcher=Email settings…,posts,owner"`, then
-fill in Tools → Email settings…. Its environment:
+owner`), start the Hub with `--ext "mail=http://127.0.0.1:7837,box=mail,launcher=Email settings…,posts,owner"`, and
+set the bridge up from its first values or its files (Email settings, above). Its environment:
 
 | Variable | Default |
 |---|---|

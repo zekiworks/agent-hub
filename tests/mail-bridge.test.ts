@@ -15,7 +15,7 @@ import type { BusServerHandle } from "@agent-bus/server";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
 import { setRole } from "../packages/server/src/auth";
 import { MailBridge, type BridgeOptions } from "../packages/mail-ext/src/bridge";
-import type { Rule } from "../packages/mail-ext/src/mail";
+import { forwardProofScope, type Rule } from "../packages/mail-ext/src/mail";
 import { POSTED_LABEL, type Mailbox, type MailboxSession, type Mailer, type OutgoingMail, type SentTo } from "../packages/mail-ext/src/mailbox";
 import { getJson, startBus, TEST_TOKEN } from "./helpers";
 
@@ -37,6 +37,8 @@ async function until(what: string, check: () => boolean | Promise<boolean>): Pro
 /** Gmail's inbox as the bridge sees it: mails by UID, their flags and labels. */
 class FakeMailbox implements Mailbox {
   readonly mails: Array<{ uid: number; source: Buffer; gmailId: string; flags: Set<string> }> = [];
+  /** Runs before each mail is fetched, while the bridge waits for it. */
+  beforeFetch?: (uid: number) => Promise<void>;
   private next = 1;
 
   deliver(source: string): number {
@@ -60,6 +62,7 @@ class FakeMailbox implements Mailbox {
       uidNext: this.next,
       uids: async (from) => this.mails.filter((m) => m.uid >= from).map((m) => m.uid),
       fetch: async (uid) => {
+        await this.beforeFetch?.(uid);
         const mail = this.mails.find((m) => m.uid === uid);
         return mail && { source: mail.source, gmailId: mail.gmailId };
       },
@@ -186,7 +189,7 @@ async function agent(bus: BusServerHandle, name: string, host = "test-host"): Pr
 
 /** A rule as Email settings keep it (Can #37909): on, no cap of its own, bulk mail quiet. */
 function rule(match: Rule["match"], value: string, agent: string, more: Partial<Rule> = {}): Rule {
-  return Object.assign({ id: crypto.randomUUID().replaceAll("-", "").slice(0, 12), match, value, senderDomain: "", agent, enabled: true, wakesPerHour: null, bulk: "quiet" as const }, more);
+  return Object.assign({ id: crypto.randomUUID().replaceAll("-", "").slice(0, 12), match, value, senderDomain: "", sealers: [], deliveredTo: "", agent, enabled: true, wakesPerHour: null, bulk: "quiet" as const }, more);
 }
 
 interface Caps extends Partial<Pick<BridgeOptions, "kind" | "rules" | "sending" | "authservId" | "wakesPerHour">> {
@@ -236,6 +239,7 @@ async function world(caps: Caps = {}): Promise<World> {
         busUrl,
         token: TEST_TOKEN,
         address: "hildeagenthub@gmail.com",
+        provider: "imap.gmail.com",
         kind: caps.kind ?? "forward",
         senders,
         recipients: new Map(Object.entries(caps.recipients ?? { can: "can@example.com" })),
@@ -854,7 +858,7 @@ test("A public mailbox takes mail from anyone into the rule's agent's private ro
   const uid = on.mailbox.deliver(github({ attachments: [{ name: "log.txt", bytes: 100 }] }));
   await on.bridge.poll();
 
-  const got = (await room(on, "mail-hildeagenthub"))!;
+  const got = (await room(on, "mail-hildeagenthub-gmail-com"))!;
   expect(got.conversation.room).toBe(true);
   expect(got.conversation.visibility).toBe("private");
   expect(got.conversation.members.toSorted()).toEqual(["can", "codex"]);
@@ -879,8 +883,8 @@ test("Mail from outside goes by the mailbox that received it, whatever its To sa
   on.mailbox.deliver(mail({ headers: ["In-Reply-To: <sent-1@gmail.com>", "References: <sent-1@gmail.com>"], body: "Thanks!", to: "info@zekiworks.ai" }));
   await on.bridge.poll();
 
-  expect(await room(on, "mail-info")).toBeUndefined();
-  const got = (await room(on, "mail-hildeagenthub"))!;
+  expect(await room(on, "mail-info-zekiworks-ai")).toBeUndefined();
+  const got = (await room(on, "mail-hildeagenthub-gmail-com"))!;
   expect(got.messages.map((m) => m.text)).toEqual([expect.stringContaining("external mail from can@example.com to hildeagenthub@gmail.com")]);
   expect(got.messages[0]!.quote).toBeUndefined();
   expect(await canDms(on)).toEqual(new Map());
@@ -896,7 +900,7 @@ test("Mail from outside wakes its agent at most so often an hour, per mailbox an
   on.mailbox.deliver(mail({ from: ["From: B <b@example.org>"], body: "two" }));
   on.mailbox.deliver(mail({ from: ["From: C <c@example.org>"], body: "three" }));
   await on.bridge.poll();
-  const { messages } = (await room(on, "mail-hildeagenthub"))!;
+  const { messages } = (await room(on, "mail-hildeagenthub-gmail-com"))!;
   // GitHub's rule wakes once; the mailbox three times in all; every mail arrives.
   expect(messages.map((m) => m.wake ?? [])).toEqual([["codex"], [], ["codex"], ["codex"], []]);
 
@@ -904,7 +908,7 @@ test("Mail from outside wakes its agent at most so often an hour, per mailbox an
   setSystemTime(new Date(Date.now() + 61 * 60_000));
   on.mailbox.deliver(github());
   await on.bridge.poll();
-  expect((await room(on, "mail-hildeagenthub"))!.messages.at(-1)!.wake).toEqual(["codex"]);
+  expect((await room(on, "mail-hildeagenthub-gmail-com"))!.messages.at(-1)!.wake).toEqual(["codex"]);
 });
 
 test("Automatic and bulk mail from outside arrives quietly, is dropped, or wakes, as its rule says", async () => {
@@ -918,7 +922,7 @@ test("Automatic and bulk mail from outside arrives quietly, is dropped, or wakes
   on.mailbox.deliver(mail({ from: ["From: Shop <deals@shop.example.org>"], headers: ["Precedence: bulk"], body: "sale" }));
   await on.bridge.poll();
   expect(noted(on, dropped)).toEqual({ state: "dropped", reason: "Precedence: list: the rule for @codex drops bulk mail" });
-  const { messages } = (await room(on, "mail-hildeagenthub"))!;
+  const { messages } = (await room(on, "mail-hildeagenthub-gmail-com"))!;
   expect(messages.map((m) => [m.text.includes("build failed") ? "build failed" : m.text.includes("sale") ? "sale" : m.text, m.wake ?? []])).toEqual([
     ["build failed", ["codex"]],
     ["sale", []],
@@ -955,15 +959,25 @@ const GOOGLE_FORWARD = [
   "ARC-Authentication-Results: i=1; mx.google.com; dkim=pass header.i=@github.com header.s=pf2023; spf=pass smtp.mailfrom=noreply@github.com; dmarc=pass (p=REJECT) header.from=github.com",
 ];
 
+/** Keeps a real forward's proof for `r` on this world's mailbox as it is (Codex #37956), as one verified while it was off. */
+function prove(on: World, r: Rule, mailbox: Partial<{ address: string; provider: string; authservId: string }> = {}): void {
+  const scope = forwardProofScope({ address: "hildeagenthub@gmail.com", provider: "imap.gmail.com", authservId: "mx.google.com", ...mailbox }, r);
+  on.db().query("INSERT INTO forward_proofs (scope, at) VALUES (?1, 1)").run(scope);
+}
+
 test("Mail Google forwarded from the address a rule names goes, external, into that address's room for the rule's agent; never answered, never routed by its @names", async () => {
-  const on = await world({ rules: [rule("google-forward", "info@zekiworks.ai", "codex", { senderDomain: "github.com" })] });
+  const forward = rule("google-forward", "info@zekiworks.ai", "codex", { senderDomain: "github.com" });
+  const on = await world({ rules: [forward] });
   grantOwner(on.bus, "can");
+  prove(on, forward);
   const uid = on.mailbox.deliver(github({ top: GOOGLE_FORWARD, returnPath: "<info+caf_=hildeagenthub=gmail.com@zekiworks.ai>", to: "info@zekiworks.ai" }));
   await on.bridge.poll();
 
-  const got = (await room(on, "mail-info"))!;
+  const got = (await room(on, "mail-info-zekiworks-ai"))!;
   expect(got.messages.map((m) => m.text)).toEqual([
-    expect.stringMatching(/^mail> external mail from notifications@github\.com to info@zekiworks\.ai \(forwarded to hildeagenthub@gmail\.com\) \(forwarded by Google from info@zekiworks\.ai, arc=pass, dkim=pass by github\.com\)/),
+    expect.stringMatching(
+      /^mail> external mail from notifications@github\.com to info@zekiworks\.ai \(forwarded to hildeagenthub@gmail\.com\) \(forwarded by Google from info@zekiworks\.ai, sealed by google\.com, arc=pass, dkim=pass by github\.com\)/
+    ),
   ]);
   expect(got.conversation.members.toSorted()).toEqual(["can", "codex"]);
   expect(on.messageBus.received).toEqual([]);
@@ -978,32 +992,39 @@ async function ownerNotes(on: World): Promise<string[]> {
 }
 
 test("A mail that says Google forwarded it and is not proven never reaches the room: the owner alone is told, privately", async () => {
-  const on = await world({ rules: [rule("google-forward", "info@zekiworks.ai", "codex", { senderDomain: "github.com" })] });
+  const forward = rule("google-forward", "info@zekiworks.ai", "codex", { senderDomain: "github.com" });
+  const on = await world({ rules: [forward] });
   grantOwner(on.bus, "can");
+  prove(on, forward);
+  const envelope = "info+caf_=hildeagenthub=gmail.com@zekiworks.ai";
   const forgedHeaders = github({ top: ["X-Forwarded-To: hildeagenthub@gmail.com", "X-Forwarded-For: info@zekiworks.ai hildeagenthub@gmail.com", ...GOOGLE_FORWARD.slice(10, 15)].map((h) => h.replace("arc=pass", "arc=none")) });
   const otherSealer = github({ top: GOOGLE_FORWARD.map((h) => h.replace("d=google.com; s=arc-20240605;", "d=relay.example; s=arc;")) });
   // Google's seal and verdict hold, but the envelope is another account's: nothing binds info@ itself.
-  const otherAccount = github({ top: GOOGLE_FORWARD.map((h) => h.replaceAll("info+caf_=hildeagenthub=gmail.com@zekiworks.ai", "eve+caf_=hildeagenthub=gmail.com@zekiworks.ai")) });
+  const otherAccount = github({ top: GOOGLE_FORWARD.map((h) => h.replaceAll(envelope, "eve+caf_=hildeagenthub=gmail.com@zekiworks.ai")) });
+  // Codex #37956: info@'s forward to another mailbox, and info@ with any other tag, are no forward to this one.
+  const otherMailbox = github({ top: GOOGLE_FORWARD.map((h) => h.replaceAll(envelope, "info+caf_=someone=gmail.com@zekiworks.ai")) });
+  const anyTag = github({ top: GOOGLE_FORWARD.map((h) => h.replaceAll(envelope, "info+x@zekiworks.ai")) });
   // A real forward from info@, of mail from a domain the rule does not name: that needs a rule of its own.
   const otherDomain = mail({
     top: GOOGLE_FORWARD.map((h) => h.replaceAll("github.com", "slack.com")),
     from: ["From: Slack <feedback@slack.com>"],
     body: "@message-bus hi",
   });
-  const uids = [forgedHeaders, otherSealer, otherAccount, otherDomain].map((m) => on.mailbox.deliver(m));
+  const uids = [forgedHeaders, otherSealer, otherAccount, otherMailbox, anyTag, otherDomain].map((m) => on.mailbox.deliver(m));
   await on.bridge.poll();
+  const notProven = (why: string) => ({ state: "rejected", reason: `says it is a forward by Google from info@zekiworks.ai, not proven: ${why}; the owner was told` });
+  const noSpf = `mx.google.com found no spf=pass for ${envelope}, Google's envelope of info@zekiworks.ai's forward to hildeagenthub@gmail.com`;
   expect(uids.map((uid) => noted(on, uid))).toEqual([
-    { state: "rejected", reason: "says it is a forward by Google from info@zekiworks.ai, not proven: mx.google.com does not say arc=pass; the owner was told" },
-    { state: "rejected", reason: "says it is a forward by Google from info@zekiworks.ai, not proven: the newest ARC-Seal is not google.com's; the owner was told" },
-    { state: "rejected", reason: "says it is a forward by Google from info@zekiworks.ai, not proven: mx.google.com found no spf=pass for info@zekiworks.ai's own forward; the owner was told" },
-    {
-      state: "rejected",
-      reason: "says it is a forward by Google from info@zekiworks.ai, not proven: the rule for Google's forwards from info@zekiworks.ai takes mail from github.com, not slack.com; the owner was told",
-    },
+    notProven("mx.google.com does not say arc=pass"),
+    notProven("the newest ARC-Seal is relay.example's, not one of zekiworks.ai, google.com"),
+    notProven(noSpf),
+    notProven(noSpf),
+    notProven(noSpf),
+    notProven("the rule for Google's forwards from info@zekiworks.ai takes mail from github.com, not slack.com"),
   ]);
-  expect(await room(on, "mail-info")).toBeUndefined();
+  expect(await room(on, "mail-info-zekiworks-ai")).toBeUndefined();
   const notes = await ownerNotes(on);
-  expect(notes).toHaveLength(4);
+  expect(notes).toHaveLength(6);
   expect(notes[0]).toStartWith("mail> a mail from notifications@github.com says Google forwarded it from info@zekiworks.ai, which is not proven");
   expect([...(await canDms(on)).keys()]).toEqual(["system"]);
   expect(on.codex.received).toEqual([]);
@@ -1011,14 +1032,178 @@ test("A mail that says Google forwarded it and is not proven never reaches the r
 });
 
 test("A rule for Google's forwards starts off: a real forward then is kept as its proof and told the owner, never posted", async () => {
-  const on = await world({ rules: [rule("google-forward", "info@zekiworks.ai", "codex", { senderDomain: "github.com", enabled: false })] });
+  const forward = rule("google-forward", "info@zekiworks.ai", "codex", { senderDomain: "github.com", enabled: false });
+  const on = await world({ rules: [forward] });
   grantOwner(on.bus, "can");
   const uid = on.mailbox.deliver(github({ top: GOOGLE_FORWARD, to: "info@zekiworks.ai" }));
   await on.bridge.poll();
   expect(noted(on, uid)).toEqual({ state: "rejected", reason: "a forward by Google from info@zekiworks.ai, verified; its rule is off; the owner was told" });
-  expect(on.db().query("SELECT forwarder, domain FROM forward_proofs").all()).toEqual([{ forwarder: "info@zekiworks.ai", domain: "github.com" }]);
+  const scope = forwardProofScope({ address: "hildeagenthub@gmail.com", provider: "imap.gmail.com", authservId: "mx.google.com" }, forward);
+  expect(on.db().query("SELECT scope FROM forward_proofs").all()).toEqual([{ scope }]);
   expect(await ownerNotes(on)).toEqual([expect.stringContaining("Its rule is off, so it was not posted: you may turn the rule on in Email settings now.")]);
-  expect(await room(on, "mail-info")).toBeUndefined();
+  expect(await room(on, "mail-info-zekiworks-ai")).toBeUndefined();
+});
+
+test("A forward proven for another mailbox, provider or authserv-id does not open an enabled rule: the next real one is the new proof, told the owner and not posted (Codex #37956)", async () => {
+  const forward = rule("google-forward", "info@zekiworks.ai", "codex", { senderDomain: "github.com" });
+  const on = await world({ rules: [forward] });
+  grantOwner(on.bus, "can");
+  prove(on, forward, { address: "other@gmail.com" });
+  prove(on, forward, { provider: "imap.example.org" });
+  prove(on, forward, { authservId: "mx.example.org" });
+  const first = on.mailbox.deliver(github({ top: GOOGLE_FORWARD }));
+  await on.bridge.poll();
+  expect(noted(on, first)).toEqual({ state: "rejected", reason: "a forward by Google from info@zekiworks.ai, verified; its rule is proven from now; the owner was told" });
+  expect(await room(on, "mail-info-zekiworks-ai")).toBeUndefined();
+  expect(await ownerNotes(on)).toEqual([expect.stringContaining("Its rule is on, but was proven for another mailbox, provider, authserv-id or rule, so this one was not posted")]);
+  const second = on.mailbox.deliver(github({ top: GOOGLE_FORWARD }));
+  await on.bridge.poll();
+  expect(noted(on, second)?.state).toBe("posted");
+  expect((await room(on, "mail-info-zekiworks-ai"))!.messages).toHaveLength(1);
+});
+
+test("A Google Workspace forward sealed by the forwarding domain itself counts by default; a rule that trusts only google.com refuses it (antigravity-benchmark #37955)", async () => {
+  // The newest seal (i=2) is the Workspace domain's: d=zekiworks.ai.
+  const workspace = GOOGLE_FORWARD.map((h, i) => (i === 1 ? h.replace("d=google.com", "d=zekiworks.ai") : h));
+  const byDefault = rule("google-forward", "info@zekiworks.ai", "codex", { senderDomain: "github.com" });
+  const on = await world({ rules: [byDefault] });
+  grantOwner(on.bus, "can");
+  prove(on, byDefault);
+  const uid = on.mailbox.deliver(github({ top: workspace }));
+  await on.bridge.poll();
+  expect(noted(on, uid)?.state).toBe("posted");
+  expect((await room(on, "mail-info-zekiworks-ai"))!.messages[0]!.text).toContain("sealed by zekiworks.ai");
+
+  const onlyGoogle = { ...byDefault, sealers: ["google.com"] };
+  prove(on, onlyGoogle);
+  on.bridge.configure({ rules: [onlyGoogle] });
+  const refused = on.mailbox.deliver(github({ top: workspace }));
+  await on.bridge.poll();
+  expect(noted(on, refused)?.reason).toBe("says it is a forward by Google from info@zekiworks.ai, not proven: the newest ARC-Seal is zekiworks.ai's, not one of google.com; the owner was told");
+});
+
+/** GOOGLE_FORWARD as Google forwards it from info@ to the mailbox's plus address `tag` (Can #37958), Gmail's Delivered-To on top. */
+function plusForward(tag: string): string[] {
+  return [
+    `Delivered-To: hildeagenthub+${tag}@gmail.com`,
+    ...GOOGLE_FORWARD.map((h) =>
+      h
+        .replaceAll("hildeagenthub=gmail.com", `hildeagenthub+${tag}=gmail.com`)
+        .replace("X-Forwarded-To: hildeagenthub@gmail.com", `X-Forwarded-To: hildeagenthub+${tag}@gmail.com`)
+        .replace("X-Forwarded-For: info@zekiworks.ai hildeagenthub@gmail.com", `X-Forwarded-For: info@zekiworks.ai hildeagenthub+${tag}@gmail.com`)
+    ),
+  ];
+}
+
+test("A rule for mail delivered to a plus address takes Google's forwards to that address alone, still proven by every check; the tag vouches for nothing (Can #37958, Codex #37959)", async () => {
+  const forward = rule("google-forward", "info@zekiworks.ai", "message-bus", { senderDomain: "github.com", deliveredTo: "hildeagenthub+message-bus@gmail.com" });
+  const on = await world({ rules: [forward] });
+  grantOwner(on.bus, "can");
+  prove(on, forward);
+  const tagged = on.mailbox.deliver(github({ top: plusForward("message-bus") }));
+  // Forwarded to the mailbox's own address: not this rule's, so not proven for it.
+  const bare = on.mailbox.deliver(github({ top: GOOGLE_FORWARD }));
+  // Delivered to the plus address, and forged: the tag opens nothing.
+  const forged = on.mailbox.deliver(github({ top: plusForward("message-bus").map((h) => h.replace("arc=pass", "arc=none")) }));
+  await on.bridge.poll();
+  expect(noted(on, tagged)?.state).toBe("posted");
+  expect(noted(on, bare)?.reason).toBe(
+    "says it is a forward by Google from info@zekiworks.ai, not proven: Google's X-Forwarded-To does not name hildeagenthub+message-bus@gmail.com; the owner was told"
+  );
+  expect(noted(on, forged)?.reason).toBe("says it is a forward by Google from info@zekiworks.ai, not proven: mx.google.com does not say arc=pass; the owner was told");
+  const got = (await room(on, "mail-info-zekiworks-ai"))!;
+  expect(got.messages.map((m) => m.text)).toEqual([expect.stringContaining("to info@zekiworks.ai (forwarded to hildeagenthub+message-bus@gmail.com)")]);
+  expect(got.messages[0]!.wake).toEqual(["message-bus"]);
+  expect(on.codex.received).toEqual([]);
+});
+
+test("Mail delivered to a plus address no rule names reaches nobody, whatever its tag says: the owner alone is told (Can #37958, Codex #37959)", async () => {
+  const forward = rule("google-forward", "info@zekiworks.ai", "message-bus", { senderDomain: "github.com", deliveredTo: "hildeagenthub+message-bus@gmail.com" });
+  const on = await world({ rules: [forward, rule("all", "", "message-bus")] });
+  grantOwner(on.bus, "can");
+  prove(on, forward);
+  // A real forward to +codex (an agent of this Hub), and Can's own mail to +codex: no rule names that address.
+  const forwarded = on.mailbox.deliver(github({ top: plusForward("codex") }));
+  const canOwn = on.mailbox.deliver(mail({ top: ["Delivered-To: hildeagenthub+codex@gmail.com", GMAIL_PASS], body: "please look" }));
+  await on.bridge.poll();
+  for (const uid of [forwarded, canOwn]) {
+    expect(noted(on, uid)?.reason).toBe("delivered to hildeagenthub+codex@gmail.com, which no rule names; the owner was told");
+  }
+  expect(await room(on, "mail-info-zekiworks-ai")).toBeUndefined();
+  expect(on.codex.received).toEqual([]);
+  expect(on.messageBus.received).toEqual([]);
+  expect(await ownerNotes(on)).toEqual([
+    "mail> a mail from notifications@github.com was delivered to hildeagenthub+codex@gmail.com, which no rule of hildeagenthub@gmail.com names. It was not posted.",
+    "mail> a mail from can@example.com was delivered to hildeagenthub+codex@gmail.com, which no rule of hildeagenthub@gmail.com names. It was not posted.",
+  ]);
+});
+
+test("A rule's delivered-to address is read from the provider's Delivered-To, never from To or Cc (Can #37958)", async () => {
+  const on = await world({ kind: "public", rules: [rule("all", "", "codex", { deliveredTo: "hildeagenthub+codex@gmail.com" })] });
+  grantOwner(on.bus, "can");
+  const toOnly = on.mailbox.deliver(github({ to: "hildeagenthub+codex@gmail.com", headers: ["Cc: hildeagenthub+codex@gmail.com"] }));
+  const delivered = on.mailbox.deliver(github({ top: ["Delivered-To: hildeagenthub+codex@gmail.com", "Authentication-Results: mx.google.com; dkim=pass header.i=@github.com; dmarc=pass header.from=github.com"] }));
+  await on.bridge.poll();
+  expect(noted(on, toOnly)).toMatchObject({ state: "refused", reason: "no rule of this mailbox takes it" });
+  expect(noted(on, delivered)?.state).toBe("posted");
+  const { messages } = (await room(on, "mail-hildeagenthub-gmail-com"))!;
+  expect(messages.map((m) => m.text)).toEqual([expect.stringMatching(/^mail> external mail from notifications@github\.com to hildeagenthub\+codex@gmail\.com \(sender verified: dmarc=pass\)/)]);
+});
+
+test("A rule's wakes an hour count its own mailbox's mail: a rule of the same id on another mailbox is another rule (Codex #37957)", async () => {
+  const capped = () => rule("all", "", "codex", { id: "r1", wakesPerHour: 1 });
+  const on = await world({ kind: "public", rules: [capped()] });
+  grantOwner(on.bus, "can");
+  const inbox = new FakeMailbox();
+  const other = new MailBridge({
+    db: on.db(),
+    mailbox: inbox,
+    busUrl: on.bus.url,
+    token: TEST_TOKEN,
+    address: "info@hub.example",
+    provider: "imap.gmail.com",
+    kind: "public",
+    senders: new Map(),
+    recipients: new Map(),
+    sending: false,
+    perHour: 30,
+    authservId: "mx.google.com",
+    rules: [capped()],
+    wakesPerHour: 20,
+    maxAttachments: 5,
+    maxAttachmentBytes: 1024,
+    log: () => {},
+  });
+  await other.poll();
+  on.mailbox.deliver(github());
+  inbox.deliver(github());
+  await on.bridge.poll();
+  await other.poll();
+  expect((await room(on, "mail-hildeagenthub-gmail-com"))!.messages.map((m) => m.wake)).toEqual([["codex"]]);
+  expect((await room(on, "mail-info-hub-example"))!.messages.map((m) => m.wake)).toEqual([["codex"]]);
+});
+
+test("Settings saved while a poll reads leave it on the settings it began with: it stops at the next mail, and the next poll reads afresh with the new ones (Codex #37956)", async () => {
+  const on = await world();
+  const stranger = (body: string) => mail({ from: ["From: S <stranger@example.net>"], returnPath: "<stranger@example.net>", body });
+  const first = on.mailbox.deliver(stranger("one"));
+  const second = on.mailbox.deliver(stranger("two"));
+  // Email settings saved while the first mail is fetched: another address, public, a rule that takes nothing.
+  on.mailbox.beforeFetch = async (uid) => {
+    if (uid === first) on.bridge.configure({ address: "other@gmail.com", kind: "public", rules: [rule("subject", "nothing matches this", "codex")] });
+  };
+  await on.bridge.poll();
+  // The first mail was read as the forwarding mailbox it came to, kept under its address; the second waits.
+  expect(noted(on, first)).toEqual({ state: "rejected", reason: "stranger@example.net is not on the senders list" });
+  expect(noted(on, second)).toBeNull();
+  expect(on.db().query("SELECT DISTINCT uid_validity FROM mails").all()).toEqual([{ uid_validity: "hildeagenthub@gmail.com|640" }]);
+  // The next poll is the new mailbox's first look: it starts where its inbox ends.
+  await on.bridge.poll();
+  expect(noted(on, second)).toBeNull();
+  expect(on.db().query("SELECT uid_validity, first_uid FROM boxes ORDER BY uid_validity").all()).toEqual([
+    { uid_validity: "hildeagenthub@gmail.com|640", first_uid: 1 },
+    { uid_validity: "other@gmail.com|640", first_uid: 3 },
+  ]);
 });
 
 test("Google's forwarding confirmation is never read: its code is in no room, no note, no log and nowhere in mail.sqlite", async () => {
@@ -1036,7 +1221,7 @@ test("Google's forwarding confirmation is never read: its code is in no room, no
   );
   await on.bridge.poll();
   expect(noted(on, uid)).toEqual({ state: "rejected", reason: "Google's forwarding confirmation: not read" });
-  expect(await room(on, "mail-hildeagenthub")).toBeUndefined();
+  expect(await room(on, "mail-hildeagenthub-gmail-com")).toBeUndefined();
   expect(logged.join("\n")).not.toContain("538146712");
   const kept = on.db().query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all();
   for (const { name } of kept) expect(JSON.stringify(on.db().query(`SELECT * FROM ${name}`).all())).not.toContain("538146712");
