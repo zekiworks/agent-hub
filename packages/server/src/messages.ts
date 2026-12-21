@@ -203,18 +203,20 @@ function conversationFor(ctx: BusContext, writer: ParticipantRecord, parsed: Ret
 }
 
 /**
- * Where a mail goes: a person's DM with an agent (perhaps under a note), or, from outside, the room of the mailbox
- * `address` it came to or was forwarded from; or the bridge's private note to the Hub's owner, in their DM with @system.
+ * Where a mail goes: a person's DM with an agent (perhaps under a note), or, from outside, the room of its route: the
+ * mailbox `address` it came to or was forwarded from, and the address of the Hub's mailbox it was delivered to; or the
+ * bridge's private note to the Hub's owner, in their DM with @system.
  */
-type MailPlace = { person: string; agent: string; replyTo?: number } | { agent: string; address: string; quiet: boolean } | { owner: string };
+type MailPlace = { person: string; agent: string; replyTo?: number } | { agent: string; address: string; deliveredTo: string; quiet: boolean } | { owner: string };
 
 /**
  * The mail bridge's DM for `body` (Can #36529): `to: "@{person,agent}"` names the person who sent the mail and one
  * agent, and the message goes into their DM (made if new), from @system, which does not join it. That is all the bridge
  * writes, besides `replyToSeq` (Can #36779, antigravity #36784): a person's answer by mail to an agent's mail goes in as a
  * reply to @system's note of that mail, a message of exactly that DM; mail from outside (Can #37909, #37914): `to:
- * "@agent"` with `mailbox: ADDRESS` (and `quiet`), the address it came to or was forwarded from, into that address's
- * room (mailRoom), never in a person's DM, never a reply; and `flag: true` with no `to`
+ * "@agent"` with `mailbox: ADDRESS` and `deliveredTo: ADDRESS` (and `quiet`), the address it came to or was forwarded
+ * from and the address of the Hub's mailbox it was delivered to, into that route's room (mailRoom), never in a person's
+ * DM, never a reply; and `flag: true` with no `to`
  * (Codex #37936): a note for the Hub's owner alone (the first given the role), in their DM with @system, waking
  * nobody. A conversation id, a session, a wake list, a task or a welfare mark is refused. So is any post as @mail
  * unless @mail is the bridge's socket: joined by name, without a harness, and bound to its agent token (else any
@@ -225,12 +227,12 @@ function mailDm(ctx: BusContext, body: Record<string, unknown>): MailPlace {
   if (ctx.db.agentTokenHash(MAIL_SYSTEM_SOURCE) === null || self?.path !== null || self.harness !== null) {
     throw new HttpError(403, `@${MAIL_SYSTEM_SOURCE} writes once the mail bridge has joined as it with its agent token. Nothing was sent.`);
   }
-  const only = 'The mail bridge writes a mail to "@{person,agent}", or from outside to "@agent" with its mailbox, or a flag for the owner, and nothing else. Nothing was sent.';
+  const only = 'The mail bridge writes a mail to "@{person,agent}", or from outside to "@agent" with its mailbox and the address it was delivered to, or a flag for the owner, and nothing else. Nothing was sent.';
   const extra = ["toSession", "wake", "task", "proposal", "welfare", "instructions", "quoteText", "expectedConversationId", "expectedThreadRoot"].some(
     (field) => body[field] !== undefined && body[field] !== null
   );
   if (body.flag !== undefined && body.flag !== null) {
-    if (body.flag !== true || extra || body.to != null || body.mailbox != null || body.quiet != null || body.replyToSeq != null || body.conversationId != null) {
+    if (body.flag !== true || extra || body.to != null || body.mailbox != null || body.deliveredTo != null || body.quiet != null || body.replyToSeq != null || body.conversationId != null) {
       throw new HttpError(400, only);
     }
     const owner = holdersOf(ctx.db.db, "owner").find((id) => ctx.hub.isHuman(id));
@@ -243,21 +245,15 @@ function mailDm(ctx: BusContext, body: Record<string, unknown>): MailPlace {
   const person = ids.find((id) => ctx.hub.isHuman(id));
   const agent = ids.find((id) => id !== SYSTEM_AGENT_ID && !SYSTEM_SOURCES.has(id) && ctx.hub.knownParticipant(id)?.kind === "agent");
   const mailbox = body.mailbox ?? null;
-  if (mailbox !== null || (body.quiet !== undefined && body.quiet !== null)) {
-    // Mail from outside: one agent, its mailbox's room, no reply to anything (Can #37914: no thread is matched for it).
+  const deliveredTo = body.deliveredTo ?? null;
+  const address = (value: unknown): value is string => typeof value === "string" && value.length <= 254 && /^[^\s@]+@[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(value);
+  if (mailbox !== null || deliveredTo !== null || (body.quiet !== undefined && body.quiet !== null)) {
+    // Mail from outside: one agent, its route's room, no reply to anything (Can #37914: no thread is matched for it).
     const quiet = body.quiet ?? false;
-    if (
-      typeof mailbox !== "string" ||
-      mailbox.length > 254 ||
-      !/^[^\s@]+@[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(mailbox) ||
-      typeof quiet !== "boolean" ||
-      ids.length !== 1 ||
-      agent === undefined ||
-      body.replyToSeq != null
-    ) {
+    if (!address(mailbox) || !address(deliveredTo) || typeof quiet !== "boolean" || ids.length !== 1 || agent === undefined || body.replyToSeq != null) {
       throw new HttpError(400, only);
     }
-    return { agent, address: mailbox, quiet };
+    return { agent, address: mailbox, deliveredTo, quiet };
   }
   if (ids.length !== 2 || person === undefined || agent === undefined) throw new HttpError(400, only);
   if (body.replyToSeq === undefined || body.replyToSeq === null) return { person, agent };
@@ -271,36 +267,45 @@ function mailDm(ctx: BusContext, body: Record<string, unknown>): MailPlace {
 }
 
 /**
- * The room mail from outside to or forwarded from `address` goes in (Can #37914; Codex #37956): one per full address
- * (info@ at two domains are two rooms), made by the Hub once, private, with the Hub's owners and `agent` in it, and
- * bound to the address by its id: a room is never found by its name, so no existing room, open or not, ever gets mail.
- * At every mail the room must still be what it was made as: a private room whose people are exactly the Hub's owners
- * now, and whose agents are only those it was given mail for (one taken out stays out until mail is for it again).
- * Else nothing is posted (the bridge tries again at its next look) and the first owner is told why, privately, once
- * for each new problem: an owner taken out or one granted the role since, someone else added, the room made open or
- * discoverable, or a project again. A room deleted is made anew.
+ * The room of a route of mail from outside (Can #37914; Codex #37956, #37965, #37966): the address `address` it came to
+ * or was forwarded from, and the address of the Hub's mailbox it was `deliveredTo`. One per route: info@'s forwards to
+ * hildeagenthub+message-bus@ and to another agent's plus address are two rooms, never sharing their mail, and so is
+ * info@ at two domains. Made by the Hub once, private, with the Hub's owners and `agent` in it, and bound to the route
+ * by its id: a room is never found by its name, so no existing room, open or not, ever gets mail. At every mail the
+ * room must still be what it was made as: a private room whose people are exactly the Hub's owners now, and whose one
+ * agent is the route's (taken out, it stays out until mail is for it again). The route's agent changed (its rule names
+ * another now), the one before is taken out, so it reads none of the room's mail any more. Else nothing is posted (the
+ * bridge tries again at its next look) and the first owner is told why, privately, once for each new problem: an owner
+ * taken out or one granted the role since, someone else added, the room made open or discoverable, or a project again.
+ * A room deleted is made anew.
  */
-async function mailRoom(ctx: BusContext, req: Request, address: string, agent: string, now: number): Promise<Conversation> {
+async function mailRoom(ctx: BusContext, req: Request, address: string, deliveredTo: string, agent: string, now: number): Promise<Conversation> {
   const { db, hub } = ctx;
   const owners = holdersOf(db.db, "owner").filter((id) => hub.isHuman(id));
   if (owners.length === 0) throw new HttpError(409, "The Hub has no owner to read mail from outside (agent-hub role NAME --grant owner). Nothing was sent.");
   const bound = db.db
-    .query<{ conversation_id: string; agents: string; problem: string | null }, [string]>("SELECT conversation_id, agents, problem FROM mail_rooms WHERE address = ?1")
-    .get(address);
+    .query<{ conversation_id: string; agent: string; problem: string | null }, [string, string]>(
+      "SELECT conversation_id, agent, problem FROM mail_rooms WHERE address = ?1 AND delivered_to = ?2"
+    )
+    .get(address, deliveredTo);
   const room = bound ? db.getConversation(bound.conversation_id) : null;
   if (!bound || !room) {
-    // A name of its own: "mail-" and the whole address, numbered when another project or room has it already.
-    const base = `mail-${address.replace(/[^a-z0-9]+/g, "-")}`.slice(0, 44).replace(/-+$/, "");
+    // A name of its own: "mail-", the whole address and the plus address's tag, numbered when another project or room
+    // has it already.
+    const tag = /\+([^@]+)@/.exec(deliveredTo)?.[1];
+    const base = `mail-${address}${tag ? `-${tag}` : ""}`.replace(/[^a-z0-9]+/g, "-").slice(0, 44).replace(/-+$/, "");
     let name = base;
     for (let n = 2; db.projectByName(name) || hub.knownParticipant(name); n++) name = `${base}-${n}`;
     const created = db.createProject(name, owners[0]!, now, true);
     db.updateProject(created.id, { visibility: "private" });
-    db.db.query("INSERT OR REPLACE INTO mail_rooms (address, conversation_id, agents, problem) VALUES (?1, ?2, ?3, NULL)").run(address, created.id, JSON.stringify([agent]));
+    db.db
+      .query("INSERT OR REPLACE INTO mail_rooms (address, delivered_to, conversation_id, agent, problem) VALUES (?1, ?2, ?3, ?4, NULL)")
+      .run(address, deliveredTo, created.id, agent);
     return addMembers(ctx, db.getConversation(created.id) ?? created, [...owners.slice(1), agent]);
   }
-  const agents = new Set(JSON.parse(bound.agents) as string[]).add(agent);
   const people = room.members.filter((id) => hub.isHuman(id));
   const label = room.name ? `#${room.name}` : room.id;
+  const route = deliveredTo === address ? address : `${address} delivered to ${deliveredTo}`;
   const problem =
     room.kind !== "project" || !room.room
       ? `${label} is no room any more`
@@ -311,21 +316,22 @@ async function mailRoom(ctx: BusContext, req: Request, address: string, agent: s
             .map((id) => `the Hub's owner @${id} is not in ${label}`)[0] ??
           people.filter((id) => !owners.includes(id)).map((id) => `@${id}, who is not one of the Hub's owners, is in ${label}`)[0] ??
           room.members
-            .filter((id) => !hub.isHuman(id) && !agents.has(id))
+            .filter((id) => !hub.isHuman(id) && id !== bound.agent && id !== agent)
             .map((id) => `@${id} was added to ${label}, and no mail goes to it`)[0]);
   if (problem !== undefined) {
     if (problem !== bound.problem) {
       await writeMessage(ctx, req, {
         from: MAIL_SYSTEM_SOURCE,
         flag: true,
-        text: `mail from outside to ${address} is not posted: ${problem}. It waits until ${label} is private again, with exactly the Hub's owners and its agents in it.`,
+        text: `mail from outside to ${route} is not posted: ${problem}. It waits until ${label} is private again, with exactly the Hub's owners and its agent in it.`,
       });
-      db.db.query("UPDATE mail_rooms SET problem = ?2 WHERE address = ?1").run(address, problem);
+      db.db.query("UPDATE mail_rooms SET problem = ?3 WHERE address = ?1 AND delivered_to = ?2").run(address, deliveredTo, problem);
     }
-    throw new HttpError(409, `Mail from outside to ${address} is not posted: ${problem}. Nothing was sent; the Hub's owner was told.`);
+    throw new HttpError(409, `Mail from outside to ${route} is not posted: ${problem}. Nothing was sent; the Hub's owner was told.`);
   }
-  db.db.query("UPDATE mail_rooms SET agents = ?2, problem = NULL WHERE address = ?1").run(address, JSON.stringify([...agents]));
-  return room.members.includes(agent) ? room : addMembers(ctx, room, [agent]);
+  db.db.query("UPDATE mail_rooms SET agent = ?3, problem = NULL WHERE address = ?1 AND delivered_to = ?2").run(address, deliveredTo, agent);
+  const current = bound.agent !== agent && room.members.includes(bound.agent) ? leave(ctx, room, bound.agent) : room;
+  return current.members.includes(agent) ? current : addMembers(ctx, current, [agent]);
 }
 
 /**
@@ -468,7 +474,7 @@ async function writeMessage(
     conversation = !mail
       ? conversationFor(ctx, addressWriter, parsed, now)
       : "address" in mail
-        ? await mailRoom(ctx, req, mail.address, mail.agent, now)
+        ? await mailRoom(ctx, req, mail.address, mail.deliveredTo, mail.agent, now)
         : db.dmOf(mail.person, mail.agent, now);
   } else {
     if (typeof body.conversationId !== "string") throw new HttpError(400, "conversationId must be a string");

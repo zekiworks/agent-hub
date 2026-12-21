@@ -929,9 +929,11 @@ export class BusDatabase {
       CREATE TABLE IF NOT EXISTS welfare_reports (slot INTEGER PRIMARY KEY, seq INTEGER NOT NULL, at INTEGER NOT NULL);
       -- Writers' idempotency keys (Can #36529): the message each key wrote; the key refuses a second.
       CREATE TABLE IF NOT EXISTS message_keys (writer TEXT NOT NULL, key TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (writer, key));
-      -- The room each address's mail from outside goes in (Codex #37956): made once by the Hub for the mail bridge,
-      -- bound by its id, never found by name; the agents it was given, and the problem the owner was last told of.
-      CREATE TABLE IF NOT EXISTS mail_rooms (address TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, agents TEXT NOT NULL, problem TEXT);
+      -- The room of each route of mail from outside (Codex #37956, #37965, #37966): the address it came to or was
+      -- forwarded from and the address of the mailbox it was delivered to, made once by the Hub for the mail bridge,
+      -- bound by its id, never found by name; the route's agent now, and the problem the owner was last told of.
+      CREATE TABLE IF NOT EXISTS mail_rooms (address TEXT NOT NULL, delivered_to TEXT NOT NULL, conversation_id TEXT NOT NULL, agent TEXT NOT NULL, problem TEXT,
+        PRIMARY KEY (address, delivered_to));
       -- The newest link step (Ümit #35344) the Hub has applied, by the Tasks service's numbering, and which store of it
       -- numbered it (Codex #35409, #35452): every step is applied once and in order, also one whose answer was lost.
       CREATE TABLE IF NOT EXISTS bug_link_mark (id INTEGER PRIMARY KEY CHECK (id = 1), generation TEXT NOT NULL, step INTEGER NOT NULL);

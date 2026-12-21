@@ -1,6 +1,7 @@
 // The mail bridge (Can #36529): mail a person forwards to the Hub's mailbox, with @agents on its first line, reaches
 // those agents in the person's DMs with them, from @system (bridge.ts says how and when); mail to a public mailbox, or
-// that Google forwarded from an address a rule names, reaches the rule's agent in that address's room (Can #37909).
+// that Google forwarded from an address a rule names, reaches the rule's agent in the room of that address and the
+// address of the mailbox it was delivered to (Can #37909; Codex #37965, #37966).
 //
 //   MAIL_PORT=7837 BUS_URL=http://127.0.0.1:7800 bun run packages/mail-ext/src/server.ts
 //

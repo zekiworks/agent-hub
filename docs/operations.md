@@ -790,17 +790,20 @@ sends nothing.
   agent is never taken from the address itself. Mail delivered to a plus address no rule names reaches nobody: the
   owner alone is told.
 - **Mail from outside:** a public mailbox's mail, and on a forwarding mailbox mail Google forwarded (below), goes
-  into the private room of the whole address it came to or was forwarded from (`#mail-info-zekiworks-ai`; info@ at
-  two domains are two rooms), which the Hub makes once with its owners and the rule's agent, and keeps by its id: a
-  room is never found by its name, so no room someone made, open or not, ever gets this mail. It is posted there only
-  while that room is private with exactly the Hub's owners as its people and only the agents mail went to; an owner
-  taken out or granted since, someone else added, or the room made open or discoverable stops it, the first owner is
-  told why in their DM with @system (once for each problem), and the mail waits until the room is right again. It is
-  never put into a person's DM. It is marked external with its sender's verdict (`mail> external mail from … (sender
-  verified: dmarc=pass)`), and it is never answered by mail, never routed by @names in it, and never matched to a
-  thread by `In-Reply-To`. It wakes the agent at most so many times an hour per mailbox and per rule of that mailbox;
-  past that, and for automatic or bulk mail (`Precedence: bulk|list|junk`, `Auto-Submitted`) unless the rule says
-  wake, it arrives quietly; a rule may drop bulk mail instead.
+  into the private room of its route: the whole address it came to or was forwarded from, and the address of the
+  mailbox it was delivered to (`#mail-info-zekiworks-ai-message-bus` for info@'s forwards to
+  `hildeagenthub+message-bus@gmail.com`; another agent's plus address, or info@ at another domain, is another room,
+  so they never share their mail). The Hub makes it once with its owners and the rule's agent, and keeps it by its
+  id: a room is never found by its name, so no room someone made, open or not, ever gets this mail. It is posted
+  there only while that room is private with exactly the Hub's owners as its people and the route's agent; when the
+  rule names another agent, the one before is taken out at the route's next mail, and with it its access to the
+  room's mail. An owner taken out or granted since, someone else added, or the room made open or discoverable stops
+  it, the first owner is told why in their DM with @system (once for each problem), and the mail waits until the
+  room is right again. It is never put into a person's DM. It is marked external with its sender's verdict
+  (`mail> external mail from … (sender verified: dmarc=pass)`), and it is never answered by mail, never routed by
+  @names in it, and never matched to a thread by `In-Reply-To`. It wakes the agent at most so many times an hour per
+  mailbox and per rule of that mailbox; past that, and for automatic or bulk mail (`Precedence: bulk|list|junk`,
+  `Auto-Submitted`) unless the rule says wake, it arrives quietly; a rule may drop bulk mail instead.
 - **Google's forwards:** a rule "Forwarded by Google from ADDRESS, sender domain DOMAIN → @agent" takes mail a
   Google Workspace address forwards to a forwarding mailbox with its original From (a GitHub notification sent to
   `info@…`). It counts only when the receiving provider's own verdict says `arc=pass`, the newest `ARC-Seal` is by
@@ -811,10 +814,12 @@ sends nothing.
   Another domain needs a rule of its own. A mail that says it is such a forward and is not proven never reaches the
   room: the owner alone is told, in their DM with @system (at most 10 such notes an hour). A rule acts only once one
   real forward was verified for its mailbox, the provider it is read at, the trusted authserv-id and the rule itself
-  (forwarding address, sender domain, sealers, delivered-to address) as they are: it starts off, is turned on only
-  after one (the owner is told when one is), and a change of any of them needs a new one, also while it is on (that
-  one is kept as the proof and told the owner, not posted). Google's forwarding confirmation mail is never read: its
-  code is in no room, note or log.
+  (forwarding address, sender domain, sealers, delivered-to address) as they are, and the owner turned it on after
+  that: a proof is evidence, not consent. It starts off, is turned on only after one (the owner is told when one is),
+  and a change of any of them needs a new one. A rule found on without its proof (its proof from before the upgrade
+  dropped, or the files edited) is turned off and saved so: its next real forward is kept as the proof and told the
+  owner, never posted, and no forward after it is posted, also across restarts, until the owner turns the rule on again
+  in Email settings. Google's forwarding confirmation mail is never read: its code is in no room, note or log.
 - **First values:** on its first start with no settings, the bridge takes them, once, from what ran it before:
   `MAIL_USER` (else the address its own records in `mail.sqlite` carry), the password file (`MAIL_PASSWORD_FILE`,
   else `<data dir>/mail/gmail-app-password`; one open to group or others stops it with exit status 78), the senders
@@ -855,9 +860,11 @@ sends nothing.
   Never to automatic or list mail (`Auto-Submitted` other than `no`, `Precedence: bulk|list|junk`, `List-Id`), to mail
   with an empty `Return-Path`, or to the bridge's own address.
 - **Once only:** the bridge keeps each mail it looked at in `mail.sqlite` by Gmail's UIDVALIDITY and UID and by its
-  Message-ID, and each post carries a key the Hub writes once (`idempotencyKey` on `POST /api/messages`, any
-  writer's, up to 200 characters: sent again, the answer is the message written then, with a `not sent again`
-  warning, and nobody is woken). What each agent gets is decided once and kept there, its files already on the Hub:
+  Message-ID for each destination (a person's DM, or a route's room: the same GitHub notification Gmail filters
+  deliver to two plus addresses reaches each route once, and a second copy on one route is a duplicate), and each
+  post carries a key the Hub writes once (`idempotencyKey` on `POST /api/messages`, any writer's, up to 200
+  characters: sent again, the answer is the message written then, with a `not sent again` warning, and nobody is
+  woken). What each agent gets is decided once and kept there, its files already on the Hub:
   a mail whose posts were cut short (a crash, the Hub away) is finished at the next look for the agents still
   missing, also once you have archived or moved it in Gmail. Then, where it is still in the inbox, it is marked read
   and labelled `hub-posted`. Only mail that arrives after the bridge first started is looked at: its first look only

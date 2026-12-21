@@ -18,12 +18,15 @@
 - A public mailbox takes mail from anyone and hands it by its rules to an agent in the private room of that mailbox's
   address, marked as mail from outside, never answered and never woken for more than so many mails an hour;
   newsletters and automatic mail arrive quietly or are dropped. The room must stay private with just the Hub's owners
-  and its agents in it: otherwise nothing is posted, and the owner is told.
+  and its agent in it: otherwise nothing is posted, and the owner is told. When a rule names another agent, the one
+  before leaves the room, and its mail with it.
 - Mail a Google Workspace address forwards to the Hub's mailbox (GitHub's notifications, say), or to one of its plus
-  addresses (`hub+message-bus@gmail.com`, one Gmail filter per agent), can go to an agent in that address's room once
-  the forward is proven; a rule stays off until one real forward to that mailbox has been checked, and again after
-  the mailbox or its servers change. A mail that only pretends to be such a forward, or that came to a plus address
-  no rule names, is shown to the owner alone.
+  addresses (`hub+message-bus@gmail.com`, one Gmail filter per agent), can go to an agent in a room of that address
+  and plus address alone, so two agents' forwards never share a room, and one notification forwarded to both reaches
+  each. A rule stays off until one real forward to that mailbox has been checked and you turn it on, and again after
+  the mailbox or its servers change; a rule found on without that check is turned off until you turn it on again. A
+  mail that only pretends to be such a forward, or that came to a plus address no rule names, is shown to the owner
+  alone.
 
 ## 1.2.2 (2026-12-21)
 

@@ -16,7 +16,7 @@ import path from "node:path";
 import type { StateResponse } from "../../protocol/src/types";
 import { MAIL_SYSTEM_SOURCE } from "../../protocol/src/system";
 import { bridgeTables, MailBridge } from "./bridge";
-import { forwardProofScope } from "./mail";
+import { forwardProofScope, type Rule } from "./mail";
 import { imapMailbox, smtpMailer, smtpServer, type Mailbox, type Mailer, type ServerSettings } from "./mailbox";
 import { MailSender } from "./send";
 import {
@@ -35,6 +35,7 @@ import {
   type Credentials,
   type HubPeople,
   type Legacy,
+  type MailboxSettings,
   type MailSettings,
 } from "./settings";
 
@@ -101,6 +102,7 @@ export class MailService {
 
   /** The bridges and the sender configured from the settings now: what changed applies from the next poll or send. */
   private apply(): void {
+    this.hold();
     const s = this.settings;
     this.intake();
     const senders = new Map(Object.entries(s.incoming.senders));
@@ -110,7 +112,12 @@ export class MailService {
     const from = s.outgoing.from || via?.address || "";
     const mailer = off === undefined && via ? this.o.connector.mailer(via.smtp, via.address, this.credentials[via.id]!.password, from) : undefined;
     this.sender.configure({ mailer, off, from, senderName: s.outgoing.senderName, replyTo: s.outgoing.replyTo || from, recipients, perHour: s.outgoing.perHour });
-    for (const id of this.bridges.keys()) if (!s.mailboxes.some((m) => m.id === id)) this.bridges.delete(id);
+    for (const [id, bridge] of this.bridges) {
+      // A mailbox removed (Codex #37965, #37966): its poll running now ends its look at the next mail, as at a save.
+      if (s.mailboxes.some((m) => m.id === id)) continue;
+      bridge.stop();
+      this.bridges.delete(id);
+    }
     for (const m of s.mailboxes) {
       const why = intakeOff(m, this.credentials);
       const options = {
@@ -134,6 +141,31 @@ export class MailService {
       if (bridge) bridge.configure(options);
       else this.bridges.set(m.id, new MailBridge({ db: this.o.db, busUrl: this.o.busUrl, token: this.o.token, ...options, ...(this.o.log ? { log: this.o.log } : {}) }));
     }
+  }
+
+  /**
+   * Proof is evidence, not consent (Codex #37965, #37966): a rule for Google's forwards that is on without a real forward
+   * verified for its mailbox, provider, authserv-id and itself as they are now (the proofs of before were dropped, or
+   * the files were edited) is turned off, and saved so: it waits for the owner across restarts. Its next real forward
+   * is kept as the proof and told the owner, never posted, and none after it is until the owner turns it on again.
+   */
+  private hold(): void {
+    let held = false;
+    for (const m of this.settings.mailboxes) {
+      for (const r of m.rules) {
+        if (r.match !== "google-forward" || !r.enabled || this.proven(m, r)) continue;
+        r.enabled = false;
+        held = true;
+        this.o.log?.(`Email settings: the rule for Google's forwards from ${r.value} to ${r.deliveredTo || m.address} is turned off: no real forward was verified for it as it is now`);
+      }
+    }
+    if (held) saveSettings(this.o.dir, this.settings, this.credentials);
+  }
+
+  /** Whether a real forward Google made for rule `r` of mailbox `m` was verified for both as they are now (Codex #37956). */
+  private proven(m: MailboxSettings, r: Rule): boolean {
+    const scope = forwardProofScope({ address: m.address, provider: m.imap.host, authservId: trustedAuthserv(m) ?? "" }, r);
+    return this.o.db.query("SELECT 1 FROM forward_proofs WHERE scope = ?1").get(scope) !== null;
   }
 
   /**
@@ -261,12 +293,9 @@ export class MailService {
     const errors: Record<string, string> = {};
     valid.settings.mailboxes.forEach((m, i) =>
       m.rules.forEach((r, j) => {
-        if (r.match !== "google-forward" || !r.enabled) return;
-        const scope = forwardProofScope({ address: m.address, provider: m.imap.host, authservId: trustedAuthserv(m) ?? "" }, r);
-        if (this.o.db.query("SELECT 1 FROM forward_proofs WHERE scope = ?1").get(scope) === null) {
-          errors[`mailboxes.${i}.rules.${j}.enabled`] =
-            `Not yet: it is on only after one real mail Google forwarded from ${r.value} to ${r.deliveredTo || m.address} from ${r.senderDomain} has been verified for this mailbox, its servers, authserv-id and this rule as they are now (none so far; you will be told when one is).`;
-        }
+        if (r.match !== "google-forward" || !r.enabled || this.proven(m, r)) return;
+        errors[`mailboxes.${i}.rules.${j}.enabled`] =
+          `Not yet: it is on only after one real mail Google forwarded from ${r.value} to ${r.deliveredTo || m.address} from ${r.senderDomain} has been verified for this mailbox, its servers, authserv-id and this rule as they are now (none so far; you will be told when one is).`;
       })
     );
     return Object.keys(errors).length > 0 ? { errors } : { settings: valid.settings, credentials: bound.credentials };

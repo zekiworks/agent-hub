@@ -6,16 +6,18 @@
 //
 // Mail from outside (Can #37909, #37914, #37920): a public mailbox takes mail from anyone, and a forwarding mailbox takes
 // mail Google forwarded from an address its rule names (googleForward). The first matching rule names the agent; the
-// mail goes into the room of that whole address (the Hub makes it once, with the Hub's owners and the agent, and posts
-// there only while it stays so: Codex #37956), marked external with its sender's verdict, never in a person's DM, never
+// mail goes into the room of its route, the address it came to or was forwarded from and the address of this mailbox it
+// was delivered to (the Hub makes it once, with the Hub's owners and the route's agent, and posts there only while it
+// stays so: Codex #37956, #37965, #37966), marked external with its sender's verdict, never in a person's DM, never
 // answered by mail, never routed by @names in it, never matched to a thread by In-Reply-To. It wakes the agent at most
 // so many times an hour per mailbox and per rule of that mailbox; past that, and for automatic or bulk mail unless the
 // rule opts in, it arrives quietly (or the rule drops bulk mail).
 //
 // Nothing wakes an agent twice: the mails done are kept in <data dir>/mail/mail.sqlite by (mailbox, UIDVALIDITY, UID)
-// and Message-ID, each post carries a key the Hub writes once (idempotencyKey), and a mail whose posts were cut short (a
-// crash, the Hub away) is finished next poll from what is stored, also once it is gone from the inbox: only the agents
-// it has not reached yet. Then, where it is still in the inbox, it is marked read (and in Gmail labelled hub-posted).
+// and, for each destination (a person's DM, or a route's room: Codex #37965, #37966), by Message-ID; each post carries
+// a key the Hub writes once (idempotencyKey), and a mail whose posts were cut short (a crash, the Hub away) is finished
+// next poll from what is stored, also once it is gone from the inbox: only the agents it has not reached yet. Then,
+// where it is still in the inbox, it is marked read (and in Gmail labelled hub-posted).
 //
 // An answer to an agent's mail (Can #36779; send.ts) needs no @name: it is known by the Message-ID it answers, and goes
 // to that agent in the same DM, as a reply to @system's note of the mail there. Only the person the mail went to,
@@ -104,8 +106,12 @@ interface Posting {
   files: string;
   /** An answer to an agent's mail: that agent → @system's note of the mail, which the post replies to. */
   reply_to: string | null;
-  /** Mail from outside: the address whose room it goes in (Can #37914, Codex #37956), and whether it wakes nobody. */
+  /**
+   * Mail from outside: the address whose room it goes in (Can #37914, Codex #37956), the address of this mailbox it was
+   * delivered to (the two are its route: Codex #37965, #37966), and whether it wakes nobody.
+   */
   room: string | null;
+  delivered_to: string | null;
   quiet: number | null;
 }
 
@@ -199,11 +205,13 @@ export function bridgeTables(db: Database): void {
   `);
     sendTables(db);
     // An answer to an agent's mail keeps the note it replies to (Can #36779); mail from outside the address whose room
-    // it goes in and whether it wakes (Can #37914). A mails table from before has none of these columns.
+    // it goes in and whether it wakes (Can #37914), and the address of the mailbox it was delivered to (its route, with
+    // the room: Codex #37965, #37966). A mails table from before has none of these columns.
     const columns = db.query<{ name: string }, []>("PRAGMA table_info(mails)").all().map((c) => c.name);
     if (!columns.includes("reply_to")) db.exec("ALTER TABLE mails ADD COLUMN reply_to TEXT");
     if (!columns.includes("room")) db.exec("ALTER TABLE mails ADD COLUMN room TEXT");
     if (!columns.includes("quiet")) db.exec("ALTER TABLE mails ADD COLUMN quiet INTEGER");
+    if (!columns.includes("delivered_to")) db.exec("ALTER TABLE mails ADD COLUMN delivered_to TEXT");
   })();
 }
 
@@ -225,14 +233,23 @@ export class MailBridge {
    * save never joins the old mailbox's session to the new address's UIDs, kind or rules.
    */
   private o: Readonly<BridgeOptions>;
+  /**
+   * The rules for Google's forwards this generation acts on (Codex #37965, #37966): on, and proven when it began. A
+   * proof is evidence, not consent: the forward that proves a rule is never posted, and neither is any after it until
+   * the rule is given on again (MailService turns a rule on without its proof off, so only the owner does that).
+   */
+  private consented: ReadonlySet<Rule>;
   /** Settings saved since this generation began: the next poll's. */
   private next: Readonly<BridgeOptions> | undefined;
+  /** The mailbox was removed from Email settings (Codex #37965, #37966): no poll reads it any more. */
+  private stopped = false;
   private readonly log: (line: string) => void;
 
   constructor(options: BridgeOptions) {
     this.o = Object.freeze({ ...options });
     this.log = options.log ?? ((line) => console.log(`${new Date().toISOString()} ${line}`));
     bridgeTables(options.db);
+    this.consented = this.proven();
   }
 
   /**
@@ -241,6 +258,18 @@ export class MailBridge {
    */
   configure(changes: Partial<Omit<BridgeOptions, "db" | "log">>): void {
     this.next = Object.freeze({ ...(this.next ?? this.o), ...changes });
+  }
+
+  /** The mailbox was removed from Email settings: a poll running now ends its look at the next mail, as at a save. */
+  stop(): void {
+    this.stopped = true;
+  }
+
+  /** The rules of this generation for Google's forwards that are on with their proof kept (forward_proofs). */
+  private proven(): ReadonlySet<Rule> {
+    const mailbox = { address: this.o.address, provider: this.o.provider, authservId: this.o.authservId ?? "" };
+    const kept = this.o.db.query<{ scope: string }, [string]>("SELECT scope FROM forward_proofs WHERE scope = ?1");
+    return new Set(this.o.rules.filter((rule) => rule.match === "google-forward" && rule.enabled && kept.get(forwardProofScope(mailbox, rule)) !== null));
   }
 
   /** Where this mailbox's UIDs are kept: "<address>|". */
@@ -274,6 +303,7 @@ export class MailBridge {
     if (this.next) {
       this.o = this.next;
       this.next = undefined;
+      this.consented = this.proven();
     }
     if (this.o.authservId === undefined && this.o.kind !== "public") {
       await this.drain();
@@ -299,8 +329,9 @@ export class MailBridge {
       const first = db.query<{ first_uid: number }, [string]>("SELECT first_uid FROM boxes WHERE uid_validity = ?1").get(validity)!.first_uid;
       present = new Set(await session.uids(first));
       for (const uid of present) {
-        // Settings saved meanwhile (Codex #37956): the rest waits for the next poll, which reads with them.
-        if (this.next) break;
+        // Settings saved meanwhile (Codex #37956), or the mailbox removed (Codex #37965, #37966): the rest waits for
+        // the next poll, which reads with them.
+        if (this.next || this.stopped) break;
         if (db.query("SELECT 1 FROM mails WHERE uid_validity = ?1 AND uid = ?2").get(validity, uid)) continue;
         try {
           await this.examine(session, validity, uid);
@@ -320,6 +351,19 @@ export class MailBridge {
     }
   }
 
+  /**
+   * The mail ("<uidvalidity>/<uid>") of `key` or `messageId` posted, or being posted, to the same destination (Codex
+   * #37965, #37966): the route `room` and `deliveredTo` of mail from outside, both null for a person's DM. Else undefined.
+   */
+  private done(key: string, messageId: string | undefined, room: string | null, deliveredTo: string | null): string | undefined {
+    const twin = this.o.db
+      .query<{ uid_validity: string; uid: number }, [string, string | null, string | null, string | null]>(
+        "SELECT uid_validity, uid FROM mails WHERE state IN ('posting', 'labelling', 'posted') AND room IS ?3 AND delivered_to IS ?4 AND (key = ?1 OR (?2 IS NOT NULL AND message_id = ?2))"
+      )
+      .get(key, messageId ?? null, room, deliveredTo);
+    return twin ? `${twin.uid_validity}/${twin.uid}` : undefined;
+  }
+
   private note(validity: string, uid: number, state: string, reason: string, fields: { key?: string; messageId?: string; sender?: string } = {}): void {
     this.o.db
       .query("INSERT INTO mails (uid_validity, uid, key, message_id, sender, state, reason, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
@@ -337,12 +381,6 @@ export class MailBridge {
     // than the Hub's keys (200 characters with the agent's id).
     const id = raw.gmailId ?? (messageId ? new Bun.CryptoHasher("sha256").update(messageId).digest("hex") : `${box.uidValidity}/${uid}`);
     const key = `${MAIL_SYSTEM_SOURCE}:${this.o.address}:${id}`;
-    const done = this.o.db
-      .query<{ uid_validity: string; uid: number }, [string, string | null]>(
-        "SELECT uid_validity, uid FROM mails WHERE state IN ('posting', 'labelling', 'posted') AND (key = ?1 OR (?2 IS NOT NULL AND message_id = ?2))"
-      )
-      .get(key, messageId ?? null);
-    if (done) return this.note(validity, uid, "duplicate", `the same mail as ${done.uid_validity}/${done.uid}`, { key, ...(messageId ? { messageId } : {}) });
     // Who sent it: one From header with one address; then, for a forwarding mailbox, on the list, and the provider's
     // own verdict that it is theirs.
     const froms = headers.filter((h) => h.key === "from").length;
@@ -367,13 +405,14 @@ export class MailBridge {
       if (!rule) return this.note(validity, uid, "refused", "no rule of this mailbox takes it", ids);
       const checked = this.o.authservId === undefined ? undefined : authenticated(headers, domain, this.o.authservId);
       const verdict = !checked ? "sender not checked: no trusted authserv-id" : checked.ok ? `sender verified: ${checked.by}` : `sender not verified: ${checked.reason}`;
-      return this.external(validity, uid, mail, headers, sender, rule, delivered ?? this.o.address, verdict, ids);
+      return this.external(validity, uid, mail, headers, sender, rule, { room: this.o.address, deliveredTo: delivered ?? this.o.address }, delivered ?? this.o.address, verdict, ids);
     }
     const authservId = this.o.authservId!;
     // Mail Google forwarded from an address a rule names, to the address the rule is for (this mailbox, or one of its
     // plus addresses), of mail from its sender domain (Can #37920, Codex #37936): its From is the original sender's, on
     // no list. A rule acts only once one real forward was verified for this mailbox, provider, authserv-id and the rule
-    // as it is (Codex #37956): that one is kept as the proof, told the owner, and never posted.
+    // as it is (Codex #37956), and the owner turned it on after that (Codex #37965, #37966: a proof is evidence, not
+    // consent): the forward that proves it is kept as the proof, told the owner, and never posted.
     /** Why each rule's forward is not proven. */
     const unproven = new Map<Rule, string>();
     const forwards = this.o.rules.filter((rule) => rule.match === "google-forward");
@@ -384,15 +423,17 @@ export class MailBridge {
         unproven.set(rule, forward.reason);
         continue;
       }
-      const scope = forwardProofScope({ address: this.o.address, provider: this.o.provider, authservId }, rule);
-      const proven = this.o.db.query("SELECT 1 FROM forward_proofs WHERE scope = ?1").get(scope) !== null;
-      if (rule.enabled && proven) return this.external(validity, uid, mail, headers, sender, rule, `${rule.value} (forwarded to ${to})`, forward.by, ids);
-      this.o.db.query("INSERT OR REPLACE INTO forward_proofs (scope, at) VALUES (?1, ?2)").run(scope, Date.now());
+      if (this.consented.has(rule)) {
+        return this.external(validity, uid, mail, headers, sender, rule, { room: rule.value, deliveredTo: to }, `${rule.value} (forwarded to ${to})`, forward.by, ids);
+      }
+      this.o.db
+        .query("INSERT OR REPLACE INTO forward_proofs (scope, at) VALUES (?1, ?2)")
+        .run(forwardProofScope({ address: this.o.address, provider: this.o.provider, authservId }, rule), Date.now());
       const why = rule.enabled
-        ? `Its rule is on, but was proven for another mailbox, provider, authserv-id or rule, so this one was not posted: the next such forward reaches @${rule.agent}.`
+        ? "Its rule is on, but was not proven for this mailbox, provider, authserv-id and rule when it was turned on, so this one was not posted, nor is any after it until you turn the rule on again in Email settings."
         : "Its rule is off, so it was not posted: you may turn the rule on in Email settings now.";
       const told = await this.flag(key, `a mail from ${sender} that Google forwarded from ${rule.value} to ${to} was verified (${forward.by}). ${why}`);
-      return this.note(validity, uid, "rejected", `a forward by Google from ${rule.value}, verified; its rule ${rule.enabled ? "is proven from now" : "is off"}; ${told}`, ids);
+      return this.note(validity, uid, "rejected", `a forward by Google from ${rule.value}, verified; its rule ${rule.enabled ? "waits to be turned on again" : "is off"}; ${told}`, ids);
     }
     const person = this.o.senders.get(sender);
     if (!person) {
@@ -406,6 +447,10 @@ export class MailBridge {
       const notForwarded = unproven.values().next().value;
       return this.note(validity, uid, "rejected", `${sender} is not on the senders list${notForwarded ? `, nor a forward by Google: ${notForwarded}` : ""}`, ids);
     }
+    // Another UID of a mail done for a person's DM (Gmail's second copy of it): once only. A mail from outside is once
+    // per route instead (external).
+    const twin = this.done(key, messageId, null, null);
+    if (twin) return this.note(validity, uid, "duplicate", `the same mail as ${twin}`, ids);
     const verdict = authenticated(headers, domain, authservId);
     if (!verdict.ok) return this.note(validity, uid, "rejected", verdict.reason, ids);
     // From here the sender is who they say: what goes wrong may be told them (when their mail may go to that address).
@@ -491,10 +536,13 @@ export class MailBridge {
   }
 
   /**
-   * Mail from outside (Can #37909, #37914, #37920), which `rule` takes: into the room of the address it came to or
-   * was forwarded from, for the rule's agent, marked external with `verdict`. No answer by mail, no @names read in it,
-   * no thread matched. Bulk mail the rule drops is noted and dropped; bulk mail it does not opt in to, and mail past
-   * the mailbox's or the rule's wakes this hour, arrives quietly.
+   * Mail from outside (Can #37909, #37914, #37920), which `rule` takes: into the room of its `route` (the address it
+   * came to or was forwarded from, and the address of this mailbox it was delivered to), for the rule's agent, marked
+   * external as to `to` with `verdict`. No answer by mail, no @names read in it, no thread matched. Once per route
+   * (Codex #37965, #37966): another delivery of it on the same route is a duplicate, one on another route (Google's
+   * forward of the same notification to another agent's plus address) a mail of its own. Bulk mail the rule drops is
+   * noted and dropped; bulk mail it does not opt in to, and mail past the mailbox's or the rule's wakes this hour,
+   * arrives quietly.
    */
   private async external(
     validity: string,
@@ -503,10 +551,16 @@ export class MailBridge {
     headers: readonly HeaderLine[],
     sender: string,
     rule: Rule,
+    route: { room: string; deliveredTo: string },
     to: string,
     verdict: string,
-    ids: { key: string; messageId?: string; sender?: string }
+    found: { key: string; messageId?: string; sender?: string }
   ): Promise<void> {
+    // Its key names its route too, so the Hub writes one post per route even where the provider knows a mail only by
+    // its Message-ID (and no Gmail id tells two deliveries of it apart).
+    const ids = { ...found, key: `${found.key}:${new Bun.CryptoHasher("sha256").update(`${route.room}\n${route.deliveredTo}`).digest("hex").slice(0, 12)}` };
+    const twin = this.done(ids.key, ids.messageId, route.room, route.deliveredTo);
+    if (twin) return this.note(validity, uid, "duplicate", `the same mail as ${twin}, on the same route`, ids);
     const bulk = bulkReason(headers);
     if (bulk && rule.bulk === "drop") return this.note(validity, uid, "dropped", `${bulk}: the rule for @${rule.agent} drops bulk mail`, ids);
     const state = await this.hub<StateResponse>(`/api/state?as=${MAIL_SYSTEM_SOURCE}`);
@@ -514,8 +568,8 @@ export class MailBridge {
       return this.note(validity, uid, "refused", `the rule names @${rule.agent}: no such agent on the Hub (or not seen for days)`, ids);
     }
     const { files, dropped } = await this.upload(mail);
-    // The room is the Hub's, bound to the whole address (Codex #37956): the bridge names the address, never a room.
-    const room = rule.match === "google-forward" ? rule.value : this.o.address;
+    // The room is the Hub's, bound to the route (Codex #37956, #37965, #37966): the bridge names the route, never a room.
+    const { room, deliveredTo } = route;
     const text = mailText({
       from: sender,
       subject: mail.subject ?? "",
@@ -541,10 +595,24 @@ export class MailBridge {
       return undefined;
     })();
     db.query(
-      `INSERT INTO mails (uid_validity, uid, key, message_id, sender, state, reason, targets, text, files, room, quiet, at)
-       VALUES (?1, ?2, ?3, ?4, ?5, 'posting', ?6, ?7, ?8, ?9, ?10, ?11, ?12)`
-    ).run(validity, uid, ids.key, ids.messageId ?? null, sender, `external: ${verdict}${why ? `; quiet: ${why}` : ""}`, JSON.stringify([rule.agent]), text, JSON.stringify(files.map((f) => f.id)), room, why ? 1 : 0, now);
-    this.log(`mail ${validity}/${uid} external from ${sender} for @${rule.agent} in the room of ${room}${why ? ` (quiet: ${why})` : ""}`);
+      `INSERT INTO mails (uid_validity, uid, key, message_id, sender, state, reason, targets, text, files, room, delivered_to, quiet, at)
+       VALUES (?1, ?2, ?3, ?4, ?5, 'posting', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`
+    ).run(
+      validity,
+      uid,
+      ids.key,
+      ids.messageId ?? null,
+      sender,
+      `external: ${verdict}${why ? `; quiet: ${why}` : ""}`,
+      JSON.stringify([rule.agent]),
+      text,
+      JSON.stringify(files.map((f) => f.id)),
+      room,
+      deliveredTo,
+      why ? 1 : 0,
+      now
+    );
+    this.log(`mail ${validity}/${uid} external from ${sender} for @${rule.agent} in the room of ${room} delivered to ${deliveredTo}${why ? ` (quiet: ${why})` : ""}`);
   }
 
   /**
@@ -567,9 +635,11 @@ export class MailBridge {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               from: MAIL_SYSTEM_SOURCE,
-              // Mail from outside: into the room of its address, for the agent (Can #37914, Codex #37956); else the
-              // person's DM with it.
-              ...(mail.room ? { to: `@${target}`, mailbox: mail.room, ...(mail.quiet ? { quiet: true } : {}) } : { to: `@{${mail.person},${target}}` }),
+              // Mail from outside: into the room of its route, for the agent (Can #37914, Codex #37956, #37965,
+              // #37966); else the person's DM with it.
+              ...(mail.room
+                ? { to: `@${target}`, mailbox: mail.room, deliveredTo: mail.delivered_to, ...(mail.quiet ? { quiet: true } : {}) }
+                : { to: `@{${mail.person},${target}}` }),
               ...(replyToSeq === undefined ? {} : { replyToSeq }),
               text: mail.text,
               fileIds: JSON.parse(mail.files),

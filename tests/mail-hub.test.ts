@@ -150,7 +150,7 @@ test("@mail's mail from outside goes only into the Hub's own private room of its
   const { bus, dataDir } = hub();
   await agent(bus, "mail", { bridge: true });
   const codex = await agent(bus, "codex");
-  const outside = { from: "mail", to: "@codex", mailbox: "info@zekiworks.ai", text: "external mail from notifications@github.com" };
+  const outside = { from: "mail", to: "@codex", mailbox: "info@zekiworks.ai", deliveredTo: "hildeagenthub@gmail.com", text: "external mail from notifications@github.com" };
   // A Hub with no owner has nobody to read it: refused, and no room is made.
   const unread = await postJson(bus, "/api/messages", outside);
   expect(unread.status).toBe(409);
@@ -174,12 +174,15 @@ test("@mail's mail from outside goes only into the Hub's own private room of its
   const other = await send(bus, { ...outside, mailbox: "info@example.org" });
   expect(other.conversation).toMatchObject({ name: "mail-info-example-org", visibility: "private" });
   expect(other.conversation.id).not.toBe(posted.conversation.id);
-  // Never into a DM with a person, under a note, for a room by name, for something not an address, or for two agents.
+  // Never into a DM with a person, under a note, for a room by name, for something not an address, without the address
+  // it was delivered to, or for two agents.
   for (const wrong of [
     { ...outside, to: "@{can,codex}" },
     { ...outside, replyToSeq: posted.message.seq },
     { ...outside, mailbox: undefined, room: "mail-info-zekiworks-ai" },
     { ...outside, mailbox: "mail-info-zekiworks-ai" },
+    { ...outside, deliveredTo: undefined },
+    { ...outside, deliveredTo: "hildeagenthub" },
     { ...outside, mailbox: undefined, quiet: true },
   ]) {
     expect((await postJson(bus, "/api/messages", wrong)).status).toBe(400);
@@ -196,7 +199,7 @@ async function notesTo(bus: BusServerHandle, owner: string): Promise<string[]> {
   return dm ? (await getJson<MessagesResponse>(bus, `/api/conversations/${dm.id}/messages`, owner)).messages.map((m) => m.text) : [];
 }
 
-test("@mail posts in its room only while it is private with exactly the Hub's owners and its agents; else nothing is posted and the owner alone is told, once (Codex #37956)", async () => {
+test("@mail posts in its room only while it is private with exactly the Hub's owners and its agent; else nothing is posted and the owner alone is told, once (Codex #37956)", async () => {
   const { bus, dataDir } = hub();
   await agent(bus, "mail", { bridge: true });
   await agent(bus, "codex");
@@ -207,7 +210,7 @@ test("@mail posts in its room only while it is private with exactly the Hub's ow
     db.close();
   };
   grant("carol");
-  const outside = { from: "mail", to: "@codex", mailbox: "info@zekiworks.ai", text: "external mail" };
+  const outside = { from: "mail", to: "@codex", mailbox: "info@zekiworks.ai", deliveredTo: "hildeagenthub@gmail.com", text: "external mail" };
   const room = (await send(bus, outside)).conversation.id;
   const refused = async (problem: string) => {
     const res = await postJson(bus, "/api/messages", outside);
@@ -221,7 +224,7 @@ test("@mail posts in its room only while it is private with exactly the Hub's ow
   await refused("#mail-info-zekiworks-ai is open now, not private");
   await refused("#mail-info-zekiworks-ai is open now, not private");
   expect(await notesTo(bus, "carol")).toEqual([
-    "mail> mail from outside to info@zekiworks.ai is not posted: #mail-info-zekiworks-ai is open now, not private. It waits until #mail-info-zekiworks-ai is private again, with exactly the Hub's owners and its agents in it.",
+    "mail> mail from outside to info@zekiworks.ai delivered to hildeagenthub@gmail.com is not posted: #mail-info-zekiworks-ai is open now, not private. It waits until #mail-info-zekiworks-ai is private again, with exactly the Hub's owners and its agent in it.",
   ]);
   await change("project", { from: "carol", visibility: "discoverable" });
   await refused("is discoverable now, not private");
@@ -240,7 +243,7 @@ test("@mail posts in its room only while it is private with exactly the Hub's ow
   await change("remove", { from: "carol", id: "beta" });
   expect((await send(bus, outside)).conversation.id).toBe(room);
   // Each problem told Carol, the first owner, once; nobody else, and nothing reached the room meanwhile.
-  expect((await notesTo(bus, "carol")).map((t) => t.replace(/^mail> mail from outside to info@zekiworks\.ai is not posted: (.*?)\. It waits.*$/, "$1"))).toEqual([
+  expect((await notesTo(bus, "carol")).map((t) => t.replace(/^mail> mail from outside to info@zekiworks\.ai delivered to hildeagenthub@gmail\.com is not posted: (.*?)\. It waits.*$/, "$1"))).toEqual([
     "#mail-info-zekiworks-ai is open now, not private",
     "#mail-info-zekiworks-ai is discoverable now, not private",
     "@can, who is not one of the Hub's owners, is in #mail-info-zekiworks-ai",
@@ -249,4 +252,30 @@ test("@mail posts in its room only while it is private with exactly the Hub's ow
   ]);
   expect(await notesTo(bus, "can")).toEqual([]);
   expect((await getJson<MessagesResponse>(bus, `/api/conversations/${room}/messages`, "carol")).messages.filter((m) => m.systemSource === "mail")).toHaveLength(4);
+});
+
+test("@mail's rooms are one per route: info@'s mail delivered to two plus addresses is in two rooms, and a route whose agent changed takes the one before out (Codex #37965, #37966)", async () => {
+  const { bus, dataDir } = hub();
+  await agent(bus, "mail", { bridge: true });
+  await agent(bus, "codex");
+  await agent(bus, "beta");
+  const db = new Database(path.join(dataDir, "message-bus.sqlite"));
+  setRole(db, "carol", "owner", true);
+  db.close();
+  const outside = (to: string, tag: string) => ({ from: "mail", to, mailbox: "info@zekiworks.ai", deliveredTo: `hildeagenthub+${tag}@gmail.com`, text: `external mail for ${to}` });
+
+  const codexRoute = await send(bus, outside("@codex", "codex"));
+  const betaRoute = await send(bus, outside("@beta", "beta"));
+  expect(codexRoute.conversation).toMatchObject({ name: "mail-info-zekiworks-ai-codex", visibility: "private" });
+  expect(betaRoute.conversation).toMatchObject({ name: "mail-info-zekiworks-ai-beta", visibility: "private" });
+  expect(codexRoute.conversation.members.toSorted()).toEqual(["carol", "codex"]);
+  expect(betaRoute.conversation.members.toSorted()).toEqual(["beta", "carol"]);
+  // The +codex route's rule names @beta now: @codex leaves that room, and its mail with it.
+  const moved = await send(bus, outside("@beta", "codex"));
+  expect(moved.conversation.id).toBe(codexRoute.conversation.id);
+  expect(moved.conversation.members.toSorted()).toEqual(["beta", "carol"]);
+  expect((await getJson<MessagesResponse>(bus, `/api/conversations/${moved.conversation.id}/messages`, "carol")).messages.map((m) => m.text)).toEqual([
+    "mail> external mail for @codex",
+    "mail> external mail for @beta",
+  ]);
 });

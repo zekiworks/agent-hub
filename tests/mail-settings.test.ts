@@ -29,6 +29,8 @@ class FakeServers implements Connector {
   readonly fetched: number[] = [];
   /** Mails in each inbox (by host): UIDVALIDITY 640, UIDs from 1. */
   inbox: number[] = [];
+  /** Runs as each mail is fetched, while the bridge waits for it. */
+  beforeFetch?: (uid: number) => Promise<void>;
 
   mailbox(server: ServerSettings, user: string, password: string): Mailbox {
     return {
@@ -40,6 +42,7 @@ class FakeServers implements Connector {
           uids: async (from) => this.inbox.filter((uid) => uid >= from),
           fetch: async (uid) => {
             this.fetched.push(uid);
+            await this.beforeFetch?.(uid);
             return undefined;
           },
           markPosted: async () => {},
@@ -495,6 +498,24 @@ test("A mailbox read again after it was off starts where its inbox ends, unless 
       expect(b.servers.fetched).toEqual([3]);
     }
   }
+});
+
+test("A mailbox removed while it is read stops at its next mail, as at any save: nothing more of it is read (Codex #37965, #37966)", async () => {
+  const b = bridge(LEGACY);
+  await b.service.poll();
+  b.servers.inbox = [1, 2];
+  // The owner removes the mailbox while its first new mail is fetched.
+  b.servers.beforeFetch = async (uid) => {
+    if (uid !== 1) return;
+    const settings = structuredClone(b.service.settings);
+    settings.mailboxes = [];
+    settings.outgoing.mailbox = "";
+    settings.outgoing.sending = false;
+    expect((await b.call("/api/settings", { settings })).status).toBe(200);
+  };
+  await b.service.poll();
+  expect(b.servers.fetched).toEqual([1]);
+  expect(b.service.status().mailboxes).toEqual({});
 });
 
 test("The first start's migration of mail.sqlite is one transaction after a backup: stopped halfway it changes nothing, and done again it finishes once (antigravity-benchmark #37955)", async () => {
