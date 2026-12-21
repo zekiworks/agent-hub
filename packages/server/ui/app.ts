@@ -445,6 +445,8 @@ async function resync(): Promise<void> {
 
 /** The signed-in person's account id, once known. */
 let account: string | undefined;
+const KEY_REFRESH_MS = 30 * 60_000;
+let renewAdminAt: number | undefined;
 
 /**
  * The signed-in human (GET /api/auth/state), or undefined; also renews the key file links carry. Everyone on the
@@ -453,6 +455,7 @@ let account: string | undefined;
 async function loadAuth(): Promise<string | undefined> {
   const auth = await api<{ me: string | null; linkSigner?: LinkSigner }>("/api/auth/state");
   setLinkSigner(auth.linkSigner);
+  renewAdminAt = auth.linkSigner?.adminKeys ? Date.now() + KEY_REFRESH_MS : undefined;
   if (!auth.me) return undefined;
   account = auth.me;
   drawAccount();
@@ -537,7 +540,12 @@ async function boot(): Promise<void> {
   restoreState(signedIn);
   void loadAgentRequests();
   // Admin page keys rotate hourly. Renew before expiry, even on a page opened just before the hour.
-  setInterval(() => void loadAuth().catch(() => undefined), 30 * 60_000);
+  const refreshKeys = () => void loadAuth().catch(() => undefined);
+  setInterval(refreshKeys, KEY_REFRESH_MS);
+  // A suspended tab may miss both the timer and a reconnect. Keep unsaved form edits on return (#38137).
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && renewAdminAt !== undefined && Date.now() >= renewAdminAt) refreshKeys();
+  });
   if (state.me) loadReadMarkers();
   connectViewer({
     onOpen: (reconnected) => {

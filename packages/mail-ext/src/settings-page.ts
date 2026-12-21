@@ -27,7 +27,8 @@ let base = new URL(".", location.href);
 if (window.parent !== window) {
   const channel = new MessageChannel();
   channel.port1.onmessage = ({ data }) => {
-    if (typeof data === "string" && /^\d+\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(data)) base = new URL(`../${data}/`, base);
+    // Treat a key as one opaque path segment, independent of the Hub's signing format.
+    if (typeof data === "string" && /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(data)) base = new URL(`../${data}/`, base);
   };
   window.parent.postMessage({ type: "agent-bus:renew-page", path: location.pathname }, location.origin, [channel.port2]);
 }

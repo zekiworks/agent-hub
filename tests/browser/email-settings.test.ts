@@ -63,13 +63,26 @@ browserTest("The admin opens and saves Email settings through Tools; other peopl
     // Keep the form open across a key change. The original URL must stop working even as Save succeeds.
     const original = await admin.page.locator("iframe[title='Email settings…']").getAttribute("src");
     ahead = 2 * 3600_000;
-    expect((await fetch(new URL(original!, hub.url))).status).toBe(403);
+    const expired = await fetch(new URL(original!, hub.url));
+    expect(expired.status).toBe(403);
+    expect(await expired.text()).toContain("This link expired or needs admin access");
     const renewed = admin.page.waitForResponse((r) => new URL(r.url()).pathname === "/api/auth/state" && r.ok());
     await admin.page.clock.fastForward("01:00:00");
     await renewed;
     await frame.getByRole("button", { name: "Save", exact: true }).click();
     await frame.getByText("Saved, and in use.").waitFor({ timeout: 5000 });
     expect(mail.settings.outgoing.senderName).toBe("Dispatch desk");
+    // A sleeping tab missed the timer but kept its socket. Move wall time without running interval callbacks.
+    await frame.getByLabel("Sender name").fill("Morning dispatch");
+    ahead += 2 * 3600_000;
+    const wake = admin.page.waitForResponse((r) => new URL(r.url()).pathname === "/api/auth/state" && r.ok(), { timeout: 5000 });
+    await admin.page.clock.setSystemTime(new Date(Date.now() + ahead));
+    await admin.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await wake;
+    const saved = admin.page.waitForResponse((r) => new URL(r.url()).pathname.endsWith("/api/settings") && r.ok(), { timeout: 5000 });
+    await frame.getByRole("button", { name: "Save", exact: true }).click();
+    await saved;
+    expect(mail.settings.outgoing.senderName).toBe("Morning dispatch");
     expect(mail.settings.outgoing.sending).toBe(false);
     if (SHOTS) await admin.page.screenshot({ path: path.join(SHOTS, "email-settings-1280.png") });
   } finally {

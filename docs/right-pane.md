@@ -293,8 +293,9 @@ a transparent background. The Hub lists the names in `GET /api/state` (`extensio
   `Authorization: Bearer <session>` instead of a key. Do not put the session in a URL.
 - An admin frame can keep edits across key changes, as Email settings does. Send the parent
   `{ type: "agent-bus:renew-page", path: location.pathname }` with a `MessageChannel` port, targeting
-  `location.origin`. The other port receives fresh keys for that page and session only. Use the new key in the
-  base path for subsequent requests. Otherwise reopen the page when its link expires.
+  `location.origin`. The request must come from the frame at the exact path the Hub opened, before navigating
+  elsewhere. The other port receives fresh keys for that page and session only. Use the new key in the base path
+  for subsequent requests. Otherwise reopen the page when its link expires.
 - Opening the link in a new tab keeps the same sandbox as the frame. Scripts and popups work; forms, downloads
   and access to the Hub's browser storage do not. Use buttons and `fetch` for changes.
 - GET and HEAD; server-sent event streams pass through unbuffered, and byte ranges too (`Range` and `If-Range` go to
