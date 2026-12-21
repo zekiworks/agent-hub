@@ -50,7 +50,7 @@ test("the menu lists every tool, the found and connected ones first and checked,
     "> [x] Claude Code found",
     "[x] Qwen Code connected before",
     "[x] Grok Build found",
-    "[ ] omp (oh-my-pi) not found on this machine",
+    "[ ] OMP (recommended) not found on this machine",
     "[ ] pi (pi-coding-agent) not found on this machine",
     "[ ] Codex not found on this machine",
     "[ ] GitHub Copilot not found on this machine",
@@ -202,6 +202,24 @@ test("on a narrow terminal no line reaches the last column, and the heading and 
   const text = lines.join(" ").replace(/\s+/g, " ");
   expect(text).toContain(HEADING);
   expect(text).toContain("Qwen Code gets the message-bus MCP server in ~/.qwen/settings.json.");
+});
+
+test("at 40 columns every row still says whether its tool is found, with OMP marked recommended", () => {
+  const lines = render(initialState(toolItems(TOOLS, ["pi", "claude", "qwen"], ["qwen", "grok"])), 40);
+  const rows = lines.filter((l) => /^[> ] \[[x ]\] /.test(l)).map((l) => l.replace(/\s+/g, " ").trim());
+  for (const line of lines) expect(line.length).toBeLessThanOrEqual(39);
+  expect(rows).toEqual([
+    "> [x] pi (pi-coding-agent) found",
+    "[x] Claude Code found",
+    "[x] Qwen Code found",
+    "[x] Grok Build not found",
+    "[ ] OMP (recommended) not found",
+    "[ ] Codex not found",
+    "[ ] GitHub Copilot not found",
+    "[ ] OpenCode V2 not found",
+    "[ ] Antigravity not found",
+    "[ ] Hermes Agent not found",
+  ]);
 });
 
 test("an unknown tool is refused rather than listed without a description", () => {

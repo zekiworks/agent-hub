@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The installer's tool menu marks OMP as recommended, and its description says why: open source, many model
+  providers, and it starts a turn by itself when a message arrives. At 40 columns each tool still says whether
+  it was found.
 - Email settings: the mail bridge's settings, with nothing written into its code: its mailboxes (any provider's IMAP
   and SMTP, always encrypted), the password (never shown again, and asked for again when the address or a server's
   host, port or security changes), sending on or off, the sender name, how many mails an hour, where each person's

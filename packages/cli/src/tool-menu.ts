@@ -17,7 +17,7 @@ import { HARNESSES } from "./harnesses";
 
 /** What connecting each tool does, in a sentence or two: shown under the list for the focused tool. */
 export const TOOL_ABOUT: Readonly<Record<string, string>> = {
-  omp: "Every omp session you start joins the Hub under its project folder and gets the message-bus tool (an extension file in ~/.omp/agent/extensions). Hub messages reach a session after its current tool call and wake it when idle.",
+  omp: "We recommend omp: it is open source, works with many model providers, and starts a turn by itself when a message arrives. Every omp session you start joins the Hub under its project folder and gets the message-bus tool (an extension file in ~/.omp/agent/extensions). Hub messages reach a session after its current tool call and wake it when idle.",
   pi: "Every pi session you start joins the Hub under its project folder and gets the message-bus tool (an extension file in ~/.pi/agent/extensions). Hub messages reach a session after its current tool call and wake it when idle.",
   claude: "Claude Code gets the message-bus plugin, installed with the claude command from a local marketplace. Its sessions join the Hub; an idle one wakes for a message only with a claude.ai login and the channel flag.",
   codex: "Codex gets the message-bus plugin, registered with the codex command. Its sessions join the Hub once you trust the plugin's hooks in Codex (its Review hooks prompt, or /hooks).",
@@ -34,6 +34,9 @@ export const TOOL_ABOUT: Readonly<Record<string, string>> = {
  * claude…" without it): checking one that is not found cannot work until the tool is installed, so the menu says so.
  */
 const NEEDS_ITS_COMMAND: Readonly<Record<string, true>> = { claude: true, codex: true, hermes: true };
+
+/** The tool the README recommends, marked so in its row (Ümit #38134). */
+const RECOMMENDED = "omp";
 
 export interface ToolItem {
   id: string;
@@ -154,13 +157,18 @@ export function render(state: MenuState, columns: number, open = true): string[]
   const indent = (lines: string[]): string[] => lines.map((l) => `  ${l}`);
   const lines = wrap(HEADING, text + 2);
   if (open) lines.push(...indent(wrap(HINT, text)));
-  const width = Math.max(...state.items.map((i) => i.title.length));
+  // The recommended tool's label is no wider than the longest title, so it never pushes every row's status out.
+  const label = (item: ToolItem): string => (item.id === RECOMMENDED ? `${item.id.toUpperCase()} (recommended)` : item.title);
+  const width = Math.max(...state.items.map((i) => label(i).length));
+  // Room left for the status after "> [x] ", the label and two spaces: when the long status does not fit, just "found"
+  // or "not found", so a narrow terminal still shows which tools are on this machine.
+  const room = Math.max(1, columns - 1) - 6 - width - 2;
   state.items.forEach((item, i) => {
     const marker = open && i === state.focus ? ">" : " ";
-    const status = item.connected
-      ? item.found ? "connected before" : "connected before, not found now"
-      : item.found ? "found" : "not found on this machine";
-    lines.push(`${marker} [${state.checked[i] ? "x" : " "}] ${item.title.padEnd(width)}  ${status}`);
+    const [long, short] = item.connected
+      ? item.found ? ["connected before", "found"] : ["connected before, not found now", "not found"]
+      : item.found ? ["found", "found"] : ["not found on this machine", "not found"];
+    lines.push(`${marker} [${state.checked[i] ? "x" : " "}] ${label(item).padEnd(width)}  ${long.length <= room ? long : short}`);
   });
   const item = state.items[state.focus];
   if (open && item) {
