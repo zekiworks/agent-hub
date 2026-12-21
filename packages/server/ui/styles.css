@@ -4750,14 +4750,18 @@ ul.md-list ul.md-list { list-style: circle; }
   background: var(--accent-soft);
   color: var(--accent);
 }
-/* Share all files says what it does and how far it got in words beside its icon: a phone has no hover for the title
-   (Codex #37504). */
-.msg-share-all-btn {
+/* Share all files says what it does and how far it got in words beside its icon: a phone has no hover for the title.
+   Its words in the page's text colour on the soft accent, in every state: the accent's blue under them read poorly. */
+.msg-share-all-btn,
+.msg-share-all-btn.file-share-ready {
   gap: 6px;
   white-space: nowrap;
+  background: var(--accent-soft);
+  color: var(--text);
 }
 .msg-share-all-btn .icon-label {
   font-size: 14px;
+  color: var(--text);
 }
 
 /* On a phone, ↩ 🎤 ↪ and Share left a file's name a dozen letters, so its type (md, json, png) was cut off
