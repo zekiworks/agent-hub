@@ -150,7 +150,7 @@ test("@mail's mail from outside goes only into the Hub's own private room of its
   const { bus, dataDir } = hub();
   await agent(bus, "mail", { bridge: true });
   const codex = await agent(bus, "codex");
-  const outside = { from: "mail", to: "@codex", mailbox: "info@zekiworks.ai", deliveredTo: "hildeagenthub@gmail.com", text: "external mail from notifications@github.com" };
+  const outside = { from: "mail", to: "@codex", mailbox: "info@zekiworks.ai", deliveredTo: "hildeagenthub@gmail.com", rule: "r1", text: "external mail from notifications@github.com" };
   // A Hub with no owner has nobody to read it: refused, and no room is made.
   const unread = await postJson(bus, "/api/messages", outside);
   expect(unread.status).toBe(409);
@@ -175,7 +175,7 @@ test("@mail's mail from outside goes only into the Hub's own private room of its
   expect(other.conversation).toMatchObject({ name: "mail-info-example-org", visibility: "private" });
   expect(other.conversation.id).not.toBe(posted.conversation.id);
   // Never into a DM with a person, under a note, for a room by name, for something not an address, without the address
-  // it was delivered to, or for two agents.
+  // it was delivered to or its rule (Codex #37972), or for two agents.
   for (const wrong of [
     { ...outside, to: "@{can,codex}" },
     { ...outside, replyToSeq: posted.message.seq },
@@ -183,6 +183,8 @@ test("@mail's mail from outside goes only into the Hub's own private room of its
     { ...outside, mailbox: "mail-info-zekiworks-ai" },
     { ...outside, deliveredTo: undefined },
     { ...outside, deliveredTo: "hildeagenthub" },
+    { ...outside, rule: undefined },
+    { ...outside, rule: "Not a key" },
     { ...outside, mailbox: undefined, quiet: true },
   ]) {
     expect((await postJson(bus, "/api/messages", wrong)).status).toBe(400);
@@ -210,7 +212,7 @@ test("@mail posts in its room only while it is private with exactly the Hub's ow
     db.close();
   };
   grant("carol");
-  const outside = { from: "mail", to: "@codex", mailbox: "info@zekiworks.ai", deliveredTo: "hildeagenthub@gmail.com", text: "external mail" };
+  const outside = { from: "mail", to: "@codex", mailbox: "info@zekiworks.ai", deliveredTo: "hildeagenthub@gmail.com", rule: "r1", text: "external mail" };
   const room = (await send(bus, outside)).conversation.id;
   const refused = async (problem: string) => {
     const res = await postJson(bus, "/api/messages", outside);
@@ -262,7 +264,7 @@ test("@mail's rooms are one per route: info@'s mail delivered to two plus addres
   const db = new Database(path.join(dataDir, "message-bus.sqlite"));
   setRole(db, "carol", "owner", true);
   db.close();
-  const outside = (to: string, tag: string) => ({ from: "mail", to, mailbox: "info@zekiworks.ai", deliveredTo: `hildeagenthub+${tag}@gmail.com`, text: `external mail for ${to}` });
+  const outside = (to: string, tag: string) => ({ from: "mail", to, mailbox: "info@zekiworks.ai", deliveredTo: `hildeagenthub+${tag}@gmail.com`, rule: tag, text: `external mail for ${to}` });
 
   const codexRoute = await send(bus, outside("@codex", "codex"));
   const betaRoute = await send(bus, outside("@beta", "beta"));

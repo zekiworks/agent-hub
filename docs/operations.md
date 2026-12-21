@@ -790,14 +790,16 @@ sends nothing.
   agent is never taken from the address itself. Mail delivered to a plus address no rule names reaches nobody: the
   owner alone is told.
 - **Mail from outside:** a public mailbox's mail, and on a forwarding mailbox mail Google forwarded (below), goes
-  into the private room of its route: the whole address it came to or was forwarded from, and the address of the
-  mailbox it was delivered to (`#mail-info-zekiworks-ai-message-bus` for info@'s forwards to
-  `hildeagenthub+message-bus@gmail.com`; another agent's plus address, or info@ at another domain, is another room,
-  so they never share their mail). The Hub makes it once with its owners and the rule's agent, and keeps it by its
-  id: a room is never found by its name, so no room someone made, open or not, ever gets this mail. It is posted
-  there only while that room is private with exactly the Hub's owners as its people and the route's agent; when the
-  rule names another agent, the one before is taken out at the route's next mail, and with it its access to the
-  room's mail. An owner taken out or granted since, someone else added, or the room made open or discoverable stops
+  into the private room of its route and rule: the whole address it came to or was forwarded from, the address of
+  the mailbox it was delivered to, and the rule that took it (`#mail-info-zekiworks-ai-message-bus` for info@'s
+  forwards to `hildeagenthub+message-bus@gmail.com`; another agent's plus address, info@ at another domain, or
+  another rule on the same address, such as invoices for one agent and the rest for another, is another room, so
+  they never share their mail; a second rule's room on one address is numbered, `#mail-info-zekiworks-ai-2`). A rule
+  keeps its room when it is edited or moved. The Hub makes it once with its owners and the rule's agent, and keeps
+  it by its id: a room is never found by its name, so no room someone made, open or not, ever gets this mail. It is
+  posted there only while that room is private with exactly the Hub's owners as its people and the rule's agent;
+  when the rule names another agent, the one before is taken out at the rule's next mail, and with it its access to
+  the room's mail. An owner taken out or granted since, someone else added, or the room made open or discoverable stops
   it, the first owner is told why in their DM with @system (once for each problem), and the mail waits until the
   room is right again. It is never put into a person's DM. It is marked external with its sender's verdict
   (`mail> external mail from … (sender verified: dmarc=pass)`), and it is never answered by mail, never routed by

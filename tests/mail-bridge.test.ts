@@ -905,9 +905,10 @@ test("Mail from outside wakes its agent at most so often an hour, per mailbox an
   on.mailbox.deliver(mail({ from: ["From: B <b@example.org>"], body: "two" }));
   on.mailbox.deliver(mail({ from: ["From: C <c@example.org>"], body: "three" }));
   await on.bridge.poll();
-  const { messages } = (await room(on, "mail-hildeagenthub-gmail-com"))!;
-  // GitHub's rule wakes once; the mailbox three times in all; every mail arrives.
-  expect(messages.map((m) => m.wake ?? [])).toEqual([["codex"], [], ["codex"], ["codex"], []]);
+  // GitHub's rule wakes once; the mailbox three times in all; every mail arrives, each rule's in its own room (Codex
+  // #37972).
+  expect((await room(on, "mail-hildeagenthub-gmail-com"))!.messages.map((m) => m.wake ?? [])).toEqual([["codex"], []]);
+  expect((await room(on, "mail-hildeagenthub-gmail-com-2"))!.messages.map((m) => m.wake ?? [])).toEqual([["codex"], ["codex"], []]);
 
   // An hour on, it wakes again.
   setSystemTime(new Date(Date.now() + 61 * 60_000));
@@ -927,11 +928,10 @@ test("Automatic and bulk mail from outside arrives quietly, is dropped, or wakes
   on.mailbox.deliver(mail({ from: ["From: Shop <deals@shop.example.org>"], headers: ["Precedence: bulk"], body: "sale" }));
   await on.bridge.poll();
   expect(noted(on, dropped)).toEqual({ state: "dropped", reason: "Precedence: list: the rule for @codex drops bulk mail" });
-  const { messages } = (await room(on, "mail-hildeagenthub-gmail-com"))!;
-  expect(messages.map((m) => [m.text.includes("build failed") ? "build failed" : m.text.includes("sale") ? "sale" : m.text, m.wake ?? []])).toEqual([
-    ["build failed", ["codex"]],
-    ["sale", []],
-  ]);
+  // Each rule's mail in its own room (Codex #37972): CI's first, then the rest's.
+  const text = (m: Message) => (m.text.includes("build failed") ? "build failed" : m.text.includes("sale") ? "sale" : m.text);
+  expect((await room(on, "mail-hildeagenthub-gmail-com"))!.messages.map((m) => [text(m), m.wake ?? []])).toEqual([["build failed", ["codex"]]]);
+  expect((await room(on, "mail-hildeagenthub-gmail-com-2"))!.messages.map((m) => [text(m), m.wake ?? []])).toEqual([["sale", []]]);
 });
 
 /**
@@ -1220,6 +1220,66 @@ test("Each route has a room of its own: info@'s forwards to two agents' plus add
   expect(after.conversation.id).toBe(ours.conversation.id);
   expect(after.conversation.members.toSorted()).toEqual(["can", "codex"]);
   expect(after.messages.at(-1)!.wake).toEqual(["codex"]);
+});
+
+/** The text of every message agent `id` can read on the Hub now, in each conversation it is in. */
+async function readable(on: World, id: string): Promise<string[]> {
+  const { conversations } = await getJson<StateResponse>(on.bus, `/api/state?as=${id}`);
+  const texts: string[] = [];
+  for (const c of conversations) {
+    texts.push(...(await getJson<MessagesResponse>(on.bus, `/api/conversations/${c.id}/messages?as=${id}`)).messages.map((m) => m.text));
+  }
+  return texts;
+}
+
+test("Two rules on one address have a room each: invoices reach @codex and the rest @message-bus, and neither ever gets a word of the other's mail, also after the invoice rule is edited (Codex #37972)", async () => {
+  const invoices = rule("subject", "Invoice", "codex");
+  const rest = rule("all", "", "message-bus");
+  const on = await world({ kind: "public", rules: [invoices, rest] });
+  grantOwner(on.bus, "can");
+  const customer = (subject: string, body: string) => mail({ from: ["From: Customer <customer@example.org>"], returnPath: "<customer@example.org>", subject, body });
+  // Alternating, each read on its own: before, each mail took the one room of the address from the other agent, who
+  // then got the room's mail before it as quiet context.
+  for (const [subject, body] of [
+    ["Invoice INV-1001", "Amount due for INV-1001: 1200 EUR."],
+    ["Customer inquiry Q-2001", "Private question Q-2001 about our contract."],
+    ["Invoice INV-1002", "Amount due for INV-1002: 900 EUR."],
+    ["Customer inquiry Q-2002", "Private question Q-2002 about a refund."],
+  ]) {
+    on.mailbox.deliver(customer(subject!, body!));
+    await on.bridge.poll();
+  }
+  await until("both agents got their second mail", () =>
+    on.codex.received.some((d) => d.message.text.includes("INV-1002")) && on.messageBus.received.some((d) => d.message.text.includes("Q-2002"))
+  );
+  // What each agent was sent over its connection (woken or as quiet context), and what it can read on the Hub now.
+  const codexGot = on.codex.received.map((d) => d.message.text);
+  const messageBusGot = on.messageBus.received.map((d) => d.message.text);
+  const codexReads = await readable(on, "codex");
+  const messageBusReads = await readable(on, "message-bus");
+  for (const texts of [codexGot, codexReads]) {
+    expect(texts).toEqual([expect.stringContaining("Amount due for INV-1001"), expect.stringContaining("Amount due for INV-1002")]);
+    expect(texts.filter((t) => t.includes("Q-200"))).toEqual([]);
+  }
+  for (const texts of [messageBusGot, messageBusReads]) {
+    expect(texts).toEqual([expect.stringContaining("Private question Q-2001"), expect.stringContaining("Private question Q-2002")]);
+    expect(texts.filter((t) => t.includes("INV-100"))).toEqual([]);
+  }
+  const invoiceRoom = (await room(on, "mail-hildeagenthub-gmail-com"))!;
+  const restRoom = (await room(on, "mail-hildeagenthub-gmail-com-2"))!;
+  expect(invoiceRoom.conversation.members.toSorted()).toEqual(["can", "codex"]);
+  expect(restRoom.conversation.members.toSorted()).toEqual(["can", "message-bus"]);
+
+  // The invoice rule edited (its subject words), keeping its id: its mail stays in its room, for @codex alone.
+  on.bridge.configure({ rules: [{ ...invoices, value: "Bill" }, rest] });
+  on.mailbox.deliver(customer("Bill INV-1003", "Amount due for INV-1003: 300 EUR."));
+  await on.bridge.poll();
+  await until("@codex got the bill", () => on.codex.received.some((d) => d.message.text.includes("INV-1003")));
+  const after = (await room(on, "mail-hildeagenthub-gmail-com"))!;
+  expect(after.conversation.members.toSorted()).toEqual(["can", "codex"]);
+  expect(after.messages.map((m) => m.text)).toEqual([expect.stringContaining("INV-1001"), expect.stringContaining("INV-1002"), expect.stringContaining("INV-1003")]);
+  expect(on.messageBus.received.filter((d) => d.message.text.includes("INV-100"))).toEqual([]);
+  expect((await room(on, "mail-hildeagenthub-gmail-com-2"))!.messages).toHaveLength(2);
 });
 
 test("One notification Google forwarded to two plus addresses reaches each route once: its Message-ID on another route is a mail of its own, on the same route a duplicate (Codex #37965, #37966)", async () => {

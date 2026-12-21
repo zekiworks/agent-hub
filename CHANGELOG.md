@@ -15,11 +15,12 @@
 - The bridge reads a mailbox only once its provider's sign on sender checks is set (Gmail's counts only for Gmail),
   answers a sender only at the one address their mail goes to and only while sending is on, and starts with nothing
   set when there is nothing to take over.
-- A public mailbox takes mail from anyone and hands it by its rules to an agent in the private room of that mailbox's
-  address, marked as mail from outside, never answered and never woken for more than so many mails an hour;
-  newsletters and automatic mail arrive quietly or are dropped. The room must stay private with just the Hub's owners
-  and its agent in it: otherwise nothing is posted, and the owner is told. When a rule names another agent, the one
-  before leaves the room, and its mail with it.
+- A public mailbox takes mail from anyone and hands it by its rules to an agent in a private room of that rule,
+  marked as mail from outside, never answered and never woken for more than so many mails an hour; newsletters and
+  automatic mail arrive quietly or are dropped. Two rules on one address (invoices for one agent, the rest for
+  another) have two rooms, so neither agent sees the other's mail; a rule keeps its room when you edit or move it.
+  The room must stay private with just the Hub's owners and its agent in it: otherwise nothing is posted, and the
+  owner is told. When a rule names another agent, the one before leaves the room, and its mail with it.
 - Mail a Google Workspace address forwards to the Hub's mailbox (GitHub's notifications, say), or to one of its plus
   addresses (`hub+message-bus@gmail.com`, one Gmail filter per agent), can go to an agent in a room of that address
   and plus address alone, so two agents' forwards never share a room, and one notification forwarded to both reaches

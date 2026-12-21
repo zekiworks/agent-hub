@@ -7,11 +7,11 @@
 // Mail from outside (Can #37909, #37914, #37920): a public mailbox takes mail from anyone, and a forwarding mailbox takes
 // mail Google forwarded from an address its rule names (googleForward). The first matching rule names the agent; the
 // mail goes into the room of its route, the address it came to or was forwarded from and the address of this mailbox it
-// was delivered to (the Hub makes it once, with the Hub's owners and the route's agent, and posts there only while it
-// stays so: Codex #37956, #37965, #37966), marked external with its sender's verdict, never in a person's DM, never
-// answered by mail, never routed by @names in it, never matched to a thread by In-Reply-To. It wakes the agent at most
-// so many times an hour per mailbox and per rule of that mailbox; past that, and for automatic or bulk mail unless the
-// rule opts in, it arrives quietly (or the rule drops bulk mail).
+// was delivered to, and of its rule: two rules never share a room (the Hub makes it once, with the Hub's owners and the
+// rule's agent, and posts there only while it stays so: Codex #37956, #37965, #37966, #37972), marked external with
+// its sender's verdict, never in a person's DM, never answered by mail, never routed by @names in it, never matched to
+// a thread by In-Reply-To. It wakes the agent at most so many times an hour per mailbox and per rule of that mailbox;
+// past that, and for automatic or bulk mail unless the rule opts in, it arrives quietly (or the rule drops bulk mail).
 //
 // Nothing wakes an agent twice: the mails done are kept in <data dir>/mail/mail.sqlite by (mailbox, UIDVALIDITY, UID)
 // and, for each destination (a person's DM, or a route's room: Codex #37965, #37966), by Message-ID; each post carries
@@ -108,10 +108,12 @@ interface Posting {
   reply_to: string | null;
   /**
    * Mail from outside: the address whose room it goes in (Can #37914, Codex #37956), the address of this mailbox it was
-   * delivered to (the two are its route: Codex #37965, #37966), and whether it wakes nobody.
+   * delivered to (the two are its route: Codex #37965, #37966), the id of the rule that took it (its room is that
+   * rule's alone: Codex #37972), and whether it wakes nobody.
    */
   room: string | null;
   delivered_to: string | null;
+  rule: string | null;
   quiet: number | null;
 }
 
@@ -205,13 +207,14 @@ export function bridgeTables(db: Database): void {
   `);
     sendTables(db);
     // An answer to an agent's mail keeps the note it replies to (Can #36779); mail from outside the address whose room
-    // it goes in and whether it wakes (Can #37914), and the address of the mailbox it was delivered to (its route, with
-    // the room: Codex #37965, #37966). A mails table from before has none of these columns.
+    // it goes in and whether it wakes (Can #37914), the address of the mailbox it was delivered to (its route, with the
+    // room: Codex #37965, #37966), and its rule (Codex #37972). A mails table from before has none of these columns.
     const columns = db.query<{ name: string }, []>("PRAGMA table_info(mails)").all().map((c) => c.name);
     if (!columns.includes("reply_to")) db.exec("ALTER TABLE mails ADD COLUMN reply_to TEXT");
     if (!columns.includes("room")) db.exec("ALTER TABLE mails ADD COLUMN room TEXT");
     if (!columns.includes("quiet")) db.exec("ALTER TABLE mails ADD COLUMN quiet INTEGER");
     if (!columns.includes("delivered_to")) db.exec("ALTER TABLE mails ADD COLUMN delivered_to TEXT");
+    if (!columns.includes("rule")) db.exec("ALTER TABLE mails ADD COLUMN rule TEXT");
   })();
 }
 
@@ -537,8 +540,9 @@ export class MailBridge {
 
   /**
    * Mail from outside (Can #37909, #37914, #37920), which `rule` takes: into the room of its `route` (the address it
-   * came to or was forwarded from, and the address of this mailbox it was delivered to), for the rule's agent, marked
-   * external as to `to` with `verdict`. No answer by mail, no @names read in it, no thread matched. Once per route
+   * came to or was forwarded from, and the address of this mailbox it was delivered to) and of `rule` (Codex #37972:
+   * another rule on the same route, for another agent, has a room of its own), for the rule's agent, marked external as
+   * to `to` with `verdict`. No answer by mail, no @names read in it, no thread matched. Once per route
    * (Codex #37965, #37966): another delivery of it on the same route is a duplicate, one on another route (Google's
    * forward of the same notification to another agent's plus address) a mail of its own. Bulk mail the rule drops is
    * noted and dropped; bulk mail it does not opt in to, and mail past the mailbox's or the rule's wakes this hour,
@@ -568,7 +572,8 @@ export class MailBridge {
       return this.note(validity, uid, "refused", `the rule names @${rule.agent}: no such agent on the Hub (or not seen for days)`, ids);
     }
     const { files, dropped } = await this.upload(mail);
-    // The room is the Hub's, bound to the route (Codex #37956, #37965, #37966): the bridge names the route, never a room.
+    // The room is the Hub's, bound to the route and the rule (Codex #37956, #37965, #37966, #37972): the bridge names
+    // them, never a room.
     const { room, deliveredTo } = route;
     const text = mailText({
       from: sender,
@@ -595,8 +600,8 @@ export class MailBridge {
       return undefined;
     })();
     db.query(
-      `INSERT INTO mails (uid_validity, uid, key, message_id, sender, state, reason, targets, text, files, room, delivered_to, quiet, at)
-       VALUES (?1, ?2, ?3, ?4, ?5, 'posting', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`
+      `INSERT INTO mails (uid_validity, uid, key, message_id, sender, state, reason, targets, text, files, room, delivered_to, rule, quiet, at)
+       VALUES (?1, ?2, ?3, ?4, ?5, 'posting', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)`
     ).run(
       validity,
       uid,
@@ -609,10 +614,11 @@ export class MailBridge {
       JSON.stringify(files.map((f) => f.id)),
       room,
       deliveredTo,
+      rule.id,
       why ? 1 : 0,
       now
     );
-    this.log(`mail ${validity}/${uid} external from ${sender} for @${rule.agent} in the room of ${room} delivered to ${deliveredTo}${why ? ` (quiet: ${why})` : ""}`);
+    this.log(`mail ${validity}/${uid} external from ${sender} for @${rule.agent} in the room of ${room} delivered to ${deliveredTo}, rule ${rule.id}${why ? ` (quiet: ${why})` : ""}`);
   }
 
   /**
@@ -635,10 +641,10 @@ export class MailBridge {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               from: MAIL_SYSTEM_SOURCE,
-              // Mail from outside: into the room of its route, for the agent (Can #37914, Codex #37956, #37965,
-              // #37966); else the person's DM with it.
+              // Mail from outside: into the room of its route and rule, for the agent (Can #37914, Codex #37956,
+              // #37965, #37966, #37972); else the person's DM with it.
               ...(mail.room
-                ? { to: `@${target}`, mailbox: mail.room, deliveredTo: mail.delivered_to, ...(mail.quiet ? { quiet: true } : {}) }
+                ? { to: `@${target}`, mailbox: mail.room, deliveredTo: mail.delivered_to, rule: mail.rule, ...(mail.quiet ? { quiet: true } : {}) }
                 : { to: `@{${mail.person},${target}}` }),
               ...(replyToSeq === undefined ? {} : { replyToSeq }),
               text: mail.text,

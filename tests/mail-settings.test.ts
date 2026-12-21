@@ -474,6 +474,43 @@ test("A rule's delivered-to address is its mailbox's own or one of its plus addr
   });
 });
 
+test("A rule keeps its id, and so its room, when it is edited, moved or the bridge restarts; one saved without an id gets one once, and two rules of one id are refused (Codex #37972)", async () => {
+  const b = bridge(LEGACY);
+  const restart = () =>
+    new MailService({ dir: b.dir, db: b.db, busUrl: "http://127.0.0.1:9", token: "t", secretFile: path.join(b.dir, "..", "mail-extension.secret"), connector: b.servers, log: () => {} });
+  const settings = b.service.settings;
+  const [forward, all] = settings.mailboxes[0]!.rules;
+  // An invoice rule sent without an id (as a request or a hand-edited file may): saving gives it one.
+  const invoice = { match: "subject", value: "Invoice", agent: "codex" };
+  expect((await b.call("/api/settings", { settings: { ...settings, mailboxes: [{ ...settings.mailboxes[0], rules: [forward, invoice, all] }] } })).status).toBe(200);
+  const id = b.service.settings.mailboxes[0]!.rules[1]!.id;
+  expect(id).toMatch(/^[a-z0-9]{1,16}$/);
+  // Edited and moved up, it keeps it.
+  const edited = structuredClone(b.service.settings);
+  const [invoices] = edited.mailboxes[0]!.rules.splice(1, 1);
+  edited.mailboxes[0]!.rules.unshift({ ...invoices!, value: "Bill" });
+  expect((await b.call("/api/settings", { settings: edited })).status).toBe(200);
+  expect(b.service.settings.mailboxes[0]!.rules.map((r) => [r.id, r.value])).toEqual([[id, "Bill"], ["g1", "info@zekiworks.ai"], ["all", ""]]);
+
+  // settings.json edited by hand, the rule's id left out: the next start gives it one and writes it, and every start
+  // after it keeps that one.
+  const file = path.join(b.dir, "settings.json");
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  delete saved.mailboxes[0].rules[0].id;
+  writeFileSync(file, JSON.stringify(saved));
+  const given = restart().settings.mailboxes[0]!.rules[0]!.id;
+  expect(given).toMatch(/^[a-z0-9]{1,16}$/);
+  expect(JSON.parse(readFileSync(file, "utf8")).mailboxes[0].rules[0].id).toBe(given);
+  expect(restart().settings.mailboxes[0]!.rules[0]!.id).toBe(given);
+
+  // Two rules of one id would share one room: refused.
+  const twins = structuredClone(b.service.settings);
+  twins.mailboxes[0]!.rules[2]!.id = twins.mailboxes[0]!.rules[0]!.id;
+  const refused = await b.call("/api/settings", { settings: twins });
+  expect(refused.status).toBe(400);
+  expect(refused.body.errors).toEqual({ "mailboxes.0.rules.2.id": "two rules of this mailbox have this key" });
+});
+
 test("A mailbox read again after it was off starts where its inbox ends, unless it says to read what came meanwhile too (Codex #37957)", async () => {
   for (const readWhileOff of [false, true]) {
     const b = bridge(LEGACY);

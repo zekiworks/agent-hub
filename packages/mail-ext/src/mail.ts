@@ -221,8 +221,9 @@ export type BulkAction = (typeof BULK_ACTIONS)[number];
 
 /**
  * One of a mailbox's dispatch rules, in order (Can #37909): the first enabled one that matches routes the mail to
- * `agent`. `id` stays with the rule when rules are reordered, so its hourly wake count (`wakesPerHour`, null: no cap
- * of its own) stays too (Can #37914).
+ * `agent`. `id` stays with the rule when rules are reordered or edited, so its hourly wake count (`wakesPerHour`, null:
+ * no cap of its own) stays too (Can #37914), and so does the room its mail from outside goes in (Codex #37972: two rules
+ * never share one).
  */
 export interface Rule {
   id: string;

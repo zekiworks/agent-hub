@@ -266,8 +266,8 @@ function render(): void {
           cls: "hint",
           textContent:
             m.kind === "public"
-              ? "The first rule that is on and matches routes the mail to its agent, in the room of the address of this mailbox it was delivered to, marked external. Nothing is answered, and @names in it route nothing."
-              : "For mail whose first line names no agent, the first matching rule names one. “Forwarded by Google from” takes mail Google itself forwarded from that address (checked by its seals), into the room of that address and the address it was forwarded to, marked external.",
+              ? "The first rule that is on and matches routes the mail to its agent, in that rule's own room, marked external: two rules never share a room. Nothing is answered, and @names in it route nothing."
+              : "For mail whose first line names no agent, the first matching rule names one. “Forwarded by Google from” takes mail Google itself forwarded from that address (checked by its seals), into that rule's own room, marked external.",
         }),
         ...m.rules.map((r, j) => ruleRow(m, mi, r, j)),
         button("Add rule", () => {
