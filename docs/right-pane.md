@@ -360,12 +360,12 @@ and "needs" (the Inbox's "Waiting for your answer", see [projects.md](projects.m
   `COMPLETE_PORT=7830 COMPLETE_LLAMA_URL=http://127.0.0.1:9962 COMPLETE_HEAL=0 bun run packages/complete-ext/src/server.ts`,
   with `llama-server -m LFM3-1.7B-BF16.gguf --port 9962 -ngl 0`, then pass
   `--ext complete=http://127.0.0.1:7830,box=complete` to `agent-hub serve`. How it decides what to show:
-  [packages/complete-ext/README.md](../packages/complete-ext/README.md).
+  [packages/complete-ext/README.md](https://github.com/zekiworks/agent-hub/blob/main/packages/complete-ext/README.md).
 - **Its model trained on the Hub's own messages:** `agent-hub train-suggestions` fine-tunes LFM3-1.7B (a LoRA) on
   this machine. Training uses `#all` and non-DM conversations containing every selected person; by default that means
   every person on the Hub, and a private room can qualify. It tests the result against the current model and replaces
   the model file only when it is better (it restarts nothing). How, and its privacy:
-  [INSTALL.md](../INSTALL.md#typing-suggestions-trained-on-your-own-messages-optional); the code:
+  [INSTALL.md](https://github.com/zekiworks/agent-hub/blob/main/INSTALL.md#typing-suggestions-trained-on-your-own-messages-optional); the code:
   `packages/complete-ext/finetune/`.
 - **The word being typed** is completed in the page itself, with or without that service (`packages/server/ui/words.ts`):
   English and Turkish word lists built from Tatoeba's sentences (CC BY 2.0 FR) by

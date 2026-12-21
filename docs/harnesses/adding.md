@@ -59,5 +59,5 @@ An install that only writes config is not tested. Before the README row names a 
 - One row in the README's **Supported coding tools** table and one in the table of [docs/install.md](../install.md).
 - The tool in `install.sh`: its name in `KNOWN_TOOLS`, and a case in `tool_found()` if `command -v <name>` does not
   find it.
-- The tool's name in the tool lists of the README ("What you can do"), [INSTALL.md](../../INSTALL.md) ("For people"
+- The tool's name in the tool lists of the README ("What you can do"), [INSTALL.md](https://github.com/zekiworks/agent-hub/blob/main/INSTALL.md) ("For people"
   and "Join a Hub on another machine"), and the release notes.

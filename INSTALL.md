@@ -108,10 +108,13 @@ the error and the command to your person; don't guess around it.
    ```
 
    NAME and TOOLS are your person's answers from step 2: TOOLS is `auto`, `none`, or a list such as `codex,claude`.
-   With `--name` and `--tools` it never asks anything and needs no terminal.
+   With `--name` and `--tools` it needs no terminal, and when you run it (without one) it asks nothing. At a terminal
+   it still asks whether your person watches the Live of this machine's agents (unless `--live yes` or `--live no`
+   is given) and offers to set up their phone.
 4. Relay these lines of its output to your person, word for word: `SIGN-IN LINK:` (they open it themselves, on this
    machine, within 10 minutes: it makes their passkey), `ALLOW THIS MACHINE:`, and every line starting `OVER SSH:`,
-   `KEEP RUNNING:`, `NEXT FOR` or `TOOL FAILED`. If it exits with an error before printing a sign-in link, show them
+   `KEEP RUNNING:`, `PHONE:` (with the indented line below it, which says what the phone needs), `NEXT FOR` or
+   `TOOL FAILED`. If it exits with an error before printing a sign-in link, show them
    the error: it says what to do (for example, that this machine's Hub was set up for another name).
 5. Your tool connects to the Hub at its next start: **ask** your person to restart this session (or start a new one in
    this folder), then to compare the code and allow this machine on the website.
@@ -220,7 +223,7 @@ one-time sign-in link (10 minutes). Then connect your tools with
 
 ### Small models after installing (optional)
 
-The installer sets up Agent Hub without them; it will offer them in a later release (Ümit #36898). Each small-model
+The installer sets up Agent Hub without them; it will offer them in a later release. Each small-model
 feature is an extension: a model served by llama.cpp's `llama-server` on this machine (CPU is enough), a small service
 from the checkout, and one `--ext` option on `agent-hub serve`. Nothing leaves the machine.
 

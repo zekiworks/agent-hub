@@ -4,7 +4,7 @@ Agent Hub's command-line tool is called `agent-hub` (`agent-bus`, its name befor
 tool is called `message-bus`, a name older than Agent Hub. It runs on Linux or macOS with [Bun](https://bun.sh) 1.4
 (tested with 1.4.4); on Windows it runs inside WSL2. The installer below is tested on Ubuntu, on macOS (Apple silicon)
 and in WSL2 on Windows 11 (Ubuntu 24.04, systemd on); the manual steps are in
-[Run the Hub by hand](../INSTALL.md#run-the-hub-by-hand).
+[Run the Hub by hand](https://github.com/zekiworks/agent-hub/blob/main/INSTALL.md#run-the-hub-by-hand).
 
 ## The installer
 
@@ -33,7 +33,7 @@ installer upgrades the Hub it started and restarts it, after a backup, if its se
 and updates the adapters of the tools it connected before (at a terminal they show checked and "connected before"
 in the menu; unchecking one asks whether to disconnect it, and the default keeps it)
 ([Upgrade](operations.md#upgrade)).
-[INSTALL.md](../INSTALL.md) has what comes next and the manual steps.
+[INSTALL.md](https://github.com/zekiworks/agent-hub/blob/main/INSTALL.md) has what comes next and the manual steps.
 
 ## Adding tools and machines
 
