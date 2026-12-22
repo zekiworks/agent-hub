@@ -117,14 +117,16 @@ export async function runPhone(o: PhoneOptions): Promise<number> {
     const steps: Step[] = [];
     // Tailscale Serve's address is this machine's, for whatever it serves there: one route to another service is left
     // alone (Codex #34654).
-    const route = serveRoute(ts.command, ts.host, port);
-    if (typeof route === "object") {
+    const routeNow = (): "none" | "hub" => {
+      const route = serveRoute(ts.command, ts.host, port);
+      if (typeof route !== "object") return route;
       throw new Error(
-        `Tailscale Serve already serves something else at ${address}: ${route.other} (tailscale serve status). ` +
+        `Tailscale Serve already serves something else at https://${ts.host}: ${route.other} (tailscale serve status). ` +
           "agent-hub phone does not replace it. Move that elsewhere, or give the Hub another HTTPS address with " +
           `--public-url (${REMOTE_DOCS}), then run agent-hub phone again.`
       );
-    }
+    };
+    const route = routeNow();
     if (route === "none") {
       steps.push({
         env: {},
@@ -161,6 +163,10 @@ export async function runPhone(o: PhoneOptions): Promise<number> {
       }
     }
     if (!(await consent(steps, o.yes, byHand))) return 1;
+    // The question may have stood open for long. Only what it showed runs: the same Hub must still answer, and a route
+    // made meanwhile is somebody else's, which the guard below would otherwise take for its own (Codex #38830).
+    await sameData(local, instance, o.dataDir);
+    if (routeNow() !== route) throw new Error("what Tailscale Serve serves here changed while this waited for your answer. Nothing was changed; run agent-hub phone again.");
     const https = address;
     let running: Bun.Subprocess | undefined;
     const work = async (): Promise<void> => {
