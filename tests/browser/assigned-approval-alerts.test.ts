@@ -237,8 +237,11 @@ browserTest("the notice of a person's own step is no alert on their page either 
     await uma.page.waitForFunction(() => (window as unknown as { shown: unknown[] }).shown.length > 0, undefined, { timeout: 10_000 });
     await post(hub, "/api/ext/task/actions/reject", "uma", { from: "uma", message_id: ask.message.seq, reason: "not now" });
     await settle();
-    // No banner for it either (Codex #33740).
-    expect(await uma.page.locator(".answer-toast").count()).toBe(0);
+    // No banner for it either (Codex #33740): the room's one banner is the approval's own (Can #38941), counting it alone.
+    const banners = uma.page.locator(".answer-toast");
+    expect(await banners.count()).toBe(1);
+    expect(await banners.textContent()).toContain("May I restart the queue?");
+    expect(await banners.getAttribute("data-count")).toBe("1");
     // Another message naming her after it shows: the page still alerts, and only on that one.
     const later = await alpha.connection.write({ to: "@@ops" }, "@uma understood, later then", { wake: [] });
     await uma.page.waitForFunction(() => (window as unknown as { shown: unknown[] }).shown.length > 1, undefined, { timeout: 10_000 });

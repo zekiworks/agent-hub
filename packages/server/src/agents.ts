@@ -12,6 +12,8 @@ import {
   type AgentSettings,
   type AgentStatus,
   type Conversation,
+  type NotifyFromChoices,
+  type NotifyFromResponse,
   type Participant,
 } from "@agent-bus/protocol";
 import { tokenId } from "./agent-tokens";
@@ -410,7 +412,7 @@ export async function handleAgentTokens(ctx: BusContext, sockets: AgentSockets, 
 }
 
 /** POST /api/settings {from, key, value}: a person's own settings. */
-export async function postSetting(ctx: BusContext, req: Request): Promise<{ participant: Participant }> {
+export async function postSetting(ctx: BusContext, req: Request): Promise<{ participant: Participant } | NotifyFromResponse> {
   const body = await readJsonObject(req);
   const participant = typeof body.from === "string" ? ctx.db.getParticipant(body.from.trim().toLowerCase()) : null;
   if (!participant) throw new HttpError(400, "from must be a participant id; settings are per participant");
@@ -461,15 +463,18 @@ export async function postSetting(ctx: BusContext, req: Request): Promise<{ part
     const id = ctx.hub.knownParticipant(asked)?.id ?? (level === "for-me" ? asked : undefined);
     if (id === undefined) throw new HttpError(400, `Unknown participant "${sender}"`);
     if (id === participant.id) throw new HttpError(400, "Your own messages never notify you");
-    const { [id]: _, ...others } = participant.settings.notifyFrom ?? {};
-    settings = { ...participant.settings, notifyFrom: level === "for-me" ? others : { ...others, [id]: level } };
+    const before = participant.settings.notifyFrom;
+    const { [id]: _, ...others } = before?.levels ?? {};
+    const notifyFrom: NotifyFromChoices = { levels: level === "for-me" ? others : { ...others, [id]: level }, rev: Math.max((before?.rev ?? 0) + 1, Date.now()) };
+    // Theirs alone (hub.ts, toParticipant): nobody else hears that something changed.
+    ctx.db.setSettings(participant.id, { ...participant.settings, notifyFrom });
+    ctx.hub.notifyFromChanged(participant.id, notifyFrom);
+    return { notifyFrom };
   } else {
     throw new HttpError(400, "People settings: englishSpeech, voiceLanguage, boolean needsInbox, needsTraining or threads, needsModels (a list of model names), bugForm, or notifyFrom ({sender, level})");
   }
   ctx.db.setSettings(participant.id, settings);
-  // Theirs alone (hub.ts, toParticipant): nobody else hears that something changed.
-  if (body.key === "notifyFrom") ctx.hub.notifyFromChanged(participant.id, settings.notifyFrom ?? {});
-  else ctx.hub.broadcastParticipants();
+  ctx.hub.broadcastParticipants();
   if (needsChanged) ctx.hub.needsChanged(participant.id);
   return { participant: redactActivity([ctx.hub.toParticipant({ ...participant, settings })])[0]! };
 }

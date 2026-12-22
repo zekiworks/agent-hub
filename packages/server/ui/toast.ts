@@ -4,7 +4,7 @@
 // until tapped, closed with ✕, or its conversation is opened (Ümit #10168: 12 s was too short to catch). One banner per
 // conversation, with how many answers it holds; no limit on how many conversations (Can #11976: dropping the oldest
 // silently was worse than a timer).
-import { destinationPath, mayAlert, whereThreads, type Conversation, type DeliveryWhere, type Message, type PostMessageResponse } from "@agent-bus/protocol";
+import { awaitsTask, destinationPath, mayAlert, whereThreads, type Conversation, type DeliveryWhere, type Message, type PostMessageResponse } from "@agent-bus/protocol";
 import { ApiError, postJson } from "./api";
 import { destinationText } from "./composer";
 import { dom, PHONE } from "./dom";
@@ -16,7 +16,7 @@ import { setOwnTask } from "./inbox";
 import { copyText } from "./render";
 import { speakButton } from "./speak";
 import { conversationTitle, state } from "./state";
-import { cardText } from "./text";
+import { cardText, mentionsMe } from "./text";
 import { markAnsweredRead, pathOf, refetchMessage, replyExpected, replyPath } from "./threads";
 import { markRead } from "./unread";
 import { noteAttention } from "./attention";
@@ -52,8 +52,9 @@ const resized = new ResizeObserver((entries) => {
 export const PULSE_MS = 1600;
 
 /**
- * `message` answers me: it quotes me, is for me without naming me (Message.notifies: its assignee's comment on a bug I
- * report, Can #35929), mentions me, follows my own last message there, or is in a DM with me. What I chose for its
+ * `message` answers me: it quotes me, is a task or approval that waits for me (its @names are taken off its text; not
+ * one I decided meanwhile on another device), is for me without naming me (Message.notifies: its assignee's comment on a
+ * bug I report, Can #35929), mentions me, follows my own last message there, or is in a DM with me. What I chose for its
  * sender decides then (Settings → Who may notify me, Can #38941): less, or also a thread I follow (`following`, as the
  * Hub said).
  */
@@ -64,11 +65,12 @@ export function answersMe(message: Message, conversation: Conversation, previous
   if (conversation.notify?.[state.me] === "none") return false;
   const needs =
     message.quote?.from === state.me ||
+    awaitsTask(message, state.me) ||
     !!message.notifies?.includes(state.me) ||
     previous?.from === state.me ||
     conversation.kind === "dm" ||
-    new RegExp(`(^|[^\\w@])@${state.me}(?![\\w-])`, "i").test(message.text);
-  return mayAlert(message, conversation, state.me, state.notifyFrom, { needs, follows: following });
+    mentionsMe(message.text);
+  return mayAlert(message, conversation, state.me, state.notifyFrom.levels, { needs, follows: following });
 }
 
 /**

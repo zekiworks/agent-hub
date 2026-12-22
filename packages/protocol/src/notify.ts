@@ -20,10 +20,14 @@ export function senderLevel(notifyFrom: NotifyFrom | undefined, id: string): Sen
   return SENDER_LEVELS.find((l) => l === level) ?? "for-me";
 }
 
+/** `message` is a task (an approval, a bug) for `person`, not yet done, rejected or withdrawn. */
+export function awaitsTask(message: Message, person: string): boolean {
+  return !!taskOf(message)?.assignees.some((a) => a.id === person && (a.state === "open" || a.state === "accepted"));
+}
+
 /** `message` is an approval that waits for `person`'s ✓ or ✕. */
 export function awaitsApproval(message: Message, person: string): boolean {
-  const task = taskOf(message);
-  return task?.type === "approval" && task.assignees.some((a) => a.id === person && (a.state === "open" || a.state === "accepted"));
+  return taskOf(message)?.type === "approval" && awaitsTask(message, person);
 }
 
 /**
@@ -37,8 +41,8 @@ function ownReminder(message: Message, person: string): boolean {
 
 /**
  * Whether `message` in `conversation` alerts `person`, by the level they gave its sender (`notifyFrom`). `needs`: it is
- * for them (a DM, a mention, a reply to them, a task, …), as the caller decides. `follows`: it is in a thread they wrote
- * in, which only the Hub knows (Hub.followersOf, MessagesResponse.following).
+ * for them (a DM, a mention, a reply to them, a task, …), as the caller decides. `follows`: it is in a thread they follow,
+ * which only the Hub knows (Hub.followersOf, MessagesResponse.following).
  * "quiet": only an approval that waits for them and a reminder they set themselves. "mentions": also when its own text
  * (not what it quotes) @mentions them, or it is a task for them; a DM or a reply without their name does not.
  * "following": also what they follow, unless they turned the conversation down. The caller keeps to its "none".
@@ -52,7 +56,8 @@ export function mayAlert(
 ): boolean {
   const level = senderLevel(notifyFrom, message.from);
   if (level === "following" && follows && !conversation.notify?.[person]) return true;
-  if (!needs || level === "for-me" || level === "following") return needs;
+  // Whatever the level, and whether or not the caller found that it needs them.
   if (awaitsApproval(message, person) || ownReminder(message, person)) return true;
+  if (!needs || level === "for-me" || level === "following") return needs;
   return level === "mentions" && (mentions(message.text, person) || !!taskOf(message)?.assignees.some((a) => a.id === person));
 }

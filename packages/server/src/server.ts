@@ -327,7 +327,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const push = new WebPush(db.db, path.join(dataDir, "push-vapid.json"), {
     subject: options.publicUrls?.[0] ?? "mailto:agent-hub@localhost",
     anyEndpoint: options.pushAnyEndpoint,
-    notifyFrom: (id) => db.getParticipant(id)?.settings.notifyFrom,
+    notifyFrom: (id) => db.getParticipant(id)?.settings.notifyFrom?.levels,
   });
   // "Waiting for your answer" (Ümit #14881): the first `box=needs` extension judges agents' messages for listed people.
   const needsBox = Object.values(options.boxes ?? {}).find((box) => box.role === "needs");
@@ -531,7 +531,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
               ownTasks: db.ownTasksOf(viewer.id),
               readMarks: db.readMarksOf(viewer.id),
               tabs: db.tabsOf(viewer.id),
-              notifyFrom: db.getParticipant(viewer.id)?.settings.notifyFrom ?? {},
+              notifyFrom: db.getParticipant(viewer.id)?.settings.notifyFrom ?? { levels: {}, rev: 0 },
               roles: rolesOf(db.db, viewer.id),
               ...(liveAgents.length > 0 ? { liveAgents } : {}),
             }

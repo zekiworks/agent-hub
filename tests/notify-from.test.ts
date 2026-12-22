@@ -1,11 +1,12 @@
 // Who may notify me (Can #38941, #38948): per sender, a person chooses which messages alert them: Quiet, Mentions only,
 // For me (the default) or Threads I follow. Seen through real pushes: every kind of message at every level, @system's
 // hidden sources, threads followed, a room turned down; and the choice is theirs alone, on the wire too.
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { MessagesResponse, NotifyFrom, PostMessageResponse, PushPayload, StateResponse, ViewerServerFrame } from "@agent-bus/protocol";
+import { mayAlert, type MessagesResponse, type NotifyFrom, type NotifyFromResponse, type PostMessageResponse, type PushPayload, type StateResponse, type ViewerServerFrame } from "@agent-bus/protocol";
 import { BusConnection } from "../packages/client/src/connection";
 import { startTaskExtension, type TaskExtension } from "./helpers";
 import { post, startHub, type TestHub } from "./support/hub";
@@ -36,7 +37,7 @@ const say = async (from: string, text: string, where: Record<string, unknown> = 
   (await post<PostMessageResponse>(hub, "/api/messages", from, { from, text, ...where })).message.seq;
 const agentSays = async (text: string, where: { to: string } | { replyToSeq: number } = { to: "@@ops" }, more: Record<string, unknown> = {}, who = alpha): Promise<number> =>
   (await who.write(where, text, { wake: [], ...more })).message.seq;
-const choose = (sender: string, level: string, person = "carol") => post(hub, "/api/settings", person, { from: person, key: "notifyFrom", value: { sender, level } });
+const choose = (sender: string, level: string, person = "carol") => post<NotifyFromResponse>(hub, "/api/settings", person, { from: person, key: "notifyFrom", value: { sender, level } });
 const level = (value: string, room = ops) => post(hub, `/api/conversations/${room}/notify`, "carol", { from: "carol", level: value });
 const read = async <T>(route: string, headers: Record<string, string>): Promise<T> => (await (await fetch(`${hub.url}${route}`, { headers })).json()) as T;
 
@@ -162,7 +163,7 @@ test("a room turned down still wins: muted pushes nothing at any level, Only whe
   expect(await pushedBy(async () => (more = await agentSays("and on", { replyToSeq: inThread })))).toEqual([more]);
 }, 20_000);
 
-test("a followed thread: from her first message in it on, its sub-threads too, and wherever it moves", async () => {
+test("a followed thread: from her first message in it on, its sub-threads too, and wherever it moves; a followed sub-thread alone", async () => {
   await choose("alpha", "following");
   const root = await say("uma", "Voices");
   const first = await agentSays("three of them", { replyToSeq: root });
@@ -172,6 +173,21 @@ test("a followed thread: from her first message in it on, its sub-threads too, a
   await post(hub, `/api/messages/${side}/title`, "uma", { from: "uma", title: "Microphones", sub: true });
   let sub = 0;
   expect(await pushedBy(async () => (sub = await agentSays("the small one", { replyToSeq: side })))).toEqual([sub]);
+
+  // Writing in one sub-thread is following that one: not the one beside it, nor the thread they are in.
+  const plan = await say("uma", "Budget");
+  const [left, right] = [await say("uma", "Hotels", { replyToSeq: plan }), await say("uma", "Trains", { replyToSeq: plan })];
+  for (const [seq, title] of [[left, "Hotels"], [right, "Trains"]] as const) await post(hub, `/api/messages/${seq}/title`, "uma", { from: "uma", title, sub: true });
+  await say("carol", "by the lake", { replyToSeq: left });
+  const lake = await say("uma", "two rooms", { replyToSeq: left });
+  let hotels = 0;
+  expect(
+    await pushedBy(async () => {
+      await agentSays("the night train", { replyToSeq: right });
+      await agentSays("it adds up", { replyToSeq: plan });
+      hotels = await agentSays("booked two", { replyToSeq: lake });
+    })
+  ).toEqual([hotels]);
 
   const studio = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to: "@@studio", text: "start" })).conversation.id;
   await say("uma", "here", { to: "@@studio" });
@@ -241,13 +257,17 @@ test("a level is its person's alone: their pages get it live and in the state; o
     const answer = await choose("alpha", "following");
     await choose("system", "quiet");
     await Bun.sleep(100);
+    // One revision per change, the same on every page as in the answer.
+    const revs = ({ frames }: { frames: ViewerServerFrame[] }) => frames.flatMap((f) => (f.type === "notifyFrom" ? [f.notifyFrom.rev] : []));
+    expect(revs(hers)).toEqual(revs(second));
+    expect(revs(hers)[0]).toBe(answer.notifyFrom.rev);
     const wanted: NotifyFrom[] = [{ alpha: "following" }, { alpha: "following", system: "quiet" }];
-    for (const { frames } of [hers, second]) expect(frames.map((f) => (f.type === "notifyFrom" ? f.notifyFrom : f.type))).toEqual(wanted);
+    for (const { frames } of [hers, second]) expect(frames.map((f) => (f.type === "notifyFrom" ? f.notifyFrom.levels : f.type))).toEqual(wanted);
     // Nobody else hears even that something changed.
     expect(umas.frames).toEqual([]);
-    expect(JSON.stringify(answer)).not.toContain("notifyFrom");
-    expect((await read<StateResponse>("/api/state", hub.as("carol"))).notifyFrom).toEqual({ alpha: "following", system: "quiet" });
-    expect((await read<StateResponse>("/api/state", hub.as("uma"))).notifyFrom).toEqual({});
+    expect(answer.notifyFrom.levels).toEqual({ alpha: "following" });
+    expect((await read<StateResponse>("/api/state", hub.as("carol"))).notifyFrom?.levels).toEqual({ alpha: "following", system: "quiet" });
+    expect((await read<StateResponse>("/api/state", hub.as("uma"))).notifyFrom).toEqual({ levels: {}, rev: 0 });
     expect(JSON.stringify((await read<StateResponse>("/api/state", hub.as("uma"))).participants)).not.toContain("following");
     expect(JSON.stringify(await read("/api/state", { "X-Agent-Token": TOKEN }))).not.toContain("notifyFrom");
 
@@ -267,6 +287,71 @@ test("a level is its person's alone: their pages get it live and in the state; o
   }
 });
 
+test("#all pushes a thread she follows, and still nothing else", async () => {
+  const inAll = { conversationId: "all" };
+  const root = await say("uma", "Offsite", inAll);
+  const reply = await say("carol", "in June?", { replyToSeq: root });
+  const june = await say("uma", "June it is", { replyToSeq: reply });
+  const other = await say("uma", "Parking", inAll);
+  const batch = async () => [
+    await agentSays("booked for June", { replyToSeq: june }),
+    await agentSays("@carol the lot is full", { replyToSeq: other }),
+    await agentSays("@carol to everyone", { to: "@all" }),
+    await agentSays("noted", { replyToSeq: reply }),
+  ];
+  await choose("alpha", "for-me");
+  expect(await pushedBy(batch)).toEqual([]);
+  await choose("alpha", "following");
+  let sent: number[] = [];
+  expect((await pushedBy(async () => (sent = await batch()))).sort()).toEqual([sent[0]!, sent[3]!]);
+}, 20_000);
+
+test("an approval that waits for her alerts at every level, also where a caller did not see that it needs her", async () => {
+  const seq = await agentSays("@carol May I merge it?", { to: "@@ops" }, { task: { type: "approval" } });
+  const { messages } = await read<MessagesResponse>(`/api/conversations/${ops}/messages?limit=100`, hub.as("carol"));
+  const approval = messages.find((m) => m.seq === seq)!;
+  const at = (levels: NotifyFrom, person = "carol") => mayAlert(approval, {}, person, levels, { needs: false, follows: false });
+  expect([at({ alpha: "quiet" }), at({ alpha: "mentions" }), at({}), at({ alpha: "following" })]).toEqual([true, true, true, true]);
+  expect(at({}, "uma")).toBe(false);
+});
+
+test("a deleted message is none of a thread she follows", async () => {
+  await choose("alpha", "following");
+  const reply = await say("uma", "Blue", { replyToSeq: await say("carol", "Logo?") });
+  const [kept, gone] = [await agentSays("dark blue", { replyToSeq: reply }), await agentSays("wrong window", { replyToSeq: reply })];
+  await post(hub, `/api/messages/${gone}/delete`, "carol", { from: "carol" });
+  const { following } = await read<MessagesResponse>(`/api/conversations/${ops}/messages?limit=100`, hub.as("carol"));
+  expect(following).toContain(kept);
+  expect(following).not.toContain(gone);
+});
+
+test("every change of the levels has a higher revision, said alike in the answer, the frame and the state, also after a restart with the clock set back", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "notify-from-rev-"));
+  const open = () => startHub({ humans: ["carol"], dataDir: dir });
+  const set = async (on: TestHub, level: string) => (await post<NotifyFromResponse>(on, "/api/settings", "carol", { from: "carol", key: "notifyFrom", value: { sender: "system", level } })).notifyFrom;
+  const state = async (on: TestHub) => ((await (await fetch(`${on.url}/api/state`, { headers: on.as("carol") })).json()) as StateResponse).notifyFrom;
+  let other = open();
+  try {
+    const first = await set(other, "quiet");
+    const second = await set(other, "for-me");
+    expect(second.rev).toBeGreaterThan(first.rev);
+    // Back on the default it is still the newest.
+    expect(await state(other)).toEqual({ levels: {}, rev: second.rev });
+    await other.stop();
+    const ahead = Date.now() + 3600_000;
+    const db = new Database(path.join(dir, "message-bus.sqlite"));
+    db.query("UPDATE participants SET settings_json = json_set(settings_json, '$.notifyFrom.rev', ?1) WHERE id = 'carol'").run(ahead);
+    db.close();
+    other = open();
+    const third = await set(other, "mentions");
+    expect(third).toEqual({ levels: { system: "mentions" }, rev: ahead + 1 });
+    expect(await state(other)).toEqual(third);
+  } finally {
+    await other.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("only a person sets their own, for a sender the Hub has; one who left can be put back", async () => {
   const set = async (as: string, from: string, value: unknown): Promise<number> => {
     const res = await fetch(`${hub.url}/api/settings`, { method: "POST", headers: { "Content-Type": "application/json", ...(as === "alpha" ? { "X-Agent-Token": TOKEN } : hub.as(as)) }, body: JSON.stringify({ from, key: "notifyFrom", value }) });
@@ -279,7 +364,7 @@ test("only a person sets their own, for a sender the Hub has; one who left can b
   expect(await set("uma", "uma", { sender: "uma", level: "quiet" })).toBe(400);
   expect(await set("uma", "uma", { sender: "nobody", level: "quiet" })).toBe(400);
   expect(await set("uma", "uma", { sender: "alpha", level: "loud" })).toBe(400);
-  const levels = async () => (await read<StateResponse>("/api/state", hub.as("uma"))).notifyFrom;
+  const levels = async () => (await read<StateResponse>("/api/state", hub.as("uma"))).notifyFrom?.levels;
   expect(await levels()).toEqual({});
 
   // An agent that never wrote is forgotten when it leaves; its level stays, harmless, until put back.

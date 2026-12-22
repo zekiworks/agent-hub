@@ -83,7 +83,7 @@ test("rename-agent: history, project, aliases and the moved folder all follow th
     signoffs: ["jack"],
     rooms: { [project.conversation.id]: { verifier: "jack", collaborators: ["jack"], priority: "P1" } },
   });
-  expect(state.notifyFrom).toEqual({ beta: "mentions", jack: "quiet" });
+  expect(state.notifyFrom?.levels).toEqual({ beta: "mentions", jack: "quiet" });
   const named = await getJson<MessagesResponse>(b, `/api/conversations/${project.conversation.id}/messages`, "carol");
   expect(named.messages[0]?.task?.bug).toMatchObject({ collaborators: ["jack", "beta"], signoffs: [{ id: "jack" }] });
 

@@ -69,7 +69,7 @@ export async function loadState(): Promise<void> {
   state.ownTasks = res.ownTasks ?? [];
   state.readMarks = res.readMarks ?? { conversations: {}, threads: {} };
   state.tabs = res.tabs ?? [];
-  notifyFromChanged(res.notifyFrom ?? {});
+  if (res.notifyFrom) notifyFromChanged(res.notifyFrom);
   state.boxes = res.boxes ?? {};
   state.commands = res.commands ?? [];
   state.speechToText = res.speechToText === true;
@@ -102,7 +102,7 @@ const MISSED_BANNERS = 5;
 export function missedBanners(conv: Conversation, messages: readonly Message[], following: readonly number[], after: number, shown: { n: number }): void {
   if (after <= 0) return;
   messages.forEach((m, i) => {
-    if (shown.n >= MISSED_BANNERS || m.createdAt <= after || m.from === state.me || viewingNow(conv.id)) return;
+    if (shown.n >= MISSED_BANNERS || m.createdAt <= after || m.from === state.me || m.deletedAt || viewingNow(conv.id)) return;
     if (!answersMe(m, conv, messages[i - 1], following.includes(m.seq))) return;
     shown.n += 1;
     showAnswer(m, conv);
@@ -500,6 +500,6 @@ export function receive(message: Message, conversation: Conversation, actor?: st
     // two-red-dot messages (they mention me, are assigned to me, or it is a conversation of two) get a notification, by
     // what I chose for their sender (Can #38941).
     if (onScreen(message.seq)) sendViewer({ type: "seen", seq: message.seq });
-    else if (mayAlert(message, conversation, state.me, state.notifyFrom, { needs: isUrgent(message, conversation), follows: following })) notify(message, conversation);
+    else if (mayAlert(message, conversation, state.me, state.notifyFrom.levels, { needs: isUrgent(message, conversation), follows: following })) notify(message, conversation);
   }
 }

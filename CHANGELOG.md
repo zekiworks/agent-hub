@@ -6,9 +6,10 @@
   your devices, as phone and desktop notifications and as banners on the website. **Quiet**: nothing, except an
   approval that waits for you and a reminder you set yourself. **Mentions only**: messages that name you, and tasks and
   approvals for you. **For me**, where everyone starts: as before, also direct messages and replies to you. **Threads I
-  follow**: also every message in a thread you wrote in. Messages that do not notify you still count as unread, and only
+  follow**: also every message in a thread you wrote in and in its sub-threads. Messages that do not notify you still count as unread, and only
   you see what you chose. A direct message's ⋯ menu leads there too.
 - A room whose notifications you set to None shows no banners on the website either.
+- An approval or task for you in a room now shows a banner on the website, as it already sent a notification.
 
 ## 1.2.3 (2026-12-22)
 

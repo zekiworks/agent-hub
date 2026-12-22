@@ -175,13 +175,15 @@ export class WebPush {
     const mentioned = mentionedIds(message.text);
     const answered = message.quote?.from;
     const assigned = taskOf(message)?.assignees.map((a) => a.id) ?? [];
-    return conversation.members.filter(
+    // #all lists no members, and nothing in it is pushed but a thread someone follows.
+    const all = conversation.kind === "all";
+    return (all ? [...followers] : conversation.members).filter(
       (id) =>
         isHuman(id) &&
         id !== message.from &&
         conversation.notify?.[id] !== "none" &&
         mayAlert(message, conversation, id, this.options.notifyFrom(id), {
-          needs: conversation.kind === "dm" || mentioned.includes(id) || answered === id || assigned.includes(id) || !!message.notifies?.includes(id),
+          needs: !all && (conversation.kind === "dm" || mentioned.includes(id) || answered === id || assigned.includes(id) || !!message.notifies?.includes(id)),
           follows: followers.has(id),
         })
     );

@@ -58,18 +58,31 @@ export interface AgentSettings {
    * People: whose messages may alert them (Can #38941; mayAlert), by sender id. Theirs alone: only their own pages get it
    * (StateResponse.notifyFrom, frame "notifyFrom"), never a Participant's `settings` sent to others.
    */
-  notifyFrom?: NotifyFrom;
+  notifyFrom?: NotifyFromChoices;
 }
 
 /**
  * Which of a sender's messages alert a person (Can #38941, #38948), from least to most: `quiet`, none but an approval
  * that waits for them and a reminder they set themselves; `mentions`, also those that @mention them or give them a task;
  * `for-me` (the default), what is for them (a DM, a mention, a reply to them, a task); `following`, also every message in a
- * thread they wrote in.
+ * thread they wrote in and in its sub-threads; writing in a sub-thread is following that one alone.
  */
 export type SenderLevel = "quiet" | "mentions" | "for-me" | "following";
 /** A person's senders whose level is not `for-me`, by id; every hidden source of @system's is "system". */
 export type NotifyFrom = Record<string, Exclude<SenderLevel, "for-me">>;
+/**
+ * A person's levels as the Hub keeps and sends them: always all of them, with the revision they are of. Each change has a
+ * higher one than every change before it, also across a restart, so a page keeps the newest whichever comes last (the
+ * answer to its own change, a frame, a state asked for earlier).
+ */
+export interface NotifyFromChoices {
+  levels: NotifyFrom;
+  rev: number;
+}
+/** POST /api/settings with key `notifyFrom`: the person's levels after the change. */
+export interface NotifyFromResponse {
+  notifyFrom: NotifyFromChoices;
+}
 
 /** The last bug filed in one project or room (Can #33012): its assignee (none: unassigned), who else it named, priority. */
 export interface BugFormRoom {
@@ -1080,7 +1093,7 @@ export type ViewerServerFrame =
   /** The viewer's own tab order changed (another of their pages, or this one). */
   | { type: "tabs"; tabs: string[] }
   /** The viewer changed whose messages may alert them (another of their pages, or this one; Can #38941): all of it now. */
-  | { type: "notifyFrom"; notifyFrom: NotifyFrom }
+  | { type: "notifyFrom"; notifyFrom: NotifyFromChoices }
   /** The viewer's "Waiting for your answer" changed (a model marked a message, or they answered or dismissed one): GET /api/needs. */
   | { type: "needs" }
   /** The viewer came back after a time away, or dismissed its summary on another page (Ümit #33323, i9): GET /api/summary. */
@@ -1190,7 +1203,7 @@ export interface StateResponse {
    */
   tabs?: string[];
   /** Whose messages may alert the signed-in person (Can #38941); theirs alone. */
-  notifyFrom?: NotifyFrom;
+  notifyFrom?: NotifyFromChoices;
   /** The signed-in person's roles (HUMAN_ROLES); none by default. */
   roles?: HumanRole[];
   /**

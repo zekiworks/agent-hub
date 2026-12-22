@@ -133,7 +133,49 @@ async function openLounge(): Promise<{ page: Page; notified(): Promise<string[]>
   return { page, errors, notified: () => page.evaluate(() => (window as unknown as { shown: string[] }).shown), close: () => context.close() };
 }
 
+/**
+ * Loads `page` again on a connection the test can cut: what is written in `during` the page misses, then it reconnects.
+ * It has heard a message of uma's in @@ops by then: what came before that one is not missed.
+ */
+async function cuttable(page: Page): Promise<(during: () => Promise<void>) => Promise<void>> {
+  let away = false;
+  let sockets: WebSocketRoute[] = [];
+  let heard = "";
+  await page.routeWebSocket(/\/ws\/viewer/, (ws) => {
+    const server = ws.connectToServer();
+    sockets.push(ws);
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => {
+      if (away) return;
+      ws.send(m);
+      if (String(m).startsWith('{"type":"message"')) heard = String(m);
+    });
+  });
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  await page.locator("#conversation-list").getByText("ops").first().waitFor({ timeout: 10_000 });
+  await say("uma", "good evening", { conversationId: ops });
+  for (const deadline = Date.now() + 10_000; !heard.includes("good evening"); await Bun.sleep(20)) if (Date.now() > deadline) throw new Error("the page hears nothing");
+  return async (during) => {
+    away = true;
+    await during();
+    away = false;
+    const cut = sockets;
+    sockets = [];
+    for (const ws of cut) await ws.close();
+  };
+}
+
 const banner = (page: Page, text: string) => page.locator(".answer-toast").filter({ hasText: text });
+/** The page's one banner says `text` and holds only that message; then it is closed. */
+async function onlyBanner(page: Page, text: string): Promise<void> {
+  await banner(page, text).waitFor({ timeout: 15_000 });
+  expect(await page.locator(".answer-toast").getAttribute("data-count")).toBe("1");
+  await page.locator(".answer-toast-close").click();
+  await page.locator(".answer-toast").waitFor({ state: "detached", timeout: 10_000 });
+}
+/** alpha asks carol in @@ops for an approval (or gives her a task). Her name is taken off its text. */
+const ask = (text: string, type = "approval") => agentSays(`@carol ${text}`, { to: "@@ops" }, { task: { type } });
 /** The unread count on `name`'s row in the sidebar. */
 const unread = (page: Page, name: string) => page.locator(".side-item").filter({ hasText: name }).locator(".badge").first();
 
@@ -176,19 +218,7 @@ browserTest("Threads I follow: a message in a thread she wrote in alerts, live a
   const others = (await say("uma", "Lunch", { conversationId: ops })).message.seq;
   const { page, notified, close, errors } = await openLounge();
   try {
-    let away = false;
-    const sockets: WebSocketRoute[] = [];
-    await page.routeWebSocket(/\/ws\/viewer/, (ws) => {
-      const server = ws.connectToServer();
-      sockets.push(ws);
-      ws.onMessage((m) => server.send(m));
-      server.onMessage((m) => {
-        if (!away) ws.send(m);
-      });
-    });
-    await page.reload();
-    await page.waitForLoadState("networkidle");
-
+    const whileAway = await cuttable(page);
     await agentSays("title follows", { replyToSeq: after });
     await banner(page, "title follows").waitFor({ timeout: 10_000 });
     await agentSays("pizza", { replyToSeq: others });
@@ -202,12 +232,14 @@ browserTest("Threads I follow: a message in a thread she wrote in alerts, live a
     // Away: the page's connection hears nothing, then drops and comes back.
     await banner(page, "done").locator(".answer-toast-close").click();
     await page.locator(".answer-toast").waitFor({ state: "detached", timeout: 10_000 });
-    away = true;
-    await agentSays("title is in", { replyToSeq: after });
-    await agentSays("more pizza", { replyToSeq: others });
-    await agentSays("still nobody", { to: "@@ops" });
-    away = false;
-    for (const ws of sockets) await ws.close().catch(() => undefined);
+    await whileAway(async () => {
+      await agentSays("title is in", { replyToSeq: after });
+      await agentSays("more pizza", { replyToSeq: others });
+      await agentSays("still nobody", { to: "@@ops" });
+      // Deleted before she is back: it must not take the banner of the one she missed.
+      const { message } = await agentSays("wrong window", { replyToSeq: after });
+      await post(hub, `/api/messages/${message.seq}/delete`, "carol", { from: "carol" });
+    });
     await banner(page, "title is in").waitFor({ timeout: 15_000 });
     expect(await page.locator(".answer-toast").getAttribute("data-count")).toBe("1");
     expect(errors).toEqual([]);
@@ -219,13 +251,6 @@ browserTest("Threads I follow: a message in a thread she wrote in alerts, live a
 
 browserTest("banners by level: a message right after hers, a followed thread in a muted room, and one she deleted her words from", async () => {
   const { page, close, errors } = await openLounge();
-  /** @@ops's one banner says `text` and holds only that message; then it is closed. */
-  const onlyBanner = async (text: string): Promise<void> => {
-    await banner(page, text).waitFor({ timeout: 10_000 });
-    expect(await page.locator(".answer-toast").getAttribute("data-count")).toBe("1");
-    await page.locator(".answer-toast-close").click();
-    await page.locator(".answer-toast").waitFor({ state: "detached", timeout: 10_000 });
-  };
   try {
     // Opened once, so the page knows what was written last there.
     await page.evaluate((id) => (location.hash = `#/c/${id}`), ops);
@@ -233,18 +258,18 @@ browserTest("banners by level: a message right after hers, a followed thread in 
     await page.evaluate((id) => (location.hash = `#/c/${id}`), lounge);
     await say("carol", "anyone on the queue?", { conversationId: ops });
     await agentSays("right after hers", { to: "@@ops" });
-    await onlyBanner("right after hers");
+    await onlyBanner(page, "right after hers");
 
     await choose("alpha", "mentions");
     await say("carol", "and the cache?", { conversationId: ops });
     await agentSays("after hers, no name", { to: "@@ops" });
     await agentSays("@carol the cache is fine", { to: "@@ops" });
-    await onlyBanner("the cache is fine");
+    await onlyBanner(page, "the cache is fine");
 
     await choose("alpha", "following");
     const followed = (await say("carol", "Colours?", { conversationId: ops })).message.seq;
     const green = (await say("uma", "Green", { replyToSeq: followed })).message.seq;
-    await onlyBanner("Green");
+    await onlyBanner(page, "Green");
     await post(hub, `/api/conversations/${ops}/notify`, "carol", { from: "carol", level: "none" });
     await agentSays("a darker green", { replyToSeq: green });
     // Muted, so what names her has none either: the next banner counts one message.
@@ -256,13 +281,136 @@ browserTest("banners by level: a message right after hers, a followed thread in 
     await post(hub, `/api/messages/${words}/delete`, "carol", { from: "carol" });
     // uma's comes right after hers, so it has its banner as ever.
     await say("uma", "in May", { replyToSeq: left });
-    await onlyBanner("in May");
+    await onlyBanner(page, "in May");
     await agentSays("May it is", { replyToSeq: left });
     await agentSays("@carol all done", { to: "@@ops" });
-    await onlyBanner("all done");
+    await onlyBanner(page, "all done");
     expect(errors).toEqual([]);
   } finally {
     await close();
+    await choose("alpha", "for-me");
+    await post(hub, `/api/conversations/${ops}/notify`, "carol", { from: "carol", level: "all" });
+  }
+}, 60_000);
+
+browserTest("an approval or task for her in another room has its banner, an approval from a quiet agent too", async () => {
+  const { page, close, errors } = await openLounge();
+  try {
+    // Alone in the room: nothing of hers right before it, and its text names nobody.
+    await say("uma", "good morning", { conversationId: ops });
+    await ask("May I ship?");
+    await onlyBanner(page, "May I ship?");
+    await ask("Check the totals", "task");
+    await onlyBanner(page, "Check the totals");
+    await agentSays("@{carol,uma} lunch is here", { to: "@@ops" });
+    await onlyBanner(page, "lunch is here");
+
+    await choose("alpha", "quiet");
+    await ask("Check the footer", "task");
+    await ask("May I tag it?");
+    await onlyBanner(page, "May I tag it?");
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+    await choose("alpha", "for-me");
+  }
+}, 60_000);
+
+browserTest("an approval missed while the page was away has its banner; not one decided meanwhile, nor in a muted room", async () => {
+  const { page, close, errors } = await openLounge();
+  try {
+    const whileAway = await cuttable(page);
+    // @system's "✕ Denied by @carol" names her, which alerts after a reconnect: not what this is about.
+    await choose("system", "quiet");
+    await whileAway(async () => {
+      await ask("May I publish it?");
+      // Decided on her phone meanwhile: nothing waits for her.
+      const { message } = await ask("May I drop the table?");
+      await post(hub, "/api/ext/task/actions/reject", "carol", { from: "carol", message_id: message.seq, reason: "no" });
+    });
+    await onlyBanner(page, "May I publish it?");
+
+    // Muted, live and missed: the next banner, from the room no longer muted, counts one.
+    const mute = (level: string) => post(hub, `/api/conversations/${ops}/notify`, "carol", { from: "carol", level });
+    await mute("none");
+    await ask("May I wake the night shift?");
+    await whileAway(async () => void (await ask("May I wake them twice?")));
+    await page.locator("#conversation-list .conv-muted").filter({ hasText: "ops" }).waitFor({ timeout: 10_000 });
+    await mute("all");
+    await ask("May I go home?");
+    await onlyBanner(page, "May I go home?");
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+    await choose("alpha", "for-me");
+    await choose("system", "for-me");
+    await post(hub, `/api/conversations/${ops}/notify`, "carol", { from: "carol", level: "all" });
+  }
+}, 90_000);
+
+/** The Hub answers `page`'s next request for `route` at once; the page gets the answer when it is released. */
+async function hold(page: Page, route: string): Promise<{ answered: Promise<void>; release(): void }> {
+  const [answered, released] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  await page.route(
+    `**${route}`,
+    async (request) => {
+      const response = await request.fetch();
+      answered.resolve();
+      await released.promise;
+      await request.fulfill({ response });
+    },
+    { times: 1 }
+  );
+  return { answered: answered.promise, release: released.resolve };
+}
+
+browserTest("a choice made on her phone after one here stays when the answer to the one here comes last", async () => {
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${lounge}` });
+  try {
+    /** The levels frames this page got. */
+    let frames = 0;
+    page.on("websocket", (ws) => ws.on("framereceived", ({ payload }) => void (String(payload).startsWith('{"type":"notifyFrom"') && frames++)));
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+    const framesAre = async (n: number): Promise<void> => {
+      for (const deadline = Date.now() + 10_000; frames < n; await Bun.sleep(20)) if (Date.now() > deadline) throw new Error(`${frames} of ${n} frames`);
+    };
+    await page.locator("#settings-btn").click({ timeout: 10_000 });
+
+    const answer = await hold(page, "/api/settings");
+    await choice(page, "alpha", "Mentions only").click();
+    await answer.answered;
+    await choose("alpha", "quiet"); // on her phone, after it
+    await framesAre(2);
+    answer.release();
+    await page.locator(".notify-from-note", { hasText: "@alpha is on" }).waitFor({ timeout: 10_000 });
+    expect(await page.locator(".notify-from-note").textContent()).toBe("Changed on another page: @alpha is on Quiet.");
+    expect(await choice(page, "alpha", "Quiet").isChecked()).toBe(true);
+
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+    await choose("alpha", "for-me");
+  }
+}, 60_000);
+
+browserTest("a state asked for before a choice and answered after it leaves the choice", async () => {
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${lounge}` });
+  try {
+    await page.waitForLoadState("networkidle");
+    await page.locator("#settings-btn").click({ timeout: 10_000 });
+    // Muting a room makes the page ask for the state; it answers with the levels of before the next choice.
+    const state = await hold(page, "/api/state");
+    await post(hub, `/api/conversations/${ops}/notify`, "carol", { from: "carol", level: "none" });
+    await state.answered;
+    await choose("alpha", "following");
+    await isOn(page, "alpha", "Threads I follow");
+    state.release();
+    await page.locator("#conversation-list .conv-muted").filter({ hasText: "ops" }).waitFor({ state: "attached", timeout: 10_000 });
+    expect(await choice(page, "alpha", "Threads I follow").isChecked()).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
     await choose("alpha", "for-me");
     await post(hub, `/api/conversations/${ops}/notify`, "carol", { from: "carol", level: "all" });
   }

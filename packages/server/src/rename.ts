@@ -3,7 +3,7 @@
 // lists still reach it. Optionally the folder it lives in changes too, so the harness started there joins as the
 // renamed agent with its history. Run with the bus stopped: the running bus keeps ids in memory.
 import type { Database } from "bun:sqlite";
-import { slugifyId } from "@agent-bus/protocol";
+import { slugifyId, type NotifyFromChoices } from "@agent-bus/protocol";
 
 export interface RenameResult {
   /** Conversations whose members changed (its DMs, groups, projects). */
@@ -114,12 +114,15 @@ export function renameAgent(db: Database, from: string, to: string, newPath?: st
       const renamed = JSON.stringify(JSON.parse(form, (_key, value: unknown) => (value === oldId ? newId : value)));
       if (renamed !== form) db.query("UPDATE participants SET settings_json = json_set(settings_json, '$.bugForm', json(?2)) WHERE id = ?1").run(id, renamed);
     }
-    // The level people gave it in Who may notify me (Can #38941): there its id is the key.
-    const levels = db.query<{ id: string; levels: string }, []>("SELECT id, json_extract(settings_json, '$.notifyFrom') AS levels FROM participants WHERE json_type(settings_json, '$.notifyFrom') = 'object'");
-    for (const { id, levels: stored } of levels.all()) {
-      const { [oldId]: level, ...others } = JSON.parse(stored) as Record<string, string>;
+    // The level people gave it in Who may notify me (Can #38941): there its id is the key. A change like theirs, so of a
+    // higher revision.
+    const choices = db.query<{ id: string; stored: string }, []>("SELECT id, json_extract(settings_json, '$.notifyFrom') AS stored FROM participants WHERE json_type(settings_json, '$.notifyFrom.levels') = 'object'");
+    for (const { id, stored } of choices.all()) {
+      const { levels, rev } = JSON.parse(stored) as NotifyFromChoices;
+      const { [oldId]: level, ...others } = levels;
       if (level === undefined) continue;
-      db.query("UPDATE participants SET settings_json = json_set(settings_json, '$.notifyFrom', json(?2)) WHERE id = ?1").run(id, JSON.stringify({ ...others, [newId]: level }));
+      const renamed: NotifyFromChoices = { levels: { ...others, [newId]: level }, rev: Math.max(rev + 1, now) };
+      db.query("UPDATE participants SET settings_json = json_set(settings_json, '$.notifyFrom', json(?2)) WHERE id = ?1").run(id, JSON.stringify(renamed));
     }
     if (tables.has("message_forwards")) {
       db.query("UPDATE message_forwards SET to_label = ?2 WHERE to_label = ?1").run(`@${oldId}`, `@${newId}`);

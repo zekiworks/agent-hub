@@ -19,7 +19,7 @@ import {
   type PathThread,
   type ExpiredFrame,
   type Message,
-  type NotifyFrom,
+  type NotifyFromChoices,
   type Participant,
   type Receipt,
   type ReceiptFrame,
@@ -738,7 +738,8 @@ export class Hub {
 
   /**
    * The people of `conversation` who chose to be alerted of this sender's messages in threads they follow, and follow
-   * `message`'s: they wrote in it before (Can #38948). The thread is read only when someone chose that.
+   * `message`'s: they wrote before in it, or in the thread it is a sub-thread of (Can #38948). The thread is read only
+   * when someone chose that.
    */
   private followersOf(message: Message, conversation: Conversation): ReadonlySet<string> {
     const people = message.threadId === undefined ? [] : conversation.kind === "all" ? [...this.humans] : conversation.members.filter((id) => this.isHuman(id));
@@ -747,15 +748,22 @@ export class Hub {
 
   /** Those of `messages` that `person` is alerted of as in a thread they follow (followersOf), by number. */
   followedBy(person: string, messages: readonly Message[]): number[] {
-    const notifyFrom = this.db.getParticipant(person)?.settings.notifyFrom;
-    if (!notifyFrom) return [];
+    const levels = this.db.getParticipant(person)?.settings.notifyFrom?.levels;
+    if (!levels) return [];
     const since = new Map<number, number>();
     return messages
       .filter((m) => {
-        // A message that answers nothing is loose in the room, or starts a thread nobody wrote in before.
-        if (m.threadId === undefined || m.from === person || senderLevel(notifyFrom, m.from) !== "following") return false;
-        if (!since.has(m.threadId)) since.set(m.threadId, this.db.firstInThread(person, m.threadId) ?? Infinity);
-        return since.get(m.threadId)! < m.seq;
+        // A message that answers nothing is loose in the room, or starts a thread nobody wrote in before; a deleted one
+        // keeps its thread, but says nothing.
+        if (m.threadId === undefined || m.deletedAt || m.from === person || senderLevel(levels, m.from) !== "following") return false;
+        const sub = m.threadKnots?.at(-1);
+        const thread = sub ?? m.threadId;
+        if (!since.has(thread)) {
+          const parent = sub === undefined ? undefined : this.db.threadStep(sub)?.parent;
+          const above = parent === undefined ? undefined : this.db.firstInThread(person, parent);
+          since.set(thread, Math.min(this.db.firstInThread(person, m.threadId, sub) ?? Infinity, above ?? Infinity));
+        }
+        return since.get(thread)! < m.seq;
       })
       .map((m) => m.seq);
   }
@@ -866,7 +874,7 @@ export class Hub {
   }
 
   /** `human` changed whose messages may alert them (Can #38941): only their own open pages hear of it. */
-  notifyFromChanged(human: string, notifyFrom: NotifyFrom): void {
+  notifyFromChanged(human: string, notifyFrom: NotifyFromChoices): void {
     const frame = JSON.stringify({ type: "notifyFrom", notifyFrom } satisfies ViewerServerFrame);
     for (const ws of this.viewers) if (ws.data.kind === "viewer" && ws.data.human === human) ws.send(frame);
   }

@@ -34,6 +34,7 @@ import {
   type Reaction,
   type Highlight,
   type NotifyFrom,
+  type NotifyFromChoices,
   type NotifyLevel,
   type ParticipantKind,
   type PinnedMessage,
@@ -607,10 +608,10 @@ export function parseBugForm(value: unknown): AgentSettings["bugForm"] | undefin
 }
 
 /** A person's levels by sender (Can #38941) as stored; anything malformed is left out. */
-function parseNotifyFrom(value: unknown): NotifyFrom | undefined {
-  if (!isJsonObject(value)) return undefined;
-  const levels = Object.entries(value).filter((entry): entry is [string, NotifyFrom[string]] => entry[1] === "quiet" || entry[1] === "mentions" || entry[1] === "following");
-  return levels.length > 0 ? Object.fromEntries(levels) : undefined;
+function parseNotifyFrom(value: unknown): NotifyFromChoices | undefined {
+  if (!isJsonObject(value) || !isJsonObject(value.levels) || typeof value.rev !== "number") return undefined;
+  const levels = Object.entries(value.levels).filter((entry): entry is [string, NotifyFrom[string]] => entry[1] === "quiet" || entry[1] === "mentions" || entry[1] === "following");
+  return { levels: Object.fromEntries(levels), rev: value.rev };
 }
 
 function parseSettings(json: string): AgentSettings {
@@ -1094,7 +1095,6 @@ export class BusDatabase {
       this.db.exec("ALTER TABLE messages ADD COLUMN thread_id INTEGER; ALTER TABLE messages ADD COLUMN thread_knots TEXT;");
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id)");
-    this.db.exec("CREATE INDEX IF NOT EXISTS thread_titles_parent ON thread_titles(parent_root) WHERE parent_root IS NOT NULL");
     // A person's own messages, newest first (History, Can #34322).
     this.db.exec("CREATE INDEX IF NOT EXISTS messages_from_seq ON messages(from_id, seq)");
     this.db.transaction(() =>
@@ -1763,20 +1763,20 @@ export class BusDatabase {
   }
 
   /**
-   * The first message `person` wrote, and did not delete, in the thread of reply chain `root` (Message.threadId), its
-   * sub-threads included, those under it by title alone too (Ümit #34609); undefined when they wrote none. They follow
-   * the thread from then on (Can #38948), wherever it moves.
+   * The first message `person` wrote, and did not delete, in one thread (Can #38948): sub-thread `sub` of reply chain
+   * `chain` (Message.threadId, the last of threadKnots), or without `sub` the chain's own messages, its sub-threads'
+   * starts included, as the website lists them. Undefined when they wrote none.
    */
-  firstInThread(person: string, root: number): number | undefined {
+  firstInThread(person: string, chain: number, sub?: number): number | undefined {
     return (
       this.db
-        .query<{ seq: number | null }, [number, string]>(
-          `WITH top(seq) AS (SELECT COALESCE((SELECT parent_root FROM thread_titles WHERE root_seq = ?1 AND title IS NOT NULL), ?1))
-           SELECT MIN(+seq) AS seq FROM messages
-           WHERE thread_id IN (SELECT seq FROM top UNION SELECT t.root_seq FROM top JOIN thread_titles t ON t.parent_root = top.seq WHERE t.title IS NOT NULL)
-             AND +from_id = ?2 AND deleted_at IS NULL`
+        .query<{ seq: number | null }, [number, string, number | null]>(
+          `SELECT MIN(+seq) AS seq FROM messages
+           WHERE thread_id = ?1 AND +from_id = ?2 AND deleted_at IS NULL
+             AND CASE WHEN ?3 IS NULL THEN thread_knots IS NULL OR json_extract(thread_knots, '$[#-1]') = seq
+                      ELSE json_extract(thread_knots, '$[#-1]') = ?3 END`
         )
-        .get(root, person)?.seq ?? undefined
+        .get(chain, person, sub ?? null)?.seq ?? undefined
     );
   }
 
