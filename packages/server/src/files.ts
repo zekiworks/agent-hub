@@ -12,10 +12,8 @@ export async function postFile(ctx: BusContext, req: Request, url: URL): Promise
   const { hub } = ctx;
   const from = nonEmptyParam(url, "from");
   const uploader = from ? hub.knownParticipant(from.toLowerCase()) : undefined;
-  if (uploader) ctx.checkWriter(req, uploader);
-  if (!from || !hub.knownParticipant(from.toLowerCase())) {
-    throw new HttpError(400, `Unknown participant "${from ?? ""}". Known ids: ${hub.knownIds().join(", ")}`);
-  }
+  if (!uploader) throw new HttpError(400, `Unknown participant "${from ?? ""}". Known ids: ${hub.knownIds().join(", ")}`);
+  ctx.checkWriter(req, uploader);
   const name = nonEmptyParam(url, "name");
   if (!name) throw new HttpError(400, "name query parameter is required");
   const declared = Number(req.headers.get("content-length") ?? "0");
@@ -50,7 +48,8 @@ export async function postFile(ctx: BusContext, req: Request, url: URL): Promise
     mimeType: req.headers.get("content-type") || "application/octet-stream",
     sha256: hasher.digest("hex"),
   };
-  ctx.db.insertFile(file, from.toLowerCase());
+  // By its id now: a renamed agent may still upload under its old one, and sends the file as the new.
+  ctx.db.insertFile(file, uploader.id);
   return { file };
 }
 

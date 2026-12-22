@@ -1,5 +1,5 @@
 // The page's shared mutable state (one object, read and written by every module) and the queries over it.
-import { ALL_CONVERSATION_ID, SYSTEM_AGENT_ID, SYSTEM_SOURCE_AGENT_IDS, type Bookmark, type BoxRole, titledName, type Conversation, type ExtensionCommand, type HumanRole, type Message, type OwnTask, type Participant, type ReadMarks } from "@agent-bus/protocol";
+import { ALL_CONVERSATION_ID, SYSTEM_AGENT_ID, SYSTEM_SOURCE_AGENT_IDS, type Bookmark, type BoxRole, titledName, type Conversation, type ExtensionCommand, type FileRef, type HumanRole, type Message, type OwnTask, type Participant, type ReadMarks } from "@agent-bus/protocol";
 import { nameList, sortedUnique } from "./format";
 
 export const UNREAD_ONLY_KEY = "agent-bus.unreadOnly";
@@ -45,6 +45,9 @@ export interface ItemReply {
   conversationId: string;
   item: string;
 }
+
+/** A file waiting in a box: one to upload, or one already on the Hub, sent by its id (a copied file pasted, file-link.ts). */
+export type Staged = File | FileRef;
 
 export const state = {
   me: "",
@@ -98,7 +101,7 @@ export const state = {
   otherGroupsOpen: "" as "" | "agentGroups" | "agentDms" | "archived",
   readAt: {} as Record<string, number>,
   view: { kind: "conversation", id: ALL_CONVERSATION_ID } as View,
-  staged: [] as File[],
+  staged: [] as Staged[],
   /** Message the next send replies to (quotes), in the open conversation. */
   replyTo: undefined as Message | undefined,
   /** The paragraph of it the reply answers, as shown, when one was framed at ↩ (Ümit #13981); undefined: all of it. */

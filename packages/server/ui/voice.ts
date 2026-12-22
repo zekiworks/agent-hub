@@ -12,9 +12,9 @@ import { errorText, nameList } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { viewHash } from "./routing";
-import { deliver, EXPIRED_TEXT, placeConfirmedIn, postToView, replayable, UNCONFIRMED_TEXT, Unconfirmed, uploadFile } from "./send";
+import { deliver, EXPIRED_TEXT, fileIdOf, placeConfirmedIn, postToView, replayable, UNCONFIRMED_TEXT, Unconfirmed, uploadFile } from "./send";
 import { spokenMentions } from "./spoken";
-import { conversationTitle, state, type View } from "./state";
+import { conversationTitle, state, type Staged, type View } from "./state";
 import { refetchMessage, replyExpected, replyPath } from "./threads";
 
 /** A press shorter than this is a click: recording goes on until Send. Longer: hold to talk, let go to send. */
@@ -937,7 +937,7 @@ function offerSilent(file: File, duration: number, view: View, chosen: Chosen): 
  * Sending failed: the recording is not lost; say why in plain words and offer it again (Ümit #12058), with the files
  * it was sent with the first time (Codex #35228), not what that box holds by then.
  */
-function offerResend(file: File, duration: number, view: View, chosen: Chosen, attached: readonly File[], why: string): void {
+function offerResend(file: File, duration: number, view: View, chosen: Chosen, attached: readonly Staged[], why: string): void {
   const again = h("button", "link-btn", "Send it again");
   again.type = "button";
   const drop = h("button", "link-btn", "Discard");
@@ -956,7 +956,7 @@ function offerResend(file: File, duration: number, view: View, chosen: Chosen, a
  * so it is posted only if it did not; once the Hub no longer knows the key she is told to look first, and Send it again
  * is a new message.
  */
-function offerUnconfirmed(file: File, duration: number, view: View, chosen: Chosen, attached: readonly File[], unsent: Unconfirmed, said: string | undefined): void {
+function offerUnconfirmed(file: File, duration: number, view: View, chosen: Chosen, attached: readonly Staged[], unsent: Unconfirmed, said: string | undefined): void {
   const fresh = replayable(unsent);
   const again = h("button", "link-btn", fresh ? "Retry" : "Send it again");
   again.type = "button";
@@ -984,7 +984,7 @@ function offerMoved(
   duration: number,
   view: View,
   chosen: Chosen,
-  attached: readonly File[],
+  attached: readonly Staged[],
   now: { message: Message; conversation: Conversation; where?: DeliveryWhere },
   why: string
 ): void {
@@ -1061,7 +1061,7 @@ async function send(
   duration: number,
   view: View,
   chosen: Chosen,
-  attached: readonly File[],
+  attached: readonly Staged[],
   replay?: { unsent: Unconfirmed; said: string | undefined }
 ): Promise<void> {
   // Only the microphone waits for this one: the box and Send stay usable while it uploads and is written out
@@ -1074,7 +1074,7 @@ async function send(
     else {
       const ref = await uploadFile(file);
       const others: string[] = [];
-      for (const extra of attached) others.push((await uploadFile(extra)).id);
+      for (const extra of attached) others.push(await fileIdOf(extra));
       showStatus("Turning speech into text…");
       said = await transcribe(ref.id);
       // "mention codex" said in it becomes @codex, so it wakes and notifies like a typed mention (Can #19278).

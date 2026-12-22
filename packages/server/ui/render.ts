@@ -826,7 +826,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     }
   }
   // A forwarded copy, under the forwarder's note (Can #12470).
-  if (message.forwarded && !deleted) li.append(renderForwarded(message.forwarded));
+  if (message.forwarded && !deleted) li.append(renderForwarded(message.forwarded, message.seq));
   if (!deleted && state.me && !elsewhere) offerPartReply(li, message);
   // ✓ / ✕ under a review notice, or "Should have been reviewed" saved on a message without one (reviewlabels.ts).
   const graded = noticeRating(message) ?? missedReviewNote(message);
@@ -839,7 +839,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   const listed = message.files.filter((f) => !inText.has(f));
   if (listed.length > 0) {
     const files = h("ul", "msg-files");
-    for (const file of listed) files.append(renderFile(file, deleted ? undefined : message));
+    for (const file of listed) files.append(renderFile(file, message.seq, deleted ? undefined : message));
     // Phones: a voice message is mostly its player, which keeps every tap for itself, so its buttons (🗑 among them)
     // were out of reach (Ümit #13297). ⋯ next to it opens them, as a tap on a written message does.
     if (!deleted && message.files.some((f) => f.mimeType.startsWith("audio/"))) {
@@ -1365,8 +1365,11 @@ async function copyRich(text: string, html: string): Promise<boolean> {
   }
 }
 
-/** Copies `value`: the Clipboard API, else a selected hidden text box (plain http, older browsers). Whether it worked. */
-export async function copyText(value: string): Promise<boolean> {
+/**
+ * Copies `value`: the Clipboard API, else a selected hidden text box (plain http, older browsers), put in `host`: the open
+ * window when copying from one, as nothing outside it can be selected. Whether it worked.
+ */
+export async function copyText(value: string, host: HTMLElement = document.body): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(value);
     return true;
@@ -1375,7 +1378,7 @@ export async function copyText(value: string): Promise<boolean> {
     box.value = value;
     box.style.position = "fixed";
     box.style.opacity = "0";
-    document.body.append(box);
+    host.append(box);
     box.select();
     let copied = false;
     try {
@@ -1464,7 +1467,7 @@ function renderText(message: Message, fold = true): HTMLDivElement {
   const body = h("div", "msg-text");
   const inline = files.length > 0 && text.includes("/inline");
   body.append(...markCommitLine(renderMarkdown(inline ? markInlined(text, files) : text, mentionNodes), message));
-  if (inline) placeInlined(body, files);
+  if (inline) placeInlined(body, files, seq);
   if (fold) foldLongText(body, seq);
   return body;
 }

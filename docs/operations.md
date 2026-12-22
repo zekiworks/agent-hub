@@ -1100,7 +1100,7 @@ the next installer run, with the rolled-back Hub running, removes that record by
   agent's "doing" line. The installer asks the person installing whether they watch the Live of their machine's agents,
   now and later ones (only y or yes gives it; `--live yes|no` answers without asking, and no takes back an earlier yes).
 - **Files follow their conversation:** a file is for its uploader and for the readers of the conversations it was sent
-  or forwarded to; a private room's files are its members'.
+  or forwarded to; a private room's files are its members'. Only they can send it on by its id (`fileIds`).
 - **Roles:** `agent-hub role NAME` lists a person's or an agent's roles; `--grant universal_reader` or `--revoke
   universal_reader` changes them. Like `agent-hub invite` it needs the Hub's database (`--data-dir`), so only the Hub's
   host can; a running Hub applies it within seconds, and a revoked reader's Live stops. `universal_reader` reads every

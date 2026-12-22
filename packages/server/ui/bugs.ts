@@ -5,7 +5,8 @@
 import { type BugFields, type BugLinkKind, type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
 import { api, ApiError, isGone, postJson } from "./api";
 import { renderFile } from "./attachments";
-import { destinationText, pastedName } from "./composer";
+import { destinationText, pastedName, stagedPicture } from "./composer";
+import { pasteFileLink } from "./file-link";
 import { dateTime, errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
@@ -14,19 +15,19 @@ import { renderMarkdown } from "./markdown";
 import { dictated } from "./dictate";
 import { closePaneDialog, onWorkspaceChange, openPaneDialog, paneDialogShows, paneView, refreshPane, registerExtension, savedState, saveState, tabShown, whenStateRestored, type ClosedTab, type PanePlace } from "./pane";
 import { placeConfirmed } from "./misplaced";
-import { TOUCH, uploadFile } from "./send";
-import { conversationTitle, hasProjectColor, projectColor, state, type View } from "./state";
+import { fileIdOf, TOUCH } from "./send";
+import { conversationTitle, hasProjectColor, projectColor, state, type Staged, type View } from "./state";
 import { markCommitLine, mentionNodes } from "./text";
 import { refetchMessage, replyExpected } from "./threads";
 import { hasTitleModel, suggestTitle, titleButton } from "./titles";
 
 /**
  * Files for a new bug or a comment (Can #31855): 📎 picks them, and a picture pasted or dropped into `box` is added, as
- * in the message box (text pastes as text). Each shows in the list, a picture as a small preview, with ✕. `upload()`
- * sends them to the Hub and gives their ids for the message.
+ * in the message box (text pastes as text, a copied file as that file). Each shows in the list, a picture as a small
+ * preview, with ✕. `upload()` sends them to the Hub and gives their ids for the message; `note` says why one is not added.
  */
-function attachments(box: HTMLTextAreaElement): { button: HTMLButtonElement; list: HTMLUListElement; upload(): Promise<string[]> } {
-  const files: File[] = [];
+function attachments(box: HTMLTextAreaElement, note: (text: string) => void): { button: HTMLButtonElement; list: HTMLUListElement; upload(): Promise<string[]> } {
+  const files: Staged[] = [];
   let previews: string[] = [];
   const list = h("ul", "new-thread-files");
   const input = h("input") as HTMLInputElement;
@@ -40,14 +41,8 @@ function attachments(box: HTMLTextAreaElement): { button: HTMLButtonElement; lis
     list.replaceChildren(
       ...files.map((file, i) => {
         const li = h("li");
-        if (file.type.startsWith("image/")) {
-          const url = URL.createObjectURL(file);
-          previews.push(url);
-          const img = h("img", "staged-preview");
-          img.src = url;
-          img.alt = file.name;
-          li.append(img);
-        }
+        const picture = stagedPicture(file, previews);
+        if (picture) li.append(picture);
         li.append(`📎 ${file.name} `);
         const remove = h("button", "link-btn", "✕");
         remove.type = "button";
@@ -62,7 +57,7 @@ function attachments(box: HTMLTextAreaElement): { button: HTMLButtonElement; lis
       })
     );
   };
-  const add = (more: File[]): void => {
+  const add = (more: Staged[]): void => {
     // A box frozen while its comment is checked and sent takes no files either (Codex #35184).
     if (box.readOnly) return;
     files.push(...more);
@@ -79,6 +74,7 @@ function attachments(box: HTMLTextAreaElement): { button: HTMLButtonElement; lis
     input.value = "";
   });
   box.addEventListener("paste", (event) => {
+    if (pasteFileLink(event, box, (file) => add([file]), note)) return;
     const data = event.clipboardData;
     const pasted = Array.from(data?.files ?? []);
     if (pasted.length === 0 || (data?.getData("text/plain") ?? "").trim() !== "") return;
@@ -99,7 +95,7 @@ function attachments(box: HTMLTextAreaElement): { button: HTMLButtonElement; lis
   return {
     button,
     list,
-    upload: async () => (await Promise.all(files.map(uploadFile))).map((ref) => ref.id),
+    upload: () => Promise.all(files.map(fileIdOf)),
   };
 }
 
@@ -107,7 +103,7 @@ function attachments(box: HTMLTextAreaElement): { button: HTMLButtonElement; lis
 function filesOf(message: Message): HTMLElement[] {
   if (message.files.length === 0) return [];
   const list = h("ul", "msg-files");
-  for (const file of message.files) list.append(renderFile(file, message));
+  for (const file of message.files) list.append(renderFile(file, message.seq, message));
   return [list];
 }
 
@@ -1349,7 +1345,7 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
   // Comment to save it). Pressed with nothing written, it says the changes above are already saved.
   const send = h("button", "bug-new", "Send comment");
   send.type = "submit";
-  const files = attachments(area);
+  const files = attachments(area, (text) => (empty.textContent = text));
   const row = h("div", "bug-form-row");
   const empty = h("span", "bug-note");
   // The bug as this box shows it; after a refusal (409: it moved), as the Hub has it now, so Send posts it there.
@@ -1649,7 +1645,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   fill();
   whereBox.addEventListener("change", fill);
 
-  const files = attachments(text);
+  const files = attachments(text, (why) => (note.textContent = why));
   const row = h("div", "bug-form-row");
   row.append(create, files.button);
   const writeTitle = (): Promise<boolean> => suggestTitle(title, titleNote, generate, source, "Write the description first, then ↻.", generated);

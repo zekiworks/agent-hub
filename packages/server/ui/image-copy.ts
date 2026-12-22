@@ -1,10 +1,7 @@
 // One click copies a picture, as a long press and Copy does on an iPhone (Ümit #33314): beside each picture in a
 // message, and in the viewer. The picture goes on the clipboard as PNG, the one image type every browser writes; a
-// JPEG, WebP or GIF is redrawn as PNG first. Where the browser cannot write pictures to the clipboard, no button.
-import type { FileRef } from "@agent-bus/protocol";
+// JPEG, WebP or GIF is redrawn as PNG first. Where that cannot be, its link is copied instead (file-copy.ts).
 import { withCurrentKey } from "./api";
-import { h } from "./html";
-import { setIcon } from "./icons";
 
 /** Whether this browser can put a picture on the clipboard. */
 export function canCopyImages(): boolean {
@@ -48,24 +45,4 @@ export function showCopied(button: HTMLButtonElement, copied: boolean, idle: () 
     button.classList.remove("copy-confirmed", "copy-failed");
     idle();
   }, 1500);
-}
-
-/** The copy button beside a picture in a message, or undefined where pictures cannot be copied. */
-export function copyImageButton(file: FileRef, url: string): HTMLButtonElement | undefined {
-  if (!canCopyImages()) return undefined;
-  const button = h("button", "file-send-btn file-copy-btn");
-  button.type = "button";
-  const idle = (): void => {
-    setIcon(button, "copy");
-    button.title = `Copy ${file.name}`;
-    button.setAttribute("aria-label", button.title);
-  };
-  idle();
-  button.addEventListener("click", async (event) => {
-    event.stopPropagation();
-    const copied = await copyImage(url);
-    setIcon(button, copied ? "check" : "x");
-    showCopied(button, copied, idle);
-  });
-  return button;
 }

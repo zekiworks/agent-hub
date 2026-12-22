@@ -1,12 +1,14 @@
 // The message box: its state, size, reply bar and staged files. Sending is send.ts.
 import { destinationPath, formatBytes, mentionedIds, RETIRED_AFTER_DAYS, type Conversation, type Message, type PathThread } from "@agent-bus/protocol";
 import { dom, nearBottom, PHONE, scrollToBottom, showInView } from "./dom";
+import { fileUrl } from "./api";
+import { insertText, pasteFileLink } from "./file-link";
 import { nameList } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { viewHash } from "./routing";
-import { conversationTitle, participantDisplayName, state, type ItemReply, type View } from "./state";
-import { threadTail } from "./threads";
+import { conversationTitle, participantDisplayName, state, type ItemReply, type Staged, type View } from "./state";
+import { openThread, threadTail } from "./threads";
 
 /** What a message answers, taken when its sending (or recording) starts (codex-ui #10825, #11603, #11711). */
 export interface Chosen {
@@ -323,22 +325,26 @@ dom.replyCancel.addEventListener("click", () => setReplyTo(undefined));
 /** Object URLs of the staged image previews currently shown; revoked on every re-render. */
 let stagedPreviewUrls: string[] = [];
 
+/** A staged picture's small preview, or undefined for another file; an object URL made for it goes in `made`, to revoke. */
+export function stagedPicture(file: Staged, made: string[]): HTMLImageElement | undefined {
+  if (!(file instanceof File ? file.type : file.mimeType).startsWith("image/")) return undefined;
+  const img = h("img", "staged-preview");
+  if (file instanceof File) made.push((img.src = URL.createObjectURL(file)));
+  else img.src = fileUrl(file.id);
+  img.alt = file.name;
+  return img;
+}
+
 /** The staged files, above the box; those in `arrived` (just added, or dropped again) light up for a moment. */
-export function renderStaged(arrived: ReadonlySet<File> = new Set()): void {
+export function renderStaged(arrived: ReadonlySet<Staged> = new Set()): void {
   for (const url of stagedPreviewUrls) URL.revokeObjectURL(url);
   stagedPreviewUrls = [];
   dom.stagedFiles.hidden = state.staged.length === 0;
   dom.stagedFiles.replaceChildren(
     ...state.staged.map((file, index) => {
       const li = h("li", arrived.has(file) ? "staged-file arrived" : "staged-file");
-      if (file.type.startsWith("image/")) {
-        const url = URL.createObjectURL(file);
-        stagedPreviewUrls.push(url);
-        const img = h("img", "staged-preview");
-        img.src = url;
-        img.alt = file.name;
-        li.append(img);
-      }
+      const picture = stagedPicture(file, stagedPreviewUrls);
+      if (picture) li.append(picture);
       li.append(h("span", "file-name", file.name), h("span", "file-size", formatBytes(file.size)));
       const remove = h("button", "staged-remove", "×");
       remove.type = "button";
@@ -356,14 +362,16 @@ export function renderStaged(arrived: ReadonlySet<File> = new Set()): void {
 }
 
 /** The same file again (same name, size and date): Ümit dropped a file twice, seeing nothing, and sent it twice (#28625). */
-const sameFile = (a: File, b: File) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+const sameFile = (a: Staged, b: Staged) =>
+  a instanceof File ? b instanceof File && a.name === b.name && a.size === b.size && a.lastModified === b.lastModified : !(b instanceof File) && a.id === b.id;
 
 /**
  * Puts files in the box. Each one lights up as it arrives, so a drop or paste visibly took (Ümit #28625: a dropped file
- * showed nothing she noticed); one already there is not added twice, it lights up again instead.
+ * showed nothing she noticed); one already there is not added twice, it lights up again instead. `focus`: the box takes
+ * the focus, not when they come a moment after the paste, with perhaps another box being typed in.
  */
-function stageFiles(files: Iterable<File>): void {
-  const arrived = new Set<File>();
+function stageFiles(files: Iterable<Staged>, focus = true): void {
+  const arrived = new Set<Staged>();
   for (const file of files) {
     const there = state.staged.find((f) => sameFile(f, file));
     if (there) arrived.add(there);
@@ -374,14 +382,14 @@ function stageFiles(files: Iterable<File>): void {
   }
   renderStaged(arrived);
   updateComposerState();
-  dom.input.focus();
+  if (focus) dom.input.focus();
 }
 
 /**
  * Files waiting in the box belong to the conversation they were added in (Ümit #14611: a pasted screenshot followed her
  * into #science-bench): leaving it keeps them there for coming back, and the box of the one opened shows its own.
  */
-const stagedElsewhere = new Map<string, File[]>();
+const stagedElsewhere = new Map<string, Staged[]>();
 export function moveStaged(from: string, to: string): void {
   if (from === to) return;
   if (state.staged.length > 0) stagedElsewhere.set(from, state.staged);
@@ -391,7 +399,7 @@ export function moveStaged(from: string, to: string): void {
 }
 
 /** Sent files leave the box, wherever it is now (the conversation may have changed while they uploaded). */
-export function unstage(files: readonly File[]): void {
+export function unstage(files: readonly Staged[]): void {
   state.staged = state.staged.filter((f) => !files.includes(f));
   for (const [place, list] of stagedElsewhere) {
     const left = list.filter((f) => !files.includes(f));
@@ -402,7 +410,7 @@ export function unstage(files: readonly File[]): void {
 }
 
 /** The files waiting in the box of `place` (a view's hash): the open box's, or one left behind. */
-export function stagedFor(place: string): File[] {
+export function stagedFor(place: string): Staged[] {
   return place === viewHash(state.view) ? [...state.staged] : [...(stagedElsewhere.get(place) ?? [])];
 }
 
@@ -547,20 +555,18 @@ dom.input.addEventListener("input", (event) => {
 // Ctrl/⌘+V of an image (a screenshot) or of copied files attaches them; text pastes as usual. When the clipboard holds
 // text as well (copied from Notes, Mail or a web page, which also carry a picture of it), the text is what was meant:
 // it pastes and nothing is attached (Ümit #12591: on the iPhone the text vanished and an image was attached instead).
-// Copied tables paste as Markdown tables (pastedWithTables, else pastedTabTables).
+// Copied tables paste as Markdown tables (pastedWithTables, else pastedTabTables), a copied file as that file.
 dom.input.addEventListener("paste", (event) => {
+  // The room and the thread: each thread has a draft of its own (send.ts placeNow).
+  const place = () => `${viewHash(state.view)}/${openThread() ?? ""}`;
+  if (pasteFileLink(event, dom.input, (file) => stageFiles([file], false), showError, place)) return;
   const data = event.clipboardData;
   const addressed = addressedPaste(data?.getData("text/plain") || data?.getData("text/uri-list")?.trim() || "");
   const withTables = pastedWithTables(data?.getData("text/html") ?? "") ??
     pastedTabTables(addressed ?? data?.getData("text/plain") ?? "") ?? addressed;
   if (withTables !== undefined) {
     event.preventDefault();
-    const { selectionStart: from, selectionEnd: to, value: before } = dom.input;
-    // insertText keeps ⌘Z working; where it inserted nothing, the text is put in directly.
-    if (!document.execCommand("insertText", false, withTables) || dom.input.value === before) {
-      dom.input.setRangeText(withTables, from, to, "end");
-      dom.input.dispatchEvent(new Event("input", { bubbles: true }));
-    }
+    insertText(dom.input, withTables);
     return;
   }
   const files = Array.from(data?.files ?? []);

@@ -625,6 +625,36 @@ describe("private data and universal_reader (Can #29469, #29473)", () => {
     expect(await fileStatus(id, "carol")).toBe(200);
   });
 
+  test("a file is sent by its id only by who uploaded it or may read it (Ümit #38444)", async () => {
+    const alpha = await joinPath("/tmp/x/alpha");
+    const beta = await joinPath("/tmp/x/beta");
+    const id = await upload("uma", "plan.txt");
+    const sendAs = async (from: string, to: string) => (await post({ from, to, text: "look", fileIds: [id] })).status;
+    // Not sent anywhere yet: only its uploader has it.
+    expect(await sendAs("carol", "@all")).toBe(400);
+    const group = await send({ from: "uma", to: `@{uma,${alpha.id}}`, text: "the plan", fileIds: [id] });
+    const refused = await post({ from: "carol", to: "@carol-notes", text: "look", fileIds: [id] });
+    expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([400, `Unknown file "${id}"`]);
+    expect(await sendAs(beta.id, "@@open")).toBe(400);
+    // Refused, it gave nobody the file.
+    expect(await fileStatus(id, "carol")).toBe(404);
+    // Its conversation's members send it on, a person and an agent; then whoever got it may too.
+    expect(await sendAs(alpha.id, `@${beta.id}`)).toBe(200);
+    expect(await sendAs(beta.id, "@@open")).toBe(200);
+    expect(await sendAs("uma", "@carol")).toBe(200);
+    expect(await sendAs("carol", "@all")).toBe(200);
+    expect(group.message.files.map((f) => f.id)).toEqual([id]);
+
+    // universal_reader reads it, so sends it.
+    const other = await upload("uma", "notes.txt");
+    await send({ from: "uma", to: `@{uma,${alpha.id}}`, text: "notes", fileIds: [other] });
+    const carolSends = async () => (await post({ from: "carol", to: "@uma", text: "these", fileIds: [other] })).status;
+    expect(await carolSends()).toBe(400);
+    setReader("carol", true);
+    expect(await carolSends()).toBe(200);
+    setReader("carol", false);
+  });
+
   test("a DM between a person and an agent is theirs: another person reads it only with universal_reader", async () => {
     const alpha = await joinPath("/tmp/x/alpha");
     const dm = await send({ from: "uma", to: `@${alpha.id}`, text: "between us" });

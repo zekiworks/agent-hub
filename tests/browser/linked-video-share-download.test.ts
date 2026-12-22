@@ -193,7 +193,7 @@ browserTest("where the browser cannot share files, the card has Download alone, 
 }, 60_000);
 
 for (const width of [320, 390]) {
-  browserTest(`at ${width} px the card's Share and Download fit beside each other, and nothing scrolls sideways`, async () => {
+  browserTest(`at ${width} px the card's Share, Download and Copy link fit beside each other, and nothing scrolls sideways`, async () => {
     const page = await open("sheet", width);
     try {
       const fit = await page.evaluate(() => {
@@ -207,7 +207,7 @@ for (const width of [320, 390]) {
           listSideways: scroll.scrollWidth > scroll.clientWidth,
         };
       });
-      expect(fit).toEqual({ buttons: 2, oneLine: true, inView: true, pageSideways: false, listSideways: false });
+      expect(fit).toEqual({ buttons: 3, oneLine: true, inView: true, pageSideways: false, listSideways: false });
     } finally {
       await page.context().close();
     }

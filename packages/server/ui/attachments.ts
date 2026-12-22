@@ -3,13 +3,14 @@ import { formatBytes, type FileRef, type Message } from "@agent-bus/protocol";
 import { fileUrl, withCurrentKey } from "./api";
 import { FILE_PART, setReplyTo } from "./composer";
 import { deferredVideo } from "./deferred-video";
+import { copyFile, copyFileButton } from "./file-copy";
 import { dom, homeScreenApp, PHONE, STACKED } from "./dom";
 import { keepInApp, shareFileButton } from "./file-share";
 import { h } from "./html";
 import { dragOut, openFile, viewKind } from "./files";
-import { sendFileButton } from "./forward";
+import { sendFileButton, showToast } from "./forward";
 import { setIcon, type IconName } from "./icons";
-import { copyImage, copyImageButton, canCopyImages, showCopied } from "./image-copy";
+import { showCopied } from "./image-copy";
 import { startVoiceReply } from "./voice";
 
 // A file link takes the key as it is now when it is used (Codex #37194): one drawn hours ago may carry a key run out.
@@ -62,8 +63,8 @@ function fileReplyButtons(file: FileRef, message: Message, readable: boolean): H
 }
 
 
-/** One attachment; with `message`, its row also offers to send this file on its own (Ümit #20484). */
-export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
+/** One attachment of message `seq`; with `message`, its row also offers to send this file on its own (Ümit #20484). */
+export function renderFile(file: FileRef, seq: number, message?: Message): HTMLLIElement {
   const url = fileUrl(file.id);
   const li = h("li", "msg-file");
   li.dataset.file = file.id;
@@ -76,9 +77,11 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
     loadNearView(audio, url);
     audio.title = file.name;
     li.append(audio);
-    // A voice message alone keeps only its player (and ⋯ beside it on a phone); recordings sent as files get their row.
+    // A voice message alone keeps only its player with Copy beside it (and ⋯ on a phone); recordings sent as files get
+    // their row.
     const voiceMessage = message !== undefined && message.files.length === 1 && !message.text.trim();
-    if (!voiceMessage) li.append(audioRow(file, url));
+    if (voiceMessage) li.classList.add("msg-voice");
+    li.append(voiceMessage ? copyFileButton(file, seq, "row") : audioRow(file, url, seq));
     return li;
   }
   const row = h("span", "file-row");
@@ -97,7 +100,7 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
     link.addEventListener("click", (event) => {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
       event.preventDefault();
-      openFile(file, message);
+      openFile(file, message, undefined, seq);
     });
   } else {
     link.append(h("span", "file-icon", "⬇"), h("span", "file-name", file.name));
@@ -109,6 +112,8 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
   if (message) row.append(...fileReplyButtons(file, message, readable), sendFileButton(file, message));
   const share = shareFileButton(file, url, "row");
   if (share) row.append(share);
+  const copy = copyFileButton(file, seq, "row");
+  row.append(copy);
   keepInApp(link, () => share?.click());
   // Only Play opens a player: browsers otherwise fetch metadata for many videos at once (Can #26454).
   if (file.mimeType.startsWith("video/")) {
@@ -117,9 +122,6 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
   }
   if (file.mimeType.startsWith("image/")) {
     li.classList.add("msg-image");
-    // One click copies the picture (Ümit #33314).
-    const copy = copyImageButton(file, url);
-    if (copy) row.append(copy);
     const preview = h("button", "image-preview");
     preview.type = "button";
     preview.title = "Click to view full size";
@@ -130,11 +132,11 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
     // Formats the browser cannot show (e.g. HEIC) stay a plain download.
     img.addEventListener("error", () => {
       preview.remove();
-      copy?.remove();
+      copy.replaceWith(copyFileButton(file, seq, "row", true));
       li.classList.remove("msg-image");
     });
     preview.append(img);
-    previewFiles.set(preview, { file, url });
+    previewFiles.set(preview, { file, url, seq });
     // The viewer steps through this message's images (those still previewed: unrenderable ones are gone).
     preview.addEventListener("click", () => {
       const all = [...(preview.closest(".msg")?.querySelectorAll<HTMLElement>(".image-preview") ?? [preview])];
@@ -147,10 +149,10 @@ export function renderFile(file: FileRef, message?: Message): HTMLLIElement {
 }
 
 /**
- * Under a player, the recording as a file (Ümit #33543): its name to download it (or drag it out), its size, and on a
- * phone Share, whose sheet saves or sends it; a web page cannot put a sound on the clipboard.
+ * Under a player, the recording as a file (Ümit #33543): its name to download it (or drag it out), its size, on a phone
+ * Share, whose sheet saves or sends it, and Copy.
  */
-function audioRow(file: FileRef, url: string): HTMLElement {
+function audioRow(file: FileRef, url: string, seq: number): HTMLElement {
   const row = h("span", "file-row audio-row");
   const link = h("a", "file-link");
   link.href = url;
@@ -163,6 +165,7 @@ function audioRow(file: FileRef, url: string): HTMLElement {
   row.append(link, h("span", "file-size", formatBytes(file.size)));
   const share = shareFileButton(file, url, "row");
   if (share) row.append(share);
+  row.append(copyFileButton(file, seq, "row"));
   return row;
 }
 
@@ -190,16 +193,19 @@ const nearView = new IntersectionObserver(
   { root: dom.messageScroll, rootMargin: "600px 0px" }
 );
 
+/** A picture the viewer shows, of message `seq`. */
+type Picture = { file: FileRef; url: string; seq: number };
+
 /** File behind each image preview, for the viewer. */
-const previewFiles = new WeakMap<HTMLElement, { file: FileRef; url: string }>();
+const previewFiles = new WeakMap<HTMLElement, Picture>();
 
 /** The images the viewer steps through (one message's, in attachment order), the one shown, and the preview it was
  * opened from: focus goes back there on close (codex-ui #10847; Safari does not focus a clicked button by itself). */
-let lightboxImages: Array<{ file: FileRef; url: string }> = [];
+let lightboxImages: Picture[] = [];
 let lightboxIndex = 0;
 let lightboxOpener: HTMLElement | undefined;
 
-function openLightbox(images: Array<{ file: FileRef; url: string }>, index: number, opener: HTMLElement): void {
+function openLightbox(images: Picture[], index: number, opener: HTMLElement): void {
   lightboxImages = images;
   lightboxOpener = opener;
   showLightboxImage(index);
@@ -222,7 +228,6 @@ function showLightboxImage(index: number): void {
   dom.lightboxName.textContent = `${position}${file.name} · ${formatBytes(file.size)}`;
   dom.lightboxDownload.href = url;
   dom.lightboxDownload.download = file.name;
-  dom.lightboxCopy.hidden = !canCopyImages();
   // In a Home Screen app Download hands the picture to the share sheet (keepInApp): a hidden Share button holds it.
   lightboxShare?.remove();
   lightboxShare = homeScreenApp() ? shareFileButton(file, url, "viewer") : undefined;
@@ -259,12 +264,14 @@ for (const [button, step] of [
   });
 }
 
-// Copy puts the picture shown on the clipboard (Ümit #33314).
+// Copy puts the picture shown on the clipboard (Ümit #33314), or its link where the browser takes no pictures.
 dom.lightboxCopy.addEventListener("click", async (event) => {
   event.stopPropagation();
   const image = lightboxImages[lightboxIndex];
   if (!image) return;
-  const copied = await copyImage(image.url);
+  const said = await copyFile(image.file, image.seq, dom.lightbox);
+  const copied = said !== undefined;
+  if (said) showToast(said, undefined, dom.lightbox);
   dom.lightboxCopy.textContent = copied ? "Copied" : "Not copied";
   showCopied(dom.lightboxCopy, copied, () => {
     dom.lightboxCopy.textContent = "Copy";

@@ -206,8 +206,8 @@ following tab is under forgets that room's page (Codex #36938, #36939). 🐞 on 
   to the **owner** of the room, else of its project, else nobody (Can #31852).
 
 Files go with a new bug or a comment (Can #31855): 📎 beside Create or Comment picks them, and a picture pasted or
-dropped into the box is added, as in the message box (text pastes as text). Each shows under the box, a picture as a
-preview, with ✕ to leave it out.
+dropped into the box is added, as in the message box (text pastes as text, a file copied in Agent Hub as that file).
+Each shows under the box, a picture as a preview, with ✕ to leave it out.
 
 A project's or room's owner is one of its members, named in its settings (⚙ → Owner) or by an agent with
 `op=owner`; `POST /api/conversations/:id/owner {from, owner}` ("" clears it).

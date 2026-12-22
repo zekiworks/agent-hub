@@ -841,15 +841,18 @@ button:disabled {
 }
 
 .doc-head {
+  position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--border);
 }
 
+/* In a narrow pane the icons go under the name rather than cut it to a letter or two (Ümit #38480). */
 .doc-title {
-  flex: 1;
+  flex: 1 1 140px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -864,7 +867,8 @@ button:disabled {
 /* Copy, read aloud and share for an opened file (files.ts; Ümit #19494): icons like a message's, side by side. */
 .doc-tools {
   display: inline-flex;
-  flex: none;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -885,15 +889,14 @@ button:disabled {
 }
 
 /* The file's ⋯ (files.ts; Ümit #20803): as on a message, it unfolds a column of icons under it (share, download, PDF,
-   source), over the file's text. */
+   source), over the file's text; at the head's right end, as the ⋯ itself may be on a second row, at its left. */
 .doc-more {
-  position: relative;
   display: inline-flex;
 }
 .doc-more-column {
   position: absolute;
   top: 100%;
-  right: 0;
+  right: 8px;
   z-index: 5;
   display: none;
   flex-direction: column;
@@ -932,22 +935,13 @@ button:disabled {
 
 /* On a phone the name takes its own row, so the icons do not cut it to a few letters. */
 @media (max-width: 640px) {
-  .doc-head {
-    position: relative;
-    flex-wrap: wrap;
-    row-gap: 8px;
-  }
-
   .doc-title {
     flex-basis: 100%;
   }
 
-  .doc-more {
-    position: static;
-  }
-
-  .doc-more-column {
-    right: 8px;
+  /* ✕ stays beside the icons, however many rows they take. */
+  .doc-tools {
+    flex: 1 1 0;
   }
 
   .doc-tools .msg-action-btn {
@@ -4864,17 +4858,18 @@ ul.md-list ul.md-list { list-style: circle; }
 
 /* `/inline{#n}` (inline.ts; Can #14170): an image at its own size, or the column's width when larger; a Markdown file
    in a bounded section that scrolls. */
+.msg-inline {
+  margin: 6px 0;
+}
 .msg-inline-image {
   display: block;
   max-width: 100%;
   height: auto;
-  margin: 6px 0;
   border-radius: calc(var(--radius) - 2px);
 }
 .msg-inline-doc {
   max-height: 360px;
   overflow-y: auto;
-  margin: 6px 0;
   padding: 6px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -7432,6 +7427,12 @@ ul.md-list ul.md-list { list-style: circle; }
 
 .audio-row {
   min-width: 0;
+}
+
+/* A voice message alone: Copy beside its player, not under it. */
+.msg-audio.msg-voice {
+  flex-direction: row;
+  align-items: center;
 }
 
 .msg-audio audio {

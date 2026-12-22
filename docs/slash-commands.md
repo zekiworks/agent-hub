@@ -129,7 +129,7 @@ is `#1`). The text keeps the words; the website draws them as the attachment (`p
 
 - **An image:** at its own size, or the column's width when it is wider. Not opened in the image viewer.
 - **A Markdown file:** rendered in a bounded section (at most 360 px tall) that scrolls.
-- **Inlined files:** they leave the list of attachments under the message.
+- **Inlined files:** they leave the list of attachments under the message; each has its copy button under it.
 - **Anything else** (another kind of file, a number with no attachment): stays as written.
 
 Agents get the text with the words in it and the attachments as files. It is typed as text; it is not a command

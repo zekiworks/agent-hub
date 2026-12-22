@@ -50,6 +50,11 @@
 - Link previews treat more addresses as private: IPv6 addresses that carry a private IPv4 address (IPv4-mapped written
   in hex, 6to4, NAT64), Teredo, site-local and documentation addresses. The Hub now connects to the very address it
   checked, for the link and for each redirect, so a site's name cannot send it to this machine or a private network.
+- Every file in a message has a copy button, on phones too: videos, PDFs, Markdown, CSV and all others, also in Files
+  and Published. Copy a file, paste it in any message box, new thread or bug, and it is attached there without being
+  uploaded again. A picture is still copied as the picture, to paste in any app. Pasted elsewhere, the copy is a link
+  that opens the message, for those who may read it. A video linked in a message has **Copy link** beside Download.
+- A file already on the Hub can be sent on only by someone who may read it, or who uploaded it.
 
 ## 1.2.2 (2026-12-21)
 

@@ -1,9 +1,10 @@
 // `/inline{#n}` in a message's text (Can #14170): the message's n-th attachment shown at that place. An image there at
 // its own size, or shrunk to the column when larger, and not opened in the image viewer; a Markdown file rendered in a
 // bounded, scrolling section. `/inline` alone is `/inline{#1}`. Inlined files leave the list of attachments under the
-// message; anything else, or a number with no attachment, stays as written.
+// message, so each has its Copy under it (Ümit #38480); anything else, or a number with no attachment, stays as written.
 import type { FileRef } from "@agent-bus/protocol";
 import { fileUrl } from "./api";
+import { copyFileButton } from "./file-copy";
 import { errorText } from "./format";
 import { h } from "./html";
 import { renderMarkdown } from "./markdown";
@@ -37,13 +38,18 @@ export function markInlined(text: string, files: FileRef[]): string {
   });
 }
 
-function inlined(file: FileRef): HTMLElement {
+function inlined(file: FileRef, seq: number): HTMLElement {
+  const shown = h("div", "msg-inline");
+  const copy = copyFileButton(file, seq, "row");
   if (inlineKind(file) === "image") {
     const img = h("img", "msg-inline-image");
     img.src = fileUrl(file.id);
     img.alt = file.name;
     img.loading = "lazy";
-    return img;
+    // One the browser cannot draw goes as its link, as in the list of attachments.
+    img.addEventListener("error", () => copy.replaceWith(copyFileButton(file, seq, "row", true)));
+    shown.append(img, copy);
+    return shown;
   }
   const doc = h("div", "msg-inline-doc msg-text");
   doc.setAttribute("aria-label", file.name);
@@ -55,11 +61,12 @@ function inlined(file: FileRef): HTMLElement {
     },
     (error) => doc.replaceChildren(h("p", "doc-note", `Could not load ${file.name}: ${errorText(error)}`))
   );
-  return doc;
+  shown.append(doc, copy);
+  return shown;
 }
 
-/** Puts the attachments in place of the marks `markInlined` left in `body`, the rendered text. */
-export function placeInlined(body: HTMLElement, files: FileRef[]): void {
+/** Puts the attachments of message `seq` in place of the marks `markInlined` left in `body`, the rendered text. */
+export function placeInlined(body: HTMLElement, files: FileRef[], seq: number): void {
   const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
   const found: Text[] = [];
   for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n as Text).data.includes("\uE000")) found.push(n as Text);
@@ -68,7 +75,7 @@ export function placeInlined(body: HTMLElement, files: FileRef[]): void {
     let last = 0;
     for (const m of node.data.matchAll(MARK)) {
       const file = files[Number(m[1]) - 1];
-      parts.push(document.createTextNode(node.data.slice(last, m.index)), file ? inlined(file) : document.createTextNode(m[0]));
+      parts.push(document.createTextNode(node.data.slice(last, m.index)), file ? inlined(file, seq) : document.createTextNode(m[0]));
       last = (m.index ?? 0) + m[0].length;
     }
     parts.push(document.createTextNode(node.data.slice(last)));

@@ -496,7 +496,7 @@ function blockOf(version: PublishedVersion, conversationId: string): Block {
   source.addEventListener("click", () => void hooks.showMessage(version.seq));
   const visible = [source];
   if (state.me) visible.push(sendFileButton(version.file, { seq: version.seq, conversationId }, true));
-  const view = fileView(version.file, visible, undefined, () => newerThan(conversationId, version));
+  const view = fileView(version.file, visible, version.seq, undefined, () => newerThan(conversationId, version));
   const media = view.querySelector<HTMLMediaElement>("video, audio");
   const meta = h("div", "pub-version-meta");
   const comments = h("ol", "pub-comments");

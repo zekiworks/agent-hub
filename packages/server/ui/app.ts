@@ -11,6 +11,7 @@ import { hideError, moveStaged, resetComposerHeight, setReplyTo, showError, upda
 import { dom, jumpToLatest, nearBottom, PHONE, restoreReadingPosition } from "./dom";
 import { rememberAddress, restoreAddress, takeDraftLink } from "./compose";
 import { loadDraft } from "./drafts";
+import { setHubAddresses } from "./file-link";
 import { errorText } from "./format";
 import "./group";
 import { hooks } from "./hooks";
@@ -199,10 +200,11 @@ function messageChanged(message: Message, conversation: Conversation): void {
 
 /**
  * An address #/m/<n> (Can, 15 Nov: a message by its number without writing a reference to it): becomes that message's
- * conversation, scrolled to the message. Returns the number, after putting the conversation view in its place.
+ * conversation, scrolled to the message. Returns the number, after putting the conversation view in its place. A copied
+ * file's (#/m/<n>?file=…, file-link.ts) opens its message too, also from an app that wrote the ? as %3F.
  */
 function takeMessageLink(): number | undefined {
-  const match = /^#\/m\/#?(\d{1,9})$/.exec(location.hash);
+  const match = /^#\/m\/#?(\d{1,9})(?:(?:\?|%3F).*)?$/i.exec(location.hash);
   if (!match?.[1]) return undefined;
   replaceAddress("#/c/all");
   return Number(match[1]);
@@ -457,8 +459,9 @@ let renewAdminAt: number | undefined;
  * bus is signed in, so without a session the page goes to the sign-in page.
  */
 async function loadAuth(): Promise<string | undefined> {
-  const auth = await api<{ me: string | null; linkSigner?: LinkSigner }>("/api/auth/state");
+  const auth = await api<{ me: string | null; linkSigner?: LinkSigner; origins: string[]; publicUrls: string[] }>("/api/auth/state");
   setLinkSigner(auth.linkSigner);
+  setHubAddresses([...auth.origins, ...auth.publicUrls]);
   renewAdminAt = auth.linkSigner?.adminKeys ? Date.now() + KEY_REFRESH_MS : undefined;
   if (!auth.me) return undefined;
   account = auth.me;

@@ -402,10 +402,10 @@ export function openForward(source: ForwardSource | Message, file?: FileRef): vo
       const intoTitle = into === undefined ? "" : threads.find((t) => t.seq === into)?.title ?? `#${into}`;
       const dest = `${done.join(", ")}${titled ? ` as the thread "${titled}"` : intoTitle ? ` into the thread "${intoTitle}"` : ""}`;
       dialog.close();
-      if (sentFile) showForwarded(`Sent ${sentFile.name} to ${dest}`, -1);
+      if (sentFile) showToast(`Sent ${sentFile.name} to ${dest}`);
       else {
         noteAttention(sent.seq, "forwarded");
-        showForwarded(`Forwarded to ${dest}`, sent.seq);
+        showToast(`Forwarded to ${dest}`, sent.seq);
       }
     } catch (err) {
       error.textContent = `${done.length > 0 ? `Sent to ${done.join(", ")}; ` : ""}${errorText(err)}`;
@@ -467,8 +467,9 @@ dom.forwardDialog.addEventListener("close", () => {
  * "Forwarded to @b", briefly, read out by screen readers. When the forwarded message is on screen, its own new
  * "Forwarded to @b by @me" line says it, so the notice is for screen readers only: shown on top of the list it covered a
  * date line or a message (demo review D2–D4). Otherwise it shows at the top of the message list, else the default place.
+ * `host`: the window it is said in, which covers the rest of the page.
  */
-function showForwarded(text: string, seq: number): void {
+export function showToast(text: string, seq = -1, host: HTMLElement = document.body): void {
   document.querySelector(".forward-toast")?.remove();
   const toast = h("div", "forward-toast", text);
   toast.setAttribute("role", "status");
@@ -476,7 +477,7 @@ function showForwarded(text: string, seq: number): void {
   const list = dom.messageScroll.getBoundingClientRect();
   if (shown && shown.bottom > list.top && shown.top < list.bottom) toast.classList.add("visually-hidden");
   else if (list.height > 0) Object.assign(toast.style, { top: `${Math.round(list.top + 12)}px`, bottom: "auto" });
-  document.body.append(toast);
+  host.append(toast);
   setTimeout(() => toast.remove(), 2500);
 }
 
@@ -511,9 +512,10 @@ export function sendFileButton(file: FileRef, message: ForwardSource, tool = fal
 
 /**
  * The copy a forwarded message carries: "↪ Forwarded from @x in #room · #12 · time", its text and files. The room and
- * the number link to the original only for those who can read it; for anyone else they are plain text.
+ * the number link to the original only for those who can read it; for anyone else they are plain text. `seq`: the message
+ * carrying the copy, whose readers have its files.
  */
-export function renderForwarded(forwarded: ForwardedMessage): HTMLElement {
+export function renderForwarded(forwarded: ForwardedMessage, seq: number): HTMLElement {
   const source = state.conversations.get(forwarded.conversationId);
   const readable = source !== undefined && !source.preview;
   const box = h("div", "msg-forwarded");
@@ -544,7 +546,7 @@ export function renderForwarded(forwarded: ForwardedMessage): HTMLElement {
   }
   if (forwarded.files.length > 0) {
     const files = h("ul", "msg-files");
-    for (const file of forwarded.files) files.append(renderFile(file));
+    for (const file of forwarded.files) files.append(renderFile(file, seq));
     box.append(files);
   }
   return box;

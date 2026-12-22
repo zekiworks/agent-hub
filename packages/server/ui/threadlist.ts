@@ -16,7 +16,8 @@ import { threadsOn } from "./threads";
 import { dictated } from "./dictate";
 import { isBookmarked } from "./bookmarks";
 import { icon, setIcon, type IconName } from "./icons";
-import { pastedName } from "./composer";
+import { pastedName, stagedPicture } from "./composer";
+import { pasteFileLink } from "./file-link";
 import { TOUCH, uploadFile } from "./send";
 import { suggestions } from "./suggest";
 import { createRoom } from "./group";
@@ -255,14 +256,8 @@ export function newThread(conv: Conversation): void {
     files.replaceChildren(
       ...attached.map((item, i) => {
         const li = h("li");
-        if (item.file?.type.startsWith("image/")) {
-          const url = URL.createObjectURL(item.file);
-          previews.push(url);
-          const img = h("img", "staged-preview");
-          img.src = url;
-          img.alt = item.name;
-          li.append(img);
-        }
+        const picture = stagedPicture((item.file ?? item.ref)!, previews);
+        if (picture) li.append(picture);
         li.append(`${item.voice ? "🎤" : "📎"} ${item.name} `);
         const remove = h("button", "link-btn", "✕");
         remove.type = "button";
@@ -278,8 +273,13 @@ export function newThread(conv: Conversation): void {
     );
   };
   drawFiles();
+  const attachRef = (ref: FileRef): void => {
+    attached.push({ name: ref.name, ref });
+    drawFiles();
+  };
   for (const box of [title, text] as HTMLElement[]) {
     box.addEventListener("paste", (event: ClipboardEvent) => {
+      if (pasteFileLink(event, box as typeof title | typeof text, attachRef, (why) => (note.textContent = why))) return;
       const data = event.clipboardData;
       const pasted = Array.from(data?.files ?? []);
       // Text pastes as text, as in the message box (Ümit #12591).
@@ -433,6 +433,8 @@ export function newThread(conv: Conversation): void {
       return;
     }
     const body = text.value.trim() || name;
+    // Taken with the text: a file that comes in while these upload is not part of what was sent (Codex #38444).
+    const going = [...attached];
     start.disabled = true;
     // "Starting…" goes on the button, not the red line below (Ümit #24999: no red text, not even for a moment).
     note.textContent = "";
@@ -440,8 +442,8 @@ export function newThread(conv: Conversation): void {
     void (async () => {
       try {
         const fileIds: string[] = [];
-        for (const item of attached) fileIds.push(item.ref?.id ?? (await uploadFile(item.file!)).id);
-        const voiced = attached.some((item) => item.voice) && !body.startsWith("🎤");
+        for (const item of going) fileIds.push(item.ref?.id ?? (await uploadFile(item.file!)).id);
+        const voiced = going.some((item) => item.voice) && !body.startsWith("🎤");
         const first = voiced ? `🎤 ${body}` : body;
         if (now === "group") {
           const picks = Array.from(memberList.querySelectorAll<HTMLInputElement>("input:checked"), (box) => box.value);

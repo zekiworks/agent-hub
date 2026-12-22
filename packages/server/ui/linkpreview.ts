@@ -10,6 +10,7 @@ import type { LinkPreview, LinkPreviewResponse } from "@agent-bus/protocol";
 import { api, linkPreviewImageUrl, linkPreviewVideoUrl, SESSION_KEY } from "./api";
 import { stillImage, videoStill, whenOnScreen } from "./deferred-video";
 import { homeScreenApp } from "./dom";
+import { copyVideoLinkButton } from "./file-copy";
 import { shareFileButton } from "./file-share";
 import { errorText } from "./format";
 import { h } from "./html";
@@ -175,7 +176,7 @@ function videoActions(preview: LinkPreview): HTMLElement {
   });
   const row = h("div", "link-preview-actions");
   if (share) row.append(share);
-  row.append(download);
+  row.append(download, copyVideoLinkButton(preview.url));
   return row;
 }
 

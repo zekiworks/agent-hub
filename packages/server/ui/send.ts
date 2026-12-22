@@ -34,7 +34,7 @@ import { loadMessages, receive } from "./loading";
 import { closeMention, handleMentionKey, updateMention } from "./mentions";
 import { placeConfirmed } from "./misplaced";
 import { navigate, viewHash } from "./routing";
-import { currentDirectAgent, state, type View } from "./state";
+import { currentDirectAgent, state, type Staged, type View } from "./state";
 import { draftReplaced } from "./suggest";
 import { noteAttention } from "./attention";
 import { clearProposal, proposalId } from "./commands";
@@ -48,6 +48,11 @@ export async function uploadFile(file: File): Promise<FileRef> {
     body: file,
   });
   return res.file;
+}
+
+/** The id `file` is sent as: one already on the Hub is not uploaded again (Ümit #38444). */
+export async function fileIdOf(file: Staged): Promise<string> {
+  return file instanceof File ? (await uploadFile(file)).id : file.id;
 }
 
 /** The waits between automatic tries of a send that got no answer (Ümit #38190): about 10 s in all. */
@@ -218,7 +223,7 @@ interface Pending {
   view: View;
   thread: number | null;
   text: string;
-  files: File[];
+  files: Staged[];
   chosen: Chosen;
   unsent: Unconfirmed;
 }
@@ -240,7 +245,7 @@ function waitingText({ text, files }: Pending): string {
  * Clears `text` and `files`, sent from `at`, from the box of that place: another one opened meanwhile keeps its draft,
  * and text typed after Send stays (codex-ui #11711).
  */
-function clearSent(at: string, view: View, thread: number | null, text: string, files: readonly File[]): void {
+function clearSent(at: string, view: View, thread: number | null, text: string, files: readonly Staged[]): void {
   const stillThere = placeNow() === at;
   const left = stillThere ? dom.input.value : readDraft(view, thread);
   const rest = left === text ? "" : left.startsWith(text) ? left.slice(text.length).replace(/^\n+/, "") : left;
@@ -346,7 +351,7 @@ async function send(): Promise<void> {
     const fileIds: string[] = [];
     for (const file of files) {
       try {
-        fileIds.push((await uploadFile(file)).id);
+        fileIds.push(await fileIdOf(file));
       } catch (err) {
         throw new Error(`Upload of ${file.name} failed: ${errorText(err)}`);
       }

@@ -42,6 +42,7 @@ import { holdersOf } from "./auth";
 import type { BusContext } from "./context";
 import { addMembers, canRead, canSee, checkedProjectName, leave, mayRead, type Reader } from "./conversations";
 import { DEFAULT_HOLD_MS, GENERATED_TITLE_BY, type ParticipantRecord } from "./db";
+import { mayReadFile } from "./files";
 import { HttpError, readJsonObject } from "./http";
 import { inheritedMisplaced, misplacedCheck, misplacedFlag, placeFor } from "./misplaced";
 import { systemCommand } from "./reminders";
@@ -477,9 +478,12 @@ async function writeMessage(
   if (!Array.isArray(fileIds) || !fileIds.every((id): id is string => typeof id === "string")) {
     throw new HttpError(400, "fileIds must be an array of file ids");
   }
+  // Only a file the writer uploaded or may read (Ümit #38444): sent on, everyone in the conversation gets it. One they may
+  // not is as unknown as a missing one.
+  const sender = { id: writer.id, kind: writer.kind, universal: writer.kind === "human" && ctx.auth.hasRole(writer.id, "universal_reader") };
   const files: FileRef[] = [];
   for (const fileId of fileIds) {
-    const file = db.getFile(fileId);
+    const file = mayReadFile(ctx, fileId, sender) ? db.getFile(fileId) : null;
     if (!file) throw new HttpError(400, `Unknown file "${fileId}"`);
     files.push(file);
   }

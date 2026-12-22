@@ -92,6 +92,13 @@ For an opened file, ↪ (**Send in Hub**) sends just that file after you pick a 
 It works in **Published** too. In the file's ⋯, **Share to another app** opens the device's share sheet, while
 **Download a copy** saves the file; neither sends a Hub message. Share fetches only the file you choose. If your device
 shows **Ready — tap Share again**, tap it once more to open the share sheet.
+Every file has a copy button (Ümit #38444, #38480), in a message (beside a voice message's player, and under a file shown
+in the text by `/inline`), in Files and in Published. A picture is copied as the
+picture and pastes in any app. Any other file (a video, a PDF, a CSV) is copied as a link to its message that names it:
+pasted alone into a message box, New thread, a new bug or a bug's comment, it attaches that file without uploading it
+again; anywhere else it is a link that opens the message for those who may read it. A picture the browser cannot copy
+(over plain http, or a kind it cannot draw) is copied as its link too. If you may not read the file, the link stays as
+text and the box says so.
 On a text or Markdown file, you can press **Copy the text** while the file is loading. If your browser needs a
 second tap, the button changes to **Copy now** when the text is ready.
 Videos in Files and Published show a still of the video (a frame that is not blank) with ▷ over it. To draw it, your
@@ -99,16 +106,17 @@ browser reads some of the video before you press ▷ (its start and a few frames
 most 1 MB a request); the video itself loads only when you press ▷ (**Play video**) or jump to a timestamp in a comment.
 A file's name (in a message, in this list, or Download over the shown file) can be dragged out of the page to the
 desktop, a folder or another app, which gets the file itself (Chrome and Edge save it; others take its address).
-On a phone each file under a message has Share… beside ↩ 🎤 ↪: the phone's share sheet with the file (Save Video,
-AirDrop, another app), or a download where the browser cannot share it (Ümit #25022). It shows on a computer too where
-the browser can share files (Safari on a Mac, for one).
+On a phone each file under a message has Share… beside ↩ 🎤 ↪ and Copy: the phone's share sheet with the file (Save
+Video, AirDrop, another app), or a download where the browser cannot share it (Ümit #25022). It shows on a computer too
+where the browser can share files (Safari on a Mac, for one).
 A message with two or more files has **Share all files (7)** in its ⋯ (Ümit #37402): one share sheet with every file
 of the message, to send them on to another app at once. It fetches them first (**Getting the files…**); if your
 device then shows **Ready — tap Share again**, tap it once more. Where the browser cannot share files, or refuses that
 many (Chrome takes at most 10 files and 50 MB together), the files download one by one instead, where the browser
 allows that.
 A video linked in a message (not attached) has **Share** and **Download** under its card, which send or save the video
-itself through the Hub (see [Link previews](operations.md#link-previews)).
+itself through the Hub (see [Link previews](operations.md#link-previews)), and **Copy link**, which copies the video's
+own address.
 
 ### Comments on any file
 
