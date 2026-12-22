@@ -26,11 +26,13 @@ export function awaitsTask(message: Message, person: string): boolean {
 }
 
 /**
- * The people `message` is for: those it names, answers, or gives a task or its bug's news. For the line under it, where
+ * The people `message` is for: those it names, answers, or gives a task or its bug's news; none in a DM, which says so
+ * itself. For the line under it, where
  * "woke nobody" read as if a person asked something was not told (Ümit #38984). Never by what they chose to be alerted
  * of: that is theirs alone, and nobody can promise a notification arrived (Codex #38988).
  */
 export function addressedPeople(message: Message, conversation: Pick<Conversation, "kind" | "members">, isHuman: (id: string) => boolean): string[] {
+  if (conversation.kind === "dm") return [];
   const named = [...mentionedIds(message.text), ...(taskOf(message)?.assignees.map((a) => a.id) ?? []), ...(message.quote ? [message.quote.from] : []), ...(message.notifies ?? [])];
   return [...new Set(named)].filter((id) => id !== message.from && isHuman(id) && (conversation.kind === "all" || conversation.members.includes(id)));
 }

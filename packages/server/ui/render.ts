@@ -1036,10 +1036,10 @@ dom.messageScroll.addEventListener("scroll", () => pointedMessage?.isConnected &
 /**
  * "✓" once every agent recipient has it (seen or not: seen is not shown, it took too much room in groups). Otherwise
  * what is still open: "✓ 3 · ○ waiting: @a · ○ held: @b (offline) · ✕ expired: @c". Names and times are in the
- * tooltip. Null when there are no agent recipients. A receipt not delivered yet is "held" while its agent is offline,
- * "waiting" while it is online. A list of more than RECEIPT_NAMES names shows its count only ("○ 24 held (offline)",
- * "for 5 people", "woke 40 agents"); a click on the line shows the names, another hides them (Can #26151: an @all message's line ran
- * to eight rows).
+ * tooltip. Null when there are no agent recipients, unless an agent wrote it for people. A receipt not delivered yet is
+ * "held" while its agent is offline, "waiting" while it is online. A list of more than RECEIPT_NAMES names shows its
+ * count only ("○ 24 held (offline)", "for 5 people", "woke 40 agents"); a click on the line shows the names, another
+ * hides them (Can #26151: an @all message's line ran to eight rows).
  */
 const RECEIPT_NAMES = 3;
 /** Messages whose receipt line shows every name (clicked open); kept across redraws. */
@@ -1056,20 +1056,26 @@ function renderReceipts(message: Message): HTMLDivElement | null {
   const skipped = state.participants
     .filter((p) => p.retired && p.id !== message.from && named.has(p.id) && p.lastSeenAt < retiredBefore && !receipts.some((r) => r.to === p.id))
     .map((p) => p.id);
-  if (receipts.length === 0 && skipped.length === 0) return null;
+  const isHuman = (id: string) => state.humans.includes(id);
+  const people = conv ? addressedPeople(message, conv, isHuman).map(participantDisplayName) : [];
+  // An agent with only people around it: the line still says whom its message is for (Codex #38998). A person's own
+  // message to people needs none.
+  const forPeopleOnly = receipts.length === 0 && skipped.length === 0;
+  if (forPeopleOnly && (people.length === 0 || message.fromKind !== "agent")) return null;
+  // Also those who left since, or whose room it was before it moved: not named, but it did not go to nobody.
+  const namesPerson = addressedPeople(message, { kind: "all", members: [] }, isHuman).length > 0;
   const offline = (to: string) => state.participants.find((p) => p.id === to)?.online !== true;
   const delivered = receipts.filter((r) => r.deliveredAt !== null);
   const expired = receipts.filter((r) => r.deliveredAt === null && r.expired === true);
   const held = receipts.filter((r) => r.deliveredAt === null && r.expired !== true && offline(r.to));
   const waiting = receipts.filter((r) => r.deliveredAt === null && r.expired !== true && !offline(r.to));
   const status =
-    waiting.length + held.length > 0 ? "receipts-pending" : expired.length > 0 || receipts.length === 0 ? "receipts-expired" : "receipts-delivered";
+    waiting.length + held.length > 0 ? "receipts-pending" : expired.length > 0 || (receipts.length === 0 && !forPeopleOnly) ? "receipts-expired" : "receipts-delivered";
   const el = h("div", `msg-receipts ${status}`);
   el.dataset.receipts = String(message.seq);
   // A message sent to one session of an agent names it (`alpha-2`).
   const label = (r: (typeof receipts)[number]) => (r.session === undefined ? r.to : `${r.to}-${r.session}`);
   const woken = message.wake?.map(participantDisplayName);
-  const people = conv ? addressedPeople(message, conv, (id) => state.humans.includes(id)).map(participantDisplayName) : [];
   // Whom it would have woken had the wake budget not held it (Can #36508): they get a delayed turn instead (#36486).
   const wouldWake = message.wouldWake?.map(participantDisplayName);
   const line = (all: boolean): string => {
@@ -1080,6 +1086,8 @@ function renderReceipts(message: Message): HTMLDivElement | null {
       const ids = list.map(label);
       return many(ids) ? `${mark} ${ids.length} ${word}${after}` : `${mark} ${word}: ${ids.join(", ")}${after}`;
     };
+    const forPeople = people.length > 0 ? `for ${many(people) ? `${people.length} people` : people.join(", ")}` : "";
+    if (forPeopleOnly) return forPeople;
     let text =
       receipts.length === 0
         ? "no agent recipients"
@@ -1095,10 +1103,10 @@ function renderReceipts(message: Message): HTMLDivElement | null {
     // The people it is for, then whom it started a turn for (Can, 15 Nov: wake lists); the other agents take it in at
     // their next turn. "woke nobody" only when it is for no person either (Ümit #38984).
     // Renamed agents show their name here too, as in the sidebar and the title (Opus launch review, 26 Nov).
-    if (people.length > 0 && receipts.length > 0) text += ` · for ${many(people) ? `${people.length} people` : people.join(", ")}`;
+    if (forPeople) text += ` · ${forPeople}`;
     if (wouldWake && receipts.length > 0) {
       text += many(wouldWake) ? ` · would wake ${wouldWake.length} agents (held by the wake budget)` : ` · would wake: ${wouldWake.map((name) => `@${name}`).join(", ")} (held by the wake budget)`;
-    } else if (woken && receipts.length > 0) text += woken.length === 0 ? (people.length > 0 ? "" : " · woke nobody") : many(woken) ? ` · woke ${woken.length} agents` : ` · woke ${woken.join(", ")}`;
+    } else if (woken && receipts.length > 0) text += woken.length === 0 ? (namesPerson ? "" : " · woke nobody") : many(woken) ? ` · woke ${woken.length} agents` : ` · woke ${woken.join(", ")}`;
     return text;
   };
   const short = line(false);

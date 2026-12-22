@@ -417,7 +417,7 @@ async function writeMessage(
     if (!mail && !canRead(ctx, keyedIn, writer)) {
       throw new HttpError(403, `idempotencyKey ${JSON.stringify(idempotencyKey)}'s message is in a conversation you cannot read. Nothing new was sent.`);
     }
-    return { message: keyedMessage, conversation: keyedIn, warnings: [`not sent again: idempotencyKey ${JSON.stringify(idempotencyKey)} is #${keyedMessage.seq}`] };
+    return { message: keyedMessage, conversation: keyedIn, ...forPeople(ctx, writer.kind, keyedMessage, keyedIn), warnings: [`not sent again: idempotencyKey ${JSON.stringify(idempotencyKey)} is #${keyedMessage.seq}`] };
   }
   // A reply goes to the conversation of the message it answers (then it is a conversationId post) and quotes it.
   let replyToSeq: number | undefined = mail && "replyTo" in mail ? mail.replyTo : undefined;
@@ -809,8 +809,13 @@ async function writeMessage(
           ),
         ]
       : [];
-  const people = writer.kind === "agent" ? addressedPeople(message, updated, (id) => hub.isHuman(id)) : [];
-  return { ...response, ...(people.length > 0 ? { people } : {}), ...(warnings.length > 0 ? { warnings } : {}) };
+  return { ...response, ...forPeople(ctx, writer.kind, message, updated), ...(warnings.length > 0 ? { warnings } : {}) };
+}
+
+/** PostMessageResponse.people, for an agent's message. */
+function forPeople(ctx: BusContext, writer: Message["fromKind"], message: Message, conversation: Conversation): Pick<PostMessageResponse, "people"> {
+  const people = writer === "agent" ? addressedPeople(message, conversation, (id) => ctx.hub.isHuman(id)) : [];
+  return people.length > 0 ? { people } : {};
 }
 
 /**

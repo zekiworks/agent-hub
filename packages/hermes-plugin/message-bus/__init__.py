@@ -986,13 +986,11 @@ def register(ctx: Any) -> None:
         def sent(what: str, res: dict) -> str:
             # Same as packages/client/src/tool.ts: references a person of the conversation cannot open are named.
             warnings = "".join(f"\nWARNING: {w}." for w in res.get("warnings", []))
-            woke = ""
+            people = ", ".join("@" + p for p in res.get("people") or [])
+            woke = f"; for {people}" if people else ""
             if res["message"]["receipts"]:
-                wake = res["message"].get("wake") or []
-                people = ", ".join("@" + p for p in res.get("people") or [])
-                names = ", ".join("@" + w for w in wake)
-                woke = (f"; for {people}" if people else "") + "; woke " + (
-                    names or f"{'no agent' if people else 'nobody'} (its agents read it at their next turn)")
+                names = ", ".join("@" + w for w in res["message"].get("wake") or [])
+                woke += "; woke " + (names or f"{'no agent' if people else 'nobody'} (its agents read it at their next turn)")
             return (f"{what} (conversation {res['conversation']['id']}, message #{res['message']['seq']}): "
                     f"{contents(res)}; {client.delivery_status(res)}{woke}. (you are @{client.my_id()}){warnings}")
 

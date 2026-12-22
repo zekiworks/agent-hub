@@ -789,12 +789,12 @@ export class BusTool {
       const text = res.message.text.length > 0 ? `text ${res.message.text.length} chars` : "no text";
       return files.length > 0 ? `${text}, ${files.length} file${files.length === 1 ? "" : "s"}: ${files.map((f) => f.name).join(", ")}` : text;
     };
-    /** The people it is for, and whom it started a turn for, when it reached agents: a forgotten addressee shows at once. */
+    /** The people it is for and, when it reached agents, whom it started a turn for: a forgotten addressee shows at once. */
     const woke = (res: PostMessageResponse): string => {
-      if (res.message.receipts.length === 0) return "";
-      const wake = res.message.wake ?? [];
       const people = res.people ?? [];
       const to = people.length > 0 ? `; for ${people.map((id) => `@${id}`).join(", ")}` : "";
+      if (res.message.receipts.length === 0) return to;
+      const wake = res.message.wake ?? [];
       return `${to}; woke ${wake.length > 0 ? wake.map((id) => `@${id}`).join(", ") : `${to ? "no agent" : "nobody"} (its agents read it at their next turn)`}`;
     };
     const sent = async (what: string, res: PostMessageResponse): Promise<string> =>
