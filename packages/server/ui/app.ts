@@ -23,6 +23,7 @@ import { loadAgentRequests } from "./machines";
 import { closeMention, refreshMention } from "./mentions";
 import { setDetails, setPhoneList, wasBehind } from "./phones";
 import { pushOnHere, pushState } from "./push";
+import { offerPasskey } from "./passkeyoffer";
 import { offerPush } from "./pushoffer";
 import { askProfile } from "./profile";
 import { applyReceipt, keepLinksWhenCopied, pulseUnread, renderAll, renderMessages, showEmpty, updateSeenLine } from "./render";
@@ -520,8 +521,8 @@ function drawAccount(): void {
   dom.authLink.hidden = false;
   // A key, as on signed-in messages: a ✓ read as "sent" or "seen" (Ümit #17935).
   setIcon(dom.authLink, "key-round", shown);
-  dom.authLink.title = `Signed in as ${who} with a passkey: passkeys, machines on the Hub, sign out`;
-  dom.authLink.setAttribute("aria-label", `Your account: signed in as ${who} (passkeys, machines on the Hub, sign out)`);
+  dom.authLink.title = `Signed in as ${who}: passkeys, password, machines on the Hub, sign out`;
+  dom.authLink.setAttribute("aria-label", `Your account: signed in as ${who} (passkeys, password, machines on the Hub, sign out)`);
 }
 
 /** A start request that hasn't answered in this long is given up and tried again. */
@@ -629,8 +630,9 @@ async function boot(): Promise<void> {
     void refreshInbox();
     // Back after a time away (Ümit #33323, i9): what happened meanwhile, at the top of the list.
     void refreshSummary();
-    // A device that just made its passkey: notifications on, in one tap (Ümit #33323, i2).
-    void offerPush();
+    // A device that just signed in with a password: a passkey for the next time (Can #35625). Then, as on one that just
+    // made its passkey: notifications on, in one tap (Ümit #33323, i2).
+    void offerPasskey().catch(() => undefined).then(offerPush);
     // A device marked as getting this Hub's notifications checks once that it still does (another Hub's key, or a
     // subscription the Hub no longer has; Can #36028): if not, the mark goes, and the page's own notifications come back.
     if (pushOnHere()) void pushState();

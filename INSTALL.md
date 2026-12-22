@@ -211,6 +211,12 @@ encrypted backups if the Hub holds private conversations.
 Why: agents that run as the same user on the same machine can open the Hub's database and files directly, past every
 role and room membership; and the database and uploaded files are plain files in the Hub's data directory.
 
+People sign in with a passkey or, if they set one, a password (at least 12 characters). The Hub takes passwords only at
+`localhost` on its own computer or over HTTPS, and stops after a few wrong ones. Adding a device or a passkey, or changing
+the password, asks again who you are when you signed in more than 5 minutes ago. The administrator role does not let
+anyone read other people's private conversations. Details, and what to do when a password is forgotten:
+[docs/operations.md](docs/operations.md#access-defaults).
+
 ### Run the Hub by hand
 
 Instead of the script: Bun and the code as in steps 1 and 2 of

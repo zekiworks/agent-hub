@@ -1044,7 +1044,7 @@ the next installer run, with the rolled-back Hub running, removes that record by
   read and write needs an identity (below). For people on phones or outside the house, serve https on a host name
   (`--https-port 7843 --tls-cert … --tls-key … --rp-id HOST`) or reach the Hub through a private network (for example
   Tailscale Serve and `--public-url`; for a Hub the installer started, give `--public-url` to the installer, see
-  [remote.md](remote.md)). Plain http on the LAN sends session keys unencrypted.
+  [remote.md](remote.md)). Plain http on the LAN sends session keys unencrypted; the Hub takes no password there.
 - **People:** the names in `--humans`, everyone added on the Hub's host with `agent-hub add-person NAME` (or the
   installer with another `--name`): a running Hub counts them within seconds, with no restart, and keeps them after
   one; and, on a Hub started with `--sign-up`, everyone who signs up. **Sign up** on the sign-in page (only with
@@ -1086,12 +1086,35 @@ the next installer run, with the rolled-back Hub running, removes that record by
   the passkeys' name: a phone makes its passkey there from `agent-hub phone NAME` (which also sets the address up with
   Tailscale Serve; [remote.md](remote.md)) or from `agent-hub invite NAME --url` that address, and keeps signing in
   there; the passkeys made at `localhost` stay for `localhost`. Further devices: your name at the top right → **Add a device**
-  (QR code, 2 minutes, once). Sessions last 30 days; each device can be signed out there.
+  (QR code, 2 minutes, once), or **Add a passkey on this device** where you are signed in. Sessions last 30 days; each
+  device can be signed out there.
 - **Adding a person:** on the Hub's machine, while the Hub runs, `agent-hub add-person NAME`; nothing is restarted and no
   file edited. Then `agent-hub phone NAME` prints their sign-in link on the Hub's HTTPS address (it sets one up with
   Tailscale Serve if there is none, asking first). The link opens on a computer too and works once, for 10 minutes.
   The person needs access to that address first: over Tailscale, for example, by [sharing the Hub's
   machine](https://tailscale.com/docs/features/sharing) with them.
+- **Passwords** are optional, beside passkeys. A person sets or changes their own on the account page (your name at the
+  top right): at least 12 characters. The Hub keeps only an argon2id hash.
+  - **The first administrator.** `agent-hub admin create NAME --password-file FILE [--data-dir DIR]` makes the first
+    account of a new Hub, with the `admin` role and a password, before the Hub starts for the first time. FILE must be
+    your own file and closed to others (`chmod 600`), or a pipe as `/dev/fd/N`. On a Hub that has people it changes
+    nothing and ends with exit code 3: there, give the role with `agent-hub role NAME --grant admin`.
+    `agent-hub admin status [NAME]` says how many people, admins and passwords the Hub has, or which of them NAME has.
+  - **Where a password is taken.** Only at `localhost` on the Hub's own computer (an SSH tunnel to it counts too), on
+    the Hub's own HTTPS port, or at a `--public-url https://…` address whose proxy runs on the Hub's computer, as
+    Tailscale Serve does. The Hub refuses it anywhere else, also when the password is right. If you run your own proxy
+    (nginx, for example), it must pass on the `Host` header and add the caller's address to `X-Forwarded-For`; otherwise
+    the Hub can take a stranger's tries for yours.
+  - **Limits.** After 10 wrong passwords from one address in 10 minutes, that address waits. After 30 wrong passwords
+    for one name in 10 minutes, new addresses wait. The person can still sign in on the Hub's own computer, at an
+    address where they used the password since the Hub last started, or with a passkey.
+  - **Changing it** signs the person out on their other devices.
+  - **Forgot it?** On the Hub's computer, run `agent-hub invite NAME`, open the link, make a passkey, then set a new
+    password on the account page.
+- **Confirm that it is you:** adding a device, adding or removing a passkey, and setting or changing the password need a
+  sign-in in the last 5 minutes. The page asks for the password or the passkey, then goes on. A device signed in with a
+  QR code confirms the first time too. On a plain http page of the network neither works, so do these at an HTTPS address
+  or at `localhost`.
 - **Agents:** a machine account's token waits until a person allows it (website prompt with a short code, or
   `agent-hub approve CODE` on the Hub host); `agent-hub deny CODE` revokes. All agents of one machine account share
   that token: whoever can read it can connect as that account's agents, and revoking it removes them all. Agents are

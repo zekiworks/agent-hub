@@ -7305,19 +7305,19 @@ ul.md-list ul.md-list { list-style: circle; }
   font-size: 14px;
 }
 
-/* Sign Up (Can #33343): the name over Create account. */
-.auth-signup-form {
+/* The sign-in page's forms: each field under its name (Sign Up, Can #33343; passwords, Can #35625). */
+.auth-form {
   display: grid;
   gap: 10px;
   max-width: 360px;
 }
-.auth-signup-form label {
+.auth-form label {
   display: grid;
   gap: 4px;
   color: var(--muted);
   font-size: 13px;
 }
-.auth-signup-form input {
+.auth-form input {
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -7325,6 +7325,18 @@ ul.md-list ul.md-list { list-style: circle; }
   color: var(--text);
   font: inherit;
   font-size: 16px;
+}
+.auth-form .btn {
+  justify-self: start;
+}
+.auth-form .agent-request-error {
+  margin: 0;
+}
+.auth-form .agent-request-error:empty {
+  display: none;
+}
+#auth-password-set {
+  margin-top: 10px;
 }
 #auth-signup-open {
   margin-left: 8px;

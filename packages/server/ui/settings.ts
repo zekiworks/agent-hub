@@ -85,8 +85,20 @@ function render(): void {
     routingSetting(),
     suggestionSetting(),
     instructionsSetting(),
+    accountSetting(),
     closeWindowButton(dom.settingsDialog, () => true)
   );
+}
+
+/** Where the password, passkeys and devices are: the account page (Can #35625). */
+function accountSetting(): HTMLElement {
+  const link = h("a", "", "Password, passkeys and devices");
+  link.href = "/auth";
+  const line = h("p", "");
+  line.append(link);
+  const section = h("div");
+  section.append(h("h3", "", "Signing in"), line, h("p", "dialog-hint", "Set or change your password, add a passkey, or sign in another device."));
+  return section;
 }
 
 /**

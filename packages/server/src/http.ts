@@ -52,10 +52,8 @@ export async function gzipLarge(req: Request, res: Response): Promise<Response> 
 
 /** An /api/ request's failure as its response: `{error}` with the status of a known error, else 500 (logged). */
 export function errorResponse(error: unknown): Response {
-  if (error instanceof HttpError) return json({ error: error.message, ...error.extra }, error.status);
-  if (error instanceof ScheduleError || error instanceof AuthError) {
-    return json({ error: error.message }, error.status);
-  }
+  if (error instanceof HttpError || error instanceof AuthError) return json({ error: error.message, ...error.extra }, error.status);
+  if (error instanceof ScheduleError) return json({ error: error.message }, error.status);
   console.error(error);
   return json({ error: error instanceof Error ? error.message : String(error) }, 500);
 }

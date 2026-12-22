@@ -1,7 +1,8 @@
 // Human authentication routes, /api/auth/* (open without a session: the sign-in page needs them). The passkey
-// ceremonies and sessions are in auth.ts.
+// ceremonies, passwords and sessions are in auth.ts.
 import type { HumanAuth } from "./auth";
 import { HttpError, json, jsonNoStore, readJsonObject } from "./http";
+import { THIS_COMPUTER } from "./passwords";
 
 /** A short label for a session or passkey: the browser's user agent, as the human sees it in the list. */
 function deviceLabel(req: Request): string {
@@ -11,12 +12,48 @@ function deviceLabel(req: Request): string {
   return `${browser} on ${os}`;
 }
 
+/** How a request came in: its socket's address, and whether on the Hub's own TLS port (server.ts). */
+export interface Caller {
+  address: string;
+  tls: boolean;
+}
+
+const LOOPBACK = /^(?:127\.|::1$|::ffff:127\.)/;
+const LOCALHOST = /^(?:localhost|127(?:\.\d+){3}|\[::1\])(?::\d+)?$/i;
+/** What proxies add to a request they pass on: one with any of these is not from this computer, whatever else it says. */
+const FORWARDED = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "forwarded"];
+
+/**
+ * Where the password in `req` comes from, as the limits count it; refused (403) where it could be read on its way
+ * (Can #35625). It may come:
+ * - on the Hub's own TLS port;
+ * - from this computer: a loopback socket, a localhost Host and the Origin of a page there, without a forwarding header.
+ *   A proxy here may send all but the Origin for anyone (nginx's plain proxy_pass sets Host to 127.0.0.1:7800);
+ * - through a proxy on this computer (Tailscale Serve): a loopback socket, and the page's Origin, which the browser
+ *   sets, is an https address the Hub was started with, as passkeys are taken. The client's address is the last one in
+ *   X-Forwarded-For, the one that proxy added.
+ * A forwarding header never makes a request trusted. A page of another site is refused too: it could try passwords from
+ * the visitor's own computer.
+ */
+function passwordSource(auth: HumanAuth, req: Request, caller: Caller): string {
+  const host = req.headers.get("host") ?? "";
+  const origin = req.headers.get("origin");
+  if (caller.tls && (origin === null || origin === `https://${host}`)) return caller.address;
+  const loopback = LOOPBACK.test(caller.address);
+  if (!caller.tls && loopback && LOCALHOST.test(host) && origin === `http://${host}` && !FORWARDED.some((name) => req.headers.has(name))) return THIS_COMPUTER;
+  if (loopback && origin !== null && auth.httpsOrigins().includes(origin)) {
+    return req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || "proxy";
+  }
+  throw new HttpError(403, "The Hub takes passwords only over HTTPS, or at localhost on its own computer. Open Agent Hub at one of those addresses.");
+}
+
 /** Answers a request under /api/auth/; `site` is what the website needs to know to offer passkeys. */
 export async function handleAuth(
   auth: HumanAuth,
   site: { rpId: string; httpsPort: number | undefined; publicUrls: string[]; adminPages?: readonly string[] },
   req: Request,
-  url: URL
+  url: URL,
+  caller: Caller
 ): Promise<Response> {
   const { pathname } = url;
   const method = req.method;
@@ -33,6 +70,8 @@ export async function handleAuth(
       // Whether the sign-in page offers Sign up (`--sign-up`; off unless given, Ümit #34409).
       signUp: !!auth.signups,
       enrolled: auth.enrolled(),
+      // Whether the sign-in page asks for a name and password (Can #35625).
+      passwords: auth.takesPasswords(),
       ...(me ? { linkSigner: auth.linkSigner(req, site.adminPages?.length && auth.hasRole(me, "admin") ? site.adminPages : undefined) } : {}),
     });
   }
@@ -65,6 +104,11 @@ export async function handleAuth(
     const result = auth.loginVerify(await readJsonObject(req), deviceLabel(req));
     return json({ human: result.human, session: result.token });
   }
+  if (method === "POST" && pathname === "/api/auth/password") {
+    const source = passwordSource(auth, req, caller);
+    const result = await auth.passwordLogin(await readJsonObject(req), source, deviceLabel(req));
+    return json({ human: result.human, session: result.token });
+  }
   if (method === "POST" && pathname === "/api/auth/logout") {
     auth.logout(req);
     return json({ ok: true });
@@ -77,13 +121,40 @@ export async function handleAuth(
   }
   const me = auth.humanOf(req);
   if (!me) throw new HttpError(401, "Sign in first");
-  if (method === "GET" && pathname === "/api/auth/credentials") return json({ human: me, credentials: auth.credentials(me) });
+  if (method === "GET" && pathname === "/api/auth/credentials") {
+    return json({ human: me, credentials: auth.credentials(me), password: auth.hasPassword(me) });
+  }
+  // Shows again who is signed in, with their password or passkey, for the routes that need it fresh (Can #35625).
+  if (method === "POST" && pathname === "/api/auth/confirm") {
+    const body = await readJsonObject(req);
+    if (body.password !== undefined) await auth.confirmPassword(me, body.password, req, passwordSource(auth, req, caller));
+    else auth.confirmPasskey(me, body, req);
+    return json({ ok: true });
+  }
   const remove = /^\/api\/auth\/credentials\/([^/]+)\/remove$/.exec(pathname);
   if (method === "POST" && remove?.[1]) {
+    auth.requireFresh(me, req);
     auth.removeCredential(me, decodeURIComponent(remove[1]));
     return json({ ok: true });
   }
-  if (method === "POST" && pathname === "/api/auth/link") return json(auth.createLink(me));
+  if (method === "POST" && pathname === "/api/auth/credentials/options") {
+    auth.requireFresh(me, req);
+    return json(auth.addOptions(me, origin));
+  }
+  if (method === "POST" && pathname === "/api/auth/credentials/verify") {
+    auth.requireFresh(me, req);
+    auth.addVerify(me, await readJsonObject(req), deviceLabel(req));
+    return json({ ok: true });
+  }
+  if (method === "POST" && pathname === "/api/auth/password/set") {
+    const source = passwordSource(auth, req, caller);
+    auth.requireFresh(me, req);
+    return json({ ended: await auth.setPassword(me, (await readJsonObject(req)).password, req, source) });
+  }
+  if (method === "POST" && pathname === "/api/auth/link") {
+    auth.requireFresh(me, req);
+    return json(auth.createLink(me));
+  }
   if (method === "GET" && pathname === "/api/auth/sessions") return json({ sessions: auth.sessions(me, req) });
   const end = /^\/api\/auth\/sessions\/([^/]+)\/end$/.exec(pathname);
   if (method === "POST" && end?.[1]) {
