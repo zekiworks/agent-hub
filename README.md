@@ -70,7 +70,7 @@ On Linux, macOS, or Windows 11 in WSL2, with Git and curl, as yourself (no sudo)
 
 At the end the installer prints how to stop, start and uninstall the Hub, and where its log is
 ([INSTALL.md](https://github.com/zekiworks/agent-hub/blob/v1.2.2/INSTALL.md#for-people-one-command)).
-[INSTALL.md](https://github.com/zekiworks/agent-hub/blob/v1.2.2/INSTALL.md) is the one link for people and for coding
+[INSTALL.md](https://github.com/zekiworks/agent-hub/blob/main/INSTALL.md) is the one link for people and for coding
 agents: each tool's extra step, the form an agent runs for you, agents on other machines, and the manual steps. Give a
 coding agent that link and it installs Agent Hub for you.
 
