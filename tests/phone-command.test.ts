@@ -278,14 +278,16 @@ main() {
   NAME=maya MODE="$TEST_MODE" NOHUP_LOG="$XDG_STATE_HOME/agent-hub/hub.log" CMD_NAME=agent-hub AB='~/.local/bin/agent-hub'
   STATE_DIR="$XDG_STATE_HOME/agent-hub" INSTALL_LOCK="$XDG_STATE_HOME/agent-hub/install.lock"
   ln -s "$$" "$INSTALL_LOCK"
-  HUB_URL="http://localhost:$PORT" HUB_PUBLIC='' cmd_shadow='' done_tools='' failed_tools='' failed_off=''
+  HUB_URL="http://localhost:$PORT" HUB_PUBLIC="$TEST_PUBLIC" TAILSCALE='' TAILSCALE_URL='' FIRST_INSTALL=0 cmd_shadow='' done_tools='' failed_tools='' failed_off=''
+  after_start_steps
 ${source.slice(end)}`);
   mkdirSync(path.join(root, "state/agent-hub"), { recursive: true });
   for (const tool of ["curl", "sed", "grep", "head", "rm", "ln", "readlink"]) {
     symlinkSync(Bun.which(tool)!, path.join(bin, tool));
   }
   const args = ["sh", "-c", 'curl -qfsS "$SCRIPT" | sh'];
-  const vars = { ...env, SCRIPT: Bun.pathToFileURL(script).href, DIR: path.resolve(import.meta.dir, ".."),
+  const { publicUrls } = (await (await fetch(`${hub.url}/api/auth/state`)).json()) as { publicUrls: string[] };
+  const vars = { ...env, TEST_PUBLIC: publicUrls[0] ?? "", SCRIPT: Bun.pathToFileURL(script).href, DIR: path.resolve(import.meta.dir, ".."),
     BUN: process.execPath, TEST_MODE: env.TEST_MODE ?? "nohup", TEST_URL: hub.url, TEST_PORT: new URL(hub.url).port, HUB_DATA: hub.dataDir };
   if (answer === null) {
     const run = Bun.spawn(args, { env: vars, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
@@ -331,14 +333,16 @@ test("installer: an external Hub without working HTTPS gets only a hint even whe
   expect(invitesIn(hub)).toBe(1);
 });
 
-test("installer: Enter on an external Hub uses its working HTTPS address without Tailscale", async () => {
+test("installer: an external Hub's working HTTPS address gives the QR code without a question or Tailscale (Can #35625)", async () => {
   env.TEST_MODE = "other";
   const httpsPort = await freePort();
   const hub = startHub({ publicUrls: [HUB_URL], httpsPort });
   routes.set(HUB_HOST, () => httpsPort);
   const out = await installEnd(hub, "");
+  expect(out).toContain(`\nFrom your devices: ${HUB_URL}\n`);
+  expect(out.indexOf("Scan this with")).toBeGreaterThan(out.indexOf("SIGN-IN LINK:"));
   expect(out.indexOf("SIGN-IN LINK:")).toBeGreaterThan(-1);
-  expect(out.indexOf(offer)).toBeGreaterThan(out.indexOf("SIGN-IN LINK:"));
+  expect(out.includes(offer)).toBe(false);
   expect(out.includes(hint)).toBe(false);
   expect(await passkeyFor(hub.url, linkIn(out, HUB_URL)!)).toEqual({ status: 200, rp: HUB_HOST, human: "maya" });
 }, 15_000);

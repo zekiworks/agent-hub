@@ -3,36 +3,12 @@
 // terminal: the bytes a person types, what the menu draws, and whether the terminal is put back.
 import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { HEADING, main, render, runMenu, initialState, step, toolItems, type MenuTerminal } from "../packages/cli/src/tool-menu";
+import { HEADING, main, render, runMenu, initialState, step, toolItems } from "../packages/cli/src/tool-menu";
+import { terminal } from "./support/terminal";
 
 const TOOLS = ["omp", "pi", "claude", "codex", "copilot", "opencode", "antigravity", "qwen", "grok", "hermes"];
 const ARGS = ["--tools", TOOLS.join(","), "--found", "claude,qwen,grok", "--connected", "qwen"];
 const DOWN = "\x1b[B";
-
-/** A terminal that types `input` (then ends, or with `hang`, waits for ever) and records what happens to it. */
-function terminal(input: string, opts: { columns?: number; hang?: boolean; fail?: Error } = {}) {
-  const bytes = [...Buffer.from(input, "latin1")];
-  const log: string[] = [];
-  let screen = "";
-  let reads = 0;
-  const { promise: waiting, resolve: nowWaiting } = Promise.withResolvers<void>();
-  const term: MenuTerminal & { close(): void } = {
-    readByte() {
-      reads++;
-      if (bytes.length > 0) return Promise.resolve(bytes.shift()!);
-      if (opts.fail) return Promise.reject(opts.fail);
-      if (!opts.hang) return Promise.resolve(null);
-      nowWaiting();
-      return new Promise<never>(() => {});
-    },
-    write: (text) => void (screen += text),
-    columns: () => opts.columns ?? 100,
-    raw: () => void log.push("raw"),
-    restore: () => void log.push("restore"),
-    close: () => void log.push("close"),
-  };
-  return { term, log, screen: () => screen, reads: () => reads, left: () => bytes.length, waiting };
-}
 
 let logged: string[] = [];
 const out = spyOn(console, "log").mockImplementation((line: string) => void logged.push(line));

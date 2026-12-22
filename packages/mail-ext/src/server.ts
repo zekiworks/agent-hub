@@ -26,6 +26,7 @@ import { hostname } from "node:os";
 import path from "node:path";
 import type { Message } from "../../protocol/src/types";
 import { hubEnv, hubHome } from "../../protocol/src/home";
+import { endWithHub } from "../../protocol/src/parent";
 import { MAIL_SYSTEM_SOURCE } from "../../protocol/src/system";
 import { MailService, realConnector } from "./service";
 import { readLegacy, type Legacy } from "./settings";
@@ -115,3 +116,4 @@ Bun.serve({
 connect();
 void tick();
 console.log(`mail-ext on http://127.0.0.1:${PORT}, ${service.settings.mailboxes.length} mailboxes, every ${service.everyMs / 1000} s`);
+endWithHub();

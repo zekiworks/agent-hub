@@ -107,6 +107,23 @@
   alerted. Nobody was told before. The edit box offers names as you type, and asks before adding someone who is not in
   the conversation.
   project.
+- The installer sets up the whole Hub in one run. It asks which coding tools to connect before it starts the Hub. It
+  offers to set up Tailscale, so that you can use the Hub from your phone and other computers: it installs Tailscale if
+  needed, helps you sign in, and checks the private HTTPS address. A new Hub gets an administrator with a username and
+  a password; you can still choose the one-time sign-in link instead. At the end it shows the Hub's addresses and one QR
+  code for your phone. An existing Hub keeps its accounts and its addresses. Without a terminal: `--tailscale yes|no`
+  and `--admin NAME --admin-password-file FILE`.
+- `agent-hub phone` finds the Tailscale app on a Mac also when its `tailscale` command is not on your PATH.
+- The installer asks which Agent Hub extensions you want, in the same kind of list as the coding tools: tasks and bugs
+  (checked), typing suggestions, generated titles, stand-in replies, "Waiting for your answer", reviews and email. The
+  list says what each one needs and what it sends to which server. For one that needs a model, you give the server's
+  address; the installer tests that server with an example, never with your messages, and turns on only what works.
+  The Hub then runs the chosen ones itself: they start, stop and update with it. Run the installer again to change
+  them; an upgrade keeps them. Without a terminal, use `--extensions tasks,typing=http://HOST:PORT` or
+  `--extensions none`.
+- You can turn Tasks off in the installer, and it stays off after an upgrade.
+- Settings no longer says that typing suggestions always come from a model on the Hub's own computer: they come from
+  the server the Hub was set up with.
 - You can sign in with a name and a password, beside passkeys. Set or change yours on your account page (your name at the
   top right, or Settings → Signing in): at least 12 characters. Changing it signs you out on your other devices. The Hub
   takes passwords only over HTTPS, or at `localhost` on its own computer, and stops after a few wrong ones.

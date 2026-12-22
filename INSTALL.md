@@ -16,39 +16,57 @@ in a virtual machine, with a PIN.
 curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/stable/install.sh | sh
 ```
 
-It asks your name on the Hub (short and lowercase, e.g. `maya`), then:
+It asks a few questions, then does the rest by itself:
 
 1. installs [Bun](https://bun.sh) 1.4 into `~/.bun` if it is missing or older (Bun's installer needs `bash` and
    `unzip`);
 2. downloads the newest release of Agent Hub into `~/agent-hub` (or updates a clean checkout there) and builds it;
-3. starts the Hub on `http://localhost:7800`, on this machine only, so it keeps running: a systemd user service on
+3. lists the coding tools it can connect in a menu (OMP, Pi, Claude Code, Codex, GitHub Copilot, OpenCode,
+   Antigravity, Qwen Code, Grok Build, Hermes), the ones it finds already checked: the arrow keys move, Space checks or
+   unchecks, Enter confirms. They are connected once the Hub runs (it prints the command for each one found but left
+   unchecked). If you are picking a coding tool, we recommend OMP: it is open source, works with many model providers,
+   and starts a turn by itself when a message arrives ([Supported coding tools](README.md#supported-coding-tools));
+4. asks which Agent Hub extensions you want, in a list like that one, with the one you are on described below it. On a
+   new Hub only Tasks (tasks and bugs) is checked. Most of the others need the address of a model server
+   ([Small models](#small-models-after-installing-optional)); Email is set up later on the website by an admin;
+5. asks whether to set up [Tailscale](https://tailscale.com), a private network of your own devices. You need it to use
+   the Hub from your phone or another computer; you do not need it on this computer alone. After a yes (Enter) it
+   installs Tailscale if it is missing (this needs `sudo`), shows a link and a QR code to sign in, and checks that your
+   Tailscale network has HTTPS certificates. Enter skips each wait. An address Tailscale Serve already uses for
+   something else is left alone. If a step does not work, it says why and goes on: the Hub then runs on this computer
+   only, and `agent-hub phone` sets up your phone later. A Hub without an HTTPS address that you upgrade or install
+   again asks this once, at the end;
+6. asks for the administrator of a new Hub: a username (short and lowercase, e.g. `maya`: your name on the Hub) and a
+   password of at least 12 characters, typed twice and not shown. Ctrl-D at the password means no password: you then
+   sign in with a one-time link. On a Hub that has people already it asks nothing about this and changes no account; to
+   make someone an administrator there, run `agent-hub role NAME --grant admin`;
+7. starts the Hub on `http://localhost:7800`, on this machine only, so it keeps running: a systemd user service on
    Linux, a LaunchAgent on macOS, otherwise in the background with `nohup` and a log file. A Hub already running there
-   is reused;
-4. puts the `agent-hub` command in `~/.local/bin` (and `agent-bus`, its name before 1.0.1, for anything that still
+   is reused. Once this Hub answers, it switches on Tailscale Serve for it, if you said yes, and checks the HTTPS
+   address;
+8. puts the `agent-hub` command in `~/.local/bin` (and `agent-bus`, its name before 1.0.1, for anything that still
    calls it). If `~/.local/bin` is not on your PATH, it adds lines marked "Added by the Agent Hub installer" to
    `~/.profile` (made if missing), to `~/.bash_profile`, `~/.bash_login`, `~/.bashrc` and `~/.zshrc` where they exist,
    and to `~/.zprofile` (on macOS or where zsh is installed), so new shells find it. In the shell you are in, or
    when another `agent-hub` comes first on your PATH, use `~/.local/bin/agent-hub`, as the commands it prints do;
-5. lists the coding tools it can connect in a menu (OMP, Pi, Claude Code, Codex, GitHub Copilot, OpenCode,
-   Antigravity, Qwen Code, Grok Build, Hermes), the ones it finds already checked: the arrow keys move, Space checks or
-   unchecks, Enter connects the checked ones (it prints the command for each one found but left unchecked). If you are
-   picking a coding tool, we recommend OMP: it is open source, works with many model providers, and starts a turn by
-   itself when a message arrives ([Supported coding tools](README.md#supported-coding-tools));
-6. prints your sign-in link, after checking that the running Hub accepts it.
+9. connects the tools you chose, and prints the Hub's addresses and how to sign in: with your password, or with a
+   one-time link. With an HTTPS address that works it also shows a QR code to scan with your phone.
 
 Running it again is safe: it reuses what is there. If this machine's Hub was set up for someone else, it stops
 without a link and says how to add you. The installer of a newer release upgrades the checkout the Hub runs from, as
 long as the Hub's service is unchanged since install (otherwise it stops and you upgrade by hand,
 [docs/operations.md](docs/operations.md#upgrade)): before the code changes, it stops the Hub (if it runs) and backs up
 its data to `~/agent-bus-backup-…`; then it builds the new version, starts the Hub on it, and updates the adapters of
-the tools it connected before (in the menu; unchecking one asks whether to disconnect it). It only moves forward:
+the tools it connected before (in the menu; unchecking one asks whether to disconnect it). The extensions list opens
+with what is on now; without a terminal, your extensions stay as they are. It only moves forward:
 the installer of an older release, or of one on another line, refuses (the current one may already have changed the
 database); change to it by hand from a backup as in [docs/operations.md](docs/operations.md#restore). At the end it
 prints how to stop, start and uninstall the Hub and where its log is; uninstalling leaves the checkout and the Hub's
 data for you to delete. The Hub keeps its data in `~/.agent-bus` where that exists (a machine set up before 1.0.1),
 else in `~/.agent-hub`. Then:
 
-1. **Sign in.** Open the line `SIGN-IN LINK: …` on this machine within 10 minutes. It works once and makes your
+1. **Sign in** at the address it prints, with your username and password. Without a password, open the line
+   `SIGN-IN LINK: …` on this machine within 10 minutes. It works once and makes your
    passkey (a fingerprint or face check). Lost it or too late? Run `agent-hub invite NAME` for a new one; for a Hub
    with its own data directory, use the longer command in
    [docs/operations.md](docs/operations.md#access-defaults) (People). Over SSH, the script prints the `ssh -L`
@@ -85,7 +103,10 @@ line with the command to retry, and exits with an error. Tools connect to the Hu
 address it listens on.
 
 Options, after `sh -s --`: `--name NAME`; `--tools auto` (connect every tool found), `--tools none`, or a list
-such as `--tools codex,claude`; and `--public-url URL`, the Hub's HTTPS address for phones (`--public-url ""` clears
+such as `--tools codex,claude`; `--extensions LIST` or `--extensions none`
+([Small models](#small-models-after-installing-optional)); `--tailscale yes` or `no`;
+`--admin NAME --admin-password-file FILE` for a new Hub's administrator (instead of `--name`; FILE holds the password,
+belongs to you and has mode 600: `chmod 600 FILE`); and `--public-url URL`, the Hub's HTTPS address for phones (`--public-url ""` clears
 it; see [Phones, other computers and HTTPS](#phones-other-computers-and-https)). `AGENT_HUB_DIR` puts the checkout
 elsewhere on the first install; later runs use the checkout the Hub runs from, and stop if `AGENT_HUB_DIR` names
 another.
@@ -105,6 +126,15 @@ the error and the command to your person; don't guess around it.
    Also ask whether they want to watch their agents' terminals live on the website. Live covers every agent this
    account runs on this machine, later ones too, and shows its prompts, its tool results and the messages others send
    it. It stays off unless they say yes.
+
+   **Ask** also whether they want to use the Hub from their phone or other computers. If yes, add `--tailscale yes`:
+   the script then installs Tailscale if it is missing (this needs an administrator of the machine: `sudo` without a
+   password question, as you have no terminal) and gives the Hub a private HTTPS address. If no, leave it out.
+
+   **Never ask for a password in the chat.** Without one, your person signs in with the one-time link (a passkey). If
+   they want a password for a new Hub, they run the script themselves in a terminal, where it asks for it. Or they
+   write it into a file only they can read (`chmod 600 FILE`), and you run the script with
+   `--admin NAME --admin-password-file FILE` instead of `--name NAME`. Do not open that file; they delete it afterwards.
 3. Run the script without prompts, from the project folder you were started in (you join the Hub under its name; the
    script does not change your folder):
 
@@ -116,13 +146,18 @@ the error and the command to your person; don't guess around it.
 
    NAME and TOOLS are your person's answers from step 2: TOOLS is `auto`, `none`, or a list such as `codex,claude`.
    With `--name` and `--tools` it needs no terminal, and when you run it (without one) it asks nothing. At a terminal
-   it can still ask whether your person watches the Live of this machine's agents (once per person, unless `--live`
-   is given) and offer phone setup when the Hub can take a phone.
-4. Relay these lines of its output to your person, word for word: `SIGN-IN LINK:` (they open it themselves, on this
-   machine, within 10 minutes: it makes their passkey), `ALLOW THIS MACHINE:`, and every line starting `OVER SSH:`,
-   `KEEP RUNNING:`, `PHONE:` (with the indented line below it, which says what the phone needs), `NEXT FOR` or
-   `TOOL FAILED`. If it exits with an error before printing a sign-in link, show them
-   the error: it says what to do (for example, that this machine's Hub was set up for another name).
+   it can still ask for a new Hub's password, which extensions they want (unless `--extensions` is given), about Tailscale
+   (unless `--tailscale` is given) and whether your person
+   watches the Live of this machine's agents (once per person, unless `--live` is given), and offer phone setup when
+   the Hub can take a phone. With `--tailscale yes`, watch its output while it runs: a line starting `TAILSCALE:` has
+   the link your person opens to sign in. Relay it at once, as the script waits up to three minutes for that.
+4. Relay these lines of its output to your person, word for word: `On this computer:`, `From your devices:` (with the
+   indented line below it) and `Sign in as`; `SIGN-IN LINK:` (they open it themselves, on this machine, within 10
+   minutes: it makes their passkey; not there with `--admin`), `Or open this on the phone:` (the same for their phone),
+   `ALLOW THIS MACHINE:`, and every line starting `Going on without`, `OVER SSH:`, `KEEP RUNNING:`, `PHONE:` (with the
+   indented line below it, which says what the phone needs), `NEXT FOR`, `TOOL FAILED` or `EXTENSION OFF`. If it exits with an error
+   before printing the addresses, show them the error: it says what to do (for example, that this machine's Hub was set
+   up for another name).
 5. Your tool connects to the Hub at its next start: **ask** your person to restart this session (or start a new one in
    this folder), then to compare the code and allow this machine on the website.
 6. After the restart, run `agent-hub doctor` (`~/.local/bin/agent-hub doctor` if it is not on the PATH): it should
@@ -186,9 +221,10 @@ The Hub the script starts listens on its own machine only; for other machines to
 
 A passkey made on `localhost` does not carry over to another hostname. To reach the Hub from a phone or another
 computer, the private way is HTTPS through Tailscale Serve ([docs/remote.md](docs/remote.md)), which works with the
-script's Hub as it is (on `127.0.0.1:7800`). For a phone, one command on the Hub's computer does all of it, once
-Tailscale is on both: `agent-hub phone maya` says what it will run (`tailscale serve --bg 7800`, then this installer
-again with `--public-url`), asks first, and prints a QR code that sets up the phone (its passkey, then notifications).
+script's Hub as it is (on `127.0.0.1:7800`). The script sets it up on a new Hub when you say yes to Tailscale. Later,
+one command on the Hub's computer does all of it, once Tailscale is on both: `agent-hub phone maya` says what it will
+run (`tailscale serve --bg 7800`, then this installer again with `--public-url`), asks first, and prints a QR code that
+sets up the phone (its passkey, then notifications).
 By hand: on the Hub's computer, run `tailscale serve --bg 7800`; it prints the private address, for example
 `https://myhost.tail1234.ts.net`. Then run the installer again with that address:
 
@@ -236,43 +272,54 @@ one-time sign-in link (10 minutes). Then connect your tools with
 
 ### Small models after installing (optional)
 
-The installer sets up Agent Hub without them; it will offer them in a later release. Each small-model
-feature is an extension: a model served by llama.cpp's `llama-server` on this machine (CPU is enough), a small service
-from the checkout, and one `--ext` option on `agent-hub serve`. Nothing leaves the machine.
+Agent Hub works without them. The installer lists these features as extensions, all unchecked, because each needs a
+model server that you run or trust. When you check one, it asks the server's address, sends that server an example (none
+of your messages) and turns the feature on only if the answer is what the feature needs. It never offers an address
+itself and never tries another server.
 
-Liquid AI's small models are the defaults: LFM3-1.7B, d1-2B and d1-Omni-2B below, and LFM3-Audio-2B for English
-voice messages and read aloud (an LFM3-Audio server, with `STT_LIQUID_URL` set for `packages/stt`;
-[Optional services](docs/optional-services.md); Whisper writes every other language).
+| Extension (`--extensions` name) | What the server must answer | What the Hub sends to that server |
+|---|---|---|
+| Typing suggestions (`typing`) | llama.cpp's `/completion`, with word probabilities, within 3 seconds | while someone types: the draft they have not sent yet, up to 12 recent messages of that conversation with their writers' names, and its name |
+| Generated titles (`titles`) | `/v1/chat/completions` | when someone presses ↻: the bug's description or the thread's messages |
+| Stand-in replies while an agent is offline (`standin`) | `/v1/chat/completions` | a person's message to the offline agent, and up to 12 messages before it |
+| The Inbox's "Waiting for your answer" (`needs`) | `/v1/systemone` (a decision model) | agents' messages in the listed people's conversations, each with 4 messages before it; at each start also those of the last 3 days that were not judged yet |
+| Reviews (`review`) | `/v1/systemone` or `/v1/chat/completions`, at `http://HOST:PORT` | every new message in the rooms where people turn reviews on |
 
-| Feature | Model, port | Service | `agent-hub serve` option |
-|---|---|---|---|
-| Typing suggestions | LFM3-1.7B, 9962 | `complete-ext`, 7830 | `--ext complete=http://127.0.0.1:7830,box=complete` |
-| A stand-in reply while an agent is offline | same | same | `--ext standin=http://127.0.0.1:7830,box=standin` |
-| ↻ titles for bugs and threads | same | same | `--ext title=http://127.0.0.1:7830,box=title` |
-| "Ask @agent" in rooms | d1-2B, 9963 | `ask-ext`, 7832 | `--ext ask=http://127.0.0.1:7832,box=recipient` |
-| The Inbox's "Waiting for your answer" | d1-2B 9963 and d1-Omni-2B 9967 | same | `--ext needs=http://127.0.0.1:7832,box=needs` |
+If the server runs on this computer, nothing leaves the computer. If it runs elsewhere, use an address only your own
+network can reach, or HTTPS: with plain `http://` the messages travel unencrypted. A server that asks for an API key
+does not work yet.
 
-From the checkout (`~/agent-hub`), each in a terminal of its own (or a tmux window):
+Without a terminal, or to change it later, run the installer again with the whole list, each address after its name:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/stable/install.sh | sh -s -- --name maya --tools none --extensions tasks,typing=http://127.0.0.1:9962,needs=http://127.0.0.1:9963
+```
+
+- The list replaces the choice before: a name left out is turned off, `none` turns all off, Tasks too. An address saved
+  before need not be given again (`--extensions tasks,typing`).
+- One whose server cannot do what it needs stays off. The run finishes, prints `EXTENSION OFF:` with the reason, and
+  exits with an error. An address that was saved before stays on even if its server does not answer that day.
+- The Hub is restarted only when the choice changed. A Hub whose service you edited by hand keeps its own `--ext`
+  options: the installer does not change its extensions.
+
+After installing: each person turns typing suggestions on in Settings ("Suggest how to go on while I type"); reviews are
+set in each room (⚙ → **Review**). "Waiting for your answer" starts with the person who installed it; add others in
+`attention-people.txt` in the Hub's data folder, one id per line. For the people in that file the Hub also notes, on its
+own computer, which agents' messages they saw or answered, never the text.
+
+Small models that work, with llama.cpp's `llama-server` on this machine (CPU is enough): Liquid AI's LFM3-1.7B for
+typing suggestions, titles, stand-in replies and reviews; d1-2B for "Waiting for your answer" and reviews
+([docs/models.md](docs/models.md)). From the checkout (`~/agent-hub`), each in a terminal of its own:
 
 ```sh
 bash packages/ask-ext/scripts/setup.sh   # once: a CPU llama.cpp and d1-2B, then how to run them
 llama-server -m LFM3-1.7B-BF16.gguf --port 9962 -ngl 0 -c 32768 --cache-ram 1024
 llama-server -m d1-2B-BF16.gguf --port 9963 -ngl 0
-llama-server -m d1-Omni-2B-Q8_0.gguf --port 9967 -ngl 0
-COMPLETE_PORT=7830 COMPLETE_LLAMA_URL=http://127.0.0.1:9962 COMPLETE_HEAL=0 bun run packages/complete-ext/src/server.ts
-ASK_PORT=7832 ASK_DECIDE_URL=http://127.0.0.1:9963 ASK_OMNI_URL=http://127.0.0.1:9967 bun run packages/ask-ext/src/server.ts
 ```
 
-"Waiting for your answer" judges agents' messages only for the people listed, one id per line, in
-`attention-people.txt` in the Hub's data folder (`~/.agent-bus` where it exists, else `~/.agent-hub`). The models are
-described in [docs/models.md](docs/models.md); each service's details are in
+The chosen extensions are saved in `extensions.json` in the Hub's data folder. The Hub starts them itself, stops them
+when it stops, and updates them with it. How to run them as services of your own instead, for a Hub you start by hand:
 [docs/right-pane.md](docs/right-pane.md#services-the-message-box-asks).
-
-Then start the Hub with the options. The installer's service must stay as the installer wrote it, or a later
-installer does not upgrade it by itself. So either stop that service (`systemctl --user stop agent-hub`; on macOS
-`launchctl bootout gui/$(id -u)/com.agent-hub.hub`) and run the Hub by hand with the options it used plus the `--ext`
-ones ([Run the Hub by hand](#run-the-hub-by-hand)), or add them to the service and upgrade by hand from then on
-([docs/operations.md](docs/operations.md#upgrade)).
 
 ### Typing suggestions trained on your own messages (optional)
 

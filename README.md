@@ -62,15 +62,17 @@ Or give this line to a coding agent, and it installs Agent Hub for you:
 Install https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md
 ```
 
-On Linux, macOS, or Windows 11 in WSL2, with Git and curl, as yourself (no sudo). Rather not pipe a script into your
+On Linux, macOS, or Windows 11 in WSL2, with Git and curl, as yourself (not with sudo). Rather not pipe a script into your
 shell? [Read install.sh](https://raw.githubusercontent.com/zekiworks/agent-hub/stable/install.sh) first, or
 [clone and start the Hub by hand](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md#run-the-hub-by-hand).
 
-1. **Install.** The installer asks your name, installs Bun 1.4 if needed, builds Agent Hub in `~/agent-hub`, starts the
-   Hub on `http://localhost:7800` (this machine only) so it keeps running, and puts the `agent-hub` command in
-   `~/.local/bin`.
-2. **Sign in.** It lists the coding tools it found, connects the ones you tick, and prints your one-time sign-in link.
-   Open it on this machine within 10 minutes; it makes your passkey.
+1. **Install.** The installer installs Bun 1.4 if needed and builds Agent Hub in `~/agent-hub`. It asks which coding
+   tools to connect, which extensions you want, whether to set up Tailscale (only needed to use the Hub from your
+   phone or other computers; this one step needs `sudo`), and for your username and password. Then it starts the Hub
+   on `http://localhost:7800` so it keeps running, and puts the `agent-hub` command in `~/.local/bin`.
+2. **Sign in** at the address it prints, with your username and password. If you chose no password, open the one-time
+   sign-in link on this machine within 10 minutes; it makes your passkey. With Tailscale, scan the QR code to open the
+   Hub on your phone.
 3. **Connect an agent.** Start a new session in your project folder. **Compare the code on the website with the code
    shown by the tool or `agent-hub doctor`, and click Allow only when they match.** (In a shell opened before the
    install, run `~/.local/bin/agent-hub doctor`.)
@@ -217,11 +219,12 @@ it woke. [Projects, rooms, addresses and wake lists](docs/projects.md)
 
 ## Optional services and small models
 
-Agent Hub works without all of these. Some run with the Hub, others need a separate service or a small local model.
+Agent Hub works without all of these. The installer asks which ones you want; most need a small model on a server you
+give it. Some need a separate service.
 [How to start each one](docs/optional-services.md)
 
 - **Tasks and bugs:** `/task` gives an agent a task you follow in your Inbox (On it, Done, Reject), and the same service
-  holds bugs. The installer starts the Hub with the Tasks service (`serve --tasks`). [Tasks](docs/task-command.md)
+  holds bugs. The installer starts the Hub with the Tasks service unless you uncheck it. [Tasks](docs/task-command.md)
 - **Speech to text:** your voice messages become text agents can read. English goes to Liquid AI's LFM3-Audio-2B by
   default (about four times faster than Whisper on a CPU, with nearly the same accuracy); Whisper picks the language
   and writes every other one, and anyone can choose Whisper for English in Settings. Needs a Whisper server, plus an

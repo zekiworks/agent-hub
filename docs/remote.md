@@ -7,8 +7,12 @@ internet. For only your Tailscale devices to reach it, Agent Hub itself must lis
 
 ## A phone in one step
 
-Install Tailscale on the computer that runs Agent Hub and on the phone, signed in to the same Tailscale account on
-each. Then, on the Agent Hub computer:
+The one-line installer does all of this for a new Hub on the Agent Hub computer when you say yes to its Tailscale
+question: at the end, scan its QR code with the phone. The phone needs Tailscale too, signed in to the same account.
+In WSL, Tailscale goes into Windows itself, and the installer prints the steps.
+
+To do it later: install Tailscale on the computer that runs Agent Hub and on the phone, signed in to the same Tailscale
+account on each. Then, on the Agent Hub computer:
 
 ```sh
 agent-hub phone NAME

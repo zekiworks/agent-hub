@@ -11,6 +11,7 @@
 // d1-Omni-2B in llama-server, port 9967. fastino GLiDE-2B (ASK_GLIDE_URL) is a choice a Hub may offer beside them; it
 // answers the same API and can stand in for d1 through ASK_DECIDE_URL.
 import type { BoxRecipientBody, BoxRecipientResponse } from "@agent-bus/protocol";
+import { endWithHub } from "../../protocol/src/parent";
 import { decisionRequest, isRecord, readDecision } from "./decide";
 import { isNeedsBody, needsVerdicts, type NeedsModel } from "./needs";
 
@@ -155,4 +156,5 @@ if (import.meta.main) {
     },
   });
   console.log(`ask extension on http://127.0.0.1:${port}, model at ${config.decideUrl}, cut-off ${config.minConfidence}`);
+  endWithHub();
 }

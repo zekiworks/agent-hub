@@ -15,23 +15,33 @@ Bun is not installed yet):
 curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/stable/install.sh | sh
 ```
 
-It asks your name (or takes `--name NAME`), installs Bun 1.4.4 into `~/.bun` if Bun is missing or older than 1.4,
-clones the newest release of Agent Hub into `~/agent-hub` (`AGENT_HUB_DIR` changes that on the first install; a clean existing
-checkout is updated), and builds it. It then starts the Hub on `127.0.0.1:7800` (this machine only) as a systemd user
-service (`agent-hub.service`) on Linux, a LaunchAgent (`com.agent-hub.hub`) on macOS, or in the background
-with `nohup` where neither is available, and checks that it answers. Next it puts `agent-hub` (and `agent-bus`) in
-`~/.local/bin`, and adds that folder to the PATH of new shells if needed. Then, at a terminal, it shows a menu of
-the coding tools it can connect, "Select the coding tool integrations you want to use:", with the tools it finds on
-this machine already checked (it lists them all also when it finds none): the arrow keys (or j and k) move, Space checks or unchecks, the tool you are on is
-described under the list, and Enter connects the checked tools. Without a terminal it connects none and prints the
-commands; `--tools auto`, `--tools none` or a list such as `--tools codex,claude` decides without the menu. Last, it
-checks that the Hub accepts a sign-in link and prints your one-time link. With `--public-url https://…` it gives the
-Hub its HTTPS address for phones
-([remote.md](remote.md)). Running the same release's installer again reuses what is there (a different
-`--public-url`, or `--public-url ""`, rewrites the service and restarts the Hub); a later release's
-installer upgrades the Hub it started and restarts it, after a backup, if its service is unchanged since install,
-and updates the adapters of the tools it connected before (at a terminal they show checked and "connected before"
-in the menu; unchecking one asks whether to disconnect it, and the default keeps it)
+It installs Bun 1.4.4 into `~/.bun` if Bun is missing or older than 1.4, clones the newest release of Agent Hub into `~/agent-hub`
+(`AGENT_HUB_DIR` changes that on the first install; a clean existing checkout is updated), and builds it. Then, at a
+terminal, it shows a menu of the coding tools it can connect, "Select the coding tool integrations you want to use:",
+with the tools it finds on this machine already checked (it lists them all also when it finds none): the arrow keys (or
+j and k) move, Space checks or unchecks, the tool you are on is described under the list, and Enter confirms the
+checked tools. A second list, with only Tasks checked on a new Hub, asks which extensions to include: typing
+suggestions, titles, stand-in replies, "Waiting for your answer" and reviews need the address of a model server, which
+is checked first, and email is set up on the website ([what each needs and
+sends](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md#small-models-after-installing-optional)). For a new
+Hub it then asks whether to set up Tailscale, so that your phone and other computers reach the Hub (`--tailscale yes`
+or `no` answers it), and for the administrator's username and password (12 characters or more, not shown). It saves
+that account before the Hub starts. A Hub that has people keeps its accounts as they are. It then starts the Hub on
+`127.0.0.1:7800` (this machine only) as a systemd user service (`agent-hub.service`) on Linux, a LaunchAgent
+(`com.agent-hub.hub`) on macOS, or in the background with `nohup` where neither is available, checks that it answers,
+and only then switches on Tailscale Serve for it. Next it puts `agent-hub` (and `agent-bus`) in `~/.local/bin`, adds
+that folder to the PATH of new shells if needed, and connects the tools you checked. Without a terminal it asks
+nothing: it needs `--name NAME` (or `--admin NAME --admin-password-file FILE`), connects no tool and prints the
+commands; `--tools auto`, `--tools none` or a list such as `--tools codex,claude` decides without the menu, and
+`--extensions LIST` or `none` without the second list (a new Hub gets Tasks alone otherwise). Last, it prints the Hub's
+addresses and how to sign in: with the password, or, without one, with a one-time link it has checked. With an HTTPS
+address that works it also prints a QR code for your phone. With `--public-url https://…` it gives the Hub its HTTPS
+address for phones ([remote.md](remote.md)). Running the same release's installer again reuses what is there (a
+different `--public-url`, or `--public-url ""`, rewrites the service and restarts the Hub); a later release's installer
+upgrades the Hub it started and restarts it, after a backup, if its service is unchanged since install, and updates the
+adapters of the tools it connected before (at a terminal they show checked and "connected before" in the menu;
+unchecking one asks whether to disconnect it, and the default keeps it). The extensions stay as they were unless you
+change them in their list, which it shows once the Hub runs again
 ([Upgrade](operations.md#upgrade)).
 [INSTALL.md](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md) has what comes next and the manual steps.
 

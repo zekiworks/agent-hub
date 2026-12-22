@@ -20,6 +20,7 @@
 // Then the cut-offs for what small models do wrong: the first punctuation ends it, nothing past a speaker label, and
 // nothing copied whole from an earlier message.
 import type { BoxCompleteBody, BoxResponse, BoxStandinBody, BoxStandinResponse, BoxTitleBody, BoxTitleResponse } from "@agent-bus/protocol";
+import { endWithHub } from "../../protocol/src/parent";
 
 /** Messages of the conversation in the prompt: the latest, each cut short. */
 const PROMPT_MESSAGES = 12;
@@ -124,18 +125,13 @@ export function worthAsking(draft: string): boolean {
   return draft.trim().length >= 3 && !/[çğışöüÇĞİŞÖÜ]/.test(draft);
 }
 
-/**
- * `heal`: token healing of a half-typed word (SmolLM2). Off for LFM3 1.7B (Ümit #13060): its tokenizer spells the
- * forced half word in odd pieces ("tests" as " " + "te" + "st", log-probability -17), so nothing was ever offered.
- */
-async function complete(body: BoxCompleteBody, llamaUrl: string, signal: AbortSignal, heal: boolean): Promise<BoxResponse> {
-  if (body.v !== 1 || body.kind !== "complete" || !worthAsking(body.draft.text)) return { text: "" };
-  const { prefix, stub } = heal ? healSplit(body.draft.text) : { prefix: body.draft.text, stub: "" };
+/** What llama-server's /completion goes on with after `prompt`, word piece by word piece, beginning with `stub`. */
+export async function completionTokens(prompt: string, stub: string, llamaUrl: string, signal: AbortSignal): Promise<TokenProb[]> {
   const res = await fetch(`${llamaUrl.replace(/\/+$/, "")}/completion`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      prompt: promptOf(body, prefix),
+      prompt,
       ...(stub ? { grammar: grammarFor(stub) } : {}),
       n_predict: PREDICT_TOKENS,
       n_probs: 1,
@@ -149,7 +145,17 @@ async function complete(body: BoxCompleteBody, llamaUrl: string, signal: AbortSi
   });
   if (!res.ok) throw new Error(`llama-server answered HTTP ${res.status}`);
   const answer = (await res.json()) as { completion_probabilities?: Array<{ token: string; logprob?: number; prob?: number }> };
-  const tokens = (answer.completion_probabilities ?? []).map((t) => ({ token: t.token, logprob: t.logprob ?? Math.log(t.prob ?? 0) }));
+  return (answer.completion_probabilities ?? []).map((t) => ({ token: t.token, logprob: t.logprob ?? Math.log(t.prob ?? 0) }));
+}
+
+/**
+ * `heal`: token healing of a half-typed word (SmolLM2). Off for LFM3 1.7B (Ümit #13060): its tokenizer spells the
+ * forced half word in odd pieces ("tests" as " " + "te" + "st", log-probability -17), so nothing was ever offered.
+ */
+async function complete(body: BoxCompleteBody, llamaUrl: string, signal: AbortSignal, heal: boolean): Promise<BoxResponse> {
+  if (body.v !== 1 || body.kind !== "complete" || !worthAsking(body.draft.text)) return { text: "" };
+  const { prefix, stub } = heal ? healSplit(body.draft.text) : { prefix: body.draft.text, stub: "" };
+  const tokens = await completionTokens(promptOf(body, prefix), stub, llamaUrl, signal);
   return { text: suggestionOf(confidentText(tokens, stub), body) };
 }
 
@@ -257,4 +263,5 @@ if (import.meta.main) {
     },
   });
   console.log(`complete extension on http://127.0.0.1:${port}, model at ${llamaUrl}`);
+  endWithHub();
 }

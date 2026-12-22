@@ -13,6 +13,7 @@ else `~/.agent-hub`). A machine set up before 1.0.1 has `~/.agent-bus` and keeps
 | `message-bus.sqlite` (+ `-wal`, `-shm` while running) | messages, receipts, conversations, members, checklists, people's passkeys and sessions, agents' token hashes, GPU bookings |
 | `files/` | every attachment and voice message, by file id |
 | `task-ext/tasks.sqlite`, `task-extension.secret` | with the optional Tasks service: its task database and the secret it shares with the Hub |
+| `extensions.json` | the extensions chosen in the installer and the addresses of their model servers; the Hub reads it when it starts and runs them itself. Not in a backup: after moving to another machine, choose them again with the installer |
 | `status/status.sqlite`, `status/welfare-exclude.txt` | with the optional status extension: the agents' Home updates; its welfare pings' slots and outcomes, and the agents excluded from them (`agent-hub welfare`) |
 | `push-vapid.json` | the Hub's Web Push signing key (made once; a new one would silence every subscribed phone until it turns notifications on again: its page then shows them as off and offers them) |
 | `attention-people.txt` | the people (one id per line) whose doings with agents' messages are noted, and whom a `box=needs` extension judges agents' messages for (the Inbox's "Waiting for your answer"); nobody unless listed |
@@ -530,7 +531,9 @@ gateway, then check with `agent-hub doctor --url URL` ([hermes.md](harnesses/her
 
 ## Start the Hub
 
-A Hub the installer set up starts its Tasks service itself (`--tasks`; `tasks` in its state folder says so). Start
+A Hub the installer set up starts its Tasks service itself (`--tasks`; `tasks` in its state folder says `yes`, or `no`
+when you turned it off in the installer), and the other extensions chosen there (`extensions.json` in its data
+directory). Start
 status first if you run it, and Tasks when you run it on its own (`--task-ext`). Then start a Hub the installer set
 up as below. Each way records the
 release it started (`hub-commit` in the installer's state folder) only after the Hub answers on the checkout the
@@ -736,7 +739,8 @@ echo "hub_verify_listener defined"
 
 ## Mail bridge
 
-Off unless you run it: `packages/mail-ext` (Can #36529). A person forwards a mail (a GitHub error, say) to the Hub's
+Off unless you check **Email** in the installer's extensions list, and the Hub then runs it itself, or run it as below:
+`packages/mail-ext` (Can #36529). A person forwards a mail (a GitHub error, say) to the Hub's
 mailbox with the agents on its first line, and each agent gets it from @system in that person's DM with it,
 waking only that agent; the agent's answer is there for the person to read.
 
@@ -930,7 +934,11 @@ sends nothing.
   it went to, answers it: from any other address it is refused, noted, posted to nobody and not answered. A Message-ID
   the bridge never sent is routed as any mail.
 
-Setting it up: in Gmail, IMAP is on (Settings → Forwarding and POP/IMAP) and the Google account has an app password
+Checked in the installer, it needs no options and no service of its own: give yourself the admin role
+(`agent-hub role NAME --grant admin`), allow this machine on the website if it asks (as for a coding tool), and open
+**Tools → Email settings…**. Do not also run the unit below on the same data.
+
+Setting it up by hand: in Gmail, IMAP is on (Settings → Forwarding and POP/IMAP) and the Google account has an app password
 (2-Step Verification → App passwords). Start the bridge, give yourself the admin role (`agent-hub role NAME --grant
 admin`), start the Hub with `--ext "mail=http://127.0.0.1:7837,box=mail,launcher=Email settings…,posts,admin"`, and
 set the bridge up from its first values or its files (Email settings, above). Its environment:

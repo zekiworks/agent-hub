@@ -15,7 +15,7 @@ import {
   type ReviewSettings,
   type ReviewSettingsResponse,
 } from "@agent-bus/protocol";
-import { conversationPart, type BoxExtension } from "./boxes";
+import { conversationPart, fetchBox, type BoxExtension } from "./boxes";
 import type { BusContext } from "./context";
 import { HttpError, readJsonObject } from "./http";
 import { recipientsFor } from "./messages";
@@ -38,12 +38,8 @@ export class Review {
     private readonly box: BoxExtension
   ) {}
 
-  private url(path: string): string {
-    return `${this.box.url.replace(/\/+$/, "")}${path}`;
-  }
-
   async settings(conversationId: string): Promise<ReviewSettingsResponse> {
-    const res = await fetch(this.url(`/settings?conversation=${encodeURIComponent(conversationId)}`), {
+    const res = await fetchBox(this.box, `/settings?conversation=${encodeURIComponent(conversationId)}`, {
       signal: AbortSignal.timeout(SETTINGS_TIMEOUT_MS),
     }).catch((error: unknown) => {
       throw new HttpError(502, `The review extension is not answering: ${error instanceof Error ? error.message : String(error)}`);
@@ -55,7 +51,7 @@ export class Review {
 
   /** A call to the extension's GET or POST `path`, as for its settings. */
   private async call<T>(path: string, body?: unknown): Promise<T> {
-    const res = await fetch(this.url(path), {
+    const res = await fetchBox(this.box, path, {
       ...(body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(SETTINGS_TIMEOUT_MS),
     }).catch((error: unknown) => {
@@ -123,7 +119,7 @@ export class Review {
     const models = list(body.models, "models");
     const bad = models.filter((m) => !MODEL_ADDRESS.test(m));
     if (bad.length > 0) throw new HttpError(400, `A decision model is host:port, e.g. 127.0.0.1:9962; not ${bad.join(", ")}`);
-    const res = await fetch(this.url("/settings"), {
+    const res = await fetchBox(this.box, "/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ conversationId: conversation.id, reviewers, models, by: writer.id }),
@@ -150,7 +146,7 @@ export class Review {
       conversation: conversationPart(conversation),
       message: { seq: message.seq, from: message.from, text: message.text },
     };
-    const res = await fetch(this.url("/review"), {
+    const res = await fetchBox(this.box, "/review", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),

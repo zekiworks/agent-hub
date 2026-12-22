@@ -30,6 +30,7 @@ import { runAdmin } from "./admin";
 import { runTicketed } from "./run";
 import { runPhone } from "./phone";
 import { startTasks, type TasksProcess } from "./tasks";
+import { addBundledExtensions } from "./extensions";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 import { readExclusions, setExcluded } from "../../status-ext/src/welfare";
 import hubPackage from "../../../package.json";
@@ -134,6 +135,9 @@ serve:
   --tasks       starts the Task extension service (packages/task-ext: bugs, approvals, Inbox tasks) with the Hub, on a
                 free port of 127.0.0.1 and the Hub's data; it stops with the Hub. The installer starts the Hub with it.
   --task-ext    Task extension service (packages/task-ext, normally http://127.0.0.1:7834); not with --tasks
+  (extensions.json in the data directory: the extensions chosen in the installer, typing suggestions for example. The
+                Hub starts them itself, each on a free port of 127.0.0.1, and they stop with it. An --ext for the same
+                thing goes first. Run the installer again to change them.)
   --bug-nudge-minutes  With Tasks: @system replies "Can we mark this as fixed?" to each open bug nothing happened on for
                 this many minutes (default 60; 0 never), and again each time it stays quiet as long; never within
                 the bug's ETA. The question wakes the bug's assignee (each wake is a paid model turn)
@@ -655,8 +659,8 @@ export async function runCli(argv: string[]): Promise<number> {
   // The Tasks service first, on the Hub's data (the folder the server picks): the Hub asks it for its commands and
   // replays its tasks into it as it starts. Not on a data folder that --existing-data would refuse.
   let tasks: TasksProcess | undefined;
+  const dataDir = path.resolve(options.dataDir ?? hubEnv("DATA_DIR") ?? hubHome());
   if (withTasks) {
-    const dataDir = path.resolve(options.dataDir ?? hubEnv("DATA_DIR") ?? hubHome());
     if (options.existingData && !existsSync(path.join(dataDir, "message-bus.sqlite"))) {
       console.error(`agent-hub serve: No Hub database at ${path.join(dataDir, "message-bus.sqlite")}; not creating a new one (--existing-data)`);
       return 1;
@@ -671,6 +675,7 @@ export async function runCli(argv: string[]): Promise<number> {
     options.taskExtensionReady = tasks.ready;
   }
 
+  const extensions = addBundledExtensions(options, dataDir);
   let bus: ReturnType<typeof createBusServer>;
   try {
     bus = createBusServer(options);
@@ -683,12 +688,13 @@ export async function runCli(argv: string[]): Promise<number> {
   for (const lanUrl of bus.lanUrls) console.log(`  LAN: ${lanUrl}`);
   for (const httpsUrl of bus.httpsLanUrls ?? []) console.log(`  HTTPS: ${httpsUrl}`);
   console.log(`  data: ${bus.dataDir}`);
+  extensions.start(bus.url);
 
   const { promise, resolve } = Promise.withResolvers<number>();
   const shutdown = (): void => {
     void bus
       .stop()
-      .then(() => tasks?.stop())
+      .then(() => Promise.all([tasks?.stop(), extensions.stop()]))
       .then(() => resolve(0));
   };
   process.once("SIGINT", shutdown);

@@ -1,6 +1,7 @@
 // The installer's tools menu (Can #35625): after the Hub is up, install.sh lists the coding tools it can connect, the
 // ones found on this machine and the ones it connected before already checked, and lets the person pick with the
-// arrow keys, Space and Enter; the focused tool's longer description shows under the list.
+// arrow keys, Space and Enter; the focused tool's longer description shows under the list. The check list itself
+// (MenuItem, runMenu) is also the extensions question's (extension-setup.ts).
 //
 //   bun packages/cli/src/tool-menu.ts --tools omp,pi,… --found claude,qwen --connected qwen
 //
@@ -38,29 +39,56 @@ const NEEDS_ITS_COMMAND: Readonly<Record<string, true>> = { claude: true, codex:
 /** The tool the README recommends, marked so in its row (Ümit #38134). */
 const RECOMMENDED = "omp";
 
-export interface ToolItem {
+/** A row of a check list. */
+export interface MenuItem {
   id: string;
-  title: string;
+  /** Its name in the row. */
+  label: string;
+  /** Shown at the row's end, the short one where the long one does not fit. */
+  status: readonly [long: string, short: string];
+  /** Shown under the list while it is focused. */
   about: string;
-  /** Found on this machine: checked at the start. */
-  found: boolean;
-  /**
-   * Its adapter installed by the installer before (to this Hub or another): checked at the start, kept when the
-   * terminal ends without an answer, and never pointed at another Hub by the menu.
-   */
-  connected: boolean;
+  /** Checked at the start. */
+  checked: boolean;
+  /** Kept when the terminal ends without an answer. */
+  kept: boolean;
 }
 
-/** The menu's items: the found or connected tools first (in the installer's order), then the others. */
-export function toolItems(tools: readonly string[], found: readonly string[], connected: readonly string[]): ToolItem[] {
+/**
+ * The menu's items: the found or connected tools first (in the installer's order), then the others. A tool found on
+ * this machine is checked at the start; so is one connected (its adapter installed by the installer before, to this
+ * Hub or another), which is also kept when the terminal ends without an answer, and never pointed at another Hub.
+ */
+export function toolItems(tools: readonly string[], found: readonly string[], connected: readonly string[]): MenuItem[] {
   if (tools.length === 0) throw new Error("no tools to list (--tools)");
-  const items = tools.map((id) => {
+  const items = tools.map((id): MenuItem => {
     const about = TOOL_ABOUT[id];
     const title = HARNESSES.find((h) => h.name === id)?.title;
     if (about === undefined || title === undefined) throw new Error(`unknown tool "${id}"`);
-    return { id, title, about, found: found.includes(id), connected: connected.includes(id) };
+    const isFound = found.includes(id);
+    const isConnected = connected.includes(id);
+    const more = isConnected
+      ? isFound
+        ? " Connected before: checked, its adapter is updated and keeps its Hub URL; unchecked, you are asked whether to disconnect it."
+        : " Connected before, but not found on this machine now: checked, its adapter is left as it is, with its own Hub URL; unchecked, you are asked whether to disconnect it."
+      : isFound
+        ? ""
+        : NEEDS_ITS_COMMAND[id]
+          ? ` Not found on this machine: connecting it needs the ${id} command, so install ${title} first; checked now, it fails and says so.`
+          : " Not found on this machine: checked, its adapter is installed anyway, ready for when you install it.";
+    return {
+      id,
+      // The recommended tool's label is no wider than the longest title, so it never pushes every row's status out.
+      label: id === RECOMMENDED ? `${id.toUpperCase()} (recommended)` : title,
+      status: isConnected
+        ? isFound ? ["connected before", "found"] : ["connected before, not found now", "not found"]
+        : isFound ? ["found", "found"] : ["not found on this machine", "not found"],
+      about: `${about}${more}`,
+      checked: isFound || isConnected,
+      kept: isConnected,
+    };
   });
-  return [...items.filter((i) => i.found || i.connected), ...items.filter((i) => !i.found && !i.connected)];
+  return [...items.filter((i) => i.checked), ...items.filter((i) => !i.checked)];
 }
 
 export type MenuKey = "up" | "down" | "toggle" | "enter" | "interrupt" | "eof";
@@ -108,14 +136,18 @@ export class KeyDecoder {
 }
 
 export interface MenuState {
-  items: readonly ToolItem[];
+  heading: string;
+  items: readonly MenuItem[];
   checked: readonly boolean[];
   focus: number;
 }
 
-export const initialState = (items: readonly ToolItem[]): MenuState => ({
+export const HEADING = "Select the coding tool integrations you want to use:";
+
+export const initialState = (items: readonly MenuItem[], heading = HEADING): MenuState => ({
+  heading,
   items,
-  checked: items.map((i) => i.found || i.connected),
+  checked: items.map((i) => i.checked),
   focus: 0,
 });
 
@@ -128,7 +160,6 @@ export function step(state: MenuState, key: MenuKey): MenuState {
   return state;
 }
 
-export const HEADING = "Select the coding tool integrations you want to use:";
 const HINT = "Up/Down (or k/j) moves, Space checks or unchecks, Enter confirms, Ctrl-C stops the install.";
 
 /** Words in lines of at most `width` characters (a longer word is cut). */
@@ -149,41 +180,24 @@ function wrap(text: string, width: number): string[] {
 
 /**
  * The menu's lines, none longer than `columns` less one (a line that fills the last column wraps on some terminals,
- * and the redraw would then miscount): the heading and the hint wrapped, a line per tool cut, and, while it is open,
- * the focused tool's description and what checking it does, wrapped. `open: false` is the record left after Enter.
+ * and the redraw would then miscount): the heading and the hint wrapped, a line per item cut, and, while it is open,
+ * the focused item's description, wrapped. `open: false` is the record left after Enter.
  */
 export function render(state: MenuState, columns: number, open = true): string[] {
   const text = Math.max(20, columns - 3);
   const indent = (lines: string[]): string[] => lines.map((l) => `  ${l}`);
-  const lines = wrap(HEADING, text + 2);
+  const lines = wrap(state.heading, text + 2);
   if (open) lines.push(...indent(wrap(HINT, text)));
-  // The recommended tool's label is no wider than the longest title, so it never pushes every row's status out.
-  const label = (item: ToolItem): string => (item.id === RECOMMENDED ? `${item.id.toUpperCase()} (recommended)` : item.title);
-  const width = Math.max(...state.items.map((i) => label(i).length));
-  // Room left for the status after "> [x] ", the label and two spaces: when the long status does not fit, just "found"
-  // or "not found", so a narrow terminal still shows which tools are on this machine.
+  const width = Math.max(...state.items.map((i) => i.label.length));
+  // Room left for the status after "> [x] ", the label and two spaces: when the long status does not fit, the short
+  // one, so a narrow terminal still shows which tools are on this machine.
   const room = Math.max(1, columns - 1) - 6 - width - 2;
-  state.items.forEach((item, i) => {
+  state.items.forEach(({ label, status: [long, short] }, i) => {
     const marker = open && i === state.focus ? ">" : " ";
-    const [long, short] = item.connected
-      ? item.found ? ["connected before", "found"] : ["connected before, not found now", "not found"]
-      : item.found ? ["found", "found"] : ["not found on this machine", "not found"];
-    lines.push(`${marker} [${state.checked[i] ? "x" : " "}] ${label(item).padEnd(width)}  ${long.length <= room ? long : short}`);
+    lines.push(`${marker} [${state.checked[i] ? "x" : " "}] ${label.padEnd(width)}  ${long.length <= room ? long : short}`);
   });
   const item = state.items[state.focus];
-  if (open && item) {
-    const needsCommand = NEEDS_ITS_COMMAND[item.id] === true;
-    const more = item.connected
-      ? item.found
-        ? "Connected before: checked, its adapter is updated and keeps its Hub URL; unchecked, you are asked whether to disconnect it."
-        : "Connected before, but not found on this machine now: checked, its adapter is left as it is, with its own Hub URL; unchecked, you are asked whether to disconnect it."
-      : item.found
-        ? ""
-        : needsCommand
-          ? `Not found on this machine: connecting it needs the ${item.id} command, so install ${item.title} first; checked now, it fails and says so.`
-          : "Not found on this machine: checked, its adapter is installed anyway, ready for when you install it.";
-    lines.push("", ...indent(wrap(`${item.about}${more ? ` ${more}` : ""}`, text)));
-  }
+  if (open && item) lines.push("", ...indent(wrap(item.about, text)));
   return lines.map((l) => l.slice(0, Math.max(1, columns - 1)));
 }
 
@@ -206,15 +220,15 @@ export interface SignalSource {
 
 export type MenuResult =
   | { kind: "chosen"; ids: string[] }
-  /** The terminal ended without an answer: the tools connected before, nothing new. */
+  /** The terminal ended without an answer: the items kept then (the tools connected before), nothing new. */
   | { kind: "eof"; ids: string[] }
   | { kind: "stopped"; signal: "SIGINT" | "SIGTERM" | "SIGHUP" };
 
 const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 /** Runs the menu on `term` until Enter, the end of input, Ctrl-C or a signal; the terminal is restored in every case. */
-export async function runMenu(items: readonly ToolItem[], term: MenuTerminal, signals: SignalSource = process): Promise<MenuResult> {
-  let state = initialState(items);
+export async function runMenu(items: readonly MenuItem[], term: MenuTerminal, signals: SignalSource = process, heading = HEADING): Promise<MenuResult> {
+  let state = initialState(items, heading);
   let drawn = 0;
   let columns = term.columns();
   const draw = (lines: string[], done = false): void => {
@@ -249,7 +263,7 @@ export async function runMenu(items: readonly ToolItem[], term: MenuTerminal, si
         return { kind: "stopped", signal: "SIGINT" };
       }
       if (key === "enter" || key === "eof") {
-        if (key === "eof") state = { ...state, checked: state.items.map((i) => i.connected) };
+        if (key === "eof") state = { ...state, checked: state.items.map((i) => i.kept) };
         draw(render(state, columns, false), true);
         const ids = state.items.filter((_, i) => state.checked[i]).map((i) => i.id);
         return { kind: key === "enter" ? "chosen" : "eof", ids };
@@ -303,7 +317,7 @@ const list = (args: string[], flag: string): string[] => {
   return at >= 0 ? (args[at + 1] ?? "").split(",").filter(Boolean) : [];
 };
 
-const SIGNAL_CODE = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
+export const SIGNAL_CODE = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
 
 /** The menu as install.sh runs it: the chosen tools on stdout, one per line, and the exit code (128 + a signal's). */
 export async function main(args: string[], open: () => MenuTerminal & { close(): void } = openTty): Promise<number> {
