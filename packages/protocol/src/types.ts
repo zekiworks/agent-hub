@@ -1618,9 +1618,11 @@ export interface TasksResponse {
 }
 
 /**
- * GET /api/bugs?conversation=&status=&priority=&assignee=&q= (Can #31580): the bugs the caller can read, each its
+ * GET /api/bugs?conversation=&status=&priority=&assignee=&q=&limit=&sort= (Can #31580): the bugs the caller can read, each its
  * message (title in `threadTitle`, state in `task.bug`), highest priority first, then most recently changed.
- * `conversation` takes a project's rooms along; `assignee` is an id, "me" or "none"; `q` searches title and text.
+ * `conversation` takes a project's rooms along; `assignee` is an id, "me" or "none"; `q`: every word of it, in any
+ * order, is in the title or text; `limit`: at most that many, open ones first; `sort=recent`: whatever their priority
+ * (Can #38494).
  */
 export interface BugsResponse {
   messages: Message[];

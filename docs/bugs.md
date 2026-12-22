@@ -166,13 +166,31 @@ notice, nor any bug a link to it; the Hub logs it once, and a link change on tha
 changed), as is one that would change it: making a bug Tasks has as a part of it a part of another (Codex #35507). A
 bug moved to another room is still that bug (Codex #35488). On the bug's page, under its fields: "Parent",
 "Children", "Blocked by", "Blocks" and "Related bugs", each bug as "#m title · status" opening its page (a bug you
-cannot read: "#m (no access)"; "#m …" while it is looked up), with × to unlink it; then "Add a related bug: number",
+cannot read: "#m (no access)"; "#m …" while it is looked up), with × to unlink it; then "Add a related bug: number or words",
 "That bug is": what that bug is to this one (Related, Parent, Child, Blocker, or Blocked: this bug blocks it; Can #35720), and Add (Enter too).
 Each line follows its bug live: fixed elsewhere, it says so; when who may read what changes (taken out of its room,
 its project made private), every line shows "#m …" at once, without its title, until it is looked up again: "(no
 access)" for one you may no longer read (Codex #35452). The Bugs list shows "part of #p" and "↔ n" (how many related
 bugs, children and blocking links) on a row. An agent does `message-bus op=related` with `message_id` and `add` (or
 `remove`) and a `kind` (below); over the API, `POST /api/tasks/:n/related`.
+
+The box is a drop-down (Can #38494, Ümit #38525): empty, it lists the bugs of the room (the one chosen, in the New bug
+form), up to twenty, most recently changed first. From two characters on it searches every bug you can read: up to
+eight whose title or description holds every word, in any order, each with its status and room; a bug's number (`123`,
+`#123`) lists that bug. Open bugs come first; bugs linked already, and the bug itself, are left out. ↑, ↓ and Enter or a
+tap pick one, Escape closes the list. The New bug form has the same box, "Related bugs", under Description: each bug
+picked is listed under it with what it is to the new one, which can still be changed, and ×. Create files the bug,
+then makes the links; a link the Hub refuses leaves the bug filed, and its page says which one and why until something
+is changed there. A number left in the box counts as picked; words left in it stop Create. The next bug's form starts
+with none.
+
+**Create bug…** at the top of a bug's page, open or closed, files a bug linked with it (Can #38531, Ümit #38516). Its
+menu says what the new bug is: **Similar to this** (another version of it: related), **Child of this**, **Parent of
+this** (replacing the parent this one has, if any), **Blocks this** or **Blocked by this**. Each opens the New bug form in
+that bug's room, with its assignee, collaborators, verifier, sign-offs (those still members there) and priority instead
+of the room's last ones, that bug picked with its relation, and an empty description; Similar to this fills in its
+title too, selected on coming to it, so typing replaces it. The message's ⋯ has "New bug similar to #n". For members of
+the bug's room.
 
 ## Quiet bugs
 
@@ -194,7 +212,7 @@ on the left it lists the bugs there (a project's include those of the projects a
 them all); elsewhere, every bug you can read. Every message's ⋯ has it too (Can #32103, #32109), in a dialog over
 the conversation: **File a bug about this message** opens New bug with the description starting with the message's
 number and, when words in it were selected, those words quoted (`#31990`, a blank line, `> the words`); on a bug's
-own message it is **Open bug #n's page**. The dialog is the tab itself: ← Bugs leads to the list there. That list has
+own message it is **Open bug #n's page**, beside **New bug similar to #n** (below). The dialog is the tab itself: ← Bugs leads to the list there. That list has
 its own filters and search, as Bugs starts each time the dialog opens, and never changes the Workspace's Bugs (Codex
 #35528).
 
@@ -215,8 +233,8 @@ the Workspace is about keeps its page and a comment being written on it, also wh
 #36897, antigravity #36958), except the tab the closed one stood for: the Workspace hidden on a pinned tab that the
 following tab is under forgets that room's page (Codex #36938, #36939). 🐞 on a bug's message still opens its page.
 
-- **List**, as Threads… (Ümit #32254): one search box over the bugs' titles and descriptions that follows the typing,
-  "Open only" (ticked at first) and, with a project or room on the left, "Everywhere"; More filters holds status
+- **List**, as Threads… (Ümit #32254): one search box over the bugs' titles and descriptions that follows the typing
+  and finds every word typed, in any order (Can #38494), "Open only" (ticked at first) and, with a project or room on the left, "Everywhere"; More filters holds status
   (Open, Fixed, Won't fix, Closed, All), priority and who it is assigned to. Each row, in its project's colour, is the
   title over a grey line: number, priority with its meaning, status, assignee, where, when filed. Highest priority
   first, then most recently changed.
@@ -408,7 +426,7 @@ message-bus { op: "related", message_id: 31600, remove: 31598 }                 
 | Route | Use |
 |---|---|
 | `POST /api/messages {…, task: {type: "bug", assignees?, collaborators?, verifier?, signoffs?, reporter?, priority?, title?}}` | File a bug (a person or an agent); it is posted at once. `assignees`: at most one; `collaborators` and `signoffs`: lists of members, at most 10 each. `reporter`: a member it is filed for (default: the writer) |
-| `GET /api/bugs?conversation=&status=&priority=&assignee=&q=` | The bugs the caller can read, highest priority first, then most recently changed. `conversation` includes the projects and rooms under it; `status` is `open`, `fixed`, `verified`, `wontfix` or `closed` (all but open); `assignee` an id, `me` or `none`; `q` searches title and text. Agents add `for=<id>` |
+| `GET /api/bugs?conversation=&status=&priority=&assignee=&q=&limit=&sort=` | The bugs the caller can read, highest priority first, then most recently changed. `conversation` includes the projects and rooms under it; `status` is `open`, `fixed`, `verified`, `wontfix` or `closed` (all but open); `assignee` an id, `me` or `none`; `q`: every word of it, in any order, is in the title or text; `limit` (1 to 9999): at most that many, open ones first; `sort=recent`: most recently changed first, whatever the priority (Can #38494). Agents add `for=<id>` |
 | `POST /api/tasks/:seq/(fixed\|wontfix\|reopen\|assign\|priority\|verifier\|reporter\|verify\|signoff) {from, reason?, duplicate_of?, to?, priority?, fixed_at?}` | One change; `done` and `reject` are the same as `fixed` and `wontfix`; `verifier` sets (`to`) or clears it; `reporter` sets it (`to`, a member; people only, never cleared); `verify` is its verifier's alone, `signoff` that of those asked for one. Both take `fixed_at`, the bug's `fixedAt` as the caller saw it (0: none): 409 when it was fixed again since |
 | `POST /api/tasks/:seq/(collaborators\|signoffs) {from, add?, remove?}` | Members added to one of the bug's lists or taken off, as it is now (`add` and `remove`: lists of ids). 400: not a member, the assignee as collaborator, the verifier as sign-off, or more than 10; 409: nothing to change |
 | `POST /api/tasks/:seq/related {from, add?, remove?, kind?}` | Links bug `seq` with bug `add` or unlinks it from bug `remove` (one of them). `kind` `related` (default) links both ways; `part-of` makes `seq` a part of `add`, replacing the bug it was a part of; `has-part` makes `add` a part of `seq`, replacing the bug `add` was a part of; `blocks`: `seq` blocks `add`; `blocked-by`: `add` blocks `seq` (Can #35720). Two bugs have one link: another kind between them replaces theirs. With `remove`, `part-of` and `has-part` drop the part-of link between the two, whichever is the part; `blocks` and `blocked-by` the blocking link, whichever blocks. 400: no bug, itself, both or neither given, another kind; 403: may not change `seq`, or `add` is in a conversation you are not in; 404: no such bug; 409: a circle of parts or of blocking, or 20 related bugs / 50 parts / 50 blocked or blocking already, or the Tasks service has another message at `seq`, at `add` or at the bug either is a part of there (a store of another Hub; Codex #35488, #35507). Already so, or `remove` is not linked to `seq` (whatever it is): 200, nothing changes. Before deciding, the Hub catches up with every link change whose answer was lost, on any bug: its copies brought in line, each missed notice posted once (Codex #35452). 503: links kept changing meanwhile; try again. `GET` of a bug has `related`, `parts`, `blocks` and `blockedBy` (`[]` when none) and `partOf` |

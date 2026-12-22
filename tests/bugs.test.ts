@@ -204,6 +204,35 @@ test("the list filters by status, priority, assignee, project (with what is unde
   expect(await list(`conversation=${web}`)).not.toContain(mine.seq);
 });
 
+test("q finds bugs holding every word in any order, in title or description; limit gives that many, open ones first; only bugs the caller may read (Can #38494)", async () => {
+  const file = async (title: string, text: string, who = "carol", where = web, priority = "P2") =>
+    (await as<PostMessageResponse>(who, "/api/messages", { conversationId: where, text, task: { type: "bug", title, priority } })).body.message.seq;
+  // Urgent, so first in the list by itself.
+  const closed = await file("Walrus avatar cropped", "The left tusk is missing", "carol", web, "P0");
+  expect((await as("carol", `/api/tasks/${closed}/fixed`, {})).status).toBe(200);
+  const open: [number, number] = [await file("Walrus sound loops", "tusk"), await file("Tusk colour", "of the walrus")];
+  await file("Walrus only", "no teeth here");
+  // A private project carol is not in.
+  const den = (await as<PostMessageResponse>("uma", "/api/messages", { to: "@@den", text: "the den" })).body.conversation.id;
+  expect((await as("uma", `/api/conversations/${den}/project`, { visibility: "private" })).status).toBe(200);
+  const hidden = await file("Walrus tusk secret", "x", "uma", den);
+  const list = async (query: string, who = "carol") => (await as<BugsResponse>(who, `/api/bugs?${query}`)).body.messages.map((message) => message.seq);
+
+  const all = await list("q=tusk%20%20WALRUS");
+  expect([all[0], all.slice(1).sort((a, b) => a - b)]).toEqual([closed, open]);
+  expect(await list("q=walrus tusk", "uma")).toContain(hidden);
+  const three = await list("q=walrus tusk&limit=3");
+  expect([three.slice(0, 2).sort((a, b) => a - b), three[2]]).toEqual([open, closed]);
+  expect((await list("q=walrus tusk&limit=2")).sort((a, b) => a - b)).toEqual(open);
+  expect((await list("q=walrus tusk&limit=1")).length).toBe(1);
+  // Changed last, whatever its priority; still open ones first with a limit.
+  await as("carol", `/api/tasks/${open[0]}/priority`, { priority: "P3" });
+  expect(await list("q=walrus tusk&limit=3")).toEqual([open[1], open[0], closed]);
+  expect(await list("q=walrus tusk&limit=3&sort=recent")).toEqual([open[0], open[1], closed]);
+  expect((await as("carol", "/api/bugs?sort=name")).status).toBe(400);
+  for (const wrong of ["0", "-1", "x"]) expect((await as("carol", `/api/bugs?limit=${wrong}`)).status).toBe(400);
+});
+
 test("bulk changes give each bug its own notice and wake nobody but a newly assigned agent; refused bugs are reported", async () => {
   const one = await fileBug(beta, "@@web", "Bulk one", { assignees: [alpha.id] });
   const two = await fileBug(beta, "@@web", "Bulk two");

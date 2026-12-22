@@ -1,5 +1,5 @@
 // Related bugs on a bug's page (Ümit #35344): under its fields, each related bug as "#M title · status" opening it, a ×
-// that unlinks it from both, and "Add a related bug: number" with Add (Enter too); one the viewer cannot read shows only
+// that unlinks it from both, and "Add a related bug: number or words" with Add (Enter too); one the viewer cannot read shows only
 // its number. A bug may be a part of a bigger bug instead (Ümit #35348), or block another (Can #35720): the Add box's
 // "That bug is" says what the other bug is to this one (Related, Parent, Child, Blocker, Blocked), and both pages show it.
 import { afterAll, beforeAll, expect } from "bun:test";
@@ -55,8 +55,8 @@ browserTest("a related bug added with Enter shows on both bug pages as a link to
   try {
     await openBug(page, "Cart total wrong");
     const related = page.getByRole("list", { name: "Related bugs" });
-    await page.getByLabel("Add a related bug: number").fill(String(receipt));
-    await page.getByLabel("Add a related bug: number").press("Enter");
+    await page.getByLabel("Add a related bug: number or words").fill(String(receipt));
+    await page.getByLabel("Add a related bug: number or words").press("Enter");
     await related.getByRole("button", { name: `#${receipt} Receipt total wrong · Open` }).waitFor({ timeout: 10_000 });
     expect((await fields(receipt)).related).toEqual([cart]);
 
@@ -97,7 +97,7 @@ browserTest("Add with Parent makes the bug a part of a bigger bug: the part show
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${shop}`, width: 1400 });
   try {
     await openBug(page, "Dark mode buttons");
-    await page.getByLabel("Add a related bug: number").fill(`#${whole}`);
+    await page.getByLabel("Add a related bug: number or words").fill(`#${whole}`);
     await page.getByLabel("That bug is").selectOption({ label: "Parent" });
     await page.getByRole("button", { name: "Add", exact: true }).click();
     const partOf = page.getByRole("list", { name: "Parent" });
@@ -197,7 +197,7 @@ browserTest("That bug is offers Related, Parent, Child, Blocker and Blocked: eac
       [blocked, "Search analytics", "Blocked", "Blocks", "Blocked by"],
     ] as const;
     for (const [other, title, kind, here] of picked) {
-      await page.getByLabel("Add a related bug: number").fill(String(other));
+      await page.getByLabel("Add a related bug: number or words").fill(String(other));
       await page.getByLabel("That bug is").selectOption({ label: kind });
       await page.getByRole("button", { name: "Add", exact: true }).click();
       await page.getByRole("list", { name: here }).getByRole("button", { name: `#${other} ${title} · Open` }).waitFor({ timeout: 10_000 });
@@ -213,13 +213,460 @@ browserTest("That bug is offers Related, Parent, Child, Blocker and Blocked: eac
     }
 
     // Two bugs have one link: the blocker added as Related is no longer a blocker.
-    await page.getByLabel("Add a related bug: number").fill(String(blocker));
+    await page.getByLabel("Add a related bug: number or words").fill(String(blocker));
     await page.getByLabel("That bug is").selectOption({ label: "Related" });
     await page.getByRole("button", { name: "Add", exact: true }).click();
     await page.getByRole("list", { name: "Related bugs" }).getByRole("button", { name: `#${blocker} Search index down · Open` }).waitFor({ timeout: 10_000 });
     await page.getByRole("list", { name: "Blocked by" }).waitFor({ state: "detached", timeout: 10_000 });
     expect(await fields(revamp)).toMatchObject({ related: [blocker], blockedBy: [] });
     expect(await fields(blocker)).toMatchObject({ related: [revamp], blocks: [] });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+/** The New bug form, its Related bugs box, and the list open under it. */
+async function newBugForm(page: Page) {
+  await page.getByRole("button", { name: "Bugs", exact: true }).locator("visible=true").first().click({ timeout: 10_000 });
+  await page.getByRole("button", { name: "+ New bug" }).locator("visible=true").first().click({ timeout: 10_000 });
+  await page.getByRole("heading", { name: "New bug" }).waitFor({ timeout: 10_000 });
+  const form = page.locator(".bug-form");
+  await form.getByLabel("Room", { exact: true }).selectOption(shop);
+  return {
+    form,
+    box: form.getByLabel("Related bugs", { exact: true }),
+    rows: form.locator("[role=listbox]:visible [role=option]"),
+    list: form.locator("[role=listbox]:visible"),
+    /** The lit row: there once the list shows what the typed words find. */
+    lit: form.locator("[role=listbox]:visible [aria-selected=true]"),
+    picked: form.getByRole("list", { name: "Bugs it will be linked with" }).getByRole("listitem"),
+    create: form.getByRole("button", { name: "Create", exact: true }),
+  };
+}
+
+const bugsTitled = async (title: string, where = shop): Promise<Message[]> =>
+  ((await (await fetch(`${hub.url}/api/bugs?conversation=${where}&q=${encodeURIComponent(title)}`, { headers: hub.as("carol") })).json()) as { messages: Message[] }).messages.filter((m) => m.threadTitle === title);
+
+browserTest("the New bug form finds related bugs by words, picked with the keyboard and kept with what each is to the new bug; Create links them, and the next form starts with none (Can #38494)", async () => {
+  const kettle = await fileBug("Kettle whistles twice");
+  const closed = await fileBug("Kettle lid rattles");
+  await post(hub, `/api/tasks/${closed}/fixed`, "carol", { from: "carol" });
+  const toaster = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: shop, text: "Crumbs collect under the grill", task: { type: "bug", title: "Toaster smells" } })).message.seq;
+  const [oldParent, parent] = [await fileBug("Kitchen epic one"), await fileBug("Kitchen epic two")];
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${shop}`, width: 1280 });
+  try {
+    const { form, box, rows, list, lit, picked, create } = await newBugForm(page);
+    await form.getByLabel("Title", { exact: true }).fill("Breakfast is late");
+    // Closed bugs too, after the open ones; status and room on each.
+    await box.pressSequentially("kettle");
+    await lit.waitFor({ timeout: 10_000 });
+    expect(await rows.locator(".forward-label").allTextContents()).toEqual([`#${kettle} Kettle whistles twice`, `#${closed} Kettle lid rattles`]);
+    expect(await rows.locator(".forward-hint").allTextContents()).toEqual(["Open · @@shop", "Fixed · @@shop"]);
+    await box.press("ArrowDown");
+    expect(await lit.locator(".forward-label").textContent()).toBe(`#${closed} Kettle lid rattles`);
+    await box.fill("");
+    await box.pressSequentially("whistles");
+    await lit.waitFor({ timeout: 10_000 });
+    await box.press("Enter");
+    await picked.getByText(`#${kettle} Kettle whistles twice · Open`).waitFor({ timeout: 10_000 });
+    expect(await box.inputValue()).toBe("");
+    // An Enter too many files nothing.
+    await box.press("Enter");
+    // Two words out of order from the description, as a Blocker.
+    await form.getByLabel("That bug is", { exact: true }).selectOption({ label: "Blocker" });
+    await box.pressSequentially("grill crumbs");
+    await lit.waitFor({ timeout: 10_000 });
+    expect(await rows.locator(".forward-label").allTextContents()).toEqual([`#${toaster} Toaster smells`]);
+    await box.press("Enter");
+    await picked.nth(1).waitFor({ timeout: 10_000 });
+    // One picked already is not offered again; Escape closes the list and not the form; nothing found says so.
+    await box.pressSequentially("kettle");
+    await lit.waitFor({ timeout: 10_000 });
+    expect(await rows.locator(".forward-label").allTextContents()).toEqual([`#${closed} Kettle lid rattles`]);
+    await box.press("Escape");
+    expect([await list.count(), await box.inputValue(), await form.count()]).toEqual([0, "kettle", 1]);
+    await box.fill("zeppelin");
+    await list.getByText("No bug matches.", { exact: true }).waitFor({ timeout: 10_000 });
+    // Words left unpicked stop Create.
+    await create.click();
+    await form.getByText("Pick a bug from the list, or clear the box.").waitFor({ timeout: 10_000 });
+    expect(await bugsTitled("Breakfast is late")).toEqual([]);
+    // A number lists that bug, and Enter takes it; one parent, the last one.
+    for (const seq of [oldParent, parent]) {
+      await form.getByLabel("That bug is", { exact: true }).selectOption({ label: "Parent" });
+      await box.fill(`#${seq}`);
+      await rows.getByText(`#${seq} Kitchen epic`).waitFor({ timeout: 10_000 });
+      await box.press("Enter");
+      await picked.getByText(`#${seq} Kitchen epic`).waitFor({ timeout: 10_000 });
+    }
+    expect(await picked.getByText("Kitchen epic one").count()).toBe(0);
+    // One removed, one changed to a Child, and a number left in the box.
+    await form.getByRole("button", { name: `Do not link bug #${parent}` }).click();
+    await form.getByLabel(`What #${kettle} is to this bug`).selectOption({ label: "Child" });
+    await box.fill(String(closed));
+    await create.click();
+    await page.getByRole("heading", { name: "Breakfast is late" }).waitFor({ timeout: 10_000 });
+    const [filed] = await bugsTitled("Breakfast is late");
+    expect(await fields(filed!.seq)).toMatchObject({ related: [closed], parts: [kettle], blockedBy: [toaster], blocks: [] });
+    expect((await fields(filed!.seq)).partOf).toBeUndefined();
+    await page.getByRole("list", { name: "Blocked by" }).getByRole("button", { name: `#${toaster} Toaster smells · Open` }).click({ timeout: 10_000 });
+    await page.getByRole("heading", { name: "Toaster smells" }).waitFor({ timeout: 10_000 });
+    await page.getByRole("list", { name: "Blocks" }).getByRole("button", { name: `#${filed!.seq} Breakfast is late · Open` }).waitFor({ timeout: 10_000 });
+    // Not remembered for the next bug.
+    await page.getByRole("dialog", { name: "Bugs" }).getByRole("button", { name: "+ New bug" }).click();
+    await page.getByRole("heading", { name: "New bug" }).waitFor({ timeout: 10_000 });
+    expect([await picked.count(), await box.inputValue()]).toEqual([0, ""]);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("on a 390 px phone a tap picks a related bug in the New bug form, a bug the filer cannot read is never offered, and a redraw keeps the picks (Can #38494)", async () => {
+  const lamp = await fileBug("Porch lamp buzzes");
+  const hidden = await fileBug("Secret porch lamp", "uma", vault);
+  const { page, context, errors } = await openSite(hub, { phone: true });
+  try {
+    const { form, box, rows, list, lit, picked } = await newBugForm(page);
+    await box.tap();
+    await box.pressSequentially("porch");
+    await lit.waitFor({ timeout: 10_000 });
+    expect(await rows.locator(".forward-label").allTextContents()).toEqual([`#${lamp} Porch lamp buzzes`]);
+    const edges = (await list.boundingBox())!;
+    expect(edges.x >= 0 && edges.x + edges.width <= 390).toBe(true);
+    await rows.first().tap();
+    await picked.getByText(`#${lamp} Porch lamp buzzes · Open`).waitFor({ timeout: 10_000 });
+    expect([await list.count(), await box.inputValue()]).toEqual([0, ""]);
+    await box.fill(String(hidden));
+    await list.getByText("No bug matches.", { exact: true }).waitFor({ timeout: 10_000 });
+    // The pane drawn again as that bug changes: its line follows, and nothing in the form is lost.
+    await form.getByLabel("Title", { exact: true }).fill("Doorbell too");
+    await post(hub, `/api/tasks/${lamp}/fixed`, "uma", { from: "uma" });
+    await picked.getByText(`#${lamp} Porch lamp buzzes · Fixed`).waitFor({ timeout: 10_000 });
+    expect([await form.getByLabel("Title", { exact: true }).inputValue(), await box.inputValue()]).toEqual(["Doorbell too", String(hidden)]);
+    expect(await page.getByText("Secret porch lamp").count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("a link refused when the new bug is created leaves it filed once, its other links made, and its page says which failed and why, also with the connection gone for the rest (Can #38494)", async () => {
+  const good = await fileBug("Gutter leaks");
+  const lost = await fileBug("Gutter blocked by leaves");
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${shop}`, width: 1280 });
+  try {
+    const { form, box, picked, create } = await newBugForm(page);
+    await form.getByLabel("Title", { exact: true }).fill("Roof drips");
+    await box.fill(String(lost));
+    await box.press("Enter");
+    await picked.getByText("Gutter blocked by leaves").waitFor({ timeout: 10_000 });
+    await box.fill(String(good));
+    await box.press("Enter");
+    await picked.getByText("Gutter leaks").waitFor({ timeout: 10_000 });
+    // Deleted after it was picked; the settings cannot be kept either.
+    await post(hub, `/api/messages/${lost}/delete`, "carol", { from: "carol" });
+    await page.route("**/api/settings", (route) => route.abort());
+    await create.click();
+    await page.getByRole("heading", { name: "Roof drips" }).waitFor({ timeout: 10_000 });
+    await page.getByText(`Not linked with #${lost} (Related): There is no bug #${lost}`).waitFor({ timeout: 10_000 });
+    const filed = await bugsTitled("Roof drips");
+    expect(filed.length).toBe(1);
+    expect((await fields(filed[0]!.seq)).related).toEqual([good]);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("Create freezes the New bug form until the bug is filed and linked: one bug, in the room and with the links it had (Codex #38603)", async () => {
+  const other = await fileBug("Ledger rounds down");
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${shop}`, width: 1400 });
+  let release = (): void => {};
+  try {
+    const { form, box: find, picked, create } = await newBugForm(page);
+    await form.getByLabel("Title", { exact: true }).fill("Ledger rounds twice");
+    await find.fill(String(other));
+    await find.press("Enter");
+    await picked.filter({ hasText: "Ledger rounds down" }).waitFor({ timeout: 10_000 });
+    const held = new Promise<void>((done) => (release = done));
+    let linking = (): void => {};
+    const asked = new Promise<void>((done) => (linking = done));
+    await page.route("**/api/tasks/*/related", async (route) => {
+      linking();
+      await held;
+      await route.continue();
+    });
+    await create.click();
+    await asked;
+    // As a click or a key would, had the form taken any.
+    const state = await page.evaluate(() => {
+      const form = document.querySelector<HTMLFormElement>(".bug-form:has(.bug-picked)")!;
+      const at = (el: Element): boolean => {
+        const r = el.getBoundingClientRect();
+        return form.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      };
+      const room = form.querySelector("select")!;
+      room.focus();
+      return [form.inert, at(room), at(form.querySelector(".bug-picked select")!), document.activeElement === room];
+    });
+    expect(state).toEqual([true, false, false, false]);
+    release();
+    await page.getByRole("heading", { name: "Ledger rounds twice" }).waitFor({ timeout: 10_000 });
+    const filed = await bugsTitled("Ledger rounds twice");
+    expect(filed.map((message) => message.task!.bug!.related)).toEqual([[other]]);
+    expect(errors).toEqual([]);
+  } finally {
+    release();
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("typing in the bug box takes the rows of the last search away at once, so no old bug is picked; a press lost after the box was left closes the list (Codex #38603)", async () => {
+  await fileBug("Quince label torn");
+  const plum = await fileBug("Plum label torn");
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${shop}`, width: 1400 });
+  let release = (): void => {};
+  try {
+    const { box: find, picked } = await newBugForm(page);
+    const rows = page.locator(".bug-link-choices .forward-choice");
+    await find.fill("quince label");
+    await rows.filter({ hasText: "Quince label torn" }).waitFor({ timeout: 10_000 });
+    const held = new Promise<void>((done) => (release = done));
+    await page.route(/\/api\/bugs\?.*plum/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await find.fill("plum label");
+    expect(await rows.count()).toBe(0);
+    await find.press("ArrowDown");
+    await find.press("Enter");
+    expect(await picked.count()).toBe(0);
+    release();
+    await rows.filter({ hasText: "Plum label torn" }).waitFor({ timeout: 10_000 });
+    // The box left while a row is pressed, then the press lost to a scroll.
+    await rows.first().dispatchEvent("pointerdown", { isPrimary: true, button: 0, pointerType: "touch" });
+    await find.blur();
+    expect(await rows.count()).toBe(1);
+    await rows.first().dispatchEvent("pointercancel", { isPrimary: true, pointerType: "touch" });
+    expect(await rows.count()).toBe(0);
+    expect(await picked.count()).toBe(0);
+    await find.fill("plum label");
+    await rows.filter({ hasText: `#${plum}` }).click();
+    await picked.filter({ hasText: "Plum label torn" }).waitFor({ timeout: 10_000 });
+    expect(errors).toEqual([]);
+  } finally {
+    release();
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("on a bug's page the box finds by words too: a pick waits in the box for That bug is and Add, leaving out the bug itself and those linked; an older search's late answer is not shown (Can #38494)", async () => {
+  const fence = await fileBug("Fence paint peels");
+  const gate = await fileBug("Fence gate sticks");
+  const post1 = await fileBug("Fence post leans");
+  await post(hub, `/api/tasks/${fence}/related`, "carol", { from: "carol", add: gate });
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${shop}`, width: 1400 });
+  try {
+    await page.getByRole("button", { name: "Bugs", exact: true }).locator("visible=true").first().click({ timeout: 10_000 });
+    await page.locator(".bug-title", { hasText: "Fence paint peels" }).click({ timeout: 10_000 });
+    await page.getByRole("heading", { name: "Fence paint peels" }).waitFor({ timeout: 10_000 });
+    const box = page.getByLabel("Add a related bug: number or words");
+    const rows = page.locator("[role=listbox]:visible [role=option]");
+    const lit = page.locator("[role=listbox]:visible [aria-selected=true]");
+    const late = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<void>();
+    const answered = Promise.withResolvers<void>();
+    await page.route((url) => url.pathname === "/api/bugs" && url.searchParams.get("q") === "gutter", async (route) => {
+      const response = await route.fetch();
+      asked.resolve();
+      await late.promise;
+      await route.fulfill({ response });
+      answered.resolve();
+    });
+    await box.fill("gutter");
+    await asked.promise;
+    await box.fill("leans fence");
+    await lit.waitFor({ timeout: 10_000 });
+    late.resolve();
+    await answered.promise;
+    await page.waitForTimeout(200);
+    expect(await rows.locator(".forward-label").allTextContents()).toEqual([`#${post1} Fence post leans`]);
+    await box.fill("fence");
+    await lit.waitFor({ timeout: 10_000 });
+    expect(await rows.locator(".forward-label").allTextContents()).toEqual([`#${post1} Fence post leans`]);
+    await rows.first().click();
+    expect(await box.inputValue()).toBe(`#${post1} Fence post leans`);
+    expect((await fields(fence)).related).toEqual([gate]);
+    await page.getByLabel("That bug is").selectOption({ label: "Blocker" });
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("list", { name: "Blocked by" }).getByRole("button", { name: `#${post1} Fence post leans · Open` }).waitFor({ timeout: 10_000 });
+    // Words left unpicked add nothing.
+    await box.fill("fence");
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByText("Pick a bug from the list, or clear the box.").waitFor({ timeout: 10_000 });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+for (const phone of [false, true]) {
+  browserTest(`on a ${phone ? "390 px phone" : "computer"}, Create bug… → Similar to this on a fixed bug's page files another version of it: same room, its title and setup instead of the room's last ones, linked both ways (Ümit #38516, Can #38531)`, async () => {
+    // A room of its own: what a room's last bug was set up with is remembered.
+    const cafe = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to: `@@cafe-${phone ? "phone" : "desk"}`, text: "the cafe" })).conversation.id;
+    await post(hub, `/api/conversations/${cafe}/members`, "carol", { from: "carol", ids: ["uma"] });
+    const title = `Mixer jams ${phone ? "again" : "first"}`;
+    const setup = { assignees: ["uma"], collaborators: ["carol"], verifier: "carol", signoffs: ["uma"], priority: "P1" };
+    const first = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: cafe, text: "It stops", task: { type: "bug", title, ...setup } })).message.seq;
+    await post(hub, `/api/tasks/${first}/fixed`, "carol", { from: "carol" });
+    // The room's last bug was set up otherwise.
+    await post(hub, "/api/settings", "carol", { from: "carol", key: "bugForm", value: { conversationId: cafe, assignee: "carol", rooms: { [cafe]: { assignee: "carol", priority: "P3" } } } });
+    const { page, context, errors } = await openSite(hub, phone ? { phone: true } : { hash: `#/c/${cafe}`, width: 1280 });
+    try {
+      await page.getByRole("button", { name: "Bugs", exact: true }).locator("visible=true").first().click({ timeout: 10_000 });
+      await page.getByLabel("Open only").uncheck({ timeout: 10_000 });
+      await page.locator(".bug-title", { hasText: title }).click({ timeout: 10_000 });
+      const open = page.getByRole("button", { name: "Create bug…", exact: true });
+      await open.click({ timeout: 10_000 });
+      const items = page.getByRole("menu", { name: "The new bug is" }).getByRole("menuitem");
+      expect(await items.allTextContents()).toEqual(["Similar to this", "Child of this", "Parent of this", "Blocks this", "Blocked by this"]);
+      for (const item of await items.all()) {
+        const box = (await item.boundingBox())!;
+        expect([box.x >= 0, box.x + box.width <= (phone ? 390 : 1280), box.height >= (phone ? 44 : 20)]).toEqual([true, true, true]);
+      }
+      await items.first().click();
+      const form = page.locator(".bug-form");
+      const picked = form.getByRole("list", { name: "Bugs it will be linked with" }).getByRole("listitem");
+      await picked.getByText(`#${first} ${title} · Fixed`).waitFor({ timeout: 10_000 });
+      const relation = form.getByLabel(`What #${first} is to this bug`);
+      expect(await relation.locator("option").allTextContents()).toEqual(["Related", "Parent", "Child", "Blocker", "Blocked"]);
+      const [titleBox, description] = [form.getByLabel("Title", { exact: true }), form.getByLabel("Description", { exact: true })];
+      expect([await form.getByLabel("Room", { exact: true }).inputValue(), await titleBox.inputValue(), await description.inputValue(), await relation.inputValue()]).toEqual([cafe, title, "", "related"]);
+      expect(await description.evaluate((box) => box === document.activeElement)).toBe(!phone);
+      await description.fill("Now with dough");
+      await titleBox.click();
+      await page.waitForFunction((length) => (document.activeElement as HTMLTextAreaElement).selectionEnd === length && (document.activeElement as HTMLTextAreaElement).selectionStart === 0, title.length, { timeout: 5_000 });
+      await page.keyboard.type(`${title}: dough`);
+      await form.getByRole("button", { name: "Create", exact: true }).click();
+      await page.getByRole("heading", { name: `${title}: dough` }).waitFor({ timeout: 10_000 });
+      const filed = (await bugsTitled(`${title}: dough`, cafe))[0]!;
+      expect([filed.text, filed.task!.assignees.map(({ id }) => id)]).toEqual(["Now with dough", ["uma"]]);
+      const made = await fields(filed.seq);
+      expect(made).toMatchObject({ status: "open", related: [first], collaborators: ["carol"], verifier: "carol", priority: "P1" });
+      expect(made.signoffs.map(({ id }) => id)).toEqual(["uma"]);
+      expect((await fields(first)).related).toEqual([filed.seq]);
+      await page.getByRole("list", { name: "Related bugs" }).getByRole("button", { name: `#${first} ${title} · Fixed` }).waitFor({ timeout: 10_000 });
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
+}
+
+browserTest("Create bug…'s other entries say what the new bug is to this one, on both pages, with an empty title; the menu takes the keyboard, and Escape closes only it (Can #38531)", async () => {
+  const old = await fileBug("Old stove epic");
+  const stove = await fileBug("Stove will not light");
+  await post(hub, `/api/tasks/${stove}/related`, "carol", { from: "carol", add: old, kind: "part-of" });
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${shop}`, width: 1280 });
+  try {
+    await page.getByRole("button", { name: "Bugs", exact: true }).locator("visible=true").first().click({ timeout: 10_000 });
+    await page.locator(".bug-title", { hasText: "Stove will not light" }).click({ timeout: 10_000 });
+    const menu = page.getByRole("menu", { name: "The new bug is" });
+    // How many ↓ to it; the heading it is under on the old bug's page, and the old bug's on its own.
+    const entries = [
+      [1, "Child of this", "Children", "Parent"],
+      [2, `Parent of this · replaces #${old} as its parent`, "Parent", "Children"],
+      [3, "Blocks this", "Blocked by", "Blocks"],
+      [4, "Blocked by this", "Blocks", "Blocked by"],
+    ] as const;
+    for (const [down, label, onOld, onNew] of entries) {
+      const opened = page.getByRole("button", { name: "Create bug…", exact: true }).locator("visible=true").last();
+      await opened.click({ timeout: 10_000 });
+      await page.keyboard.press("Escape");
+      expect(await menu.count()).toBe(0);
+      expect(await opened.evaluate((b) => b === document.activeElement)).toBe(true);
+      await page.keyboard.press("Enter");
+      for (let i = 0; i < down; i++) await page.keyboard.press("ArrowDown");
+      expect(await page.evaluate(() => document.activeElement?.textContent)).toBe(label);
+      await page.keyboard.press("Enter");
+      const form = page.locator(".bug-form");
+      await form.getByRole("list", { name: "Bugs it will be linked with" }).getByText(`#${stove} Stove will not light`).waitFor({ timeout: 10_000 });
+      const title = form.getByLabel("Title", { exact: true });
+      expect(await title.inputValue()).toBe("");
+      await title.fill(`Stove made by entry ${down}`);
+      await form.getByRole("button", { name: "Create", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Bugs" });
+      await dialog.getByRole("heading", { name: `Stove made by entry ${down}` }).waitFor({ timeout: 10_000 });
+      await dialog.getByRole("list", { name: onNew, exact: true }).getByRole("button", { name: `#${stove} Stove will not light · Open` }).click({ timeout: 10_000 });
+      // The old bug's page, in the window now: the next entry starts here.
+      await dialog.getByRole("heading", { name: "Stove will not light" }).waitFor({ timeout: 10_000 });
+      await dialog.getByRole("list", { name: onOld, exact: true }).getByRole("button", { name: new RegExp(`Stove made by entry ${down} · Open`) }).waitFor({ timeout: 10_000 });
+    }
+    const made = await Promise.all(entries.map(async ([down]) => (await bugsTitled(`Stove made by entry ${down}`))[0]!.seq));
+    expect(await fields(stove)).toMatchObject({ parts: [made[0]], partOf: made[1], blockedBy: [made[2]], blocks: [made[3]], related: [] });
+    expect((await fields(old)).parts).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+for (const phone of [false, true]) {
+  browserTest(`on a ${phone ? "390 px phone" : "computer"} the empty Related bugs box is a drop-down of the chosen room's bugs, open ones first and the last changed at the top; another room gives its own (Ümit #38525)`, async () => {
+    const room = async (name: string) => (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to: `@@${name}-${phone ? "phone" : "desk"}`, text: name })).conversation.id;
+    const [attic, cellar] = [await room("attic"), await room("cellar")];
+    const [beam, dust, roof] = [await fileBug("Attic beam", "carol", attic), await fileBug("Attic dust", "carol", attic), await fileBug("Attic roof", "carol", attic)];
+    await fileBug("Cellar damp", "carol", cellar);
+    await post(hub, `/api/tasks/${dust}/fixed`, "carol", { from: "carol" });
+    // The first filed, changed last.
+    await post(hub, `/api/tasks/${beam}/priority`, "carol", { from: "carol", priority: "P3" });
+    const { page, context, errors } = await openSite(hub, phone ? { phone: true } : { width: 1280 });
+    try {
+      const { form, box, rows, list, picked } = await newBugForm(page);
+      const labels = () => rows.locator(".forward-label").allTextContents();
+      await form.getByLabel("Room", { exact: true }).selectOption(attic);
+      await (phone ? box.tap() : box.click());
+      await rows.first().waitFor({ timeout: 10_000 });
+      expect(await labels()).toEqual([`#${beam} Attic beam`, `#${roof} Attic roof`, `#${dust} Attic dust`]);
+      expect(await rows.locator(".forward-hint").allTextContents()).toEqual(["Open", "Open", "Fixed"]);
+      // No row lit yet: Enter picks nothing.
+      await box.press("Enter");
+      expect(await picked.count()).toBe(0);
+      // Nothing scrolls the window sideways.
+      expect(await form.evaluate((f) => { const d = f.closest("dialog")!; return d.scrollWidth - d.clientWidth; })).toBe(0);
+      if (phone) await rows.nth(1).tap();
+      else {
+        await box.press("ArrowDown");
+        await box.press("ArrowDown");
+        await box.press("Enter");
+      }
+      await picked.getByText(`#${roof} Attic roof · Open`).waitFor({ timeout: 10_000 });
+      expect(await list.count()).toBe(0);
+      await form.getByLabel("Room", { exact: true }).selectOption(cellar);
+      await (phone ? box.tap() : box.click());
+      await rows.first().waitFor({ timeout: 10_000 });
+      expect(await rows.locator(".forward-label").evaluateAll((all) => all.map((one) => one.textContent!.replace(/^#\d+ /, "")))).toEqual(["Cellar damp"]);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
+}
+
+browserTest("a bug message's ⋯ opens the New bug form for one similar to it; another message's ⋯ does not offer it (Ümit #38516)", async () => {
+  const oven = await fileBug("Oven door squeaks");
+  const plain = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: shop, text: "just talk", wake: [] })).message.seq;
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${shop}`, width: 1400 });
+  try {
+    const action = (seq: number) => page.locator(`.msg[data-seq="${seq}"]`).first().getByRole("button", { name: /^New bug similar to #/, includeHidden: true });
+    await page.locator(`.msg[data-seq="${plain}"]`).first().waitFor({ timeout: 10_000 });
+    expect(await action(plain).count()).toBe(0);
+    await action(oven).dispatchEvent("click");
+    const form = page.locator(".bug-form");
+    await form.getByRole("list", { name: "Bugs it will be linked with" }).getByText(`#${oven} Oven door squeaks · Open`).waitFor({ timeout: 10_000 });
+    expect(await form.getByLabel("Title", { exact: true }).inputValue()).toBe("Oven door squeaks");
     expect(errors).toEqual([]);
   } finally {
     await context.close();
@@ -268,17 +715,18 @@ for (const phone of [false, true]) {
       await page.getByRole("button", { name: "Close as won't fix" }).waitFor({ timeout: 10_000 });
       const bugPage = await lines(page, ".bug-controls, .bug-wontfix, .bug-link-add, .bug-reply .bug-form-row");
       expect(bugPage.misaligned).toEqual([]);
-      // The rows asked about (Can #35720): the number, "That bug is" and Add; Fixed beside Won't fix.
-      expect(bugPage.names).toContainEqual(phone ? ["Add a related bug: number", "That bug is"] : ["Add a related bug: number", "That bug is", "Add"]);
+      // The rows asked about (Can #35720): the other bug, "That bug is" and Add; Fixed beside Won't fix.
+      expect(bugPage.names).toContainEqual(["Add a related bug: number or words", "That bug is", "Add"]);
       expect(bugPage.names.some((line) => line.includes("Won't fix…") && line.includes("Fixed"))).toBe(true);
       expect(bugPage.names).toContainEqual(expect.arrayContaining(["Close as won't fix", "Cancel"]));
 
       await page.getByRole("button", { name: "+ New bug" }).locator("visible=true").first().click({ timeout: 10_000 });
       await page.getByRole("heading", { name: "New bug" }).waitFor({ timeout: 10_000 });
-      const form = await lines(page, ".bug-form .bug-pair, .bug-form .bug-form-row");
+      const form = await lines(page, ".bug-form .bug-pair, .bug-form .bug-form-links, .bug-form .bug-form-row");
       expect(form.misaligned).toEqual([]);
       // One under the other on a phone, where several members need the width (Can #38410).
       if (!phone) for (const line of [["Assignee", "Collaborators"], ["Verifier", "Sign-offs"]]) expect(form.names).toContainEqual(line);
+      expect(form.names).toContainEqual(["Related bugs", "That bug is"]);
       expect(form.names).toContainEqual(["Create", "Attach files"]);
       expect(errors).toEqual([]);
     } finally {

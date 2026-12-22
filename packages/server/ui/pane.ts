@@ -55,8 +55,8 @@ export interface PaneExtension {
   /** Its button in the Workspace's rail at the right edge, if it has one (Can #31868); shown while `applies` holds
    * for the view on the left, lit while its tab shows, and pressed again it gives back the tab shown before. */
   rail?: RailButton;
-  /** Its button in every message's ⋯ where it applies (Can #32103, #32109), e.g. Bugs' "File a bug about this message". */
-  messageAction?: MessageAction;
+  /** Its buttons in every message's ⋯ where they apply (Can #32103, #32109), e.g. Bugs' "File a bug about this message". */
+  messageActions?: MessageAction[];
 }
 
 /**
@@ -564,9 +564,9 @@ export function paneDialogShows(id: string): boolean {
   return paneDialog?.id === id;
 }
 
-/** The extensions whose button belongs in `message`'s ⋯, in their order (Can #32109). */
+/** The extensions' buttons that belong in `message`'s ⋯, in their order (Can #32109). */
 export function messageActionsFor(message: Message): Array<{ id: string; action: MessageAction }> {
-  return extensions.filter((e) => e.messageAction?.applies(message)).map((e) => ({ id: e.id, action: e.messageAction! }));
+  return extensions.flatMap((e) => (e.messageActions ?? []).filter((action) => action.applies(message)).map((action) => ({ id: e.id, action })));
 }
 
 /**

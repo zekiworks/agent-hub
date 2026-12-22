@@ -135,7 +135,9 @@ const REASONS: Array<[string, string, string]> = [
   ["duplicate", "Same as another bug…", "duplicate"],
 ];
 
-type Screen = { kind: "list" } | { kind: "bug"; seq: number } | { kind: "new"; draft?: string };
+type Screen = { kind: "list" } | { kind: "bug"; seq: number } | { kind: "new"; draft?: string; from?: From };
+/** The bug whose "Create bug…" opened the New bug form, and what that bug is to the new one (Can #38531). */
+type From = { bug: Message; kind: BugLinkKind };
 
 /** What each place shows: the Workspace's tab, and the dialog a message's ⋯ opens (Can #32103). */
 const screens: Record<PanePlace, Screen> = { pane: { kind: "list" }, dialog: { kind: "list" } };
@@ -183,6 +185,8 @@ const savedNotes = new Map<number, string>();
  */
 const created = new Map<number, number>();
 const CREATED_MS = 6000;
+/** Links picked in the New bug form that were not made, each with why, on the new bug's page until a change there (Can #38494). */
+const unlinked = new Map<number, string[]>();
 
 /**
  * What the Workspace's Bugs shows is kept over a refresh (Can #34667): its list or a bug's page, and the list's
@@ -463,11 +467,12 @@ function show(next: Screen, place: PanePlace): void {
 
 /**
  * The form for a new bug in a window over the room, as the room's settings open (Ümit #32186: "like our other
- * windows"); in that window already, it turns to the form.
+ * windows"); in that window already, it turns to the form. `from`: another bug's Create bug….
  */
-function newBug(place: PanePlace, view: View): void {
-  if (place === "dialog") return show({ kind: "new" }, "dialog");
-  screens.dialog = { kind: "new" };
+function newBug(place: PanePlace, view: View, from?: From): void {
+  const screen: Screen = { kind: "new", ...(from ? { from } : {}) };
+  if (place === "dialog") return show(screen, "dialog");
+  screens.dialog = screen;
   openDialog(view);
 }
 
@@ -539,6 +544,54 @@ function select(label: string, options: Array<[string, string]>, value: string, 
   return s;
 }
 
+/** A list under a box: the row (`down`) being pressed, and whether the last one was taken as the finger lifted. */
+interface RowPress {
+  down?: string | number;
+  took: boolean;
+}
+
+/**
+ * `li`, the row for `id` of the list under `box` (memberBox, bugBox), calls `take` when it is pressed, by a mouse or not.
+ * A press that ends otherwise calls `left` when the box has lost the focus meanwhile: its blur left that to the press.
+ */
+function pressRow(li: HTMLElement, id: string | number, press: RowPress, box: HTMLElement, take: (mouse: boolean) => void, left: () => void): void {
+  const lost = (): void => {
+    if (press.down === undefined) return;
+    press.down = undefined;
+    if (document.activeElement !== box) left();
+  };
+  // A press must not take the focus from the box (the list would close under the finger, and the keyboard
+  // drop). Safari then sends no click, so the row is taken when the finger lifts; a finger that scrolls the
+  // list instead gets pointercancel and takes nothing (Ümit #35332, as suggest.ts's chip).
+  // Only the main button of the first finger or mouse picks: a right or middle click does not (Codex #35383).
+  li.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    if (!event.isPrimary || event.button !== 0) return;
+    press.down = id;
+    press.took = false;
+  });
+  li.addEventListener("mousedown", (event) => event.preventDefault());
+  li.addEventListener("pointercancel", lost);
+  li.addEventListener("pointerup", (event) => {
+    if (press.down !== id || !event.isPrimary || event.button !== 0) return;
+    press.down = undefined;
+    press.took = true;
+    take(event.pointerType === "mouse");
+  });
+  // The list is closed by then: Android's Chrome would click what lay under it, the box (open again) or a button.
+  li.addEventListener("touchend", (event) => {
+    if (press.took && event.cancelable) event.preventDefault();
+  });
+  // Dragged off the row, the press takes nothing, and leaving the box closes the list again.
+  li.addEventListener("pointerleave", lost);
+  // Not passed on to the label around the field, which would focus the box again and reopen the list.
+  li.addEventListener("click", (event) => {
+    event.preventDefault();
+    if (press.took) press.took = false;
+    else take(false);
+  });
+}
+
 /**
  * A member chosen by typing (completed from the members) or from the drop-down under the box (Can #34365: an
  * auto-complete box with a drop-down for Assignee and for Verifier). Its value is always a member's id, or "" for
@@ -584,8 +637,7 @@ function memberBox(members: readonly string[], value: string, onPick: (id: strin
   let shown: string[] = [];
   let active = 0;
   /** The row a finger or the mouse is pressing: the box keeps its focus, and the list stays, until it is let go. */
-  let pressed: string | undefined;
-  let tookOnPointerUp = false;
+  const press: RowPress = { took: false };
   /**
    * Text was typed (an @, a filter) since the box showed its value: left empty then, the box was browsing the list,
    * and keeps its value; only a name deleted without typing empties it to nobody (Codex #35383).
@@ -610,33 +662,8 @@ function memberBox(members: readonly string[], value: string, onPick: (id: strin
             li.setAttribute("aria-selected", String(i === active));
             // Each member once, as a name without @ (Can #34623: a label beside the value listed both "uma" and "@uma").
             li.append(h("span", id ? "forward-label" : "forward-label bug-member-nobody", id || "nobody"));
-            // A press must not take the focus from the box (the list would close under the finger, and the keyboard
-            // drop). Safari then sends no click, so the row is taken when the finger lifts; a finger that scrolls the
-            // list instead gets pointercancel and takes nothing (Ümit #35332, as suggest.ts's chip).
-            // Only the main button of the first finger or mouse picks: a right or middle click does not (Codex #35383).
-            li.addEventListener("pointerdown", (event) => {
-              event.preventDefault();
-              if (!event.isPrimary || event.button !== 0) return;
-              pressed = id;
-              tookOnPointerUp = false;
-            });
-            li.addEventListener("mousedown", (event) => event.preventDefault());
-            li.addEventListener("pointercancel", () => (pressed = undefined));
-            li.addEventListener("pointerup", (event) => {
-              if (pressed !== id || !event.isPrimary || event.button !== 0) return;
-              pressed = undefined;
-              tookOnPointerUp = true;
-              // With a mouse a box that takes several keeps the focus, ready for the next one.
-              pick(id, !!taken && event.pointerType === "mouse");
-            });
-            // Dragged off the row, the press takes nothing, and leaving the box closes the list again.
-            li.addEventListener("pointerleave", () => (pressed = undefined));
-            // Not passed on to the label around the field, which would focus the box again and reopen the list.
-            li.addEventListener("click", (event) => {
-              event.preventDefault();
-              if (tookOnPointerUp) tookOnPointerUp = false;
-              else pick(id, false);
-            });
+            // With a mouse a box that takes several keeps the focus, ready for the next one.
+            pressRow(li, id, press, box, (mouse) => pick(id, !!taken && mouse), settle);
             return li;
           }))
     );
@@ -679,7 +706,7 @@ function memberBox(members: readonly string[], value: string, onPick: (id: strin
   const close = (): void => {
     if (!open) return;
     open = false;
-    pressed = undefined;
+    press.down = undefined;
     window.visualViewport?.removeEventListener("resize", reveal);
     draw();
   };
@@ -740,7 +767,7 @@ function memberBox(members: readonly string[], value: string, onPick: (id: strin
     if (!open) show("");
   });
   box.addEventListener("blur", () => {
-    if (pressed === undefined) settle();
+    if (press.down === undefined) settle();
   });
   // An @ typed first is dropped as it is typed, so the list goes on completing the name (Can #34623).
   box.addEventListener("input", (event) => {
@@ -1310,6 +1337,7 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
     const who = message.task.assignees[0]?.id;
     root.append(h("p", "bug-created", `✓ Created${who ? ` and assigned to @${who}` : ""}`));
   }
+  for (const said of unlinked.get(seq) ?? []) root.append(h("p", "bug-note bug-unlinked", said));
   const meta = h("p", "bug-meta");
   meta.append(
     `#${seq} in ${conversation ? conversationTitle(conversation) : message.conversationId} · filed by @${message.from} ${relativeTime(message.createdAt)} · `,
@@ -1319,6 +1347,7 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
     })
   );
   root.append(title, meta);
+  if (mayFileIn(message)) root.append(createFrom(message, (kind) => newBug(place, view, { bug: message, kind })));
 
   const controls = h("div", "bug-controls");
   controls.dataset.fields = "controls";
@@ -1328,6 +1357,7 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
   const attempt = (work: () => Promise<void>, saved?: string) => () => {
     note.textContent = "";
     savedNotes.delete(seq);
+    unlinked.delete(seq);
     void work()
       .then(() => {
         if (!saved) return;
@@ -1623,10 +1653,203 @@ function linkedBug(seq: number): Message | null | undefined {
  * for good (Codex #35452): its answer was dropped and nothing drew it again.
  */
 export function linkedBugsStale(): void {
+  for (const field of document.querySelectorAll(".bug-box")) bugBoxes.get(field)?.forget();
   if (linkedBugs.size === 0 && fetchingLinked.size === 0) return;
   linkedBugs.clear();
   fetchingLinked.clear();
   refreshPane("bugs");
+}
+
+// "That bug is …": each choice says what the other bug is to this one, so no direction reads backwards (Can #35720;
+// "Blocked", not "Blocking": that bug is the one this bug blocks).
+const LINK_KINDS: Array<[BugLinkKind, string]> = [["related", "Related"], ["part-of", "Parent"], ["has-part", "Child"], ["blocked-by", "Blocker"], ["blocks", "Blocked"]];
+
+/** How many bugs a bugBox finds, how many it lists before anything is typed, and how long it waits for the typing to stop. */
+const BUGS_OFFERED = 8;
+const BUGS_RECENT = 20;
+const BUGS_WAIT_MS = 200;
+const PICK_A_BUG = "Pick a bug from the list, or clear the box.";
+
+const bareNumber = (text: string): number | undefined => {
+  const digits = /^\s*#?(\d+)\s*$/.exec(text)?.[1];
+  return digits ? Number(digits) : undefined;
+};
+
+interface BugBox {
+  field: HTMLElement;
+  box: HTMLInputElement;
+  /** The bug picked from the list, or whose number is typed; undefined for words, or nothing. */
+  chosen(): number | undefined;
+  /** Emptied, its list closed. */
+  clear(): void;
+  /** Who may read what changed: no title found before stays. */
+  forget(): void;
+}
+
+/** Each bugBox by its field, for linkedBugsStale. */
+const bugBoxes = new WeakMap<Element, BugBox>();
+
+/**
+ * Another bug, from a drop-down (Can #38494: found without leaving the form): empty, the box lists the bugs of `room`,
+ * the most recently changed first (Ümit #38525); words typed, every bug the viewer may read that holds them all in its
+ * title or description; a number, that bug. Open ones first, and never those in `except` (this bug and those linked
+ * already). A row picked is put in the box as "#n title", then `onPick` runs.
+ * Enter takes the lit row; with a bug in the box already (a number typed, a row picked) it runs `onEnter`.
+ */
+function bugBox(room: () => string, except: () => number[], onEnter: () => void, onPick: () => void = () => {}): BugBox {
+  const box = h("input", "bug-select bug-link-find") as HTMLInputElement;
+  box.type = "text";
+  box.autocomplete = "off";
+  box.autocapitalize = "off";
+  box.spellcheck = false;
+  const list = h("ul", "forward-choices member-combo bug-member-choices bug-link-choices");
+  list.id = `bug-links-${++memberLists}`;
+  box.id = `${list.id}-box`;
+  list.setAttribute("role", "listbox");
+  box.setAttribute("role", "combobox");
+  box.setAttribute("aria-autocomplete", "list");
+  box.setAttribute("aria-controls", list.id);
+  let open = false;
+  let shown: Array<{ message: Message; where?: Conversation }> = [];
+  /** What the list says instead of rows. */
+  let empty = "";
+  let active = -1;
+  const press: RowPress = { took: false };
+  let picked: { seq: number; text: string } | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** The newest search: an older one's late answer is dropped. */
+  let asked = 0;
+  const chosen = (): number | undefined => (picked && box.value === picked.text ? picked.seq : bareNumber(box.value));
+  const draw = (): void => {
+    list.hidden = !open;
+    box.setAttribute("aria-expanded", String(open));
+    list.replaceChildren(
+      ...shown.map(({ message, where }, i) => {
+        const li = h("li", i === active ? "forward-choice active" : "forward-choice");
+        li.id = `${list.id}-${i}`;
+        li.setAttribute("role", "option");
+        li.setAttribute("aria-selected", String(i === active));
+        li.append(h("span", "forward-label", `#${message.seq} ${titleOf(message)}`), h("span", "forward-hint", `${statusText(message)}${where ? ` · ${conversationTitle(where)}` : ""}`));
+        pressRow(li, message.seq, press, box, (mouse) => pick(message, mouse), close);
+        return li;
+      }),
+      ...(shown.length === 0 ? [h("li", "forward-empty", empty)] : [])
+    );
+    if (open && active >= 0) box.setAttribute("aria-activedescendant", `${list.id}-${active}`);
+    else box.removeAttribute("aria-activedescendant");
+  };
+  /** Closed, with no search left that would open it again. */
+  const close = (): void => {
+    clearTimeout(timer);
+    asked++;
+    open = false;
+    press.down = undefined;
+    shown = [];
+    active = -1;
+    draw();
+  };
+  /** Nothing to search for yet: the room's bugs. */
+  const browsing = (): boolean => bareNumber(box.value) === undefined && box.value.trim().length < 2;
+  const search = async (): Promise<void> => {
+    const ask = ++asked;
+    const browse = browsing();
+    const number = bareNumber(box.value);
+    const skip = except();
+    let found: typeof shown = [];
+    let none = browse ? "No other bugs here." : "No bug matches.";
+    try {
+      if (number !== undefined && skip.includes(number)) none = `#${number} is here already.`;
+      else if (number !== undefined) {
+        const { message, conversation } = await api<{ message: Message; conversation: Conversation }>(`/api/messages/${number}`);
+        if (!message.deletedAt && message.task?.bug) found = [{ message, where: conversation }];
+      } else {
+        const most = browse ? BUGS_RECENT : BUGS_OFFERED;
+        // As many more as may be left out of them.
+        const query = new URLSearchParams({ sort: "recent", limit: String(most + skip.length), ...(browse ? { conversation: room() } : { q: box.value.trim() }) });
+        const { messages, conversations } = await api<BugsResponse>(`/api/bugs?${query}`);
+        found = messages
+          .filter((message) => !skip.includes(message.seq))
+          .slice(0, most)
+          .map((message) => ({ message, where: conversations.find((c) => c.id === message.conversationId && c.id !== (browse ? room() : "")) }));
+      }
+    } catch (error) {
+      if (!isGone(error)) none = errorText(error);
+    }
+    if (ask !== asked) return;
+    // Before anything is typed no row is lit, so Enter in the empty box picks nothing.
+    [shown, empty, open, active] = [found, none, true, found.length > 0 && !browse ? 0 : -1];
+    draw();
+    // A long title is cut at the page's edge (its padding kept clear), so nothing scrolls sideways.
+    const edge = (box.closest(".bugs") ?? document.documentElement).getBoundingClientRect().right;
+    list.style.maxWidth = `min(32em, ${edge - 22 - box.getBoundingClientRect().left}px)`;
+    list.scrollIntoView({ block: "nearest" });
+  };
+  /** The list follows what the box holds, a moment after the typing stops; until then there is none to pick from. */
+  const follow = (): void => {
+    close();
+    if (picked && box.value === picked.text) return;
+    timer = setTimeout(() => void search(), browsing() ? 0 : BUGS_WAIT_MS);
+  };
+  // A tap puts the keyboard away; with the mouse or the keyboard the box keeps the focus.
+  const pick = (message: Message, stay: boolean): void => {
+    close();
+    picked = { seq: message.seq, text: `#${message.seq} ${titleOf(message)}` };
+    box.value = picked.text;
+    onPick();
+    if (!stay) box.blur();
+  };
+  box.addEventListener("input", follow);
+  box.addEventListener("focus", follow);
+  box.addEventListener("click", () => {
+    if (!open) follow();
+  });
+  box.addEventListener("blur", () => {
+    if (press.down === undefined) close();
+  });
+  box.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!open) return follow();
+      if (shown.length === 0) return;
+      const down = event.key === "ArrowDown";
+      active = active < 0 ? (down ? 0 : shown.length - 1) : (active + (down ? 1 : shown.length - 1)) % shown.length;
+      draw();
+      list.children[active]?.scrollIntoView({ block: "nearest" });
+    } else if (event.key === "Enter") {
+      // Never sends the form around it by itself, as an Enter too many would file the bug.
+      event.preventDefault();
+      const row = shown[active];
+      if (chosen() !== undefined) {
+        close();
+        onEnter();
+      } else if (row) pick(row.message, true);
+    } else if (event.key === "Escape" && open) {
+      // Closes the list, not the window.
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }
+  });
+  const field = h("span", "bug-member-field bug-box");
+  field.append(box, list);
+  draw();
+  const made: BugBox = {
+    field,
+    box,
+    chosen,
+    clear() {
+      close();
+      box.value = "";
+    },
+    forget() {
+      close();
+      if (picked && box.value === picked.text) box.value = `#${picked.seq}`;
+      picked = undefined;
+    },
+  };
+  bugBoxes.set(field, made);
+  return made;
 }
 
 /**
@@ -1668,32 +1891,29 @@ function linksPart(seq: number, bug: BugFields, place: PanePlace, may: boolean, 
   if (bug.blocks.length > 0) parts.push(group("Blocks", bug.blocks.map((n) => item(n, { remove: n, kind: "blocks" }, `✓ Saved: no longer blocks #${n}`))));
   if (bug.related.length > 0 || may) parts.push(group("Related bugs", bug.related.map((n) => item(n, { remove: n }, `✓ Saved: no longer related to #${n}`))));
   if (!may) return parts;
-  // A number and what that bug is to this one (Can #35720); Enter adds it as Add does.
+  // A bug, by number or words (Can #38494), and what it is to this one (Can #35720); Enter adds it as Add does.
   const form = h("form", "bug-links bug-link-add");
   form.dataset.keep = "links";
-  const number = h("input", "bug-select bug-link-number") as HTMLInputElement;
-  number.type = "text";
-  number.inputMode = "numeric";
-  number.autocomplete = "off";
-  number.placeholder = "number";
-  // "That bug is …": each choice says what the other bug is to this one, so no direction reads backwards (Can #35720;
-  // "Blocked", not "Blocking": that bug is the one this bug blocks).
-  const kinds: Array<[BugLinkKind, string]> = [["related", "Related"], ["part-of", "Parent"], ["has-part", "Child"], ["blocked-by", "Blocker"], ["blocks", "Blocked"]];
-  const kind = select("That bug is", kinds, "related", () => {});
+  // The form is kept while it is used, so what is linked by now is asked of the page as last loaded.
+  const linked = (): number[] => {
+    const now = pages.get(seq)?.root?.task?.bug ?? bug;
+    return [seq, ...now.related, ...now.parts, ...now.blocks, ...now.blockedBy, ...(now.partOf === undefined ? [] : [now.partOf])];
+  };
+  const find = bugBox(() => pages.get(seq)?.root?.conversationId ?? "", linked, () => form.requestSubmit());
+  const kind = select("That bug is", LINK_KINDS, "related", () => {});
   const add = h("button", "link-btn", "Add");
   add.type = "submit";
   const note = h("span", "bug-note");
-  // The choice under its name as the number is under its own, so the two boxes and Add line up (Can #35720).
-  form.append(labelled("Add a related bug: number", number), labelled("That bug is", kind), add, note);
+  // The choice under its name as the box is under its own, so the two and Add line up (Can #35720).
+  form.append(labelled("Add a related bug: number or words", find.field, find.box), labelled("That bug is", kind), add, note);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    const typed = /^\s*#?(\d+)\s*$/.exec(number.value)?.[1];
-    if (!typed) {
-      note.textContent = "A bug's number, like 12345.";
+    const other = find.chosen();
+    if (other === undefined) {
+      note.textContent = find.box.value.trim() ? PICK_A_BUG : "A bug's number, like 12345, or words to find it by.";
       return;
     }
     note.textContent = "";
-    const other = Number(typed);
     const chosen = kind.value as BugLinkKind;
     const saved: Record<BugLinkKind, string> = {
       related: `related to #${other}`,
@@ -1704,7 +1924,7 @@ function linksPart(seq: number, bug: BugFields, place: PanePlace, may: boolean, 
     };
     attempt(async () => {
       await act(seq, "related", { add: other, ...(chosen === "related" ? {} : { kind: chosen }) });
-      number.value = "";
+      find.clear();
     }, `✓ Saved: ${saved[chosen]}`)();
   });
   return [...parts, form];
@@ -1724,8 +1944,92 @@ function places(view: View): Conversation[] {
     .sort((a, b) => name(a).localeCompare(name(b), undefined, { sensitivity: "base" }));
 }
 
-/** The form that files a bug, its description starting with `draft` (a message's context, Can #32109). */
-function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): HTMLElement {
+/** Whether I can file a bug in the project or room of bug `message`. */
+const mayFileIn = (message: Message): boolean => {
+  const where = state.conversations.get(message.conversationId);
+  return where?.kind === "project" && where.members.includes(state.me);
+};
+
+/**
+ * "Create bug…" at the top of a bug's page (Can #38531, Ümit #38516: another version of the same bug, without looking
+ * this one up): a menu of what the new bug is to this one, open or closed. `create` gets what this one is to the new.
+ */
+function createFrom(message: Message, create: (kind: BugLinkKind) => void): HTMLElement {
+  const parent = message.task?.bug?.partOf;
+  const entries: Array<[BugLinkKind, string, string?]> = [
+    ["related", "Similar to this"],
+    ["part-of", "Child of this"],
+    ["has-part", "Parent of this", parent === undefined ? undefined : `replaces #${parent} as its parent`],
+    ["blocks", "Blocks this"],
+    ["blocked-by", "Blocked by this"],
+  ];
+  const open = button("Create bug…", () => {
+    // In the window the page is in, if any: over it, and gone with it.
+    const menu = h("div", "entry-menu name-menu");
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", "The new bug is");
+    const listening = new AbortController();
+    const close = (): void => {
+      listening.abort();
+      menu.remove();
+      open.setAttribute("aria-expanded", "false");
+    };
+    const items = entries.map(([kind, label, hint]) => {
+      const item = h("button", "entry-menu-item", label);
+      item.type = "button";
+      item.setAttribute("role", "menuitem");
+      if (hint) item.append(h("span", "bug-hint", ` · ${hint}`));
+      item.addEventListener("click", () => {
+        close();
+        create(kind);
+      });
+      return item;
+    });
+    menu.append(...items);
+    // Before the window's own keys, so Escape closes only the menu.
+    document.addEventListener("keydown", (event) => {
+      const at = items.indexOf(document.activeElement as HTMLButtonElement);
+      const to = { ArrowDown: at + 1, ArrowUp: at < 0 ? -1 : at - 1, Home: 0, End: -1 }[event.key];
+      if (to !== undefined) items.at(to % items.length)?.focus();
+      else if (event.key === "Escape") {
+        close();
+        open.focus();
+      } else return;
+      event.preventDefault();
+      event.stopPropagation();
+    }, { capture: true, signal: listening.signal });
+    // A press elsewhere closes it, one on the button too; another room opened as well.
+    document.addEventListener("click", (event) => {
+      if (menu.contains(event.target as Node)) return;
+      close();
+      if (open.contains(event.target as Node)) event.stopPropagation();
+    }, { capture: true, signal: listening.signal });
+    window.addEventListener("hashchange", close, { signal: listening.signal });
+    (open.closest("dialog") ?? document.body).append(menu);
+    const at = open.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(at.bottom + 4, innerHeight - menu.offsetHeight - 8))}px`;
+    open.setAttribute("aria-expanded", "true");
+    items[0]!.focus();
+  });
+  open.setAttribute("aria-haspopup", "menu");
+  open.setAttribute("aria-expanded", "false");
+  const row = h("div", "bug-own");
+  row.append(open);
+  return row;
+}
+
+/** Draws a New bug form's picked links again, by the form's root: their titles follow what the viewer may read. */
+const redrawLinks = new WeakMap<Element, () => void>();
+
+/**
+ * The form that files a bug, its description starting with `draft` (a message's context, Can #32109). `from`: a
+ * bug it is created from (Can #38531): in that bug's room, set up as that one, and linked with it; with its title too
+ * when they are similar (another version of the same bug), as any other is a different bug.
+ */
+function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = "", from?: From): HTMLElement {
+  const like = from?.bug;
+  if (like) view = { kind: "conversation", id: like.conversationId };
   const root = h("div", "bugs pane-pad");
   // In its window ✕ closes it, as in the other windows; in the Workspace ← goes back to the list.
   if (place === "pane") root.append(button("← Bugs", () => show({ kind: "list" }, place), "link-btn bug-back"));
@@ -1811,13 +2115,19 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
       several.set(members, people, id ? { id, why: `@${id} is the ${role}.` } : undefined);
     }
   };
+  /** The setup of the bug this one is like, its assignee only while still a member. */
+  const likeSetup = (members: readonly string[]) => {
+    const [bug, who] = [like?.task?.bug, like?.task?.assignees[0]?.id];
+    if (!bug) return undefined;
+    return { assignee: who && members.includes(who) ? who : undefined, verifier: bug.verifier, collaborators: bug.collaborators, signoffs: bug.signoffs.map(({ id }) => id), priority: bug.priority };
+  };
   const fill = (): void => {
     const where = target();
     create.disabled = !where;
     // The last bug filed here, as it was set up (Can #33012): its assignee (or none) and priority. Elsewhere a
     // remembered or chosen assignee who is no member here gives way to the owner, else nobody.
-    const last = where ? remembered?.rooms?.[where.id] : undefined;
     const members = where?.members ?? [];
+    const last = where && where.id === like?.conversationId ? likeSetup(members) : where ? remembered?.rooms?.[where.id] : undefined;
     const who = last ? (last.assignee ?? "") : assignee.box.value || remembered?.assignee || "";
     assignee.set(members, members.includes(who) ? who : last && !who ? "" : (owner() ?? ""));
     // The verifier of the last bug filed here (else the last one anywhere), while still a member; never the owner in
@@ -1835,6 +2145,66 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   fill();
   whereBox.addEventListener("change", fill);
 
+  // Bugs it is linked with once it is filed (Can #38494): the bug's page's box and choice, and those picked under them.
+  let links: Array<{ seq: number; kind: BugLinkKind }> = from ? [{ seq: from.bug.seq, kind: from.kind }] : [];
+  const pickedList = h("ul", "bug-picked");
+  pickedList.setAttribute("aria-label", "Bugs it will be linked with");
+  const linkNote = h("p", "bug-note");
+  linkNote.setAttribute("role", "alert");
+  /** A bug has one parent: the one chosen last, as on its page. */
+  const oneParent = (parent: number): void => void (links = links.filter((link) => link.seq === parent || link.kind !== "part-of"));
+  let drawn = "";
+  const drawLinks = (): void => {
+    const texts = links.map(({ seq }) => {
+      const linked = linkedBug(seq);
+      if (linked === undefined) return `#${seq} …`;
+      return linked === null || linked.deletedAt || !linked.task?.bug ? `#${seq} (no access)` : `#${seq} ${titleOf(linked)} · ${statusText(linked)}`;
+    });
+    // Most redraws of the pane change none of it: a choice open in a row stays open.
+    if (texts.join("\n") === drawn) return;
+    drawn = texts.join("\n");
+    pickedList.replaceChildren(
+      ...links.map((link, i) => {
+        const li = h("li", "bug-link");
+        const kind = select(`What #${link.seq} is to this bug`, LINK_KINDS, link.kind, (value) => {
+          link.kind = value as BugLinkKind;
+          if (link.kind === "part-of") oneParent(link.seq);
+          drawLinks();
+        });
+        const remove = button("×", () => {
+          links = links.filter((other) => other !== link);
+          drawLinks();
+        }, "link-btn bug-link-remove");
+        remove.setAttribute("aria-label", `Do not link bug #${link.seq}`);
+        remove.title = `Do not link bug #${link.seq}`;
+        li.append(kind, h("span", "bug-picked-title", texts[i]), remove);
+        return li;
+      })
+    );
+  };
+  const takeLink = (): void => {
+    const seq = find.chosen();
+    if (seq === undefined) return;
+    const kind = relation.value as BugLinkKind;
+    if (!links.some((link) => link.seq === seq)) {
+      links.push({ seq, kind });
+      if (kind === "part-of") {
+        oneParent(seq);
+        relation.value = "related"; // the next one is not its parent too
+      }
+    }
+    find.clear();
+    linkNote.textContent = "";
+    drawLinks();
+  };
+  const find = bugBox(() => whereBox.value, () => links.map(({ seq }) => seq), takeLink, takeLink);
+  find.box.addEventListener("input", () => (linkNote.textContent = ""));
+  const relation = select("That bug is", LINK_KINDS, "related", () => {});
+  const linkRow = h("div", "bug-form-links");
+  linkRow.append(labelled("Related bugs", find.field, find.box, "optional: number or words"), labelled("That bug is", relation));
+  redrawLinks.set(root, drawLinks);
+  drawLinks();
+
   const files = attachments(text, (why) => (note.textContent = why));
   const row = h("div", "bug-form-row");
   row.append(create, files.button);
@@ -1842,7 +2212,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   title.addEventListener("input", () => (title.dataset.generated = ""));
   const titleField = labelled("Title", titleRow, title, hasModel ? "a few words, or ↻ to write them from the description" : "a few words on what goes wrong");
   titleField.append(titleNote);
-  form.append(whereField, setupRow, titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, row, note);
+  form.append(whereField, setupRow, titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, linkRow, pickedList, linkNote, row, note);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const where = target();
@@ -1857,11 +2227,22 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
         title.focus();
         return;
       }
-      if (!(await writeTitle())) return;
     }
-    const titleText = title.value.replace(/\s+/g, " ").trim();
-    create.disabled = true;
+    // A number left in the box is a bug picked; words are not dropped in silence (Can #38494).
+    takeLink();
+    if (find.box.value.trim()) {
+      linkNote.textContent = PICK_A_BUG;
+      return;
+    }
+    // Frozen until it is filed and linked, or refused: a room changed meanwhile would offer Create again, for a second
+    // bug, and a link or its kind changed would be only half made (Codex #38603).
+    form.inert = create.disabled = true;
     try {
+      if (!title.value.trim() && !(await writeTitle())) {
+        form.inert = create.disabled = false;
+        return;
+      }
+      const titleText = title.value.replace(/\s+/g, " ").trim();
       const posted = await postJson<PostMessageResponse>("/api/messages", {
         from: state.me,
         conversationId: where.id,
@@ -1877,6 +2258,15 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
           ...(title.dataset.generated && title.dataset.generated === title.value ? { titleBy: "model" } : {}),
         },
       });
+      const seq = posted.message.seq;
+      // The bug is filed, so a link refused (no access any more, a circle) is told on its page, never by this form,
+      // whose Create would file it again (Can #38494).
+      const refused: string[] = [];
+      for (const { seq: other, kind } of links) {
+        const label = LINK_KINDS.find(([key]) => key === kind)![1];
+        await act(seq, "related", { add: other, kind }).catch((error) => refused.push(`Not linked with #${other} (${label}): ${errorText(error)}`));
+      }
+      if (refused.length > 0) unlinked.set(seq, refused);
       // Where it went and how it was set up, that place's setup moved to the newest (the Hub keeps the newest 200).
       // Kept here at once too: the next form may open before the Hub's word on it arrives.
       const { [where.id]: _, ...rooms } = remembered?.rooms ?? {};
@@ -1884,8 +2274,8 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
       const bugForm = { conversationId: where.id, ...named, rooms: { ...rooms, [where.id]: { ...named, priority: priority.value as BugPriority } } };
       const me = state.participants.find((p) => p.id === state.me);
       if (me) me.settings = { ...me.settings, bugForm };
-      await postJson("/api/settings", { from: state.me, key: "bugForm", value: bugForm });
-      const seq = posted.message.seq;
+      // Nor does the setup not kept on the Hub (the connection gone meanwhile) keep the form open.
+      await postJson("/api/settings", { from: state.me, key: "bugForm", value: bugForm }).catch(() => undefined);
       created.set(seq, Date.now() + CREATED_MS);
       setTimeout(() => {
         created.delete(seq);
@@ -1894,15 +2284,21 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
       show({ kind: "bug", seq }, place);
     } catch (error) {
       note.textContent = errorText(error);
-      create.disabled = false;
+      form.inert = create.disabled = false;
     }
   });
   root.append(form);
   body.replaceChildren(root);
   text.value = draft;
-  text.focus();
+  if (from?.kind === "related") {
+    title.value = titleOf(from.bug).slice(0, title.maxLength);
+    // All of it selected on coming to it, so typing replaces it; after the press that puts the caret in it.
+    title.addEventListener("focus", () => setTimeout(() => title.select(), 0), { once: true });
+  }
+  // On a phone the keyboard would cover what was filled in; elsewhere a window opening gives its focus to `autofocus`.
+  if (from) text.autofocus = !TOUCH.matches;
+  if (!from || !TOUCH.matches) text.focus();
   return root;
-  text.setSelectionRange(draft.length, draft.length);
 }
 
 function option(value: string, text: string): HTMLOptionElement {
@@ -1944,8 +2340,9 @@ registerExtension({
     const screen = screens[place];
     if (screen.kind === "bug") drawBug(body, screen.seq, place, view);
     else if (screen.kind === "new") {
-      if (body.firstElementChild === forms.get(screen)) return;
-      forms.set(screen, drawForm(body, view, place, screen.draft));
+      const drawn = forms.get(screen);
+      if (drawn && body.firstElementChild === drawn) return redrawLinks.get(drawn)?.();
+      forms.set(screen, drawForm(body, view, place, screen.draft, screen.from));
     }
     else drawList(body, view, place);
   },
@@ -1961,8 +2358,8 @@ registerExtension({
     return where ? `Bugs · ${conversationTitle(where)}` : "Bugs";
   },
   // From any message's ⋯ (Can #32103, #32109): a new bug about it, starting with its number and what is selected in
-  // it, or a bug message's own page; either in a dialog over the conversation.
-  messageAction: {
+  // it, or a bug message's own page and a new bug similar to it (Ümit #38516); each in a dialog over the conversation.
+  messageActions: [{
     icon: "bug",
     applies: () => !!state.me && state.commands.some((command) => command.extension === "task"),
     title: (message) => (message.task?.type === "bug" ? `Open bug #${message.seq}'s page` : "File a bug about this message"),
@@ -1972,7 +2369,12 @@ registerExtension({
       openDialog({ kind: "conversation", id: message.conversationId });
       if (message.task?.type === "bug") void loadPage(message.seq);
     },
-  },
+  }, {
+    icon: "copy-plus",
+    applies: (message) => !!message.task?.bug && mayFileIn(message) && state.commands.some((command) => command.extension === "task"),
+    title: (message) => `New bug similar to #${message.seq}`,
+    run: (message) => newBug("pane", { kind: "conversation", id: message.conversationId }, { bug: message, kind: "related" }),
+  }],
   subject: (view) => projectOf(view)?.id ?? EVERYWHERE,
 });
 
