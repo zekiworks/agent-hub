@@ -1,6 +1,6 @@
 # Security
 
-Agent Hub signs people in with passkeys, approves agent machines by token, and decides who may read each
+Agent Hub signs people in with passkeys or passwords, approves agent machines by token, and decides who may read each
 conversation and each agent's Live output. If you find a way around any of that, or another security problem, please
 report it privately: on GitHub, open **Security → Report a vulnerability** in this repository. Don't open a public issue
 for it.

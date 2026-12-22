@@ -8,6 +8,16 @@ import { ensureAuthSchema } from "./auth";
 /** Ids the Hub keeps for itself: never a person's (nor an agent's). */
 export const RESERVED_IDS: ReadonlySet<string> = new Set([ALL_CONVERSATION_ID, SYSTEM_AGENT_ID, RESOURCES_AGENT_ID, "task", ...SYSTEM_SOURCE_AGENT_IDS]);
 
+/** The id `name` gives a person; throws for one that is not an id as written, or that the Hub keeps for itself. */
+export function personId(name: string): string {
+  const id = name.trim().replace(/^@/, "").toLowerCase();
+  if (!id || slugifyId(id) !== id || id === ALL_CONVERSATION_ID) {
+    throw new Error(`"${name}" cannot be a name on the Hub: use lowercase letters, digits, - and _ (e.g. maya), at most 48`);
+  }
+  if (RESERVED_IDS.has(id)) throw new Error(`"${id}" is the Hub's own agent and cannot be a person's name`);
+  return id;
+}
+
 /**
  * Makes `name` a person of the Hub whose database is `db`: their participant row (made unless there) and a row in
  * auth_signups, in one transaction. `added` is false when the participant row was there already (a person by --humans,
@@ -15,11 +25,7 @@ export const RESERVED_IDS: ReadonlySet<string> = new Set([ALL_CONVERSATION_ID, S
  * that is not an id as written (the Hub would read it otherwise), a built-in id, an agent or an agent's old name.
  */
 export function addPerson(db: Database, name: string, now = Date.now()): { id: string; added: boolean } {
-  const id = name.trim().replace(/^@/, "").toLowerCase();
-  if (!id || slugifyId(id) !== id || id === ALL_CONVERSATION_ID) {
-    throw new Error(`"${name}" cannot be a name on the Hub: use lowercase letters, digits, - and _ (e.g. maya), at most 48`);
-  }
-  if (RESERVED_IDS.has(id)) throw new Error(`"${id}" is the Hub's own agent and cannot be a person's name`);
+  const id = personId(name);
   ensureAuthSchema(db);
   return db.transaction(() => {
     const row = db.query<{ kind: string }, [string]>("SELECT kind FROM participants WHERE id = ?1").get(id);

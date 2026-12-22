@@ -216,7 +216,7 @@ and the Tasks service recorded (`GET /api/summary`); bugs fixed and verified com
 | Message text, author, conversation, files | Hub | It is a normal chat message |
 | Small task annotation shown with the message | Hub copy, supplied by extension | Pages and agent deliveries need it without calling the extension |
 | Task rules, assignee state, history | Task extension | These are task-specific rules |
-| Identity, membership, read access, passkey verification | Hub | The Hub is the security boundary |
+| Identity, membership, read access, sign-in | Hub | The Hub is the security boundary |
 
 The extension's database is the source of truth for task behavior. The annotation stored with the message is the
 latest display state.
@@ -230,7 +230,7 @@ latest display state.
 - Secrets stay only in the Hub and extension processes.
 - A proposal is tied to one caller and conversation, expires after 10 minutes, and can be used once.
 - The extension returns allowed actions for each participant. The Hub enforces them; hiding a button is not enough.
-- Approval decisions require the Hub's passkey-verified person flag.
+- Approval decisions require the Hub's verified (signed-in) person flag.
 
 ## Failure behavior
 

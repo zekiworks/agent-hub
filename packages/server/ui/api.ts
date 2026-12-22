@@ -2,16 +2,21 @@
 import { isJsonObject } from "@agent-bus/protocol";
 import { linkKey, type LinkSigner } from "../link-keys";
 
-/** The human this browser writes as (set at passkey sign-in). */
+/** The human this browser writes as (set at sign-in). */
 export const PROFILE_KEY = "agent-bus.profile";
-/** The passkey session (set by the sign-in page, /auth), sent with every request: the bus answers only signed-in people. */
+/** The session (set by the sign-in page, /auth), sent with every request: the bus answers only signed-in people. */
 export const SESSION_KEY = "agent-bus.session";
 /**
  * Whether the conversations page offers notifications on this device (pushoffer.ts; Ümit #33323, i2): "ask" once the
- * sign-in page made this device's passkey, "home-screen" once an iPhone was told to add the Home Screen app first,
- * "done" once answered or skipped.
+ * sign-in page made this device's passkey or took a password on it, "home-screen" once an iPhone was told to add the
+ * Home Screen app first, "done" once answered or skipped.
  */
 export const PUSH_OFFER_KEY = "agent-bus.pushOffer";
+/**
+ * Whether the conversations page offers a passkey on this device (passkeyoffer.ts; Can #35625): "ask" once someone
+ * signed in here with a password, "done" once answered or skipped, or once this device made or used a passkey.
+ */
+export const PASSKEY_OFFER_KEY = "agent-bus.passkeyOffer";
 /**
  * What this browser tab keeps of the Workspace for the account signed in (pane.ts; Can #34667, Codex #34757): signing
  * out here forgets it, so whoever signs in next in this tab does not see the last one's searches, filters or file.

@@ -4,6 +4,7 @@ import os, { homedir, hostname } from "node:os";
 import path from "node:path";
 import {
   addPerson,
+  AdminInputError,
   AgentTokens,
   createBusServer,
   nudgeMs,
@@ -25,6 +26,7 @@ import {
 import { agentToken } from "../../client/src/connection";
 import { DEFAULT_BUS_PORT, HUMAN_ROLES, RETIRED_AFTER_DAYS } from "@agent-bus/protocol";
 import type { TrainSuggestionsOptions } from "../../complete-ext/finetune/train-suggestions";
+import { runAdmin } from "./admin";
 import { runTicketed } from "./run";
 import { runPhone } from "./phone";
 import { startTasks, type TasksProcess } from "./tasks";
@@ -39,6 +41,8 @@ const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir
        agent-hub invite HUMAN [--data-dir DIR] [--url http://localhost:7800]
        agent-hub phone [NAME] [--yes] [--data-dir DIR] [--url http://127.0.0.1:7800]
        agent-hub add-person NAME [--data-dir DIR]
+       agent-hub admin create NAME --password-file FILE [--data-dir DIR]
+       agent-hub admin status [NAME] [--data-dir DIR]
        agent-hub role NAME [--grant ROLE | --revoke ROLE] [--for HUMAN | --for none] [--new-key] [--data-dir DIR]
        agent-hub live PERSON [--grant AGENT | --revoke AGENT | --grant-machine [CODE] | --revoke-machine [CODE]]… [--data-dir DIR]
        agent-hub agents [--data-dir DIR]
@@ -166,7 +170,7 @@ serve:
   --rp-id       The host name people open the website at (passkeys are bound to it); default localhost
   --origin      A website origin passkeys may be used from (repeat); default https://<rp-id>:<https port>
                 and http://localhost:<port>
-  Everyone reading or writing is identified: people sign in with a passkey, agents send their machine account's
+  Everyone reading or writing is identified: people sign in with a passkey or a password, agents send their machine account's
   agent token, which a person allows once (website, or agent-hub approve). Agents are never forgotten: one not seen
   for ${RETIRED_AFTER_DAYS} days is hidden and gets nothing until it connects again.
 
@@ -181,6 +185,13 @@ role: lists a person's or an agent's roles, or gives (--grant) or takes away (--
 add-person: makes NAME a person of this machine's Hub, which may be running: it counts them within seconds, without a
   restart, and keeps them after one (beside --humans). Then give them a sign-in link with invite. Needs the Hub's
   database, so only the Hub's host can.
+admin create: the first account of a new Hub, before it starts for the first time (the installer runs it): makes NAME
+  a person of the Hub with the admin role and the password in FILE, a file only you can read (chmod 600) or a pipe as
+  /dev/fd/N; at least 12 characters. On a Hub that has people it changes nothing and ends with exit code 3; bad input
+  with 2. Passwords are taken only at localhost on the Hub's own computer, or over HTTPS. Forgot it? Make a sign-in
+  link with invite, sign in with it, and set a new password on the account page.
+admin status: one line, how many people, admins and people with a password this Hub has; with NAME, which of the
+  three NAME is. It changes nothing.
 invite: a one-time link (10 min) for HUMAN to create a passkey; needs the Hub's database, so only the Hub's host can.
   --url is where the person opens the website: default http://localhost:7800 (a plain install on this machine; passkeys
   work on localhost); a Hub served over https on a host name gives that, e.g. --url https://HOST:7843.
@@ -536,6 +547,14 @@ export async function runCli(argv: string[]): Promise<number> {
       return 1;
     }
   }
+  if (command === "admin") {
+    try {
+      return await runAdmin(rest, defaultDataDir());
+    } catch (error) {
+      console.error(`agent-hub admin: ${error instanceof Error ? error.message : String(error)}`);
+      return error instanceof AdminInputError ? 2 : 1;
+    }
+  }
   if (command === "invite") {
     try {
       return runInvite(rest);
@@ -887,7 +906,7 @@ function runRole(args: string[]): number {
     const kind = db.query<{ kind: string }, [string]>("SELECT kind FROM participants WHERE id = ?1").get(id)?.kind;
     if (kind !== "human" && kind !== "agent") throw new Error(`@${id} is not a person or an agent on this Hub`);
     if (forHuman !== undefined && kind !== "agent") throw new Error("--for is for agents: an agent acts for a person");
-    if (newKey && kind !== "agent") throw new Error("--new-key is for agents; people sign in with passkeys");
+    if (newKey && kind !== "agent") throw new Error("--new-key is for agents; people sign in with a passkey or a password");
     if (typeof forHuman === "string" && db.query("SELECT 1 FROM participants WHERE id = ?1 AND kind = 'human'").get(forHuman) === null) {
       throw new Error(`@${forHuman} is not a person on this Hub`);
     }

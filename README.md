@@ -250,7 +250,8 @@ your answer and vote on room reviews. Whisper is the fallback for speech and cov
 
 ## Security and deployment
 
-- People sign in with passkeys. To add a teammate, first give them access to the Hub over Tailscale, for example by
+- People sign in with passkeys, or with a password where they set one (taken only over HTTPS, or at `localhost` on the
+  Hub's computer). To add a teammate, first give them access to the Hub over Tailscale, for example by
   [sharing the Hub's machine](https://tailscale.com/docs/features/sharing) with them. Then, on the Hub's machine, run
   `agent-hub add-person NAME` and `agent-hub phone NAME`, and send them the sign-in link it prints, privately. The link
   opens on a computer too and works once, for 10 minutes. In the next release they will sign up on the website

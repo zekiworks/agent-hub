@@ -1,9 +1,12 @@
-// The sign-in page: create a passkey from an invite link (/auth#invite=<token>) or with Sign up, sign in with one, sign a device in
-// from another one's QR code (/auth#link=<code>), list and remove your passkeys and devices, see and decide the
-// machines whose agents are on the bus, sign out.
+// The sign-in page: create a passkey from an invite link (/auth#invite=<token>) or with Sign up, sign in with one or with
+// a name and password, sign a device in from another one's QR code (/auth#link=<code>). Signed in, the account page: list,
+// add and remove your passkeys, set your password, list and add devices, see and decide the machines whose agents are on
+// the bus, sign out.
 import type { AgentTokenInfo, HealthResponse } from "@agent-bus/protocol";
-import { api, postJson, PROFILE_KEY, PUSH_OFFER_KEY, SESSION_KEY, WORKSPACE_LAYOUT_KEY, WORKSPACE_STATE_KEY } from "./api";
+import { api, PASSKEY_OFFER_KEY, postJson, PROFILE_KEY, PUSH_OFFER_KEY, SESSION_KEY, WORKSPACE_LAYOUT_KEY, WORKSPACE_STATE_KEY } from "./api";
+import { confirmed } from "./confirm";
 import { el } from "./html";
+import { addPasskey, askCredential, makeCredential, passkeyHint, passkeysHere, passkeySiteHere, type CreationOptions, type PasskeySite } from "./passkey";
 import { qrSvg } from "./qr";
 
 const show = (id: string): void => {
@@ -11,53 +14,26 @@ const show = (id: string): void => {
 };
 const msg = el<HTMLDivElement>("auth-msg");
 
-const toB64url = (buf: ArrayBuffer): string =>
-  btoa(String.fromCharCode(...new Uint8Array(buf)))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "");
-const fromB64url = (text: string): ArrayBuffer => {
-  const bin = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
-  return Uint8Array.from(bin, (c) => c.charCodeAt(0)).buffer;
-};
-
-interface CreationOptions {
-  challenge: string;
-  rp: { id: string; name: string };
-  user: { id: string; name: string; displayName: string };
-  pubKeyCredParams: Array<{ type: "public-key"; alg: number }>;
-  authenticatorSelection: AuthenticatorSelectionCriteria;
-  attestation: AttestationConveyancePreference;
-  excludeCredentials: Array<{ type: "public-key"; id: string }>;
-  timeout: number;
-}
+/** Said where the Hub takes no password (auth-routes.ts, passwordSource). */
+const NO_PASSWORD_HERE =
+  "Passwords are not taken on this page, because it is not secure: others on the network could read them. Open Agent Hub " +
+  "over HTTPS, or at localhost on the Hub's own computer.";
 
 /**
  * The first screen after this device made its passkey offers notifications, once (pushoffer.ts; Ümit #33323, i2: "with
- * notifications switched on in the phone's first screen"). Not again once answered or skipped there.
+ * notifications switched on in the phone's first screen"). After its first sign-in with a password, a passkey too
+ * (passkeyoffer.ts; Can #35625). Not again once answered or skipped there.
  */
-function offerPushNext(): void {
-  if (localStorage.getItem(PUSH_OFFER_KEY) !== "done") localStorage.setItem(PUSH_OFFER_KEY, "ask");
+function offerNext(...keys: string[]): void {
+  for (const key of keys) if (localStorage.getItem(key) !== "done") localStorage.setItem(key, "ask");
 }
 
 /** Makes a passkey from creation options `o` and has the Hub verify it at `verify` (with `extra`); signs this browser in. */
 async function makePasskey(o: CreationOptions, verify: string, extra: Record<string, unknown>): Promise<void> {
-  const credential = (await navigator.credentials.create({
-    publicKey: {
-      ...o,
-      challenge: fromB64url(o.challenge),
-      user: { ...o.user, id: fromB64url(o.user.id) },
-      excludeCredentials: o.excludeCredentials.map((c) => ({ type: c.type, id: fromB64url(c.id) })),
-    },
-  })) as PublicKeyCredential | null;
-  if (!credential) throw new Error("No passkey was made");
-  const response = credential.response as AuthenticatorAttestationResponse;
-  const done = await postJson<{ session: string }>(verify, {
-    ...extra,
-    credential: { id: credential.id, type: credential.type, response: { clientDataJSON: toB64url(response.clientDataJSON), attestationObject: toB64url(response.attestationObject) } },
-  });
+  const done = await postJson<{ session: string }>(verify, { ...extra, credential: await makeCredential(o) });
   localStorage.setItem(SESSION_KEY, done.session);
-  offerPushNext();
+  localStorage.setItem(PASSKEY_OFFER_KEY, "done");
+  offerNext(PUSH_OFFER_KEY);
 }
 
 async function enroll(invite: string): Promise<void> {
@@ -72,41 +48,20 @@ async function signUp(name: string): Promise<void> {
 
 async function signIn(): Promise<void> {
   // The profile picked on the conversations page: its passkeys are named in the request (see loginOptions).
-  const human = localStorage.getItem(PROFILE_KEY) ?? undefined;
-  const o = await postJson<{
-    challenge: string;
-    rpId: string;
-    userVerification: UserVerificationRequirement;
-    timeout: number;
-    allowCredentials: Array<{ type: "public-key"; id: string; transports: AuthenticatorTransport[] }>;
-  }>("/api/auth/login/options", { human });
-  const credential = (await navigator.credentials.get({
-    publicKey: {
-      challenge: fromB64url(o.challenge),
-      rpId: o.rpId,
-      userVerification: o.userVerification,
-      timeout: o.timeout,
-      allowCredentials: o.allowCredentials.map((c) => ({ ...c, id: fromB64url(c.id) })),
-    },
-  })) as PublicKeyCredential | null;
-  if (!credential) throw new Error("No passkey was chosen");
-  const response = credential.response as AuthenticatorAssertionResponse;
-  const done = await postJson<{ session: string }>("/api/auth/login/verify", {
-    credential: {
-      id: credential.id,
-      type: credential.type,
-      response: {
-        clientDataJSON: toB64url(response.clientDataJSON),
-        authenticatorData: toB64url(response.authenticatorData),
-        signature: toB64url(response.signature),
-        userHandle: response.userHandle ? toB64url(response.userHandle) : "",
-      },
-    },
-  });
+  const credential = await askCredential(localStorage.getItem(PROFILE_KEY) ?? undefined);
+  const done = await postJson<{ session: string }>("/api/auth/login/verify", { credential });
   localStorage.setItem(SESSION_KEY, done.session);
+  localStorage.setItem(PASSKEY_OFFER_KEY, "done");
   // An iPhone's Home Screen app keeps its own storage, so its first sign-in is that device's first screen where
   // notifications can be turned on (Safari cannot take them).
-  if (window.matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true) offerPushNext();
+  if (window.matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true) offerNext(PUSH_OFFER_KEY);
+}
+
+async function signInWithPassword(human: string, password: string): Promise<void> {
+  const done = await postJson<{ human: string; session: string }>("/api/auth/password", { human, password });
+  localStorage.setItem(SESSION_KEY, done.session);
+  localStorage.setItem(PROFILE_KEY, done.human);
+  offerNext(PASSKEY_OFFER_KEY, PUSH_OFFER_KEY);
 }
 
 /** Times on this page, in the viewer's local time: "Nov 13, 2026, 11:20 AM", as one unbreakable string so a wrapped row
@@ -122,8 +77,30 @@ async function renderMe(me: string): Promise<void> {
   if (crumb) crumb.textContent = "Account";
   document.title = "Account · Agent Hub";
   localStorage.setItem(PROFILE_KEY, me);
-  const { credentials } = await api<{ credentials: Array<{ id: string; label: string; createdAt: number; lastUsedAt: number | null }> }>("/api/auth/credentials");
+  await renderPasskeys();
+  await renderDevices();
+  await renderMachines();
+}
+
+/** The person's passkeys, each with Remove, and whether they have a password (Can #35625). */
+async function renderPasskeys(): Promise<void> {
+  const { credentials, password } = await api<{
+    credentials: Array<{ id: string; label: string; createdAt: number; lastUsedAt: number | null }>;
+    password: boolean;
+  }>("/api/auth/credentials");
+  const open = el<HTMLButtonElement>("auth-password-open");
+  open.textContent = password ? "Change password" : "Set a password";
+  open.hidden = !window.isSecureContext;
+  el("auth-password-state").textContent = !window.isSecureContext
+    ? NO_PASSWORD_HERE
+    : password
+      ? "You can sign in with your name and password over HTTPS, or at localhost on the Hub's own computer. Changing the password signs you out on your other devices."
+      : "You have no password: you sign in with a passkey. With a password you can also sign in where your passkey does not work. Setting one signs you out on your other devices.";
   const list = el<HTMLUListElement>("auth-credentials");
+  if (credentials.length === 0) {
+    list.replaceChildren(Object.assign(document.createElement("li"), { textContent: "None yet." }));
+    return;
+  }
   list.replaceChildren(
     ...credentials.map((c) => {
       const li = document.createElement("li");
@@ -138,8 +115,9 @@ async function renderMe(me: string): Promise<void> {
       remove.textContent = "Remove";
       remove.addEventListener("click", () => {
         if (!confirm(`Remove the passkey "${c.label}"? You will be signed out everywhere.`)) return;
-        postJson(`/api/auth/credentials/${encodeURIComponent(c.id)}/remove`, {}).then(
-          () => {
+        confirmed(() => postJson<{ ok: true }>(`/api/auth/credentials/${encodeURIComponent(c.id)}/remove`, {})).then(
+          (removed) => {
+            if (!removed) return;
             signedOut();
             location.reload();
           },
@@ -150,8 +128,6 @@ async function renderMe(me: string): Promise<void> {
       return li;
     })
   );
-  await renderDevices();
-  await renderMachines();
 }
 
 /** The browsers this person is signed in on, each with Sign out (this one: "this browser"). */
@@ -184,7 +160,14 @@ async function renderDevices(): Promise<string[]> {
 }
 
 /** What GET /api/auth/state says about where the website is. */
-type Site = { rpId: string; publicPasskeyOrigins: string[]; httpsPort: number | null; publicUrls: string[] };
+interface Site extends PasskeySite {
+  httpsPort: number | null;
+  publicUrls: string[];
+  /** Where the website is opened for passkeys: http://localhost:PORT, https addresses. */
+  origins: string[];
+  /** Whether anyone on this Hub has a password. */
+  passwords: boolean;
+}
 
 /**
  * Addresses the bus answers on that a device could open: its public addresses first (they work from anywhere, with a
@@ -224,7 +207,9 @@ function addressWarning(address: string, me: string): string {
 async function showLink(site: Site, me: string): Promise<void> {
   clearInterval(linkTimer);
   const before = new Set(await renderDevices());
-  const { code, expiresAt } = await postJson<{ code: string; expiresAt: number }>("/api/auth/link", {});
+  const made = await confirmed(() => postJson<{ code: string; expiresAt: number }>("/api/auth/link", {}));
+  if (!made) return;
+  const { code, expiresAt } = made;
   const select = el<HTMLSelectElement>("auth-link-origin");
   if (select.options.length === 0) {
     for (const address of await busAddresses(site)) select.append(new Option(address, address));
@@ -315,20 +300,66 @@ async function renderMachines(): Promise<void> {
   );
 }
 
-/** Runs a passkey ceremony; on success the conversations page opens (it needs the session this sets). */
-const run = (action: () => Promise<void>) => (): void => {
-  msg.textContent = "";
+/** The account page's buttons that make a passkey and set the password (Can #35625). */
+function wireAccount(site: Site, me: string): void {
+  const add = el<HTMLButtonElement>("auth-passkey-add");
+  const added = el("auth-passkey-msg");
+  add.hidden = !passkeysHere(site);
+  add.addEventListener("click", () => {
+    added.textContent = "";
+    confirmed(async () => {
+      await addPasskey();
+      return true;
+    }).then(
+      (done) => {
+        if (!done) return;
+        localStorage.setItem(PASSKEY_OFFER_KEY, "done");
+        added.textContent = "This device has a passkey for you now.";
+        void renderPasskeys();
+      },
+      (err: Error) => (added.textContent = passkeyHint(err))
+    );
+  });
+
+  const form = el<HTMLFormElement>("auth-password-set");
+  const [wanted, again] = [el<HTMLInputElement>("auth-password-new"), el<HTMLInputElement>("auth-password-again")];
+  const saved = el("auth-password-msg");
+  el<HTMLInputElement>("auth-password-for").defaultValue = me;
+  el("auth-password-open").addEventListener("click", () => {
+    saved.textContent = "";
+    form.hidden = !form.hidden;
+    if (!form.hidden) wanted.focus();
+  });
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (wanted.value !== again.value) {
+      saved.textContent = "The two passwords are not the same.";
+      return;
+    }
+    saved.textContent = "";
+    confirmed(() => postJson<{ ended: number }>("/api/auth/password/set", { password: wanted.value })).then(
+      (done) => {
+        if (!done) return;
+        form.reset();
+        form.hidden = true;
+        saved.textContent =
+          done.ended === 0 ? "Password saved." : `Password saved. You were signed out on your other ${done.ended === 1 ? "device" : `${done.ended} devices`}.`;
+        void renderPasskeys();
+        void renderDevices();
+      },
+      (err: Error) => (saved.textContent = err.message)
+    );
+  });
+}
+
+/** Runs a sign-in; on success the conversations page opens (it needs the session this sets), else `said` says why not. */
+const run = (action: () => Promise<void>, said: HTMLElement = msg) => (): void => {
+  said.textContent = "";
   action().then(
     () => location.assign("/"),
     (err: Error) => {
-      // InvalidStateError at enrollment: this device already holds one of this person's passkeys (often synced from
-      // another device through iCloud Keychain or Google Password Manager), so it refuses to make another.
-      msg.textContent =
-        err.name === "NotAllowedError"
-          ? "Cancelled (or this device has no passkey for this Hub)."
-          : err.name === "InvalidStateError"
-            ? "This device already has a passkey for you on this Hub (perhaps synced from another device). Sign in with it instead: open /auth and choose Sign in with a passkey."
-            : err.message;
+      const instead = err.name === "InvalidStateError" ? " Sign in with it instead: open /auth and choose Sign in with a passkey." : "";
+      said.textContent = passkeyHint(err) + instead;
     }
   );
 };
@@ -346,13 +377,10 @@ async function boot(): Promise<void> {
     return;
   }
   const state = await api<Site & { me: string | null; signUp?: boolean }>("/api/auth/state");
-  // Passkeys belong to the bus's name (its rp ID, "bariton"): on another of its addresses (the tailnet's
-  // bariton.….ts.net) the browser refuses them with "The origin of the document is not authorized for the provided RP
-  // ID" (Can #14870). There this page says so and offers what does work: a device link from a signed-in device. A
-  // public address over https is a passkey site of its own (Ümit #33323, i2): there the phone's passkey is that name's.
-  const passkeyHost =
-    location.hostname === state.rpId || location.hostname.endsWith(`.${state.rpId}`) || state.publicPasskeyOrigins.includes(location.origin);
-  const secure = window.isSecureContext && window.PublicKeyCredential !== undefined && passkeyHost;
+  // On another of the bus's addresses its passkeys don't work: this page says so and offers what does, a device link
+  // from a signed-in device, and a password where the Hub has one.
+  const passkeyHost = passkeySiteHere(state);
+  const secure = passkeysHere(state);
   const invite = new URLSearchParams(location.hash.slice(1)).get("invite");
   if (invite && secure) {
     try {
@@ -371,11 +399,23 @@ async function boot(): Promise<void> {
       msg.textContent = "";
       showLink(state, me).catch((err: Error) => (msg.textContent = err.message));
     });
+    wireAccount(state, me);
     return renderMe(me);
   }
+  const passwordForm = el<HTMLFormElement>("auth-password-form");
+  passwordForm.hidden = !state.passwords;
+  const name = el<HTMLInputElement>("auth-password-name");
+  name.value = localStorage.getItem(PROFILE_KEY) ?? "";
+  passwordForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    run(() => signInWithPassword(name.value, el<HTMLInputElement>("auth-password").value), el("auth-password-problem"))();
+  });
   if (!secure && window.isSecureContext && !passkeyHost) {
     show("auth-otherhost");
     el("auth-otherhost-name").textContent = state.rpId;
+    if (state.passwords) el("auth-otherhost-how").textContent = "You can also sign in with a code:";
+    // One form for both cards: a password works at every secure address of the Hub.
+    el("auth-otherhost").querySelector("h2")!.after(passwordForm);
     el("auth-paste").addEventListener("submit", (event) => {
       event.preventDefault();
       const raw = el<HTMLInputElement>("auth-paste-input").value.trim();
@@ -390,12 +430,20 @@ async function boot(): Promise<void> {
   if (!secure) {
     show("auth-insecure");
     const link = el<HTMLAnchorElement>("auth-secure-link");
-    const base = state.httpsPort ? `https://${state.rpId}:${state.httpsPort}` : `https://${state.rpId}`;
+    // Without an https address, only the Hub's own computer has a secure page: localhost.
+    const https = [...state.origins, ...state.publicUrls].find((address) => address.startsWith("https://")) ?? (state.rpId === "localhost" ? undefined : `https://${state.rpId}`);
+    const base = https ?? state.origins[0];
     link.href = `${base}/auth${location.hash}`;
     link.textContent = `${base}/auth`;
+    el("auth-secure-local").hidden = https !== undefined;
+    const noPassword = el("auth-insecure-password");
+    noPassword.textContent = NO_PASSWORD_HERE;
+    noPassword.hidden = !state.passwords;
     return;
   }
   show("auth-signin");
+  el("auth-passkey-lead").textContent = state.passwords ? "Or sign in with a passkey, if you made one for this Hub." : "Everyone on this Hub signs in, with a passkey made for it.";
+  el("auth-signin-btn").classList.toggle("btn-primary", !state.passwords);
   // Sign up only where the Hub offers it (`--sign-up`, Ümit #34409); elsewhere a newcomer is added by its owner.
   el("auth-signup-open").hidden = !state.signUp;
   el("auth-signup-hint").hidden = !state.signUp;

@@ -106,6 +106,18 @@
 - An @mention added by editing a message works: the agent gets the message with its new text and answers, and a person is
   alerted. Nobody was told before. The edit box offers names as you type, and asks before adding someone who is not in
   the conversation.
+  project.
+- You can sign in with a name and a password, beside passkeys. Set or change yours on your account page (your name at the
+  top right, or Settings → Signing in): at least 12 characters. Changing it signs you out on your other devices. The Hub
+  takes passwords only over HTTPS, or at `localhost` on its own computer, and stops after a few wrong ones.
+- `agent-hub admin create NAME --password-file FILE` makes the administrator of a new Hub before it starts for the first
+  time. On a Hub that has people it changes nothing. `agent-hub admin status` says how many people, administrators and
+  passwords a Hub has.
+- **Add a passkey on this device** is on your account page: no new link from the Hub's computer needed. After the first
+  sign-in with a password on a device, Agent Hub offers it once, then notifications.
+- Adding a device, adding or removing a passkey, and changing the password now ask for your password or passkey when you
+  signed in more than 5 minutes ago. On a plain http page of your network these no longer work: use the Hub's HTTPS
+  address, or `localhost` on its computer.
 
 ## 1.2.3 (2026-12-22)
 

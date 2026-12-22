@@ -1,7 +1,8 @@
 // The first screen after a device made its passkey (Ümit #33323, i2: "with notifications switched on in the phone's
-// first screen"): one card offering notifications while Agent Hub is closed. Turn on asks the browser and subscribes, as
-// Settings → Notifications on this device does (push.ts); Not now ends the offer for good. An iPhone in Safari cannot
-// take them: the card says to add the Home Screen app first, and offers them again once opened from there.
+// first screen") or signed in with a password (Can #35625): one card offering notifications while Agent Hub is closed.
+// Turn on asks the browser and subscribes, as Settings → Notifications on this device does (push.ts); Not now ends the
+// offer for good. An iPhone in Safari cannot take them: the card says to add the Home Screen app first, and offers them
+// again once opened from there.
 import { PUSH_OFFER_KEY } from "./api";
 import { errorText } from "./format";
 import { h } from "./html";
@@ -24,12 +25,13 @@ export async function offerPush(): Promise<void> {
   show(offerCard());
 }
 
-function show(card: HTMLElement): void {
+/** Shows a first screen's offer in place of the one before (passkeyoffer.ts too). */
+export function show(card: HTMLElement): void {
   document.querySelector(".push-offer")?.remove();
   document.body.append(card);
 }
 
-function card(title: string, text: string): { box: HTMLElement; what: HTMLElement; actions: HTMLElement } {
+export function card(title: string, text: string): { box: HTMLElement; what: HTMLElement; actions: HTMLElement } {
   const box = h("div", "agent-request push-offer");
   box.setAttribute("role", "dialog");
   box.setAttribute("aria-label", title);
@@ -39,7 +41,7 @@ function card(title: string, text: string): { box: HTMLElement; what: HTMLElemen
   return { box, what, actions };
 }
 
-function button(text: string, primary: boolean, onClick: () => void): HTMLButtonElement {
+export function button(text: string, primary: boolean, onClick: () => void): HTMLButtonElement {
   const b = h("button", primary ? "btn btn-primary" : "btn", text);
   b.type = "button";
   b.addEventListener("click", onClick);

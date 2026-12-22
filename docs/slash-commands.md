@@ -104,7 +104,7 @@ of the `message-bus` tool, which reach the same routes.
 | Notices | replies from the shared `@system` participant, with `systemSource` |
 
 The extension keeps its state in `<data-dir>/task-ext/tasks.sqlite`; the Hub and the extension share
-`<data-dir>/task-extension.secret`. Approval decisions need a person signed in with a passkey: the Hub passes
+`<data-dir>/task-extension.secret`. Approval decisions need a signed-in person: the Hub passes
 `verified` with the caller.
 
 ## Future direction (not built)

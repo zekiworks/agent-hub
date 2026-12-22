@@ -26,7 +26,7 @@ import { about } from "./about";
 import { handleAgentTokens, postDisplayName, postSetting, socketHandlers } from "./agents";
 import { HumanAuth, rolesOf, signedUpHumans } from "./auth";
 import { RESERVED_IDS } from "./people";
-import { handleAuth } from "./auth-routes";
+import { handleAuth, type Caller } from "./auth-routes";
 import { BusContext, tokenHash } from "./context";
 import { canSee, handleConversationRoute, mayRead, type Reader } from "./conversations";
 import { BusDatabase } from "./db";
@@ -486,7 +486,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   }, EXPIRY_CHECK_MS);
   let lanUrls: string[] = [];
 
-  const handleApi = async (req: Request, url: URL): Promise<Response> => {
+  const handleApi = async (req: Request, url: URL, caller: Caller): Promise<Response> => {
     const { pathname } = url;
     const method = req.method;
     if (method === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -501,7 +501,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       return json(health);
     }
     if (pathname.startsWith("/api/auth/")) {
-      return handleAuth(auth, { rpId, httpsPort: boundHttpsPort, publicUrls: options.publicUrls ?? [], adminPages: options.extensionAdmins }, req, url);
+      return handleAuth(auth, { rpId, httpsPort: boundHttpsPort, publicUrls: options.publicUrls ?? [], adminPages: options.extensionAdmins }, req, url, caller);
     }
     // Extensions' own calls (gpudash's notices, "changed", agents' folders; others' notices): signed with their
     // secret, not signed in.
@@ -1010,7 +1010,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         }
         if (pathname.startsWith("/api/")) {
           try {
-            return await gzipLarge(req, await handleApi(req, url));
+            return await gzipLarge(req, await handleApi(req, url, { address: srv.requestIP(req)?.address ?? "", tls: tls !== undefined }));
           } catch (error) {
             const res = errorResponse(error);
             // Sign-in failures are invisible otherwise (they happen on someone's phone): the journal keeps why.
