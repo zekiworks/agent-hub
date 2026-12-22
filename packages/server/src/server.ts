@@ -327,6 +327,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const push = new WebPush(db.db, path.join(dataDir, "push-vapid.json"), {
     subject: options.publicUrls?.[0] ?? "mailto:agent-hub@localhost",
     anyEndpoint: options.pushAnyEndpoint,
+    notifyFrom: (id) => db.getParticipant(id)?.settings.notifyFrom,
   });
   // "Waiting for your answer" (Ümit #14881): the first `box=needs` extension judges agents' messages for listed people.
   const needsBox = Object.values(options.boxes ?? {}).find((box) => box.role === "needs");
@@ -347,12 +348,13 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const email = new Email(ctx, mailBox ? { ...mailBox[1], secret: secretAt(path.join(dataDir, `${mailBox[0]}-extension.secret`)) } : undefined, options.email);
   // The card under a message's link (Can #33015): the Hub reads the page and serves its picture.
   const linkPreviews = new LinkPreviews(options.linkPreviewHosts);
-  ctx.hub.onMessage = (message, conversation, actor, where) => {
+  ctx.hub.onMessage = (message, conversation, actor, where, followers) => {
     push.notify(
       message,
       conversation,
       whereThreads(where),
       (id) => ctx.hub.isHuman(id) && id !== actor,
+      followers,
       (id) => ctx.hub.isLooking(id),
       { expect: (id) => ctx.hub.awaitSeen(id, message.seq), take: (id) => ctx.hub.takeSeen(id, message.seq) }
     );
@@ -521,14 +523,15 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         ...(extensions ? { commands: await extensions.commands().catch(() => []) } : {}),
         uiVersion: website.version(),
         ...(options.sttUrl ? { speechToText: true } : {}),
-        // A person's own bookmarks (Can #11065), tasks (Can #12197), read marks (Can #32710) and tabs (Can #11480): theirs
-        // alone, in their own state.
+        // A person's own bookmarks (Can #11065), tasks (Can #12197), read marks (Can #32710), tabs (Can #11480) and whose
+        // messages may alert them (Can #38941): theirs alone, in their own state.
         ...(viewer.kind === "human"
           ? {
               bookmarks: db.bookmarksOf(viewer.id),
               ownTasks: db.ownTasksOf(viewer.id),
               readMarks: db.readMarksOf(viewer.id),
               tabs: db.tabsOf(viewer.id),
+              notifyFrom: db.getParticipant(viewer.id)?.settings.notifyFrom ?? {},
               roles: rolesOf(db.db, viewer.id),
               ...(liveAgents.length > 0 ? { liveAgents } : {}),
             }

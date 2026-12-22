@@ -114,6 +114,13 @@ export function renameAgent(db: Database, from: string, to: string, newPath?: st
       const renamed = JSON.stringify(JSON.parse(form, (_key, value: unknown) => (value === oldId ? newId : value)));
       if (renamed !== form) db.query("UPDATE participants SET settings_json = json_set(settings_json, '$.bugForm', json(?2)) WHERE id = ?1").run(id, renamed);
     }
+    // The level people gave it in Who may notify me (Can #38941): there its id is the key.
+    const levels = db.query<{ id: string; levels: string }, []>("SELECT id, json_extract(settings_json, '$.notifyFrom') AS levels FROM participants WHERE json_type(settings_json, '$.notifyFrom') = 'object'");
+    for (const { id, levels: stored } of levels.all()) {
+      const { [oldId]: level, ...others } = JSON.parse(stored) as Record<string, string>;
+      if (level === undefined) continue;
+      db.query("UPDATE participants SET settings_json = json_set(settings_json, '$.notifyFrom', json(?2)) WHERE id = ?1").run(id, JSON.stringify({ ...others, [newId]: level }));
+    }
     if (tables.has("message_forwards")) {
       db.query("UPDATE message_forwards SET to_label = ?2 WHERE to_label = ?1").run(`@${oldId}`, `@${newId}`);
     }

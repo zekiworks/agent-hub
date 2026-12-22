@@ -4,7 +4,7 @@
 // until tapped, closed with ✕, or its conversation is opened (Ümit #10168: 12 s was too short to catch). One banner per
 // conversation, with how many answers it holds; no limit on how many conversations (Can #11976: dropping the oldest
 // silently was worse than a timer).
-import { destinationPath, whereThreads, type Conversation, type DeliveryWhere, type Message, type PostMessageResponse } from "@agent-bus/protocol";
+import { destinationPath, mayAlert, whereThreads, type Conversation, type DeliveryWhere, type Message, type PostMessageResponse } from "@agent-bus/protocol";
 import { ApiError, postJson } from "./api";
 import { destinationText } from "./composer";
 import { dom, PHONE } from "./dom";
@@ -53,15 +53,22 @@ export const PULSE_MS = 1600;
 
 /**
  * `message` answers me: it quotes me, is for me without naming me (Message.notifies: its assignee's comment on a bug I
- * report, Can #35929), mentions me, follows my own last message there, or is in a DM with me.
+ * report, Can #35929), mentions me, follows my own last message there, or is in a DM with me. What I chose for its
+ * sender decides then (Settings → Who may notify me, Can #38941): less, or also a thread I follow (`following`, as the
+ * Hub said).
  */
-export function answersMe(message: Message, conversation: Conversation, previous: Message | undefined): boolean {
+export function answersMe(message: Message, conversation: Conversation, previous: Message | undefined, following: boolean): boolean {
   if (!state.me || message.from === state.me) return false;
   if (conversation.kind !== "all" && !conversation.members.includes(state.me)) return false;
-  if (message.quote?.from === state.me || message.notifies?.includes(state.me)) return true;
-  if (previous?.from === state.me) return true;
-  if (conversation.kind === "dm") return true;
-  return new RegExp(`(^|[^\\w@])@${state.me}(?![\\w-])`, "i").test(message.text);
+  // Muted here: no banner either, as there is no push and no notification (ui/notify.ts, push.ts).
+  if (conversation.notify?.[state.me] === "none") return false;
+  const needs =
+    message.quote?.from === state.me ||
+    !!message.notifies?.includes(state.me) ||
+    previous?.from === state.me ||
+    conversation.kind === "dm" ||
+    new RegExp(`(^|[^\\w@])@${state.me}(?![\\w-])`, "i").test(message.text);
+  return mayAlert(message, conversation, state.me, state.notifyFrom, { needs, follows: following });
 }
 
 /**

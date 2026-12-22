@@ -1,12 +1,13 @@
 // Loading state and messages from the server, and recording each new message (socket or POST response).
 import { registerAgentPages } from "./agentpages";
 import { answersMe, showAnswer } from "./toast";
-import { FILE_SYSTEM_SOURCE, PUBLISHED_SYSTEM_SOURCE, type Conversation, type DeliveryWhere, type Message, type MessagesResponse, type StateResponse } from "@agent-bus/protocol";
+import { FILE_SYSTEM_SOURCE, mayAlert, PUBLISHED_SYSTEM_SOURCE, type Conversation, type DeliveryWhere, type Message, type MessagesResponse, type StateResponse } from "@agent-bus/protocol";
 import { api, isGone } from "./api";
 import { showError } from "./composer";
 import { dom, nearBottom, scrollToBottom } from "./dom";
 import { errorText } from "./format";
 import { notify } from "./notify";
+import { notifyFromChanged } from "./notifyfrom";
 import { onScreen } from "./seen";
 import { sendViewer } from "./socket";
 import { appendMessage, applyEarlyReceipts, renderHeader, renderMessages, showEmpty } from "./render";
@@ -68,6 +69,7 @@ export async function loadState(): Promise<void> {
   state.ownTasks = res.ownTasks ?? [];
   state.readMarks = res.readMarks ?? { conversations: {}, threads: {} };
   state.tabs = res.tabs ?? [];
+  notifyFromChanged(res.notifyFrom ?? {});
   state.boxes = res.boxes ?? {};
   state.commands = res.commands ?? [];
   state.speechToText = res.speechToText === true;
@@ -94,13 +96,14 @@ const MISSED_BANNERS = 5;
 
 /**
  * Banners for the answers to me in a freshly loaded page of `conv` that came after `after` (a time from `knownUntil`)
- * and are not on screen; `shown` counts across conversations, toward MISSED_BANNERS.
+ * and are not on screen; `following`: those of them in threads I follow, as the Hub said (MessagesResponse.following);
+ * `shown` counts across conversations, toward MISSED_BANNERS.
  */
-export function missedBanners(conv: Conversation, messages: readonly Message[], after: number, shown: { n: number }): void {
+export function missedBanners(conv: Conversation, messages: readonly Message[], following: readonly number[], after: number, shown: { n: number }): void {
   if (after <= 0) return;
   messages.forEach((m, i) => {
     if (shown.n >= MISSED_BANNERS || m.createdAt <= after || m.from === state.me || viewingNow(conv.id)) return;
-    if (!answersMe(m, conv, messages[i - 1])) return;
+    if (!answersMe(m, conv, messages[i - 1], following.includes(m.seq))) return;
     shown.n += 1;
     showAnswer(m, conv);
   });
@@ -436,9 +439,9 @@ dom.loadEarlierBtn.addEventListener("click", () => void loadEarlier());
  * Records a message (from the viewer socket or a POST response). `actor`: the person whose own step it reports (the Hub
  * says so); for them it is no alert, no banner and no notification, on this page as on their phone (Codex #33737,
  * #33740). It still counts as unread, as it does when the page loads again. `where`: its thread and sub-thread, as the
- * Hub said, for its banner (Ümit #35065).
+ * Hub said, for its banner (Ümit #35065). `following`: the Hub says it is in a thread I follow (Can #38948).
  */
-export function receive(message: Message, conversation: Conversation, actor?: string, where?: DeliveryWhere): void {
+export function receive(message: Message, conversation: Conversation, actor?: string, where?: DeliveryWhere, following = false): void {
   state.conversations.set(conversation.id, conversation);
   noteKnown([message]);
   const cache = state.caches.get(conversation.id);
@@ -461,7 +464,7 @@ export function receive(message: Message, conversation: Conversation, actor?: st
     if (viewingNow(conversation.id)) {
       markRead(conversation.id);
     } else {
-      if (answersMe(message, conversation, previous) && actor !== state.me) showAnswer(message, conversation, where);
+      if (answersMe(message, conversation, previous, following) && actor !== state.me) showAnswer(message, conversation, where);
       state.unread.set(conversation.id, (state.unread.get(conversation.id) ?? 0) + 1);
       if (isForMe(message, conversation)) {
         state.attention.set(conversation.id, (state.attention.get(conversation.id) ?? 0) + 1);
@@ -488,14 +491,15 @@ export function receive(message: Message, conversation: Conversation, actor?: st
     // An answer to me in the open conversation that is not on screen (folded into a thread, or another thread is
     // open) gets its banner too (Ümit #19174: a reply in her thread of #agent hub came with no banner, while she read
     // the room).
-    if (!known && actor !== state.me && viewingNow(conversation.id) && !shownMessage(message.seq) && answersMe(message, conversation, previous)) {
+    if (!known && actor !== state.me && viewingNow(conversation.id) && !shownMessage(message.seq) && answersMe(message, conversation, previous, following)) {
       showAnswer(message, conversation, where);
     }
   }
   if (!known && message.from !== state.me && actor !== state.me) {
     // Once drawn: on screen, the Hub holds its push back (Codex #33383: only the page knows what shows); else the
-    // two-red-dot messages (they mention me, are assigned to me, or it is a conversation of two) get a notification.
+    // two-red-dot messages (they mention me, are assigned to me, or it is a conversation of two) get a notification, by
+    // what I chose for their sender (Can #38941).
     if (onScreen(message.seq)) sendViewer({ type: "seen", seq: message.seq });
-    else if (isUrgent(message, conversation)) notify(message, conversation);
+    else if (mayAlert(message, conversation, state.me, state.notifyFrom, { needs: isUrgent(message, conversation), follows: following })) notify(message, conversation);
   }
 }

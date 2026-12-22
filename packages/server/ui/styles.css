@@ -5097,6 +5097,144 @@ ul.md-list ul.md-list { list-style: circle; }
   cursor: pointer;
 }
 
+/* Settings → Who may notify me (notifyfrom.ts; Can #38941): one row per sender, its name and a four-way switch; a long
+   list scrolls in its own box, so Settings stays short. */
+.notify-from {
+  scroll-margin-top: 80px;
+}
+
+.notify-from .dialog-hint,
+.notify-from-key {
+  margin: 0 0 8px;
+}
+
+.notify-from-key {
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.notify-from-key strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.notify-from-filter {
+  margin: 4px 0 8px;
+}
+
+.notify-from-list {
+  /* Ends within a row, not between two: it goes on. */
+  max-height: 350px;
+  overflow-y: auto;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.notify-from-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 0;
+}
+
+.notify-from-row + .notify-from-row {
+  border-top: 1px solid var(--border);
+}
+
+.notify-from-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notify-from .notify-from-nobody {
+  margin: 10px 0;
+}
+
+.notify-from .notify-from-note {
+  min-height: 1.4em;
+  margin: 6px 0 16px;
+}
+
+.notify-from .notify-from-failed {
+  color: var(--error);
+}
+
+/* Radio buttons as one switch: each choice a segment, the radio itself unseen over it (focus, keys and screen readers
+   as ever). */
+.segmented {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--input);
+}
+
+.segmented-option {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.segmented-option > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.segmented-option:hover {
+  color: var(--text);
+}
+
+.segmented-option:has(:checked) {
+  background: var(--accent);
+  color: var(--primary-ink);
+}
+
+.segmented-option:has(:focus-visible) {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
+@media (max-width: 640px) {
+  /* The name above its switch, which takes the whole width: thumb-sized. */
+  .notify-from-row {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 8px 0 10px;
+  }
+
+  .notify-from-list {
+    max-height: 55vh;
+  }
+
+  .segmented {
+    grid-auto-columns: minmax(0, 1fr);
+  }
+
+  /* Four in a phone's width: the long ones on two lines. */
+  .segmented-option {
+    min-height: 44px;
+    padding: 0 4px;
+    line-height: 1.2;
+    text-align: center;
+    white-space: normal;
+  }
+}
+
 .settings-agent-names {
   margin-bottom: 16px;
 }

@@ -105,10 +105,10 @@ export function readMarksChanged(marks: readonly ReadMark[]): void {
 type Counts = { conv: Conversation; unread: number; attention: number; urgent: number };
 
 /** `conv`'s unread messages, from its newest page; `onPage` sees that page. */
-async function count(conv: Conversation, onPage?: (conv: Conversation, messages: readonly Message[]) => void): Promise<Counts> {
+async function count(conv: Conversation, onPage?: (conv: Conversation, page: MessagesResponse) => void): Promise<Counts> {
   const res = await api<MessagesResponse>(`/api/conversations/${encodeURIComponent(conv.id)}/messages?limit=${PAGE_SIZE}`);
   const fresh = res.messages.filter((m) => m.createdAt > readSince(conv.id) && m.from !== state.me);
-  onPage?.(conv, res.messages);
+  onPage?.(conv, res);
   return {
     conv,
     unread: fresh.length,
@@ -167,7 +167,7 @@ let refreshGeneration = 0;
  * each conversation's freshly loaded newest page (a reconnect shows banners from it for what came while the page was
  * away).
  */
-export async function refreshUnread(onPage?: (conv: Conversation, messages: readonly Message[]) => void): Promise<void> {
+export async function refreshUnread(onPage?: (conv: Conversation, page: MessagesResponse) => void): Promise<void> {
   if (!state.me) return;
   const generation = ++refreshGeneration;
   // Only the first visit's time: marking every conversation read here would carry "all read" to my other browsers.

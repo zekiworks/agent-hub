@@ -4,11 +4,12 @@
 // Google's, Mozilla's) only passes ciphertext along. Which messages: a DM, one that @mentions the person, a reply to
 // their message, a task or approval assigned to them (Ümit #33337: an approval's @names are taken off its text, so its
 // assignee was told of it only in a DM), a comment by its assignee on a bug they report (Message.notifies; Can #35929);
-// never their own, never in a conversation they set to "none".
+// never their own, never in a conversation they set to "none"; less, or also threads they follow, for a sender they chose
+// that for (Settings → Who may notify me, Can #38941, #38948; the protocol's mayAlert).
 import type { Database } from "bun:sqlite";
 import { createECDH, createPrivateKey, generateKeyPairSync, hkdfSync, randomBytes, sign, createCipheriv, type KeyObject } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { conversationLabel, titledName, destinationPath, mentionedIds, plainText, taskOf, type Conversation, type Message, type PathThread, type PushPayload, type WebPushSubscription } from "@agent-bus/protocol";
+import { awaitsApproval, conversationLabel, titledName, destinationPath, mayAlert, mentionedIds, plainText, taskOf, type Conversation, type Message, type NotifyFrom, type PathThread, type PushPayload, type WebPushSubscription } from "@agent-bus/protocol";
 import { HttpError } from "./http";
 
 /** The push services browsers use; a subscription elsewhere is refused (the bus would POST to any address). */
@@ -30,6 +31,8 @@ export interface PushOptions {
   subject: string;
   /** Tests only: allow http:// endpoints on any host. */
   anyEndpoint?: boolean;
+  /** Whose messages alert person `id`, and which (Can #38941). */
+  notifyFrom(id: string): NotifyFrom | undefined;
 }
 
 interface SubscriptionRow {
@@ -101,6 +104,7 @@ export class WebPush {
    * page shows it already (Ümit #14595). For a person `looking` at Agent Hub somewhere, the push waits SEEN_WAIT_MS
    * for their page to say it is on screen (`seen`: the wait starts with `expect`, `take` ends it with the answer);
    * everyone else gets it at once (Codex #33345: an approval in another room reached none of the person's devices).
+   * `followers`: those it alerts as in a thread they follow (Hub.followersOf; Can #38948).
    * `threads`: the thread it is in and each sub-thread down to its own (Hub.threadPathOf). Never throws: a
    * notification that fails costs nothing but itself.
    */
@@ -109,10 +113,11 @@ export class WebPush {
     conversation: Conversation,
     threads: readonly PathThread[],
     isHuman: (id: string) => boolean,
+    followers: ReadonlySet<string>,
     looking: (id: string) => boolean = () => false,
     seen: { expect(id: string): void; take(id: string): boolean } = { expect: () => {}, take: () => false }
   ): void {
-    const people = this.peopleFor(message, conversation, isHuman);
+    const people = this.peopleFor(message, conversation, isHuman, followers);
     if (people.length === 0) return;
     // Where, as the website names it: a room's or project's own title ("#agent hub"), else its address (Ümit #14043:
     // '#hilde-hub ("#agent hub")' was not its name); then its thread and sub-thread (Ümit #35065: "they should receive
@@ -129,7 +134,7 @@ export class WebPush {
      * opens the approval with that choice ready, to confirm in the signed-in app. The notification alone decides nothing.
      */
     const payloadFor = (id: string): PushPayload => {
-      const open = task?.type === "approval" && task.assignees.some((a) => a.id === id && (a.state === "open" || a.state === "accepted"));
+      const open = awaitsApproval(message, id);
       return {
         title: `@${message.from}${where}`,
         body: text.length > BODY_CHARS ? `${text.slice(0, BODY_CHARS - 1)}…` : text,
@@ -165,7 +170,7 @@ export class WebPush {
   }
 
   /** The people `message` needs: see the file comment. */
-  peopleFor(message: Message, conversation: Conversation, isHuman: (id: string) => boolean): string[] {
+  peopleFor(message: Message, conversation: Conversation, isHuman: (id: string) => boolean, followers: ReadonlySet<string>): string[] {
     if (message.deletedAt) return [];
     const mentioned = mentionedIds(message.text);
     const answered = message.quote?.from;
@@ -175,7 +180,10 @@ export class WebPush {
         isHuman(id) &&
         id !== message.from &&
         conversation.notify?.[id] !== "none" &&
-        (conversation.kind === "dm" || mentioned.includes(id) || answered === id || assigned.includes(id) || !!message.notifies?.includes(id))
+        mayAlert(message, conversation, id, this.options.notifyFrom(id), {
+          needs: conversation.kind === "dm" || mentioned.includes(id) || answered === id || assigned.includes(id) || !!message.notifies?.includes(id),
+          follows: followers.has(id),
+        })
     );
   }
 

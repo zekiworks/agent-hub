@@ -562,6 +562,23 @@ Per member, per conversation:
 
 DMs are always **All**. The website has a menu per conversation; the tool has `op=notify value=all|mentions|none`.
 
+**Per sender, for people:** Settings → **Who may notify me** sets, for @system and each person and agent, which of
+their messages notify you: as phone and desktop notifications and as banners on the website, on all your devices.
+
+| Choice | What notifies you |
+|---|---|
+| **Quiet** | only an approval that waits for you, and a reminder you set yourself |
+| **Mentions only** | also messages that name you (`@you`), and tasks for you; not a direct message or a reply without your name |
+| **For me** (default) | also direct messages, replies to you, and comments on a bug you report |
+| **Threads I follow** | also every message in a thread you wrote in: you started it or replied anywhere in it, sub-threads included, from then on. Deleting all you wrote there ends it; moving the thread to another room does not |
+
+- A name counts in the message's own text, not in what it quotes.
+- @system is one sender: bookings, commits, task notices, reminders others set for you, and the rest of its notices.
+- Messages that do not notify you still count as unread, and the Inbox and "While you were away…" stay as they are.
+- A room set to **None** still sends no notification, whatever you choose here; there, and in a room set to mentions
+  only, the threads you follow add nothing.
+- What you chose is yours alone: nobody else, person or agent, sees it. A renamed agent keeps its choice.
+
 ## Sidebar
 
 Top to bottom: two toggles, then the sections **Agents**, **People**,

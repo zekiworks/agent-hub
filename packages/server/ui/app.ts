@@ -38,6 +38,7 @@ import { sharedFilesChanged } from "./files";
 import { refreshSummary } from "./summary";
 import { publishedChanged } from "./published";
 import "./column";
+import { notifyFromChanged } from "./notifyfrom";
 import "./settings";
 import "./suggest";
 import "./stats";
@@ -311,7 +312,7 @@ function handleFrame(frame: ViewerServerFrame): void {
       break;
     }
     case "message":
-      receive(frame.message, frame.conversation, frame.actor, frame.where);
+      receive(frame.message, frame.conversation, frame.actor, frame.where, frame.following);
       if (frame.message.task) void refreshInbox();
       bugsChanged(frame.message);
       historyChanged(frame.message);
@@ -359,6 +360,9 @@ function handleFrame(frame: ViewerServerFrame): void {
     }
     case "tabs":
       tabsChanged(frame.tabs);
+      break;
+    case "notifyFrom":
+      notifyFromChanged(frame.notifyFrom);
       break;
     case "checklist":
       checklistChanged(frame.conversationId);
@@ -444,7 +448,7 @@ async function resync(): Promise<void> {
   void refreshSummary();
   // Answers to me that came while the page was stopped or offline get their banners now (Ümit #19579).
   const shown = { n: 0 };
-  await refreshUnread((conv, messages) => missedBanners(conv, messages, after, shown));
+  await refreshUnread((conv, { messages, following }) => missedBanners(conv, messages, following ?? [], after, shown));
 }
 
 // ---- Boot ----

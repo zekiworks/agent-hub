@@ -48,6 +48,10 @@ test("rename-agent: history, project, aliases and the moved folder all follow th
   await send(b, { from: "turkce", conversationId: project.conversation.id, text: "joining my project", wake: [] });
   const group = await send(b, { from: "carol", to: "@{turkce,beta}", text: "plan" });
   await send(b, { from: "turkce", conversationId: group.conversation.id, text: "reading runs are going", wake: [] });
+  // Whom carol keeps quiet (Can #38941), by id.
+  for (const [sender, level] of [["turkce", "quiet"], ["beta", "mentions"]]) {
+    expect((await postJson(b, "/api/settings", { from: "carol", key: "notifyFrom", value: { sender, level } })).status).toBe(200);
+  }
   for (const ws of sockets.splice(0)) ws.close();
   await b.stop();
 
@@ -79,6 +83,7 @@ test("rename-agent: history, project, aliases and the moved folder all follow th
     signoffs: ["jack"],
     rooms: { [project.conversation.id]: { verifier: "jack", collaborators: ["jack"], priority: "P1" } },
   });
+  expect(state.notifyFrom).toEqual({ beta: "mentions", jack: "quiet" });
   const named = await getJson<MessagesResponse>(b, `/api/conversations/${project.conversation.id}/messages`, "carol");
   expect(named.messages[0]?.task?.bug).toMatchObject({ collaborators: ["jack", "beta"], signoffs: [{ id: "jack" }] });
 

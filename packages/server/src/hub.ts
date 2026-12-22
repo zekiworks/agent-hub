@@ -5,6 +5,7 @@ import {
   threadPath,
   RETIRED_AFTER_DAYS,
   shouldWake,
+  senderLevel,
   SYSTEM_AGENT_ID,
   SYSTEM_SOURCE_AGENT_IDS,
   type AgentServerFrame,
@@ -18,6 +19,7 @@ import {
   type PathThread,
   type ExpiredFrame,
   type Message,
+  type NotifyFrom,
   type Participant,
   type Receipt,
   type ReceiptFrame,
@@ -332,13 +334,15 @@ export class Hub {
   toParticipant(record: ParticipantRecord): Participant {
     const connections = record.kind === "agent" ? (this.agentSockets.get(record.id)?.size ?? 0) : 0;
     const connectionError = record.kind === "agent" ? this.connectionError(record.id) : undefined;
+    // Everyone gets everyone's settings; whom a person keeps quiet is theirs alone (Can #38941).
+    const { notifyFrom: _, ...settings } = record.settings;
     const participant: Participant = {
       id: record.id,
       kind: record.kind,
       online: connections > 0 && connectionError === undefined,
       connections,
       lastSeenAt: record.lastSeenAt,
-      settings: record.settings,
+      settings,
     };
     if (record.id === SYSTEM_AGENT_ID) {
       participant.online = true;
@@ -727,9 +731,34 @@ export class Hub {
 
   /**
    * Called with every new message once it is published (the bus's Web Push, push.ts); `actor`: the person whose own
-   * step a notice reports, who is not notified of it; `where`: where it is (whereOf), for the notification's path.
+   * step a notice reports, who is not notified of it; `where`: where it is (whereOf), for the notification's path;
+   * `followers`: whom it alerts as in a thread they follow (followersOf).
    */
-  onMessage?: (message: Message, conversation: Conversation, actor: string | undefined, where: DeliveryWhere | undefined) => void;
+  onMessage?: (message: Message, conversation: Conversation, actor: string | undefined, where: DeliveryWhere | undefined, followers: ReadonlySet<string>) => void;
+
+  /**
+   * The people of `conversation` who chose to be alerted of this sender's messages in threads they follow, and follow
+   * `message`'s: they wrote in it before (Can #38948). The thread is read only when someone chose that.
+   */
+  private followersOf(message: Message, conversation: Conversation): ReadonlySet<string> {
+    const people = message.threadId === undefined ? [] : conversation.kind === "all" ? [...this.humans] : conversation.members.filter((id) => this.isHuman(id));
+    return new Set(people.filter((id) => id !== message.from && this.followedBy(id, [message]).length > 0));
+  }
+
+  /** Those of `messages` that `person` is alerted of as in a thread they follow (followersOf), by number. */
+  followedBy(person: string, messages: readonly Message[]): number[] {
+    const notifyFrom = this.db.getParticipant(person)?.settings.notifyFrom;
+    if (!notifyFrom) return [];
+    const since = new Map<number, number>();
+    return messages
+      .filter((m) => {
+        // A message that answers nothing is loose in the room, or starts a thread nobody wrote in before.
+        if (m.threadId === undefined || m.from === person || senderLevel(notifyFrom, m.from) !== "following") return false;
+        if (!since.has(m.threadId)) since.set(m.threadId, this.db.firstInThread(person, m.threadId) ?? Infinity);
+        return since.get(m.threadId)! < m.seq;
+      })
+      .map((m) => m.seq);
+  }
 
   /** Delivers a new message to its connected recipients and shows it to the viewers; where it is (whereOf). */
   publishMessage(message: Message, conversation: Conversation, actor?: string): DeliveryWhere | undefined {
@@ -739,18 +768,22 @@ export class Hub {
       this.deliver(this.deliveryTargets(to, session), message, conversation, recipient);
     }
     const where = this.whereOf(message, conversation);
-    this.showMessage(message, conversation, actor, where);
-    this.onMessage?.(message, conversation, actor, where);
+    const followers = this.followersOf(message, conversation);
+    this.showMessage(message, conversation, actor, where, followers);
+    this.onMessage?.(message, conversation, actor, where, followers);
     return where;
   }
 
   /**
    * Shows a new message to the viewers only: no agent gets it, nobody is notified (@system's moved> note, Ümit #25686).
    * With where it is, as agents get it: its banner names the thread and sub-thread (Ümit #35065).
+   * Only `followers`' own pages hear that they follow it.
    */
-  showMessage(message: Message, conversation: Conversation, actor?: string, where = this.whereOf(message, conversation)): void {
-    const viewerFrame = JSON.stringify({ type: "message", message, conversation, ...(actor ? { actor } : {}), ...(where ? { where } : {}) } satisfies ViewerServerFrame);
-    for (const ws of this.viewersOf(conversation)) ws.send(viewerFrame);
+  showMessage(message: Message, conversation: Conversation, actor?: string, where = this.whereOf(message, conversation), followers: ReadonlySet<string> = new Set()): void {
+    const frame = { type: "message" as const, message, conversation, ...(actor ? { actor } : {}), ...(where ? { where } : {}) };
+    const viewerFrame = JSON.stringify(frame satisfies ViewerServerFrame);
+    const followerFrame = followers.size > 0 ? JSON.stringify({ ...frame, following: true } satisfies ViewerServerFrame) : viewerFrame;
+    for (const ws of this.viewersOf(conversation)) ws.send(ws.data.kind === "viewer" && ws.data.human && followers.has(ws.data.human) ? followerFrame : viewerFrame);
   }
 
   /**
@@ -829,6 +862,12 @@ export class Hub {
   /** `human`'s tab order changed (Can #11480): only their own open pages hear of it. */
   tabsChanged(human: string, tabs: string[]): void {
     const frame = JSON.stringify({ type: "tabs", tabs } satisfies ViewerServerFrame);
+    for (const ws of this.viewers) if (ws.data.kind === "viewer" && ws.data.human === human) ws.send(frame);
+  }
+
+  /** `human` changed whose messages may alert them (Can #38941): only their own open pages hear of it. */
+  notifyFromChanged(human: string, notifyFrom: NotifyFrom): void {
+    const frame = JSON.stringify({ type: "notifyFrom", notifyFrom } satisfies ViewerServerFrame);
     for (const ws of this.viewers) if (ws.data.kind === "viewer" && ws.data.human === human) ws.send(frame);
   }
 

@@ -10,6 +10,7 @@ import { state } from "./state";
 import { setSuggestionsOn, suggestionBox, suggestionsOn } from "./suggest";
 import { autoSendMs, chosenMicrophone, microphones, setAutoSendMs, setChosenMicrophone, setVoiceIntoBox, voiceIntoBox } from "./voice";
 import { NOTIFY_BUTTON_SHOWN_KEY, renderNotifyButton } from "./notify";
+import { notifyFromSetting, showNotifyFrom } from "./notifyfrom";
 import { pushState, testPush, turnPushOff, turnPushOn, type PushState } from "./push";
 import { unblockHint } from "./unblock";
 import { setThreadsOn, threadsOn } from "./threads";
@@ -52,6 +53,7 @@ function render(): void {
     head,
     micModeSetting(),
     notificationsSetting(),
+    notifyFromSetting(),
     decisionModelsSetting(me?.settings.needsInbox),
     // Who writes voice messages out, only where the Hub has speech-to-text: without it the models named here never run
     // (1.2.2 new-user pass), and the recording stays audio.
@@ -561,7 +563,11 @@ function suggestionSetting(): HTMLElement {
 
 
 
-dom.settingsBtn.addEventListener("click", () => {
+/** `sender`: opened at their row of Who may notify me (a DM's ⋯). */
+export function openSettings(sender?: string): void {
   render();
   dom.settingsDialog.showModal();
-});
+  if (sender !== undefined) showNotifyFrom(sender);
+}
+
+dom.settingsBtn.addEventListener("click", () => openSettings());

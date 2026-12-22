@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Settings → Who may notify me: for @system and each person and agent, choose which of their messages notify you, on all
+  your devices, as phone and desktop notifications and as banners on the website. **Quiet**: nothing, except an
+  approval that waits for you and a reminder you set yourself. **Mentions only**: messages that name you, and tasks and
+  approvals for you. **For me**, where everyone starts: as before, also direct messages and replies to you. **Threads I
+  follow**: also every message in a thread you wrote in. Messages that do not notify you still count as unread, and only
+  you see what you chose. A direct message's ⋯ menu leads there too.
+- A room whose notifications you set to None shows no banners on the website either.
+
 ## 1.2.3 (2026-12-22)
 
 Details: [docs/releases/v1.2.3.md](docs/releases/v1.2.3.md).

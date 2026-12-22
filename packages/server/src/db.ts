@@ -33,6 +33,7 @@ import {
   type Receipt,
   type Reaction,
   type Highlight,
+  type NotifyFrom,
   type NotifyLevel,
   type ParticipantKind,
   type PinnedMessage,
@@ -605,6 +606,13 @@ export function parseBugForm(value: unknown): AgentSettings["bugForm"] | undefin
   return Object.keys(form).length > 0 ? form : undefined;
 }
 
+/** A person's levels by sender (Can #38941) as stored; anything malformed is left out. */
+function parseNotifyFrom(value: unknown): NotifyFrom | undefined {
+  if (!isJsonObject(value)) return undefined;
+  const levels = Object.entries(value).filter((entry): entry is [string, NotifyFrom[string]] => entry[1] === "quiet" || entry[1] === "mentions" || entry[1] === "following");
+  return levels.length > 0 ? Object.fromEntries(levels) : undefined;
+}
+
 function parseSettings(json: string): AgentSettings {
   const parsed: unknown = JSON.parse(json);
   if (!isJsonObject(parsed)) return { ...DEFAULT_AGENT_SETTINGS };
@@ -618,6 +626,7 @@ function parseSettings(json: string): AgentSettings {
   const threads = typeof parsed.threads === "boolean" ? parsed.threads : undefined;
   // Kept since #31580 but dropped here on every read, so the form forgot it as soon as the page reloaded (Can #33012).
   const bugForm = parseBugForm(parsed.bugForm);
+  const notifyFrom = parseNotifyFrom(parsed.notifyFrom);
   return {
     ...(displayName ? { displayName } : {}),
     ...(englishSpeech ? { englishSpeech } : {}),
@@ -627,6 +636,7 @@ function parseSettings(json: string): AgentSettings {
     ...(needsModels ? { needsModels } : {}),
     ...(threads !== undefined ? { threads } : {}),
     ...(bugForm ? { bugForm } : {}),
+    ...(notifyFrom ? { notifyFrom } : {}),
   };
 }
 
@@ -1084,6 +1094,7 @@ export class BusDatabase {
       this.db.exec("ALTER TABLE messages ADD COLUMN thread_id INTEGER; ALTER TABLE messages ADD COLUMN thread_knots TEXT;");
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id)");
+    this.db.exec("CREATE INDEX IF NOT EXISTS thread_titles_parent ON thread_titles(parent_root) WHERE parent_root IS NOT NULL");
     // A person's own messages, newest first (History, Can #34322).
     this.db.exec("CREATE INDEX IF NOT EXISTS messages_from_seq ON messages(from_id, seq)");
     this.db.transaction(() =>
@@ -1749,6 +1760,24 @@ export class BusDatabase {
       .query<{ one: number }, [number]>("SELECT 1 AS one FROM messages WHERE thread_id = ?1 AND seq != ?1 AND from_kind = 'human' LIMIT 1")
       .get(root);
     return replied ? root : null;
+  }
+
+  /**
+   * The first message `person` wrote, and did not delete, in the thread of reply chain `root` (Message.threadId), its
+   * sub-threads included, those under it by title alone too (Ümit #34609); undefined when they wrote none. They follow
+   * the thread from then on (Can #38948), wherever it moves.
+   */
+  firstInThread(person: string, root: number): number | undefined {
+    return (
+      this.db
+        .query<{ seq: number | null }, [number, string]>(
+          `WITH top(seq) AS (SELECT COALESCE((SELECT parent_root FROM thread_titles WHERE root_seq = ?1 AND title IS NOT NULL), ?1))
+           SELECT MIN(+seq) AS seq FROM messages
+           WHERE thread_id IN (SELECT seq FROM top UNION SELECT t.root_seq FROM top JOIN thread_titles t ON t.parent_root = top.seq WHERE t.title IS NOT NULL)
+             AND +from_id = ?2 AND deleted_at IS NULL`
+        )
+        .get(root, person)?.seq ?? undefined
+    );
   }
 
   /**

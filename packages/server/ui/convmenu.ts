@@ -1,7 +1,7 @@
 // The menu behind a conversation's name (Can #11463): its tab (pin, move; Can #11480) for every conversation, and for a
 // group DM or project also members and adding people, my notifications there, leaving, turning a group DM into a
 // project, a project's topic, visibility and name, archiving (POST /api/conversations/:id/…).
-import type { Conversation, ConversationResponse, NotifyLevel, Participant, ProjectVisibility, ReviewModel, ReviewSettings, ReviewSettingsResponse } from "@agent-bus/protocol";
+import { shownSender, type Conversation, type ConversationResponse, type NotifyLevel, type Participant, type ProjectVisibility, type ReviewModel, type ReviewSettings, type ReviewSettingsResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { askText, closeWindowButton } from "./dialogs";
 import { launcherItems } from "./agentpages";
@@ -13,6 +13,7 @@ import { renderAll, renderMessages } from "./render";
 import { forgetReviewLabels } from "./reviewlabels";
 import { navigate } from "./routing";
 import { renderSidebar } from "./sidebar";
+import { openSettings } from "./settings";
 import { conversationAddress, conversationTitle, participantDisplayName, state } from "./state";
 import { isTab, setTab } from "./tabs";
 import { makeOwnThread, newThread, renameThread, showThreads } from "./threadlist";
@@ -364,6 +365,9 @@ function openNameMenu(): void {
   };
   const agent = directAgent(conv);
   if (agent) item("Rename agent…", () => void renameAgent(agent));
+  // Whether they notify me is set in one place, per sender, not per DM (Can #38941).
+  const other = conv.kind === "dm" && conv.members.includes(state.me) ? conv.members.find((id) => id !== state.me) : undefined;
+  if (other !== undefined) item("Who may notify me…", () => openSettings(shownSender(other)));
   // The gear remains the direct way to add people and agents or change room settings (Ümit #16151); the name's menu
   // leads to the same window, first, on a phone: a folded header or the keyboard hides the gear there (Ümit #18353).
   // On a wider screen, Settings, the 📌 and the Workspace tab are in the header itself, so the menu leaves them out

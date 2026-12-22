@@ -3,6 +3,8 @@
 import {
   baseAgentId,
   isJsonObject,
+  SENDER_LEVELS,
+  shownSender,
   RESOURCES_AGENT_ID,
   SYSTEM_AGENT_ID,
   type ActivityEvent,
@@ -449,11 +451,25 @@ export async function postSetting(ctx: BusContext, req: Request): Promise<{ part
     // (Can #33012); db.ts's parseBugForm keeps what is well formed.
     const bugForm = parseBugForm(body.value);
     settings = { ...participant.settings, ...(bugForm ? { bugForm } : {}) };
+  } else if (body.key === "notifyFrom" && isJsonObject(body.value)) {
+    // Whose messages may alert this person (Can #38941), one sender per request: two devices never undo each other.
+    const { sender, level: wanted } = body.value;
+    const level = SENDER_LEVELS.find((l) => l === wanted);
+    if (typeof sender !== "string" || !level) throw new HttpError(400, `notifyFrom is {sender, level}, level one of ${SENDER_LEVELS.join(", ")}`);
+    const asked = shownSender(sender.trim().replace(/^@/, "").toLowerCase());
+    // Someone no longer on the Hub can only be put back to the default.
+    const id = ctx.hub.knownParticipant(asked)?.id ?? (level === "for-me" ? asked : undefined);
+    if (id === undefined) throw new HttpError(400, `Unknown participant "${sender}"`);
+    if (id === participant.id) throw new HttpError(400, "Your own messages never notify you");
+    const { [id]: _, ...others } = participant.settings.notifyFrom ?? {};
+    settings = { ...participant.settings, notifyFrom: level === "for-me" ? others : { ...others, [id]: level } };
   } else {
-    throw new HttpError(400, "People settings: englishSpeech, voiceLanguage, boolean needsInbox, needsTraining or threads, needsModels (a list of model names), or bugForm");
+    throw new HttpError(400, "People settings: englishSpeech, voiceLanguage, boolean needsInbox, needsTraining or threads, needsModels (a list of model names), bugForm, or notifyFrom ({sender, level})");
   }
   ctx.db.setSettings(participant.id, settings);
-  ctx.hub.broadcastParticipants();
+  // Theirs alone (hub.ts, toParticipant): nobody else hears that something changed.
+  if (body.key === "notifyFrom") ctx.hub.notifyFromChanged(participant.id, settings.notifyFrom ?? {});
+  else ctx.hub.broadcastParticipants();
   if (needsChanged) ctx.hub.needsChanged(participant.id);
   return { participant: redactActivity([ctx.hub.toParticipant({ ...participant, settings })])[0]! };
 }

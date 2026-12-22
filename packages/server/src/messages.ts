@@ -1090,7 +1090,8 @@ export function getMessages(
   }
   const messages = ctx.db.listMessages(conversation.id, parseIntParam("beforeSeq"), limit);
   const threads = offPageThreads(ctx, messages);
-  return { messages, ...(threads.length > 0 ? { threads } : {}) };
+  const following = reader.kind === "human" ? ctx.hub.followedBy(reader.id, messages) : [];
+  return { messages, ...(threads.length > 0 ? { threads } : {}), ...(following.length > 0 ? { following } : {}) };
 }
 
 /**

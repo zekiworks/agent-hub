@@ -54,7 +54,22 @@ export interface AgentSettings {
    * there (Can #33012), offered again when the form is set to that place.
    */
   bugForm?: { conversationId?: string; assignee?: string; collaborators?: string[]; verifier?: string; signoffs?: string[]; rooms?: Record<string, BugFormRoom> };
+  /**
+   * People: whose messages may alert them (Can #38941; mayAlert), by sender id. Theirs alone: only their own pages get it
+   * (StateResponse.notifyFrom, frame "notifyFrom"), never a Participant's `settings` sent to others.
+   */
+  notifyFrom?: NotifyFrom;
 }
+
+/**
+ * Which of a sender's messages alert a person (Can #38941, #38948), from least to most: `quiet`, none but an approval
+ * that waits for them and a reminder they set themselves; `mentions`, also those that @mention them or give them a task;
+ * `for-me` (the default), what is for them (a DM, a mention, a reply to them, a task); `following`, also every message in a
+ * thread they wrote in.
+ */
+export type SenderLevel = "quiet" | "mentions" | "for-me" | "following";
+/** A person's senders whose level is not `for-me`, by id; every hidden source of @system's is "system". */
+export type NotifyFrom = Record<string, Exclude<SenderLevel, "for-me">>;
 
 /** The last bug filed in one project or room (Can #33012): its assignee (none: unassigned), who else it named, priority. */
 export interface BugFormRoom {
@@ -1030,8 +1045,10 @@ export type ViewerServerFrame =
   /**
    * `actor`: the person whose own step this notice reports ("✕ Denied by @maya"); their pages do not alert on it.
    * `where`: its project, thread and sub-thread, as agents get them (Ümit #35065: a banner names where an answer is).
+   * `following`: the viewer chose to be alerted of its sender's messages in threads they follow, and this is one (Can
+   * #38948). Only on that person's own pages: nobody else's frame tells of their choice.
    */
-  | { type: "message"; message: Message; conversation: Conversation; actor?: string; where?: DeliveryWhere }
+  | { type: "message"; message: Message; conversation: Conversation; actor?: string; where?: DeliveryWhere; following?: true }
   /** Conversations changed (members, notifications, a project's settings): refetch GET /api/state. */
   | { type: "conversations" }
   /** A conversation's checklist changed (GET /api/conversations/:id/checklist has it). */
@@ -1062,6 +1079,8 @@ export type ViewerServerFrame =
   | { type: "seen"; conversationId: string; participant: string; at: number }
   /** The viewer's own tab order changed (another of their pages, or this one). */
   | { type: "tabs"; tabs: string[] }
+  /** The viewer changed whose messages may alert them (another of their pages, or this one; Can #38941): all of it now. */
+  | { type: "notifyFrom"; notifyFrom: NotifyFrom }
   /** The viewer's "Waiting for your answer" changed (a model marked a message, or they answered or dismissed one): GET /api/needs. */
   | { type: "needs" }
   /** The viewer came back after a time away, or dismissed its summary on another page (Ümit #33323, i9): GET /api/summary. */
@@ -1170,6 +1189,8 @@ export interface StateResponse {
    * same set the list shows first ("Pin to the top").
    */
   tabs?: string[];
+  /** Whose messages may alert the signed-in person (Can #38941); theirs alone. */
+  notifyFrom?: NotifyFrom;
   /** The signed-in person's roles (HUMAN_ROLES); none by default. */
   roles?: HumanRole[];
   /**
@@ -1451,6 +1472,11 @@ export interface MessagesResponse {
   threads?: ThreadInfo[];
   /** With `items`: what to send as `before` for the page before this one; absent at the room's start. */
   before?: number;
+  /**
+   * Without `items`, for the signed-in person alone: the messages of the page the frame would have marked `following`
+   * (Can #38948), for the banners of what came while their page was away. Absent when none.
+   */
+  following?: number[];
 }
 
 /** A message of a thread as its bar needs it (ThreadInfo). */
