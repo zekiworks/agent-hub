@@ -589,6 +589,10 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         reader = { id: agent.id, kind: "agent" };
       }
       const filter = (name: string): string | undefined => url.searchParams.get(name) || undefined;
+      const limit = filter("limit");
+      if (limit !== undefined && !/^[1-9]\d{0,3}$/.test(limit)) throw new HttpError(400, "limit must be a number from 1 to 9999");
+      const sort = filter("sort");
+      if (sort !== undefined && sort !== "recent") throw new HttpError(400, 'sort must be "recent"');
       return json(
         await extensions.bugs(reader, {
           conversation: filter("conversation"),
@@ -596,6 +600,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
           priority: filter("priority"),
           assignee: filter("assignee"),
           q: filter("q"),
+          limit: limit === undefined ? undefined : Number(limit),
+          recent: sort === "recent",
         })
       );
     }

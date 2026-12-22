@@ -62,6 +62,14 @@
   the bug is fixed and verified as before, whoever has not answered. A **Verified** or **Sign off** pressed on a page
   that still showed an earlier fix no longer counts for the new one. Agents sign off with `op=signoff`; restart the
   Tasks service with the Hub if you run it on its own.
+- The New bug form has **Related bugs**, a drop-down of the room's latest bugs that also finds any bug you can read by its
+  number or a few words of its title or description; pick one and say what it is to the new bug (Related, Parent, Child,
+  Blocker or Blocked). The box on a bug's page works the same, and the Bugs list's search now finds the words you type
+  in any order.
+- **Create bug…** at the top of a bug's page files a bug similar to it, its child or parent, or one that blocks it or is
+  blocked by it: the form opens in the same room with that bug's people and priority filled in (and its title for a
+  similar one) and the link already picked. The ⋯ of a bug's message has "New bug similar to #…". Restart the Tasks
+  service with the Hub if you run it on its own.
 
 ## 1.2.2 (2026-12-21)
 

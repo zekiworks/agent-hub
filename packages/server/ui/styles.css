@@ -8827,8 +8827,75 @@ mark.msg-highlight {
   padding: 0;
   list-style: none;
 }
-.bug-link-number {
-  width: 8em;
+.bug-link-add .bug-field:first-child {
+  flex: 1 1 8em;
+  max-width: 24em;
+  min-width: 0;
+}
+.bug-link-find,
+.bug-form .bug-link-find {
+  width: 100%;
+  padding-right: 26px;
+}
+/* It opens a list, as the choice beside it does (Ümit #38525). */
+.bug-box::after {
+  content: "▾";
+  position: absolute;
+  top: 0;
+  right: 10px;
+  display: grid;
+  align-items: center;
+  height: var(--bug-box);
+  color: var(--muted);
+  pointer-events: none;
+}
+/* The bugs found under the box (bugs.ts bugBox; Can #38494): the title, then its status and room in grey under it. */
+.bug-member-field .bug-link-choices {
+  min-width: 100%;
+  max-width: 32em;
+  max-height: min(24em, 45vh);
+}
+.bug-link-choices .forward-choice {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
+}
+/* Bugs to link the new one with, in its form: one line, box and choice, then those picked, one a line. */
+.bug-form-links {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+.bug-picked {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bug-picked:empty {
+  display: none;
+}
+.bug-picked .bug-link {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.bug-picked-title {
+  overflow-wrap: anywhere;
+}
+.bug-picked .bug-link-remove {
+  min-width: var(--bug-box);
+}
+/* A link picked in the form that was not made, on the new bug's page. */
+.bug-unlinked {
+  margin: 0;
+  padding: 2px 8px;
+  border-left: 3px solid var(--warning);
+  color: var(--text);
 }
 .bug-link-count {
   color: var(--muted);
@@ -8859,6 +8926,8 @@ mark.msg-highlight {
 .bug-wontfix .bug-dup,
 .bug-link-add .bug-select,
 .bug-form .bug-pair .bug-select,
+.bug-form-links .bug-select,
+.bug-picked .bug-select,
 .bug-controls > button,
 .bug-controls > span,
 .bug-wontfix > button,

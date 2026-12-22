@@ -1139,14 +1139,15 @@ function linkSteps(value: ActionBody | Record<string, unknown>): LinkSteps {
 }
 
 /**
- * Bug numbers for the Hub's list, highest priority first, then most recently changed. Filters: status (open, fixed,
- * wontfix, or closed for both), priority, assignee (an id, or "none"). The Hub adds the messages and checks access.
+ * Bug numbers for the Hub's list, highest priority first (not with `recent`), then most recently changed. Filters: status
+ * (open, fixed, wontfix, or closed for both), priority, assignee (an id, or "none"). The Hub adds the messages and checks access.
  */
 function bugs(value: Record<string, unknown>): { bugs: number[] } {
   const status = typeof value.status === "string" ? value.status : "";
   const priority = typeof value.priority === "string" ? value.priority : "";
   const assignee = typeof value.assignee === "string" ? value.assignee : "";
   const rows = db.query<TaskRow, []>("SELECT * FROM tasks WHERE kind = 'bug' ORDER BY updated_at DESC").all();
+  const byPriority = value.recent !== true;
   return {
     bugs: rows
       .map((row) => ({ seq: row.seq, task: taskData(JSON.parse(row.annotation_json) as ExtensionAnnotation) }))
@@ -1157,7 +1158,7 @@ function bugs(value: Record<string, unknown>): { bugs: number[] } {
         if (assignee === "none") return task.assignees.length === 0;
         return !assignee || task.assignees[0]?.id === assignee;
       })
-      .sort((a, b) => a.task.bug!.priority.localeCompare(b.task.bug!.priority))
+      .sort((a, b) => (byPriority ? a.task.bug!.priority.localeCompare(b.task.bug!.priority) : 0))
       .map(({ seq }) => seq),
   };
 }

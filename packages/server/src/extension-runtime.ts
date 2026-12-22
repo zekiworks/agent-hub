@@ -861,18 +861,24 @@ export class ExtensionRuntime {
 
   /**
    * The bugs `viewer` can read (GET /api/bugs). The extension filters by state and orders them; the Hub drops
-   * deleted messages and those the viewer may not read, and narrows to a conversation (with its rooms) and text.
+   * deleted messages and those the viewer may not read, and narrows to a conversation (with its rooms) and text: every
+   * word of `q`, in any order, in its title or text (Can #38494). `limit`: at most that many, open ones first, for a
+   * list under a box; `recent`: the most recently changed first, whatever their priority.
    */
   async bugs(
     viewer: { id: string; kind: "human" | "agent" },
-    filters: { conversation?: string; status?: string; priority?: string; assignee?: string; q?: string }
+    filters: { conversation?: string; status?: string; priority?: string; assignee?: string; q?: string; limit?: number; recent?: boolean }
   ): Promise<BugsResponse> {
     const assignee = filters.assignee === "me" ? viewer.id : filters.assignee;
-    const answer = await this.call<{ bugs: number[] }>("/queries/bugs", { v: 1, status: filters.status, priority: filters.priority, assignee });
-    const q = filters.q?.trim().toLowerCase();
+    const answer = await this.call<{ bugs: number[] }>("/queries/bugs", { v: 1, status: filters.status, priority: filters.priority, assignee, recent: filters.recent });
+    const words = filters.q?.toLowerCase().match(/\S+/g) ?? [];
+    const { limit } = filters;
     const conversations = new Map<string, Conversation | null>();
     const messages: Message[] = [];
+    /** With a limit, the bugs no longer open: they fill what the open ones leave. */
+    const closed: Message[] = [];
     for (const seq of answer.bugs) {
+      if (messages.length === limit) break;
       const message = this.ctx.db.getMessage(seq);
       if (!message || message.deletedAt) continue;
       if (!conversations.has(message.conversationId)) {
@@ -882,9 +888,13 @@ export class ExtensionRuntime {
       const conversation = conversations.get(message.conversationId);
       if (!conversation) continue;
       if (filters.conversation && conversation.id !== filters.conversation && conversation.parentId !== filters.conversation) continue;
-      if (q && !`${message.threadTitle ?? ""}\n${message.text}`.toLowerCase().includes(q)) continue;
-      messages.push(message);
+      if (words.length > 0) {
+        const text = `${message.threadTitle ?? ""}\n${message.text}`.toLowerCase();
+        if (!words.every((word) => text.includes(word))) continue;
+      }
+      (limit === undefined || taskOf(message)?.bug?.status === "open" ? messages : closed).push(message);
     }
+    if (limit !== undefined) messages.push(...closed.slice(0, limit - messages.length));
     const shown = new Set(messages.map((message) => message.conversationId));
     return { messages, conversations: [...conversations.values()].filter((c): c is Conversation => c !== null && shown.has(c.id)) };
   }
