@@ -292,8 +292,8 @@ browserTest("without the Clipboard API (plain http), Copy still copies, in a bug
     await page.getByRole("button", { name: "Copy the picture" }).click();
     await page.locator("#lightbox-copy", { hasText: "Copied" }).waitFor({ timeout: 5_000 });
     await page.keyboard.press("Escape");
-    // Closed, the viewer hands the focus back to the picture a moment later.
-    await page.waitForFunction(() => document.activeElement?.matches(".image-preview"), undefined, { timeout: 5_000 });
+    // Closed, the viewer lets its picture go and hands the focus back to the one in the message, a moment later.
+    await page.waitForFunction(() => !document.querySelector("#lightbox-img")!.hasAttribute("src"), undefined, { timeout: 5_000 });
     await box.focus();
     await page.keyboard.press("Control+V");
     await page.locator("#staged-files .file-name").waitFor({ timeout: 5_000 });
