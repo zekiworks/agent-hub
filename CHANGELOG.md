@@ -72,6 +72,9 @@
   service with the Hub if you run it on its own.
 - On a computer the page itself no longer moves: it could stand shifted up after a stray click, its top bar gone and as
   much empty space at the bottom.
+- Email settings say on a forwarding mailbox that "All mail" is all mail from the allowed senders; mail from anyone else
+  (GitHub, say) needs a rule "Forwarded by Google from". The docs have the
+  [steps for GitHub's mail to an agent](docs/operations.md#githubs-mail-to-an-agent).
 
 ## 1.2.2 (2026-12-21)
 

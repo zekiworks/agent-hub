@@ -84,6 +84,14 @@ browserTest("The admin opens and saves Email settings through Tools; other peopl
     await saved;
     expect(mail.settings.outgoing.senderName).toBe("Morning dispatch");
     expect(mail.settings.outgoing.sending).toBe(false);
+    // A forwarding mailbox's rule for all mail says whose: a stranger's never comes through it (Can #38597).
+    const rule = frame.getByLabel("Match", { exact: true }).first();
+    const chosen = () => rule.evaluate((select: HTMLSelectElement) => select.selectedOptions[0]!.text);
+    await frame.getByRole("button", { name: "Add a mailbox" }).click();
+    await frame.getByRole("button", { name: "Add rule" }).click();
+    expect(await chosen()).toBe("All mail from allowed senders");
+    await frame.getByLabel("Kind", { exact: true }).first().selectOption("public");
+    expect(await chosen()).toBe("All mail");
     if (SHOTS) await admin.page.screenshot({ path: path.join(SHOTS, "email-settings-1280.png") });
   } finally {
     await admin.context.close();

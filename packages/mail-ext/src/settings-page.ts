@@ -174,7 +174,9 @@ function ruleRow(m: MailboxSettings, mi: number, r: Rule, j: number): HTMLElemen
     m.rules.splice(Math.max(0, Math.min(m.rules.length, j + by)), 0, rule!);
     render();
   };
-  const matches = m.kind === "public" ? MATCHES.filter(([v]) => v !== "google-forward") : MATCHES;
+  // A forwarding mailbox's rules, but for Google's forwards, see the allowed senders' mail only: said on the widest one,
+  // which read as if it took a stranger's too (Can #38597).
+  const matches = m.kind === "public" ? MATCHES.filter(([v]) => v !== "google-forward") : MATCHES.map(([v, label]): [Rule["match"], string] => [v, v === "all" ? "All mail from allowed senders" : label]);
   const agent = text(r.agent, { placeholder: "agent" });
   agent.setAttribute("list", "agents");
   return el(
@@ -280,7 +282,7 @@ function render(): void {
           textContent:
             m.kind === "public"
               ? "The first rule that is on and matches routes the mail to its agent, in that rule's own room, marked external: two rules never share a room. Nothing is answered, and @names in it route nothing."
-              : "For mail whose first line names no agent, the first matching rule names one. “Forwarded by Google from” takes mail Google itself forwarded from that address (checked by its seals), into that rule's own room, marked external.",
+              : "For mail from the allowed senders whose first line names no agent, the first matching rule names one. Mail from anyone else reaches an agent only through “Forwarded by Google from”: mail Google itself forwarded from that address (checked by its seals), into that rule's own room, marked external. Leave such a rule off until @system tells the Hub's first admin that one forward was verified, then switch it on and save.",
         }),
         ...m.rules.map((r, j) => ruleRow(m, mi, r, j)),
         button("Add rule", () => {

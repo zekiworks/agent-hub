@@ -741,6 +741,28 @@ Off unless you run it: `packages/mail-ext` (Can #36529). A person forwards a mai
 mailbox with the agents on its first line, and each agent gets it from @system in that person's DM with it,
 waking only that agent; the agent's answer is there for the person to read.
 
+### GitHub's mail to an agent
+
+GitHub writes to an address of your Google Workspace domain, say `info@example.com`, and you want its mails to reach
+`@web` through the Hub's mailbox `hub@gmail.com`. GitHub is not on the allowed senders list, so this takes a rule of
+its own:
+
+1. **Let Google vouch for the domain.** Its SPF record in DNS includes `_spf.google.com`, for example
+   `v=spf1 include:_spf.google.com ~all`. Add to the record you have; a domain has only one.
+2. **Forward the mail.** In `info@example.com`'s Gmail settings, add `hub+web@gmail.com` as a forwarding address, take
+   Google's confirmation from the inbox of `hub@gmail.com` (the bridge never reads it), and add a filter that forwards
+   mail from `notifications@github.com` there.
+3. **Add the rule, off.** In **Tools → Email settings…**, under the rules for `hub@gmail.com`: "Forwarded by Google from"
+   `info@example.com`, sender domain `github.com`, delivered to `hub+web@gmail.com`, → `web`. Untick **On** and save.
+4. **Wait for one mail from GitHub.** It is only checked, not posted. @system tells the Hub's first admin, in their DM,
+   that it was verified, or what is missing.
+5. **Switch the rule on and save.** From the next mail on, GitHub's mails go into a private room with the Hub's admins and
+   `@web`. The one that was checked is not sent again. Mail marked as bulk or list mail, as GitHub's was here,
+   arrives quietly by default. With the rule's **Bulk** on "wake as usual" it may wake `@web`, each time a paid turn, up to
+   the hourly limits of the mailbox and the rule.
+
+What each check is, and the other settings, are below.
+
 ### Email settings
 
 Everything about the bridge is set in its Email settings, kept by the bridge in `<data dir>/mail/settings.json`, each
@@ -780,7 +802,9 @@ sends nothing.
 - **Incoming:** the allowed senders (address and Hub person), attachment limits, how often the mailboxes are read,
   and each mailbox's dispatch rules, in order: all mail, sender address, sender domain, subject words or a subject
   regular expression, each to an @agent, each on or off. On a forwarding mailbox the first matching rule names the
-  agent of a mail whose first line names none (what `MAIL_DEFAULT_AGENT` was: a rule for all mail).
+  agent of a mail whose first line names none (what `MAIL_DEFAULT_AGENT` was: a rule for all mail). There every rule
+  but "Forwarded by Google from" sees mail from the allowed senders alone, **All mail from allowed senders** too: a
+  stranger's mail, GitHub's included, is never posted through it.
 - **Delivered to:** a rule may take only mail delivered to one address of its mailbox, the mailbox itself or one of
   its plus addresses (`hildeagenthub+message-bus@gmail.com`; Can #37958), so one Gmail filter per agent can forward
   to its own address. It is read from the provider's own delivery record (the topmost `Delivered-To`, else Google's
