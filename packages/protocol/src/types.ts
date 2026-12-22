@@ -1948,6 +1948,8 @@ export interface PostMessageResponse {
    * sent, quietly, and each agent it would have woken gets a delayed turn from @system, released slowly.
    */
   warnings?: string[];
+  /** For agents: the people it is for (addressedPeople), as its wake list names agents only. */
+  people?: string[];
   /** With `welfare`: the slot's ping for that agent that holds its wake, or the slot's report (this message, or the one written before). */
   welfare?: { seq: number };
 }

@@ -989,8 +989,10 @@ def register(ctx: Any) -> None:
             woke = ""
             if res["message"]["receipts"]:
                 wake = res["message"].get("wake") or []
-                woke = (f"; woke {', '.join('@' + w for w in wake)}" if wake
-                        else "; woke nobody (its agents read it at their next turn)")
+                people = ", ".join("@" + p for p in res.get("people") or [])
+                names = ", ".join("@" + w for w in wake)
+                woke = (f"; for {people}" if people else "") + "; woke " + (
+                    names or f"{'no agent' if people else 'nobody'} (its agents read it at their next turn)")
             return (f"{what} (conversation {res['conversation']['id']}, message #{res['message']['seq']}): "
                     f"{contents(res)}; {client.delivery_status(res)}{woke}. (you are @{client.my_id()}){warnings}")
 

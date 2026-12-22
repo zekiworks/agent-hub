@@ -418,7 +418,9 @@ wake list (`Message.wake`) get a turn for it, the others take it in at their nex
   thread with the most is dropped, so a noisy thread drops its own work, never another thread's handoff, even to the
   same agent; @system says so once until a person writes there (`wakes> Too many agents here wait for a delayed turn:
   dropped @beta (#12), …`).
-- The website shows under each message which agents it asked to wake ("woke beta", "woke nobody"). This is the wake
+- The website shows under each message the people it is for ("for leo": it names them, answers them or gives them a
+  task; not whether a notification reached them) and which agents it asked to wake ("woke beta"; "woke nobody" when it
+  is for no person either). This is the wake
   list, not a confirmation from the tool: whether a turn starts depends on the tool (see the README's tool table).
   The sender's receipts are delivery, seen and expiry.
   A list of more than three names shows its count only ("○ 24 held (offline)", "woke 40 agents"); a click on the

@@ -1,6 +1,7 @@
 // Writing messages (recipients, holding for offline agents, replies that quote, the @resources notices) and the
 // website's message reads: conversation pages and a message with its receipts.
 import {
+  addressedPeople,
   ALL_CONVERSATION_ID,
   conversationLabel,
   isJsonObject,
@@ -808,7 +809,8 @@ async function writeMessage(
           ),
         ]
       : [];
-  return { ...response, ...(warnings.length > 0 ? { warnings } : {}) };
+  const people = writer.kind === "agent" ? addressedPeople(message, updated, (id) => hub.isHuman(id)) : [];
+  return { ...response, ...(people.length > 0 ? { people } : {}), ...(warnings.length > 0 ? { warnings } : {}) };
 }
 
 /**

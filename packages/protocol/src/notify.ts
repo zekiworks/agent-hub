@@ -1,7 +1,7 @@
 // Whose messages alert a person (Can #38941, #38948): the one rule for the Hub's push (packages/server/src/push.ts), the
 // page's own notifications (ui/loading.ts) and its banners (ui/toast.ts). Each of them says whether the message needs the
 // person, as before; this adds what they chose for its sender. Unread counts and the Inbox do not ask it.
-import { mentions } from "./address";
+import { mentionedIds, mentions } from "./address";
 import { REMIND_SYSTEM_SOURCE, SYSTEM_AGENT_ID, SYSTEM_SOURCE_AGENT_IDS } from "./system";
 import { taskOf, type Conversation, type Message, type NotifyFrom, type SenderLevel } from "./types";
 
@@ -23,6 +23,16 @@ export function senderLevel(notifyFrom: NotifyFrom | undefined, id: string): Sen
 /** `message` is a task (an approval, a bug) for `person`, not yet done, rejected or withdrawn. */
 export function awaitsTask(message: Message, person: string): boolean {
   return !!taskOf(message)?.assignees.some((a) => a.id === person && (a.state === "open" || a.state === "accepted"));
+}
+
+/**
+ * The people `message` is for: those it names, answers, or gives a task or its bug's news. For the line under it, where
+ * "woke nobody" read as if a person asked something was not told (Ümit #38984). Never by what they chose to be alerted
+ * of: that is theirs alone, and nobody can promise a notification arrived (Codex #38988).
+ */
+export function addressedPeople(message: Message, conversation: Pick<Conversation, "kind" | "members">, isHuman: (id: string) => boolean): string[] {
+  const named = [...mentionedIds(message.text), ...(taskOf(message)?.assignees.map((a) => a.id) ?? []), ...(message.quote ? [message.quote.from] : []), ...(message.notifies ?? [])];
+  return [...new Set(named)].filter((id) => id !== message.from && isHuman(id) && (conversation.kind === "all" || conversation.members.includes(id)));
 }
 
 /** `message` is an approval that waits for `person`'s ✓ or ✕. */
