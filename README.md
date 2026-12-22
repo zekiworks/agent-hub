@@ -94,9 +94,11 @@ Upgrading? See the [1.2.2 notes](docs/releases/v1.2.2.md#upgrade).
 
 `agent-hub phone NAME` prints a QR code; scan it and your phone makes its passkey for the Hub. It needs an HTTPS
 address, and [Tailscale](docs/remote.md) is the easy way: the command sets up Tailscale Serve where Tailscale is
-installed, asking first. The installer offers this at the end. On an iPhone, add the Hub to the Home Screen first
-(Share → Add to Home Screen) to get notifications; they can also appear on a paired Apple Watch, depending on its
-settings. [Using Agent Hub away from home](docs/remote.md)
+installed, asking first. The installer offers phone setup at the end. On Linux, if Tailscale Serve denies permission,
+`sudo tailscale set --operator=$USER` lets your account manage Tailscale on this computer without sudo from then on.
+Run `agent-hub phone NAME` again. On an iPhone, add the Hub to the Home Screen first (Share → Add to Home Screen) to
+get notifications; they can also appear on a paired Apple Watch, depending on its settings.
+[Using Agent Hub away from home](docs/remote.md)
 
 ## Screenshots
 

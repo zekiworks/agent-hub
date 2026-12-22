@@ -49,7 +49,9 @@ nothing that is already set up and prints a new link.
    tailscale serve --bg 7800
    ```
 
-   It prints the address, for example `https://myhost.tail1234.ts.net`. Only your devices can open it.
+   It prints the address, for example `https://myhost.tail1234.ts.net`. Only your devices can open it. On Linux, if
+   Tailscale Serve denies permission, `sudo tailscale set --operator=$USER` lets your account manage Tailscale on this
+   computer without sudo from then on. Run `tailscale serve --bg 7800` again.
 3. Give Agent Hub that address as `--public-url`, keeping it on this computer only:
    - **A Hub the one-line installer started:** run the installer again with the address. It saves it, writes it into
      the Hub's service and restarts the Hub, so later installers still upgrade it:
