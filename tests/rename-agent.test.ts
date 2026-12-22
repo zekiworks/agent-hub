@@ -54,6 +54,11 @@ test("rename-agent: history, project, aliases and the moved folder all follow th
   const db = new Database(path.join(dataDir, "message-bus.sqlite"), { strict: true });
   // Carol was given turkce's Live (Ümit #33597): she keeps it under the new name.
   setLiveGrant(db, "carol", "agent", "turkce", true);
+  // Whom carol's Bugs form offers again, and a bug's names (Can #38410).
+  const form = { conversationId: project.conversation.id, assignee: "turkce", collaborators: ["beta", "turkce"], signoffs: ["turkce"], rooms: { [project.conversation.id]: { verifier: "turkce", collaborators: ["turkce"], priority: "P1" } } };
+  db.query("UPDATE participants SET settings_json = json_set(settings_json, '$.bugForm', json(?1)) WHERE id = 'carol'").run(JSON.stringify(form));
+  const bug = { data: { type: "bug", assignees: [], bug: { priority: "P2", status: "open", collaborators: ["turkce", "beta"], signoffs: [{ id: "turkce" }] } }, allowed: {}, label: "Bug", state: "open" };
+  db.query("UPDATE messages SET ext_json = json_object('task', json(?1)) WHERE seq = ?2").run(JSON.stringify(bug), project.message.seq);
   const result = renameAgent(db, "turkce", "jack", "/tmp/x/jack");
   expect(liveAgentsOf(db, "carol")).toEqual(["jack"]);
   expect(() => renameAgent(db, "beta", "jack")).toThrow("@jack is taken");
@@ -67,6 +72,15 @@ test("rename-agent: history, project, aliases and the moved folder all follow th
   const ids = state.participants.map((p) => p.id);
   expect(ids).toContain("jack");
   expect(ids).not.toContain("turkce");
+  expect(state.participants.find((p) => p.id === "carol")?.settings.bugForm).toEqual({
+    conversationId: project.conversation.id,
+    assignee: "jack",
+    collaborators: ["beta", "jack"],
+    signoffs: ["jack"],
+    rooms: { [project.conversation.id]: { verifier: "jack", collaborators: ["jack"], priority: "P1" } },
+  });
+  const named = await getJson<MessagesResponse>(b, `/api/conversations/${project.conversation.id}/messages`, "carol");
+  expect(named.messages[0]?.task?.bug).toMatchObject({ collaborators: ["jack", "beta"], signoffs: [{ id: "jack" }] });
 
   // Its history and memberships carry the new id.
   const page = await getJson<MessagesResponse>(b, `/api/conversations/${group.conversation.id}/messages`, "carol");

@@ -268,16 +268,17 @@ for (const phone of [false, true]) {
       await page.getByRole("button", { name: "Close as won't fix" }).waitFor({ timeout: 10_000 });
       const bugPage = await lines(page, ".bug-controls, .bug-wontfix, .bug-link-add, .bug-reply .bug-form-row");
       expect(bugPage.misaligned).toEqual([]);
-      // The rows asked about (Can #35720): the number, "That bug is" and Add; Fixed and Won't fix beside Priority.
+      // The rows asked about (Can #35720): the number, "That bug is" and Add; Fixed beside Won't fix.
       expect(bugPage.names).toContainEqual(phone ? ["Add a related bug: number", "That bug is"] : ["Add a related bug: number", "That bug is", "Add"]);
-      expect(bugPage.names.some((line) => line.includes("Won't fix…") && line.includes(phone ? "Fixed" : "Priority"))).toBe(true);
+      expect(bugPage.names.some((line) => line.includes("Won't fix…") && line.includes("Fixed"))).toBe(true);
       expect(bugPage.names).toContainEqual(expect.arrayContaining(["Close as won't fix", "Cancel"]));
 
       await page.getByRole("button", { name: "+ New bug" }).locator("visible=true").first().click({ timeout: 10_000 });
       await page.getByRole("heading", { name: "New bug" }).waitFor({ timeout: 10_000 });
       const form = await lines(page, ".bug-form .bug-pair, .bug-form .bug-form-row");
       expect(form.misaligned).toEqual([]);
-      expect(form.names).toContainEqual(["Assignee", "Verifier", "Priority"]);
+      // One under the other on a phone, where several members need the width (Can #38410).
+      if (!phone) for (const line of [["Assignee", "Collaborators"], ["Verifier", "Sign-offs"]]) expect(form.names).toContainEqual(line);
       expect(form.names).toContainEqual(["Create", "Attach files"]);
       expect(errors).toEqual([]);
     } finally {

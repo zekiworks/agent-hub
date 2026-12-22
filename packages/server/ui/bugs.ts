@@ -508,8 +508,10 @@ function mayDo(message: Message): Set<string> {
 function statusText(message: Message): string {
   const bug = message.task?.bug;
   if (!bug) return "";
-  if (bug.status === "fixed") return bug.verifier ? `Fixed · @${bug.verifier} checks it` : "Fixed";
-  if (bug.status === "verified") return bug.verifiedBy ? `Verified by @${bug.verifiedBy}` : "Verified";
+  // How many of the sign-offs wanted are given (Can #38410); nothing waits for them.
+  const signed = bug.signoffs.length > 0 ? ` · ${bug.signoffs.filter(({ at }) => at !== undefined).length} of ${bug.signoffs.length} signed off` : "";
+  if (bug.status === "fixed") return `Fixed${signed}${bug.verifier ? ` · @${bug.verifier} checks it` : ""}`;
+  if (bug.status === "verified") return `Verified${bug.verifiedBy ? ` by @${bug.verifiedBy}` : ""}${signed}`;
   if (bug.status === "open") return message.task?.assignees[0]?.state === "accepted" ? "Open · on it" : "Open";
   const reason = bug.resolution === "duplicate" ? `duplicate of #${bug.duplicateOf}` : REASONS.find(([key]) => key === bug.resolution)?.[2];
   return `Won't fix (${reason})`;
@@ -551,9 +553,13 @@ function select(label: string, options: Array<[string, string]>, value: string, 
  *
  * `someone` (Reporter, Can #35929: a bug always has one): no "nobody" in the list, an emptied box goes back to what it
  * held, and it shows its value even when that one is no longer a member.
+ *
+ * `taken` (a peopleBox's, Can #38410): the box adds one member after another and holds none itself, so it is empty again
+ * after each. It says of a member who cannot be added why not; the list leaves those out. No "nobody", and no row lit
+ * until something is typed or an arrow pressed, so Enter in the empty box adds nobody.
  */
 let memberLists = 0;
-function memberBox(members: readonly string[], value: string, onPick: (id: string) => void = () => {}, someone = false): { field: HTMLElement; box: HTMLInputElement; set(members: readonly string[], value: string): void } {
+function memberBox(members: readonly string[], value: string, onPick: (id: string) => void = () => {}, someone = false, taken?: (id: string) => string | undefined): { field: HTMLElement; box: HTMLInputElement; set(members: readonly string[], value: string): void } {
   const box = h("input", "bug-select bug-member") as HTMLInputElement;
   box.type = "text";
   box.autocomplete = "off";
@@ -563,6 +569,7 @@ function memberBox(members: readonly string[], value: string, onPick: (id: strin
   if (!someone) box.placeholder = "nobody";
   const list = h("ul", "forward-choices member-combo bug-member-choices");
   list.id = `bug-members-${++memberLists}`;
+  box.id = `${list.id}-box`;
   list.setAttribute("role", "listbox");
   list.hidden = true;
   box.setAttribute("role", "combobox");
@@ -586,8 +593,8 @@ function memberBox(members: readonly string[], value: string, onPick: (id: strin
   let typed = false;
   const rows = (text: string): string[] => {
     const q = text.trim().replace(/^@+/, "").toLowerCase();
-    const sorted = [...known].sort();
-    if (!q) return someone ? sorted : ["", ...sorted];
+    const sorted = known.filter((m) => taken?.(m) === undefined).sort();
+    if (!q) return someone || taken ? sorted : ["", ...sorted];
     return [...sorted.filter((m) => m.startsWith(q)), ...sorted.filter((m) => !m.startsWith(q) && m.includes(q))];
   };
   const draw = (): void => {
@@ -595,7 +602,7 @@ function memberBox(members: readonly string[], value: string, onPick: (id: strin
     box.setAttribute("aria-expanded", String(open));
     list.replaceChildren(
       ...(shown.length === 0
-        ? [h("li", "forward-empty", "Nobody by that name.")]
+        ? [h("li", "forward-empty", taken && !box.value.trim() ? "Nobody else here." : "Nobody by that name.")]
         : shown.map((id, i) => {
             const li = h("li", i === active ? "forward-choice active" : "forward-choice");
             li.id = `${list.id}-${i}`;
@@ -619,7 +626,8 @@ function memberBox(members: readonly string[], value: string, onPick: (id: strin
               if (pressed !== id || !event.isPrimary || event.button !== 0) return;
               pressed = undefined;
               tookOnPointerUp = true;
-              pick(id, false);
+              // With a mouse a box that takes several keeps the focus, ready for the next one.
+              pick(id, !!taken && event.pointerType === "mouse");
             });
             // Dragged off the row, the press takes nothing, and leaving the box closes the list again.
             li.addEventListener("pointerleave", () => (pressed = undefined));
@@ -657,7 +665,7 @@ function memberBox(members: readonly string[], value: string, onPick: (id: strin
   /** `none`: no row lit, as after the box's name was deleted, so that Enter means nobody (Codex #35383). */
   const show = (text: string, none = false): void => {
     shown = rows(text);
-    active = none ? -1 : Math.max(0, text ? 0 : shown.indexOf(held));
+    active = none || (taken && !text) ? -1 : Math.max(0, text ? 0 : shown.indexOf(held));
     const opening = !open;
     if (opening) {
       open = true;
@@ -677,17 +685,17 @@ function memberBox(members: readonly string[], value: string, onPick: (id: strin
   };
   const choose = (id: string): void => {
     note.textContent = "";
-    box.value = id;
+    box.value = taken ? "" : id;
     typed = false;
     if (id === held) return;
-    held = id;
+    if (!taken) held = id;
     onPick(id);
   };
   // A tap puts the keyboard away; from the keyboard the box keeps the focus.
-  const pick = (id: string, keyboard: boolean): void => {
+  const pick = (id: string, stay: boolean): void => {
     close();
     choose(id);
-    if (!keyboard) box.blur();
+    if (!stay) box.blur();
   };
   /**
    * What was typed and left: a member's whole name is taken, an emptied box is nobody (Can #34365), and anything else
@@ -697,13 +705,21 @@ function memberBox(members: readonly string[], value: string, onPick: (id: strin
     close();
     const text = box.value.trim().replace(/^@+/, "").toLowerCase();
     if (text === "" && (typed || someone)) return choose(held);
-    if (text === "" || text === held || known.includes(text)) return choose(text);
-    note.textContent = `@${text} is not a member here: pick one from the list.`;
+    if (text === "" || text === held || (known.includes(text) && taken?.(text) === undefined)) return choose(text);
+    note.textContent = taken?.(text) ?? `@${text} is not a member here: pick one from the list.`;
     box.value = held;
     typed = false;
   };
   const set = (now: readonly string[], id: string): void => {
     known = now;
+    // What is being typed for the next one stays, and the row lit with the arrows.
+    if (taken) {
+      const lit = shown[active];
+      if (!open) return draw();
+      show(box.value);
+      if (lit !== undefined && shown.includes(lit)) active = shown.indexOf(lit);
+      return draw();
+    }
     held = now.includes(id) || someone ? id : "";
     box.value = held;
     if (open) show("");
@@ -767,6 +783,86 @@ function memberBox(members: readonly string[], value: string, onPick: (id: strin
   field.append(box, list, note);
   return { field, box, set };
 }
+
+/** A member in a peopleBox; `given`: their sign-off is given, and what says so when it is pointed at. */
+interface Person {
+  id: string;
+  given?: string;
+}
+
+interface PeopleBox {
+  field: HTMLElement;
+  box: HTMLInputElement;
+  ids(): string[];
+  /** Who can be added, who is in it, and the one who cannot be, with why. */
+  set(members: readonly string[], people: readonly Person[], barred?: { id: string; why: string }): void;
+}
+
+/**
+ * Several members (Can #38410: a bug's collaborators and sign-offs): each a tag with ✕, as in a room's settings
+ * (convmenu.ts), then a memberBox that adds the next. `onChange` runs once per member added or taken off by hand.
+ * `backspace`: in the empty box it takes off the last one. Not where a change is saved at once: one Backspace too many
+ * would take someone off the bug.
+ */
+function peopleBox(onChange: (id: string, added: boolean) => void = () => {}, backspace = false): PeopleBox {
+  let members: readonly string[] = [];
+  let people: readonly Person[] = [];
+  let barred: { id: string; why: string } | undefined;
+  const taken = (id: string): string | undefined => (people.some((p) => p.id === id) ? `@${id} is here already.` : id === barred?.id ? barred.why : undefined);
+  const next = memberBox([], "", (id) => change(id, true), false, taken);
+  const tags = h("span", "bug-people-tags");
+  const draw = (): void => {
+    next.box.placeholder = people.length === 0 ? "nobody" : "";
+    tags.replaceChildren(
+      ...people.map(({ id, given }) => {
+        const tag = h("span", "member-chip");
+        const name = h("span", given ? "bug-people-name bug-people-given" : "bug-people-name", `${given ? "✓ " : ""}${id}`);
+        name.title = given ?? id;
+        const remove = h("button", "member-remove", "✕");
+        remove.type = "button";
+        remove.title = `Remove ${id}`;
+        remove.setAttribute("aria-label", remove.title);
+        remove.addEventListener("click", (event) => {
+          change(id, false);
+          // Pressed from the keyboard, the focus goes on to the box rather than away with the button.
+          if (event.detail === 0) next.box.focus();
+        });
+        tag.append(name, remove);
+        return tag;
+      })
+    );
+    next.set(members, "");
+  };
+  const change = (id: string, added: boolean): void => {
+    people = added ? [...people, { id }] : people.filter((p) => p.id !== id);
+    draw();
+    onChange(id, added);
+  };
+  if (backspace) {
+    next.box.addEventListener("keydown", (event) => {
+      const last = people.at(-1);
+      // Not while it is held down to delete what was typed.
+      if (event.key === "Backspace" && !event.repeat && !event.isComposing && next.box.value === "" && last) change(last.id, false);
+    });
+  }
+  const field = h("span", "bug-people");
+  field.append(tags, next.field);
+  draw();
+  return {
+    field,
+    box: next.box,
+    ids: () => people.map(({ id }) => id),
+    set(nowMembers, nowPeople, nowBarred) {
+      // Most redraws of a page change none of it.
+      if (JSON.stringify([members, people, barred]) === JSON.stringify([nowMembers, nowPeople, nowBarred])) return;
+      [members, people, barred] = [nowMembers, nowPeople, nowBarred];
+      draw();
+    },
+  };
+}
+
+/** The peopleBox in each such field of a bug's page, by its label: one kept over a redraw gets what the bug says now. */
+const peopleFields = new WeakMap<Element, PeopleBox>();
 
 /** One change on one bug; the page and list follow from the Hub's live update. */
 async function act(seq: number, action: string, body: Record<string, unknown> = {}): Promise<void> {
@@ -1094,7 +1190,8 @@ function drawList(body: HTMLElement, view: View, place: PanePlace): void {
  * Bug `seq`'s page into `body`. Drawn again over itself (a reply came, the bug changed), it keeps what the person is in
  * the middle of: a comment being written, the description being edited, a Won't fix reason (Ümit #32444, #32446: every
  * reply in the thread redrew the page and erased the typing). Those parts (`data-keep`) stay where they are, never
- * moved, so focus and an iPhone's keyboard stay with them; the rest of the page is replaced around them.
+ * moved, so focus and an iPhone's keyboard stay with them; the rest of the page is replaced around them. In a row of
+ * fields (`data-fields`) that goes for each field: the next collaborator being typed stays (Can #38410).
  *
  * `hold`: the page is loading, or could not be loaded for a reason that may pass (Codex #35493: a 503 on coming back to
  * a room dropped the comment being written there, and its files). Those parts stay, hidden and doing nothing, until
@@ -1106,11 +1203,7 @@ function placePage(body: HTMLElement, root: HTMLElement, seq: number, hold = fal
   const old = body.firstElementChild;
   if (!(old instanceof HTMLElement) || old.dataset.bug !== root.dataset.bug) body.replaceChildren(root);
   else {
-    const next = [...root.children].map((part) => {
-      const key = part instanceof HTMLElement ? part.dataset.keep : undefined;
-      const kept = key ? [...old.children].find((o): o is HTMLElement => o instanceof HTMLElement && o.dataset.keep === key) : undefined;
-      return kept && inUse(kept) ? kept : part;
-    });
+    const next = keepUsed(old, [...root.children]);
     // Held while the page could not be loaded: out of sight and out of reach, not lost.
     const held = hold ? [...old.children].filter((part): part is HTMLElement => part instanceof HTMLElement && !!part.dataset.keep && inUse(part)) : [];
     for (const part of held) {
@@ -1125,15 +1218,7 @@ function placePage(body: HTMLElement, root: HTMLElement, seq: number, hold = fal
       delete part.dataset.held;
     }
     next.push(...held);
-    for (const part of [...old.children]) if (!next.includes(part)) part.remove();
-    let after: Element | undefined;
-    for (const part of next) {
-      if (part.parentElement !== old) {
-        if (after) after.after(part);
-        else old.prepend(part);
-      }
-      after = part;
-    }
+    replaceParts(old, next);
     old.className = root.className;
     old.style.cssText = root.style.cssText;
     shown = old;
@@ -1144,6 +1229,36 @@ function placePage(body: HTMLElement, root: HTMLElement, seq: number, hold = fal
   if (busy) shown.setAttribute("aria-busy", "true");
   else shown.removeAttribute("aria-busy");
   for (const part of shown.children) if (part instanceof HTMLElement && !part.classList.contains("bug-nav") && !part.dataset.held) part.inert = busy;
+}
+
+/** `parts` as they go into `old`: for each one marked `data-keep` that is in use there, the one in use. */
+function keepUsed(old: Element, parts: Element[]): Element[] {
+  const same = (part: Element, mark: "keep" | "fields"): HTMLElement | undefined => {
+    const key = part instanceof HTMLElement ? part.dataset[mark] : undefined;
+    return key ? [...old.children].find((o): o is HTMLElement => o instanceof HTMLElement && o.dataset[mark] === key) : undefined;
+  };
+  return parts.map((part) => {
+    const row = same(part, "fields");
+    if (row) {
+      replaceParts(row, keepUsed(row, [...part.children]));
+      return row;
+    }
+    const kept = same(part, "keep");
+    return kept && inUse(kept) ? kept : part;
+  });
+}
+
+/** `next` instead of `old`'s children; those in both stay where they are, never moved. */
+function replaceParts(old: Element, next: Element[]): void {
+  for (const part of [...old.children]) if (!next.includes(part)) part.remove();
+  let after: Element | undefined;
+  for (const part of next) {
+    if (part.parentElement !== old) {
+      if (after) after.after(part);
+      else old.prepend(part);
+    }
+    after = part;
+  }
 }
 
 /** Whether a part of a bug's page holds something the person is doing: focus, typed text, files to attach, an edit. */
@@ -1206,6 +1321,7 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
   root.append(title, meta);
 
   const controls = h("div", "bug-controls");
+  controls.dataset.fields = "controls";
   const note = h("span", "bug-note", savedNotes.get(seq) ?? "");
   // A change here is saved at once; the page says so (Ümit #32528: after changing the priority she looked for a way
   // to send it, and found only Comment).
@@ -1226,24 +1342,71 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
   if (wontfix) controls.append(wontfix.open);
   if (allowed.has("reopen")) controls.append(button("Reopen", attempt(() => act(seq, "reopen"))));
   if (allowed.has("accept")) controls.append(button("On it", attempt(() => act(seq, "accept"))));
-  // Its verifier checks the fix (Can #34365): Verified, or Reopen above.
-  if (allowed.has("verify")) controls.append(button("Verified", attempt(() => act(seq, "verify"), "✓ Saved: verified")));
+  // Its verifier checks the fix (Can #34365): Verified, or Reopen above. For the fix this page shows (Codex #38403):
+  // fixed again meanwhile, it does not count for the new one, nor does a sign-off.
+  const fix = { fixed_at: bug.fixedAt ?? 0 };
+  if (allowed.has("verify")) controls.append(button("Verified", attempt(() => act(seq, "verify", fix), "✓ Saved: verified")));
+  // One asked for a sign-off gives it, or presses Reopen above (Can #38424).
+  if (allowed.has("signoff") && bug.signoffs.some(({ id, at }) => id === state.me && at === undefined)) {
+    controls.append(button("Sign off", attempt(() => act(seq, "signoff", fix), "✓ Saved: signed off")));
+  }
+  /** What the Hub says Collaborators and Sign-offs hold, given below to the boxes that show: new ones, or those in use. */
+  const holds: Array<{ action: string; to: Parameters<PeopleBox["set"]> }> = [];
+  /** One of the two: each member added or taken off is saved at once, as a change to the list as it is then. */
+  const several = (label: string, action: "collaborators" | "signoffs", saved: (id: string, added: boolean) => string, to: Parameters<PeopleBox["set"]>): void => {
+    let saving = 0;
+    const people = peopleBox((id, added) => {
+      saving++;
+      field.dataset.editing = "1"; // as it is shown, not as the Hub had it before, until the last change is saved
+      void act(seq, action, added ? { add: [id] } : { remove: [id] })
+        .then(() => saved(id, added), errorText)
+        .then((said) => {
+          savedNotes.set(seq, said);
+          if (--saving === 0) delete field.dataset.editing;
+          return loadPage(seq);
+        });
+    });
+    const field = labelled(label, people.field, people.box);
+    field.dataset.keep = action;
+    peopleFields.set(field, people);
+    controls.append(field);
+    holds.push({ action, to });
+  };
+  const assignee = message.task.assignees[0]?.id ?? "";
+  if (allowed.has("assign") && conversation) {
+    const who = memberBox(conversation.members, assignee, (v) => attempt(() => act(seq, "assign", { to: v }), v ? `✓ Saved: assigned to @${v}` : "✓ Saved: unassigned")());
+    controls.append(labelled("Assignee", who.field, who.box));
+  } else controls.append(h("span", "bug-who", assignee ? `@${assignee}` : "unassigned"));
+  // Who helps the assignee (Can #38410).
+  if (allowed.has("collaborators") && conversation) {
+    several(
+      "Collaborators",
+      "collaborators",
+      (id, added) => (added ? `✓ Saved: @${id} is a collaborator` : `✓ Saved: @${id} is no longer a collaborator`),
+      [conversation.members, bug.collaborators.map((id) => ({ id })), assignee ? { id: assignee, why: `@${assignee} is the assignee.` } : undefined]
+    );
+  } else if (bug.collaborators.length > 0) controls.append(h("span", "bug-who", `collaborators ${bug.collaborators.map((id) => `@${id}`).join(", ")}`));
+  const verifier = bug.verifier ?? "";
+  if (allowed.has("verifier") && conversation) {
+    const checker = memberBox(conversation.members, verifier, (v) => attempt(() => act(seq, "verifier", { to: v }), v ? `✓ Saved: @${v} verifies the fix` : "✓ Saved: no verifier")());
+    controls.append(labelled("Verifier", checker.field, checker.box));
+  } else if (verifier) controls.append(h("span", "bug-who", `verifier @${verifier}`));
+  // Whose OK on the fix is wanted too, ✓ once given (Can #38410).
+  if (allowed.has("signoffs") && conversation) {
+    const signoffs = bug.signoffs.map(({ id, at }) => ({ id, ...(at === undefined ? {} : { given: `Signed off by @${id} ${relativeTime(at)}` }) }));
+    several(
+      "Sign-offs",
+      "signoffs",
+      (id, added) => (added ? `✓ Saved: @${id} is asked to sign off` : `✓ Saved: no sign-off by @${id}`),
+      [conversation.members, signoffs, verifier ? { id: verifier, why: `@${verifier} is the verifier.` } : undefined]
+    );
+  } else if (bug.signoffs.length > 0) controls.append(h("span", "bug-who", `sign-offs ${bug.signoffs.map(({ id, at }) => `@${id}${at === undefined ? "" : " ✓"}`).join(", ")}`));
   if (allowed.has("priority")) {
     const priority = select("Priority", priorityOptions(), bug.priority, (v) =>
       attempt(() => act(seq, "priority", { priority: v }), `✓ Saved: priority ${v} · ${PRIORITY_MEANING[v as BugPriority]}`)()
     );
     controls.append(labelled("Priority", priority));
   } else controls.append(h("span", "bug-pri", bug.priority));
-  const assignee = message.task.assignees[0]?.id ?? "";
-  if (allowed.has("assign") && conversation) {
-    const who = memberBox(conversation.members, assignee, (v) => attempt(() => act(seq, "assign", { to: v }), v ? `✓ Saved: assigned to @${v}` : "✓ Saved: unassigned")());
-    controls.append(labelled("Assignee", who.field, who.box));
-  } else controls.append(h("span", "bug-who", assignee ? `@${assignee}` : "unassigned"));
-  const verifier = bug.verifier ?? "";
-  if (allowed.has("verifier") && conversation) {
-    const checker = memberBox(conversation.members, verifier, (v) => attempt(() => act(seq, "verifier", { to: v }), v ? `✓ Saved: @${v} verifies the fix` : "✓ Saved: no verifier")());
-    controls.append(labelled("Verifier", checker.field, checker.box));
-  } else if (verifier) controls.append(h("span", "bug-who", `verifier @${verifier}`));
   // When it is expected fixed (Can #34883): until then @system does not ask whether it can be marked fixed.
   if (bug.status === "open") {
     if (allowed.has("eta")) {
@@ -1417,6 +1580,10 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
   // #35482: its controls acted at once, on a bug that may have moved away or become unreadable meanwhile).
   if (place === "pane" && restoring === seq) root.setAttribute("aria-busy", "true");
   placePage(body, root, seq);
+  for (const { action, to } of holds) {
+    const field = body.querySelector<HTMLElement>(`.bug-controls > [data-keep="${action}"]`);
+    if (field && !field.dataset.editing) peopleFields.get(field)?.set(...to);
+  }
 }
 
 // ---- Links to other bugs ----
@@ -1582,9 +1749,12 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   whereBox.value = start?.id ?? list[0]!.id;
   const whereField = labelled("Room", whereBox);
   // The members by @name, typed (completed) or picked from the list under the box (Ümit #32186, Can #34365).
-  const assignee = memberBox([], "");
-  // Who checks the fix once it is fixed (Can #34365), between Assignee and Priority.
-  const verifier = memberBox([], "");
+  const assignee = memberBox([], "", () => apart());
+  // Who helps the assignee (Can #38410).
+  const collaborators = peopleBox(undefined, true);
+  // Who checks the fix once it is fixed (Can #34365), and whose OK on it is wanted too (Can #38410).
+  const verifier = memberBox([], "", () => apart());
+  const signoffs = peopleBox(undefined, true);
   const text = h("textarea", "bug-edit") as HTMLTextAreaElement;
   text.rows = 6;
   // The title (Can #32051): a model writes it from the description, with ↻ or on Create when it is empty; the person
@@ -1613,9 +1783,15 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   const titleRow = h("div", "bug-title-row");
   titleRow.append(dictated(title), ...(generate ? [generate] : []));
   const priority = select("Priority", priorityOptions(), "P2", () => {});
-  // Priority beside Assignee, no "More" (Can #33331): instructions for this one bug belong in its description.
+  // No "More" (Can #33331): instructions for this one bug belong in its description.
   const setupRow = h("div", "bug-pair");
-  setupRow.append(labelled("Assignee", assignee.field, assignee.box), labelled("Verifier", verifier.field, verifier.box), labelled("Priority", priority));
+  setupRow.append(
+    labelled("Assignee", assignee.field, assignee.box),
+    labelled("Collaborators", collaborators.field, collaborators.box),
+    labelled("Verifier", verifier.field, verifier.box),
+    labelled("Sign-offs", signoffs.field, signoffs.box),
+    labelled("Priority", priority)
+  );
   const note = h("p", "bug-note");
   const create = h("button", "bug-new", "Create");
   create.type = "submit";
@@ -1626,6 +1802,14 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
     const where = target();
     const fallback = where?.owner ?? (where?.parentId ? state.conversations.get(where.parentId)?.owner : undefined);
     return fallback && where?.members.includes(fallback) ? fallback : undefined;
+  };
+  /** The assignee is not also a collaborator, nor the verifier a sign-off (Can #38410): chosen, they leave that list. */
+  const apart = (): void => {
+    const members = target()?.members ?? [];
+    for (const [several, id, role] of [[collaborators, assignee.box.value, "assignee"], [signoffs, verifier.box.value, "verifier"]] as const) {
+      const people = several.ids().flatMap((one) => (one !== id && members.includes(one) ? [{ id: one }] : []));
+      several.set(members, people, id ? { id, why: `@${id} is the ${role}.` } : undefined);
+    }
   };
   const fill = (): void => {
     const where = target();
@@ -1640,6 +1824,12 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
     // its place (Codex #34370).
     const checks = last ? (last.verifier ?? "") : verifier.box.value || remembered?.verifier || "";
     verifier.set(members, checks);
+    // The collaborators and sign-offs of the last bug as its verifier (Can #38410).
+    for (const [several, key] of [[collaborators, "collaborators"], [signoffs, "signoffs"]] as const) {
+      const ids = last ? last[key] : several.ids().length > 0 ? several.ids() : remembered?.[key];
+      several.set(members, (ids ?? []).map((id) => ({ id })));
+    }
+    apart();
     if (last?.priority) priority.value = last.priority;
   };
   fill();
@@ -1656,8 +1846,8 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const where = target();
-    const who = assignee.box.value;
-    const checks = verifier.box.value;
+    const [who, checks] = [assignee.box.value, verifier.box.value];
+    const lists = { ...(collaborators.ids().length > 0 ? { collaborators: collaborators.ids() } : {}), ...(signoffs.ids().length > 0 ? { signoffs: signoffs.ids() } : {}) };
     if (!where) return;
     // A title alone is a bug (Can #32317): its message then reads as the title. With neither, there is nothing to file;
     // with only a description, the model writes the title from it.
@@ -1681,6 +1871,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
           type: "bug",
           assignees: who ? [who] : [],
           ...(checks ? { verifier: checks } : {}),
+          ...lists,
           priority: priority.value,
           title: titleText,
           ...(title.dataset.generated && title.dataset.generated === title.value ? { titleBy: "model" } : {}),
@@ -1689,8 +1880,8 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = ""): 
       // Where it went and how it was set up, that place's setup moved to the newest (the Hub keeps the newest 200).
       // Kept here at once too: the next form may open before the Hub's word on it arrives.
       const { [where.id]: _, ...rooms } = remembered?.rooms ?? {};
-      const setup = { ...(who ? { assignee: who } : {}), ...(checks ? { verifier: checks } : {}), priority: priority.value as BugPriority };
-      const bugForm = { conversationId: where.id, ...(who ? { assignee: who } : {}), ...(checks ? { verifier: checks } : {}), rooms: { ...rooms, [where.id]: setup } };
+      const named = { ...(who ? { assignee: who } : {}), ...(checks ? { verifier: checks } : {}), ...lists };
+      const bugForm = { conversationId: where.id, ...named, rooms: { ...rooms, [where.id]: { ...named, priority: priority.value as BugPriority } } };
       const me = state.participants.find((p) => p.id === state.me);
       if (me) me.settings = { ...me.settings, bugForm };
       await postJson("/api/settings", { from: state.me, key: "bugForm", value: bugForm });
@@ -1731,6 +1922,8 @@ function option(value: string, text: string): HTMLOptionElement {
 function labelled(text: string, control: HTMLElement, named: HTMLElement = control, hint?: string): HTMLLabelElement {
   const label = h("label", "bug-field");
   named.setAttribute("aria-label", text);
+  // A press on the label goes to the box, not to the first ✕ of the tags before it (peopleBox).
+  if (named.id) label.htmlFor = named.id;
   const head = h("span", "bug-label", text);
   if (hint) head.append(h("span", "bug-hint", ` · ${hint}`));
   label.append(head, control);

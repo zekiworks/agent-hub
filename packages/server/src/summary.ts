@@ -66,7 +66,8 @@ export class Summary {
 
   /**
    * GET /api/summary: `reader`'s last time away and what happened meanwhile. Each thing is in a conversation they may
-   * read and either take part in (it or its project) or that names them (its writer, an assignee, its verifier).
+   * read and either take part in (it or its project) or that names them (its writer, an assignee, its verifier, its
+   * collaborators and sign-offs).
    */
   async get(reader: Reader): Promise<SummaryResponse> {
     const person = reader.id;
@@ -103,7 +104,9 @@ export class Summary {
         const conversation = placeOf(m);
         if (!conversation) continue;
         const task = taskOf(m);
-        const named = [m.from, ...(task?.assignees.map((a) => a.id) ?? []), ...(task?.bug?.verifier ? [task.bug.verifier] : [])];
+        const bug = task?.bug;
+        const beside = bug ? [...(bug.verifier ? [bug.verifier] : []), ...bug.collaborators, ...bug.signoffs.map(({ id }) => id)] : [];
+        const named = [m.from, ...(task?.assignees.map((a) => a.id) ?? []), ...beside];
         const parent = conversation.parentId ? db.getConversation(conversation.parentId) : null;
         if (!conversation.members.includes(person) && !named.includes(person) && !parent?.members.includes(person)) continue;
         items.push({ ...rest, seq: m.seq, conversationId: conversation.id, title: titleOf(m) });

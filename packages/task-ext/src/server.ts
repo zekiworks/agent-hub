@@ -7,7 +7,7 @@ import path from "node:path";
 import { Database } from "bun:sqlite";
 import type { BugFields, BugLinkKind, BugPriority, BugResolution, Conversation, ExtensionAnnotation, Message, Task, TaskAssignee, TasksResponse } from "@agent-bus/protocol";
 import { hubEnv, hubHome } from "../../protocol/src/home";
-import { BUG_BLOCKING_MAX, BUG_ETA_MAX_HOURS, BUG_LINK_KINDS, BUG_PARTS_MAX, BUG_PRIORITIES as PRIORITIES, BUG_RELATED_MAX, bugLinks, etaWords } from "../../protocol/src/types";
+import { BUG_BLOCKING_MAX, BUG_ETA_MAX_HOURS, BUG_LINK_KINDS, BUG_PARTS_MAX, BUG_PEOPLE_MAX, BUG_PRIORITIES as PRIORITIES, BUG_RELATED_MAX, bugLinks, etaWords } from "../../protocol/src/types";
 
 const PORT = Number(process.env.TASK_EXT_PORT ?? 7834);
 const DATA = hubEnv("DATA_DIR") ?? hubHome();
@@ -135,6 +135,9 @@ const manifest = {
     priority: { label: "Priority…" },
     verify: { label: "Verified" },
     verifier: { label: "Verifier…" },
+    collaborators: { label: "Collaborators…" },
+    signoffs: { label: "Sign-offs…" },
+    signoff: { label: "Sign off" },
     reporter: { label: "Reporter…" },
     eta: { label: "ETA…" },
     related: { label: "Related bugs…" },
@@ -153,12 +156,14 @@ const manifest = {
           text: { type: "string" },
           title: { type: "string" },
           priority: { type: "string", enum: ["P0", "P1", "P2", "P3"] },
+          collaborators: { type: "array", items: { type: "string" } },
           verifier: { type: "string" },
+          signoffs: { type: "array", items: { type: "string" } },
           reporter: { type: "string" },
           box: { type: "string", enum: ["mine", "assigned"] },
           state: { type: "string", enum: ["open", "all"] },
           message_id: { type: "integer" },
-          action: { type: "string", enum: ["accept", "progress", "done", "reject", "cancel", "fixed", "wontfix", "reopen", "assign", "priority", "verify"] },
+          action: { type: "string", enum: ["accept", "progress", "done", "reject", "cancel", "fixed", "wontfix", "reopen", "assign", "priority", "verify", "signoff"] },
           reason: { type: "string" },
           duplicate_of: { type: "integer" },
           note: { type: "string" },
@@ -205,9 +210,10 @@ interface ActionBody {
   conversation?: Conversation;
   /**
    * `hours`: a bug's ETA, how long from now (null clears it; Can #34883). `add`, `remove`, `kind`: another bug linked or
-   * unlinked (Ümit #35344, #35348).
+   * unlinked (Ümit #35344, #35348); of a bug's collaborators and sign-offs, lists of members (listAfter; Can #38410).
+   * `fixed_at`: the `fixedAt` of the fix a Verified or a sign-off is about (0: none kept; Codex #38403).
    */
-  input?: { reason?: string; note?: string; eta?: string; to?: string; priority?: string; duplicate_of?: number; hours?: number | null; add?: number; remove?: number; kind?: BugLinkKind };
+  input?: { reason?: string; note?: string; eta?: string; to?: string; priority?: string; duplicate_of?: number; hours?: number | null; add?: number; remove?: number; kind?: BugLinkKind; fixed_at?: number };
   /**
    * The Hub's name for this one operation (a commit closing its bug: "fixed <repo> <sha>"), sent again when its answer
    * was lost (Codex #33614): the answer kept with the task's state is given again rather than an "already fixed".
@@ -227,7 +233,10 @@ interface ActionBody {
   messages?: Record<string, BugMessage>;
 }
 
-/** A step's notice. `verify`: its verifier, woken by a bug's Fixed even where a bulk change wakes nobody (Can #34365). */
+/**
+ * A step's notice. `verify`: whom a bug's Fixed asks to check it (its verifier, Can #34365, and its sign-offs, Can
+ * #38410), woken even where a bulk change wakes nobody.
+ */
 interface Notice {
   text: string;
   wake: string[];
@@ -289,13 +298,14 @@ function drawBug(author: string, task: Task): ExtensionAnnotation {
   const assignee = task.assignees[0];
   // "done" and "reject" are the task tool's words for Fixed and Won't fix: allowed wherever those are.
   // "related": its links to other bugs (Ümit #35344, #35348), changed whatever its status, by whoever changes the rest.
-  const shared = bug.status === "open" ? ["fixed", "done", "wontfix", "reject", "assign", "priority", "related"] : ["reopen", "assign", "priority", "related"];
+  const shared = bug.status === "open" ? ["fixed", "done", "wontfix", "reject", "assign", "collaborators", "priority", "related"] : ["reopen", "assign", "collaborators", "priority", "related"];
   // Its ETA (Can #34883): set while it is open by its assignee or any person of its conversation, never by another agent.
   const eta = bug.status === "open" ? ["eta"] : [];
   // Who checks the fix is changed by people of its conversation only, never by an agent (which might be the one whose
   // fix it checks), and not once it is verified (Codex #34523); set at filing, it may be anyone there. Who is told of
   // its comments (Can #35929), as who checks it: people only, but whatever its status, as comments go on after a fix.
-  const people = [...(bug.status === "verified" ? shared : [...shared, "verifier", ...eta]), "reporter"];
+  // Whose sign-off is wanted (Can #38410) is changed as who checks it.
+  const people = [...(bug.status === "verified" ? shared : [...shared, "verifier", "signoffs", ...eta]), "reporter"];
   const allowed: Record<string, string[]> = { [PEOPLE]: people, [author]: shared };
   // A bug kept before reporters (Can #35929) has its writer as its reporter, as the Hub reads it.
   bug.reporter ??= author;
@@ -305,6 +315,12 @@ function drawBug(author: string, task: Task): ExtensionAnnotation {
   }
   // Its verifier, and only its verifier, marks a fixed bug verified; or reopens it (Can #34365).
   if (bug.verifier && bug.status === "fixed") allowed[bug.verifier] = [...new Set([...(allowed[bug.verifier] ?? []), "verify", "reopen"])];
+  // Those asked for a sign-off give it, also once it is verified, or reopen the bug, and so do its collaborators: its
+  // verifier may verify it before they have looked (Can #38424, Codex #38432).
+  if (bug.status === "fixed" || bug.status === "verified") {
+    for (const id of bug.collaborators) allowed[id] = [...new Set([...(allowed[id] ?? []), "reopen"])];
+    for (const { id, at } of bug.signoffs) allowed[id] = [...new Set([...(allowed[id] ?? []), ...(at === undefined ? ["signoff"] : []), "reopen"])];
+  }
   const status =
     bug.status === "wontfix"
       ? `won't fix (${bug.resolution === "duplicate" && bug.duplicateOf ? `duplicate of #${bug.duplicateOf}` : RESOLUTION_LABEL[bug.resolution ?? "wai"]})`
@@ -360,6 +376,17 @@ function command(value: Record<string, unknown>): { post: { text: string; annota
   return { post: { text, annotation: draw(caller.id, task), wake: assignees } };
 }
 
+/** Participant ids as given in a list: without @, lowercase, each once. */
+function idsOf(given: unknown): string[] {
+  return Array.isArray(given) ? [...new Set(given.map((id) => String(id).trim().replace(/^@/, "").toLowerCase()).filter(Boolean))] : [];
+}
+
+/** Ids in a sentence: "@a", "@a and @b", "@a, @b and @c". */
+function idList(ids: readonly string[]): string {
+  const names = ids.map((id) => `@${id}`);
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
 /** A new bug: the text is its description as written (no leading @mentions taken as assignees); at most one assignee. */
 function bugCommand(caller: Caller, conversation: Conversation, raw: string, value: Record<string, unknown>): { post: { text: string; annotation: ExtensionAnnotation; wake: string[] } } {
   if (conversation.kind !== "project") throw new Error("A bug goes in a project or room. Nothing was sent.");
@@ -378,12 +405,31 @@ function bugCommand(caller: Caller, conversation: Conversation, raw: string, val
   const named = typeof value.reporter === "string" ? value.reporter.trim().replace(/^@/, "").toLowerCase() : "";
   if (named && !conversation.members.includes(named)) throw new Error(`@${named} is not a member of this conversation. Nothing was sent.`);
   const reporter = named || caller.id;
+  // Who helps its assignee and whose OK on the fix is wanted (Can #38410): other members than its assignee and verifier.
+  const [collaborators, signoffs] = [idsOf(value.collaborators), idsOf(value.signoffs)];
+  if (Math.max(collaborators.length, signoffs.length) > BUG_PEOPLE_MAX) throw new Error(`A bug has at most ${BUG_PEOPLE_MAX} collaborators and ${BUG_PEOPLE_MAX} sign-offs. Nothing was sent.`);
+  const stranger = [...collaborators, ...signoffs].find((id) => !conversation.members.includes(id));
+  if (stranger) throw new Error(`@${stranger} is not a member of this conversation. Nothing was sent.`);
+  const twice = collaborators.find((id) => assignees.includes(id));
+  if (twice) throw new Error(`@${twice} is the bug's assignee, so not also a collaborator. Nothing was sent.`);
+  if (verifier && signoffs.includes(verifier)) throw new Error(`@${verifier} is the bug's verifier, so not also a sign-off. Nothing was sent.`);
   const task: Task = {
     type: "bug",
     assignees: assignees.map((id) => ({ id, state: "open" })),
-    bug: { priority: priority as BugPriority, status: "open", ...(verifier ? { verifier } : {}), reporter, related: [], parts: [], blocks: [], blockedBy: [] },
+    bug: {
+      priority: priority as BugPriority,
+      status: "open",
+      ...(verifier ? { verifier } : {}),
+      reporter,
+      related: [],
+      parts: [],
+      blocks: [],
+      blockedBy: [],
+      collaborators,
+      signoffs: signoffs.map((id) => ({ id })),
+    },
   };
-  return { post: { text: raw, annotation: draw(caller.id, task), wake: assignees.filter((id) => id !== caller.id) } };
+  return { post: { text: raw, annotation: draw(caller.id, task), wake: [...assignees, ...collaborators].filter((id) => id !== caller.id) } };
 }
 
 function keepEvent(value: Record<string, unknown>): void {
@@ -546,6 +592,52 @@ function resolutionOf(reason: string | undefined, given: number | undefined): { 
   return { resolution, duplicateOf, rest };
 }
 
+/** How the notices of a bug's collaborators and sign-offs (Can #38410) say them, and a change of them. */
+interface ListWords {
+  many: string;
+  none: string;
+  added(ids: string[]): string;
+  removed(ids: string[]): string;
+}
+const COLLABORATORS: ListWords = {
+  many: "collaborators",
+  none: "No collaborators",
+  added: (ids) => `Collaborator${ids.length > 1 ? "s" : ""} ${idList(ids)}`,
+  removed: (ids) => `Collaborator${ids.length > 1 ? "s" : ""} ${idList(ids)} removed`,
+};
+const SIGNOFFS: ListWords = {
+  many: "sign-offs",
+  none: "No sign-offs wanted",
+  added: (ids) => `Sign-off wanted from ${idList(ids)}`,
+  removed: (ids) => `Sign-off no longer wanted from ${idList(ids)}`,
+};
+
+/**
+ * One of those lists after a step's `add` and `remove`, which change it as it is now, so two people at it at once never
+ * undo each other, and what its notice says. Only those added must be members: one who left the conversation can still
+ * be taken off. Those who stay are named without @: a notice notifies each person it @mentions, and it is no news to them.
+ */
+function listAfter(was: string[], value: ActionBody, row: TaskRow, words: ListWords): { now: string[]; added: string[]; text: string } {
+  const { add, remove } = (value.input ?? {}) as { add?: string[]; remove?: string[] };
+  const [adding, removing] = [idsOf(add), idsOf(remove)];
+  const added = adding.filter((id) => !was.includes(id));
+  const removed = was.filter((id) => removing.includes(id) && !adding.includes(id));
+  if (added.length + removed.length === 0) {
+    const named = adding.length > 0 ? adding : removing;
+    if (named.length === 0) fail(`Give add or remove: whom to add to bug #${value.seq}'s ${words.many} or take off. Nothing changed.`);
+    fail(`${idList(named)} ${named.length > 1 ? "are" : "is"} ${adding.length > 0 ? "already" : "not"} on bug #${value.seq}'s ${words.many}`, 409);
+  }
+  const outsider = added.find((id) => !member(value, row, id));
+  if (outsider) fail(`@${outsider} is not a member of this conversation. Nothing changed.`);
+  const now = [...was.filter((id) => !removed.includes(id)), ...added];
+  if (now.length > BUG_PEOPLE_MAX) fail(`A bug has at most ${BUG_PEOPLE_MAX} ${words.many}. Nothing changed.`);
+  const by = `by @${value.caller.id}.`;
+  if (now.length === 0) return { now, added, text: `${words.none} (was ${idList(was)}), ${by}` };
+  if (was.length === 0) return { now, added, text: `${words.added(now)}, ${by}` };
+  const said = [...(added.length > 0 ? [`${words.added(added)} too`] : []), ...(removed.length > 0 ? [words.removed(removed)] : [])];
+  return { now, added, text: `${said.join(". ")} (now ${idList(now).replaceAll("@", "")}), ${by}` };
+}
+
 /** A bug's action; returns its notice. The Hub has checked `allowed` (people: members of its conversation). */
 function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now: number): Notice | undefined {
   const bug = task.bug!;
@@ -555,13 +647,25 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
   const input = value.input ?? {};
   const reason = input.reason?.trim();
   const others = (ids: Array<string | undefined>): string[] => [...new Set(ids.filter((id): id is string => !!id && id !== by))];
-  // An agent changes bugs it filed or works on; its verifier, also one that is neither, verifies or reopens it.
+  // An agent changes bugs it filed or works on; its verifier, also one that is neither, verifies or reopens it, one asked
+  // for a sign-off gives it or reopens it, and a collaborator reopens it (Can #38424); not a Won't fix (Codex #38432).
   const verifying = by === bug.verifier && (action === "verify" || action === "reopen");
-  if (value.caller.kind === "agent" && by !== row.author && by !== assignee?.id && !verifying) fail(`@${by} may not change bug #${seq}`, 403);
+  const reopening = action === "reopen" && bug.status !== "wontfix";
+  const signing = bug.signoffs.some(({ id }) => id === by) && (action === "signoff" || reopening);
+  const helping = bug.collaborators.includes(by) && reopening;
+  if (value.caller.kind === "agent" && by !== row.author && by !== assignee?.id && !verifying && !signing && !helping) fail(`@${by} may not change bug #${seq}`, 403);
   const mine = (): TaskAssignee => (assignee?.id === by ? assignee : fail(`#${seq} is not assigned to @${by}`, 403));
   const stillOpen = (): void => {
     if (bug.status !== "open") fail(`Bug #${seq} is already ${statusWord(bug.status)}`, 409);
   };
+  // Verified or a sign-off on the fix its page showed (Codex #38403): the bug may have been reopened and fixed again
+  // since. One that names no fix (agents' tools) is about the current one.
+  const sameFix = (): void => {
+    if (input.fixed_at !== undefined && input.fixed_at !== (bug.fixedAt ?? 0)) fail(`Bug #${seq} was fixed again since: check the new fix.`, 409);
+  };
+  /** Asks `ids`, in a notice, to check the fix and then `act`. */
+  const askCheck = (ids: string[], act: string, op: string): string =>
+    `\n${ids.map((id) => `@${id}`).join(" ")}: check the fix, then ${act} (agents: message-bus op=${op} with message_id ${seq}) or Reopen it saying what is still wrong (op=reopen with a reason).`;
   switch (action) {
     case "read":
       mine().readAt ??= now;
@@ -585,25 +689,41 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
     case "fixed": {
       stillOpen();
       bug.status = "fixed";
+      // Later than its last fix, whatever the clock says (Codex #38558).
+      bug.fixedAt = Math.max(now, (bug.fixedAt ?? 0) + 1);
+      bug.fixedBy = by;
       if (assignee) Object.assign(assignee, { state: "done", at: now });
       // Its verifier is woken to check the fix (Can #34365): also when it fixed the bug itself, once with its reporter.
+      // So is each member whose sign-off is wanted (Can #38424), but not the agent that fixed it.
       const verifier = bug.verifier;
-      const check = verifier
-        ? `\n@${verifier}: check the fix, then mark it Verified (agents: message-bus op=verify with message_id ${seq}) or Reopen it saying what is still wrong (op=reopen with a reason).`
-        : "";
+      const signers = bug.signoffs.flatMap(({ id }) => (id === by && value.caller.kind !== "person" ? [] : [id]));
+      const verify = [...(verifier ? [verifier] : []), ...signers];
+      const check = `${verifier ? askCheck([verifier], "mark it Verified", "verify") : ""}${signers.length > 0 ? askCheck(signers, "sign off", "signoff") : ""}`;
       return {
         text: `✓ Fixed by @${by}.${reason ? ` ${reason}` : ""}${check}`,
-        wake: [...new Set([...others([row.author]), ...(verifier ? [verifier] : [])])],
-        ...(verifier ? { verify: [verifier] } : {}),
+        wake: [...new Set([...others([row.author]), ...verify])],
+        ...(verify.length > 0 ? { verify } : {}),
       };
     }
     case "verify": {
       // Its verifier alone, person or agent, and still a member of its conversation (Can #34365, Codex #34370).
       if (!bug.verifier || bug.verifier !== by || !member(value, row, by)) fail(bug.verifier ? `Only @${bug.verifier} verifies bug #${seq}` : `Bug #${seq} has no verifier`, 403);
       if (bug.status !== "fixed") fail(`Bug #${seq} is ${statusWord(bug.status)}: only a fixed bug is verified`, 409);
+      sameFix();
       bug.status = "verified";
       bug.verifiedBy = by;
       return { text: `✓ Verified by @${by}.${reason ? ` ${reason}` : ""}`, wake: [] };
+    }
+    case "signoff": {
+      const own = bug.signoffs.find(({ id }) => id === by);
+      if (!own || !member(value, row, by)) fail(`@${by} is not asked to sign off bug #${seq}`, 403);
+      if (bug.status !== "fixed" && bug.status !== "verified") fail(`Bug #${seq} is ${statusWord(bug.status)}: only a fixed bug is signed off`, 409);
+      if (value.caller.kind !== "person" && by === bug.fixedBy) fail(`You fixed bug #${seq} yourself: an agent does not sign off its own fix.`, 403);
+      sameFix();
+      if (own.at !== undefined) fail(`@${by} already signed off bug #${seq}`, 409);
+      own.at = now;
+      const given = bug.signoffs.filter(({ at }) => at !== undefined).length;
+      return { text: `✓ Signed off by @${by} (${given} of ${bug.signoffs.length}).${reason ? ` ${reason}` : ""}`, wake: [] };
     }
     case "eta": {
       // Its assignee or a person of its conversation (Can #34883): an agent that only filed the bug does not promise
@@ -633,9 +753,28 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
       const was = bug.verifier;
       if (to) bug.verifier = to;
       else delete bug.verifier;
+      // Its verifier's word on the fix is more than a sign-off (Can #38410).
+      bug.signoffs = bug.signoffs.filter(({ id }) => id !== to);
       const text = !to ? `No verifier (was @${was}), by @${by}.` : was ? `Verifier @${to} (was @${was}), by @${by}.` : `Verifier @${to}, by @${by}.`;
       // Set on a fixed bug: there is a fix to check now.
       return { text, wake: bug.status === "fixed" && to ? others([to]) : [] };
+    }
+    case "collaborators": {
+      const { now: ids, added, text } = listAfter(bug.collaborators, value, row, COLLABORATORS);
+      if (assignee && added.includes(assignee.id)) fail(`@${assignee.id} is bug #${seq}'s assignee, so not also a collaborator. Nothing changed.`);
+      bug.collaborators = ids;
+      return { text, wake: bug.status === "open" ? others(added) : [] };
+    }
+    case "signoffs": {
+      // People only, as the verifier: an agent, perhaps the fixer, never chooses whose OK its fix needs.
+      if (value.caller.kind !== "person") fail(`Only a person of its conversation changes bug #${seq}'s sign-offs`, 403);
+      if (bug.status === "verified") fail(`Bug #${seq} is verified by @${bug.verifiedBy ?? bug.verifier}; reopen it to change its sign-offs`, 409);
+      const { now: ids, added, text } = listAfter(bug.signoffs.map(({ id }) => id), value, row, SIGNOFFS);
+      if (bug.verifier && added.includes(bug.verifier)) fail(`@${bug.verifier} is bug #${seq}'s verifier, so not also a sign-off. Nothing changed.`);
+      bug.signoffs = ids.map((id) => bug.signoffs.find((signoff) => signoff.id === id) ?? { id });
+      // Added on a fixed bug: there is a fix to check now, for them alone.
+      const asked = bug.status === "fixed" ? others(added).filter((id) => id !== bug.fixedBy) : [];
+      return { text: `${text}${asked.length > 0 ? askCheck(asked, "sign off", "signoff") : ""}`, wake: asked };
     }
     case "reporter": {
       // People only, as the verifier (Can #35929): an agent, perhaps the assignee, never chooses who is told of what it
@@ -664,11 +803,15 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
     }
     case "reopen": {
       if (bug.status === "open") fail(`Bug #${seq} is already open`, 409);
-      if (verifying && !member(value, row, by)) fail(`@${by} is no longer a member of bug #${seq}'s conversation`, 403);
+      if ((verifying || signing || helping) && !member(value, row, by)) fail(`@${by} is no longer a member of bug #${seq}'s conversation`, 403);
       bug.status = "open";
       delete bug.resolution;
       delete bug.duplicateOf;
       delete bug.verifiedBy;
+      // `fixedAt` stays, so the next fix is later than this one.
+      delete bug.fixedBy;
+      // The next fix is another one to sign off.
+      bug.signoffs = bug.signoffs.map(({ id }) => ({ id }));
       // A reopened bug starts without an ETA: the one given was for the fix that did not hold.
       delete bug.eta;
       if (assignee) {
@@ -676,7 +819,7 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
         delete assignee.at;
         delete assignee.reason;
       }
-      return { text: `Reopened by @${by}.${reason ? ` ${reason}` : ""}`, wake: others([assignee?.id]) };
+      return { text: `Reopened by @${by}.${reason ? ` ${reason}` : ""}`, wake: others([assignee?.id, ...bug.collaborators]) };
     }
     case "assign": {
       const to = (input.to ?? "").trim().replace(/^@/, "").toLowerCase();
@@ -685,6 +828,8 @@ function actBug(action: string, row: TaskRow, task: Task, value: ActionBody, now
       if (to && !members.includes(to)) fail(`@${to} is not a member of this conversation. Nothing changed.`);
       const state = bug.status === "open" ? "open" : bug.status === "wontfix" ? "rejected" : "done";
       task.assignees = to ? [{ id: to, state, ...(state === "open" ? {} : { at: now }) }] : [];
+      // Whoever is accountable for it is not a helper too (Can #38410).
+      bug.collaborators = bug.collaborators.filter((id) => id !== to);
       // An ETA is its assignee's promise (Codex #34944): the next one does not inherit it, else a 30-day ETA of the last
       // one would keep the Hub from asking the new one for a month.
       const was = bug.eta;

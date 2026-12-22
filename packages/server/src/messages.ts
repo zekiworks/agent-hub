@@ -643,7 +643,7 @@ async function writeMessage(
 
   // Extension proposals are consumed only while their message is written. Agents' legacy task fields run the same
   // extension command and post its answer immediately.
-  let extension: { ext: NonNullable<Message["ext"]>; wake: string[] } | undefined;
+  let extension: { ext: NonNullable<Message["ext"]>; wake: string[]; notifies?: string[] } | undefined;
   // A bug starts its own thread, titled at once (Can #31580).
   let threadTitle: string | undefined;
   /** Who titled it when not the writer: a model, for the bug form (Can #32051). */
@@ -654,7 +654,7 @@ async function writeMessage(
   } else if (body.task !== undefined) {
     if (!ctx.extensions) throw new HttpError(503, "The task extension is not configured");
     const prepared = await ctx.extensions.agentTask(writer, conversation, text, body.task);
-    extension = { ext: prepared.ext, wake: prepared.wake };
+    extension = { ext: prepared.ext, wake: prepared.wake, ...(prepared.notifies ? { notifies: prepared.notifies } : {}) };
     text = prepared.text;
     threadTitle = prepared.title;
     titleBy = prepared.generated ? GENERATED_TITLE_BY : undefined;
@@ -696,7 +696,7 @@ async function writeMessage(
   const reporter = forSystem ? undefined : reporterToTell(ctx, writer.id, replyToSeq, conversation);
   const reporterWake = reporter && recipients.includes(reporter) && !asked.includes(reporter) ? reporter : undefined;
   const wake = reporterWake ? [...asked, reporterWake] : asked;
-  const notifies = reporter && hub.isHuman(reporter) ? [reporter] : undefined;
+  const notifies = extension?.notifies ?? (reporter && hub.isHuman(reporter) ? [reporter] : undefined);
   // May it be in the wrong room or thread (Ümit #35075)? A person's, by its first line and where they sent that line
   // before; an agent's reply, by the message it answers (a person's flagged one, or an agent's reply to it), so a chain
   // of answers there carries the warning until a person writes in it again. Forwarded copies are not theirs to place.

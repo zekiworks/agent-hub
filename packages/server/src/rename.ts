@@ -108,6 +108,12 @@ export function renameAgent(db: Database, from: string, to: string, newPath?: st
       if (!db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) continue;
       db.query(`UPDATE ${table} SET ${column} = replace(${column}, ?1, ?2) WHERE ${column} LIKE '%' || ?1 || '%'`).run(quotedOld, quotedNew);
     }
+    // Whom people's Bugs form offers again (types.ts, bugForm; Can #38410): its values alone, never its keys.
+    const forms = db.query<{ id: string; form: string }, []>("SELECT id, json_extract(settings_json, '$.bugForm') AS form FROM participants WHERE json_type(settings_json, '$.bugForm') = 'object'");
+    for (const { id, form } of forms.all()) {
+      const renamed = JSON.stringify(JSON.parse(form, (_key, value: unknown) => (value === oldId ? newId : value)));
+      if (renamed !== form) db.query("UPDATE participants SET settings_json = json_set(settings_json, '$.bugForm', json(?2)) WHERE id = ?1").run(id, renamed);
+    }
     if (tables.has("message_forwards")) {
       db.query("UPDATE message_forwards SET to_label = ?2 WHERE to_label = ?1").run(`@${oldId}`, `@${newId}`);
     }

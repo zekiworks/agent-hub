@@ -12,6 +12,7 @@ import {
   type PermissionState,
   baseAgentId,
   canonicalAddress,
+  BUG_PEOPLE_MAX,
   BUG_PRIORITIES,
   bugLinks,
   DEFAULT_AGENT_SETTINGS,
@@ -570,29 +571,35 @@ const MAX_ID_LENGTH = 48;
 const BUG_FORM_ROOMS = 200;
 
 /**
- * A person's Bugs form memory as stored or sent (Can #31580, #33012): where the last bug went and to whom, and per
- * place the last bug's assignee and priority there, the newest BUG_FORM_ROOMS places. Ids only, checked again when the
+ * A person's Bugs form memory as stored or sent (Can #31580, #33012): where the last bug went and whom it named, and per
+ * place whom the last bug named and its priority there, the newest BUG_FORM_ROOMS places. Ids only, checked again when the
  * form opens; anything malformed is left out.
  */
 export function parseBugForm(value: unknown): AgentSettings["bugForm"] | undefined {
   if (!isJsonObject(value)) return undefined;
   const id = (v: unknown): string | undefined => (typeof v === "string" && v.length > 0 && v.length <= 80 ? v : undefined);
+  // The one assignee and verifier, and the collaborators and sign-offs beside them (Can #38410).
+  const named = (from: Record<string, unknown>): BugFormRoom => {
+    const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((one) => id(one) !== undefined).slice(0, BUG_PEOPLE_MAX) : []);
+    const [assignee, collaborators, verifier, signoffs] = [id(from.assignee), list(from.collaborators), id(from.verifier), list(from.signoffs)];
+    return {
+      ...(assignee ? { assignee } : {}),
+      ...(collaborators.length > 0 ? { collaborators } : {}),
+      ...(verifier ? { verifier } : {}),
+      ...(signoffs.length > 0 ? { signoffs } : {}),
+    };
+  };
   const rooms: Record<string, BugFormRoom> = {};
   if (isJsonObject(value.rooms)) {
     for (const [room, setup] of Object.entries(value.rooms).slice(-BUG_FORM_ROOMS)) {
       if (!id(room) || !isJsonObject(setup)) continue;
       const priority = BUG_PRIORITIES.find((p) => p === setup.priority);
-      rooms[room] = {
-        ...(id(setup.assignee) ? { assignee: id(setup.assignee) } : {}),
-        ...(id(setup.verifier) ? { verifier: id(setup.verifier) } : {}),
-        ...(priority ? { priority } : {}),
-      };
+      rooms[room] = { ...named(setup), ...(priority ? { priority } : {}) };
     }
   }
   const form = {
     ...(id(value.conversationId) ? { conversationId: id(value.conversationId) } : {}),
-    ...(id(value.assignee) ? { assignee: id(value.assignee) } : {}),
-    ...(id(value.verifier) ? { verifier: id(value.verifier) } : {}),
+    ...named(value),
     ...(Object.keys(rooms).length > 0 ? { rooms } : {}),
   };
   return Object.keys(form).length > 0 ? form : undefined;

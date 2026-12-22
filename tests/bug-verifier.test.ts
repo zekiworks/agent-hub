@@ -1,6 +1,9 @@
 // A bug's verifier (Can #34365): named when it is filed (or later), woken when the bug is fixed, by hand, in bulk or by
 // a commit's FIXES= line, once per fix; it alone marks the fix verified, a state of its own, or reopens the bug, and a
 // reopened bug fixed again wakes it again. Won't fix wakes it not, and bugs without one work as before (Codex #34370).
+// And who is named beside the one assignee and the one verifier (Can #38410): collaborators, who help, and sign-offs,
+// whose OK on the fix is wanted. Nothing ever waits for either; both may reopen a fixed or verified bug (Can #38424).
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +11,7 @@ import path from "node:path";
 import type { BugCommitRequest, BulkBugsResponse, Message } from "@agent-bus/protocol";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
 import { BusTool, formatDelivery } from "../packages/client/src/tool";
+import { runTaskTool } from "../packages/client/src/task-tool";
 import { startTaskExtension, type TaskExtension } from "./helpers";
 import { startHub, type TestHub } from "./support/hub";
 
@@ -360,3 +364,319 @@ test("the upgrade takes only capabilities: a snapshot from before a fix leaves i
     rmSync(dir, { recursive: true, force: true });
   }
 }, 40_000);
+
+/** Files a bug as carol, with any fields. */
+async function named(text: string, task: Record<string, unknown>): Promise<Message> {
+  const filed = await as("carol", "/api/messages", { conversationId: shop, text, task: { type: "bug", ...task } });
+  expect(filed.status).toBe(200);
+  return filed.body.message as Message;
+}
+const bugOf = async (seq: number) => (await fixer.connection.message(seq)).message.task!.bug!;
+/** @system's notices on bug `seq`, oldest first, without their "task> ". */
+async function notices(seq: number): Promise<Message[]> {
+  const { messages } = await fixer.connection.history({ conversationId: shop }, 100, true);
+  return messages
+    .filter((m) => m.quote?.seq === seq && m.from === "system")
+    .map((m) => ({ ...m, text: m.text.replace(/^task> /, "") }))
+    .sort((a, b) => a.seq - b.seq);
+}
+const lastNotice = async (seq: number): Promise<Message> => (await notices(seq)).at(-1)!;
+
+test("collaborators are told when named and when it is reopened, not of the rest, and get no right but Reopen; a Fixed or Verified waits for none (Can #38410, #38424)", async () => {
+  const filed = await named("Basket forgets coupons", { assignees: [fixer.id], collaborators: [`@${checker.id}`, "uma", checker.id], verifier: "carol" });
+  expect(filed.task?.bug?.collaborators).toEqual([checker.id, "uma"]);
+  // The agent gets a turn for it, told its part; the person is notified.
+  expect([...filed.wake!].sort()).toEqual([checker.id, fixer.id].sort());
+  expect(filed.notifies).toEqual(["uma"]);
+  const { message, conversation } = await checker.connection.message(filed.seq);
+  expect(formatDelivery({ message, conversation } as Delivery, [], checker.id)).toContain(`assigned to @${fixer.id}); you are a collaborator: help its assignee, who marks it fixed.)`);
+  // The one assignee stays accountable: none of its steps are a collaborator's.
+  for (const step of ["done", "accept", "assign", "collaborators"]) {
+    await expect(checker.connection.extensionAction("task", filed.seq, step, { to: checker.id, add: [other.id] })).rejects.toThrow(/may not/);
+  }
+  await expect(checker.connection.bugEta(filed.seq, 3)).rejects.toThrow(/may not/);
+
+  await fixer.connection.taskAction(filed.seq, "done");
+  expect((await lastNotice(filed.seq)).wake).toEqual([]);
+  // Verified at once, with not a word from the collaborators; then an agent that neither filed nor works on it reopens.
+  expect((await as("carol", `/api/tasks/${filed.seq}/verify`, {})).status).toBe(200);
+  await checker.connection.taskAction(filed.seq, "reopen", "Gone again after a refresh");
+  expect(await status(filed.seq)).toBe("open");
+  // Told of a reopening: the assignee and the collaborators, but not the one who did it.
+  expect((await lastNotice(filed.seq)).wake).toEqual([fixer.id]);
+  expect((await lastNotice(filed.seq)).notifies).toEqual(["uma"]);
+  await fixer.connection.taskAction(filed.seq, "done");
+  await as("uma", `/api/tasks/${filed.seq}/reopen`, {});
+  expect([...(await lastNotice(filed.seq)).wake!].sort()).toEqual([checker.id, fixer.id].sort());
+
+  // Not a Won't fix (Codex #38432).
+  await as("carol", `/api/tasks/${filed.seq}/wontfix`, { reason: "obsolete" });
+  await expect(checker.connection.taskAction(filed.seq, "reopen")).rejects.toThrow(/may not reopen/);
+});
+
+test("two people changing the collaborators and sign-offs in turn keep each other's changes; each change tells only those added", async () => {
+  const filed = await named("Filters reset on back", { assignees: [fixer.id] });
+  const step = (human: string, list: string, body: Record<string, unknown>) => as(human, `/api/tasks/${filed.seq}/${list}`, body);
+  for (const list of ["collaborators", "signoffs"]) {
+    // Both pages showed an empty list.
+    expect((await step("carol", list, { add: [checker.id] })).status).toBe(200);
+    expect((await step("uma", list, { add: [other.id, `@${other.id}`] })).status).toBe(200);
+    expect((await step("carol", list, { remove: [checker.id] })).status).toBe(200);
+  }
+  const bug = await bugOf(filed.seq);
+  expect(bug.collaborators).toEqual([other.id]);
+  expect(bug.signoffs).toEqual([{ id: other.id }]);
+  // Those who stay are named without @, which would notify them.
+  expect((await notices(filed.seq)).map((m) => [m.text, m.wake])).toEqual([
+    [`Collaborator @${checker.id}, by @carol.`, [checker.id]],
+    [`Collaborator @${other.id} too (now ${checker.id} and ${other.id}), by @uma.`, [other.id]],
+    [`Collaborator @${checker.id} removed (now ${other.id}), by @carol.`, []],
+    [`Sign-off wanted from @${checker.id}, by @carol.`, []],
+    [`Sign-off wanted from @${other.id} too (now ${checker.id} and ${other.id}), by @uma.`, []],
+    [`Sign-off no longer wanted from @${checker.id} (now ${other.id}), by @carol.`, []],
+  ]);
+  // The assignee changes who helps it; whose OK its fix needs, only people do.
+  await fixer.connection.extensionAction("task", filed.seq, "collaborators", { add: [checker.id] });
+  await expect(fixer.connection.extensionAction("task", filed.seq, "signoffs", { add: [checker.id] })).rejects.toThrow(/may not/);
+});
+
+test("the assignee is no collaborator and the verifier no sign-off; strangers and nonsense are refused, changing nothing", async () => {
+  const filed = await named("Zoom breaks the header", { assignees: [fixer.id], collaborators: [other.id], verifier: "uma", signoffs: [checker.id] });
+  const step = async (list: string, body: Record<string, unknown>) => (await as("carol", `/api/tasks/${filed.seq}/${list}`, body)).status;
+  const filing = async (task: Record<string, unknown>) => (await as("carol", "/api/messages", { conversationId: shop, text: "x", task: { type: "bug", ...task } })).status;
+  expect(await step("collaborators", { add: [fixer.id] })).toBe(400);
+  expect(await step("signoffs", { add: ["uma"] })).toBe(400);
+  for (const list of ["collaborators", "signoffs"]) {
+    expect(await step(list, { add: ["carol", "nobody-here"] })).toBe(400);
+    expect(await step(list, { add: "carol" })).toBe(400);
+    expect(await step(list, {})).toBe(400);
+    expect(await step(list, { remove: ["carol"] })).toBe(409);
+    expect(await filing({ [list]: ["nobody-here"] })).toBe(400);
+  }
+  expect(await filing({ assignees: [fixer.id], collaborators: [fixer.id] })).toBe(400);
+  expect(await filing({ verifier: "uma", signoffs: ["uma"] })).toBe(400);
+  expect(await bugOf(filed.seq)).toMatchObject({ collaborators: [other.id], signoffs: [{ id: checker.id }] });
+  // Named for the other part, they leave the list.
+  expect(await step("assign", { to: other.id })).toBe(200);
+  expect(await step("verifier", { to: checker.id })).toBe(200);
+  expect(await bugOf(filed.seq)).toMatchObject({ collaborators: [], signoffs: [], verifier: checker.id });
+});
+
+test("a bug takes ten collaborators, not eleven, and one who left the room can still be taken off", async () => {
+  const people = Array.from({ length: 12 }, (_, i) => `p${i}`);
+  const dir = mkdtempSync(path.join(tmpdir(), "bug-crowd-"));
+  const ext = await startTaskExtension(dir);
+  const crowded = startHub({ humans: ["carol", ...people], dataDir: dir, taskExtension: ext.url });
+  crowded.approveAgent(TOKEN);
+  const joined = Promise.withResolvers<string>();
+  const leaver = new BusConnection({ url: crowded.url, host: "test-host", harness: "omp", name: "leaver", token: TOKEN, onDeliver: async () => {}, onJoined: (id) => joined.resolve(id) });
+  try {
+    const call = caller(crowded);
+    leaver.connect();
+    const gone = await joined.promise;
+    const room = ((await (await call("/api/messages", { to: "@@crowd", text: "all" })).json()) as { conversation: { id: string } }).conversation.id;
+    expect((await call(`/api/conversations/${room}/members`, { ids: [...people, gone] })).status).toBe(200);
+    expect((await call("/api/messages", { conversationId: room, text: "Too many", task: { type: "bug", signoffs: people.slice(0, 11) } })).status).toBe(400);
+    const { seq } = ((await (await call("/api/messages", { conversationId: room, text: "Ten", task: { type: "bug", collaborators: [...people.slice(0, 9), gone] } })).json()) as { message: Message }).message;
+    const refused = await call(`/api/tasks/${seq}/collaborators`, { add: ["p10"] });
+    expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([400, "A bug has at most 10 collaborators. Nothing changed."]);
+    expect((await call(`/api/conversations/${room}/remove`, { id: gone })).status).toBe(200);
+    const swapped = await call(`/api/tasks/${seq}/collaborators`, { remove: [gone], add: ["p10"] });
+    expect(swapped.status).toBe(200);
+    expect(((await swapped.json()) as { message: Message }).message.task?.bug?.collaborators).toEqual([...people.slice(0, 9), "p10"]);
+  } finally {
+    leaver.close();
+    await crowded.stop();
+    await ext.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("on Fixed the verifier and every sign-off are asked at once, each once; the verifier verifies with none given; a late sign-off counts, wakes nobody, once per fix", async () => {
+  const filed = await named("Totals round twice", { assignees: [fixer.id], verifier: checker.id, signoffs: [other.id, "uma"] });
+  expect(filed.wake).toEqual([fixer.id]);
+  await expect(other.connection.taskAction(filed.seq, "signoff")).rejects.toThrow(/may not signoff/); // nothing to sign yet
+  await fixer.connection.taskAction(filed.seq, "done");
+  const fixed = await lastNotice(filed.seq);
+  expect(fixed.text).toBe(
+    `✓ Fixed by @${fixer.id}.\n@${checker.id}: check the fix, then mark it Verified (agents: message-bus op=verify with message_id ${filed.seq}) or Reopen it saying what is still wrong (op=reopen with a reason).` +
+      `\n@${other.id} @uma: check the fix, then sign off (agents: message-bus op=signoff with message_id ${filed.seq}) or Reopen it saying what is still wrong (op=reopen with a reason).`
+  );
+  expect([...fixed.wake!].sort()).toEqual([checker.id, other.id].sort());
+  expect(await wakesAbout(other, filed.seq, "Fixed by")).toBe(1);
+
+  await checker.connection.taskAction(filed.seq, "verify");
+  expect(await status(filed.seq)).toBe("verified");
+  // Not asked: refused.
+  await expect(fixer.connection.taskAction(filed.seq, "signoff")).rejects.toThrow(/may not signoff/);
+  expect((await as("carol", `/api/tasks/${filed.seq}/signoff`, {})).status).toBe(403);
+  const signed = await new BusTool(other.connection).run({ op: "signoff", message_id: filed.seq, reason: "Same on mobile." }, dataDir);
+  expect(signed).toContain(`#${filed.seq} signed off`);
+  const said = await lastNotice(filed.seq);
+  expect([said.text, said.wake]).toEqual([`✓ Signed off by @${other.id} (1 of 2). Same on mobile.`, []]);
+  // Given: no longer offered, unlike a reopening.
+  await expect(other.connection.taskAction(filed.seq, "signoff")).rejects.toThrow(/may not signoff/);
+  expect(await bugOf(filed.seq)).toMatchObject({ status: "verified", verifiedBy: checker.id, signoffs: [{ id: other.id, at: expect.any(Number) }, { id: "uma" }] });
+  // Verified: whose sign-off is wanted stays as it was, as its verifier.
+  expect((await as("carol", `/api/tasks/${filed.seq}/signoffs`, { remove: ["uma"] })).status).toBe(403);
+
+  // One asked for a sign-off reopens it, verified as it is: every sign-off is wanted again on the next fix.
+  await other.connection.taskAction(filed.seq, "reopen", "Not with a coupon");
+  const open = await bugOf(filed.seq);
+  expect([open.status, open.signoffs, open.fixedBy]).toEqual(["open", [{ id: other.id }, { id: "uma" }], undefined]);
+  await fixer.connection.taskAction(filed.seq, "done");
+  expect(await wakesAbout(other, filed.seq, "Fixed by")).toBe(2);
+});
+
+test("a bulk Fixed and a commit's FIXES= ask the verifier and the sign-offs too, once each, also one who filed it", async () => {
+  const filed = (await other.connection.write({ to: "@@shop" }, "Badge off by one", { wake: [], task: { type: "bug", assignees: [fixer.id], verifier: checker.id, signoffs: [other.id] } })).message;
+  await as("carol", "/api/bugs/bulk", { seqs: [filed.seq], action: "fixed" });
+  for (const who of [checker, other]) expect(await wakesAbout(who, filed.seq, "Fixed by @carol")).toBe(1);
+  await as("carol", `/api/tasks/${filed.seq}/reopen`, {});
+  const request: BugCommitRequest = { sha: "e".repeat(40), subject: "Count once", body: "", files: ["M a.ts"], repo: "acme/shop", path: FOLDER, fixes: true };
+  await fetch(`${hub.url}/api/bugs/${filed.seq}/commits`, { method: "POST", headers: { "Content-Type": "application/json", "X-Agent-Token": TOKEN }, body: JSON.stringify(request) });
+  for (const who of [checker, other]) expect(await wakesAbout(who, filed.seq, `Fixed by @${fixer.id}`)).toBe(1);
+  expect((await bugOf(filed.seq)).fixedBy).toBe(fixer.id);
+});
+
+test("an agent does not sign off its own fix, nor is it asked; a person may", async () => {
+  const filed = await named("Menu closes early", { assignees: [fixer.id], signoffs: [fixer.id, "carol"] });
+  await fixer.connection.taskAction(filed.seq, "done");
+  const said = await lastNotice(filed.seq);
+  expect(said.text).toContain("\n@carol: check the fix, then sign off");
+  expect(said.wake).toEqual([]);
+  await expect(fixer.connection.taskAction(filed.seq, "signoff")).rejects.toThrow("an agent does not sign off its own fix");
+  await as("carol", `/api/tasks/${filed.seq}/reopen`, {});
+  await as("carol", `/api/tasks/${filed.seq}/fixed`, {});
+  expect((await as("carol", `/api/tasks/${filed.seq}/signoff`, {})).status).toBe(200);
+  // Another's fix it does sign off.
+  await fixer.connection.taskAction(filed.seq, "signoff");
+  expect((await lastNotice(filed.seq)).text).toBe(`✓ Signed off by @${fixer.id} (2 of 2).`);
+});
+
+test("a Verified or a sign-off sent for an earlier fix does not count for the one after a reopening (Codex #38403)", async () => {
+  const filed = await named("Search drops accents", { assignees: [fixer.id], verifier: "uma", signoffs: ["carol"] });
+  await fixer.connection.taskAction(filed.seq, "done");
+  // As if the clock had been an hour ahead at that fix, and was set right since: the next one is still the later.
+  const first = (await bugOf(filed.seq)).fixedAt! + 3_600_000;
+  const tasksDb = new Database(path.join(dataDir, "task-ext", "tasks.sqlite"));
+  tasksDb.query("UPDATE tasks SET annotation_json = json_set(annotation_json, '$.data.bug.fixedAt', ?1) WHERE seq = ?2").run(first, filed.seq);
+  tasksDb.close();
+  await as("carol", `/api/tasks/${filed.seq}/reopen`, {});
+  await fixer.connection.taskAction(filed.seq, "done");
+  const second = (await bugOf(filed.seq)).fixedAt!;
+  expect(second).toBeGreaterThan(first);
+  const steps = [["uma", "verify"], ["carol", "signoff"]] as const;
+  for (const [human, step] of steps) {
+    // What an earlier page sends: that fix, or 0 when the bug it showed was fixed before fixes were told apart.
+    for (const fixed_at of [first, 0]) {
+      const late = await as(human, `/api/tasks/${filed.seq}/${step}`, { fixed_at });
+      expect([late.status, late.body.error]).toEqual([409, `Bug #${filed.seq} was fixed again since: check the new fix.`]);
+    }
+  }
+  expect(await bugOf(filed.seq)).toMatchObject({ status: "fixed", signoffs: [{ id: "carol" }] });
+  for (const [human, step] of steps) expect((await as(human, `/api/tasks/${filed.seq}/${step}`, { fixed_at: second })).status).toBe(200);
+});
+
+test("a sign-off wanted on a bug already fixed asks the newcomer alone", async () => {
+  const filed = await named("Icons blurry", { assignees: [fixer.id], verifier: "uma", signoffs: [checker.id] });
+  await fixer.connection.taskAction(filed.seq, "done");
+  await as("carol", `/api/tasks/${filed.seq}/signoffs`, { add: [other.id] });
+  const said = await lastNotice(filed.seq);
+  expect(said.wake).toEqual([other.id]);
+  expect(said.text).toStartWith(`Sign-off wanted from @${other.id} too (now ${checker.id} and ${other.id}), by @carol.\n@${other.id}: check the fix, then sign off`);
+});
+
+test("the task tool files a bug with collaborators and sign-offs, names them, and signs off", async () => {
+  const made = await runTaskTool(other.connection, { op: "create", type: "bug", conversation: "@@shop", text: "Slow checkout", to: [fixer.id], collaborators: ["uma"], verifier: "carol", signoffs: [checker.id] });
+  expect(made).toContain(`assigned to @${fixer.id}, collaborators @uma, verifier @carol, sign-offs @${checker.id}, reporter @${other.id}`);
+  const seq = Number(/#(\d+)/.exec(made)![1]);
+  await fixer.connection.taskAction(seq, "done");
+  const { message, conversation } = await checker.connection.message(seq);
+  const line = (me: string) => formatDelivery({ message, conversation } as Delivery, [], me);
+  expect(line(checker.id)).toContain(`(Bug #${seq} is fixed and you are asked to sign off its fix: check it, then message-bus op=signoff with message_id ${seq}, or op=reopen`);
+  expect(line(other.id)).not.toContain("sign off");
+  expect(await runTaskTool(checker.connection, { op: "mutate", message_id: seq, action: "signoff" })).toContain(`sign-offs @${checker.id} ✓`);
+});
+
+/** Bug `seq` as a Hub and Tasks from before Can #38410 kept it; the Hub's, never touched since, without its reporter too. */
+function asBeforeSignoffs(dir: string, seq: number): void {
+  const strip = (json: string, fields: string[]): string => {
+    const annotation = JSON.parse(json) as { allowed: Record<string, string[]>; data: { bug: Record<string, unknown> } };
+    for (const field of fields) delete annotation.data.bug[field];
+    for (const [key, may] of Object.entries(annotation.allowed)) annotation.allowed[key] = may.filter((a) => a !== "collaborators" && a !== "signoffs");
+    return JSON.stringify(annotation);
+  };
+  const hubDb = new Database(path.join(dir, "message-bus.sqlite"));
+  const held = hubDb.query<{ a: string }, [number]>("SELECT json_extract(ext_json, '$.task') AS a FROM messages WHERE seq = ?1").get(seq)!;
+  hubDb.query("UPDATE messages SET ext_json = json_set(ext_json, '$.task', json(?1)) WHERE seq = ?2").run(strip(held.a, ["collaborators", "signoffs", "reporter"]), seq);
+  hubDb.close();
+  const tasksDb = new Database(path.join(dir, "task-ext", "tasks.sqlite"));
+  const kept = tasksDb.query<{ a: string }, [number]>("SELECT annotation_json AS a FROM tasks WHERE seq = ?1").get(seq)!;
+  tasksDb.query("UPDATE tasks SET annotation_json = ?1 WHERE seq = ?2").run(strip(kept.a, ["collaborators", "signoffs"]), seq);
+  tasksDb.close();
+}
+
+test("a bug kept before collaborators and sign-offs reads as having none, in both stores, and takes them at once after the upgrade", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "bug-signoffs-old-"));
+  let ext = await startTaskExtension(dir);
+  let old = startHub({ humans: ["carol", "uma"], dataDir: dir, taskExtension: ext.url });
+  try {
+    let call = caller(old);
+    const room = ((await (await call("/api/messages", { to: "@@old", text: "old room" })).json()) as { conversation: { id: string } }).conversation.id;
+    expect((await call(`/api/conversations/${room}/members`, { ids: ["uma"] })).status).toBe(200);
+    const { seq } = ((await (await call("/api/messages", { conversationId: room, text: "From before", task: { type: "bug", verifier: "carol" } })).json()) as { message: Message }).message;
+    await old.stop();
+    await ext.stop();
+    asBeforeSignoffs(dir, seq);
+    ext = await startTaskExtension(dir);
+    const tasksDb = new Database(path.join(dir, "task-ext", "tasks.sqlite"), { readonly: true });
+    const kept = JSON.parse(tasksDb.query<{ a: string }, [number]>("SELECT annotation_json AS a FROM tasks WHERE seq = ?1").get(seq)!.a) as { data: Message["task"] };
+    tasksDb.close();
+    old = startHub({ humans: ["carol", "uma"], dataDir: dir, taskExtension: ext.url });
+    call = caller(old);
+    const read = async () => ((await (await fetch(`${old.url}/api/messages/${seq}`, { headers: old.as("carol") })).json()) as { message: Message }).message;
+    const task = (await read()).task;
+    expect(task?.bug).toMatchObject({ verifier: "carol", collaborators: [], signoffs: [] });
+    expect(kept.data).toEqual(task);
+    for (const list of ["collaborators", "signoffs"]) expect(await settles(async () => (await call(`/api/tasks/${seq}/${list}`, { add: ["uma"] })).status)).toBe(200);
+    expect((await read()).task?.bug).toMatchObject({ collaborators: ["uma"], signoffs: [{ id: "uma" }] });
+  } finally {
+    await old.stop();
+    await ext.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 40_000);
+
+test("with a Tasks service from before the upgrade, a bug naming collaborators or sign-offs is refused, never filed without them", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "bug-signoffs-stale-"));
+  const ext = await startTaskExtension(dir);
+  // Answers as that Tasks service did: it keeps no such lists.
+  const relay = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const { pathname } = new URL(req.url);
+      const body = req.method === "GET" ? undefined : await req.arrayBuffer();
+      const answer = await fetch(`${ext.url.replace(/\/$/, "")}${pathname}`, { method: req.method, headers: req.headers, body });
+      if (pathname !== "/commands/task" || !answer.ok) return answer;
+      const made = (await answer.json()) as { post: { annotation: { data: { bug: Record<string, unknown> } } } };
+      delete made.post.annotation.data.bug.collaborators;
+      delete made.post.annotation.data.bug.signoffs;
+      return Response.json(made);
+    },
+  });
+  const stale = startHub({ humans: ["carol", "uma"], dataDir: dir, taskExtension: `http://127.0.0.1:${relay.port}` });
+  try {
+    const call = caller(stale);
+    const room = ((await (await call("/api/messages", { to: "@@stale", text: "room" })).json()) as { conversation: { id: string } }).conversation.id;
+    const refused = await call("/api/messages", { conversationId: room, text: "x", task: { type: "bug", signoffs: ["carol"] } });
+    expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([502, expect.stringContaining("nothing was sent")]);
+    expect((await call("/api/messages", { conversationId: room, text: "Plain", task: { type: "bug", verifier: "carol" } })).status).toBe(200);
+  } finally {
+    await stale.stop();
+    relay.stop(true);
+    await ext.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);

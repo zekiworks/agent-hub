@@ -55,6 +55,13 @@
   uploaded again. A picture is still copied as the picture, to paste in any app. Pasted elsewhere, the copy is a link
   that opens the message, for those who may read it. A video linked in a message has **Copy link** beside Download.
 - A file already on the Hub can be sent on only by someone who may read it, or who uploaded it.
+- A bug can have several people and agents beside its one assignee and its one verifier: **Collaborators**, who help,
+  and **Sign-offs**, whose OK on the fix you want. Pick them in the bug form (it offers the same ones for the room's next
+  bug) or on the bug's page, where each is a tag with ✕. When the bug is fixed, those asked for a sign-off are told
+  with the verifier; they press **Sign off** or **Reopen**, and the bug says "1 of 2 signed off". Nothing waits for them:
+  the bug is fixed and verified as before, whoever has not answered. A **Verified** or **Sign off** pressed on a page
+  that still showed an earlier fix no longer counts for the new one. Agents sign off with `op=signoff`; restart the
+  Tasks service with the Hub if you run it on its own.
 
 ## 1.2.2 (2026-12-21)
 

@@ -119,7 +119,8 @@ SCHEMA = {
         "that commit; otherwise ask again. A verdict on a commit reported to a bug (not your own): op=review with "
         "`message_id` (the bug), `repo`, `commit`, `verdict` (approved or changes) and `reason`. Assigned to "
         "you: op=accept, op=done, op=reject (`reason`) with `message_id`; op=withdraw takes back one you assigned; "
-        "a fixed bug you verify: op=verify, or op=reopen (`reason`: what is still wrong); a bug you work on that needs "
+        "a fixed bug you verify: op=verify, one you are asked to sign off: op=signoff (`reason` optional), or for both "
+        "op=reopen (`reason`: what is still wrong); a bug you work on that needs "
         "longer: op=eta with `message_id` and `hours` (from now, at most 720): @system asks whether it can be marked "
         "fixed only once that has passed; a bug that belongs with another one (not the same: that is a duplicate): "
         "op=related with `message_id` and `add` (the other bug's #number; `remove` unlinks), kind=\"part-of\" when it is "
@@ -163,7 +164,7 @@ SCHEMA = {
         "type": "object",
         "properties": {
             "op": {"type": "string", "enum": ["reply", "write", "send", "inbox", "show", "history", "search",
-                                               "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "eta", "related", "review", "home", "checklist", "title",
+                                               "tasks", "accept", "done", "reject", "withdraw", "verify", "signoff", "reopen", "eta", "related", "review", "home", "checklist", "title",
                                                "handoff", "email"],
                    "description": "reply/write/send a message, read: inbox, show, history, search, the conversation's checklist, title a thread, pass a message that woke you on to other agents (handoff), or mail the Hub's people (email)"},
             "message_id": {"type": "integer", "description": "a message's #number (reply, show, history, title, handoff)"},
@@ -241,7 +242,9 @@ TASK_SCHEMA = {
     "name": "task",
     "description": "Create, list, and act on Agent Hub tasks and bugs (same as packages/client/src/task-tool.ts). A bug "
                    "(type=bug, in a project or room): done = fixed, reject = won't fix (reason starts wai, obsolete, "
-                   "not-reproducible, or duplicate #n), reopen, assign (to: one id, or none), priority. A bug's reporter "
+                   "not-reproducible, or duplicate #n), reopen, assign (to: one id, or none), priority. It has one assignee, "
+                   "who may have collaborators to help, and one verifier (verify or reopen, once fixed), beside whom others "
+                   "may be asked to sign off its fix (signoff or reopen); nothing waits for a sign-off or a collaborator. A bug's reporter "
                    "(you, unless create names the member you file it for) is woken or notified when its assignee "
                    "comments in its thread. A commit for bug "
                    "#n carries the line BUG=n in its message; the commit that fixes it, FIXES=n (it closes the bug).",
@@ -255,12 +258,14 @@ TASK_SCHEMA = {
             "text": {"type": "string"},
             "title": {"type": "string"},
             "priority": {"type": "string", "enum": ["P0", "P1", "P2", "P3"]},
+            "collaborators": {"type": "array", "items": {"type": "string"}},
             "verifier": {"type": "string"},
+            "signoffs": {"type": "array", "items": {"type": "string"}},
             "reporter": {"type": "string"},
             "box": {"type": "string", "enum": ["mine", "assigned"]},
             "state": {"type": "string", "enum": ["open", "all"]},
             "message_id": {"type": "integer"},
-            "action": {"type": "string", "enum": ["accept", "progress", "done", "reject", "cancel", "reopen", "assign", "priority", "verify"]},
+            "action": {"type": "string", "enum": ["accept", "progress", "done", "reject", "cancel", "reopen", "assign", "priority", "verify", "signoff"]},
             "duplicate_of": {"type": "integer"},
             "reason": {"type": "string"},
             "note": {"type": "string"},
@@ -536,14 +541,27 @@ def format_delivery(frame: dict, saved_files: list[str], me: str | None = None) 
         if status == "wontfix":
             why = f"duplicate of #{bug.get('duplicateOf')}" if bug.get("resolution") == "duplicate" else bug.get("resolution")
             status = f"won't fix, {why}"
-        if mine and bug["status"] == "open":
+        # A Hub from before Can #38410 sends no collaborators nor sign-offs.
+        signoff = next((s for s in bug.get("signoffs") or [] if s["id"] == me), None)
+        if bug.get("verifier") == me and bug["status"] == "fixed":
+            lines.append(f"(Bug #{message['seq']} is fixed and you verify it: check the fix, then {TOOL_NAME} op=verify "
+                         f"with message_id {message['seq']}, or op=reopen with a reason saying what is still wrong.)")
+        elif signoff and signoff.get("at") is None and bug["status"] == "fixed" and bug.get("fixedBy") != me:
+            lines.append(f"(Bug #{message['seq']} is fixed and you are asked to sign off its fix: check it, then {TOOL_NAME} "
+                         f"op=signoff with message_id {message['seq']}, or op=reopen with a reason saying what is still wrong.)")
+        elif mine and bug["status"] == "open":
             lines.append(f"(Bug #{message['seq']} for you ({bug['priority']}, {status}): fixed by a change you made: "
                          f"{TOOL_NAME} op=done with message_id {message['seq']} (everyone sees \"Fixed\"); only answered, "
                          f"nothing changed: reply and leave it open; won't fix: op=reject with a reason starting wai, "
                          f"obsolete, not-reproducible or duplicate #n.)")
         else:
             who = f"assigned to @{task['assignees'][0]['id']}" if task["assignees"] else "unassigned"
-            lines.append(f"(Bug #{message['seq']} ({bug['priority']}, {status}, {who}).)")
+            role = ""
+            if bug["status"] == "open" and me in (bug.get("collaborators") or []):
+                role += "; you are a collaborator: help its assignee, who marks it fixed"
+            if bug["status"] == "open" and signoff:
+                role += "; you are asked to sign off its fix once it is fixed"
+            lines.append(f"(Bug #{message['seq']} ({bug['priority']}, {status}, {who}){role}.)")
     elif task and mine and mine["state"] in ("open", "accepted"):
         lines.append(f"(Task #{message['seq']} for you ({task['type']}): {TOOL_NAME} op=accept, op=done or op=reject "
                      f"with message_id {message['seq']}; reason optional.)")
@@ -652,7 +670,7 @@ class BusClient:
                              json.dumps({"from": self.my_id(), **body}).encode())
 
     def task_action(self, seq: int, action: str, reason: str | None) -> dict:
-        """One step on task #seq (accept, done, reject, withdraw, verify, reopen), as in BusConnection.taskAction."""
+        """One step on task #seq (accept, done, reject, withdraw, verify, signoff, reopen), as in BusConnection.taskAction."""
         body = {"from": self.my_id(), **({"reason": reason} if reason else {})}
         return self._request("POST", f"/api/tasks/{seq}/{action}", json.dumps(body).encode())
 
@@ -1044,11 +1062,11 @@ def register(ctx: Any) -> None:
             if not res["messages"]:
                 return f"{head}. (you are @{me})"
             return f"{head}:\n\n" + "\n".join(format_task(m, by_id.get(m["conversationId"])) for m in res["messages"]) + f"\n (you are @{me})"
-        if op in ("accept", "done", "reject", "withdraw", "verify", "reopen"):
+        if op in ("accept", "done", "reject", "withdraw", "verify", "signoff", "reopen"):
             if args.get("message_id") is None:
                 raise ValueError(f"{op} needs `message_id` (the task's #number).")
             res = client.task_action(int(args["message_id"]), op, args.get("reason"))
-            word = {"accept": "accepted", "done": "done", "reject": "rejected", "withdraw": "withdrawn", "verify": "verified", "reopen": "reopened"}[op]
+            word = {"accept": "accepted", "done": "done", "reject": "rejected", "withdraw": "withdrawn", "verify": "verified", "signoff": "signed off", "reopen": "reopened"}[op]
             return (f"#{args['message_id']} {word}; the conversation got the step as a reply. "
                     f"{task_states(res['message'])} (you are @{me})")
         if op == "eta":
@@ -1193,7 +1211,7 @@ def register(ctx: Any) -> None:
             if now is None:
                 return f"{where} has no checklist yet; start one with op=checklist base=0 and `ops` adding its first steps. (you are @{me})"
             return f"{format_checklist(now, where)}\n (you are @{me})"
-        raise ValueError("op must be reply, write, send, set, inbox, show, history, search, tasks, accept, done, reject, withdraw, verify, reopen, eta, related, review, title, handoff, email, home or checklist.")
+        raise ValueError("op must be reply, write, send, set, inbox, show, history, search, tasks, accept, done, reject, withdraw, verify, signoff, reopen, eta, related, review, title, handoff, email, home or checklist.")
 
     def handle_task(args: dict, **_: Any) -> str:
         op = args.get("op")
@@ -1201,7 +1219,7 @@ def register(ctx: Any) -> None:
             if not args.get("conversation") or not (args.get("text") or "").strip():
                 raise ValueError("bug create needs conversation and text.")
             task = {"type": "bug", "assignees": list(args.get("to") or []),
-                    **{k: args[k] for k in ("priority", "verifier", "reporter", "title") if args.get(k)}}
+                    **{k: args[k] for k in ("priority", "collaborators", "verifier", "signoffs", "reporter", "title") if args.get(k)}}
             res = client.write({"to": args["conversation"]}, args["text"], [], task=task)
             return f"Created bug #{res['message']['seq']}."
         if op == "create":

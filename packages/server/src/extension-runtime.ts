@@ -84,7 +84,7 @@ export interface ScheduledTaskPost {
 
 export interface ActionAnswer {
   annotation: ExtensionAnnotation;
-  /** `verify`: a bug's verifier, woken by its Fixed even in a bulk change (Can #34365). */
+  /** `verify`: whom a bug's Fixed asks to check it, woken even in a bulk change (Can #34365, #38410). */
   notice?: { text: string; wake?: string[]; verify?: string[] };
 }
 
@@ -138,6 +138,15 @@ const STANDING_NOTE: Record<ReviewStanding, string> = {
   "shared-credential": "same machine credential, not independent",
   requester: "the requester, not counted",
 };
+
+/** A list of participant ids in a request's field `key`, if given (a bug's collaborators and sign-offs, Can #38410). */
+function idsGiven(key: string, value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 100 || !value.every((id) => typeof id === "string" && id.length <= 80)) {
+    throw new HttpError(400, `${key} must be a list of participant ids`);
+  }
+  return value as string[];
+}
 
 /** A verdict in a decision notice: "✕ @owl (another machine)". */
 function reviewSummary(review: CommitReview): string {
@@ -224,7 +233,8 @@ export class ExtensionRuntime {
         if (!message || message.deletedAt || !held || taskOf(message)?.type !== "bug") return;
         // That very message: its writer (who the capabilities name), conversation and time (Codex #34587).
         if (message.from !== author || message.conversationId !== conversationId || message.createdAt !== createdAt) return;
-        if (JSON.stringify(held.data) !== JSON.stringify(drawn.data)) return;
+        // As data, not as text: what an upgrade filled in (`collaborators`, Can #38410) may stand in another order in each.
+        if (!Bun.deepEquals(held.data, drawn.data)) return;
         if (JSON.stringify(held.allowed) === JSON.stringify(drawn.allowed) && held.label === drawn.label) return;
         const changed = this.ctx.db.setExtension(seq, this.name, { ...held, allowed: drawn.allowed, label: drawn.label });
         const conversation = this.ctx.db.getConversation(message.conversationId);
@@ -261,17 +271,18 @@ export class ExtensionRuntime {
 
   /**
    * Creates a task from the message-bus API's `task` field and posts it at once: agents' tasks, and bugs from the
-   * website's bug form or an agent (`{type: "bug", assignees?, verifier?, reporter?, priority?, title?}`; Can #31580). A
-   * bug's title is returned for its thread: the given one, else the description's first line.
+   * website's bug form or an agent (`{type: "bug", assignees?, collaborators?, verifier?, signoffs?, reporter?, priority?,
+   * title?}`; Can #31580). A bug's title is returned for its thread: the given one, else the description's first line;
+   * `notifies`: the people it names as collaborators, told of it as of a mention.
    */
   async agentTask(
     writer: ParticipantRecord,
     conversation: Conversation,
     text: string,
     given: unknown
-  ): Promise<{ text: string; ext: Record<string, ExtensionAnnotation>; wake: string[]; title?: string; generated?: boolean }> {
+  ): Promise<{ text: string; ext: Record<string, ExtensionAnnotation>; wake: string[]; title?: string; generated?: boolean; notifies?: string[] }> {
     if (!given || typeof given !== "object" || Array.isArray(given)) throw new HttpError(400, "task must be {type?, assignees?}");
-    const value = given as { type?: unknown; assignees?: unknown; priority?: unknown; verifier?: unknown; reporter?: unknown; title?: unknown; titleBy?: unknown; evidence?: unknown };
+    const value = given as { type?: unknown; assignees?: unknown; collaborators?: unknown; priority?: unknown; verifier?: unknown; signoffs?: unknown; reporter?: unknown; title?: unknown; titleBy?: unknown; evidence?: unknown };
     const taskType = value.type === undefined ? "task" : value.type;
     if (taskType !== "task" && taskType !== "approval" && taskType !== "bug") throw new HttpError(400, "task type must be task, approval or bug");
     const assignees = value.assignees;
@@ -286,6 +297,8 @@ export class ExtensionRuntime {
       if (value.verifier !== undefined && (typeof value.verifier !== "string" || value.verifier.length > 80)) throw new HttpError(400, "verifier must be a participant id");
       // Who is told of its assignee's comments (Can #35929): its writer unless it names a member it is filed for.
       if (value.reporter !== undefined && (typeof value.reporter !== "string" || value.reporter.length > 80)) throw new HttpError(400, "reporter must be a participant id");
+      // Who helps, and whose OK on the fix is wanted (Can #38410).
+      const [collaborators, signoffs] = [idsGiven("collaborators", value.collaborators), idsGiven("signoffs", value.signoffs)];
       const answer = await this.call<CommandAnswer>("/commands/task", {
         v: 1,
         caller: { id: writer.id, kind: writer.kind === "human" ? "person" : "agent" },
@@ -296,10 +309,24 @@ export class ExtensionRuntime {
         ...(value.priority === undefined ? {} : { priority: value.priority }),
         ...(value.verifier ? { verifier: value.verifier } : {}),
         ...(value.reporter ? { reporter: value.reporter } : {}),
+        ...(collaborators ? { collaborators } : {}),
+        ...(signoffs ? { signoffs } : {}),
       });
+      const kept = (answer.post.annotation.data as Task).bug;
+      if ((collaborators?.length && !kept?.collaborators) || (signoffs?.length && !kept?.signoffs)) {
+        throw new HttpError(502, `${this.name} did not keep the bug's collaborators or sign-offs (not restarted since the upgrade?); nothing was sent`);
+      }
+      const notifies = (kept?.collaborators ?? []).filter((id) => id !== writer.id && this.ctx.hub.isHuman(id));
       const firstLine = text.trim().split("\n")[0]!.replace(/^#+\s*/, "").trim();
       const title = ((value.title as string | undefined)?.trim() || (firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine)).trim();
-      return { text: answer.post.text, ext: { [this.name]: answer.post.annotation }, wake: answer.post.wake ?? [], title, ...(value.titleBy === "model" ? { generated: true } : {}) };
+      return {
+        text: answer.post.text,
+        ext: { [this.name]: answer.post.annotation },
+        wake: answer.post.wake ?? [],
+        title,
+        ...(value.titleBy === "model" ? { generated: true } : {}),
+        ...(notifies.length > 0 ? { notifies } : {}),
+      };
     }
     // Neither given nor @mentioned first: in a DM, its other member (the message-bus tool's documented default).
     const named =
@@ -670,6 +697,13 @@ export class ExtensionRuntime {
     if (hours !== undefined && hours !== null && (typeof hours !== "number" || !Number.isFinite(hours))) {
       throw new HttpError(400, "hours must be a number of hours (at most 720, 30 days), or null to clear the ETA");
     }
+    // Members added to a bug's collaborators or sign-offs, or taken off (Can #38410).
+    const [add, remove] = [idsGiven("add", body.add), idsGiven("remove", body.remove)];
+    // Which fix a Verified or a sign-off is about (Codex #38403): the `fixedAt` its page showed, 0 for none.
+    const fixedAt = body.fixed_at;
+    if (fixedAt !== undefined && (typeof fixedAt !== "number" || !Number.isSafeInteger(fixedAt) || fixedAt < 0)) {
+      throw new HttpError(400, "fixed_at must be the bug's fixedAt, or 0");
+    }
     // A tool's "may I run this?" (permissions.ts): decided only with its request's id, before its deadline.
     const permission = this.ctx.permissions?.forTask(seq);
     const ask = (): Promise<ActionAnswer> =>
@@ -681,7 +715,7 @@ export class ExtensionRuntime {
           caller: { id: writer.id, kind: writer.kind === "human" ? "person" : "agent", verified },
           annotation,
           conversation,
-          input: { reason, note, eta, to, priority, duplicate_of: duplicateOf, hours },
+          input: { reason, note, eta, to, priority, duplicate_of: duplicateOf, hours, add, remove, fixed_at: fixedAt },
           // A relayed request's decision is one operation: asked again after a lost answer, the extension gives the
           // same one (Codex #33614, #33752); and it is answered within the hook's margin.
           ...(permission ? { op: `permission ${permission.id}` } : {}),
@@ -694,14 +728,14 @@ export class ExtensionRuntime {
       this.ctx.hub.messageChanged(changed, conversation);
       if (answer.notice) {
         // A relayed "may I run this?" wakes nobody: its hook waits for the answer itself (Codex #33749).
-        // A bulk Fixed still wakes each bug's verifier (Can #34365, Codex #34370).
+        // A bulk Fixed still wakes whom each bug asks to check it (Can #34365, #38410, Codex #34370).
         const wake = permission ? [] : bulk && requested !== "assign" ? (answer.notice.verify ?? []) : (answer.notice.wake ?? []);
         // An approval tied to a commit is decided for that commit alone: the notice names it in full.
         const tied = evidence && (requested === "done" || requested === "reject") ? `\nFor ${evidence.repo} at ${evidence.commit}.${reviewsLine ? ` ${reviewsLine}` : ""}` : "";
         // Its notice ("✕ Denied by @maya") names who took the step: not a notification for them (seen on Android). An
         // agent's step wakes out of the wake budget (i11); a person's, and any step on an approval, never does.
         const counted = writer.kind === "agent" && taskOf(message)?.type !== "approval";
-        this.postNotice(changed, conversation, `${answer.notice.text}${tied}${note ? ` ${note}` : ""}`, wake, { actor: writer.id, counted });
+        this.postNotice(changed, conversation, `${answer.notice.text}${tied}${note ? ` ${note}` : ""}`, wake, { actor: writer.id, counted, notify: true });
       }
       return { message: changed };
     };
@@ -997,7 +1031,7 @@ export class ExtensionRuntime {
     if (outcome.changed) {
       this.ctx.hub.messageChanged(outcome.changed, conversation);
       // The commit's close wakes as its agent's step would (counted, i11).
-      if (outcome.notice) this.postNotice(outcome.changed, conversation, outcome.notice.text, outcome.notice.wake ?? [], { counted: true });
+      if (outcome.notice) this.postNotice(outcome.changed, conversation, outcome.notice.text, outcome.notice.wake ?? [], { counted: true, notify: true });
     }
     // Closed is what the bug is now: an earlier close's answer, replayed after a reopen, leaves it open (Codex #33643).
     return { posted: outcome.fresh, closed: !!outcome.changed && outcome.changed.task?.bug?.status !== "open" };
@@ -1215,12 +1249,15 @@ export class ExtensionRuntime {
    * A notice from @system answering `taskMessage`: "task> …" by default, "commit> …" for a bug's commit, "review> …"
    * for a verdict on one (a notice only: verdicts count from the Hub's record, never from text). `actor`: the person
    * whose step it reports, who gets no notification of it. `counted`: an agent's step, whose wakes come out of the
-   * conversation's wake budget (wake-budget.ts; i11), spent in the insert's transaction. `posted`: recorded in that
-   * transaction too (a link step's number, so it is posted once; Codex #35409).
+   * conversation's wake budget (wake-budget.ts; i11), spent in the insert's transaction. `notify`: the people on `wake`,
+   * which itself starts only agents' turns, are notified as of a mention, also when its text does not name them (a
+   * reopened bug's collaborators, Can #38410). `posted`: recorded in that transaction too (a link step's number, so it is
+   * posted once; Codex #35409).
    */
-  private postNotice(taskMessage: Message, conversation: Conversation, text: string, wake: string[], opts: { actor?: string; counted?: boolean; posted?: () => void } = {}): void {
+  private postNotice(taskMessage: Message, conversation: Conversation, text: string, wake: string[], opts: { actor?: string; counted?: boolean; notify?: boolean; posted?: () => void } = {}): void {
     const recipients = recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID).map((participant) => participant.id);
     const asked = recipients.filter((id) => wake.includes(id));
+    const notifies = opts.notify ? conversation.members.filter((id) => wake.includes(id) && this.ctx.hub.isHuman(id)) : [];
     const { message, spent } = this.ctx.db.db.transaction(() => {
       const spent: Spent = opts.counted ? spendWakes(this.ctx, conversation, asked) : { wake: asked };
       const message = this.ctx.db.insertMessage({
@@ -1234,6 +1271,7 @@ export class ExtensionRuntime {
         replyToSeq: taskMessage.seq,
         wake: spent.wake,
         ...(spent.wouldWake ? { wouldWake: spent.wouldWake } : {}),
+        ...(notifies.length > 0 ? { notifies } : {}),
         systemSource: "task",
         expiresAt: Date.now() + 24 * 3600_000,
       });

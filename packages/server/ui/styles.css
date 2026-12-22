@@ -8583,11 +8583,62 @@ mark.msg-highlight {
   /* A shorter field in the line keeps its box at the top, level with the others. */
   align-content: start;
 }
-/* Assignee, Verifier and Priority on one line (Can #33331, #34365). */
+/* Assignee beside Collaborators, Verifier beside Sign-offs, then Priority (Can #33331, #34365, #38410); one under the
+   other on a phone, where a tag and its ✕ need the width. */
 .bug-form .bug-pair {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
+}
+.bug-form .bug-pair > :last-child {
+  justify-self: start;
+}
+@media (max-width: 640px) {
+  .bug-form .bug-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* Several members in one field (bugs.ts peopleBox; Can #38410): their tags, then the box that adds the next, wrapping;
+   each as high as the boxes beside them (--bug-box), so on a phone ✕ is a finger's size. */
+.bug-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.bug-people-tags {
+  display: contents;
+}
+.bug-people .bug-member-field {
+  flex: 1 1 6em;
+}
+.bug-people .bug-select {
+  width: 100%;
+}
+.bug-people .member-chip {
+  box-sizing: border-box;
+  max-width: 100%;
+  height: var(--bug-box);
+  padding: 0 0 0 10px;
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--border); /* not a border, which would make ✕ lower than the boxes */
+  color: var(--text);
+}
+.bug-people .member-remove {
+  flex: none;
+  width: var(--bug-box);
+  height: var(--bug-box);
+}
+.bug-people-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bug-people-given {
+  color: var(--success);
+}
+.bug-controls .bug-field {
+  max-width: 100%;
 }
 /* The member list drops down under its box, over what follows, as Add member's does (Ümit #35332). Inside a window it
    lies within what the window scrolls, so nothing cuts it off; at least the box's width, wider for a long name. */
@@ -8792,7 +8843,8 @@ mark.msg-highlight {
   --bug-box: 42px;
 }
 @media (max-width: 640px) {
-  .bugs {
+  .bugs,
+  .bug-form {
     --bug-box: 44px;
   }
 }

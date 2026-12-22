@@ -345,7 +345,7 @@ export class BusConnection {
   }
 
   /** One step on task #seq: accept, done, reject (its assignee) or withdraw (who assigned it). */
-  taskAction(seq: number, action: "accept" | "done" | "reject" | "withdraw" | "verify" | "reopen", reason?: string): Promise<{ message: Message }> {
+  taskAction(seq: number, action: "accept" | "done" | "reject" | "withdraw" | "verify" | "signoff" | "reopen", reason?: string): Promise<{ message: Message }> {
     return this.request<{ message: Message }>(`/api/tasks/${seq}/${action}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -446,7 +446,7 @@ export class BusConnection {
   }
 
   /** Runs one action supplied by an extension manifest. */
-  extensionAction(name: string, seq: number, action: string, input: Record<string, string | number | undefined> = {}): Promise<{ message: Message }> {
+  extensionAction(name: string, seq: number, action: string, input: Record<string, string | number | string[] | undefined> = {}): Promise<{ message: Message }> {
     return this.request<{ message: Message }>(`/api/ext/${encodeURIComponent(name)}/actions/${encodeURIComponent(action)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

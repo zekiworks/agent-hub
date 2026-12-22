@@ -1,4 +1,4 @@
-// A bug's ETA on its page (Can #34883): an ETA box beside Verifier offers 1 h to 30 days and Clear, and the page says
+// A bug's ETA on its page (Can #34883): an ETA box after Verifier offers 1 h to 30 days and Clear, and the page says
 // when it is due ("ETA in 6 h (…)") or that it passed ("overdue"), as the Bugs list does, shorter.
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -47,7 +47,7 @@ async function openBug(page: Page, title: string): Promise<void> {
   await page.getByRole("heading", { name: title }).waitFor({ timeout: 10_000 });
 }
 
-browserTest("the ETA box beside Verifier sets a bug's ETA, the page says when it is due, and Clear takes it away", async () => {
+browserTest("the ETA box after Verifier sets a bug's ETA, the page says when it is due, and Clear takes it away", async () => {
   const seq = await fileBug("Checkout button hidden");
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${shop}`, width: 1400 });
   try {
@@ -56,7 +56,7 @@ browserTest("the ETA box beside Verifier sets a bug's ETA, the page says when it
     const eta = page.getByLabel("ETA", { exact: true });
     await eta.waitFor({ timeout: 10_000 });
     const [v, e] = [(await verifier.boundingBox())!, (await eta.boundingBox())!];
-    expect(v.x < e.x && Math.abs(v.y - e.y) < 20).toBe(true);
+    expect(e.y > v.y).toBe(true);
     expect(await eta.locator("option").allTextContents()).toEqual(["none", "1 h", "6 h", "1 day", "3 days", "1 week", "30 days"]);
 
     const before = Date.now();

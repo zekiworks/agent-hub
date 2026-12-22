@@ -68,5 +68,45 @@ class Review(unittest.TestCase):
                                    {'from': 'owl', 'repo': 'acme/shop', 'commit': SHA, 'verdict': 'changes', 'reason': 'Bundles'}))
 
 
+class Signoff(unittest.TestCase):
+    """Collaborators and sign-offs (Can #38410): filed, given and told as packages/client/src/task-tool.ts and tool.ts do."""
+
+    def test_a_bug_is_filed_with_them_and_signed_off(self):
+        handlers = {}
+        ctx = Context()
+        ctx.register_tool = lambda **kwargs: handlers.__setitem__(kwargs['name'], kwargs['handler'])
+        with patch.object(bus.GatewayBridge, 'start', lambda bridge: None):
+            bus.register(ctx)
+        sent = []
+
+        def request(_client, method, path, body=None, content_type='application/json'):
+            sent.append((method, path, json.loads(body)))
+            return {'message': {'seq': 812, 'task': {'type': 'bug', 'assignees': []}}}
+
+        with patch.object(bus.BusClient, '_request', request), patch.object(bus.BusClient, 'my_id', lambda _client: 'owl'):
+            handlers['task']({'op': 'create', 'type': 'bug', 'conversation': '@@shop', 'text': 'Slow', 'collaborators': ['uma'], 'signoffs': ['maya', 'kit']})
+            self.assertIn('#812 signed off', handlers['message-bus']({'op': 'signoff', 'message_id': 812, 'reason': 'Fine'}))
+            handlers['task']({'op': 'mutate', 'message_id': 812, 'action': 'signoff'})
+        self.assertEqual(sent[0][2]['task'], {'type': 'bug', 'assignees': [], 'collaborators': ['uma'], 'signoffs': ['maya', 'kit']})
+        self.assertEqual(sent[1], ('POST', '/api/tasks/812/signoff', {'from': 'owl', 'reason': 'Fine'}))
+        self.assertEqual(sent[2][1], '/api/ext/task/actions/signoff')
+
+    def test_a_delivered_bug_says_what_is_asked_of_the_reader(self):
+        def line(me, **fields):
+            bug = {'priority': 'P1', 'status': 'open', **fields}
+            message = {'seq': 812, 'from': 'uma', 'fromKind': 'human', 'text': 'Slow', 'createdAt': 0, 'files': [],
+                       'task': {'type': 'bug', 'assignees': [{'id': 'kit', 'state': 'open'}], 'bug': bug}}
+            conversation = {'id': 'c', 'kind': 'project', 'name': 'shop', 'members': []}
+            return bus.format_delivery({'message': message, 'conversation': conversation, 'replyTo': '#shop'}, [], me)
+
+        wanted = {'collaborators': ['fox'], 'signoffs': [{'id': 'owl'}]}
+        self.assertIn('assigned to @kit); you are a collaborator', line('fox', **wanted))
+        self.assertIn('you are asked to sign off its fix once it is fixed', line('owl', **wanted))
+        self.assertIn('op=signoff with message_id 812', line('owl', **{**wanted, 'status': 'fixed'}))
+        self.assertNotIn('op=signoff with', line('owl', status='fixed', signoffs=[{'id': 'owl', 'at': 5}]))
+        # A Hub from before them.
+        self.assertIn('assigned to @kit).)', line('owl'))
+
+
 if __name__ == '__main__':
     unittest.main()

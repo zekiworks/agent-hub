@@ -7,7 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { conversationLabel, defangHeaders, deliveryHeader, describeReceipts, formatTime, forwardedLines, misplacedLine, parseAddress, provenanceMark, quoteLine, senderLabel, titledLabel, whereLine } from "../../protocol/src/address";
 import { RESOURCES_AGENT_ID, type Reservation, type ReservationResponse, type Resource, type ResourcesResponse } from "../../protocol/src/resources";
-import { BUG_LINK_KINDS, etaWords, type ApprovalEvidenceRequest, type BugLinkKind, type Checklist, type ChecklistOp, type Conversation, type FileRef, type Message, type PostMessageResponse, type ReadResponse, type ReceiptEvent, type TaskType } from "../../protocol/src/types";
+import { BUG_LINK_KINDS, bugLinks, etaWords, type ApprovalEvidenceRequest, type BugLinkKind, type Checklist, type ChecklistOp, type Conversation, type FileRef, type Message, type PostMessageResponse, type ReadResponse, type ReceiptEvent, type TaskType } from "../../protocol/src/types";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 import type { BusConnection, Delivery } from "./connection";
 
@@ -44,6 +44,7 @@ export interface MessageBusToolParams {
     | "reject"
     | "withdraw"
     | "verify"
+    | "signoff"
     | "reopen"
     | "eta"
     | "related"
@@ -129,7 +130,7 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
     enum: [
       "reply", "write", "send", "inbox", "show", "history", "search",
       "projects", "invite", "leave", "notify", "project", "room", "parent", "owner",
-      "tasks", "accept", "done", "reject", "withdraw", "verify", "reopen", "eta", "related", "review", "checklist", "title", "handoff", "publish", "comment", "email",
+      "tasks", "accept", "done", "reject", "withdraw", "verify", "signoff", "reopen", "eta", "related", "review", "checklist", "title", "handoff", "publish", "comment", "email",
       "resources", "servers", "reserve", "release", "extend", "mode", "subscribe", "unsubscribe",
     ],
     description:
@@ -300,7 +301,8 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "on a commit reported to a bug (not your own): op=review with `message_id` (the bug), `repo`, `commit`, `verdict` " +
     "(approved or changes) and `reason`. Assigned " +
     "to you: op=accept (on " +
-    "it), op=done, op=reject (`reason`) with `message_id`; op=withdraw takes back one you assigned; a fixed bug you verify: op=verify, or op=reopen (`reason`: " +
+    "it), op=done, op=reject (`reason`) with `message_id`; op=withdraw takes back one you assigned; a fixed bug you verify: op=verify, " +
+    "one you are asked to sign off: op=signoff (`reason` optional), or for both op=reopen (`reason`: " +
     "what is still wrong); a bug you work on that needs longer: op=eta with `message_id` and `hours` (from now, at most " +
     "720): @system asks whether it can be marked fixed only once that has passed; a bug that belongs with another one " +
     "(not the same: that is a duplicate): op=related with `message_id` and `add` (the other bug's #number; `remove` " +
@@ -502,16 +504,22 @@ export function formatDelivery(delivery: Delivery, savedFiles: string[], me?: st
   const task = message.task;
   const mine = task?.assignees.find((a) => a.id === me);
   if (task?.bug) {
-    const bug = task.bug;
+    const bug = bugLinks(task.bug); // a Hub from before Can #38410 sends no collaborators nor sign-offs
     const status = bug.status === "wontfix" ? `won't fix, ${bug.resolution === "duplicate" ? `duplicate of #${bug.duplicateOf}` : bug.resolution}` : bug.status;
     if (bug.verifier === me && bug.status === "fixed") {
       lines.push(`(Bug #${message.seq} is fixed and you verify it: check the fix, then ${TOOL_NAME} op=verify with message_id ${message.seq}, or op=reopen with a reason saying what is still wrong.)`);
+    } else if (bug.status === "fixed" && bug.fixedBy !== me && bug.signoffs.some(({ id, at }) => id === me && at === undefined)) {
+      lines.push(`(Bug #${message.seq} is fixed and you are asked to sign off its fix: check it, then ${TOOL_NAME} op=signoff with message_id ${message.seq}, or op=reopen with a reason saying what is still wrong.)`);
     } else if (mine && bug.status === "open") {
       // "Fixed" is what everyone reads on the bug, so only a change makes it: an answered question was closed as Fixed
       // with nothing changed (Ümit #37413).
       lines.push(`(Bug #${message.seq} for you (${bug.priority}, ${status}): fixed by a change you made: ${TOOL_NAME} op=done with message_id ${message.seq} (everyone sees "Fixed"); only answered, nothing changed: reply and leave it open; won't fix: op=reject with a reason starting wai, obsolete, not-reproducible or duplicate #n.)`);
     } else {
-      lines.push(`(Bug #${message.seq} (${bug.priority}, ${status}, ${task.assignees[0] ? `assigned to @${task.assignees[0].id}` : "unassigned"}).)`);
+      const role =
+        bug.status !== "open"
+          ? ""
+          : `${me && bug.collaborators.includes(me) ? "; you are a collaborator: help its assignee, who marks it fixed" : ""}${bug.signoffs.some(({ id }) => id === me) ? "; you are asked to sign off its fix once it is fixed" : ""}`;
+      lines.push(`(Bug #${message.seq} (${bug.priority}, ${status}, ${task.assignees[0] ? `assigned to @${task.assignees[0].id}` : "unassigned"})${role}.)`);
     }
   } else if (task && mine && (mine.state === "open" || mine.state === "accepted")) {
     lines.push(`(Task #${message.seq} for you (${task.type}): ${TOOL_NAME} op=accept, op=done or op=reject with message_id ${message.seq}; reason optional.)`);
@@ -945,10 +953,11 @@ export class BusTool {
       case "reject":
       case "withdraw":
       case "verify":
+      case "signoff":
       case "reopen": {
         if (params.message_id === undefined) throw new Error(`${params.op} needs \`message_id\` (the task's #number).`);
         const res = await conn.taskAction(params.message_id, params.op, params.reason);
-        const word = { accept: "accepted", done: "done", reject: "rejected", withdraw: "withdrawn", verify: "verified", reopen: "reopened" }[params.op];
+        const word = { accept: "accepted", done: "done", reject: "rejected", withdraw: "withdrawn", verify: "verified", signoff: "signed off", reopen: "reopened" }[params.op];
         return result(`#${params.message_id} ${word}; the conversation got the step as a reply. ${taskStates(res.message)}`);
       }
       case "eta": {

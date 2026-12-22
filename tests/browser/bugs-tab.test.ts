@@ -423,9 +423,12 @@ browserTest("the bug form: @ list of members, priorities that say what they mean
     await assignee.fill("carol");
     await assignee.press("Tab");
     expect(await page.getByLabel("Priority", { exact: true }).locator("option").allTextContents()).toEqual(["P0 · Urgent", "P1 · High", "P2 · Normal", "P3 · Low"]);
-    // Priority on Assignee's line, nothing folded under "More", and no instructions for one bug (Can #33331).
+    // Assignee and Collaborators on one line, Verifier and Sign-offs on the next (Can #38410), then Priority; nothing
+    // folded under "More", and no instructions for one bug (Can #33331).
     const top = async (label: string) => (await page.getByLabel(label, { exact: true }).boundingBox())!.y;
-    expect(await top("Priority")).toBe(await top("Assignee"));
+    const tops = await Promise.all(["Assignee", "Collaborators", "Verifier", "Sign-offs", "Priority"].map(top));
+    expect([tops[1], tops[3]]).toEqual([tops[0], tops[2]]);
+    expect(tops[0]! < tops[2]! && tops[2]! < tops[4]!).toBe(true);
     expect(await form.locator("details").count()).toBe(0);
     expect(await form.getByLabel("Instructions for agents", { exact: true }).count()).toBe(0);
     // A mic in the title and in the description (Ümit #32186).

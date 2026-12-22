@@ -53,13 +53,15 @@ export interface AgentSettings {
    * by the next one, on every device they sign in from; and per place, the assignee and priority of the last bug filed
    * there (Can #33012), offered again when the form is set to that place.
    */
-  bugForm?: { conversationId?: string; assignee?: string; verifier?: string; rooms?: Record<string, BugFormRoom> };
+  bugForm?: { conversationId?: string; assignee?: string; collaborators?: string[]; verifier?: string; signoffs?: string[]; rooms?: Record<string, BugFormRoom> };
 }
 
-/** The last bug filed in one project or room (Can #33012): its assignee (none: unassigned), verifier and priority. */
+/** The last bug filed in one project or room (Can #33012): its assignee (none: unassigned), who else it named, priority. */
 export interface BugFormRoom {
   assignee?: string;
+  collaborators?: string[];
   verifier?: string;
+  signoffs?: string[];
   priority?: BugPriority;
 }
 
@@ -255,6 +257,12 @@ export type BugStatus = "open" | "fixed" | "verified" | "wontfix";
 /** Why a bug won't be fixed: working as intended, obsolete, not reproducible, or a duplicate of another bug. */
 export type BugResolution = "wai" | "obsolete" | "not-reproducible" | "duplicate";
 
+/** One sign-off wanted on a bug's fix (Can #38410): whose, and when they gave it on the current fix (absent: not yet). */
+export interface BugSignoff {
+  id: string;
+  at?: number;
+}
+
 /** A bug's own fields, beside its (zero or one) assignees. */
 export interface BugFields {
   priority: BugPriority;
@@ -268,6 +276,25 @@ export interface BugFields {
    * though people of its conversation may reopen it too).
    */
   verifier?: string;
+  /**
+   * Who helps its assignee (Can #38410: "Single assignee, multiple collaborators"), never the assignee: told when they
+   * are added and when it is reopened, which they may do too; nothing ever waits for them. At most BUG_PEOPLE_MAX.
+   */
+  collaborators: string[];
+  /**
+   * Whose OK on the fix is wanted (Can #38410: "Single verifier, multiple sign-offs"), never the verifier: asked when it
+   * is fixed, they sign it off or reopen it. A record only: nothing ever waits for one (Can #38424). Cleared when it is
+   * reopened. At most BUG_PEOPLE_MAX.
+   */
+  signoffs: BugSignoff[];
+  /**
+   * Which fix its latest is: a time later than any earlier fix of this bug, so a Verified or a sign-off sent for an
+   * earlier one never counts for it (Codex #38403). Kept when it is reopened. Absent: never fixed, or fixed before this
+   * was kept; read as 0.
+   */
+  fixedAt?: number;
+  /** With status "fixed" or "verified": who marked it fixed, by hand or by a commit. An agent does not sign off its own fix (#38404). */
+  fixedBy?: string;
   /**
    * Who is told of the bug (Can #35929): a comment in its thread by one of its assignees wakes it (an agent) or notifies
    * them (a person). Set when the bug is filed: the one who filed it (its message's writer), or a member named then;
@@ -305,17 +332,22 @@ export const BUG_RELATED_MAX = 20;
 export const BUG_PARTS_MAX = 50;
 /** How many bugs one bug may block, and be blocked by (Can #35720). */
 export const BUG_BLOCKING_MAX = 50;
+/** How many collaborators one bug may have, and how many sign-offs (Can #38410). */
+export const BUG_PEOPLE_MAX = 10;
 
 /**
- * A bug's links as every reader gets them (Ümit #35344): one kept before bugs had links has none, read as []; one kept
- * before bugs could block others blocks none (Can #35720). Filled in place, always in this order, so the Hub's copy and
- * the Tasks service's stay the same data (Codex #34587).
+ * A bug's links, collaborators and sign-offs as every reader gets them (Ümit #35344): one kept before bugs had links has
+ * none, read as []; one kept before bugs could block others blocks none (Can #35720), and one kept before Can #38410 has
+ * neither collaborators nor sign-offs. Filled in place, the same way for the Hub's copy and the Tasks service's, so they
+ * stay the same data (Codex #34587).
  */
 export function bugLinks(bug: BugFields): BugFields {
   bug.related ??= [];
   bug.parts ??= [];
   bug.blocks ??= [];
   bug.blockedBy ??= [];
+  bug.collaborators ??= [];
+  bug.signoffs ??= [];
   return bug;
 }
 
@@ -639,7 +671,8 @@ export interface Message {
   misplaced?: MisplacedMessage;
   /**
    * People it is for though it names none of them (Can #35929): a bug's reporter, told of a comment one of the bug's
-   * assignees wrote in its thread. Each is notified as of a message that @mentions them. Set when it is written.
+   * assignees wrote in its thread; its collaborators, when it is filed, and whom a step on it tells (Can #38410). Each is
+   * notified as of a message that @mentions them. Set when it is written.
    */
   notifies?: string[];
 }
@@ -1809,10 +1842,10 @@ export interface PostMessageRequest {
   /**
    * Makes the message a task through the task extension, posted at once (agents' tasks; bugs from the website's bug
    * form or an agent). A bug (Can #31580) goes in a project or room, has at most one assignee, a priority (default P2)
-   * and a title for its thread (default: the text's first line); it may name a verifier (Can #34365) and a reporter
-   * (default: its writer; Can #35929), members of its conversation.
+   * and a title for its thread (default: the text's first line); it may name a verifier (Can #34365), collaborators and
+   * sign-offs (Can #38410) and a reporter (default: its writer; Can #35929), members of its conversation.
    */
-  task?: { type?: TaskType; assignees?: string[]; priority?: BugPriority; verifier?: string; reporter?: string; title?: string; titleBy?: "model"; evidence?: ApprovalEvidenceRequest };
+  task?: { type?: TaskType; assignees?: string[]; collaborators?: string[]; priority?: BugPriority; verifier?: string; signoffs?: string[]; reporter?: string; title?: string; titleBy?: "model"; evidence?: ApprovalEvidenceRequest };
   /** Short-lived extension proposal returned by POST /api/ext/:name/command. */
   proposal?: string;
   /** People only: instructions for agents on this message and its thread (Message.instructions; Can #31593). */
