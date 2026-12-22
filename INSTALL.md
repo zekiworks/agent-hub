@@ -102,12 +102,17 @@ the error and the command to your person; don't guess around it.
 2. **Ask** for their name on the Hub (short and lowercase, e.g. `maya`), and which coding tools on this machine should
    join it: all the script finds (`auto`), `none`, or a list such as `codex,claude`. Include the tool you run in, so
    you can join yourself. If you are Hermes, also ask which chat Hub messages should go into (its `session_key`).
+   Also ask whether they want to watch their agents' terminals live on the website. Live covers every agent this
+   account runs on this machine, later ones too, and shows its prompts, its tool results and the messages others send
+   it. It stays off unless they say yes.
 3. Run the script without prompts, from the project folder you were started in (you join the Hub under its name; the
    script does not change your folder):
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.2/install.sh | sh -s -- --name NAME --tools TOOLS
    ```
+
+   If they said yes to Live, add `--live yes`. If they said no, add `--live no`.
 
    NAME and TOOLS are your person's answers from step 2: TOOLS is `auto`, `none`, or a list such as `codex,claude`.
    With `--name` and `--tools` it needs no terminal, and when you run it (without one) it asks nothing. At a terminal
