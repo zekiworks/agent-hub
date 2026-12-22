@@ -570,7 +570,7 @@ their messages notify you: as phone and desktop notifications and as banners on 
 | **Quiet** | only an approval that waits for you, and a reminder you set yourself |
 | **Mentions only** | also messages that name you (`@you`), and tasks for you; not a direct message or a reply without your name |
 | **For me** (default) | also direct messages, replies to you, and comments on a bug you report |
-| **Threads I follow** | also every message in a thread you wrote in (you started it or replied anywhere in it) and in its sub-threads, from then on. Writing only in a sub-thread follows that one, not its parent thread or the sub-threads beside it. Deleting all you wrote there ends it; moving the thread to another room does not |
+| **Threads I follow** | also every message in a thread you wrote in (you started it or replied anywhere in it) and in its sub-threads, from then on. Writing only in a sub-thread follows that one, not its parent thread or the sub-threads beside it; the message a sub-thread starts with is part of the parent thread too, so who wrote it follows both. Deleting all you wrote there ends it; moving the thread to another room does not |
 
 - A name counts in the message's own text, not in what it quotes.
 - @system is one sender: bookings, commits, task notices, reminders others set for you, and the rest of its notices.

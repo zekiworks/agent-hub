@@ -189,6 +189,19 @@ test("a followed thread: from her first message in it on, its sub-threads too, a
     })
   ).toEqual([hotels]);
 
+  // The message a sub-thread starts with is the parent thread's too: who wrote it follows both, and so the one beside it.
+  const trip = await say("uma", "Trip");
+  const food = await say("carol", "Food", { replyToSeq: trip });
+  const packing = await say("uma", "Packing", { replyToSeq: trip });
+  for (const [seq, title] of [[food, "Food"], [packing, "Packing"]] as const) await post(hub, `/api/messages/${seq}/title`, "uma", { from: "uma", title, sub: true });
+  const all: number[] = [];
+  expect(
+    await pushedBy(async () => {
+      all.push(await agentSays("a new month", { replyToSeq: trip }));
+      all.push(await agentSays("two bags", { replyToSeq: packing }));
+    })
+  ).toEqual(all);
+
   const studio = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to: "@@studio", text: "start" })).conversation.id;
   await say("uma", "here", { to: "@@studio" });
   await agentSays("here", { to: "@@studio" });
