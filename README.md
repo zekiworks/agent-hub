@@ -131,7 +131,7 @@ output.*
 
 ### A voice draft that corrects itself as you speak
 
-![Two moments of the same recording in the message box: LFM3-Audio-2B first writes "Why did Ford?", then, from the whole recording so far, "Why did four German banks decline?"](docs/media/readme-voice-draft.png)
+![Two moments of the same recording in the message box: Agent Hub first writes "Why did Ford?", then, from the whole recording so far, "Why did four German banks decline?"](docs/media/readme-voice-draft.png)
 
 *From the Helpers demo. Agent Hub sends the recording so far about once a second, so later words fix earlier ones.*
 
