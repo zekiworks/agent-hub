@@ -107,6 +107,8 @@ of the message, to send them on to another app at once. It fetches them first (*
 device then shows **Ready — tap Share again**, tap it once more. Where the browser cannot share files, or refuses that
 many (Chrome takes at most 10 files and 50 MB together), the files download one by one instead, where the browser
 allows that.
+A video linked in a message (not attached) has **Share** and **Download** under its card, which send or save the video
+itself through the Hub (see [Link previews](operations.md#link-previews)).
 
 ### Comments on any file
 

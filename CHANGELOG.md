@@ -43,6 +43,13 @@
   file, to send several videos on to WhatsApp, Mail or another app at once instead of one by one. If your device
   shows "Ready — tap Share again", tap it once more. Where the browser cannot share files, they download one by one
   instead, where the browser allows that.
+- A video linked in a message (an address ending in .mp4, .webm, .mov or .m4v) has **Share** and **Download** under
+  its card, as an attached video has: on a phone, Share opens the share sheet to save the video or send it on to
+  another app; if your phone shows "Ready — tap Share again", tap it once more. Where the browser cannot share files,
+  Download saves it. Videos up to 50 MB; a larger one still opens from its link.
+- Link previews treat more addresses as private: IPv6 addresses that carry a private IPv4 address (IPv4-mapped written
+  in hex, 6to4, NAT64), Teredo, site-local and documentation addresses. The Hub now connects to the very address it
+  checked, for the link and for each redirect, so a site's name cannot send it to this machine or a private network.
 
 ## 1.2.2 (2026-12-21)
 

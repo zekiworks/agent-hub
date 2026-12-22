@@ -1144,6 +1144,19 @@ the next installer run, with the rolled-back Hub running, removes that record by
 
 When a signed-in person views a message with a web link, the Hub fetches that page and its preview
 picture itself (public internet addresses only, never this machine or a private network) and serves the picture to
-the browser, so the linked site sees the Hub, not the reader. A link to a video file is relayed the same way, in the
-parts the browser asks for to draw a still of it: some of the video is read before anyone presses Play, at most
-4 MB a request and four videos at once across the Hub, each request for at most 30 seconds.
+the browser, so the linked site sees the Hub, not the reader. It connects to the very address it checked, for the link
+and for each redirect, so a site's name cannot send it to this machine or a private network after the check; an IPv6
+address that carries a private IPv4 one (IPv4-mapped, 6to4, NAT64) or a Teredo address counts as private. A link to a
+video file is relayed the same way, in the parts the browser asks for to draw a still of it: some of the video is read
+before anyone presses Play, at most 4 MB a request and four videos at once across the Hub, each request for at most
+30 seconds.
+Under a linked video's card, **Share** (where the browser can share files: the device's share sheet, as for an
+attached video; if your device then shows **Ready — tap Share again**, tap it once more) and **Download** save or send
+the video itself. The Hub fetches it whole for that, the same way and from the same public addresses, so the reader's
+browser still never contacts the site and the video's address is not what is shared: a video of at most 50 MB whose
+site gives its length, for at most 3 minutes, two at once across the Hub (besides the four above), and only for a
+signed-in page, never for a link copied out of it; a larger one is refused and opens from its link as before.
+What comes cut short, or longer than its site said, is never shared or saved as if it were the video.
+Link previews go straight to the site and ignore `HTTP_PROXY`/`HTTPS_PROXY`: a Hub that reaches the internet only
+through a proxy shows no previews. Use Bun 1.4.4 or newer (the release the installer puts in) for previews of
+`https` links.

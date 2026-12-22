@@ -464,7 +464,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         return getFile(ctx, id, { id: human, kind: "human", ...(universal ? { universal } : {}) }, stillRead);
       }
     }
-    if (key && (pathname === "/api/link-preview/image" || pathname === "/api/link-preview/video")) {
+    // Not a linked video whole (Share, Download; review of Ümit #37690): the page's script asks for that with the session,
+    // and a key, which rides in addresses, makes the Hub fetch no more than a media element does.
+    if (key && (pathname === "/api/link-preview/image" || (pathname === "/api/link-preview/video" && !url.searchParams.has("whole")))) {
       const target = url.searchParams.get("url") ?? "";
       const kind = pathname === "/api/link-preview/image" ? "image" : "video";
       if (auth.humanOfLink(key, kind, target)) {
@@ -544,7 +546,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       const target = url.searchParams.get("url") ?? "";
       if (!/^https?:\/\//i.test(target) || target.length > 2000) throw new HttpError(400, "url must be an http(s) address");
       if (pathname === "/api/link-preview/image") return linkPreviews.image(target);
-      if (pathname === "/api/link-preview/video") return linkPreviews.video(target, req.headers.get("range"), req.signal);
+      if (pathname === "/api/link-preview/video") return linkPreviews.video(target, req.headers.get("range"), req.signal, url.searchParams.has("whole"));
       return json({ preview: await linkPreviews.preview(target) } satisfies LinkPreviewResponse);
     }
     if (method === "GET" && pathname === "/api/stats") {

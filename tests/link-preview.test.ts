@@ -7,6 +7,7 @@ import { createServer, type AddressInfo, type Server, type Socket } from "node:n
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { LinkPreviewResponse } from "@agent-bus/protocol";
+import { linkKey, type LinkSigner } from "../packages/server/link-keys";
 import { LinkPreviews, privateAddress, readPreview } from "../packages/server/src/link-preview";
 import { startHub, type TestHub } from "./support/hub";
 
@@ -39,6 +40,10 @@ const RAW: Record<string, { head: string; size: number; stall?: boolean }> = {
   "/never-ends.mp4": { head: `206 Partial Content\r\nContent-Range: bytes 0-${PART - 1}/*\r\nTransfer-Encoding: chunked`, size: 65536, stall: true },
   "/past-end.mp4": { head: "206 Partial Content\r\nContent-Range: bytes 0-199/100000\r\nTransfer-Encoding: chunked", size: 65536 },
   "/past-length.mp4": { head: "206 Partial Content\r\nContent-Range: bytes 0-99/99\r\nTransfer-Encoding: chunked", size: 65536 },
+  "/cut-short.mp4": { head: `200 OK\r\nContent-Length: ${2 * PART}`, size: PART },
+  "/whole-never-ends.mp4": { head: `200 OK\r\nContent-Length: ${2 * PART}`, size: 65536, stall: true },
+  // Says one part's length, then sends sixteen (chunked, which Bun's fetch reads to its end whatever the length said).
+  "/more-than-said-whole.mp4": { head: `200 OK\r\nContent-Length: ${PART}\r\nTransfer-Encoding: chunked`, size: 16 * PART },
 };
 const rawAnswers: RawAnswer[] = [];
 const rawSockets = new Set<Socket>();
@@ -118,6 +123,8 @@ afterAll(async () => {
 
 const ask = (path: string, headers: Record<string, string> = hub.as("carol")) => fetch(`${hub.url}${path}`, { headers });
 const relay = (video: string, range?: string) => ask(`/api/link-preview/video?url=${encodeURIComponent(video)}`, { ...hub.as("carol"), ...(range ? { Range: range } : {}) });
+/** A linked video whole, for Share and Download on its card (Ümit #37690). */
+const relayWhole = (video: string, range?: string) => ask(`/api/link-preview/video?url=${encodeURIComponent(video)}&whole`, { ...hub.as("carol"), ...(range ? { Range: range } : {}) });
 const previewOf = async (url: string) => ((await (await ask(`/api/link-preview?url=${encodeURIComponent(url)}`)).json()) as LinkPreviewResponse).preview;
 
 /** How many bytes a relay hands the browser, to its end. */
@@ -138,6 +145,26 @@ test("addresses of this machine and private networks are not public", () => {
     expect([ip, privateAddress(ip)]).toEqual([ip, true]);
   }
   for (const ip of ["8.8.8.8", "151.101.1.140", "2606:4700::1111"]) expect([ip, privateAddress(ip)]).toEqual([ip, false]);
+});
+
+// Read as numbers, not as text (review of Ümit #37690): every spelling of an address, and an IPv6 address that carries an
+// IPv4 one, judged by what it is.
+test("every spelling of a private address is private, and an IPv6 address that carries an IPv4 one is judged by it", () => {
+  for (const ip of [
+    // ::1 written out, ::, IPv4-mapped in hex, IPv4-compatible, IPv4-translated.
+    "0:0:0:0:0:0:0:1", "::", "::ffff:7f00:1", "0:0:0:0:0:ffff:c0a8:101", "::127.0.0.1", "::ffff:0:7f00:1",
+    // 6to4, NAT64 and local-use NAT64, Teredo, the documentation networks.
+    "2002:7f00:1::1", "2002:c0a8:101::", "64:ff9b::7f00:1", "64:ff9b::10.0.0.1", "64:ff9b:1::808:808",
+    "2001:0:4136:e378:8000:63bf:3fff:fdd2", "2001:db8::1", "3fff::1",
+    // Site-local, discard-only, segment routing, link-local with a zone, unique local in capitals, multicast.
+    "fec0::1", "100::1", "5f00::1", "fe80::1%eth0", "FD00::1", "ff02::1",
+    "192.0.2.1", "198.51.100.7", "203.0.113.9", "192.88.99.1", "198.19.0.1", "240.0.0.1", "255.255.255.255", "not an address",
+  ]) {
+    expect([ip, privateAddress(ip)]).toEqual([ip, true]);
+  }
+  for (const ip of ["::ffff:808:808", "::ffff:8.8.8.8", "64:ff9b::808:808", "2002:808:808::1", "2a00:1450:4001:80b::200e", "1.1.1.1", "100.128.0.1", "172.32.0.1"]) {
+    expect([ip, privateAddress(ip)]).toEqual([ip, false]);
+  }
 });
 
 test("a page's preview: Open Graph first, then Twitter tags and the title, the picture made absolute", () => {
@@ -301,4 +328,146 @@ test("a relay its browser never reads frees its place after its time, or when th
   const fifth = new AbortController();
   expect((await previews.video(video, null, fifth.signal)).status).toBe(206);
   for (const reader of [...readers, fifth]) reader.abort();
+});
+
+// Share and Download on a linked video's card (Ümit #37690) take the whole video through the Hub: never a part of it
+// shared as if it were the video (Codex #37697), under the relay's guards, at most 50 MiB.
+test("a linked video whole: every byte of it in one answer, longer than a part, asked of the site without a range", async () => {
+  const big = `http://127.0.0.1:${site.port}/clips/big.mp4`;
+  expect((await previewOf(big))?.video).toBe(true);
+  const res = await relayWhole(big);
+  expect([res.status, res.headers.get("x-video-length"), res.headers.get("content-range")]).toEqual([200, String(bigBytes.length), null]);
+  expect([res.headers.get("x-content-type-options"), res.headers.get("content-security-policy")]).toEqual(["nosniff", "sandbox; default-src 'none'"]);
+  const got = new Uint8Array(await res.arrayBuffer());
+  expect(bigBytes.length).toBeGreaterThan(PART);
+  expect(new Bun.CryptoHasher("sha256").update(got).digest("hex")).toBe(new Bun.CryptoHasher("sha256").update(bigBytes).digest("hex"));
+  expect(bigAsked).toEqual({ range: null, encoding: "identity" });
+  // Whole means whole: a range asked with it is refused, the site not asked; nor is a link no preview found a video.
+  bigAsked = undefined;
+  expect((await relayWhole(big, "bytes=0-")).status).toBe(416);
+  expect(bigAsked).toBeUndefined();
+  expect((await relayWhole(page)).status).toBe(404);
+});
+
+test("a linked video larger than 50 MiB, of no known length, or cut short by its site never comes whole", async () => {
+  // 64 MiB (413) or no length (502): refused, the site hung up on before it sent it all.
+  for (const [name, status] of [
+    ["/ignores-range.mp4", 413],
+    ["/no-length.mp4", 502],
+  ] as const) {
+    const video = `${rawBase}${name}`;
+    expect((await previewOf(video))?.video).toBe(true);
+    const res = await relayWhole(video);
+    expect([name, res.status]).toEqual([name, status]);
+    const answer = rawAnswers.findLast((a) => a.path === name)!;
+    expect(await until(() => answer.closed)).toBe(true);
+    expect(answer.sent).toBeLessThan(16 * PART);
+  }
+  // Half of what it said: the browser's read fails instead of ending, so the half is not taken for the video.
+  const cut = `${rawBase}/cut-short.mp4`;
+  expect((await previewOf(cut))?.video).toBe(true);
+  const res = await relayWhole(cut);
+  expect([res.status, res.headers.get("x-video-length")]).toEqual([200, String(2 * PART)]);
+  expect(await res.arrayBuffer().then(() => "ended", () => "failed")).toBe("failed");
+});
+
+// Reviewers' conditions for Share and Download on a linked video (review of Ümit #37690).
+test("a linked video whole only for a signed-in page's own request, never for the key that addresses carry", async () => {
+  const big = `http://127.0.0.1:${site.port}/clips/big.mp4`;
+  expect((await previewOf(big))?.video).toBe(true);
+  const { linkSigner } = (await (await ask("/api/auth/state")).json()) as { linkSigner: LinkSigner };
+  const keyed = `/api/link-preview/video?url=${encodeURIComponent(big)}&k=${encodeURIComponent(linkKey(linkSigner, "video", big))}`;
+  // The key gets a <video> its parts, as before; the whole video it does not, and the site is not asked.
+  const part = await ask(keyed, {});
+  expect(part.status).toBe(206);
+  await part.body!.cancel();
+  bigAsked = undefined;
+  expect((await ask(`${keyed}&whole`, {})).status).toBe(401);
+  expect(bigAsked).toBeUndefined();
+  const whole = await ask(`${keyed}&whole`);
+  expect([whole.status, whole.headers.get("x-video-length")]).toEqual([200, String(bigBytes.length)]);
+  await whole.body!.cancel();
+});
+
+test("each hop's name is looked up once and the Hub connects to the address it checked, never to what the name says next", async () => {
+  // DNS rebinding: films.test answers the site's address when checked and an inside one after that. A redirect to a name
+  // with one private address among public ones, in any spelling, is not followed.
+  const film = new Uint8Array(await Bun.file(VIDEO).arrayBuffer());
+  const hosts: string[] = [];
+  const checked = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(req) {
+      hosts.push(req.headers.get("host") ?? "");
+      if (new URL(req.url).pathname === "/moved") return Response.redirect("http://inside.test/clip.webm", 302);
+      return new Response(film, { headers: { "Content-Type": "video/webm" } });
+    },
+  });
+  let inside = 0;
+  const rebound = Bun.serve({ port: checked.port, hostname: "127.0.0.2", fetch: () => (inside++, new Response("inside", { headers: { "Content-Type": "video/webm" } })) });
+  const name = `films.test:${checked.port}`;
+  const looked: string[] = [];
+  let answers: string[] = [];
+  const lookup = async (host: string) => {
+    looked.push(host);
+    return host === "inside.test" ? [{ address: "8.8.8.8" }, { address: "::ffff:7f00:1" }] : [{ address: answers.shift() ?? "127.0.0.2" }];
+  };
+  const previews = new LinkPreviews([name], { lookup });
+  try {
+    const clip = `http://${name}/clip.webm`;
+    answers = ["127.0.0.1"];
+    expect(await previews.preview(clip)).toEqual({ url: clip, title: "clip.webm", site: "films.test", video: true });
+    answers = ["127.0.0.1"];
+    const res = await previews.video(clip, null, undefined, true);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(film);
+    answers = ["127.0.0.1"];
+    expect(await previews.preview(`http://${name}/moved`)).toBeNull();
+    expect({ looked, hosts, inside }).toEqual({ looked: ["films.test", "films.test", "films.test", "inside.test"], hosts: [name, name, name], inside: 0 });
+  } finally {
+    checked.stop(true);
+    rebound.stop(true);
+  }
+});
+
+test("two linked videos are relayed whole at once, in places of their own: stills keep their four, and a reader gone frees one", async () => {
+  const whole = `${rawBase}/whole-never-ends.mp4`;
+  const parts = `${rawBase}/never-ends.mp4`;
+  expect((await previewOf(whole))?.video).toBe(true);
+  expect((await previewOf(parts))?.video).toBe(true);
+  const readers = [1, 2].map(() => new AbortController());
+  const held = await Promise.all(
+    readers.map((reader) => fetch(`${hub.url}/api/link-preview/video?url=${encodeURIComponent(whole)}&whole`, { headers: hub.as("carol"), signal: reader.signal }))
+  );
+  expect(held.map((res) => res.status)).toEqual([200, 200]);
+  expect((await relayWhole(whole)).status).toBe(503);
+  const stills = await Promise.all([1, 2, 3, 4].map(() => relay(parts)));
+  expect(stills.map((res) => res.status)).toEqual([206, 206, 206, 206]);
+  // The reader goes away (its request aborted): the Hub hangs up on the site, and the place is free.
+  const relayed = rawAnswers.filter((a) => a.path === "/whole-never-ends.mp4").slice(-2);
+  expect(relayed.some((a) => a.closed)).toBe(false);
+  readers[0]!.abort();
+  expect(await until(() => relayed.some((a) => a.closed))).toBe(true);
+  const next = await relayWhole(whole);
+  expect(next.status).toBe(200);
+  for (const res of [next, ...stills]) await res.body!.cancel();
+  readers[1]!.abort();
+});
+
+test("a linked video whose site sends more than the length it said never comes whole: the Hub cuts it off with an error", async () => {
+  const video = `${rawBase}/more-than-said-whole.mp4`;
+  expect((await previewOf(video))?.video).toBe(true);
+  const res = await relayWhole(video);
+  expect([res.status, res.headers.get("x-video-length")]).toEqual([200, String(PART)]);
+  const reader = res.body!.getReader();
+  let got = 0;
+  let outcome = "ended";
+  try {
+    for (let part = await reader.read(); !part.done; part = await reader.read()) got += part.value.byteLength;
+  } catch {
+    outcome = "failed";
+  }
+  expect({ outcome, atMostWhatItSaid: got <= PART }).toEqual({ outcome: "failed", atMostWhatItSaid: true });
+  const answer = rawAnswers.findLast((a) => a.path === "/more-than-said-whole.mp4")!;
+  expect(await until(() => answer.closed)).toBe(true);
+  expect(answer.sent).toBeLessThan(16 * PART);
 });

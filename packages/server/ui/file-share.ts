@@ -5,18 +5,26 @@ import { errorText } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
 
-/** Share the file, never its private URL. Some phones require a second tap after the download finishes. */
-export function shareFileButton(file: FileRef, url: string, surface: "row" | "viewer"): HTMLButtonElement | undefined {
+/**
+ * Share the file, never its private URL. Some phones require a second tap after the download finishes. On a linked
+ * video's card (`card`; Ümit #37690) it says Share in words, and `fetchFile` gets the video through the Hub whole.
+ */
+export function shareFileButton(
+  file: Pick<FileRef, "name" | "mimeType">,
+  url: string,
+  surface: "row" | "viewer" | "card",
+  fetchFile?: () => Promise<Blob>
+): HTMLButtonElement | undefined {
   const viewer = surface === "viewer";
   const canShare = () => typeof navigator.share === "function" && navigator.canShare?.({ files: [new File([], file.name, { type: file.mimeType })] });
-  if ((viewer || !PHONE.matches) && !canShare()) return undefined;
-  const button = h("button", viewer ? "msg-action-btn doc-tool" : "file-send-btn");
+  if ((surface !== "row" || !PHONE.matches) && !canShare()) return undefined;
+  const button = h("button", viewer ? "msg-action-btn doc-tool" : surface === "card" ? "link-video-btn" : "file-send-btn");
   button.type = "button";
   const title = `Share ${file.name} with another app`;
   let ready: File | undefined;
   function draw(state: "idle" | "loading" | "ready"): void {
-    const label = state === "loading" ? "Getting the file…" : state === "ready" ? "Ready — tap Share again" : "Share to another app";
-    setIcon(button, "share", viewer ? label : undefined);
+    const label = state === "loading" ? "Getting the file…" : state === "ready" ? "Ready — tap Share again" : surface === "card" ? "Share" : "Share to another app";
+    setIcon(button, "share", surface === "row" ? undefined : label);
     button.title = state === "idle" ? title : label;
     button.setAttribute("aria-label", state === "idle" && !viewer ? title : label);
     button.classList.toggle("file-share-ready", state === "ready");
@@ -41,9 +49,13 @@ export function shareFileButton(file: FileRef, url: string, surface: "row" | "vi
     try {
       if (!ready) {
         draw("loading");
-        const res = await fetch(withCurrentKey(url));
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const blob = await res.blob();
+        let blob: Blob;
+        if (fetchFile) blob = await fetchFile();
+        else {
+          const res = await fetch(withCurrentKey(url));
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          blob = await res.blob();
+        }
         if (!button.isConnected) return;
         ready = new File([blob], file.name, { type: file.mimeType });
       }

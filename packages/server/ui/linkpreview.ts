@@ -5,15 +5,21 @@
 // One card per message for its first link to a page; none when the page has no preview. Then every link to a video
 // file (an address ending in .mp4, .webm, .mov or .m4v) gets its own card with a still, up to VIDEO_CARDS, each asked
 // of the Hub only once its link is on screen (Codex #34585: a message with two pages and seven videos showed no still).
+// Under a video's card, Share and Download (Ümit #37690), as an attached video has: the whole video, through the Hub.
 import type { LinkPreview, LinkPreviewResponse } from "@agent-bus/protocol";
-import { api, linkPreviewImageUrl, linkPreviewVideoUrl } from "./api";
+import { api, linkPreviewImageUrl, linkPreviewVideoUrl, SESSION_KEY } from "./api";
 import { stillImage, videoStill, whenOnScreen } from "./deferred-video";
+import { homeScreenApp } from "./dom";
+import { shareFileButton } from "./file-share";
+import { errorText } from "./format";
 import { h } from "./html";
-import { icon } from "./icons";
+import { icon, setIcon } from "./icons";
 
 /** Links to video files given a card in one message, at most. */
 const VIDEO_CARDS = 8;
 const VIDEO_FILE = /\.(mp4|webm|mov|m4v)$/i;
+/** What a linked video file is, by its ending: the kind the file shared or saved says it is. */
+const VIDEO_TYPES: Record<string, string> = { mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", m4v: "video/x-m4v" };
 
 /**
  * What the Hub said of each address, once asked; the request while it is being asked, dropped once answered (Codex
@@ -56,35 +62,121 @@ export function linkPreviewsFor(text: HTMLElement): HTMLElement[] {
   const page = [...links.keys()].find((url) => !isVideo(url));
   const cards = page ? [previewCard(page, () => true, (ask) => ask())] : [];
   const videos = [...links].filter(([url]) => isVideo(url)).slice(0, VIDEO_CARDS);
-  for (const [url, link] of videos) cards.push(previewCard(url, (preview) => !!preview.video, (ask) => whenOnScreen(link, ask)));
+  for (const [url, link] of videos) cards.push(previewCard(url, (preview) => !!preview.video, (ask) => whenOnScreen(link, ask), true));
   return cards.filter((c) => c !== undefined);
 }
 
 /**
  * A card for `url`, when the Hub's preview of it `fits`; asked of the Hub when `when` says, the card hidden until then.
+ * A `video` card has Share and Download under it.
  */
-function previewCard(url: string, fits: (preview: LinkPreview) => boolean, when: (ask: () => void) => void): HTMLElement | undefined {
+function previewCard(url: string, fits: (preview: LinkPreview) => boolean, when: (ask: () => void) => void, video = false): HTMLElement | undefined {
   const card = h("a", "link-preview") as HTMLAnchorElement;
   card.href = url;
   card.target = "_blank";
   card.rel = "noopener noreferrer";
+  // A video's Share and Download sit beside its card, not in it: a button inside a link is not a button of its own.
+  const shown = video ? h("div", "link-preview-video") : card;
+  if (video) shown.append(card);
+  const show = (preview: LinkPreview) => {
+    fill(card, preview);
+    if (video) shown.append(videoActions(preview));
+  };
   // Drawn again (a new message, a scroll), a page already read shows at once, so the list does not jump.
   if (known.has(url)) {
     const preview = known.get(url);
     if (!preview || !fits(preview)) return undefined;
-    fill(card, preview);
-    return card;
+    show(preview);
+    return shown;
   }
-  card.hidden = true;
+  shown.hidden = true;
   when(
     () =>
       void previewOf(url).then((preview) => {
-        if (!preview || !fits(preview)) return card.remove();
-        fill(card, preview);
-        card.hidden = false;
+        if (!preview || !fits(preview)) return shown.remove();
+        show(preview);
+        shown.hidden = false;
       })
   );
-  return card;
+  return shown;
+}
+
+/**
+ * The whole of a linked video, through the Hub (`whole`, link-preview.ts): never from its site, never a part of it, so a
+ * cut answer is an error and not a shorter video. When the Hub has forgotten the link (404), it is asked of it again once.
+ * Asked with the session, as the page's own requests are, not the file key (review of Ümit #37690): the Hub fetches a
+ * whole video for a signed-in page alone, never for an address that carries the key.
+ */
+async function wholeVideo(link: string, url: string): Promise<Blob> {
+  const get = () => fetch(url, { headers: { Authorization: `Bearer ${localStorage.getItem(SESSION_KEY) ?? ""}` } });
+  let res = await get();
+  if (res.status === 404 && (await previewOf(link))?.video) res = await get();
+  if (res.status === 413) throw new Error("it is larger than 50 MB, more than Agent Hub fetches to share or save. Open its link instead.");
+  if (res.status === 503) throw new Error("Agent Hub is fetching other videos right now. Try again in a moment.");
+  if (res.status !== 200) throw new Error(`its site did not give it to Agent Hub (HTTP ${res.status}).`);
+  const length = Number(res.headers.get("x-video-length"));
+  let blob: Blob;
+  try {
+    blob = await res.blob();
+  } catch {
+    throw new Error("it stopped coming before its end. Nothing was saved.");
+  }
+  if (blob.size !== length) throw new Error(`only ${blob.size} of its ${length} bytes came. Nothing was saved.`);
+  return blob;
+}
+
+/**
+ * Share and Download under a linked video's card (Ümit #37690: demo films posted as links could not be sent on or saved
+ * from a phone, as an attached video can). Share is an attached file's (file-share.ts), where the browser shares files;
+ * Download saves the video. Both fetch it whole through the Hub, as the card's still does, so the reader's browser does
+ * not contact the site, and its private address is never what is shared.
+ */
+function videoActions(preview: LinkPreview): HTMLElement {
+  const at = new URL(preview.url);
+  let name = at.pathname.split("/").pop()!;
+  try {
+    name = decodeURIComponent(name);
+  } catch {
+    // Kept as written.
+  }
+  const file = { name, mimeType: VIDEO_TYPES[VIDEO_FILE.exec(at.pathname)![1]!.toLowerCase()]! };
+  const url = `/api/link-preview/video?url=${encodeURIComponent(preview.url)}&whole`;
+  const whole = () => wholeVideo(preview.url, url);
+  const share = shareFileButton(file, url, "card", whole);
+  const download = h("button", "link-video-btn");
+  download.type = "button";
+  const draw = (loading: boolean) => {
+    const label = loading ? "Getting the file…" : "Download";
+    // In words beside the icon, as Share: a phone has no hover to show a title.
+    setIcon(download, "download", label);
+    download.title = loading ? label : `Download ${name}`;
+    download.setAttribute("aria-label", loading ? label : `Download ${name}`);
+    download.disabled = loading;
+  };
+  draw(false);
+  download.addEventListener("click", async (event) => {
+    event.stopPropagation();
+    // In a Home Screen app a download replaces the app with a file screen that has no way back (keepInApp, file-share.ts):
+    // the share sheet, with Save Video, instead.
+    if (homeScreenApp() && share) return share.click();
+    draw(true);
+    try {
+      const saved = h("a");
+      saved.href = URL.createObjectURL(await whole());
+      saved.download = name;
+      saved.click();
+      // Long after the browser has taken the file.
+      setTimeout(() => URL.revokeObjectURL(saved.href), 60_000);
+    } catch (error) {
+      alert(`Could not download ${name}: ${errorText(error)}`);
+    } finally {
+      draw(false);
+    }
+  });
+  const row = h("div", "link-preview-actions");
+  if (share) row.append(share);
+  row.append(download);
+  return row;
 }
 
 function fill(card: HTMLAnchorElement, preview: LinkPreview): void {

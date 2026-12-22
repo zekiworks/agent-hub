@@ -5,7 +5,9 @@
 // preview tags to it, and not to an unknown client. A link to a video file (Can #34459) gets a card with a still of
 // it: the Hub relays the parts of the video the reader's browser asks for (its head, the frames it draws), so the
 // browser makes the still and here too never contacts the site. That relay is bounded on the Hub's side (Codex #34585):
-// a few MB per request, a few requests at once, only for links a kept preview found to be videos.
+// a few MB per request, a few requests at once, only for links a kept preview found to be videos. Every hop's name is
+// looked up once and the Hub connects to the very address it checked (review of Ümit #37690's Share and Download), so a
+// name that turns private between the check and the connection (DNS rebinding) is never followed there.
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import type { LinkPreview } from "@agent-bus/protocol";
@@ -23,30 +25,96 @@ const KEEP_FAILED_MS = 10 * 60_000;
  * typical clip. A browser reads a video in ranges anyway; for more it asks again, from where the last part ended.
  */
 const VIDEO_PART = 4 * 1024 * 1024;
-/** Linked videos relayed at once, Hub-wide; beyond that a browser gets 503 (its still is tried again later). */
+/** Linked videos relayed in parts at once, Hub-wide; beyond that a browser gets 503 (its still is tried again later). */
 const VIDEO_RELAYS = 4;
 /** The longest one relay of a video lasts, the wait for the site and a browser that stops reading included. */
 const VIDEO_MS = 30_000;
+/**
+ * The largest linked video relayed whole, to be shared on or downloaded (Ümit #37690): 50 MiB, the most Chrome shares in
+ * one go. A larger one is refused (413); its link still opens it on its site.
+ */
+export const VIDEO_WHOLE = 50 * 1024 * 1024;
+/** The longest one relay of a whole video lasts: 50 MiB at about 3 Mbit/s. */
+const VIDEO_WHOLE_MS = 3 * 60_000;
+/**
+ * Linked videos relayed whole at once (Share, Download), Hub-wide, in places of their own: two slow whole videos never
+ * take the places of stills and inline playback (VIDEO_RELAYS). Beyond that, 503.
+ */
+const VIDEO_WHOLE_RELAYS = 2;
 /** Pictures a browser shows safely as <img>; not SVG, which can carry script when opened on its own. */
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"]);
 
-/** Whether `ip` is an address of this machine, a private network, or otherwise not on the public internet. */
+/**
+ * IPv4 networks not on the public internet (IANA's special-purpose registry), as [first address, prefix length]: this
+ * network, private networks, carrier-grade NAT (Tailscale), loopback, link-local, IETF protocol assignments, the
+ * documentation networks, the 6to4 relay, benchmarking, and multicast, reserved and broadcast (224.0.0.0 and up).
+ */
+const NOT_PUBLIC_V4: readonly [string, number][] = [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.0.2.0", 24],
+  ["192.88.99.0", 24],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["198.51.100.0", 24],
+  ["203.0.113.0", 24],
+  ["224.0.0.0", 3],
+];
+
+/**
+ * Whether `ip` is an address of this machine, a private network, or otherwise not on the public internet; anything that
+ * is not an address is not public either. Read as numbers, not as text (review of Ümit #37690), so every spelling of an
+ * address is one address ("0:0:0:0:0:0:0:1" is ::1), and an IPv6 address that carries an IPv4 one is judged by that:
+ * IPv4-mapped (::ffff:0:0/96, written in hex too), NAT64 (64:ff9b::/96) and 6to4 (2002::/16). Of the rest of IPv6 only
+ * global unicast (2000::/3) is public, and not all of it: Teredo and the other IETF assignments (2001::/23), whose
+ * Teredo client address is a disguised IPv4 one, and the documentation networks (2001:db8::/32, 3fff::/20). Outside
+ * 2000::/3 are, among others, ::1, ::, IPv4-compatible ::/96, discard-only 100::/64, local-use NAT64 64:ff9b:1::/48,
+ * unique local fc00::/7, link- and site-local fe80::/9 and multicast ff00::/8.
+ */
 export function privateAddress(ip: string): boolean {
-  if (isIP(ip) === 4) {
-    const [a = 0, b = 0] = ip.split(".").map(Number);
-    return (
-      a === 0 || a === 10 || a === 127 || a >= 224 ||
-      (a === 100 && b >= 64 && b <= 127) || // carrier-grade NAT, Tailscale
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && (b === 168 || ip.startsWith("192.0.0."))) ||
-      (a === 198 && (b === 18 || b === 19))
-    );
+  const v4 = ipv4Number(ip);
+  if (v4 !== undefined) return privateV4(v4);
+  const g = ipv6Groups(ip);
+  if (!g) return true;
+  const zeros = (from: number, to: number) => g.slice(from, to).every((n) => n === 0);
+  if (zeros(0, 5) && g[5] === 0xffff) return privateV4(g[6]! * 0x10000 + g[7]!);
+  if (g[0] === 0x64 && g[1] === 0xff9b && zeros(2, 6)) return privateV4(g[6]! * 0x10000 + g[7]!);
+  if (g[0] === 0x2002) return privateV4(g[1]! * 0x10000 + g[2]!);
+  if ((g[0]! & 0xe000) !== 0x2000) return true;
+  return (g[0] === 0x2001 && (g[1]! < 0x200 || g[1] === 0xdb8)) || (g[0] === 0x3fff && g[1]! < 0x1000);
+}
+
+function privateV4(n: number): boolean {
+  return NOT_PUBLIC_V4.some(([first, bits]) => n >>> (32 - bits) === ipv4Number(first)! >>> (32 - bits));
+}
+
+/** A dotted IPv4 address as a number; undefined for anything else. */
+function ipv4Number(ip: string): number | undefined {
+  if (isIP(ip) !== 4) return undefined;
+  return ip.split(".").reduce((n, part) => n * 256 + Number(part), 0);
+}
+
+/** An IPv6 address (any spelling, a zone dropped) as its eight 16-bit groups; undefined for anything else. */
+function ipv6Groups(ip: string): number[] | undefined {
+  if (isIP(ip) !== 6) return undefined;
+  let text = ip.split("%")[0]!.toLowerCase();
+  // An IPv4 address written at its end is its last two groups.
+  const dotted = /^(.*:)(\d+\.\d+\.\d+\.\d+)$/.exec(text);
+  if (dotted) {
+    const v4 = ipv4Number(dotted[2]!)!;
+    text = `${dotted[1]}${(v4 >>> 16).toString(16)}:${(v4 & 0xffff).toString(16)}`;
   }
-  const v6 = ip.toLowerCase();
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v6);
-  if (mapped) return privateAddress(mapped[1]!);
-  return v6 === "::" || v6 === "::1" || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) || v6.startsWith("ff") || v6.startsWith("64:ff9b:");
+  const groups = (part: string) => (part ? part.split(":").map((g) => parseInt(g, 16)) : []);
+  const [head = "", tail] = text.split("::");
+  if (tail === undefined) return groups(head);
+  const left = groups(head);
+  const right = groups(tail);
+  return [...left, ...new Array<number>(8 - left.length - right.length).fill(0), ...right];
 }
 
 /** The page's preview tags, from its HTML. */
@@ -98,17 +166,22 @@ export class LinkPreviews {
   private readonly cache = new Map<string, { at: number; preview: LinkPreview | null }>();
   /** Pictures named by a preview given out: the only ones the Hub fetches for browsers (it is no open proxy). */
   private readonly images = new Set<string>();
-  /** Videos being relayed now (at most VIDEO_RELAYS). */
+  /** Videos being relayed now in parts (at most VIDEO_RELAYS) and whole (at most VIDEO_WHOLE_RELAYS). */
   private relays = 0;
+  private wholeRelays = 0;
+  private readonly lookup: (host: string) => Promise<readonly { address: string }[]>;
 
   /**
    * `allow`: hosts ("host" or "host:port") fetched even though private, for tests and a team's own intranet.
-   * `videoMs`: the longest one relay of a video lasts (VIDEO_MS; shorter in tests).
+   * `videoMs`: the longest one relay of a video lasts (VIDEO_MS, VIDEO_WHOLE_MS whole; shorter in tests).
+   * `lookup`: a host name's addresses (the system's resolver; a fake one in tests).
    */
   constructor(
     private readonly allow: readonly string[] = [],
-    private readonly options: { videoMs?: number } = {}
-  ) {}
+    private readonly options: { videoMs?: number; lookup?: (host: string) => Promise<readonly { address: string }[]> } = {}
+  ) {
+    this.lookup = options.lookup ?? ((host) => lookup(host, { all: true }));
+  }
 
   /** The preview of `url`, or null when there is none (not a page, unreachable, or not public). */
   async preview(url: string): Promise<LinkPreview | null> {
@@ -117,9 +190,10 @@ export class LinkPreviews {
     if (kept && now - kept.at < (kept.preview ? KEEP_MS : KEEP_FAILED_MS)) return kept.preview;
     let preview: LinkPreview | null = null;
     try {
-      const res = await this.fetchPublic(url, "text/html,application/xhtml+xml");
+      const got = await this.fetchPublic(url, "text/html,application/xhtml+xml");
+      const res = got?.res;
       const type = (res?.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
-      if (res && /html/i.test(type)) {
+      if (got && res && /html/i.test(type)) {
         const bytes = await readLimited(res, PAGE_BYTES);
         const charset = /charset=([\w-]+)/i.exec(res.headers.get("content-type") ?? "")?.[1] ?? "utf-8";
         let html: string;
@@ -128,13 +202,13 @@ export class LinkPreviews {
         } catch {
           html = new TextDecoder().decode(bytes);
         }
-        const found = readPreview(html, res.url || url);
+        const found = readPreview(html, got.url);
         if (found.title || found.image) preview = { url, ...found };
       } else {
         await res?.body?.cancel();
         // The video itself: its file name and site; the reader's browser draws the still (Can #34459).
-        if (res && type.startsWith("video/")) {
-          const at = new URL(res.url || url);
+        if (got && res && type.startsWith("video/")) {
+          const at = new URL(got.url);
           let name = at.pathname.split("/").pop() ?? "";
           try {
             name = decodeURIComponent(name);
@@ -158,7 +232,7 @@ export class LinkPreviews {
   /** A preview's picture, fetched by the Hub; 404 for any other address. */
   async image(url: string): Promise<Response> {
     if (!this.images.has(url)) return new Response("Not a preview picture", { status: 404 });
-    const res = await this.fetchPublic(url, "image/*").catch(() => undefined);
+    const res = (await this.fetchPublic(url, "image/*").catch(() => undefined))?.res;
     const type = (res?.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
     if (!res || !IMAGE_TYPES.has(type)) {
       await res?.body?.cancel();
@@ -187,89 +261,131 @@ export class LinkPreviews {
    *   (`signal`, already gone on arrival too), and after VIDEO_MS, whether or not the browser still reads (Codex #34691:
    *   a browser that stopped reading never pulls again, so a place freed only on its next read was never freed);
    * - VIDEO_RELAYS at once, Hub-wide; 503 beyond.
+   * `whole` (Ümit #37690: Share and Download on a linked video's card): the whole video in one answer, never a part, under
+   * the same guards but for these: no Range from the browser (416), none asked of the site; the site's answer must be a
+   * 200 of a known length, refused when that is over VIDEO_WHOLE (413) or unknown (502); the relay lasts at most
+   * VIDEO_WHOLE_MS, VIDEO_WHOLE_RELAYS at once in places of their own. The browser gets that length (X-Video-Length), and
+   * an error instead of the end when the site sends less, or more (review of Ümit #37690): the bytes received never pass
+   * the length said, at most VIDEO_WHOLE, so it can tell a whole video from a cut or padded one.
    */
-  async video(url: string, range: string | null, signal?: AbortSignal): Promise<Response> {
+  async video(url: string, range: string | null, signal?: AbortSignal, whole = false): Promise<Response> {
     const kept = this.cache.get(url);
     if (!kept?.preview?.video || Date.now() - kept.at >= KEEP_MS) return new Response("Not a linked video", { status: 404 });
-    const want = videoRange(range);
-    if (!want) return new Response("One range of bytes only", { status: 416 });
-    if (this.relays >= VIDEO_RELAYS) return new Response("Too many videos at once", { status: 503, headers: { "Retry-After": "10" } });
-    this.relays++;
+    const want = whole ? undefined : videoRange(range);
+    if (whole ? range !== null : !want) return new Response(whole ? "The whole video only" : "One range of bytes only", { status: 416 });
+    if (whole ? this.wholeRelays >= VIDEO_WHOLE_RELAYS : this.relays >= VIDEO_RELAYS) {
+      return new Response("Too many videos at once", { status: 503, headers: { "Retry-After": "10" } });
+    }
+    if (whole) this.wholeRelays++;
+    else this.relays++;
     const upstream = new AbortController();
     let relaying = true;
     const end = () => {
       if (!relaying) return;
       relaying = false;
-      this.relays--;
+      if (whole) this.wholeRelays--;
+      else this.relays--;
       clearTimeout(timer);
       signal?.removeEventListener("abort", end);
       upstream.abort();
     };
-    const timer = setTimeout(end, this.options.videoMs ?? VIDEO_MS);
+    const timer = setTimeout(end, this.options.videoMs ?? (whole ? VIDEO_WHOLE_MS : VIDEO_MS));
     if (signal?.aborted) end();
     else signal?.addEventListener("abort", end);
     try {
-      const res = await this.fetchPublic(url, "video/*", {
-        headers: { Range: `bytes=${want.start}-${want.end}`, "Accept-Encoding": "identity" },
-        signal: upstream.signal,
-      });
+      const res = (
+        await this.fetchPublic(url, "video/*", {
+          headers: { ...(want ? { Range: `bytes=${want.start}-${want.end}` } : {}), "Accept-Encoding": "identity" },
+          signal: upstream.signal,
+        })
+      )?.res;
       const type = (res?.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
-      const length = res && type.startsWith("video/") ? relayedLength(res, want) : undefined;
-      if (!res?.body || length === undefined) {
+      const length = res && type.startsWith("video/") ? (want ? relayedLength(res, want) : wholeLength(res)) : undefined;
+      if (!res?.body || length === undefined || length > VIDEO_WHOLE) {
         end();
+        if (length !== undefined && length > VIDEO_WHOLE) return new Response("The video is larger than 50 MiB", { status: 413 });
         return new Response("No video part", { status: 502 });
       }
       const headers = new Headers({
         "Content-Type": type,
-        "Accept-Ranges": "bytes",
         "Cache-Control": "private, max-age=3600",
         "X-Content-Type-Options": "nosniff",
         // Opened on its own, it is a video in a sandbox with nothing else allowed, whatever the site sent.
         "Content-Security-Policy": "sandbox; default-src 'none'",
       });
+      if (want) headers.set("Accept-Ranges", "bytes");
+      // Bun sends a streamed answer chunked, without a Content-Length it is given: the length goes in a header of its own.
+      else headers.set("X-Video-Length", String(length));
       if (res.status === 206) headers.set("Content-Range", res.headers.get("content-range")!);
-      return new Response(counted(res.body, length, end), { status: res.status, headers });
+      return new Response(counted(res.body, length, end, whole), { status: res.status, headers });
     } catch {
       end();
       return new Response("No video part", { status: 502 });
     }
   }
 
-  /** GET `url`, following redirects, each hop only to a public address (or an allowed host); undefined otherwise. */
+  /**
+   * GET `url`, following redirects, each hop only to a public address (or an allowed host), with where the last hop was
+   * (the answer's own url is the address connected to); undefined otherwise. Each hop's name is looked up once, and the
+   * Hub connects to an address it checked, its name sent as Host and for TLS (SNI and the certificate), so what the name
+   * says after the check (DNS rebinding) is never connected to. No proxy: it would look the name up again itself.
+   */
   private async fetchPublic(
     url: string,
     accept: string,
     extra: { headers?: Record<string, string>; signal?: AbortSignal } = {}
-  ): Promise<Response | undefined> {
+  ): Promise<{ res: Response; url: string } | undefined> {
     let at = url;
     for (let hop = 0; hop <= REDIRECTS; hop++) {
       const target = new URL(at);
       if (target.protocol !== "http:" && target.protocol !== "https:") return undefined;
       if (target.username || target.password) return undefined;
-      if (!(await this.reachable(target))) return undefined;
-      const res = await fetch(target, {
-        redirect: "manual",
-        headers: { "User-Agent": USER_AGENT, Accept: accept, "Accept-Language": "en-US,en;q=0.8", ...extra.headers },
-        signal: extra.signal ?? AbortSignal.timeout(TIMEOUT_MS),
-      });
+      const addresses = await this.addresses(target);
+      if (!addresses) return undefined;
+      const host = target.hostname.replace(/^\[|\]$/g, "");
+      const signal = extra.signal ?? AbortSignal.timeout(TIMEOUT_MS);
+      let res: Response | undefined;
+      for (const [i, address] of addresses.entries()) {
+        const pinned = new URL(target);
+        pinned.hostname = isIP(address) === 6 ? `[${address}]` : address;
+        try {
+          res = await fetch(pinned, {
+            redirect: "manual",
+            proxy: false,
+            headers: { Host: target.host, "User-Agent": USER_AGENT, Accept: accept, "Accept-Language": "en-US,en;q=0.8", ...extra.headers },
+            ...(target.protocol === "https:" && !isIP(host) ? { tls: { serverName: host } } : {}),
+            signal,
+          });
+          break;
+        } catch (error) {
+          // The name's next address when this one cannot be reached (no IPv6 route, say), within the same wait.
+          if (signal.aborted || i === addresses.length - 1) throw error;
+        }
+      }
+      if (!res) return undefined;
       const next = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
       if (!next) {
-        if (res.ok) return res;
+        if (res.ok) return { res, url: target.href };
         await res.body?.cancel();
         return undefined;
       }
       await res.body?.cancel();
+      // Against the name, not the address connected to.
       at = new URL(next, target).href;
     }
     return undefined;
   }
 
-  private async reachable(target: URL): Promise<boolean> {
+  /**
+   * The addresses the Hub may connect to for `target`, IPv4 first: an address in the URL, or what its name is looked up
+   * as, all of them public (one private and none is used), or its host allowed; undefined when none may be.
+   */
+  private async addresses(target: URL): Promise<string[] | undefined> {
     const host = target.hostname.replace(/^\[|\]$/g, "");
-    if (this.allow.includes(target.host) || this.allow.includes(host)) return true;
-    if (target.port && target.port !== "80" && target.port !== "443") return false;
-    const addresses = isIP(host) ? [host] : (await lookup(host, { all: true }).catch(() => [])).map((a) => a.address);
-    return addresses.length > 0 && addresses.every((a) => !privateAddress(a));
+    const allowed = this.allow.includes(target.host) || this.allow.includes(host);
+    if (!allowed && target.port && target.port !== "80" && target.port !== "443") return undefined;
+    const found = isIP(host) ? [host] : (await this.lookup(host).catch(() => [])).map((a) => a.address).sort((a, b) => isIP(a) - isIP(b));
+    return found.length > 0 && (allowed || found.every((a) => !privateAddress(a))) ? found : undefined;
   }
 }
 
@@ -302,11 +418,20 @@ function relayedLength(res: Response, want: { start: number; end: number }): num
   return res.status === 200 && want.start === 0 && Number.isSafeInteger(whole) && whole > 0 && whole <= VIDEO_PART ? whole : undefined;
 }
 
+/** How long the site's answer is when it is the whole video: a 200 of a known length, unpacked; undefined otherwise. */
+function wholeLength(res: Response): number | undefined {
+  if ((res.headers.get("content-encoding") ?? "identity").toLowerCase() !== "identity") return undefined;
+  const whole = Number(res.headers.get("content-length") ?? NaN);
+  return res.status === 200 && Number.isSafeInteger(whole) && whole > 0 ? whole : undefined;
+}
+
 /**
  * `body`, ending after `length` bytes whatever the site sends on; an error when it sends fewer, so the browser does not
- * take a cut answer for the part. `end` runs once it is over: done, failed, or cancelled by the browser.
+ * take a cut answer for the part. `exact` (a whole video): an error too when it sends more, cut off at the first byte
+ * past `length`, as what it said is then not what it is. `end` runs once it is over: done, failed, or cancelled by the
+ * browser.
  */
-function counted(body: ReadableStream<Uint8Array>, length: number, end: () => void): ReadableStream<Uint8Array> {
+function counted(body: ReadableStream<Uint8Array>, length: number, end: () => void, exact = false): ReadableStream<Uint8Array> {
   const reader = body.getReader();
   let left = length;
   return new ReadableStream<Uint8Array>(
@@ -314,14 +439,19 @@ function counted(body: ReadableStream<Uint8Array>, length: number, end: () => vo
       async pull(out) {
         try {
           const { done, value } = await reader.read();
-          if (done) throw new Error("The site sent less than it said");
-          if (value.byteLength < left) {
+          if (done && left > 0) throw new Error("The site sent less than it said");
+          if (exact && !done && value.byteLength > left) throw new Error("The site sent more than it said");
+          if (!done && value.byteLength < left) {
             left -= value.byteLength;
             out.enqueue(value);
             return;
           }
-          out.enqueue(value.subarray(0, left));
-          left = 0;
+          if (!done) {
+            out.enqueue(value.subarray(0, left));
+            left = 0;
+            // All it said came: whole only when the site's answer ends here.
+            if (exact) return;
+          }
           out.close();
         } catch (error) {
           out.error(error);
