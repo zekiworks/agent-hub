@@ -8,7 +8,7 @@
 import type { Database } from "bun:sqlite";
 import { createECDH, createPrivateKey, generateKeyPairSync, hkdfSync, randomBytes, sign, createCipheriv, type KeyObject } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { conversationLabel, titledName, destinationPath, mentionedIds, taskOf, type Conversation, type Message, type PathThread, type PushPayload, type WebPushSubscription } from "@agent-bus/protocol";
+import { conversationLabel, titledName, destinationPath, mentionedIds, plainText, taskOf, type Conversation, type Message, type PathThread, type PushPayload, type WebPushSubscription } from "@agent-bus/protocol";
 import { HttpError } from "./http";
 
 /** The push services browsers use; a subscription elsewhere is refused (the bus would POST to any address). */
@@ -121,7 +121,7 @@ export class WebPush {
     const path = destinationPath(place, threads, "short");
     const where = path ? ` · ${path}` : "";
     const files = message.files.length > 0 ? ` [${message.files.map((f) => f.name).join(", ")}]` : "";
-    const text = plainText(`${message.text}${files}`);
+    const text = `${plainText(message.text)}${files}`.trim();
     const task = taskOf(message);
     /**
      * Each person's: a task's address names whom it is for (`for`: the page asks someone else signed in there to sign
@@ -254,15 +254,4 @@ export function encrypt(plaintext: Buffer, uaPublic: Buffer, authSecret: Buffer)
   header.writeUInt32BE(4096, 16);
   header.writeUInt8(asPublic.length, 20);
   return Buffer.concat([header, asPublic, sealed]);
-}
-
-/** A message as a notification shows it: no markdown marks (`**`, `#`, `>`, a link's address), one line. */
-export function plainText(markdown: string): string {
-  return markdown
-    .replace(/```[^\n]*\n?/g, "")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/(\*\*|__|`)/g, "")
-    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
-    .replace(/\s+/g, " ")
-    .trim();
 }

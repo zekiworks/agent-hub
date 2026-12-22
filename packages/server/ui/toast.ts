@@ -16,6 +16,7 @@ import { setOwnTask } from "./inbox";
 import { copyText } from "./render";
 import { speakButton } from "./speak";
 import { conversationTitle, state } from "./state";
+import { cardText } from "./text";
 import { markAnsweredRead, pathOf, refetchMessage, replyExpected, replyPath } from "./threads";
 import { markRead } from "./unread";
 import { noteAttention } from "./attention";
@@ -293,7 +294,6 @@ export function showAnswer(message: Message, conversation: Conversation, at?: De
       place(savedPosition());
     }).observe(box, { childList: true });
   }
-  const text = message.text.replace(/\s+/g, " ").trim();
   // A newer answer in the same conversation takes the old banner's place and counts it.
   const previous = box.querySelector<HTMLElement>(`.answer-toast[data-conversation="${CSS.escape(conversation.id)}"]:not(.answer-toast-leaving)`);
   const count = Number(previous?.dataset.count ?? 0) + 1;
@@ -327,14 +327,21 @@ export function showAnswer(message: Message, conversation: Conversation, at?: De
   dismiss.title = "Close, leaving it unseen (✓ Seen marks it seen)";
   dismiss.setAttribute("aria-label", "Close this notification");
   head.append(dismiss);
-  const open = h("button", "answer-toast-open");
-  open.type = "button";
+  // Not a <button>, which may hold no list or table.
+  const open = h("div", "answer-toast-open");
+  open.tabIndex = 0;
+  open.setAttribute("role", "button");
   // The whole text, a few lines of it shown; "More" lets the rest out (Ümit #10782: she could not read them).
-  const body = h("span", "answer-toast-text", text || "(file)");
+  const body = cardText(message);
   open.append(body);
-  // A tap opens it through the handle above; the keyboard (Enter/Space) through click.
+  // A tap opens it through the handle above; a screen reader through click, the keyboard through its keys.
   open.addEventListener("click", (event) => {
     if (event.detail === 0) activate();
+  });
+  open.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    if (!event.repeat) activate();
   });
   dismiss.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -346,6 +353,7 @@ export function showAnswer(message: Message, conversation: Conversation, at?: De
   moreButton.before(toast);
   const row = h("div", "answer-toast-row");
   if (body.scrollHeight > body.clientHeight + 1) {
+    body.classList.add("clipped");
     const more = h("button", "link-btn answer-toast-more", "More");
     more.type = "button";
     more.addEventListener("click", () => {

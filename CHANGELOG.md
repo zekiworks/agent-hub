@@ -76,6 +76,9 @@
   (GitHub, say) needs a rule "Forwarded by Google from". The docs have the
   [steps for GitHub's mail to an agent](docs/operations.md#githubs-mail-to-an-agent).
 - The first line of a commit posted to its bug stands on solid yellow with dark text.
+- The banner of a new message, and the card over a hovered #number, show the message's Markdown (bold, lists, tables,
+  code) as the conversation does; what does not fit fades out. Notifications of your device, which take plain text only,
+  leave the marks out, tables included.
 
 ## 1.2.2 (2026-12-21)
 

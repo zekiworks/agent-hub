@@ -5,6 +5,7 @@ import { dom, holdInView, showInView } from "./dom";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { icon, setIcon } from "./icons";
+import { renderMarkdown } from "./markdown";
 import { navigate, viewHash } from "./routing";
 import { conversationTitle, state } from "./state";
 import { noteAttention } from "./attention";
@@ -32,6 +33,30 @@ export function markCommitLine(nodes: Node[], message: { from: string; text: str
     if (node instanceof HTMLElement) node.classList.add("md-commit-body");
   }
   return nodes;
+}
+
+/** How much of a message a card holds: a screenful or two; the message itself has the rest. */
+const CARD_CHARS = 6000;
+
+/**
+ * `message`'s text for a card over the page, a new message's banner or a hovered #n: its Markdown rendered as in the
+ * conversation (Can #38650), without anything to press in it, as a press on a banner opens the message.
+ */
+export function cardText(message: Message): HTMLElement {
+  const box = h("div", "answer-toast-text");
+  const whole = message.text.trim();
+  // Cut at the end of a line, so the last list item or table row is a whole one; a longer line is cut in it.
+  const cut = whole.length > CARD_CHARS ? Math.max(whole.lastIndexOf("\n", CARD_CHARS), CARD_CHARS / 2) : whole.length;
+  const text = whole.slice(0, cut);
+  box.append(...(text ? markCommitLine(renderMarkdown(text, (part) => mentionNodes(part, false)), message) : ["(file)"]));
+  if (cut < whole.length) box.append(h("div", "md-p answer-toast-rest", "… The rest is in the message."));
+  for (const button of box.querySelectorAll("button")) button.remove();
+  for (const link of box.querySelectorAll("a")) {
+    const words = h("span", "md-link");
+    words.append(...link.childNodes);
+    link.replaceWith(words);
+  }
+  return box;
 }
 
 /**
@@ -345,11 +370,12 @@ async function showRefPreview(owner: HTMLAnchorElement, seq: number): Promise<vo
   const head = h("div", "answer-toast-head");
   head.append(h("span", "answer-toast-where", where));
   const body = h("div", "answer-toast-open");
-  const text = result.message.text.replace(/\s+/g, " ").trim();
-  const files = result.message.files.length > 0 ? `\nFiles: ${result.message.files.map((file) => file.name).join(", ")}` : "";
-  body.append(h("span", "answer-toast-text", `${text || "(file)"}${files}`));
+  const text = cardText(result.message);
+  if (result.message.files.length > 0) text.append(h("div", "md-p", `Files: ${result.message.files.map((file) => file.name).join(", ")}`));
+  body.append(text);
   preview.append(head, body);
   document.body.append(preview);
+  text.classList.toggle("clipped", text.scrollHeight > text.clientHeight + 1);
   refPreview = preview;
   owner.setAttribute("aria-describedby", preview.id);
   placeRefPreview(owner, preview);
