@@ -552,8 +552,8 @@ function suggestionSetting(): HTMLElement {
   const label = h("label", "settings-check");
   label.append(box, " Suggest how to go on while I type");
   const model = suggestionBox()
-    ? " The next words come from a small model on the Hub's own computer: your draft and the conversation's latest " +
-      "messages go to it, and nothing is kept (English only)."
+    ? " The next words come from a small model on the server this Hub is set up with: your draft and the conversation's " +
+      "latest messages go to it while you type, and the Hub keeps none of it (English only)."
     : "";
   const section = h("div", "");
   section.append(

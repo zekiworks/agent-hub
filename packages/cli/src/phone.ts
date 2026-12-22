@@ -50,8 +50,11 @@ const ANSWER_MS = 10_000;
  * Tries at an address Tailscale Serve was just set up for, or the Hub just restarted behind: its certificate comes at
  * the first visit, and the Hub takes a few seconds to start (Codex #34654: bounded, ~20 s between tries).
  */
-const WARM_TRIES = 10;
+export const WARM_TRIES = 10;
 const WARM_GAP_MS = 2_000;
+
+/** Where a tailnet's HTTPS certificates are turned on. */
+export const TAILNET_DNS = "https://login.tailscale.com/admin/dns";
 
 /**
  * Where setting up an HTTPS address is explained: a link that opens from the terminal, since the person running this
@@ -59,7 +62,7 @@ const WARM_GAP_MS = 2_000;
  */
 const REMOTE_DOCS = "https://github.com/zekiworks/agent-hub/blob/main/docs/remote.md";
 
-async function workingHttps(site: Site, instance: string, notUsed: string[]): Promise<string | undefined> {
+export async function workingHttps(site: Site, instance: string, notUsed: string[]): Promise<string | undefined> {
   // Try the Hub's public addresses first, then its own HTTPS origins.
   for (const candidate of new Set([...site.publicUrls, ...site.origins])) {
     if (!phoneAddress(candidate)) continue;
@@ -113,7 +116,7 @@ export async function runPhone(o: PhoneOptions): Promise<number> {
     const steps: Step[] = [];
     // Tailscale Serve's address is this machine's, for whatever it serves there: one route to another service is left
     // alone (Codex #34654).
-    const route = serveRoute(ts.host, port);
+    const route = serveRoute(ts.command, ts.host, port);
     if (typeof route === "object") {
       throw new Error(
         `Tailscale Serve already serves something else at ${address}: ${route.other} (tailscale serve status). ` +
@@ -124,7 +127,7 @@ export async function runPhone(o: PhoneOptions): Promise<number> {
     if (route === "none") {
       steps.push({
         env: {},
-        argv: ["tailscale", "serve", "--bg", port],
+        argv: [ts.command, "serve", "--bg", port],
         why: `your Tailscale devices, and only they, reach this Hub at ${address}, over HTTPS, while Tailscale runs here`,
       });
     }
@@ -162,7 +165,7 @@ export async function runPhone(o: PhoneOptions): Promise<number> {
       const run = Bun.spawn(step.argv, { env: { ...process.env, ...step.env }, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
       if ((await run.exited) === 0) continue;
       throw new Error(
-        step.argv[0] === "tailscale"
+        step.argv[0] === ts.command
           ? "tailscale serve failed (see above). On Linux it may need your user allowed once: sudo tailscale set --operator=$USER; then run agent-hub phone again."
           : "the installer stopped (see above); run agent-hub phone again once it is fixed."
       );
@@ -173,7 +176,7 @@ export async function runPhone(o: PhoneOptions): Promise<number> {
     }
     // The installer restarted the Hub with the address: the link is checked against the Hub that runs now, on the
     // same data.
-    if (steps.some((s) => s.argv[0] !== "tailscale")) {
+    if (steps.some((s) => s.argv[0] !== ts.command)) {
       if (!(await hubLists(local, address))) {
         throw new Error(`the Hub at ${local} does not list ${address} as its address after the installer ran; see the installer's output above.`);
       }
@@ -204,7 +207,7 @@ export async function runPhone(o: PhoneOptions): Promise<number> {
  * The Hub on this machine, as an origin: --url only on a loopback name, as the setup link is made for it (Codex
  * #34654).
  */
-function localHub(url: string): string {
+export function localHub(url: string): string {
   let u: URL | undefined;
   try {
     u = new URL(url);
@@ -252,12 +255,17 @@ function hubData(o: PhoneOptions): { human: string; instance: string | undefined
   let instance: string | undefined;
   try {
     people = db.query<{ id: string }, []>("SELECT id FROM participants WHERE kind = 'human' ORDER BY id").all().map((r) => r.id);
-    const hasInstance = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'hub_instance'").get();
-    if (hasInstance) instance = db.query<{ id: string }, []>("SELECT id FROM hub_instance").get()?.id;
+    instance = instanceIn(db);
   } finally {
     db.close();
   }
   return { human: person(o.name, people), instance };
+}
+
+/** The instance id of the Hub's database `db`, which the Hub that runs on it answers with. */
+export function instanceIn(db: Database): string | undefined {
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'hub_instance'").get()) return undefined;
+  return db.query<{ id: string }, []>("SELECT id FROM hub_instance").get()?.id;
 }
 
 function person(name: string | undefined, people: string[]): string {
@@ -274,7 +282,7 @@ function person(name: string | undefined, people: string[]): string {
 /**
  * The instance id of the Hub's database, which the Hub at `local` must answer with: it runs on that data directory.
  */
-async function sameData(local: string, instance: string | undefined, dataDir: string): Promise<string> {
+export async function sameData(local: string, instance: string | undefined, dataDir: string): Promise<string> {
   const at = await hubAt(local);
   if (!("instance" in at)) {
     throw new Error(`the Hub does not answer at ${local} (${at.why}): start it first, or give its address on this machine with --url.`);
@@ -288,7 +296,7 @@ async function sameData(local: string, instance: string | undefined, dataDir: st
   return instance;
 }
 
-async function hubSite(url: string): Promise<Site> {
+export async function hubSite(url: string): Promise<Site> {
   try {
     const res = await fetch(`${url}/api/auth/state`, { redirect: "manual", signal: AbortSignal.timeout(ANSWER_MS) });
     if (res.ok) {
@@ -326,7 +334,7 @@ async function signInPageAt(url: string): Promise<string | undefined> {
   return page.includes('id="auth-signin"') && page.includes("<title>Sign in · ") ? undefined : `no Agent Hub sign-in page there (HTTP ${res.status})`;
 }
 
-async function hubAt(url: string): Promise<{ instance: string } | { why: string; retry: boolean }> {
+export async function hubAt(url: string): Promise<{ instance: string } | { why: string; retry: boolean }> {
   let res: Response;
   try {
     res = await fetch(`${url}/api/health`, { redirect: "manual", signal: AbortSignal.timeout(ANSWER_MS) });
@@ -350,7 +358,7 @@ async function hubAt(url: string): Promise<{ instance: string } | { why: string;
 }
 
 /** Undefined when `address` reaches the Hub with `instance` (tried up to `tries` times while it may warm up), else why not. */
-async function reaches(address: string, instance: string, tries: number): Promise<string | undefined> {
+export async function reaches(address: string, instance: string, tries: number): Promise<string | undefined> {
   for (let i = 1; ; i++) {
     const at = await hubAt(address);
     if ("instance" in at) {
@@ -380,28 +388,44 @@ async function hubLists(url: string, address: string): Promise<boolean> {
   return false;
 }
 
-/** This machine's Tailscale name with HTTPS certificates, what is missing for one, or undefined without Tailscale. */
-function tailscale(): { host: string } | { problem: string } | undefined {
-  if (!Bun.which("tailscale")) return undefined;
-  const run = Bun.spawnSync(["tailscale", "status", "--json"], { stdout: "pipe", stderr: "pipe", timeout: ANSWER_MS });
+/** The command line inside the Mac app, which puts no `tailscale` on the PATH by itself. */
+const MAC_TAILSCALE = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+
+/** The tailscale command here, or undefined without Tailscale. */
+export function tailscaleCommand(): string | undefined {
+  if (Bun.which("tailscale")) return "tailscale";
+  return process.platform === "darwin" && existsSync(MAC_TAILSCALE) ? MAC_TAILSCALE : undefined;
+}
+
+/** Whether Tailscale is connected ("Running", else its state, if it says one), and this machine's name with HTTPS certificates. */
+export function tailscaleStatus(command: string): { state: string | undefined; host: string | undefined } {
+  const run = Bun.spawnSync([command, "status", "--json"], { stdout: "pipe", stderr: "pipe", timeout: ANSWER_MS });
   let status: { BackendState?: string; CertDomains?: string[] | null } = {};
   try {
     status = JSON.parse(run.stdout.toString()) as typeof status;
   } catch {
-    // Said below.
+    // No state: not connected.
   }
-  if (run.exitCode !== 0 || status.BackendState !== "Running") {
-    return { problem: `Tailscale is installed here but not connected (${status.BackendState ?? "no status"}): run tailscale up, sign in, then run agent-hub phone again.` };
+  if (run.exitCode !== 0 && status.BackendState === "Running") return { state: undefined, host: undefined };
+  return { state: status.BackendState, host: status.CertDomains?.[0]?.replace(/\.$/, "") };
+}
+
+/** This machine's Tailscale name with HTTPS certificates, what is missing for one, or undefined without Tailscale. */
+function tailscale(): { command: string; host: string } | { problem: string } | undefined {
+  const command = tailscaleCommand();
+  if (command === undefined) return undefined;
+  const { state, host } = tailscaleStatus(command);
+  if (state !== "Running") {
+    return { problem: `Tailscale is installed here but not connected (${state ?? "no status"}): run tailscale up, sign in, then run agent-hub phone again.` };
   }
-  const host = status.CertDomains?.[0]?.replace(/\.$/, "");
   if (!host) {
     return {
       problem:
         "Tailscale gives this computer no HTTPS certificate: turn on MagicDNS and HTTPS Certificates for your tailnet " +
-        "(https://login.tailscale.com/admin/dns), then run agent-hub phone again.",
+        `(${TAILNET_DNS}), then run agent-hub phone again.`,
     };
   }
-  return { host };
+  return { command, host };
 }
 
 /** `tailscale serve status --json`: the background config, and each foreground session's. */
@@ -411,12 +435,15 @@ interface ServeConfig {
   Foreground?: Record<string, ServeConfig>;
 }
 
+/** What an address of Tailscale Serve leads to: nothing, this Hub's port, or something else, said. */
+export type ServeRoute = "none" | "hub" | { other: string };
+
 /**
  * What Tailscale Serve sends from https://HOST (port 443, where `tailscale serve --bg PORT` serves) now: nothing,
  * this Hub's port, or something else, said (Codex #34654: never overwritten).
  */
-function serveRoute(host: string, port: string): "none" | "hub" | { other: string } {
-  const run = Bun.spawnSync(["tailscale", "serve", "status", "--json"], { stdout: "pipe", stderr: "pipe", timeout: ANSWER_MS });
+export function serveRoute(command: string, host: string, port: string): ServeRoute {
+  const run = Bun.spawnSync([command, "serve", "status", "--json"], { stdout: "pipe", stderr: "pipe", timeout: ANSWER_MS });
   let config: ServeConfig | undefined;
   try {
     // Nothing printed, or anything but one object, is unreadable: closed, not "nothing served" (Codex #34738).

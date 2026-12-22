@@ -38,6 +38,18 @@ import { HttpError, readJsonObject } from "./http";
 export interface BoxExtension {
   url: string;
   role: BoxRole;
+  /** For one the Hub's command started: whether it listens now (fetchBox). */
+  ready?: () => boolean;
+}
+
+/**
+ * A request to a box extension at `route` ("/complete"). One the Hub's command started is sent nothing while it does not
+ * listen (it ended and is being started again): another process may hold its address meanwhile (as Codex #34402 for
+ * Tasks). It then fails as a refused connection does, which tells a mail's sender that nothing was sent.
+ */
+export async function fetchBox(box: BoxExtension, route: string, init?: RequestInit): Promise<Response> {
+  if (box.ready?.() === false) throw Object.assign(new Error("it is being started; try again in a moment"), { code: "ECONNREFUSED" });
+  return fetch(`${box.url.replace(/\/+$/, "")}${route}`, init);
 }
 
 /** How many of the conversation's latest messages go along: enough for its names and what was just said. */
@@ -108,7 +120,7 @@ export async function postBox(
   req.signal.addEventListener("abort", cancel, { once: true });
   const timer = setTimeout(cancel, TIMEOUT_MS[box.role]);
   try {
-    const res = await fetch(`${box.url.replace(/\/+$/, "")}/${box.role}`, {
+    const res = await fetchBox(box, `/${box.role}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -197,7 +209,7 @@ export async function postTitle(
   };
   let answer: Record<string, unknown>;
   try {
-    const res = await fetch(`${box.url.replace(/\/+$/, "")}/title`, {
+    const res = await fetchBox(box, "/title", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),

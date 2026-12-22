@@ -1004,7 +1004,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
                   : signedExtensions.viewer(name, person, body),
             },
             // Check the admin role again on every request, including signed writes.
-            options.extensionAdmins
+            options.extensionAdmins,
+            // A page of a box extension (Email settings) is served by that same service.
+            (name) => options.boxes?.[name]?.ready?.() !== false
           );
           if (forwarded) return forwarded;
         }

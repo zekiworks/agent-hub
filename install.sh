@@ -4,36 +4,53 @@
 #   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.3/install.sh | sh
 #
 # FOR A CODING AGENT GIVEN THIS URL
-# What it does, on this machine, without sudo: installs Bun 1.4 if missing or older (into ~/.bun), clones Agent Hub
-# v1.2.3 into ~/agent-hub (or updates a clean checkout there), builds it, puts the `agent-hub` command in ~/.local/bin,
-# starts the Hub on http://localhost:7800 as a user service (systemd --user on Linux, a LaunchAgent on macOS, otherwise
-# nohup) with its Tasks service (bugs, approvals, Inbox tasks), connects the coding tools it is told to, and prints a
-# one-time sign-in link. Running it again reuses all of it; run with another --name on an installed Hub, it adds that
-# person to the running Hub (no restart). The installer of a newer release backs up the data and restarts the Hub on
-# it, as long as its service is
-# unchanged since install (add --public-url with this installer, not by editing the service; after other edits,
-# upgrade by hand: https://github.com/zekiworks/agent-hub/blob/v1.2.3/docs/operations.md#upgrade).
+# What it does, on this machine, without sudo (only Tailscale, if asked for, needs it): installs Bun 1.4 if missing or
+# older (into ~/.bun), clones Agent Hub v1.2.3 into ~/agent-hub (or updates a clean checkout there), builds it, puts
+# the `agent-hub` command in ~/.local/bin, starts the Hub on http://localhost:7800 as a user service (systemd --user on
+# Linux, a LaunchAgent on macOS, otherwise nohup) with its Tasks service (bugs, approvals, Inbox tasks), connects the
+# coding tools it is told to, and prints a one-time sign-in link. Running it again reuses all of it; run with another
+# --name on an installed Hub, it adds that person to the running Hub (no restart). The installer of a newer release
+# backs up the data and restarts the Hub on it, as long as its service is unchanged since install (add --public-url
+# with this installer, not by editing the service; after other edits, upgrade by hand:
+# https://github.com/zekiworks/agent-hub/blob/v1.2.3/docs/operations.md#upgrade).
 # Tested on Ubuntu and on macOS (Apple silicon).
 # Before running it, ASK your person:
 #   1. their name for the Hub (a short lowercase id, e.g. maya);
-#   2. which coding tools on this machine should join the Hub: all the script finds (auto), none, or a list.
+#   2. which coding tools on this machine should join the Hub: all the script finds (auto), none, or a list;
+#   3. whether they want to use the Hub from their phone or other computers too (--tailscale yes: it installs Tailscale
+#      if it is missing, which needs an administrator of this machine, and prints a sign-in link), or not (no).
+# NEVER ask for a password in the chat. Without one they sign in with the one-time link below. If they want a password
+# (a new Hub only), they run the script themselves in a terminal, where it asks; or they put the password in a file only
+# they can read (chmod 600), and you add --admin maya --admin-password-file FILE without reading that file.
 # Then run it with their answers; it needs no terminal, and without one (as you run it) it asks nothing. At a terminal
-# it can still ask about Live (once per person, unless --live is given) and offer phone setup when available.
+# it can still ask for a new Hub's password, about Tailscale (unless --tailscale is given), about extensions (unless
+# --extensions is given) and about Live (once per person, unless --live is given), and offer phone setup when available.
 # For example, for maya, Codex and Claude Code:
 #   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.3/install.sh | sh -s -- --name maya --tools codex,claude
 # (--tools auto connects every tool found, --tools none connects none.)
-# Afterwards, relay these lines of its output to your person, word for word: the one starting "SIGN-IN LINK:" (they
-# open it themselves, on this machine, within 10 minutes: it makes their passkey), the one starting "ALLOW THIS
-# MACHINE:", and every line starting "OVER SSH:", "KEEP RUNNING:", "PHONE:", "NEXT FOR" or "TOOL FAILED".
-# Include the indented requirements line below "PHONE:". It exits non-zero when a tool failed to connect.
-# Anything else (a Hub on another machine, HTTPS or Tailscale for phones, typing suggestions): follow
+# While it runs, relay a line starting "TAILSCALE:" at once: they open its link to sign in, and the script waits up to
+# three minutes for that. Afterwards, relay these lines of its output to your person, word for word: "On this
+# computer:", "From your devices:" and "Sign in as", the one starting "SIGN-IN LINK:" (they open it themselves, on this
+# machine, within 10 minutes: it makes their passkey; none with --admin), the one starting "ALLOW THIS MACHINE:", and
+# every line starting "Going on without", "OVER SSH:", "KEEP RUNNING:", "PHONE:", "NEXT FOR", "TOOL FAILED" or
+# "EXTENSION OFF". Include the indented line below "From your devices:" and "PHONE:". With an HTTPS address that works
+# it also prints a QR code for the phone, with "Or open this on the phone:" and the same link as text when it is a
+# one-time link (it makes the phone's passkey; relay it too). It exits non-zero when a tool failed to connect, or an
+# extension you named with --extensions could not be turned on.
+# Anything else (a Hub on another machine, HTTPS or Tailscale for phones, a model server for typing suggestions): follow
 # https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.3/INSTALL.md
 #
 # Options: --name NAME (or $AGENT_HUB_NAME)   --tools auto|none|TOOL,TOOL (or $AGENT_HUB_TOOLS)
 #          --live yes|no (or $AGENT_HUB_LIVE: whether NAME watches the Live of this machine's agents, now and later
 #          ones; asked at a terminal when not given, otherwise not given; no takes back an earlier yes)
+#          --extensions none|LIST (which extensions run with the Hub, e.g. tasks,typing=http://HOST:PORT for a model
+#          server; asked at a terminal when not given, otherwise as before, and tasks alone on a new Hub)
 #          --public-url https://HOST (the Hub's HTTPS address for phones and other computers, e.g. Tailscale Serve;
 #          "" removes it)   --help
+#          --tailscale yes|no (whether Tailscale gives the Hub a private HTTPS address for phones and other computers;
+#          asked at a terminal when not given, otherwise no)
+#          --admin NAME --admin-password-file FILE (a new Hub's administrator, NAME instead of --name; FILE holds the
+#          password, is theirs and mode 600; asked at a terminal when not given)
 # Environment: AGENT_HUB_DIR (default ~/agent-hub), AGENT_HUB_REPO and AGENT_HUB_REF (where to clone from, and which
 # tag, branch or commit; default the GitHub repo at v1.2.3), AGENT_HUB_DATA_DIR (AGENT_BUS_DATA_DIR before 1.0.1: a
 # new Hub's data; default ~/.agent-bus where it exists, else ~/.agent-hub), AGENT_HUB_NO_SIGNIN_LINK=1 (no sign-in link
@@ -52,6 +69,7 @@ UNIT_NAME="agent-hub.service"
 LAUNCHD_LABEL="com.agent-hub.hub"
 OWNER="Written by the Agent Hub installer (install.sh)."
 KNOWN_TOOLS="omp pi claude codex copilot opencode antigravity qwen grok hermes"
+KNOWN_EXTENSIONS="tasks typing titles standin needs review mail"
 DOCS="https://github.com/zekiworks/agent-hub/blob/v1.2.3"
 
 say() { printf '\n==> %s\n' "$*"; }
@@ -70,7 +88,10 @@ INSTALL_LOCK=""
 LOCK_GUARD=""
 BOOT_PID=""
 STATE_MADE=""
+# The terminal's settings while a password is typed unseen (ask_hidden).
+TTY_MODE=""
 cleanup() {
+  show_typing
   if [ -n "$BOOT_PID" ]; then kill "$BOOT_PID" 2>/dev/null || true; BOOT_PID=""; fi
   if [ -n "$CLONE_TMP" ]; then
     rm -rf "$CLONE_TMP"
@@ -84,6 +105,9 @@ cleanup() {
   INSTALL_LOCK=""
   # The state folder, if this run made it for its lock and left nothing else in it.
   if [ -n "$STATE_MADE" ]; then rmdir "$STATE_MADE" 2>/dev/null || true; STATE_MADE=""; fi
+}
+show_typing() {
+  if [ -n "$TTY_MODE" ]; then stty "$TTY_MODE" </dev/tty 2>/dev/null || true; printf '\n' >/dev/tty; TTY_MODE=""; fi
 }
 trap cleanup EXIT
 # A signal ends the run through exit, so the EXIT trap runs (dash does not run it on a signal by itself).
@@ -103,8 +127,9 @@ Agent Hub installer.
   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/$REF_DEFAULT/install.sh | sh
   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/$REF_DEFAULT/install.sh | sh -s -- --name maya --tools codex,claude
 
-  --name NAME     your name on the Hub (lowercase letters, digits, - and _); asked when not given. On a Hub this
-                  installer set up for others, NAME is added to it as it runs (agent-hub add-person)
+  --name NAME     your name on the Hub (lowercase letters, digits, - and _); asked when not given, for a new Hub as the
+                  administrator's username. On a Hub this installer set up for others, NAME is added to it as it runs
+                  (agent-hub add-person)
   --tools LIST    which coding tools to connect: auto (all found), none, or a list such as codex,claude. Without it,
                   at a terminal a menu lists every tool, those found and those connected before checked (arrow keys
                   move, Space checks or unchecks, Enter connects the checked ones and updates those connected
@@ -117,9 +142,24 @@ Agent Hub installer.
                   (their prompts, tool results and the messages others send them). Asked once at a terminal when not
                   given (only y or yes gives it); without one, not given (the command is printed). no takes back an
                   earlier yes
+  --extensions LIST
+                  which Agent Hub extensions run with the Hub: none, or a list of tasks, typing, titles, standin, needs,
+                  review and mail. All but tasks and mail need the address of a model server:
+                  --extensions tasks,typing=http://HOST:PORT (one saved before needs no address again). One whose
+                  server cannot do what it needs stays off, and the run says why and exits 1. The list replaces the
+                  choice before. Without it, at a terminal a menu asks; without a terminal nothing changes (a new
+                  Hub runs tasks)
   --public-url https://HOST
                   another address the website is reachable at, over HTTPS (e.g. tailscale serve --bg 7800); offered
                   for linking a phone. Given again, it changes the Hub's service and restarts it; "" removes it
+  --tailscale yes|no
+                  whether to set up Tailscale (installed if missing, signed in), so that your phone and other
+                  computers reach the Hub at a private HTTPS address. Asked at a terminal when not given; without one,
+                  no. Not needed with --public-url
+  --admin NAME --admin-password-file FILE
+                  a new Hub's administrator, with the password in FILE (12 characters or more; a file of yours with
+                  mode 600). At a terminal both are asked. On a Hub that has people it changes nothing
+  -h, --help      this text
 
 Environment: AGENT_HUB_NAME, AGENT_HUB_TOOLS, AGENT_HUB_LIVE, AGENT_HUB_DIR (default ~/agent-hub), AGENT_HUB_REPO, AGENT_HUB_REF
 (default $REF_DEFAULT), AGENT_HUB_DATA_DIR (a new Hub's data; default ~/.agent-bus where it exists, else
@@ -139,22 +179,243 @@ ask() {
   IFS= read -r answer </dev/tty || answer=""
 }
 
-# Unlike ask, keep a failed read distinct from Enter. The CLI asks separately before making changes.
-offer_phone() {
-  if have_tty && ([ -t 0 ] && [ -t 1 ]) </dev/tty >/dev/tty &&
-    (cd "$DIR" && TOOL_URL="$TOOL_URL" INSTALL_MODE="$MODE" "$BUN" -e '
-    import { canOfferPhone } from "./packages/cli/src/phone.ts";
-    process.exit(await canOfferPhone(process.env.TOOL_URL, process.env.INSTALL_MODE !== "other") ? 0 : 1);') </dev/null 2>/dev/null &&
-    printf 'Set up your phone now? [Y/n] ' >/dev/tty && IFS= read -r answer </dev/tty; then
-    case "$answer" in
-      ''|[Yy]|[Yy][Ee][Ss])
-        # All installer work is finished. Release our lock before phone can run this installer again.
-        cleanup
-        (cd "$DIR" && "$BUN" run packages/cli/src/bin.ts phone "$NAME" --url "$TOOL_URL" --data-dir "$HUB_DATA") \
-          </dev/tty >/dev/tty && return 0
-        ;;
-    esac
+# ask_hidden QUESTION: as ask, with nothing shown of what is typed; fails at the end of input (Ctrl-D). The terminal is
+# put back here, and by cleanup when the run ends in between (Ctrl-C).
+ask_hidden() {
+  answer=""
+  TTY_MODE=$(stty -g </dev/tty) || return 1
+  stty -echo </dev/tty || { TTY_MODE=""; return 1; }
+  printf '%s' "$1" >/dev/tty
+  hidden_rc=0
+  IFS= read -r answer </dev/tty || hidden_rc=1
+  show_typing
+  return "$hidden_rc"
+}
+
+# name_problem NAME: why NAME cannot be a person of the Hub; nothing when it can.
+name_problem() {
+  case "$1" in
+    '' | all | [-_]* | *[-_] | *[!a-z0-9_-]*) printf '"%s" cannot be a name on the Hub: use lowercase letters, digits, - and _ (e.g. maya).' "$1" ;;
+    system | resources | task | status) printf '"%s" cannot be a name on the Hub: the Hub keeps it for itself. Choose another name.' "$1" ;;
+    *) [ "${#1}" -le 48 ] || printf 'the name is longer than 48 characters.' ;;
+  esac
+}
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# ask_name QUESTION: sets NAME, asked until it fits; the end of input stops the install, which has nobody to install for.
+ask_name() {
+  while :; do
+    printf '%s' "$1" >/dev/tty
+    IFS= read -r answer </dev/tty || die "no name given. Run this again, or give it: ... | sh -s -- --name NAME"
+    NAME=$(lower "$answer")
+    problem=$(name_problem "$NAME")
+    [ -n "$problem" ] || return 0
+    printf '    %s\n' "$problem" >/dev/tty
+  done
+}
+
+# first_install: this run creates this machine's Hub, or finishes an interrupted run that did. Not one that only uses a
+# Hub it did not start, nor one whose data is gone or not this installer's (the start below then stops with the reason).
+first_install() {
+  if [ -n "$EXISTING" ] || [ "$REUSE_ONLY" -eq 1 ] || hub_answers; then return 1; fi
+  [ -z "$RESUME_DB" ] || return 0
+  [ ! -f "$HUB_DATA/message-bus.sqlite" ] && [ ! -s "$STATE_DIR/hub-commit" ] && [ ! -e "$STATE_DIR/data-dir" ]
+}
+
+# record_new_db [ADMIN]: this run is about to create the Hub's database (for ADMIN); a run interrupted from here on
+# resumes it, with the same release. Written whole.
+record_new_db() {
+  if ! { printf '%s\n%s\n%s\n' "$HUB_DATA" "$commit" "${1:-}" >"$new_db_record.tmp" && mv "$new_db_record.tmp" "$new_db_record"; }; then
+    die "could not record the new database in $new_db_record"
   fi
+}
+
+# https_step STEP ARGS…: a step of packages/cli/src/install-https.ts, with what it printed in $https_out; one stopped by
+# a signal ends the run as it does anywhere else. A release without that file has no such step.
+https_step() {
+  https_out=""
+  [ -f "$DIR/packages/cli/src/install-https.ts" ] || return 1
+  https_rc=0
+  https_out=$(cd "$DIR" && "$BUN" run packages/cli/src/install-https.ts "$@" </dev/null) || https_rc=$?
+  case "$https_rc" in 129 | 130 | 143) exit "$https_rc" ;; esac
+  return "$https_rc"
+}
+
+# tailscale_prepare: Tailscale ready for this computer's Hub, its address in $https_out (Can #35625): asked at a
+# terminal, or as --tailscale says. Fails, with the reason printed, when it is not: the Hub then stays on this computer.
+tailscale_prepare() {
+  case "$TAILSCALE" in
+    no) return 1 ;;
+    yes) ask_flag="" ;;
+    *) have_tty || return 2; ask_flag=--ask ;;
+  esac
+  if [ ! -f "$DIR/packages/cli/src/install-https.ts" ]; then
+    [ "$TAILSCALE" != yes ] || warn "--tailscale: $REF cannot set it up; see $DOCS/docs/remote.md"
+    return 1
+  fi
+  say "Tailscale: a private HTTPS address for your own devices"
+  https_step prepare --port "$PORT" ${ask_flag:+"$ask_flag"} ${NAME:+--name "$NAME"}
+}
+
+# admin_create: makes NAME the Hub's first person, an administrator with the password on stdin (a pipe or the person's
+# file: never an argument, the environment or a file of ours). Atomic: after a run stopped before it, the next one asks.
+admin_create() {
+  (cd "$DIR" && "$BUN" run packages/cli/src/bin.ts admin create "$NAME" --password-file "$1" --data-dir "$HUB_DATA") >/dev/null
+}
+
+# admin_step: the administrator of a new Hub (Can #35625), saved before the Hub first listens. Only while it has no
+# people: nobody becomes administrator, and no password changes, by running the installer again.
+admin_step() {
+  admin_saved=0
+  if ! grep -qF 'agent-hub admin create' "$DIR/packages/cli/src/index.ts" 2>/dev/null; then
+    [ -z "$ADMIN" ] || die "--admin: $REF has no administrator passwords. Run this again with --name $ADMIN instead. The Hub was not started."
+    return 0
+  fi
+  admin_state=$(hub_cli admin status --data-dir "$HUB_DATA") || die "could not read the people in $HUB_DATA (see above). The Hub was not started."
+  case "$admin_state" in
+    "people=0 "*) ;;
+    *)
+      # An interrupted run got this far: the administrator it saved stays the Hub's first person.
+      saved_admin=$(sed -n 3p "$new_db_record" 2>/dev/null || true)
+      [ -z "$ADMIN" ] || [ "$ADMIN" = "$saved_admin" ] ||
+        die "--admin: the data in $HUB_DATA already has people${saved_admin:+ (its administrator is $saved_admin)}, so $ADMIN is not made its administrator. Run this again without --admin. The Hub was not started."
+      if [ -n "$saved_admin" ]; then
+        note "The administrator $saved_admin was saved by the run that was interrupted; the account stays as it is."
+        HUB_HUMANS="$saved_admin"
+        [ -n "$NAME" ] || NAME="$saved_admin"
+        [ "$NAME" = "$saved_admin" ] || ADD_PERSON=1
+        # Complete, so it is not made again by a first start.
+        HUB_DB_BARE=0
+      fi
+      return 0
+      ;;
+  esac
+  if [ -n "$ADMIN_FILE" ]; then
+    say "Saving the administrator $NAME"
+    record_new_db "$NAME"
+    admin_create "$ADMIN_FILE" || die "could not save the administrator $NAME (see above). The Hub was not started; run this again."
+    admin_saved=1
+  elif have_tty; then
+    say "The Hub's administrator: the account you sign in with"
+    if [ -n "$NAME" ]; then note "Administrator username: $NAME"; else ask_name "Administrator username: "; fi
+    record_new_db "$NAME"
+    # Not the caller's variables of these names, which could be exported: a password never enters the environment.
+    unset answer password
+    note "Choose a password of at least 12 characters. It is not shown as you type. (Ctrl-D: no password; you sign in with a one-time link.)"
+    while [ "$admin_saved" -eq 0 ]; do
+      ask_hidden "Password: " || break
+      if [ "${#answer}" -lt 12 ]; then note "That is shorter than 12 characters. Please choose a longer one."; continue; fi
+      password=$answer
+      ask_hidden "Again: " || break
+      if [ "$answer" != "$password" ]; then note "The two passwords are not the same. Please type both again."; continue; fi
+      admin_rc=0
+      printf '%s\n' "$password" | admin_create /dev/fd/0 || admin_rc=$?
+      case "$admin_rc" in
+        0) admin_saved=1 ;;
+        2) note "Please choose another password." ;;
+        *) die "could not save the administrator $NAME (see above). The Hub was not started; run this again." ;;
+      esac
+    done
+    answer=""
+    password=""
+    if [ "$admin_saved" -eq 0 ]; then
+      record_new_db
+      note "No password: at the end you get a one-time link to sign in with."
+    fi
+  fi
+  if [ "$admin_saved" -eq 1 ]; then
+    note "Saved: $NAME is the Hub's administrator."
+    # The database is there now, made by this run for this release.
+    RESUME_DB="$commit"
+    HUB_DB_BARE=0
+  fi
+}
+
+# before_start_steps: what a new Hub is asked for before its first start: its HTTPS address and its administrator.
+# Tailscale Serve itself is switched on only once this Hub answers (after_start_steps).
+before_start_steps() {
+  FIRST_INSTALL=0
+  TAILSCALE_URL=""
+  if first_install; then
+    FIRST_INSTALL=1
+    if [ -z "$HUB_PUBLIC" ] && tailscale_prepare; then
+      TAILSCALE_URL="$https_out"
+      HUB_PUBLIC="$TAILSCALE_URL"
+    fi
+    admin_step
+  elif [ -n "$ADMIN" ]; then
+    note "This Hub was set up before: --admin changes nothing on it. To make $NAME an administrator: agent-hub role $NAME --grant admin"
+  fi
+  [ -n "$NAME" ] || ask_name "Your name on the Hub (short and lowercase, e.g. maya): "
+  [ -n "$HUB_HUMANS" ] || HUB_HUMANS="$NAME"
+}
+
+# after_start_steps: the HTTPS address of the Hub that answers now, in HTTPS_URL when it reaches this Hub.
+after_start_steps() {
+  HTTPS_URL=""
+  [ "${AGENT_HUB_NO_SIGNIN_LINK:-}" != 1 ] || return 0
+  if [ -n "$TAILSCALE_URL" ]; then
+    say "Switching on the Hub's HTTPS address"
+    https_step serve --url "$TOOL_URL" --data-dir "$HUB_DATA" --address "$TAILSCALE_URL" --name "$NAME" || return 0
+  else
+    https_step address --url "$TOOL_URL" || return 0
+  fi
+  HTTPS_URL="$https_out"
+  note "The Hub answers on $HTTPS_URL"
+}
+
+# phone_step: the run's one QR code, or how to get it (Can #35625). With an HTTPS address that works there is nothing to
+# ask: the code is that address for someone with a password, else a one-time link on it. Without one, a Hub that ran
+# before is offered the phone setup, or first Tailscale (asked once per Hub).
+phone_step() {
+  [ "${AGENT_HUB_NO_SIGNIN_LINK:-}" != 1 ] || return 0
+  if [ -n "$HTTPS_URL" ]; then
+    if [ "$PASSWORD" -eq 1 ]; then
+      printf '\nScan this with your phone to open %s, then sign in as %s with your password:\n\n' "$HTTPS_URL" "$NAME"
+      (cd "$DIR" && "$BUN" run packages/cli/src/install-https.ts qr "$HTTPS_URL") </dev/null && return 0
+    elif hub_cli phone "$NAME" --url "$TOOL_URL" --data-dir "$HUB_DATA"; then
+      return 0
+    fi
+  elif [ "$FIRST_INSTALL" -eq 0 ] && [ "$TAILSCALE" != no ]; then
+    offered=1
+    if [ "$TAILSCALE" != yes ]; then
+      offered=0
+      offer_phone || offered=$?
+      [ "$offered" -ne 0 ] || return 0
+    fi
+    if [ "$offered" -eq 1 ] && [ "$MODE" != other ] && [ -z "$HUB_PUBLIC" ] &&
+      { [ "$TAILSCALE" = yes ] || [ ! -e "$STATE_DIR/tailscale-asked" ]; }; then
+      prepared=0
+      tailscale_prepare || prepared=$?
+      # (2: the question got no answer.)
+      [ "$prepared" -eq 2 ] || [ "$TAILSCALE" = yes ] || : >"$STATE_DIR/tailscale-asked"
+      if [ "$prepared" -eq 0 ]; then
+        # Our lock released first: phone runs this installer again. Yes was said above.
+        cleanup
+        ! hub_cli phone "$NAME" --yes --url "$TOOL_URL" --data-dir "$HUB_DATA" || return 0
+      fi
+    fi
+  fi
+  phone_hint
+}
+
+# Unlike ask, keep a failed read distinct from Enter. The CLI asks separately before making changes. Returns 1 when
+# there was nothing to offer, 2 when nobody could be asked or the phone was not set up (a no, or phone's own error).
+offer_phone() {
+  if ! have_tty || ! ([ -t 0 ] && [ -t 1 ]) </dev/tty >/dev/tty; then return 2; fi
+  (cd "$DIR" && TOOL_URL="$TOOL_URL" INSTALL_MODE="$MODE" "$BUN" -e '
+    import { canOfferPhone } from "./packages/cli/src/phone.ts";
+    process.exit(await canOfferPhone(process.env.TOOL_URL, process.env.INSTALL_MODE !== "other") ? 0 : 1);') </dev/null 2>/dev/null ||
+    return 1
+  printf 'Set up your phone now? [Y/n] ' >/dev/tty
+  IFS= read -r answer </dev/tty || return 2
+  case "$answer" in ''|[Yy]|[Yy][Ee][Ss]) ;; *) return 2 ;; esac
+  # All installer work is finished. Release our lock before phone can run this installer again.
+  cleanup
+  (cd "$DIR" && "$BUN" run packages/cli/src/bin.ts phone "$NAME" --url "$TOOL_URL" --data-dir "$HUB_DATA") \
+    </dev/tty >/dev/tty || return 2
+}
+phone_hint() {
   # AB is for pasting into a new command line (it may start with ~/), not for execution above.
   phone_cmd="$AB phone $NAME"
   [ "$TOOL_URL" = http://127.0.0.1:7800 ] || phone_cmd="$phone_cmd --url $(q "$TOOL_URL")"
@@ -180,6 +441,7 @@ norm_url() {
 }
 
 health() { curl -fsS --max-time 3 "$TOOL_URL/api/health" 2>/dev/null; }
+need_port() { port_free || die "something that is not an Agent Hub is using port $PORT on this machine. Stop it, then run this again."; }
 hub_answers() { health | grep -q '"ok": *true'; }
 
 # 0 when nothing listens on the port (curl exit 7: could not connect).
@@ -575,7 +837,7 @@ publish_state() {
     printf '%s\n' "$HUB_DATA" >"$STATE_DIR/data-dir.new" &&
     printf '%s\n' "$BUN" >"$STATE_DIR/bun.new" &&
     if [ -n "$HUB_PUBLIC" ]; then printf '%s\n' "$HUB_PUBLIC"; fi >"$STATE_DIR/public-url.new" &&
-    if [ "$HUB_TASKS" -eq 1 ]; then printf 'yes\n'; fi >"$STATE_DIR/tasks.new" &&
+    if [ "$HUB_TASKS" -eq 1 ]; then printf 'yes\n'; elif [ "$TASKS_OFF" -eq 1 ]; then printf 'no\n'; fi >"$STATE_DIR/tasks.new" &&
     : >"$STATE_DIR/service-state.publishing.tmp" &&
     mv "$STATE_DIR/service-state.publishing.tmp" "$STATE_DIR/service-state.publishing"; }; then
     die "could not write the Hub's saved state in $STATE_DIR"
@@ -583,7 +845,7 @@ publish_state() {
   finish_publish
 }
 # finish_publish: completes a published set (an empty public-url.new means no public address, an empty tasks.new a
-# Hub started without its Tasks service).
+# Hub started without its Tasks service, by a release that does not run it; "no", one whose person turned it off).
 finish_publish() {
   for f in $STATE_FILES; do
     [ -f "$STATE_DIR/$f.new" ] || continue
@@ -1214,12 +1476,265 @@ update_cmd() {
   printf '%s install %s%s' "$AB" "$1" "${u_url:+ --url $u_url}"
 }
 
+# choose_tools: which coding tools this run connects or updates ($chosen, of them $updating keep their Hub URL) and
+# disconnects ($disconnect): from --tools, or asked at a terminal. Section 7 then does it, once the Hub answers.
+choose_tools() {
+  found=""
+  for t in $KNOWN_TOOLS; do
+    if tool_found "$t"; then found="$found $t"; fi
+  done
+  found="${found# }"
+  say "Coding tools on this machine"
+  if [ -z "$found" ]; then
+    note "None of: $(printf '%s' "$KNOWN_TOOLS" | tr ' ' ',')."
+  else
+    note "Found: $(printf '%s' "$found" | tr ' ' ',')."
+  fi
+  # The tools this installer connected before (saved in $STATE_DIR/tools), known names only: without --tools, a run
+  # updates the adapters of those still connected (at a terminal, unless the person unchecks them in the menu) and
+  # connects no other tool unless the person checks it. A saved tool no longer on this machine, or whose adapter was
+  # taken off (agent-hub uninstall TOOL), is left off, and off the list: an update never connects a tool again.
+  saved_tools=""
+  for t in $(cat "$STATE_DIR/tools" 2>/dev/null || true); do
+    case " $KNOWN_TOOLS " in *" $t "*) case " $saved_tools " in *" $t "*) ;; *) saved_tools="$saved_tools $t" ;; esac ;; esac
+  done
+  saved_tools="${saved_tools# }"
+  # 1 when the person picked the tools at the menu or prompt: the grok install may then ask them about leader mode too.
+  picked=0
+  updating=""
+  kept=""
+  # Read whatever --tools says: a saved adapter left out of this run's tools is still offered as an update, with its URL.
+  if [ -n "$saved_tools" ]; then
+    for t in $saved_tools; do
+      # Whether its adapter is still installed, and the Hub URL it joins, as this release's CLI says (its harness
+      # status): the adapter decides, not whether the tool is on this run's PATH. A release whose CLI cannot say is
+      # taken to have it, at this Hub.
+      t_status=$(cd "$DIR" && HARNESSES_TS="$DIR/packages/cli/src/harnesses.ts" HARNESS="$t" "$BUN" -e '
+        const { harness } = await import(require("url").pathToFileURL(process.env.HARNESSES_TS).href);
+        const s = harness(process.env.HARNESS).status({});
+        const url = typeof s.busUrl === "string" && /^\S+$/.test(s.busUrl) ? s.busUrl : "";
+        console.log((s.installed ? "yes" : "no") + " " + url);' 2>/dev/null </dev/null | tail -n 1) || t_status=""
+      t_state="${t_status%% *}"
+      t_url="${t_status#* }"
+      case "$t_state" in
+        yes | no) ;;
+        *)
+          note "$t: this release's $CMD_NAME cannot say whether it is still connected; taken as connected"
+          t_state=yes t_url=""
+          ;;
+      esac
+      if [ "$t_state" = no ]; then
+        note "$t: not connected any more, left off"
+        continue
+      fi
+      kept="$kept $t"
+      tool_url "$t" "$t_url"
+      if [ -z "$TOOLS" ] && tool_found "$t"; then
+        updating="$updating $t"
+      elif ! tool_found "$t"; then
+        case ",$TOOLS," in
+          *",$t,"*) ;;
+          *) note "$t: its adapter is still installed, but $t is not on this run's PATH, so it is not updated now. Update it later: $(update_cmd "$t")" ;;
+        esac
+      fi
+    done
+    updating="${updating# }"
+    kept="${kept# }"
+    # The list as it now is: the tools taken off are no longer this installer's to update or to name for uninstall.
+    if [ "$kept" != "$saved_tools" ]; then
+      if [ -n "$kept" ]; then
+        # shellcheck disable=SC2086 # one tool name per line
+        { printf '%s\n' $kept >"$STATE_DIR/tools.tmp" && mv "$STATE_DIR/tools.tmp" "$STATE_DIR/tools"; } ||
+          die "could not write $STATE_DIR/tools"
+      else
+        rm -f "$STATE_DIR/tools"
+      fi
+    fi
+  fi
+  # At a terminal without --tools, a menu (Can #35625; packages/cli/src/tool-menu.ts): every tool this installer can
+  # connect, the ones found and the ones connected before checked (shown also when none is found), the focused one
+  # described under the list; Enter connects or updates the checked ones. A tool connected before is whatever $kept
+  # says, its adapter still installed: one not on this run's PATH stays as it is when checked (its note above says how
+  # to update it), so its own Hub URL is never replaced (Codex #35719); one unchecked is disconnected only if the
+  # person says so (#35669). The end of input on the terminal updates the ones connected before and connects nothing
+  # new, as the questions below did; Ctrl-C stops the install, as at any question. A release without the menu, or a
+  # menu that fails or is killed, asks those questions instead.
+  menu=0
+  disconnect=""
+  if [ -z "$TOOLS" ] && [ -f "$DIR/packages/cli/src/tool-menu.ts" ] && have_tty; then
+    tty_mode=$(stty -g </dev/tty 2>/dev/null) || tty_mode=""
+    menu_rc=0
+    menu_out=$(cd "$DIR" && "$BUN" run packages/cli/src/tool-menu.ts --tools "$(printf '%s' "$KNOWN_TOOLS" | tr ' ' ',')" \
+      --found "$(printf '%s' "$found" | tr ' ' ',')" --connected "$(printf '%s' "$kept" | tr ' ' ',')" </dev/null) ||
+      menu_rc=$?
+    case "$menu_rc" in
+      0)
+        picked=1 menu=1
+        ticked=" $(printf '%s' "$menu_out" | tr '\n' ' ') "
+        chosen=""
+        for t in $ticked; do
+          case " $kept " in *" $t "*) case " $updating " in *" $t "*) ;; *) continue ;; esac ;; esac
+          chosen="$chosen $t"
+        done
+        for t in $kept; do
+          case "$ticked" in *" $t "*) continue ;; esac
+          ask "Disconnect $t from the Hub (removes its adapter: $AB uninstall $t)? [y/N] "
+          case "$answer" in [yY] | [yY][eE][sS]) disconnect="$disconnect $t" ;; esac
+        done
+        ;;
+      129 | 130 | 143) exit "$menu_rc" ;;
+      *)
+        # Killed or crashed, it may have left the terminal unechoed and the cursor hidden.
+        [ -z "$tty_mode" ] || stty "$tty_mode" </dev/tty 2>/dev/null || true
+        printf '\033[?25h' >/dev/tty
+        warn "The tools menu did not finish (see above); asking instead."
+        ;;
+    esac
+  fi
+  if [ "$menu" -eq 1 ]; then
+    :
+  elif [ -n "$updating" ]; then
+    others=""
+    for t in $found; do case " $updating " in *" $t "*) ;; *) others="$others $t" ;; esac; done
+    others="${others# }"
+    chosen="$updating"
+    if have_tty; then
+      ask "Update the adapters of $(printf '%s' "$updating" | tr ' ' ','), connected before? [Y/n] "
+      case "$answer" in [nN]*) chosen="" ;; *) picked=1 ;; esac
+      if [ -n "$others" ]; then
+        ask "Also connect $(printf '%s' "$others" | tr ' ' ',') to the Hub now? [y/N] "
+        case "$answer" in [yY]*) chosen="${chosen:+$chosen }$others" picked=1 ;; esac
+      fi
+    fi
+  else
+    if [ -z "$TOOLS" ] && [ -n "$found" ] && have_tty; then
+      ask "Connect $(printf '%s' "$found" | tr ' ' ',') to the Hub now? [y/N] "
+      case "$answer" in [yY]*) TOOLS=auto picked=1 ;; *) TOOLS=none ;; esac
+    fi
+    case "$TOOLS" in
+      auto) chosen="$found" ;;
+      '' | none) chosen="" ;;
+      *) chosen=$(printf '%s' "$TOOLS" | tr ',' ' ') ;;
+    esac
+  fi
+}
+
+# The extensions (Can #35625, Ümit #32762; packages/cli/src/extension-setup.ts): a check list like the tools', Tasks
+# checked on a new Hub, today's choice on another; then the address of the model server each checked one needs, which
+# is turned on only if that server can do what it needs. The Hub runs them itself (extensions.json in its data; Tasks
+# is its --tasks), so there is one service and its file stays the same whatever is chosen but Tasks.
+
+# Whether they were asked for (or given), whether the Hub must start differently for them, and for the summary: the
+# ones that are on ("tasks,typing" or "none"; empty when not asked) and a line "NAME WHY" for each that could not be.
+EXT_ASKED=0
+EXT_CHANGED=0
+EXT_ON=""
+EXT_FAILED=""
+
+# choose_extensions: asks (or takes --extensions) and keeps the answer in $STATE_DIR/extensions.new until the Hub is
+# about to start (apply_extensions). EXT_CHANGED=1 when the Hub must start differently; HUB_TASKS and TASKS_OFF as
+# chosen. Without a terminal and without --extensions nothing is asked and nothing changes; nor for agent-hub phone,
+# which runs this installer for its address only, nor when a person is added to a Hub that keeps running.
+choose_extensions() {
+  EXT_ASKED=1
+  [ "$HUB_EXTENSIONS" -eq 1 ] || return 0
+  ext_tasks=no
+  [ "$HUB_TASKS" -eq 0 ] || ext_tasks=yes
+  set -- choose --data-dir "$HUB_DATA" --tasks "$ext_tasks" --out "$STATE_DIR/extensions.new"
+  if [ "$EXTENSIONS_SET" -eq 1 ]; then
+    say "Agent Hub extensions: checking the ones you named"
+    set -- "$@" --choice "$EXTENSIONS"
+  else
+    if [ "${AGENT_HUB_NO_SIGNIN_LINK:-}" = 1 ] || [ "$ADD_PERSON" -eq 1 ] || ! have_tty; then return 0; fi
+    say "Agent Hub extensions"
+    tty_mode=$(stty -g </dev/tty 2>/dev/null) || tty_mode=""
+  fi
+  ext_rc=0
+  ext_out=$(cd "$DIR" && "$BUN" run packages/cli/src/extension-setup.ts "$@" </dev/null) || ext_rc=$?
+  case "$ext_rc" in
+    0) ;;
+    129 | 130 | 143) exit "$ext_rc" ;;
+    *)
+      [ "$EXTENSIONS_SET" -eq 0 ] || die "--extensions could not be applied (see above). The extensions are as they were."
+      # Killed or crashed, it may have left the terminal unechoed and the cursor hidden.
+      [ -z "$tty_mode" ] || stty "$tty_mode" </dev/tty 2>/dev/null || true
+      printf '\033[?25h' >/dev/tty
+      warn "The extensions menu did not finish (see above); the extensions are as they were."
+      return 0
+      ;;
+  esac
+  EXT_ON=$(printf '%s\n' "$ext_out" | sed -n 's/^on //p')
+  EXT_FAILED=$(printf '%s\n' "$ext_out" | sed -n 's/^failed //p')
+  if printf '%s\n' "$ext_out" | grep -qx changed; then EXT_CHANGED=1; else rm -f "$STATE_DIR/extensions.new"; fi
+  case "$(printf '%s\n' "$ext_out" | sed -n 's/^tasks //p')" in
+    yes) HUB_TASKS=1 TASKS_OFF=0 ;;
+    no) HUB_TASKS=0 TASKS_OFF=1 ;;
+  esac
+}
+# apply_extensions: the choice becomes the Hub's; called when its database is there and it is about to start.
+apply_extensions() {
+  [ "$EXT_CHANGED" -eq 1 ] || return 0
+  (cd "$DIR" && "$BUN" run packages/cli/src/extension-setup.ts apply --data-dir "$HUB_DATA" --from "$STATE_DIR/extensions.new" --person "$NAME") </dev/null ||
+    die "could not save the chosen extensions in $HUB_DATA/extensions.json"
+  EXT_CHANGED=0
+}
+# keep_service_file: a copy of the service's file beside the state, before it is written again.
+keep_service_file() {
+  case "$MODE" in systemd) service_path="$UNIT_FILE" ;; launchd) service_path="$PLIST" ;; *) service_path="" ;; esac
+  if [ -n "$service_path" ] && [ -f "$service_path" ]; then
+    service_copy="$STATE_DIR/$(basename "$service_path").before-$(date +%Y%m%d-%H%M%S)"
+    cp "$service_path" "$service_copy" || die "could not keep a copy of $service_path in $service_copy"
+    note "The service as it was is kept in $service_copy"
+  fi
+}
+# change_extensions: the same question for a Hub that was here before, asked once it runs, so that it never stays
+# stopped while someone reads a menu; it is restarted only when the choice changed. A service changed by hand (an
+# --ext added to it, say) keeps its extensions: this installer does not rewrite it.
+change_extensions() {
+  if [ "$EXT_ASKED" -eq 1 ] || [ "$MODE" = other ]; then return 0; fi
+  # What the Hub runs with now, after this run's own start of it.
+  RUN_TASKS="$HUB_TASKS"
+  RUN_PUBLIC="$HUB_PUBLIC"
+  if [ "$EXTENSIONS_SET" -eq 0 ] && ! (need_manager && require_as_written "") >/dev/null 2>&1; then
+    ! have_tty || note "The Hub's service was changed after install, so its extensions stay as they are."
+    return 0
+  fi
+  choose_extensions
+  [ "$EXT_CHANGED" -eq 1 ] || return 0
+  say "Changing the Hub's extensions: restarting it"
+  need_manager
+  require_as_written "change how it starts by hand: $DOCS/docs/operations.md#start-the-hub"
+  RECONFIGURE=0
+  if [ "$RUN_TASKS" -ne "$HUB_TASKS" ]; then
+    RECONFIGURE=1
+    keep_service_file
+  fi
+  stop_existing
+  STOPPED_NOTE="The Hub is stopped. Run this installer again to start it."
+  apply_extensions
+  set -- serve --host 127.0.0.1 --port "$PORT" --humans "$HUB_HUMANS" --data-dir "$HUB_DATA" --existing-data
+  [ "$HUB_TASKS" -eq 0 ] || set -- "$@" --tasks
+  [ -z "$HUB_PUBLIC" ] || set -- "$@" --public-url "$HUB_PUBLIC"
+  start_hub "$@"
+  wait_for up 60 || die "the Hub did not answer on $TOOL_URL/api/health within a minute; see $(log_hint)"
+  verify_listener exact "$commit" "$@" ||
+    die "the Hub answering on 127.0.0.1:$PORT is not the one this run started ($verify_problem); check what runs there ($(log_hint)), then run this again."
+  STOPPED_NOTE=""
+  RUN_TASKS="$HUB_TASKS"
+  note "The Hub answers on $HUB_URL"
+}
+
 main() {
   NAME="${AGENT_HUB_NAME:-}"
   TOOLS="${AGENT_HUB_TOOLS:-}"
   LIVE="${AGENT_HUB_LIVE:-}"
+  TAILSCALE=""
+  ADMIN=""
+  ADMIN_FILE=""
   PUBLIC_URL=""
   PUBLIC_SET=0
+  EXTENSIONS=""
+  EXTENSIONS_SET=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --name) [ $# -ge 2 ] || die "--name needs a value"; NAME="$2"; shift 2 ;;
@@ -1228,13 +1743,42 @@ main() {
       --tools=*) TOOLS="${1#--tools=}"; shift ;;
       --live) [ $# -ge 2 ] || die "--live needs yes or no"; LIVE="$2"; shift 2 ;;
       --live=*) LIVE="${1#--live=}"; shift ;;
+      --tailscale) [ $# -ge 2 ] || die "--tailscale needs yes or no"; TAILSCALE="$2"; shift 2 ;;
+      --tailscale=*) TAILSCALE="${1#--tailscale=}"; shift ;;
+      --admin) [ $# -ge 2 ] || die "--admin needs a name"; ADMIN="$2"; shift 2 ;;
+      --admin=*) ADMIN="${1#--admin=}"; shift ;;
+      --admin-password-file) [ $# -ge 2 ] || die "--admin-password-file needs a file"; ADMIN_FILE="$2"; shift 2 ;;
+      --admin-password-file=*) ADMIN_FILE="${1#--admin-password-file=}"; shift ;;
       --public-url) [ $# -ge 2 ] || die "--public-url needs a value (\"\" removes it)"; PUBLIC_URL="$2"; PUBLIC_SET=1; shift 2 ;;
       --public-url=*) PUBLIC_URL="${1#--public-url=}"; PUBLIC_SET=1; shift ;;
+      --extensions) [ $# -ge 2 ] || die "--extensions needs a list or none"; EXTENSIONS="$2"; EXTENSIONS_SET=1; shift 2 ;;
+      --extensions=*) EXTENSIONS="${1#--extensions=}"; EXTENSIONS_SET=1; shift ;;
       -h | --help) usage; exit 0 ;;
       *) die "unknown option $1 (see --help)" ;;
     esac
   done
   case "$LIVE" in "" | yes | no) ;; *) die "--live: \"$LIVE\" is not yes or no. Nothing was changed." ;; esac
+  case "$TAILSCALE" in "" | yes | no) ;; *) die "--tailscale: \"$TAILSCALE\" is not yes or no. Nothing was changed." ;; esac
+  if [ -n "$ADMIN" ]; then
+    ADMIN=$(lower "$ADMIN")
+    [ -z "$NAME" ] || [ "$(lower "$NAME")" = "$ADMIN" ] || die "--admin $ADMIN and --name $NAME are two people; give one of them. Nothing was changed."
+    NAME="$ADMIN"
+    [ -n "$ADMIN_FILE" ] || have_tty || die "--admin needs --admin-password-file FILE without a terminal to type the password on. Nothing was changed."
+  fi
+  if [ -n "$ADMIN_FILE" ]; then
+    [ -n "$ADMIN" ] || die "--admin-password-file needs --admin NAME. Nothing was changed."
+    case "$ADMIN_FILE" in /*) ;; *) ADMIN_FILE="$(pwd)/$ADMIN_FILE" ;; esac
+    # Checked before the build, not only when the account is made (agent-hub admin create checks again).
+    [ -n "$(find "$ADMIN_FILE" -prune -type f -user "$(id -u)" -perm 600 2>/dev/null)" ] ||
+      die "--admin-password-file: $ADMIN_FILE is not a file of yours that only you can read (chmod 600). Nothing was changed."
+  fi
+  if [ "$EXTENSIONS_SET" -eq 1 ] && [ "$EXTENSIONS" != none ]; then
+    [ -n "$EXTENSIONS" ] || die "--extensions needs a list or none. Nothing was changed."
+    # The names; the addresses are read, and their servers checked, by packages/cli/src/extension-setup.ts.
+    for e in $(printf '%s' "$EXTENSIONS" | tr ',' ' '); do
+      case " $KNOWN_EXTENSIONS " in *" ${e%%=*} "*) ;; *) die "--extensions: unknown extension \"${e%%=*}\" (known: $(printf '%s' "$KNOWN_EXTENSIONS" | tr ' ' ','), or none). Nothing was changed." ;; esac
+    done
+  fi
   if [ "$PUBLIC_SET" -eq 1 ] && [ -n "$PUBLIC_URL" ]; then
     # https://HOST[:PORT] and at most one trailing slash: no path (the website adds /auth), credentials, query or
     # fragment; HOST a name or a [v6 address], PORT 1-65535.
@@ -1305,18 +1849,21 @@ main() {
       ;;
   esac
 
-  # 1. The name, checked against a Hub this installer set up before: nothing changes until it fits.
+  # 1. The name, checked against a Hub this installer set up before: nothing changes until it fits. For a new Hub at a
+  #    terminal it is asked later, as the administrator's username (admin_step).
   if [ -z "$NAME" ]; then
     have_tty || die "no name given and no terminal to ask on. Run it with your name: ... | sh -s -- --name NAME"
-    ask "Your name on the Hub (short and lowercase, e.g. maya): "
-    NAME="$answer"
+    if [ -f "$UNIT_FILE" ] || [ -f "$PLIST" ] || [ -f "$STATE_DIR/humans" ] || hub_answers; then
+      ask "Your name on the Hub (short and lowercase, e.g. maya): "
+      NAME="$answer"
+      [ -n "$NAME" ] || die "$(name_problem "")"
+    fi
   fi
-  NAME=$(printf '%s' "$NAME" | tr '[:upper:]' '[:lower:]')
-  case "$NAME" in
-    '' | all | [-_]* | *[-_] | *[!a-z0-9_-]*) die "\"$NAME\" cannot be a name on the Hub: use lowercase letters, digits, - and _ (e.g. maya)" ;;
-    system | resources | task | status) die "\"$NAME\" cannot be a name on the Hub: the Hub keeps it for itself. Choose another name. Nothing was changed." ;;
-  esac
-  [ "${#NAME}" -le 48 ] || die "the name is longer than 48 characters"
+  if [ -n "$NAME" ]; then
+    NAME=$(lower "$NAME")
+    problem=$(name_problem "$NAME")
+    [ -z "$problem" ] || die "$problem Nothing was changed."
+  fi
 
   # One run of this installer at a time for this user's installation (whatever its AGENT_HUB_DIR: the service, port
   # and state are shared), from here, before any of the service's or installer's state is read, to the end. The lock
@@ -1441,6 +1988,8 @@ main() {
     # one it cannot add (Codex #34288).
     BACK_NAME="$NAME"
     [ "$ADD_PERSON" -eq 0 ] || BACK_NAME="${hub_ids%%,*}"
+    [ -z "$ADMIN" ] || [ "$ADD_PERSON" -eq 0 ] ||
+      die "--admin makes the administrator of a new Hub, and this machine's Hub has people already. To add $NAME: run this again with --name $NAME instead; to make them an administrator then: agent-hub role $NAME --grant admin. Nothing was changed."
   else
     HUB_HUMANS="$NAME"
     HUB_DATA="$DATA_DIR"
@@ -1460,6 +2009,10 @@ main() {
   RUN_TASKS=0
   [ -z "$EXISTING" ] || [ "$(cat "$STATE_DIR/tasks" 2>/dev/null || true)" != yes ] || RUN_TASKS=1
   HUB_TASKS=1
+  # Turned off by the person (choose_extensions; "no" in the state folder): it stays off until they turn it on.
+  TASKS_OFF=0
+  [ -z "$EXISTING" ] || [ "$(cat "$STATE_DIR/tasks" 2>/dev/null || true)" != no ] || { TASKS_OFF=1; HUB_TASKS=0; }
+  rm -f "$STATE_DIR/extensions.new"
   reconfigure
 
   # git works in REPO_DIR: the checkout, or until a fresh clone is moved into place, that clone.
@@ -1542,6 +2095,9 @@ main() {
   if [ "$PUBLIC_SET" -eq 1 ] && hub_answers && [ "$(running_mode)" = other ]; then
     die "--public-url cannot be applied to the Hub answering on 127.0.0.1:$PORT: this installer did not start it, so it does not change how it runs. Give that Hub --public-url where it is started (docs/remote.md), or stop it and run this again. Nothing was changed."
   fi
+  if [ "$EXTENSIONS_SET" -eq 1 ] && hub_answers && [ "$(running_mode)" = other ]; then
+    die "--extensions cannot be applied to the Hub answering on 127.0.0.1:$PORT: this installer did not start it, so it does not change how it runs. Nothing was changed."
+  fi
 
   # The record of an upgrade that did not finish (written below): the version that ran before, the backup taken before
   # the first attempt, and the release last tried (older records lack it). Read before Bun or git do anything, so every
@@ -1622,6 +2178,11 @@ main() {
       need_manager
       require_as_written "upgrade by hand: $DOCS/docs/operations.md#upgrade"
     fi
+  fi
+  # --extensions may restart the Hub, with or without its Tasks service: only one as the installer set it up.
+  if [ -n "$EXISTING" ] && [ "$EXTENSIONS_SET" -eq 1 ]; then
+    need_manager
+    require_as_written "change its extensions by hand: $DOCS/docs/operations.md#start-the-hub"
   fi
   # A stopped Hub (nothing on its port) is started from its service at the end: that service must be startable here
   # and exactly as written and saved, checked now rather than after Bun, the fetch and the build.
@@ -1803,6 +2364,10 @@ main() {
   if [ "$ADD_PERSON" -eq 1 ] && [ "$HUB_TASKS" -eq 0 ]; then
     die "this machine's Hub signs in only $HUB_HUMANS, and $REF cannot add $NAME to it as it runs (agent-hub add-person came later). Run the installer of a newer release with --name $NAME. Nothing was changed."
   fi
+  [ "$TASKS_OFF" -eq 0 ] || HUB_TASKS=0
+  if git -C "$REPO_DIR" cat-file -e "$commit:packages/cli/src/extension-setup.ts" 2>/dev/null; then HUB_EXTENSIONS=1; else HUB_EXTENSIONS=0; fi
+  [ "$EXTENSIONS_SET" -eq 0 ] || [ "$HUB_EXTENSIONS" -eq 1 ] ||
+    die "--extensions: $REF has no choice of extensions; it came in a later release. Nothing was changed."
   reconfigure
 
   head=""
@@ -1961,6 +2526,18 @@ Its data from before the upgrade is in $first_backup/hub.tar."
     printf '%s\n' "$commit" >"$built"
   fi
 
+  # 4b. What a new Hub is asked for before it starts: the tools, the extensions, Tailscale, the administrator. (A Hub that
+  #     ran before is asked for the tools and the extensions once it answers again: an upgrade does not keep it stopped
+  #     while someone reads a menu.)
+  # shellcheck disable=SC2088 # printed for a person to type: the shell expands ~ there
+  AB="~/.local/bin/$CMD_NAME"
+  if first_install; then
+    need_port
+    choose_tools
+    choose_extensions
+  fi
+  before_start_steps
+
   # 5. The Hub, with its Tasks service.
   set -- serve --host 127.0.0.1 --port "$PORT" --humans "$HUB_HUMANS" --data-dir "$HUB_DATA" --existing-data
   [ "$HUB_TASKS" -eq 0 ] || set -- "$@" --tasks
@@ -1992,7 +2569,7 @@ Its data from before the upgrade is in $first_backup/hub.tar."
     if [ -z "$EXISTING" ] && [ -f "$HUB_DATA/message-bus.sqlite" ] && [ -z "$RESUME_DB" ]; then
       die "$HUB_DATA/message-bus.sqlite appeared while this run was installing (a Hub started by hand?). Not starting a release on a database whose release is not known; see $DOCS/docs/operations.md#upgrade."
     fi
-    port_free || die "something that is not an Agent Hub is using port $PORT on this machine. Stop it, then run this again."
+    need_port
     case "$EXISTING" in
       systemd)
         systemd_ok || die "$UNIT_FILE is this machine's Hub, but there is no systemd user session here. Start it from one (systemctl --user start $UNIT_NAME), then run this again."
@@ -2018,10 +2595,7 @@ Its data from before the upgrade is in $first_backup/hub.tar."
       if [ -n "$EXISTING" ] || [ -s "$STATE_DIR/hub-commit" ] || [ -e "$STATE_DIR/data-dir" ]; then
         die "the Hub's database $HUB_DATA/message-bus.sqlite is missing (its data directory moved, or a disk not mounted?). Not starting the Hub on a new, empty database. Put the data back, or restore a backup ($DOCS/docs/operations.md#restore), then run this again."
       fi
-      # Recorded first, written whole: a run interrupted from here on resumes this database with the same release.
-      if ! { printf '%s\n%s\n' "$HUB_DATA" "$commit" >"$new_db_record.tmp" && mv "$new_db_record.tmp" "$new_db_record"; }; then
-        die "could not record the new database in $new_db_record"
-      fi
+      record_new_db
       say "Creating the Hub's database in $HUB_DATA"
       mkdir -p "$HUB_DATA" || die "could not create $HUB_DATA"
       (cd "$DIR" && exec "$BUN" run packages/cli/src/bin.ts serve --host 127.0.0.1 --port "$PORT" --humans "$HUB_HUMANS" \
@@ -2037,13 +2611,9 @@ Its data from before the upgrade is in $first_backup/hub.tar."
     if [ "$RECONFIGURE" -eq 1 ]; then
       # The service is written again with the new address (start_hub: the unit replaced in one rename); the one it
       # replaces is kept beside the state.
-      case "$MODE" in systemd) service_path="$UNIT_FILE" ;; launchd) service_path="$PLIST" ;; *) service_path="" ;; esac
-      if [ -n "$service_path" ] && [ -f "$service_path" ]; then
-        kept="$STATE_DIR/$(basename "$service_path").before-$(date +%Y%m%d-%H%M%S)"
-        cp "$service_path" "$kept" || die "could not keep a copy of $service_path in $kept"
-        note "The service as it was is kept in $kept"
-      fi
+      keep_service_file
     fi
+    apply_extensions
     start_hub "$@"
     if ! wait_for up 60; then
       if [ "$UPGRADE" -eq 1 ]; then
@@ -2072,6 +2642,8 @@ $STOPPED_NOTE"
     rm -f "$STATE_DIR/upgrade-recovery" "$new_db_record"
     if [ "$UPGRADE" -eq 1 ]; then note "The Hub answers on $HUB_URL, now on $REF"; else note "The Hub answers on $HUB_URL"; fi
   fi
+
+  after_start_steps
 
   # 6. The command, once the Hub of this release runs (a failed start leaves the commands as they were): agent-hub, and
   # agent-bus, its name before 1.0.1, which the CLI writes too. A release before 1.0.1 (its cli harness does not know
@@ -2122,145 +2694,9 @@ $STOPPED_NOTE"
     hub_cli add-person "$NAME" --data-dir "$HUB_DATA" || die "$CMD_NAME add-person $NAME failed (see above)"
   fi
 
-  # 7. Coding tools.
-  found=""
-  for t in $KNOWN_TOOLS; do
-    if tool_found "$t"; then found="$found $t"; fi
-  done
-  found="${found# }"
-  say "Coding tools on this machine"
-  if [ -z "$found" ]; then
-    note "None of: $(printf '%s' "$KNOWN_TOOLS" | tr ' ' ',')."
-  else
-    note "Found: $(printf '%s' "$found" | tr ' ' ',')."
-  fi
-  # The tools this installer connected before (saved in $STATE_DIR/tools), known names only: without --tools, a run
-  # updates the adapters of those still connected (at a terminal, unless the person unchecks them in the menu) and
-  # connects no other tool unless the person checks it. A saved tool no longer on this machine, or whose adapter was
-  # taken off (agent-hub uninstall TOOL), is left off, and off the list: an update never connects a tool again.
-  saved_tools=""
-  for t in $(cat "$STATE_DIR/tools" 2>/dev/null || true); do
-    case " $KNOWN_TOOLS " in *" $t "*) case " $saved_tools " in *" $t "*) ;; *) saved_tools="$saved_tools $t" ;; esac ;; esac
-  done
-  saved_tools="${saved_tools# }"
-  # 1 when the person picked the tools at the menu or prompt: the grok install may then ask them about leader mode too.
-  picked=0
-  updating=""
-  kept=""
-  # Read whatever --tools says: a saved adapter left out of this run's tools is still offered as an update, with its URL.
-  if [ -n "$saved_tools" ]; then
-    for t in $saved_tools; do
-      # Whether its adapter is still installed, and the Hub URL it joins, as this release's CLI says (its harness
-      # status): the adapter decides, not whether the tool is on this run's PATH. A release whose CLI cannot say is
-      # taken to have it, at this Hub.
-      t_status=$(cd "$DIR" && HARNESSES_TS="$DIR/packages/cli/src/harnesses.ts" HARNESS="$t" "$BUN" -e '
-        const { harness } = await import(require("url").pathToFileURL(process.env.HARNESSES_TS).href);
-        const s = harness(process.env.HARNESS).status({});
-        const url = typeof s.busUrl === "string" && /^\S+$/.test(s.busUrl) ? s.busUrl : "";
-        console.log((s.installed ? "yes" : "no") + " " + url);' 2>/dev/null </dev/null | tail -n 1) || t_status=""
-      t_state="${t_status%% *}"
-      t_url="${t_status#* }"
-      case "$t_state" in
-        yes | no) ;;
-        *)
-          note "$t: this release's $CMD_NAME cannot say whether it is still connected; taken as connected"
-          t_state=yes t_url=""
-          ;;
-      esac
-      if [ "$t_state" = no ]; then
-        note "$t: not connected any more, left off"
-        continue
-      fi
-      kept="$kept $t"
-      tool_url "$t" "$t_url"
-      if [ -z "$TOOLS" ] && tool_found "$t"; then
-        updating="$updating $t"
-      elif ! tool_found "$t"; then
-        case ",$TOOLS," in
-          *",$t,"*) ;;
-          *) note "$t: its adapter is still installed, but $t is not on this run's PATH, so it is not updated now. Update it later: $(update_cmd "$t")" ;;
-        esac
-      fi
-    done
-    updating="${updating# }"
-    kept="${kept# }"
-    # The list as it now is: the tools taken off are no longer this installer's to update or to name for uninstall.
-    if [ "$kept" != "$saved_tools" ]; then
-      if [ -n "$kept" ]; then
-        # shellcheck disable=SC2086 # one tool name per line
-        { printf '%s\n' $kept >"$STATE_DIR/tools.tmp" && mv "$STATE_DIR/tools.tmp" "$STATE_DIR/tools"; } ||
-          die "could not write $STATE_DIR/tools"
-      else
-        rm -f "$STATE_DIR/tools"
-      fi
-    fi
-  fi
-  # At a terminal without --tools, a menu (Can #35625; packages/cli/src/tool-menu.ts): every tool this installer can
-  # connect, the ones found and the ones connected before checked (shown also when none is found), the focused one
-  # described under the list; Enter connects or updates the checked ones. A tool connected before is whatever $kept
-  # says, its adapter still installed: one not on this run's PATH stays as it is when checked (its note above says how
-  # to update it), so its own Hub URL is never replaced (Codex #35719); one unchecked is disconnected only if the
-  # person says so (#35669). The end of input on the terminal updates the ones connected before and connects nothing
-  # new, as the questions below did; Ctrl-C stops the install, as at any question. A release without the menu, or a
-  # menu that fails or is killed, asks those questions instead.
-  menu=0
-  disconnect=""
-  if [ -z "$TOOLS" ] && [ -f "$DIR/packages/cli/src/tool-menu.ts" ] && have_tty; then
-    tty_mode=$(stty -g </dev/tty 2>/dev/null) || tty_mode=""
-    menu_rc=0
-    menu_out=$(cd "$DIR" && "$BUN" run packages/cli/src/tool-menu.ts --tools "$(printf '%s' "$KNOWN_TOOLS" | tr ' ' ',')" \
-      --found "$(printf '%s' "$found" | tr ' ' ',')" --connected "$(printf '%s' "$kept" | tr ' ' ',')" </dev/null) ||
-      menu_rc=$?
-    case "$menu_rc" in
-      0)
-        picked=1 menu=1
-        ticked=" $(printf '%s' "$menu_out" | tr '\n' ' ') "
-        chosen=""
-        for t in $ticked; do
-          case " $kept " in *" $t "*) case " $updating " in *" $t "*) ;; *) continue ;; esac ;; esac
-          chosen="$chosen $t"
-        done
-        for t in $kept; do
-          case "$ticked" in *" $t "*) continue ;; esac
-          ask "Disconnect $t from the Hub (removes its adapter: $AB uninstall $t)? [y/N] "
-          case "$answer" in [yY] | [yY][eE][sS]) disconnect="$disconnect $t" ;; esac
-        done
-        ;;
-      129 | 130 | 143) exit "$menu_rc" ;;
-      *)
-        # Killed or crashed, it may have left the terminal unechoed and the cursor hidden.
-        [ -z "$tty_mode" ] || stty "$tty_mode" </dev/tty 2>/dev/null || true
-        printf '\033[?25h' >/dev/tty
-        warn "The tools menu did not finish (see above); asking instead."
-        ;;
-    esac
-  fi
-  if [ "$menu" -eq 1 ]; then
-    :
-  elif [ -n "$updating" ]; then
-    others=""
-    for t in $found; do case " $updating " in *" $t "*) ;; *) others="$others $t" ;; esac; done
-    others="${others# }"
-    chosen="$updating"
-    if have_tty; then
-      ask "Update the adapters of $(printf '%s' "$updating" | tr ' ' ','), connected before? [Y/n] "
-      case "$answer" in [nN]*) chosen="" ;; *) picked=1 ;; esac
-      if [ -n "$others" ]; then
-        ask "Also connect $(printf '%s' "$others" | tr ' ' ',') to the Hub now? [y/N] "
-        case "$answer" in [yY]*) chosen="${chosen:+$chosen }$others" picked=1 ;; esac
-      fi
-    fi
-  else
-    if [ -z "$TOOLS" ] && [ -n "$found" ] && have_tty; then
-      ask "Connect $(printf '%s' "$found" | tr ' ' ',') to the Hub now? [y/N] "
-      case "$answer" in [yY]*) TOOLS=auto picked=1 ;; *) TOOLS=none ;; esac
-    fi
-    case "$TOOLS" in
-      auto) chosen="$found" ;;
-      '' | none) chosen="" ;;
-      *) chosen=$(printf '%s' "$TOOLS" | tr ',' ' ') ;;
-    esac
-  fi
+  # 7. Coding tools; a Hub that was here before is asked for them, and for its extensions, now that it answers.
+  [ "$FIRST_INSTALL" -eq 1 ] || choose_tools
+  change_extensions
   done_tools=""
   failed_tools=""
   for t in $chosen; do
@@ -2359,7 +2795,13 @@ $STOPPED_NOTE"
   # 8. The sign-in link, minted last so the ten minutes start now, for the address the Hub accepts passkeys from, and
   #    checked against the running Hub. None with AGENT_HUB_NO_SIGNIN_LINK=1 (agent-hub phone, which prints the
   #    phone's own link on its address, Codex #34654); the Hub's addresses are still checked.
-  [ "${AGENT_HUB_NO_SIGNIN_LINK:-}" = 1 ] || say "Making a one-time sign-in link for $NAME"
+  #    None either for someone with a password: that is how they sign in (Can #35625).
+  PASSWORD=0
+  want_link=0
+  if [ "${AGENT_HUB_NO_SIGNIN_LINK:-}" != 1 ]; then
+    case "$(hub_cli admin status "$NAME" --data-dir "$HUB_DATA" 2>/dev/null || true)" in *" password=yes") PASSWORD=1 ;; *) want_link=1 ;; esac
+  fi
+  [ "$want_link" -eq 0 ] || say "Making a one-time sign-in link for $NAME"
   auth_state=$(curl -fsS --max-time 5 "$TOOL_URL/api/auth/state" 2>/dev/null) || die "the Hub on 127.0.0.1:$PORT did not answer /api/auth/state"
   # rpId and the website origins the Hub accepts passkeys from, read as JSON, and the link's base picked there with
   # URL (an origin such as https://[2001:db8::1]:7843 holds what a shell pattern would cut at): the first origin whose
@@ -2392,7 +2834,7 @@ $STOPPED_NOTE"
   origins=$(printf '%s\n' "$auth_fields" | sed -n '3,$p')
   [ -n "$base" ] || die "NO SIGN-IN ADDRESS: this Hub's passkeys are for $rp, but none of the addresses it accepts them from is on $rp over https (or localhost) ($(printf '%s' "$origins" | tr '\n' ' ')). Give the Hub the address people open it at (--origin https://$rp, or --https-port), restart it, then run this again; or make the link yourself: $AB invite $NAME --url https://$rp. No link printed."
   link=""
-  if [ "${AGENT_HUB_NO_SIGNIN_LINK:-}" != 1 ]; then
+  if [ "$want_link" -eq 1 ]; then
     invite=$(hub_cli invite "$NAME" --data-dir "$HUB_DATA" --url "$base") || die "$CMD_NAME invite $NAME failed (see above)"
     link=$(printf '%s\n' "$invite" | grep -E '^https?://' | head -n 1)
     [ -n "$link" ] || die "$CMD_NAME invite printed no link: $invite"
@@ -2411,7 +2853,9 @@ $STOPPED_NOTE"
   fi
 
   # 9. Summary.
-  if [ "$base" = "http://localhost:$PORT" ]; then
+  if [ "$base" = "http://localhost:$PORT" ] && [ -n "$HTTPS_URL" ]; then
+    say "Agent Hub is running"
+  elif [ "$base" = "http://localhost:$PORT" ]; then
     say "Agent Hub is running at $HUB_URL (only on this machine)"
   else
     say "Agent Hub is running on 127.0.0.1:$PORT; people sign in at $base"
@@ -2433,7 +2877,9 @@ $STOPPED_NOTE"
     other) note "It was started outside this installer: stop and start it the way it was started." ;;
   esac
   note "Upgrade: run the installer of a newer release; it backs up the data and restarts the Hub, as long as its service is unchanged since install (add --public-url with this installer, not by editing the service; after other edits upgrade by hand: $DOCS/docs/operations.md#upgrade)."
-  [ -z "$HUB_PUBLIC" ] || [ "$MODE" = other ] || note "Public address (for linking phones and other computers): $HUB_PUBLIC"
+  [ -z "$EXT_ON" ] || note "Extensions: $EXT_ON (run this installer again to change them)"
+  [ -z "$HUB_PUBLIC" ] || [ "$MODE" = other ] ||
+    note "Public address (for linking phones and other computers): $HUB_PUBLIC"
   path_marked=$(path_marked_files)
   if [ -n "$cmd_shadow" ]; then
     note "Another $CMD_NAME comes first on your PATH ($cmd_shadow): run this one as $AB."
@@ -2460,6 +2906,14 @@ $STOPPED_NOTE"
   note "  encrypted storage and encrypted backups if the Hub holds private conversations. Details: $DOCS/INSTALL.md#security"
   note "More (other machines, phones over HTTPS, the manual steps): $DOCS/INSTALL.md"
   printf '\n'
+  if [ "${AGENT_HUB_NO_SIGNIN_LINK:-}" != 1 ]; then
+    printf 'On this computer: %s\n' "$base"
+    if [ -n "$HTTPS_URL" ]; then
+      printf 'From your devices: %s\n' "$HTTPS_URL"
+      case "$HTTPS_URL" in *.ts.net) printf '    Each device needs Tailscale, signed in to the same account (https://tailscale.com/download).\n' ;; esac
+    fi
+    [ "$PASSWORD" -eq 0 ] || printf 'Sign in as %s with your password.\n' "$NAME"
+  fi
   if [ -n "$link" ]; then
     printf 'SIGN-IN LINK: %s\n' "$link"
     if [ "$base" = "http://localhost:$PORT" ]; then
@@ -2468,7 +2922,7 @@ $STOPPED_NOTE"
       printf '    Open it within 10 minutes, once, at the address it names: it makes your passkey (a fingerprint or face check).\n'
     fi
   fi
-  if [ -n "$link" ] && [ -n "${SSH_CONNECTION:-}" ] && [ "$base" = "http://localhost:$PORT" ]; then
+  if { [ -n "$link" ] || { [ "$PASSWORD" -eq 1 ] && [ -z "$HTTPS_URL" ]; }; } && [ -n "${SSH_CONNECTION:-}" ] && [ "$base" = "http://localhost:$PORT" ]; then
     # The website accepts passkeys only from http://localhost:7800 exactly, so the forward must use local port 7800.
     here=$(printf '%s\n' "$SSH_CONNECTION" | cut -d' ' -f3)
     ssh_port=$(printf '%s\n' "$SSH_CONNECTION" | cut -d' ' -f4)
@@ -2479,8 +2933,9 @@ $STOPPED_NOTE"
       here="<the address you ssh to>"
       extra=""
     fi
-    printf 'OVER SSH: open the link on the computer in front of you, through a tunnel: there, run  ssh %s-L %s:127.0.0.1:%s %s@%s%s. Port %s must be free on that computer: the website accepts passkeys only from localhost:%s.\n' \
-      "$ssh_port" "$PORT" "$PORT" "$(id -un)" "$here" "$extra" "$PORT" "$PORT"
+    if [ -n "$link" ]; then opens="the link"; else opens="$base"; fi
+    printf 'OVER SSH: open %s on the computer in front of you, through a tunnel: there, run  ssh %s-L %s:127.0.0.1:%s %s@%s%s. Port %s must be free on that computer: the website accepts passkeys only from localhost:%s.\n' \
+      "$opens" "$ssh_port" "$PORT" "$PORT" "$(id -un)" "$here" "$extra" "$PORT" "$PORT"
   fi
   if [ -n "${SSH_CONNECTION:-}" ]; then
     if [ "$MODE" = systemd ] && [ "$(loginctl show-user "$(id -un)" -p Linger 2>/dev/null || true)" = "Linger=no" ]; then
@@ -2502,8 +2957,12 @@ $STOPPED_NOTE"
   for t in $failed_off; do
     printf 'TOOL FAILED: %s did not disconnect (its error is above). Retry: %s uninstall %s\n' "$t" "$AB" "$t"
   done
-  if [ -n "$link" ]; then offer_phone; fi
-  [ -z "$failed_tools$failed_off" ] || exit 1
+  printf '%s\n' "$EXT_FAILED" | while read -r e reason; do
+    [ -z "$e" ] || printf 'EXTENSION OFF: %s was not turned on: %s. To try again, run this installer with: --extensions %s%s=http://HOST:PORT\n' \
+      "$e" "$reason" "$(printf '%s,' "$EXT_ON" | sed 's/^none,//')" "$e"
+  done
+  phone_step
+  [ -z "$failed_tools$failed_off$EXT_FAILED" ] || exit 1
 }
 
 # Everything runs from main, so `curl | sh` has read the whole script before any command can read stdin.

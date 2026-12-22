@@ -35,7 +35,8 @@ export interface ViewerPosts {
 
 /**
  * `/ext/<name>/<key>/<path>` → the page's answer, or undefined when the path is not one of these. `admins`: the pages
- * of the Hub's admins alone (`--ext …,admin`; Can #37896).
+ * of the Hub's admins alone (`--ext …,admin`; Can #37896). `ready`: whether a page's service the Hub's command started
+ * listens now; while it does not, nothing is sent to its address (fetchBox in boxes.ts).
  */
 export async function forwardExtension(
   req: Request,
@@ -43,7 +44,8 @@ export async function forwardExtension(
   extensions: Record<string, string>,
   auth: HumanAuth,
   posts?: ViewerPosts,
-  admins: readonly string[] = []
+  admins: readonly string[] = [],
+  ready: (name: string) => boolean = () => true
 ): Promise<Response | undefined> {
   const match = /^\/ext\/([a-z0-9][a-z0-9_-]*)\/([^/]+)(\/.*)?$/.exec(url.pathname);
   if (!match?.[1] || !match[2]) return undefined;
@@ -83,6 +85,7 @@ export async function forwardExtension(
     const value = req.headers.get(header);
     if (value) headers.set(header, value);
   }
+  if (!ready(name)) return new Response(`${name} is being started; try again in a moment`, { status: 502 });
   let res: Response;
   try {
     res = await fetch(`${target.replace(/\/+$/, "")}${match[3]}${url.search}`, {

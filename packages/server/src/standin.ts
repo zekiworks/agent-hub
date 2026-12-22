@@ -5,7 +5,7 @@
 // the person's message (and this reply) when it is back. A small model has no tools, so the extension is asked to answer
 // only from the conversation and never to claim work was done.
 import { SYSTEM_AGENT_ID, type BoxStandinBody, type Conversation, type Message } from "@agent-bus/protocol";
-import { conversationPart, latestMessages, type BoxExtension } from "./boxes";
+import { conversationPart, fetchBox, latestMessages, type BoxExtension } from "./boxes";
 import type { BusContext } from "./context";
 import { recipientsFor } from "./messages";
 
@@ -61,7 +61,7 @@ export class StandIn {
       message: { seq: message.seq, text: message.text },
       offline,
     };
-    const res = await fetch(`${this.box.url.replace(/\/+$/, "")}/standin`, {
+    const res = await fetchBox(this.box, "/standin", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),

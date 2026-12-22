@@ -19,7 +19,10 @@
 # Also: a manual rollback (docs/operations.md) and re-upgrade, the unit between automatic restarts (systemd), a unit
 # edited after install, a drop-in and a pending daemon-reload (refused, nothing changed), a damaged recovery backup
 # (refused), decoy processes and a stale hub.pid that must survive, and a proxied Hub accepting passkeys only from
-# https://localhost.
+# https://localhost. And the extensions: asked at a terminal before a new Hub starts, taken from --extensions, checked against
+# fake model servers, kept by another run and by an upgrade (from the released 1.2.3 too), and turned off again. Near the
+# end: a new Hub installed at a terminal, with an administrator who signs in with the password, and the released 1.2.3
+# upgraded at a terminal, where nobody becomes administrator.
 # Removes its image, container and temp folder afterwards (KEEP=1 keeps them).
 set -eu
 
@@ -61,8 +64,11 @@ snapshot=$(git -C "$REPO" -c user.name=smoke -c user.email=smoke@localhost commi
   "$(GIT_INDEX_FILE="$TMP/snapshot-index" git -C "$REPO" write-tree)" -p HEAD -m "smoke: the working tree")
 released=$(git -C "$REPO" rev-parse "v1.0.0^{commit}")
 git -C "$REPO" show "$released:install.sh" >"$TMP/install-1.0.0.sh"
+# And the released 1.2.3, the last one before the extensions question, as release-1.2.3, with its installer.
+before=$(git -C "$REPO" rev-parse "v1.2.3^{commit}")
+git -C "$REPO" show "$before:install.sh" >"$TMP/install-1.2.3.sh"
 git init -q --bare "$TMP/agent-hub.git"
-git -C "$REPO" push -q "$TMP/agent-hub.git" "$snapshot:refs/tags/v1.0.0" "$snapshot:refs/heads/main" "$released:refs/tags/release-1.0.0"
+git -C "$REPO" push -q "$TMP/agent-hub.git" "$snapshot:refs/tags/v1.0.0" "$snapshot:refs/heads/main" "$released:refs/tags/release-1.0.0" "$before:refs/tags/release-1.2.3"
 git -C "$TMP/agent-hub.git" symbolic-ref HEAD refs/heads/main
 git -C "$TMP/agent-hub.git" config uploadpack.allowFilter true
 # make_tag TAG VERSION TABLE: the previous tag with PROTOCOL_VERSION (which /api/health reports) set to VERSION, a
@@ -136,6 +142,12 @@ git -C "$TMP/work" -c user.name=smoke -c user.email=smoke@localhost commit -q -a
 git -C "$TMP/work" push -q origin "HEAD:refs/tags/v1.0.1-side"
 rm -rf "$TMP/work"
 cp "$REPO/install.sh" "$TMP/install.sh"
+# The fake model servers of the tests: a chat-only one on 9971, a llama.cpp /completion one on 9972 (127.0.0.1).
+sed -e 's/^    port: 0,/    port: Number(process.env.MODEL_PORT ?? 0),/' "$REPO/tests/support/model-servers.ts" >"$TMP/smoke-models.ts"
+cat >>"$TMP/smoke-models.ts" <<'EOF'
+if (process.argv[2] === "chat") console.log(chatServer().url);
+if (process.argv[2] === "completion") console.log(completionServer().url);
+EOF
 # The nohup stop and start commands of docs/operations.md, as written there: the test stops and starts the Hub with them.
 doc_block() { # doc_block MARKER: the first ```sh block after the line containing MARKER
   awk -v m="$1" 'index($0, m) { f = 1 } f && /^[[:space:]]*```sh/ { b = 1; next } b && /^[[:space:]]*```/ { exit } b { sub(/^  /, ""); print }' \
@@ -229,7 +241,7 @@ if [ "$MODE" = systemd ]; then
 else
   docker run -d --init --name "$NAME" -v "$TMP:/src:ro" "$IMAGE" sleep infinity >/dev/null
 fi
-docker exec "$NAME" sh -c 'cp -r /src/agent-hub.git /src/install.sh /src/install-1.0.0.sh /src/smoke-db.ts /src/doc-*.sh /srv/ && chown -R maya /srv/agent-hub.git /srv/install.sh /srv/install-1.0.0.sh /srv/smoke-db.ts /srv/doc-*.sh'
+docker exec "$NAME" sh -c 'cp -r /src/agent-hub.git /src/install.sh /src/install-1.0.0.sh /src/install-1.2.3.sh /src/smoke-db.ts /src/smoke-models.ts /src/doc-*.sh /srv/ && chown -R maya /srv/agent-hub.git /srv/install.sh /srv/install-1.0.0.sh /srv/install-1.2.3.sh /srv/smoke-db.ts /srv/smoke-models.ts /srv/doc-*.sh'
 # Someone who used Agent Hub before 1.0.1 has ~/.agent-bus: a new install there keeps that folder (the main flow below
 # runs on it); a machine without it gets ~/.agent-hub (checked at the end).
 docker exec -u maya "$NAME" mkdir /home/maya/.agent-bus
@@ -263,11 +275,14 @@ install_run() { run_log "$1" "sh -s -- $2 </srv/install.sh"; } # install.sh pipe
 healthy() { as_maya 'curl -fsS http://127.0.0.1:7800/api/health' | grep -q '"ok":true'; }
 # The Hub runs its Tasks service (serve --tasks): a task-ext process whose parent is a Hub process.
 tasks_run() { as_maya 'for p in $(pgrep -f "[b]in.ts serve"); do pgrep -P "$p" -f "task-ext/src/server.ts" >/dev/null && exit 0; done; exit 1'; }
+# The Hub runs the service packages/NAME-ext (NAME: complete, ask, …) as a child of its own.
+ext_run() { as_maya "for p in \$(pgrep -f '[b]in.ts serve'); do pgrep -P \"\$p\" -f '$1-ext/src/server.ts' >/dev/null && exit 0; done; exit 1"; }
 hub_pids() { as_maya 'pgrep -f "[b]in.ts serve" | sort | tr "\n" " "'; }
 version_is() { docker exec "$NAME" curl -fsS http://127.0.0.1:7800/api/health | grep -q "\"version\":\"$1\""; }
 # The sign-in link in LOG is one the running Hub accepts for PERSON (register/options checks it without using it).
 link_works() {
-  token=$(sed -n 's/^SIGN-IN LINK: .*#invite=//p' "$TMP/$1.log")
+  # (A run at a terminal ends its lines in CR LF.)
+  token=$(sed -n 's/^SIGN-IN LINK: .*#invite=//p' "$TMP/$1.log" | tr -d '\r')
   [ -n "$token" ] && as_maya "curl -fsS -X POST -H 'Content-Type: application/json' --data '{\"invite\":\"$token\"}' http://127.0.0.1:7800/api/auth/register/options" | grep -q "\"name\":\"$2\""
 }
 db_show() { as_maya "\"\$HOME/.bun/bin/bun\" /srv/smoke-db.ts show $1"; }
@@ -310,6 +325,9 @@ start_hub() {
   fi
   as_maya 'i=0; until curl -fsS http://127.0.0.1:7800/api/health >/dev/null 2>&1; do i=$((i+1)); [ $i -le 30 ] || exit 1; sleep 1; done'
 }
+
+# The Hub's accounts, counted: "people=N admins=N passwords=N".
+admins_are() { [ "$(as_maya '"$HOME/.local/bin/agent-hub" admin status --data-dir "$(cat ~/.local/state/agent-hub/data-dir)"')" = "$1" ]; }
 
 echo "== the names the Hub keeps for itself: system, resources, task, status"
 for n in system resources task status; do
@@ -461,12 +479,14 @@ check "it tried, as asked" has notfound "codex was not found on this machine; in
 check "and said why it could not" has notfound "Could not run codex"
 check "with a retry line" grep -q '^TOOL FAILED: codex did not connect (its error is above). Retry: .*install codex --url http://127.0.0.1:7800' "$TMP/notfound.log"
 
-echo "== with a terminal, as curl | sh in a terminal: asks the name, shows the tools menu with qwen checked, asks whether to watch Live (answers: Maya; Space unchecks qwen, Enter; y)"
+echo "== with a terminal, as curl | sh in a terminal: asks the name, shows the tools menu with qwen checked, asks whether to watch Live (answers: Maya; Space unchecks qwen, Enter; Enter to the extensions as they are; y)"
 as_maya 'mkdir -p ~/bin && printf "#!/bin/sh\necho qwen 0.28.0\n" > ~/bin/qwen && chmod +x ~/bin/qwen'
 # script(1) gives the run a terminal; stdin is still the script itself, so the answers come through /dev/tty.
 # The menu (Can #35625) reads the keys typed ahead one at a time, so the Live answer after them is left for its question.
-check "terminal run exits 0" run_log tty 'printf "Maya\n \ny\n" | PATH=$HOME/bin:$PATH script -qec "sh </srv/install.sh" /dev/null'
+check "terminal run exits 0" run_log tty 'printf "Maya\n \n\ny\n" | PATH=$HOME/bin:$PATH script -qec "sh </srv/install.sh" /dev/null'
 check "asked the name" has tty "Your name on the Hub"
+check "showed the extensions, with only Tasks checked" sh -c "grep -q 'Select Agent Hub extensions you want to include in your installation:' '$TMP/tty.log' && grep -qE '\[x\] Tasks and bugs' '$TMP/tty.log' && ! grep -qE '\[x\] (Typing|Generated|Stand-in|Waiting|Reviews|Email)' '$TMP/tty.log'"
+check "Enter kept them: the Hub was not restarted for them" lacks tty "Changing the Hub's extensions"
 check "showed the tools menu" has tty "Select the coding tool integrations you want to use:"
 check "with qwen, found, checked" grep -qE '\[x\] Qwen Code +found' "$TMP/tty.log"
 check "and a tool not found listed unchecked" grep -qE '\[ \] Codex +not found on this machine' "$TMP/tty.log"
@@ -499,24 +519,84 @@ run_log doctor-old '"$HOME/.local/bin/agent-bus" doctor' || true
 check "agent-bus doctor (the earlier name) too" grep -Eiq '(bus|hub) http://127\.0\.0\.1:7800: (reachable|this machine is not allowed)' "$TMP/doctor-old.log"
 
 echo "== with a terminal, Enter in the tools menu updating the tools connected before, and y to Grok's leader-mode question"
-check "terminal run exits 0" run_log ttyleader 'printf "\ny\n" | PATH=$HOME/bin:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
+check "terminal run exits 0" run_log ttyleader 'printf "\n\ny\n" | PATH=$HOME/bin:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
 check "the menu showed the adapters connected before, checked" sh -c "grep -qE '\[x\] Qwen Code +connected before' '$TMP/ttyleader.log' && grep -qE '\[x\] Grok Build +connected before' '$TMP/ttyleader.log'"
 check "updated grok asking the person (no --no-leader), keeping its Hub URL" grep -qE "^==> Updating grok's adapter \(connected before; it keeps its Hub URL\): agent-hub install grok.?\$" "$TMP/ttyleader.log"
 check "turned on Grok's leader mode as answered" as_maya 'grep -q "use_leader = true" ~/.grok/config.toml'
 
 echo "== with a terminal, unchecking qwen and grok, connected before (#35669): asked whether to disconnect each; n keeps both"
-check "terminal run exits 0" run_log keepconn 'printf " j \nn\nn\n" | PATH=$HOME/bin:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
+check "terminal run exits 0" run_log keepconn 'printf " j \nn\nn\n\n" | PATH=$HOME/bin:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
 check "asked whether to disconnect qwen" has keepconn "Disconnect qwen from the Hub (removes its adapter: ~/.local/bin/agent-hub uninstall qwen)? [y/N]"
 check "and grok" has keepconn "Disconnect grok from the Hub (removes its adapter: ~/.local/bin/agent-hub uninstall grok)? [y/N]"
 check "after n, disconnected and updated neither" sh -c "! grep -qE 'Disconnecting |Updating qwen|Updating grok' '$TMP/keepconn.log'"
 check "both still on its list, qwen still naming the Hub" as_maya '[ "$(cat ~/.local/state/agent-hub/tools)" = "$(printf "qwen\ngrok")" ] && grep -q "http://127.0.0.1:7800" ~/.qwen/settings.json'
 check "and it said how to update them later" has keepconn "To update qwen later: ~/.local/bin/agent-hub install qwen"
 echo "== the same, answering y for qwen (and n for grok): qwen's adapter is removed and off the list"
-check "terminal run exits 0" run_log dropconn 'printf " j \ny\nn\n" | PATH=$HOME/bin:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
+check "terminal run exits 0" run_log dropconn 'printf " j \ny\nn\n\n" | PATH=$HOME/bin:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
 check "disconnected qwen" has dropconn "Disconnecting qwen: agent-hub uninstall qwen"
 check "qwen's settings name no Hub, and only grok is on the list" as_maya '! grep -q "7800" ~/.qwen/settings.json 2>/dev/null && [ "$(cat ~/.local/state/agent-hub/tools)" = grok ]'
 check "the uninstall steps no longer name qwen, and it says how to connect it again" sh -c "! grep -qE '^ +~/.local/bin/agent-hub uninstall qwen' '$TMP/dropconn.log' && grep -q 'To connect qwen later: ~/.local/bin/agent-hub install qwen --url http://127.0.0.1:7800' '$TMP/dropconn.log'"
 check "grok kept" as_maya 'grep -q "agent-hub" ~/.grok/config.toml'
+
+# service_sum: the checksum of the Hub's unit (systemd), to see whether the installer wrote it again; nothing for nohup.
+service_sum() { [ "$MODE" != systemd ] || as_maya 'cksum <~/.config/systemd/user/agent-hub.service'; }
+models_up() { as_maya 'for m in chat:9971 completion:9972; do (MODEL_PORT=${m#*:} setsid nohup "$HOME/.bun/bin/bun" /srv/smoke-models.ts "${m%:*}" >"/tmp/model-${m%:*}.log" 2>&1 </dev/null &); done; i=0; until curl -s http://127.0.0.1:9971/ >/dev/null && curl -s http://127.0.0.1:9972/ >/dev/null; do i=$((i+1)); [ $i -le 30 ] || exit 1; sleep 1; done'; }
+echo "== --extensions, with a chat-only model server: titles is turned on, typing (no /completion there) and needs (nobody there) are not"
+check "the fake model servers run" models_up
+unit_sum=$(service_sum)
+rc=0; run_log ext "sh -s -- --name maya --tools none --extensions tasks,typing=http://127.0.0.1:9971,titles=127.0.0.1:9971,needs=http://127.0.0.1:9973 </srv/install.sh" || rc=$?
+check "exits 1, as something named was not turned on" [ "$rc" -eq 1 ]
+check "says why typing is off, and how to try again" grep -q '^EXTENSION OFF: typing was not turned on: the server at http://127.0.0.1:9971 does not do what this needs, /completion .* To try again, run this installer with: --extensions tasks,titles,typing=http://HOST:PORT$' "$TMP/ext.log"
+check "and needs" grep -q '^EXTENSION OFF: needs was not turned on: no server answers at http://127.0.0.1:9973' "$TMP/ext.log"
+check "said it restarts the Hub" has ext "Changing the Hub's extensions: restarting it"
+check "the titles service is the Hub's child" ext_run complete
+check "and so is Tasks" tasks_run
+check "the choice is in the Hub's data, the account's alone" as_maya '[ "$(stat -c %a ~/.agent-bus/extensions.json)" = 600 ] && grep -q "http://127.0.0.1:9971" ~/.agent-bus/extensions.json && ! grep -q typing ~/.agent-bus/extensions.json'
+check "the service's file is as it was" [ "$(service_sum)" = "$unit_sum" ]
+check "still printed a sign-in link the Hub accepts" link_works ext maya
+echo "== the installer again without a terminal: the extensions stay, nothing restarts"
+pids_before=$(hub_pids)
+rc=0; install_run extagain "--name maya --tools none" || rc=$?
+check "exits 0" [ "$rc" -eq 0 ]
+check "the same Hub process runs" [ "$(hub_pids)" = "$pids_before" ]
+check "titles still runs" ext_run complete
+echo "== a restarted Hub (the documented stop and start) has them again; the stop leaves none running"
+stop_hub
+check "no extension outlives the Hub" as_maya '! pgrep -f "[c]omplete-ext/src/server.ts" >/dev/null'
+start_hub
+check "titles runs again" ext_run complete
+echo "== at a terminal: the menu opens with today's choice; Tasks and Titles unchecked, Typing checked with a server that has /completion"
+check "terminal run exits 0" run_log exttty 'printf " j j \nhttp://127.0.0.1:9972\n" | script -qec "sh -s -- --name maya --tools none </srv/install.sh" /dev/null'
+check "titles was shown on" grep -qE '\[x\] Generated titles +on now' "$TMP/exttty.log"
+check "said what is sent to the server" has exttty "It is sent unsent drafts and recent messages."
+check "the Hub runs without Tasks, and remembers that it is off" as_maya '! pgrep -f "[t]ask-ext/src/server.ts" >/dev/null && [ "$(cat ~/.local/state/agent-hub/tasks)" = no ]'
+check "typing is on, titles off" as_maya 'grep -q typing ~/.agent-bus/extensions.json && ! grep -q titles ~/.agent-bus/extensions.json'
+check "typing runs" ext_run complete
+echo "== Tasks turned off stays off: the installer again, adding leo"
+rc=0; install_run extoff "--name leo --tools none" || rc=$?
+check "exits 0 (leo is still added)" [ "$rc" -eq 0 ]
+rc=0; tasks_run || rc=1
+check "Tasks is still off" [ "$rc" -eq 1 ]
+if [ "$MODE" = systemd ]; then
+  echo "== a unit with an --ext added by hand: its extensions are not asked about, and --extensions is refused"
+  as_maya 'cp ~/.config/systemd/user/agent-hub.service ~/unit.keep && sed -i "s|^ExecStart=.*|& --ext mine=http://127.0.0.1:9999|" ~/.config/systemd/user/agent-hub.service && systemctl --user daemon-reload'
+  check "terminal run exits 0" run_log exthand 'printf "n\n" | script -qec "sh -s -- --name maya --tools none </srv/install.sh" /dev/null'
+  check "says the extensions stay" has exthand "The Hub's service was changed after install, so its extensions stay as they are."
+  rc=0; install_run exthandflag "--name maya --tools none --extensions tasks" || rc=$?
+  check "--extensions exits 1" [ "$rc" -eq 1 ]
+  check "and the --ext is still there" as_maya 'grep -q -- "--ext mine=" ~/.config/systemd/user/agent-hub.service'
+  as_maya 'mv ~/unit.keep ~/.config/systemd/user/agent-hub.service && systemctl --user daemon-reload'
+fi
+echo "== --extensions tasks: back to Tasks alone"
+rc=0; install_run extback "--name maya --tools none --extensions tasks" || rc=$?
+check "exits 0" [ "$rc" -eq 0 ]
+check "Tasks runs" tasks_run
+check "nothing else is on" as_maya '[ ! -e ~/.agent-bus/extensions.json ] && ! pgrep -f "[c]omplete-ext/src/server.ts" >/dev/null && [ "$(cat ~/.local/state/agent-hub/tasks)" = yes ]'
+check "the service's file is as it was at first" [ "$(service_sum)" = "$unit_sum" ]
+echo "== an unknown extension: refused before anything changes"
+rc=0; install_run extunknown "--name maya --tools none --extensions tasks,voice" || rc=$?
+check "exits 1" [ "$rc" -eq 1 ]
+check "naming it" has extunknown 'unknown extension "voice"'
 
 echo "== a tool that fails to connect: --tools claude, with a claude that fails"
 as_maya 'mkdir -p ~/bin2 && printf "#!/bin/sh\necho claude broke >&2\nexit 1\n" > ~/bin2/claude && chmod +x ~/bin2/claude'
@@ -1082,12 +1162,17 @@ if [ "$MODE" = systemd ]; then
   # alike, so the unit is still as the installer wrote it; put back after this case.
   restart_sec() { as_maya "u=~/.config/systemd/user/agent-hub.service && sed 's/^RestartSec=.*/RestartSec=$1/' \"\$u\" >\"\$u.new\" && mv \"\$u.new\" \"\$u\" && cp \"\$u\" ~/.local/state/agent-hub/agent-hub.service.written && systemctl --user daemon-reload && grep -qx RestartSec=$1 \"\$u\""; }
   restart_sec 60
+  killed=$(docker exec "$NAME" date '+%F %T')
   as_maya 'kill -9 "$(systemctl --user show -p MainPID --value agent-hub.service)"; sleep 1'
   check "the unit waits to restart" [ "$(as_maya 'systemctl --user show -p SubState --value agent-hub.service')" = "auto-restart" ]
   REF=v1.0.4
   rc=0; install_run autorestart "--name maya --tools none" || rc=$?
   check "upgrade exits 0" [ "$rc" -eq 0 ]
-  check "stopped the unit before its restart came (no restart was scheduled)" sh -c "! docker exec '$NAME' journalctl --no-pager | grep -q 'agent-hub.service: Scheduled restart job'"
+  # Only what the journal has since the kill; shown when the check fails.
+  docker exec "$NAME" journalctl --no-pager --since "$killed" >"$TMP/journal.log" 2>&1
+  rc=0; ! grep -q 'agent-hub.service: Scheduled restart job' "$TMP/journal.log" || rc=1
+  check "stopped the unit before its restart came (no restart was scheduled)" [ "$rc" -eq 0 ]
+  [ "$rc" -eq 0 ] || sed 's/^/    /' "$TMP/journal.log"
   check "the backup holds only the old schema (m5, no smoke_v104)" [ "$(backup_show)" = "smoke_marker,smoke_v101,smoke_v102,smoke_v103 m1,m2,m3,m4,m5" ]
   check "the running server reports v1.0.4's version" version_is 2.0.0-smoke4
   restart_sec 5
@@ -1772,6 +1857,8 @@ rc=0; run_log v100up-doctor-old '"$HOME/.local/bin/agent-bus" doctor --url http:
 check "agent-bus doctor reaches it too" reaches v100up-doctor-old
 check "the sign-in link works" link_works v100up maya
 
+check "nobody became administrator, and nobody got a password (Can #35625)" admins_are "people=1 admins=0 passwords=0"
+
 echo "== ~/.local/bin/agent-hub is not Agent Hub's: the upgrade to v1.0.1 stops before the Hub stops or the checkout moves"
 as_maya 'mv ~/.local/bin/agent-hub ~/agent-hub.keep && printf "#!/bin/sh\n# agent-hub install cli: my own wrapper\necho mine\n" >~/.local/bin/agent-hub && chmod +x ~/.local/bin/agent-hub'
 head_before=$(as_maya 'git -C /home/maya/hub100 rev-parse HEAD')
@@ -1869,8 +1956,9 @@ check "it updated qwen's adapter" has repoint "Updating qwen's adapter (connecte
 check "which still names http://localhost:7800, not 127.0.0.1" as_maya 'grep -q "http://localhost:7800" ~/.qwen/settings.json && ! grep -q "http://127.0.0.1:7800" ~/.qwen/settings.json'
 echo "== at a terminal, unchecking qwen (connected before) and grok (found) in the tools menu: the update command keeps qwen's own URL"
 HUB_DIR=/home/maya/hub100
-# Space on qwen (listed first), j down to grok, Space, Enter; n: qwen is not disconnected (#35669).
-check "terminal run exits 0" run_log declined 'printf " j \nn\n" | PATH=$HOME/bin:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
+# Space on qwen (listed first), j down to grok, Space, Enter; n: qwen is not disconnected (#35669); Enter to the
+# extensions; n to Live. (The question about Tailscale then gets the end of input, which script(1) passes on only once.)
+check "terminal run exits 0" run_log declined 'printf " j \nn\n\nn\n" | PATH=$HOME/bin:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
 check "asked whether to disconnect qwen" has declined "Disconnect qwen from the Hub (removes its adapter: ~/.local/bin/agent-hub uninstall qwen)? [y/N]"
 check "offers to update qwen later with its own URL" has declined "To update qwen later: ~/.local/bin/agent-hub install qwen --url http://localhost:7800"
 check "never offers to connect qwen to 127.0.0.1" lacks declined "To connect qwen later"
@@ -1878,8 +1966,8 @@ check "but offers grok, never connected, this Hub" has declined "To connect grok
 check "qwen's adapter is untouched" as_maya 'grep -q "http://localhost:7800" ~/.qwen/settings.json'
 echo "== at a terminal, qwen (connected to http://localhost:7800) off this run's PATH, grok found: the menu shows qwen as connected, and keeping it checked leaves its URL (Codex #35719)"
 as_maya 'mkdir -p ~/bin4 && ln -sf ~/bin/grok ~/bin4/grok'
-# j down to grok (found, never connected) and uncheck it, Enter.
-check "terminal run exits 0" run_log offpath 'printf "j \n" | PATH=$HOME/bin4:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
+# j down to grok (found, never connected) and uncheck it, Enter; Enter to the extensions.
+check "terminal run exits 0" run_log offpath 'printf "j \n\n" | PATH=$HOME/bin4:$PATH script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
 check "qwen listed as connected before, not found now, and checked" grep -qE '\[x\] Qwen Code +connected before, not found now' "$TMP/offpath.log"
 check "neither connected nor updated it" sh -c "! grep -qE 'Connecting qwen|Updating qwen|Disconnect qwen' '$TMP/offpath.log'"
 check "its adapter still names http://localhost:7800" as_maya 'grep -q "http://localhost:7800" ~/.qwen/settings.json && ! grep -q "http://127.0.0.1:7800" ~/.qwen/settings.json'
@@ -1901,6 +1989,44 @@ check "says qwen is not connected any more and leaves it off" has qwenoff "qwen:
 check "did not update or connect it" sh -c "! grep -qE \"Updating qwen|Connecting qwen\" '$TMP/qwenoff.log'"
 check "qwen's settings name no Hub" as_maya '! grep -q "7800" ~/.qwen/settings.json 2>/dev/null'
 check "the saved list no longer has it, nor do the uninstall steps" sh -c "docker exec -u maya '$NAME' sh -c '! grep -qx qwen ~/.local/state/agent-hub/tools 2>/dev/null' && ! grep -q 'uninstall qwen' '$TMP/qwenoff.log'"
+
+echo "== a new Hub at a terminal (Can #35625): the tools, the extensions (Typing checked, its server), Tailscale (n), the administrator and password, Live (n); answers typed ahead"
+wipe_all
+check "the model servers run" models_up
+HUB_DIR=/home/maya/hub100
+REF=v1.0.0
+check "terminal run exits 0" run_log newtty 'printf "\nj \nhttp://127.0.0.1:9972\nn\nMaya\nmy smoke password\nmy smoke password\nn\n" | script -qec "sh </srv/install.sh" /dev/null'
+check "asked about the tools, the extensions, Tailscale and the administrator, in that order, before the Hub started" sh -c "awk '/Select the coding tool/ && !a { a = NR } /Select Agent Hub extensions/ && !e { e = NR } /Install Tailscale\?/ && !b { b = NR } /Administrator username:/ && !c { c = NR } /==> Starting the Hub/ && !d { d = NR } END { exit !(a && a <= e && e <= b && b <= c && c < d) }' '$TMP/newtty.log'"
+check "never the old question" lacks newtty "Your name on the Hub"
+check "the Hub started once, with the extensions" lacks newtty "Changing the Hub's extensions"
+check "typing runs" ext_run complete
+check "and Tasks" tasks_run
+check "maya is the one person, an administrator with a password" admins_are "people=1 admins=1 passwords=1"
+# The website's sign-in request, its Origin included: the answer's body.
+sign_in() { as_maya "curl -sS -X POST -H 'Content-Type: application/json' -H 'Origin: http://localhost:7800' --data '{\"human\":\"maya\",\"password\":\"$1\"}' http://localhost:7800/api/auth/password"; }
+check "the Hub signs maya in with the password at localhost" sh -c 'printf "%s" "$1" | grep -q "\"human\":\"maya\""' _ "$(sign_in 'my smoke password')"
+check "and refuses another one" sh -c 'printf "%s" "$1" | grep -q "Wrong name or password"' _ "$(sign_in 'not my password')"
+check "the summary says how to sign in, with no one-time link" sh -c "grep -q 'On this computer: http://localhost:7800' '$TMP/newtty.log' && grep -q 'Sign in as maya with your password.' '$TMP/newtty.log' && ! grep -q 'SIGN-IN LINK:' '$TMP/newtty.log'"
+check "the password is in no file of the installer's or the Hub's" as_maya '! grep -rqF "my smoke password" ~/.local/state ~/.agent-hub ~/.agent-bus ~/.config 2>/dev/null'
+rc=0; install_run newtty-again "--name maya --tools none" || rc=$?
+check "run again without a terminal: exits 0, the account as it was" sh -c "[ \"\$1\" -eq 0 ] && grep -q 'Sign in as maya with your password.' '$TMP/newtty-again.log'" _ "$rc"
+check "one administrator still" admins_are "people=1 admins=1 passwords=1"
+
+echo "== the released 1.2.3, installed by its own installer, then this installer over it at a terminal: nobody becomes administrator"
+wipe_all
+REF=release-1.2.3
+rc=0; run_log v123 'sh -s -- --name maya --tools none --live no </srv/install-1.2.3.sh' || rc=$?
+check "1.2.3's installer exits 0" [ "$rc" -eq 0 ]
+REF=v1.0.0
+# (Enter in the tools menu and the extensions menu; then the terminal ends at the question about Tailscale, which is no answer.)
+check "the upgrade at a terminal exits 0" run_log v123up 'printf "\n\n" | script -qec "sh -s -- --name maya </srv/install.sh" /dev/null'
+check "it upgraded that Hub" has v123up "Upgrading this machine's Hub to v1.0.0"
+check "it asked for no administrator and no password" sh -c "! grep -qE 'Administrator username:|Password:' '$TMP/v123up.log'"
+check "people as before, no administrator, no password" admins_are "people=1 admins=0 passwords=0"
+check "it asked about the tools only once the Hub answered again" sh -c "[ \"\$(grep -n 'The Hub answers on' '$TMP/v123up.log' | head -n 1 | cut -d: -f1)\" -lt \"\$(grep -n 'Select the coding tool' '$TMP/v123up.log' | head -n 1 | cut -d: -f1)\" ]"
+check "no answer about Tailscale: nothing installed, not remembered as a no" as_maya '! command -v tailscale && [ ! -e ~/.local/state/agent-hub/tailscale-asked ]'
+check "the sign-in link works" link_works v123up maya
+HUB_DIR=""
 
 echo "== 1.0.0's first install into ~/fresh-data/ (a trailing slash), killed once its first start answers"
 wipe_all
@@ -1933,6 +2059,35 @@ check "the record of the new database is gone" as_maya '[ ! -e ~/.local/state/ag
 check "1.0.0's command only: agent-bus, no agent-hub" as_maya '[ -x ~/.local/bin/agent-bus ] && [ ! -e ~/.local/bin/agent-hub ]'
 check "the sign-in link works" link_works fresh100-again maya
 fresh_cleanup
+
+echo "== the released 1.2.3, installed by its own installer, then this one over it: Tasks as before and no question; then extensions, kept by the next upgrade"
+wipe_all
+HUB_DIR=/home/maya/hub100
+REF=release-1.2.3
+rc=0; run_log v123first 'sh -s -- --name maya --tools none </srv/install-1.2.3.sh' || rc=$?
+check "1.2.3's installer exits 0" [ "$rc" -eq 0 ]
+unit_sum=$(service_sum)
+rc=0; install_run v123ext "--name maya --tools none --extensions tasks" || rc=$?
+check "--extensions on 1.2.3 itself exits 1" [ "$rc" -eq 1 ]
+check "saying that release has none to choose" has v123ext "has no choice of extensions; it came in a later release. Nothing was changed."
+REF=v1.0.0
+rc=0; install_run v123keep "--name maya --tools none" || rc=$?
+check "the upgrade exits 0" [ "$rc" -eq 0 ]
+check "it upgraded that Hub" has v123keep "Upgrading this machine's Hub to v1.0.0"
+check "the unit is still 1.2.3's" [ "$(service_sum)" = "$unit_sum" ]
+check "Tasks runs" tasks_run
+check "no other extension is on" as_maya '[ ! -e ~/.agent-hub/extensions.json ] && [ ! -e ~/.agent-bus/extensions.json ]'
+check "the model servers run" models_up
+rc=0; install_run v123choice "--name maya --tools none --extensions tasks,typing=http://127.0.0.1:9972" || rc=$?
+check "turning typing on exits 0" [ "$rc" -eq 0 ]
+check "and the summary names what is on" has v123choice "Extensions: tasks,typing (run this installer again to change them)"
+REF=v1.0.1
+rc=0; install_run v123next "--name maya --tools none" || rc=$?
+check "the next upgrade exits 0" [ "$rc" -eq 0 ]
+check "typing still runs" ext_run complete
+check "and Tasks" tasks_run
+HUB_DIR=""
+REF=v1.0.0
 
 echo
 if [ "$failures" -eq 0 ]; then echo "install.sh smoke ($MODE): all checks passed"; else echo "install.sh smoke ($MODE): $failures failed"; exit 1; fi

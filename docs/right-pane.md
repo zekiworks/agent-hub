@@ -370,7 +370,10 @@ A page fills the person's message box, never sends. Each ends in the person read
 Not every extension is a page. `agent-hub serve --ext NAME=URL,box=ROLE` is a service the
 message box asks while a person types; it gets no Workspace tab. `GET /api/state` lists these in `boxes` (name →
 role), not in `extensions`. Three roles: "complete" (typing suggestions, below), "recipient" ("Ask @agent", after),
-and "needs" (the Inbox's "Waiting for your answer", see [projects.md](projects.md#tasks)).
+and "needs" (the Inbox's "Waiting for your answer", see [projects.md](projects.md#tasks)), run by hand as
+`ASK_PORT=7832 ASK_DECIDE_URL=http://127.0.0.1:9963 ASK_OMNI_URL=http://127.0.0.1:9967 bun run packages/ask-ext/src/server.ts`
+with d1-2B on port 9963 and, if you want a second model, d1-Omni-2B on 9967, and given to the Hub as
+`--ext needs=http://127.0.0.1:7832,box=needs`.
 
 - The website, when that person has turned "Suggest how to go on while I type" on (Settings; off by default, per
   browser), asks on every change of the draft with the cursor at its end: `POST /api/box/NAME` `{conversationId,
@@ -393,7 +396,9 @@ and "needs" (the Inbox's "Waiting for your answer", see [projects.md](projects.m
   and never copies an earlier message whole. To run it:
   `COMPLETE_PORT=7830 COMPLETE_LLAMA_URL=http://127.0.0.1:9962 COMPLETE_HEAL=0 bun run packages/complete-ext/src/server.ts`,
   with `llama-server -m LFM3-1.7B-BF16.gguf --port 9962 -ngl 0 -c 32768 --cache-ram 1024`, then pass
-  `--ext complete=http://127.0.0.1:7830,box=complete` to `agent-hub serve`. How it decides what to show:
+  `--ext complete=http://127.0.0.1:7830,box=complete` to `agent-hub serve` (chosen in the installer, the Hub runs it
+  itself on a free port, with the model server you gave). The same service answers titles and stand-in replies:
+  `--ext title=http://127.0.0.1:7830,box=title` and `--ext standin=http://127.0.0.1:7830,box=standin`. How it decides what to show:
   [packages/complete-ext/README.md](https://github.com/zekiworks/agent-hub/blob/main/packages/complete-ext/README.md).
 - **Its model trained on the Hub's own messages:** `agent-hub train-suggestions` fine-tunes LFM3-1.7B (a LoRA) on
   this machine. Training uses `#all` and non-DM conversations containing every selected person; by default that means

@@ -11,7 +11,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { mentionedIds, type BoxNeedsBody, type Conversation, type Message, type NeedsResponse, type NeedsModelsResponse } from "@agent-bus/protocol";
 import { listedPeople } from "./attention";
-import type { BoxExtension } from "./boxes";
+import { fetchBox, type BoxExtension } from "./boxes";
 import type { BusContext } from "./context";
 import { mayRead } from "./conversations";
 import { HttpError, readJsonObject } from "./http";
@@ -28,6 +28,8 @@ const LIST_MAX = 100;
 const CONTEXT_MESSAGES = 4;
 /** How long the extension may take for one message (GLiDE on the CPU may queue behind other work). */
 const TIMEOUT_MS = 120_000;
+/** How often a service that does not listen yet is looked at. */
+const READY_CHECK_MS = 250;
 
 type Job = { person: string; seq: number };
 
@@ -191,6 +193,9 @@ export class NeedsJudge {
     try {
       for (let job = this.queue.shift(); job && !this.stopped; job = this.queue.shift()) {
         try {
+          // One the Hub's command starts listens a moment after the Hub, and again after it ended: the messages wait.
+          while (this.box.ready?.() === false && !this.stopped) await Bun.sleep(READY_CHECK_MS);
+          if (this.stopped) return;
           await this.judge(job);
         } finally {
           this.queued.delete(`${job.person}\n${job.seq}`);
@@ -209,7 +214,7 @@ export class NeedsJudge {
     const timer = setTimeout(() => this.controller?.abort(), TIMEOUT_MS);
     let verdicts: Record<string, unknown>;
     try {
-      const res = await fetch(`${this.box.url.replace(/\/+$/, "")}/needs`, {
+      const res = await fetchBox(this.box, "/needs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(this.bodyOf(person, message, conversation)),
@@ -268,7 +273,7 @@ export class NeedsJudge {
 
   /** The decision models the extension offers (GET <URL>/needs/models), for a person to choose from (Ümit #20878). */
   async models(): Promise<NeedsModelsResponse> {
-    const res = await fetch(`${this.box.url.replace(/\/+$/, "")}/needs/models`, { signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+    const res = await fetchBox(this.box, "/needs/models", { signal: AbortSignal.timeout(5000) }).catch(() => undefined);
     if (!res?.ok) return { models: [] };
     const answer = (await res.json()) as Partial<NeedsModelsResponse>;
     return { models: Array.isArray(answer.models) ? answer.models : [] };

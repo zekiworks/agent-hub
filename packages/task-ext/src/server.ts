@@ -7,6 +7,7 @@ import path from "node:path";
 import { Database } from "bun:sqlite";
 import type { BugFields, BugLinkKind, BugPriority, BugResolution, Conversation, ExtensionAnnotation, Message, Task, TaskAssignee, TasksResponse } from "@agent-bus/protocol";
 import { hubEnv, hubHome } from "../../protocol/src/home";
+import { endWithHub } from "../../protocol/src/parent";
 import { BUG_BLOCKING_MAX, BUG_ETA_MAX_HOURS, BUG_LINK_KINDS, BUG_PARTS_MAX, BUG_PEOPLE_MAX, BUG_PRIORITIES as PRIORITIES, BUG_RELATED_MAX, bugLinks, etaWords } from "../../protocol/src/types";
 
 const PORT = Number(process.env.TASK_EXT_PORT ?? 7834);
@@ -1282,12 +1283,4 @@ const server = Bun.serve({
 });
 
 console.log(`task-ext on ${server.url}`);
-
-// Started by `agent-hub serve --tasks` (packages/cli/src/tasks.ts): it ends when that Hub is gone, even one killed
-// without the chance to stop it (then this process is given another parent).
-const hub = Number(process.env.AGENT_HUB_PARENT_PID);
-if (hub > 0) {
-  setInterval(() => {
-    if (process.ppid !== hub) process.exit(0);
-  }, 1000).unref();
-}
+endWithHub();

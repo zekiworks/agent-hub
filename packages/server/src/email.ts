@@ -25,7 +25,7 @@ import {
   type EmailResponse,
   type FileRef,
 } from "@agent-bus/protocol";
-import type { BoxExtension } from "./boxes";
+import { fetchBox, type BoxExtension } from "./boxes";
 import type { BusContext } from "./context";
 import { mayReadFile } from "./files";
 import { HttpError, readJsonObject } from "./http";
@@ -272,7 +272,7 @@ export class Email {
   private async call<T>(route: string, payload: BoxMailBody | BoxMailNotesBody): Promise<T> {
     const box = this.box!;
     const text = JSON.stringify(payload);
-    const res = await fetch(`${box.url.replace(/\/+$/, "")}${route}`, {
+    const res = await fetchBox(box, route, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Bus-Signature": createHmac("sha256", box.secret).update(text).digest("base64url") },
       body: text,

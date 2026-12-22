@@ -3,7 +3,12 @@
 Agent Hub works without any of these. The [README](https://github.com/zekiworks/agent-hub#optional-services-and-small-models)
 says what each does for you; this page says how each is started.
 
-- **Tasks:** the installer starts the Hub with the Tasks service (`agent-hub serve --tasks`). Run by
+The installer offers Tasks, typing suggestions, titles, stand-in replies, "Waiting for your answer", reviews and email in
+its extensions list, and the Hub then runs the ones you check by itself
+([what each needs](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md#small-models-after-installing-optional)).
+The `--ext` options below are for a Hub you start by hand.
+
+- **Tasks:** the installer starts the Hub with the Tasks service (`agent-hub serve --tasks`), unless you uncheck it. Run by
   hand: start `bun run packages/task-ext/src/server.ts`, and pass `--task-ext http://127.0.0.1:7834` to
   `agent-hub serve`. People make a
   task with `/task`; in the Inbox the assignee has **On it**, **Done** and
@@ -25,9 +30,9 @@ says what each does for you; this page says how each is started.
   keeps it only when it performs better.
 - **Typing suggestions, "Ask @agent" and Waiting for your answer:** each needs a llama.cpp server with its small model
   and a small service, given to `agent-hub serve` as `--ext complete=…,box=complete`, `--ext ask=…,box=recipient` and
-  `--ext needs=…,box=needs`: the models, ports and commands are in
+  `--ext needs=…,box=needs`: the models are in
   [Small models after installing](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md#small-models-after-installing-optional),
-  and how each decides in [Services the message box asks](right-pane.md#services-the-message-box-asks).
+  the commands and how each decides in [Services the message box asks](right-pane.md#services-the-message-box-asks).
 - **Decision routing (prototype):** `packages/ask-ext` can suggest which agent has the best evidence for a draft message; the
   person still decides whether to use it. The reference deployment uses
   [Liquid AI d1-2B](https://huggingface.co/LiquidAI/d1-2B). Its comparison runner also measures

@@ -19,12 +19,11 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { BoxReviewBody, BoxReviewResponse, ReviewLabel, ReviewLabelsResponse, ReviewModel, ReviewSettings } from "@agent-bus/protocol";
 import { hubEnv, hubHome } from "../../protocol/src/home";
+import { endWithHub } from "../../protocol/src/parent";
+import { askModel } from "./decide";
 
 const PORT = Number(process.env.REVIEW_PORT ?? 7836);
 const DATA_DIR = process.env.REVIEW_DATA_DIR ?? path.join(hubEnv("DATA_DIR") ?? hubHome(), "review");
-/** One model's answer; past this its decision is left out (the others still count). */
-const MODEL_TIMEOUT_MS = 60_000;
-const MAX_TEXT_CHARS = 4000;
 
 /**
  * The decision models offered by name in a room's Review section (Ümit #20811, #20816): REVIEW_MODELS, "name=host:port"
@@ -57,12 +56,6 @@ function nameOf(reported: unknown, endpoint: string): string {
 async function available(): Promise<ReviewModel[]> {
   return Promise.all(OFFERED.map(async (m) => ({ ...m, online: await answers(m.address) })));
 }
-
-const PROMPT =
-  "You decide whether a message in a team chat of people and coding agents needs a review by another agent. It does " +
-  "when it makes a design decision, an impactful claim (a result, number or conclusion others will rely on), or an " +
-  "impactful decision (stopping work, switching a model, changing the plan, deleting, publishing). Routine updates, " +
-  "questions, thanks and small talk do not. Answer with one word: REVIEW or NO.";
 
 mkdirSync(DATA_DIR, { recursive: true });
 const db = new Database(path.join(DATA_DIR, "review.sqlite"));
@@ -133,54 +126,13 @@ function saveLabel(conversationId: string, seq: number, person: string, label: R
   }
 }
 
-/** "REVIEW" (true), "NO" (false), or no decision. */
-export function decisionOf(answer: string): boolean | undefined {
-  const word = /^\W*([A-Za-z]+)/.exec(answer)?.[1]?.toLowerCase();
-  if (word === "review" || word === "yes") return true;
-  if (word === "no") return false;
-  return undefined;
-}
-
 /** A model's short name: the file or id it reports, without its folder and ".gguf"; else its address. */
 function modelName(reported: unknown, endpoint: string): string {
   if (typeof reported !== "string" || !reported.trim()) return endpoint;
   return path.basename(reported.trim()).replace(/\.gguf$/i, "");
 }
 
-/**
- * The same question for a decision model (d1-2B, GLiDE-2B: no text generation, Can #20782): a two-way choice on
- * llama-server's /v1/systemone, the format packages/ask-ext asks them in.
- */
-function choiceRequest(from: string, text: string): unknown {
-  return {
-    state: { message: `@${from}: ${text.slice(0, MAX_TEXT_CHARS)}` },
-    questions: {
-      review: {
-        type: "choice",
-        instructions: "Does this message in a team chat of people and coding agents need a review by another agent?",
-        criteria: {
-          review:
-            "Needs a review: a design decision, an impactful claim (a result, number or conclusion others will rely on), or an impactful decision (stopping work, switching a model, changing the plan, deleting, publishing).",
-          no: "No review: a routine update, a question, thanks or small talk.",
-        },
-      },
-    },
-  };
-}
-
-async function post(url: string, body: unknown): Promise<Response> {
-  return fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
-  });
-}
-
-/**
- * One model's decision. A decision model answers /v1/systemone; a chat model (that endpoint missing, or answered 501
- * "not a decision model") is asked for one word on /v1/chat/completions.
- */
+/** One model's stored decision. */
 interface Decision {
   endpoint: string;
   model: string;
@@ -191,29 +143,10 @@ interface Decision {
 
 async function ask(endpoint: string, from: string, text: string): Promise<Decision | undefined> {
   try {
-    const choice = await post(`http://${endpoint}/v1/systemone`, choiceRequest(from, text));
-    if (choice.ok) {
-      const answer = (await choice.json()) as { model?: unknown; answers?: { review?: { choice?: string; probabilities?: { review?: number } } } };
-      const picked = answer.answers?.review?.choice;
-      if (picked !== "review" && picked !== "no") throw new Error(`no choice in ${JSON.stringify(answer).slice(0, 200)}`);
-      const p = answer.answers?.review?.probabilities?.review;
-      return { endpoint, model: nameOf(answer.model, endpoint), needsReview: picked === "review", ...(typeof p === "number" ? { p } : {}) };
-    }
-    if (choice.status !== 404 && choice.status !== 405 && choice.status !== 501) throw new Error(`HTTP ${choice.status}`);
-    const res = await post(`http://${endpoint}/v1/chat/completions`, {
-      messages: [
-        { role: "system", content: PROMPT },
-        { role: "user", content: `@${from}: ${text.slice(0, MAX_TEXT_CHARS)}` },
-      ],
-      max_tokens: 8,
-      temperature: 0,
-      chat_template_kwargs: { enable_thinking: false },
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const answer = (await res.json()) as { model?: unknown; choices?: Array<{ message?: { content?: string } }> };
-    const needsReview = decisionOf(answer.choices?.[0]?.message?.content ?? "");
-    if (needsReview === undefined) return undefined;
-    return { endpoint, model: nameOf(answer.model, endpoint), needsReview };
+    const answer = await askModel(endpoint, from, text);
+    if (!answer) return undefined;
+    const { reported, ...decision } = answer;
+    return { endpoint, model: nameOf(reported, endpoint), ...decision };
   } catch (error) {
     console.error(`review: ${endpoint}: ${error instanceof Error ? error.message : String(error)}`);
     return undefined;
@@ -291,4 +224,5 @@ if (import.meta.main) {
     },
   });
   console.log(`review extension on http://127.0.0.1:${server.port}, data in ${DATA_DIR}`);
+  endWithHub();
 }
