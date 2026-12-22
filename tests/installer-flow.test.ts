@@ -57,16 +57,16 @@ beforeAll(async () => {
   git(source, "commit", "-qm", "this tree");
   checkout = path.join(shared, "agent hub");
   git(shared, "clone", "-q", source, checkout);
-  // Built already: the installer says so and starts it.
-  const built = path.join(checkout, "packages/server/public");
-  cpSync(path.join(REPO, "packages/server/public"), built, { recursive: true });
-  const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: checkout }).stdout.toString();
-  writeFileSync(path.join(built, ".installed-commit"), head);
   const links = ["node_modules", ...readdirSync(path.join(REPO, "packages")).map((p) => `packages/${p}/node_modules`)];
   for (const link of links) {
     if (existsSync(path.join(REPO, link)) && existsSync(path.dirname(path.join(checkout, link)))) symlinkSync(path.join(REPO, link), path.join(checkout, link));
   }
   writeFileSync(path.join(checkout, ".git/info/exclude"), "node_modules\n/packages/server/public\n");
+  // Built already: the installer says so and starts it.
+  const build = Bun.spawnSync([process.execPath, "run", "build:ui"], { cwd: checkout, stdout: "pipe", stderr: "pipe" });
+  if (build.exitCode !== 0) throw new Error(`build:ui: ${build.stderr.toString()}`);
+  const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: checkout }).stdout.toString();
+  writeFileSync(path.join(checkout, "packages/server/public/.installed-commit"), head);
 
   const cert = path.join(shared, "cert.pem");
   const key = path.join(shared, "key.pem");
@@ -122,7 +122,7 @@ const changes = (): string[] => calls().filter((c) => !c.endsWith("status --json
 
 /**
  * The tailscale command: its state is status.json and serve.json. Until `signin` is gone, `up` prints a link and waits;
- * while `denied` is there, it changes nothing, as for an account Tailscale does not know (sudo … set --operator ends it).
+ * with `unreadable`, what it serves cannot be read once `serve --bg` ran; while `denied` is there, it changes nothing, as for an account Tailscale does not know (sudo … set --operator ends it).
  */
 function fakeTailscale(status: object = RUNNING, serve: object = {}): void {
   writeFileSync(at("status.json"), JSON.stringify(status));
@@ -133,7 +133,7 @@ printf '%s\\n' "$*" >>"$R/calls"
 denied() { if [ -e "$R/denied" ]; then printf 'Access denied: %s access denied\\n\\nUse '"'"'sudo tailscale %s'"'"'.\\n' "$1" "$1" >&2; exit 1; fi; }
 case "$*" in
   "status --json") cat "$R/status.json" ;;
-  "serve status --json") cat "$R/serve.json" ;;
+  "serve status --json") if [ -e "$R/unreadable" ] && [ -e "$R/served" ]; then echo garbage; else cat "$R/serve.json"; fi ;;
   up) denied up
     if [ -e "$R/signin" ]; then
       printf '\\nTo authenticate, visit:\\n\\n\\t${LINK}\\n\\n' >&2
@@ -143,7 +143,8 @@ case "$*" in
   "serve --bg "*) denied serve
     if [ -e "$R/disabled" ]; then printf '\\nServe is not enabled on your tailnet.\\nTo enable, visit:\\n\\n         ${ENABLE}\\n\\n'; sleep 60; fi
     cp "$R/served.json" "$R/serve.json"
-    if [ -e "$R/hang" ]; then : >"$R/hanging"; sleep 60; fi ;;
+    : >"$R/served"
+    if [ -e "$R/hang" ]; then echo "the route is on"; sleep 60; fi ;;
   "serve --https=443 --set-path=/ off") echo '{}' >"$R/serve.json" ;;
   "set --operator="*) rm -f "$R/denied" ;;
   *) echo "unexpected: tailscale $*" >&2; exit 64 ;;
@@ -400,6 +401,77 @@ test("the HTTPS address does not reach the Hub: only the route this run added go
   expect(run.out).not.toContain("From your devices:");
   expect(codes(run.out)).toBe(0);
 }, 90_000);
+
+const OFF = "serve --https=443 --set-path=/ off";
+const RETRY = ["--name", "maya", "--tailscale", "yes", "--tools", "none"];
+
+test("a first install whose HTTPS did not work: the same command again sets it up", async () => {
+  fakeTailscale();
+  let works = false;
+  const served = routes.get(TS_HOST)!;
+  routes.set(TS_HOST, () => works && served());
+  const failed = await unattended(...RETRY);
+  expect(failed.code, failed.out).toBe(0);
+  expect(changes()).toEqual([`serve --bg ${port}`, OFF]);
+  expect(codes(failed.out)).toBe(0);
+  works = true;
+  const again = await unattended(...RETRY);
+  expect(again.code, again.out).toBe(0);
+  expect(changes()).toEqual([`serve --bg ${port}`, OFF, `serve --bg ${port}`]);
+  expect(again.out).toMatch(new RegExp(`\nOr open this on the phone: ${TS_URL}/auth#invite=`));
+  expect(codes(again.out)).toBe(1);
+}, 120_000);
+
+test("a Hub that runs, without an address: a Serve route whose HTTPS does not work goes again, and the same command later works", async () => {
+  fakeTailscale();
+  const first = await unattended("--name", "maya", "--tools", "none");
+  expect(first.code, first.out).toBe(0);
+  let works = false;
+  const served = routes.get(TS_HOST)!;
+  routes.set(TS_HOST, () => works && served());
+  const failed = await unattended(...RETRY);
+  expect(failed.code, failed.out).toBe(0);
+  expect(failed.out).toContain(`${TS_URL} does not reach this Hub from here`);
+  expect(failed.out).toContain("PHONE: ~/.local/bin/agent-hub phone maya");
+  expect(changes()).toEqual([`serve --bg ${port}`, OFF]);
+  works = true;
+  const again = await unattended(...RETRY);
+  expect(again.code, again.out).toBe(0);
+  expect((await hubState()).publicUrls).toEqual([TS_URL]);
+  expect(codes(again.out)).toBe(1);
+}, 180_000);
+
+test("a Hub that runs: a route to its port that was there before stays when the address does not work", async () => {
+  fakeTailscale(RUNNING, served(`http://127.0.0.1:${port}`));
+  routes.set(TS_HOST, () => false);
+  expect((await unattended("--name", "maya", "--tools", "none")).code).toBe(0);
+  const run = await unattended(...RETRY);
+  expect(run.code, run.out).toBe(0);
+  expect(run.out).toContain(`${TS_URL} does not reach this Hub from here`);
+  expect(changes()).toEqual([]);
+}, 120_000);
+
+test("Ctrl-C while agent-hub phone switches Tailscale Serve on for a Hub that runs takes the route away again", async () => {
+  fakeTailscale();
+  expect((await unattended("--name", "maya", "--tools", "none")).code).toBe(0);
+  writeFileSync(at("hang"), "");
+  const run = await atTerminal([["the route is on", "\x03"]], "--name", "maya", "--tailscale", "yes", ...QUIET);
+  expect(run.code, run.out).toBe(130);
+  expect(changes()).toEqual([`serve --bg ${port}`, OFF]);
+}, 90_000);
+
+for (const [when, before] of [["a first install", false], ["a Hub that runs", true]] as const) {
+  test(`${when}: when what Tailscale serves cannot be read after a failure, nothing is switched off, and the command for it is shown`, async () => {
+    fakeTailscale();
+    routes.set(TS_HOST, () => false);
+    if (before) expect((await unattended("--name", "maya", "--tools", "none")).code).toBe(0);
+    writeFileSync(at("unreadable"), "");
+    const run = await unattended(...RETRY);
+    expect(run.code, run.out).toBe(0);
+    expect(changes()).toEqual([`serve --bg ${port}`]);
+    expect(run.out).toContain(`Could not read what Tailscale Serve serves now, so nothing was switched off. If ${TS_URL} is still served: tailscale ${OFF}`);
+  }, 120_000);
+}
 
 test("Tailscale Serve not allowed in the network yet: its link is shown, and Enter goes on with the Hub on this computer", async () => {
   fakeTailscale();

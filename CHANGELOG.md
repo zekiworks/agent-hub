@@ -114,6 +114,8 @@
   code for your phone. An existing Hub keeps its accounts and its addresses. Without a terminal: `--tailscale yes|no`
   and `--admin NAME --admin-password-file FILE`.
 - `agent-hub phone` finds the Tailscale app on a Mac also when its `tailscale` command is not on your PATH.
+- When the new HTTPS address does not work, `agent-hub phone` switches Tailscale Serve off again if it had just switched
+  it on. A route that was there before stays.
 - The installer asks which Agent Hub extensions you want, in the same kind of list as the coding tools: tasks and bugs
   (checked), typing suggestions, generated titles, stand-in replies, "Waiting for your answer", reviews and email. The
   list says what each one needs and what it sends to which server. For one that needs a model, you give the server's
