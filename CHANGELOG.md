@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.2.3 (2026-12-22)
+
+Details: [docs/releases/v1.2.3.md](docs/releases/v1.2.3.md).
+
 - The installer's tool menu marks OMP as recommended, and its description says why: open source, many model
   providers, and it starts a turn by itself when a message arrives. At 40 columns each tool still says whether
   it was found.
@@ -72,6 +76,8 @@
   service with the Hub if you run it on its own.
 - On a computer the page itself no longer moves: it could stand shifted up after a stray click, its top bar gone and as
   much empty space at the bottom.
+- An iPhone app opened and put away within seconds no longer reports "Page ended unexpectedly" an hour later.
+- INSTALL.md has a coding agent ask you about Live before it installs, and pass your answer on.
 - Email settings say on a forwarding mailbox that "All mail" is all mail from the allowed senders; mail from anyone else
   (GitHub, say) needs a rule "Forwarded by Google from". The docs have the
   [steps for GitHub's mail to an agent](docs/operations.md#githubs-mail-to-an-agent).
