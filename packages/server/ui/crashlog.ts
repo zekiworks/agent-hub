@@ -6,7 +6,9 @@
 //   finds an unmarked heartbeat and reports it, with the view that was open. Only within an hour: a person who
 //   force-quits a frozen app reopens it minutes later (the first version's 60 s limit missed Ümit's 19 min, #17310),
 //   while a gap of hours is iOS suspending the app without telling the page and discarding it later, not a crash
-//   (Can's iPhone: 619, 816 and 669 min, the last after a single heartbeat; #20374);
+//   (Can's iPhone: 619, 816 and 669 min, the last after a single heartbeat; #20374). A page with a single heartbeat was
+//   left within 5 s: it counts only when opened again within two minutes, as after a crash at the start (Can's iPhone
+//   again, opened and put away: 24 and 55 min; #29832, #38686);
 // - a freeze the page recovers from: the heartbeat falls far behind while the page stays visible;
 // - Tools → Report a problem, for anything a person notices.
 import { postJson } from "./api";
@@ -50,7 +52,8 @@ export function startCrashLog(): void {
     // One report per ended page: a start whose own heartbeat was lost would otherwise report the same one again
     // (Ümit #21552 and #21558, a minute apart, both about the page that ended at 11:53).
     const seen = String(last?.since) === localStorage.getItem(REPORTED_KEY);
-    if (last && !last.closed && !reloaded && !seen && typeof last.at === "number" && Date.now() - last.at < 60 * 60_000) {
+    const within = last?.beats === 1 ? 2 * 60_000 : 60 * 60_000;
+    if (last && !last.closed && !reloaded && !seen && typeof last.at === "number" && Date.now() - last.at < within) {
       localStorage.setItem(REPORTED_KEY, String(last.since));
       const ago = Math.round((Date.now() - last.at) / 60_000);
       // How long that page had run and how many heartbeats it wrote: a page whose heartbeat stopped right after it
