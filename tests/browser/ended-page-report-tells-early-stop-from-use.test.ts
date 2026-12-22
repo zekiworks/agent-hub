@@ -69,6 +69,28 @@ async function crashAndReopen(useMs: number): Promise<Posted[]> {
   }
 }
 
+browserTest("a page left within seconds of opening is reported only when opened again within two minutes (Can #38686)", async () => {
+  const context = await (await browser()).newContext();
+  try {
+    const page = await context.newPage();
+    await page.goto(server.url.href);
+    /** The ended reports of a start `min` minutes after the last heartbeat of a page that had written `beats`. */
+    const reportsAfter = async (min: number, beats: number): Promise<number> => {
+      await page.evaluate(([min, beats]) => {
+        // Written as the page goes, so its own normal close does not replace it.
+        const at = Date.now() - min! * 60_000;
+        const last = JSON.stringify({ at, where: "#/fixture", closed: false, since: at - 1000 - beats!, beats });
+        for (const [target, type] of [[window, "pagehide"], [document, "visibilitychange"]] as const) target.addEventListener(type, () => localStorage.setItem("agent-bus.page-alive", last));
+      }, [min, beats]);
+      await page.goto(`${server.url.href}?${min}-${beats}`);
+      return page.evaluate(() => (window as unknown as { posts: Posted[] }).posts.filter((p) => p.kind === "ended").length);
+    };
+    expect([await reportsAfter(55, 1), await reportsAfter(1, 1), await reportsAfter(55, 2)]).toEqual([0, 1, 1]);
+  } finally {
+    await context.close();
+  }
+}, 30_000);
+
 browserTest("ended-page report tells a heartbeat that stopped early from a page that was used_case261", async () => {
   const [early, used] = await Promise.all([crashAndReopen(0), crashAndReopen(13_000)]);
   expect(early).toHaveLength(1);
