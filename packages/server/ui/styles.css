@@ -4462,8 +4462,8 @@ button.thread-sep:focus-visible {
 
 /* @system's commit> notice: all of it monospace (Can #35942), and its first line, "commit> <sha> by @… in <repo>:
    <subject>", on a yellow band across the whole message, not only behind its words (Can #35779; markCommitLine,
-   text.ts). A block, so the band is the message's width; the muted yellow of a mention of me, the text full strength
-   on it (a bug's notices are muted). */
+   text.ts). A block, so the band is the message's width. IMDb's yellow, solid, with dark text, its
+   @names and links too (Can #38619). */
 .md-commit-line,
 .md-commit-body {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -4472,8 +4472,12 @@ button.thread-sep:focus-visible {
 .md-commit-line {
   padding: 3px 8px;
   border-radius: 4px;
-  background: var(--highlight);
-  color: var(--text);
+  background: #f5c518;
+  color: #111;
+}
+.md-commit-line :is(a, code, .mention) {
+  background: none;
+  color: inherit;
 }
 
 .md-list {

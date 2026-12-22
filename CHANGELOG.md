@@ -75,6 +75,7 @@
 - Email settings say on a forwarding mailbox that "All mail" is all mail from the allowed senders; mail from anyone else
   (GitHub, say) needs a rule "Forwarded by Google from". The docs have the
   [steps for GitHub's mail to an agent](docs/operations.md#githubs-mail-to-an-agent).
+- The first line of a commit posted to its bug stands on solid yellow with dark text.
 
 ## 1.2.2 (2026-12-21)
 

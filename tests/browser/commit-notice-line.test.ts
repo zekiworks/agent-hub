@@ -17,8 +17,9 @@ import { post, startHub, type TestHub } from "../support/hub";
 const TOKEN = `commit-line-${crypto.randomUUID()}`;
 const FOLDER = "/work/inkling";
 const REPO = "acme/shop";
-// The website's --highlight (styles.css), the muted yellow of a mention of me.
-const YELLOW = "rgb(74, 63, 20)";
+// IMDb's yellow, and the dark text on it, its @names and links too (Can #38619).
+const YELLOW = "rgb(245, 197, 24)";
+const DARK = "rgb(17, 17, 17)";
 
 let dataDir: string;
 let taskExt: TaskExtension;
@@ -69,6 +70,8 @@ interface Looks {
   /** The message's last block: the Files list. */
   last: { font: string; background: string };
   firstText: string | null;
+  /** The colours of the first line's text, and of what is in it. */
+  firstColors: string[];
   gap: number;
 }
 
@@ -80,7 +83,7 @@ async function looks(text: Locator): Promise<Looks> {
     const style = (el: HTMLElement) => ({ font: getComputedStyle(el).fontFamily, background: getComputedStyle(el).backgroundColor });
     const outer = getComputedStyle(box);
     const inner = box.getBoundingClientRect().width - parseFloat(outer.paddingLeft) - parseFloat(outer.paddingRight);
-    return { first: style(first), next: style(next), last: style(last), firstText: first.textContent, gap: Math.abs(inner - first.getBoundingClientRect().width) };
+    return { first: style(first), next: style(next), last: style(last), firstText: first.textContent, firstColors: [...new Set([first, ...first.querySelectorAll("*")].map((el) => getComputedStyle(el).color))], gap: Math.abs(inner - first.getBoundingClientRect().width) };
   });
 }
 
@@ -88,6 +91,7 @@ function expectCommitLine(seen: Looks): void {
   expect(seen.firstText).toBe(`commit> 3bdeca5 by @${ink.id} in ${REPO}: Leave gift cards out of coupons`);
   expect(seen.first.font).toMatch(/monospace/);
   expect(seen.first.background).toBe(YELLOW);
+  expect(seen.firstColors).toEqual([DARK]);
   expect(seen.gap).toBeLessThan(3);
   // The commit's body and Files list: monospace too (Can #35942), without the band.
   expect(seen.next.font).toMatch(/monospace/);
