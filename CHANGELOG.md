@@ -70,6 +70,8 @@
   blocked by it: the form opens in the same room with that bug's people and priority filled in (and its title for a
   similar one) and the link already picked. The ⋯ of a bug's message has "New bug similar to #…". Restart the Tasks
   service with the Hub if you run it on its own.
+- On a computer the page itself no longer moves: it could stand shifted up after a stray click, its top bar gone and as
+  much empty space at the bottom.
 
 ## 1.2.2 (2026-12-21)
 

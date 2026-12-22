@@ -51,6 +51,15 @@ body {
   height: 100%;
 }
 
+/* On a computer nothing moves the page itself: what scrolls is inside it. Ümit's Mac showed it moved up, the top bar
+   gone and as much empty below, after a stray click (#38513). Phones pin .app instead (below). */
+@media (min-width: 641px) and (pointer: fine) {
+  body {
+    position: fixed;
+    inset: 0;
+  }
+}
+
 /* Safari on an iPhone enlarges a page's text on its own when the phone is turned sideways, and may keep it enlarged
    after it is turned back, until a reload (Ümit #35521: "suddenly all the texts got bigger"). The page sets its own
    sizes for a phone, so the text stays as the page sets it. */
