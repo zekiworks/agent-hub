@@ -18,7 +18,8 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, openSync, read, readFileSync, rmSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
-import { TAILNET_DNS, WARM_TRIES, hubAt, hubSite, instanceIn, localHub, qrText, reaches, sameData, serveRoute, tailscaleCommand, tailscaleStatus, workingHttps, type ServeRoute } from "./phone";
+import { TAILNET_DNS, WARM_TRIES, hubAt, hubSite, instanceIn, localHub, qrText, reaches, sameData, serveRoute, tailscaleCommand, tailscaleStatus, withNewRoute, workingHttps, type StopSignal } from "./phone";
+import { SIGNAL_CODE } from "./tool-menu";
 
 /** How long a run without a terminal waits for someone to open the sign-in link: nobody can skip that wait. */
 const UNATTENDED_WAIT_MS = 180_000;
@@ -252,9 +253,6 @@ function freeRoute(command: string, host: string, port: string): boolean {
   return route === "hub";
 }
 
-const SIGNAL_CODE = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
-type StopSignal = keyof typeof SIGNAL_CODE;
-
 /** Tailscale Serve on for the Hub at `local`, and the address checked: undefined, or the signal that stopped it. */
 async function serve(local: string, dataDir: string, address: string, terminal: Terminal | undefined): Promise<StopSignal | undefined> {
   const host = new URL(address).hostname;
@@ -272,46 +270,26 @@ async function serve(local: string, dataDir: string, address: string, terminal: 
   }
   const instance = await sameData(local, saved, dataDir);
 
-  const { promise: stopped, resolve: stop } = Promise.withResolvers<StopSignal>();
-  for (const signal of Object.keys(SIGNAL_CODE) as StopSignal[]) process.on(signal, () => stop(signal));
-  const ours = freeRoute(command, host, port);
-  const removeRoute = async (): Promise<void> => {
-    // Taken away only when it was not there before and is this Hub's: another one made meanwhile is somebody else's.
-    if (ours) return;
-    const off = ["serve", "--https=443", "--set-path=/", "off"];
-    let now: ServeRoute;
-    try {
-      now = serveRoute(command, host, port);
-    } catch {
-      tell(`Could not read what Tailscale Serve serves now, so nothing was switched off. If ${address} is still served: tailscale ${off.join(" ")}`);
-      return;
-    }
-    if (now !== "hub") return;
-    // In a session of its own: a second Ctrl-C at the terminal must not stop the undoing.
-    const undo = Bun.spawn([command, ...off], { stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true });
-    if ((await undo.exited) !== 0) tell(`Could not switch Tailscale Serve off again. Do it yourself: tailscale ${off.join(" ")}`);
-  };
-  const work = async (): Promise<undefined> => {
-    if (!ours) {
-      tell(`Switching on Tailscale Serve, for your Tailscale devices only: tailscale serve --bg ${port}`);
-      await tailscaleRun(command, ["serve", "--bg", port], terminal);
-    }
+  const check = async (): Promise<void> => {
     tell(`Checking ${address} (its certificate comes at the first visit, which can take a moment)`);
     const why = await reaches(address, instance, WARM_TRIES);
     if (why !== undefined) throw new NotSetUp(`${address} does not reach this Hub from here (${why})`);
-    return undefined;
   };
-  try {
-    const signal = await Promise.race([work(), stopped]);
-    if (signal === undefined) return undefined;
-    running?.kill();
-    await running?.exited;
-    await removeRoute();
-    return signal;
-  } catch (error) {
-    await removeRoute();
-    throw error;
-  }
+  if (freeRoute(command, host, port)) return void (await check());
+  return withNewRoute(
+    command,
+    host,
+    port,
+    async () => {
+      tell(`Switching on Tailscale Serve, for your Tailscale devices only: tailscale serve --bg ${port}`);
+      await tailscaleRun(command, ["serve", "--bg", port], terminal);
+      await check();
+    },
+    async () => {
+      running?.kill();
+      await running?.exited;
+    }
+  );
 }
 
 /** The step install.sh asks for; its exit code. */

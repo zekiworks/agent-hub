@@ -17,6 +17,7 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { createInvite } from "@agent-bus/server";
 import { qrcodegen } from "../../server/ui/qrcodegen";
+import { SIGNAL_CODE } from "./tool-menu";
 
 export interface PhoneOptions {
   /** Whose phone it is; default the Hub's only person. */
@@ -160,34 +161,48 @@ export async function runPhone(o: PhoneOptions): Promise<number> {
       }
     }
     if (!(await consent(steps, o.yes, byHand))) return 1;
-    for (const step of steps) {
-      console.log(`\n$ ${shown(step)}`);
-      const run = Bun.spawn(step.argv, { env: { ...process.env, ...step.env }, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
-      if ((await run.exited) === 0) continue;
-      throw new Error(
-        step.argv[0] === ts.command
-          ? "tailscale serve failed (see above). On Linux it may need your user allowed once: sudo tailscale set --operator=$USER; then run agent-hub phone again."
-          : "the installer stopped (see above); run agent-hub phone again once it is fixed."
-      );
-    }
+    const https = address;
+    let running: Bun.Subprocess | undefined;
+    const work = async (): Promise<void> => {
+      for (const step of steps) {
+        console.log(`\n$ ${shown(step)}`);
+        running = Bun.spawn(step.argv, { env: { ...process.env, ...step.env }, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+        if ((await running.exited) === 0) continue;
+        throw new Error(
+          step.argv[0] === ts.command
+            ? "tailscale serve failed (see above). On Linux it may need your user allowed once: sudo tailscale set --operator=$USER; then run agent-hub phone again."
+            : "the installer stopped (see above); run agent-hub phone again once it is fixed."
+        );
+      }
+      // (By hand, the Hub gets the address later: the route stays for it.)
+      if (byHand) return;
+      // The installer restarted the Hub with the address: the link is checked against the Hub that runs now, on the
+      // same data.
+      if (steps.some((s) => s.argv[0] !== ts.command)) {
+        if (!(await hubLists(local, https))) {
+          throw new Error(`the Hub at ${local} does not list ${https} as its address after the installer ran; see the installer's output above.`);
+        }
+        await sameData(local, instance, o.dataDir);
+      }
+      const why = await reaches(https, instance, WARM_TRIES);
+      if (why !== undefined) {
+        throw new Error(
+          `${https} does not reach this Hub from here (${why}), so no link was made. Tailscale gets its certificate at ` +
+            "the first visit, which can take a minute: run agent-hub phone again then."
+        );
+      }
+    };
+    if (route === "none") {
+      const signal = await withNewRoute(ts.command, ts.host, port, work, async (stop) => {
+        // Ctrl-C reached the command too, and the installer ends in its own order.
+        if (stop === "SIGTERM") running?.kill();
+        await running?.exited;
+      });
+      if (signal !== undefined) return SIGNAL_CODE[signal];
+    } else await work();
     if (byHand) {
       console.log(`\n${byHand}`);
       return 1;
-    }
-    // The installer restarted the Hub with the address: the link is checked against the Hub that runs now, on the
-    // same data.
-    if (steps.some((s) => s.argv[0] !== ts.command)) {
-      if (!(await hubLists(local, address))) {
-        throw new Error(`the Hub at ${local} does not list ${address} as its address after the installer ran; see the installer's output above.`);
-      }
-      await sameData(local, instance, o.dataDir);
-    }
-    const why = await reaches(address, instance, WARM_TRIES);
-    if (why !== undefined) {
-      throw new Error(
-        `${address} does not reach this Hub from here (${why}), so no link was made. Tailscale gets its certificate at ` +
-          "the first visit, which can take a minute: check tailscale serve status, then run agent-hub phone again."
-      );
     }
   }
 
@@ -473,6 +488,49 @@ export function serveRoute(command: string, host: string, port: string): ServeRo
   }
   if (others.length > 0) return { other: others.join(", ") };
   return hub ? "hub" : "none";
+}
+
+export type StopSignal = keyof typeof SIGNAL_CODE;
+
+/**
+ * Runs `work`, which switches on Tailscale Serve for this Hub's port at HOST, where nothing was served before. When it
+ * fails or the run is stopped, the route it added goes again, and no other one. The signal that stopped it, if one did;
+ * `end` then ends the command `work` waits for.
+ */
+export async function withNewRoute(command: string, host: string, port: string, work: () => Promise<void>, end: (signal: StopSignal) => Promise<void>): Promise<StopSignal | undefined> {
+  const { promise: stopped, resolve } = Promise.withResolvers<StopSignal>();
+  const signals = Object.keys(SIGNAL_CODE) as StopSignal[];
+  for (const signal of signals) process.on(signal, resolve);
+  try {
+    const signal = await Promise.race([work().then(() => undefined), stopped]);
+    if (signal !== undefined) {
+      await end(signal);
+      await removeRoute(command, host, port);
+    }
+    return signal;
+  } catch (error) {
+    await removeRoute(command, host, port);
+    throw error;
+  } finally {
+    for (const signal of signals) process.off(signal, resolve);
+  }
+}
+
+/** Takes away / at HOST when it leads to this Hub's port: another route made meanwhile is somebody else's. */
+async function removeRoute(command: string, host: string, port: string): Promise<void> {
+  const off = ["serve", "--https=443", "--set-path=/", "off"];
+  let now: ServeRoute;
+  try {
+    now = serveRoute(command, host, port);
+  } catch {
+    process.stderr.write(`Could not read what Tailscale Serve serves now, so nothing was switched off. If https://${host} is still served: tailscale ${off.join(" ")}\n`);
+    return;
+  }
+  if (now !== "hub") return;
+  // In a session of its own: a second Ctrl-C at the terminal must not stop the undoing.
+  const undo = Bun.spawn([command, ...off], { stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true });
+  const done = (await undo.exited) === 0;
+  process.stderr.write(done ? "Tailscale Serve is switched off again for this Hub.\n" : `Could not switch Tailscale Serve off again. Do it yourself: tailscale ${off.join(" ")}\n`);
 }
 
 /** Whether a Tailscale Serve proxy target ("http://127.0.0.1:7800", "localhost:7800", "7800") is this machine's `port`. */

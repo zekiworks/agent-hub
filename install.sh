@@ -377,13 +377,16 @@ phone_step() {
       return 0
     fi
   elif [ "$FIRST_INSTALL" -eq 0 ] && [ "$TAILSCALE" != no ]; then
+    # No address, or this Tailscale network's from a run whose HTTPS did not work: that one is tried again. (Any other
+    # address is the person's own; and agent-hub phone replaces neither.)
+    case "$HUB_PUBLIC" in '' | https://*.ts.net) may_serve=1 ;; *) may_serve=0 ;; esac
     offered=1
     if [ "$TAILSCALE" != yes ]; then
       offered=0
       offer_phone || offered=$?
       [ "$offered" -ne 0 ] || return 0
     fi
-    if [ "$offered" -eq 1 ] && [ "$MODE" != other ] && [ -z "$HUB_PUBLIC" ] &&
+    if [ "$offered" -eq 1 ] && [ "$MODE" != other ] && [ "$may_serve" -eq 1 ] &&
       { [ "$TAILSCALE" = yes ] || [ ! -e "$STATE_DIR/tailscale-asked" ]; }; then
       prepared=0
       tailscale_prepare || prepared=$?
