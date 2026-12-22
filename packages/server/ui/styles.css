@@ -7597,10 +7597,8 @@ ul.md-list ul.md-list { list-style: circle; }
 }
 
 .message-ref-preview .answer-toast-text {
-  display: block;
-  overflow: visible;
-  white-space: pre-line;
-  -webkit-line-clamp: unset;
+  /* The card's height, without its header and edges. */
+  max-height: calc(min(320px, 100dvh - 16px) - 50px);
 }
 
 /* Answers elsewhere (toast.ts): tap to open the message, ✕ to close. Desktop: at the right, below the top bar and the
@@ -7915,18 +7913,53 @@ ul.md-list ul.md-list { list-style: circle; }
   color: var(--text);
 }
 
+/* The message's Markdown (text.ts, cardText; Can #38650), its first lines by height: a list, a table or code is cut there
+   as text is, fading out so that no line looks broken. */
 .answer-toast-text {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
+  --lines: 4;
+  display: flow-root;
+  max-height: calc(var(--lines) * 1.4em);
   overflow: hidden;
   font-size: 14px;
+  line-height: 1.4;
   overflow-wrap: anywhere;
   cursor: inherit;
 }
-
 .answer-toast-text.expanded {
-  -webkit-line-clamp: unset;
+  max-height: none;
+}
+.answer-toast-text.clipped:not(.expanded) {
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 0.8em), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 0.8em), transparent);
+}
+
+/* Closer together than in a conversation, headings no larger than the text, and nothing scrolls inside a card. */
+.answer-toast-text > * + * {
+  margin-top: 4px;
+}
+.answer-toast-text .md-h {
+  font-size: 1em;
+  line-height: inherit;
+  color: inherit;
+}
+.answer-toast-text .md-pre {
+  padding: 4px 8px;
+  overflow: hidden;
+  white-space: pre-wrap;
+}
+.answer-toast-text .md-table-box {
+  margin-bottom: 0;
+  padding: 0;
+  border: 0;
+}
+.answer-toast-text .md-table-wrap {
+  overflow: hidden;
+}
+.answer-toast-rest {
+  color: var(--muted);
+}
+.answer-toast-text .md-table :is(th, td) {
+  padding: 1px 8px;
 }
 
 /* Very short viewport (e.g. the phone keyboard is up): who wrote where, one line, ✕ (toast.ts). */
@@ -7936,7 +7969,10 @@ ul.md-list ul.md-list { list-style: circle; }
 
 .answer-toasts-tight .answer-toast-text,
 .answer-toasts-tight .answer-toast-text.expanded {
-  -webkit-line-clamp: 1;
+  --lines: 1;
+  max-height: calc(var(--lines) * 1.4em);
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 /* Keep a compact preview on phones with More for the rest and room to reach the close control. */
@@ -7944,11 +7980,8 @@ ul.md-list ul.md-list { list-style: circle; }
   .answer-toasts {
     width: min(320px, calc(100vw - 16px));
   }
-  .answer-toasts .answer-toast-text:not(.expanded) {
-    -webkit-line-clamp: 2;
-  }
-  .answer-toasts-tight .answer-toast-text:not(.expanded) {
-    -webkit-line-clamp: 1;
+  .answer-toasts:not(.answer-toasts-tight) .answer-toast-text {
+    --lines: 2;
   }
 }
 

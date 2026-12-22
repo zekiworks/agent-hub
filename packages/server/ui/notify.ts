@@ -1,6 +1,6 @@
 // Browser notifications for the ●● messages (mentions of me, tasks assigned to me, conversations of two), and the tab
 // title and icon that show how many are unread.
-import type { Conversation, Message } from "@agent-bus/protocol";
+import { plainText, type Conversation, type Message } from "@agent-bus/protocol";
 import { BRAND, BRAND_ICON } from "./brand";
 import { dom } from "./dom";
 import { el } from "./html";
@@ -65,7 +65,7 @@ export function notify(message: Message, conv: Conversation): void {
   if (pushOnHere()) return;
   const files = message.files.length > 0 ? ` [${message.files.map((f) => f.name).join(", ")}]` : "";
   const title = `${message.from} · ${conversationTitle(conv)}`;
-  const options = { body: `${message.text.slice(0, 300)}${files}`, tag: `${conv.id}-${message.seq}`, data: { url: `/?n=${message.seq}${message.task ? `&task=1&for=${encodeURIComponent(state.me)}` : ""}#/c/${conv.id}` } };
+  const options = { body: `${plainText(message.text).slice(0, 300)}${files}`.trim(), tag: `${conv.id}-${message.seq}`, data: { url: `/?n=${message.seq}${message.task ? `&task=1&for=${encodeURIComponent(state.me)}` : ""}#/c/${conv.id}` } };
   // Through the service worker where there is one (sw.js opens the conversation on a tap): phones' browsers refuse
   // `new Notification` with a TypeError. Whatever fails, the message on the page is not held up by it.
   void (async () => {

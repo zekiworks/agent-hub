@@ -212,7 +212,17 @@ function blocks(src: string[], plain: PlainRenderer): Node[] {
         return c;
       };
       const thead = el("thead", "", [el("tr", "", header.map((t, c) => cell("th", t, c)))]);
-      const tbody = el("tbody", "", rows.map((r) => el("tr", "", header.map((_, c) => cell("td", r[c] ?? "", c)))));
+      // What a row lacks is one empty cell, however wide the table: a cell each made a table of a wide header and many
+      // short rows millions of cells (Codex #38680).
+      const tbody = el("tbody", "", rows.map((r) => {
+        const cells = r.slice(0, header.length).map((t, c) => cell("td", t, c));
+        if (cells.length < header.length) {
+          const rest = el("td", "");
+          rest.colSpan = header.length - cells.length;
+          cells.push(rest);
+        }
+        return el("tr", "", cells);
+      }));
       const table = el("table", "md-table", [thead, tbody]);
       // Each table in its own frame with Copy (Ümit #18009), so it pastes as the same table.
       out.push(el("div", "md-table-box", [tableCopyButton(src.slice(start, i).join("\n"), table), el("div", "md-table-wrap", [table])]));

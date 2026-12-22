@@ -182,10 +182,23 @@ test("only people subscribe, only to a browser's push service, with a real key",
 });
 
 test("a notification's text has no markdown marks (Ümit #14043)", async () => {
-  const { plainText } = await import("../packages/server/src/push");
+  const { plainText } = await import("../packages/protocol/src/plain");
   expect(plainText("**hide ▴** while the agents show, see [the notes](https://x.y/z)\n\n> quoted\n- item `code`")).toBe(
-    "hide ▴ while the agents show, see the notes quoted item code"
+    "hide ▴ while the agents show, see the notes quoted • item code"
   );
+  // Tables, rules and italics too (Can #38650); names with underscores or stars, and code, stay as written.
+  expect(plainText("| Model | Score |\n|---|---:|\n| *Tiny* | 72.7% |\n\n---\n\n1. run `__init__` in my_file_name, 2 * 3 * 4\n\n```py\nx = 1\n```")).toBe(
+    "Model · Score Tiny · 72.7% 1. run __init__ in my_file_name, 2 * 3 * 4 x = 1"
+  );
+  // Code as written, in a block, in a link's words, in a table and with a link in it.
+  expect(plainText("```py\n# note\n- flag\n__init__ = x ** 2\n```\nsee [`a.ts`](https://x.y) and `[b](c)`\n\n| `k|v` | **on** |")).toBe(
+    "# note - flag __init__ = x ** 2 see a.ts and [b](c) k|v · on"
+  );
+  expect(plainText("**use `cart.ts` now**, 2 ** 3, __really__ _so_ ~~old~~")).toBe("use cart.ts now, 2 ** 3, really so old");
+  // The longest message, whatever it is made of, does not hold up the Hub.
+  const from = performance.now();
+  for (const part of [" ", "[", "__a ", "__a__b ", "[a](", "[a]( ", "| -", "`", "``a", "*", "*a ", "_a ", "> ", "- "]) plainText(part.repeat(100_000 / part.length));
+  expect(performance.now() - from).toBeLessThan(1_000);
 });
 
 test("a notification names the room, the thread and the sub-thread the message is in, a long title cut (Ümit #35065)", async () => {
