@@ -206,8 +206,8 @@ async function phone(...args: string[]): Promise<{ code: number; out: string }> 
   return { code, out: out + err };
 }
 
-/** `agent-hub phone …` at a terminal, answering `answer` to its question; resolves with its exit code and output. */
-async function phoneAtTerminal(answer: string, ...args: string[]): Promise<{ code: number; out: string; asked: string[] }> {
+/** `agent-hub phone …` at a terminal, answering `answer` (a function first does something) to its question; resolves with its exit code and output. */
+async function phoneAtTerminal(answer: string | (() => string | Promise<string>), ...args: string[]): Promise<{ code: number; out: string; asked: string[] }> {
   let out = "";
   let asked: string[] = [];
   let answered = false;
@@ -222,7 +222,7 @@ async function phoneAtTerminal(answer: string, ...args: string[]): Promise<{ cod
           answered = true;
           // What had run by the time it asked.
           asked = calls();
-          terminal.write(`${answer}\r`);
+          void Promise.resolve(typeof answer === "string" ? answer : answer()).then((text) => terminal.write(`${text}\r`));
         }
       },
     },
@@ -505,7 +505,7 @@ test("with Tailscale here, it says what it will run and asks; no runs nothing, y
   // Nothing ran before the answer; then Tailscale serves the Hub's port, and the installer of the release that runs
   // gives the Hub the address, without a sign-in link of its own (Codex #34654).
   expect(yes.asked).toEqual(["status --json", "serve status --json", "status --json", "serve status --json"]);
-  expect(calls()).toEqual(["status --json", "serve status --json", "status --json", "serve status --json", `serve --bg ${port}`]);
+  expect(calls()).toEqual([...yes.asked, "serve status --json", `serve --bg ${port}`]);
   expect(readFileSync(path.join(root, "installer"), "utf8").trim()).toBe(
     `AGENT_HUB_REF=c0ffee AGENT_HUB_NO_SIGNIN_LINK=1 --name maya --tools none --public-url ${TS_URL}`
   );
@@ -663,6 +663,42 @@ test("Tailscale Serve's route to another service is left alone; one to this Hub'
   expect(calls()).not.toContain(`serve --bg ${port}`);
   expect(invitesIn(hub)).toBe(0);
 }, 30_000);
+
+test("a route made while the question is open stays: neither serve nor off runs, for this Hub's port or another (Codex #38830)", async () => {
+  fakeTailscale();
+  const { url, port, dataDir } = await installedFixture();
+  for (const [target, said] of [
+    [port, "changed while this waited for your answer. Nothing was changed; run agent-hub phone again."],
+    [3000, "Tailscale Serve already serves something else"],
+  ] as const) {
+    writeFileSync(path.join(root, "serve.json"), "{}\n");
+    const route = JSON.stringify({ TCP: { "443": { HTTPS: true } }, Web: { [`${TS_HOST}:443`]: { Handlers: { "/": { Proxy: `http://127.0.0.1:${target}` } } } } });
+    const run = await phoneAtTerminal(() => {
+      writeFileSync(path.join(root, "serve.json"), route);
+      return "y";
+    }, "--url", url, "--data-dir", dataDir);
+    expect(run.code, run.out).toBe(1);
+    expect(run.out).toContain(said);
+    expect(readFileSync(path.join(root, "serve.json"), "utf8")).toBe(route);
+  }
+  expect(calls().filter((c) => !c.endsWith("status --json"))).toEqual([]);
+  expect(existsSync(path.join(root, "installer"))).toBe(false);
+}, 60_000);
+
+test("another Hub that answers on the port by the time of the yes: nothing runs (Codex #38830)", async () => {
+  fakeTailscale();
+  const hub = startHub({ publicUrls: [TS_URL] });
+  const run = await phoneAtTerminal(async () => {
+    const port = Number(new URL(hub.url).port);
+    hubs.splice(hubs.indexOf(hub), 1);
+    await hub.stop();
+    hubs.push(createBusServer({ host: "127.0.0.1", port, dataDir: path.join(root, "other"), humans: ["maya"] }));
+    return "y";
+  }, "--url", hub.url, "--data-dir", hub.dataDir);
+  expect(run.code, run.out).toBe(1);
+  expect(run.out).toContain("[y/N]");
+  expect(calls().filter((c) => !c.endsWith("status --json"))).toEqual([]);
+}, 60_000);
 
 test("the installer is not run over the Hub's other public address, nor unpinned (Codex #34654)", async () => {
   fakeTailscale();
