@@ -136,6 +136,9 @@ browserTest("behind a Workspace opened from a phone's list the room stays unread
     await page.reload();
     await page.locator("#pane").waitFor({ state: "visible", timeout: 10_000 });
     await page.locator("#link-status[data-state=live]").waitFor({ state: "attached", timeout: 10_000 });
+    // Before the next message, which would hide that the start had read it (Codex #39907).
+    await page.waitForTimeout(500);
+    expect([how, await seen()]).toEqual([how, false]);
     await say(`After a reload, ${how}`);
     await banners.filter({ hasText: `After a reload, ${how}` }).waitFor({ timeout: 5_000 });
     await page.waitForTimeout(500);
