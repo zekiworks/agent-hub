@@ -17,7 +17,7 @@ import "./group";
 import { hooks } from "./hooks";
 import { setIcon } from "./icons";
 import { applyActivity, applyLiveDenied, setLiveAgents, syncWatch } from "./live";
-import { knownUntil, loadChain, loadEarlierUntil, loadMessages, loadState, missedBanners, movedDuringLoad, receive, threadsMoved } from "./loading";
+import { knownUntil, loadChain, loadEarlierUntil, loadMessages, loadState, missedBanners, movedDuringLoad, newestLoaded, receive, threadsMoved } from "./loading";
 import { loadAgentRequests } from "./machines";
 import { closeMention, refreshMention } from "./mentions";
 import { setDetails, setPhoneList, wasOnPhoneList } from "./phones";
@@ -398,6 +398,13 @@ function handleFrame(frame: ViewerServerFrame): void {
     case "agent-tokens":
       void loadAgentRequests();
       break;
+    case "newest":
+      // A message that came after this page's state was read and before its connection was in place is in neither
+      // (#39740). Only at the start: a reconnect loads the state once it is connected.
+      if (startChecked) break;
+      startChecked = true;
+      if (newestLoaded !== undefined && frame.seq > newestLoaded) void resync(newestLoaded);
+      break;
     case "error":
       // The session ended (signed out elsewhere, passkey removed): sign in again.
       location.assign("/auth");
@@ -405,14 +412,17 @@ function handleFrame(frame: ViewerServerFrame): void {
   }
 }
 
+/** Whether what came between the page's first state and its connection has been looked for. */
+let startChecked = false;
+
 /**
  * After a reconnect: refresh state; banners for what came meanwhile. Every room keeps its list (it may have a gap): the
  * open one fetches what it missed now, the others when they are opened. Emptied to "Loading…", the open room stopped
  * the video being watched each time the Hub restarted for an update (Ümit #27598); the others came back blank and
- * reloaded on a phone over Tailscale, whose connection comes back after every few seconds away (Ümit #33906).
+ * reloaded on a phone over Tailscale, whose connection comes back after every few seconds away (Ümit #33906). Also at
+ * the start, when a message came between the state and the connection (#39740); `after`: the newest message known before.
  */
-async function resync(): Promise<void> {
-  const after = knownUntil();
+async function resync(after = knownUntil()): Promise<void> {
   // Marked at once, before anything is awaited (Codex #33921); pages still on their way are out of date (Codex #33934).
   state.reconnects++;
   for (const id of state.caches.keys()) state.stale.add(id);
@@ -445,7 +455,10 @@ async function resync(): Promise<void> {
   // The open room fetches what it missed through applyView (it is stale now); so do History and bugs' linked bugs.
   historyStale();
   linkedBugsStale();
+  // On a phone the list of conversations stays in front, as at the start: applyView opens the room behind it.
+  const onList = dom.app.classList.contains("phone-list");
   applyView(state.view);
+  if (onList) setPhoneList(true);
   // A summary dismissed on another device meanwhile goes here too (Ümit #33323, i9).
   void refreshSummary();
   // Answers to me that came while the page was stopped or offline get their banners now (Ümit #19579).

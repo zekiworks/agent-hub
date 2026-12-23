@@ -636,6 +636,7 @@ export class Hub {
   addViewer(ws: Socket): void {
     this.viewers.add(ws);
     this.sendParticipants([ws]);
+    ws.send(JSON.stringify({ type: "newest", seq: this.db.maxSeq() } satisfies ViewerServerFrame));
   }
 
   removeViewer(ws: Socket): void {

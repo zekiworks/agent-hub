@@ -1098,6 +1098,11 @@ export type ViewerServerFrame =
   | { type: "needs" }
   /** The viewer came back after a time away, or dismissed its summary on another page (Ümit #33323, i9): GET /api/summary. */
   | { type: "summary" }
+  /**
+   * Once, as the viewer's connection is in place: the Hub's newest message then (#39740). Later ones come as frames; a
+   * page whose GET /api/state had an older `newest` missed what came between the two.
+   */
+  | { type: "newest"; seq: number }
   /** `liveAgents`: for a person without universal_reader, the agents whose Live they may watch now (Ümit #33597). */
   | { type: "participants"; participants: Participant[]; liveAgents?: string[] }
   | ReceiptFrame
@@ -1182,6 +1187,8 @@ export interface StateResponse {
   /** Among the pages, those shown on every agent's page (`--ext name=url,agents=Home`; Can #14261): name → tab label.
    * The frame gets ?agent=<id> of the agent whose project or DM is open. */
   agentTabs?: Record<string, string>;
+  /** The Hub's newest message when this was read (#39740): compared with the viewer frame `newest`. */
+  newest?: number;
   /** Which website the Hub serves now (a page loaded with another one reloads to it; Ümit #19176). */
   uiVersion?: string;
   /**
