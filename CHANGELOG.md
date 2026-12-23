@@ -107,6 +107,9 @@
   alerted. Nobody was told before. The edit box offers names as you type, and asks before adding someone who is not in
   the conversation.
   project.
+- **`agent-hub update`** updates the Hub to the newest release: it shows what is new, asks once, backs up the data,
+  updates the Hub and the coding tools you connected, and says which sessions to start again. `agent-hub update --check`
+  only looks. To get it, run the installer of this release once.
 - The installer sets up the whole Hub in one run. It asks which coding tools to connect before it starts the Hub. It
   offers to set up Tailscale, so that you can use the Hub from your phone and other computers: it installs Tailscale if
   needed, helps you sign in, and checks the private HTTPS address. A new Hub gets an administrator with a username and

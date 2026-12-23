@@ -680,3 +680,25 @@ test("the tools and extensions are chosen before a new Hub starts, the tools con
   expect(again.code, again.out).toBe(0);
   expect(existsSync(at(".qwen/settings.json"))).toBe(false);
 }, 90_000);
+
+test("--update at a terminal: a Hub that runs keeps its people, address and service, and nothing is asked", async () => {
+  expect((await atTerminal([[TAILSCALE, "n\r"], USERNAME, ...SECRET], ...QUIET)).code).toBe(0);
+  const pid = readFileSync(at(".local/state/agent-hub/hub.pid"), "utf8");
+  const again = await atTerminal([], "--update");
+  expect(again.code, again.out).toBe(0);
+  expect(again.out).toContain("This machine's Hub runs main");
+  expect(again.out).not.toContain("SIGN-IN LINK:");
+  expect(again.out).not.toContain("ALLOW THIS MACHINE");
+  expect(readFileSync(at(".local/state/agent-hub/hub.pid"), "utf8")).toBe(pid);
+  expect(readFileSync(at(".local/state/agent-hub/humans"), "utf8").trim()).toBe("maya");
+  const other = await unattended("--update", "--name", "leo");
+  expect(other.code).toBe(1);
+  expect(other.out).toContain("--update keeps the Hub as it was set up, so it takes no other option");
+}, 60_000);
+
+test("--update without a Hub of the installer's stops before anything is changed", async () => {
+  const run = await unattended("--update");
+  expect(run.code).toBe(1);
+  expect(run.out).toContain("this installer set up no Hub on this machine");
+  expect(existsSync(at(".local/state/agent-hub"))).toBe(false);
+}, 60_000);

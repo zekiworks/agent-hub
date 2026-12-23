@@ -29,6 +29,7 @@ import type { TrainSuggestionsOptions } from "../../complete-ext/finetune/train-
 import { runAdmin } from "./admin";
 import { runTicketed } from "./run";
 import { runPhone } from "./phone";
+import { runUpdate } from "./update";
 import { startTasks, type TasksProcess } from "./tasks";
 import { addBundledExtensions } from "./extensions";
 import { hubEnv, hubHome } from "../../protocol/src/home";
@@ -64,6 +65,7 @@ const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir
        agent-hub train-suggestions [--data-dir DIR] [--people carol,uma] [--gpu N | --cpu] [--test-days 4] [--model-out FILE]
                                [--llama-cpp DIR] [--python FILE] [--max-gib N] [--install-weekly] [--smoke]
                                [--corrections FILE] [--test-corrections FILE] [--test-only FILE]
+       agent-hub update [--check] [--yes] [--to VERSION]
        agent-hub --version
 
 install / uninstall: put this machine's HARNESS on the Hub, or take it off. HARNESS is one of
@@ -98,6 +100,11 @@ up: after a reboot, asks the Hub which agents of this machine were running (omp,
   session the person quit (omp, pi) is out; one lost to a reboot, a crash or the network stays in. Agents running now
   or with a window in their folder are left alone, so running it again adds only what is missing. --dry-run lists what
   it would do.
+
+update: puts the newest release of Agent Hub on this computer, for a Hub the installer set up. It shows what is new and
+  asks once (--yes: not at all), then runs that release's installer: the data is backed up, the Hub restarted and
+  checked, and the coding tools connected before are updated. --check only says whether there is a newer release.
+  --to takes a release by its version, never an older one.
 
 doctor: what is installed here, which Hub each install joins, whether it is reachable, which agents of this machine
   are on it, and the agent token.
@@ -572,6 +579,14 @@ export async function runCli(argv: string[]): Promise<number> {
       return await runPhoneCommand(rest);
     } catch (error) {
       console.error(`agent-hub phone: ${error instanceof Error ? error.message : String(error)}`);
+      return 1;
+    }
+  }
+  if (command === "update") {
+    try {
+      return await runUpdate(rest);
+    } catch (error) {
+      console.error(`agent-hub update: ${error instanceof Error ? error.message : String(error)}`);
       return 1;
     }
   }

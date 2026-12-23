@@ -21,8 +21,9 @@
 # (refused), decoy processes and a stale hub.pid that must survive, and a proxied Hub accepting passkeys only from
 # https://localhost. And the extensions: asked at a terminal before a new Hub starts, taken from --extensions, checked against
 # fake model servers, kept by another run and by an upgrade (from the released 1.2.3 too), and turned off again. Near the
-# end: a new Hub installed at a terminal, with an administrator who signs in with the password, and the released 1.2.3
-# upgraded at a terminal, where nobody becomes administrator.
+# end: a new Hub installed at a terminal, with an administrator who signs in with the password, then updated with
+# `agent-hub update` from a stand-in for GitHub's releases; and the released 1.2.3 upgraded at a terminal, where nobody
+# becomes administrator.
 # Removes its image, container and temp folder afterwards (KEEP=1 keeps them).
 set -eu
 
@@ -140,6 +141,15 @@ git -C "$TMP/work" -c advice.detachedHead=false checkout -q v1.0.0
 echo "<!-- smoke side -->" >>"$TMP/work/packages/server/ui/index.html"
 git -C "$TMP/work" -c user.name=smoke -c user.email=smoke@localhost commit -q -am "smoke: v1.0.1-side"
 git -C "$TMP/work" push -q origin "HEAD:refs/tags/v1.0.1-side"
+# v99.0.0, published as a release is (its installer, notes and checksum), for `agent-hub update` from v1.0.0.
+git -C "$TMP/work" -c advice.detachedHead=false checkout -q v1.0.0
+sed 's/^REF_DEFAULT=.*/REF_DEFAULT="v99.0.0"/' "$REPO/install.sh" >"$TMP/work/install.sh"
+sed '0,/"version": "[^"]*"/s//"version": "99.0.0"/' "$TMP/work/package.json" >"$TMP/edit.ts" && mv "$TMP/edit.ts" "$TMP/work/package.json"
+make_tag v99.0.0 2.0.0-smoke99 smoke_v99
+mkdir -p "$TMP/releases/v99.0.0"
+cp "$TMP/work/install.sh" "$TMP/releases/v99.0.0/install.sh"
+(cd "$TMP/releases/v99.0.0" && sha256sum install.sh >SHA256SUMS && printf '## New\n\n- **Smoke news.** For this test.\n' >notes.md)
+cp "$REPO/tests/support/release-server.ts" "$TMP/release-server.ts"
 rm -rf "$TMP/work"
 cp "$REPO/install.sh" "$TMP/install.sh"
 # The fake model servers of the tests: a chat-only one on 9971, a llama.cpp /completion one on 9972 (127.0.0.1).
@@ -241,7 +251,7 @@ if [ "$MODE" = systemd ]; then
 else
   docker run -d --init --name "$NAME" -v "$TMP:/src:ro" "$IMAGE" sleep infinity >/dev/null
 fi
-docker exec "$NAME" sh -c 'cp -r /src/agent-hub.git /src/install.sh /src/install-1.0.0.sh /src/install-1.2.3.sh /src/smoke-db.ts /src/smoke-models.ts /src/doc-*.sh /srv/ && chown -R maya /srv/agent-hub.git /srv/install.sh /srv/install-1.0.0.sh /srv/install-1.2.3.sh /srv/smoke-db.ts /srv/smoke-models.ts /srv/doc-*.sh'
+docker exec "$NAME" sh -c 'cp -r /src/releases /src/release-server.ts /srv/ && chmod -R a+rX /srv/releases /srv/release-server.ts && cp -r /src/agent-hub.git /src/install.sh /src/install-1.0.0.sh /src/install-1.2.3.sh /src/smoke-db.ts /src/smoke-models.ts /src/doc-*.sh /srv/ && chown -R maya /srv/agent-hub.git /srv/install.sh /srv/install-1.0.0.sh /srv/install-1.2.3.sh /srv/smoke-db.ts /srv/smoke-models.ts /srv/doc-*.sh'
 # Someone who used Agent Hub before 1.0.1 has ~/.agent-bus: a new install there keeps that folder (the main flow below
 # runs on it); a machine without it gets ~/.agent-hub (checked at the end).
 docker exec -u maya "$NAME" mkdir /home/maya/.agent-bus
@@ -2011,6 +2021,28 @@ check "the password is in no file of the installer's or the Hub's" as_maya '! gr
 rc=0; install_run newtty-again "--name maya --tools none" || rc=$?
 check "run again without a terminal: exits 0, the account as it was" sh -c "[ \"\$1\" -eq 0 ] && grep -q 'Sign in as maya with your password.' '$TMP/newtty-again.log'" _ "$rc"
 check "one administrator still" admins_are "people=1 admins=1 passwords=1"
+
+echo "== agent-hub update (Can #39267) at a terminal, one Enter: that Hub, with its administrator, typing and qwen, goes to the newest release"
+rc=0; run_log updtool 'PATH=$HOME/bin:$PATH sh -s -- --name maya --tools qwen </srv/install.sh' || rc=$?
+check "qwen is connected" [ "$rc" -eq 0 ]
+as_maya '(setsid nohup "$HOME/.bun/bin/bun" /srv/release-server.ts /srv/releases v99.0.0 9980 >/tmp/releases.log 2>&1 </dev/null &) ; i=0; until curl -sS -o /dev/null http://127.0.0.1:9980/releases/latest 2>/dev/null; do i=$((i+1)); [ $i -le 50 ] || exit 1; sleep 0.2; done'
+before_pids=$(hub_pids)
+check "--check exits 0" run_log updcheck 'AGENT_HUB_RELEASES=http://127.0.0.1:9980 "$HOME/.local/bin/agent-hub" update --check'
+check "it names the new release and its news" sh -c "grep -q ' → 99.0.0' '$TMP/updcheck.log' && grep -q 'Smoke news' '$TMP/updcheck.log'"
+check "and leaves the Hub alone" [ "$(hub_pids)" = "$before_pids" ]
+backups=$(as_maya 'ls -d ~/agent-bus-backup-* 2>/dev/null | wc -l')
+check "the update exits 0" run_log update 'printf "\n" | AGENT_HUB_RELEASES=http://127.0.0.1:9980 PATH=$HOME/bin:$PATH script -qec "\$HOME/.local/bin/agent-hub update" /dev/null'
+check "the new release runs" version_is 2.0.0-smoke99
+check "after one backup of the data" [ "$(as_maya 'ls -d ~/agent-bus-backup-* | wc -l')" = "$((backups + 1))" ]
+check "it asked one question" sh -c "[ \"\$(grep -c '\[Y/n\]\|\[y/N\]' '$TMP/update.log')\" = 1 ] && ! grep -qE 'Select the coding tool|Select Agent Hub extensions|Administrator username:|SIGN-IN LINK:' '$TMP/update.log'"
+check "it updated qwen and says to restart its sessions" sh -c "grep -q \"Updating qwen's adapter\" '$TMP/update.log' && grep -q '^RESTART SESSIONS: sessions of qwen ' '$TMP/update.log'"
+check "the account is as it was" admins_are "people=1 admins=1 passwords=1"
+check "typing still runs" ext_run complete
+check "and Tasks" tasks_run
+check "the command is the new release's" as_maya '[ "$("$HOME/.local/bin/agent-hub" --version)" = 99.0.0 ]'
+check "again: nothing to do, exits 0" run_log updagain 'AGENT_HUB_RELEASES=http://127.0.0.1:9980 "$HOME/.local/bin/agent-hub" update --yes'
+check "saying so" has updagain "Agent Hub 99.0.0 is the newest version. Nothing to update."
+as_maya 'pkill -f "[r]elease-server.ts"' || true
 
 echo "== the released 1.2.3, installed by its own installer, then this installer over it at a terminal: nobody becomes administrator"
 wipe_all

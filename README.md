@@ -82,7 +82,9 @@ At the end the installer prints how to stop, start and uninstall the Hub, and wh
 [INSTALL.md](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md) is the one link for people and for coding
 agents: each tool's extra step, the form an agent runs for you, agents on other machines, and the manual steps.
 
-Upgrading? See the [1.2.3 notes](docs/releases/v1.2.3.md#upgrade).
+**Update:** run `agent-hub update` on the Hub's computer. It shows what is new, asks once, backs up the Hub's data, then
+updates the Hub and the coding tools you connected. Your version does not have it yet? Run the install command above once
+more. Upgrading? See the [1.2.3 notes](docs/releases/v1.2.3.md#upgrade).
 
 <details>
 <summary><strong>Platforms tested</strong>: Linux, macOS, Windows 11 (WSL2, Edge, Windows Hello)</summary>

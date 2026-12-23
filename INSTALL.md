@@ -52,7 +52,10 @@ It asks a few questions, then does the rest by itself:
 9. connects the tools you chose, and prints the Hub's addresses and how to sign in: with your password, or with a
    one-time link. With an HTTPS address that works it also shows a QR code to scan with your phone.
 
-Running it again is safe: it reuses what is there. If this machine's Hub was set up for someone else, it stops
+To update later, run `agent-hub update`: it asks once and keeps everything as you set it up
+([docs/operations.md](docs/operations.md#upgrade)).
+
+Running the script again is safe: it reuses what is there. If this machine's Hub was set up for someone else, it stops
 without a link and says how to add you. The installer of a newer release upgrades the checkout the Hub runs from, as
 long as the Hub's service is unchanged since install (otherwise it stops and you upgrade by hand,
 [docs/operations.md](docs/operations.md#upgrade)): before the code changes, it stops the Hub (if it runs) and backs up

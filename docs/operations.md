@@ -453,14 +453,28 @@ same state in its room and in the Inbox, and send a DM to an agent.
 
 ## Upgrade
 
-**A Hub the installer started:** tell the agents first (a short `@all` message), stop the Tasks and status services
-if you run them, then run the installer again, with the same name. This address always has the newest release:
+**A Hub the installer started:** tell the agents first (a short `@all` message), stop the Tasks and status services if
+you run them yourself, then run, on the Hub's computer:
+
+```sh
+agent-hub update
+```
+
+It finds the newest release, shows what is new and asks once. Then it runs that release's installer, after checking it
+against the checksum published with the release, and keeps the Hub as it was set up: people, address, extensions. The
+coding tools connected before are updated too; it says which sessions to start again. `--check` only says whether there
+is a newer release, `--yes` does not ask (an agent, or a script), and `--to VERSION` takes one release, never an older
+one. When an update fails, it says how to go back; run it again to go on with one that did not finish. Nothing updates
+by itself, and the command asks GitHub for the release only when you run it.
+
+`agent-hub update` came after 1.2.3. From 1.2.3 or older, or to choose the tools and extensions again on the way, run the
+installer again, with the same name. This address always has the newest release:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/stable/install.sh | sh -s -- --name NAME
 ```
 
-It stops the Hub, backs up its data to `~/agent-bus-backup-…/hub.tar` (restore it as [above](#restore)), then updates
+Either way the installer stops the Hub, backs up its data to `~/agent-bus-backup-…/hub.tar` (restore it as [above](#restore)), then updates
 the checkout to that release, builds it, and starts it, as a systemd user service, LaunchAgent (macOS) or
 `nohup` process, the way it started it before. Running the same release's installer again reuses the checkout and
 leaves an already-running Hub running, unless its public address changes: a different `--public-url` (including
@@ -472,7 +486,7 @@ drop-ins, nothing waiting for `systemctl --user daemon-reload`); otherwise it st
 upgrade by hand as below. So give the Hub its HTTPS address for phones with the installer's `--public-url`, not by
 editing the service ([remote.md](remote.md)).
 
-If you run Tasks: once the installer is done, start the Tasks service from the upgraded checkout, wait until it
+If you run Tasks yourself: once the installer is done, start the Tasks service from the upgraded checkout, wait until it
 answers, then restart the Hub once more: stop it as in [Backup](#backup) and start it as in
 [Start the Hub](#start-the-hub). The Hub replays pending task events only when Tasks answers at its start, and the
 installer starts the Hub while Tasks is still stopped. Start the status service again too.
