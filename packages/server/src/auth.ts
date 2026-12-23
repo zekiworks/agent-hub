@@ -127,8 +127,8 @@ CREATE TABLE IF NOT EXISTS auth_signups (
   created_at INTEGER NOT NULL
 );
 -- Who asks to join with Sign Up (sign-up.ts; Can #39536), with the passkey they made: no person until an administrator
--- lets them in. secret_hash: of what the waiting page asks with. source: the network address they asked from. An allowed
--- one stays until its first sign-in, a refused one until it is forgotten.
+-- lets them in. secret_hash: of what the waiting page asks with. An allowed one stays until its first sign-in, a refused
+-- one until it is forgotten.
 CREATE TABLE IF NOT EXISTS auth_signup_requests (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -141,10 +141,15 @@ CREATE TABLE IF NOT EXISTS auth_signup_requests (
   sign_count INTEGER NOT NULL,
   user_verified INTEGER NOT NULL,
   label TEXT NOT NULL,
-  source TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS auth_signup_waiting ON auth_signup_requests(name) WHERE state = 'waiting';
+-- One row for each request made, with the network address it came from: what the limit per address counts, whatever
+-- became of the request.
+CREATE TABLE IF NOT EXISTS auth_signup_sources (
+  source TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
 `;
 
 const hash = (token: string): string => createHash("sha256").update(token).digest("hex");
@@ -171,13 +176,19 @@ export function signedUpHumans(db: Database): string[] {
 
 /**
  * A one-time enrollment link token for `human`, valid 10 minutes. Only someone with the bus's database can make one.
- * The name is then theirs: someone else's request to join with it is dropped.
+ * Throws, changing nothing, for a name that is no person's, someone's who only asked to join with it too. A person's
+ * name is theirs: a request to join with it (they are one by --humans since) is dropped.
  */
 export function createInvite(db: Database, human: string, now = Date.now()): string {
   ensureAuthSchema(db);
-  db.query("DELETE FROM auth_signup_requests WHERE name = ?1 AND state = 'waiting'").run(human);
   const t = token();
-  db.query("INSERT INTO auth_invites (token_hash, human, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)").run(hash(t), human, now, now + INVITE_MS);
+  db.transaction(() => {
+    if (!db.query("SELECT 1 FROM participants WHERE id = ?1 AND kind = 'human'").get(human)) {
+      throw new Error(`@${human} is not a person on this Hub; add them first: agent-hub add-person ${human}`);
+    }
+    db.query("DELETE FROM auth_signup_requests WHERE name = ?1 AND state = 'waiting'").run(human);
+    db.query("INSERT INTO auth_invites (token_hash, human, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)").run(hash(t), human, now, now + INVITE_MS);
+  }).immediate();
   return t;
 }
 
@@ -577,8 +588,8 @@ export class HumanAuth {
         this.db
           .query(
             `INSERT INTO auth_signup_requests
-               (id, name, state, secret_hash, user_handle, credential_id, public_key, alg, sign_count, user_verified, label, source, created_at)
-             VALUES (?1, ?2, 'waiting', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`
+               (id, name, state, secret_hash, user_handle, credential_id, public_key, alg, sign_count, user_verified, label, created_at)
+             VALUES (?1, ?2, 'waiting', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`
           )
           .run(
             randomBytes(16).toString("hex"),
@@ -591,9 +602,9 @@ export class HumanAuth {
             credential.signCount,
             credential.userVerified ? 1 : 0,
             label,
-            source,
             now
           );
+        this.db.query("INSERT INTO auth_signup_sources (source, created_at) VALUES (?1, ?2)").run(source, now);
       })
       .immediate();
     this.signups.asked();
@@ -602,12 +613,21 @@ export class HumanAuth {
 
   /**
    * What became of the request whose page holds `secret`; "gone" also for a secret nobody has. Allowed: its session,
-   * once, as the first session forgets the request (newSession).
+   * once, as this uses the request up in the same transaction. It is not a fresh one (requireFresh): the passkey was
+   * shown when they asked, which may be days ago.
    */
   signupState(secret: unknown, label: string): SignUpState {
     const request = typeof secret === "string" ? findSignUp(this.db, "secret_hash", hash(secret), this.now()) : null;
     if (!request) return { state: "gone" };
-    if (request.state === "allowed") return { state: "allowed", human: request.name, session: this.newSession(request.name, label) };
+    if (request.state === "allowed") {
+      const session = this.db
+        .transaction(() => {
+          const used = this.db.query("DELETE FROM auth_signup_requests WHERE id = ?1 AND state = 'allowed'").run(request.id).changes === 1;
+          return used ? this.newSession(request.name, label, false) : undefined;
+        })
+        .immediate();
+      return session === undefined ? { state: "gone" } : { state: "allowed", human: request.name, session };
+    }
     if (request.state === "refused") return { state: "refused", name: request.name };
     return { state: "waiting", name: request.name, administrators: holdersOf(this.db, "admin").length > 0 };
   }
