@@ -20,6 +20,9 @@ afterAll(async () => {
 });
 
 async function press(page: Page, name: RegExp): Promise<void> {
+  // The buttons are drawn before the page knows who is signed in, and 🎤 does nothing until then: the room's title
+  // comes with it. A slow start in CI lost the press.
+  await page.waitForFunction(() => document.getElementById("conv-title")?.textContent, undefined, { timeout: 10_000 });
   const button = page.getByRole("button", { name }).filter({ visible: true }).first();
   await button.waitFor({ state: "visible", timeout: 10_000 });
   const box = (await button.boundingBox())!;
