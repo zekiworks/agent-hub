@@ -14,8 +14,6 @@ const BY_HAND = `${GITHUB.site}/blob/stable/docs/operations.md#upgrade`;
 const GO_BACK = `${GITHUB.site}/blob/stable/docs/operations.md#rollback`;
 /** How many of a release's new things are named; the rest is on its page. */
 const HIGHLIGHTS = 6;
-/** What would change the run from outside: the Hub's own saved settings decide. */
-const INSTALLER_ENV = ["AGENT_HUB_NAME", "AGENT_HUB_TOOLS", "AGENT_HUB_LIVE", "AGENT_HUB_DIR", "AGENT_HUB_REPO", "AGENT_HUB_REF", "AGENT_HUB_NO_SIGNIN_LINK"];
 
 /** The answer typed on the terminal; undefined at the end of input or Ctrl-C. */
 function ask(question: string): Promise<string | undefined> {
@@ -30,17 +28,14 @@ function ask(question: string): Promise<string | undefined> {
 }
 
 /** Runs `installer` on this terminal; its exit code. Ctrl-C is the installer's to handle: it says how to go on. */
-async function install(installer: Uint8Array, repo: string | undefined): Promise<number> {
+async function install(installer: Uint8Array): Promise<number> {
   const dir = mkdtempSync(path.join(tmpdir(), "agent-hub-update-"));
   const ignore = (): void => undefined;
   process.on("SIGINT", ignore);
   try {
     const file = path.join(dir, "install.sh");
     writeFileSync(file, installer);
-    const env = { ...process.env };
-    for (const name of INSTALLER_ENV) delete env[name];
-    if (repo) env.AGENT_HUB_REPO = repo;
-    const run = Bun.spawn(["sh", file, "--update"], { cwd: homedir(), env, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+    const run = Bun.spawn(["sh", file, "--update"], { cwd: homedir(), stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     await run.exited;
     return run.exitCode ?? 128 + (run.signalCode ? constants.signals[run.signalCode as NodeJS.Signals] : 0);
   } finally {
@@ -124,7 +119,7 @@ async function update(args: string[], source: ReleaseSource): Promise<number> {
       return 1;
     }
   }
-  const code = await install(await releaseInstaller(source, tag), source.repo);
+  const code = await install(await releaseInstaller(source, tag));
   if (code !== 0) {
     console.error(`\nThe update is not done; the reason is above. To go on: agent-hub update\nIf that command does not start:\n  curl -fsSL ${source.raw}/${tag}/install.sh | sh -s -- --update`);
   }

@@ -1524,6 +1524,8 @@ choose_tools() {
   picked=0
   updating=""
   kept=""
+  # Those of $kept that are not on this run's PATH, so not updated.
+  absent=""
   # Read whatever --tools says: a saved adapter left out of this run's tools is still offered as an update, with its URL.
   if [ -n "$saved_tools" ]; then
     for t in $saved_tools; do
@@ -1553,6 +1555,7 @@ choose_tools() {
       if [ -z "$TOOLS" ] && tool_found "$t"; then
         updating="$updating $t"
       elif ! tool_found "$t"; then
+        absent="$absent $t"
         case ",$TOOLS," in
           *",$t,"*) ;;
           *) note "$t: its adapter is still installed, but $t is not on this run's PATH, so it is not updated now. Update it later: $(update_cmd "$t")" ;;
@@ -1746,6 +1749,11 @@ change_extensions() {
 }
 
 main() {
+  # --update takes this release from its own repository and everything else from the saved state, whoever runs it:
+  # agent-hub update, or the command it prints for when it cannot start.
+  case " $* " in
+    *" --update "*) unset AGENT_HUB_NAME AGENT_HUB_TOOLS AGENT_HUB_LIVE AGENT_HUB_DIR AGENT_HUB_REPO AGENT_HUB_REF AGENT_HUB_NO_SIGNIN_LINK ;;
+  esac
   NAME="${AGENT_HUB_NAME:-}"
   TOOLS="${AGENT_HUB_TOOLS:-}"
   LIVE="${AGENT_HUB_LIVE:-}"
@@ -1781,7 +1789,7 @@ main() {
   done
   if [ "$UPDATE" -eq 1 ]; then
     [ -z "$NAME$TOOLS$LIVE$TAILSCALE$ADMIN$ADMIN_FILE" ] && [ "$PUBLIC_SET$EXTENSIONS_SET" = 00 ] ||
-      die "--update keeps the Hub as it was set up, so it takes no other option (nor AGENT_HUB_NAME, AGENT_HUB_TOOLS or AGENT_HUB_LIVE). Nothing was changed."
+      die "--update keeps the Hub as it was set up, so it takes no other option. Nothing was changed."
   fi
   case "$LIVE" in "" | yes | no) ;; *) die "--live: \"$LIVE\" is not yes or no. Nothing was changed." ;; esac
   case "$TAILSCALE" in "" | yes | no) ;; *) die "--tailscale: \"$TAILSCALE\" is not yes or no. Nothing was changed." ;; esac
@@ -2801,7 +2809,7 @@ $STOPPED_NOTE"
   done
 
   # Done; or another release was put here since (a way back), and that update is no longer wanted.
-  if [ -z "$failed_tools" ] && { [ "$UPDATE" -eq 1 ] || [ "$(cat "$STATE_DIR/update-unfinished" 2>/dev/null)" != "$commit" ]; }; then
+  if [ -z "$failed_tools" ] && { { [ "$UPDATE" -eq 1 ] && [ -z "$absent" ]; } || [ "$(cat "$STATE_DIR/update-unfinished" 2>/dev/null)" != "$commit" ]; }; then
     rm -f "$STATE_DIR/update-unfinished"
   fi
 
@@ -2810,6 +2818,9 @@ $STOPPED_NOTE"
     [ -z "$done_tools" ] ||
       printf 'RESTART SESSIONS: sessions of %s that are open now use the version before until you start them again.\n' "$(printf '%s' "$done_tools" | sed 's/ /, /g')"
     tool_lines
+    for t in $absent; do
+      printf 'TOOL LEFT: %s is not on this run'"'"'s PATH, so its adapter is not updated yet. Run %s update where %s runs, or take it off the Hub: %s uninstall %s\n' "$t" "$AB" "$t" "$AB" "$t"
+    done
     [ -z "$failed_tools" ] || exit 1
     return 0
   fi

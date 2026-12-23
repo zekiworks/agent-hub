@@ -24,10 +24,10 @@ afterAll(async () => {
   rmSync(releases, { recursive: true, force: true });
 });
 
-/** Publishes `tag`; its installer, which installs `pin`, notes its arguments and what it was given, then exits with `code`. */
+/** Publishes `tag`; its installer, which installs `pin`, notes its arguments, then exits with `code`. */
 function publish(tag: string, code = 0, sum?: string, pin = tag): void {
   // With a byte that is not UTF-8: what runs is what was published, byte for byte.
-  const script = Buffer.from(`#!/bin/sh\n# \xff\nREF_DEFAULT="${pin}"\nprintf '%s\\n' "$*" "\${AGENT_HUB_REF-unset} \${AGENT_HUB_NAME-unset} \${AGENT_HUB_DIR-unset} \${AGENT_HUB_REPO-unset}" >"$HOME/ran"\necho "installer of ${tag}"\nexit ${code}\n`, "latin1");
+  const script = Buffer.from(`#!/bin/sh\n# \xff\nREF_DEFAULT="${pin}"\nprintf '%s\\n' "$*" >"$HOME/ran"\necho "installer of ${tag}"\nexit ${code}\n`, "latin1");
   mkdirSync(path.join(releases, tag), { recursive: true });
   writeFileSync(path.join(releases, tag, "install.sh"), script);
   writeFileSync(path.join(releases, tag, "SHA256SUMS"), `${sum ?? new Bun.CryptoHasher("sha256").update(script).digest("hex")}  install.sh\n`);
@@ -52,11 +52,6 @@ const env = (): Record<string, string> => ({
   PATH: process.env.PATH!,
   HOME: root,
   TERM: "xterm",
-  // The caller's own, which are not this Hub's.
-  AGENT_HUB_REF: "main",
-  AGENT_HUB_NAME: "someone",
-  AGENT_HUB_DIR: "/elsewhere",
-  AGENT_HUB_REPO: "https://example.com/other.git",
   // Once a way to other releases (#39299): nothing in the environment may be one.
   AGENT_HUB_RELEASES: "http://127.0.0.1:1",
 });
@@ -66,13 +61,13 @@ async function bun(...command: string[]): Promise<{ code: number; out: string }>
   const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
   return { code, out: out + err };
 }
-const update = (...args: string[]): Promise<{ code: number; out: string }> => bun(FROM, server.url.origin, "the-repo", ...args);
+const update = (...args: string[]): Promise<{ code: number; out: string }> => bun(FROM, server.url.origin, ...args);
 
 /** The same at a terminal, where `keys` are typed at the question. */
 async function atTerminal(keys: string): Promise<{ code: number; out: string }> {
   let out = "";
   let typed = false;
-  const run = Bun.spawn([process.execPath, FROM, server.url.origin, "the-repo"], {
+  const run = Bun.spawn([process.execPath, FROM, server.url.origin], {
     env: env(),
     terminal: {
       cols: 200,
@@ -100,11 +95,11 @@ test("--check says what the newest release is and what it brings, and changes no
   expect(ran()).toBeUndefined();
 });
 
-test("--yes runs that release's installer with --update alone, without the caller's installer settings, and passes on how it ended", async () => {
+test("--yes runs that release's installer with --update alone, and passes on how it ended", async () => {
   const done = await update("--yes");
   expect(done.code).toBe(0);
   expect(done.out).toContain("installer of v1.4.0");
-  expect(ran()).toEqual(["--update", "unset unset unset the-repo"]);
+  expect(ran()).toEqual(["--update"]);
   publish("v1.4.0", 3);
   const failed = await update("--yes");
   expect(failed.code).toBe(3);
@@ -199,7 +194,7 @@ test("an update that stopped halfway through the files, before the packages were
   writeFileSync(at("hub/package.json"), '{ "version": "1.4');
   // The command itself, as typed: it gets as far as its options.
   expect(await bun(at("hub/packages/cli/src/bin.ts"), "update", "--to", "main")).toEqual({ code: 1, out: "agent-hub update: --to needs a release, for example --to v1.2.3\n" });
-  const from = [at("hub/tests/support/update-from.ts"), server.url.origin, "the-repo", "--yes"];
+  const from = [at("hub/tests/support/update-from.ts"), server.url.origin, "--yes"];
   expect((await bun(...from)).out).toContain("which has no Agent Hub in it");
   writeFileSync(at(".local/state/agent-hub/upgrade-recovery"), "x\n");
   const done = await bun(...from);

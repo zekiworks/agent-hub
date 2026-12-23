@@ -143,7 +143,7 @@ git -C "$TMP/work" -c user.name=smoke -c user.email=smoke@localhost commit -q -a
 git -C "$TMP/work" push -q origin "HEAD:refs/tags/v1.0.1-side"
 # v99.0.0, published as a release is (its installer, notes and checksum), for `agent-hub update` from v1.0.0.
 git -C "$TMP/work" -c advice.detachedHead=false checkout -q v1.0.0
-sed 's/^REF_DEFAULT=.*/REF_DEFAULT="v99.0.0"/' "$REPO/install.sh" >"$TMP/work/install.sh"
+sed -e 's/^REF_DEFAULT=.*/REF_DEFAULT="v99.0.0"/' -e 's#^REPO_DEFAULT=.*#REPO_DEFAULT="file:///srv/agent-hub.git"#' "$REPO/install.sh" >"$TMP/work/install.sh"
 sed '0,/"version": "[^"]*"/s//"version": "99.0.0"/' "$TMP/work/package.json" >"$TMP/edit.ts" && mv "$TMP/edit.ts" "$TMP/work/package.json"
 make_tag v99.0.0 2.0.0-smoke99 smoke_v99
 mkdir -p "$TMP/releases/v99.0.0"
@@ -2028,7 +2028,7 @@ check "qwen is connected" [ "$rc" -eq 0 ]
 as_maya '(setsid nohup "$HOME/.bun/bin/bun" /srv/release-server.ts /srv/releases v99.0.0 9980 >/tmp/releases.log 2>&1 </dev/null &) ; i=0; until curl -sS -o /dev/null http://127.0.0.1:9980/releases/latest 2>/dev/null; do i=$((i+1)); [ $i -le 50 ] || exit 1; sleep 0.2; done'
 before_pids=$(hub_pids)
 # The command with that stand-in as its source (tests/support/update-from.ts): the shipped one knows GitHub alone.
-UPD='"$HOME/.bun/bin/bun" run "$CHECKOUT/tests/support/update-from.ts" http://127.0.0.1:9980 file:///srv/agent-hub.git'
+UPD='"$HOME/.bun/bin/bun" run "$CHECKOUT/tests/support/update-from.ts" http://127.0.0.1:9980'
 check "--check exits 0" run_log updcheck "$UPD --check"
 check "it names the new release and its news" sh -c "grep -q ' → 99.0.0' '$TMP/updcheck.log' && grep -q 'Smoke news' '$TMP/updcheck.log'"
 check "and leaves the Hub alone" [ "$(hub_pids)" = "$before_pids" ]
