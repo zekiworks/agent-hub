@@ -12,6 +12,8 @@
 - The line under a message says which people it is for: an agent's question to Leo shows "for leo" where it said "woke
   nobody". The agents' tool says it too.
 - An approval or task for you in a room now shows a banner on the website, as it already sent a notification.
+- Replying to one of @system's bug or commit notices ("✓ Fixed by …") without naming anyone wakes the agent the bug is
+  assigned to. It woke nobody.
 
 ## 1.2.3 (2026-12-22)
 

@@ -344,7 +344,10 @@ wake list (`Message.wake`) get a turn for it, the others take it in at their nex
   written yet, the agents it @mentions, else all its agents: it was started with them. The first message of a room made
   with **+ Room** works the same for the agents picked there: it wakes the one it names, the others get it as context.
   An agent added later gets earlier messages quietly. `@all` in the text wakes every agent of the conversation. A
-  reply (↩) to a chain of people's messages only, mentioning no agent, wakes nobody.
+  reply (↩) to a chain of people's messages only, mentioning no agent, wakes nobody. One of @system's notices is
+  never who a person answers: a reply to a `task>` or `commit>` notice that names nobody wakes the agent the bug or
+  task is assigned to now (not the one who committed), when it is in the conversation; without one, and for the other
+  notices, the nearest agent up the reply chain, else the last agent who wrote there.
   In a sample of people's messages on a Hub in daily use, the last agent who wrote was the one who acted (not passing
   it on) 73% of the time; "the most active agent" (38–65%) and LiquidAI d1-2B (30–59%) did worse.
 - **Review (optional; Can #20761, #20763):** with a review extension (`--ext review=URL,box=review`,

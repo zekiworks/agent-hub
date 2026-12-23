@@ -61,6 +61,24 @@ export const THREAD_SYSTEM_SOURCE = "thread";
 export const WAKES_SYSTEM_SOURCE = "wakes";
 
 /**
+ * The sources of the Hub's notices that no one answers: a person who replies to one, or writes after it, answers an
+ * agent before it (Can #20889, #39229), a `task>` or `commit>` notice's the agent its task is assigned to. Not here:
+ * status, resources and mail, whose agents read what is written to them.
+ */
+export const UNANSWERED_NOTICES: ReadonlySet<string> = new Set([
+  "review",
+  "standin",
+  "task",
+  REMIND_SYSTEM_SOURCE,
+  SCHEDULED_SYSTEM_SOURCE,
+  PUBLISHED_SYSTEM_SOURCE,
+  FILE_SYSTEM_SOURCE,
+  MOVED_SYSTEM_SOURCE,
+  THREAD_SYSTEM_SOURCE,
+  WAKES_SYSTEM_SOURCE,
+]);
+
+/**
  * Agents not seen for this many days are retired (Can #26164: under an @all the receipt line listed ~40 agents, most
  * of them folders where a tool once started; Can #26173): hidden from the website's lists and no recipient of any
  * message, so nothing is held for them. Nothing is deleted: once one joins again it is as it was (memberships,

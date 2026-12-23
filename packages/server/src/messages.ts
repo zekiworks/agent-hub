@@ -36,7 +36,7 @@ import {
   type PostMessageResponse,
   type Receipt,
   THREAD_TITLE_CHARS,
-  WAKES_SYSTEM_SOURCE,
+  UNANSWERED_NOTICES,
 } from "@agent-bus/protocol";
 import { createHash } from "node:crypto";
 import { holdersOf } from "./auth";
@@ -865,11 +865,9 @@ function wakeList(
   if (writer.kind === "human") return humanWake();
   function humanWake(): string[] {
     if (conversation.kind === "dm") return includeSelfReplyWake(recipients);
-    // A reply to a Hub notice nobody can answer (review>, stand-in>) answers the agent before it (Can #20889; Ümit #20888:
-    // "who will answer me?"): up the reply chain, else the last agent who wrote there.
     const answered =
       replyToSeq !== undefined
-        ? (answeredInChain(ctx, replyToSeq, writer.id) ?? answeredBy(ctx, conversation.id, writer.id))
+        ? (answersNotice(ctx, replyToSeq, writer.id, recipients) ?? answeredInChain(ctx, replyToSeq, writer.id) ?? answeredBy(ctx, conversation.id, writer.id))
         : answeredBy(ctx, conversation.id, writer.id);
     if (answered === undefined) return includeSelfReplyWake(openingWake(ctx, text, recipients)); // a conversation started with them
     // "@all" in a person's text wakes every agent of the conversation (Can, 15 Nov).
@@ -932,6 +930,25 @@ export function answeredBy(ctx: BusContext, conversationId: string, person: stri
 }
 
 /**
+ * The agent of `recipients` whom a person's reply to `replyToSeq`, a notice of the Hub's that no one answers, is for
+ * (Can #20889; Ümit #20888: "who will answer me?"): a `task>` or `commit>` notice's, the agent its task is assigned to
+ * now, not who committed (Can #39229); else the nearest agent up the reply chain, else the last agent who wrote there.
+ * Undefined when there is none, and for any other message.
+ */
+function answersNotice(ctx: BusContext, replyToSeq: number, writer: string, recipients: readonly string[]): string | undefined {
+  const notice = ctx.db.getMessage(replyToSeq);
+  if (!notice?.systemSource || !UNANSWERED_NOTICES.has(notice.systemSource)) return undefined;
+  if (notice.systemSource === "task") {
+    const root = ctx.db.chainRootOf(replyToSeq);
+    const task = root === null ? null : ctx.db.getMessage(root);
+    const assignee = task?.deletedAt ? undefined : task?.task?.assignees.find((a) => recipients.includes(a.id));
+    if (assignee) return assignee.id;
+  }
+  const inChain = answeredInChain(ctx, replyToSeq, writer);
+  return inChain !== undefined && recipients.includes(inChain) ? inChain : ctx.db.lastAgentAuthorBesides(notice.conversationId, writer, recipients);
+}
+
+/**
  * Whom a person's reply answers: the replied-to message's author, and when that is a person (their own message, in a
  * thread most often), the nearest agent up the reply chain (Can #14236: answering one's own message in a thread with
  * an agent woke nobody). The direct author when the chain holds no agent.
@@ -947,12 +964,6 @@ function answeredInChain(ctx: BusContext, replyToSeq: number, writer: string): s
   const author = first?.systemSource ?? first?.from;
   return author !== undefined && UNANSWERED_NOTICES.has(author) ? undefined : author;
 }
-
-/**
- * The Hub's notices that no one answers (review.ts, standin.ts, reminders.ts, published.ts, scheduled.ts,
- * wake-budget.ts): a reply to one goes to the agent before it.
- */
-export const UNANSWERED_NOTICES: ReadonlySet<string> = new Set(["review", "standin", "remind", "published", "scheduled", WAKES_SYSTEM_SOURCE]);
 
 /** Words after "Can" that make it the verb ("Can you…"), not the person @can. */
 const NOT_A_NAME_AFTER = new Set(

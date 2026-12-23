@@ -236,6 +236,59 @@ test("a former reporter is not woken again by the assignee continuing its own co
   expect(await woke(w.watcher, after.seq)).toBe(false);
 });
 
+test("a person's reply to a bug's notice wakes the agent the bug is assigned to now, or those it names; never the notice's source or nobody (Can #39229)", async () => {
+  const notice = async (bug: number, text: string): Promise<number> => {
+    const thread = (await (await fetch(`${w.hub.url}/api/conversations/${encodeURIComponent(w.room)}/threads/${bug}/messages`, { headers: w.hub.as("carol") })).json()) as MessagesResponse;
+    return thread.messages.findLast((m) => m.from === "system" && m.text.includes(text))!.seq;
+  };
+  const reply = async (to: number, text: string) => (await w.as("carol", "/api/messages", { replyToSeq: to, text })).body.message as Message;
+  const last = async (who: Agent) => void (await w.as("carol", "/api/messages", { conversationId: w.room, text: `@${who.id} hello` }), await who.connection.write({ to: "@@shop" }, "Hello.", { wake: [] }));
+
+  const bug = await file("carol", "Tax shown twice", { assignees: [w.fixer.id] });
+  await w.fixer.connection.taskAction(bug.seq, "done");
+  const fixed = await notice(bug.seq, "Fixed by");
+  // Another agent wrote last in the room: still the assignee.
+  await last(w.other);
+  const still = await reply(fixed, "Still there.");
+  expect(still.wake).toEqual([w.fixer.id]);
+  expect(await woke(w.fixer, still.seq)).toBe(true);
+  // Named agents only, as in any reply; an agent's reply wakes whom it lists.
+  expect((await reply(fixed, `@${w.watcher.id} can you check?`)).wake).toEqual([w.watcher.id]);
+  expect((await w.other.connection.write({ replyToSeq: fixed }, "Seen here too.", { wake: [] })).message.wake).toEqual([]);
+
+  // Reassigned: the assignee of now, on the old notice too.
+  expect((await w.as("carol", `/api/tasks/${bug.seq}/assign`, { to: w.watcher.id })).status).toBe(200);
+  expect((await reply(fixed, "And now?")).wake).toEqual([w.watcher.id]);
+  // Assigned to a person: the last agent who wrote there.
+  expect((await w.as("carol", `/api/tasks/${bug.seq}/assign`, { to: "uma" })).status).toBe(200);
+  expect((await reply(fixed, "Who has it?")).wake).toEqual([w.other.id]);
+
+  // Assigned to nobody: the agent that filed it, up the chain.
+  const filed = (await w.watcher.connection.write({ to: "@@shop" }, "Totals drift", { wake: [], task: { type: "bug" } })).message;
+  expect((await w.as("carol", `/api/tasks/${filed.seq}/reporter`, { to: "uma" })).status).toBe(200);
+  expect((await reply(await notice(filed.seq, "Reporter:"), "Any idea?")).wake).toEqual([w.watcher.id]);
+
+  // A person's message after a notice, replying to nothing: the last agent, not the notice.
+  const plain = await w.as("carol", "/api/messages", { conversationId: w.room, text: "Thanks." });
+  expect(plain.body.message.wake).toHaveLength(1);
+});
+
+test("a reply to a bug's notice does not wake an assignee that left the room", async () => {
+  const on = await world();
+  try {
+    const bug = await file("carol", "Stale price", { assignees: [on.fixer.id] }, on);
+    await on.fixer.connection.taskAction(bug.seq, "done");
+    const thread = (await (await fetch(`${on.hub.url}/api/conversations/${encodeURIComponent(on.room)}/threads/${bug.seq}/messages`, { headers: on.hub.as("carol") })).json()) as MessagesResponse;
+    const fixed = thread.messages.find((m) => m.from === "system" && m.text.includes("Fixed by"))!;
+    await on.watcher.connection.write({ to: "@@shop" }, "Prices look fine.", { wake: [] });
+    await on.fixer.connection.write({ to: "@@shop" }, "exit", { wake: [] });
+    const reply = await on.as("carol", "/api/messages", { replyToSeq: fixed.seq, text: "Not here." });
+    expect(reply.body.message.wake).toEqual([on.watcher.id]);
+  } finally {
+    await on.stop();
+  }
+}, 30_000);
+
 test("past the room's wake budget an assignee agent's comment reaches the reporter without waking it, until a person writes there", async () => {
   const on = await world({ wakeBudget: 1 });
   try {

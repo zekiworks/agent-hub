@@ -21,6 +21,7 @@ import {
   QUOTE_TEXT_CHARS,
   slugifyId,
   SYSTEM_AGENT_ID,
+  UNANSWERED_NOTICES,
   type AgentIdentity,
   type AgentSettings,
   type Conversation,
@@ -56,6 +57,8 @@ import {
   type ThreadSummary,
 } from "@agent-bus/protocol";
 import { checklistItemId, checklistMarkdown, checklistTicks, parseChecklistMarkdown } from "./checklist-items";
+
+const UNANSWERED_NOTICES_SQL = [...UNANSWERED_NOTICES].map((source) => `'${source}'`).join(", ");
 
 /** A relayed "may I run this?" as stored (permissions.ts); command_json and cwd are null once it is settled. */
 export interface PermissionRow {
@@ -3245,25 +3248,24 @@ export class BusDatabase {
   }
 
   /**
-   * Who wrote the latest message of `conversationId` not written by `notFrom` (a person's message answers it); the Hub's
-   * review>, stand-in>, remind>, published>, scheduled> and wakes> notices do not count (messages.ts UNANSWERED_NOTICES;
-   * Can #20889; i11: a person writing after a wakes> delayed turn or note answers the agent before it).
+   * Who wrote the latest message of `conversationId` not written by `notFrom` (a person's message answers it); the
+   * Hub's notices no one answers do not count (UNANSWERED_NOTICES).
    */
   lastAuthorBesides(conversationId: string, notFrom: string): string | undefined {
     return this.db
       .query<{ author: string }, [string, string]>(
-        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND COALESCE(system_source, '') NOT IN ('review', 'standin', 'remind', 'published', 'scheduled', 'wakes') ORDER BY seq DESC LIMIT 1"
+        `SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND COALESCE(system_source, '') NOT IN (${UNANSWERED_NOTICES_SQL}) ORDER BY seq DESC LIMIT 1`
       )
       .get(conversationId, notFrom)?.author;
   }
 
-  /** Who wrote the latest agent message of `conversationId` not written by `notFrom`. */
-  lastAgentAuthorBesides(conversationId: string, notFrom: string): string | undefined {
+  /** Who wrote the latest agent message of `conversationId` not written by `notFrom`; `among`: of these agents. */
+  lastAgentAuthorBesides(conversationId: string, notFrom: string, among?: readonly string[]): string | undefined {
     return this.db
-      .query<{ author: string }, [string, string]>(
-        "SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND from_kind = 'agent' AND COALESCE(system_source, '') NOT IN ('review', 'standin', 'remind', 'published', 'scheduled', 'wakes') ORDER BY seq DESC LIMIT 1"
+      .query<{ author: string }, [string, string, string | null]>(
+        `SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND from_kind = 'agent' AND COALESCE(system_source, '') NOT IN (${UNANSWERED_NOTICES_SQL}) AND (?3 IS NULL OR COALESCE(system_source, from_id) IN (SELECT value FROM json_each(?3))) ORDER BY seq DESC LIMIT 1`
       )
-      .get(conversationId, notFrom)?.author;
+      .get(conversationId, notFrom, among ? JSON.stringify(among) : null)?.author;
   }
 
   /** Quotes for the given message seqs (one query). */
