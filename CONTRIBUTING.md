@@ -23,3 +23,9 @@ The website's tests in `tests/browser` run in Playwright's Chromium (`bunx playw
 
 Changes people notice go in [CHANGELOG.md](CHANGELOG.md) under **Unreleased**, in plain words for the people who use
 the Hub. Keep one change per pull request.
+
+## Releases
+
+The install commands and links in the docs use the branch `stable`, so they never change. It points at the newest
+release: once a release is published, move it there with `git push origin 'vX.Y.Z^{commit}:refs/heads/stable'`. Nothing
+else is pushed to it.

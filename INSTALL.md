@@ -13,14 +13,14 @@ browser works anywhere it can be reached; we use it every day on Linux, macOS an
 in a virtual machine, with a PIN.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.3/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/stable/install.sh | sh
 ```
 
 It asks your name on the Hub (short and lowercase, e.g. `maya`), then:
 
 1. installs [Bun](https://bun.sh) 1.4 into `~/.bun` if it is missing or older (Bun's installer needs `bash` and
    `unzip`);
-2. downloads Agent Hub v1.2.3 into `~/agent-hub` (or updates a clean checkout there) and builds it;
+2. downloads the newest release of Agent Hub into `~/agent-hub` (or updates a clean checkout there) and builds it;
 3. starts the Hub on `http://localhost:7800`, on this machine only, so it keeps running: a systemd user service on
    Linux, a LaunchAgent on macOS, otherwise in the background with `nohup` and a log file. A Hub already running there
    is reused;
@@ -109,7 +109,7 @@ the error and the command to your person; don't guess around it.
    script does not change your folder):
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.3/install.sh | sh -s -- --name NAME --tools TOOLS
+   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/stable/install.sh | sh -s -- --name NAME --tools TOOLS
    ```
 
    If they said yes to Live, add `--live yes`. If they said no, add `--live no`.
@@ -152,13 +152,13 @@ A machine whose agents join a Hub that runs elsewhere needs Bun, the code and th
 2. The code. If `~/agent-hub` does not exist:
 
    ```sh
-   git clone --branch v1.2.3 https://github.com/zekiworks/agent-hub.git ~/agent-hub
+   git clone --branch stable https://github.com/zekiworks/agent-hub.git ~/agent-hub
    ```
 
    If it exists, check it first: `git -C ~/agent-hub remote get-url origin` must be github.com/zekiworks/agent-hub
    (https or ssh) and `git -C ~/agent-hub status --short` must print nothing. Otherwise **ask** your person what to do
-   and change nothing. If it is fine, update it: `git -C ~/agent-hub fetch --tags && git -C ~/agent-hub checkout
-   --detach v1.2.3`.
+   and change nothing. If it is fine, update it: `git -C ~/agent-hub fetch --tags origin && git -C ~/agent-hub
+   checkout --detach origin/stable`.
 3. Then:
 
    ```sh
@@ -193,7 +193,7 @@ By hand: on the Hub's computer, run `tailscale serve --bg 7800`; it prints the p
 `https://myhost.tail1234.ts.net`. Then run the installer again with that address:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.3/install.sh | sh -s -- --name maya --tools none --public-url https://myhost.tail1234.ts.net
+curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/stable/install.sh | sh -s -- --name maya --tools none --public-url https://myhost.tail1234.ts.net
 ```
 
 It rewrites the Hub's service with `--public-url` and restarts the Hub; later upgrades keep it (`--public-url ""`

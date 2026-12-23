@@ -57,7 +57,7 @@ nothing that is already set up and prints a new link.
      the Hub's service and restarts the Hub, so later installers still upgrade it:
 
      ```sh
-     curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.3/install.sh | sh -s -- --name NAME \
+     curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/stable/install.sh | sh -s -- --name NAME \
        --public-url https://myhost.tail1234.ts.net
      ```
 

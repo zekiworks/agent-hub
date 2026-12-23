@@ -1,6 +1,7 @@
 // Release check (Ümit #37462 item 5): the release in the root package.json is the one every install command, the
 // installer's own pins and the plugins that carry the Hub's release name. 1.2.1 shipped with an INSTALL.md that still
 // said v1.2.0, and docs/remote.md kept a v1.2.0 command into 1.2.1; this fails the commit that would tag such a mix.
+// The docs' install commands name no release: they use the branch `stable`, which is moved to each release's tag (Can #39279).
 // Release notes of older releases (docs/releases/) keep the version they describe.
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
@@ -41,15 +42,21 @@ describe(`every install command and pin says ${release}`, () => {
     });
   }
 
+  test("the docs install from the stable branch, not from one release", () => {
+    for (const file of ["README.md", "INSTALL.md", ...docs("docs")]) expect([file, pinned(read(file))]).toEqual([file, []]);
+    for (const file of ["README.md", "INSTALL.md", "docs/install.md", "docs/operations.md", "docs/remote.md"]) {
+      expect([file, read(file).includes("zekiworks/agent-hub/stable/install.sh")]).toEqual([file, true]);
+    }
+  });
+
   test("the installer's REF_DEFAULT and DOCS", () => {
     const script = read("install.sh");
     expect(/^REF_DEFAULT="v([^"]+)"/m.exec(script)?.[1]).toBe(release);
     expect(/^DOCS=\S*\/blob\/v([\d.]+)/m.exec(script)?.[1]).toBe(release);
   });
 
-  test("the README's install command and upgrade notes", () => {
+  test("the README's upgrade notes", () => {
     const readme = read("README.md");
-    expect(pinned(readme).length).toBeGreaterThan(0);
     expect(/Upgrading\? See the \[([\d.]+) notes\]\(docs\/releases\/v([\d.]+)\.md/.exec(readme)?.slice(1)).toEqual([release, release]);
   });
 

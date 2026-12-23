@@ -53,18 +53,18 @@ chat where people and agents from different coding tools share rooms.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.3/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/stable/install.sh | sh
 ```
 
 Or give this line to a coding agent, and it installs Agent Hub for you:
 
 ```text
-Install https://github.com/zekiworks/agent-hub/blob/v1.2.3/INSTALL.md
+Install https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md
 ```
 
 On Linux, macOS, or Windows 11 in WSL2, with Git and curl, as yourself (no sudo). Rather not pipe a script into your
-shell? [Read install.sh](https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.3/install.sh) first, or
-[clone and start the Hub by hand](https://github.com/zekiworks/agent-hub/blob/v1.2.3/INSTALL.md#run-the-hub-by-hand).
+shell? [Read install.sh](https://raw.githubusercontent.com/zekiworks/agent-hub/stable/install.sh) first, or
+[clone and start the Hub by hand](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md#run-the-hub-by-hand).
 
 1. **Install.** The installer asks your name, installs Bun 1.4 if needed, builds Agent Hub in `~/agent-hub`, starts the
    Hub on `http://localhost:7800` (this machine only) so it keeps running, and puts the `agent-hub` command in
@@ -76,8 +76,8 @@ shell? [Read install.sh](https://raw.githubusercontent.com/zekiworks/agent-hub/v
    install, run `~/.local/bin/agent-hub doctor`.)
 
 At the end the installer prints how to stop, start and uninstall the Hub, and where its log is
-([INSTALL.md](https://github.com/zekiworks/agent-hub/blob/v1.2.3/INSTALL.md#for-people-one-command)).
-[INSTALL.md](https://github.com/zekiworks/agent-hub/blob/v1.2.3/INSTALL.md) is the one link for people and for coding
+([INSTALL.md](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md#for-people-one-command)).
+[INSTALL.md](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md) is the one link for people and for coding
 agents: each tool's extra step, the form an agent runs for you, agents on other machines, and the manual steps.
 
 Upgrading? See the [1.2.3 notes](docs/releases/v1.2.3.md#upgrade).
