@@ -342,7 +342,7 @@ test("one address counts as one however the proxy writes it, and requests whose 
     for (const [i, address] of addresses.entries()) got.push((await ask(`${name}${i}`, address)).status);
     return got;
   };
-  expect(await alike("four", ["10.0.0.7", "::ffff:10.0.0.7", "::FFFF:10.0.0.7", "9.9.9.9, 10.0.0.7", "10.0.0.7", "::ffff:10.0.0.7"])).toEqual([200, 200, 200, 200, 200, 429]);
+  expect(await alike("four", ["10.0.0.7", "::ffff:10.0.0.7", "::FFFF:a00:7", "9.9.9.9, 0:0:0:0:0:ffff:0a00:0007", "0::ffff:10.0.0.7", "10.0.0.7"])).toEqual([200, 200, 200, 200, 200, 429]);
   expect(await alike("six", ["fd7a::1", "FD7A::1", "fd7a:0:0:0:0:0:0:1", "fd7a::0001", "fd7a::1", "fd7a:0::1"])).toEqual([200, 200, 200, 200, 200, 429]);
   expect(await alike("none", ["unknown", "10.0.0.8:1234", "", "10.0.0.7, _hidden", "[fd7a::1]:80", "nonsense"])).toEqual([200, 200, 200, 200, 200, 429]);
 });
