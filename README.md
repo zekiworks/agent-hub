@@ -258,8 +258,10 @@ your answer and vote on room reviews. Whisper is the fallback for speech and cov
 - People sign in with passkeys, or with a password where they set one (taken only over HTTPS, or at `localhost` on the
   Hub's computer).
 - **Someone new joins on the website.** Give them access to the Hub's address (for example,
-  [share its machine](https://tailscale.com/docs/features/sharing) with them in Tailscale). They open it, press **Sign up**, pick a name and make a passkey. They then wait, and see nothing of the Hub,
-  until an administrator lets them in with one tap. Administrators get a card on the website and a notification. The
+  [share its machine](https://tailscale.com/docs/features/sharing) with them in Tailscale). They open it, press
+  **Sign up**, pick a name and make a passkey. They then wait, and see nothing of the Hub, until an administrator lets
+  them in with one tap. Administrators get a card on the website and a notification. Let in only someone you know: they
+  can then read `#all`, open rooms and projects, and conversations with only agents in them, and write to everyone. The
   installer asks whether people may sign up; change it later in Settings → Sign up. It gives no role: `agent-hub role`
   does.
 - With Sign up off, or for someone who lost their way to sign in, make a one-time link on the Hub's computer:

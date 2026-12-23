@@ -1089,15 +1089,18 @@ the next installer run, with the rolled-back Hub running, removes that record by
     in Settings → Sign up, and as a notification on their devices (at most one every 10 minutes, however many people
     ask). **Let in** or **Refuse** takes one tap. A refused person is told so and may ask again.
   - **On or off** is a setting of the Hub, off until someone turns it on: in Settings → Sign up (administrators), with
-    the installer (`--sign-up yes|no`; it asks for a new Hub at a terminal), or on the Hub's host with
+    the installer (`--sign-up yes|no`; it asks for a new Hub at a terminal, where Enter means yes), or on the Hub's host with
     `agent-hub sign-up on|off`. Turned off, nobody new can ask, and the sign-in page tells them to ask the person who
     runs the Hub; people who are in stay, and those who wait can still be let in. A damaged `sign-up.json` counts as off.
     `agent-hub serve --sign-up` keeps it on while the Hub runs, whatever the setting says.
   - **On the Hub's host**, `agent-hub sign-up` says whether it is on and who waits, and `agent-hub sign-up allow NAME` or
     `refuse NAME` decides, also on a Hub without an administrator. It takes `--data-dir`, as `agent-hub invite` does.
-  - **Limits.** At most 20 people wait at a time. One network address may make 5 requests in 7 days, refused ones
-    included. Each request is forgotten 7 days after it was made. A waiting name is kept from other sign-ups;
-    `add-person` or `invite` with that name drops the request.
+  - **Limits.** At most 20 people wait at a time. One network address may make 5 requests in 7 days, whether they were
+    let in, refused or dropped. Each request is forgotten 7 days after it was made. A waiting name is kept from other
+    sign-ups; `add-person` with that name drops the request, and `invite` makes no link until they are a person.
+  - **Which address counts.** Without a proxy, the one the request comes from. Behind a proxy on the Hub's computer, such
+    as Tailscale Serve, the last one in `X-Forwarded-For`, which that proxy must add (an IP address without a port);
+    requests without one count as one address. So does everyone behind a proxy on another computer.
   - **Passkeys belong to one address.** One made at the Hub's Tailscale address does not work at another of its
     addresses. To use the Hub at another address, or on another device, they choose **Add a device** where they are
     signed in.
@@ -1106,11 +1109,10 @@ the next installer run, with the rolled-back Hub running, removes that record by
   person's phone or computer, make it with `agent-hub phone NAME`: that link is on the Hub's HTTPS address (with none
   yet, it sets one up with Tailscale Serve, asking first), which they need access to. `agent-hub invite NAME` makes a
   link for the Hub's own computer. That short form fits a default install: it reads the database in
-  `$AGENT_HUB_DATA_DIR` (or `$AGENT_BUS_DATA_DIR`), else
-  `~/.agent-bus` where that exists, else `~/.agent-hub`, and makes a link to `http://localhost:7800`. For a Hub with
-  another data directory, port, or address, set `D` with the block in [Backup](#backup), then run, on the Hub's machine
-  with the Hub running. The installer's Hub uses port 7800; for a Hub you started on another `--port`, set `HUB_PORT` to
-  it first.
+  `$AGENT_HUB_DATA_DIR` (or `$AGENT_BUS_DATA_DIR`), else `~/.agent-bus` where that exists, else `~/.agent-hub`, and makes
+  a link to `http://localhost:7800`. For a Hub with another data directory, port, or address, set `D` with the block in
+  [Backup](#backup), then run, on the Hub's machine with the Hub running. The installer's Hub uses port 7800; for a Hub
+  you started on another `--port`, set `HUB_PORT` to it first.
 
   ```sh
   S=${XDG_STATE_HOME:-$HOME/.local/state}/agent-hub; P=${HUB_PORT:-7800}

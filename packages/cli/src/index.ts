@@ -927,8 +927,12 @@ function runInvite(args: string[]): number {
   }
   if (!human) throw new Error("Give the human's id, e.g. agent-hub invite can");
   const db = openBusDatabase(dataDir);
-  const token = createInvite(db, human);
-  db.close();
+  let token: string;
+  try {
+    token = createInvite(db, human);
+  } finally {
+    db.close();
+  }
   console.log(`Open within 10 minutes, on the device that should hold ${human}'s passkey (works once):\n${url}/auth#invite=${token}`);
   return 0;
 }

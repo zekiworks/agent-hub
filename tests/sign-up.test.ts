@@ -208,7 +208,7 @@ test("the page closed: the passkey opens the same request again, and the old pag
   expect((await call("/api/auth/confirm", { credential: eve.device.get(options.body as never) }, hub.as("dave"))).status).toBe(403);
 });
 
-test("a waiting name is kept from other sign-ups, in the same words as a taken one; adding or inviting that name drops the request", async () => {
+test("a waiting name is kept from other sign-ups, in the same words as a taken one; adding that name drops the request", async () => {
   start();
   const leo = await ask("leo");
   const taken = async (name: string) => (await call("/api/auth/signup/options", { name })).body.error;
@@ -218,9 +218,51 @@ test("a waiting name is kept from other sign-ups, in the same words as a taken o
   expect(await waiting()).toEqual([]);
   expect(await stateOf(leo.secret)).toEqual({ state: "gone" });
   expect((await signIn(leo.device)).status).toBe(403);
+});
+
+/** `agent-hub invite NAME` for `name`: a link that makes a passkey and signs them in, or why there is none. */
+async function inviteWorks(name: string): Promise<{ human: string } | { error: string }> {
+  let invite: string;
+  try {
+    invite = inDb((db) => createInvite(db, name, clock.now));
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+  const options = await call("/api/auth/register/options", { invite });
+  const done = await call("/api/auth/register/verify", { invite, credential: new SoftAuthenticator(origin()).create(options.body as never) });
+  expect(done).toMatchObject({ status: 200, body: { session: expect.any(String) } });
+  return { human: String(done.body.human) };
+}
+
+test("an invite is for a person: one who only waits gets none and waits on; let in, or added first, the link works", async () => {
+  start();
   const mia = await ask("mia");
-  inDb((db) => createInvite(db, "mia"));
-  expect(await stateOf(mia.secret)).toEqual({ state: "gone" });
+  const none = { error: "@mia is not a person on this Hub; add them first: agent-hub add-person mia" };
+  expect(await inviteWorks("mia")).toEqual(none);
+  expect(await stateOf(mia.secret)).toMatchObject({ state: "waiting", name: "mia" });
+  inDb((db) => expect(db.query("SELECT COUNT(*) AS n FROM auth_invites").get()).toEqual({ n: 0 }));
+  expect((await decide("mia", "allow")).status).toBe(200);
+  expect(await inviteWorks("mia")).toEqual({ human: "mia" });
+  // The other order: added, which drops the request; the link works, and the request can no longer be let in.
+  const leo = await ask("leo");
+  const { id } = (await asCarol()).body.waiting[0]!;
+  inDb((db) => addPerson(db, "leo", clock.now));
+  expect(await inviteWorks("leo")).toEqual({ human: "leo" });
+  expect((await asCarol(`/${id}/allow`, {})).status).toBe(404);
+  expect(await stateOf(leo.secret)).toEqual({ state: "gone" });
+});
+
+test("the waiting page's session does not count as a fresh sign-in: a change of the account asks for the passkey first", async () => {
+  start();
+  const leo = await ask("leo");
+  await decide("leo", "allow");
+  const first = await stateOf(leo.secret);
+  if (first.state !== "allowed") throw new Error(`leo is ${first.state}`);
+  const as = { Authorization: `Bearer ${first.session}` };
+  expect(await call("/api/auth/link", {}, as)).toMatchObject({ status: 403, body: { confirm: { password: false, passkey: true } } });
+  const options = await call("/api/auth/login/options", {});
+  expect((await call("/api/auth/confirm", { credential: leo.device.get(options.body as never) }, as)).status).toBe(200);
+  expect((await call("/api/auth/link", {}, as)).status).toBe(200);
 });
 
 test("a name an agent took meanwhile is not given twice: letting in fails and changes nothing, and the request can still be refused", async () => {
@@ -268,6 +310,41 @@ test("at most 20 wait, 5 requests come from one network address, refused ones to
   expect(again.status).toBe(200);
   // Forgotten, not only hidden.
   inDb((db) => expect(db.query("SELECT COUNT(*) AS n FROM auth_signup_requests").get()).toEqual({ n: 1 }));
+});
+
+test("5 requests from one network address in 7 days count whatever came of them: joined and signed in, or added on the host", async () => {
+  start();
+  const NET = "100.64.9.9";
+  for (let i = 0; i < 5; i++) {
+    const asked = await ask(`joins${i}`, NET);
+    expect(asked.status).toBe(200);
+    if (i === 4) inDb((db) => addPerson(db, `joins${i}`, clock.now));
+    else {
+      await decide(`joins${i}`, "allow");
+      // Its first sign-in forgets the request: from the page that waited, or with the passkey.
+      if (i % 2) expect((await signIn(asked.device)).status).toBe(200);
+      else expect(await stateOf(asked.secret)).toMatchObject({ state: "allowed" });
+    }
+  }
+  inDb((db) => expect(db.query("SELECT COUNT(*) AS n FROM auth_signup_requests").get()).toEqual({ n: 0 }));
+  expect((await ask("sixth", NET)).status).toBe(429);
+  clock.now += 7 * DAY - 1;
+  expect((await ask("sixth", NET)).status).toBe(429);
+  clock.now += 1;
+  expect((await ask("sixth", NET)).status).toBe(200);
+  inDb((db) => expect(db.query("SELECT source FROM auth_signup_sources").all()).toEqual([{ source: NET }]));
+});
+
+test("one address counts as one however the proxy writes it, and requests whose proxy gives no address count together", async () => {
+  start();
+  const alike = async (name: string, addresses: string[]): Promise<number[]> => {
+    const got: number[] = [];
+    for (const [i, address] of addresses.entries()) got.push((await ask(`${name}${i}`, address)).status);
+    return got;
+  };
+  expect(await alike("four", ["10.0.0.7", "::ffff:10.0.0.7", "::FFFF:10.0.0.7", "9.9.9.9, 10.0.0.7", "10.0.0.7", "::ffff:10.0.0.7"])).toEqual([200, 200, 200, 200, 200, 429]);
+  expect(await alike("six", ["fd7a::1", "FD7A::1", "fd7a:0:0:0:0:0:0:1", "fd7a::0001", "fd7a::1", "fd7a:0::1"])).toEqual([200, 200, 200, 200, 200, 429]);
+  expect(await alike("none", ["unknown", "10.0.0.8:1234", "", "10.0.0.7, _hidden", "[fd7a::1]:80", "nonsense"])).toEqual([200, 200, 200, 200, 200, 429]);
 });
 
 test("the setting: off until someone turns it on, kept after a restart, and a file that cannot be read is off until it is set again", async () => {

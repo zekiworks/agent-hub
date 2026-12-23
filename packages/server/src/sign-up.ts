@@ -16,7 +16,7 @@ import type { WebPush } from "./push";
 const DAY_MS = 86_400_000;
 /** A request is forgotten this long after it was made, whatever came of it. */
 const KEPT_MS = 7 * DAY_MS;
-/** How many may wait at a time, and how many requests one network address may have here, those refused included. */
+/** How many may wait at a time, and how many requests one network address may make in KEPT_MS, whatever came of them. */
 const MAX_WAITING = 20;
 const PER_SOURCE = 5;
 /** The administrators' devices get at most one notification of new requests in this time. */
@@ -66,7 +66,6 @@ export interface SignUpRow {
   sign_count: number;
   user_verified: number;
   label: string;
-  source: string;
   created_at: number;
 }
 
@@ -86,15 +85,14 @@ export function waitingSignUps(db: Database, now = Date.now()): SignUpRequest[] 
 }
 
 export function forgetOldSignUps(db: Database, now: number): void {
-  db.query("DELETE FROM auth_signup_requests WHERE created_at <= ?1").run(now - KEPT_MS);
+  for (const table of ["auth_signup_requests", "auth_signup_sources"]) db.query(`DELETE FROM ${table} WHERE created_at <= ?1`).run(now - KEPT_MS);
 }
 
 /** Refuses one more request (429) when too many wait, or too many came from `source`. */
 export function checkSignUpRoom(db: Database, source: string, now: number): void {
-  const count = (where: string, ...args: Array<string | number>): number =>
-    db.query<{ n: number }, Array<string | number>>(`SELECT COUNT(*) AS n FROM auth_signup_requests WHERE created_at > ?1 AND ${where}`).get(now - KEPT_MS, ...args)!.n;
-  if (count("source = ?2", source) >= PER_SOURCE) throw new AuthError(429, "Too many people asked to join from your network this week. Ask an administrator of this Hub to add you");
-  if (count("state = 'waiting'") >= MAX_WAITING) throw new AuthError(429, "Too many people are waiting to join this Hub. Try again later, or ask an administrator of it to add you");
+  const { n } = db.query<{ n: number }, [string, number]>("SELECT COUNT(*) AS n FROM auth_signup_sources WHERE source = ?1 AND created_at > ?2").get(source, now - KEPT_MS)!;
+  if (n >= PER_SOURCE) throw new AuthError(429, "Too many people asked to join from your network this week. Ask an administrator of this Hub to add you");
+  if (waitingSignUps(db, now).length >= MAX_WAITING) throw new AuthError(429, "Too many people are waiting to join this Hub. Try again later, or ask an administrator of it to add you");
 }
 
 /**
