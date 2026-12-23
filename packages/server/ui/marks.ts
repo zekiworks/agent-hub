@@ -79,6 +79,11 @@ document.addEventListener("keydown", (event) => {
 });
 document.addEventListener("scroll", closePicker, true);
 
+/** What floats beside `el` goes in here: its open window, over which nothing outside it shows or can be pressed, or the page. */
+export function hostOf(el: Element): HTMLElement {
+  return el.closest<HTMLElement>("dialog[open]") ?? document.body;
+}
+
 /** The emoji to pick from, by `anchor`; a pick puts it on paragraph `part` of `message`. */
 export function openPicker(anchor: Element, message: Message, part: number): void {
   closePicker();
@@ -99,7 +104,7 @@ export function openPicker(anchor: Element, message: Message, part: number): voi
     });
     box.append(b);
   }
-  document.body.append(box);
+  hostOf(anchor).append(box);
   picker = box;
   const rect = anchor.getBoundingClientRect();
   const width = box.offsetWidth;

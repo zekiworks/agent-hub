@@ -4,7 +4,7 @@ import type { LinkSigner } from "../link-keys";
 import { api, PROFILE_KEY, SESSION_KEY, setLinkSigner } from "./api";
 import { reportProblem, reportStartRetries, startCrashLog } from "./crashlog";
 import { bookmarksChanged } from "./bookmarks";
-import { bugsChanged, linkedBugsStale } from "./bugs";
+import { bugPageStale, bugsChanged, linkedBugsStale } from "./bugs";
 import { historyChanged, historyStale } from "./history";
 import { tabsChanged } from "./tabs";
 import { hideError, moveStaged, resetComposerHeight, setReplyTo, showError, updateComposerState } from "./composer";
@@ -336,6 +336,7 @@ function handleFrame(frame: ViewerServerFrame): void {
     case "bookmarks":
       bookmarksChanged(frame.bookmarks);
       historyStale();
+      bugPageStale();
       break;
     case "read":
       readMarksChanged(frame.marks);
@@ -378,6 +379,7 @@ function handleFrame(frame: ViewerServerFrame): void {
       linkedBugsStale();
       void loadState().then(() => {
         historyStale();
+        bugPageStale();
         renderSidebar();
         if (state.view.kind === "conversation" && !state.conversations.has(state.view.id)) navigate({ kind: "conversation", id: "all" });
         else renderAll();

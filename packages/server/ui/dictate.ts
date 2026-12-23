@@ -59,6 +59,7 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
   let spokenMs = 0;
   let since = 0;
   const showTime = (): void => {
+    if (away()) return leave();
     const ms = spokenMs + (recorder?.state === "recording" ? Date.now() - since : 0);
     const s = Math.floor(ms / 1000);
     time.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -84,8 +85,20 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
   };
 
   let recorder: MediaRecorder | undefined;
-  /** The window closed while recording: what was said is not written in. */
+  /** What was said is not written in: thrown away with 🗑, or its box is gone. */
   let dropped = false;
+  /** Its box left the page, or is out of sight (its window or the Workspace closed, another room's page shown). */
+  const away = (): boolean => !wrap.isConnected || wrap.offsetParent === null;
+  /**
+   * Nothing listens where nobody sees it (Codex #39581: leaving a bug's page left the microphone on, still written out).
+   * A box only out of sight keeps what was said; one that is gone, or whose window closed, drops it.
+   */
+  const leave = (): void => {
+    if (!recorder || recorder.state === "inactive") return;
+    dropped = !wrap.isConnected || !!wrap.closest("dialog:not([open])");
+    note.textContent = "";
+    recorder.stop();
+  };
   let stream: MediaStream | undefined;
   /** Her words while she talks, written into the box between its text before and after the cursor. */
   let live: { before: string; after: string; words: string; language?: string } | undefined;
@@ -101,6 +114,7 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     event.preventDefault();
     event.stopImmediatePropagation();
     submitWhenIn = true;
+    wrap.dataset.sending = "1"; // what goes with the words, such as the message answered, is settled (bugs.ts)
     note.textContent = "Writing out your last words… it goes as soon as they are in.";
     if (recorder && recorder.state !== "inactive") recorder.stop();
   };
@@ -112,6 +126,7 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     form = null;
     const go = submitWhenIn;
     submitWhenIn = false;
+    delete wrap.dataset.sending;
     return go;
   };
   const idle = (): void => {
@@ -160,6 +175,12 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
       return;
     } finally {
       opening = false;
+    }
+    // Allowed only once she had left: closed again, nothing recorded.
+    if (away()) {
+      note.textContent = "";
+      stopTracks();
+      return;
     }
     const mimeType = MIME_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
     const chunks: Blob[] = [];
@@ -336,13 +357,6 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
   });
   done.addEventListener("click", () => {
     if (recorder && recorder.state !== "inactive") recorder.stop();
-  });
-  // A window closed while recording: stop and drop it.
-  field.closest("dialog")?.addEventListener("close", () => {
-    if (!recorder || recorder.state === "inactive") return;
-    dropped = true;
-    recorder.stop();
-    note.textContent = "";
   });
   return wrap;
 }

@@ -242,7 +242,10 @@ following tab is under forgets that room's page (Codex #36938, #36939). 🐞 on 
   Priority, Assign or Won't fix with one reason. Bugs you may not change are left as they are and counted.
 - **A bug's page:** title, where and who filed it, its state with Fixed, Reopen, Won't fix… (it opens a chooser: not a bug, no longer relevant, can't make it happen, same as another bug; Ümit #32527, #32554), and a line saying changes there are saved at once (Ümit #32553), its
   assignee, collaborators, verifier, sign-offs, priority and reporter; the description and its files (pictures shown), with Edit and Delete for its writer; the
-  comments with theirs, and a box to add one, with 📎. "Open in conversation" goes to its message.
+  comments with theirs, as the room shows messages, with the same buttons (Ümit #39533: copy, reply, forward, read
+  aloud, emoji and the rest); and a comment box with 🎤 and 📎 that stays in sight. ↩ on a comment, on words selected
+  in one or on a file, and 🎤 on one, answer it from that box, which says what it answers (✕ or Esc: the bug again).
+  "Open in conversation" goes to its message.
 - **New bug (+):** a window over the room, as the room's settings open (Ümit #32186): Room or project, Assignee (the
   members by @name, or Unassigned), Title, Description (optional when the title says it all; Can #32317), and under "More" the priority and instructions for agents;
   ✕ closes it, and once filed it shows the bug's page, which has + New bug too (Ümit #32191). Fields as in New

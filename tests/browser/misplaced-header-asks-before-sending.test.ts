@@ -139,7 +139,7 @@ browserTest("a comment on a bug's page asks the same before it goes, and Cancel 
 
     answer.ok = true;
     await page.getByRole("button", { name: "Send comment" }).click();
-    await page.getByRole("list", { name: "Comments" }).getByText("windows thread").waitFor({ timeout: 10_000 });
+    await page.getByRole("list", { name: "Comments" }).getByText("windows thread", { exact: true }).waitFor({ timeout: 10_000 });
     expect(posts.length).toBe(1);
     expect(errors).toEqual([]);
   } finally {
@@ -183,7 +183,7 @@ browserTest("a bug comment stays as it was while the Hub is asked, and what goes
         expect(posts).toEqual([]);
       }
     }
-    await page.getByRole("list", { name: "Comments" }).getByText("slogan room").waitFor({ timeout: 10_000 });
+    await page.getByRole("list", { name: "Comments" }).getByText("slogan room", { exact: true }).waitFor({ timeout: 10_000 });
     expect(asked.length).toBe(2);
     expect(posts.map((body) => JSON.parse(body).text)).toEqual(["slogan room"]);
     expect(errors).toEqual([]);

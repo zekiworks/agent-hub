@@ -2,7 +2,7 @@
 import { addressedPeople, mentionedIds, RETIRED_AFTER_DAYS, senderLabel, type Conversation, type FileRef, type Message, type Quote, type ReceiptEvent } from "@agent-bus/protocol";
 import { renderFile } from "./attachments";
 import { BRAND } from "./brand";
-import { setReplyTo, updateComposerState } from "./composer";
+import { setReplyTo, updateComposerState, type Answer } from "./composer";
 import { dom, nearBottom, PHONE, restoreReadingPosition } from "./dom";
 import { dateTime, dayFormat, dayKey, errorText, fullFormat, nameList } from "./format";
 import { shareAllFilesButton } from "./file-share";
@@ -299,16 +299,7 @@ export function renderMessages(): void {
   // "Seen by" belongs under my newest message; a thread moved to the bottom is not that.
   const last = shown.at(-1);
   seenLine(last && !isThread(last) ? last : undefined, nodes.at(-1));
-  for (const [key, file] of playersInUse()) {
-    const [seq, id] = key.split("/");
-    nodes.find((n) => n.dataset.seq === seq)?.querySelector(`.msg-file[data-file="${CSS.escape(id!)}"]`)?.replaceWith(file);
-  }
-  // A message whose ⋯ column is open, or whose buttons are up under the mouse, keeps them through a redraw (a message
-  // arriving, a "conversations" frame): they closed under the pointer as a person reached for Move… (Codex #36217).
-  for (const old of dom.messageList.querySelectorAll<HTMLElement>(":scope > .msg:is(.msg-hovered, .msg-tapped), :scope > .msg:has(> .msg-actions-open)")) {
-    const now = nodes.find((n) => n.dataset.seq === old.dataset.seq && n.classList.contains("msg"));
-    if (now) keepActions(old, now);
-  }
+  keepInUse(dom.messageList, nodes);
   dom.messageList.replaceChildren(...nodes);
   if (place) keepPlace(place);
   // Read up to the thread's own newest message (its sub-threads are read when opened).
@@ -344,6 +335,22 @@ function keepPlace(place: Array<{ seq: string; top: number }>): void {
   }
 }
 
+/**
+ * What is in use among the messages shown in `from`, kept as `nodes` replace them: a player someone started, and the
+ * buttons of a message whose ⋯ column is open or that is under the mouse (a message arriving, a "conversations" frame;
+ * they closed under the pointer as a person reached for Move…, Codex #36217).
+ */
+export function keepInUse(from: ParentNode, nodes: readonly HTMLElement[]): void {
+  for (const [key, file] of playersInUse(from)) {
+    const [seq, id] = key.split("/");
+    nodes.find((n) => n.dataset.seq === seq)?.querySelector(`.msg-file[data-file="${CSS.escape(id!)}"]`)?.replaceWith(file);
+  }
+  for (const old of from.querySelectorAll<HTMLElement>(".msg:is(.msg-hovered, .msg-tapped), .msg:has(> .msg-actions-open)")) {
+    const now = nodes.find((n) => n.dataset.seq === old.dataset.seq && n.classList.contains("msg"));
+    if (now) keepActions(old, now);
+  }
+}
+
 /** Message `old`'s buttons as they were (⋯ column open, up under the mouse or a finger's tap) on `now`, it drawn again. */
 function keepActions(old: HTMLElement, now: HTMLElement): void {
   const actions = now.querySelector<HTMLElement>(":scope > .msg-actions");
@@ -368,9 +375,9 @@ function keepActions(old: HTMLElement, now: HTMLElement): void {
  * the video being watched (Ümit #27450: a demo cut off when another message came). Moved within one task, a playing
  * element never counts as having left the page, so it plays on.
  */
-function playersInUse(): Map<string, HTMLElement> {
+function playersInUse(from: ParentNode): Map<string, HTMLElement> {
   const kept = new Map<string, HTMLElement>();
-  for (const media of dom.messageList.querySelectorAll<HTMLMediaElement>(".msg-file > video, .msg-file > audio")) {
+  for (const media of from.querySelectorAll<HTMLMediaElement>(".msg-file > video, .msg-file > audio")) {
     if (media.paused && media.currentTime === 0) continue;
     const file = media.parentElement!;
     const seq = file.closest<HTMLElement>(".msg")?.dataset.seq;
@@ -577,13 +584,25 @@ let branchFrom: number | undefined;
 const aboveSubs = new Set<number>();
 
 /**
+ * A page outside the room with a message box of its own: a bug's (Ümit #39533). Its messages have the room's buttons,
+ * and those that act in the room act on the page: replies go into its box (`answer`), edit and delete happen in place,
+ * `redraw` drawing it again. `seq` is the message the page is about, whose state and Edit the page shows itself.
+ */
+export interface OwnPage {
+  seq: number;
+  answer: Answer;
+  redraw: () => void;
+}
+
+/**
  * `previousSeq`: the message shown just above it; a reply to that one needs no quote (Can #14203). `threads`: the
  * loaded page's, with threads on (a message of mine that may go into another thread can be moved; Ümit #24785).
  * `elsewhere`: drawn outside its conversation (Bookmarks, Can #30205), with the room's buttons; those that act in the
- * room (reply, edit, delete) open it there first, and the ones only the room offers (sub-thread, reply to a part) are
- * left out.
+ * room (reply, edit, delete) open it there first, or act on the page when it is an OwnPage. The ones only the room
+ * offers (a sub-thread) are left out.
  */
-function renderMessage(message: Message, continued: boolean, previousSeq?: number, threads?: Threads, elsewhere = false): HTMLLIElement {
+function renderMessage(message: Message, continued: boolean, previousSeq?: number, threads?: Threads, elsewhere: boolean | OwnPage = false): HTMLLIElement {
+  const page = typeof elsewhere === "object" ? elsewhere : undefined;
   const human = message.fromKind === "human";
   const li = h("li", `msg ${human ? "msg-human" : "msg-agent"}`);
   if (message.from === state.me) li.classList.add("msg-mine");
@@ -653,13 +672,14 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   const pin = !deleted && state.conversations.get(message.conversationId)?.members.includes(state.me) ? pinButton(message) : undefined;
   // ✎ 🗑 on my own messages (Ümit #10890), 🗑 alone on an agent's (Can #36411), in the row beside Reply, not at the end
   // of ⋯: the column grew until its last buttons were off screen (Ümit #36114, #36244: "all, desktop phone both").
-  const changes = changeButtons(message);
+  const changes = page?.seq === message.seq ? [] : changeButtons(message, page?.redraw);
   const replyBtn = h("button", "msg-action-btn msg-reply-btn");
   setIcon(replyBtn, "reply");
   replyBtn.type = "button";
   replyBtn.title = "Reply to the whole message (quotes it); click again to cancel";
   replyBtn.setAttribute("aria-label", "Reply to whole message");
   replyBtn.addEventListener("click", () => {
+    if (page) return page.answer(message);
     const same = state.replyTo?.conversationId === message.conversationId && state.replyTo.seq === message.seq;
     setReplyTo(same ? undefined : message);
   });
@@ -669,7 +689,9 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     voiceReply.type = "button";
     voiceReply.title = "Record a voice reply";
     voiceReply.setAttribute("aria-label", `Record a voice reply to message #${message.seq}`);
-    voiceReply.addEventListener("click", () => startVoiceReply({ kind: "conversation", id: message.conversationId }, message));
+    voiceReply.addEventListener("click", () =>
+      page ? page.answer(message, undefined, true) : startVoiceReply({ kind: "conversation", id: message.conversationId }, message)
+    );
   }
   // Starts a sub-thread at this message (Ümit #23979): in an open thread, on its messages but its first, and not on a
   // sub-thread's start. In ⋯ only, its one place (Ümit #25702, #25942: no ⑂ beside paragraphs or in the visible row).
@@ -779,9 +801,9 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   if (!deleted) actions.append(replyBtn);
   actions.append(...changes);
   if (extraColumn.childElementCount > 0) actions.append(overflow, extra);
-  if (elsewhere) inItsRoom(actions, [replyBtn, ...changes], message.seq);
+  if (elsewhere && !page) inItsRoom(actions, [replyBtn, ...changes], message.seq);
   li.addEventListener("mouseenter", () => {
-    if (elsewhere) return;
+    if (elsewhere && !page) return;
     pointedMessage = li;
     keepActionsInView(li);
   });
@@ -806,7 +828,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
 
   // A reply to the message right above it shows no quote of it (Can #14203); one to a paragraph keeps it, since it
   // says which part (codex-ui #14204).
-  if (message.quote && (message.quote.seq !== previousSeq || message.quote.part)) li.append(renderQuote(message.quote));
+  // On a bug's page every comment answers the bug: that quote says nothing.
+  if (message.quote && (message.quote.part || (message.quote.seq !== previousSeq && message.quote.seq !== page?.seq))) li.append(renderQuote(message.quote));
   const misplaced = deleted ? undefined : misplacedRow(message, canMove, threads);
   if (misplaced) li.append(misplaced);
   if (deleted) {
@@ -816,7 +839,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     if (message.deletedAt) gone.title = `Deleted by ${message.deletedBy ?? message.from} ${fullFormat.format(message.deletedAt)}`;
     li.append(gone);
   } else {
-    const box = editBox(message);
+    const box = editBox(message, page?.redraw);
     if (box) li.append(box);
     else if (message.text) {
       const text = renderText(message);
@@ -827,7 +850,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   }
   // A forwarded copy, under the forwarder's note (Can #12470).
   if (message.forwarded && !deleted) li.append(renderForwarded(message.forwarded, message.seq));
-  if (!deleted && state.me && !elsewhere) offerPartReply(li, message);
+  if (!deleted && state.me && (!elsewhere || page)) offerPartReply(li, message, page?.answer);
   // ✓ / ✕ under a review notice, or "Should have been reviewed" saved on a message without one (reviewlabels.ts).
   const graded = noticeRating(message) ?? missedReviewNote(message);
   if (graded) li.append(graded);
@@ -839,7 +862,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   const listed = message.files.filter((f) => !inText.has(f));
   if (listed.length > 0) {
     const files = h("ul", "msg-files");
-    for (const file of listed) files.append(renderFile(file, message.seq, deleted ? undefined : message));
+    for (const file of listed) files.append(renderFile(file, message.seq, deleted ? undefined : message, page?.answer));
     // Phones: a voice message is mostly its player, which keeps every tap for itself, so its buttons (🗑 among them)
     // were out of reach (Ümit #13297). ⋯ next to it opens them, as a tap on a written message does.
     if (!deleted && message.files.some((f) => f.mimeType.startsWith("audio/"))) {
@@ -865,11 +888,12 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   // Where it was forwarded, for its readers (only they get the message).
   const forwards = renderForwards(message);
   if (forwards) li.append(forwards);
-  const badge = renderTaskBadge(message);
+  // A bug's page says its state itself, and who got what is the room's matter: receipts are not followed there.
+  const badge = page?.seq === message.seq ? null : renderTaskBadge(message);
   if (badge) li.append(badge);
-  const receipts = renderReceipts(message);
+  const receipts = page ? null : renderReceipts(message);
   if (receipts) li.append(receipts);
-  const ask = deleteQuestion(message);
+  const ask = deleteQuestion(message, page?.redraw);
   if (ask) li.append(ask);
   // Last: on phones it is a row under the message (on wider screens it floats top right).
   li.append(actions);
@@ -923,6 +947,11 @@ function selectedIn(li: HTMLElement): string {
 /** A message as its room draws it, with its buttons, for a list outside the room: the Bookmarks panel (Can #30205). */
 export function renderElsewhere(message: Message): HTMLLIElement {
   return renderMessage(message, false, undefined, undefined, true);
+}
+
+/** A message of `page`, as its room draws it, with its buttons acting on the page; `previousSeq`: the one above it. */
+export function renderOnPage(message: Message, page: OwnPage, previousSeq?: number): HTMLLIElement {
+  return renderMessage(message, false, previousSeq, undefined, page);
 }
 
 /**
@@ -1005,8 +1034,24 @@ function bounceActionColumn(column: HTMLElement): void {
  * messages (Ümit #11869). Scroll the messages just enough to show it, nothing else moves.
  */
 function revealActions(actions: HTMLElement): void {
-  const below = actions.getBoundingClientRect().bottom - dom.messageScroll.getBoundingClientRect().bottom + 8;
-  if (below > 0) dom.messageScroll.scrollBy({ top: below, behavior: "smooth" });
+  const { scroller, bottom } = viewOf(actions);
+  const below = actions.getBoundingClientRect().bottom - bottom + 8;
+  if (below > 0) scroller.scrollBy({ top: below, behavior: "smooth" });
+}
+
+/**
+ * What scrolls `el`, and the top and bottom of what is seen of it: the room's messages, or a bug's page between the bar
+ * at its top and its comment box.
+ */
+function viewOf(el: HTMLElement): { scroller: HTMLElement; top: number; bottom: number } {
+  const page = el.closest(".bug-page");
+  const scroller = page?.closest<HTMLElement>(".pane-host, .pane-dialog") ?? dom.messageScroll;
+  const box = scroller.getBoundingClientRect();
+  return {
+    scroller,
+    top: page?.querySelector(".bug-nav")?.getBoundingClientRect().bottom ?? box.top,
+    bottom: page?.querySelector(".bug-reply")?.getBoundingClientRect().top ?? box.bottom,
+  };
 }
 
 /** Phones: opens (or closes) message `seq`'s row of buttons; only one message has it open. */
@@ -1026,12 +1071,12 @@ function tapOpen(li: HTMLElement, seq: number, open: boolean, actions: HTMLEleme
 function keepActionsInView(li: HTMLElement): void {
   const actions = li.querySelector<HTMLElement>(":scope > .msg-actions");
   if (!actions || PHONE.matches) return;
-  const above = dom.messageScroll.getBoundingClientRect().top - li.getBoundingClientRect().top;
+  const above = viewOf(li).top - li.getBoundingClientRect().top;
   actions.style.top = above > 0 ? `${Math.max(4, Math.min(above + 4, li.offsetHeight - actions.offsetHeight - 4))}px` : "";
 }
 
 let pointedMessage: HTMLElement | undefined;
-dom.messageScroll.addEventListener("scroll", () => pointedMessage?.isConnected && keepActionsInView(pointedMessage), { passive: true });
+document.addEventListener("scroll", () => pointedMessage?.isConnected && keepActionsInView(pointedMessage), { passive: true, capture: true });
 
 /**
  * "✓" once every agent recipient has it (seen or not: seen is not shown, it took too much room in groups). Otherwise
@@ -1207,6 +1252,15 @@ function renderQuote(quote: Quote): HTMLButtonElement {
   const quoted = quote.text || (quote.files > 0 ? "(no text)" : quote.deletedBy ? `(message deleted by @${quote.deletedBy})` : "(message deleted)");
   el.append(h("span", "msg-quote-from", quote.from), h("span", "msg-quote-text", `${quoted}${files}`));
   el.addEventListener("click", () => {
+    // On a bug's page, the comment there.
+    const there = el.closest(".bug-page")?.querySelector<HTMLElement>(`.msg[data-seq="${quote.seq}"]`);
+    if (there) {
+      there.scrollIntoView({ block: "center", behavior: "smooth" });
+      there.classList.remove("msg-flash");
+      void there.offsetWidth; // restart the animation
+      there.classList.add("msg-flash");
+      return;
+    }
     const target = shownMessage(quote.seq);
     if (target) flashMessage(target);
   });
@@ -1218,8 +1272,8 @@ function renderQuote(quote: Quote): HTMLButtonElement {
  * A long message folded to its beginning is copied in full, without "…" and "(more)"/"(less)" (Can #30760).
  */
 function copyButton(message: Message): HTMLButtonElement {
-  return copier("copy", "Copy the whole message", () => {
-    const owner = actionsOwner(message);
+  return copier("copy", "Copy the whole message", (button) => {
+    const owner = button.closest(".msg");
     const shown = owner?.querySelector<HTMLElement>(".msg-text") ?? owner?.querySelector<HTMLElement>(".msg-forwarded-text");
     if (!shown) return message.text || message.forwarded?.text || "";
     const folded = shown.classList.contains("msg-text") && message.text && shown.querySelector(".msg-text-toggle");
@@ -1350,10 +1404,6 @@ export function pinButton(message: Message): HTMLButtonElement {
   return button;
 }
 
-function actionsOwner(message: Message): Element | null {
-  return dom.messageList.querySelector(`[data-seq="${message.seq}"]`);
-}
-
 /** One polite live region for copy results, so screen readers hear "Copied #12" or why not (#10401). */
 let announcer: HTMLElement | undefined;
 function announce(text: string): void {
@@ -1431,7 +1481,7 @@ function manualCopy(near: Element | null, value: string): void {
  * A message action that copies `text()` (with its rich text, when given): visibly says ✓ Copied only when it was
  * (#10401, Ümit #15385).
  */
-function copier(name: IconName, title: string, text: () => string | { text: string; html: string }, visibleLabel?: string): HTMLButtonElement {
+function copier(name: IconName, title: string, text: (button: HTMLElement) => string | { text: string; html: string }, visibleLabel?: string): HTMLButtonElement {
   const button = h("button", "msg-action-btn msg-copy-btn");
   const copyLabel = visibleLabel ? h("span", "msg-copy-label", visibleLabel) : undefined;
   setIcon(button, name);
@@ -1440,7 +1490,7 @@ function copier(name: IconName, title: string, text: () => string | { text: stri
   button.title = title;
   button.setAttribute("aria-label", title);
   button.addEventListener("click", async () => {
-    const given = text();
+    const given = text(button);
     const value = typeof given === "string" ? given : given.text;
     const copied = await (typeof given === "string" ? copyText(value) : copyRich(given.text, given.html));
     const short = value.length > 40 ? `${value.slice(0, 39)}…` : value;
@@ -1479,7 +1529,7 @@ function renderText(message: Message, fold = true): HTMLDivElement {
   const inline = files.length > 0 && text.includes("/inline");
   body.append(...markCommitLine(renderMarkdown(inline ? markInlined(text, files) : text, mentionNodes), message));
   if (inline) placeInlined(body, files, seq);
-  if (fold) foldLongText(body, seq);
+  if (fold) foldLongText(body, message);
   return body;
 }
 
@@ -1497,7 +1547,8 @@ const openedTexts = new Set<number>();
  * at its end folds it again (Can #29979). The message keeps its place on screen either way. Blocks hidden meanwhile
  * still count when the message is marked read (`data-blocks`, text.ts).
  */
-function foldLongText(body: HTMLElement, seq: number): void {
+function foldLongText(body: HTMLElement, message: Message): void {
+  const { seq } = message;
   if ((body.textContent ?? "").length <= LONG_TEXT) return;
   body.dataset.blocks = String(body.children.length);
   const open = openedTexts.has(seq);
@@ -1511,7 +1562,16 @@ function foldLongText(body: HTMLElement, seq: number): void {
     event.stopPropagation();
     if (open) openedTexts.delete(seq);
     else openedTexts.add(seq);
-    const top = body.closest(".msg")?.getBoundingClientRect().top;
+    const li = body.closest<HTMLElement>(".msg");
+    // Outside the room (a bug's page, Bookmarks) only this message is drawn anew.
+    if (li && !dom.messageList.contains(li)) {
+      body.replaceWith(renderText(message));
+      drawMarks(li, message);
+      markReadParts(li, seq);
+      if (open) li.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    const top = li?.getBoundingClientRect().top;
     renderMessages();
     const again = dom.messageList.querySelector<HTMLElement>(`.msg[data-seq="${seq}"]`);
     if (again && top !== undefined) restoreReadingPosition(dom.messageScroll.scrollTop + again.getBoundingClientRect().top - top);

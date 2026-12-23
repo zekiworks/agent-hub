@@ -114,8 +114,13 @@ function sentencesOfShown(root: HTMLElement): Sentence[] {
   return blocks.flatMap((b) => sentencesOf(b.text, b.start));
 }
 
+/**
+ * Message `seq`'s text where it shows: in the room, or in a list or page over or beside it (a bug's page, Bookmarks;
+ * Ümit #39533), which come after the room in the document.
+ */
 function shownText(seq: number): HTMLElement | null {
-  return dom.messageList.querySelector<HTMLElement>(`[data-seq="${seq}"] .msg-text`);
+  const all = [...document.querySelectorAll<HTMLElement>(`.msg[data-seq="${seq}"] > .msg-text`)];
+  return all.findLast(inView) ?? all[0] ?? null;
 }
 
 /** A DOM Range over characters [start, end) of `root`'s text. */
@@ -162,7 +167,7 @@ function highlight(): void {
 
 /** The ▶ buttons, the outline on the message, the highlights and the bar, from `current`. */
 function show(): void {
-  for (const el of dom.messageList.querySelectorAll(".msg-speaking")) el.classList.remove("msg-speaking");
+  for (const el of document.querySelectorAll(".msg-speaking")) el.classList.remove("msg-speaking");
   // Anywhere on the page: a notification's ▶ too (toast.ts; Ümit #12766), and an opened file's.
   for (const b of document.querySelectorAll<HTMLButtonElement>(".msg-speak-btn")) {
     const mine = current?.key === b.dataset.speakKey;
@@ -201,18 +206,22 @@ function show(): void {
   bar.hidden = onScreen();
 }
 
-/** What is being read is on screen (a message in view in the open conversation; a file open in the Workspace). */
-function onScreen(): boolean {
-  const el = current?.root();
-  if (!el || el.offsetParent === null) return false;
+function inView(el: HTMLElement): boolean {
+  if (el.offsetParent === null) return false;
   const r = el.getBoundingClientRect();
   return r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
 }
 
-// Scrolling the message away shows the bar; scrolling back hides it.
-dom.messageScroll.addEventListener("scroll", () => {
+/** What is being read is on screen (a message in view; a file open in the Workspace). */
+function onScreen(): boolean {
+  const el = current?.root();
+  return !!el && inView(el);
+}
+
+// Scrolling the message away, in the room or the Workspace, shows the bar; scrolling back hides it.
+document.addEventListener("scroll", () => {
   if (current) bar.hidden = onScreen();
-}, { passive: true });
+}, { passive: true, capture: true });
 
 function forget(): void {
   if (current) {

@@ -18,6 +18,9 @@ export interface Chosen {
   part?: string;
 }
 
+/** Answers `message`, or `part` of it, in the box where it is drawn; `voice` starts recording there. */
+export type Answer = (message: Message, part?: string, voice?: boolean) => void;
+
 /** What the open conversation's message answers now: a message (or one paragraph of it), or a checklist item. */
 export function chosenNow(view: View): Chosen {
   const here = (id: string) => view.kind === "conversation" && id === view.id;

@@ -8670,13 +8670,45 @@ mark.msg-highlight {
 .bug-sub {
   margin: 6px 0 0;
 }
-.bug-comment {
-  padding: 6px 0;
-  border-bottom: 1px solid var(--border);
-  overflow-wrap: anywhere;
+/* The description and the comments, as the room draws messages (Ümit #39533). */
+.bug-page .message-list > .msg {
+  padding: 8px 10px 6px;
+  border-radius: 6px;
+  scroll-margin-block: 60px 160px; /* clear of the bar at the top and the comment box */
 }
-.bug-notice .bug-comment-text {
+/* With ⋯ open only its buttons go over what is around it, not the whole message: that slid over ← Bugs and the box. */
+.bug-page .msg:has(> .msg-actions-open) {
+  z-index: auto;
+}
+.bug-page .msg-actions-open {
+  z-index: 4;
+}
+.bug-text:has(> .message-list) {
+  padding: 0;
+}
+.bug-comments > .msg {
+  border-bottom: 1px solid var(--border);
+}
+.bug-notice > .msg-text {
   color: var(--muted);
+}
+/* The comment box stays in sight at the bottom while the comments scroll, as the room's message box does. */
+.bug-reply {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin: 0 -16px -14px;
+  padding: 8px 16px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+}
+.pane-dialog .bug-reply {
+  margin: 0 -22px -22px;
+  padding: 8px 22px 16px;
+  background: Canvas; /* the dialog's own colour */
+}
+.bug-reply .reply-bar {
+  margin-bottom: 0;
 }
 .bug-reply,
 .bug-form {

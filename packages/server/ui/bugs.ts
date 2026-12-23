@@ -2,22 +2,25 @@
 // what is under a project), or every bug the person can read. A list with filters and multi-select for bulk changes; a
 // bug's own page with its state, description and comments; and the form that files one (+). A bug is a task message
 // of type "bug" (docs/bugs.md): every change goes through the Hub's task routes, and the list follows live updates.
-import { type BugFields, type BugLinkKind, type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
+import { SYSTEM_AGENT_ID, type BugFields, type BugLinkKind, type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
 import { api, ApiError, isGone, postJson } from "./api";
-import { renderFile } from "./attachments";
-import { destinationText, pastedName, stagedPicture } from "./composer";
+import { destinationText, pastedName, stagedPicture, type Answer } from "./composer";
 import { pasteFileLink } from "./file-link";
 import { dateTime, errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
+import { showActionsOnHover } from "./hoveractions";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { dictated } from "./dictate";
+import { isEditing, startEditing } from "./edit";
 import { closePaneDialog, onWorkspaceChange, openPaneDialog, paneDialogShows, paneView, refreshPane, registerExtension, savedState, saveState, tabShown, whenStateRestored, type ClosedTab, type PanePlace } from "./pane";
 import { placeConfirmed } from "./misplaced";
+import { keepInUse, renderOnPage, type OwnPage } from "./render";
 import { fileIdOf, TOUCH } from "./send";
+import { renderSpeaking } from "./speak";
 import { conversationTitle, hasProjectColor, projectColor, state, type Staged, type View } from "./state";
-import { markCommitLine, mentionNodes } from "./text";
+import { mentionNodes } from "./text";
 import { refetchMessage, replyExpected } from "./threads";
 import { hasTitleModel, suggestTitle, titleButton } from "./titles";
 
@@ -97,14 +100,6 @@ function attachments(box: HTMLTextAreaElement, note: (text: string) => void): { 
     list,
     upload: () => Promise.all(files.map(fileIdOf)),
   };
-}
-
-/** A message's files as the conversation shows them (pictures as previews), for a bug's page. */
-function filesOf(message: Message): HTMLElement[] {
-  if (message.files.length === 0) return [];
-  const list = h("ul", "msg-files");
-  for (const file of message.files) list.append(renderFile(file, message.seq, message));
-  return [list];
 }
 
 const PRIORITIES: BugPriority[] = ["P0", "P1", "P2", "P3"];
@@ -422,6 +417,17 @@ function shownBugs(): number[] {
   return shown;
 }
 
+/** Draws the bug pages showing again: something a message's buttons show there changed (a bookmark, a pin, an edit). */
+export function bugPageStale(): void {
+  if (shownBugs().length > 0) refreshPane("bugs");
+}
+
+/** Draws a bug page in the Workspace, or in the window over the room: two places, so an edit is open in one of them. */
+const pageRedraws: Record<PanePlace, () => void> = { pane: () => bugPageStale(), dialog: () => bugPageStale() };
+
+/** What a message's buttons do in the comment box of its bug's page (Ümit #39533), by the box. */
+const commentBoxes = new WeakMap<Element, { answer: Answer; mark: () => void }>();
+
 /** A bug (or something said in a bug's thread) changed: the list and the bug pages showing follow. */
 export function bugsChanged(message: Message): void {
   const bug = message.task?.type === "bug";
@@ -431,7 +437,12 @@ export function bugsChanged(message: Message): void {
     fetchingLinked.delete(message.seq);
     linkedBugs.set(message.seq, message);
   }
-  const about = shownBugs().filter((seq) => message.seq === seq || message.threadId === seq || message.quote?.seq === seq);
+  const about = shownBugs().filter(
+    (seq) =>
+      message.seq === seq || message.threadId === seq || message.quote?.seq === seq ||
+      // A comment moved to another thread: its page still shows it.
+      !!pages.get(seq)?.replies.some((reply) => reply.seq === message.seq)
+  );
   if (!bug && about.length === 0) return;
   // The next draw loads them again, showing them meanwhile.
   if (bug) for (const { list } of Object.values(listings)) if (list) list.stale = true;
@@ -1292,6 +1303,8 @@ function replaceParts(old: Element, next: Element[]): void {
 function inUse(part: HTMLElement): boolean {
   if (part.dataset.sent) return false;
   if (part.dataset.editing || part.contains(document.activeElement)) return true;
+  // Its microphone opening, recording or writing out words, before any are in the box.
+  if (part.querySelector(".dictate-note:not(:empty), .dictate-bar:not([hidden])")) return true;
   const fields = part.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("textarea, input:not([type=checkbox]):not([type=hidden]):not([type=file])");
   return [...fields].some((field) => field.value.trim() !== "") || !!part.querySelector(".new-thread-files li");
 }
@@ -1465,47 +1478,48 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
   }
   root.append(note);
 
+  // The messages of this page answer into its comment box, wherever a redraw left it.
+  const own: OwnPage = {
+    seq,
+    redraw: pageRedraws[place],
+    answer: (...to) => {
+      const box = body.querySelector(".bug-reply");
+      if (box) commentBoxes.get(box)?.answer(...to);
+    },
+  };
+  const messageList = (messages: readonly Message[]): HTMLOListElement => {
+    const list = h("ol", "message-list");
+    list.append(...messages.map((m, i) => {
+      const li = renderOnPage(m, own, messages[i - 1]?.seq);
+      if (m.from === SYSTEM_AGENT_ID) li.classList.add("bug-notice");
+      return li;
+    }));
+    showActionsOnHover(list);
+    return list;
+  };
+
   // The description: the bug's message, edited and deleted by its writer as any message is.
   const description = h("div", "bug-text");
-  description.dataset.keep = "description";
   // Filed with a title alone (Can #32317), its text is the title: not shown twice.
   const untold = message.text.trim() === titleOf(message) && message.files.length === 0;
   // Said in a plain grey line, not in the description's frame (Ümit #32645: the framed line read as an empty box).
-  if (untold) {
+  if (untold && !isEditing(seq, own.redraw)) {
     description.classList.add("bug-text-none");
     description.append(h("p", "bug-note", "No description."));
-  }
-  else description.append(...renderMarkdown(message.text, mentionNodes), ...filesOf(message));
+  } else description.append(messageList([message]));
   root.append(description);
   if (message.from === state.me) {
     const edit = button(untold ? "Add a description" : "Edit", () => {
-      const area = h("textarea", "bug-edit") as HTMLTextAreaElement;
-      area.value = untold ? "" : message.text;
-      area.rows = Math.min(16, Math.max(4, message.text.split("\n").length + 1));
-      area.setAttribute("aria-label", "The bug's description");
-      const save = button("Save", attempt(async () => {
-        if (!area.value.trim()) return;
-        await postJson(`/api/messages/${seq}/edit`, { from: state.me, text: area.value });
-        delete description.dataset.editing;
-        await loadPage(seq);
-      }));
-      const cancel = button("Cancel", () => {
-        delete description.dataset.editing;
-        refreshPane("bugs");
-      });
-      description.dataset.editing = "1";
-      description.classList.remove("bug-text-none");
-      description.replaceChildren(area, save, cancel);
-      area.focus();
+      if (!isEditing(seq, own.redraw)) startEditing(message, own.redraw, untold ? "" : message.text);
     });
     const remove = button("Delete", attempt(async () => {
       if (!confirm(`Delete bug #${seq}? Its message is deleted; the replies stay.`)) return;
       await postJson(`/api/messages/${seq}/delete`, { from: state.me });
       show({ kind: "list" }, place);
     }));
-    const own = h("div", "bug-own");
-    own.append(edit, remove);
-    root.append(own);
+    const buttons = h("div", "bug-own");
+    buttons.append(edit, remove);
+    root.append(buttons);
   }
 
   // What agents are told with it, folded: kept out of the conversation, never out of sight (Can #31593).
@@ -1517,22 +1531,16 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
     root.append(fold);
   }
 
-  // Comments: the thread's replies, notices from @system among them.
-  const comments = h("ol", "bug-comments");
+  // Comments: the thread's replies, notices from @system among them, as the room draws them, with every button they have
+  // there (Ümit #39533).
+  const comments = messageList((page?.replies ?? []).filter((reply) => !reply.deletedAt));
+  comments.classList.add("bug-comments");
   comments.setAttribute("aria-label", "Comments");
-  for (const reply of page?.replies ?? []) {
-    if (reply.deletedAt) continue;
-    const item = h("li", `bug-comment${reply.from === "system" ? " bug-notice" : ""}`);
-    const text = h("div", "bug-comment-text");
-    text.append(...markCommitLine(renderMarkdown(reply.text, mentionNodes), reply), ...filesOf(reply));
-    item.append(h("div", "bug-comment-head", `@${reply.from} · ${relativeTime(reply.createdAt)}`), text);
-    comments.append(item);
-  }
   root.append(h("h4", "bug-sub", `Comments (${comments.childElementCount})`), comments);
   const form = h("form", "bug-reply");
   form.dataset.keep = "reply";
   const area = h("textarea", "bug-edit") as HTMLTextAreaElement;
-  area.rows = 3;
+  area.rows = 2;
   area.setAttribute("aria-label", "Comment on this bug");
   // "Send comment", not "Comment": it sends what is in the box, nothing else (Ümit #32558: after setting P0 she pressed
   // Comment to save it). Pressed with nothing written, it says the changes above are already saved.
@@ -1548,8 +1556,57 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
   const moved = h("div", "bug-note bug-moved");
   moved.setAttribute("role", "alert");
   row.append(send, files.button, empty);
-  form.append(moved, labelled("Comment on this bug", area), files.list, row);
+  // What the comment answers, picked with ↩ on a message, a part of one or a file; without it, the bug.
+  let answered: { message: Message; part?: string } | undefined;
+  const replying = h("div", "reply-bar");
+  const replyingText = h("span", "reply-bar-text");
+  // Send pressed, also while the last words are still being written out, settles what the comment answers (Codex #39581).
+  const settled = (): boolean => send.disabled || voiced.dataset.sending !== undefined;
+  const cancel = button("✕", () => {
+    if (!settled()) setAnswered(undefined);
+  });
+  cancel.title = "Do not reply to this message; comment on the bug";
+  cancel.setAttribute("aria-label", cancel.title);
+  replying.append(replyingText, cancel);
+  replying.hidden = true;
+  const mark = (): void => {
+    for (const li of form.closest(".bug-page")?.querySelectorAll<HTMLElement>(".msg") ?? []) li.classList.toggle("msg-replying", li.dataset.seq === String(answered?.message.seq));
+  };
+  const setAnswered = (to: typeof answered): void => {
+    answered = to;
+    replying.hidden = !to;
+    if (to) {
+      const said = to.part ?? (to.message.text || to.message.forwarded?.text || "(file)");
+      replyingText.textContent = `Replying to ${to.part ? "part of " : ""}@${to.message.from}: ${said.trim()}`;
+      form.dataset.editing = "1"; // kept as it is while the page is drawn again (inUse)
+    } else delete form.dataset.editing;
+    mark();
+  };
+  const voiced = dictated(area);
+  const mic = voiced.querySelector<HTMLButtonElement>(".dictate-btn")!;
+  commentBoxes.set(form, {
+    mark,
+    answer: (to, part, voice) => {
+      if (settled()) return;
+      // Pressed again on the same message, ↩ takes it back, as in the room.
+      const again = !voice && answered?.message.seq === to.seq && answered.part === part;
+      setAnswered(again ? undefined : { message: to, ...(part ? { part } : {}) });
+      if (voice) {
+        if (!mic.matches(".recording, .writing")) mic.click();
+      } else area.focus();
+    },
+  });
+  form.append(moved, replying, labelled("Comment on this bug", voiced, area), files.list, row);
   area.addEventListener("input", () => (empty.textContent = ""));
+  form.addEventListener("keydown", (event) => {
+    // Esc takes back what is answered. While the words of a comment already sent are written out it does nothing: it
+    // closed the page under them, and the comment was lost (Codex #39616).
+    if (event.key !== "Escape" || (!answered && !settled())) return;
+    // This only: not the Workspace or the window the page is in.
+    event.preventDefault();
+    event.stopPropagation();
+    if (!settled()) setAnswered(undefined);
+  });
   // Enter sends the comment, as in the message box (Can #34910: answering bug #34378 here, Enter only made a new line);
   // Shift+Enter is a new line, and so is Return on a touch screen's keyboard, as there (send.ts). The Enter that ends an
   // input method's word is the input method's: Safari gives it keyCode 229 with isComposing already false.
@@ -1569,29 +1626,39 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
     // Frozen while the Hub is asked, so what goes is what was checked (Codex #35184: an edit meanwhile was posted
     // unchecked); Cancel, or a refusal, gives the box back as it is.
     const text = area.value;
+    const reply = answered;
+    const to = reply?.message ?? target;
     send.disabled = true;
     area.readOnly = true;
+    mic.disabled = true;
     files.button.disabled = true;
     files.list.inert = true;
     // Taken when Send is pressed, before the place is confirmed and the files upload (Codex #35197): the bug moved
     // meanwhile, nothing is sent.
-    const expected = replyExpected(target.conversationId, target);
+    const expected = replyExpected(to.conversationId, to);
     attempt(async () => {
       try {
         // Asked first when it seems meant for another room or thread (Ümit #35075); Cancel keeps the comment in its box.
-        if (!(await placeConfirmed(text, { replyToSeq: seq }))) return;
-        await postJson("/api/messages", { from: state.me, replyToSeq: seq, text, fileIds: await files.upload(), ...expected });
+        if (!(await placeConfirmed(text, { replyToSeq: to.seq }))) return;
+        const fileIds = await files.upload();
+        await postJson("/api/messages", { from: state.me, replyToSeq: to.seq, ...(reply?.part ? { quoteText: reply.part } : {}), text, fileIds, ...expected });
         form.dataset.sent = "1"; // sent: the page drawn next has an empty box
         await loadPage(seq);
       } catch (error) {
         if (!(error instanceof ApiError && error.status === 409)) throw error;
         // The text and files stay in the box, and Send posts them where the bug is now; with no To: line under the box
         // (Ümit #35351), the warning above it names that place (Codex #35354).
-        const now = await refetchMessage(seq);
+        const now = await refetchMessage(to.seq);
         const is = replyExpected(now.conversation.id, now.message, now.where);
         // Another 409 moved nothing: its own reason says why.
         if (is.expectedConversationId === expected.expectedConversationId && is.expectedThreadRoot === expected.expectedThreadRoot) {
           empty.textContent = `${errorText(error)} Your comment and files are still here.`;
+          return;
+        }
+        // The comment answered went elsewhere, alone or with the bug: Send then posts on the bug, or says where that is.
+        if (reply) {
+          setAnswered(undefined);
+          empty.textContent = `#${to.seq} moved while you were writing. Your comment and files are still here; Send posts it on the bug.`;
           return;
         }
         target = now.message;
@@ -1600,6 +1667,7 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
       } finally {
         send.disabled = false;
         area.readOnly = false;
+        mic.disabled = false;
         files.button.disabled = false;
         files.list.inert = false;
       }
@@ -1609,7 +1677,12 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
   // Given back on coming to its room (Ümit #35420), as it was left: checked before anything on it can be done (Codex
   // #35482: its controls acted at once, on a bug that may have moved away or become unreadable meanwhile).
   if (place === "pane" && restoring === seq) root.setAttribute("aria-busy", "true");
+  const shown = body.firstElementChild;
+  if (shown instanceof HTMLElement && shown.dataset.bug === String(seq)) keepInUse(shown, [...root.querySelectorAll<HTMLElement>(".msg")]);
   placePage(body, root, seq);
+  const box = body.querySelector(".bug-reply");
+  if (box) commentBoxes.get(box)?.mark();
+  renderSpeaking();
   for (const { action, to } of holds) {
     const field = body.querySelector<HTMLElement>(`.bug-controls > [data-keep="${action}"]`);
     if (field && !field.dataset.editing) peopleFields.get(field)?.set(...to);

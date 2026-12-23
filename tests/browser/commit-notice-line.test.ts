@@ -106,7 +106,7 @@ async function openBugPage(page: Page): Promise<Locator> {
   await page.getByRole("button", { name: "Bugs", exact: true }).locator("visible=true").first().click({ timeout: 10_000 });
   await page.getByRole("button", { name: /Coupons apply to gift cards/ }).first().click({ timeout: 10_000 });
   await page.getByRole("heading", { name: "Coupons apply to gift cards" }).waitFor({ timeout: 10_000 });
-  return page.locator(".bug-comment-text", { hasText: "commit> 3bdeca5" });
+  return page.locator(".bug-comments .msg-text", { hasText: "commit> 3bdeca5" });
 }
 
 browserTest("a commit notice's first line is monospace on a yellow band across the message in the room, as My task in the Inbox, on the bug's page and in the bug's thread", async () => {

@@ -360,14 +360,15 @@ export async function refetchMessage(seq: number): Promise<{ message: Message; c
 }
 
 // Esc in an open thread goes back to the room (from a sub-thread, to its thread), unless it is closing something else
-// first (a reply, a recording, a menu, a dialog): capture, so it sees the state before those handlers change it.
+// first (a reply, a recording, a menu, a dialog): capture, so it sees the state before those handlers change it. On a
+// bug's page beside it, or in a message being edited, Esc is theirs (Codex #39583).
 document.addEventListener(
   "keydown",
   (event) => {
     const open = openThread();
     if (event.key !== "Escape" || event.defaultPrevented || open === undefined) return;
     if (state.replyTo || state.itemReply || state.voiceLatched || state.mention.open || document.querySelector("dialog[open]")) return;
-    if (state.view.kind !== "conversation") return;
+    if (state.view.kind !== "conversation" || (event.target instanceof Element && event.target.closest(".bug-page, .msg-edit"))) return;
     event.preventDefault();
     const messages = state.caches.get(state.view.id)?.messages;
     const parent = messages ? threadsOf(messages).parentOf.get(open) : undefined;
