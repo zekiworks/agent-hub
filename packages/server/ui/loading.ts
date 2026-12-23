@@ -18,7 +18,7 @@ import { renderSidebar } from "./sidebar";
 import { draftConversation, isCurrent, type MessageCache, mergeMessages, PAGE_SIZE, state } from "./state";
 import { shownMessage } from "./text";
 import { askThreads, noteThreads, threadsOn } from "./threads";
-import { isForMe, isUrgent, markRead, viewingNow } from "./unread";
+import { countUnread, isUrgent, markRead, viewingNow } from "./unread";
 import { noteUiVersion } from "./update";
 
 /**
@@ -58,11 +58,31 @@ function earlierCursor(id: string): number | undefined {
   return cache.folded ? cache.before : cache.messages[0]?.seq;
 }
 
+/** The Hub's newest message when the state was last loaded (#39740), whoever may read it. */
+export let newestLoaded: number | undefined;
+
+/** The newest message that came live in each conversation since the last state loaded. */
+const heard = new Map<string, number>();
+let statesAsked = 0;
+let stateShown = 0;
+
 export async function loadState(): Promise<void> {
+  const asked = ++statesAsked;
   const res = await api<StateResponse>("/api/state");
+  // One asked for later came first: this one is older (a room I was taken out of since would come back).
+  if (asked < stateShown) return;
+  stateShown = asked;
   state.humans = res.humans;
   state.participants = res.participants;
+  // A conversation a message came in after the Hub read this state stays as that message brought it: a new DM is not in
+  // the answer yet (Codex #39751). Up to `newest` the answer knows more, also that I am in one no longer.
+  const before = state.conversations;
   state.conversations = new Map(res.conversations.map((c) => [c.id, c]));
+  for (const [id, seq] of heard) {
+    const conversation = before.get(id);
+    if (conversation && res.newest !== undefined && seq > res.newest) state.conversations.set(id, conversation);
+    else heard.delete(id);
+  }
   state.bookmarks = res.bookmarks ?? [];
   state.roles = res.roles ?? [];
   state.liveAgents = res.liveAgents ?? [];
@@ -74,35 +94,37 @@ export async function loadState(): Promise<void> {
   state.commands = res.commands ?? [];
   state.speechToText = res.speechToText === true;
   registerAgentPages(res.extensions ?? [], res.launchers ?? {}, res.agentTabs ?? {}, res.railIcons ?? {});
+  newestLoaded = res.newest;
   noteUiVersion(res.uiVersion);
 }
 
 /**
- * When the newest message this page knows of was written (live or loaded). After a pause (a phone stops a background
+ * The newest message this page knows of (live or loaded); undefined before any. After a pause (a phone stops a background
  * page, the screenshot editor, another app) the page reloads what it missed without going through `receive`, so the
  * answers to me in that gap got no banner (Ümit #19579: toolbench's reply came while she was away from the page).
- * `resync` keeps this time and `missedBanners` shows them.
+ * `resync` keeps this number and `missedBanners` shows them. By number, not time: two messages may be of one millisecond
+ * (antigravity #39749).
  */
-let knownAt = 0;
-export function knownUntil(): number {
-  return knownAt;
+let newestKnown: number | undefined;
+export function knownUntil(): number | undefined {
+  return newestKnown;
 }
 function noteKnown(messages: readonly Message[]): void {
-  for (const m of messages) if (m.createdAt > knownAt) knownAt = m.createdAt;
+  for (const m of messages) if (newestKnown === undefined || m.seq > newestKnown) newestKnown = m.seq;
 }
 
 /** At most this many banners for what came while the page was away; more would bury the screen. */
 const MISSED_BANNERS = 5;
 
 /**
- * Banners for the answers to me in a freshly loaded page of `conv` that came after `after` (a time from `knownUntil`)
- * and are not on screen; `following`: those of them in threads I follow, as the Hub said (MessagesResponse.following);
- * `shown` counts across conversations, toward MISSED_BANNERS.
+ * Banners for the answers to me in a freshly loaded page of `conv` that came after message `after` (`knownUntil`;
+ * undefined: none) and are not on screen; `following`: those of them in threads I follow, as the Hub said
+ * (MessagesResponse.following); `shown` counts across conversations, toward MISSED_BANNERS.
  */
-export function missedBanners(conv: Conversation, messages: readonly Message[], following: readonly number[], after: number, shown: { n: number }): void {
-  if (after <= 0) return;
+export function missedBanners(conv: Conversation, messages: readonly Message[], following: readonly number[], after: number | undefined, shown: { n: number }): void {
+  if (after === undefined) return;
   messages.forEach((m, i) => {
-    if (shown.n >= MISSED_BANNERS || m.createdAt <= after || m.from === state.me || m.deletedAt || viewingNow(conv.id)) return;
+    if (shown.n >= MISSED_BANNERS || m.seq <= after || m.from === state.me || m.deletedAt || viewingNow(conv.id)) return;
     if (!answersMe(m, conv, messages[i - 1], following.includes(m.seq))) return;
     if (showAnswer(m, conv)) shown.n += 1;
   });
@@ -442,6 +464,7 @@ dom.loadEarlierBtn.addEventListener("click", () => void loadEarlier());
  */
 export function receive(message: Message, conversation: Conversation, actor?: string, where?: DeliveryWhere, following = false): void {
   state.conversations.set(conversation.id, conversation);
+  heard.set(conversation.id, Math.max(message.seq, heard.get(conversation.id) ?? 0));
   noteKnown([message]);
   const cache = state.caches.get(conversation.id);
   const pending = state.loading.get(conversation.id);
@@ -464,13 +487,7 @@ export function receive(message: Message, conversation: Conversation, actor?: st
       markRead(conversation.id);
     } else {
       if (answersMe(message, conversation, previous, following) && actor !== state.me) showAnswer(message, conversation, where);
-      state.unread.set(conversation.id, (state.unread.get(conversation.id) ?? 0) + 1);
-      if (isForMe(message, conversation)) {
-        state.attention.set(conversation.id, (state.attention.get(conversation.id) ?? 0) + 1);
-      }
-      if (isUrgent(message, conversation)) {
-        state.urgent.set(conversation.id, (state.urgent.get(conversation.id) ?? 0) + 1);
-      }
+      countUnread(message, conversation);
     }
   } else if (message.from === state.me && isCurrent(conversation.id)) {
     markRead(conversation.id);

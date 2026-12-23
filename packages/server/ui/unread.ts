@@ -102,7 +102,7 @@ export function readMarksChanged(marks: readonly ReadMark[]): void {
   if (threads) renderMessages();
 }
 
-type Counts = { conv: Conversation; unread: number; attention: number; urgent: number };
+type Counts = { conv: Conversation; unread: number; attention: number; urgent: number; newest: number };
 
 /** `conv`'s unread messages, from its newest page; `onPage` sees that page. */
 async function count(conv: Conversation, onPage?: (conv: Conversation, page: MessagesResponse) => void): Promise<Counts> {
@@ -114,7 +114,24 @@ async function count(conv: Conversation, onPage?: (conv: Conversation, page: Mes
     unread: fresh.length,
     attention: fresh.filter((m) => isForMe(m, conv)).length,
     urgent: fresh.filter((m) => isUrgent(m, conv)).length,
+    newest: res.messages.at(-1)?.seq ?? 0,
   };
+}
+
+/** The messages that came live while a refresh counts: its pages may be from before them (Codex #39751). */
+let arrived: Array<{ message: Message; conv: Conversation }> = [];
+
+/** Counts `message`, come live and not on screen, as unread. */
+export function countUnread(message: Message, conv: Conversation): void {
+  if (refreshing) arrived.push({ message, conv });
+  addUnread(message, conv);
+}
+
+function addUnread(message: Message, conv: Conversation): void {
+  const add = (map: Map<string, number>): void => void map.set(conv.id, (map.get(conv.id) ?? 0) + 1);
+  add(state.unread);
+  if (isForMe(message, conv)) add(state.attention);
+  if (isUrgent(message, conv)) add(state.urgent);
 }
 
 function setCounts({ conv, unread, attention, urgent }: Counts): void {
@@ -160,6 +177,7 @@ export function isUrgent(message: Message, conv: Conversation): boolean {
 
 /** Bumped by every refresh; a refresh whose fetches finish after a newer one started drops its results. */
 let refreshGeneration = 0;
+let refreshing = false;
 
 /**
  * Recomputes unread counts from the read markers (on boot, reconnect and profile switch). Conversations
@@ -170,6 +188,8 @@ let refreshGeneration = 0;
 export async function refreshUnread(onPage?: (conv: Conversation, page: MessagesResponse) => void): Promise<void> {
   if (!state.me) return;
   const generation = ++refreshGeneration;
+  refreshing = true;
+  arrived = [];
   // Only the first visit's time: marking every conversation read here would carry "all read" to my other browsers.
   state.readAt["*"] ??= Date.now();
   adoptHubMarks();
@@ -180,13 +200,20 @@ export async function refreshUnread(onPage?: (conv: Conversation, page: Messages
   } catch {
     // The network dropped mid-refresh (Can #18026: "Load failed" as the Home Screen app woke on an iPhone): the counts
     // stay as they were, and the next reconnect refreshes them. Not a crash.
+    if (generation === refreshGeneration) refreshing = false;
     return;
   }
   if (generation !== refreshGeneration) return;
+  refreshing = false;
   state.unread.clear();
   state.attention.clear();
   state.urgent.clear();
   for (const c of counts) setCounts(c);
+  const counted = new Map(counts.map((c) => [c.conv.id, c.newest]));
+  for (const { message, conv } of arrived) {
+    if (message.seq > (counted.get(conv.id) ?? 0) && message.createdAt > readSince(conv.id)) addUnread(message, conv);
+  }
+  arrived = [];
   if (state.view.kind === "conversation" && viewingNow(state.view.id)) markRead(state.view.id);
   renderSidebar();
 }

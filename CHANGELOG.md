@@ -33,6 +33,9 @@
   Workspace, cancelling an edit. It went on listening after some of these. Dictating into a message being edited goes on
   when something new arrives.
 - Esc while editing a message in an open thread only cancels the edit. It also left the thread.
+- A message that arrives while the website is starting shows at once, with its banner and unread mark. It could stay
+  invisible until the page was loaded again, most often on a slow phone connection.
+- On a phone, the list of conversations stays in front when the connection comes back. The last room opened over it.
 
 ## 1.2.3 (2026-12-22)
 

@@ -492,6 +492,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     }
     if (pathname.startsWith("/api/agent-tokens")) return handleAgentTokens(ctx, sockets, req, url);
     if (method === "GET" && pathname === "/api/state") {
+      // Before the conversations are read and anything is awaited: what comes after it, the page fetches again.
+      const newest = db.maxSeq();
       const conversations = db
         .listConversations()
         .filter((c) => mayRead(ctx, c, viewer) || canSee(ctx, c, viewer))
@@ -521,6 +523,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
           ? { boxes: Object.fromEntries(Object.entries(options.boxes).map(([name, box]) => [name, box.role])) }
           : {}),
         ...(extensions ? { commands: await extensions.commands().catch(() => []) } : {}),
+        newest,
         uiVersion: website.version(),
         ...(options.sttUrl ? { speechToText: true } : {}),
         // A person's own bookmarks (Can #11065), tasks (Can #12197), read marks (Can #32710), tabs (Can #11480) and whose
