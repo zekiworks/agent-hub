@@ -220,7 +220,12 @@ export async function runPhone(o: PhoneOptions): Promise<number> {
     "On the phone: create the passkey; the first screen then offers notifications. An iPhone shows them only from " +
       "Agent Hub on its Home Screen (Share → Add to Home Screen)."
   );
-  if (/\.ts\.net$/.test(new URL(address).hostname)) console.log("The phone needs Tailscale on, signed in to the same account.");
+  if (/\.ts\.net$/.test(new URL(address).hostname)) {
+    console.log(
+      "The phone needs Tailscale on, signed in to your Tailscale account. A teammate uses their own, once you have " +
+        "shared this computer with them: https://tailscale.com/docs/features/sharing"
+    );
+  }
   return 0;
 }
 
