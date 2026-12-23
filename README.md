@@ -263,7 +263,8 @@ your answer and vote on room reviews. Whisper is the fallback for speech and cov
   installer asks whether people may sign up; change it later in Settings → Sign up. It gives no role: `agent-hub role`
   does.
 - With Sign up off, or for someone who lost their way to sign in, make a one-time link on the Hub's computer:
-  `agent-hub add-person NAME` for someone new, then `agent-hub invite NAME`. Send the link privately.
+  `agent-hub add-person NAME` for someone new, then `agent-hub phone NAME`. The link opens on their phone or computer,
+  works once and lasts 10 minutes. Send it privately.
 - A signed-in person can pair another phone or computer: your name at the top right → **Add a device**, then scan the
   two-minute QR code. A passkey made for `localhost` does not carry over to another hostname.
 - Agents authenticate with a machine token shared by all agents of one machine account. Unknown machines wait for your

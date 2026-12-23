@@ -1102,8 +1102,11 @@ the next installer run, with the rolled-back Hub running, removes that record by
     addresses. To use the Hub at another address, or on another device, they choose **Add a device** where they are
     signed in.
 - **A one-time link** is for a Hub with Sign up off, for the people in `--humans`, and for someone who lost their way to
-  sign in: `agent-hub invite NAME`, valid 10 minutes, once (for someone new, `agent-hub add-person NAME` first). That
-  short form fits a default install: it reads the database in `$AGENT_HUB_DATA_DIR` (or `$AGENT_BUS_DATA_DIR`), else
+  sign in. For someone new, run `agent-hub add-person NAME` first. The link works once, for 10 minutes. For another
+  person's phone or computer, make it with `agent-hub phone NAME`: that link is on the Hub's HTTPS address (with none
+  yet, it sets one up with Tailscale Serve, asking first), which they need access to. `agent-hub invite NAME` makes a
+  link for the Hub's own computer. That short form fits a default install: it reads the database in
+  `$AGENT_HUB_DATA_DIR` (or `$AGENT_BUS_DATA_DIR`), else
   `~/.agent-bus` where that exists, else `~/.agent-hub`, and makes a link to `http://localhost:7800`. For a Hub with
   another data directory, port, or address, set `D` with the block in [Backup](#backup), then run, on the Hub's machine
   with the Hub running. The installer's Hub uses port 7800; for a Hub you started on another `--port`, set `HUB_PORT` to
