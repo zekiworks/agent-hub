@@ -9,6 +9,8 @@ import {
   createBusServer,
   nudgeMs,
   createInvite,
+  decideSignUp,
+  ensureAuthSchema,
   delegateOf,
   hasAgentKey,
   issueAgentKey,
@@ -19,7 +21,10 @@ import {
   rolesOf,
   setDelegate,
   setLiveGrant,
+  saveSignUp,
   setRole,
+  signUpSetting,
+  waitingSignUps,
   tokenHash,
   type BusServerOptions,
 } from "@agent-bus/server";
@@ -42,6 +47,7 @@ const USAGE = `Usage: agent-hub serve [--host 0.0.0.0] [--port 7800] [--data-dir
        agent-hub invite HUMAN [--data-dir DIR] [--url http://localhost:7800]
        agent-hub phone [NAME] [--yes] [--data-dir DIR] [--url http://127.0.0.1:7800]
        agent-hub add-person NAME [--data-dir DIR]
+       agent-hub sign-up [on | off | allow NAME | refuse NAME] [--data-dir DIR]
        agent-hub admin create NAME --password-file FILE [--data-dir DIR]
        agent-hub admin status [NAME] [--data-dir DIR]
        agent-hub role NAME [--grant ROLE | --revoke ROLE] [--for HUMAN | --for none] [--new-key] [--data-dir DIR]
@@ -130,8 +136,8 @@ serve:
   --existing-data  Only open an existing database there: if message-bus.sqlite is missing (an unmounted volume),
                 stop instead of starting a new, empty Hub
   --humans      Comma-separated ids of the humans who use the website (required; or $AGENT_HUB_HUMANS, or the older $BUS_HUMANS)
-  --sign-up     Offer Sign up on the sign-in page: anyone who can open the website makes their own account (off
-                unless given; without it, people are added on this machine with agent-hub add-person NAME)
+  --sign-up     Keep Sign up on the sign-in page on while the Hub runs, whatever its setting says (agent-hub sign-up, or
+                Settings on the website; off until someone turns it on). An administrator still lets each person in
   --https-port  Also serve over TLS on this port (for browsers; agents keep the plain port)
   --tls-cert    PEM certificate for --https-port
   --tls-key     PEM private key for --https-port
@@ -187,14 +193,18 @@ serve:
 role: lists a person's or an agent's roles, or gives (--grant) or takes away (--revoke) one; needs the Hub's database,
   so only the Hub's host can. A running Hub applies it within seconds. universal_reader reads any data source whatever
   its owner: every agent's Live and every conversation, read only. admin (people only) is a person who runs the Hub:
-  they alone see pages served with --ext …,admin (the mail bridge's Email settings). For an agent, --for HUMAN makes it
-  act for that person: it reads what they read, their role included (--for none ends it). An agent with a role or a
-  person gets a key, shown once (--new-key replaces it): it sends the key as X-Agent-Key beside its machine's agent
-  token, so the machine's other agents don't get its access on the Hub.
+  they alone let in people who sign up, and see pages served with --ext …,admin (the mail bridge's Email settings). For
+  an agent, --for HUMAN makes it act for that person: it reads what they read, their role included (--for none ends it).
+  An agent with a role or a person gets a key, shown once (--new-key replaces it): it sends the key as X-Agent-Key
+  beside its machine's agent token, so the machine's other agents don't get its access on the Hub.
 
 add-person: makes NAME a person of this machine's Hub, which may be running: it counts them within seconds, without a
   restart, and keeps them after one (beside --humans). Then give them a sign-in link with invite. Needs the Hub's
   database, so only the Hub's host can.
+sign-up: whether people may ask to join on the website's sign-in page, and who waits. on, off: turns it on or off, also
+  in the website's Settings for administrators. Whoever asks picks a name, makes a passkey and waits, for 7 days at
+  most; they are nobody on the Hub until an administrator lets them in on the website, or allow NAME does here. refuse
+  NAME tells them no. A running Hub applies it within seconds. Needs the Hub's database, so only the Hub's host can.
 admin create: the first account of a new Hub, before it starts for the first time (the installer runs it): makes NAME
   a person of the Hub with the admin role and the password in FILE, a file only you can read (chmod 600) or a pipe as
   /dev/fd/N; at least 12 characters. On a Hub that has people it changes nothing and ends with exit code 3; bad input
@@ -565,6 +575,14 @@ export async function runCli(argv: string[]): Promise<number> {
       return error instanceof AdminInputError ? 2 : 1;
     }
   }
+  if (command === "sign-up") {
+    try {
+      return runSignUp(rest);
+    } catch (error) {
+      console.error(`agent-hub sign-up: ${error instanceof Error ? error.message : String(error)}`);
+      return 1;
+    }
+  }
   if (command === "invite") {
     try {
       return runInvite(rest);
@@ -843,6 +861,51 @@ function runAddPerson(args: string[]): number {
   try {
     const { id, added } = addPerson(db, name);
     console.log(added ? `@${id} is a person on this Hub now (a running Hub counts them within seconds). Sign-in link: agent-hub invite ${id}` : `@${id} is a person on this Hub already. Sign-in link: agent-hub invite ${id}`);
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+/** agent-hub sign-up [on | off | allow NAME | refuse NAME] (Can #39536): the setting, and who waits to be let in. */
+function runSignUp(args: string[]): number {
+  let dataDir = defaultDataDir();
+  const words: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    if (arg === "--data-dir") dataDir = args[++i] ?? "";
+    else if (arg.startsWith("--")) throw new Error(`Unknown option "${arg}"`);
+    else words.push(arg);
+  }
+  const [action, person] = words;
+  const deciding = action === "allow" || action === "refuse";
+  if ((action !== undefined && action !== "on" && action !== "off" && !deciding) || words.length > (deciding ? 2 : 1) || (deciding && !person)) {
+    throw new Error("Use: agent-hub sign-up, agent-hub sign-up on|off, or agent-hub sign-up allow|refuse NAME");
+  }
+  const db = openBusDatabase(dataDir);
+  try {
+    ensureAuthSchema(db);
+    if (deciding) {
+      const { name, label } = decideSignUp(db, { name: person!.replace(/^@/, "").toLowerCase() }, action === "allow");
+      console.log(
+        action === "allow"
+          ? `@${name} (${label}) is a person on this Hub now. Their page opens by itself, or they sign in with the passkey they made.`
+          : `@${name} (${label}) is refused, and their page says so.`
+      );
+      return 0;
+    }
+    if (action) saveSignUp(dataDir, { on: action === "on", startOption: signUpSetting(dataDir).startOption });
+    const { on, startOption, error } = signUpSetting(dataDir);
+    if (error) console.error(error);
+    console.log(
+      on || startOption
+        ? "Sign up is on: people can ask to join on the sign-in page, and each one waits until an administrator lets them in."
+        : "Sign up is off: nobody can ask to join on the website. To turn it on: agent-hub sign-up on"
+    );
+    if (startOption && !on) console.log("(The Hub was started with --sign-up, which keeps it on until the Hub starts without that option.)");
+    const waiting = waitingSignUps(db);
+    for (const r of waiting) console.log(`waiting  ${r.name}  ${r.label}  ${new Date(r.requestedAt).toISOString().slice(0, 16).replace("T", " ")}`);
+    console.log(waiting.length > 0 ? "To decide: agent-hub sign-up allow NAME, or agent-hub sign-up refuse NAME" : "Nobody is waiting.");
     return 0;
   } finally {
     db.close();

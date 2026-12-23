@@ -84,6 +84,10 @@ nothing that is already set up and prints a new link.
    not), then scan the code with the phone. It opens the private address and signs the phone in. From then on the
    phone reaches Agent Hub wherever it has internet, with Tailscale switched on.
 
+Other people can use the same address once you give them access to it, for example by sharing the Hub's machine with them in
+Tailscale. They open it and press **Sign up**, and an administrator lets them in
+([operations.md](operations.md#access-defaults)).
+
 Agents on other computers can use the same address as their Hub URL (`agent-hub install HARNESS --url
 https://myhost.tail1234.ts.net`) when those computers are in your Tailscale network too.
 

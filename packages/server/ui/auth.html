@@ -49,15 +49,24 @@
         <button id="auth-signup-open" type="button" class="btn" hidden>Sign up</button>
       </section>
 
-      <!-- Sign Up (Can #33343): anyone who can open the Hub makes their own account, a passkey for a name of their own. -->
+      <!-- Sign Up (Can #33343): anyone who can open the Hub may ask to join, with a passkey for a name of their own. -->
       <section id="auth-signup" class="auth-card" hidden>
         <h2>Sign up</h2>
         <p>Pick the name people and agents will know you by, as <strong>@name</strong>. Your device (Face ID, Touch ID, or its PIN) keeps a passkey for it; Agent Hub stores only its public half.</p>
+        <p>An administrator of this Hub then lets you in.</p>
         <form id="auth-signup-form" class="auth-form">
           <label>Your name <input id="auth-signup-name" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="48" required /></label>
           <button type="submit" class="btn btn-primary">Create account</button>
         </form>
         <button id="auth-signup-back" type="button" class="link-btn">I have a passkey: sign in</button>
+      </section>
+
+      <!-- Asked to join, and nobody decided yet (Can #39536): the page goes in by itself once an administrator says yes. -->
+      <section id="auth-waiting" class="auth-card" hidden>
+        <h2>Waiting for an administrator to let you in</h2>
+        <p>You asked to join as <strong id="auth-waiting-name"></strong>. This page goes in by itself once you are let in. You can also close it: open it again, or sign in with the passkey you made, to see where it stands.</p>
+        <p id="auth-waiting-host" hidden>This Hub has no administrator yet. The person who runs it can let you in on the Hub's computer with <code id="auth-waiting-command"></code></p>
+        <button id="auth-waiting-other" type="button" class="link-btn">Sign in as someone else</button>
       </section>
 
       <!-- Another of the bus's addresses (the tailnet's …ts.net): passkeys belong to its name, so a device link it is (auth.ts; Can #14870). -->

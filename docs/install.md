@@ -25,8 +25,9 @@ suggestions, titles, stand-in replies, "Waiting for your answer" and reviews nee
 is checked first, and email is set up on the website ([what each needs and
 sends](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md#small-models-after-installing-optional)). For a new
 Hub it then asks whether to set up Tailscale, so that your phone and other computers reach the Hub (`--tailscale yes`
-or `no` answers it), and for the administrator's username and password (12 characters or more, not shown). It saves
-that account before the Hub starts. A Hub that has people keeps its accounts as they are. It then starts the Hub on
+or `no` answers it), for the administrator's username and password (12 characters or more, not shown), and whether
+people may sign up on the website (`--sign-up yes` or `no` answers it; each one waits until an administrator lets them in). It saves
+the administrator's account before the Hub starts. A Hub that has people keeps its accounts as they are. It then starts the Hub on
 `127.0.0.1:7800` (this machine only) as a systemd user service (`agent-hub.service`) on Linux, a LaunchAgent
 (`com.agent-hub.hub`) on macOS, or in the background with `nohup` where neither is available, checks that it answers,
 and only then switches on Tailscale Serve for it. Next it puts `agent-hub` (and `agent-bus`) in `~/.local/bin`, adds

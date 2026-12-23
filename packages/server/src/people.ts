@@ -6,7 +6,20 @@ import { ALL_CONVERSATION_ID, DEFAULT_AGENT_SETTINGS, RESOURCES_AGENT_ID, slugif
 import { ensureAuthSchema } from "./auth";
 
 /** Ids the Hub keeps for itself: never a person's (nor an agent's). */
-export const RESERVED_IDS: ReadonlySet<string> = new Set([ALL_CONVERSATION_ID, SYSTEM_AGENT_ID, RESOURCES_AGENT_ID, "task", ...SYSTEM_SOURCE_AGENT_IDS]);
+const RESERVED_IDS: ReadonlySet<string> = new Set([ALL_CONVERSATION_ID, SYSTEM_AGENT_ID, RESOURCES_AGENT_ID, "task", ...SYSTEM_SOURCE_AGENT_IDS]);
+
+/** Whether someone new may take the name `id`: no person, agent, agent's old name, built-in id or passkey has it. */
+export function nameIsFree(db: Database, id: string): boolean {
+  if (RESERVED_IDS.has(id)) return false;
+  return (
+    db
+      .query(
+        `SELECT 1 FROM participants WHERE id = ?1 UNION SELECT 1 FROM participant_aliases WHERE old_id = ?1
+         UNION SELECT 1 FROM auth_humans WHERE human = ?1 UNION SELECT 1 FROM auth_credentials WHERE human = ?1`
+      )
+      .get(id) === null
+  );
+}
 
 /** The id `name` gives a person; throws for one that is not an id as written, or that the Hub keeps for itself. */
 export function personId(name: string): string {
@@ -23,6 +36,7 @@ export function personId(name: string): string {
  * auth_signups, in one transaction. `added` is false when the participant row was there already (a person by --humans,
  * Sign Up or an earlier add, or one taken out of --humans, who is a person again). Throws, changing nothing, for a name
  * that is not an id as written (the Hub would read it otherwise), a built-in id, an agent or an agent's old name.
+ * Someone who asked to join with this name (Sign Up) and still waits is no longer asked about: the name is taken now.
  */
 export function addPerson(db: Database, name: string, now = Date.now()): { id: string; added: boolean } {
   const id = personId(name);
@@ -40,6 +54,7 @@ export function addPerson(db: Database, name: string, now = Date.now()): { id: s
       );
     }
     db.query("INSERT OR IGNORE INTO auth_signups (human, created_at) VALUES (?1, ?2)").run(id, now);
+    db.query("DELETE FROM auth_signup_requests WHERE name = ?1 AND state = 'waiting'").run(id);
     return { id, added: !row };
   })();
 }

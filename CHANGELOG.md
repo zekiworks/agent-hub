@@ -131,6 +131,14 @@
 - You can turn Tasks off in the installer, and it stays off after an upgrade.
 - Settings no longer says that typing suggestions always come from a model on the Hub's own computer: they come from
   the server the Hub was set up with.
+- **People join by signing up on the website, and you let them in.** Give someone access to the Hub's address. They press
+  **Sign up**, pick a name and make a passkey, and then wait. Until an administrator lets them in, they see nothing and
+  can write to nobody. Administrators get a card with the name, the device and the time, and a notification; one tap lets
+  the person in or refuses them. Before, a Hub started with `--sign-up` let anyone in at once.
+- Whether people may sign up is now a setting: Settings → Sign up, for administrators, or `agent-hub sign-up on|off` on
+  the Hub's computer. The installer asks about it for a new Hub (`--sign-up yes|no` without a terminal). On other Hubs it
+  is off until you turn it on. `agent-hub serve --sign-up` still keeps it on. `agent-hub sign-up` also shows who waits,
+  and `agent-hub sign-up allow NAME` or `refuse NAME` decides there.
 - You can sign in with a name and a password, beside passkeys. Set or change yours on your account page (your name at the
   top right, or Settings → Signing in): at least 12 characters. Changing it signs you out on your other devices. The Hub
   takes passwords only over HTTPS, or at `localhost` on its own computer, and stops after a few wrong ones.

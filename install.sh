@@ -23,8 +23,9 @@
 # (a new Hub only), they run the script themselves in a terminal, where it asks; or they put the password in a file only
 # they can read (chmod 600), and you add --admin maya --admin-password-file FILE without reading that file.
 # Then run it with their answers; it needs no terminal, and without one (as you run it) it asks nothing. At a terminal
-# it can still ask for a new Hub's password, about Tailscale (unless --tailscale is given), about extensions (unless
-# --extensions is given) and about Live (once per person, unless --live is given), and offer phone setup when available.
+# it can still ask for a new Hub's password, whether people may sign up on the website (unless --sign-up is given), about
+# Tailscale (unless --tailscale is given), about extensions (unless --extensions is given) and about Live (once per
+# person, unless --live is given), and offer phone setup when available.
 # For example, for maya, Codex and Claude Code:
 #   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.3/install.sh | sh -s -- --name maya --tools codex,claude
 # (--tools auto connects every tool found, --tools none connects none.)
@@ -51,6 +52,8 @@
 #          asked at a terminal when not given, otherwise no)
 #          --admin NAME --admin-password-file FILE (a new Hub's administrator, NAME instead of --name; FILE holds the
 #          password, is theirs and mode 600; asked at a terminal when not given)
+#          --sign-up yes|no (whether people may ask to join on the website's sign-in page; each one waits until an
+#          administrator lets them in. Asked at a terminal for a new Hub when not given, otherwise as before: off)
 #          --update (this machine's Hub on this release, as it was set up; nothing asked: agent-hub update runs it)
 # Environment: AGENT_HUB_DIR (default ~/agent-hub), AGENT_HUB_REPO and AGENT_HUB_REF (where to clone from, and which
 # tag, branch or commit; default the GitHub repo at v1.2.3), AGENT_HUB_DATA_DIR (AGENT_BUS_DATA_DIR before 1.0.1: a
@@ -71,6 +74,8 @@ LAUNCHD_LABEL="com.agent-hub.hub"
 OWNER="Written by the Agent Hub installer (install.sh)."
 KNOWN_TOOLS="omp pi claude codex copilot opencode antigravity qwen grok hermes"
 KNOWN_EXTENSIONS="tasks typing titles standin needs review mail"
+# What Enter answers when a new Hub is asked whether people may sign up on the website: yes or no.
+SIGN_UP_SUGGESTED=yes
 DOCS="https://github.com/zekiworks/agent-hub/blob/v1.2.3"
 
 say() { printf '\n==> %s\n' "$*"; }
@@ -162,6 +167,10 @@ Agent Hub installer.
   --admin NAME --admin-password-file FILE
                   a new Hub's administrator, with the password in FILE (12 characters or more; a file of yours with
                   mode 600). At a terminal both are asked. On a Hub that has people it changes nothing
+  --sign-up yes|no
+                  whether people may sign up on the website's sign-in page. Each one waits until an administrator lets
+                  them in. Asked at a terminal for a new Hub when not given; otherwise it stays as it is (off on a new
+                  Hub). Later: Settings on the website, or agent-hub sign-up on|off
   --update        put the Hub this installer set up here on this release, as it was set up, and update the coding tools
                   connected before; asks nothing (agent-hub update runs the newest release's installer so)
   -h, --help      this text
@@ -336,7 +345,40 @@ admin_step() {
   fi
 }
 
-# before_start_steps: what a new Hub is asked for before its first start: its HTTPS address and its administrator.
+# ask_sign_up: whether people may sign up on a new Hub's website (Can #39536), unless --sign-up says so already. The
+# Hub gets the answer once it runs (sign_up_step); without a terminal, or at the end of input, it stays off.
+ask_sign_up() {
+  if [ -n "$SIGN_UP" ] || [ "$HUB_SIGN_UP" -eq 0 ] || ! have_tty; then return 0; fi
+  if [ "$SIGN_UP_SUGGESTED" = yes ]; then sign_up_keys="[Y/n]"; else sign_up_keys="[y/N]"; fi
+  printf 'Let people sign up on the website? Each one waits until you let them in. %s ' "$sign_up_keys" >/dev/tty
+  IFS= read -r answer </dev/tty || return 0
+  case "$answer" in
+    '') SIGN_UP="$SIGN_UP_SUGGESTED" ;;
+    [yY] | [yY][eE][sS]) SIGN_UP=yes ;;
+    *) SIGN_UP=no ;;
+  esac
+}
+
+# sign_up_step: --sign-up, or the answer above, kept in the Hub's data (agent-hub sign-up), never in its service.
+sign_up_step() {
+  case "$SIGN_UP" in
+    '') return 0 ;;
+    yes)
+      hub_cli sign-up on --data-dir "$HUB_DATA" >/dev/null || die "$CMD_NAME sign-up on failed (see above)"
+      note "People can sign up on the website; each one waits until an administrator lets them in. To turn it off: Settings on the website, or $AB sign-up off"
+      case "$(hub_cli admin status --data-dir "$HUB_DATA")" in
+        *" admins=0 "*) note "This Hub has no administrator yet. To let people in on the website, run: $AB role $NAME --grant admin. Or let them in here: $AB sign-up" ;;
+      esac
+      ;;
+    no)
+      hub_cli sign-up off --data-dir "$HUB_DATA" >/dev/null || die "$CMD_NAME sign-up off failed (see above)"
+      note "Nobody can sign up on the website. To turn it on: Settings on the website, or $AB sign-up on"
+      ;;
+  esac
+}
+
+# before_start_steps: what a new Hub is asked for before its first start: its HTTPS address, its administrator, and
+# whether people may sign up.
 # Tailscale Serve itself is switched on only once this Hub answers (after_start_steps).
 before_start_steps() {
   FIRST_INSTALL=0
@@ -348,6 +390,7 @@ before_start_steps() {
       HUB_PUBLIC="$TAILSCALE_URL"
     fi
     admin_step
+    ask_sign_up
   elif [ -n "$ADMIN" ]; then
     note "This Hub was set up before: --admin changes nothing on it. To make $NAME an administrator: agent-hub role $NAME --grant admin"
   fi
@@ -1758,6 +1801,7 @@ main() {
   TOOLS="${AGENT_HUB_TOOLS:-}"
   LIVE="${AGENT_HUB_LIVE:-}"
   TAILSCALE=""
+  SIGN_UP=""
   ADMIN=""
   ADMIN_FILE=""
   PUBLIC_URL=""
@@ -1774,6 +1818,8 @@ main() {
       --live=*) LIVE="${1#--live=}"; shift ;;
       --tailscale) [ $# -ge 2 ] || die "--tailscale needs yes or no"; TAILSCALE="$2"; shift 2 ;;
       --tailscale=*) TAILSCALE="${1#--tailscale=}"; shift ;;
+      --sign-up) [ $# -ge 2 ] || die "--sign-up needs yes or no"; SIGN_UP="$2"; shift 2 ;;
+      --sign-up=*) SIGN_UP="${1#--sign-up=}"; shift ;;
       --admin) [ $# -ge 2 ] || die "--admin needs a name"; ADMIN="$2"; shift 2 ;;
       --admin=*) ADMIN="${1#--admin=}"; shift ;;
       --admin-password-file) [ $# -ge 2 ] || die "--admin-password-file needs a file"; ADMIN_FILE="$2"; shift 2 ;;
@@ -1788,11 +1834,12 @@ main() {
     esac
   done
   if [ "$UPDATE" -eq 1 ]; then
-    [ -z "$NAME$TOOLS$LIVE$TAILSCALE$ADMIN$ADMIN_FILE" ] && [ "$PUBLIC_SET$EXTENSIONS_SET" = 00 ] ||
+    [ -z "$NAME$TOOLS$LIVE$TAILSCALE$SIGN_UP$ADMIN$ADMIN_FILE" ] && [ "$PUBLIC_SET$EXTENSIONS_SET" = 00 ] ||
       die "--update keeps the Hub as it was set up, so it takes no other option. Nothing was changed."
   fi
   case "$LIVE" in "" | yes | no) ;; *) die "--live: \"$LIVE\" is not yes or no. Nothing was changed." ;; esac
   case "$TAILSCALE" in "" | yes | no) ;; *) die "--tailscale: \"$TAILSCALE\" is not yes or no. Nothing was changed." ;; esac
+  case "$SIGN_UP" in "" | yes | no) ;; *) die "--sign-up: \"$SIGN_UP\" is not yes or no. Nothing was changed." ;; esac
   if [ -n "$ADMIN" ]; then
     ADMIN=$(lower "$ADMIN")
     [ -z "$NAME" ] || [ "$(lower "$NAME")" = "$ADMIN" ] || die "--admin $ADMIN and --name $NAME are two people; give one of them. Nothing was changed."
@@ -2135,6 +2182,9 @@ main() {
   if [ "$EXTENSIONS_SET" -eq 1 ] && hub_answers && [ "$(running_mode)" = other ]; then
     die "--extensions cannot be applied to the Hub answering on 127.0.0.1:$PORT: this installer did not start it, so it does not change how it runs. Nothing was changed."
   fi
+  if [ -n "$SIGN_UP" ] && hub_answers && [ "$(running_mode)" = other ]; then
+    die "--sign-up cannot be applied to the Hub answering on 127.0.0.1:$PORT: this installer did not start it, so it does not know where its data is. Run agent-hub sign-up with that Hub's --data-dir instead. Nothing was changed."
+  fi
 
   # The record of an upgrade that did not finish (written below): the version that ran before, the backup taken before
   # the first attempt, and the release last tried (older records lack it). Read before Bun or git do anything, so every
@@ -2405,6 +2455,9 @@ main() {
   if git -C "$REPO_DIR" cat-file -e "$commit:packages/cli/src/extension-setup.ts" 2>/dev/null; then HUB_EXTENSIONS=1; else HUB_EXTENSIONS=0; fi
   [ "$EXTENSIONS_SET" -eq 0 ] || [ "$HUB_EXTENSIONS" -eq 1 ] ||
     die "--extensions: $REF has no choice of extensions; it came in a later release. Nothing was changed."
+  if git -C "$REPO_DIR" cat-file -e "$commit:packages/server/src/sign-up.ts" 2>/dev/null; then HUB_SIGN_UP=1; else HUB_SIGN_UP=0; fi
+  [ -z "$SIGN_UP" ] || [ "$HUB_SIGN_UP" -eq 1 ] ||
+    die "--sign-up: $REF has no such setting; it came in a later release. Nothing was changed."
   reconfigure
 
   head=""
@@ -2563,9 +2616,9 @@ Its data from before the upgrade is in $first_backup/hub.tar."
     printf '%s\n' "$commit" >"$built"
   fi
 
-  # 4b. What a new Hub is asked for before it starts: the tools, the extensions, Tailscale, the administrator. (A Hub that
-  #     ran before is asked for the tools and the extensions once it answers again: an upgrade does not keep it stopped
-  #     while someone reads a menu.)
+  # 4b. What a new Hub is asked for before it starts: the tools, the extensions, Tailscale, the administrator, and
+  #     whether people may sign up. (A Hub that ran before is asked for the tools and the extensions once it answers
+  #     again: an upgrade does not keep it stopped while someone reads a menu.)
   # shellcheck disable=SC2088 # printed for a person to type: the shell expands ~ there
   AB="~/.local/bin/$CMD_NAME"
   if first_install; then
@@ -2685,6 +2738,7 @@ $STOPPED_NOTE"
   fi
 
   after_start_steps
+  sign_up_step
 
   # 6. The command, once the Hub of this release runs (a failed start leaves the commands as they were): agent-hub, and
   # agent-bus, its name before 1.0.1, which the CLI writes too. A release before 1.0.1 (its cli harness does not know

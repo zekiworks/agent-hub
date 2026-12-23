@@ -6,6 +6,7 @@ import { closeWindowButton } from "./dialogs";
 import { dom } from "./dom";
 import { errorText } from "./format";
 import { h } from "./html";
+import { signUpSetting } from "./signups";
 import { state } from "./state";
 import { setSuggestionsOn, suggestionBox, suggestionsOn } from "./suggest";
 import { autoSendMs, chosenMicrophone, microphones, setAutoSendMs, setChosenMicrophone, setVoiceIntoBox, voiceIntoBox } from "./voice";
@@ -87,7 +88,7 @@ function render(): void {
     suggestionSetting(),
     instructionsSetting(),
     accountSetting(),
-    ...(administers() ? [updatesSetting()] : []),
+    ...(administers() ? [signUpSetting(), updatesSetting()] : []),
     closeWindowButton(dom.settingsDialog, () => true)
   );
 }
