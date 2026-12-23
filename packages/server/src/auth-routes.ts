@@ -39,22 +39,31 @@ const FORWARDED = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "
 function passwordSource(auth: HumanAuth, req: Request, caller: Caller): string {
   const host = req.headers.get("host") ?? "";
   const origin = req.headers.get("origin");
-  if (caller.tls && (origin === null || origin === `https://${host}`)) return caller.address;
+  if (caller.tls && (origin === null || origin === `https://${host}`)) return oneWay(caller.address) ?? caller.address;
   const loopback = LOOPBACK.test(caller.address);
   if (!caller.tls && loopback && LOCALHOST.test(host) && origin === `http://${host}` && !FORWARDED.some((name) => req.headers.has(name))) return THIS_COMPUTER;
   if (loopback && origin !== null && auth.httpsOrigins().includes(origin)) return forwardedFor(req);
   throw new HttpError(403, "The Hub takes passwords only over HTTPS, or at localhost on its own computer. Open Agent Hub at one of those addresses.");
 }
 
+/** An IP address written one way, whatever way it came: an IPv4 one inside IPv6 (::ffff:…) too. Undefined for anything else. */
+function oneWay(address: string): string | undefined {
+  const version = isIP(address);
+  if (version !== 6) return version === 4 ? address : undefined;
+  // Without a zone (fe80::1%eth0), which no URL takes.
+  const v6 = URL.parse(`http://[${address.split("%")[0]}]`)?.hostname.slice(1, -1);
+  const mapped = v6 && /^::ffff:([0-9a-f]+):([0-9a-f]+)$/.exec(v6);
+  if (!mapped) return v6;
+  const [high, low] = [parseInt(mapped[1]!, 16), parseInt(mapped[2]!, 16)];
+  return [high >> 8, high & 255, low >> 8, low & 255].join(".");
+}
+
 /**
- * The client's address as the proxy on this computer gave it, the last one in X-Forwarded-For, written one way. All
- * whose proxy gave none, or something else there, count as one: "proxy".
+ * The client's address as the proxy on this computer gave it, the last one in X-Forwarded-For. All whose proxy gave
+ * none, or something else there, count as one: "proxy".
  */
 function forwardedFor(req: Request): string {
-  const given = req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim().replace(/^::ffff:(?=\d+\.)/i, "") ?? "";
-  const version = isIP(given);
-  if (version === 4) return given;
-  return (version === 6 && URL.parse(`http://[${given}]`)?.hostname) || "proxy";
+  return oneWay(req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() ?? "") ?? "proxy";
 }
 
 /**
@@ -63,7 +72,7 @@ function forwardedFor(req: Request): string {
  * proxy on another computer count as one.
  */
 function signupSource(req: Request, caller: Caller): string {
-  if (!LOOPBACK.test(caller.address)) return caller.address;
+  if (!LOOPBACK.test(caller.address)) return oneWay(caller.address) ?? caller.address;
   return FORWARDED.some((name) => req.headers.has(name)) ? forwardedFor(req) : THIS_COMPUTER;
 }
 
