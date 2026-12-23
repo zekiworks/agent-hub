@@ -5,14 +5,15 @@ to this service's `/complete`. It answers `{text}`: the next few words of the dr
 offer. Setup and privacy: [docs/right-pane.md](../../docs/right-pane.md#services-the-message-box-asks).
 
 ```sh
-llama-server -m LFM3-1.7B-BF16.gguf --port 9962 -ngl 0
+llama-server -m LFM3-1.7B-BF16.gguf --port 9962 -ngl 0 -c 32768 --cache-ram 1024
 COMPLETE_PORT=7830 COMPLETE_LLAMA_URL=http://127.0.0.1:9962 COMPLETE_HEAL=0 bun run packages/complete-ext/src/server.ts
 agent-hub serve … --ext complete=http://127.0.0.1:7830,box=complete
 ```
 
 ## How it decides what to show
 
-- **Model:** any llama-server model. The reference Hub uses LFM3 1.7B (BF16, about 0.15–0.4 s per answer on a CPU).
+- **Model:** any llama-server model. The reference Hub uses LFM3 1.7B (BF16; on a CPU about 1 s for a draft's
+  first suggestion and 0.3 s for the next ones, [how measured](../../docs/models.md#why-these-models)).
   SmolLM2 1.7B base (Q8_0, about 0.2 s) was used before it and was right about as often in half the time.
 - **Token healing (`COMPLETE_HEAL`):** a draft that ends mid-word ("Let's configur") is not sent as it is, since the
   model never saw " config" + "ur" and would go on with "ate". The half-typed word leaves the prompt and a grammar

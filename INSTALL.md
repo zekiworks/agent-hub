@@ -250,7 +250,7 @@ From the checkout (`~/agent-hub`), each in a terminal of its own (or a tmux wind
 
 ```sh
 bash packages/ask-ext/scripts/setup.sh   # once: a CPU llama.cpp and d1-2B, then how to run them
-llama-server -m LFM3-1.7B-BF16.gguf --port 9962 -ngl 0
+llama-server -m LFM3-1.7B-BF16.gguf --port 9962 -ngl 0 -c 32768 --cache-ram 1024
 llama-server -m d1-2B-BF16.gguf --port 9963 -ngl 0
 llama-server -m d1-Omni-2B-Q8_0.gguf --port 9967 -ngl 0
 COMPLETE_PORT=7830 COMPLETE_LLAMA_URL=http://127.0.0.1:9962 COMPLETE_HEAL=0 bun run packages/complete-ext/src/server.ts

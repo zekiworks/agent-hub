@@ -18,6 +18,8 @@
   (on a phone, to share it) for other apps. A video in a message has a Save button on a computer.
 - Replying to one of @system's bug or commit notices ("✓ Fixed by …") without naming anyone wakes the agent the bug is
   assigned to. It woke nobody.
+- The guides start LFM3-1.7B with `-c 32768 --cache-ram 1024`: room for several stand-in replies at once, and saved
+  prompts limited to 1 GiB instead of the default 8 GiB.
 
 ## 1.2.3 (2026-12-22)
 

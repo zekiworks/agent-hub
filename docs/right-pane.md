@@ -386,11 +386,11 @@ and "needs" (the Inbox's "Waiting for your answer", see [projects.md](projects.m
   stored.
 - The body is versioned: the Hub may add fields, and a service ignores what it does not know; a change in meaning
   raises `v`.
-- The first service is `packages/complete-ext`, which asks a small model served by llama-server (the reference Hub
-  uses LFM3-1.7B on a CPU, about 0.15–0.4 s per answer). It shows at most eight words, stops at the end of a phrase,
+- The first service is `packages/complete-ext`, which asks a small model served by llama-server (LFM3-1.7B; on a
+  CPU about 1 s for a draft's first suggestion and 0.3 s for the next ones, [how measured](models.md#why-these-models)). It shows at most eight words, stops at the end of a phrase,
   and never copies an earlier message whole. To run it:
   `COMPLETE_PORT=7830 COMPLETE_LLAMA_URL=http://127.0.0.1:9962 COMPLETE_HEAL=0 bun run packages/complete-ext/src/server.ts`,
-  with `llama-server -m LFM3-1.7B-BF16.gguf --port 9962 -ngl 0`, then pass
+  with `llama-server -m LFM3-1.7B-BF16.gguf --port 9962 -ngl 0 -c 32768 --cache-ram 1024`, then pass
   `--ext complete=http://127.0.0.1:7830,box=complete` to `agent-hub serve`. How it decides what to show:
   [packages/complete-ext/README.md](https://github.com/zekiworks/agent-hub/blob/main/packages/complete-ext/README.md).
 - **Its model trained on the Hub's own messages:** `agent-hub train-suggestions` fine-tunes LFM3-1.7B (a LoRA) on
