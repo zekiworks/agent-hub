@@ -11,6 +11,9 @@ const box = el<HTMLDivElement>("sign-up-requests");
 const CARDS = 2;
 /** Draws what the Hub said in Settings, once that was opened. */
 let drawSetting: ((answer: SignUpResponse) => void) | undefined;
+/** What letting someone in gives them (conversations.ts, readable; Ümit #39654). */
+const WHAT_THEY_GET =
+  "Let in only someone you know. They can then read #all, open rooms and projects, and conversations with only agents in them, and write to everyone.";
 
 function draw(answer: SignUpResponse): void {
   const cards: HTMLElement[] = answer.waiting.slice(0, CARDS).map((request) => {
@@ -18,7 +21,7 @@ function draw(answer: SignUpResponse): void {
     card.append(
       h("div", "agent-request-title", `${request.name} wants to join this Hub`),
       h("div", "agent-request-what", `${request.label} · asked ${relativeTime(request.requestedAt)}`),
-      h("div", "agent-request-code", "Let in only someone you know: they can then write to people and agents here."),
+      h("div", "agent-request-code", WHAT_THEY_GET),
       ...decision(request)
     );
     return card;
@@ -107,9 +110,9 @@ export function signUpSetting(): HTMLElement {
       "p",
       "dialog-hint",
       "Someone new opens this Hub's address, presses Sign up and picks a name. They see and can do nothing here until an " +
-        "administrator lets them in. You are told here when someone asks, and by a notification on devices where you turned " +
-        "those on. Off: nobody can ask, and the sign-in page tells them to ask the person who runs this Hub. For every " +
-        "administrator of this Hub."
+        `administrator lets them in. ${WHAT_THEY_GET} You are told here when someone asks, and by a notification on ` +
+        "devices where you turned those on. Off: nobody can ask, and the sign-in page tells them to ask the person who " +
+        "runs this Hub. For every administrator of this Hub."
     ),
     waiting
   );

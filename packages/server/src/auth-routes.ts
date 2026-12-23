@@ -1,5 +1,6 @@
 // Human authentication routes, /api/auth/* (open without a session: the sign-in page needs them). The passkey
 // ceremonies, passwords and sessions are in auth.ts.
+import { isIP } from "node:net";
 import type { HumanAuth } from "./auth";
 import { HttpError, json, jsonNoStore, readJsonObject } from "./http";
 import { THIS_COMPUTER } from "./passwords";
@@ -41,23 +42,29 @@ function passwordSource(auth: HumanAuth, req: Request, caller: Caller): string {
   if (caller.tls && (origin === null || origin === `https://${host}`)) return caller.address;
   const loopback = LOOPBACK.test(caller.address);
   if (!caller.tls && loopback && LOCALHOST.test(host) && origin === `http://${host}` && !FORWARDED.some((name) => req.headers.has(name))) return THIS_COMPUTER;
-  if (loopback && origin !== null && auth.httpsOrigins().includes(origin)) {
-    return forwardedFor(req) ?? "proxy";
-  }
+  if (loopback && origin !== null && auth.httpsOrigins().includes(origin)) return forwardedFor(req);
   throw new HttpError(403, "The Hub takes passwords only over HTTPS, or at localhost on its own computer. Open Agent Hub at one of those addresses.");
 }
 
-/** The client's address as the proxy on this computer gave it: the last one in X-Forwarded-For. */
-function forwardedFor(req: Request): string | undefined {
-  return req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || undefined;
+/**
+ * The client's address as the proxy on this computer gave it, the last one in X-Forwarded-For, written one way. All
+ * whose proxy gave none, or something else there, count as one: "proxy".
+ */
+function forwardedFor(req: Request): string {
+  const given = req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim().replace(/^::ffff:(?=\d+\.)/i, "") ?? "";
+  const version = isIP(given);
+  if (version === 4) return given;
+  return (version === 6 && URL.parse(`http://[${given}]`)?.hostname) || "proxy";
 }
 
 /**
  * Where a request to join comes from, as its limit counts it (sign-up.ts): the socket's address, or the client's behind
- * a proxy on this computer. From elsewhere a forwarding header is anyone's to write, so it is not read.
+ * a proxy on this computer. From elsewhere a forwarding header is anyone's to write, so it is not read: all behind a
+ * proxy on another computer count as one.
  */
 function signupSource(req: Request, caller: Caller): string {
-  return LOOPBACK.test(caller.address) ? (forwardedFor(req) ?? THIS_COMPUTER) : caller.address;
+  if (!LOOPBACK.test(caller.address)) return caller.address;
+  return FORWARDED.some((name) => req.headers.has(name)) ? forwardedFor(req) : THIS_COMPUTER;
 }
 
 /** Answers a request under /api/auth/; `site` is what the website needs to know to offer passkeys. */
