@@ -20,6 +20,15 @@
   assigned to. It woke nobody.
 - The guides start LFM3-1.7B with `-c 32768 --cache-ram 1024`: room for several stand-in replies at once, and saved
   prompts limited to 1 GiB instead of the default 8 GiB.
+- On a bug's page the description and the comments have the same buttons as messages in a room: copy, reply, forward,
+  read aloud, emoji, highlight, edit, delete and the rest. The comment box has a microphone and stays in sight, and
+  replies to a comment, or to words selected in it, are written there. A comment moved to another thread leaves the page
+  at once.
+- "(more)" on a long message works in Your bookmarks and Your last messages too. It did nothing there.
+- Dictating into a box turns the microphone off when the box goes away: leaving a bug's page, closing a window or the
+  Workspace, cancelling an edit. It went on listening after some of these. Dictating into a message being edited goes on
+  when something new arrives.
+- Esc while editing a message in an open thread only cancels the edit. It also left the thread.
 
 ## 1.2.3 (2026-12-22)
 

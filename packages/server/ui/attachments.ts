@@ -1,7 +1,7 @@
 // Attachments of a message: download links, image previews with a viewer, markdown and text files in the right pane.
 import { formatBytes, type FileRef, type Message } from "@agent-bus/protocol";
 import { fileUrl, withCurrentKey } from "./api";
-import { FILE_PART, setReplyTo } from "./composer";
+import { FILE_PART, setReplyTo, type Answer } from "./composer";
 import { deferredVideo } from "./deferred-video";
 import { copyFile, copyFileButton } from "./file-copy";
 import { dom, fileReplacesApp, HANDHELD, PHONE, STACKED } from "./dom";
@@ -47,24 +47,27 @@ function fileButton(icon: IconName, title: string, label: string, act: () => voi
  * beside the conversation, ↩ also opens a readable file on the right, so it stays in view while the reply is written.
  * On a phone the pane would cover the message box; in a narrow window the Workspace opens under the conversation and
  * squeezed its messages out, leaving the message box right on top of the file's text (Ümit #27574). There ↩ only
- * starts the reply.
+ * starts the reply. With `answer` (a bug's page; Ümit #39533) both go into the box there, and nothing opens over it.
  */
-function fileReplyButtons(file: FileRef, message: Message, readable: boolean): HTMLButtonElement[] {
+function fileReplyButtons(file: FileRef, message: Message, readable: boolean, answer?: Answer): HTMLButtonElement[] {
   const part = `${FILE_PART}${file.name}`;
   return [
     fileButton("reply", `Reply to ${file.name} (your reply quotes only this file)`, `Reply to ${file.name}`, () => {
+      if (answer) return answer(message, part);
       if (readable && !PHONE.matches && !STACKED.matches) openFile(file, message);
       setReplyTo(message, part);
     }),
     fileButton("mic", `Record a voice reply to ${file.name}`, `Record a voice reply to ${file.name}`, () =>
-      startVoiceReply({ kind: "conversation", id: message.conversationId }, message, part)
+      answer ? answer(message, part, true) : startVoiceReply({ kind: "conversation", id: message.conversationId }, message, part)
     ),
   ];
 }
 
-
-/** One attachment of message `seq`; with `message`, its row also offers to send this file on its own (Ümit #20484). */
-export function renderFile(file: FileRef, seq: number, message?: Message): HTMLLIElement {
+/**
+ * One attachment of message `seq`; with `message`, its row also offers to send this file on its own (Ümit #20484), and
+ * to answer it, by `answer` when given.
+ */
+export function renderFile(file: FileRef, seq: number, message?: Message, answer?: Answer): HTMLLIElement {
   const url = fileUrl(file.id);
   const li = h("li", "msg-file");
   li.dataset.file = file.id;
@@ -110,7 +113,7 @@ export function renderFile(file: FileRef, seq: number, message?: Message): HTMLL
   // file's, never a move of its message (move.ts keeps presses on a message's files for themselves).
   dragOut(link, file);
   row.append(link, h("span", "file-size", formatBytes(file.size)));
-  if (message) row.append(...fileReplyButtons(file, message, readable), sendFileButton(file, message));
+  if (message) row.append(...fileReplyButtons(file, message, readable, answer), sendFileButton(file, message));
   const share = shareFileButton(file, url, "row");
   if (share) row.append(share);
   const copy = copyFileButton(file, seq, "row");

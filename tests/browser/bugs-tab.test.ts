@@ -665,13 +665,13 @@ browserTest("what is being typed on a bug's page or in the New bug form survives
     await comment.evaluate((box) => ((box as HTMLElement).dataset.kept = "1"));
     // Someone answers in the bug's thread (Ümit #32444, #32446: it erased what she was typing): the page shows it…
     await post(hub, "/api/messages", "carol", { from: "carol", replyToSeq: seq, text: "Seen it too." });
-    await page.locator(".bug-comment-text", { hasText: "Seen it too." }).waitFor({ timeout: 10_000 });
+    await page.locator(".bug-comments .msg-text", { hasText: "Seen it too." }).waitFor({ timeout: 10_000 });
     // …and the box typed in is the same one, with its text and the focus: an iPhone's keyboard stays open.
     expect(await comment.inputValue()).toBe("Half a sentence");
     expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.kept)).toBe("1");
     // Sent, the box is empty again.
     await page.getByRole("button", { name: "Send comment", exact: true }).click();
-    await page.locator(".bug-comment-text", { hasText: "Half a sentence" }).waitFor({ timeout: 10_000 });
+    await page.locator(".bug-comments .msg-text", { hasText: "Half a sentence" }).waitFor({ timeout: 10_000 });
     expect(await comment.inputValue()).toBe("");
     // The New bug form over the list: a bug filed meanwhile redraws the list under it, never the form.
     await page.getByRole("button", { name: "← Bugs" }).click();
@@ -761,7 +761,7 @@ browserTest("Enter sends a comment on a bug's page once, as in the message box; 
     expect(await send.isDisabled()).toBe(true);
     await page.keyboard.press("Enter");
     letGo();
-    await page.locator(".bug-comment-text", { hasText: "on Firefox too" }).waitFor({ timeout: 10_000 });
+    await page.locator(".bug-comments .msg-text", { hasText: "on Firefox too" }).waitFor({ timeout: 10_000 });
     expect(posted).toEqual(["Seen it\non Firefox too"]);
     expect(await comments()).toEqual(["Seen it\non Firefox too"]);
     expect(errors).toEqual([]);

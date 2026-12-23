@@ -3,20 +3,23 @@
 // the quote only when the words are in the message (messages.ts), as with a file's reply. Beside it, 🖍 highlights
 // the words for everyone and 🙂 puts an emoji on their paragraph (Ümit #27997, #28007; marks.ts).
 import type { Message } from "@agent-bus/protocol";
-import { setReplyTo } from "./composer";
+import { setReplyTo, type Answer } from "./composer";
 import { h } from "./html";
 import { dom } from "./dom";
 import { setIcon, type IconName } from "./icons";
-import { highlight, normalized, noteSelectedWords, openPicker, partOf, placeOf } from "./marks";
+import { highlight, hostOf, normalized, noteSelectedWords, openPicker, partOf, placeOf } from "./marks";
 
-const owners = new WeakMap<HTMLElement, Message>();
+const owners = new WeakMap<HTMLElement, { message: Message; answer: Answer }>();
 let bar: HTMLElement | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const COARSE = window.matchMedia("(pointer: coarse)");
 
-/** Lets a selection inside this message's text (or its forwarded text) offer "Reply to this". */
-export function offerPartReply(li: HTMLElement, message: Message): void {
-  owners.set(li, message);
+/**
+ * Lets a selection inside this message's text (or its forwarded text) offer "Reply to this": in the message box, or by
+ * `answer` where the message is drawn with a box of its own (a bug's page; Ümit #39533).
+ */
+export function offerPartReply(li: HTMLElement, message: Message, answer: Answer = setReplyTo): void {
+  owners.set(li, { message, answer });
 }
 
 function hide(): void {
@@ -46,8 +49,9 @@ function update(): void {
   const el = node instanceof Element ? node : node.parentElement;
   const body = el?.closest(".msg-text, .msg-forwarded-text");
   const li = body?.closest<HTMLElement>(".msg");
-  const message = li ? owners.get(li) : undefined;
-  if (!body || !li || !message || message.deletedAt) return hide();
+  const owner = li ? owners.get(li) : undefined;
+  if (!body || !li || !owner || owner.message.deletedAt) return hide();
+  const { message, answer } = owner;
   // Which place of these words in the message was selected (Ümit #28144), for the bar's and the row's 🖍.
   const nth = placeOf(li, range, text);
   noteSelectedWords(message.seq, text, nth);
@@ -66,7 +70,7 @@ function update(): void {
   bar.append(grip(bar));
   bar.append(
     tool("reply", "Reply to this", "Reply to the selected words only (the reply quotes them)", () => {
-      setReplyTo(message, text);
+      answer(message, text);
       done();
     }),
     tool(
@@ -82,7 +86,7 @@ function update(): void {
       openPicker(button, message, part);
     })
   );
-  document.body.append(bar);
+  hostOf(li).append(bar);
   const rect = range.getBoundingClientRect();
   const width = bar.offsetWidth;
   // On a touch screen the phone's own Copy / Look Up / Translate menu sits right above or right below the words,
@@ -99,7 +103,7 @@ function update(): void {
       });
       return;
     }
-    const above = dom.composer.getBoundingClientRect().top;
+    const above = (li.closest(".bug-page")?.querySelector(".bug-reply") ?? dom.composer).getBoundingClientRect().top;
     const bottom = above > 0 && above < window.innerHeight ? above : window.innerHeight;
     let top = bottom - bar.offsetHeight - 10;
     // Words right above the box: the phone's menu then sits above them (about 60 px), so the bar goes just above that

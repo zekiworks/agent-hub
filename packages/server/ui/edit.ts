@@ -17,9 +17,32 @@ function autosize(box: HTMLTextAreaElement): void {
   box.style.height = `${box.scrollHeight + 2}px`;
 }
 
-/** The message being edited, the text so far and the caret; or the one whose deletion is being asked. */
-let editing: { seq: number; text: string; caret: number; error?: string; busy?: boolean } | undefined;
-let deleting: { seq: number; error?: string; busy?: boolean } | undefined;
+/**
+ * The message being edited, the text so far and the caret; or the one whose deletion is being asked. `redraw` draws the
+ * place it was asked in, the room or a bug's page (Ümit #39533), and says which: only there it shows. `form` is its box
+ * as drawn, put into each redraw until it has something else to say, so its 🎤 goes on recording (Codex #39581).
+ */
+let editing: { seq: number; redraw: () => void; text: string; caret: number; error?: string; busy?: boolean; form?: HTMLElement; back?: () => void } | undefined;
+let deleting: { seq: number; redraw: () => void; error?: string; busy?: boolean } | undefined;
+
+/** Starts one of the two, ending what was asked before, here or in the other place. */
+function begin(next: { editing?: typeof editing; deleting?: typeof deleting }, redraw: () => void): void {
+  const before = (editing ?? deleting)?.redraw;
+  editing = next.editing;
+  deleting = next.deleting;
+  if (before && before !== redraw) before();
+  redraw();
+}
+
+/** Edits `message` in the place `redraw` draws, the box starting with `text`. */
+export function startEditing(message: Message, redraw: () => void, text = message.text): void {
+  begin({ editing: { seq: message.seq, redraw, text, caret: text.length } }, redraw);
+}
+
+/** Whether message `seq` is being edited in the place `redraw` draws. */
+export function isEditing(seq: number, redraw: () => void): boolean {
+  return editing?.seq === seq && editing.redraw === redraw;
+}
 
 /**
  * One of mine that can change: not deleted, and not a task (those are withdrawn), except a bug, whose message is its
@@ -40,8 +63,11 @@ export function agentMessageInMyRoom(message: Message): boolean {
   return !!conv && (conv.kind === "all" || conv.members.includes(state.me));
 }
 
-/** ✎ and 🗑 for my own messages; 🗑 alone for an agent's in a conversation I am in (Can #36411). */
-export function changeButtons(message: Message): HTMLButtonElement[] {
+/**
+ * ✎ and 🗑 for my own messages; 🗑 alone for an agent's in a conversation I am in (Can #36411). They act where the
+ * message is drawn: `redraw` draws that place again.
+ */
+export function changeButtons(message: Message, redraw: () => void = renderMessages): HTMLButtonElement[] {
   const mine = changeable(message);
   if (!mine && !agentMessageInMyRoom(message)) return [];
   const remove = h("button", "msg-action-btn msg-delete-btn");
@@ -49,22 +75,14 @@ export function changeButtons(message: Message): HTMLButtonElement[] {
   remove.type = "button";
   remove.title = mine ? "Delete this message" : `Delete @${message.from}'s message`;
   remove.setAttribute("aria-label", mine ? `Delete message #${message.seq}` : `Delete @${message.from}'s message #${message.seq}`);
-  remove.addEventListener("click", () => {
-    deleting = { seq: message.seq };
-    editing = undefined;
-    renderMessages();
-  });
+  remove.addEventListener("click", () => begin({ deleting: { seq: message.seq, redraw } }, redraw));
   if (!mine) return [remove];
   const edit = h("button", "msg-action-btn msg-edit-btn");
   setIcon(edit, "pencil");
   edit.type = "button";
   edit.title = "Edit this message";
   edit.setAttribute("aria-label", `Edit message #${message.seq}`);
-  edit.addEventListener("click", () => {
-    editing = { seq: message.seq, text: message.text, caret: message.text.length };
-    deleting = undefined;
-    renderMessages();
-  });
+  edit.addEventListener("click", () => startEditing(message, redraw));
   return [edit, remove];
 }
 
@@ -74,10 +92,14 @@ function agentsNote(message: Message): string {
   return got === 0 ? "" : `${got === 1 ? "The agent that already received it keeps" : `The ${got} agents that already received it keep`} the original.`;
 }
 
-/** The edit box in place of the text, while `message` is being edited. */
-export function editBox(message: Message): HTMLElement | undefined {
-  if (editing?.seq !== message.seq) return undefined;
+/** The edit box in place of the text, while `message` is being edited in the place `redraw` draws. */
+export function editBox(message: Message, redraw: () => void = renderMessages): HTMLElement | undefined {
+  if (!isEditing(message.seq, redraw) || !editing) return undefined;
   const now = editing;
+  if (now.form && now.back) {
+    queueMicrotask(now.back);
+    return now.form;
+  }
   const form = h("form", "msg-edit");
   const box = h("textarea", "msg-edit-input");
   box.value = now.text;
@@ -118,30 +140,34 @@ export function editBox(message: Message): HTMLElement | undefined {
     if (text === message.text) return cancel();
     now.busy = true;
     now.error = undefined;
-    renderMessages();
+    now.form = undefined;
+    redraw();
     try {
       await postJson(`/api/messages/${message.seq}/edit`, { from: state.me, text });
       // The bus's "changed" frame brings the message as it is now.
       if (editing === now) editing = undefined;
     } catch (error) {
       now.busy = false;
+      now.form = undefined;
       now.error = `Not saved: ${errorText(error)}`;
     }
-    renderMessages();
+    redraw();
   });
   // Back in the box after each redraw, the caret where it was.
-  queueMicrotask(() => {
+  now.back = () => {
     if (!box.isConnected) return;
     autosize(box);
     box.focus();
     box.setSelectionRange(now.caret, now.caret);
-  });
+  };
+  now.form = form;
+  queueMicrotask(now.back);
   return form;
 }
 
-/** "Delete this message?" under it, while asked. */
-export function deleteQuestion(message: Message): HTMLElement | undefined {
-  if (deleting?.seq !== message.seq) return undefined;
+/** "Delete this message?" under it, while asked in the place `redraw` draws. */
+export function deleteQuestion(message: Message, redraw: () => void = renderMessages): HTMLElement | undefined {
+  if (deleting?.seq !== message.seq || deleting.redraw !== redraw) return undefined;
   const now = deleting;
   const box = h("div", "msg-delete-ask");
   box.setAttribute("role", "group");
@@ -162,19 +188,19 @@ export function deleteQuestion(message: Message): HTMLElement | undefined {
   no.type = "button";
   no.addEventListener("click", () => {
     deleting = undefined;
-    renderMessages();
+    redraw();
   });
   box.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
     deleting = undefined;
-    renderMessages();
+    redraw();
   });
   yes.addEventListener("click", async () => {
     now.busy = true;
     now.error = undefined;
-    renderMessages();
+    redraw();
     try {
       await postJson(`/api/messages/${message.seq}/delete`, { from: state.me });
       if (deleting === now) deleting = undefined;
@@ -182,7 +208,7 @@ export function deleteQuestion(message: Message): HTMLElement | undefined {
       now.busy = false;
       now.error = `Not deleted: ${errorText(error)}`;
     }
-    renderMessages();
+    redraw();
   });
   box.append(no, yes);
   if (now.error) box.append(h("p", "msg-edit-error", now.error));
@@ -193,6 +219,7 @@ export function deleteQuestion(message: Message): HTMLElement | undefined {
 }
 
 function cancel(): void {
+  const redraw = editing?.redraw;
   editing = undefined;
-  renderMessages();
+  redraw?.();
 }
