@@ -684,7 +684,7 @@ export async function runCli(argv: string[]): Promise<number> {
   const extensions = addBundledExtensions(options, dataDir);
   let bus: ReturnType<typeof createBusServer>;
   try {
-    bus = createBusServer(options);
+    bus = createBusServer({ ...options, updates: {} });
   } catch (error) {
     console.error(`agent-hub serve: ${error instanceof Error ? error.message : String(error)}`);
     await tasks?.stop();

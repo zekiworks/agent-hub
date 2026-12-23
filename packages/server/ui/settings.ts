@@ -15,6 +15,7 @@ import { pushState, testPush, turnPushOff, turnPushOn, type PushState } from "./
 import { unblockHint } from "./unblock";
 import { setThreadsOn, threadsOn } from "./threads";
 import { hooks } from "./hooks";
+import { administers, updatesSetting } from "./updates";
 
 type EnglishSpeech = NonNullable<AgentSettings["englishSpeech"]>;
 
@@ -86,6 +87,7 @@ function render(): void {
     suggestionSetting(),
     instructionsSetting(),
     accountSetting(),
+    ...(administers() ? [updatesSetting()] : []),
     closeWindowButton(dom.settingsDialog, () => true)
   );
 }

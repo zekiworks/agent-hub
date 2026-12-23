@@ -25,6 +25,7 @@ import { setDetails, setPhoneList, wasBehind } from "./phones";
 import { pushOnHere, pushState } from "./push";
 import { offerPasskey } from "./passkeyoffer";
 import { offerPush } from "./pushoffer";
+import { offerUpdate } from "./updates";
 import { askProfile } from "./profile";
 import { applyReceipt, keepLinksWhenCopied, pulseUnread, renderAll, renderMessages, showEmpty, updateSeenLine } from "./render";
 import { navigate, parseHash, parseThread, takeLatestEntry, threadHash, viewHash } from "./routing";
@@ -632,7 +633,8 @@ async function boot(): Promise<void> {
     void refreshSummary();
     // A device that just signed in with a password: a passkey for the next time (Can #35625). Then, as on one that just
     // made its passkey: notifications on, in one tap (Ümit #33323, i2).
-    void offerPasskey().catch(() => undefined).then(offerPush);
+    // Last, for an administrator: a newer release (Can #39267).
+    void offerPasskey().catch(() => undefined).then(offerPush).then(offerUpdate).catch(() => undefined);
     // A device marked as getting this Hub's notifications checks once that it still does (another Hub's key, or a
     // subscription the Hub no longer has; Can #36028): if not, the mark goes, and the page's own notifications come back.
     if (pushOnHere()) void pushState();
