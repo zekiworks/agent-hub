@@ -11,7 +11,9 @@ wrong words, table below). It needs an LFM3-Audio server (llama-server) and `STT
 faster-whisper large-v3-turbo is the fallback: it picks the language, writes every other language, and writes English
 where no LFM3-Audio server is set, when it fails, and for anyone who chose Whisper in Settings.
 
-Measured on the same 100 English [FLEURS](https://huggingface.co/datasets/google/fleurs) recordings on CPU:
+Measured on the same 100 English [FLEURS](https://huggingface.co/datasets/google/fleurs) recordings on the CPU of an
+AMD Ryzen Threadripper PRO 9965WX (24 cores), one recording at a time; times are medians. LFM3-Audio-2B ran as Q4_K_M
+with its audio part (mmproj) as Q8_0, in llama-server; Whisper as int8 in faster-whisper; both with 16 threads:
 
 | Model | Wrong words | Wrong words, numbers as digits or words both counted right | Time per recording |
 |---|---|---|---|
@@ -34,12 +36,16 @@ They are small, run on your own computer, and are the best balance of quality an
 
 - **Typing suggestions, LFM3-1.7B.** After fine-tuning it fits in 4.1 GB of GPU memory, answers in well under a
   second and costs about $0.20 per 1,000 suggestions. Fine-tuning helped it more than any other small model we tried:
-  from 12.7% to 17.1% of places where a suggestion is shown and right (3,000 places, 29 Nov). A 27B model scores
-  higher but is about 100 times slower.
+  from 12.7% to 17.1% of places where a suggestion is shown and right (3,000 places, 29 Nov). In another run that day,
+  Qwen3.8-27B, not trained on our messages, reached 22.2% on 3,000 places where LFM3-1.7B reached 16.5%, but took
+  5.5 s per suggestion against 0.05 s (medians, 8 requests at a time). The hardware differed: Qwen ran on a shared
+  DGX Spark over the network, LFM3 on an RTX PRO 6000 GPU. On the CPU above, with 12 threads, LFM3-1.7B takes about
+  1 s per suggestion.
 - **English speech to text and read aloud, LFM3-Audio-2B.** On a CPU it writes English faster than Whisper: about four
   times on 100 read sentences (FLEURS: 0.4 s vs 1.5 s per recording, with nearly the same accuracy, table above) and
-  about twice on 230 accented, conversational clips (EdAcc: 1.03 s vs 1.92 s median, 19.6% vs 17.1% wrong words). The
-  same model reads messages aloud on your own computer (about 1.4 GB).
+  about twice by the median on 230 accented, conversational clips (EdAcc: 1.03 s vs 1.92 s, 19.6% vs 17.1% wrong
+  words). By the average it is 2.17 s vs 2.59 s, and both are rough: another model was using the same CPU. The same
+  model reads messages aloud on your own computer (1.4 GB to download).
 - **Inbox picks, d1-2B with d1-Omni-2B.** GLiDE-2B can be offered beside them (`ASK_GLIDE_URL`). When d1-2B says an
   agent's message needs you, it is right 87% of the time (300 agent messages, untrained).
 
