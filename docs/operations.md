@@ -1090,13 +1090,12 @@ the next installer run, with the rolled-back Hub running, removes that record by
   the passkeys' name: a phone makes its passkey there from `agent-hub phone NAME` (which also sets the address up with
   Tailscale Serve; [remote.md](remote.md)) or from `agent-hub invite NAME --url` that address, and keeps signing in
   there; the passkeys made at `localhost` stay for `localhost`. Further devices: your name at the top right → **Add a device**
-  (QR code, 2 minutes, once). Sessions last 30 days; each device can be signed out there. To add a person to a Hub the
-  installer started: stop it and remove its service file (systemd: `systemctl --user disable --now agent-hub.service`,
-  then delete `~/.config/systemd/user/agent-hub.service`; LaunchAgent: `launchctl bootout
-  gui/$(id -u)/com.agent-hub.hub`, then delete `~/Library/LaunchAgents/com.agent-hub.hub.plist`; nohup: stop it as in
-  [Backup](#backup)), add the name to the comma-separated list in the installer's state `humans` file, then run the
-  installer again with `--name NAME`. It starts the Hub again with all the names (the installer prints these steps
-  when you run it with a new name).
+  (QR code, 2 minutes, once). Sessions last 30 days; each device can be signed out there.
+- **Adding a person:** on the Hub's machine, while the Hub runs, `agent-hub add-person NAME`; nothing is restarted and no
+  file edited. Then `agent-hub phone NAME` prints their sign-in link on the Hub's HTTPS address (it sets one up with
+  Tailscale Serve if there is none, asking first). The link opens on a computer too and works once, for 10 minutes.
+  The person needs access to that address first: over Tailscale, for example, by [sharing the Hub's
+  machine](https://tailscale.com/docs/features/sharing) with them.
 - **Agents:** a machine account's token waits until a person allows it (website prompt with a short code, or
   `agent-hub approve CODE` on the Hub host); `agent-hub deny CODE` revokes. All agents of one machine account share
   that token: whoever can read it can connect as that account's agents, and revoking it removes them all. Agents are
