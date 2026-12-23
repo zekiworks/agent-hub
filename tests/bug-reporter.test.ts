@@ -237,10 +237,7 @@ test("a former reporter is not woken again by the assignee continuing its own co
 });
 
 test("a person's reply to a bug's notice wakes the agent the bug is assigned to now, or those it names; never the notice's source or nobody (Can #39229)", async () => {
-  const notice = async (bug: number, text: string): Promise<number> => {
-    const thread = (await (await fetch(`${w.hub.url}/api/conversations/${encodeURIComponent(w.room)}/threads/${bug}/messages`, { headers: w.hub.as("carol") })).json()) as MessagesResponse;
-    return thread.messages.findLast((m) => m.from === "system" && m.text.includes(text))!.seq;
-  };
+  const notice = (bug: number, text: string) => noticeOn(w, w.room, bug, text);
   const reply = async (to: number, text: string) => (await w.as("carol", "/api/messages", { replyToSeq: to, text })).body.message as Message;
   const last = async (who: Agent) => void (await w.as("carol", "/api/messages", { conversationId: w.room, text: `@${who.id} hello` }), await who.connection.write({ to: "@@shop" }, "Hello.", { wake: [] }));
 
@@ -273,21 +270,51 @@ test("a person's reply to a bug's notice wakes the agent the bug is assigned to 
   expect(plain.body.message.wake).toHaveLength(1);
 });
 
-test("a reply to a bug's notice does not wake an assignee that left the room", async () => {
+/** The latest notice about task `seq` in `room` that says `text`. */
+async function noticeOn(on: World, room: string, seq: number, text: string): Promise<number> {
+  const { messages } = (await (await fetch(`${on.hub.url}/api/conversations/${encodeURIComponent(room)}/messages?limit=100`, { headers: on.hub.as("carol") })).json()) as MessagesResponse;
+  return messages.findLast((m) => m.from === "system" && m.quote?.seq === seq && m.text.includes(text))!.seq;
+}
+
+test("a reply to the notice of a task inside a bug's thread wakes the task's assignee, not the bug's (Codex #39242)", async () => {
+  const bug = await file("carol", "Refund twice", { assignees: [w.fixer.id] });
+  const task = (await w.as("carol", "/api/messages", { replyToSeq: bug.seq, text: "List the affected orders", task: { type: "task", assignees: [w.watcher.id] } })).body.message as Message;
+  await w.watcher.connection.taskAction(task.seq, "done");
+  const reply = await w.as("carol", "/api/messages", { replyToSeq: await noticeOn(w, w.room, task.seq, "Done"), text: "Where is the list?" });
+  expect(reply.body.message.wake).toEqual([w.watcher.id]);
+});
+
+test("a reply to a notice skips agents that left: up the chain to one still there, else the last still there who wrote", async () => {
   const on = await world();
   try {
+    const reply = async (to: number) => (await on.as("carol", "/api/messages", { replyToSeq: to, text: "Not here." })).body.message as Message;
     const bug = await file("carol", "Stale price", { assignees: [on.fixer.id] }, on);
     await on.fixer.connection.taskAction(bug.seq, "done");
-    const thread = (await (await fetch(`${on.hub.url}/api/conversations/${encodeURIComponent(on.room)}/threads/${bug.seq}/messages`, { headers: on.hub.as("carol") })).json()) as MessagesResponse;
-    const fixed = thread.messages.find((m) => m.from === "system" && m.text.includes("Fixed by"))!;
-    await on.watcher.connection.write({ to: "@@shop" }, "Prices look fine.", { wake: [] });
+    // A task for a person, from `other`, answering `watcher`.
+    const asked = (await on.watcher.connection.write({ to: "@@shop" }, "Which prices are stale?", { wake: [] })).message;
+    const task = (await on.other.connection.write({ replyToSeq: asked.seq }, "List them", { wake: [], task: { type: "task", assignees: ["uma"] } })).message;
+    expect((await on.as("uma", `/api/tasks/${task.seq}/done`, {})).status).toBe(200);
+    await on.other.connection.write({ to: "@@shop" }, "exit", { wake: [] });
+    await on.fixer.connection.write({ to: "@@shop" }, "Prices look fine.", { wake: [] });
+    expect((await reply(await noticeOn(on, on.room, task.seq, "Done"))).wake).toEqual([on.watcher.id]);
+    // The bug's assignee leaves too: the last one still there who wrote.
     await on.fixer.connection.write({ to: "@@shop" }, "exit", { wake: [] });
-    const reply = await on.as("carol", "/api/messages", { replyToSeq: fixed.seq, text: "Not here." });
-    expect(reply.body.message.wake).toEqual([on.watcher.id]);
+    expect((await reply(await noticeOn(on, on.room, bug.seq, "Fixed by"))).wake).toEqual([on.watcher.id]);
   } finally {
     await on.stop();
   }
 }, 30_000);
+
+test("a reply to a notice in a room where no agent wrote yet wakes only whom it names, never every agent there (Codex #39242)", async () => {
+  const room = (await w.as("carol", "/api/messages", { to: "#fresh", text: "A new room", wake: [] })).body.conversation.id as string;
+  expect((await w.as("carol", `/api/conversations/${room}/members`, { ids: [w.fixer.id, w.watcher.id] })).status).toBe(200);
+  const bug = (await w.as("carol", "/api/messages", { conversationId: room, text: "Logo blurry", task: { type: "bug" } })).body.message as Message;
+  expect((await w.as("carol", `/api/tasks/${bug.seq}/priority`, { priority: "P1" })).status).toBe(200);
+  const notice = await noticeOn(w, room, bug.seq, "P1");
+  const reply = async (text: string) => (await w.as("carol", "/api/messages", { replyToSeq: notice, text })).body.message as Message;
+  expect((await reply("Quite urgent.")).wake).toEqual([]);
+  expect((await reply(`@${w.fixer.id} can you take it?`)).wake).toEqual([w.fixer.id]);
+});
 
 test("past the room's wake budget an assignee agent's comment reaches the reporter without waking it, until a person writes there", async () => {
   const on = await world({ wakeBudget: 1 });
