@@ -4,8 +4,8 @@ import { fileUrl, withCurrentKey } from "./api";
 import { FILE_PART, setReplyTo } from "./composer";
 import { deferredVideo } from "./deferred-video";
 import { copyFile, copyFileButton } from "./file-copy";
-import { dom, homeScreenApp, PHONE, STACKED } from "./dom";
-import { keepInApp, shareFileButton } from "./file-share";
+import { dom, fileReplacesApp, PHONE, STACKED } from "./dom";
+import { keepInApp, saveFileButton, shareFileButton } from "./file-share";
 import { h } from "./html";
 import { dragOut, openFile, viewKind } from "./files";
 import { sendFileButton, showToast } from "./forward";
@@ -114,6 +114,8 @@ export function renderFile(file: FileRef, seq: number, message?: Message): HTMLL
   if (share) row.append(share);
   const copy = copyFileButton(file, seq, "row");
   row.append(copy);
+  // Beside Copy, which only gives a link (Ümit #39400). A phone has Share, whose sheet saves it.
+  if (file.mimeType.startsWith("video/") && !PHONE.matches && !fileReplacesApp()) row.append(saveFileButton(file, "row"));
   keepInApp(link, () => share?.click());
   // Only Play opens a player: browsers otherwise fetch metadata for many videos at once (Can #26454).
   if (file.mimeType.startsWith("video/")) {
@@ -228,9 +230,9 @@ function showLightboxImage(index: number): void {
   dom.lightboxName.textContent = `${position}${file.name} · ${formatBytes(file.size)}`;
   dom.lightboxDownload.href = url;
   dom.lightboxDownload.download = file.name;
-  // In a Home Screen app Download hands the picture to the share sheet (keepInApp): a hidden Share button holds it.
+  // In a phone's Home Screen app Download hands the picture to the share sheet (keepInApp): a hidden Share button holds it.
   lightboxShare?.remove();
-  lightboxShare = homeScreenApp() ? shareFileButton(file, url, "viewer") : undefined;
+  lightboxShare = fileReplacesApp() ? shareFileButton(file, url, "viewer") : undefined;
   if (lightboxShare) {
     lightboxShare.hidden = true;
     dom.lightboxDownload.before(lightboxShare);
@@ -271,7 +273,7 @@ dom.lightboxCopy.addEventListener("click", async (event) => {
   if (!image) return;
   const said = await copyFile(image.file, image.seq, dom.lightbox);
   const copied = said !== undefined;
-  if (said) showToast(said, undefined, dom.lightbox);
+  if (said?.text) showToast(said.text, undefined, dom.lightbox, said.more);
   dom.lightboxCopy.textContent = copied ? "Copied" : "Not copied";
   showCopied(dom.lightboxCopy, copied, () => {
     dom.lightboxCopy.textContent = "Copy";

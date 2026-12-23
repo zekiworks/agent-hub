@@ -12,6 +12,10 @@
 - The line under a message says which people it is for: an agent's question to Leo shows "for leo" where it said "woke
   nobody". The agents' tool says it too.
 - An approval or task for you in a room now shows a banner on the website, as it already sent a notification.
+- In Agent Hub's app in a Mac's Dock, a file's name and Download save the file. They opened the share sheet
+  instead.
+- The copy button of a video and any other file but a picture says that it copies a link, and offers to save the file
+  (on a phone, to share it) for other apps. A video in a message has a Save button on a computer.
 - Replying to one of @system's bug or commit notices ("✓ Fixed by …") without naming anyone wakes the agent the bug is
   assigned to. It woke nobody.
 

@@ -94,11 +94,13 @@ It works in **Published** too. In the file's ⋯, **Share to another app** opens
 shows **Ready — tap Share again**, tap it once more to open the share sheet.
 Every file has a copy button (Ümit #38444, #38480), in a message (beside a voice message's player, and under a file shown
 in the text by `/inline`), in Files and in Published. A picture is copied as the
-picture and pastes in any app. Any other file (a video, a PDF, a CSV) is copied as a link to its message that names it:
+picture and pastes in any app. No browser lets a page copy any other file (a video, a PDF, a CSV), so its button says
+**Copy link** and copies a link to its message that names it:
 pasted alone into a message box, New thread, a new bug or a bug's comment, it attaches that file without uploading it
 again; anywhere else it is a link that opens the message for those who may read it. A picture the browser cannot copy
 (over plain http, or a kind it cannot draw) is copied as its link too. If you may not read the file, the link stays as
-text and the box says so.
+text and the box says so. The notice after it has the file itself for other apps: **Save** on a computer, **Share** on a
+phone (Ümit #39400). A video in a message also has Save beside Copy on a computer.
 On a text or Markdown file, you can press **Copy the text** while the file is loading. If your browser needs a
 second tap, the button changes to **Copy now** when the text is ready.
 Videos in Files and Published show a still of the video (a frame that is not blank) with ▷ over it. To draw it, your
@@ -108,7 +110,8 @@ A file's name (in a message, in this list, or Download over the shown file) can 
 desktop, a folder or another app, which gets the file itself (Chrome and Edge save it; others take its address).
 On a phone each file under a message has Share… beside ↩ 🎤 ↪ and Copy: the phone's share sheet with the file (Save
 Video, AirDrop, another app), or a download where the browser cannot share it (Ümit #25022). It shows on a computer too
-where the browser can share files (Safari on a Mac, for one).
+where the browser can share files (Safari on a Mac, for one). In Agent Hub's app on a phone's Home Screen a file's name
+shares it too, as opening it would replace the app; in the app in a Mac's Dock it downloads, as in Safari.
 A message with two or more files has **Share all files (7)** in its ⋯ (Ümit #37402): one share sheet with every file
 of the message, to send them on to another app at once. It fetches them first (**Getting the files…**); if your
 device then shows **Ready — tap Share again**, tap it once more. Where the browser cannot share files, or refuses that

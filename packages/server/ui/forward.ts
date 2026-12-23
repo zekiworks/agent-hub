@@ -467,9 +467,10 @@ dom.forwardDialog.addEventListener("close", () => {
  * "Forwarded to @b", briefly, read out by screen readers. When the forwarded message is on screen, its own new
  * "Forwarded to @b by @me" line says it, so the notice is for screen readers only: shown on top of the list it covered a
  * date line or a message (demo review D2–D4). Otherwise it shows at the top of the message list, else the default place.
- * `host`: the window it is said in, which covers the rest of the page.
+ * `host`: the window it is said in, which covers the rest of the page. `more`: what to do about it, under the text; the
+ * notice then stays long enough to be used, and longer once it is.
  */
-export function showToast(text: string, seq = -1, host: HTMLElement = document.body): void {
+export function showToast(text: string, seq = -1, host: HTMLElement = document.body, more: Node[] = []): void {
   document.querySelector(".forward-toast")?.remove();
   const toast = h("div", "forward-toast", text);
   toast.setAttribute("role", "status");
@@ -478,7 +479,16 @@ export function showToast(text: string, seq = -1, host: HTMLElement = document.b
   if (shown && shown.bottom > list.top && shown.top < list.bottom) toast.classList.add("visually-hidden");
   else if (list.height > 0) Object.assign(toast.style, { top: `${Math.round(list.top + 12)}px`, bottom: "auto" });
   host.append(toast);
-  setTimeout(() => toast.remove(), 2500);
+  const goes = (ms: number) => setTimeout(() => toast.remove(), ms);
+  let gone = goes(more.length > 0 ? 12_000 : 2500);
+  if (more.length === 0) return;
+  const row = h("div", "forward-toast-more");
+  row.append(...more);
+  toast.append(row);
+  row.addEventListener("click", () => {
+    clearTimeout(gone);
+    gone = goes(30_000);
+  });
 }
 
 /** ↪ in a message's actions: forward it. */

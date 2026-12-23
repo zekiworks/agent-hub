@@ -164,6 +164,17 @@ export function homeScreenApp(): boolean {
   return window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
 }
 
+/** An iPhone, iPad or iPod (an iPad says it is a Mac). */
+export const APPLE_TOUCH = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+/**
+ * Whether a file opened or downloaded here takes the app's place, with no way back (Ümit #20475, #28898): the app on a
+ * phone's or tablet's Home Screen. One in a Mac's Dock, or a window of its own on a computer, downloads as the browser does.
+ */
+export function fileReplacesApp(): boolean {
+  return homeScreenApp() && (APPLE_TOUCH || /Android/.test(navigator.userAgent));
+}
+
 /**
  * A message I was just taken to (a link, a banner, search): for a few seconds the view keeps it in the middle instead
  * of following the bottom. Pictures loading under it, and the first load of the conversation, pulled the view back

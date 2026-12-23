@@ -1,6 +1,6 @@
 import type { FileRef } from "@agent-bus/protocol";
 import { fileUrl, withCurrentKey } from "./api";
-import { homeScreenApp, PHONE } from "./dom";
+import { fileReplacesApp, PHONE } from "./dom";
 import { errorText } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
@@ -74,6 +74,17 @@ export function shareFileButton(
     }
   });
   return button;
+}
+
+/** Saves `file` to this computer: an icon in the file's row, or in words ("card"). */
+export function saveFileButton(file: FileRef, surface: "row" | "card", what = "file"): HTMLAnchorElement {
+  const save = h("a", surface === "card" ? "link-video-btn" : "file-send-btn");
+  save.href = fileUrl(file.id);
+  save.download = file.name;
+  setIcon(save, "download", surface === "card" ? `Save the ${what}` : undefined);
+  save.title = `Save ${file.name} to this computer`;
+  save.setAttribute("aria-label", `Save ${file.name}`);
+  return save;
 }
 
 /**
@@ -183,14 +194,15 @@ export function shareAllFilesButton(seq: number, files: FileRef[]): HTMLButtonEl
 }
 
 /**
- * In a Home Screen app a link to a file must never open: the file replaces the app with the system's file screen, which
+ * In a phone's Home Screen app a link to a file must never open: the file replaces the app with the system's file screen, which
  * has no Close or Back (Ümit #20475, #28898; a new tab does not help, the app keeps its own address in place). There a
  * tap hands the file to `share` instead, the share sheet with Save to Files, Save Video and the other apps. Elsewhere,
- * and for a link whose own click handler already acts (a readable file opening on the right), nothing changes.
+ * and for a link whose own click handler already acts (a readable file opening on the right), nothing changes. A Mac's
+ * Dock app downloads, like Safari (Ümit #39400: a share sheet instead left her without the file).
  */
 export function keepInApp(link: HTMLAnchorElement, share: () => void): void {
   link.addEventListener("click", (event) => {
-    if (event.defaultPrevented || !homeScreenApp()) return;
+    if (event.defaultPrevented || !fileReplacesApp()) return;
     event.preventDefault();
     share();
   });

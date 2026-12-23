@@ -4,6 +4,7 @@
 import type { PushKeyResponse, PushKnownResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { noteAttention } from "./attention";
+import { APPLE_TOUCH } from "./dom";
 import { openTask, taskTapOf } from "./inbox";
 import { state } from "./state";
 
@@ -21,7 +22,6 @@ export type PushState =
   /** Subscribed, but asking the Hub whether it still uses the subscription failed: nothing changes until it answers. */
   | "unknown";
 
-const APPLE_TOUCH = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const standalone = (): boolean =>
   window.matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 

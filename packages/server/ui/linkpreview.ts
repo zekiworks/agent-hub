@@ -9,7 +9,7 @@
 import type { LinkPreview, LinkPreviewResponse } from "@agent-bus/protocol";
 import { api, linkPreviewImageUrl, linkPreviewVideoUrl, SESSION_KEY } from "./api";
 import { stillImage, videoStill, whenOnScreen } from "./deferred-video";
-import { homeScreenApp } from "./dom";
+import { fileReplacesApp } from "./dom";
 import { copyVideoLinkButton } from "./file-copy";
 import { shareFileButton } from "./file-share";
 import { errorText } from "./format";
@@ -157,9 +157,9 @@ function videoActions(preview: LinkPreview): HTMLElement {
   draw(false);
   download.addEventListener("click", async (event) => {
     event.stopPropagation();
-    // In a Home Screen app a download replaces the app with a file screen that has no way back (keepInApp, file-share.ts):
+    // In a phone's Home Screen app a download replaces the app with a file screen that has no way back (keepInApp, file-share.ts):
     // the share sheet, with Save Video, instead.
-    if (homeScreenApp() && share) return share.click();
+    if (fileReplacesApp() && share) return share.click();
     draw(true);
     try {
       const saved = h("a");
