@@ -66,6 +66,8 @@ async function readThread(page: Page, last = "Reply 44:"): Promise<void> {
       s.dispatchEvent(new WheelEvent("wheel"));
       s.scrollTop = middle;
       await new Promise((r) => setTimeout(r, 200));
+      // Drawn: the page hears of a scroll with the next frame, which a busy machine's headless Chrome can leave out.
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       held = Math.abs(s.scrollTop - middle) < 1 ? held + 1 : 0;
     }
     if (window.__returnSamePage) return;
