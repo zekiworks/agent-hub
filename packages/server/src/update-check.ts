@@ -13,7 +13,8 @@ const DAY_MS = 86_400_000;
 const DAILY_BY_DEFAULT = true;
 
 interface Saved {
-  daily?: boolean;
+  /** null: nobody has set it. Always in the file, so that one without it is known to be damaged, not taken for that. */
+  daily: boolean | null;
   /** When the last look ended, answered or not: a Hub without internet access tries once a day too. */
   checkedAt?: number;
   /** The newest release then, without its "v", and what it brought. */
@@ -51,14 +52,14 @@ function read(file: string): Saved {
   try {
     text = readFileSync(file, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { daily: null };
     throw error;
   }
   const saved = JSON.parse(text) as Saved | null;
   const is = (value: unknown, type: string): boolean => value === undefined || typeof value === type;
   if (
-    saved === null || typeof saved !== "object" || !is(saved.daily, "boolean") || !is(saved.checkedAt, "number") || !is(saved.error, "string") ||
-    !(saved.latest === undefined || isReleaseTag(`v${saved.latest}`)) ||
+    saved === null || typeof saved !== "object" || (saved.daily !== null && typeof saved.daily !== "boolean") || !is(saved.checkedAt, "number") || !is(saved.error, "string") ||
+    !(saved.latest === undefined || (typeof saved.latest === "string" && isReleaseTag(`v${saved.latest}`))) ||
     !(saved.news === undefined || (Array.isArray(saved.news) && saved.news.every((item) => typeof item === "string")))
   ) throw new Error("not what this Hub writes there");
   return saved;
@@ -96,7 +97,7 @@ export class UpdateCheck {
     return this.saved.daily ?? DAILY_BY_DEFAULT;
   }
 
-  private save(change: Saved): void {
+  private save(change: Partial<Saved>): void {
     // An answer that comes after the stop is dropped: the Hub's next run may have written its own by now.
     if (this.stopped) return;
     const next = { ...this.saved, ...change };
@@ -109,7 +110,7 @@ export class UpdateCheck {
   look(): Promise<void> {
     this.askedAt = Date.now();
     this.looking ??= (async () => {
-      let found: Saved;
+      let found: Partial<Saved>;
       try {
         const tag = await newestRelease(this.source);
         found = { latest: tag.slice(1), news: await releaseHighlights(this.source, tag).catch(() => []), error: undefined };
