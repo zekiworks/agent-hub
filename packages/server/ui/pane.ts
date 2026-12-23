@@ -8,7 +8,8 @@
 // headers share one tint (#10122).
 import type { Message } from "@agent-bus/protocol";
 import { WORKSPACE_LAYOUT_KEY, WORKSPACE_STATE_KEY } from "./api";
-import { dom, STACKED } from "./dom";
+import { dom, PHONE, roomBehind, STACKED } from "./dom";
+import { hooks } from "./hooks";
 import { h } from "./html";
 import { icon, isIconName, type IconName } from "./icons";
 import { agents, conversationTitle, directAgentOf, dmWith, hasProjectColor, participantDisplayName, projectColor, state, type View } from "./state";
@@ -373,7 +374,7 @@ function activate(tab: Tab): void {
   active = tab;
   open = true;
   // Phones: opened from the conversation list (✉ Your inbox, GPUs), the Workspace must come in front of it.
-  setPhoneList(false);
+  setPhoneList(false, PHONE.matches && roomBehind() !== undefined);
   save();
   renderPane();
 }
@@ -423,6 +424,12 @@ export function tabShown(id: string): boolean {
   return open && !!active && active.ext === id;
 }
 
+/** I hide the Workspace (✕, Esc, Hide Workspace): what it covered is in view. */
+function hideWorkspace(): void {
+  closePane();
+  hooks.roomInView();
+}
+
 /** Hides the Workspace; its pinned tabs stay for the next time. */
 export function closePane(): void {
   const closing = open ? active : undefined;
@@ -464,6 +471,7 @@ function closeTab(tab: Tab): void {
   save();
   renderPane();
   tellClosed(tab);
+  if (!open) hooks.roomInView();
 }
 
 /** What a tab shows, for telling two tabs of the same thing apart: its extension's subject, else its conversation. */
@@ -843,7 +851,7 @@ dom.paneBtn.addEventListener("click", (event) => {
     close.type = "button";
     close.addEventListener("click", () => {
       closeMenu();
-      closePane();
+      hideWorkspace();
     });
     menu.append(close);
   }
@@ -879,7 +887,7 @@ dom.paneTabs.addEventListener("keydown", (event) => {
   dom.paneTabs.querySelector<HTMLElement>(".tab.active .tab-open")?.focus();
 });
 // ✕ at the top: hides the Workspace; the pinned tabs stay.
-dom.paneClose.addEventListener("click", () => closePane());
+dom.paneClose.addEventListener("click", hideWorkspace);
 // The shared band (#10122) runs straight across: the Workspace's head ends where the conversation's header does, the
 // conversation tabs above that header included (they pushed it 33 px lower than the Workspace's head).
 const convHeader = document.querySelector<HTMLElement>(".conv-header");
@@ -895,7 +903,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.defaultPrevented) return;
   if (menu) return closeMenu();
   if (dom.pane.hidden || document.querySelector("dialog[open]")) return;
-  closePane();
+  hideWorkspace();
 });
 
 // Resizing (#10103): drag the Workspace's left edge; the width is kept per browser. Desktop only (the CSS hides the

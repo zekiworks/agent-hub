@@ -8,7 +8,7 @@ import { bugPageStale, bugsChanged, linkedBugsStale } from "./bugs";
 import { historyChanged, historyStale } from "./history";
 import { tabsChanged } from "./tabs";
 import { hideError, moveStaged, resetComposerHeight, setReplyTo, showError, updateComposerState } from "./composer";
-import { dom, jumpToLatest, nearBottom, PHONE, restoreReadingPosition } from "./dom";
+import { dom, jumpToLatest, nearBottom, PHONE, restoreReadingPosition, roomBehind } from "./dom";
 import { rememberAddress, restoreAddress, takeDraftLink } from "./compose";
 import { loadDraft } from "./drafts";
 import { setHubAddresses } from "./file-link";
@@ -20,7 +20,7 @@ import { applyActivity, applyLiveDenied, setLiveAgents, syncWatch } from "./live
 import { knownUntil, loadChain, loadEarlierUntil, loadMessages, loadState, missedBanners, movedDuringLoad, newestLoaded, receive, threadsMoved } from "./loading";
 import { loadAgentRequests } from "./machines";
 import { closeMention, refreshMention } from "./mentions";
-import { setDetails, setPhoneList, wasOnPhoneList } from "./phones";
+import { setDetails, setPhoneList, wasBehind } from "./phones";
 import { pushOnHere, pushState } from "./push";
 import { offerPush } from "./pushoffer";
 import { askProfile } from "./profile";
@@ -54,7 +54,7 @@ import { draftConversation, isCurrent, mergeMessages, participantDisplayName, st
 import { flashMessage, fetchMessage, forgetFetched, selectMessage, shownMessage } from "./text";
 import { closePane, refreshPane, restoreState } from "./pane";
 import { clearAnswersFor } from "./toast";
-import { loadReadMarkers, markRead, readMarksChanged, readSince, refreshUnread } from "./unread";
+import { loadReadMarkers, markRead, markViewed, readMarksChanged, readSince, refreshUnread } from "./unread";
 
 // Esc outside a text field steps out of the message I am in (Ümit #11622).
 // Messages copied by selecting them (the conversation, Bookmarks, History…) keep their links' addresses (Ümit #34455).
@@ -83,7 +83,8 @@ const readingAt = new Map<string, number>();
 /** The place a view is kept under in readingAt: the conversation, or one thread of it. */
 const placeKey = (view: View, thread: number | undefined): string => `${viewHash(view)}${thread === undefined ? "" : `/t/${thread}`}`;
 
-function applyView(view: View): void {
+/** Opens `view`; `behind` what stays in front of it on a phone, so it is not read (#39818; roomBehind). */
+function applyView(view: View, behind?: "list" | "workspace"): void {
   const latest = takeLatestEntry();
   const resolved = resolveView(view);
   if (resolved !== view) {
@@ -102,9 +103,11 @@ function applyView(view: View): void {
   state.thread = thread;
   if (resolved.kind === "conversation") {
     // What was unread pulses once as I arrive, and its banners fade with it (Can #11976).
-    if (changed && (state.unread.get(resolved.id) ?? 0) > 0) pulseUnread(resolved.id, readSince(resolved.id));
-    markRead(resolved.id);
-    clearAnswersFor(resolved.id);
+    if (!behind || !PHONE.matches) {
+      if (changed && (state.unread.get(resolved.id) ?? 0) > 0) pulseUnread(resolved.id, readSince(resolved.id));
+      markRead(resolved.id);
+      clearAnswersFor(resolved.id);
+    }
     if (!state.caches.has(resolved.id)) void loadMessages(resolved.id);
     // Back to a room kept through a reconnect (Ümit #33906): shown as it was, joined to what came meanwhile.
     else if (state.stale.has(resolved.id)) void loadMessages(resolved.id, true);
@@ -119,7 +122,7 @@ function applyView(view: View): void {
     state.selectedSeq = undefined;
     state.tappedSeq = undefined;
   }
-  setPhoneList(false);
+  setPhoneList(behind === "list", behind === "workspace");
   // Where I was, for opening Agent Hub again without an address (Ümit #17999: the Home Screen and Dock apps start at
   // "/", so every reopen showed #all).
   if (state.me && resolved.kind === "conversation") localStorage.setItem(`${LAST_PLACE_KEY}.${state.me}`, location.hash || viewHash(resolved));
@@ -231,6 +234,15 @@ dom.gotoBtn.addEventListener("click", () => {
 // "Report a problem…" in Tools: goes to the agent that maintains this Hub (Ümit #17141).
 dom.reportBtn.addEventListener("click", () => void reportProblem());
 
+/** Phones: the open conversation, left for the list or a Workspace opened from it, is in view again: it is read now. */
+function roomInView(): void {
+  if (!PHONE.matches || !(dom.app.classList.contains("phone-list") || dom.app.classList.contains("room-left"))) return;
+  setPhoneList(false);
+  markViewed();
+  if (state.view.kind === "conversation") clearAnswersFor(state.view.id);
+}
+hooks.roomInView = roomInView;
+
 /**
  * Opens the conversation of message `seq` (loading earlier pages as needed), scrolls to it and flashes it. On a phone
  * an open Workspace covers the messages, so it closes first: a tapped banner otherwise went to the message out of
@@ -239,11 +251,16 @@ dom.reportBtn.addEventListener("click", () => void reportProblem());
 async function showMessage(seq: number): Promise<void> {
   if (PHONE.matches) closePane();
   const here = shownMessage(seq);
-  if (here) return flashMessage(here);
+  if (here) {
+    roomInView();
+    return flashMessage(here);
+  }
   let found: Awaited<ReturnType<typeof fetchMessage>>;
   try {
     found = await fetchMessage(seq);
   } catch (err) {
+    // The error shows at the message box, which the list of conversations covers on a phone.
+    roomInView();
     showError(`Message #${seq}: ${errorText(err)}`);
     return;
   }
@@ -255,7 +272,7 @@ async function showMessage(seq: number): Promise<void> {
     const view: View = { kind: "conversation", id };
     pushAddress(viewHash(view));
     applyView(view);
-  }
+  } else roomInView();
   await loadEarlierUntil(id, seq);
   // With threads on a room loads only a thread's first message (Can #29928): a reply comes with its whole thread.
   if (threadsOn() && found.message.threadId !== undefined && !state.caches.get(id)?.messages.some((m) => m.seq === seq)) await loadChain(id, seq);
@@ -455,10 +472,8 @@ async function resync(after = knownUntil()): Promise<void> {
   // The open room fetches what it missed through applyView (it is stale now); so do History and bugs' linked bugs.
   historyStale();
   linkedBugsStale();
-  // On a phone the list of conversations stays in front, as at the start: applyView opens the room behind it.
-  const onList = dom.app.classList.contains("phone-list");
-  applyView(state.view);
-  if (onList) setPhoneList(true);
+  // On a phone the list of conversations, or the Workspace opened from it, stays in front.
+  applyView(state.view, roomBehind());
   // A summary dismissed on another device meanwhile goes here too (Ümit #33323, i9).
   void refreshSummary();
   // Answers to me that came while the page was stopped or offline get their banners now (Ümit #19579).
@@ -592,11 +607,12 @@ async function boot(): Promise<void> {
   takeDraftLink();
   // Phones opened without a conversation in the address, or reloaded on the list, start on the conversation list;
   // behind it (and on a desktop) is the conversation I was last in.
-  const startOnList = location.hash === "" || (reloaded && wasOnPhoneList());
+  const behind = location.hash === "" ? "list" : reloaded ? wasBehind() : undefined;
   restoreLastPlace();
-  applyView(parseHash());
+  applyView(parseHash(), behind);
+  // The Workspace that was in front did not come back: the conversation is in view.
+  if (behind && !roomBehind()) roomInView();
   startCrashLog();
-  if (startOnList) setPhoneList(true);
   if (linkedSeq !== undefined) void showMessage(linkedSeq);
   loadDraft();
   if (!state.me) askProfile();

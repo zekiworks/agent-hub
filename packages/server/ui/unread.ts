@@ -1,6 +1,7 @@
 // Unread counts per conversation (from per-profile read markers), and which unread messages are for me.
 import { isJsonObject, taskOf, type Conversation, type Message, type MessagesResponse, type ReadMark } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
+import { PHONE, roomBehind } from "./dom";
 import { renderMessages } from "./render";
 import { renderSidebar } from "./sidebar";
 import { isCurrent, PAGE_SIZE, state } from "./state";
@@ -49,9 +50,9 @@ export function readSince(conversationId: string): number {
   return state.readAt[conversationId] ?? state.readAt["*"] ?? 0;
 }
 
-/** The conversation is open and the tab is visible. */
+/** The conversation is open, on a phone not left for the list of conversations (#39818), and the tab is visible. */
 export function viewingNow(conversationId: string): boolean {
-  return isCurrent(conversationId) && document.visibilityState === "visible";
+  return isCurrent(conversationId) && !(PHONE.matches && roomBehind()) && document.visibilityState === "visible";
 }
 
 export function markRead(conversationId: string): void {
@@ -218,8 +219,10 @@ export async function refreshUnread(onPage?: (conv: Conversation, page: Messages
   renderSidebar();
 }
 
-document.addEventListener("visibilitychange", () => {
+/** The open conversation is in view again (the tab in front, what covered it gone): it is read. */
+export function markViewed(): void {
   if (state.view.kind !== "conversation" || !viewingNow(state.view.id)) return;
   markRead(state.view.id);
   renderSidebar();
-});
+}
+document.addEventListener("visibilitychange", markViewed);
