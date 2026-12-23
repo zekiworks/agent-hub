@@ -92,7 +92,7 @@ browserTest("Bugs on a bug's page comes back on that page after a refresh, and i
     await railButton(page, "bugs").click({ timeout: 10_000 });
     await page.getByLabel("Search the bugs: their titles and descriptions").fill("Kept page");
     await page.locator(".bug-title", { hasText: "Other bug" }).waitFor({ state: "detached", timeout: 10_000 });
-    await page.getByLabel("Open only").uncheck();
+    await page.getByLabel("Filter by status").selectOption("all");
     await page.locator(".bug-title", { hasText: "Kept page bug" }).click();
     await page.getByRole("heading", { name: "Kept page bug" }).waitFor({ timeout: 10_000 });
 
@@ -103,7 +103,7 @@ browserTest("Bugs on a bug's page comes back on that page after a refresh, and i
 
     await page.getByRole("button", { name: "← Bugs" }).click();
     expect(await page.getByLabel("Search the bugs: their titles and descriptions").inputValue()).toBe("Kept page");
-    expect(await page.getByLabel("Open only").isChecked()).toBe(false);
+    expect(await page.getByLabel("Filter by status").inputValue()).toBe("all");
     await page.locator(".bug-title", { hasText: "Kept page bug" }).waitFor({ timeout: 10_000 });
     expect(await page.locator(".bug-title", { hasText: "Other bug" }).count()).toBe(0);
     expect(errors).toEqual([]);
@@ -329,7 +329,7 @@ browserTest("after one person signs out, the next one signed in in the same brow
     await page.locator(".search-results").getByText("jam is ready").waitFor({ timeout: 10_000 });
     await railButton(page, "bugs").click();
     await bugSearch(page).fill("quince");
-    await page.getByLabel("Open only").uncheck();
+    await page.getByLabel("Filter by status").selectOption("all");
     await page.locator("#message-scroll .file-link", { hasText: "quince.md" }).click();
     await page.locator(".pane-host:not([hidden])").getByText("Quince recipe heading", { exact: true }).waitFor({ timeout: 10_000 });
 
@@ -346,7 +346,7 @@ browserTest("after one person signs out, the next one signed in in the same brow
     expect(await page.locator(".search-input").inputValue()).toBe("");
     await railButton(page, "bugs").click();
     expect(await bugSearch(page).inputValue()).toBe("");
-    expect(await page.getByLabel("Open only").isChecked()).toBe(true);
+    expect(await page.getByLabel("Filter by status").inputValue()).toBe("open");
     expect(errors).toEqual([]);
   } finally {
     await context.close();

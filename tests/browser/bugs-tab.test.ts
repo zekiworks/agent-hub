@@ -576,7 +576,7 @@ test("a model's title comes back without the list mark, bold or \"Title:\" small
   expect(((await res.json()) as { title: string }).title).toBe("Banner has no close button");
 });
 
-browserTest("the bug list reads like Threads…: one search that follows the typing, Open only, and rows of title over a grey line", async () => {
+browserTest("the bug list reads like Threads…: one search that follows the typing, and rows of title over a grey line", async () => {
   const filed = async (text: string) =>
     (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", conversationId: web, text, task: { type: "bug", priority: "P0" } })).message.seq;
   await filed("List test: the close button is missing on banners");
@@ -612,12 +612,12 @@ browserTest("the bug list reads like Threads…: one search that follows the typ
     const chip = given.locator(".bug-row-assignee");
     expect([await chip.textContent(), await chip.getAttribute("title")]).toEqual(["@alpha", "Assigned to @alpha"]);
     expect(await chip.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
-    // Closed ones too, with Open only unticked.
+    // Closed ones too, with any status.
     await page.getByLabel("Search the bugs: their titles and descriptions").fill("List test");
-    await page.getByLabel("Open only").uncheck();
+    await page.getByLabel("Filter by status").selectOption("all");
     await page.waitForFunction(() => document.querySelectorAll(".bug-list .bug-title").length === 2, undefined, { timeout: 10_000 });
     expect((await rows.allTextContents()).sort()).toEqual(["List test: the banner flickers when it appears", "List test: the close button is missing on banners"]);
-    await page.getByLabel("Open only").check();
+    await page.getByLabel("Filter by status").selectOption("open");
     await page.getByLabel("Search the bugs: their titles and descriptions").fill("");
     expect(errors).toEqual([]);
   } finally {

@@ -526,7 +526,7 @@ for (const phone of [false, true]) {
     const { page, context, errors } = await openSite(hub, phone ? { phone: true } : { hash: `#/c/${cafe}`, width: 1280 });
     try {
       await page.getByRole("button", { name: "Bugs", exact: true }).locator("visible=true").first().click({ timeout: 10_000 });
-      await page.getByLabel("Open only").uncheck({ timeout: 10_000 });
+      await page.getByLabel("Filter by status").selectOption("all", { timeout: 10_000 });
       await page.locator(".bug-title", { hasText: title }).click({ timeout: 10_000 });
       const open = page.getByRole("button", { name: "Create bug…", exact: true });
       await open.click({ timeout: 10_000 });

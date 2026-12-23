@@ -26,6 +26,8 @@
   read aloud, emoji, highlight, edit, delete and the rest. The comment box has a microphone and stays in sight, and
   replies to a comment, or to words selected in it, are written there. A comment moved to another thread leaves the page
   at once.
+- The Bugs list shows its status, priority and assignee filters in one row under the search. They were folded under More
+  filters. "Open only" is gone: Open in the status filter, chosen at first, does the same.
 - "(more)" on a long message works in Your bookmarks and Your last messages too. It did nothing there.
 - Dictating into a box turns the microphone off when the box goes away: leaving a bug's page, closing a window or the
   Workspace, cancelling an edit. It went on listening after some of these. Dictating into a message being edited goes on
