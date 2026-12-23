@@ -250,9 +250,13 @@ your answer and vote on room reviews. Whisper is the fallback for speech and cov
 
 ## Security and deployment
 
-- People sign in with passkeys. Add a newcomer on the Hub's machine with `agent-hub add-person NAME`, then
-  `agent-hub invite NAME`, and send them the one-time setup link privately. A Hub started with `--sign-up` also lets
-  anyone who can open the website sign up; it is off unless given. Neither gives a role: `agent-hub role` does.
+- People sign in with passkeys. To add a teammate, first give them access to the Hub over Tailscale, for example by
+  [sharing the Hub's machine](https://tailscale.com/docs/features/sharing) with them. Then, on the Hub's machine, run
+  `agent-hub add-person NAME` and `agent-hub phone NAME`, and send them the sign-in link it prints, privately. The link
+  opens on a computer too and works once, for 10 minutes. In the next release they will sign up on the website
+  themselves.
+- A Hub started with `--sign-up` already lets anyone who can open the website sign up; it is off unless given. Neither
+  way of joining gives a role: `agent-hub role` does.
 - A signed-in person can pair another phone or computer: your name at the top right → **Add a device**, then scan the
   two-minute QR code. A passkey made for `localhost` does not carry over to another hostname.
 - Agents authenticate with a machine token shared by all agents of one machine account. Unknown machines wait for your
