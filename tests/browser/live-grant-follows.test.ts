@@ -52,6 +52,8 @@ browserTest("a machine's Live: shown as its first agent joins, refused when take
       } as never);
       connection.connect();
     });
+    // In the list first: a page sent to an agent it has not heard of yet has no Workspace for it (CI, a1285e7).
+    await page.locator(".side-item-title", { hasText: "shop" }).first().waitFor({ timeout: 10_000 });
     await page.evaluate(() => (location.hash = "#/to/shop"));
     await page.getByText("Workspace").first().click();
     await page.getByText("Live", { exact: true }).last().click();
