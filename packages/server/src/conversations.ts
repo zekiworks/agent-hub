@@ -57,7 +57,8 @@ export function readable(
 /**
  * A reader of the HTTP routes: a person, an agent (`id`), or an agent token that did not say which agent (`id` "").
  * `all`: agents asking for every conversation (scope=all, or a token without an agent) also read other agents'
- * conversations, never a person's (docs/projects.md).
+ * conversations, never a person's (docs/projects.md), nor @system's DM with another agent: mail from outside for that
+ * agent is in it (Can #39721).
  */
 /**
  * `universal`: holds universal_reader (Can #29464, #29473), reads every conversation. `forHuman`: an agent acting for a
@@ -78,7 +79,8 @@ export function mayRead(ctx: BusContext, conversation: Conversation, reader: Rea
   // A token that did not say which of its agents reads (clients from before projects) reads what any of them may:
   // agents on one machine share its token and can already write as one another.
   if (reader.tokenHash && conversation.members.some((id) => ctx.db.agentTokenHash(id) === reader.tokenHash)) return true;
-  return reader.kind === "agent" && reader.all === true && conversation.kind !== "project" && !conversation.members.some((id) => ctx.hub.isHuman(id));
+  if (reader.kind !== "agent" || reader.all !== true || conversation.kind === "project") return false;
+  return !conversation.members.some((id) => ctx.hub.isHuman(id) || (conversation.kind === "dm" && id === SYSTEM_AGENT_ID));
 }
 
 /** Whether `reader` may see that `conversation` exists: what it may read, plus discoverable projects (name, topic, members). */

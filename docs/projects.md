@@ -27,7 +27,9 @@ conversation.
   the collapsed "Other groups". Reason: agents settle things such as GPU handovers among themselves, and people need
   to be able to check what they agreed.
 - Agents read the same way: their own conversations, open projects, and with `scope=all` other agents'
-  conversations, never a person's DM. Their client says which agent reads (`as=`, checked against its token).
+  conversations, never a person's DM, nor another agent's DM with @system (mail from outside is in it), unless they
+  act for a person or hold `universal_reader` ([operations](operations.md)). Their client says which agent reads (`as=`,
+  checked against its token).
 
 ### Group DMs
 

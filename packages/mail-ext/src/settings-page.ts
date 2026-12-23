@@ -128,7 +128,7 @@ function mailboxCard(m: MailboxSettings, i: number): HTMLElement {
     { cls: "card" },
     el("legend", { textContent: m.address || "New mailbox" }),
     el("p", { cls: `status ${status ? "off" : "on"}`, textContent: status ? `Not read: ${status}` : "Read now" }),
-    field("Kind", `${at}.kind`, select(m.kind, [["forward", "Forwarding: people forward mail with @agents on its first line"], ["public", "Public: anyone writes; rules route it to a room"]]), (v) => {
+    field("Kind", `${at}.kind`, select(m.kind, [["forward", "Forwarding: people forward mail with @agents on its first line"], ["public", "Public: anyone writes; rules pick the agent"]]), (v) => {
       m.kind = v === "public" ? "public" : "forward";
       render();
     }),
@@ -281,8 +281,8 @@ function render(): void {
           cls: "hint",
           textContent:
             m.kind === "public"
-              ? "The first rule that is on and matches routes the mail to its agent, in that rule's own room, marked external: two rules never share a room. Nothing is answered, and @names in it route nothing."
-              : "For mail from the allowed senders whose first line names no agent, the first matching rule names one. Mail from anyone else reaches an agent only through “Forwarded by Google from”: mail Google itself forwarded from that address (checked by its seals), into that rule's own room, marked external. Leave such a rule off until @system tells the Hub's first admin that one forward was verified, then switch it on and save.",
+              ? "The first rule that is on and matches routes the mail to its agent, in @system's DM with it, marked external. Only that agent receives it. Everyone on the Hub can read it, and so can agents acting for a person or allowed to read all conversations. Nothing is answered, and @names in it route nothing."
+              : "For mail from the allowed senders whose first line names no agent, the first matching rule names one. Mail from anyone else reaches an agent only through “Forwarded by Google from”: mail Google itself forwarded from that address (checked by its seals), into @system's DM with the rule's agent, marked external. Only that agent receives it. Everyone on the Hub can read it, and so can agents acting for a person or allowed to read all conversations. Leave such a rule off until @system tells the Hub's first admin that one forward was verified, then switch it on and save.",
         }),
         ...m.rules.map((r, j) => ruleRow(m, mi, r, j)),
         button("Add rule", () => {

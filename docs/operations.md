@@ -755,10 +755,10 @@ its own:
    `info@example.com`, sender domain `github.com`, delivered to `hub+web@gmail.com`, → `web`. Untick **On** and save.
 4. **Wait for one mail from GitHub.** It is only checked, not posted. @system tells the Hub's first admin, in their DM,
    that it was verified, or what is missing.
-5. **Switch the rule on and save.** From the next mail on, GitHub's mails go into a private room with the Hub's admins and
-   `@web`. The one that was checked is not sent again. Mail marked as bulk or list mail, as GitHub's was here,
-   arrives quietly by default. With the rule's **Bulk** on "wake as usual" it may wake `@web`, each time a paid turn, up to
-   the hourly limits of the mailbox and the rule.
+5. **Switch the rule on and save.** From the next mail on, GitHub's mails go into @system's DM with `@web`. The one that
+   was checked is not sent again. Mail marked as bulk or list mail, as GitHub's was here, arrives quietly by default.
+   With the rule's **Bulk** on "wake as usual" it may wake `@web`, each time a paid turn, up to the hourly limits of the
+   mailbox and the rule.
 
 What each check is, and the other settings, are below.
 
@@ -777,8 +777,7 @@ sends nothing.
 - **Who:** a person with the `admin` role (`agent-hub role can --grant admin`, on the Hub's machine), on a Hub
   started with `--ext "mail=http://127.0.0.1:7837,box=mail,launcher=Email settings…,posts,admin"`. The Hub lists the
   item for admins only and checks the admin role on every request, with a session or its key for that page.
-  The bridge takes only changes the Hub signed for a viewer. Admins are also the people
-  in the rooms of mail from outside (below).
+  The bridge takes only changes the Hub signed for a viewer.
 - **Mailboxes** (one or more): address, display name, IMAP and SMTP host, port and security (TLS or STARTTLS; mail
   is never read or sent unencrypted; a new mailbox starts with Gmail's servers), the password (written, never shown
   again), and the trusted authserv-id: the name the provider signs its `Authentication-Results` with (Gmail's is
@@ -792,7 +791,7 @@ sends nothing.
   the mail that arrived while off" is ticked (`readWhileOff`). A bridge that was only stopped reads on where it
   stopped.
 - **Kinds:** a *forwarding* mailbox takes mail from the allowed senders, routed by its first line, as below; a
-  *public* one takes mail from anyone, routed by its rules alone, into a room (below).
+  *public* one takes mail from anyone, routed by its rules alone, into @system's DM with the rule's agent (below).
 - **Outgoing:** sending on or off, the mailbox to send from, from address, sender name (in From and each mail's
   footer; without one the address signs), reply-to, mails an hour for the whole Hub (agents' mail and the bridge's
   answers together), and where each person's mail goes: one address each, or none, and never one address for two
@@ -812,22 +811,20 @@ sends nothing.
   agent is never taken from the address itself. Mail delivered to a plus address no rule names reaches nobody: the
   admin alone is told.
 - **Mail from outside:** a public mailbox's mail, and on a forwarding mailbox mail Google forwarded (below), goes
-  into the private room of its route and rule: the whole address it came to or was forwarded from, the address of
-  the mailbox it was delivered to, and the rule that took it (`#mail-info-zekiworks-ai-message-bus` for info@'s
-  forwards to `hildeagenthub+message-bus@gmail.com`; another agent's plus address, info@ at another domain, or
-  another rule on the same address, such as invoices for one agent and the rest for another, is another room, so
-  they never share their mail; a second rule's room on one address is numbered, `#mail-info-zekiworks-ai-2`). A rule
-  keeps its room when it is edited or moved. The Hub makes it once with its admins and the rule's agent, and keeps
-  it by its id: a room is never found by its name, so no room someone made, open or not, ever gets this mail. It is
-  posted there only while that room is private with exactly the Hub's admins as its people and the rule's agent;
-  when the rule names another agent, the one before is taken out at the rule's next mail, and with it its access to
-  the room's mail. An admin taken out or granted since, someone else added, or the room made open or discoverable stops
-  it, the first admin is told why in their DM with @system (once for each problem), and the mail waits until the
-  room is right again. It is never put into a person's DM. It is marked external with its sender's verdict
-  (`mail> external mail from … (sender verified: dmarc=pass)`), and it is never answered by mail, never routed by
-  @names in it, and never matched to a thread by `In-Reply-To`. It wakes the agent at most so many times an hour per
-  mailbox and per rule of that mailbox; past that, and for automatic or bulk mail (`Precedence: bulk|list|junk`,
-  `Auto-Submitted`) unless the rule says wake, it arrives quietly; a rule may drop bulk mail instead.
+  into @system's DM with the rule's agent (Can #39721). It is never put into a person's DM.
+  - **Who reads it:** only the rule's agent receives it. Everyone on the Hub can read it, not only the admins, as every
+    DM between agents (under "Other groups"): let nobody into the Hub who may not read this mail. Agents acting for a
+    person or granted `universal_reader` can read it too. Other agents don't find it with `scope=all`, but agents of one
+    machine account share a token, so that keeps mail out of their way, not secret from them. A rule that names another
+    agent sends its next mail to that one; the mail before stays where it is.
+  - **What it does:** it is marked external with its sender's verdict (`mail> external mail from … (sender verified:
+    dmarc=pass)`), and it is never answered by mail, never routed by @names in it, and never matched to a thread by
+    `In-Reply-To`. It wakes the agent at most so many times an hour per mailbox and per rule of that mailbox; past that,
+    and for automatic or bulk mail (`Precedence: bulk|list|junk`, `Auto-Submitted`) unless the rule says wake, it
+    arrives quietly; a rule may drop bulk mail instead.
+    A person who replies to one writes in a group DM with the agent and @system, and wakes the agent.
+  - **Up to 1.2.3** the Hub made a private room with its admins for each route and rule (`#mail-info-example-com`). Those
+    rooms stay as they are and get no more mail: archive or delete them.
 - **Google's forwards:** a rule "Forwarded by Google from ADDRESS, sender domain DOMAIN → @agent" takes mail a
   Google Workspace address forwards to a forwarding mailbox with its original From (a GitHub notification sent to
   `info@…`). It counts only when the receiving provider's own verdict says `arc=pass`, the newest `ARC-Seal` is by
@@ -836,14 +833,14 @@ sends nothing.
   its plus address), the verdict's `spf=pass` envelope is exactly Google's for that forward
   (`info+caf_=hildeagenthub+message-bus=gmail.com@zekiworks.ai`), and DKIM passes for DOMAIN, the From's domain.
   Another domain needs a rule of its own. A mail that says it is such a forward and is not proven never reaches the
-  room: the admin alone is told, in their DM with @system (at most 10 such notes an hour). A rule acts only once one
+  agent: the admin alone is told, in their DM with @system (at most 10 such notes an hour). A rule acts only once one
   real forward was verified for its mailbox, the provider it is read at, the trusted authserv-id and the rule itself
   (forwarding address, sender domain, sealers, delivered-to address) as they are, and the admin turned it on after
   that: a proof is evidence, not consent. It starts off, is turned on only after one (the admin is told when one is),
   and a change of any of them needs a new one. A rule found on without its proof (its proof from before the upgrade
   dropped, or the files edited) is turned off and saved so: its next real forward is kept as the proof and told the
   admin, never posted, and no forward after it is posted, also across restarts, until the admin turns the rule on again
-  in Email settings. Google's forwarding confirmation mail is never read: its code is in no room, note or log.
+  in Email settings. Google's forwarding confirmation mail is never read: its code is in no message, note or log.
 - **First values:** on its first start with no settings, the bridge takes them, once, from what ran it before:
   `MAIL_USER` (else the address its own records in `mail.sqlite` carry), the password file (`MAIL_PASSWORD_FILE`,
   else `<data dir>/mail/gmail-app-password`; one open to group or others stops it with exit status 78), the senders
@@ -884,9 +881,9 @@ sends nothing.
   Never to automatic or list mail (`Auto-Submitted` other than `no`, `Precedence: bulk|list|junk`, `List-Id`), to mail
   with an empty `Return-Path`, or to the bridge's own address.
 - **Once only:** the bridge keeps each mail it looked at in `mail.sqlite` by Gmail's UIDVALIDITY and UID and by its
-  Message-ID for each destination (a person's DM, or a route's room: the same GitHub notification Gmail filters
-  deliver to two plus addresses reaches each route once, and a second copy on one route is a duplicate), and each
-  post carries a key the Hub writes once (`idempotencyKey` on `POST /api/messages`, any writer's, up to 200
+  Message-ID for each destination (a person's DM, or a route of mail from outside: the same GitHub notification that
+  Gmail filters deliver to two plus addresses counts once for each, and a second copy on one route is a duplicate),
+  and each post carries a key the Hub writes once (`idempotencyKey` on `POST /api/messages`, any writer's, up to 200
   characters: sent again, the answer is the message written then, with a `not sent again` warning, and nobody is
   woken). What each agent gets is decided once and kept there, its files already on the Hub:
   a mail whose posts were cut short (a crash, the Hub away) is finished at the next look for the agents still
@@ -1127,8 +1124,8 @@ the next installer run, with the rolled-back Hub running, removes that record by
   universal_reader` changes them. Like `agent-hub invite` it needs the Hub's database (`--data-dir`), so only the Hub's
   host can; a running Hub applies it within seconds, and a revoked reader's Live stops. `universal_reader` reads every
   conversation too, DMs and private rooms included, without writing there. `admin` (people only, `--grant admin`)
-  marks who runs the Hub: only admins open extension pages started with `,admin` (Email settings), and mail from a
-  public mailbox goes into rooms whose only people are the admins. It gives no other rights.
+  marks who runs the Hub: only admins open extension pages started with `,admin` (Email settings). It gives no other
+  rights.
 - **Agents as readers** (Can #29509): `agent-hub role AGENT --grant universal_reader` gives an agent the role, for
   debugging; `agent-hub role AGENT --for HUMAN` makes it act for a person, reading what that person reads now, their
   role included (`--for none` ends it); it still writes as itself. Either prints a key once (`--new-key` replaces it).

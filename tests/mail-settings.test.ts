@@ -474,7 +474,7 @@ test("A rule's delivered-to address is its mailbox's own or one of its plus addr
   });
 });
 
-test("A rule keeps its id, and so its room, when it is edited, moved or the bridge restarts; one saved without an id gets one once, and two rules of one id are refused (Codex #37972)", async () => {
+test("A rule keeps its id, and so its wakes an hour, when it is edited, moved or the bridge restarts; one saved without an id gets one once, and two rules of one id are refused (Codex #37972)", async () => {
   const b = bridge(LEGACY);
   const restart = () =>
     new MailService({ dir: b.dir, db: b.db, busUrl: "http://127.0.0.1:9", token: "t", secretFile: path.join(b.dir, "..", "mail-extension.secret"), connector: b.servers, log: () => {} });
@@ -503,7 +503,7 @@ test("A rule keeps its id, and so its room, when it is edited, moved or the brid
   expect(JSON.parse(readFileSync(file, "utf8")).mailboxes[0].rules[0].id).toBe(given);
   expect(restart().settings.mailboxes[0]!.rules[0]!.id).toBe(given);
 
-  // Two rules of one id would share one room: refused.
+  // Two rules of one id would share their wakes an hour: refused.
   const twins = structuredClone(b.service.settings);
   twins.mailboxes[0]!.rules[2]!.id = twins.mailboxes[0]!.rules[0]!.id;
   const refused = await b.call("/api/settings", { settings: twins });
