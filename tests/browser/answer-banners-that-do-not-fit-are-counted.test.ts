@@ -198,18 +198,19 @@ browserTest("a banner growing (a refused reply's reasons) keeps the banners whol
   const { page, context, errors } = await openSite(hub, { width: 1280, height: 800 });
   try {
     await live(page);
-    await answers(page, ["grow1", "grow2", "grow3", "grow4"]);
-    const first = (await stack(page)).shown[0]!;
-    const banner = page.locator(".answer-toast", { hasText: `@${first}` });
-    await banner.getByRole("button", { name: "Reply" }).click();
-    await page.keyboard.type("Thanks");
-    // The Hub refuses it with a long reason: the banner gets many lines taller under the reply box.
+    // The Hub refuses the reply with a long reason: the banner gets many lines taller under the reply box. Set well
+    // before Enter: on a busy page, a request sent just after page.route went past it to the Hub, which took the reply.
     const reason = "The Hub could not take this reply right now. ".repeat(20).trim();
     await page.route("**/api/messages", (route) =>
       route.request().method() === "POST"
         ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: reason }) })
         : route.continue(),
     );
+    await answers(page, ["grow1", "grow2", "grow3", "grow4"]);
+    const first = (await stack(page)).shown[0]!;
+    const banner = page.locator(".answer-toast", { hasText: `@${first}` });
+    await banner.getByRole("button", { name: "Reply" }).click();
+    await page.keyboard.type("Thanks");
     await page.keyboard.press("Enter");
     await banner.getByText(/^Not sent:/).waitFor({ timeout: 5_000 });
     await frames(page);
