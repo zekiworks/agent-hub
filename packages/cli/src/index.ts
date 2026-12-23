@@ -199,8 +199,8 @@ role: lists a person's or an agent's roles, or gives (--grant) or takes away (--
   beside its machine's agent token, so the machine's other agents don't get its access on the Hub.
 
 add-person: makes NAME a person of this machine's Hub, which may be running: it counts them within seconds, without a
-  restart, and keeps them after one (beside --humans). Then give them a sign-in link with invite. Needs the Hub's
-  database, so only the Hub's host can.
+  restart, and keeps them after one (beside --humans). Then phone NAME makes a sign-in link that opens on their phone
+  or computer. Needs the Hub's database, so only the Hub's host can.
 sign-up: whether people may ask to join on the website's sign-in page, and who waits. on, off: turns it on or off, also
   in the website's Settings for administrators. Whoever asks picks a name, makes a passkey and waits, for 7 days at
   most; they are nobody on the Hub until an administrator lets them in on the website, or allow NAME does here. refuse
@@ -860,7 +860,8 @@ function runAddPerson(args: string[]): number {
   const db = openBusDatabase(dataDir);
   try {
     const { id, added } = addPerson(db, name);
-    console.log(added ? `@${id} is a person on this Hub now (a running Hub counts them within seconds). Sign-in link: agent-hub invite ${id}` : `@${id} is a person on this Hub already. Sign-in link: agent-hub invite ${id}`);
+    const link = `For a sign-in link that opens on their phone or computer: agent-hub phone ${id}`;
+    console.log(added ? `@${id} is a person on this Hub now (a running Hub counts them within seconds). ${link}` : `@${id} is a person on this Hub already. ${link}`);
     return 0;
   } finally {
     db.close();
