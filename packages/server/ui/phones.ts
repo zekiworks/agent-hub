@@ -72,16 +72,20 @@ const LIST_KEY = "agent-bus.phoneList";
 
 /**
  * Phones: show the conversation list (← in the conversation bar) instead of the open conversation. Remembered for this
- * tab, so a reload shows the list again (Ümit #11664: a reload opened the conversation she had left).
+ * tab, so a reload shows the list again (Ümit #11664: a reload opened the conversation she had left). `left`: the
+ * Workspace comes in front of the list instead; the conversation behind both is still not in view (roomBehind), after a
+ * reload too (Codex #39895).
  */
-export function setPhoneList(on: boolean): void {
+export function setPhoneList(on: boolean, left = false): void {
   dom.app.classList.toggle("phone-list", on);
-  sessionStorage.setItem(LIST_KEY, on ? "1" : "0");
+  dom.app.classList.toggle("room-left", left);
+  sessionStorage.setItem(LIST_KEY, on ? "1" : left ? "workspace" : "0");
 }
 
-/** The list was showing when this tab was last reloaded. */
-export function wasOnPhoneList(): boolean {
-  return sessionStorage.getItem(LIST_KEY) === "1";
+/** What was in front of the open conversation when this tab was last reloaded, as roomBehind says it. */
+export function wasBehind(): "list" | "workspace" | undefined {
+  const kept = sessionStorage.getItem(LIST_KEY);
+  return kept === "1" ? "list" : kept === "workspace" ? "workspace" : undefined;
 }
 
 // ← leaves an open thread for its room, not the room for the list (Ümit #14422: from a thread it took her out to the

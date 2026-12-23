@@ -128,7 +128,7 @@ browserTest("an approval tells each person assigned it once per device; never a 
 
     // Maya opens @@ship: one on her screen there gets no push.
     await maya.page.evaluate((id) => (location.hash = `#/c/${id}`), ship);
-    await settle();
+    await maya.page.locator("#message-list").getByText("May I ship 2.0?").waitFor({ timeout: 10_000 });
     pushed = [];
     await alpha.connection.write({ to: "@@ship" }, "@maya May I tag the release?", { wake: [], task: { type: "approval" } });
     await settleLooking();

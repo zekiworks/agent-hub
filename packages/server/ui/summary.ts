@@ -10,7 +10,6 @@ import { api, postJson } from "./api";
 import { dateTime, errorText } from "./format";
 import { el, h } from "./html";
 import { showWaiting } from "./inbox";
-import { setPhoneList } from "./phones";
 import { conversationTitle, participantDisplayName, state } from "./state";
 
 const card = el<HTMLElement>("summary-card");
@@ -92,7 +91,6 @@ function itemRow(kind: SummarySection["kind"], item: SummaryItem): HTMLLIElement
   link.href = `#/m/${item.seq}`;
   link.addEventListener("click", () => {
     if (dialog.open) dialog.close();
-    setPhoneList(false);
   });
   const conversation = state.conversations.get(item.conversationId);
   li.append(link, h("div", "summary-meta", `${what(kind, item)}${conversation ? ` · ${conversationTitle(conversation)}` : ""}`));

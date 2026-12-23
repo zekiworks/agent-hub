@@ -8,4 +8,5 @@ import type { View } from "./state";
 export const hooks = {
   applyView: (_view: View): void => {},
   showMessage: (_seq: number): Promise<void> => Promise.resolve(),
+  roomInView: (): void => {},
 };

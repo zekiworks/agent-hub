@@ -154,6 +154,14 @@ export const dom = {
 /** The phone layout of styles.css (one screen at a time: the conversation list or a conversation). */
 export const PHONE = window.matchMedia("(max-width: 640px)");
 /**
+ * Phones: what is in front of the open conversation since I left it: the list of conversations, or the Workspace opened
+ * from that list (phones.ts, setPhoneList). Undefined when it is in view, or behind a Workspace opened from it.
+ */
+export function roomBehind(): "list" | "workspace" | undefined {
+  if (dom.app.classList.contains("phone-list")) return "list";
+  return dom.app.classList.contains("room-left") && !dom.pane.hidden ? "workspace" : undefined;
+}
+/**
  * A desktop window under 1100 px: the Workspace sits under the conversation instead of beside it (styles.css, pane.ts;
  * Can #14926).
  */
