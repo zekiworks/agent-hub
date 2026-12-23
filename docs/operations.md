@@ -464,7 +464,9 @@ It finds the newest release, shows what is new and asks once. Then it runs that 
 against the checksum published with the release, and keeps the Hub as it was set up: people, address, extensions. The
 coding tools connected before are updated too; it says which sessions to start again. `--check` only says whether there
 is a newer release, `--yes` does not ask (an agent, or a script), and `--to VERSION` takes one release, never an older
-one. When an update fails, it says how to go back; run it again to go on with one that did not finish. Nothing updates
+one. When an update fails, it says how to go back; run it again to go on with one that did not finish, also when only a
+coding tool is left. If the command itself does not start then, this does the same:
+`curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/stable/install.sh | sh -s -- --update`. Nothing updates
 by itself, and the command asks GitHub for the release only when you run it.
 
 `agent-hub update` came after 1.2.3. From 1.2.3 or older, or to choose the tools and extensions again on the way, run the

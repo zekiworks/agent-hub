@@ -696,6 +696,31 @@ test("--update at a terminal: a Hub that runs keeps its people, address and serv
   expect(other.out).toContain("--update keeps the Hub as it was set up, so it takes no other option");
 }, 60_000);
 
+test("--update that could not update a coding tool is not done: run again, it does that alone, with the Hub left running", async () => {
+  executable("qwen", "#!/bin/sh\necho qwen 0.28.0\n");
+  const first = await atTerminal([[TAILSCALE, "n\r"], USERNAME, ...SECRET], "--tools", "qwen", "--extensions", "tasks", "--live", "no");
+  expect(first.code, first.out).toBe(0);
+  const pid = readFileSync(at(".local/state/agent-hub/hub.pid"), "utf8");
+  const settings = readFileSync(at(".qwen/settings.json"), "utf8");
+  const marker = at(".local/state/agent-hub/update-unfinished");
+  writeFileSync(at(".qwen/settings.json"), "{ not json");
+  const failed = await unattended("--update");
+  expect(failed.code, failed.out).toBe(1);
+  expect(failed.out).toContain("TOOL FAILED: qwen");
+  expect(existsSync(marker)).toBe(true);
+  // Another run of this release that leaves the tools alone does not count as done.
+  expect((await unattended("--name", "maya", ...QUIET)).code).toBe(0);
+  expect(existsSync(marker)).toBe(true);
+  writeFileSync(at(".qwen/settings.json"), settings);
+  const again = await unattended("--update");
+  expect(again.code, again.out).toBe(0);
+  expect(again.out).toContain("Updating qwen's adapter");
+  expect(again.out).toContain("RESTART SESSIONS: sessions of qwen ");
+  expect(existsSync(marker)).toBe(false);
+  expect(readFileSync(at(".local/state/agent-hub/hub.pid"), "utf8")).toBe(pid);
+  expect(readdirSync(at(".")).filter((name) => name.startsWith("agent-bus-backup-"))).toEqual([]);
+}, 120_000);
+
 test("--update without a Hub of the installer's stops before anything is changed", async () => {
   const run = await unattended("--update");
   expect(run.code).toBe(1);

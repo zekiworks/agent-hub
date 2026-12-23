@@ -29,7 +29,6 @@ import type { TrainSuggestionsOptions } from "../../complete-ext/finetune/train-
 import { runAdmin } from "./admin";
 import { runTicketed } from "./run";
 import { runPhone } from "./phone";
-import { runUpdate } from "./update";
 import { startTasks, type TasksProcess } from "./tasks";
 import { addBundledExtensions } from "./extensions";
 import { hubEnv, hubHome } from "../../protocol/src/home";
@@ -579,14 +578,6 @@ export async function runCli(argv: string[]): Promise<number> {
       return await runPhoneCommand(rest);
     } catch (error) {
       console.error(`agent-hub phone: ${error instanceof Error ? error.message : String(error)}`);
-      return 1;
-    }
-  }
-  if (command === "update") {
-    try {
-      return await runUpdate(rest);
-    } catch (error) {
-      console.error(`agent-hub update: ${error instanceof Error ? error.message : String(error)}`);
       return 1;
     }
   }

@@ -1,4 +1,4 @@
-// A stand-in for GitHub's releases (packages/server/src/release.ts, AGENT_HUB_RELEASES), serving DIR/<tag>/: install.sh,
+// A stand-in for GitHub's releases (packages/server/src/release.ts), used through update-from.ts, serving DIR/<tag>/: install.sh,
 // notes.md and SHA256SUMS. By hand, as the smoke test runs it: bun release-server.ts DIR LATEST PORT
 import { existsSync } from "node:fs";
 import path from "node:path";
