@@ -39,8 +39,10 @@ They are small, run on your own computer, and are the best balance of quality an
   from 12.7% to 17.1% of places where a suggestion is shown and right (3,000 places, 29 Nov). In another run that day,
   Qwen3.8-27B, not trained on our messages, reached 22.2% on 3,000 places where LFM3-1.7B reached 16.5%, but took
   5.5 s per suggestion against 0.05 s (medians, 8 requests at a time). The hardware differed: Qwen ran on a shared
-  DGX Spark over the network, LFM3 on an RTX PRO 6000 GPU. On the CPU above, with 12 threads, LFM3-1.7B takes about
-  1 s per suggestion.
+  DGX Spark over the network, LFM3 on an RTX PRO 6000 GPU. On the CPU above, with 12 threads, we tried five
+  suggestions in each of 40 drafts: the first took 0.97 s, as the model reads the conversation then, and the next four
+  0.33 s each (medians, 23 Dec). Its memory there (BF16, llama.cpp b12557 on Linux, `-c 32768 --cache-ram 1024`) was
+  3.97 GB once loaded and 5.17 GB after 40 stand-in replies, four at a time, with short answers.
 - **English speech to text and read aloud, LFM3-Audio-2B.** On a CPU it writes English faster than Whisper: about four
   times on 100 read sentences (FLEURS: 0.4 s vs 1.5 s per recording, with nearly the same accuracy, table above) and
   about twice by the median on 230 accented, conversational clips (EdAcc: 1.03 s vs 1.92 s, 19.6% vs 17.1% wrong
