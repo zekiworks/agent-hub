@@ -2028,7 +2028,7 @@ check "qwen is connected" [ "$rc" -eq 0 ]
 as_maya '(setsid nohup "$HOME/.bun/bin/bun" /srv/release-server.ts /srv/releases v99.0.0 9980 >/tmp/releases.log 2>&1 </dev/null &) ; i=0; until curl -sS -o /dev/null http://127.0.0.1:9980/releases/latest 2>/dev/null; do i=$((i+1)); [ $i -le 50 ] || exit 1; sleep 0.2; done'
 before_pids=$(hub_pids)
 # The command with that stand-in as its source (tests/support/update-from.ts): the shipped one knows GitHub alone.
-UPD='"$HOME/.bun/bin/bun" run "$CHECKOUT/tests/support/update-from.ts" http://127.0.0.1:9980'
+UPD='"$HOME/.bun/bin/bun" run "$AGENT_HUB_DIR/tests/support/update-from.ts" http://127.0.0.1:9980'
 check "--check exits 0" run_log updcheck "$UPD --check"
 check "it names the new release and its news" sh -c "grep -q ' → 99.0.0' '$TMP/updcheck.log' && grep -q 'Smoke news' '$TMP/updcheck.log'"
 check "and leaves the Hub alone" [ "$(hub_pids)" = "$before_pids" ]
