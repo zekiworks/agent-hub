@@ -2,12 +2,14 @@
 // releases and an installer that only notes how it was run. The real installer's --update: tests/installer-flow.test.ts;
 // a whole update of a real Hub: tests/smoke/install-sh.sh.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { releaseServer } from "./support/release-server";
 
-const BIN = path.join(import.meta.dir, "../packages/cli/src/bin.ts");
+const REPO = path.join(import.meta.dir, "..");
+/** The command with the stand-in as its source of releases. */
+const FROM = path.join(REPO, "tests/support/update-from.ts");
 let root = "";
 let latest = "v1.4.0";
 let server: ReturnType<typeof releaseServer>;
@@ -22,9 +24,10 @@ afterAll(async () => {
   rmSync(releases, { recursive: true, force: true });
 });
 
-/** Publishes `tag`; its installer notes its arguments and what it was given, then exits with `code`. */
-function publish(tag: string, code = 0, sum?: string): void {
-  const script = `#!/bin/sh\nprintf '%s\\n' "$*" "\${AGENT_HUB_REF-unset} \${AGENT_HUB_NAME-unset} \${AGENT_HUB_DIR-unset}" >"$HOME/ran"\necho "installer of ${tag}"\nexit ${code}\n`;
+/** Publishes `tag`; its installer, which installs `pin`, notes its arguments and what it was given, then exits with `code`. */
+function publish(tag: string, code = 0, sum?: string, pin = tag): void {
+  // With a byte that is not UTF-8: what runs is what was published, byte for byte.
+  const script = Buffer.from(`#!/bin/sh\n# \xff\nREF_DEFAULT="${pin}"\nprintf '%s\\n' "$*" "\${AGENT_HUB_REF-unset} \${AGENT_HUB_NAME-unset} \${AGENT_HUB_DIR-unset} \${AGENT_HUB_REPO-unset}" >"$HOME/ran"\necho "installer of ${tag}"\nexit ${code}\n`, "latin1");
   mkdirSync(path.join(releases, tag), { recursive: true });
   writeFileSync(path.join(releases, tag, "install.sh"), script);
   writeFileSync(path.join(releases, tag, "SHA256SUMS"), `${sum ?? new Bun.CryptoHasher("sha256").update(script).digest("hex")}  install.sh\n`);
@@ -49,24 +52,27 @@ const env = (): Record<string, string> => ({
   PATH: process.env.PATH!,
   HOME: root,
   TERM: "xterm",
-  AGENT_HUB_RELEASES: server.url.origin,
   // The caller's own, which are not this Hub's.
   AGENT_HUB_REF: "main",
   AGENT_HUB_NAME: "someone",
   AGENT_HUB_DIR: "/elsewhere",
+  AGENT_HUB_REPO: "https://example.com/other.git",
+  // Once a way to other releases (#39299): nothing in the environment may be one.
+  AGENT_HUB_RELEASES: "http://127.0.0.1:1",
 });
 
-async function update(...args: string[]): Promise<{ code: number; out: string }> {
-  const run = Bun.spawn([process.execPath, BIN, "update", ...args], { env: env(), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+async function bun(...command: string[]): Promise<{ code: number; out: string }> {
+  const run = Bun.spawn([process.execPath, ...command], { cwd: root, env: env(), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
   return { code, out: out + err };
 }
+const update = (...args: string[]): Promise<{ code: number; out: string }> => bun(FROM, server.url.origin, "the-repo", ...args);
 
 /** The same at a terminal, where `keys` are typed at the question. */
 async function atTerminal(keys: string): Promise<{ code: number; out: string }> {
   let out = "";
   let typed = false;
-  const run = Bun.spawn([process.execPath, BIN, "update"], {
+  const run = Bun.spawn([process.execPath, FROM, server.url.origin, "the-repo"], {
     env: env(),
     terminal: {
       cols: 200,
@@ -98,9 +104,12 @@ test("--yes runs that release's installer with --update alone, without the calle
   const done = await update("--yes");
   expect(done.code).toBe(0);
   expect(done.out).toContain("installer of v1.4.0");
-  expect(ran()).toEqual(["--update", "unset unset unset"]);
+  expect(ran()).toEqual(["--update", "unset unset unset the-repo"]);
   publish("v1.4.0", 3);
-  expect((await update("--yes")).code).toBe(3);
+  const failed = await update("--yes");
+  expect(failed.code).toBe(3);
+  // How to go on without this command, should it not start.
+  expect(failed.out).toContain(`curl -fsSL ${server.url.origin}/raw/v1.4.0/install.sh | sh -s -- --update`);
 });
 
 test("at a terminal it asks once: Enter updates, n and Ctrl-D do not", async () => {
@@ -126,6 +135,11 @@ test("an installer that is not the published one is not run", async () => {
   const { code, out } = await update("--yes");
   expect(code).toBe(1);
   expect(out).toContain("is not the one published with it");
+  // Published as this release, checksum and all, but it would install another one.
+  publish("v1.4.0", 0, undefined, "v1.3.9");
+  const other = await update("--yes");
+  expect(other.code).toBe(1);
+  expect(other.out).toContain("the installer of v1.4.0 installs v1.3.9, not v1.4.0");
   expect(ran()).toBeUndefined();
 });
 
@@ -140,6 +154,14 @@ test("nothing to do on the newest release or a later one; an update that did not
   latest = "v1.3.0";
   writeFileSync(at(".local/state/agent-hub/upgrade-recovery"), "x\n");
   expect((await update("--yes")).out).toContain("An earlier update of this Hub did not finish.");
+  expect(ran()?.[0]).toBe("--update");
+  // The Hub is updated, the coding tools are not yet: said so, without a word of a backup or a restart.
+  rmSync(at("ran"));
+  rmSync(at(".local/state/agent-hub/upgrade-recovery"));
+  writeFileSync(at(".local/state/agent-hub/update-unfinished"), "x\n");
+  const tools = await update("--yes");
+  expect(tools.out).toContain("the update did not finish with the coding tools. This finishes them.");
+  expect(tools.out).not.toContain("backed up");
   expect(ran()?.[0]).toBe("--update");
 });
 
@@ -166,4 +188,22 @@ test("a computer without a Hub of the installer's, and releases that cannot be r
   expect(lost.code).toBe(1);
   expect(lost.out).toContain("did not lead to a release");
   expect(ran()).toBeUndefined();
+});
+
+test("an update that stopped halfway through the files, before the packages were installed, goes on", async () => {
+  // Only the command's own files, no node_modules anywhere above, and a package.json cut short.
+  for (const file of ["packages/cli/src/bin.ts", "packages/cli/src/update.ts", "packages/server/src/release.ts", "tests/support/update-from.ts"]) {
+    mkdirSync(path.dirname(at(`hub/${file}`)), { recursive: true });
+    copyFileSync(path.join(REPO, file), at(`hub/${file}`));
+  }
+  writeFileSync(at("hub/package.json"), '{ "version": "1.4');
+  // The command itself, as typed: it gets as far as its options.
+  expect(await bun(at("hub/packages/cli/src/bin.ts"), "update", "--to", "main")).toEqual({ code: 1, out: "agent-hub update: --to needs a release, for example --to v1.2.3\n" });
+  const from = [at("hub/tests/support/update-from.ts"), server.url.origin, "the-repo", "--yes"];
+  expect((await bun(...from)).out).toContain("which has no Agent Hub in it");
+  writeFileSync(at(".local/state/agent-hub/upgrade-recovery"), "x\n");
+  const done = await bun(...from);
+  expect(done.code, done.out).toBe(0);
+  expect(done.out).toContain("An earlier update of this Hub did not finish. This one goes on from it, to Agent Hub 1.4.0.");
+  expect(ran()?.[0]).toBe("--update");
 });

@@ -2348,7 +2348,7 @@ main() {
     [ "$(norm_url "$origin")" = "$(norm_url "$REPO")" ] ||
       die "$DIR is a checkout of \"$origin\", not $REPO. Not touching it; set AGENT_HUB_DIR to another folder."
     [ -z "$(git -C "$DIR" status --porcelain)" ] ||
-      die "$DIR has local changes (git -C $(q "$DIR") status). Not touching it: commit or stash them, or set AGENT_HUB_DIR to another folder."
+      die "$DIR has local changes (git -C $(q "$DIR") status). Not touching it: commit or stash them, or set AGENT_HUB_DIR to another folder.${rec_prev:+ If they are not yours, the upgrade that did not finish stopped while it changed these files: git -C $(q "$DIR") reset --hard puts them back (and discards any change of yours there); then run this again.}"
     # The remote's branches and tags, the tags into a ref namespace of the installer's own, so local tags stay as they are.
     git -C "$DIR" fetch --quiet --no-tags origin "+refs/heads/*:refs/remotes/origin/*" "+refs/tags/*:refs/agent-hub-installer/tags/*" </dev/null ||
       die "git fetch in $DIR failed"
@@ -2566,6 +2566,10 @@ Its data from before the upgrade is in $first_backup/hub.tar."
     choose_extensions
   fi
   before_start_steps
+
+  # An update is done only once the coding tools are updated too, after the Hub answers and upgrade-recovery is gone:
+  # until then agent-hub update goes on with it.
+  [ "$UPDATE" -eq 0 ] || printf '%s\n' "$commit" >"$STATE_DIR/update-unfinished" || die "could not write $STATE_DIR/update-unfinished"
 
   # 5. The Hub, with its Tasks service.
   set -- serve --host 127.0.0.1 --port "$PORT" --humans "$HUB_HUMANS" --data-dir "$HUB_DATA" --existing-data
@@ -2795,6 +2799,11 @@ $STOPPED_NOTE"
         ;;
     esac
   done
+
+  # Done; or another release was put here since (a way back), and that update is no longer wanted.
+  if [ -z "$failed_tools" ] && { [ "$UPDATE" -eq 1 ] || [ "$(cat "$STATE_DIR/update-unfinished" 2>/dev/null)" != "$commit" ]; }; then
+    rm -f "$STATE_DIR/update-unfinished"
+  fi
 
   if [ "$UPDATE" -eq 1 ]; then
     if [ "$UPGRADE" -eq 1 ]; then say "This machine's Hub is updated and runs $REF"; else say "This machine's Hub runs $REF"; fi

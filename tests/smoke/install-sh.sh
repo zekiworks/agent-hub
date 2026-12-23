@@ -2027,11 +2027,13 @@ rc=0; run_log updtool 'PATH=$HOME/bin:$PATH sh -s -- --name maya --tools qwen </
 check "qwen is connected" [ "$rc" -eq 0 ]
 as_maya '(setsid nohup "$HOME/.bun/bin/bun" /srv/release-server.ts /srv/releases v99.0.0 9980 >/tmp/releases.log 2>&1 </dev/null &) ; i=0; until curl -sS -o /dev/null http://127.0.0.1:9980/releases/latest 2>/dev/null; do i=$((i+1)); [ $i -le 50 ] || exit 1; sleep 0.2; done'
 before_pids=$(hub_pids)
-check "--check exits 0" run_log updcheck 'AGENT_HUB_RELEASES=http://127.0.0.1:9980 "$HOME/.local/bin/agent-hub" update --check'
+# The command with that stand-in as its source (tests/support/update-from.ts): the shipped one knows GitHub alone.
+UPD='"$HOME/.bun/bin/bun" run "$CHECKOUT/tests/support/update-from.ts" http://127.0.0.1:9980 file:///srv/agent-hub.git'
+check "--check exits 0" run_log updcheck "$UPD --check"
 check "it names the new release and its news" sh -c "grep -q ' → 99.0.0' '$TMP/updcheck.log' && grep -q 'Smoke news' '$TMP/updcheck.log'"
 check "and leaves the Hub alone" [ "$(hub_pids)" = "$before_pids" ]
 backups=$(as_maya 'ls -d ~/agent-bus-backup-* 2>/dev/null | wc -l')
-check "the update exits 0" run_log update 'printf "\n" | AGENT_HUB_RELEASES=http://127.0.0.1:9980 PATH=$HOME/bin:$PATH script -qec "\$HOME/.local/bin/agent-hub update" /dev/null'
+check "the update exits 0" run_log update "printf '\n' | PATH=\$HOME/bin:\$PATH script -qec '$UPD' /dev/null"
 check "the new release runs" version_is 2.0.0-smoke99
 check "after one backup of the data" [ "$(as_maya 'ls -d ~/agent-bus-backup-* | wc -l')" = "$((backups + 1))" ]
 check "it asked one question" sh -c "[ \"\$(grep -c '\[Y/n\]\|\[y/N\]' '$TMP/update.log')\" = 1 ] && ! grep -qE 'Select the coding tool|Select Agent Hub extensions|Administrator username:|SIGN-IN LINK:' '$TMP/update.log'"
@@ -2040,8 +2042,9 @@ check "the account is as it was" admins_are "people=1 admins=1 passwords=1"
 check "typing still runs" ext_run complete
 check "and Tasks" tasks_run
 check "the command is the new release's" as_maya '[ "$("$HOME/.local/bin/agent-hub" --version)" = 99.0.0 ]'
-check "again: nothing to do, exits 0" run_log updagain 'AGENT_HUB_RELEASES=http://127.0.0.1:9980 "$HOME/.local/bin/agent-hub" update --yes'
+check "again: nothing to do, exits 0" run_log updagain "$UPD --yes"
 check "saying so" has updagain "Agent Hub 99.0.0 is the newest version. Nothing to update."
+check "nothing is left to go on with" as_maya '[ ! -e ~/.local/state/agent-hub/update-unfinished ] && [ ! -e ~/.local/state/agent-hub/upgrade-recovery ]'
 as_maya 'pkill -f "[r]elease-server.ts"' || true
 
 echo "== the released 1.2.3, installed by its own installer, then this installer over it at a terminal: nobody becomes administrator"
