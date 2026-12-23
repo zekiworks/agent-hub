@@ -110,6 +110,8 @@
 - **`agent-hub update`** updates the Hub to the newest release: it shows what is new, asks once, backs up the data,
   updates the Hub and the coding tools you connected, and says which sessions to start again. `agent-hub update --check`
   only looks. To get it, run the installer of this release once.
+- The website tells the Hub's administrators when a newer release is out: what is new, and the command to copy. The Hub
+  asks GitHub once a day for that and sends nothing about itself; Settings → Updates turns it off.
 - The installer sets up the whole Hub in one run. It asks which coding tools to connect before it starts the Hub. It
   offers to set up Tailscale, so that you can use the Hub from your phone and other computers: it installs Tailscale if
   needed, helps you sign in, and checks the private HTTPS address. A new Hub gets an administrator with a username and

@@ -32,6 +32,7 @@ import { canSee, handleConversationRoute, mayRead, type Reader } from "./convers
 import { BusDatabase } from "./db";
 import { getFile, MAX_FILE_BYTES, postFile, transcribeAudio, transcribeFile } from "./files";
 import { CORS_HEADERS, errorResponse, gzipLarge, HttpError, json, jsonNoStore, nonEmptyParam, readJsonObject } from "./http";
+import { UpdateCheck, type UpdateCheckOptions } from "./update-check";
 import { redactActivity, type SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
@@ -167,6 +168,8 @@ export interface BusServerOptions {
    * Off unless given (Ümit #33458, #34409): people are added on the Hub's machine (`agent-hub add-person`).
    */
   signUp?: boolean;
+  /** Looks for newer releases and tells the administrators (update-check.ts; Can #39267); `agent-hub serve` gives it. */
+  updates?: UpdateCheckOptions;
   /** This bus's name and pictures on the website (`--brand-name "Team Hub" --brand-logo FILE --brand-icon FILE`). */
   brand?: Brand;
   /** Projects and group DMs quiet this many days, pinned by nobody, are archived (Can, 15 Nov). 0: never. Default 3. */
@@ -296,6 +299,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   // Held wakes become owed turns, released slowly (Can #36486); what fell due while the Hub was down goes now.
   const wakeQueue = new WakeQueue(ctx, wakeQueueOptions);
   ctx.wakeQueue = wakeQueue;
+  const updates = options.updates ? new UpdateCheck(dataDir, options.updates) : undefined;
   // Sign Up (Can #33343), only with --sign-up: a name no person, agent, agent's old name or built-in id holds.
   if (options.signUp) auth.signups = {
     isFree: (id) => !RESERVED_IDS.has(id) && !humans.includes(id) && db.getParticipant(id) === null,
@@ -890,6 +894,17 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     }
     if (method === "GET" && pathname === "/api/about") return json(about());
     if (method === "POST" && pathname === "/api/settings") return json(await postSetting(ctx, req));
+    if (pathname === "/api/updates" && (method === "GET" || method === "POST")) {
+      if (viewer.kind !== "human" || !auth.hasRole(viewer.id, "admin")) throw new HttpError(403, "Updates are for the Hub's administrators");
+      if (!updates) throw new HttpError(404, "This Hub does not look for updates");
+      if (method === "POST") {
+        const { daily, look } = await readJsonObject(req);
+        if (typeof daily === "boolean") updates.setDaily(daily);
+        else if (look === true) await updates.look();
+        else throw new HttpError(400, "Give daily (true or false) or look: true");
+      }
+      return json(updates.state());
+    }
     if (method === "POST" && pathname === "/api/attention") {
       const person = viewer.kind === "human" ? viewer.id : undefined;
       return json(await postAttention(ctx, req, person, path.join(dataDir, "attention.jsonl"), path.join(dataDir, "attention-people.txt")));
@@ -1069,6 +1084,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       reminders.stop();
       scheduledWork.stop();
       wakeQueue.stop();
+      updates?.stop();
       permissions?.stop();
       if (extensionStart) clearTimeout(extensionStart);
       clearInterval(archiveTimer);

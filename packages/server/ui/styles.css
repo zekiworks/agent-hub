@@ -7447,6 +7447,24 @@ ul.md-list ul.md-list { list-style: circle; }
   border-color: var(--accent);
 }
 
+/* A newer release (updates.ts; Can #39267): what is new, and the command with its Copy, on the card and in Settings. */
+.update-news {
+  margin: 4px 0 8px;
+  padding-left: 20px;
+}
+
+.update-how code {
+  display: block;
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.push-offer .agent-request-actions {
+  align-items: center;
+}
+
 /* An agent's live sessions on its page; the picked (or latest) one gets messages and shows its live output. */
 .session-chips {
   display: flex;

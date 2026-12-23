@@ -14,6 +14,7 @@ else `~/.agent-hub`). A machine set up before 1.0.1 has `~/.agent-bus` and keeps
 | `files/` | every attachment and voice message, by file id |
 | `task-ext/tasks.sqlite`, `task-extension.secret` | with the optional Tasks service: its task database and the secret it shares with the Hub |
 | `extensions.json` | the extensions chosen in the installer and the addresses of their model servers; the Hub reads it when it starts and runs them itself. Not in a backup: after moving to another machine, choose them again with the installer |
+| `update-check.json` | whether the Hub looks for a newer release once a day, and what it found last. Not in a backup: after moving the Hub to another computer, turn the daily look off again there if you had (Settings → Updates) |
 | `status/status.sqlite`, `status/welfare-exclude.txt` | with the optional status extension: the agents' Home updates; its welfare pings' slots and outcomes, and the agents excluded from them (`agent-hub welfare`) |
 | `push-vapid.json` | the Hub's Web Push signing key (made once; a new one would silence every subscribed phone until it turns notifications on again: its page then shows them as off and offers them) |
 | `attention-people.txt` | the people (one id per line) whose doings with agents' messages are noted, and whom a `box=needs` extension judges agents' messages for (the Inbox's "Waiting for your answer"); nobody unless listed |
@@ -467,7 +468,12 @@ is a newer release, `--yes` does not ask (an agent, or a script), and `--to VERS
 one. When an update fails, it says how to go back; run it again to go on with one that did not finish, also when only a
 coding tool is left. If the command itself does not start then, this does the same:
 `curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/stable/install.sh | sh -s -- --update`. Nothing updates
-by itself, and the command asks GitHub for the release only when you run it.
+by itself.
+
+The Hub's administrators are told on the website when a newer release is out: a card with what is new and the command to
+copy, once per release and device. For that the Hub asks GitHub once a day which release is the newest; it sends nothing
+about itself. Turn that off, or look at once, in Settings → Updates (administrators only; `agent-hub role NAME --grant
+admin` makes one).
 
 `agent-hub update` came after 1.2.3. From 1.2.3 or older, or to choose the tools and extensions again on the way, run the
 installer again, with the same name. This address always has the newest release:

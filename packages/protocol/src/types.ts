@@ -2521,6 +2521,19 @@ export interface ErrorResponse {
   error: string;
 }
 
+/** GET and POST /api/updates, for the Hub's administrators (Can #39267): whether a newer release is out. */
+export interface UpdatesResponse {
+  /** The release this Hub runs. */
+  version: string;
+  /** Whether the Hub looks once a day. */
+  daily: boolean;
+  /** When it last looked, and why that did not work. */
+  checkedAt?: number;
+  error?: string;
+  /** `command` updates this Hub, where the installer set it up. */
+  newer?: { version: string; news: string[]; page: string; command?: string };
+}
+
 /**
  * Web Push (Ümit #13927, #13934): a person's device (an iPhone's Home Screen app, a desktop browser) asks to be told of
  * messages for them while Agent Hub is closed. GET /api/push/key gives the bus's VAPID key; the device's subscription
