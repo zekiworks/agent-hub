@@ -899,11 +899,11 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       if (!updates) throw new HttpError(404, "This Hub does not look for updates");
       if (method === "POST") {
         const { daily, look } = await readJsonObject(req);
+        if (typeof daily !== "boolean" && look !== true) throw new HttpError(400, "Give daily (true or false) or look: true");
         if (typeof daily === "boolean") updates.setDaily(daily);
-        else if (look === true) await updates.look();
-        else throw new HttpError(400, "Give daily (true or false) or look: true");
+        if (look === true) await updates.look();
       }
-      return json(updates.state());
+      return jsonNoStore(updates.state());
     }
     if (method === "POST" && pathname === "/api/attention") {
       const person = viewer.kind === "human" ? viewer.id : undefined;
