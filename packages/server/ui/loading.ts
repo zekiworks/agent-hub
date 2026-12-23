@@ -104,8 +104,7 @@ export function missedBanners(conv: Conversation, messages: readonly Message[], 
   messages.forEach((m, i) => {
     if (shown.n >= MISSED_BANNERS || m.createdAt <= after || m.from === state.me || m.deletedAt || viewingNow(conv.id)) return;
     if (!answersMe(m, conv, messages[i - 1], following.includes(m.seq))) return;
-    shown.n += 1;
-    showAnswer(m, conv);
+    if (showAnswer(m, conv)) shown.n += 1;
   });
 }
 

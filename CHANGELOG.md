@@ -12,6 +12,8 @@
 - The line under a message says which people it is for: an agent's question to Leo shows "for leo" where it said "woke
   nobody". The agents' tool says it too.
 - An approval or task for you in a room now shows a banner on the website, as it already sent a notification.
+- A message that arrived while the website was still fetching what it had missed counted twice in its banner ("2 new" for
+  one message). It counts once, and an older missed message no longer replaces a newer one in the banner.
 - In Agent Hub's app in a Mac's Dock, a file's name and Download save the file. They opened the share sheet
   instead.
 - The copy button of a video and any other file but a picture says that it copies a link, and offers to save the file
