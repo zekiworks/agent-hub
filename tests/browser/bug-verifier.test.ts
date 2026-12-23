@@ -293,7 +293,7 @@ browserTest("one asked for a sign-off gives it on the page, ✓ on their tag, wh
     const seq = await bugPage(carol.page, title, { verifier: "carol", signoffs: ["uma", "alpha"] });
     await step("carol", seq, "fixed");
     await openBugs(uma.page);
-    await uma.page.getByLabel("Open only").uncheck();
+    await uma.page.getByLabel("Filter by status").selectOption("all");
     await uma.page.locator(".bug-title", { hasText: title }).click({ timeout: 10_000 });
     const sign = uma.page.getByRole("button", { name: "Sign off", exact: true });
     await sign.waitFor({ timeout: 10_000 });

@@ -654,7 +654,27 @@ browserTest("a search typed just before leaving a room and coming back within th
   }
 }, 60_000);
 
-browserTest("a room not seen yet starts with every filter as Bugs starts, not with another room's More filters (Codex #35493)", async () => {
+browserTest("the list's filters are all in sight on one line, also in a narrow Workspace and on a phone (Can #39700)", async () => {
+  await fileBug(await room("filters-row"), "Filters row bug");
+  for (const phone of [false, true]) {
+    const { page, context, errors } = await openSite(hub, { human: "umit", ...(phone ? { phone } : { width: 1400 }) });
+    try {
+      await page.getByRole("button", { name: "Bugs", exact: true }).locator("visible=true").first().click({ timeout: 10_000 });
+      await showsList(page, "Filters row bug");
+      const boxes = await page.locator(".bug-filters select").evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map(({ top, height, right }) => ({ top, height, right })));
+      expect(boxes).toHaveLength(3);
+      expect(boxes.every(({ height }) => height > 0)).toBe(true);
+      expect(new Set(boxes.map(({ top, height }) => `${top} ${height}`)).size).toBe(1);
+      const edge = (await page.locator(".bugs input[type=search]").boundingBox())!;
+      expect(Math.max(...boxes.map(({ right }) => right))).toBeLessThanOrEqual(edge.x + edge.width);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }
+}, 60_000);
+
+browserTest("a room not seen yet starts with every filter as Bugs starts, not with another room's (Codex #35493)", async () => {
   const chosen = await room("filters-a");
   const unseen = await room("filters-b");
   await fileBug(chosen, "Filters chosen bug");
@@ -664,7 +684,6 @@ browserTest("a room not seen yet starts with every filter as Bugs starts, not wi
   try {
     await railBugs(page).click({ timeout: 10_000 });
     await showsList(page, "Filters chosen bug");
-    await page.getByText("More filters").filter({ visible: true }).click();
     // Each of these hides every bug of the room not seen yet: none is fixed, P0 or mine.
     await filter("Filter by status").selectOption("fixed");
     await filter("Filter by priority").selectOption("P0");
@@ -673,13 +692,12 @@ browserTest("a room not seen yet starts with every filter as Bugs starts, not wi
     await go(page, unseen);
     await row(page, "Filters unseen bug").filter({ visible: true }).waitFor({ timeout: 10_000 });
     expect({
-      openOnly: await filter("Open only").isChecked(),
       everywhere: await filter("Everywhere, not only #filters-b").isChecked(),
       status: await filter("Filter by status").inputValue(),
       priority: await filter("Filter by priority").inputValue(),
       assignee: await filter("Filter by assignee").inputValue(),
       search: await search(page).filter({ visible: true }).inputValue(),
-    }).toEqual({ openOnly: true, everywhere: false, status: "open", priority: "", assignee: "", search: "" });
+    }).toEqual({ everywhere: false, status: "open", priority: "", assignee: "", search: "" });
     // The room the filters were chosen in keeps them.
     await go(page, chosen);
     await page.getByText("No bugs here.").waitFor({ timeout: 10_000 });

@@ -8595,11 +8595,26 @@ mark.msg-highlight {
 .bug-title {
   overflow-wrap: anywhere;
 }
-.bug-checks {
+/* The list's filters in one row (Can #39700); only "Everywhere" goes under the three where it is narrow. */
+.bug-filters,
+.bug-filter-selects {
   display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bug-filters {
   flex-wrap: wrap;
-  gap: 4px 16px;
+  column-gap: 14px;
+  max-width: 100%;
   margin-bottom: 4px;
+}
+.bug-filter-selects {
+  max-width: 100%;
+}
+.bug-filter-selects .bug-select {
+  box-sizing: border-box;
+  height: var(--bug-box);
+  min-width: 0;
 }
 .bugs .group-head h2 {
   margin: 0;
@@ -8729,6 +8744,7 @@ mark.msg-highlight {
   color: var(--muted);
   font-size: 0.9em;
 }
+/* A bug's Agent instructions, folded. */
 .bug-more summary {
   cursor: pointer;
   color: var(--muted);

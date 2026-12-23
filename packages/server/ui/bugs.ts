@@ -141,7 +141,7 @@ const screens: Record<PanePlace, Screen> = { pane: { kind: "list" }, dialog: { k
  * lost when a bug changes somewhere and the pane is drawn again (Ümit #32444, #32446).
  */
 const forms = new WeakMap<Screen, Element>();
-/** The list's filters as a room's Bugs starts with: Open only, any priority and assignee, in the room, not searched. */
+/** The list's filters as a room's Bugs starts with: the open ones, any priority and assignee, in the room, not searched. */
 const FILTERS = { status: "open", priority: "", assignee: "", q: "", everywhere: false };
 type Filters = typeof FILTERS;
 /**
@@ -276,7 +276,7 @@ function enter(view: View): string {
   const kept = rooms.get(room);
   // A room not seen yet shows its own bugs, with every filter as Bugs starts (Codex #35482: it took the last room's
   // Everywhere and search text, so its first list was other rooms' bugs; Codex #35493: a status, priority or assignee
-  // chosen under More filters in another room could hide every bug of this one).
+  // chosen in another room could hide every bug of this one).
   Object.assign(filters.pane, kept?.filters ?? FILTERS);
   screens.pane = kept?.screen ?? { kind: "list" };
   // Another room's selection, and what its last bulk change could not do, are not this room's.
@@ -961,7 +961,7 @@ function wontFixForm(onApply: (fields: { reason: string; duplicate_of?: number }
 
 /**
  * The list's head, as Threads… has it (Ümit #32254): the heading with + New bug, one search over titles and
- * descriptions, "Open only" (and "Everywhere" with a project or room on the left), the rest folded under More filters.
+ * descriptions, and under it the filters in one row, none folded away (Can #39700).
  */
 function toolbar(view: View, place: PanePlace): HTMLElement {
   const f = filters[place];
@@ -1012,49 +1012,37 @@ function toolbar(view: View, place: PanePlace): HTMLElement {
       refreshPane("bugs");
     }, 250);
   });
-  const check = (text: string, checked: boolean, onChange: (on: boolean) => void): HTMLLabelElement => {
-    const box = h("input") as HTMLInputElement;
-    box.type = "checkbox";
-    box.checked = checked;
-    box.addEventListener("change", () => onChange(box.checked));
-    const l = h("label", "settings-check bug-check");
-    l.append(box, ` ${text}`);
-    return l;
-  };
-  const checks = h("div", "bug-checks");
-  checks.append(
-    check("Open only", f.status === "open", (on) => {
-      f.status = on ? "open" : "all";
-      reload();
-    })
-  );
-  if (project) {
-    checks.append(
-      check(`Everywhere, not only ${conversationTitle(project)}`, f.everywhere, (on) => {
-        f.everywhere = on;
-        reload();
-      })
-    );
-  }
-  const more = h("details", "bug-more");
-  more.open = f.status !== "open" && f.status !== "all" ? true : !!(f.priority || f.assignee);
-  const moreRow = h("div", "bug-toolbar");
-  moreRow.append(
+  const row = h("div", "bug-filters");
+  // The three stay on one line, also on a phone: short words, "Priority" and "Assignee" for any.
+  const selects = h("div", "bug-filter-selects");
+  selects.append(
     select("Filter by status", [["open", "Open"], ["fixed", "Fixed"], ["verified", "Verified"], ["wontfix", "Won't fix"], ["closed", "Closed"], ["all", "All"]], f.status, (v) => {
       f.status = v;
       reload();
     }),
-    select("Filter by priority", [["", "Any priority"], ...priorityOptions()], f.priority, (v) => {
+    select("Filter by priority", [["", "Priority"], ...priorityOptions()], f.priority, (v) => {
       f.priority = v;
       reload();
     }),
-    select("Filter by assignee", [["", "Anyone"], ["me", "Assigned to me"], ["none", "Unassigned"]], f.assignee, (v) => {
+    select("Filter by assignee", [["", "Assignee"], ["me", "Mine"], ["none", "Unassigned"]], f.assignee, (v) => {
       f.assignee = v;
       reload();
     })
   );
-  more.append(h("summary", undefined, "More filters"), moreRow);
-  bar.append(head, label, checks, more);
+  row.append(selects);
+  if (project) {
+    const box = h("input") as HTMLInputElement;
+    box.type = "checkbox";
+    box.checked = f.everywhere;
+    box.addEventListener("change", () => {
+      f.everywhere = box.checked;
+      reload();
+    });
+    const everywhere = h("label", "settings-check");
+    everywhere.append(box, ` Everywhere, not only ${conversationTitle(project)}`);
+    row.append(everywhere);
+  }
+  bar.append(head, label, row);
   return bar;
 }
 /**

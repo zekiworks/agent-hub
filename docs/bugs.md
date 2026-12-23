@@ -234,10 +234,10 @@ the Workspace is about keeps its page and a comment being written on it, also wh
 following tab is under forgets that room's page (Codex #36938, #36939). 🐞 on a bug's message still opens its page.
 
 - **List**, as Threads… (Ümit #32254): one search box over the bugs' titles and descriptions that follows the typing
-  and finds every word typed, in any order (Can #38494), "Open only" (ticked at first) and, with a project or room on the left, "Everywhere"; More filters holds status
-  (Open, Fixed, Won't fix, Closed, All), priority and who it is assigned to. Each row, in its project's colour, is the
-  title over a grey line: number, priority with its meaning, status, assignee, where, when filed. Highest priority
-  first, then most recently changed.
+  and finds every word typed, in any order (Can #38494). Under it, in one row (Can #39700): status (Open at first; Fixed,
+  Verified, Won't fix, Closed, All), priority, who it is assigned to, and "Everywhere" with a project or room on the
+  left. Each row, in its project's colour, is the title over a grey line: number, priority with its meaning, status,
+  assignee, where, when filed. Highest priority first, then most recently changed.
 - **Several at once:** tick bugs (Shift+click ticks a range; the box above the list ticks all), then Fixed, Reopen,
   Priority, Assign or Won't fix with one reason. Bugs you may not change are left as they are and counted.
 - **A bug's page:** title, where and who filed it, its state with Fixed, Reopen, Won't fix… (it opens a chooser: not a bug, no longer relevant, can't make it happen, same as another bug; Ümit #32527, #32554), and a line saying changes there are saved at once (Ümit #32553), its
