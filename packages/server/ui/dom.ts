@@ -166,13 +166,15 @@ export function homeScreenApp(): boolean {
 
 /** An iPhone, iPad or iPod (an iPad says it is a Mac). */
 export const APPLE_TOUCH = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+/** A phone or a tablet, whatever the window's width (PHONE is a layout: a narrow window on a computer has it too). */
+export const HANDHELD = APPLE_TOUCH || /Android/.test(navigator.userAgent);
 
 /**
  * Whether a file opened or downloaded here takes the app's place, with no way back (Ümit #20475, #28898): the app on a
  * phone's or tablet's Home Screen. One in a Mac's Dock, or a window of its own on a computer, downloads as the browser does.
  */
 export function fileReplacesApp(): boolean {
-  return homeScreenApp() && (APPLE_TOUCH || /Android/.test(navigator.userAgent));
+  return homeScreenApp() && HANDHELD;
 }
 
 /**

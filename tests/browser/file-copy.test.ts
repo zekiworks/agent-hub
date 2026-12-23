@@ -713,8 +713,8 @@ const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.1
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1";
 
 /** The site as an app of its own (a Mac's Dock, an iPhone's Home Screen), whose browser can share files; what was shared. */
-async function openApp(userAgent: string, phone: boolean): Promise<{ page: Page; context: BrowserContext; errors: string[]; shared: () => Promise<string[]> }> {
-  const opened = await openSite(hub, { phone });
+async function openApp(userAgent: string, phone: boolean, size: OpenOptions = {}): Promise<{ page: Page; context: BrowserContext; errors: string[]; shared: () => Promise<string[]> }> {
+  const opened = await openSite(hub, { phone, ...size });
   await opened.context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: hub.url });
   await opened.context.addInitScript(({ userAgent, phone }) => {
     Object.defineProperty(navigator, "userAgent", { get: () => userAgent });
@@ -730,8 +730,8 @@ async function openApp(userAgent: string, phone: boolean): Promise<{ page: Page;
   return { ...opened, shared: () => opened.page.evaluate(() => (window as unknown as { shared: string[] }).shared) };
 }
 
-browserTest("in a Mac's Dock app a video is saved, by its name, beside Copy and after Copy; nothing opens the share sheet_case39400", async () => {
-  const { page, context, errors, shared } = await openApp(MAC, false);
+for (const width of [1280, 600]) browserTest(`in a Mac's Dock app a video is saved, by its name, beside Copy and after Copy; nothing opens the share sheet (${width} px)_case39400`, async () => {
+  const { page, context, errors, shared } = await openApp(MAC, false, { width });
   try {
     const row = page.locator(`.msg[data-seq="${filmSeq}"] .file-row`);
     const saves = async (press: Locator): Promise<void> => {
@@ -746,10 +746,59 @@ browserTest("in a Mac's Dock app a video is saved, by its name, beside Copy and 
     await said.getByText("Paste it in Agent Hub to attach the video. For any other app, save it:").waitFor({ timeout: 5_000 });
     // Longer than a plain notice: there is something to press.
     await page.waitForTimeout(3_000);
-    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/copy-computer.png` });
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/copy-computer-${width}.png` });
     await saves(said.getByRole("link", { name: "Save demo film.webm" }));
+    await said.getByRole("button", { name: "Close" }).click();
+    expect(await said.count()).toBe(0);
+    expect(context.pages()).toHaveLength(1);
     expect(await shared()).toEqual([]);
     expect(await clipboard(page)).toBe(link(filmSeq, film));
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("the notice's Share outlives the notice's time while the video is fetched and until the second tap_case39400", async () => {
+  // Turned sideways, wider than the phone layout: still a phone, so Share.
+  const { page, context, errors, shared } = await openApp(IPHONE, true, { width: 844, height: 390 });
+  try {
+    await page.clock.install();
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await page.route("**/api/files/**", async (route) => {
+      if (route.request().resourceType() === "fetch") await held;
+      await route.continue();
+    });
+    // The iPhone takes the tap for spent once the fetch is over: the first share is refused.
+    await page.evaluate(() => {
+      const share = navigator.share;
+      let refused = false;
+      Object.defineProperty(navigator, "share", {
+        value: async (data: ShareData) => {
+          if (refused) return share.call(navigator, data);
+          refused = true;
+          throw new DOMException("must be handling a user gesture", "NotAllowedError");
+        },
+      });
+    });
+    await page.locator(`.msg[data-seq="${filmSeq}"] .file-row`).getByRole("button", { name: "Copy link to demo film.webm" }).tap({ timeout: 10_000 });
+    const said = page.getByRole("status").filter({ hasText: "Link copied" });
+    await page.clock.runFor(11_000);
+    await said.getByRole("button", { name: "Share" }).tap();
+    await said.getByRole("button", { name: "Getting the file…" }).waitFor({ timeout: 5_000 });
+    await page.clock.runFor(70_000);
+    expect(await said.count()).toBe(1);
+    answer();
+    const again = said.getByRole("button", { name: "Ready — tap Share again" });
+    await again.waitFor({ timeout: 5_000 });
+    await page.clock.runFor(25_000);
+    await again.tap();
+    await page.waitForFunction(() => (window as unknown as { shared: string[] }).shared.length === 1, undefined, { timeout: 5_000 });
+    expect(await shared()).toEqual(["demo film.webm"]);
+    // Left alone, it goes.
+    await page.clock.runFor(31_000);
+    expect(await said.count()).toBe(0);
     expect(errors).toEqual([]);
   } finally {
     await context.close();

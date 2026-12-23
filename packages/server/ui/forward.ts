@@ -463,12 +463,16 @@ dom.forwardDialog.addEventListener("close", () => {
   dom.forwardDialog.replaceChildren();
 });
 
+/** How long a notice with something to press stays, and how long after each use of it. */
+const UNUSED_MS = 12_000;
+const USED_MS = 30_000;
+
 /**
  * "Forwarded to @b", briefly, read out by screen readers. When the forwarded message is on screen, its own new
  * "Forwarded to @b by @me" line says it, so the notice is for screen readers only: shown on top of the list it covered a
  * date line or a message (demo review D2–D4). Otherwise it shows at the top of the message list, else the default place.
  * `host`: the window it is said in, which covers the rest of the page. `more`: what to do about it, under the text; the
- * notice then stays long enough to be used, and longer once it is.
+ * notice then stays long enough to be used, and while it is: fetching, or waiting for the tap after that.
  */
 export function showToast(text: string, seq = -1, host: HTMLElement = document.body, more: Node[] = []): void {
   document.querySelector(".forward-toast")?.remove();
@@ -479,16 +483,25 @@ export function showToast(text: string, seq = -1, host: HTMLElement = document.b
   if (shown && shown.bottom > list.top && shown.top < list.bottom) toast.classList.add("visually-hidden");
   else if (list.height > 0) Object.assign(toast.style, { top: `${Math.round(list.top + 12)}px`, bottom: "auto" });
   host.append(toast);
-  const goes = (ms: number) => setTimeout(() => toast.remove(), ms);
-  let gone = goes(more.length > 0 ? 12_000 : 2500);
-  if (more.length === 0) return;
+  if (more.length === 0) return void setTimeout(() => toast.remove(), 2500);
   const row = h("div", "forward-toast-more");
   row.append(...more);
-  toast.append(row);
-  row.addEventListener("click", () => {
-    clearTimeout(gone);
-    gone = goes(30_000);
-  });
+  const close = h("button", "link-btn forward-toast-close", "✕");
+  close.type = "button";
+  close.title = "Close";
+  close.setAttribute("aria-label", "Close");
+  close.addEventListener("click", () => toast.remove());
+  toast.append(close, row);
+  let end: ReturnType<typeof setTimeout>;
+  const stay = (ms: number): void => {
+    clearTimeout(end);
+    // A button at work is disabled meanwhile.
+    end = setTimeout(() => (row.querySelector(":disabled") ? stay(USED_MS) : toast.remove()), ms);
+  };
+  stay(UNUSED_MS);
+  // The buttons keep their clicks to themselves, so on the way in; and again whenever one says something else.
+  row.addEventListener("click", () => stay(USED_MS), true);
+  new MutationObserver(() => stay(USED_MS)).observe(row, { subtree: true, childList: true, attributes: true });
 }
 
 /** ↪ in a message's actions: forward it. */

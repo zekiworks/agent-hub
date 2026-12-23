@@ -1,7 +1,7 @@
 // The copy button of every file (Ümit #38444, #38480) and of a linked video.
 import type { FileRef } from "@agent-bus/protocol";
 import { fileUrl } from "./api";
-import { APPLE_TOUCH, fileReplacesApp, PHONE } from "./dom";
+import { APPLE_TOUCH, HANDHELD } from "./dom";
 import { fileLink } from "./file-link";
 import { saveFileButton, shareFileButton } from "./file-share";
 import { showToast } from "./forward";
@@ -48,7 +48,7 @@ function copyingButton(title: string, surface: Surface, copy: (host: HTMLElement
  */
 function linkCopied(file: FileRef): Said {
   const kind = file.mimeType.startsWith("video/") ? "video" : file.mimeType.startsWith("audio/") ? "recording" : "file";
-  const share = PHONE.matches || fileReplacesApp() ? shareFileButton(file, fileUrl(file.id), "card") : undefined;
+  const share = HANDHELD ? shareFileButton(file, fileUrl(file.id), "card") : undefined;
   const how = !share ? "save it" : APPLE_TOUCH && kind === "video" ? "tap Share, then Save Video" : "share it";
   return {
     text: "Link copied",

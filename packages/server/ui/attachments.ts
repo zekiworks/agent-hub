@@ -4,7 +4,7 @@ import { fileUrl, withCurrentKey } from "./api";
 import { FILE_PART, setReplyTo } from "./composer";
 import { deferredVideo } from "./deferred-video";
 import { copyFile, copyFileButton } from "./file-copy";
-import { dom, fileReplacesApp, PHONE, STACKED } from "./dom";
+import { dom, fileReplacesApp, HANDHELD, PHONE, STACKED } from "./dom";
 import { keepInApp, saveFileButton, shareFileButton } from "./file-share";
 import { h } from "./html";
 import { dragOut, openFile, viewKind } from "./files";
@@ -88,7 +88,8 @@ export function renderFile(file: FileRef, seq: number, message?: Message): HTMLL
   const link = h("a", "file-link");
   link.href = url;
   link.download = file.name;
-  link.target = "_blank";
+  // On a computer the file only downloads: no tab, nor a window of a Mac's Dock app, opens for it.
+  if (HANDHELD) link.target = "_blank";
   link.rel = "noopener";
   link.title = `${file.mimeType}\nsha256 ${file.sha256}`;
   // Markdown, plain text and HTML pages open in the right pane's File tab (images have their own viewer below).
@@ -115,7 +116,7 @@ export function renderFile(file: FileRef, seq: number, message?: Message): HTMLL
   const copy = copyFileButton(file, seq, "row");
   row.append(copy);
   // Beside Copy, which only gives a link (Ümit #39400). A phone has Share, whose sheet saves it.
-  if (file.mimeType.startsWith("video/") && !PHONE.matches && !fileReplacesApp()) row.append(saveFileButton(file, "row"));
+  if (file.mimeType.startsWith("video/") && !HANDHELD) row.append(saveFileButton(file, "row"));
   keepInApp(link, () => share?.click());
   // Only Play opens a player: browsers otherwise fetch metadata for many videos at once (Can #26454).
   if (file.mimeType.startsWith("video/")) {
@@ -159,7 +160,8 @@ function audioRow(file: FileRef, url: string, seq: number): HTMLElement {
   const link = h("a", "file-link");
   link.href = url;
   link.download = file.name;
-  link.target = "_blank";
+  // On a computer the file only downloads: no tab, nor a window of a Mac's Dock app, opens for it.
+  if (HANDHELD) link.target = "_blank";
   link.rel = "noopener";
   link.title = `Download ${file.name}\nsha256 ${file.sha256}`;
   link.append(h("span", "file-icon", "⬇"), h("span", "file-name", file.name));
