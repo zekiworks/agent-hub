@@ -49,7 +49,7 @@ They are small, run on your own computer, and are the best balance of quality an
   words). By the average it is 2.17 s vs 2.59 s, and both are rough: another model was using the same CPU. The same
   model reads messages aloud on your own computer (1.4 GB to download).
 - **Inbox picks, d1-2B with d1-Omni-2B.** GLiDE-2B can be offered beside them (`ASK_GLIDE_URL`). When d1-2B says an
-  agent's message needs you, it is right 87% of the time (300 agent messages, untrained).
+  agent's message needs you, one of our coding agents agrees 87% of the time (300 agent messages, untrained).
 
 The other models below were measured as alternatives on
 [Model Atlas](https://zekiworks.github.io/analysis/?section=All+benches), in
