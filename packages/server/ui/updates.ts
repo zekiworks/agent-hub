@@ -5,6 +5,7 @@ import { api, postJson } from "./api";
 import { errorText } from "./format";
 import { h } from "./html";
 import { button, card, show } from "./pushoffer";
+import { copyText } from "./render";
 import { state } from "./state";
 
 type Newer = NonNullable<UpdatesResponse["newer"]>;
@@ -33,20 +34,34 @@ function howTo(newer: Newer): HTMLElement {
   }
   const code = h("code", "", newer.command);
   const copy = button("Copy command", true, () => {
-    void navigator.clipboard.writeText(newer.command!).then(
-      () => (copy.textContent = "Copied"),
-      () => getSelection()?.selectAllChildren(code)
-    );
+    void copyText(newer.command!, box).then((copied) => {
+      if (copied) copy.textContent = "Copied";
+      else getSelection()?.selectAllChildren(code);
+    });
   });
   box.append("Run this on the Hub's computer. It asks once and backs up the data first.", code, copy);
   return box;
 }
 
+/** How often an open page asks its Hub (not GitHub) what the Hub knows. */
+const ASK_MS = 10 * 60_000;
+
+/** Shows the card when there is one: now, while the page stays open, and on coming back to it. */
+export function watchUpdates(): void {
+  const look = (): void => {
+    if (document.visibilityState === "visible") void offerUpdate().catch(() => undefined);
+  };
+  look();
+  setInterval(look, ASK_MS);
+  document.addEventListener("visibilitychange", look);
+}
+
 /** Shows the card of a release this device has not closed yet, unless another offer is up. */
-export async function offerUpdate(): Promise<void> {
-  if (!administers() || document.querySelector(".push-offer")) return;
+async function offerUpdate(): Promise<void> {
+  const taken = (): boolean => document.querySelector(".push-offer") !== null;
+  if (!administers() || taken()) return;
   const { newer } = await api<UpdatesResponse>("/api/updates");
-  if (!newer || localStorage.getItem(SEEN_KEY) === newer.version) return;
+  if (!newer || localStorage.getItem(SEEN_KEY) === newer.version || taken()) return;
   const { box, what, actions } = card(`Agent Hub ${newer.version} is out`, "");
   if (newer.news.length > 0) {
     const list = h("ul", "update-news");
@@ -70,22 +85,29 @@ export function updatesSetting(): HTMLElement {
   box.type = "checkbox";
   const label = h("label", "settings-check");
   label.append(box, " Look for a new version once a day");
+  /** The daily look as the Hub last said it is. */
+  let daily = false;
   const draw = (updates: UpdatesResponse): void => {
-    box.checked = updates.daily;
+    daily = updates.daily;
     const looked = updates.checkedAt === undefined ? "Not looked yet." : `Looked ${new Date(updates.checkedAt).toLocaleString()}.`;
     now.replaceChildren(
       h("p", "", updates.newer ? `This Hub runs ${updates.version}. Agent Hub ${updates.newer.version} is out.` : `This Hub runs ${updates.version}.${updates.checkedAt !== undefined && !updates.error ? " It is the newest version." : ""}`),
       ...(updates.newer ? [howTo(updates.newer)] : []),
-      h("p", "dialog-hint", updates.error ? `${looked} It did not work: ${updates.error}` : looked)
+      h("p", "dialog-hint", updates.error ? `${looked} ${updates.error}` : looked)
     );
   };
-  const run = (work: Promise<UpdatesResponse>): Promise<void> =>
-    work.then(draw, (err) => now.replaceChildren(h("p", "dialog-hint", errorText(err))));
-  box.addEventListener("change", () => void run(postJson<UpdatesResponse>("/api/updates", { daily: box.checked })));
-  const look = button("Look now", false, () => {
-    look.disabled = true;
-    void run(postJson<UpdatesResponse>("/api/updates", { look: true })).finally(() => (look.disabled = false));
-  });
+  const look = button("Look now", false, () => run(postJson<UpdatesResponse>("/api/updates", { look: true })));
+  box.addEventListener("change", () => run(postJson<UpdatesResponse>("/api/updates", { daily: box.checked })));
+  /** One question to the Hub at a time; then the box shows what the Hub has, also after one that failed. */
+  const run = (work: Promise<UpdatesResponse>): void => {
+    box.disabled = look.disabled = true;
+    void work
+      .then(draw, (err) => now.replaceChildren(h("p", "dialog-hint", errorText(err))))
+      .finally(() => {
+        box.checked = daily;
+        box.disabled = look.disabled = false;
+      });
+  };
   section.append(
     h("h3", "", "Updates"),
     now,
@@ -93,6 +115,6 @@ export function updatesSetting(): HTMLElement {
     label,
     h("p", "dialog-hint", "The Hub asks GitHub which release is the newest and sends nothing about itself. It never updates by itself. For every administrator of this Hub.")
   );
-  void run(api<UpdatesResponse>("/api/updates"));
+  run(api<UpdatesResponse>("/api/updates"));
   return section;
 }

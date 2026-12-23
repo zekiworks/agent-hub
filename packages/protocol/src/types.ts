@@ -2527,7 +2527,7 @@ export interface UpdatesResponse {
   version: string;
   /** Whether the Hub looks once a day. */
   daily: boolean;
-  /** When it last looked, and why that did not work. */
+  /** When it last looked, and what did not work. */
   checkedAt?: number;
   error?: string;
   /** `command` updates this Hub, where the installer set it up. */
