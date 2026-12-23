@@ -7,8 +7,6 @@ export interface ReleaseSource {
   site: string;
   /** The files of a release, under RAW/TAG/. */
   raw: string;
-  /** The git repository its installer takes the release from, when not the installer's own default. */
-  repo?: string;
 }
 export const GITHUB: ReleaseSource = { site: "https://github.com/zekiworks/agent-hub", raw: "https://raw.githubusercontent.com/zekiworks/agent-hub" };
 const TIMEOUT_MS = 20_000;
@@ -37,7 +35,7 @@ async function file(url: string): Promise<Response> {
 export async function newestRelease({ site }: ReleaseSource): Promise<string> {
   const res = await get(`${site}/releases/latest`, "manual");
   const tag = /\/releases\/tag\/([^/]+)$/.exec(res.headers.get("location") ?? "")?.[1] ?? "";
-  if (!isReleaseTag(tag)) throw new Error(`${site}/releases/latest did not lead to a release (${res.status})`);
+  if (res.status < 300 || res.status > 399 || !isReleaseTag(tag)) throw new Error(`${site}/releases/latest did not lead to a release (${res.status})`);
   return tag;
 }
 

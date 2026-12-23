@@ -164,7 +164,11 @@ beforeEach(() => {
   symlinkSync(process.execPath, path.join(bin, "bun"));
   // Runs between the two password questions, and keeps the environment it was given: leaked() looks there too.
   executable("stty", `#!/bin/sh\nenv >>'${root}/env'\nexec ${Bun.which("stty")} "$@"\n`);
-  cpSync(path.join(checkout, "install.sh"), at("install.sh"));
+  // As published, with its release and repository built in: --update takes no other.
+  const published = readFileSync(path.join(checkout, "install.sh"), "utf8")
+    .replace(/^REF_DEFAULT=.*$/m, 'REF_DEFAULT="main"')
+    .replace(/^REPO_DEFAULT=.*$/m, () => `REPO_DEFAULT="${path.join(shared, "source")}"`);
+  writeFileSync(at("install.sh"), published);
   writeFileSync(at("running.json"), JSON.stringify(RUNNING));
   writeFileSync(at("served.json"), JSON.stringify(served(`http://127.0.0.1:${port}`)));
   routes.set(TS_HOST, () => existsSync(at("serve.json")) && readFileSync(at("serve.json"), "utf8").includes(`127.0.0.1:${port}`));
@@ -711,9 +715,19 @@ test("--update that could not update a coding tool is not done: run again, it do
   // Another run of this release that leaves the tools alone does not count as done.
   expect((await unattended("--name", "maya", ...QUIET)).code).toBe(0);
   expect(existsSync(marker)).toBe(true);
+  // Nor does one where qwen is not found: its adapter is still the old one.
   writeFileSync(at(".qwen/settings.json"), settings);
+  rmSync(at("bin/qwen"));
+  const absent = await unattended("--update");
+  expect(absent.code, absent.out).toBe(0);
+  expect(absent.out).toContain("TOOL LEFT: qwen is not on this run's PATH");
+  expect(existsSync(marker)).toBe(true);
+  executable("qwen", "#!/bin/sh\necho qwen 0.28.0\n");
+  // What the caller's shell sets for a new install changes nothing here (`curl … | sh -s -- --update`, as printed).
+  Object.assign(env, { AGENT_HUB_REF: "v0.0.1", AGENT_HUB_REPO: "/nowhere", AGENT_HUB_DIR: at("elsewhere"), AGENT_HUB_NAME: "leo", AGENT_HUB_TOOLS: "none", AGENT_HUB_LIVE: "maybe" });
   const again = await unattended("--update");
   expect(again.code, again.out).toBe(0);
+  expect(people()).toEqual(["maya"]);
   expect(again.out).toContain("Updating qwen's adapter");
   expect(again.out).toContain("RESTART SESSIONS: sessions of qwen ");
   expect(existsSync(marker)).toBe(false);
