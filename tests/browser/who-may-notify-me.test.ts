@@ -334,7 +334,10 @@ browserTest("an approval missed while the page was away has its banner; not one 
     const mute = (level: string) => post(hub, `/api/conversations/${ops}/notify`, "carol", { from: "carol", level });
     await mute("none");
     await ask("May I wake the night shift?");
+    // What it fetches of the room, muted then, has come before the room is no longer muted.
+    const missed = page.waitForResponse((response) => response.url().includes(`/api/conversations/${ops}/messages`), { timeout: 10_000 });
     await whileAway(async () => void (await ask("May I wake them twice?")));
+    await missed;
     await page.locator("#conversation-list .conv-muted").filter({ hasText: "ops" }).waitFor({ timeout: 10_000 });
     await mute("all");
     await ask("May I go home?");
@@ -363,6 +366,27 @@ async function hold(page: Page, route: string): Promise<{ answered: Promise<void
   );
   return { answered: answered.promise, release: released.resolve };
 }
+
+browserTest("an approval that comes while the page still fetches what it missed counts once, and its banner stays the newest", async () => {
+  const { page, close, errors } = await openLounge();
+  try {
+    const whileAway = await cuttable(page);
+    const state = await hold(page, "/api/state");
+    await whileAway(async () => void (await ask("May I pack?")));
+    await state.answered;
+    await ask("May I ship it now?");
+    await banner(page, "May I ship it now?").waitFor({ timeout: 10_000 });
+    state.release();
+    // The missed one joins the newer one's banner.
+    await page.locator('.answer-toast:not([data-count="1"])').waitFor({ timeout: 10_000 });
+    expect(await banner(page, "May I ship it now?").getAttribute("data-count")).toBe("2");
+    expect(await banner(page, "May I ship it now?").locator(".answer-toast-where").textContent()).toEndWith(" · 2 new");
+    expect(await page.locator(".answer-toast").count()).toBe(1);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 60_000);
 
 browserTest("a choice made on her phone after one here stays when the answer to the one here comes last", async () => {
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${lounge}` });

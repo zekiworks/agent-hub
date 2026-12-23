@@ -270,10 +270,19 @@ onWorkspaceChange(() => place(savedPosition()));
 window.visualViewport?.addEventListener("resize", () => place(savedPosition()));
 
 /**
- * `at`: where it is, as the Hub said in its frame (ViewerServerFrame.where); without it (answers that came while the
- * page was away) from the message's own thread fields.
+ * The messages that had their banner. One that comes live while the page still fetches what it missed (after a
+ * reconnect) is in what it fetches too, and counted twice.
  */
-export function showAnswer(message: Message, conversation: Conversation, at?: DeliveryWhere): void {
+const answered = new Set<number>();
+
+/**
+ * Shows `message` in its conversation's banner; false when it had one. `at`: where it is, as the Hub said in its frame
+ * (ViewerServerFrame.where); without it (answers that came while the page was away) from the message's own thread
+ * fields.
+ */
+export function showAnswer(message: Message, conversation: Conversation, at?: DeliveryWhere): boolean {
+  if (answered.has(message.seq)) return false;
+  answered.add(message.seq);
   if (!box || !moreButton) {
     box = h("div", "answer-toasts");
     box.setAttribute("aria-live", "polite");
@@ -306,17 +315,19 @@ export function showAnswer(message: Message, conversation: Conversation, at?: De
   // A newer answer in the same conversation takes the old banner's place and counts it.
   const previous = box.querySelector<HTMLElement>(`.answer-toast[data-conversation="${CSS.escape(conversation.id)}"]:not(.answer-toast-leaving)`);
   const count = Number(previous?.dataset.count ?? 0) + 1;
-  // A reply being written there stays as it is; only its count moves.
-  if (previous?.querySelector(".answer-toast-form")) {
+  // A reply being written there stays as it is, as does a newer answer (this one was missed before it); only the
+  // count moves.
+  if (previous && (previous.querySelector(".answer-toast-form") || Number(previous.dataset.seq) > message.seq)) {
     previous.dataset.count = String(count);
     const where = previous.querySelector(".answer-toast-where");
     if (where) where.textContent = `${where.textContent?.replace(/ · \d+ new$/, "")} · ${count} new`;
-    return;
+    return true;
   }
   previous?.remove();
   const toast = h("div", "answer-toast");
   toast.dataset.conversation = conversation.id;
   toast.dataset.count = String(count);
+  toast.dataset.seq = String(message.seq);
   const activate = () => {
     // A reply being written in it stays: going to the message must not throw it away (codex-ui #12361).
     if (!holdsReply(toast)) toast.remove();
@@ -441,6 +452,7 @@ export function showAnswer(message: Message, conversation: Conversation, at?: De
   row.prepend(seen, reply, voice, listen, take, copy);
   for (const button of row.querySelectorAll("button")) tapOnTouchEnd(button);
   toast.append(row);
+  return true;
 }
 
 /**
