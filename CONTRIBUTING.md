@@ -29,3 +29,7 @@ the Hub. Keep one change per pull request.
 The install commands and links in the docs use the branch `stable`, so they never change. It points at the newest
 release: once a release is published, move it there with `git push origin 'vX.Y.Z^{commit}:refs/heads/stable'`. Nothing
 else is pushed to it.
+
+`agent-hub update` reads three things of a release, and refuses it or shows no news without them: the GitHub release's
+`SHA256SUMS` file (`sha256sum install.sh >SHA256SUMS` at the tag), `install.sh` at the tag, pinned to it, and
+`docs/releases/vX.Y.Z.md`, whose list under `## New` starts each entry with a few words in bold.

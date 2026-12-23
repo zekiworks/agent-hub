@@ -42,7 +42,7 @@ upgrades the Hub it started and restarts it, after a backup, if its service is u
 adapters of the tools it connected before (at a terminal they show checked and "connected before" in the menu;
 unchecking one asks whether to disconnect it, and the default keeps it). The extensions stay as they were unless you
 change them in their list, which it shows once the Hub runs again
-([Upgrade](operations.md#upgrade)).
+([Upgrade](operations.md#upgrade)). `agent-hub update` does that with one question, for the newest release.
 [INSTALL.md](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md) has what comes next and the manual steps.
 
 ## Adding tools and machines

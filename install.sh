@@ -51,6 +51,7 @@
 #          asked at a terminal when not given, otherwise no)
 #          --admin NAME --admin-password-file FILE (a new Hub's administrator, NAME instead of --name; FILE holds the
 #          password, is theirs and mode 600; asked at a terminal when not given)
+#          --update (this machine's Hub on this release, as it was set up; nothing asked: agent-hub update runs it)
 # Environment: AGENT_HUB_DIR (default ~/agent-hub), AGENT_HUB_REPO and AGENT_HUB_REF (where to clone from, and which
 # tag, branch or commit; default the GitHub repo at v1.2.3), AGENT_HUB_DATA_DIR (AGENT_BUS_DATA_DIR before 1.0.1: a
 # new Hub's data; default ~/.agent-bus where it exists, else ~/.agent-hub), AGENT_HUB_NO_SIGNIN_LINK=1 (no sign-in link
@@ -90,6 +91,8 @@ BOOT_PID=""
 STATE_MADE=""
 # The terminal's settings while a password is typed unseen (ask_hidden).
 TTY_MODE=""
+# 1 with --update: nothing is asked, whatever terminal there is.
+UPDATE=0
 cleanup() {
   show_typing
   if [ -n "$BOOT_PID" ]; then kill "$BOOT_PID" 2>/dev/null || true; BOOT_PID=""; fi
@@ -159,6 +162,8 @@ Agent Hub installer.
   --admin NAME --admin-password-file FILE
                   a new Hub's administrator, with the password in FILE (12 characters or more; a file of yours with
                   mode 600). At a terminal both are asked. On a Hub that has people it changes nothing
+  --update        put the Hub this installer set up here on this release, as it was set up, and update the coding tools
+                  connected before; asks nothing (agent-hub update runs the newest release's installer so)
   -h, --help      this text
 
 Environment: AGENT_HUB_NAME, AGENT_HUB_TOOLS, AGENT_HUB_LIVE, AGENT_HUB_DIR (default ~/agent-hub), AGENT_HUB_REPO, AGENT_HUB_REF
@@ -170,7 +175,7 @@ EOF
 
 # A terminal to ask on: /dev/tty, which ask() reads (stdin is the script itself under `curl | sh`).
 have_tty() {
-  [ -r /dev/tty ] && [ -w /dev/tty ] && (exec </dev/tty >/dev/tty) 2>/dev/null
+  [ "$UPDATE" -eq 0 ] && [ -r /dev/tty ] && [ -w /dev/tty ] && (exec </dev/tty >/dev/tty) 2>/dev/null
 }
 
 ask() {
@@ -1478,6 +1483,19 @@ update_cmd() {
   eval "u_url=\${tool_url_$1:-}"
   printf '%s install %s%s' "$AB" "$1" "${u_url:+ --url $u_url}"
 }
+# tool_lines: what the person does next for each tool connected or updated, and how to retry one that failed.
+tool_lines() {
+  for t in $done_tools; do
+    n=$(next_for "$t")
+    [ -z "$n" ] || printf 'NEXT FOR %s: %s\n' "$t" "$n"
+  done
+  for t in $failed_tools; do
+    printf 'TOOL FAILED: %s did not connect (its error is above). Retry: %s\n' "$t" "$(update_cmd "$t")"
+  done
+  for t in $failed_off; do
+    printf 'TOOL FAILED: %s did not disconnect (its error is above). Retry: %s uninstall %s\n' "$t" "$AB" "$t"
+  done
+}
 
 # choose_tools: which coding tools this run connects or updates ($chosen, of them $updating keep their Hub URL) and
 # disconnects ($disconnect): from --tools, or asked at a terminal. Section 7 then does it, once the Hub answers.
@@ -1756,10 +1774,15 @@ main() {
       --public-url=*) PUBLIC_URL="${1#--public-url=}"; PUBLIC_SET=1; shift ;;
       --extensions) [ $# -ge 2 ] || die "--extensions needs a list or none"; EXTENSIONS="$2"; EXTENSIONS_SET=1; shift 2 ;;
       --extensions=*) EXTENSIONS="${1#--extensions=}"; EXTENSIONS_SET=1; shift ;;
+      --update) UPDATE=1; shift ;;
       -h | --help) usage; exit 0 ;;
       *) die "unknown option $1 (see --help)" ;;
     esac
   done
+  if [ "$UPDATE" -eq 1 ]; then
+    [ -z "$NAME$TOOLS$LIVE$TAILSCALE$ADMIN$ADMIN_FILE" ] && [ "$PUBLIC_SET$EXTENSIONS_SET" = 00 ] ||
+      die "--update keeps the Hub as it was set up, so it takes no other option (nor AGENT_HUB_NAME, AGENT_HUB_TOOLS or AGENT_HUB_LIVE). Nothing was changed."
+  fi
   case "$LIVE" in "" | yes | no) ;; *) die "--live: \"$LIVE\" is not yes or no. Nothing was changed." ;; esac
   case "$TAILSCALE" in "" | yes | no) ;; *) die "--tailscale: \"$TAILSCALE\" is not yes or no. Nothing was changed." ;; esac
   if [ -n "$ADMIN" ]; then
@@ -1854,7 +1877,7 @@ main() {
 
   # 1. The name, checked against a Hub this installer set up before: nothing changes until it fits. For a new Hub at a
   #    terminal it is asked later, as the administrator's username (admin_step).
-  if [ -z "$NAME" ]; then
+  if [ -z "$NAME" ] && [ "$UPDATE" -eq 0 ]; then
     have_tty || die "no name given and no terminal to ask on. Run it with your name: ... | sh -s -- --name NAME"
     if [ -f "$UNIT_FILE" ] || [ -f "$PLIST" ] || [ -f "$STATE_DIR/humans" ] || hub_answers; then
       ask "Your name on the Hub (short and lowercase, e.g. maya): "
@@ -1963,6 +1986,8 @@ main() {
   elif [ -f "$STATE_DIR/humans" ]; then
     EXISTING="nohup"
   fi
+  [ "$UPDATE" -eq 0 ] || [ -n "$EXISTING" ] ||
+    die "this installer set up no Hub on this machine, so there is nothing to update. A Hub started another way is upgraded by hand: $DOCS/docs/operations.md#upgrade. Nothing was changed."
   if [ -n "$EXISTING" ]; then
     HUB_HUMANS=$(cat "$STATE_DIR/humans" 2>/dev/null || true)
     HUB_DATA=$(cat "$STATE_DIR/data-dir" 2>/dev/null || true)
@@ -1979,6 +2004,7 @@ main() {
     # As the server reads --humans: each entry made an id by its own slugifyId (packages/protocol, run with Bun).
     hub_ids=$(slug_ids "$HUB_HUMANS") ||
       die "could not read the saved people ($HUB_HUMANS) as the Hub does: $hub_ids. Nothing was changed."
+    [ "$UPDATE" -eq 0 ] || NAME="${hub_ids%%,*}"
     # A name not among the people it was started with is added to the running Hub (agent-hub add-person, Ümit #34016):
     # no restart, no file to edit; it may be one added before, which changes nothing. Checked against the Hub's agents
     # below, with the people, before anything changes.
@@ -2764,11 +2790,20 @@ $STOPPED_NOTE"
         # tool never connected is offered this Hub.
         case " $kept " in
           *" $t "*) note "To update $t later: $(update_cmd "$t")" ;;
-          *) note "To connect $t later: $AB install $t --url $TOOL_URL" ;;
+          *) [ "$UPDATE" -eq 1 ] || note "To connect $t later: $AB install $t --url $TOOL_URL" ;;
         esac
         ;;
     esac
   done
+
+  if [ "$UPDATE" -eq 1 ]; then
+    if [ "$UPGRADE" -eq 1 ]; then say "This machine's Hub is updated and runs $REF"; else say "This machine's Hub runs $REF"; fi
+    [ -z "$done_tools" ] ||
+      printf 'RESTART SESSIONS: sessions of %s that are open now use the version before until you start them again.\n' "$(printf '%s' "$done_tools" | sed 's/ /, /g')"
+    tool_lines
+    [ -z "$failed_tools" ] || exit 1
+    return 0
+  fi
 
   # 7b. Live (Ümit #33597): what this machine's agents do, for the person installing, only if they say so: only y or
   #     yes gives it (Enter, end of input or anything else does not; Codex #33811). A person without it sees no
@@ -2879,7 +2914,7 @@ $STOPPED_NOTE"
       ;;
     other) note "It was started outside this installer: stop and start it the way it was started." ;;
   esac
-  note "Upgrade: run the installer of a newer release; it backs up the data and restarts the Hub, as long as its service is unchanged since install (add --public-url with this installer, not by editing the service; after other edits upgrade by hand: $DOCS/docs/operations.md#upgrade)."
+  note "Update: $AB update puts the newest release here; it backs up the data and restarts the Hub, as long as its service is unchanged since install (add --public-url with this installer, not by editing the service; after other edits upgrade by hand: $DOCS/docs/operations.md#upgrade)."
   [ -z "$EXT_ON" ] || note "Extensions: $EXT_ON (run this installer again to change them)"
   [ -z "$HUB_PUBLIC" ] || [ "$MODE" = other ] ||
     note "Public address (for linking phones and other computers): $HUB_PUBLIC"
@@ -2950,16 +2985,7 @@ $STOPPED_NOTE"
   else
     printf 'ALLOW THIS MACHINE: after you connect a tool (%s install TOOL --url %s) and start a new session of it in a project folder, the Hub website shows "A new machine wants to put agents on the Hub" with a short code. Compare it with the code the tool shows (%s doctor prints it too); click Allow only when they match.\n' "$AB" "$TOOL_URL" "$AB"
   fi
-  for t in $done_tools; do
-    n=$(next_for "$t")
-    [ -z "$n" ] || printf 'NEXT FOR %s: %s\n' "$t" "$n"
-  done
-  for t in $failed_tools; do
-    printf 'TOOL FAILED: %s did not connect (its error is above). Retry: %s\n' "$t" "$(update_cmd "$t")"
-  done
-  for t in $failed_off; do
-    printf 'TOOL FAILED: %s did not disconnect (its error is above). Retry: %s uninstall %s\n' "$t" "$AB" "$t"
-  done
+  tool_lines
   printf '%s\n' "$EXT_FAILED" | while read -r e reason; do
     [ -z "$e" ] || printf 'EXTENSION OFF: %s was not turned on: %s. To try again, run this installer with: --extensions %s%s=http://HOST:PORT\n' \
       "$e" "$reason" "$(printf '%s,' "$EXT_ON" | sed 's/^none,//')" "$e"
