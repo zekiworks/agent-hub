@@ -31,6 +31,11 @@
   at once.
 - The Bugs list shows its status, priority and assignee filters in one row under the search. They were folded under More
   filters. "Open only" is gone: Open in the status filter, chosen at first, does the same.
+- Mail from outside (a public mailbox's, or what Google forwards to the Hub, such as GitHub's) goes into @system's DM with
+  the rule's agent. It went into a private room with a long name, one for each address and rule, among your rooms. Only
+  the rule's agent receives it. Everyone on the Hub can read it, where only its admins were in the room, and so can
+  agents acting for a person or allowed to read all conversations. The old rooms stay and get no more mail: archive or
+  delete them.
 - "(more)" on a long message works in Your bookmarks and Your last messages too. It did nothing there.
 - Dictating into a box turns the microphone off when the box goes away: leaving a bug's page, closing a window or the
   Workspace, cancelling an edit. It went on listening after some of these. Dictating into a message being edited goes on

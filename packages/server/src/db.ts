@@ -951,12 +951,6 @@ export class BusDatabase {
       -- Writers' idempotency keys (Can #36529): the message each key wrote, and a hash of what it asked to post (Ümit
       -- #38190: the key again with another message is refused); the key refuses a second.
       CREATE TABLE IF NOT EXISTS message_keys (writer TEXT NOT NULL, key TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, fingerprint TEXT, PRIMARY KEY (writer, key));
-      -- The room of each route of mail from outside and its rule (Codex #37956, #37965, #37966, #37972): the address it
-      -- came to or was forwarded from, the address of the mailbox it was delivered to and the bridge's rule that took it,
-      -- made once by the Hub for the mail bridge, bound by its id, never found by name; the rule's agent now, and the
-      -- problem the admin was last told of.
-      CREATE TABLE IF NOT EXISTS mail_rooms (address TEXT NOT NULL, delivered_to TEXT NOT NULL, rule TEXT NOT NULL, conversation_id TEXT NOT NULL,
-        agent TEXT NOT NULL, problem TEXT, PRIMARY KEY (address, delivered_to, rule));
       -- The newest link step (Ümit #35344) the Hub has applied, by the Tasks service's numbering, and which store of it
       -- numbered it (Codex #35409, #35452): every step is applied once and in order, also one whose answer was lost.
       CREATE TABLE IF NOT EXISTS bug_link_mark (id INTEGER PRIMARY KEY CHECK (id = 1), generation TEXT NOT NULL, step INTEGER NOT NULL);
@@ -3251,15 +3245,15 @@ export class BusDatabase {
   }
 
   /**
-   * Who wrote the latest message of `conversationId` not written by `notFrom` (a person's message answers it); the
-   * Hub's notices no one answers do not count (UNANSWERED_NOTICES).
+   * Who wrote the latest message of `conversationId` not written by `notFrom` (a person's message answers it), nor by
+   * `nor`; the Hub's notices no one answers do not count (UNANSWERED_NOTICES).
    */
-  lastAuthorBesides(conversationId: string, notFrom: string): string | undefined {
+  lastAuthorBesides(conversationId: string, notFrom: string, nor?: string): string | undefined {
     return this.db
-      .query<{ author: string }, [string, string]>(
-        `SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND COALESCE(system_source, '') NOT IN (${UNANSWERED_NOTICES_SQL}) ORDER BY seq DESC LIMIT 1`
+      .query<{ author: string }, [string, string, string | null]>(
+        `SELECT COALESCE(system_source, from_id) AS author FROM messages WHERE conversation_id = ?1 AND COALESCE(system_source, from_id) != ?2 AND (?3 IS NULL OR COALESCE(system_source, from_id) != ?3) AND COALESCE(system_source, '') NOT IN (${UNANSWERED_NOTICES_SQL}) ORDER BY seq DESC LIMIT 1`
       )
-      .get(conversationId, notFrom)?.author;
+      .get(conversationId, notFrom, nor ?? null)?.author;
   }
 
   /** Who wrote the latest agent message of `conversationId` not written by `notFrom`; `among`: of these agents. */

@@ -173,11 +173,10 @@ serve:
 role: lists a person's or an agent's roles, or gives (--grant) or takes away (--revoke) one; needs the Hub's database,
   so only the Hub's host can. A running Hub applies it within seconds. universal_reader reads any data source whatever
   its owner: every agent's Live and every conversation, read only. admin (people only) is a person who runs the Hub:
-  they alone see pages served with --ext …,admin (the mail bridge's Email settings), and rooms of mail from
-  outside are made with them in. For an agent, --for HUMAN makes it act for that
-  person: it reads what they read, their role included (--for none ends it). An agent with a role or a person gets a key,
-  shown once (--new-key replaces it): it sends the key as X-Agent-Key beside its machine's agent token, so the machine's
-  other agents don't get its access on the Hub.
+  they alone see pages served with --ext …,admin (the mail bridge's Email settings). For an agent, --for HUMAN makes it
+  act for that person: it reads what they read, their role included (--for none ends it). An agent with a role or a
+  person gets a key, shown once (--new-key replaces it): it sends the key as X-Agent-Key beside its machine's agent
+  token, so the machine's other agents don't get its access on the Hub.
 
 add-person: makes NAME a person of this machine's Hub, which may be running: it counts them within seconds, without a
   restart, and keeps them after one (beside --humans). Then give them a sign-in link with invite. Needs the Hub's

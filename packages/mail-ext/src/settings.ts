@@ -270,8 +270,8 @@ export function loadSettings(dir: string): { settings: MailSettings; credentials
   const parsed = validate(JSON.parse(raw));
   // Written by this bridge, so valid; one edited by hand into something else is refused rather than half applied.
   if ("errors" in parsed) throw new Error(`${file}: ${Object.entries(parsed.errors).map(([field, why]) => `${field}: ${why}`).join("; ")}`);
-  // A rule saved without its id (a file edited by hand) is given one now, once, and keeps it (Codex #37972): its room is
-  // bound to it, so a new id at each start would make it a new room each time. A file as this bridge writes it is kept.
+  // A rule saved without its id (a file edited by hand) is given one now, once, and keeps it (Codex #37972): its wakes
+  // an hour are counted by it. A file as this bridge writes it is kept.
   const tidied = `${JSON.stringify(parsed.settings, null, 2)}\n`;
   if (tidied !== raw) writePrivate(file, tidied);
   const credentialsFile = path.join(dir, CREDENTIALS);
@@ -450,7 +450,7 @@ export function validate(input: unknown, hub?: HubPeople): { settings: MailSetti
   mailboxes.forEach((m, i) => {
     if (mailboxes.findIndex((n) => n.id === m.id) !== i) fail(`mailboxes.${i}.id`, "two mailboxes have this key");
     if (m.address && mailboxes.findIndex((n) => n.address === m.address) !== i) fail(`mailboxes.${i}.address`, "another mailbox has this address");
-    // Each rule's mail has a room of its own, bound to its id (Codex #37972): two rules of one id would share one.
+    // Each rule's wakes an hour are counted by its id: two rules of one id would share them.
     m.rules.forEach((r, j) => {
       if (m.rules.findIndex((other) => other.id === r.id) !== j) fail(`mailboxes.${i}.rules.${j}.id`, "two rules of this mailbox have this key");
     });
