@@ -25,13 +25,13 @@ import { AgentTokens } from "./agent-tokens";
 import { about } from "./about";
 import { handleAgentTokens, postDisplayName, postSetting, socketHandlers } from "./agents";
 import { HumanAuth, rolesOf, signedUpHumans } from "./auth";
-import { RESERVED_IDS } from "./people";
 import { handleAuth, type Caller } from "./auth-routes";
 import { BusContext, tokenHash } from "./context";
 import { canSee, handleConversationRoute, mayRead, type Reader } from "./conversations";
 import { BusDatabase } from "./db";
 import { getFile, MAX_FILE_BYTES, postFile, transcribeAudio, transcribeFile } from "./files";
 import { CORS_HEADERS, errorResponse, gzipLarge, HttpError, json, jsonNoStore, nonEmptyParam, readJsonObject } from "./http";
+import { SignUps } from "./sign-up";
 import { UpdateCheck, type UpdateCheckOptions } from "./update-check";
 import { redactActivity, type SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
@@ -164,10 +164,12 @@ export interface BusServerOptions {
    */
   wakeQueue?: WakeQueueOptions;
   /**
-   * Sign Up on the website (`--sign-up`; Can #33343): anyone who can open the website may make an account of their own.
-   * Off unless given (Ümit #33458, #34409): people are added on the Hub's machine (`agent-hub add-person`).
+   * Keeps Sign Up on the website on while the Hub runs (`--sign-up`; Can #33343). Without it the Hub's own setting
+   * decides, off until someone turns it on (sign-up.ts; Can #39536). Either way an administrator lets each person in.
    */
   signUp?: boolean;
+  /** Tests only: how often administrators' devices may be notified of people who ask to join (default 10 minutes). */
+  signUpPushMs?: number;
   /** Looks for newer releases and tells the administrators (update-check.ts; Can #39267); `agent-hub serve` gives it. */
   updates?: UpdateCheckOptions;
   /** This bus's name and pictures on the website (`--brand-name "Team Hub" --brand-logo FILE --brand-icon FILE`). */
@@ -300,14 +302,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const wakeQueue = new WakeQueue(ctx, wakeQueueOptions);
   ctx.wakeQueue = wakeQueue;
   const updates = options.updates ? new UpdateCheck(dataDir, options.updates) : undefined;
-  // Sign Up (Can #33343), only with --sign-up: a name no person, agent, agent's old name or built-in id holds.
-  if (options.signUp) auth.signups = {
-    isFree: (id) => !RESERVED_IDS.has(id) && !humans.includes(id) && db.getParticipant(id) === null,
-    add: (id, now) => db.addHuman(id, now),
-    added: (id) => ctx.addHuman(id),
-  };
-  // People added on the host while the Hub runs (`agent-hub add-person`, Ümit #34016): within two seconds (the settle
-  // timer below), and at once when one of them signs in.
+  // People added on the host while the Hub runs (`agent-hub add-person`, Ümit #34016; `agent-hub sign-up allow`): within
+  // two seconds (the settle timer below), and at once when one of them signs in.
   const addedPeople = db.db.query<{ human: string }, []>("SELECT human FROM auth_signups ORDER BY created_at, human");
   auth.refreshPeople = () => {
     for (const { human } of addedPeople.all()) if (!humans.includes(human)) ctx.addHuman(human);
@@ -360,6 +356,14 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   // Agents' mail to the Hub's people (Can #36773): the first `box=mail` extension sends it, signed with its secret.
   const mailBox = Object.entries(options.boxes ?? {}).find(([, box]) => box.role === "mail");
   const email = new Email(ctx, mailBox ? { ...mailBox[1], secret: secretAt(path.join(dataDir, `${mailBox[0]}-extension.secret`)) } : undefined, options.email);
+  // Who asks to join on the website, and whether they may (Can #33343, #39536).
+  const signUps = new SignUps(ctx, push, {
+    dataDir,
+    startOption: options.signUp === true,
+    now: options.auth?.now,
+    pushEveryMs: options.signUpPushMs,
+  });
+  auth.signups = signUps;
   // The card under a message's link (Can #33015): the Hub reads the page and serves its picture.
   const linkPreviews = new LinkPreviews(options.linkPreviewHosts);
   // Set below; a reminder that fell due while the Hub was down is posted before.
@@ -474,12 +478,14 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const sockets = socketHandlers(ctx, calls);
   // Decisions made on the host (`agent-bus approve`, `deny`) reach the waiting and connected agents within seconds.
   // Roles given or taken on the host (`agent-hub role`) and sign-outs reach Live viewers within the same seconds.
-  // People added on the host (`agent-hub add-person`) become people of the running Hub within the same seconds.
+  // People added on the host (`agent-hub add-person`) become people of the running Hub within the same seconds, and
+  // administrators' pages follow what `agent-hub sign-up` decided there.
   const settleTimer = setInterval(() => {
     sockets.settleAll();
     sockets.recheckLive();
     calls.recheck();
     auth.refreshPeople?.();
+    signUps.settle();
   }, 2000);
   // Messages held for offline agents expire: their writers and the website are told within EXPIRY_CHECK_MS.
   let expiryCheckedAt = Date.now();
@@ -905,6 +911,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       }
       return jsonNoStore(updates.state());
     }
+    if (pathname === "/api/sign-up" || pathname.startsWith("/api/sign-up/")) return signUps.route(req, pathname, viewer);
     if (method === "POST" && pathname === "/api/attention") {
       const person = viewer.kind === "human" ? viewer.id : undefined;
       return json(await postAttention(ctx, req, person, path.join(dataDir, "attention.jsonl"), path.join(dataDir, "attention-people.txt")));
@@ -1085,6 +1092,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       scheduledWork.stop();
       wakeQueue.stop();
       updates?.stop();
+      signUps.stop();
       permissions?.stop();
       if (extensionStart) clearTimeout(extensionStart);
       clearInterval(archiveTimer);

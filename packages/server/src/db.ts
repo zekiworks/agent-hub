@@ -1314,13 +1314,6 @@ export class BusDatabase {
     }
   }
 
-  /** A person who signed up (Can #33343): a new participant row; an id already held (by anyone) fails. */
-  addHuman(id: string, now: number): void {
-    this.db
-      .query(`INSERT INTO participants (id, kind, settings_json, created_at, last_seen_at) VALUES (?1, 'human', ?2, ?3, ?3)`)
-      .run(id, JSON.stringify(DEFAULT_AGENT_SETTINGS), now);
-  }
-
   maxSeq(): number {
     const row = this.db.query<{ seq: number | null }, []>("SELECT MAX(seq) AS seq FROM messages").get();
     return row?.seq ?? 0;

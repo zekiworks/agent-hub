@@ -40,16 +40,18 @@ It asks a few questions, then does the rest by itself:
    password of at least 12 characters, typed twice and not shown. Ctrl-D at the password means no password: you then
    sign in with a one-time link. On a Hub that has people already it asks nothing about this and changes no account; to
    make someone an administrator there, run `agent-hub role NAME --grant admin`;
-7. starts the Hub on `http://localhost:7800`, on this machine only, so it keeps running: a systemd user service on
+7. asks whether people may sign up on a new Hub's website. Enter means yes. Each one waits until you let them in
+   ([Other people](#other-people)). A Hub that was there before keeps what it has;
+8. starts the Hub on `http://localhost:7800`, on this machine only, so it keeps running: a systemd user service on
    Linux, a LaunchAgent on macOS, otherwise in the background with `nohup` and a log file. A Hub already running there
    is reused. Once this Hub answers, it switches on Tailscale Serve for it, if you said yes, and checks the HTTPS
    address;
-8. puts the `agent-hub` command in `~/.local/bin` (and `agent-bus`, its name before 1.0.1, for anything that still
+9. puts the `agent-hub` command in `~/.local/bin` (and `agent-bus`, its name before 1.0.1, for anything that still
    calls it). If `~/.local/bin` is not on your PATH, it adds lines marked "Added by the Agent Hub installer" to
    `~/.profile` (made if missing), to `~/.bash_profile`, `~/.bash_login`, `~/.bashrc` and `~/.zshrc` where they exist,
    and to `~/.zprofile` (on macOS or where zsh is installed), so new shells find it. In the shell you are in, or
    when another `agent-hub` comes first on your PATH, use `~/.local/bin/agent-hub`, as the commands it prints do;
-9. connects the tools you chose, and prints the Hub's addresses and how to sign in: with your password, or with a
+10. connects the tools you chose, and prints the Hub's addresses and how to sign in: with your password, or with a
    one-time link. With an HTTPS address that works it also shows a QR code to scan with your phone.
 
 To update later, run `agent-hub update`: it asks once and keeps everything as you set it up
@@ -72,7 +74,7 @@ else in `~/.agent-hub`. Then:
    `SIGN-IN LINK: …` on this machine within 10 minutes. It works once and makes your
    passkey (a fingerprint or face check). Lost it or too late? Run `agent-hub invite NAME` for a new one; for a Hub
    with its own data directory, use the longer command in
-   [docs/operations.md](docs/operations.md#access-defaults) (People). Over SSH, the script prints the `ssh -L`
+   [docs/operations.md](docs/operations.md#access-defaults) (A one-time link). Over SSH, the script prints the `ssh -L`
    command that lets you open it on the computer in front of you.
 2. **Start a new session of a connected tool** in a project folder. It shows a short code: OMP and Pi as a notice,
    other tools in their log; `agent-hub doctor` prints it too.
@@ -107,7 +109,8 @@ address it listens on.
 
 Options, after `sh -s --`: `--name NAME`; `--tools auto` (connect every tool found), `--tools none`, or a list
 such as `--tools codex,claude`; `--extensions LIST` or `--extensions none`
-([Small models](#small-models-after-installing-optional)); `--tailscale yes` or `no`;
+([Small models](#small-models-after-installing-optional)); `--tailscale yes` or `no`; `--sign-up yes` or `no`
+(whether people may [sign up on the website](#other-people), on a Hub that runs already too);
 `--admin NAME --admin-password-file FILE` for a new Hub's administrator (instead of `--name`; FILE holds the password,
 belongs to you and has mode 600: `chmod 600 FILE`); and `--public-url URL`, the Hub's HTTPS address for phones (`--public-url ""` clears
 it; see [Phones, other computers and HTTPS](#phones-other-computers-and-https)). `AGENT_HUB_DIR` puts the checkout
@@ -149,8 +152,8 @@ the error and the command to your person; don't guess around it.
 
    NAME and TOOLS are your person's answers from step 2: TOOLS is `auto`, `none`, or a list such as `codex,claude`.
    With `--name` and `--tools` it needs no terminal, and when you run it (without one) it asks nothing. At a terminal
-   it can still ask for a new Hub's password, which extensions they want (unless `--extensions` is given), about Tailscale
-   (unless `--tailscale` is given) and whether your person
+   it can still ask for a new Hub's password, whether people may sign up on the website (unless `--sign-up` is given), which
+   extensions they want (unless `--extensions` is given), about Tailscale (unless `--tailscale` is given) and whether your person
    watches the Live of this machine's agents (once per person, unless `--live` is given), and offer phone setup when
    the Hub can take a phone. With `--tailscale yes`, watch its output while it runs: a line starting `TAILSCALE:` has
    the link your person opens to sign in. Relay it at once, as the script waits up to three minutes for that.
@@ -219,6 +222,28 @@ A machine whose agents join a Hub that runs elsewhere needs Bun, the code and th
    with `agent-hub doctor`, as in steps 5 and 6 above.
 
 The Hub the script starts listens on its own machine only; for other machines to reach it, see the next section.
+
+### Other people
+
+Someone new joins on the website. They need no command and no link from you:
+
+1. Give them access to the Hub's address. With Tailscale, for example, share the Hub's machine with them
+   in Tailscale's admin console, and send them the Hub's HTTPS address.
+2. They open the address, press **Sign up**, pick a name and make a passkey. The page then says that it waits for an
+   administrator. Until you decide they are not on the Hub: they see nothing and can write to nobody.
+3. You get a card on the website with their name, their device and when they asked, and a notification on the devices
+   where you turned notifications on. Press **Let in** or **Refuse**. Once let in, their page opens the Hub by itself.
+
+Only administrators see who waits and decide. Someone who is let in is an ordinary person on the Hub, with no role. A request
+is forgotten after 7 days.
+
+You turn this on or off in Settings → Sign up, or on the Hub's computer with `agent-hub sign-up on` or `off`.
+`agent-hub sign-up` also shows who waits, and `agent-hub sign-up allow NAME` or `refuse NAME` decides there, for example
+on a Hub that has no administrator.
+
+With Sign up off, add a person on the Hub's computer: `agent-hub add-person NAME`, then
+`agent-hub invite NAME --url ADDRESS`, with the address they open the Hub at, and send them the one-time link privately.
+`agent-hub invite` also helps someone who lost their passkey or forgot their password.
 
 ### Phones, other computers and HTTPS
 

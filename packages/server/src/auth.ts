@@ -4,11 +4,13 @@
 // cookie would also reach other services on the bus's host name. Every person reading or writing on the bus is signed
 // in; their messages carry `verified`.
 import type { Database } from "bun:sqlite";
-import { HUMAN_ROLES, slugifyId, type HumanRole } from "@agent-bus/protocol";
+import { HUMAN_ROLES, slugifyId, type HumanRole, type SignUpState, type SignUpTicket } from "@agent-bus/protocol";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { linkKey, type LinkKind, type LinkSigner } from "../link-keys";
 import { hashPassword, MAX_PASSWORD, PasswordLimits, passwordProblem, verifyPassword } from "./passwords";
+import { nameIsFree } from "./people";
+import { checkSignUpRoom, findSignUp, forgetOldSignUps, waitingSignUps, type SignUpRow } from "./sign-up";
 import {
   b64url,
   SUPPORTED_ALGS,
@@ -119,11 +121,30 @@ CREATE TABLE IF NOT EXISTS auth_passwords (
   hash TEXT NOT NULL,
   changed_at INTEGER NOT NULL
 );
--- People who made their own account with Sign Up (Can #33343): people of the Hub beside --humans, after a restart too.
+-- People who came with Sign Up (Can #33343) or agent-hub add-person: people of the Hub beside --humans, after a restart too.
 CREATE TABLE IF NOT EXISTS auth_signups (
   human TEXT PRIMARY KEY,
   created_at INTEGER NOT NULL
 );
+-- Who asks to join with Sign Up (sign-up.ts; Can #39536), with the passkey they made: no person until an administrator
+-- lets them in. secret_hash: of what the waiting page asks with. source: the network address they asked from. An allowed
+-- one stays until its first sign-in, a refused one until it is forgotten.
+CREATE TABLE IF NOT EXISTS auth_signup_requests (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('waiting', 'allowed', 'refused')),
+  secret_hash TEXT NOT NULL UNIQUE,
+  user_handle TEXT NOT NULL,
+  credential_id TEXT NOT NULL UNIQUE,
+  public_key TEXT NOT NULL,
+  alg INTEGER NOT NULL,
+  sign_count INTEGER NOT NULL,
+  user_verified INTEGER NOT NULL,
+  label TEXT NOT NULL,
+  source TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS auth_signup_waiting ON auth_signup_requests(name) WHERE state = 'waiting';
 `;
 
 const hash = (token: string): string => createHash("sha256").update(token).digest("hex");
@@ -134,15 +155,27 @@ export function ensureAuthSchema(db: Database): void {
   db.exec(SCHEMA);
 }
 
-/** The people who signed up on the website (Can #33343), oldest first. */
+/** Keeps `credential`, a new passkey, as one of `human`'s. */
+export function insertCredential(db: Database, human: string, credential: StoredCredential, label: string, now: number): void {
+  db.query(
+    `INSERT INTO auth_credentials (id, human, public_key, alg, sign_count, user_verified, label, created_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
+  ).run(credential.id, human, credential.publicKey, credential.alg, credential.signCount, credential.userVerified ? 1 : 0, label, now);
+}
+
+/** The people who signed up on the website (Can #33343) or were added on the host, oldest first. */
 export function signedUpHumans(db: Database): string[] {
   ensureAuthSchema(db);
   return db.query<{ human: string }, []>("SELECT human FROM auth_signups ORDER BY created_at, human").all().map((r) => r.human);
 }
 
-/** A one-time enrollment link token for `human`, valid 10 minutes. Only someone with the bus's database can make one. */
+/**
+ * A one-time enrollment link token for `human`, valid 10 minutes. Only someone with the bus's database can make one.
+ * The name is then theirs: someone else's request to join with it is dropped.
+ */
 export function createInvite(db: Database, human: string, now = Date.now()): string {
   ensureAuthSchema(db);
+  db.query("DELETE FROM auth_signup_requests WHERE name = ?1 AND state = 'waiting'").run(human);
   const t = token();
   db.query("INSERT INTO auth_invites (token_hash, human, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)").run(hash(t), human, now, now + INVITE_MS);
   return t;
@@ -293,15 +326,17 @@ export interface AuthOptions {
   now?: () => number;
 }
 
-/**
- * What Sign Up needs of the Hub (Can #33343): whether a name is free (no person, agent, agent's old name or built-in
- * id has it), and making the person, in the same transaction as their passkey.
- */
+/** What Sign Up needs of the running Hub (sign-up.ts). */
 export interface SignupHooks {
-  isFree(id: string): boolean;
-  add(id: string, now: number): void;
-  /** After the transaction: the running Hub counts them as a person. */
-  added(id: string): void;
+  /** Whether people may ask to join now. */
+  on(): boolean;
+  /** Someone just asked. */
+  asked(): void;
+}
+
+/** A browser's answer to loginOptions. */
+interface PasskeyAnswer {
+  credential?: { id?: unknown; response?: Record<string, unknown> };
 }
 
 interface CredentialRow {
@@ -337,7 +372,7 @@ export class HumanAuth {
   /** Derives each session's link signer; made once per database. */
   private readonly secret: Buffer;
   private readonly limits: PasswordLimits;
-  /** Set by the server once the Hub exists; Sign Up is refused without it. */
+  /** Set by the server once the Hub exists; there is no Sign Up without it. */
   signups?: SignupHooks;
   /** Reads the people added on the host since (`agent-hub add-person`) into the Hub's list (server.ts). */
   refreshPeople?: () => void;
@@ -479,7 +514,7 @@ export class HumanAuth {
     const response = body.credential?.response ?? {};
     const [challenge, entry] = this.takeChallenge(response.clientDataJSON);
     if (entry.kind !== "add" || entry.human !== human) throw new AuthError(400, "This challenge is not for a passkey of yours");
-    this.insertCredential(human, this.registered(entry.rp, challenge, response), label, this.now());
+    insertCredential(this.db, human, this.registered(entry.rp, challenge, response), label, this.now());
   }
 
   private creationOptions(challenge: string, rpId: string, human: string, handle: string, exclude: string[]): Record<string, unknown> {
@@ -495,22 +530,25 @@ export class HumanAuth {
     };
   }
 
-  /** The id Sign Up makes of `name`, if it is free: no person, agent or built-in id has it, nor anyone's passkey. */
-  private freeName(name: unknown): string {
-    if (!this.signups) throw new AuthError(404, "This Hub has no Sign Up");
+  /** The id Sign Up makes of `name`, if it is free, nobody waits with it, and one more may ask from `source`. */
+  private freeName(name: unknown, source: string): string {
+    if (!this.signups?.on()) throw new AuthError(404, "This Hub has no Sign Up");
     const id = typeof name === "string" ? slugifyId(name.replace(/^@+/, "")) : "";
     if (!id) throw new AuthError(400, "Pick a name: letters, digits, - or _");
-    const held = this.db.query("SELECT 1 FROM auth_humans WHERE human = ?1 UNION SELECT 1 FROM auth_credentials WHERE human = ?1").get(id) !== null;
-    if (held || !this.signups.isFree(id)) throw new AuthError(409, `@${id} is taken on this Hub; pick another name`);
+    const now = this.now();
+    // The same words for a name someone has and one someone waits with: who waits is the administrators' alone.
+    if (!nameIsFree(this.db, id) || waitingSignUps(this.db, now).some((r) => r.name === id)) throw new AuthError(409, `@${id} is taken on this Hub; pick another name`);
+    checkSignUpRoom(this.db, source, now);
     return id;
   }
 
   /**
-   * Sign Up (Can #33343): PublicKeyCredentialCreationOptions for a new person named `name`. Anyone who can open the
-   * website may; the account is an ordinary person's, no role (`agent-hub role` on the Hub's machine gives one).
+   * Sign Up (Can #33343): PublicKeyCredentialCreationOptions for someone new named `name`. Anyone who can open the
+   * website may ask to join while the Hub's setting allows it; let in, they are an ordinary person, with no role
+   * (`agent-hub role` on the Hub's machine gives one).
    */
-  signupOptions(name: unknown, origin?: string | null): Record<string, unknown> {
-    const human = this.freeName(name);
+  signupOptions(name: unknown, origin: string | null, source: string): Record<string, unknown> {
+    const human = this.freeName(name, source);
     const handle = b64url(new Uint8Array(randomBytes(16)));
     const rp = this.siteFor(origin);
     const challenge = this.newChallenge({ kind: "signup", human, handle, rp, expires: this.now() + CHALLENGE_MS });
@@ -518,26 +556,60 @@ export class HumanAuth {
   }
 
   /**
-   * Makes the person and stores their passkey in one transaction, the name checked again in it (of two Sign Ups for
-   * one name, the second is refused), then signs them in; returns the session token.
+   * Keeps the request to join, with the passkey made for it, until an administrator decides (sign-up.ts); the name and
+   * the limits are looked at again in the same transaction (of two Sign Ups for one name, the second is refused).
+   * Returns the secret its page asks with what became of it.
    */
-  signupVerify(body: { credential?: { response?: Record<string, unknown> }; label?: unknown }, label: string): { human: string; token: string } {
-    if (!this.signups) throw new AuthError(404, "This Hub has no Sign Up");
+  signupVerify(body: { credential?: { response?: Record<string, unknown> } }, label: string, source: string): SignUpTicket {
+    if (!this.signups?.on()) throw new AuthError(404, "This Hub has no Sign Up");
     const response = body.credential?.response ?? {};
     const [challenge, entry] = this.takeChallenge(response.clientDataJSON);
     if (entry.kind !== "signup") throw new AuthError(400, "This challenge is not for Sign Up");
     const credential = this.registered(entry.rp, challenge, response);
     const now = this.now();
-    const signups = this.signups!;
-    this.db.transaction(() => {
-      this.freeName(entry.human);
-      this.db.query("INSERT INTO auth_signups (human, created_at) VALUES (?1, ?2)").run(entry.human, now);
-      this.db.query("INSERT INTO auth_humans (human, user_handle) VALUES (?1, ?2)").run(entry.human, entry.handle);
-      signups.add(entry.human, now);
-      this.insertCredential(entry.human, credential, (typeof body.label === "string" && body.label.trim()) || label, now);
-    })();
-    signups.added(entry.human);
-    return { human: entry.human, token: this.newSession(entry.human, label) };
+    const secret = token();
+    this.db
+      .transaction(() => {
+        forgetOldSignUps(this.db, now);
+        this.freeName(entry.human, source);
+        const used = this.db.query("SELECT 1 FROM auth_credentials WHERE id = ?1 UNION SELECT 1 FROM auth_signup_requests WHERE credential_id = ?1").get(credential.id);
+        if (used) throw new AuthError(409, "This passkey was used here before; sign up again to make a new one");
+        this.db
+          .query(
+            `INSERT INTO auth_signup_requests
+               (id, name, state, secret_hash, user_handle, credential_id, public_key, alg, sign_count, user_verified, label, source, created_at)
+             VALUES (?1, ?2, 'waiting', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`
+          )
+          .run(
+            randomBytes(16).toString("hex"),
+            entry.human,
+            hash(secret),
+            entry.handle,
+            credential.id,
+            credential.publicKey,
+            credential.alg,
+            credential.signCount,
+            credential.userVerified ? 1 : 0,
+            label,
+            source,
+            now
+          );
+      })
+      .immediate();
+    this.signups.asked();
+    return { name: entry.human, secret };
+  }
+
+  /**
+   * What became of the request whose page holds `secret`; "gone" also for a secret nobody has. Allowed: its session,
+   * once, as the first session forgets the request (newSession).
+   */
+  signupState(secret: unknown, label: string): SignUpState {
+    const request = typeof secret === "string" ? findSignUp(this.db, "secret_hash", hash(secret), this.now()) : null;
+    if (!request) return { state: "gone" };
+    if (request.state === "allowed") return { state: "allowed", human: request.name, session: this.newSession(request.name, label) };
+    if (request.state === "refused") return { state: "refused", name: request.name };
+    return { state: "waiting", name: request.name, administrators: holdersOf(this.db, "admin").length > 0 };
   }
 
   /** The new passkey of a creation response to `challenge`; 400 when it is not one for `rp`. */
@@ -552,15 +624,6 @@ export class HumanAuth {
     }
   }
 
-  private insertCredential(human: string, credential: StoredCredential, label: string, now: number): void {
-    this.db
-      .query(
-        `INSERT INTO auth_credentials (id, human, public_key, alg, sign_count, user_verified, label, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
-      )
-      .run(credential.id, human, credential.publicKey, credential.alg, credential.signCount, credential.userVerified ? 1 : 0, label, now);
-  }
-
   /** Stores the new passkey, uses up the invite and signs the human in; returns the session token. */
   registerVerify(body: { invite?: unknown; credential?: { response?: Record<string, unknown> }; label?: unknown }, label: string): { human: string; token: string } {
     const response = body.credential?.response ?? {};
@@ -571,7 +634,7 @@ export class HumanAuth {
     const now = this.now();
     this.db.transaction(() => {
       this.db.query("UPDATE auth_invites SET used_at = ?2 WHERE token_hash = ?1").run(hash(entry.invite), now);
-      this.insertCredential(entry.human, credential, (typeof body.label === "string" && body.label.trim()) || label, now);
+      insertCredential(this.db, entry.human, credential, (typeof body.label === "string" && body.label.trim()) || label, now);
     })();
     return { human: entry.human, token: this.newSession(entry.human, label) };
   }
@@ -588,20 +651,31 @@ export class HumanAuth {
     return { challenge, rpId: rp.rpId, userVerification: "preferred", timeout: CHALLENGE_MS, allowCredentials };
   }
 
-  loginVerify(body: { credential?: { id?: unknown; response?: Record<string, unknown> } }, label: string): { human: string; token: string } {
-    const human = this.passkeyHuman(body);
-    return { human, token: this.newSession(human, label) };
+  /**
+   * Signs in the person of a passkey. One of a request to join signs nobody in: `waiting` has a new secret for its
+   * page, which may have been closed; a refused one is told so.
+   */
+  loginVerify(body: PasskeyAnswer, label: string): { human: string; token: string } | { waiting: SignUpTicket } {
+    const { human, request } = this.shownPasskey(body);
+    if (!request) return { human, token: this.newSession(human, label) };
+    if (request.state === "refused") throw new AuthError(403, `An administrator did not let you in as @${human}. You can ask again with Sign up`);
+    const secret = token();
+    this.db.query("UPDATE auth_signup_requests SET secret_hash = ?2 WHERE id = ?1").run(request.id, hash(secret));
+    return { waiting: { name: human, secret } };
   }
 
-  /** Whose passkey answered a loginOptions challenge. */
-  private passkeyHuman(body: { credential?: { id?: unknown; response?: Record<string, unknown> } }): string {
+  /** Whose passkey answered a loginOptions challenge: a person's, or that of someone who asked to join (`request`). */
+  private shownPasskey(body: PasskeyAnswer): { human: string; request?: SignUpRow } {
     const response = body.credential?.response ?? {};
     const [challenge, entry] = this.takeChallenge(response.clientDataJSON);
     if (entry.kind !== "login") throw new AuthError(400, "This challenge is not for signing in");
-    const id = body.credential?.id;
-    const row = typeof id === "string" ? this.db.query<CredentialRow, [string]>("SELECT * FROM auth_credentials WHERE id = ?1").get(id) : null;
+    const id = String(body.credential?.id ?? "");
+    const person = this.db.query<CredentialRow, [string]>("SELECT * FROM auth_credentials WHERE id = ?1").get(id);
+    const request = person ? null : findSignUp(this.db, "credential_id", id, this.now());
+    const row = person ?? request;
     if (!row) throw new AuthError(403, "Unknown passkey (removed, or made for another bus)");
-    if (typeof response.userHandle === "string" && response.userHandle !== "" && response.userHandle !== this.userHandle(row.human)) {
+    const handle = request ? request.user_handle : this.userHandle(person!.human);
+    if (typeof response.userHandle === "string" && response.userHandle !== "" && response.userHandle !== handle) {
       throw new AuthError(403, "The passkey's user does not match");
     }
     let signCount: number;
@@ -609,15 +683,19 @@ export class HumanAuth {
       signCount = verifyAssertion(
         entry.rp,
         challenge,
-        { id: row.id, publicKey: row.public_key, alg: row.alg, signCount: row.sign_count, userVerified: row.user_verified === 1 },
+        { id, publicKey: row.public_key, alg: row.alg, signCount: row.sign_count, userVerified: row.user_verified === 1 },
         { clientDataJSON: String(response.clientDataJSON), authenticatorData: String(response.authenticatorData ?? ""), signature: String(response.signature ?? "") }
       );
     } catch (error) {
       if (error instanceof WebAuthnError) throw new AuthError(403, `Sign-in refused: ${error.message}`);
       throw error;
     }
-    this.db.query("UPDATE auth_credentials SET sign_count = ?2, last_used_at = ?3 WHERE id = ?1").run(row.id, signCount, this.now());
-    return row.human;
+    if (request) {
+      this.db.query("UPDATE auth_signup_requests SET sign_count = ?2 WHERE id = ?1").run(request.id, signCount);
+      return { human: request.name, request };
+    }
+    this.db.query("UPDATE auth_credentials SET sign_count = ?2, last_used_at = ?3 WHERE id = ?1").run(id, signCount, this.now());
+    return { human: person!.human };
   }
 
   /**
@@ -694,8 +772,9 @@ export class HumanAuth {
   }
 
   /** `human` shows a passkey of theirs (an answer to loginOptions) again in the session of `req`. */
-  confirmPasskey(human: string, body: Parameters<HumanAuth["loginVerify"]>[0], req: Request): void {
-    if (this.passkeyHuman(body) !== human) throw new AuthError(403, "This passkey is not yours");
+  confirmPasskey(human: string, body: PasskeyAnswer, req: Request): void {
+    const shown = this.shownPasskey(body);
+    if (shown.request || shown.human !== human) throw new AuthError(403, "This passkey is not yours");
     this.confirmed(req);
   }
 
@@ -714,6 +793,10 @@ export class HumanAuth {
 
   /** `fresh`: the person showed a passkey or password for it, not a link from another device (requireFresh). */
   private newSession(human: string, label: string, fresh = true): string {
+    // Someone let in on the host a moment ago counts as a person from their first page on.
+    if (!this.options.humans.includes(human)) this.refreshPeople?.();
+    // In already: the page that waited for it gets no session of its own any more.
+    this.db.query("DELETE FROM auth_signup_requests WHERE name = ?1 AND state = 'allowed'").run(human);
     const now = this.now();
     const t = token();
     this.db

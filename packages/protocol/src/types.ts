@@ -1173,6 +1173,8 @@ export type ViewerServerFrame =
   | { type: "agent-tokens" }
   /** The voice call the person is in and who is calling them, as it is now (calls.ts); `notice`: a line to show about it. */
   | { type: "call"; state: CallState; notice?: string }
+  /** Only to the Hub's administrators: who waits to join, or whether people may ask to, changed (GET /api/sign-up). */
+  | { type: "sign-ups" }
   /** The answer to the page's "ping" `id`: its socket still carries frames both ways (Can #37151). */
   | { type: "pong"; id: number }
   | { type: "error"; error: string };
@@ -2533,6 +2535,44 @@ export interface UpdatesResponse {
   /** `command` updates this Hub, where the installer set it up. */
   newer?: { version: string; news: string[]; page: string; command?: string };
 }
+
+/** Someone who asked to join with Sign up on the sign-in page and waits for an administrator (Can #39536). */
+export interface SignUpRequest {
+  id: string;
+  name: string;
+  /** The browser and system they asked from. */
+  label: string;
+  requestedAt: number;
+}
+
+/** GET and POST /api/sign-up, for the Hub's administrators: whether people may ask to join, and who waits. */
+export interface SignUpResponse {
+  on: boolean;
+  /** The Hub was started with `--sign-up`, which keeps it on. */
+  startOption?: true;
+  /** The saved setting cannot be read, so it is off. */
+  error?: string;
+  waiting: SignUpRequest[];
+}
+
+/**
+ * For the page of someone who asked to join: their name, and the secret it asks POST /api/auth/signup/state with what
+ * became of that. The Hub keeps only the secret's hash; opening the request again with its passkey gives a new one.
+ */
+export interface SignUpTicket {
+  name: string;
+  secret: string;
+}
+
+/** What became of a request to join. */
+export type SignUpState =
+  /** No such request (any more): forgotten, opened again elsewhere, or the person is in already. */
+  | { state: "gone" }
+  /** `administrators`: whether the Hub has any; without one, it is decided on the Hub's host (`agent-hub sign-up`). */
+  | { state: "waiting"; name: string; administrators: boolean }
+  | { state: "refused"; name: string }
+  /** `session`: the request's only one; it is gone after this answer. */
+  | { state: "allowed"; human: string; session: string };
 
 /**
  * Web Push (Ümit #13927, #13934): a person's device (an iPhone's Home Screen app, a desktop browser) asks to be told of

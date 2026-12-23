@@ -6,6 +6,7 @@ import { api, postJson } from "./api";
 import { noteAttention } from "./attention";
 import { APPLE_TOUCH } from "./dom";
 import { openTask, taskTapOf } from "./inbox";
+import { loadSignUps } from "./signups";
 import { state } from "./state";
 
 /** This device is subscribed: the page's own notifications (notify.ts) step aside so nothing shows twice. */
@@ -39,6 +40,8 @@ if ("serviceWorker" in navigator) {
     const data = event.data as { type?: string; url?: string } | undefined;
     if (data?.type !== "open" || !data.url) return;
     const url = new URL(data.url);
+    // Someone asks to join (Can #39536): their card shows over whatever is open.
+    if (url.searchParams.has("sign-up")) return void loadSignUps();
     const seq = Number(url.searchParams.get("n"));
     // A task's: the approval itself, with its buttons (Ümit #33337), and the choice its Approve… or Deny… made. For
     // someone else than who is signed in here: only whom it is for; its room is not opened (Codex #33418).

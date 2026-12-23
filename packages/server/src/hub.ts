@@ -650,6 +650,12 @@ export class Hub {
     for (const ws of this.viewers) ws.send(frame);
   }
 
+  /** Who waits to join, or whether people may ask, changed: only the pages of `admins` hear of it, and ask again. */
+  signUpsChanged(admins: readonly string[]): void {
+    const frame = JSON.stringify({ type: "sign-ups" } satisfies ViewerServerFrame);
+    for (const ws of this.viewers) if (ws.data.kind === "viewer" && ws.data.human && admins.includes(ws.data.human)) ws.send(frame);
+  }
+
   addViewer(ws: Socket): void {
     this.viewers.add(ws);
     this.sendParticipants([ws]);

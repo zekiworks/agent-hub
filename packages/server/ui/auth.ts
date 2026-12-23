@@ -1,8 +1,8 @@
-// The sign-in page: create a passkey from an invite link (/auth#invite=<token>) or with Sign up, sign in with one or with
-// a name and password, sign a device in from another one's QR code (/auth#link=<code>). Signed in, the account page: list,
-// add and remove your passkeys, set your password, list and add devices, see and decide the machines whose agents are on
-// the bus, sign out.
-import type { AgentTokenInfo, HealthResponse } from "@agent-bus/protocol";
+// The sign-in page: create a passkey from an invite link (/auth#invite=<token>), ask to join with Sign up and wait to be
+// let in, sign in with a passkey or with a name and password, sign a device in from another one's QR code
+// (/auth#link=<code>). Signed in, the account page: list, add and remove your passkeys, set your password, list and add
+// devices, see and decide the machines whose agents are on the bus, sign out.
+import type { AgentTokenInfo, HealthResponse, SignUpState, SignUpTicket } from "@agent-bus/protocol";
 import { api, PASSKEY_OFFER_KEY, postJson, PROFILE_KEY, PUSH_OFFER_KEY, SESSION_KEY, WORKSPACE_LAYOUT_KEY, WORKSPACE_STATE_KEY } from "./api";
 import { confirmed } from "./confirm";
 import { el } from "./html";
@@ -28,33 +28,75 @@ function offerNext(...keys: string[]): void {
   for (const key of keys) if (localStorage.getItem(key) !== "done") localStorage.setItem(key, "ask");
 }
 
-/** Makes a passkey from creation options `o` and has the Hub verify it at `verify` (with `extra`); signs this browser in. */
-async function makePasskey(o: CreationOptions, verify: string, extra: Record<string, unknown>): Promise<void> {
-  const done = await postJson<{ session: string }>(verify, { ...extra, credential: await makeCredential(o) });
-  localStorage.setItem(SESSION_KEY, done.session);
+/** This browser is signed in with a passkey it just made or used. */
+function signedIn(session: string): void {
+  localStorage.setItem(SESSION_KEY, session);
   localStorage.setItem(PASSKEY_OFFER_KEY, "done");
-  offerNext(PUSH_OFFER_KEY);
 }
 
 async function enroll(invite: string): Promise<void> {
-  await makePasskey(await postJson<CreationOptions>("/api/auth/register/options", { invite }), "/api/auth/register/verify", { invite });
+  const credential = await makeCredential(await postJson<CreationOptions>("/api/auth/register/options", { invite }));
+  signedIn((await postJson<{ session: string }>("/api/auth/register/verify", { invite, credential })).session);
+  offerNext(PUSH_OFFER_KEY);
   history.replaceState(null, "", "/auth");
 }
 
-/** Sign Up (Can #33343): a new person named `name`, with a passkey on this device. */
-async function signUp(name: string): Promise<void> {
-  await makePasskey(await postJson<CreationOptions>("/api/auth/signup/options", { name }), "/api/auth/signup/verify", {});
+/** Sign Up (Can #33343): someone new asks to join as `name`, with a passkey on this device. */
+async function signUp(name: string): Promise<SignUpTicket> {
+  const credential = await makeCredential(await postJson<CreationOptions>("/api/auth/signup/options", { name }));
+  return (await postJson<{ waiting: SignUpTicket }>("/api/auth/signup/verify", { credential })).waiting;
 }
 
-async function signIn(): Promise<void> {
+/** Signs in with a passkey; one of someone nobody let in yet gives their request to wait with instead. */
+async function signIn(): Promise<SignUpTicket | undefined> {
   // The profile picked on the conversations page: its passkeys are named in the request (see loginOptions).
   const credential = await askCredential(localStorage.getItem(PROFILE_KEY) ?? undefined);
-  const done = await postJson<{ session: string }>("/api/auth/login/verify", { credential });
-  localStorage.setItem(SESSION_KEY, done.session);
-  localStorage.setItem(PASSKEY_OFFER_KEY, "done");
+  const done = await postJson<{ session: string } | { waiting: SignUpTicket }>("/api/auth/login/verify", { credential });
+  if ("waiting" in done) return done.waiting;
+  signedIn(done.session);
   // An iPhone's Home Screen app keeps its own storage, so its first sign-in is that device's first screen where
   // notifications can be turned on (Safari cannot take them).
   if (window.matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true) offerNext(PUSH_OFFER_KEY);
+  return undefined;
+}
+
+/** What this browser waits to join with (SignUpTicket), so that the page can be closed and opened again. */
+const WAITING_KEY = "agent-bus.signUp";
+const ASK_MS = 3000;
+
+/** Waits with `ticket` until someone decides: let in, the conversations page opens; else the sign-in card says why not. */
+async function waitToJoin(ticket: SignUpTicket): Promise<void> {
+  localStorage.setItem(WAITING_KEY, JSON.stringify(ticket));
+  localStorage.setItem(PROFILE_KEY, ticket.name);
+  el("auth-signin").hidden = el("auth-signup").hidden = true;
+  show("auth-waiting");
+  el("auth-waiting-name").textContent = `@${ticket.name}`;
+  el("auth-waiting-command").textContent = `agent-hub sign-up allow ${ticket.name}`;
+  for (;;) {
+    // As kept now: another tab may have opened the request again, or ended the wait.
+    const kept = localStorage.getItem(WAITING_KEY);
+    if (kept === null) return location.assign(localStorage.getItem(SESSION_KEY) ? "/" : "/auth");
+    // No answer (the Hub restarts, the connection dropped): asked again.
+    const now = await postJson<SignUpState>("/api/auth/signup/state", { secret: (JSON.parse(kept) as SignUpTicket).secret }).catch(() => undefined);
+    if (now?.state === "allowed") {
+      signedIn(now.session);
+      offerNext(PUSH_OFFER_KEY);
+      localStorage.removeItem(WAITING_KEY);
+      return location.assign("/");
+    }
+    if (now?.state === "waiting") el("auth-waiting-host").hidden = now.administrators;
+    else if (now && kept === localStorage.getItem(WAITING_KEY)) {
+      localStorage.removeItem(WAITING_KEY);
+      el("auth-waiting").hidden = true;
+      show("auth-signin");
+      msg.textContent =
+        now.state === "refused"
+          ? `An administrator did not let you in as @${now.name}. You can ask again with Sign up.`
+          : "This page no longer has your request to join. Sign in with the passkey you made for it to see where it stands.";
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, ASK_MS));
+  }
 }
 
 async function signInWithPassword(human: string, password: string): Promise<void> {
@@ -352,11 +394,14 @@ function wireAccount(site: Site, me: string): void {
   });
 }
 
-/** Runs a sign-in; on success the conversations page opens (it needs the session this sets), else `said` says why not. */
-const run = (action: () => Promise<void>, said: HTMLElement = msg) => (): void => {
+/**
+ * Runs a sign-in; on success the conversations page opens (it needs the session this sets), or the page waits with the
+ * request to join it gave; else `said` says why not.
+ */
+const run = (action: () => Promise<SignUpTicket | undefined | void>, said: HTMLElement = msg) => (): void => {
   said.textContent = "";
   action().then(
-    () => location.assign("/"),
+    (ticket) => (ticket ? waitToJoin(ticket) : location.assign("/")),
     (err: Error) => {
       const instead = err.name === "InvalidStateError" ? " Sign in with it instead: open /auth and choose Sign in with a passkey." : "";
       said.textContent = passkeyHint(err) + instead;
@@ -395,6 +440,7 @@ async function boot(): Promise<void> {
   }
   const me = state.me;
   if (me) {
+    localStorage.removeItem(WAITING_KEY);
     el("auth-link-btn").addEventListener("click", () => {
       msg.textContent = "";
       showLink(state, me).catch((err: Error) => (msg.textContent = err.message));
@@ -444,7 +490,7 @@ async function boot(): Promise<void> {
   show("auth-signin");
   el("auth-passkey-lead").textContent = state.passwords ? "Or sign in with a passkey, if you made one for this Hub." : "Everyone on this Hub signs in, with a passkey made for it.";
   el("auth-signin-btn").classList.toggle("btn-primary", !state.passwords);
-  // Sign up only where the Hub offers it (`--sign-up`, Ümit #34409); elsewhere a newcomer is added by its owner.
+  // Sign up only where the Hub offers it (its setting; Can #39536); elsewhere a newcomer is added by its owner.
   el("auth-signup-open").hidden = !state.signUp;
   el("auth-signup-hint").hidden = !state.signUp;
   el("auth-nosignup-hint").hidden = !!state.signUp;
@@ -463,6 +509,12 @@ async function boot(): Promise<void> {
     const name = el<HTMLInputElement>("auth-signup-name").value.trim();
     if (name) run(() => signUp(name))();
   });
+  el("auth-waiting-other").addEventListener("click", () => {
+    localStorage.removeItem(WAITING_KEY);
+    location.reload();
+  });
+  const waiting = localStorage.getItem(WAITING_KEY);
+  if (waiting) void waitToJoin(JSON.parse(waiting) as SignUpTicket);
 }
 
 // An invite link pasted into this page's address bar changes only the hash, which does not reload the page.

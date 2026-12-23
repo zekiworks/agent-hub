@@ -7380,16 +7380,30 @@ ul.md-list ul.md-list { list-style: circle; }
   font-size: 13px;
 }
 
-/* Machines asking to put agents on the bus (first contact with an agent token): over the page, top right. */
+/* The command that lets someone in on the Hub's computer (Can #39536). */
+#auth-waiting-host code {
+  display: block;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+/* Machines asking to put agents on the bus (first contact with an agent token), and people asking to join (signups.ts):
+   over the page, top right; more than fit the screen scroll. */
 .agent-requests {
   position: fixed;
-  top: 56px;
+  top: var(--requests-top, 56px);
   right: 16px;
+  max-height: calc(100dvh - var(--requests-top, 56px) - 8px);
+  overflow-y: auto;
   z-index: 50;
+  max-width: min(440px, calc(100vw - 32px));
+}
+
+.agent-requests,
+.agent-requests > div {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-width: min(440px, calc(100vw - 32px));
 }
 
 .agent-request {
@@ -7432,6 +7446,12 @@ ul.md-list ul.md-list { list-style: circle; }
   margin-top: 6px;
   color: var(--warning);
   font-size: 13px;
+}
+
+/* Settings → Sign up: each person who waits, with Let in and Refuse. */
+.sign-up-waiting {
+  margin: 0 0 16px;
+  overflow-wrap: anywhere;
 }
 
 /* The first screen's offer of notifications on a device that just made its passkey (pushoffer.ts; Ümit #33323, i2):

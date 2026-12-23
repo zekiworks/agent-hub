@@ -25,7 +25,8 @@ import { setDetails, setPhoneList, wasBehind } from "./phones";
 import { pushOnHere, pushState } from "./push";
 import { offerPasskey } from "./passkeyoffer";
 import { offerPush } from "./pushoffer";
-import { watchUpdates } from "./updates";
+import { administers, watchUpdates } from "./updates";
+import { loadSignUps } from "./signups";
 import { askProfile } from "./profile";
 import { applyReceipt, keepLinksWhenCopied, pulseUnread, renderAll, renderMessages, showEmpty, updateSeenLine } from "./render";
 import { navigate, parseHash, parseThread, takeLatestEntry, threadHash, viewHash } from "./routing";
@@ -430,6 +431,9 @@ function handleFrame(frame: ViewerServerFrame): void {
       startChecked = true;
       if (newestLoaded !== undefined && frame.seq > newestLoaded) void resync(newestLoaded);
       break;
+    case "sign-ups":
+      void loadSignUps();
+      break;
     case "error":
       // The session ended (signed out elsewhere, passkey removed): sign in again.
       location.assign("/auth");
@@ -465,6 +469,7 @@ async function resync(after = knownUntil()): Promise<void> {
   void loadAgentRequests();
   try {
     await loadState();
+    if (administers()) void loadSignUps();
     drawAccount();
   } catch (err) {
     setLinkStatus("offline", `state refresh failed: ${errorText(err)}`);
@@ -588,6 +593,7 @@ async function boot(): Promise<void> {
   // (Codex #34757: after a sign-out, the next person signed in here saw the last one's searches and filters).
   restoreState(signedIn);
   void loadAgentRequests();
+  if (administers()) void loadSignUps();
   // Admin page keys rotate hourly. Renew before expiry, even on a page opened just before the hour.
   const refreshKeys = () => void loadAuth().catch(() => undefined);
   setInterval(refreshKeys, KEY_REFRESH_MS);

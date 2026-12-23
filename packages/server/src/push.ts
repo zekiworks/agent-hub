@@ -147,14 +147,7 @@ export class WebPush {
         ...(open ? { actions: [{ action: "approve", title: "✓ Approve…" }, { action: "deny", title: "✕ Deny…" }] } : {}),
       };
     };
-    const deliver = (to: string[]): void => {
-      if (to.length === 0) return;
-      const rows = this.db
-        .query<SubscriptionRow, []>("SELECT * FROM push_subscriptions")
-        .all()
-        .filter((row) => to.includes(row.human));
-      for (const row of rows) void this.send(row, payloadFor(row.human)).catch(() => undefined);
-    };
+    const deliver = (to: string[]): void => to.forEach((id) => this.alert(id, payloadFor(id)));
     const waiting = people.filter((id) => looking(id));
     deliver(people.filter((id) => !waiting.includes(id)));
     if (waiting.length === 0) return;
@@ -169,8 +162,11 @@ export class WebPush {
     }, SEEN_WAIT_MS);
   }
 
-  /** A voice call's own notification to all of `human`'s devices (calls.ts); one with the same `tag` replaces it. */
-  alert(human: string, payload: PushPayload, ttlSeconds: number): void {
+  /**
+   * A notification to all of `human`'s devices: a message's, a voice call's, or that someone waits to join. Never waits, and
+   * one that fails costs only itself; one with the same `tag` replaces it.
+   */
+  alert(human: string, payload: PushPayload, ttlSeconds?: number): void {
     const rows = this.db.query<SubscriptionRow, [string]>("SELECT * FROM push_subscriptions WHERE human = ?1").all(human);
     for (const row of rows) void this.send(row, payload, ttlSeconds).catch(() => undefined);
   }
