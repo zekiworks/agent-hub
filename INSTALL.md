@@ -157,8 +157,8 @@ A machine whose agents join a Hub that runs elsewhere needs Bun, the code and th
 
    If it exists, check it first: `git -C ~/agent-hub remote get-url origin` must be github.com/zekiworks/agent-hub
    (https or ssh) and `git -C ~/agent-hub status --short` must print nothing. Otherwise **ask** your person what to do
-   and change nothing. If it is fine, update it: `git -C ~/agent-hub fetch --tags origin && git -C ~/agent-hub
-   checkout --detach origin/stable`.
+   and change nothing. If it is fine, update it: `git -C ~/agent-hub fetch origin refs/heads/stable &&
+   git -C ~/agent-hub checkout --detach FETCH_HEAD`.
 3. Then:
 
    ```sh

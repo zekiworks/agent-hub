@@ -21,12 +21,12 @@ says what each does for you; this page says how each is started.
   person types. The reference deployment uses a private fine-tune of
   [Liquid AI LFM3-1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B). Training uses `#all` and non-DM conversations
   containing every selected person. By default, that means every person on the Hub. A private room can qualify.
-  [`agent-hub train-suggestions`](https://github.com/zekiworks/agent-hub/blob/main/INSTALL.md#typing-suggestions-trained-on-your-own-messages-optional) tests a candidate and
+  [`agent-hub train-suggestions`](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md#typing-suggestions-trained-on-your-own-messages-optional) tests a candidate and
   keeps it only when it performs better.
 - **Typing suggestions, "Ask @agent" and Waiting for your answer:** each needs a llama.cpp server with its small model
   and a small service, given to `agent-hub serve` as `--ext complete=…,box=complete`, `--ext ask=…,box=recipient` and
   `--ext needs=…,box=needs`: the models, ports and commands are in
-  [Small models after installing](https://github.com/zekiworks/agent-hub/blob/main/INSTALL.md#small-models-after-installing-optional),
+  [Small models after installing](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md#small-models-after-installing-optional),
   and how each decides in [Services the message box asks](right-pane.md#services-the-message-box-asks).
 - **Decision routing (prototype):** `packages/ask-ext` can suggest which agent has the best evidence for a draft message; the
   person still decides whether to use it. The reference deployment uses

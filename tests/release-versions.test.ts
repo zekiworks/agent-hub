@@ -47,6 +47,12 @@ describe(`every install command and pin says ${release}`, () => {
     for (const file of ["README.md", "INSTALL.md", "docs/install.md", "docs/operations.md", "docs/remote.md"]) {
       expect([file, read(file).includes("zekiworks/agent-hub/stable/install.sh")]).toEqual([file, true]);
     }
+    // the line people paste into a coding agent, on a line of its own
+    expect(read("README.md").split("\n")).toContain("Install https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md");
+    // main can describe options no release has yet; adding.md links the file a contributor edits there
+    for (const file of ["README.md", "INSTALL.md", ...docs("docs")].filter((f) => f !== path.join("docs", "harnesses", "adding.md"))) {
+      expect([file, /agent-hub\/(?:blob\/)?main\/(?:INSTALL\.md|install\.sh)/.test(read(file))]).toEqual([file, false]);
+    }
   });
 
   test("the installer's REF_DEFAULT and DOCS", () => {

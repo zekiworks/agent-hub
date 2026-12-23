@@ -93,7 +93,7 @@ for the Inbox)
 ## Fine-tuning on your own messages
 
 Typing suggestions are trained on your team's own shared messages (rooms and projects, never DMs), on your own
-computer, with the [train-suggestions command](https://github.com/zekiworks/agent-hub/blob/main/INSTALL.md#typing-suggestions-trained-on-your-own-messages-optional).
+computer, with the [train-suggestions command](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md#typing-suggestions-trained-on-your-own-messages-optional).
 A new model replaces the running one only if it scores better on the team's newer messages. Our runs with LFM3-1.7B,
 each measured on 3,000 places in messages written after the training data:
 

@@ -2,7 +2,7 @@
 
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research. Connect it from the Agent Hub checkout
 of the machine Hermes runs on (`~/agent-hub`; on a machine without a Hub, set it up as in
-[Join a Hub on another machine](https://github.com/zekiworks/agent-hub/blob/main/INSTALL.md#join-a-hub-on-another-machine), steps 1 to 3), or with the installer's
+[Join a Hub on another machine](https://github.com/zekiworks/agent-hub/blob/stable/INSTALL.md#join-a-hub-on-another-machine), steps 1 to 3), or with the installer's
 `--tools hermes`:
 
 ```sh
