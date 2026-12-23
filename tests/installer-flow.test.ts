@@ -261,11 +261,13 @@ async function unattended(...args: string[]): Promise<Run> {
 const TAILSCALE = "Needed to use the Hub from your phone or other computers, at home or away; not needed on this computer alone. [Y/n] ";
 const USERNAME: Answer = ["Administrator username: ", "Maya\r"];
 const SECRET: Answer[] = [["Password: ", `${PASSWORD}\r`], ["Again: ", `${PASSWORD}\r`]];
-const QUIET = ["--tools", "none", "--extensions", "tasks", "--live", "no"];
+const SIGN_UP = "Let people sign up on the website? Each one waits until you let them in. [Y/n] ";
+const QUIET = ["--tools", "none", "--extensions", "tasks", "--live", "no", "--sign-up", "no"];
 
 const codes = (out: string): number => out.split("\n").filter((line, i, lines) => /[▀▄█]/.test(line) && !/[▀▄█]/.test(lines[i - 1] ?? "")).length;
 const dataDir = (): string => at(".agent-hub");
-const hubState = async (): Promise<{ publicUrls: string[] }> => (await fetch(`http://127.0.0.1:${port}/api/auth/state`)).json() as Promise<{ publicUrls: string[] }>;
+const hubState = async (): Promise<{ publicUrls: string[]; signUp: boolean }> =>
+  (await fetch(`http://127.0.0.1:${port}/api/auth/state`)).json() as Promise<{ publicUrls: string[]; signUp: boolean }>;
 const healthy = (): Promise<boolean> => fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.ok, () => false);
 function rows(sql: string): unknown[] {
   const db = new Database(path.join(dataDir(), "message-bus.sqlite"), { readonly: true });
@@ -619,6 +621,8 @@ test("bad --admin options stop before anything is changed", async () => {
     [["--admin", "maya", "--admin-password-file", at("none")], "is not a file of yours that only you can read"],
     [["--name", "leo", "--admin", "maya", "--admin-password-file", at("open")], "are two people"],
     [["--name", "leo", "--tailscale", "maybe"], "is not yes or no"],
+    [["--name", "leo", "--sign-up", "maybe"], '--sign-up: "maybe" is not yes or no'],
+    [["--update", "--sign-up", "yes"], "--update keeps the Hub as it was set up, so it takes no other option"],
   ] as const) {
     const run = await unattended(...args);
     expect(run.code, run.out).toBe(1);
@@ -674,7 +678,7 @@ test("the tools and extensions are chosen before a new Hub starts, the tools con
   expect(stopped.out).not.toMatch(/Starting the Hub|username/);
   expect(existsSync(dataDir())).toBe(false);
 
-  const first = await atTerminal([[menu, "\r"], [extensions, "\r"], ["Install Tailscale? ", "n\r"], USERNAME, ...SECRET], "--live", "no");
+  const first = await atTerminal([[menu, "\r"], [extensions, "\r"], ["Install Tailscale? ", "n\r"], USERNAME, ...SECRET, [SIGN_UP, "\r"]], "--live", "no");
   expect(first.code, first.out).toBe(0);
   expect(first.out.indexOf("Connecting qwen: agent-hub install qwen")).toBeGreaterThan(first.out.indexOf(`The Hub answers on http://localhost:${port}`));
   expect(readFileSync(at(".qwen/settings.json"), "utf8")).toContain(`http://127.0.0.1:${port}`);
@@ -684,6 +688,60 @@ test("the tools and extensions are chosen before a new Hub starts, the tools con
   expect(again.code, again.out).toBe(0);
   expect(existsSync(at(".qwen/settings.json"))).toBe(false);
 }, 90_000);
+
+const ASKS_SIGN_UP = ["--tools", "none", "--extensions", "tasks", "--live", "no", "--tailscale", "no"];
+const hubPid = (): string => readFileSync(at(".local/state/agent-hub/hub.pid"), "utf8").trim();
+
+test("a new Hub at a terminal is asked once whether people may sign up: Enter turns it on, in the Hub's data and not in how it is started", async () => {
+  // Stopped at the question: the next run keeps the administrator and asks again.
+  const stopped = await atTerminal([USERNAME, ...SECRET, [SIGN_UP, "\x03"]], ...ASKS_SIGN_UP);
+  expect(stopped.code, stopped.out).toBe(130);
+  expect(admins()).toEqual(["maya"]);
+  expect(await healthy()).toBe(false);
+  const run = await atTerminal([[SIGN_UP, "\r"]], ...ASKS_SIGN_UP);
+  expect(run.code, run.out).toBe(0);
+  expect(run.out).toContain("People can sign up on the website; each one waits until an administrator lets them in.");
+  expect(run.out).not.toContain("This Hub has no administrator yet");
+  expect((await hubState()).signUp).toBe(true);
+  const pid = hubPid();
+  expect(Bun.spawnSync(["ps", "-ww", "-o", "args=", "-p", pid]).stdout.toString()).toMatch(/ serve (?!.*--sign-up)/);
+
+  // A Hub that runs is not asked, and an update asks nothing: both keep it.
+  for (const args of [["--name", "maya", ...ASKS_SIGN_UP], ["--update"]]) {
+    const again = await atTerminal([], ...args);
+    expect(again.code, again.out).toBe(0);
+    expect((await hubState()).signUp).toBe(true);
+  }
+  expect(hubPid()).toBe(pid);
+}, 120_000);
+
+test("signing up: n keeps it off; --sign-up changes it on a Hub that runs, without a restart; without a terminal nothing is asked or changed", async () => {
+  const first = await atTerminal([USERNAME, ["Password: ", "\x04"], [SIGN_UP, "n\r"]], ...ASKS_SIGN_UP);
+  expect(first.code, first.out).toBe(0);
+  expect((await hubState()).signUp).toBe(false);
+  const pid = hubPid();
+  const on = await unattended("--name", "maya", "--tools", "none", "--sign-up", "yes");
+  expect(on.code, on.out).toBe(0);
+  expect((await hubState()).signUp).toBe(true);
+  // Nobody could decide on the website: it says how to make someone an administrator, or to decide here.
+  expect(on.out).toContain("This Hub has no administrator yet. To let people in on the website, run: ~/.local/bin/agent-hub role maya --grant admin.");
+  const plain = await unattended("--name", "maya", "--tools", "none");
+  expect(plain.code, plain.out).toBe(0);
+  expect(plain.out).not.toMatch(/sign up on the website/);
+  expect((await hubState()).signUp).toBe(true);
+  const off = await unattended("--name", "maya", "--tools", "none", "--sign-up=no");
+  expect(off.code, off.out).toBe(0);
+  expect((await hubState()).signUp).toBe(false);
+  expect(hubPid()).toBe(pid);
+}, 120_000);
+
+test("a new Hub without a terminal and without --sign-up: not asked, and off as nobody has set it", async () => {
+  const run = await unattended("--name", "maya", "--tools", "none");
+  expect(run.code, run.out).toBe(0);
+  expect(run.out).not.toMatch(/sign up on the website/);
+  expect((await hubState()).signUp).toBe(false);
+  expect(existsSync(path.join(dataDir(), "sign-up.json"))).toBe(false);
+}, 60_000);
 
 test("--update at a terminal: a Hub that runs keeps its people, address and service, and nothing is asked", async () => {
   expect((await atTerminal([[TAILSCALE, "n\r"], USERNAME, ...SECRET], ...QUIET)).code).toBe(0);
@@ -702,7 +760,7 @@ test("--update at a terminal: a Hub that runs keeps its people, address and serv
 
 test("--update that could not update a coding tool is not done: run again, it does that alone, with the Hub left running", async () => {
   executable("qwen", "#!/bin/sh\necho qwen 0.28.0\n");
-  const first = await atTerminal([[TAILSCALE, "n\r"], USERNAME, ...SECRET], "--tools", "qwen", "--extensions", "tasks", "--live", "no");
+  const first = await atTerminal([[TAILSCALE, "n\r"], USERNAME, ...SECRET, [SIGN_UP, "n\r"]], "--tools", "qwen", "--extensions", "tasks", "--live", "no");
   expect(first.code, first.out).toBe(0);
   const pid = readFileSync(at(".local/state/agent-hub/hub.pid"), "utf8");
   const settings = readFileSync(at(".qwen/settings.json"), "utf8");

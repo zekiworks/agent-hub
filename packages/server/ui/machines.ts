@@ -17,9 +17,14 @@ export async function loadAgentRequests(): Promise<void> {
   const pending = tokens.filter((t) => t.state === "pending");
   box.hidden = pending.length === 0;
   box.replaceChildren(...pending.map(requestCard));
-  // Below the top bar, whatever its height (on a phone it is taller and the card covered its buttons).
+  placeRequests();
+}
+
+/** Puts the requests (machines', and people's: signups.ts) below the top bar, whatever its height (on a phone it is
+ * taller and the card covered its buttons). */
+export function placeRequests(): void {
   const bar = document.querySelector(".topbar")?.getBoundingClientRect();
-  if (bar && bar.height > 0) box.style.top = `${Math.round(bar.bottom + 8)}px`;
+  if (bar && bar.height > 0) el("requests").style.setProperty("--requests-top", `${Math.round(bar.bottom + 8)}px`);
 }
 
 function requestCard(t: AgentTokenInfo): HTMLElement {

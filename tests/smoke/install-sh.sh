@@ -2000,13 +2000,14 @@ check "did not update or connect it" sh -c "! grep -qE \"Updating qwen|Connectin
 check "qwen's settings name no Hub" as_maya '! grep -q "7800" ~/.qwen/settings.json 2>/dev/null'
 check "the saved list no longer has it, nor do the uninstall steps" sh -c "docker exec -u maya '$NAME' sh -c '! grep -qx qwen ~/.local/state/agent-hub/tools 2>/dev/null' && ! grep -q 'uninstall qwen' '$TMP/qwenoff.log'"
 
-echo "== a new Hub at a terminal (Can #35625): the tools, the extensions (Typing checked, its server), Tailscale (n), the administrator and password, Live (n); answers typed ahead"
+echo "== a new Hub at a terminal (Can #35625): the tools, the extensions (Typing checked, its server), Tailscale (n), the administrator and password, signing up (Enter: yes), Live (n); answers typed ahead"
 wipe_all
 check "the model servers run" models_up
 HUB_DIR=/home/maya/hub100
 REF=v1.0.0
-check "terminal run exits 0" run_log newtty 'printf "\nj \nhttp://127.0.0.1:9972\nn\nMaya\nmy smoke password\nmy smoke password\nn\n" | script -qec "sh </srv/install.sh" /dev/null'
+check "terminal run exits 0" run_log newtty 'printf "\nj \nhttp://127.0.0.1:9972\nn\nMaya\nmy smoke password\nmy smoke password\n\nn\n" | script -qec "sh </srv/install.sh" /dev/null'
 check "asked about the tools, the extensions, Tailscale and the administrator, in that order, before the Hub started" sh -c "awk '/Select the coding tool/ && !a { a = NR } /Select Agent Hub extensions/ && !e { e = NR } /Install Tailscale\?/ && !b { b = NR } /Administrator username:/ && !c { c = NR } /==> Starting the Hub/ && !d { d = NR } END { exit !(a && a <= e && e <= b && b <= c && c < d) }' '$TMP/newtty.log'"
+check "people can sign up there" sh -c "docker exec '$NAME' curl -fsS http://127.0.0.1:7800/api/auth/state | grep -q '\"signUp\":true'"
 check "never the old question" lacks newtty "Your name on the Hub"
 check "the Hub started once, with the extensions" lacks newtty "Changing the Hub's extensions"
 check "typing runs" ext_run complete

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { deliveryHeaderSeqs, type Message } from "@agent-bus/protocol";
+import { deliveryHeaderSeqs, type Message, type SignUpTicket } from "@agent-bus/protocol";
 import { addPerson, createBusServer, createInvite, type BusServerHandle } from "@agent-bus/server";
 import { HumanAuth } from "../packages/server/src/auth";
 import { linkKey } from "../packages/server/link-keys";
@@ -261,16 +261,16 @@ test("agent-hub add-person refuses, changing nothing, an agent, an agent's old n
   expect(cli("add-person", "alpha", "--data-dir", dataDir)).toMatchObject({ code: 1 });
 });
 
-// ---- Sign Up (Can #33343) ----
+// ---- Sign Up (Can #33343); who lets people in, and the setting, are in sign-up.test.ts ----
 
-test("Sign Up is off unless the Hub is started with it (--sign-up): the sign-in page is told, and nobody can make an account", async () => {
+test("Sign Up is off until someone turns it on: the sign-in page is told, and nobody can ask to join", async () => {
   const { call } = start();
   expect((await call("/api/auth/state")).body.signUp).toBe(false);
   expect((await call("/api/auth/signup/options", { name: "dave" })).status).toBe(404);
   expect((await call("/api/auth/signup/verify", { credential: {} })).status).toBe(404);
 });
 
-test("Sign Up makes an ordinary person with a passkey: signed in, verified, among the people, still after a restart", async () => {
+test("Sign Up makes an ordinary person with a passkey once they are let in: signed in, verified, among the people, still after a restart", async () => {
   const { origin, call, enroll } = start({ signUp: true });
   expect((await call("/api/auth/state")).body.signUp).toBe(true);
   const carol = await enroll("carol");
@@ -278,9 +278,14 @@ test("Sign Up makes an ordinary person with a passkey: signed in, verified, amon
   const options = await call("/api/auth/signup/options", { name: "  Dave " });
   expect(options.status).toBe(200);
   expect((options.body as { user: { name: string } }).user.name).toBe("dave");
-  const done = await call("/api/auth/signup/verify", { credential: dave.create(options.body as never) });
-  expect(done.status).toBe(200);
-  expect(done.body.human).toBe("dave");
+  const asked = await call("/api/auth/signup/verify", { credential: dave.create(options.body as never) });
+  expect(asked.status).toBe(200);
+  expect(asked.session).toBe("");
+  const waiting = asked.body.waiting as SignUpTicket;
+  expect(waiting.name).toBe("dave");
+  expect(cli("sign-up", "allow", "dave", "--data-dir", dataDir).code).toBe(0);
+  const done = await call("/api/auth/signup/state", { secret: waiting.secret });
+  expect(done.body).toMatchObject({ state: "allowed", human: "dave" });
   expect((await call("/api/auth/state", undefined, done.session)).body).toMatchObject({ me: "dave" });
   const said = await call("/api/messages", { from: "dave", to: "@carol", text: "hello, I am new" }, done.session);
   expect((said.body.message as Message).verified).toBe(true);
@@ -313,7 +318,7 @@ test("Sign Up refuses a name someone has: a person with or without a passkey, an
   }
   expect((await call("/api/auth/signup/options", { name: "***" })).status).toBe(400);
 
-  // Two people pick "erin" at once: the first passkey makes her; the second is refused and makes nothing.
+  // Two people pick "erin" at once: the first passkey waits as her; the second is refused and keeps nothing.
   const [first, second] = [new SoftAuthenticator(origin), new SoftAuthenticator(origin)];
   const a = await call("/api/auth/signup/options", { name: "erin" });
   const b = await call("/api/auth/signup/options", { name: "erin" });
@@ -321,7 +326,7 @@ test("Sign Up refuses a name someone has: a person with or without a passkey, an
   const lost = await call("/api/auth/signup/verify", { credential: second.create(b.body as never) });
   expect(lost.status).toBe(409);
   const check = new Database(path.join(dataDir, "message-bus.sqlite"), { readonly: true });
-  expect(check.query("SELECT COUNT(*) AS n FROM auth_credentials WHERE human = 'erin'").get()).toEqual({ n: 1 });
+  expect(check.query("SELECT COUNT(*) AS n FROM auth_signup_requests WHERE name = 'erin'").get()).toEqual({ n: 1 });
   check.close();
   const login = await call("/api/auth/login/options", {});
   expect((await call("/api/auth/login/verify", { credential: second.get(login.body as never) })).status).toBe(403);

@@ -42,9 +42,22 @@ function passwordSource(auth: HumanAuth, req: Request, caller: Caller): string {
   const loopback = LOOPBACK.test(caller.address);
   if (!caller.tls && loopback && LOCALHOST.test(host) && origin === `http://${host}` && !FORWARDED.some((name) => req.headers.has(name))) return THIS_COMPUTER;
   if (loopback && origin !== null && auth.httpsOrigins().includes(origin)) {
-    return req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || "proxy";
+    return forwardedFor(req) ?? "proxy";
   }
   throw new HttpError(403, "The Hub takes passwords only over HTTPS, or at localhost on its own computer. Open Agent Hub at one of those addresses.");
+}
+
+/** The client's address as the proxy on this computer gave it: the last one in X-Forwarded-For. */
+function forwardedFor(req: Request): string | undefined {
+  return req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || undefined;
+}
+
+/**
+ * Where a request to join comes from, as its limit counts it (sign-up.ts): the socket's address, or the client's behind
+ * a proxy on this computer. From elsewhere a forwarding header is anyone's to write, so it is not read.
+ */
+function signupSource(req: Request, caller: Caller): string {
+  return LOOPBACK.test(caller.address) ? (forwardedFor(req) ?? THIS_COMPUTER) : caller.address;
 }
 
 /** Answers a request under /api/auth/; `site` is what the website needs to know to offer passkeys. */
@@ -67,8 +80,8 @@ export async function handleAuth(
       publicPasskeyOrigins: auth.publicPasskeyOrigins(),
       httpsPort: site.httpsPort ?? null,
       me,
-      // Whether the sign-in page offers Sign up (`--sign-up`; off unless given, Ümit #34409).
-      signUp: !!auth.signups,
+      // Whether the sign-in page offers Sign up: the Hub's setting (sign-up.ts; Can #39536).
+      signUp: !!auth.signups?.on(),
       enrolled: auth.enrolled(),
       // Whether the sign-in page asks for a name and password (Can #35625).
       passwords: auth.takesPasswords(),
@@ -87,14 +100,17 @@ export async function handleAuth(
     const result = auth.registerVerify(await readJsonObject(req), deviceLabel(req));
     return json({ human: result.human, session: result.token });
   }
-  // Sign Up (Can #33343): a new person, named by themselves, with a passkey.
+  // Sign Up (Can #33343): someone new, named by themselves, with a passkey; they wait until an administrator lets them
+  // in (Can #39536). Their page asks with its secret what became of that.
   if (method === "POST" && pathname === "/api/auth/signup/options") {
     const body = await readJsonObject(req);
-    return json(auth.signupOptions(body.name, origin));
+    return json(auth.signupOptions(body.name, origin, signupSource(req, caller)));
   }
   if (method === "POST" && pathname === "/api/auth/signup/verify") {
-    const result = auth.signupVerify(await readJsonObject(req), deviceLabel(req));
-    return json({ human: result.human, session: result.token });
+    return json({ waiting: auth.signupVerify(await readJsonObject(req), deviceLabel(req), signupSource(req, caller)) });
+  }
+  if (method === "POST" && pathname === "/api/auth/signup/state") {
+    return jsonNoStore(auth.signupState((await readJsonObject(req)).secret, deviceLabel(req)));
   }
   if (method === "POST" && pathname === "/api/auth/login/options") {
     const body = await readJsonObject(req);
@@ -102,7 +118,7 @@ export async function handleAuth(
   }
   if (method === "POST" && pathname === "/api/auth/login/verify") {
     const result = auth.loginVerify(await readJsonObject(req), deviceLabel(req));
-    return json({ human: result.human, session: result.token });
+    return json("waiting" in result ? result : { human: result.human, session: result.token });
   }
   if (method === "POST" && pathname === "/api/auth/password") {
     const source = passwordSource(auth, req, caller);
