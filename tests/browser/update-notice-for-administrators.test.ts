@@ -122,9 +122,12 @@ test("a look that fails says why and waits a day too, also after a restart; what
   const hub = hubWith(20);
   for (let i = 0; i < 100 && !(await updates(hub)).error; i++) await Bun.sleep(20);
   expect((await updates(hub)).error).toContain("did not lead to a release");
+  // Nobody has set it: kept as that, so the default still counts after a restart.
+  expect(JSON.parse(readFileSync(path.join(hub.dataDir, "update-check.json"), "utf8")).daily).toBeNull();
   const again = hubWith(20, await stopped(hub));
   await Bun.sleep(300);
   expect(asked).toBe(1);
+  expect((await updates(again)).daily).toBe(true);
   latest = "v1.4.0";
   expect((await updates(again, { look: true })).error).toBeUndefined();
   latest = "nowhere";
@@ -134,7 +137,7 @@ test("a look that fails says why and waits a day too, also after a restart; what
 });
 
 test("a setting that cannot be read is off, not the default, until an administrator sets it again", async () => {
-  for (const bad of ["{ cut sho", '{"daily":"no"}', "null"]) {
+  for (const bad of ["{ cut sho", '{"daily":"no"}', "null", "[]", "{}", '{"daliy":false}', '{"daily":null,"latest":["1.4.0"]}']) {
     const first = hubWith();
     const data = await stopped(first);
     const file = path.join(data.dataDir, "update-check.json");
