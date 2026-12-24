@@ -11,6 +11,7 @@ import { GITHUB, isReleaseTag, newestRelease, releaseHighlights, releasePage, ty
 const DAY_MS = 86_400_000;
 /** Whether a Hub nobody has set this for looks once a day. */
 const DAILY_BY_DEFAULT = true;
+const FILE = "update-check.json";
 
 interface Saved {
   /** null: nobody has set it. Always in the file, so that one without it is known to be damaged, not taken for that. */
@@ -65,6 +66,16 @@ function read(file: string): Saved {
   return saved;
 }
 
+/** Whether a Hub with this data looks once a day, for the installer's last lines: not when what it saved is damaged (UpdateCheck). */
+export function looksDaily(dataDir: string): boolean {
+  try {
+    return dailyOf(read(path.join(dataDir, FILE)));
+  } catch {
+    return false;
+  }
+}
+const dailyOf = (saved: Saved): boolean => saved.daily ?? DAILY_BY_DEFAULT;
+
 export class UpdateCheck {
   private saved: Saved;
   private readonly file: string;
@@ -77,7 +88,7 @@ export class UpdateCheck {
   private stopped = false;
 
   constructor(private readonly dataDir: string, options: UpdateCheckOptions) {
-    this.file = path.join(dataDir, "update-check.json");
+    this.file = path.join(dataDir, FILE);
     this.source = options.source ?? GITHUB;
     this.version = options.version ?? hubPackage.version;
     try {
@@ -94,7 +105,7 @@ export class UpdateCheck {
   }
 
   private get daily(): boolean {
-    return this.saved.daily ?? DAILY_BY_DEFAULT;
+    return dailyOf(this.saved);
   }
 
   private save(change: Partial<Saved>): void {

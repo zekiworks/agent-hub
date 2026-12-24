@@ -743,6 +743,24 @@ test("a new Hub without a terminal and without --sign-up: not asked, and off as 
   expect(existsSync(path.join(dataDir(), "sign-up.json"))).toBe(false);
 }, 60_000);
 
+test("one line says that the Hub looks for new versions once a day and what turns it off, and none once it is off (Ümit #40656)", async () => {
+  const said = /New versions: once a day the Hub asks GitHub .* To turn that off: Settings → Updates → Look for a new version once a day\./;
+  const first = await unattended("--name", "maya", "--tools", "none");
+  expect(first.code, first.out).toBe(0);
+  expect(first.out).toMatch(said);
+  const again = async (setting: string): Promise<string> => {
+    writeFileSync(path.join(dataDir(), "update-check.json"), setting);
+    const run = await unattended("--name", "maya", "--tools", "none");
+    expect(run.code, run.out).toBe(0);
+    return run.out;
+  };
+  expect(await again('{"daily": false}')).not.toContain("New versions:");
+  expect(await again('{"daily" : true}')).toMatch(said);
+  // Damaged, the Hub looks no more until it is turned on again (Codex #41056).
+  expect(await again('{"daily": true,')).not.toContain("New versions:");
+  expect(await again('{"daily": true, "checkedAt": "bad"}')).not.toContain("New versions:");
+}, 90_000);
+
 test("--update at a terminal: a Hub that runs keeps its people, address and service, and nothing is asked", async () => {
   expect((await atTerminal([[TAILSCALE, "n\r"], USERNAME, ...SECRET], ...QUIET)).code).toBe(0);
   const pid = readFileSync(at(".local/state/agent-hub/hub.pid"), "utf8");
