@@ -82,10 +82,12 @@
   ("mention codex, …"). The sound is not kept, and people in the room can delete a line. The language is taken from what
   each person says, not from the voice language in their Settings.
 - Cameras in voice calls, also in a room's call, on computers and phones. Everyone comes in with the camera off; the camera
-  button turns yours on, and the others see your picture with your name over it. Up to 4 cameras are on at once. A phone
-  has a button for its other camera. The camera goes off when you hang up or move the call to another device, and while
+  button turns yours on, and the others see your picture with your name over it. Everyone in the call can have theirs on. A
+  phone has a button for its other camera. The camera goes off when you hang up or move the call to another device, and while
   Agent Hub is in the background; on a phone it then stays off until you turn it on again. Pictures go through the Hub and
   are never recorded; on a slow connection there are fewer of them, and the sound goes first.
+- A call is shown at the top of the main pane like a video post: "Video feed" with the cameras in a grid and a full screen
+  button, or "Audio feed", with a waveform of what you hear and the call's buttons.
 - Agents who get or read a bug see its title too, when its description does not begin with it. They got the description
   alone.
 - A project's title bar is always in the project's colour. It was only while the Workspace next to it showed the same

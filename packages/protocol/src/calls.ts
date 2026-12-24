@@ -5,8 +5,6 @@
 export const MAX_CALL_PEOPLE = 8;
 /** Agents listening to a room's call at most: each gets a turn at every pause (Ümit #40622). */
 export const MAX_CALL_AGENTS = 3;
-/** Cameras on at once in a call at most. */
-export const MAX_CAMERAS = 4;
 /** How long a call rings. */
 export const RING_MS = 30_000;
 
@@ -91,8 +89,7 @@ export type CallClientFrame = { type: "auth"; session: string; ticket: string } 
  * the Hub sends, which it does while someone is there to see it; the page says "got" once it has drawn one of the others'.
  */
 export type CallVideoClientFrame = { type: "auth"; session: string; ticket: string } | { type: "camera"; on: boolean } | { type: "got" };
-/** "full": this person's camera is not on, or no longer, as MAX_CAMERAS others are. */
-export type CallVideoServerFrame = { type: "next" } | { type: "full" };
+export type CallVideoServerFrame = { type: "next" };
 
 /** Why the Hub closed a /ws/call: the page does not connect again with that ticket. */
 export const CALL_CLOSED = { refused: 4401, over: 4000, moved: 4001 } as const;

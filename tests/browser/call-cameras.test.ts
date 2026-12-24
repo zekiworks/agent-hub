@@ -1,4 +1,4 @@
-// Cameras in a voice call as people have them: the camera button, everyone's picture with its name in the call's window,
+// Cameras in a voice call as people have them: the camera button, everyone's picture with its name in the call's feed,
 // and a camera that is off the moment it should be, also when the browser gives it late. Chrome's test camera is green.
 import { afterAll, beforeAll, expect } from "bun:test";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
@@ -107,6 +107,10 @@ const bar = (who: Someone) => who.page.locator(".call-bar");
 const button = (who: Someone, name: string) => who.page.getByRole("button", { name, exact: true }).locator("visible=true").first();
 /** The picture of `name` at `who`'s, once there is one. */
 const picture = (who: Someone, name: string) => who.page.locator(".call-picture:not(.blank)", { has: who.page.locator("figcaption", { hasText: new RegExp(`^${name}$`) }) });
+
+async function shot(who: Someone, name: string): Promise<void> {
+  if (process.env.SHOTS) await who.page.screenshot({ path: `${process.env.SHOTS}/${name}-${who.page.viewportSize()!.width}.png` });
+}
 
 /** `first` calls the others, or brings them into the call, and they join. */
 async function call(first: Someone, ...others: Someone[]): Promise<void> {
@@ -331,8 +335,15 @@ cameraTest("on a phone or tablet the camera stays off after the page was away, a
   }
 });
 
+/** The cameras' places at `who`'s, by rows from the top: how many are in each. */
+const rowsOf = async (who: Someone): Promise<number[]> => {
+  const tops = await who.page.locator(".call-picture").evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().top)));
+  return [...new Set(tops)].sort((a, b) => a - b).map((top) => tops.filter((t) => t === top).length);
+};
+const feed = (who: Someone) => who.page.getByRole("region", { name: "Call", exact: true });
+
 cameraTest(
-  "in a room's call with four cameras a phone keeps all buttons on the screen and nothing under the window, and a fifth person is told that four are on",
+  "the call is in the main pane like a post: an audio feed with a waveform of what is heard, then a video feed whose cameras are side by side, 2 × 2 and 3 × 2",
   [["can"], ["umit", { phone: 390 }], ["zarife", { phone: 360 }], ["cem"], ["eda", { phone: 360 }]],
   async (...pages) => {
     const [can, umit, zarife, cem, eda] = pages as [Someone, Someone, Someone, Someone, Someone];
@@ -342,29 +353,161 @@ cameraTest(
     await can.page.goto(`${hub.url}/#/c/${room}`);
     await button(can, "Call people in this room").click({ timeout: 10_000 });
     await can.page.getByRole("dialog").getByRole("button", { name: "Call", exact: true }).click({ timeout: 5000 });
+    await feed(can).getByText("Audio feed").waitFor({ timeout: 5000 });
     for (const who of [umit, zarife, cem, eda]) await who.page.getByRole("alertdialog", { name: /can is calling/ }).getByRole("button", { name: "Join" }).click({ timeout: 10_000 });
-    for (const who of [can, umit, zarife, cem]) await button(who, "Camera on").click({ timeout: 10_000 });
-    for (const who of pages) await until(async () => (await who.page.locator(".call-picture:not(.blank)").count()) === 4, `four pictures at ${who.person}'s`, 10_000);
-    const full = "4 cameras are on already, the most a call can show.";
-    await button(eda, full).tap();
-    await eda.page.locator(".call-note", { hasText: full }).waitFor({ timeout: 2000 });
-    expect(await watched(eda, (w) => w.cameras.length)).toBe(0);
-    if (process.env.SHOTS) await can.page.screenshot({ path: `${process.env.SHOTS}/room-four-cameras-1280.png` });
+    // The others' test microphones beep: a bar as tall as speech, where silence is a line of 2 px.
+    const tallest = () => feed(can).locator(".call-wave").evaluate((c: HTMLCanvasElement) => {
+      const { data, width } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
+      const rows = new Set<number>();
+      for (let i = 3; i < data.length; i += 4) if (data[i]! > 0) rows.add(Math.floor(i / 4 / width));
+      return rows.size / devicePixelRatio;
+    });
+    await until(async () => (await tallest()) > 8, "the waveform", 10_000);
+    expect(await feed(can).getByRole("button", { name: "Full screen" }).count()).toBe(0);
+    await shot(can, "audio-feed");
+
+    // Joined from a phone's list, the call is in front, in its room. Back on the list, its line leads there again.
     for (const who of [umit, zarife, eda]) {
-      // On the list of conversations, then in the room.
-      for (const inRoom of [false, true]) {
-        if (inRoom) await who.page.goto(`${hub.url}/#/c/${room}`);
-        for (const name of ["Hang up", "Turn your microphone off", who === eda ? full : "Camera off", "👂 No agent listens"]) await bar(who).getByRole("button", { name, exact: true }).tap({ trial: true, timeout: 5000 });
-        // The page begins under the window: its first button can be pressed.
-        await who.page.locator(inRoom ? "#back-btn" : "#agents-toggle").tap({ trial: true, timeout: 5000 });
-        const beyond = await who.page.evaluate(() => ({
-          page: document.documentElement.scrollWidth - innerWidth,
-          parts: [...document.querySelectorAll(".call-bar, .call-bar *")].filter((el) => el.getBoundingClientRect().right > innerWidth || el.getBoundingClientRect().left < 0).length,
-        }));
-        expect(beyond).toEqual({ page: 0, parts: 0 });
-        if (process.env.SHOTS) await who.page.screenshot({ path: `${process.env.SHOTS}/room-four-cameras-${who.page.viewportSize()!.width}-${who.person}-${inRoom ? "room" : "list"}.png` });
-      }
+      await feed(who).getByText("Audio feed").waitFor({ timeout: 5000 });
+      await who.page.locator("#back-btn").tap();
+      await feed(who).waitFor({ state: "hidden", timeout: 5000 });
+      await button(who, "Show").tap();
+      await feed(who).getByText("Audio feed").waitFor({ timeout: 5000 });
+      expect([await bar(who).count(), await who.page.getByRole("button", { name: "Show", exact: true }).locator("visible=true").count()]).toEqual([0, 0]);
     }
+    expect(await umit.page.evaluate(() => location.hash)).toBe(`#/c/${room}`);
+
+    const order = [can, umit, zarife, cem, eda];
+    const layouts = [[1], [2], [2, 1], [2, 2], [2, 2, 1]];
+    for (const [n, who] of order.entries()) {
+      await button(who, "Camera on").click({ timeout: 10_000 });
+      for (const other of pages) {
+        await until(async () => (await other.page.locator(".call-picture:not(.blank)").count()) === n + 1, `${n + 1} pictures at ${other.person}'s`, 10_000);
+        expect(await rowsOf(other)).toEqual(layouts[n]!);
+        await feed(other).getByText("Video feed").waitFor({ timeout: 1000 });
+      }
+      await shot(can, `video-${n + 1}`);
+      await shot(umit, `video-${n + 1}`);
+    }
+    for (const who of pages) {
+      for (const name of ["Hang up", "Turn your microphone off", "Camera off", "👂 No agent listens", "Full screen"]) await feed(who).getByRole("button", { name, exact: true }).click({ trial: true, timeout: 5000 });
+      // Nothing of the page is under it or beyond the screen: its box to write in still is there.
+      await who.page.locator("#composer-input").click({ trial: true, timeout: 5000 });
+      const beyond = await who.page.evaluate(() => ({
+        page: document.documentElement.scrollWidth - innerWidth,
+        parts: [...document.querySelectorAll(".call-feed, .call-feed *")].filter((el) => el.getBoundingClientRect().right > innerWidth || el.getBoundingClientRect().left < 0).length,
+      }));
+      expect(beyond).toEqual({ page: 0, parts: 0 });
+    }
+
+    // Writing on a phone, whose keyboard leaves half of the screen or less: the call is one line with its buttons, and
+    // the message box and Send are over the keyboard (Codex #41293).
+    for (const height of [420, 360]) {
+      const box = eda.page.locator("#composer-input");
+      await box.fill("a draft");
+      await eda.page.evaluate((height) => {
+        Object.defineProperty(visualViewport!, "height", { configurable: true, get: () => height });
+        visualViewport!.dispatchEvent(new Event("resize"));
+      }, height);
+      for (const part of [box, eda.page.locator("#send-btn"), feed(eda).getByRole("button", { name: "Hang up" })]) {
+        await part.click({ trial: true, timeout: 5000 });
+        const r = (await part.boundingBox())!;
+        expect(r.y).toBeGreaterThanOrEqual(0);
+        expect(r.y + r.height).toBeLessThanOrEqual(height);
+      }
+      expect(await eda.page.locator(".call-picture").first().isVisible()).toBe(false);
+      await shot(eda, `keyboard-${height}`);
+    }
+    await eda.page.locator("#composer-input").blur();
+    await eda.page.evaluate(() => {
+      Object.defineProperty(visualViewport!, "height", { configurable: true, get: () => innerHeight });
+      visualViewport!.dispatchEvent(new Event("resize"));
+    });
+    await eda.page.locator(".call-picture").first().waitFor({ timeout: 5000 });
+
+    // From the list into the Workspace: Show brings the call in front of both.
+    await umit.page.locator("#back-btn").tap();
+    await umit.page.locator('#ws-rail [data-ext]').first().tap();
+    await umit.page.locator("#pane").waitFor({ timeout: 5000 });
+    await button(umit, "Show").tap();
+    await feed(umit).getByRole("button", { name: "Full screen" }).tap({ trial: true, timeout: 5000 });
+    expect([await umit.page.locator("#pane").isVisible(), await bar(umit).count()]).toEqual([false, 0]);
+
+    // Who listens can be changed on the full screen, in a window over it.
+    await button(can, "Full screen").click();
+    await until(() => can.page.evaluate(() => document.fullscreenElement?.id === "call-feed"), "the full screen");
+    await feed(can).getByRole("button", { name: "👂 No agent listens" }).click();
+    const agents = can.page.getByRole("dialog", { name: "Agents listening to this call" });
+    await agents.getByRole("button", { name: "Cancel" }).click({ timeout: 5000 });
+    await button(can, "Leave full screen").click();
+
+    // Another conversation: still there, smaller, and the room's own thread of the call opens under it.
+    const tall = await feed(can).evaluate((el) => (el as HTMLElement).offsetHeight);
+    await can.page.goto(`${hub.url}/#/c/all`);
+    await feed(can).getByText("Video feed").waitFor({ timeout: 5000 });
+    await until(async () => (await feed(can).evaluate((el) => (el as HTMLElement).offsetHeight)) < tall - 60, "the smaller feed");
+    await shot(can, "elsewhere");
   },
   120_000,
 );
+
+cameraTest("the feed goes on the full screen and back, by its button and Esc, and a call that comes in meanwhile can be answered there", [["can"], ["umit"], ["zarife"]], async (can, umit, zarife) => {
+  await call(can!, umit!);
+  await button(umit!, "Camera on").click();
+  await picture(can!, "umit").waitFor({ timeout: 5000 });
+  const covers = () => can!.page.evaluate(() => {
+    const r = document.getElementById("call-feed")!.getBoundingClientRect();
+    return r.left === 0 && r.top === 0 && r.width === innerWidth && r.height === innerHeight;
+  });
+  const native = () => can!.page.evaluate(() => document.fullscreenElement?.id === "call-feed");
+  await button(can!, "Full screen").click();
+  await until(async () => (await covers()) && (await native()), "the full screen");
+  await shot(can!, "full");
+  await button(zarife!, "Call can").click();
+  await zarife!.page.getByRole("dialog").getByRole("button", { name: "Ask to join" }).click({ timeout: 10_000 });
+  await can!.page.getByRole("alertdialog", { name: /zarife/ }).getByRole("button", { name: "Let in" }).click({ timeout: 10_000 });
+  await can!.page.locator(".call-feed", { hasText: "zarife" }).waitFor({ timeout: 5000 });
+  await button(can!, "Leave full screen").click();
+  await until(async () => !(await covers()), "the pane again");
+  // The call over while it has the full screen: the page is back, and says what happened.
+  await button(can!, "Full screen").click();
+  await until(async () => (await covers()) && (await native()), "the full screen");
+  await feed(can!).getByRole("button", { name: "Hang up" }).click();
+  await until(() => can!.page.evaluate(() => !document.fullscreenElement && document.querySelector(".call-cards")!.parentElement === document.body), "the page");
+  await button(umit!, "Hang up").click();
+  await call(can!, umit!);
+  await button(umit!, "Camera on").click();
+  await picture(can!, "umit").waitFor({ timeout: 5000 });
+
+  // Given late, once the button was pressed again: the page is not left on an empty full screen.
+  await can!.page.evaluate(() => {
+    const ask = Element.prototype.requestFullscreen;
+    Element.prototype.requestFullscreen = async function () {
+      Element.prototype.requestFullscreen = ask;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await ask.call(this);
+      Object.assign(window, { given: true });
+    };
+  });
+  await button(can!, "Full screen").click();
+  await button(can!, "Leave full screen").click();
+  await until(() => can!.page.evaluate(() => (window as { given?: true }).given === true && !document.fullscreenElement), "the page again");
+
+  // An iPhone has no full screen for it: it fills the page, and Esc or the button bring the pane back.
+  await can!.page.evaluate(() => ((Element.prototype as { requestFullscreen?: unknown }).requestFullscreen = undefined));
+  await button(can!, "Full screen").click();
+  await until(covers, "the whole page");
+  expect(await can!.page.evaluate(() => document.fullscreenElement)).toBeNull();
+  // Nothing of the page is over it.
+  expect(await can!.page.evaluate(() => [[20, 20], [innerWidth - 20, 20], [20, innerHeight - 20], [innerWidth - 20, innerHeight / 2]].every(([x, y]) => document.getElementById("call-feed")!.contains(document.elementFromPoint(x!, y!))))).toBe(true);
+  await can!.page.keyboard.press("Escape");
+  await until(async () => !(await covers()), "the pane again");
+  // The last camera off: there is nothing to see on a full screen.
+  await button(can!, "Full screen").click();
+  await until(covers, "the whole page");
+  await button(umit!, "Camera off").click();
+  await until(async () => !(await covers()), "the pane again");
+  await can!.page.locator("#call-feed").getByText("Audio feed").waitFor({ timeout: 2000 });
+  await button(can!, "Hang up").click();
+  await can!.page.locator("#call-feed").waitFor({ state: "hidden", timeout: 5000 });
+});

@@ -19,7 +19,6 @@ import {
   CALL_CLOSED,
   MAX_CALL_AGENTS,
   MAX_CALL_PEOPLE,
-  MAX_CAMERAS,
   RING_MS,
   type CallRoom,
   type CallSeatResponse,
@@ -72,7 +71,6 @@ interface Trouble {
 const noTrouble = (): Trouble => ({ since: Date.now(), gaps: 0, longest: 0, unsent: 0, broke: 0, late: 0 });
 
 const NEXT = JSON.stringify({ type: "next" } satisfies CallVideoServerFrame);
-const FULL = JSON.stringify({ type: "full" } satisfies CallVideoServerFrame);
 
 const CHANGED = "Who is in the call has changed: press 📞 again if you still want to.";
 
@@ -450,11 +448,6 @@ export class Calls {
     const came = this.people(theirs);
     for (const seat of theirs.seats.values()) call.seats.set(seat.person, seat);
     call.version++;
-    // More cameras than a call shows: those turned on last go off, all of them before anyone is told of the one call.
-    for (const seat of this.camerasOf(call).sort((a, b) => a.camera!.id - b.camera!.id).slice(MAX_CAMERAS)) {
-      seat.video!.send(FULL);
-      this.dropCamera(call, seat);
-    }
     this.calls.delete(theirs);
     // Whoever either call was ringing was asked into a smaller one: they are asked again, or not (Codex #40146).
     const changed = (r: Ring): boolean => [r.call, r.theirs].some((c) => c === call || c === theirs);
@@ -659,7 +652,6 @@ export class Calls {
     if (frame?.type !== "camera") return;
     if (frame.on !== true) return this.cameraOff(call, seat);
     if (seat.camera) return;
-    if (this.camerasOf(call).length >= MAX_CAMERAS) return void seat.video!.send(FULL);
     seat.camera = { id: ++this.cameras, asked: false, due: 0 };
     this.tell(this.people(call));
     this.askPicture(call, seat);
@@ -719,14 +711,10 @@ export class Calls {
   /** `seat`'s camera is off, and everyone's page takes it away. */
   private cameraOff(call: Call, seat: Seat): void {
     if (!seat.camera) return;
-    this.dropCamera(call, seat);
-    this.tell(this.people(call));
-  }
-
-  /** What of `seat`'s camera still waited is for nobody. */
-  private dropCamera(call: Call, seat: Seat): void {
-    for (const other of call.seats.values()) other.waiting.delete(seat.camera!.id);
+    // What of it still waited is for nobody.
+    for (const other of call.seats.values()) other.waiting.delete(seat.camera.id);
     seat.camera = undefined;
+    this.tell(this.people(call));
   }
 
   /** `seat`'s pictures end, both ways. */

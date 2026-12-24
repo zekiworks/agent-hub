@@ -1,5 +1,5 @@
-// Cameras in a voice call, seen from the Hub's people's pages: who gets whose pictures and from when, that at most four are
-// on, that a camera that is off leaves nothing behind, and that a page that is behind gets fewer pictures and all the sound.
+// Cameras in a voice call, seen from the Hub's people's pages: who gets whose pictures and from when, that
+// everyone's may be on, that a camera that is off leaves nothing behind, and that a page that is behind gets fewer pictures and all the sound.
 import { afterEach, expect, test } from "bun:test";
 import type { CallState } from "@agent-bus/protocol";
 import { MAX_PICTURE_BYTES, pictureHeader } from "../../packages/server/src/call-video";
@@ -32,11 +32,8 @@ class Page {
   draws = true;
   /** Pictures that came: whose camera, and their mark. */
   seen: { camera: number; mark: number }[] = [];
-  /** The most cameras on at once in any state of the call it was told of. */
-  most = 0;
-  /** How often the Hub asked for a picture, or said that four are on. */
+  /** How often the Hub asked for a picture. */
   asked = 0;
-  full = 0;
   sounds = 0;
   soundClosed?: number;
   closed?: number;
@@ -52,7 +49,6 @@ class Page {
       const frame = JSON.parse(String(event.data));
       if (frame.type !== "call") return;
       this.state = frame.state;
-      this.most = Math.max(this.most, this.state.call?.people.filter((p) => p.camera !== undefined).length ?? 0);
       if (this.prompt) this.show();
     };
   }
@@ -100,8 +96,7 @@ class Page {
     this.closed = undefined;
     ws.onmessage = (event) => {
       if (typeof event.data === "string") {
-        if (JSON.parse(event.data).type === "next") this.asked++;
-        else this.full++;
+        this.asked++;
         return;
       }
       const data = new DataView(event.data as ArrayBuffer);
@@ -270,7 +265,7 @@ test("nobody sees a person before that person's page has shown them, nor a pictu
   expect(umit.marks).toEqual([1, 2, 3]);
 }, 20_000);
 
-test("two calls put together: no one sees the other call's cameras before they are shown there, and four stay on", async () => {
+test("two calls put together: no one sees the other call's cameras before they are shown there, and all stay on", async () => {
   hub = startHub({ humans: PEOPLE });
   const [can, umit, eda] = (await inCall("can", "umit", "eda")) as [Page, Page, Page];
   const [zarife, cem, fatma] = (await inCall("zarife", "cem", "fatma")) as [Page, Page, Page];
@@ -281,12 +276,8 @@ test("two calls put together: no one sees the other call's cameras before they a
   await until(() => zarife.state.rings.length === 1, "her prompt");
   expect((await zarife.join()).status).toBe(200);
   await until(() => can.entries.length === 6, "the one call");
-  // The two turned on last are off, and are told.
-  await until(() => cem.full === 1 && fatma.full === 1, "the word that four are on");
   const on = (page: Page): string[] => PEOPLE.filter((id) => page.camera(id) !== undefined);
-  for (const page of [can, umit, eda, zarife, cem, fatma]) await until(() => on(page).join() === "can,umit,zarife,eda", "four cameras");
-  // No page was told of more, not even in passing (Codex #41005).
-  expect([can, umit, eda, zarife, cem, fatma].map((page) => page.most)).toEqual([4, 4, 4, 4, 4, 4]);
+  for (const page of [can, umit, eda, zarife, cem, fatma]) await until(() => on(page).join() === PEOPLE.join(), "six cameras");
   can.picture(1);
   umit.picture(2);
   await until(() => zarife.marks.includes(2) && umit.marks.includes(1), "the first pictures");
@@ -298,25 +289,36 @@ test("two calls put together: no one sees the other call's cameras before they a
   await until(() => zarife.marks.includes(3), "his picture once he was shown her");
 }, 20_000);
 
-test("four cameras at most: of five turned on at once one is refused, and gets the place of one that goes off", async () => {
-  hub = startHub({ humans: PEOPLE });
-  const five = await inCall("can", "umit", "zarife", "cem", "eda");
-  for (const page of five) await page.look();
-  for (const page of five) page.say({ type: "camera", on: true });
-  await until(() => five.filter((p) => p.full === 1).length === 1, "the refusal");
-  const last = five.find((p) => p.full === 1)!;
-  const others = five.filter((p) => p !== last);
-  await until(() => five.every((p) => others.every((o) => p.camera(o.person) !== undefined)), "the four");
-  expect(five.map((p) => p.camera(last.person))).toEqual([undefined, undefined, undefined, undefined, undefined]);
-  // Its pictures go to nobody.
-  last.picture(9);
-  await Bun.sleep(150);
-  expect(others.flatMap((p) => p.marks)).toEqual([]);
-  others[0]!.say({ type: "camera", on: false });
-  await until(() => last.camera(others[0]!.person) === undefined, "a free place");
-  last.say({ type: "camera", on: true });
-  await until(() => others[0]!.camera(last.person) !== undefined, "the fifth");
-  expect(last.full).toBe(1);
+test("everyone in a full call of eight has a camera on, and sees the seven others", async () => {
+  const eight = [...PEOPLE, "gul", "hale"];
+  hub = startHub({ humans: eight });
+  const all = await inCall(...eight);
+  for (const page of all) await page.film();
+  for (const page of all) await until(() => eight.every((id) => page.camera(id) !== undefined), `eight cameras at ${page.person}'s`);
+  for (const [i, page] of all.entries()) page.picture(i + 1);
+  for (const [i, page] of all.entries()) {
+    await until(() => page.marks.length === 7, `seven pictures at ${page.person}'s`);
+    expect([...page.marks].sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8].filter((mark) => mark !== i + 1));
+  }
+}, 20_000);
+
+test("a page that is behind sees all seven other cameras in turn, not only the quickest", async () => {
+  const eight = [...PEOPLE, "gul", "hale"];
+  hub = startHub({ humans: eight });
+  const all = await inCall(...eight);
+  for (const page of all) await page.film();
+  const [slow, ...others] = all as [Page, ...Page[]];
+  for (const page of others) await until(() => eight.every((id) => page.camera(id) !== undefined), "eight cameras");
+  slow.draws = false;
+  // One sends ten times as often as the rest; the slow page says every 50 ms that it has drawn one.
+  const quick = setInterval(() => others[0]!.picture(1), 90);
+  const rest = setInterval(() => others.slice(1).forEach((page, i) => page.picture(i + 2)), 900);
+  const drawn = setInterval(() => slow.say({ type: "got" }), 50);
+  try {
+    await until(() => new Set(slow.marks).size === 7, "a picture of each of the seven");
+  } finally {
+    for (const timer of [quick, rest, drawn]) clearInterval(timer);
+  }
 }, 20_000);
 
 test("a page that is behind gets only the newest picture of each camera, and all of the sound", async () => {
