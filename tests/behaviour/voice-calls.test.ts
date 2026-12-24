@@ -406,7 +406,9 @@ test("a muted voice is not heard, a page that comes back is in the call still, a
 test("the Hub's log says once whose sound broke off in a call, and nothing of a call without trouble or of being muted", async () => {
   const [can, umit] = open(["can", "umit"], { calls: { lostMs: 300 } }) as [Phone, Phone];
   const log = spyOn(console, "log").mockImplementation(() => {});
-  const said = (): string[] => log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[call]"));
+  // Another test file may have left its spy there, with the lines of the tests since.
+  const before = log.mock.calls.length;
+  const said = (): string[] => log.mock.calls.slice(before).map(([line]) => String(line)).filter((line) => line.startsWith("[call]"));
   try {
     await talk(can, umit);
     await umit.hears();
