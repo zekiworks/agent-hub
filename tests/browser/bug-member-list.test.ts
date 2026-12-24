@@ -398,3 +398,53 @@ browserTest("a right or middle click on a member in the list picks nothing and s
     await context.close();
   }
 }, 60_000);
+
+browserTest("on an iPhone, where a tap beside the box leaves the focus, a tap on the box again, on its name or anywhere else closes the list and saves nothing (Ümit #40620)", async () => {
+  const { page, context, errors } = await openSite(hub, { phone: true });
+  try {
+    const title = "The list stays open";
+    const seq = await bugPage(page, title);
+    const sent = updates(page, seq, "verifier");
+    // As Safari there: what is tapped takes the focus only when it is a box itself.
+    await page.evaluate(() =>
+      document.addEventListener("mousedown", (event) => {
+        if (!(event.target as Element).closest("input, textarea, select")) event.preventDefault();
+      }, true)
+    );
+    const verifier = page.getByLabel("Verifier", { exact: true });
+    const isOpen = (): Promise<string | null> => verifier.getAttribute("aria-expanded");
+    const label = page.locator(".bug-page label", { has: verifier }).locator(".bug-label");
+    for (const tapped of [verifier, label, page.getByRole("heading", { name: title })]) {
+      await verifier.tap();
+      expect(await isOpen()).toBe("true");
+      await tapped.tap();
+      await page.waitForTimeout(100); // what a label does after the tap
+      expect(await isOpen()).toBe("false");
+      expect(await verifier.inputValue()).toBe("uma");
+      await verifier.evaluate((box) => box.blur());
+    }
+    // Closed on the box, another tap opens it again.
+    await verifier.tap();
+    await verifier.tap();
+    await verifier.tap();
+    expect(await isOpen()).toBe("true");
+    // And a member can still be picked.
+    await page.getByRole("option", { name: "alpha", exact: true }).tap();
+    await page.getByText("✓ Saved: @alpha verifies the fix").waitFor({ timeout: 10_000 });
+    expect(sent.length).toBe(1);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("New bug asks for the title and the description first, then the room and the people (Ümit #40610)", async () => {
+  const { page, context } = await openSite(hub, { phone: true });
+  try {
+    await newBug(page);
+    const tops = await Promise.all(["Title", "Description", "Room", "Assignee", "Verifier", "Related bugs"].map(async (name) => (await page.locator(".bug-form").getByLabel(name, { exact: true }).boundingBox())!.y));
+    expect(tops).toEqual([...tops].sort((a, b) => a - b));
+  } finally {
+    await context.close();
+  }
+}, 60_000);

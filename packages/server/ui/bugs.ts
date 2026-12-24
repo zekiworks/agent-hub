@@ -2,7 +2,7 @@
 // what is under a project), or every bug the person can read. A list with filters and multi-select for bulk changes; a
 // bug's own page with its state, description and comments; and the form that files one (+). A bug is a task message
 // of type "bug" (docs/bugs.md): every change goes through the Hub's task routes, and the list follows live updates.
-import { SYSTEM_AGENT_ID, type BugFields, type BugLinkKind, type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
+import { SYSTEM_AGENT_ID, type BugFields, type BugLinkKind, type BugPriority, type BugsResponse, type BulkBugsResponse, type Conversation, type InstructionsResponse, type Message, type MessagesResponse, type MoveThreadSummary, type PostMessageResponse } from "@agent-bus/protocol";
 import { api, ApiError, isGone, postJson } from "./api";
 import { destinationText, pastedName, stagedPicture, type Answer } from "./composer";
 import { pasteFileLink } from "./file-link";
@@ -14,6 +14,7 @@ import { setIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { dictated } from "./dictate";
 import { isEditing, startEditing } from "./edit";
+import { askChoice } from "./dialogs";
 import { closePaneDialog, onWorkspaceChange, openPaneDialog, paneDialogShows, paneView, refreshPane, registerExtension, savedState, saveState, tabShown, whenStateRestored, type ClosedTab, type PanePlace } from "./pane";
 import { placeConfirmed } from "./misplaced";
 import { keepInUse, renderOnPage, type OwnPage } from "./render";
@@ -604,6 +605,36 @@ function pressRow(li: HTMLElement, id: string | number, press: RowPress, box: HT
 }
 
 /**
+ * The list under `box` closes on a tap (Ümit #40620: "I opened the verifier and couldnt close it"): on the box again, or
+ * anywhere outside it. An iPhone leaves the focus, and so the list, where it is when nothing that takes focus is tapped.
+ * A finger that scrolls closes nothing. `field` holds the box and its list; `again` closes the list, the box kept.
+ */
+function closeOnTap(field: HTMLElement, box: HTMLInputElement, isOpen: () => boolean, again: () => void): void {
+  let was = false;
+  box.addEventListener("pointerdown", () => (was = isOpen()));
+  box.addEventListener("click", () => {
+    if (was && isOpen() && TOUCH.matches) again();
+    was = false;
+  });
+  const outside = (event: PointerEvent): void => {
+    if (!box.isConnected) return stop();
+    const at = event.target;
+    if (!isOpen() || event.pointerType === "mouse" || !(at instanceof Element) || field.contains(at)) return;
+    // Its own label's name would give the box the focus again, and open the list.
+    const label = box.closest("label");
+    if (label?.contains(at)) {
+      const keep = (click: Event): void => click.preventDefault();
+      label.addEventListener("click", keep, { once: true });
+      setTimeout(() => label.removeEventListener("click", keep), 500);
+    }
+    box.blur();
+  };
+  const stop = (): void => document.removeEventListener("pointerup", outside, true);
+  box.addEventListener("focus", () => document.addEventListener("pointerup", outside, true));
+  box.addEventListener("blur", stop);
+}
+
+/**
  * A member chosen by typing (completed from the members) or from the drop-down under the box (Can #34365: an
  * auto-complete box with a drop-down for Assignee and for Verifier). Its value is always a member's id, or "" for
  * nobody: anything else typed is refused, saying so, and the box goes back to what it held (Codex #34370). `onPick`
@@ -819,6 +850,7 @@ function memberBox(members: readonly string[], value: string, onPick: (id: strin
   });
   const field = h("span", "bug-member-field");
   field.append(box, list, note);
+  closeOnTap(field, box, () => open, settle);
   return { field, box, set };
 }
 
@@ -1403,6 +1435,21 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
     controls.append(field);
     holds.push({ action, to });
   };
+  // Its room, as in New bug (Ümit #40609). Another one chosen stays unpicked until the bug has moved there.
+  const rooms = places(view);
+  if (mayFileIn(message) && conversation && rooms.length > 1) {
+    if (!rooms.includes(conversation)) rooms.unshift(conversation);
+    const room = select("Room", rooms.map((c) => [c.id, conversationTitle(c)]), conversation.id, (id) => {
+      room.value = conversation.id;
+      const to = rooms.find((c) => c.id === id)!;
+      attempt(async () => {
+        if (!(await moveBug(message, bug, to))) return;
+        savedNotes.set(seq, `✓ Saved: moved to ${conversationTitle(to)}`);
+        refreshPane("bugs");
+      })();
+    });
+    controls.append(labelled("Room", room));
+  }
   const assignee = message.task.assignees[0]?.id ?? "";
   if (allowed.has("assign") && conversation) {
     const who = memberBox(conversation.members, assignee, (v) => attempt(() => act(seq, "assign", { to: v }), v ? `✓ Saved: assigned to @${v}` : "✓ Saved: unassigned")());
@@ -1894,6 +1941,7 @@ function bugBox(room: () => string, except: () => number[], onEnter: () => void,
   });
   const field = h("span", "bug-member-field bug-box");
   field.append(box, list);
+  closeOnTap(field, box, () => open, close);
   draw();
   const made: BugBox = {
     field,
@@ -2010,6 +2058,29 @@ const mayFileIn = (message: Message): boolean => {
   const where = state.conversations.get(message.conversationId);
   return where?.kind === "project" && where.members.includes(state.me);
 };
+
+/**
+ * Moves bug `message` with its thread to `to`, as Move thread… does, once confirmed: others read it from then on. False
+ * when it is left where it is.
+ */
+async function moveBug(message: Message, bug: BugFields, to: Conversation): Promise<boolean> {
+  const { messages, revision, refused } = await api<MoveThreadSummary>(`/api/messages/${message.seq}/move-thread`);
+  if (refused) throw new Error(`Not movable: ${refused}`);
+  const name = conversationTitle(to);
+  const on = [message.from, ...(message.task?.assignees ?? []).map(({ id }) => id), ...bug.collaborators, bug.verifier, ...bug.signoffs.map(({ id }) => id), bug.reporter];
+  const out = [...new Set(on)].filter((id): id is string => !!id && !to.members.includes(id)).map((id) => `@${id}`);
+  const answer = await askChoice(
+    `Move this bug to ${name}?`,
+    [
+      `It goes there with ${messages === 1 ? "no comments yet" : messages === 2 ? "its 1 comment or notice" : `its ${messages - 1} comments and notices`}. Only that room's members will see it.`,
+      ...(out.length > 0 ? [`Not in ${name}: ${out.join(", ")}.`] : []),
+    ],
+    ["Move"]
+  );
+  if (answer === null) return false;
+  await postJson(`/api/messages/${message.seq}/move-thread`, { from: state.me, toConversationId: to.id, expectedConversationId: message.conversationId, expectedRevision: revision });
+  return true;
+}
 
 /**
  * "Create bug…" at the top of a bug's page (Can #38531, Ümit #38516: another version of the same bug, without looking
@@ -2273,7 +2344,8 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = "", f
   title.addEventListener("input", () => (title.dataset.generated = ""));
   const titleField = labelled("Title", titleRow, title, hasModel ? "a few words, or ↻ to write them from the description" : "a few words on what goes wrong");
   titleField.append(titleNote);
-  form.append(whereField, setupRow, titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, linkRow, pickedList, linkNote, row, note);
+  // What it is first, then where it goes and who has it (Ümit #40610).
+  form.append(titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, whereField, setupRow, linkRow, pickedList, linkNote, row, note);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const where = target();

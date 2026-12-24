@@ -1543,7 +1543,7 @@ export function moveThreadSummary(ctx: BusContext, seq: number, reader: Reader):
 
 /**
  * POST /api/messages/:seq/move-thread {from, toConversationId} (Ümit #25686): a person in both rooms moves thread `seq`
- * (its first message, titled or answered) to another room, project or group: the first message and every reply in its
+ * (its first message, titled or answered, or a bug) to another room, project or group: the first message and every reply in its
  * chain, its sub-threads included, with their numbers, times, text, files, quotes and receipts, and its title and its
  * sub-threads'. A sub-thread's start moves it alone (Ümit #27583): it leaves its thread first (see ownThread) and
  * arrives as a thread of its own. Only the new room's members read it from then on. @system leaves a one-line `moved>`
@@ -1586,7 +1586,7 @@ export async function moveThread(ctx: BusContext, req: Request, seq: number): Pr
   const refused = threadMoveRefusal(ctx, writer, root, source, chain);
   if (refused) throw new HttpError(403, refused);
   const sub = root.threadParent !== undefined;
-  if (!sub && (db.chainRootOf(seq) !== seq || (db.threadRootOf(seq) !== seq && !db.hasReplies(seq)))) {
+  if (!sub && (db.chainRootOf(seq) !== seq || (db.threadRootOf(seq) !== seq && !db.hasReplies(seq) && !root.task?.bug))) {
     throw new HttpError(400, `#${seq} is not the first message of a thread: open the thread and move it from its ⋯ menu`);
   }
   const expectedSource = body.expectedConversationId ?? undefined;

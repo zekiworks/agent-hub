@@ -63,6 +63,8 @@
 
 Details: [docs/releases/v1.2.3.md](docs/releases/v1.2.3.md).
 
+- A bug's page has its room, to move the bug to another one with its comments. New bug asks for the title and the
+  description first. On a phone the list of members under a box closes with a tap on the box or beside it.
 - Experimental: the phone in a room's top bar, on phones too, calls everyone in the room, and anyone in it can join while
   the call runs. While you are in it, the same button hangs up. Someone who did not answer finds the missed call in their
   direct messages with the caller.
