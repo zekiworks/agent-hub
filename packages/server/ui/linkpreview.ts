@@ -9,7 +9,7 @@
 import type { LinkPreview, LinkPreviewResponse } from "@agent-bus/protocol";
 import { api, linkPreviewImageUrl, linkPreviewVideoUrl, SESSION_KEY } from "./api";
 import { stillImage, videoStill, whenOnScreen } from "./deferred-video";
-import { fileReplacesApp } from "./dom";
+import { fileReplacesApp, growInPlace } from "./dom";
 import { copyVideoLinkButton } from "./file-copy";
 import { shareFileButton } from "./file-share";
 import { errorText } from "./format";
@@ -95,11 +95,13 @@ function previewCard(url: string, fits: (preview: LinkPreview) => boolean, when:
   const shown = video ? h("div", "link-preview-video") : card;
   if (video) shown.append(card);
   /** Fills the card in and shows it: at once, or when its picture has come. */
-  const show = (preview: LinkPreview) => {
+  const show = (preview: LinkPreview, late = false) => {
     const picture = fill(card, preview);
     if (video) shown.append(videoActions(preview));
-    shown.hidden = picture !== undefined;
-    void picture?.then(() => (shown.hidden = false));
+    const appear = () => growInPlace(shown, () => (shown.hidden = false));
+    shown.hidden = late || picture !== undefined;
+    if (picture) void picture.then(appear);
+    else if (late) appear();
   };
   // Drawn again (a new message, a scroll), a page already read shows at once, so the list does not jump.
   if (known.has(url)) {
@@ -113,7 +115,7 @@ function previewCard(url: string, fits: (preview: LinkPreview) => boolean, when:
     () =>
       void previewOf(url).then((preview) => {
         if (!preview || !fits(preview)) return shown.remove();
-        show(preview);
+        show(preview, true);
       })
   );
   return shown;
@@ -209,7 +211,7 @@ function fill(card: HTMLAnchorElement, preview: LinkPreview): Promise<void> | un
       (still) => {
         const frame = h("span", "link-preview-still");
         frame.append(stillImage(still, "link-preview-image"), icon("play"));
-        card.prepend(frame);
+        growInPlace(card, () => card.prepend(frame));
       },
       async () => (await previewOf(preview.url))?.video === true
     );

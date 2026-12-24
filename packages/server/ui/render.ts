@@ -4,7 +4,7 @@ import { renderFile } from "./attachments";
 import { drawRoomCall } from "./calls";
 import { BRAND } from "./brand";
 import { setReplyTo, updateComposerState, type Answer } from "./composer";
-import { dom, nearBottom, PHONE, restoreReadingPosition } from "./dom";
+import { dom, followOn, nearBottom, PHONE, restoreReadingPosition, stopSwipe, swiping, whenStill } from "./dom";
 import { dateTime, dayFormat, dayKey, errorText, fullFormat, nameList } from "./format";
 import { shareAllFilesButton } from "./file-share";
 import { changeButtons, deleteQuestion, editBox } from "./edit";
@@ -177,7 +177,11 @@ function renderSubgroups(conv: Conversation): void {
   );
 }
 
+/** The conversation and thread whose messages are drawn. */
+let drawnView: string | undefined;
+
 export function showEmpty(text: string): void {
+  drawnView = undefined;
   dom.messageList.replaceChildren();
   dom.loadEarlier.hidden = true;
   // No thread is shown: the "‹ Back to #room › title" bar of one opened before goes (Can #25053: from a thread to a new
@@ -190,6 +194,11 @@ export function showEmpty(text: string): void {
 
 export function renderMessages(): void {
   const view = state.view;
+  // The same messages, some changed: not under a finger that scrolls them (Ümit #40923). Another room or thread: at once.
+  if (swiping()) {
+    if (view.kind === "conversation" && drawnView === `${view.id}/${state.thread}`) return whenStill(renderMessages);
+    stopSwipe(renderMessages, followOn);
+  }
   if (view.kind === "draft") {
     // A new project with nobody named yet: the first message creates it; people and agents come in with the gear.
     showEmpty(
@@ -303,6 +312,7 @@ export function renderMessages(): void {
   seenLine(last && !isThread(last) ? last : undefined, nodes.at(-1));
   keepInUse(dom.messageList, nodes);
   dom.messageList.replaceChildren(...nodes);
+  drawnView = `${view.id}/${state.thread}`;
   if (place) keepPlace(place);
   // Read up to the thread's own newest message (its sub-threads are read when opened).
   if (inThread) markThreadRead(view.id, state.thread!, threads?.replies.get(state.thread!)?.at(-1)?.seq ?? state.thread!);

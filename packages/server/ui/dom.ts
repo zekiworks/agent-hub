@@ -223,7 +223,75 @@ export function nearBottom(): boolean {
   return s.scrollHeight - s.scrollTop - s.clientHeight < 80;
 }
 
+// A finger moves the messages, or they glide on after it (Ümit #40923: with agents writing, scrolling on her iPhone was
+// a fight). Setting the scroll position ends a glide there, and so did every message drawn meanwhile: what would move
+// the messages waits until they are still.
+let movingUntil = 0;
+let moved = false;
+const waiting = new Set<() => void>();
+let checking: ReturnType<typeof setTimeout> | undefined;
+/** With no touch or scroll for this long, a finger's scrolling is over: a finger resting, one let go. */
+const RESTING_MS = 1000;
+const GLIDING_MS = 150;
+
+/** Whether a finger is scrolling the messages now. */
+export const swiping = (): boolean => performance.now() < movingUntil;
+
+/** Does `work` now, or once the messages are still (the same work put off twice is done once). */
+export function whenStill(work: () => void): void {
+  if (!swiping()) return work();
+  waiting.add(work);
+  checking ??= setTimeout(checkStill, movingUntil - performance.now() + 1);
+}
+
+function checkStill(): void {
+  checking = undefined;
+  if (swiping()) checking = setTimeout(checkStill, movingUntil - performance.now() + 1);
+  else stopSwipe();
+}
+
+/** The messages are still, or go somewhere else now: what waited is done, but for `done`, which the caller does itself. */
+export function stopSwipe(...done: (() => void)[]): void {
+  movingUntil = 0;
+  clearTimeout(checking);
+  checking = undefined;
+  const works = [...waiting].filter((work) => !done.includes(work));
+  waiting.clear();
+  for (const work of works) work();
+}
+
+dom.messageScroll.addEventListener("touchstart", () => ((moved = false), (movingUntil = performance.now() + RESTING_MS)), { passive: true });
+dom.messageScroll.addEventListener("touchmove", () => ((moved = true), (movingUntil = performance.now() + RESTING_MS)), { passive: true });
+for (const kind of ["touchend", "touchcancel"] as const) {
+  dom.messageScroll.addEventListener(
+    kind,
+    () => {
+      movingUntil = moved ? performance.now() + GLIDING_MS : 0;
+      if (checking === undefined) return;
+      // Not the whole rest of a second. Nor at once after a tap, whose click would miss a message drawn anew before it.
+      clearTimeout(checking);
+      checking = setTimeout(checkStill, GLIDING_MS + 1);
+    },
+    { passive: true }
+  );
+}
+
+/**
+ * `change` makes `el`, among the messages, appear or grow, once they are still. When it is above what is being read,
+ * the messages in view stay where they are: other browsers do that by themselves, Safari does not.
+ */
+export function growInPlace(el: HTMLElement, change: () => void): void {
+  whenStill(() => {
+    const s = dom.messageScroll;
+    const before = s.scrollHeight;
+    change();
+    if (following || !s.contains(el) || CSS.supports("overflow-anchor", "auto")) return;
+    if (el.getBoundingClientRect().top < s.getBoundingClientRect().top) s.scrollTop += s.scrollHeight - before;
+  });
+}
+
 export function scrollToBottom(): void {
+  if (swiping()) return whenStill(followOn);
   const el = heldMessage();
   if (el) showInView(el);
   else {
@@ -246,6 +314,7 @@ let followedViewport = 0;
 export function jumpToLatest(): void {
   held = undefined;
   following = true;
+  stopSwipe();
   scrollToBottom();
 }
 
@@ -260,11 +329,12 @@ dom.messageScroll.addEventListener(
   "scroll",
   () => {
     const s = dom.messageScroll;
+    if (swiping()) movingUntil = Math.max(movingUntil, performance.now() + GLIDING_MS);
     if (heldMessage()) return;
     const height = s.scrollHeight;
     const viewport = s.clientHeight;
     // Layout can itself move scrollTop before the resize observer runs. Don't mistake that for scrolling up.
-    if (following && (height !== followedHeight || viewport !== followedViewport)) return;
+    if (following && !swiping() && (height !== followedHeight || viewport !== followedViewport)) return;
     following = height - s.scrollTop - viewport < 80;
     if (following) {
       followedHeight = height;
@@ -273,8 +343,10 @@ dom.messageScroll.addEventListener(
   },
   { passive: true }
 );
-const keepFollowing = new ResizeObserver(() => {
+/** Keeps to the newest message, when that is what is followed. */
+export function followOn(): void {
   if (following || heldMessage()) scrollToBottom();
-});
+}
+const keepFollowing = new ResizeObserver(followOn);
 keepFollowing.observe(dom.messageList);
 keepFollowing.observe(dom.messageScroll);
