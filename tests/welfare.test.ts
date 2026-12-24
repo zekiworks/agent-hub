@@ -13,6 +13,7 @@ import path from "node:path";
 import type { Conversation, Message, MessagesResponse, PostMessageResponse, StateResponse } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
+import { setRole } from "../packages/server/src/auth";
 import { exactReply, quotaEvidence, slotOf, Welfare, type WelfareSummary } from "../packages/status-ext/src/welfare";
 import { getJson, postJson, startBus, TEST_TOKEN } from "./helpers";
 
@@ -67,6 +68,10 @@ async function world(): Promise<World> {
   const dataDir = mkdtempSync(path.join(tmpdir(), "welfare-"));
   cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }));
   const bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["can", "carol"] });
+  // Carol reads @system's DMs with the agents, for what the tests count there (Can #40418).
+  const hubDb = new Database(path.join(dataDir, "message-bus.sqlite"));
+  setRole(hubDb, "carol", "universal_reader", true);
+  hubDb.close();
   cleanups.push(() => bus.stop());
   mkdirSync(path.join(dataDir, "status"), { recursive: true });
   let db: Database | undefined;

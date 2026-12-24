@@ -3,6 +3,7 @@
 // message is still delivered but wakes nobody and its writer is warned; the people are not pinged, as the held wakes
 // become delayed turns (Ümit #36946). A person's message there lets the agents go on. Also: an agent's message without a wake list wakes only the agent it
 // answers (G1), and a message is handed on at most twice, never back (G2).
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -11,6 +12,7 @@ import path from "node:path";
 import { SYSTEM_AGENT_ID, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
 import { BusTool } from "../packages/client/src/tool";
+import { setRole } from "../packages/server/src/auth";
 import { startTaskExtension } from "./helpers";
 import { post, startHub, type TestHub } from "./support/hub";
 
@@ -162,6 +164,10 @@ test("two agents answering each other wake each other 10 times; the 11th answer 
 
 test("a person's message there lets the agents wake each other again: in a room it answers the agent who wrote last, in their DM it is an answer to it", async () => {
   const on = await world();
+  // She oversees agents: she reads their DM and answers in it (Can #40418).
+  const db = new Database(path.join(on.dataDir, "message-bus.sqlite"));
+  setRole(db, "carol", "universal_reader", true);
+  db.close();
   const a = await agent(on, "alpha");
   const b = await agent(on, "beta");
   const start = await carolWrites(on, { to: `@{${a.id},${b.id}}`, text: "Keep going." });

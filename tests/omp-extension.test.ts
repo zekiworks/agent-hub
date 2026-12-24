@@ -571,10 +571,12 @@ test("read ops: inbox, show, history and search, mine by default and all on requ
   expect(await text({ op: "inbox", since: first.seq })).toContain("1 message sent to you");
 
   expect(await text({ op: "show", message_id: first.seq })).toContain("first: please look at the GPU 3 claim");
-  // Agents' conversations alpha is not in: readable with scope "all"; a person's DM never.
+  // Conversations alpha is not in: an open project with scope "all"; other agents' and people's own never (Can #40418).
+  const openSeq = (await post({ from: "carol", to: "@@openly", text: "gpu 3 in the open" })).message.seq;
+  await expect(alpha.run({ op: "show", message_id: openSeq })).rejects.toThrow(/not in .*scope "all"/);
+  expect(await text({ op: "show", message_id: openSeq, scope: "all" })).toContain("gpu 3 in the open");
   const privateSeq = (await post({ from: "gamma", to: "@beta", text: "gamma to beta" })).message.seq;
-  await expect(alpha.run({ op: "show", message_id: privateSeq })).rejects.toThrow(/not in .*scope "all"/);
-  expect(await text({ op: "show", message_id: privateSeq, scope: "all" })).toContain("gamma to beta");
+  await expect(alpha.run({ op: "show", message_id: privateSeq, scope: "all" })).rejects.toThrow(/is in a conversation you are not in/);
   const umasSeq = (await post({ from: "uma", to: "@beta", text: "uma to beta" })).message.seq;
   await expect(alpha.run({ op: "show", message_id: umasSeq, scope: "all" })).rejects.toThrow(/is in a conversation you are not in/);
 
@@ -588,12 +590,13 @@ test("read ops: inbox, show, history and search, mine by default and all on requ
   await expect(alpha.run({ op: "history", to: "@gamma" })).rejects.toThrow(/No conversation of @alpha with @gamma/);
   gamma.ws.close();
 
-  // Search: alpha's conversations and @all by default; every conversation with scope "all".
+  // Search: alpha's conversations and @all by default; every one it may read with scope "all".
   const mine = await text({ op: "search", query: "gpu 3" });
   expect(mine).toContain("1 matching message, oldest first");
   expect(mine).toContain("@carol → @{alpha,carol}: first: please look at the GPU 3 claim");
   expect(await text({ op: "search", query: "gpu 3", scope: "all" })).toContain("2 matching messages");
-  expect(await text({ op: "search", sender: "beta", scope: "all" })).toContain("private to gamma");
+  expect(await text({ op: "search", query: "gpu 3", scope: "all" })).toContain("in the open");
+  expect(await text({ op: "search", sender: "beta", scope: "all" })).not.toContain("private to gamma");
 
   // Reading delivered nothing new and started no turn.
   expect(alpha.injected.length).toBe(injectedBefore);
