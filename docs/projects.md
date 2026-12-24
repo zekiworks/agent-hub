@@ -206,13 +206,13 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   its first one when needed); with threads off, its first message in the room.
 - **Writing in an open thread:** the message answers the thread's newest one, so the chain goes on; ↩ on any message
   in it still answers that one.
-- **Moving a message into a thread or to another room:** my own message (or a copy I forwarded), or anyone's in a
-  conversation I am in, an agent's (Can #36411) or another person's (Ümit #40716), but not @system's notices, can go
-  into another thread of its conversation, titled or not. With a mouse, drag it by its frame (the hand cursor; its
-  text still
-  selects as before) onto a thread's bar in the room; the bar under it is outlined, and Esc cancels. With a finger
-  (Ümit #25019), press and hold its frame or name line (not its text, links, buttons or files) a moment until it
-  lifts, then drag it: a
+- **Moving a message into a thread or to another room:** my own message (or a copy I forwarded), an agent's in a
+  conversation I am in (Can #36411), or another person's in a room or project I am in or in @all (Can #40910), can go
+  into another thread of its conversation, titled or not. Not @system's notices, and not another person's message in a
+  DM or group DM, where it was said to the people in it: neither out of it nor into another of its threads. With a
+  mouse, drag it by its frame (the hand cursor; its text still selects as before) onto a thread's bar in the room; the
+  bar under it is outlined, and Esc cancels. With a finger (Ümit #25019), press and hold its frame or name line (not
+  its text, links, buttons or files) a moment until it lifts, then drag it: a
   ghost of it follows the finger, the bar under the finger is outlined, the list scrolls when the finger is near its
   top or bottom edge, and letting go on a bar moves it there (anywhere else, nothing happens); a finger that moves at
   once still scrolls, a tap still taps; "Moved into "Title"" says so. ⋯ on the message → **Move…** (Ümit #36115)
@@ -240,14 +240,16 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   the quote opens the message for those who may read it. Agents are told the same (`↩ re #40706 @jack: (moved to another
   room)`). Moved back to their thread, it is quoted as before. **With its answers (4 messages)** (`withAnswers: true`):
   it and everything under it go, as many as the Hub counts now (`GET /api/messages/:seq/move` gives `{messages,
-  revision}`, and `refused`); an answer written since, and nothing moves (409) until the new count is confirmed. All of
-  it must be mine to move: with an @system notice among the answers that choice is greyed, with the Hub's reason (`#N
-  would take #M along, and #M is @system's: …`; Codex #36475), and a task among them keeps them in the room. A sub-thread
-  under the message goes too, as a sub-thread of the thread it lands in, so not into a sub-thread. Dragged out of a
-  thread, a message goes alone; a message in no thread takes its answers along when dragged. Without `withAnswers` the
-  API does as before: a message in no thread takes its answers, one answered in a thread is refused.
+  revision}`, and `refused`); an answer written since, or all of it moved to another thread or room, and nothing moves
+  (409) until what it is now is confirmed. All of it must be mine to move: with an @system notice under it, or in a DM
+  or group DM another person's answer (Codex #40870), that choice is greyed, with the Hub's reason (`#N would take #M
+  along, and #M is @uma's, in a direct message: …`; Codex #36475), and a task among them keeps them in the room. Each
+  message that went and is not mine says "Moved here by @umit". A sub-thread under the message goes too, as a
+  sub-thread of the thread it lands in, so not into a sub-thread. Dragged out of a thread, a message goes alone; a
+  message in no thread takes its answers along when dragged. Without `withAnswers` the API does as before: a message
+  in no thread takes its answers, one answered in a thread is refused.
 - **Moving a thread to another room or into another thread:** in an open thread, ⋯ → **Move thread…**, or ⋯ on the
-  thread's (or a sub-thread's) first message in a conversation I am in → **Move thread…**
+  thread's (or a sub-thread's) first message when it is mine or an agent's in a conversation I am in → **Move thread…**
   (Ümit #36864; its label says how many messages this page knows the thread has, "Move thread… (3 messages)"), lists the
   rooms, projects and groups I am in under "Rooms" (this one first, newest first after it), with a search box, and
   under them, always there and laid out as Forward's (Ümit #34609), **Where**: **Choose room** (a thread of its own in

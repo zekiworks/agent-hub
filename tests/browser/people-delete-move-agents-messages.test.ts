@@ -1,7 +1,7 @@
 // A person deletes or moves an agent's message as their own (Can #36411: "Move and delete makes sense; edit requires
 // more justification"): on an agent's message in a room I am in, 🗑 in its row beside ↩ and ⋯ → Move…, no ✎; on
-// another person's, Move… alone (Ümit #40716). Deleted, it reads "Message deleted by @carol" for everyone; moved, it says who moved
-// it where it is now (Codex #36475).
+// another person's, Move… alone (Can #40910). Deleted, it reads "Message deleted by @carol" for everyone; moved, it says
+// who moved it where it is now (Codex #36475).
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

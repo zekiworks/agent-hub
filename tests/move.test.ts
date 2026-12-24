@@ -85,7 +85,7 @@ test("a copy I forwarded moves by me", async () => {
   expect((await moved(copy.message.seq, "carol", root)).message.forwarded?.seq).toBe(original.message.seq);
 });
 
-// A person moves an agent's message (Can #36411) and another person's (Ümit #40716) in a room they are in:
+// A person moves an agent's message (Can #36411) and another person's (Can #40910) in a room they are in:
 // people-delete-move-agents-messages.test.ts, move-answered.test.ts.
 test("someone else's message in a room I am not in, and an agent moving: 403", async () => {
   const { root } = await lab();

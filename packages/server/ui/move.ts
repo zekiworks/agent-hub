@@ -1,13 +1,13 @@
-// Moving a message into a thread (Ümit #24785): a message of a room I am in, anyone's but @system's (Can #36411, Ümit
-// #40716), goes on at the end of another thread of its room (POST /api/messages/:seq/move). With a mouse I drag it onto a
-// thread's bar in the room, or onto a sub-thread's bar in its open thread (Threads… is a modal window, so no place to
-// drop on); with a finger I hold it a moment until it lifts, then drag it onto a bar (Ümit #25019); or, from the
-// keyboard or on a phone, ⋯ → "Move…" opens Move thread's window for it (movethread.ts; Ümit #36115: to another room and
-// its threads too), which asks whether its answers go with it. On
-// a thread's first message ⋯ → "Move thread…" opens that window for the whole thread (Ümit #36864).
-// Every such message has it, also one the Hub keeps where it is: its window or its tooltip says why (Codex #40719). The
-// page redraws from the bus's "changed" frame.
-import { SYSTEM_AGENT_ID, type Message, type MoveMessageResponse } from "@agent-bus/protocol";
+// Moving a message into a thread (Ümit #24785): my own message (or a copy I forwarded), an agent's, or another person's
+// in a room I am in (mayMove), goes on at the end of another thread of its room (POST /api/messages/:seq/move). With a
+// mouse I drag it onto a thread's bar in the room, or onto a sub-thread's bar in its open thread (Threads… is a modal
+// window, so no place to drop on); with a finger I hold it a moment until it lifts, then drag it onto a bar (Ümit
+// #25019); or, from the keyboard or on a phone, ⋯ → "Move…" opens Move thread's window for it (movethread.ts; Ümit
+// #36115: to another room and its threads too), which asks whether its answers go with it. On a thread's first message
+// ⋯ → "Move thread…" opens that window for the whole thread (Ümit #36864). Every such message has it, also one the Hub
+// keeps where it is: its window or its tooltip says why (Codex #40719). The page redraws from the bus's "changed"
+// frame.
+import { isPrivateTalk, SYSTEM_AGENT_ID, type Message, type MoveMessageResponse } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { dom, PHONE } from "./dom";
 import { inMyRoom } from "./edit";
@@ -22,11 +22,14 @@ import { knownSubThreads, threadsOf, type Threads } from "./threads";
 const MOVE_TYPE = "application/x-agent-hub-move";
 
 /**
- * Whether `message` is one a person moves: my own, or anyone's in a conversation I am in (an agent's: Can #36411;
- * another person's: Ümit #40716), but not @system's, nor a deleted one. Threads on only.
+ * Whether `message` is one I move, by the bus's rule (othersMessageRefusal): my own; in a conversation I am in an agent's
+ * (Can #36411), its task too, and another person's unless that is a DM or group DM (Can #40910); not @system's, nor a
+ * deleted one. Threads on only.
  */
 function mayMove(message: Message, threads: Threads | undefined): threads is Threads {
-  return !!threads && !!state.me && !message.deletedAt && message.from !== SYSTEM_AGENT_ID && (message.from === state.me || inMyRoom(message));
+  if (!threads || !state.me || message.deletedAt || message.from === SYSTEM_AGENT_ID) return false;
+  if (message.from === state.me) return true;
+  return inMyRoom(message) && (message.fromKind === "agent" || !isPrivateTalk(state.conversations.get(message.conversationId)!));
 }
 
 /** Whether `message` begins a thread (titled, or answered), or a sub-thread: Move thread takes it with all of it. */
@@ -48,10 +51,10 @@ export function movable(message: Message, threads: Threads | undefined): boolean
  * and the Hub's checks (POST …/move-thread) as from the conversation's ⋯; a bug's thread of mine goes to another room
  * too, as there. An agent's thread the Hub keeps (it is its task, or holds another person's message, @system's or an
  * agent's task; antigravity-benchmark #36903) has it too, saying why: ⋯ asks the Hub as it opens (offerMoveThread, Can
- * #36411, Codex #40719).
+ * #36411, Codex #40719). Another person's thread is offered in the open thread's ⋯ alone.
  */
 export function movableThread(message: Message, threads: Threads | undefined): boolean {
-  return mayMove(message, threads) && startsThread(message, threads);
+  return mayMove(message, threads) && startsThread(message, threads) && (message.from === state.me || message.fromKind === "agent");
 }
 
 /** The thread `message` is in now (its chain's first message; itself when it is in none), from the loaded page. */

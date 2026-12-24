@@ -61,15 +61,12 @@
 - On a phone, scrolling through messages is no longer interrupted while others write. The room was drawn anew under your
   finger, and near the bottom it jumped down. New messages now show once you let go and the messages stand still. On an
   iPhone a link's card that comes late no longer pushes down what you are reading.
-- Every message in a room you are in has Move, on phones too: an agent's or another person's, and also one that others
-  answered in a thread. For an answered one the window asks whether only that message goes or its answers with it.
-  Answers that stay say that the message they answer was moved. Deleting and editing other people's messages stays theirs.
-
-## 1.2.3 (2026-12-22)
-
-Details: [docs/releases/v1.2.3.md](docs/releases/v1.2.3.md).
-
-- A bug's title can be changed after it is filed, with the pencil beside it. Title and description stand on top of its page.
+- Every message in a room has Move, on phones too: your own, agents' and other people's, also when others answered it in
+  a thread. The window then asks whether only that message goes or its answers with it. Answers that stay say that the
+  message they answer was moved, and a message somebody else moved says who did. In a direct message you move only your
+  own and agents'. An approval, a task or a bug can go into another thread of its room.
+- A bug's title can be changed after it is filed, with the pencil beside it. Its page begins with the room,
+  the title and the description.
 - A bug's page has its room, to move the bug to another one with its comments. New bug asks for the room, the title
   and the description before the people. On a phone the list of members under a box closes with a tap on the box or beside it.
 - Report a problem has two links to the makers of Agent Hub: a bug form on GitHub, with the version and operating system
@@ -84,6 +81,11 @@ Details: [docs/releases/v1.2.3.md](docs/releases/v1.2.3.md).
   for its agents too; the page says so before you call or join. Other agents are woken only when you address them
   ("mention codex, …"). The sound is not kept, and people in the room can delete a line. The language is taken from what
   each person says, not from the voice language in their Settings.
+
+## 1.2.3 (2026-12-22)
+
+Details: [docs/releases/v1.2.3.md](docs/releases/v1.2.3.md).
+
 - The installer's tool menu marks OMP as recommended, and its description says why: open source, many model
   providers, and it starts a turn by itself when a message arrives. At 40 columns each tool still says whether
   it was found.

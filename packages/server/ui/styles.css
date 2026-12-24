@@ -8964,8 +8964,12 @@ mark.msg-highlight {
 .bug-people-given {
   color: var(--success);
 }
-.bug-controls .bug-field {
+.bug-controls .bug-field,
+.bug-field.bug-room {
   max-width: 100%;
+}
+.bug-field.bug-room {
+  align-self: flex-start;
 }
 /* The member list drops down under its box, over what follows, as Add member's does (Ümit #35332). Inside a window it
    lies within what the window scrolls, so nothing cuts it off; at least the box's width, wider for a long name. */
@@ -9249,6 +9253,7 @@ mark.msg-highlight {
   align-items: flex-end;
 }
 .bug-controls .bug-select,
+.bug-room .bug-select,
 .bug-wontfix .bug-select,
 .bug-wontfix .bug-dup,
 .bug-link-add .bug-select,
