@@ -347,6 +347,8 @@ export function renderRail(): void {
     button.classList.toggle("badge-open", badge?.tone === "open");
     button.classList.toggle("badge-unread", badge?.tone === "unread");
   }
+  // The room's own come last: one that appears with a pin does not move the others.
+  shown.sort((a, b) => Number(a.classList.contains("phone-only")) - Number(b.classList.contains("phone-only")));
   if (shown.some((button, i) => dom.wsRail.children[i] !== button) || dom.wsRail.childElementCount !== shown.length) {
     dom.wsRail.replaceChildren(...shown);
   }
