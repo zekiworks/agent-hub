@@ -247,6 +247,8 @@ interface MessageRow {
   files_json: string;
   created_at: number;
   reply_to_seq: number | null;
+  /** The message it really answered, once that one moved away alone (Ümit #40716; leaveAnswers); null: reply_to_seq is it. */
+  answered_seq?: number | null;
   quote_text: string | null;
   verified: number | null;
   from_session: number | null;
@@ -716,6 +718,15 @@ function partOf(quote: Quote | undefined, part: string | null): Quote | undefine
   return { ...quote, text: part.length > QUOTE_TEXT_CHARS ? `${part.slice(0, QUOTE_TEXT_CHARS - 1)}…` : part, part: true };
 }
 
+/** A quoted message as replies quote it, and where it is now (BusDatabase.quoteOf). */
+type Quoted = { quote: Quote } & Pick<MessageRow, "seq" | "conversation_id" | "thread_id" | "thread_knots">;
+
+/** The thread a message is listed in: the last sub-thread on its path, but one it starts itself; else its chain's first message. */
+function listedIn(row: Pick<MessageRow, "seq" | "thread_id" | "thread_knots">): number {
+  const knots = row.thread_knots ? (JSON.parse(row.thread_knots) as number[]) : [];
+  return knots.findLast((knot) => knot !== row.seq) ?? row.thread_id ?? row.seq;
+}
+
 /** The last of stored thread knots (the sub-thread a message is in), if any. */
 function lastKnot(knots: string | null): number | undefined {
   return knots ? (JSON.parse(knots) as number[]).at(-1) : undefined;
@@ -862,6 +873,9 @@ export class BusDatabase {
     }
     // Threads walk replies down from their root (threadRootOf).
     this.db.exec("CREATE INDEX IF NOT EXISTS messages_reply_to ON messages(reply_to_seq) WHERE reply_to_seq IS NOT NULL");
+    // Databases created before a message could leave its answers behind (Ümit #40716) lack the column.
+    if (!messageColumns.some((c) => c.name === "answered_seq")) this.db.exec("ALTER TABLE messages ADD COLUMN answered_seq INTEGER");
+    this.db.exec("CREATE INDEX IF NOT EXISTS messages_answered ON messages(answered_seq) WHERE answered_seq IS NOT NULL");
     // Databases created before human authentication lack the column (null: written while it was off).
     if (!messageColumns.some((c) => c.name === "verified")) {
       this.db.exec("ALTER TABLE messages ADD COLUMN verified INTEGER");
@@ -1008,7 +1022,7 @@ export class BusDatabase {
     if (!messageColumns.some((c) => c.name === "deleted_at")) this.db.exec("ALTER TABLE messages ADD COLUMN deleted_at INTEGER");
     // Who deleted an agent's message when not its writer (Can #36411; null: its writer, or not deleted).
     if (!messageColumns.some((c) => c.name === "deleted_by")) this.db.exec("ALTER TABLE messages ADD COLUMN deleted_by TEXT");
-    // Who moved an agent's message when not its writer (Codex #36475; null: nobody else did).
+    // Who moved a message when not its writer (Codex #36475; null: nobody else did).
     if (!messageColumns.some((c) => c.name === "moved_by")) this.db.exec("ALTER TABLE messages ADD COLUMN moved_by TEXT");
     // Databases created before forwarding lack the column (Can #12470; null: not a forwarded copy).
     if (!messageColumns.some((c) => c.name === "forwarded_json")) this.db.exec("ALTER TABLE messages ADD COLUMN forwarded_json TEXT");
@@ -1937,13 +1951,38 @@ export class BusDatabase {
 
   /**
    * Message `seq` now answers message `replyTo` (moved into a thread, Ümit #24785), or nothing (on its way to another
-   * room, Ümit #36115): its partial quote of the old one goes.
+   * room, Ümit #36115): what it answered before, and its partial quote of that, goes.
    */
   setReplyTo(seq: number, replyTo: number | null): void {
     this.db.transaction(() => {
-      this.db.query("UPDATE messages SET reply_to_seq = ?2, quote_text = NULL WHERE seq = ?1").run(seq, replyTo);
+      this.db.query("UPDATE messages SET reply_to_seq = ?2, answered_seq = NULL, quote_text = NULL WHERE seq = ?1").run(seq, replyTo);
       this.refreshThreadFields(seq);
     })();
+  }
+
+  /**
+   * Message `seq` is about to move away alone (Ümit #40716): what answers it stays, each now going on after the message
+   * `seq` itself answered, so their thread keeps its first message, sub-threads and order; `answered_seq` keeps which
+   * message they really answered, for their quotes (quoteOf). Without one above it, each begins a chain of its own.
+   */
+  leaveAnswers(seq: number): void {
+    this.db.transaction(() => {
+      const row = this.db.query<{ reply_to_seq: number | null; thread_id: number | null }, [number]>("SELECT reply_to_seq, thread_id FROM messages WHERE seq = ?1").get(seq);
+      const answers = this.db.query<{ seq: number }, [number]>("SELECT seq FROM messages WHERE reply_to_seq = ?1").all(seq);
+      this.db.query("UPDATE messages SET answered_seq = COALESCE(answered_seq, ?1), reply_to_seq = ?2 WHERE reply_to_seq = ?1").run(seq, row?.reply_to_seq ?? null);
+      // Under a chain's first message they were in its chain; under any other, theirs is the same as before.
+      if (row?.thread_id === seq) for (const answer of answers) this.refreshThreadFields(answer.seq);
+    })();
+  }
+
+  /** The messages left behind by `moved` as those moved away alone (leaveAnswers), not moved with them now. */
+  answersLeft(moved: readonly number[]): number[] {
+    return this.db
+      .query<{ seq: number }, [string]>(
+        `SELECT seq FROM messages WHERE answered_seq IN (SELECT value FROM json_each(?1)) AND seq NOT IN (SELECT value FROM json_each(?1)) ORDER BY seq`
+      )
+      .all(JSON.stringify(moved))
+      .map((r) => r.seq);
   }
 
   /** Person `by` moved message `seq`, not its writer (Can #36411, Codex #36475). Callers check who may. */
@@ -1958,7 +1997,7 @@ export class BusDatabase {
   detachSubThread(seq: number): void {
     this.db.transaction(() => {
       this.db.query("UPDATE thread_titles SET parent_root = NULL WHERE root_seq = ?1").run(seq);
-      this.db.query("UPDATE messages SET reply_to_seq = NULL, quote_text = NULL WHERE seq = ?1").run(seq);
+      this.db.query("UPDATE messages SET reply_to_seq = NULL, answered_seq = NULL, quote_text = NULL WHERE seq = ?1").run(seq);
       this.refreshThreadFields(seq);
     })();
   }
@@ -2023,9 +2062,12 @@ export class BusDatabase {
     return row ? { from: row.from_id, text: row.text, at: row.at } : null;
   }
 
-  /** The sub-threads of thread `from` become thread `to`'s (an untitled thread moved into `to`, Ümit #34192). */
-  reparentSubThreads(from: number, to: number): void {
-    this.db.query("UPDATE thread_titles SET parent_root = ?2 WHERE parent_root = ?1").run(from, to);
+  /**
+   * The sub-threads that start among messages `seqs` become thread `to`'s: an untitled thread moved into `to` (Ümit
+   * #34192), or a message with its answers (Ümit #40716).
+   */
+  reparentSubThreads(seqs: readonly number[], to: number): void {
+    this.db.query("UPDATE thread_titles SET parent_root = ?2 WHERE parent_root IS NOT NULL AND root_seq IN (SELECT value FROM json_each(?1))").run(JSON.stringify(seqs), to);
   }
 
   /** Replaces message `seq`'s wake list (a handoff, Can #17876). */
@@ -2897,7 +2939,7 @@ export class BusDatabase {
         .query("UPDATE conversations SET last_message_at = MAX(last_message_at, ?2) WHERE id = ?1")
         .run(input.conversationId, input.createdAt);
       const whole = input.replyToSeq === undefined ? undefined : this.quotesFor([input.replyToSeq]).get(input.replyToSeq);
-      const quote = partOf(whole, input.quoteText ?? null);
+      const quote = partOf(whole?.quote, input.quoteText ?? null);
       return {
         seq,
         id,
@@ -3265,18 +3307,33 @@ export class BusDatabase {
       .get(conversationId, notFrom, among ? JSON.stringify(among) : null)?.author;
   }
 
-  /** Quotes for the given message seqs (one query). */
-  private quotesFor(seqs: number[]): Map<number, Quote> {
-    const quotes = new Map<number, Quote>();
+  /**
+   * The quote reply `row` shows, `quoted` holding the message it answered. That one moved away alone (leaveAnswers;
+   * Ümit #40716): who wrote it and that it moved, none of its text, as its readers may be others now, and not which
+   * room; unless it is back, in the same thread or in the room itself, where it is quoted as ever.
+   */
+  private quoteOf(row: MessageRow, quoted: ReadonlyMap<number, Quoted>): Quote | undefined {
+    const answered = quoted.get(row.answered_seq ?? row.reply_to_seq ?? 0);
+    if (!answered || row.answered_seq == null) return partOf(answered?.quote, row.quote_text);
+    const here = answered.conversation_id === row.conversation_id;
+    const after = row.reply_to_seq;
+    if (here && (listedIn(answered) === listedIn(row) || answered.thread_id === answered.seq)) return { ...partOf(answered.quote, row.quote_text)!, after };
+    return { seq: answered.seq, from: answered.quote.from, text: "", files: 0, moved: here ? "thread" : "room", after };
+  }
+
+  /** The messages `seqs` as replies quote them (one query). */
+  private quotesFor(seqs: number[]): Map<number, Quoted> {
+    const quotes = new Map<number, Quoted>();
     if (seqs.length === 0) return quotes;
     const rows = this.db
-      .query<{ seq: number; from_id: string; text: string; files_json: string; deleted_by: string | null }, [string]>(
-        "SELECT seq, from_id, text, files_json, deleted_by FROM messages WHERE seq IN (SELECT value FROM json_each(?1))"
+      .query<Pick<MessageRow, "seq" | "from_id" | "text" | "files_json" | "deleted_by" | "conversation_id" | "thread_id" | "thread_knots">, [string]>(
+        "SELECT seq, from_id, text, files_json, deleted_by, conversation_id, thread_id, thread_knots FROM messages WHERE seq IN (SELECT value FROM json_each(?1))"
       )
       .all(JSON.stringify(seqs));
     for (const r of rows) {
       const text = r.text.length > QUOTE_TEXT_CHARS ? `${r.text.slice(0, QUOTE_TEXT_CHARS - 1)}…` : r.text;
-      quotes.set(r.seq, { seq: r.seq, from: r.from_id, text, files: parseFiles(r.files_json).length, ...(r.deleted_by ? { deletedBy: r.deleted_by } : {}) });
+      const quote = { seq: r.seq, from: r.from_id, text, files: parseFiles(r.files_json).length, ...(r.deleted_by ? { deletedBy: r.deleted_by } : {}) };
+      quotes.set(r.seq, { quote, seq: r.seq, conversation_id: r.conversation_id, thread_id: r.thread_id, thread_knots: r.thread_knots });
     }
     return quotes;
   }
@@ -3316,7 +3373,7 @@ export class BusDatabase {
       });
     }
     const quotes = this.quotesFor(
-      Array.from(new Set(rows.map((r) => r.reply_to_seq).filter((s): s is number => s !== null)))
+      Array.from(new Set(rows.map((r) => r.answered_seq ?? r.reply_to_seq).filter((s): s is number => s !== null)))
     );
     const forwards = new Map<number, MessageForward[]>();
     const forwardRows = this.db
@@ -3365,7 +3422,7 @@ export class BusDatabase {
       const message = toMessage(
         row,
         bySeq.get(row.seq) ?? [],
-        partOf(row.reply_to_seq === null ? undefined : quotes.get(row.reply_to_seq), row.quote_text),
+        this.quoteOf(row, quotes),
         forwards.get(row.seq),
         threads.get(row.seq)
       );

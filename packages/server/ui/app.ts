@@ -168,7 +168,8 @@ function taskChanged(message: Message, conversation: Conversation): void {
  * A message was edited or deleted by its writer (Ümit #10890), or an agent's deleted by a person (Can #36411), or its
  * thread titled (Can #17615): shown as it is now, and the replies quoting it quote the new text (an empty quote with no
  * files reads "message deleted", "by @umit" for a person's deletion of an agent's message). A reply to one
- * paragraph keeps its quote: the bus keeps that part as it was. Its thread moved to another room (Ümit #25686): it
+ * paragraph keeps its quote: the bus keeps that part as it was; so does one whose message moved away from it, which
+ * shows no text (Quote.moved; Ümit #40716). Its thread moved to another room (Ümit #25686): it
  * leaves the old room's messages and joins the new one's, where it falls among those loaded (older ones come with the
  * earlier pages).
  */
@@ -196,7 +197,7 @@ function messageChanged(message: Message, conversation: Conversation): void {
   cache.messages = cache.messages.map((m) =>
     m.seq === message.seq
       ? message
-      : m.quote?.seq === message.seq && !m.quote.part
+      : m.quote?.seq === message.seq && !m.quote.part && !m.quote.moved
         ? { ...m, quote: { ...m.quote, text: quote, files: message.files.length, ...(message.deletedBy ? { deletedBy: message.deletedBy } : {}) } }
         : m
   );

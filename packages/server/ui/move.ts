@@ -1,14 +1,16 @@
-// Moving a message into a thread (Ümit #24785): my own message (or a copy I forwarded) goes on at the end of another
-// thread of its room (POST /api/messages/:seq/move). With a mouse I drag it onto a thread's bar in the room, or onto a
-// sub-thread's bar in its open thread (Threads… is a modal window, so no place to drop on); with a
-// finger I hold it a moment until it lifts, then drag it onto a bar (Ümit #25019); or, from the keyboard or on a phone,
-// ⋯ → "Move…" opens Move thread's window for it (movethread.ts; Ümit #36115: to another room and its threads too). On
+// Moving a message into a thread (Ümit #24785): a message of a room I am in, anyone's but @system's (Can #36411, Ümit
+// #40716), goes on at the end of another thread of its room (POST /api/messages/:seq/move). With a mouse I drag it onto a
+// thread's bar in the room, or onto a sub-thread's bar in its open thread (Threads… is a modal window, so no place to
+// drop on); with a finger I hold it a moment until it lifts, then drag it onto a bar (Ümit #25019); or, from the
+// keyboard or on a phone, ⋯ → "Move…" opens Move thread's window for it (movethread.ts; Ümit #36115: to another room and
+// its threads too), which asks whether its answers go with it. On
 // a thread's first message ⋯ → "Move thread…" opens that window for the whole thread (Ümit #36864).
-// Only messages the bus would move can be dragged; the page redraws from the bus's "changed" frame.
+// Every such message has it, also one the Hub keeps where it is: its window or its tooltip says why (Codex #40719). The
+// page redraws from the bus's "changed" frame.
 import { SYSTEM_AGENT_ID, type Message, type MoveMessageResponse } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { dom, PHONE } from "./dom";
-import { agentMessageInMyRoom } from "./edit";
+import { inMyRoom } from "./edit";
 import { errorText } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
@@ -19,9 +21,12 @@ import { knownSubThreads, threadsOf, type Threads } from "./threads";
 /** The dragged message's own type on the drag, so a drop on the message box or elsewhere takes no text from it. */
 const MOVE_TYPE = "application/x-agent-hub-move";
 
-/** Whether I may move `message` by the bus's rule: mine, or an agent's in a conversation I am in (Can #36411), not deleted. Threads on only. */
+/**
+ * Whether `message` is one a person moves: my own, or anyone's in a conversation I am in (an agent's: Can #36411;
+ * another person's: Ümit #40716), but not @system's, nor a deleted one. Threads on only.
+ */
 function mayMove(message: Message, threads: Threads | undefined): threads is Threads {
-  return !!threads && !!state.me && !message.deletedAt && (message.from === state.me || agentMessageInMyRoom(message));
+  return !!threads && !!state.me && !message.deletedAt && message.from !== SYSTEM_AGENT_ID && (message.from === state.me || inMyRoom(message));
 }
 
 /** Whether `message` begins a thread (titled, or answered), or a sub-thread: Move thread takes it with all of it. */
@@ -30,46 +35,23 @@ export function startsThread(message: Message, threads: Threads | undefined): bo
 }
 
 /**
- * Whether I may move `message` into a thread, by the bus's rule (mayMove), not a thread's first message, not a reply
- * that others in its thread answer (moving those would break or split their thread).
+ * Whether ⋯ on `message` offers Move…, for it alone or with its answers: any I may move (mayMove), answered or not (Ümit
+ * #40716: she had answered an agent's message in a long thread, and it had no Move), but a thread's first message.
  */
 export function movable(message: Message, threads: Threads | undefined): boolean {
-  if (!mayMove(message, threads) || startsThread(message, threads)) return false;
-  // An agent's message takes what answers it along: not offered under an answer I may not move with it, such as an
-  // @system notice (Codex #36475; the Hub checks every message that would go, these the loaded ones it answers).
-  if (message.from !== state.me && heldDown(message.conversationId).has(message.seq)) return false;
-  const root = threads.rootOf.get(message.seq) ?? message.seq;
-  return root === message.seq || !threads.replies.get(root)?.some((m) => m.quote?.seq === message.seq);
+  return mayMove(message, threads) && !startsThread(message, threads);
 }
 
 /**
- * Whether ⋯ on `message`, a thread's first message (or a sub-thread's) I may move (mayMove), moves its whole thread
- * (Ümit #36864: "we should be able to move all the messages from room to room and thread"). Move thread's window and
- * the Hub's checks (POST …/move-thread) as from the conversation's ⋯; a bug's thread of mine goes to another room too,
- * as there. An agent's thread goes only with everything in it mine to move too (antigravity-benchmark #36903): not with
- * another person's message, @system's or an agent's task in it (this checks the loaded ones; ⋯ asks the Hub about all
- * of them as it opens, offerMoveThread, Can #36411).
+ * Whether ⋯ on `message`, a thread's first message (or a sub-thread's) I may move (mayMove), offers Move thread…, for all
+ * of it (Ümit #36864: "we should be able to move all the messages from room to room and thread"). Move thread's window
+ * and the Hub's checks (POST …/move-thread) as from the conversation's ⋯; a bug's thread of mine goes to another room
+ * too, as there. An agent's thread the Hub keeps (it is its task, or holds another person's message, @system's or an
+ * agent's task; antigravity-benchmark #36903) has it too, saying why: ⋯ asks the Hub as it opens (offerMoveThread, Can
+ * #36411, Codex #40719).
  */
 export function movableThread(message: Message, threads: Threads | undefined): boolean {
-  if (!mayMove(message, threads) || !startsThread(message, threads)) return false;
-  if (message.from === state.me) return true;
-  const subs = [...threads.parentOf].filter(([, parent]) => parent === message.seq).map(([s]) => s);
-  return ![message.seq, ...subs].some((s) =>
-    threads.replies.get(s)?.some((m) => m.from !== state.me && (m.fromKind !== "agent" || m.from === SYSTEM_AGENT_ID || !!m.task))
-  );
-}
-
-/** Per loaded page (a new array on every change): the messages answered by one I may not move along with them. */
-const heldDownBy = new WeakMap<readonly Message[], Set<number>>();
-
-function heldDown(conversationId: string): Set<number> {
-  const messages = state.caches.get(conversationId)?.messages ?? [];
-  let held = heldDownBy.get(messages);
-  if (!held) {
-    held = new Set(messages.filter((m) => m.quote && m.from !== state.me && !m.deletedAt && !agentMessageInMyRoom(m)).map((m) => m.quote!.seq));
-    heldDownBy.set(messages, held);
-  }
-  return held;
+  return mayMove(message, threads) && startsThread(message, threads);
 }
 
 /** The thread `message` is in now (its chain's first message; itself when it is in none), from the loaded page. */
@@ -115,7 +97,7 @@ function endDrag(): void {
 const KEEP_PRESS = ".msg-text, .msg-forwarded, .msg-files, .msg-edit, a, button, input, textarea, select, audio, video, summary";
 
 /**
- * A mouse can drag my movable message (`li`) by its frame: the hand cursor shows where. Pressed on its text, a link, a
+ * A mouse can drag a movable message (`li`) by its frame: the hand cursor shows where. Pressed on its text, a link, a
  * file or a button, it is not dragged, so selecting text and opening links work as before. Esc cancels (the browser's).
  * A finger holds it to lift it (holdToMove), on every screen with one.
  */
@@ -165,11 +147,11 @@ document.addEventListener("dragleave", (event) => {
 });
 document.addEventListener("drop", (event) => {
   const el = targetOf(event);
-  const message = dragging?.message;
-  if (!el || !message) return;
+  const dropped = dragging;
+  if (!el || !dropped) return;
   event.preventDefault();
   endDrag();
-  moveInto(message, Number(el.dataset.moveInto), el.dataset.moveName ?? "the thread").catch((error: unknown) => notice(`Not moved: ${errorText(error)}`, true));
+  moveInto(dropped, Number(el.dataset.moveInto), el.dataset.moveName ?? "the thread").catch((error: unknown) => notice(`Not moved: ${errorText(error)}`, true));
 });
 
 // ---- A finger (Ümit #25019) ----
@@ -191,7 +173,7 @@ let swallowClickUntil = 0;
 
 /**
  * Touch: pressed on its frame or its name line (not its text, links, buttons or files: KEEP_PRESS) and held still for
- * HOLD_MS, my message lifts (a shadow, a small buzz where the phone has one); dragged, a ghost of it follows the finger
+ * HOLD_MS, the message lifts (a shadow, a small buzz where the phone has one); dragged, a ghost of it follows the finger
  * and the thread bar under it lights; let go on a bar it moves there, anywhere else nothing happens. Until it lifts, the
  * finger scrolls, taps and selects text as ever: only a lifted message keeps the finger's moves from scrolling (the
  * touchmove listener must be there, not passive, when the touch starts for the browser to let it do that).
@@ -285,11 +267,11 @@ document.addEventListener("pointermove", (event) => {
 });
 document.addEventListener("pointerup", (event) => {
   if (!held || event.pointerId !== held.pointerId) return;
-  const { message, lifted } = held;
-  const el = lifted ? lit : undefined;
+  const dropped = held;
+  const el = dropped.lifted ? lit : undefined;
   letGo();
   if (!el) return;
-  moveInto(message, Number(el.dataset.moveInto), el.dataset.moveName ?? "the thread").catch((error: unknown) => notice(`Not moved: ${errorText(error)}`, true));
+  moveInto(dropped, Number(el.dataset.moveInto), el.dataset.moveName ?? "the thread").catch((error: unknown) => notice(`Not moved: ${errorText(error)}`, true));
 });
 // The browser took the finger (it scrolls, or a second finger zooms): no move.
 document.addEventListener("pointercancel", (event) => {
@@ -315,9 +297,13 @@ function notice(text: string, failed = false): void {
   setTimeout(() => toast.remove(), failed ? 5000 : 2500);
 }
 
-/** Asks the bus to move `message` into thread `into`, then says so; the bus's "changed" frame redraws the room. Throws its refusal. */
-async function moveInto(message: Message, into: number, name: string): Promise<void> {
-  await postJson<MoveMessageResponse>(`/api/messages/${message.seq}/move`, { from: state.me, intoThread: into });
+/**
+ * Asks the bus to move `message`, dragged out of thread `root`, into thread `into`, then says so; the bus's "changed" frame
+ * redraws the room. Throws its refusal. What was dragged is one message: out of a thread its answers stay there, as
+ * Move…'s window has it by default (Ümit #40716); a loose one's go with it, as ever.
+ */
+async function moveInto({ message, root }: { message: Message; root: number }, into: number, name: string): Promise<void> {
+  await postJson<MoveMessageResponse>(`/api/messages/${message.seq}/move`, { from: state.me, intoThread: into, ...(root === message.seq ? {} : { withAnswers: false }) });
   notice(`Moved into ${name}`);
 }
 

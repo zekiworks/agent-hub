@@ -113,7 +113,7 @@ browserTest("on a phone, ⋯ on my bug that begins a titled thread offers Move t
   }
 }, 60_000);
 
-browserTest("my reply in a thread still moves alone with Move…, while its first message offers Move thread… and uma's thread offers me no Move", async () => {
+browserTest("my reply in a thread still moves alone with Move…, while its first message offers Move thread…, and so does uma's thread's", async () => {
   const { here, away, phone, root, reply } = await rooms("b");
   const hers = (await say("uma", { conversationId: here, text: "Uma's topic" })).message.seq;
   await post(hub, `/api/messages/${hers}/title`, "uma", { from: "uma", title: "Uma's topic" });
@@ -137,11 +137,11 @@ browserTest("my reply in a thread still moves alone with Move…, while its firs
     await page.waitForFunction((seq) => location.hash.endsWith(`/t/${seq}`), phone, { timeout: 10_000 });
     expect(await where(reply)).toMatchObject({ conversationId: away, threadId: phone });
     expect(await where(root)).toMatchObject({ conversationId: here });
-    // Uma's thread is hers to move: nothing on its first message for me.
+    // Uma's thread moves by any member (Ümit #25686), so its first message offers it as the thread's ⋯ does (Ümit #40716).
     await page.evaluate((hash) => (location.hash = hash), `#/c/${here}/t/${hers}`);
     await page.locator("#message-scroll").getByText("More of it").waitFor({ timeout: 10_000 });
     const theirs = await actions(page, hers);
-    expect(await theirs.locator(".msg-move-btn").count()).toBe(0);
+    expect(await theirs.getByRole("button", { name: `Move thread #${hers} (2 messages)` }).isEnabled()).toBe(true);
     expect(errors).toEqual([]);
   } finally {
     await context.close();
@@ -266,7 +266,7 @@ browserTest("Move thread… on a sub-thread's first message counts and moves tha
   }
 }, 60_000);
 
-browserTest("an agent's thread offers Move thread… when all of it is mine or agents', not when it is its bug or holds uma's answer, which the Hub refuses too (antigravity-benchmark #36903)", async () => {
+browserTest("an agent's thread offers Move thread… when all of it is mine or agents'; when it is its bug or holds uma's answer, which the Hub refuses, it is greyed and says why (antigravity-benchmark #36903, Codex #40719)", async () => {
   const { here, away } = await rooms("g");
   await post(hub, `/api/conversations/${here}/members`, "umit", { from: "umit", ids: [alpha.id] });
   const write = async (text: string, task?: { type: "bug"; title: string }) =>
@@ -289,10 +289,12 @@ browserTest("an agent's thread offers Move thread… when all of it is mine or a
   try {
     await page.locator("#message-scroll").getByText("Which boxes?").waitFor({ timeout: 10_000 });
     expect(await (await actions(page, plain)).getByRole("button", { name: `Move thread #${plain} (2 messages)` }).isVisible()).toBe(true);
-    for (const [seq, text] of [[asked, "I counted twice"], [bug, "Since when?"]] as const) {
+    for (const [seq, text, why] of [[asked, "I counted twice", `#${hers} is @uma's`], [bug, "Since when?", "bug: only its writer moves it"]] as const) {
       await page.evaluate((hash) => (location.hash = hash), `#/c/${here}/t/${seq}`);
       await page.locator("#message-scroll").getByText(text).waitFor({ timeout: 10_000 });
-      expect(await (await actions(page, seq)).locator(".msg-move-btn").count()).toBe(0);
+      const move = (await actions(page, seq)).locator(".msg-move-thread-btn:disabled");
+      await move.waitFor({ timeout: 10_000 });
+      expect(await move.getAttribute("title")).toContain(why);
     }
     expect(await moveThread(asked)).toEqual([
       403,

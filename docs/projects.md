@@ -206,9 +206,10 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   its first one when needed); with threads off, its first message in the room.
 - **Writing in an open thread:** the message answers the thread's newest one, so the chain goes on; ↩ on any message
   in it still answers that one.
-- **Moving a message into a thread or to another room:** my own message (or a copy I forwarded), or an agent's in a
-  conversation I am in (Can #36411; not @system's notices nor an agent's approval, task or bug), can go into another
-  thread of its conversation, titled or not. With a mouse, drag it by its frame (the hand cursor; its text still
+- **Moving a message into a thread or to another room:** my own message (or a copy I forwarded), or anyone's in a
+  conversation I am in, an agent's (Can #36411) or another person's (Ümit #40716), but not @system's notices, can go
+  into another thread of its conversation, titled or not. With a mouse, drag it by its frame (the hand cursor; its
+  text still
   selects as before) onto a thread's bar in the room; the bar under it is outlined, and Esc cancels. With a finger
   (Ümit #25019), press and hold its frame or name line (not its text, links, buttons or files) a moment until it
   lifts, then drag it: a
@@ -228,16 +229,25 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   end (it answers the thread's newest message written before it); its number, time, text and files
   stay, and nobody is notified again. To another room it stops answering what it answered there, only that room's
   members see it from then on, and the room it left keeps @system's line `moved> @umit moved the message #14 to
-  #small-models` (an agent's: `moved> @umit moved @codex's message #14 to #small-models`), notifying nobody. Not for
-  other people's messages, a thread's first message (its ⋯ has **Move thread…**, below), a reply others
-  answer in its thread, a thread begun after the message, a room I am not in, or a DM; a loose message's agent answers
-  go with it (`POST /api/messages/:seq/move {from, intoThread, toConversationId}`). An agent's message goes only when
-  everything that would go with it is mine to move too (Codex #36475): an @system notice or an agent's task under it
-  keeps it where it is (`#N would take #M along, and #M is @system's: …`). Where it lands it shows "Moved here by
-  @umit" under its name, and agents reading it are told "(Moved here by @umit, not by its writer.)"; where it was is
-  not said (`movedBy` on the message).
+  #small-models` (an agent's: `moved> @umit moved @codex's message #14 to #small-models`), notifying nobody. Not for a
+  thread's first message (its ⋯ has **Move thread…**, below), nor into a thread begun after the message, a room I am not
+  in, or a DM (`POST /api/messages/:seq/move {from, intoThread, toConversationId, withAnswers, expectedRevision}`).
+  Where another's message lands it shows "Moved here by @umit" under its name, and agents reading it are told "(Moved
+  here by @umit, not by its writer.)"; where it was is not said (`movedBy` on the message).
+- **Moving a message others answered** (Ümit #40716): the window asks what goes. **Only this message** (chosen at first;
+  `withAnswers: false`): its answers stay in their thread, in place, and their quote says so instead of its text: "jack
+  (message #40706, moved to another room)", or "to another thread" of this one. Which room is not said there; a click on
+  the quote opens the message for those who may read it. Agents are told the same (`↩ re #40706 @jack: (moved to another
+  room)`). Moved back to their thread, it is quoted as before. **With its answers (4 messages)** (`withAnswers: true`):
+  it and everything under it go, as many as the Hub counts now (`GET /api/messages/:seq/move` gives `{messages,
+  revision}`, and `refused`); an answer written since, and nothing moves (409) until the new count is confirmed. All of
+  it must be mine to move: with an @system notice among the answers that choice is greyed, with the Hub's reason (`#N
+  would take #M along, and #M is @system's: …`; Codex #36475), and a task among them keeps them in the room. A sub-thread
+  under the message goes too, as a sub-thread of the thread it lands in, so not into a sub-thread. Dragged out of a
+  thread, a message goes alone; a message in no thread takes its answers along when dragged. Without `withAnswers` the
+  API does as before: a message in no thread takes its answers, one answered in a thread is refused.
 - **Moving a thread to another room or into another thread:** in an open thread, ⋯ → **Move thread…**, or ⋯ on the
-  thread's (or a sub-thread's) first message when it is mine or an agent's in a conversation I am in → **Move thread…**
+  thread's (or a sub-thread's) first message in a conversation I am in → **Move thread…**
   (Ümit #36864; its label says how many messages this page knows the thread has, "Move thread… (3 messages)"), lists the
   rooms, projects and groups I am in under "Rooms" (this one first, newest first after it), with a search box, and
   under them, always there and laid out as Forward's (Ümit #34609), **Where**: **Choose room** (a thread of its own in
@@ -271,14 +281,13 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   it all; moved elsewhere since, nothing moves either. A room I am no longer in by then is refused ("Not moved: You
   are not a member of that room: …"), the thread staying where it was. Any member moves a person's thread, another's
   too, with everything in it (Ümit #25686); a thread that holds a bug or other task moves with it. An agent's thread
-  goes by Move's rule for its messages (antigravity-benchmark #36903): not an agent's bug, approval or task, and not
+  goes by a stricter rule than Move (antigravity-benchmark #36903): not an agent's bug, approval or task, and not
   when it holds another person's message, @system's notice or an agent's task (`The thread #N would take #M along, and
-  #M is @uma's; …`). Such a thread is not offered (Can #36411): its first message's ⋯ has no Move thread… when the
-  page has the message that keeps it loaded (in the open thread), and otherwise (in the room, where only a thread's
-  first message is loaded) the ⋯ asks the Hub each time it opens, as the open thread's ⋯ → **Move thread…** does:
-  greyed, its tooltip the Hub's reason, and offered again once the Hub would move it (the message that kept it moved
-  out). The window, opened all the same, says "Not movable: …" and **Move thread** stays greyed. Only a single message
-  that is or carries a task stays in its room.
+  #M is @uma's; …`). Such a thread's **Move thread…** says why (Can #36411, Codex #40719): its first message's ⋯, and
+  the open thread's, ask the Hub each time they open: greyed, its tooltip the Hub's reason, and offered again once the
+  Hub would move it (the message that kept it moved out). On a phone, which has no tooltips, it opens its window,
+  which says it. The window, opened all the same, says "Not movable: …" and **Move thread** stays greyed. Only a
+  single message that is or carries a task stays in its room.
 - **Thread bars after a move:** a message or thread moved into or out of a thread (Move…, a drag, Move thread…, Make
   it a thread of its own) shows on every open page of the rooms involved, the mover's and others', with those
   threads' bars counting their replies anew at once, not after a reload: the move's `changed` frames carry `moved`,

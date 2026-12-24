@@ -7,10 +7,11 @@
 // first message and every reply, numbers kept, and leaves @system's `moved>` note in the room it left (POST
 // /api/messages/:seq/move-thread); then the thread (or the one it went into) opens where it is now.
 //
-// One message of mine moves in the same window (Ümit #36115: "moving a paragraph in to another room and another thread
-// like moving a thread"), from its ⋯ "Move…": "Choose room" puts it in the room as it is, "New thread" makes it a
+// One message, mine or another's, moves in the same window (Ümit #36115: "moving a paragraph in to another room and
+// another thread like moving a thread"), from its ⋯ "Move…": "Choose room" puts it in the room as it is, "New thread" makes it a
 // thread there under the title in the box, "Existing thread" lists the room's threads and their sub-threads (the
-// untitled ones this page loaded too), those begun after it greyed (POST /api/messages/:seq/move).
+// untitled ones this page loaded too), those begun after it greyed (POST /api/messages/:seq/move). When messages answer
+// it, the window asks whether they go too (Ümit #40716): "Only this message", or "With its answers".
 import type { Conversation, Message, MoveMessageResponse, MoveThreadResponse, MoveThreadSummary, ThreadsResponse } from "@agent-bus/protocol";
 import { api, ApiError, postJson } from "./api";
 import { dictated } from "./dictate";
@@ -122,7 +123,8 @@ let offered = 0;
  * it moves (again: the message that kept it moved out since) is enabled, its tooltip its own (`data-title`, else none;
  * Codex #37430). Only the latest opening's answer counts. `button`: that item as it is when the Hub answers (a
  * message's ⋯ may have been drawn again meanwhile). Until the Hub answers (or when it cannot) it stays as it is: its
- * window asks the Hub too, and says why there.
+ * window asks the Hub too, and says why there. On a phone, which shows no tooltip, that window is always the one to say
+ * it, so the item stays enabled (Codex #40719).
  */
 export function offerMoveThread(root: number, button: () => HTMLButtonElement | null): void {
   const asked = ++offered;
@@ -133,7 +135,7 @@ export function offerMoveThread(root: number, button: () => HTMLButtonElement | 
       offers.delete(root);
       const item = button();
       if (!item) return;
-      item.disabled = !!refused;
+      item.disabled = !!refused && !PHONE.matches;
       const title = refused ?? item.dataset.title;
       if (title) item.title = title;
       else item.removeAttribute("title");
@@ -142,12 +144,12 @@ export function offerMoveThread(root: number, button: () => HTMLButtonElement | 
   );
 }
 
-/** The move window for `message` of `conv`, mine and movable (move.ts movable; Ümit #36115). */
+/** The move window for `message` of `conv` (move.ts movable; Ümit #36115). */
 export function moveMessage(conv: Conversation, message: Message): void {
   moveWindow(conv, message.seq, message);
 }
 
-/** The move window for thread `root` of `conv`, or, with `one`, for that message alone (`root` its number). */
+/** The move window for thread `root` of `conv`, or, with `one`, for that message (`root` its number). */
 function moveWindow(conv: Conversation, root: number, one?: Message): void {
   if (!state.me) return;
   const title = one ? undefined : state.caches.get(conv.id)?.messages.find((m) => m.seq === root)?.threadTitle;
@@ -199,27 +201,30 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
   type Where = "room" | "new" | "existing";
   let where: Where = "room";
   let whereChosen: Where | undefined;
-  const whereRow = h("fieldset", "forward-where");
-  whereRow.append(h("legend", "forward-thread", "Where"));
-  const radio = (value: Where, text: string): { row: HTMLLabelElement; input: HTMLInputElement } => {
+  const radio = (name: string, text: string, pick: () => void): { row: HTMLLabelElement; input: HTMLInputElement; label: HTMLSpanElement } => {
     const row = h("label", "forward-where-choice");
     const input = h("input");
     input.type = "radio";
-    input.name = "move-thread-where";
-    input.value = value;
-    input.checked = value === where;
+    input.name = name;
     input.addEventListener("change", () => {
-      where = whereChosen = value;
       error.hidden = true;
+      pick();
+    });
+    const label = h("span", "", text);
+    row.append(input, " ", label);
+    return { row, input, label };
+  };
+  const whereRow = h("fieldset", "forward-where");
+  whereRow.append(h("legend", "forward-thread", "Where"));
+  const whereChoice = (value: Where, text: string) =>
+    radio("move-thread-where", text, () => {
+      where = whereChosen = value;
       drawWhere();
       if (value === "new") threadTitle.focus();
     });
-    row.append(input, ` ${text}`);
-    return { row, input };
-  };
-  const inRoom = radio("room", "Choose room");
-  const asNew = radio("new", "New thread");
-  const intoOld = radio("existing", "Existing thread");
+  const inRoom = whereChoice("room", "Choose room");
+  const asNew = whereChoice("new", "New thread");
+  const intoOld = whereChoice("existing", "Existing thread");
   const hereHint = h("div", "forward-where-box");
   hereHint.append(h("p", "dialog-hint", "It is in this room already"));
   // New thread: the thread under the title in this box, its own to begin with, with Forward's 🎤 and ↻ (from its
@@ -276,10 +281,41 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
   summary?.setAttribute("aria-live", "polite");
   let counted: MoveThreadSummary | undefined;
   let countError = "";
-  /** Moving waits for the picked room's threads, and a thread's move for the Hub's count of it. */
-  const ready = (): boolean => !threadsLoading && (!!one || (counted !== undefined && !counted.refused));
+  // An answered message (Ümit #40716): whether its answers go too, how many messages that is by the Hub's count (GET
+  // …/move), or why they may not (Codex #40719). Shown once the Hub said that anything answers it.
+  let withAnswers = false;
+  const answersRow = h("fieldset", "forward-where");
+  const answersChoice = (value: boolean, text: string) =>
+    radio("move-answers", text, () => {
+      withAnswers = value;
+      drawAnswers();
+    });
+  const alone = answersChoice(false, "Only this message");
+  const along = answersChoice(true, "With its answers");
+  const answersNote = h("p", "dialog-hint");
+  answersNote.setAttribute("aria-live", "polite");
+  answersRow.append(h("legend", "forward-thread", "What"), alone.row, along.row, answersNote);
+  const drawAnswers = (): void => {
+    if (!one || !counted) return;
+    const size = counted.messages;
+    if (counted.refused || size === 1) withAnswers = false;
+    if (size === 1) answersRow.remove();
+    else if (!answersRow.isConnected) hint.before(answersRow);
+    alone.input.checked = !withAnswers;
+    along.input.checked = withAnswers;
+    along.input.disabled = !!counted.refused;
+    along.label.textContent = `With its answers (${size} messages)`;
+    answersNote.textContent = counted.refused
+      ? `Its answers stay: ${counted.refused}`
+      : withAnswers
+        ? `Moves #${root} and the ${size === 2 ? "message" : `${size - 1} messages`} under it, as the Hub counts them now.`
+        : "Its answers stay where they are and say that the message they answer was moved.";
+  };
+  /** Moving waits for the picked room's threads, and for the Hub's count of what goes. */
+  const ready = (): boolean => !threadsLoading && counted !== undefined && (!!one || !counted.refused);
   send.disabled = !ready();
   const summarize = (): void => {
+    drawAnswers();
     if (!summary) return;
     if (!counted) {
       summary.textContent = countError ? `Could not count the thread's messages: ${countError}` : "Counting the thread's messages…";
@@ -440,8 +476,8 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
 
   let moving = false;
   const move = async (): Promise<void> => {
-    // Not while the room's threads are loading: the move would go without the thread being picked (Codex #34321); a
-    // thread's, not before the Hub counted it: it moves only what the window said (Codex #36947).
+    // Not while the room's threads are loading: the move would go without the thread being picked (Codex #34321); nor
+    // before the Hub counted what goes: it moves only what the window said (Codex #36947).
     if (moving || !ready()) return;
     if (!picked) {
       error.textContent = "Pick the room to move it to.";
@@ -471,7 +507,7 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
     try {
       const body = { from: state.me, toConversationId: picked.conv.id, ...(intoThread === undefined ? {} : { intoThread }) };
       const res = one
-        ? await postJson<MoveMessageResponse>(`/api/messages/${root}/move`, body)
+        ? await postJson<MoveMessageResponse>(`/api/messages/${root}/move`, { ...body, withAnswers, ...(withAnswers ? { expectedRevision: counted!.revision } : {}) })
         : await postJson<MoveThreadResponse>(`/api/messages/${root}/move-thread`, {
             ...body,
             expectedConversationId: conv.id,
@@ -490,7 +526,7 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
       const changed = typeof now.messages === "number" && typeof now.revision === "string" ? { messages: now.messages, revision: now.revision } : undefined;
       if (changed) counted = changed;
       summarize();
-      error.textContent = `Not moved: ${errorText(err)}${changed ? " Press Move thread again to move it all." : ""}`;
+      error.textContent = `Not moved: ${errorText(err)}${changed ? ` Press ${sendText} again to move it all.` : ""}`;
       error.hidden = false;
       send.disabled = !ready();
       send.textContent = sendText;
@@ -531,15 +567,18 @@ function moveWindow(conv: Conversation, root: number, one?: Message): void {
   document.body.append(dialog);
   draw();
   dialog.showModal();
-  if (!one) {
-    api<MoveThreadSummary>(`/api/messages/${root}/move-thread`)
-      .then((now) => (counted = now))
-      .catch((err) => (countError = errorText(err)))
-      .finally(() => {
-        summarize();
-        send.disabled = !ready();
-      });
-  }
+  api<MoveThreadSummary>(`/api/messages/${root}/${one ? "move" : "move-thread"}`)
+    .then((now) => (counted = now))
+    .catch((err) => {
+      countError = errorText(err);
+      if (!one) return;
+      error.textContent = `Could not ask the Hub what answers it: ${countError}`;
+      error.hidden = false;
+    })
+    .finally(() => {
+      summarize();
+      send.disabled = !ready();
+    });
   // Phones: no keyboard over the list until the person taps the search (they mostly pick from the list).
   if (!PHONE.matches) search.focus();
 }

@@ -1,6 +1,6 @@
 // A person deletes or moves an agent's message, not only their own (Can #36411: "Move and delete makes sense; edit
-// requires more justification"): in a conversation they are in, never @system's notices, an agent's task, another
-// person's message, and never by an agent. A deletion says who deleted it, to people and to agents; a move to another
+// requires more justification"): in a conversation they are in, never @system's notices, and never by an agent; an
+// agent's task and another person's message they move (Ümit #40716: move-answered.test.ts) but do not delete. A deletion says who deleted it, to people and to agents; a move to another
 // room names whose message it was. Editing stays its writer's.
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -132,29 +132,28 @@ test("a person in the room moves an agent's message into a thread and to another
   expect(here.filter((m) => m.systemSource === "moved").map((m) => m.text)).toContain(`moved> @carol moved @${alpha.id}'s message #${away} to #back-office`);
 });
 
-test("refused (403, saying why): another person's message, @system's notice, an agent's approval or bug, a conversation the person is not in, an agent doing it, and editing an agent's message; nothing changes (Can #36411)", async () => {
+test("refused (403, saying why): deleting another person's message, an agent's approval or bug; deleting or moving @system's notice, a conversation the person is not in, an agent doing it, and editing an agent's message; nothing changes (Can #36411)", async () => {
   const root = (await send({ from: "carol", conversationId: shop, text: "deliveries" })).message.seq;
   expect((await postJson(bus, `/api/messages/${root}/title`, { from: "carol", title: "Deliveries" })).status).toBe(200);
   const refusals: Array<[string, number, string]> = [];
-  const both = async (label: string, seq: number, from: string) => {
-    for (const [action, res] of [["delete", await del(seq, from)], ["move", await moveTo(seq, from, { intoThread: root })]] as const) {
-      const [status, text] = await statusAndText(res);
-      refusals.push([`${label} ${action}`, status, text]);
-    }
+  const refusal = async (label: string, res: Response) => {
+    const [status, text] = await statusAndText(res);
+    refusals.push([label, status, text]);
   };
   // Another person's message.
   const umas = (await send({ from: "uma", conversationId: shop, text: "I counted twice" })).message.seq;
-  await both("uma's", umas, "carol");
+  await refusal("uma's delete", await del(umas, "carol"));
   // @system's note where a moved message was.
   const mine = (await send({ from: "carol", conversationId: shop, text: "mine to move" })).message.seq;
   const lab = (await send({ from: "carol", to: "#lab", text: "lab opens" })).conversation.id;
   const note = ((await (await moveTo(mine, "carol", { toConversationId: lab })).json()) as MoveMessageResponse).note!.seq;
-  await both("@system's", note, "carol");
+  await refusal("@system's delete", await del(note, "carol"));
+  await refusal("@system's move", await moveTo(note, "carol", { intoThread: root }));
   // An agent's approval and bug: their writer withdraws them.
   const approval = await said(alpha, "@carol may I reorder paper?", { type: "approval", assignees: ["carol"] });
   const bug = await said(alpha, "The scale reads zero.", { type: "bug", assignees: [beta.id] });
-  await both("approval", approval, "carol");
-  await both("bug", bug, "carol");
+  await refusal("approval delete", await del(approval, "carol"));
+  await refusal("bug delete", await del(bug, "carol"));
   // An agents' DM she is not in: unknown to her (Can #40418), and with universal_reader hers to read only.
   const dm = (await send({ from: alpha.id, to: `@${beta.id}`, text: "between us agents", wake: [] })).message.seq;
   expect((await del(dm, "carol")).status).toBe(404);
@@ -173,13 +172,10 @@ test("refused (403, saying why): another person's message, @system's notice, an 
 
   expect(refusals.map(([label, status]) => [label, status])).toEqual([
     ["uma's delete", 403],
-    ["uma's move", 403],
     ["@system's delete", 403],
     ["@system's move", 403],
     ["approval delete", 403],
-    ["approval move", 403],
     ["bug delete", 403],
-    ["bug move", 403],
     ["agents' DM delete", 403],
     ["beta delete", 403],
     ["carol edit", 403],
@@ -188,7 +184,7 @@ test("refused (403, saying why): another person's message, @system's notice, an 
   expect(why["uma's delete"]).toContain(`#${umas} is @uma's; you delete only your own messages and agents'`);
   expect(why["@system's move"]).toContain("@system's notices are not moved");
   expect(why["approval delete"]).toContain(`#${approval} is @${alpha.id}'s approval: only its writer deletes it`);
-  expect(why["bug move"]).toContain(`#${bug} is @${alpha.id}'s bug: only its writer moves it`);
+  expect(why["bug delete"]).toContain(`#${bug} is @${alpha.id}'s bug: only its writer deletes it`);
   expect(why["agents' DM delete"]).toContain("You are not in");
   expect(why["beta delete"]).toContain(`#${its} is @${alpha.id}'s; only its writer deletes it`);
   expect(why["carol edit"]).toContain("only its writer edits it");

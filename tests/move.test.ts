@@ -1,4 +1,4 @@
-// Moving a message into a thread (Ümit #24785): a person moves a message of theirs (or a copy they forwarded) into
+// Moving a message into a thread (Ümit #24785): a person moves a message of a room they are in into
 // another thread of its conversation; it goes on at the end of that thread, keeps its number, and open pages are told.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -76,23 +76,24 @@ test("my own message goes on at the end of the thread, keeping its number, time 
   expect((await moved(late.message.seq, "carol", other.message.seq)).message.quote?.seq).toBe(other.message.seq);
 });
 
-test("a copy I forwarded moves by me, not by its original's writer", async () => {
+test("a copy I forwarded moves by me", async () => {
   const { id, root } = await lab();
   const original = await send({ from: "uma", conversationId: id, text: "uma's numbers" });
   const res = await postJson(bus, `/api/messages/${original.message.seq}/forward`, { from: "carol", to: "#lab" });
   const copy = (await res.json()) as ForwardResponse;
   expect(copy.message.forwarded?.seq).toBe(original.message.seq);
-  expect((await move(copy.message.seq, "uma", root)).status).toBe(403);
   expect((await moved(copy.message.seq, "carol", root)).message.forwarded?.seq).toBe(original.message.seq);
 });
 
-// An agent's message in a room one is in moves by a person too (Can #36411): people-delete-move-agents-messages.test.ts.
-test("someone else's message and an agent moving: 403", async () => {
-  const { id, root } = await lab();
-  const hers = await send({ from: "uma", conversationId: id, text: "mine, not carol's" });
+// A person moves an agent's message (Can #36411) and another person's (Ümit #40716) in a room they are in:
+// people-delete-move-agents-messages.test.ts, move-answered.test.ts.
+test("someone else's message in a room I am not in, and an agent moving: 403", async () => {
+  const { root } = await lab();
+  const garden = await send({ from: "uma", to: "#garden", text: "garden opens" });
+  const hers = await send({ from: "uma", conversationId: garden.conversation.id, text: "mine, not carol's" });
   const res = await move(hers.message.seq, "carol", root);
   expect(res.status).toBe(403);
-  expect(await res.text()).toContain("@uma's");
+  expect(await res.text()).toContain("You are not in #garden: only its members move its messages");
   const joined = Promise.withResolvers<string>();
   const conn = new BusConnection({ url: bus.url, host: "h1", harness: "omp", path: "/tmp/move/alpha", onJoined: (agent) => joined.resolve(agent), onDeliver: async () => {} });
   conn.connect();
