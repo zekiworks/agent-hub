@@ -1,7 +1,7 @@
 // "mention <name>", "at <name>" and an opening "<name>," in a voice message's text become @name for names on the Hub
 // (Can #19278, Ümit #20662).
 import { expect, test } from "bun:test";
-import { spokenMentions } from "../packages/server/ui/spoken";
+import { spokenMentions } from "../packages/server/src/spoken";
 
 const names = [{ id: "codex" }, { id: "message-bus", displayName: "Agent Hub assistant" }, { id: "umit" }, { id: "ml-train", displayName: "Trainer" }];
 
@@ -102,4 +102,11 @@ test("a name before \"review\" is an agent told to review, not someone's review"
   expect(spokenMentions("Here are the numbers and then codex review this", people)).toBe("Here are the numbers and then @codex review this");
   // "this system review" is the Hub's review notice, not @system told to review (Ümit #22644).
   expect(spokenMentions("show this system review, it's very nice", people)).toBe("show this system review, it's very nice");
+});
+
+test("in a call's talk only someone addressed counts, not one named in passing", () => {
+  const strict = (text: string) => spokenMentions(text, names, true);
+  expect(strict("Mention codex, look at the log.")).toBe("@codex, look at the log.");
+  expect(strict("Codex, look at the log.")).toBe("@codex, look at the log.");
+  for (const said of ["Codex is slow today.", "We wait for codex review tomorrow.", "Fine by me. Codecs.", "I like it, codex."]) expect(strict(said)).toBe(said);
 });

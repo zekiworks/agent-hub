@@ -153,7 +153,8 @@ export async function transcribeAudio(ctx: BusContext, req: Request, url: URL, s
   return speechToText(ctx, audio, sttUrl, asker, /^[a-z]{2}$/.test(language) ? language : undefined);
 }
 
-async function speechToText(
+/** The words of `audio` from the speech-to-text service. */
+export async function speechToText(
   ctx: BusContext,
   audio: Blob | ArrayBuffer,
   sttUrl: string | undefined,

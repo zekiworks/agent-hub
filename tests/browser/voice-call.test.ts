@@ -3,13 +3,14 @@
 import { afterAll, beforeAll, expect } from "bun:test";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { browserTest, chromePath } from "../support/browser";
-import { startHub, type TestHub } from "../support/hub";
+import { post, startHub, type TestHub } from "../support/hub";
 
 let hub: TestHub;
 let chrome: Browser;
+const stt = Bun.serve({ port: 0, fetch: () => Response.json({ text: "we ship on friday", language: "en", duration: 1 }) });
 beforeAll(async () => {
   // A test's pages go without a word: their call is over soon after, not in the next test.
-  hub = startHub({ humans: ["can", "umit", "zarife"], calls: { lostMs: 1000 } });
+  hub = startHub({ humans: ["can", "umit", "zarife"], calls: { lostMs: 1000 }, sttUrl: `http://127.0.0.1:${stt.port}` });
   if (chromePath) {
     chrome = await chromium.launch({
       executablePath: chromePath,
@@ -20,6 +21,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await chrome?.close();
   await hub.stop();
+  stt.stop(true);
 });
 
 interface Someone {
@@ -213,5 +215,31 @@ browserTest("a call that cannot start closes the microphone again", async () => 
     expect(await can.page.locator("#call-hangup").isVisible()).toBe(false);
   } finally {
     await can.context.close();
+  }
+}, 60_000);
+
+browserTest("📞 in a room says that it is written down, calls the room, and opens its thread", async () => {
+  await Bun.sleep(1500);
+  const { message } = await post(hub, "/api/messages", "can", { from: "can", to: "#launch", text: "the launch room" });
+  const room = message.conversationId;
+  await post(hub, `/api/conversations/${room}/members`, "can", { from: "can", ids: ["umit"] });
+  const [can, umit] = [await open("can"), await open("umit", true)];
+  try {
+    await can.page.goto(`${hub.url}/#/c/${room}`);
+    await button(can.page, "Call everyone in this room").click({ timeout: 10_000 });
+    const ask = can.page.getByRole("dialog").filter({ hasText: "is written into this room" });
+    await ask.getByRole("button", { name: "Call", exact: true }).click({ timeout: 5000 });
+    const prompt = umit.page.getByRole("alertdialog", { name: /can is calling #launch/ });
+    await prompt.getByText("written into the room").waitFor({ timeout: 10_000 });
+    await prompt.getByRole("button", { name: "Join" }).click();
+    await can.page.locator("#call-line", { hasText: "written down there" }).waitFor({ timeout: 10_000 });
+    await button(can.page, "Join the call in this room").waitFor({ timeout: 5000 });
+    const opening = can.page.locator("#message-list li", { hasText: "can started a call in this room" }).first();
+    await opening.waitFor({ timeout: 5000 });
+    expect(await opening.locator(".msg-delete-btn").count()).toBe(1);
+    expect([...can.errors, ...umit.errors]).toEqual([]);
+  } finally {
+    await can.context.close();
+    await umit.context.close();
   }
 }, 60_000);

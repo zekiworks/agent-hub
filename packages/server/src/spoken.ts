@@ -66,7 +66,8 @@ const TRAILING = new RegExp(`(\\S)(,\\s+)(${WORD}(?:\\s+${WORD}){0,2})(?=\\s*[.!
 // Ümit #20719, Codex #20725).
 const COMMAND = new RegExp(`(^|[^\\p{L}\\p{N}@'’-])(${WORD})(?=\\s+(?:please\\s+)?(?:review|check)\\b)`, "giu");
 
-export function spokenMentions(text: string, names: readonly SpokenName[]): string {
+/** `strict`: only "mention NAME", "at NAME" and "NAME, …", for talk between people that names agents in passing. */
+export function spokenMentions(text: string, names: readonly SpokenName[], strict = false): string {
   const keys: Array<[string, string]> = [];
   const people = new Set(names.filter((n) => n.person).map((n) => n.id));
   for (const n of names) for (const k of [n.id, n.displayName ?? ""].map(key)) if (k) keys.push([k, n.id]);
@@ -105,45 +106,48 @@ export function spokenMentions(text: string, names: readonly SpokenName[]): stri
       return id && !list ? `${start}@${id}` : whole;
     },
   );
-  const opener = (s: string): string =>
-    s.replace(OPENER, (whole, start: string, said: string) => {
+  const loosely = (addressed: string): string => {
+    const opener = (s: string): string =>
+      s.replace(OPENER, (whole, start: string, said: string) => {
+        if (/^(mention(ed|s|ing)?|at)\b/i.test(said)) return whole;
+        const id = find(said.split(/\s+/), false);
+        return id && !EVERYDAY.has(id) ? `${start}@${id}` : whole;
+      });
+    const opened = /^\s*@/.test(addressed)
+      ? addressed
+      : /^\s*@/.test(opener(addressed))
+        ? opener(addressed)
+        : addressed.replace(FIRST, (whole, start: string, said: string) => {
+          // The longest run of first words that is a Hub name ("ml train" before "ml").
+          const words = said.split(/\s+/);
+          for (let n = words.length; n >= 1; n--) {
+            const id = find(words.slice(0, n), true);
+            // Hub names that are everyday words open many sentences ("Status: …", "Task done"): not these.
+            if (id && !EVERYDAY.has(id) && !people.has(id)) return `${start}@${id}${said.slice(words.slice(0, n).join(" ").length)}`;
+          }
+          return whole;
+        });
+    const ended = opened.replace(TRAILING, (whole, last: string, comma: string, said: string, offset: number, all: string) => {
+      const before = /([\p{L}\p{N}'’-]+)$/u.exec(all.slice(0, offset) + last)?.[1] ?? "";
+      const id = find(said.split(/\s+/), true);
+      // After "mention," the mention rule below takes it, with the trigger word.
+      const trigger = /^(mention(ed|s|ing)?|at)$/i.test(before);
+      return id && !trigger && !find([before], true) ? `${last}${comma}@${id}` : whole;
+    });
+    const closed = ended.replace(CLOSER, (whole, end: string, said: string) => {
       if (/^(mention(ed|s|ing)?|at)\b/i.test(said)) return whole;
       const id = find(said.split(/\s+/), false);
-      return id && !EVERYDAY.has(id) ? `${start}@${id}` : whole;
+      return id && !EVERYDAY.has(id) ? `${end}@${id}` : whole;
     });
-  const opened = /^\s*@/.test(addressed)
-    ? addressed
-    : /^\s*@/.test(opener(addressed))
-      ? opener(addressed)
-      : addressed.replace(FIRST, (whole, start: string, said: string) => {
-        // The longest run of first words that is a Hub name ("ml train" before "ml").
-        const words = said.split(/\s+/);
-        for (let n = words.length; n >= 1; n--) {
-          const id = find(words.slice(0, n), true);
-          // Hub names that are everyday words open many sentences ("Status: …", "Task done"): not these.
-          if (id && !EVERYDAY.has(id) && !people.has(id)) return `${start}@${id}${said.slice(words.slice(0, n).join(" ").length)}`;
-        }
-        return whole;
-      });
-  const ended = opened.replace(TRAILING, (whole, last: string, comma: string, said: string, offset: number, all: string) => {
-    const before = /([\p{L}\p{N}'’-]+)$/u.exec(all.slice(0, offset) + last)?.[1] ?? "";
-    const id = find(said.split(/\s+/), true);
-    // After "mention," the mention rule below takes it, with the trigger word.
-    const trigger = /^(mention(ed|s|ing)?|at)$/i.test(before);
-    return id && !trigger && !find([before], true) ? `${last}${comma}@${id}` : whole;
-  });
-  const closed = ended.replace(CLOSER, (whole, end: string, said: string) => {
-    if (/^(mention(ed|s|ing)?|at)\b/i.test(said)) return whole;
-    const id = find(said.split(/\s+/), false);
-    return id && !EVERYDAY.has(id) ? `${end}@${id}` : whole;
-  });
-  text = closed.replace(COMMAND, (whole, start: string, said: string) => {
-    // An agent told to review or check. A person's name there is someone's review ("Ship it after Leo's review",
-    // the phone demo's take wrote "@leo review"), so neither a person nor a possessive counts.
-    if (/['’]s$/iu.test(said)) return whole;
-    const id = find([said], true);
-    return id && !people.has(id) && !EVERYDAY.has(id) ? `${start}@${id}` : whole;
-  });
+    return closed.replace(COMMAND, (whole, start: string, said: string) => {
+      // An agent told to review or check. A person's name there is someone's review ("Ship it after Leo's review",
+      // the phone demo's take wrote "@leo review"), so neither a person nor a possessive counts.
+      if (/['’]s$/iu.test(said)) return whole;
+      const id = find([said], true);
+      return id && !people.has(id) && !EVERYDAY.has(id) ? `${start}@${id}` : whole;
+    });
+  };
+  text = strict ? addressed : loosely(addressed);
   let out = "";
   let at = 0;
   // Each trigger takes only the words of the name it matched, so a later one in the same sentence still counts
