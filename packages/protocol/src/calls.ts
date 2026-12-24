@@ -3,6 +3,8 @@
 
 /** People in one call at most, those being rung included. */
 export const MAX_CALL_PEOPLE = 8;
+/** Agents listening to a room's call at most: each gets a turn at every pause (Ümit #40622). */
+export const MAX_CALL_AGENTS = 3;
 /** How long a call rings. */
 export const RING_MS = 30_000;
 
@@ -29,6 +31,8 @@ export interface MyCall {
   since?: number;
   /** A room's call; without, one between people, of which nothing is written down. */
   room?: CallRoom;
+  /** Agents of the room listening to it. */
+  listening?: string[];
 }
 
 /** Someone is calling this person. Only the caller is named: who else is in a call is for those in it (Can #40093). */
@@ -39,8 +43,9 @@ export interface IncomingRing {
   others?: true;
   /** This person is in a call too: joining puts the two together. */
   merging?: true;
-  /** A call of this room, which they are in. */
+  /** A call of this room, which they are in, and the agents listening to it. */
   room?: CallRoom;
+  listening?: string[];
   /** The person set this caller to Quiet (Settings → Who may notify me): shown without a sound. */
   quiet?: true;
   expiresAt: number;
@@ -50,13 +55,15 @@ export interface CallState {
   call?: MyCall;
   rings: IncomingRing[];
   /** Calls running in rooms this person is in, which they may join. */
-  rooms?: { id: string; call: string; people: string[] }[];
+  rooms?: { id: string; call: string; people: string[]; listening?: string[] }[];
 }
 
 /**
  * POST /api/calls/ring {to, device, merge?}: 409 with `merge` when `to` is in a call of their own; sent back with it, they
  * are asked to put the two together, as long as neither has changed. /api/calls/answer {ring, device, accept, others?}, and
- * /api/calls/take {call, device}. /api/calls/room {room, device, call?} calls everyone in a room, or joins its running `call`.
+ * /api/calls/take {call, device}. /api/calls/room {room, device, call?, ring?, listen?} joins a room's running `call`, or
+ * calls the people `ring` names (without it, everyone in the room) with the agents `listen` names listening.
+ * /api/calls/listen {call, agents} changes who listens, by anyone in the call.
  */
 export interface CallSeatResponse {
   /** For the page that now carries the sound: signs its /ws/call in. */

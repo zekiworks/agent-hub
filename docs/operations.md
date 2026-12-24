@@ -1188,15 +1188,21 @@ where the website does. The browser gives the microphone only to an `https` addr
 
 ### A room's call (experimental)
 
-The phone in the top bar of a room, project or group (also **Call everyone here…** in its ⋯ menu on a phone) calls the people
-in it (8 at most; agents are not called). While it
+The phone in the top bar of a room, project or group (also **Call people here…** in its ⋯ menu on a phone) asks whom to
+ring, 8 people at most with you, and which of the room's agents listen. People are ticked at first and agents are not;
+the page remembers the choice for each room. While the call
 runs, anyone in the room can join with the same button. It is a call of its own: it is never put together with a call
 between people, and someone in one cannot be called into the other.
 
 - **What is said is written into the room** when the Hub has a speech-to-text service (`--stt-url`): one line per person
   and pause, in a thread that @system opens once someone has joined. The question before calling, the Join prompt and the line under
   **People** say so. The sound is sent to that service only and is not kept.
-- **Agents** in the room get the lines at their next turn. A line wakes an agent only when it is addressed: "mention
+- **Listening agents**, up to 3, get a turn at each pause: two seconds after the last voice, once all that was said is
+  written, and at most every 10 seconds each. A turn comes with everything said since the last one. The agent answers in the
+  call's thread, or not at all. 👂 beside the call shows who listens, and anyone in the call can change it there. With an
+  agent listening, one person alone is a call too. Each turn runs the agent's own model, on its own subscription or
+  key; these turns do not count toward the room's wake budget. An agent must be connected to be ticked.
+- **Other agents** in the room get the lines at their next turn. A line wakes an agent only when it is addressed: "mention
   codex, …" or "Codex, …". Naming one in passing does not. These count toward the room's wake budget.
 - **The lines are @system's**, marked `call> 🎙 can: …`, as a machine wrote them: words can be wrong. People in the room
   can delete a line.

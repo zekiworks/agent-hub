@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, expect } from "bun:test";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { browserTest, chromePath } from "../support/browser";
-import { post, startHub, type TestHub } from "../support/hub";
+import { connectAgent, post, startHub, type TestHub } from "../support/hub";
 
 let hub: TestHub;
 let chrome: Browser;
@@ -231,12 +231,12 @@ browserTest("📞 in a room says that it is written down, calls the room, and op
     for (const { page } of [can, umit]) {
       await page.locator("#conv-settings-btn").click({ timeout: 10_000, trial: true });
       await page.locator("#conv-files-btn").click({ timeout: 5000, trial: true });
-      await button(page, "Call everyone in this room").click({ timeout: 5000, trial: true });
+      await button(page, "Call people in this room").click({ timeout: 5000, trial: true });
     }
     await umit.page.locator("#conv-more-btn").tap();
-    await umit.page.getByRole("menuitem", { name: "Call everyone here…" }).waitFor({ timeout: 5000 });
+    await umit.page.getByRole("menuitem", { name: "Call people here…" }).waitFor({ timeout: 5000 });
     await umit.page.keyboard.press("Escape");
-    await button(can.page, "Call everyone in this room").click({ timeout: 10_000 });
+    await button(can.page, "Call people in this room").click({ timeout: 10_000 });
     const ask = can.page.getByRole("dialog").filter({ hasText: "is written into this room" });
     await ask.getByRole("button", { name: "Call", exact: true }).click({ timeout: 5000 });
     const prompt = umit.page.getByRole("alertdialog", { name: /can is calling #launch/ });
@@ -259,10 +259,70 @@ browserTest("📞 in a room says that it is written down, calls the room, and op
     await button(can.page, "Hang up this room's call").click({ timeout: 5000 });
     await can.page.locator("#call-line").waitFor({ state: "hidden", timeout: 5000 });
     expect(await can.live()).toBe(0);
-    await button(can.page, "Call everyone in this room").waitFor({ timeout: 5000 });
+    await button(can.page, "Call people in this room").waitFor({ timeout: 5000 });
     expect([...can.errors, ...umit.errors]).toEqual([]);
   } finally {
     await can.context.close();
     await umit.context.close();
   }
 }, 60_000);
+
+browserTest("📞 asks whom to ring and which agents listen; everyone sees who listens and can change it; the choice is kept for the room", async () => {
+  await Bun.sleep(1500);
+  const codex = await connectAgent(hub, "codex");
+  const jack = await connectAgent(hub, "jack");
+  const { message } = await post(hub, "/api/messages", "can", { from: "can", to: "#picks", text: "the room to pick in" });
+  const room = message.conversationId;
+  await post(hub, `/api/conversations/${room}/members`, "can", { from: "can", ids: ["umit", "zarife", codex.id, jack.id] });
+  const [can, umit, zarife] = [await open("can"), await open("umit", true), await open("zarife")];
+  try {
+    await can.page.goto(`${hub.url}/#/c/${room}`);
+    await button(can.page, "Call people in this room").click({ timeout: 10_000 });
+    const ask = can.page.getByRole("dialog", { name: "Call in #picks" });
+    const tick = (name: string) => ask.getByRole("checkbox", { name, exact: true });
+    await ask.waitFor({ timeout: 10_000 });
+    expect(await Promise.all(["umit", "zarife", codex.id, jack.id].map((name) => tick(name).isChecked()))).toEqual([true, true, false, false]);
+    for (const name of ["umit", "zarife"]) await tick(name).uncheck();
+    await ask.getByText("Tick someone to ring, or an agent to listen.").waitFor({ timeout: 5000 });
+    expect(await ask.getByRole("button", { name: "Call", exact: true }).isDisabled()).toBe(true);
+    await tick("umit").check();
+    await tick(codex.id).check();
+    if (process.env.SHOTS) await can.page.screenshot({ path: `${process.env.SHOTS}/pick.png` });
+    await ask.getByRole("button", { name: "Call", exact: true }).click();
+
+    const prompt = umit.page.getByRole("alertdialog", { name: /can is calling #picks/ });
+    await prompt.getByText("codex is listening.").waitFor({ timeout: 10_000 });
+    expect(await zarife.page.getByRole("alertdialog").count()).toBe(0);
+    await prompt.getByRole("button", { name: "Join" }).click();
+    await can.page.locator("#call-line", { hasText: "With umit" }).waitFor({ timeout: 10_000 });
+    await can.page.locator("#message-list li", { hasText: "codex is listening, asked by" }).first().waitFor({ timeout: 5000 });
+
+    // On her phone, in the room: the bar shows who listens, and she adds jack.
+    await umit.page.goto(`${hub.url}/#/c/${room}`);
+    const ears = (page: Page) => page.locator(".call-ears:visible").first();
+    await ears(umit.page).getByText("👂 codex").waitFor({ timeout: 10_000 }).catch(async () => expect(await ears(umit.page).textContent()).toBe("👂 codex"));
+    if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/bar.png` });
+    await ears(umit.page).tap();
+    const change = umit.page.getByRole("dialog", { name: "Agents listening to this call" });
+    expect(await change.getByRole("checkbox", { name: "umit" }).count()).toBe(0);
+    await change.getByRole("checkbox", { name: jack.id, exact: true }).check();
+    if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/change.png` });
+    await change.getByRole("button", { name: "Save" }).click();
+    await can.page.locator(".call-ears", { hasText: "👂 codex, jack" }).first().waitFor({ timeout: 5000 });
+
+    await button(can.page, "Hang up this room's call").click();
+    await button(can.page, "Join the call in this room").waitFor({ timeout: 5000 });
+    await umit.page.locator("#conv-call-btn").tap();
+    await button(can.page, "Call people in this room").click({ timeout: 10_000 });
+    await ask.waitFor({ timeout: 5000 });
+    expect(await Promise.all(["umit", "zarife", codex.id, jack.id].map((name) => tick(name).isChecked()))).toEqual([true, false, true, false]);
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    // Not after all: the microphone, opened with the press on 📞, closes again.
+    for (const end = Date.now() + 3000; (await can.live()) > 0; await Bun.sleep(20)) if (Date.now() > end) throw new Error("the microphone stayed open");
+    expect([...can.errors, ...umit.errors, ...zarife.errors]).toEqual([]);
+  } finally {
+    for (const one of [can, umit, zarife]) await one.context.close();
+    codex.connection.close();
+    jack.connection.close();
+  }
+}, 90_000);

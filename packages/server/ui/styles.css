@@ -9367,6 +9367,15 @@ mark.msg-highlight {
 .call-time {
   font-variant-numeric: tabular-nums;
 }
+.call-ears {
+  font-size: inherit;
+  text-align: left;
+}
+.call-pick .new-thread-members {
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+}
 .call-cards {
   position: fixed;
   top: calc(8px + env(safe-area-inset-top));
