@@ -2989,6 +2989,11 @@ $STOPPED_NOTE"
     other) note "It was started outside this installer: stop and start it the way it was started." ;;
   esac
   note "Update: $AB update puts the newest release here; it backs up the data and restarts the Hub, as long as its service is unchanged since install (add --public-url with this installer, not by editing the service; after other edits upgrade by hand: $DOCS/docs/operations.md#upgrade)."
+  # The Hub's daily look for a newer release (Ümit #40656), said where it is on, by the Hub's own reading of its setting.
+  if [ "$MODE" != other ] &&
+    (cd "$DIR" && HUB_DATA="$HUB_DATA" "$BUN" -e 'const { looksDaily } = await import("./packages/server/src/update-check.ts"); process.exit(looksDaily(process.env.HUB_DATA) ? 0 : 1)') </dev/null >/dev/null 2>&1; then
+    note "New versions: once a day the Hub asks GitHub whether one is out and tells its administrators on the website; it never updates by itself. To turn that off: Settings → Updates → Look for a new version once a day."
+  fi
   [ -z "$EXT_ON" ] || note "Extensions: $EXT_ON (run this installer again to change them)"
   [ -z "$HUB_PUBLIC" ] || [ "$MODE" = other ] ||
     note "Public address (for linking phones and other computers): $HUB_PUBLIC"
