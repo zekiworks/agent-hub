@@ -8,7 +8,8 @@ import { startHub, type TestHub } from "../support/hub";
 let hub: TestHub;
 let chrome: Browser;
 beforeAll(async () => {
-  hub = startHub({ humans: ["can", "umit", "zarife"] });
+  // A test's pages go without a word: their call is over soon after, not in the next test.
+  hub = startHub({ humans: ["can", "umit", "zarife"], calls: { lostMs: 1000 } });
   if (chromePath) {
     chrome = await chromium.launch({
       executablePath: chromePath,
@@ -176,6 +177,7 @@ browserTest("answered on one device, the other stops ringing and never keeps its
 }, 60_000);
 
 browserTest("calling someone in another call asks first, and puts the two together", async () => {
+  await Bun.sleep(1500);
   const [can, umit, zarife] = [await open("can"), await open("umit"), await open("zarife")];
   try {
     await button(umit.page, "Call zarife").click();
@@ -190,5 +192,25 @@ browserTest("calling someone in another call asks first, and puts the two togeth
     await zarife.page.getByText("can joined.").waitFor({ timeout: 5000 });
   } finally {
     for (const p of [can, umit, zarife]) await p.context.close();
+  }
+}, 60_000);
+
+browserTest("a call that cannot start closes the microphone again", async () => {
+  // The last test's call is over first.
+  await Bun.sleep(1500);
+  const can = await open("can");
+  try {
+    await can.page.evaluate(() => {
+      AudioWorklet.prototype.addModule = () => Promise.reject(new Error("The sound code did not load"));
+    });
+    await button(can.page, "Call umit").click();
+    await can.page.getByText("The sound code did not load").waitFor({ timeout: 10_000 });
+    for (const end = Date.now() + 5000; (await can.live()) !== 0; ) {
+      if (Date.now() > end) throw new Error("the microphone is still on");
+      await Bun.sleep(50);
+    }
+    expect(await can.page.locator("#call-hangup").isVisible()).toBe(false);
+  } finally {
+    await can.context.close();
   }
 }, 60_000);

@@ -71,15 +71,19 @@ function openSound(): { mine: Sound; ready: Promise<void> } {
   audio.addEventListener("statechange", announce);
   const microphone = openCallMicrophone();
   const ready = (async () => {
-    const [mic] = await Promise.all([
-      microphone.catch((error: unknown) => {
+    const opened = microphone.then(
+      (stream) => {
+        // Known from the moment it is open, so it is closed whatever else fails; given up meanwhile, at once.
+        mine.mic = stream;
+        if (mine.closed) stopTracks(stream);
+        return stream;
+      },
+      (error: unknown) => {
         throw new Error(microphoneError(error).replace(/^Nothing was recorded/, "No call"));
-      }),
-      audio.audioWorklet.addModule("/call-worklet.js"),
-    ]);
-    mine.mic = mic;
-    // Given up while the browser was still asking.
-    if (mine.closed) return stopTracks(mic);
+      }
+    );
+    const [mic] = await Promise.all([opened, audio.audioWorklet.addModule("/call-worklet.js")]);
+    if (mine.closed) return;
     const node = new AudioWorkletNode(audio, "call-microphone", { numberOfOutputs: 0 });
     node.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
       const { socket } = mine;

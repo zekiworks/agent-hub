@@ -48,6 +48,9 @@ class Phone {
       if (this.prompt) this.show();
     };
   }
+  inFront(): void {
+    this.page.send(JSON.stringify({ type: "visible", visible: true }));
+  }
   async ask(action: string, body: Record<string, unknown>): Promise<Answer> {
     const res = await fetch(`${hub.url}/api/calls/${action}`, {
       method: "POST",
@@ -237,6 +240,55 @@ test("two calls are put together only when both sides agree, and neither is told
   expect(cem.notices.at(-1)).toBe("@can, @umit joined.");
 }, 20_000);
 
+test("putting calls together keeps the running time and takes back every invitation to the smaller calls", async () => {
+  const [can, umit, zarife, cem, eda] = open(["can", "umit", "zarife", "cem", "eda"]) as [Phone, Phone, Phone, Phone, Phone];
+  await talk(zarife, cem);
+  const began = zarife.state.call!.since!;
+  await talk(can, umit);
+  await umit.call("eda");
+  await until(() => eda.state.rings.length === 1, "Eda's prompt");
+  const invited = eda.state.rings[0]!;
+  await can.call("zarife", (await can.call("zarife")).merge);
+  await until(() => zarife.state.rings.length === 1, "her prompt");
+  expect((await zarife.join()).status).toBe(200);
+  await until(() => can.people.length === 4, "the call");
+  expect(can.state.call!.since).toBe(began);
+  // Eda was asked to join two people, not four.
+  await until(() => eda.state.rings.length === 0, "the withdrawal");
+  expect((await eda.ask("answer", { ring: invited.id, accept: true, others: true })).status).toBe(410);
+  expect(can.state.call!.ringing).toEqual([]);
+  expect(umit.notices.at(-1)).toContain("press 📞 again");
+}, 20_000);
+
+test("asking to join a call that ends before the answer leads nowhere", async () => {
+  const [can, umit, zarife] = open(["can", "umit", "zarife"]) as [Phone, Phone, Phone];
+  await can.call("umit");
+  await until(() => umit.state.rings.length === 1, "Umit's prompt");
+  await zarife.call("can", (await zarife.call("can")).merge);
+  await until(() => can.state.rings.length === 1, "Can's prompt");
+  const ring = can.state.rings[0]!;
+  await umit.ask("answer", { ring: umit.state.rings[0]!.id, accept: false });
+  await until(() => can.state.rings.length === 0, "the withdrawal");
+  expect((await can.ask("answer", { ring: ring.id, accept: true, others: ring.others })).status).toBe(410);
+  expect([can.state.call, zarife.state.call]).toEqual([undefined, undefined]);
+}, 20_000);
+
+test("being told that two people are in a call does not tell that it is the same one", async () => {
+  const [can, zarife, cem] = open(["can", "zarife", "cem"]) as [Phone, Phone, Phone];
+  await talk(zarife, cem);
+  const [first, second] = [await can.call("zarife"), await can.call("cem")];
+  expect(first.merge).not.toBe(second.merge);
+  // Nor is one an agreement to ask the other.
+  expect((await can.call("cem", first.merge)).status).toBe(409);
+}, 20_000);
+
+test("a channel that never signs in is closed", async () => {
+  open([], { calls: { signInMs: 200 } });
+  const ws = new WebSocket(`${hub.url.replace("http", "ws")}/ws/call`);
+  const code = await new Promise<number>((resolve) => (ws.onclose = (event) => resolve(event.code)));
+  expect(code).toBe(4401);
+}, 20_000);
+
 test("whoever comes in hears a person only once that person's page has shown them, and nothing said before", async () => {
   const [can, umit, zarife] = open(["can", "umit", "zarife"]) as [Phone, Phone, Phone];
   await talk(can, umit);
@@ -324,6 +376,7 @@ test("a muted voice is not heard, a page that comes back is in the call still, a
   const ticket = (await can.call("umit")).ticket!;
   await until(() => umit.state.rings.length === 1, "her prompt");
   await umit.join();
+  expect(await umit.hears()).toEqual(["can"]);
   can.send({ type: "muted", muted: true });
   await until(() => umit.state.call?.people.some((p) => p.id === "can" && p.muted) === true, "his mark");
   await Bun.sleep(200);
@@ -360,7 +413,7 @@ test("only the person a ticket is for gets in, agents cannot call, and signing o
   expect(umit.state.call).toBeUndefined();
 }, 20_000);
 
-test("a person who is not looking gets a notification while it rings, one who keeps the caller quiet does not", async () => {
+test("a person's devices get a notification while it rings, also with a page in front; one who keeps the caller quiet does not", async () => {
   const pushes: string[] = [];
   const service = Bun.serve({
     port: 0,
@@ -370,7 +423,7 @@ test("a person who is not looking gets a notification while it rings, one who ke
       return new Response(null, { status: 201 });
     },
   });
-  const [can] = open(["can"], { pushAnyEndpoint: true }) as [Phone];
+  const [can, umit] = open(["can", "umit"], { pushAnyEndpoint: true }) as [Phone, Phone];
   try {
     for (const id of ["umit", "zarife"]) {
       const keys = createECDH("prime256v1");
@@ -378,6 +431,8 @@ test("a person who is not looking gets a notification while it rings, one who ke
       await post(hub, "/api/push/subscribe", id, { subscription });
     }
     await post(hub, "/api/settings", "zarife", { from: "zarife", key: "notifyFrom", value: { sender: "can", level: "quiet" } });
+    umit.inFront();
+    await Bun.sleep(100);
     await can.call("umit");
     await can.call("zarife");
     await until(() => pushes.length > 0, "the notification");

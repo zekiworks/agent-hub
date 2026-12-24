@@ -376,9 +376,10 @@ export function socketHandlers(ctx: BusContext, calls: Calls): AgentSockets {
   return {
     handlers: {
       open(ws) {
-        if (ws.data.kind === "viewer") {
+        if (ws.data.kind === "call") calls.opened(ws);
+        else if (ws.data.kind === "viewer") {
           if (ws.data.signedIn) hub.addViewer(ws);
-        } else if (ws.data.kind === "agent") handleAgentOpen(ws);
+        } else handleAgentOpen(ws);
       },
       message(ws, raw) {
         if (ws.data.kind === "call") calls.frame(ws, raw);
