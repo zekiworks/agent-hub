@@ -35,6 +35,8 @@ function png(width: number, height: number): Uint8Array<ArrayBuffer> {
 const PICTURES: Record<string, [number, number]> = { "/wide": [1280, 640], "/small": [120, 40], "/tall": [600, 900] };
 /** Holds the pictures back until resolved. */
 let release = Promise.resolve();
+/** Whether /broken has its picture now. */
+let mended = false;
 let site: ReturnType<typeof Bun.serve>;
 let hub: TestHub;
 let room = "";
@@ -54,6 +56,7 @@ beforeAll(async () => {
       }
       const picture = PICTURES[path.replace(/\.png$/, "")];
       if (picture && path.endsWith(".png")) return release.then(() => new Response(png(...picture), { headers: { "Content-Type": "image/png" } }));
+      if (path === "/broken.png" && mended) return release.then(() => new Response(png(1280, 640), { headers: { "Content-Type": "image/png" } }));
       if (picture || path === "/broken") {
         return new Response(`<html><head><meta property="og:title" content="Page ${path}"><meta property="og:image" content="${path}.png"></head></html>`, {
           headers: { "Content-Type": "text/html" },
@@ -157,6 +160,39 @@ browserTest("a small or tall picture stays a square beside the words, and a pict
     await broken.waitFor({ timeout: 10_000 });
     expect(await broken.locator("img").count()).toBe(0);
   } finally {
+    await context.close();
+  }
+}, 30_000);
+
+browserTest("a picture that failed and works later never makes a card on screen grow: its link's next card does without it, and after ten minutes one waits for it", async () => {
+  const id = await roomWith("mended", ["/broken"]);
+  const { page, context } = await openSite(hub, { hash: `#/c/${id}`, width: 1280 });
+  const held = Promise.withResolvers<void>();
+  const again = () => post(hub, "/api/messages", "carol", { from: "carol", conversationId: id, text: `again: http://127.0.0.1:${site.port}/broken` });
+  try {
+    const cards = page.locator(".link-preview");
+    await cards.first().waitFor({ timeout: 10_000 });
+    mended = true;
+    release = held.promise;
+    await again();
+    await cards.nth(1).waitFor({ timeout: 10_000 });
+    expect(await cards.nth(1).locator("img").count()).toBe(0);
+
+    await page.evaluate(() => {
+      const later = Date.now() + 11 * 60_000;
+      Date.now = () => later;
+    });
+    await again();
+    const third = cards.nth(2);
+    await third.locator("img").waitFor({ state: "attached", timeout: 10_000 });
+    expect(await third.isVisible()).toBe(false);
+    held.resolve();
+    await third.waitFor({ timeout: 10_000 });
+    expect((await third.locator("img").boundingBox())!.width).toBeGreaterThan(500);
+  } finally {
+    held.resolve();
+    release = Promise.resolve();
+    mended = false;
     await context.close();
   }
 }, 30_000);

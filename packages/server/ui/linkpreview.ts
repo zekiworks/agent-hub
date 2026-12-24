@@ -30,10 +30,16 @@ const known = new Map<string, LinkPreview | null>();
 const asking = new Map<string, Promise<LinkPreview | null>>();
 
 /**
- * Each preview picture's size once it has loaded, null when it could not, by its address: a card with a picture not
- * read yet waits for it, as the picture decides the card's height; drawn again, the card has its shape at once.
+ * Each preview picture's size, by its address, once it has loaded: a card with a picture not read yet waits for it, as
+ * the picture decides the card's height; drawn again, the card has its shape at once.
  */
-const sizes = new Map<string, { width: number; height: number } | null>();
+const sizes = new Map<string, { width: number; height: number }>();
+/**
+ * When a picture last could not be had: for a while its cards do without, neither waiting for it at every drawing nor
+ * growing when it comes after all (Codex #40076). Then it is asked for as a new one.
+ */
+const failed = new Map<string, number>();
+const FAILED_FOR_MS = 10 * 60_000;
 /** A picture at least this wide and this much wider than tall is shown whole, across the card (Can #40066). */
 const WIDE_FROM = 400;
 const WIDE_RATIO = 1.5;
@@ -217,32 +223,35 @@ function fill(card: HTMLAnchorElement, preview: LinkPreview): Promise<void> | un
 }
 
 function addPicture(card: HTMLAnchorElement, address: string): Promise<void> | undefined {
+  if (Date.now() - (failed.get(address) ?? -Infinity) < FAILED_FOR_MS) return undefined;
   const img = h("img", "link-preview-image") as HTMLImageElement;
   img.alt = "";
   img.decoding = "async";
-  const shape = () => {
-    const size = sizes.get(address);
-    if (!size || size.width < WIDE_FROM || size.width < size.height * WIDE_RATIO) return;
-    card.classList.add("wide");
+  const shape = ({ width, height }: { width: number; height: number }) => {
+    const wide = width >= WIDE_FROM && width >= height * WIDE_RATIO;
+    card.classList.toggle("wide", wide);
     // Its height is kept while it is drawn again.
-    img.style.aspectRatio = `${size.width} / ${size.height}`;
+    img.style.aspectRatio = wide ? `${width} / ${height}` : "";
   };
-  const read = sizes.has(address);
-  shape();
+  const size = sizes.get(address);
+  if (size) shape(size);
   const { promise, resolve } = Promise.withResolvers<void>();
   img.addEventListener("load", () => {
-    sizes.set(address, { width: img.naturalWidth, height: img.naturalHeight });
-    shape();
+    const now = { width: img.naturalWidth, height: img.naturalHeight };
+    sizes.set(address, now);
+    failed.delete(address);
+    shape(now);
     resolve();
   });
   // A picture the Hub could not get: the card without it.
   img.addEventListener("error", () => {
-    if (!read) sizes.set(address, null);
+    sizes.delete(address);
+    failed.set(address, Date.now());
     card.classList.remove("wide");
     img.remove();
     resolve();
   });
   img.src = linkPreviewImageUrl(address);
   card.append(img);
-  return read ? undefined : promise;
+  return size ? undefined : promise;
 }
