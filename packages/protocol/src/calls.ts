@@ -5,6 +5,8 @@
 export const MAX_CALL_PEOPLE = 8;
 /** Agents listening to a room's call at most: each gets a turn at every pause (Ümit #40622). */
 export const MAX_CALL_AGENTS = 3;
+/** Cameras on at once in a call at most. */
+export const MAX_CAMERAS = 4;
 /** How long a call rings. */
 export const RING_MS = 30_000;
 
@@ -23,8 +25,11 @@ export interface MyCall {
   /** The page of theirs that carries the sound (its own `device`), and how often it has changed: names this seat. */
   device: string;
   turn: number;
-  /** Everyone in it, the person too. `entry`: this coming in of theirs, which the page says it has shown ("shown"). */
-  people: { id: string; entry: number; muted?: true }[];
+  /**
+   * Everyone in it, the person too. `entry`: this coming in of theirs, which the page says it has shown ("shown").
+   * `camera`: theirs is on; this turning on of it, which its pictures carry.
+   */
+  people: { id: string; entry: number; muted?: true; camera?: number }[];
   /** People it is ringing. */
   ringing: string[];
   /** When a second person came in; undefined while it only rings. */
@@ -70,7 +75,7 @@ export interface CallState {
  * agents they were shown: 409 when there are more.
  */
 export interface CallSeatResponse {
-  /** For the page that now carries the sound: signs its /ws/call in. */
+  /** For the page that now carries the sound: signs its /ws/call and /ws/call-video in. */
   ticket?: string;
 }
 
@@ -79,6 +84,15 @@ export interface CallSeatResponse {
  * the page has shown these people's names and played its sound for them; only from then on do they hear this person.
  */
 export type CallClientFrame = { type: "auth"; session: string; ticket: string } | { type: "muted"; muted: boolean } | { type: "shown"; entries: number[] } | { type: "leave" };
+
+/**
+ * WS /ws/call-video, the cameras' pictures, apart from the sound so that none is in its way: open while the page is in
+ * front and a camera is on, signed in as /ws/call is. Pictures (call-video.ts) go as binary frames, one for each "next"
+ * the Hub sends, which it does while someone is there to see it; the page says "got" once it has drawn one of the others'.
+ */
+export type CallVideoClientFrame = { type: "auth"; session: string; ticket: string } | { type: "camera"; on: boolean } | { type: "got" };
+/** "full": this person's camera is not on, or no longer, as MAX_CAMERAS others are. */
+export type CallVideoServerFrame = { type: "next" } | { type: "full" };
 
 /** Why the Hub closed a /ws/call: the page does not connect again with that ticket. */
 export const CALL_CLOSED = { refused: 4401, over: 4000, moved: 4001 } as const;

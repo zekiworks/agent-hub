@@ -254,6 +254,8 @@ if (navigator.mediaDevices?.getUserMedia) {
   const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
   navigator.mediaDevices.getUserMedia = async (constraints?: MediaStreamConstraints): Promise<MediaStream> => {
     const stream = await getUserMedia(constraints);
+    // A call's camera (cameras.ts) is no microphone.
+    if (!constraints?.audio) return stream;
     opened.add(stream);
     microphoneOpened();
     return stream;

@@ -91,8 +91,8 @@ export type SocketData =
       /** Whose "doing" lines its last participants frame carried ("*": all; ids): changed, it gets them again. */
       liveShown?: string;
     }
-  /** A person's audio channel of a voice call (calls.ts); `person` once its first frame signed it in. */
-  | { kind: "call"; person?: string };
+  /** A person's channel of a voice call (calls.ts), for its sound or its cameras; `person` once its first frame signed it in. */
+  | { kind: "call"; carries: "sound" | "pictures"; person?: string };
 
 export type Socket = Bun.ServerWebSocket<SocketData>;
 

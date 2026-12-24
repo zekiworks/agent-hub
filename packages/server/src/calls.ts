@@ -11,18 +11,25 @@
 // said is written into the room (call-text.ts), which the prompt and the call say; it is never put together with a call
 // between people, of which nothing is written down. The caller picks whom it rings and which of the room's agents listen
 // (Ümit #40622); with an agent listening one person alone is a call too.
+//
+// Cameras: the page that has a person's sound may show their camera too, on a channel of its own (WS /ws/call-video), so
+// that no picture is in the way of the sound. Pictures are passed on as they come and never kept: a page gets a few at a
+// time, and while it is behind only the newest of each camera waits. They follow the sound's rule for whoever comes in.
 import {
   CALL_CLOSED,
   MAX_CALL_AGENTS,
   MAX_CALL_PEOPLE,
+  MAX_CAMERAS,
   RING_MS,
   type CallRoom,
   type CallSeatResponse,
   type CallState,
+  type CallVideoServerFrame,
   type IncomingRing,
 } from "@agent-bus/protocol";
 import { CALL_FRAME, JitterBuffer, toSamples } from "./call-audio";
 import type { CallText } from "./call-text";
+import { readPicture } from "./call-video";
 import { CallVoice } from "./call-voice";
 import type { Socket } from "./hub";
 import { HttpError } from "./http";
@@ -37,6 +44,12 @@ const TICK_MS = (CALL_FRAME / 16_000) * 1000;
 const BEHIND_BYTES = 16_000;
 /** The longest frame taken, a quarter of a second. */
 const MAX_FRAME_BYTES = 8000;
+
+/** Pictures on their way to one page at most, from the others' cameras together: more would hold the sound up behind them. */
+const PICTURES_AHEAD = 2;
+/** A camera's pictures are passed on this far apart (a page takes one every 125 ms), but for a few that came late together. */
+const PICTURE_GAP_MS = 80;
+const PICTURE_BURST_MS = 240;
 
 /** No sound from someone's page for this long is a gap people hear (JitterBuffer waits 0.3 s at most). */
 const GAP_MS = 300;
@@ -58,6 +71,9 @@ interface Trouble {
 
 const noTrouble = (): Trouble => ({ since: Date.now(), gaps: 0, longest: 0, unsent: 0, broke: 0, late: 0 });
 
+const NEXT = JSON.stringify({ type: "next" } satisfies CallVideoServerFrame);
+const FULL = JSON.stringify({ type: "full" } satisfies CallVideoServerFrame);
+
 const CHANGED = "Who is in the call has changed: press 📞 again if you still want to.";
 
 interface Seat {
@@ -74,8 +90,23 @@ interface Seat {
   entry: number;
   /** Who may hear this person: those their page has shown, by entry, after so many samples said before that are over. */
   open: Map<number, number>;
+  /** The channel for pictures of the page that has the sound, while it has one. */
+  video?: Socket;
+  camera?: Camera;
+  /** Pictures on their way to this page, and by camera the newest that waits until it has drawn one. */
+  ahead: number;
+  waiting: Map<number, Uint8Array>;
   trouble: Trouble;
   timer?: ReturnType<typeof setTimeout>;
+}
+
+/** Someone's camera, while it is on. */
+interface Camera {
+  id: number;
+  /** Its page was asked for the next picture. */
+  asked: boolean;
+  /** When a page that keeps the pace sends the next one. */
+  due: number;
 }
 
 interface Call {
@@ -150,6 +181,7 @@ export class Calls {
   private mixer: ReturnType<typeof setInterval> | undefined;
   private nextTick = 0;
   private entries = 0;
+  private cameras = 0;
   /** What is still being written, of calls that ended too. */
   private readonly texts = new Set<CallText>();
   /** Who was in each room's call when its people were last told. */
@@ -171,7 +203,7 @@ export class Calls {
               id: call.id,
               device: seat.device,
               turn: seat.turn,
-              people: [...call.seats.values()].map((s) => ({ id: s.person, entry: s.entry, ...(s.muted ? { muted: true as const } : {}) })),
+              people: [...call.seats.values()].map((s) => ({ id: s.person, entry: s.entry, ...(s.muted ? { muted: true as const } : {}), ...(s.camera ? { camera: s.camera.id } : {}) })),
               ringing: [...this.rings.values()].filter((r) => r.call === call).map((r) => r.to),
               ...(call.since !== undefined ? { since: call.since } : {}),
               ...(call.room ? { room: call.room } : {}),
@@ -418,6 +450,11 @@ export class Calls {
     const came = this.people(theirs);
     for (const seat of theirs.seats.values()) call.seats.set(seat.person, seat);
     call.version++;
+    // More cameras than a call shows: those turned on last go off, all of them before anyone is told of the one call.
+    for (const seat of this.camerasOf(call).sort((a, b) => a.camera!.id - b.camera!.id).slice(MAX_CAMERAS)) {
+      seat.video!.send(FULL);
+      this.dropCamera(call, seat);
+    }
     this.calls.delete(theirs);
     // Whoever either call was ringing was asked into a smaller one: they are asked again, or not (Codex #40146).
     const changed = (r: Ring): boolean => [r.call, r.theirs].some((c) => c === call || c === theirs);
@@ -439,7 +476,7 @@ export class Calls {
     const call = this.callOf(me);
     const seat = call?.seats.get(me);
     if (!call || !seat || call.id !== callId) throw new HttpError(409, "You are no longer in that call.");
-    this.drop(seat, CALL_CLOSED.moved);
+    this.drop(call, seat, CALL_CLOSED.moved);
     Object.assign(seat, { device, turn: seat.turn + 1, ticket: crypto.randomUUID(), muted: false });
     // The new page has shown nobody yet.
     seat.open.clear();
@@ -457,7 +494,7 @@ export class Calls {
     call.seats.delete(person);
     call.version++;
     for (const other of call.seats.values()) other.open.delete(seat.entry);
-    this.drop(seat, CALL_CLOSED.over);
+    this.drop(call, seat, CALL_CLOSED.over);
     const mine = [...this.rings.values()].filter((r) => r.call === call && r.from === person);
     for (const ring of mine) this.stopRing(ring, true);
     this.withdraw((r) => r.theirs === call || (r.call === call && r.theirs !== undefined), CHANGED);
@@ -468,19 +505,20 @@ export class Calls {
 
   // ---- The channel ----
 
-  /** A /ws/call was opened: its first frame has to sign it in soon. */
+  /** A /ws/call or /ws/call-video was opened: its first frame has to sign it in soon. */
   opened(ws: Socket): void {
     setTimeout(() => {
       if (ws.data.kind === "call" && ws.data.person === undefined) ws.close(CALL_CLOSED.refused, "Sign in first");
     }, this.options.signInMs ?? SIGN_IN_MS).unref();
   }
 
-  /** The first frame of a /ws/call: the page a ticket was given to, signed in as the person it is for. */
+  /** The first frame of either: the page a ticket was given to, signed in as the person it is for. */
   open(ws: Socket, session: unknown, ticket: unknown): void {
     if (ws.data.kind !== "call") return;
     const person = typeof session === "string" ? this.options.humanOfSession(session) : undefined;
     const seat = person === undefined ? undefined : this.callOf(person)?.seats.get(person);
     if (!seat || typeof ticket !== "string" || seat.ticket !== ticket) return ws.close(CALL_CLOSED.refused, "Not a channel of this call");
+    if (ws.data.carries === "pictures") return this.openPictures(ws, seat, session);
     clearTimeout(seat.timer);
     const old = seat.socket;
     seat.socket = ws;
@@ -499,6 +537,7 @@ export class Calls {
       const frame = this.parse(raw);
       return frame?.type === "auth" ? this.open(ws, frame.session, frame.ticket) : ws.close(CALL_CLOSED.refused, "Sign in first");
     }
+    if (seat.video === ws) return this.pictures(seat, raw);
     if (typeof raw !== "string") {
       const call = this.callOf(seat.person);
       if (!call || (call.seats.size < 2 && call.listening.length === 0) || seat.muted || raw.byteLength % 2 !== 0 || raw.byteLength > MAX_FRAME_BYTES) return;
@@ -517,10 +556,11 @@ export class Calls {
     const frame = this.parse(raw);
     if (frame?.type === "leave") return this.leave(seat.person);
     if (frame?.type === "shown" && Array.isArray(frame.entries)) {
-      for (const other of this.callOf(seat.person)?.seats.values() ?? []) {
+      const call = this.callOf(seat.person)!;
+      for (const other of call.seats.values()) {
         if (other !== seat && frame.entries.includes(other.entry) && !seat.open.has(other.entry)) seat.open.set(other.entry, seat.heard.waiting);
       }
-      return;
+      return this.askPicture(call, seat);
     }
     if (frame?.type === "muted" && typeof frame.muted === "boolean" && frame.muted !== seat.muted) {
       seat.muted = frame.muted;
@@ -534,6 +574,10 @@ export class Calls {
   closed(ws: Socket): void {
     const seat = this.seatOf(ws);
     if (!seat) return;
+    // Whichever of the two broke: nobody goes on seeing someone they cannot hear, or a last picture.
+    const pictures = seat.video === ws;
+    this.endPictures(this.callOf(seat.person)!, seat);
+    if (pictures) return;
     seat.socket = undefined;
     seat.trouble.broke++;
     this.hush(seat);
@@ -587,7 +631,112 @@ export class Calls {
   private seatOf(ws: Socket): Seat | undefined {
     const person = ws.data.kind === "call" ? ws.data.person : undefined;
     const seat = person === undefined ? undefined : this.callOf(person)?.seats.get(person);
-    return seat?.socket === ws ? seat : undefined;
+    return seat?.socket === ws || seat?.video === ws ? seat : undefined;
+  }
+
+  // ---- Pictures ----
+
+  /** A page's channel for pictures: only beside its sound, under the same sign-in, which `recheck` looks at. */
+  private openPictures(ws: Socket, seat: Seat, session: unknown): void {
+    if (!seat.socket || seat.session !== session) return ws.close(CALL_CLOSED.refused, "Not beside this person's sound");
+    const call = this.callOf(seat.person)!;
+    // The same page again, before the Hub saw its old channel break.
+    this.endPictures(call, seat, CALL_CLOSED.moved);
+    seat.video = ws;
+    if (ws.data.kind === "call") ws.data.person = seat.person;
+    for (const other of call.seats.values()) this.askPicture(call, other);
+  }
+
+  /** A frame on the pictures' channel of `seat`. */
+  private pictures(seat: Seat, raw: string | Buffer): void {
+    const call = this.callOf(seat.person)!;
+    if (typeof raw !== "string") return this.picture(call, seat, raw);
+    const frame = this.parse(raw);
+    if (frame?.type === "got" && seat.ahead > 0) {
+      seat.ahead--;
+      return this.sendWaiting(call, seat);
+    }
+    if (frame?.type !== "camera") return;
+    if (frame.on !== true) return this.cameraOff(call, seat);
+    if (seat.camera) return;
+    if (this.camerasOf(call).length >= MAX_CAMERAS) return void seat.video!.send(FULL);
+    seat.camera = { id: ++this.cameras, asked: false, due: 0 };
+    this.tell(this.people(call));
+    this.askPicture(call, seat);
+  }
+
+  /** A picture from `sender`'s camera, for those its page had shown when it took it: one taken before that is for nobody. */
+  private picture(call: Call, sender: Seat, raw: Buffer): void {
+    const { camera } = sender;
+    if (!camera) return;
+    camera.asked = false;
+    const now = performance.now();
+    const picture = camera.due - now > PICTURE_BURST_MS ? undefined : readPicture(raw);
+    if (picture?.shown.length) {
+      camera.due = Math.max(camera.due, now) + PICTURE_GAP_MS;
+      // The camera's number takes the place of the last entry, right before the JPEG: nothing is copied.
+      const out = raw.subarray(picture.at - 4);
+      out.writeUInt32LE(camera.id);
+      for (const viewer of call.seats.values()) {
+        if (!this.maySee(viewer, sender) || !picture.shown.includes(viewer.entry)) continue;
+        viewer.waiting.set(camera.id, out);
+        this.sendWaiting(call, viewer);
+      }
+    }
+    this.askPicture(call, sender);
+  }
+
+  /** `viewer` is there to look, and `sender`'s page has shown their name: from then on they are heard, and seen. */
+  private maySee(viewer: Seat, sender: Seat): boolean {
+    return viewer !== sender && viewer.video !== undefined && sender.open.has(viewer.entry);
+  }
+
+  /** Sends `viewer` what waits, as far as its page keeps up, the camera longest without a turn first. */
+  private sendWaiting(call: Call, viewer: Seat): void {
+    for (const [id, picture] of viewer.waiting) {
+      if (viewer.ahead >= PICTURES_AHEAD) return;
+      viewer.waiting.delete(id);
+      viewer.ahead++;
+      viewer.video!.send(picture);
+      const sender = this.camerasOf(call).find((seat) => seat.camera!.id === id);
+      if (sender) this.askPicture(call, sender);
+    }
+  }
+
+  /** Asks `sender`'s page for its next picture, once someone may see it who has none of it waiting. */
+  private askPicture(call: Call, sender: Seat): void {
+    const { camera } = sender;
+    if (!camera || camera.asked) return;
+    if (![...call.seats.values()].some((viewer) => this.maySee(viewer, sender) && !viewer.waiting.has(camera.id))) return;
+    camera.asked = true;
+    sender.video!.send(NEXT);
+  }
+
+  private camerasOf(call: Call): Seat[] {
+    return [...call.seats.values()].filter((seat) => seat.camera);
+  }
+
+  /** `seat`'s camera is off, and everyone's page takes it away. */
+  private cameraOff(call: Call, seat: Seat): void {
+    if (!seat.camera) return;
+    this.dropCamera(call, seat);
+    this.tell(this.people(call));
+  }
+
+  /** What of `seat`'s camera still waited is for nobody. */
+  private dropCamera(call: Call, seat: Seat): void {
+    for (const other of call.seats.values()) other.waiting.delete(seat.camera!.id);
+    seat.camera = undefined;
+  }
+
+  /** `seat`'s pictures end, both ways. */
+  private endPictures(call: Call, seat: Seat, code?: number): void {
+    const { video } = seat;
+    seat.video = undefined;
+    seat.ahead = 0;
+    seat.waiting.clear();
+    this.cameraOff(call, seat);
+    video?.close(code);
   }
 
   // ---- Mixing ----
@@ -693,7 +842,7 @@ export class Calls {
   }
 
   private sit(call: Call, person: string, device: string): Seat {
-    const seat: Seat = { person, device, turn: 1, ticket: crypto.randomUUID(), muted: false, heard: new JitterBuffer(), entry: ++this.entries, open: new Map(), trouble: noTrouble() };
+    const seat: Seat = { person, device, turn: 1, ticket: crypto.randomUUID(), muted: false, heard: new JitterBuffer(), entry: ++this.entries, open: new Map(), ahead: 0, waiting: new Map(), trouble: noTrouble() };
     call.seats.set(person, seat);
     call.version++;
     this.await(seat, OPENING_MS);
@@ -718,9 +867,10 @@ export class Calls {
     seat.timer = setTimeout(() => this.leave(seat.person, `@${seat.person}'s connection was lost.`), ms);
   }
 
-  /** Ends a seat's channel: its page stops the microphone. */
-  private drop(seat: Seat, code: number): void {
+  /** Ends a seat's channels: its page stops the microphone and the camera. */
+  private drop(call: Call, seat: Seat, code: number): void {
     clearTimeout(seat.timer);
+    this.endPictures(call, seat, code);
     const socket = seat.socket;
     seat.socket = undefined;
     this.hush(seat);
@@ -754,7 +904,7 @@ export class Calls {
     const people = this.people(call);
     if (over) {
       this.calls.delete(call);
-      for (const seat of call.seats.values()) this.drop(seat, CALL_CLOSED.over);
+      for (const seat of call.seats.values()) this.drop(call, seat, CALL_CLOSED.over);
       this.withdraw((r) => r.theirs === call, "That call has ended.");
       call.voice?.stop();
       const { text } = call;

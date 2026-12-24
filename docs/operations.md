@@ -1186,6 +1186,32 @@ where the website does. The browser gives the microphone only to an `https` addr
 - During a call, voice messages and dictation are off on that page. A phone that locks, or shows another app, may cut off
   the microphone; the page keeps the screen on where the browser allows it.
 
+### Cameras
+
+Everyone comes into a call with the camera off. The camera button beside the call's other buttons turns one's own on, in a
+call between people and in a room's call. While a camera is on, the call's window stands at the top of the page with a
+small picture of each, its person's name over it. One's own is mirrored for oneself only. On a phone it has a button for the
+other camera.
+
+- **Four at most** are on in a call; the button says so to the others. When two calls are put together and have more, those
+  turned on last go off.
+- **Who sees whom** follows the sound: nobody sees a person before that person's page has shown their name, nor a picture
+  taken before that.
+- **Off** means closed: after the button, hanging up, **Move here** on another device (where the camera starts off), the end
+  of the call, and while the page is in the background or the phone is locked. Back in front, a computer opens it again; on a
+  phone or tablet it stays off, which the call says, until the person presses the button. The others' pages take the
+  picture away at once, and after 3 seconds without a new one when a connection goes dead.
+- **Through the Hub:** pictures have a connection of their own (`/ws/call-video`, at the website's own address), open
+  only while a camera is on. A reverse proxy must pass it on as it does `/ws/call`. Nothing is recorded, stored or
+  logged, and agents get no pictures.
+- **Size:** at most 320 pixels wide or high, up to 8 a second, about 4 to 12 kB each: up to about 100 kB/s up for one's own
+  camera, and as much down for each camera one sees. A call of 4 with 4 cameras brought the Hub about 0.4 MB/s in and
+  1.2 MB/s out, and next to no work beside the sound's. No picture is taken while nobody looks.
+- **The sound goes first:** a page gets the next pictures once it has drawn the last ones, so a slow connection has fewer
+  pictures rather than late sound. On a line of 1 Mbit/s, 3 cameras came at 2 to 3 pictures a second each, and the sound
+  up to 0.1 s later than without them.
+- Without permission or without a camera the call says so and goes on.
+
 ### A room's call (experimental)
 
 The phone in the top bar of a room, project or group (also **Call people here…** in its ⋯ menu on a phone) asks whom to

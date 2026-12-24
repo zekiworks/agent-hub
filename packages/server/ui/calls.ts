@@ -9,6 +9,7 @@
 // so ("shown"), which holds my voice back from them until then.
 import { CALL_CLOSED, MAX_CALL_AGENTS, MAX_CALL_PEOPLE, SYSTEM_AGENT_ID, type CallSeatResponse, type Conversation, type CallState, type IncomingRing, type MyCall } from "@agent-bus/protocol";
 import { ApiError, postJson, SESSION_KEY } from "./api";
+import { cameraNote, cameraOn, drawCamera, followCameras, pictures, pressCamera } from "./cameras";
 import { askChoice } from "./dialogs";
 import { dom, HANDHELD } from "./dom";
 import { errorText, nameList } from "./format";
@@ -29,7 +30,7 @@ const BEHIND_BYTES = 16_000;
 let now: CallState = { rings: [] };
 
 /** My microphone and the call's sound on this page. */
-interface Sound {
+export interface Sound {
   audio: AudioContext;
   mic?: MediaStream;
   speaker?: AudioWorkletNode;
@@ -136,6 +137,8 @@ function connect(mine: Sound): void {
     if (mine.muted) socket.send(JSON.stringify({ type: "muted", muted: true }));
     if (mine.shown.size > 0) socket.send(JSON.stringify({ type: "shown", entries: [...mine.shown] }));
     announce();
+    // The cameras' channel stands beside this one.
+    draw();
   });
   socket.addEventListener("message", (event: MessageEvent<unknown>) => {
     if (event.data instanceof ArrayBuffer) mine.speaker?.port.postMessage(event.data, [event.data]);
@@ -539,7 +542,7 @@ cards.setAttribute("aria-label", "Voice call");
 let noticeText = "";
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
-function showNotice(text: string): void {
+export function showNotice(text: string): void {
   noticeText = text;
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => {
@@ -555,6 +558,12 @@ function placeCards(): void {
   if (cards.parentElement !== over) over.append(cards);
 }
 new MutationObserver(placeCards).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });
+/** With pictures the call's window stands at the top for the whole call: the page makes room for it (styles.css), so that nothing lies under it. */
+new ResizeObserver(() => {
+  const height = pictures.closest<HTMLElement>(".call-bar")?.offsetHeight;
+  if (height) document.documentElement.style.setProperty("--call-window", `${height + 16}px`);
+  else document.documentElement.style.removeProperty("--call-window");
+}).observe(cards);
 
 let headingSeen = false;
 new IntersectionObserver((entries) => {
@@ -612,6 +621,7 @@ function lineOf(at: MyCall): HTMLElement[] {
     move.title = "The call is on another page or device of yours: take its sound over here";
     parts.push(move);
   }
+  if (cameraNote()) parts.push(h("span", "call-camera-note", cameraNote()));
   return parts;
 }
 
@@ -636,18 +646,22 @@ function ringCard(ring: IncomingRing): HTMLElement {
 }
 
 let drawn = "";
-function draw(): void {
+export function draw(): void {
   const at = now.call;
+  followCameras(sound?.ticket !== undefined ? sound : undefined, at?.people ?? []);
   dom.callHangup.hidden = !at;
   dom.callLine.hidden = !at;
   dom.callLine.replaceChildren(...(at ? lineOf(at) : []));
   drawMute(dom.callMute);
+  drawCamera(dom.callCamera);
   drawRoomCall();
   for (const button of dom.peopleList.querySelectorAll<HTMLButtonElement>(".call-btn")) drawButton(button);
 
-  const bar = at !== undefined && !headingSeen;
+  // With pictures the window has the call's buttons under them, wherever the sidebar is.
+  const seen = pictures.childElementCount;
+  const bar = at !== undefined && (!headingSeen || seen > 0);
   // Drawn only when something on them changed: a press between two drawings would otherwise land on nothing.
-  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy]);
+  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, cameraOn(), cameraNote(), seen]);
   if (next === drawn) return;
   drawn = next;
   const shown: HTMLElement[] = now.rings.map(ringCard);
@@ -658,14 +672,23 @@ function draw(): void {
   }
   if (at && bar) {
     const mini = h("div", "call-card call-bar");
+    const row = h("div", "call-row");
+    const line = h("div", "call-line");
+    line.append(...lineOf(at));
+    const camera = control("call-control", pressCamera);
+    drawCamera(camera);
     const mute = control("call-control", () => setMuted(!sound?.muted));
     drawMute(mute);
     const end = control("call-control call-end", hangUp);
     setIcon(end, "phone-off");
     end.title = "Hang up";
     end.setAttribute("aria-label", end.title);
-    mini.append(...lineOf(at), mute, end);
-    shown.push(mini);
+    row.append(line, camera, mute, end);
+    if (seen > 0) mini.append(pictures);
+    mini.append(row);
+    // The page begins under the pictures: nothing comes in between.
+    if (seen > 0) shown.unshift(mini);
+    else shown.push(mini);
   }
   cards.replaceChildren(...shown);
   placeCards();
@@ -674,3 +697,4 @@ function draw(): void {
 setIcon(dom.callHangup, "phone-off");
 dom.callHangup.addEventListener("click", hangUp);
 dom.callMute.addEventListener("click", () => setMuted(!sound?.muted));
+dom.callCamera.addEventListener("click", pressCamera);

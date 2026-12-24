@@ -94,8 +94,10 @@ button:disabled {
   --sidebar-width: 280px;
   --rail-width: 48px;
   height: 100vh;
-  /* Phones: the visible height, which shrinks when the on-screen keyboard opens. */
-  height: 100dvh;
+  /* Phones: the visible height, which shrinks when the on-screen keyboard opens. --call-window: the pictures of a call
+     over the page (calls.ts). */
+  height: calc(100dvh - var(--call-window, 0px));
+  margin-top: var(--call-window, 0px);
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--rail-width);
   grid-template-rows: auto minmax(0, 1fr);
@@ -6812,8 +6814,9 @@ ul.md-list ul.md-list { list-style: circle; }
     position: fixed;
     left: 0;
     right: 0;
-    top: var(--vvt, 0px);
-    height: var(--vvh, 100dvh);
+    top: calc(var(--vvt, 0px) + var(--call-window, 0px));
+    height: calc(var(--vvh, 100dvh) - var(--call-window, 0px));
+    margin-top: 0;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
     grid-template-areas: "main";
@@ -8269,8 +8272,10 @@ ul.md-list ul.md-list { list-style: circle; }
   .app.phone-list {
     position: fixed;
     inset: 0;
+    top: var(--call-window, 0px);
     width: 100vw;
-    height: 100dvh;
+    height: calc(100dvh - var(--call-window, 0px));
+    margin-top: 0;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
     grid-template-areas: "main";
@@ -9369,6 +9374,10 @@ mark.msg-highlight {
   background: var(--error-soft);
   color: var(--error);
 }
+.call-control.live {
+  border-color: var(--success);
+  color: var(--success);
+}
 .call-end,
 .conv-call-btn.call-end {
   border-color: transparent;
@@ -9400,6 +9409,10 @@ mark.msg-highlight {
 .call-ears {
   font-size: inherit;
   text-align: left;
+}
+.call-camera-note {
+  flex-basis: 100%;
+  color: var(--text);
 }
 .call-pick .new-thread-members > label.new-thread-member {
   margin-top: 8px;
@@ -9458,14 +9471,98 @@ mark.msg-highlight {
   height: 17px;
 }
 .call-bar {
-  flex-direction: row;
-  align-items: center;
   padding: 6px 8px 6px 14px;
   border-radius: 22px;
+}
+.call-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* The words give way, the buttons stay. */
+.call-row .call-line {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-right: auto;
   font-size: 14px;
+  font-weight: 400;
+  color: var(--text);
 }
 .call-bar .call-time {
   color: var(--success);
+}
+/* The cameras (cameras.ts) beside each other, over the call's line and buttons, at the top of the page, which begins
+   under them. */
+.call-cards:has(.call-pictures) {
+  top: calc(8px + var(--vvt, 0px));
+  width: min(850px, calc(100vw - 24px));
+}
+.call-bar:has(.call-pictures) {
+  padding: 8px;
+  border-radius: 14px;
+}
+.call-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.call-picture {
+  position: relative;
+  flex: 0 1 200px;
+  aspect-ratio: 4 / 3;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #000;
+  color: #fff;
+}
+/* All of the picture, as it was sent. */
+.call-picture video,
+.call-picture canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+/* My own as in a mirror; the others get it as it is. */
+.call-picture video.mirrored {
+  transform: scaleX(-1);
+}
+.call-picture > .icon {
+  display: none;
+  position: absolute;
+  inset: 0;
+  width: 28px;
+  height: 28px;
+  margin: auto;
+  opacity: 0.6;
+}
+.call-picture.blank > .icon {
+  display: block;
+}
+.call-picture.blank canvas {
+  visibility: hidden;
+}
+.call-picture figcaption {
+  position: absolute;
+  bottom: 4px;
+  left: 4px;
+  max-width: calc(100% - 8px);
+  padding: 1px 6px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 60%);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.call-flip {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  background: rgb(0 0 0 / 60%);
+  color: #fff;
 }
 @media (max-width: 640px) {
   /* Under a room's own bar, whose name and buttons stay in reach. */
@@ -9488,6 +9585,27 @@ mark.msg-highlight {
   .call-control svg {
     width: 18px;
     height: 18px;
+  }
+  .call-bar:has(.call-pictures) {
+    align-self: stretch;
+  }
+  .call-bar:has(.call-pictures) + .call-card {
+    margin-top: 68px;
+  }
+  .call-picture {
+    flex-basis: calc(50% - 3px);
+  }
+  /* With the keyboard up there is height for one row only. */
+  .keyboard-up .call-picture {
+    flex-basis: calc(25% - 5px);
+  }
+  .keyboard-up .call-flip {
+    display: none;
+  }
+}
+@media (orientation: landscape) and (max-height: 640px) and (hover: none) and (pointer: coarse) {
+  .call-picture {
+    flex-basis: 110px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

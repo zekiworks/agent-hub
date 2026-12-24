@@ -1,0 +1,39 @@
+// Pictures of the cameras in a call, the same code on the Hub (calls.ts) and in the page (ui/cameras.ts): JPEGs, each
+// whole by itself, so any may be left out, and every browser writes and reads them.
+
+/** A picture's longer side at most, how often one is taken, and its JPEG quality: about 10 kB each. */
+export const PICTURE_SIDE = 320;
+export const PICTURE_MS = 125;
+export const PICTURE_QUALITY = 0.6;
+/** The largest picture taken: many times the usual, for one full of detail. */
+export const MAX_PICTURE_BYTES = 60_000;
+
+/** What a page puts before a picture: whom (by entry) it had shown when it took it. No one else may see it. */
+export function pictureHeader(shown: readonly number[]): Uint8Array<ArrayBuffer> {
+  const header = new Uint8Array(1 + shown.length * 4);
+  header[0] = shown.length;
+  const view = new DataView(header.buffer);
+  shown.forEach((entry, i) => view.setUint32(1 + i * 4, entry, true));
+  return header;
+}
+
+/** A page's picture: whom it had shown, and where the JPEG begins; undefined for anything but a small JPEG after its header. */
+export function readPicture(raw: Uint8Array): { shown: number[]; at: number } | undefined {
+  const at = 1 + (raw[0] ?? 0) * 4;
+  if (raw.byteLength > at + MAX_PICTURE_BYTES || !smallJpeg(raw.subarray(at))) return undefined;
+  const view = new DataView(raw.buffer, raw.byteOffset);
+  return { shown: Array.from({ length: raw[0]! }, (_, i) => view.getUint32(1 + i * 4, true)), at };
+}
+
+/** Whether `file` is a JPEG of PICTURE_SIDE at most, as its own header says: a few bytes can also stand for a huge one. */
+function smallJpeg(file: Uint8Array): boolean {
+  if (file[0] !== 0xff || file[1] !== 0xd8) return false;
+  for (let i = 2; i + 9 <= file.length && file[i] === 0xff; i += 2 + ((file[i + 2]! << 8) | file[i + 3]!)) {
+    const kind = file[i + 1]!;
+    // The segment with the size: C0 to CF, but for three that are something else.
+    if (kind < 0xc0 || kind > 0xcf || kind === 0xc4 || kind === 0xc8 || kind === 0xcc) continue;
+    const [height, width] = [(file[i + 5]! << 8) | file[i + 6]!, (file[i + 7]! << 8) | file[i + 8]!];
+    return height > 0 && width > 0 && Math.max(height, width) <= PICTURE_SIDE;
+  }
+  return false;
+}
