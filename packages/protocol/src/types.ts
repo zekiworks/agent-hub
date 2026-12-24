@@ -1200,6 +1200,8 @@ export interface StateResponse {
    * has none (Settings says so instead of naming the models; 1.2.2 new-user pass).
    */
   speechToText?: boolean;
+  /** It has a text-to-speech server: agents' answers can be read aloud in a room's call. */
+  textToSpeech?: boolean;
   /** Slash commands supplied by configured extensions. */
   commands?: ExtensionCommand[];
   /** The signed-in person's own bookmarks (Can #11065), newest first; only people have them. */

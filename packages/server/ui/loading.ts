@@ -93,6 +93,7 @@ export async function loadState(): Promise<void> {
   state.boxes = res.boxes ?? {};
   state.commands = res.commands ?? [];
   state.speechToText = res.speechToText === true;
+  state.textToSpeech = res.textToSpeech === true;
   registerAgentPages(res.extensions ?? [], res.launchers ?? {}, res.agentTabs ?? {}, res.railIcons ?? {});
   newestLoaded = res.newest;
   noteUiVersion(res.uiVersion);

@@ -257,7 +257,7 @@ function call(to: string): void {
 /** Agrees to what the prompt showed; the Hub refuses it if the call has changed since. */
 function join(ring: IncomingRing): void {
   void step(!now.call, () =>
-    postJson<CallSeatResponse>("/api/calls/answer", { ring: ring.id, device, accept: true, others: ring.others })
+    postJson<CallSeatResponse>("/api/calls/answer", { ring: ring.id, device, accept: true, others: ring.others, listening: ring.listening })
   );
 }
 
@@ -266,6 +266,8 @@ const PICKS_KEY = "agent-hub.call-picks";
 interface Pick {
   ring: string[];
   listen: string[];
+  /** The agents' answers are read aloud in the call. */
+  aloud: boolean;
 }
 function lastPicks(): Record<string, Pick> {
   try {
@@ -314,6 +316,11 @@ function pick(conv: Conversation, calling: boolean): Promise<Pick | undefined> {
   const people = conv.members.filter((id) => page.humans.includes(id) && id !== page.me);
   const ring = list("Ring", people, (id) => (last ? last.ring.includes(id) : people.length < MAX_CALL_PEOPLE));
   const listen = list(`Listening agents, up to ${MAX_CALL_AGENTS}`, [...new Set([...agents, ...(calling ? [] : listening)])], (id) => (calling ? last?.listen.includes(id) === true : listening.includes(id)));
+  const aloud = h("label", "new-thread-member");
+  const aloudTick = h("input");
+  aloudTick.type = "checkbox";
+  aloudTick.checked = calling || listening.length === 0 ? last?.aloud !== false : now.call?.aloud === true;
+  aloud.append(aloudTick, h("span", "", "Read their answers aloud in the call"));
   function check(): void {
     const [called, heard] = [calling ? ring.chosen().length : 0, listen.chosen().length];
     why.textContent =
@@ -328,6 +335,7 @@ function pick(conv: Conversation, calling: boolean): Promise<Pick | undefined> {
   const form = h("form");
   if (calling && people.length > 0) form.append(ring.box);
   if (listen.box.querySelector("input")) {
+    if (page.textToSpeech) listen.box.append(aloud);
     form.append(listen.box, h("p", "dialog-hint", "A listening agent gets a turn at each pause and answers in the call's thread when it has something to add. Each turn uses that agent's own model."));
   } else if (!calling) form.append(h("p", "", "No agent of this room is connected now."));
   if (calling) {
@@ -341,7 +349,7 @@ function pick(conv: Conversation, calling: boolean): Promise<Pick | undefined> {
     let answer: Pick | undefined;
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      answer = { ring: ring.chosen(), listen: listen.chosen() };
+      answer = { ring: ring.chosen(), listen: listen.chosen(), aloud: aloudTick.checked };
       if (calling) localStorage.setItem(PICKS_KEY, JSON.stringify({ ...lastPicks(), [conv.id]: answer }));
       dialog.close();
     });
@@ -359,7 +367,7 @@ function changeListening(): void {
   const at = now.call;
   const conv = at?.room && page.conversations.get(at.room.id);
   if (!at || !conv) return;
-  void pick(conv, false).then((picked) => picked && postJson("/api/calls/listen", { call: at.id, agents: picked.listen })).catch((error: unknown) => showNotice(errorText(error)));
+  void pick(conv, false).then((picked) => picked && postJson("/api/calls/listen", { call: at.id, agents: picked.listen, aloud: picked.aloud })).catch((error: unknown) => showNotice(errorText(error)));
 }
 
 /**
@@ -384,7 +392,7 @@ function callRoom(): void {
       [`In it: ${others(running.people)}.${heardBy(running.listening)}`, `${written} The sound is not kept. Experimental.`],
       ["Join"]
     );
-    return answer === null ? undefined : postJson<CallSeatResponse>("/api/calls/room", { room: conv.id, device, call: running.call });
+    return answer === null ? undefined : postJson<CallSeatResponse>("/api/calls/room", { room: conv.id, device, call: running.call, listening: running.listening });
   });
 }
 
@@ -591,7 +599,7 @@ function lineOf(at: MyCall): HTMLElement[] {
   const parts: HTMLElement[] = [h("span", "call-with", describe(at)), h("span", "call-time", clock(at))];
   if (at.room?.written) {
     const ear = control("link-btn call-ears", changeListening);
-    ear.textContent = at.listening?.length ? `👂 ${nameList(at.listening.map(participantDisplayName))}` : "👂 No agent listens";
+    ear.textContent = at.speaking ? `🔊 ${participantDisplayName(at.speaking)}` : at.listening?.length ? `👂 ${nameList(at.listening.map(participantDisplayName))}` : "👂 No agent listens";
     ear.title = "Agents listening to this call: change them";
     parts.push(ear);
   }

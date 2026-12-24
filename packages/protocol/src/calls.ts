@@ -31,8 +31,10 @@ export interface MyCall {
   since?: number;
   /** A room's call; without, one between people, of which nothing is written down. */
   room?: CallRoom;
-  /** Agents of the room listening to it. */
+  /** Agents of the room listening to it; their answers read aloud in it, and whose is being read. */
   listening?: string[];
+  aloud?: true;
+  speaking?: string;
 }
 
 /** Someone is calling this person. Only the caller is named: who else is in a call is for those in it (Can #40093). */
@@ -60,10 +62,12 @@ export interface CallState {
 
 /**
  * POST /api/calls/ring {to, device, merge?}: 409 with `merge` when `to` is in a call of their own; sent back with it, they
- * are asked to put the two together, as long as neither has changed. /api/calls/answer {ring, device, accept, others?}, and
+ * are asked to put the two together, as long as neither has changed. /api/calls/answer {ring, device, accept, others?, listening?}, and
  * /api/calls/take {call, device}. /api/calls/room {room, device, call?, ring?, listen?} joins a room's running `call`, or
  * calls the people `ring` names (without it, everyone in the room) with the agents `listen` names listening.
- * /api/calls/listen {call, agents} changes who listens, by anyone in the call.
+ * /api/calls/listen {call, agents, aloud?} changes who listens, by anyone in the call. `aloud` (in both): their answers are
+ * read aloud in it, as unless false, when the Hub has a text-to-speech server. Whoever comes in names the `listening`
+ * agents they were shown: 409 when there are more.
  */
 export interface CallSeatResponse {
   /** For the page that now carries the sound: signs its /ws/call in. */

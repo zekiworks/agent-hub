@@ -3,8 +3,9 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { createECDH } from "node:crypto";
 import type { CallState } from "@agent-bus/protocol";
+import type { BusConnection } from "../../packages/client/src/connection";
 import { connectAgent, post, startHub, type TestHub } from "../support/hub";
-import { loudness } from "../support/tone";
+import { loudness, toneWav } from "../support/tone";
 
 const RATE = 16_000;
 const TONES: Record<string, number> = { can: 500, umit: 900, zarife: 1300, cem: 1700 };
@@ -61,8 +62,8 @@ class Phone {
     return { status: res.status, ...((await res.json()) as object) };
   }
   /** 📞 in a room. */
-  async callRoom(room: string, call?: string, pick: { ring?: string[]; listen?: (string | undefined)[] } = {}): Promise<Answer> {
-    const answer = await this.ask("room", { room, call, ...pick });
+  async callRoom(room: string, call?: string, pick: { ring?: string[]; listen?: (string | undefined)[]; listening?: string[] } = {}): Promise<Answer> {
+    const answer = await this.ask("room", { room, call, listening: this.state.rooms?.find((r) => r.id === room)?.listening, ...pick });
     if (answer.ticket) this.connect(answer.ticket);
     return answer;
   }
@@ -74,7 +75,7 @@ class Phone {
   }
   async join(change: Record<string, unknown> = {}): Promise<Answer> {
     const ring = this.state.rings[0]!;
-    const answer = await this.ask("answer", { ring: ring.id, accept: true, others: ring.others, ...change });
+    const answer = await this.ask("answer", { ring: ring.id, accept: true, others: ring.others, listening: ring.listening, ...change });
     if (answer.ticket) this.connect(answer.ticket);
     return answer;
   }
@@ -683,19 +684,21 @@ test("what someone says in a call is not taken for the language they dictate in"
 }, 30_000);
 
 /** Pages for `ids` in a room with the agents alpha and beta, each noting what reaches it and whether it starts a turn. */
-async function listeners(ids: string[], options: Record<string, unknown> = {}): Promise<{ phones: Phone[]; room: string; got: Record<string, { text: string; wake: boolean }[]>; id: Record<string, string>; close: () => void }> {
+async function listeners(ids: string[], options: Record<string, unknown> = {}): Promise<{ phones: Phone[]; room: string; got: Record<string, { text: string; wake: boolean }[]>; id: Record<string, string>; agents: Record<string, BusConnection>; close: () => void }> {
   const { phones, room, close } = await openRoom(ids, [], { calls: { pauseMs: 300, turnMs: 1500 }, ...options });
   const got: Record<string, { text: string; wake: boolean }[]> = {};
   const id: Record<string, string> = {};
+  const agents: Record<string, BusConnection> = {};
   const closers = [close];
   for (const name of ["beta", "gamma"]) {
     got[name] = [];
     const agent = await connectAgent(hub, name, undefined, (d) => void got[name]!.push({ text: d.message.text, wake: d.wake }));
     id[name] = agent.id;
+    agents[name] = agent.connection;
     closers.push(() => agent.connection.close());
   }
   await post(hub, `/api/conversations/${room}/members`, ids[0]!, { from: ids[0], ids: Object.values(id) });
-  return { phones, room, got, id, close: () => closers.forEach((done) => done()) };
+  return { phones, room, got, id, agents, close: () => closers.forEach((done) => done()) };
 }
 
 test("the caller picks whom a room's call rings; the others are not rung and may still join", async () => {
@@ -761,6 +764,143 @@ test("a listening agent gets one turn when everyone has paused, with all that wa
   expect(spoken("beta").filter((d) => d.wake).length).toBe(2);
   close();
 }, 40_000);
+
+test("a listening agent's answer in the call's thread is read aloud to everyone once nobody speaks, stops when someone starts, and can be turned off", async () => {
+  // The voice: 3 s of a tone of its own.
+  const asked: string[] = [];
+  const tts = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      asked.push(((await req.json()) as { input: string }).input);
+      return new Response(toneWav(3, TONES.zarife!));
+    },
+  });
+  const { phones, room, got, id, agents, close } = await listeners(["can", "umit"], { ttsUrl: `http://127.0.0.1:${tts.port}` });
+  const [can, umit] = phones as [Phone, Phone];
+  try {
+    await can.callRoom(room, undefined, { ring: ["umit"], listen: [id.beta] });
+    await until(() => umit.state.rings.length === 1, "her prompt");
+    await umit.join();
+    await until(() => umit.state.call?.aloud === true, "the call");
+    const opening = (await writes(room, 1))[0]!.seq;
+    // While both speak it waits.
+    await umit.hears();
+    await agents.beta!.write({ replyToSeq: opening }, "**Done**: it is live.", { wake: [] });
+    await until(() => asked.length === 1, "its voice");
+    expect(asked[0]).toBe("beta: Done : it is live.");
+    expect(await umit.hears()).toEqual(["can"]);
+    muteAll(phones);
+    // Zarife's tone is the agent's voice here: both hear it, and see whose it is.
+    await until(() => can.state.call?.speaking === id.beta, "its turn to speak");
+    expect(await can.hears()).toEqual(["zarife"]);
+    expect(await umit.hears()).toEqual(["zarife"]);
+
+    // Its own words out of a loudspeaker are written, said to be perhaps that, and give no turn; a person's are theirs.
+    got.beta!.length = 0;
+    await says(can, "Done, it is live.");
+    const lines = await writes(room, (await written(room)).length + 1);
+    expect(lines.at(-1)!.text).toBe(`call> 🎙 can: Done, it is live. (may be the echo of ${id.beta}'s answer)`);
+    await until(() => can.state.call?.speaking === undefined, "its giving way");
+    await Bun.sleep(1800);
+    expect(got.beta!.filter((d) => d.wake)).toEqual([]);
+
+    // One who starts to speak stops it.
+    await agents.beta!.write({ replyToSeq: opening }, "Something longer.", { wake: [] });
+    await until(() => can.state.call?.speaking === id.beta, "the second answer");
+    can.send({ type: "muted", muted: false });
+    await until(() => can.state.call?.speaking === undefined, "it giving way");
+    expect(await umit.hears()).toEqual(["can"]);
+    muteAll(phones);
+
+    // An agent that does not listen is not read, nor an answer elsewhere in the room, nor any once that is turned off.
+    await agents.gamma!.write({ replyToSeq: opening }, "I was not asked.", { wake: [] });
+    await agents.beta!.write({ to: "#team" }, "Not in the call.", { wake: [] });
+    expect((await umit.ask("listen", { call: can.state.call!.id, agents: [id.beta], aloud: false })).status).toBe(200);
+    await agents.beta!.write({ replyToSeq: opening }, "Only written.", { wake: [] });
+    await Bun.sleep(300);
+    expect(asked.length).toBe(2);
+    expect(can.state.call).toMatchObject({ listening: [id.beta] });
+    expect(can.state.call!.aloud).toBeUndefined();
+  } finally {
+    close();
+    tts.stop(true);
+  }
+}, 40_000);
+
+test("nobody joins a call without having been shown who listens to it, and a call chosen for a quiet room does not become joining one", async () => {
+  const { phones, room, id, close } = await listeners(["can", "umit", "zarife"]);
+  const [can, umit, zarife] = phones as [Phone, Phone, Phone];
+  await can.callRoom(room, undefined, { ring: ["umit"], listen: [id.beta] });
+  await until(() => umit.state.rings[0]?.listening?.length === 1, "her prompt");
+  const shown = umit.state.rings[0]!.listening;
+  expect((await can.ask("listen", { call: can.state.call!.id, agents: [id.gamma] })).status).toBe(200);
+  // Her answer to the prompt as it was; then as it is now.
+  expect(await umit.join({ listening: shown })).toMatchObject({ status: 409, error: expect.stringContaining(`@${id.gamma} listens`) });
+  await until(() => umit.state.rings[0]?.listening?.[0] === id.gamma, "the prompt as it is now");
+  expect((await umit.join()).status).toBe(200);
+  // The same from the room's button, and from a page that does not know of listening agents.
+  await until(() => zarife.state.rooms?.length === 1, "the running call");
+  expect((await zarife.callRoom(room, undefined, { ring: ["can"], listen: [] })).status).toBe(409);
+  expect((await zarife.callRoom(room, undefined, { listening: undefined })).status).toBe(409);
+  expect((await zarife.callRoom(room)).status).toBe(200);
+  close();
+}, 30_000);
+
+test("a listening agent is not woken for what was said while it was muted, out of the room, away or not yet ticked, nor sooner for being ticked again", async () => {
+  const { phones, room, got, id, agents, close } = await listeners(["can", "umit"], { calls: { pauseMs: 300, turnMs: 3000 } });
+  const [can] = phones as [Phone];
+  const turns = (agent: string): string[] => got[agent]!.filter((d) => d.wake).map((d) => d.text);
+  const listen = (names: string[]) => can.ask("listen", { call: can.state.call!.id, agents: names.map((n) => id[n]) });
+  await can.callRoom(room, undefined, { ring: [], listen: [id.beta] });
+  await until(() => can.state.call?.since !== undefined, "the call");
+  can.send({ type: "muted", muted: true });
+  await Bun.sleep(1500);
+  got.beta!.length = 0;
+
+  // Ticked while the words were still being written: said before it listened.
+  let written = Promise.withResolvers<void>();
+  stt.answer = () => written.promise;
+  await says(can, "Before gamma.");
+  await listen(["beta", "gamma"]);
+  written.resolve();
+  await until(() => turns("beta").length === 1, "beta's turn");
+  await Bun.sleep(700);
+  expect(turns("gamma")).toEqual([]);
+
+  // Unticked and ticked again: its next turn is still 3 s after its last.
+  const last = Date.now();
+  await listen(["gamma"]);
+  await listen(["beta", "gamma"]);
+  await says(can, "Right after.");
+  await until(() => turns("gamma").length === 1, "gamma's turn");
+  expect(turns("beta").length).toBe(1);
+  await until(() => turns("beta").length === 2, "beta's second turn");
+  expect(Date.now() - last).toBeGreaterThan(2000);
+
+  // Taken out of the room between the words and the pause.
+  written = Promise.withResolvers<void>();
+  await says(can, "Then gamma leaves.");
+  await post(hub, `/api/conversations/${room}/remove`, "can", { from: "can", id: id.gamma });
+  written.resolve();
+  await until(() => turns("beta").length === 3, "beta's third turn");
+  await Bun.sleep(400);
+  expect(turns("gamma").length).toBe(1);
+
+  // Away while it was said, then back.
+  agents.beta!.close();
+  await Bun.sleep(400);
+  await says(can, "Beta is away.");
+  await Bun.sleep(500);
+  const back = await connectAgent(hub, "beta", undefined, (d) => void got.beta!.push({ text: d.message.text, wake: d.wake }));
+  expect(back.id).toBe(id.beta!);
+  await until(() => got.beta!.some((d) => d.text.includes("Beta is away")), "what it missed");
+  await Bun.sleep(3500);
+  expect(turns("beta").length).toBe(3);
+  await says(can, "Welcome back.");
+  await until(() => turns("beta").length === 4, "its turn again");
+  back.connection.close();
+  close();
+}, 60_000);
 
 test("one person and a listening agent are a call, which another person can join, and which ends when the last person leaves", async () => {
   const { phones, room, got, id, close } = await listeners(["can", "umit"]);

@@ -9371,6 +9371,10 @@ mark.msg-highlight {
   font-size: inherit;
   text-align: left;
 }
+.call-pick .new-thread-members > label.new-thread-member {
+  margin-top: 8px;
+  border-color: transparent;
+}
 .call-pick .new-thread-members {
   margin: 0 0 12px;
   padding: 0;

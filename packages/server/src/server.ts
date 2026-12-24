@@ -38,7 +38,7 @@ import { ScheduleService } from "./schedule-routes";
 import { ScheduleExtension } from "./schedule-extension";
 import { forwardExtension, SignedExtensions } from "./extensions";
 import { getBoxUsage, postBox, postBoxReport, postTitle, type BoxExtension } from "./boxes";
-import { postSpeech } from "./speech";
+import { postSpeech, speech } from "./speech";
 import { postBugReport } from "./bug-reports";
 import { WebPush } from "./push";
 import { postAttention } from "./attention";
@@ -355,6 +355,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const email = new Email(ctx, mailBox ? { ...mailBox[1], secret: secretAt(path.join(dataDir, `${mailBox[0]}-extension.secret`)) } : undefined, options.email);
   // The card under a message's link (Can #33015): the Hub reads the page and serves its picture.
   const linkPreviews = new LinkPreviews(options.linkPreviewHosts);
+  // Set below; a reminder that fell due while the Hub was down is posted before.
+  let roomCalls: Calls | undefined;
   ctx.hub.onMessage = (message, conversation, actor, where, followers) => {
     push.notify(
       message,
@@ -368,6 +370,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     needs?.onMessage(message, conversation);
     standIn?.onMessage(message, conversation);
     review?.onMessage(message, conversation);
+    if (message.fromKind === "agent" && message.threadId !== undefined) roomCalls?.answered(message.from, db.getParticipant(message.from)?.settings.displayName ?? message.from, message.threadId, message.text);
   };
   needs?.start();
   // Nobody is connected yet: apply the logoff rule to everyone (also cleans up after a crash).
@@ -427,13 +430,15 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     if (!conversation || conversation.archived || (conversation.kind !== "project" && conversation.kind !== "group")) return [];
     return conversation.members.filter((member) => ctx.hub.isHuman(member));
   };
+  const { ttsUrl } = options;
   const calls = new Calls({
     roomPeople,
     room: (person, id) => {
       const people = roomPeople(id);
       return people.includes(person) ? { room: { id, name: roomName(db.getConversation(id)!), written: options.sttUrl !== undefined }, people } : undefined;
     },
-    write: (room, by) => (options.sttUrl === undefined ? undefined : new CallText(ctx, room.id, by, options.sttUrl, (person) => roomPeople(room.id).includes(person), options.calls)),
+    write: (room, by, echoOf) => (options.sttUrl === undefined ? undefined : new CallText(ctx, room.id, by, options.sttUrl, (person) => roomPeople(room.id).includes(person), options.calls, echoOf)),
+    ...(ttsUrl === undefined ? {} : { speak: async (text: string) => (await speech(text, ttsUrl)).arrayBuffer() }),
     inRoom: (agent, id) => db.getConversation(id)?.members.includes(agent) === true,
     roomAgents: (id) => {
       const conversation = db.getConversation(id);
@@ -459,6 +464,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     humanOfSession: (session) => auth.humanOfSession(session),
     ...options.calls,
   });
+  roomCalls = calls;
   ctx.hub.callState = (human) => calls.stateOf(human);
   const sockets = socketHandlers(ctx, calls);
   // Decisions made on the host (`agent-bus approve`, `deny`) reach the waiting and connected agents within seconds.
@@ -575,6 +581,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         newest,
         uiVersion: website.version(),
         ...(options.sttUrl ? { speechToText: true } : {}),
+        ...(options.ttsUrl ? { textToSpeech: true } : {}),
         // A person's own bookmarks (Can #11065), tasks (Can #12197), read marks (Can #32710), tabs (Can #11480) and whose
         // messages may alert them (Can #38941): theirs alone, in their own state.
         ...(viewer.kind === "human"

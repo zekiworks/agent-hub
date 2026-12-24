@@ -4,13 +4,16 @@ import { afterAll, beforeAll, expect } from "bun:test";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { browserTest, chromePath } from "../support/browser";
 import { connectAgent, post, startHub, type TestHub } from "../support/hub";
+import { toneWav } from "../support/tone";
 
 let hub: TestHub;
 let chrome: Browser;
 const stt = Bun.serve({ port: 0, fetch: () => Response.json({ text: "we ship on friday", language: "en", duration: 1 }) });
+// An agent's answer read aloud: two seconds of a tone.
+const tts = Bun.serve({ port: 0, fetch: () => new Response(toneWav(2)) });
 beforeAll(async () => {
   // A test's pages go without a word: their call is over soon after, not in the next test.
-  hub = startHub({ humans: ["can", "umit", "zarife"], calls: { lostMs: 1000 }, sttUrl: `http://127.0.0.1:${stt.port}` });
+  hub = startHub({ humans: ["can", "umit", "zarife"], calls: { lostMs: 1000 }, sttUrl: `http://127.0.0.1:${stt.port}`, ttsUrl: `http://127.0.0.1:${tts.port}` });
   if (chromePath) {
     chrome = await chromium.launch({
       executablePath: chromePath,
@@ -22,6 +25,7 @@ afterAll(async () => {
   await chrome?.close();
   await hub.stop();
   stt.stop(true);
+  tts.stop(true);
 });
 
 interface Someone {
@@ -309,6 +313,13 @@ browserTest("📞 asks whom to ring and which agents listen; everyone sees who l
     if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/change.png` });
     await change.getByRole("button", { name: "Save" }).click();
     await can.page.locator(".call-ears", { hasText: "👂 codex, jack" }).first().waitFor({ timeout: 5000 });
+
+    // An answer in the call's thread is heard, and the line says whose it is (Chrome's test microphones, which beep, off).
+    for (const { page } of [can, umit]) await page.locator("#call-mute, .call-card .call-control").locator("visible=true").first().click();
+    const opening = Number(await can.page.locator("#message-list li", { hasText: "can started a call in this room" }).first().getAttribute("data-seq"));
+    await codex.connection.write({ replyToSeq: opening }, "It is live.", { wake: [] });
+    await can.page.locator(".call-ears", { hasText: "🔊 codex" }).first().waitFor({ timeout: 10_000 });
+    expect(await can.loudest(600)).toBeGreaterThan(0.02);
 
     await button(can.page, "Hang up this room's call").click();
     await button(can.page, "Join the call in this room").waitFor({ timeout: 5000 });

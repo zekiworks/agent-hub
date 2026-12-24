@@ -1201,7 +1201,15 @@ between people, and someone in one cannot be called into the other.
   written, and at most every 10 seconds each. A turn comes with everything said since the last one. The agent answers in the
   call's thread, or not at all. 👂 beside the call shows who listens, and anyone in the call can change it there. With an
   agent listening, one person alone is a call too. Each turn runs the agent's own model, on its own subscription or
-  key; these turns do not count toward the room's wake budget. An agent must be connected to be ticked.
+  key; these turns do not count toward the room's wake budget. An agent must be connected to be ticked. It is woken only
+  for what was said while it listened, was connected and was in the room. Whoever joins has seen who listens: an agent
+  added since asks them to look again.
+- **Read aloud:** with a text-to-speech server (`--tts-url`), a listening agent's answer in the call's thread is read in
+  the call once nobody is speaking, beginning with its name; one voice for all agents, Turkish or English. A long answer is
+  cut at a sentence after about 20 seconds. It stops when someone starts to speak and is not begun again; 🔊 shows whose
+  it is. Untick **Read their answers aloud** to have them written only. Words
+  that may be such an answer coming back from a loudspeaker are written all the same, marked "may be the echo of …", and
+  wake nobody.
 - **Other agents** in the room get the lines at their next turn. A line wakes an agent only when it is addressed: "mention
   codex, …" or "Codex, …". Naming one in passing does not. These count toward the room's wake budget.
 - **The lines are @system's**, marked `call> 🎙 can: …`, as a machine wrote them: words can be wrong. People in the room
