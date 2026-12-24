@@ -284,6 +284,40 @@ browserTest("on a 390 px phone a list of 20 members stays inside the New bug win
   }
 }, 60_000);
 
+browserTest("on a phone Create and 📎 stay whole at the New bug window's bottom, clear of its edge and of the box over them, however far it is scrolled (Ümit #41537)", async () => {
+  const { page, context, errors } = await openSite(hub, { phone: true, width: 402, height: 790 });
+  try {
+    await newBug(page, crowd);
+    const dialog = page.getByRole("dialog", { name: "Bugs" });
+    const create = dialog.getByRole("button", { name: "Create", exact: true });
+    const gaps = async () => {
+      const [d, c, related] = await Promise.all([dialog.boundingBox(), create.boundingBox(), dialog.getByLabel("Related bugs").boundingBox()]);
+      return { under: d!.y + d!.height - c!.y - c!.height, over: c!.y - related!.y - related!.height };
+    };
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/new-bug.png` });
+    expect((await gaps()).under).toBeGreaterThanOrEqual(16);
+    await create.click({ trial: true, timeout: 5_000 });
+    // The members' list opens over the buttons, not under them.
+    await dialog.getByLabel("Sign-offs", { exact: true }).tap();
+    const listbox = dialog.locator("[role=listbox]:visible");
+    await listbox.waitFor({ timeout: 5_000 });
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/new-bug-list.png` });
+    expect(await listbox.evaluate((list) => {
+      const r = list.getBoundingClientRect();
+      return list.contains(document.elementFromPoint(r.x + r.width / 2, r.bottom - 6));
+    })).toBe(true);
+    await page.keyboard.press("Tab");
+    await dialog.evaluate((d) => d.scrollTo(0, d.scrollHeight));
+    const end = await gaps();
+    expect(end.under).toBeGreaterThanOrEqual(16);
+    expect(end.over).toBeGreaterThanOrEqual(16);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/new-bug-end.png` });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
 browserTest("on a phone, a saved Verifier left after only @ was typed, by a tap away or Tab, saves nothing and shows the verifier; the nobody row clears it once (Codex #35383)", async () => {
   const { page, context, errors } = await openSite(hub, { phone: true });
   try {

@@ -99,7 +99,8 @@ browserTest("room settings title is visibly separated from rows scrolled under i
   const { page, context } = await openSite(hub, { human: "maya", phone: true, width: 390, height: 750, hash: `#/c/${room}` });
   try {
     await page.getByText("hello room").first().waitFor({ state: "visible", timeout: 10_000 });
-    await page.getByRole("button", { name: /settings/i }).first().tap();
+    await page.locator("#conv-more-btn").tap();
+    await page.getByRole("menuitem", { name: "People and agents, settings…" }).tap();
     const dialog = page.getByRole("dialog").filter({ hasText: "design" }).first();
     await dialog.waitFor({ state: "visible", timeout: 5_000 });
     const title = dialog.getByRole("heading").first();

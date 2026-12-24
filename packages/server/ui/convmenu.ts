@@ -324,8 +324,7 @@ function closeNameMenu(focusName = false): void {
 }
 
 /**
- * The name's short menu (codex-ui #11492): the tab: Pin as tab, or Move tab left / right and Unpin tab. On a phone this
- * is the only way to unpin (the tabs there have no ✕). Settings have their own ⚙ beside the name (Ümit #12288).
+ * The name's short menu (codex-ui #11492): the tab: Keep in top tabs, or Remove from top tabs. Settings have their own ⚙ beside the name (Ümit #12288).
  */
 function openNameMenu(): void {
   const conv = current();
@@ -369,7 +368,7 @@ function openNameMenu(): void {
   const other = conv.kind === "dm" && conv.members.includes(state.me) ? conv.members.find((id) => id !== state.me) : undefined;
   if (other !== undefined) item("Who may notify me…", () => openSettings(shownSender(other)));
   // The gear remains the direct way to add people and agents or change room settings (Ümit #16151); the name's menu
-  // leads to the same window, first, on a phone: a folded header or the keyboard hides the gear there (Ümit #18353).
+  // leads to the same window, first, on a phone, whose header has no gear (Ümit #18353, #41535).
   // On a wider screen, Settings, the 📌 and the Workspace tab are in the header itself, so the menu leaves them out
   // (Can #22484); it keeps any of them the header does not show at that width (Antigravity #22486).
   const inMenu = (button: HTMLElement) => !button.hidden && (PHONE.matches || button.offsetParent === null);
@@ -426,11 +425,10 @@ function openNameMenu(): void {
   // here too (Ümit #24396, #24397: "where are the demos").
   if (PHONE.matches) for (const page of launcherItems()) item(page.label, page.open);
   // Moving a tab is by dragging it (desktop); the menu's "Move this tab left / right" read as broken on a phone and
-  // went (Ümit #19176).
-  if (isTab(conv.id)) {
-    item("Remove from top tabs", () => void setTab(conv.id, false));
-  } else {
-    item("Keep in top tabs", () => void setTab(conv.id, true));
+  // went (Ümit #19176). A phone has no top tabs (Ümit #41535).
+  if (!PHONE.matches) {
+    const kept = isTab(conv.id);
+    item(kept ? "Remove from top tabs" : "Keep in top tabs", () => void setTab(conv.id, !kept));
   }
   // Under ⋯, its right edge on ⋯'s (Can #20107), unfolding downward like a message's ⋯ (styles.css .name-menu).
   const anchor = dom.convMoreBtn.offsetParent !== null ? dom.convMoreBtn : dom.convMenuBtn;

@@ -528,13 +528,10 @@ function renderCrumb(conversationId: string, root: Message | undefined, threads:
   const conv = state.conversations.get(conversationId);
   const parentSeq = threads?.parentOf.get(root.seq);
   const parent = parentSeq === undefined ? undefined : messages.find((m) => m.seq === parentSeq);
-  dom.threadCrumb.classList.toggle("thread-crumb-sub", !!parent);
-  // A button that reads as one: "‹ Back to #room" (Ümit #14688, #14705: the lilac name alone was not found).
-  const back = h(
-    "button",
-    "thread-back",
-    `‹ Back to ${parent ? (parent.threadTitle ?? untitledName(parent)) : conv ? conversationTitle(conv) : "the room"}`
-  );
+  // A button that reads as one: "‹ Back to #room" (Ümit #14688, #14705: the lilac name alone was not found); a phone
+  // shows "‹ Back" (styles.css).
+  const back = h("button", "thread-back", "‹ Back");
+  back.append(h("span", "thread-back-to", ` to ${parent ? (parent.threadTitle ?? untitledName(parent)) : conv ? conversationTitle(conv) : "the room"}`));
   back.type = "button";
   back.title = parent ? "Back to the thread (Esc)" : "Back to the room (Esc)";
   back.addEventListener("click", () => {

@@ -4057,15 +4057,16 @@ button.thread-sep:focus-visible {
   flex: none;
   margin-left: auto;
 }
-/* On a phone the reply count gives way, so the thread's title keeps room beside "All threads"; in a sub-thread, whose
-   way back names a thread, "All threads" gives way too (› still opens the list). */
+/* On a phone the reply count gives way, "All threads" (› and ⋯ open the list) and where "‹ Back" leads, so
+   the thread's own title has the room (Ümit #41535). */
 @media (max-width: 640px) {
-  .thread-crumb .thread-meta,
-  .thread-crumb-sub .thread-all {
-    display: none;
+  .thread-crumb {
+    padding-inline: 12px;
   }
-  .thread-crumb-sub .thread-back {
-    max-width: 48%;
+  .thread-crumb .thread-meta,
+  .thread-crumb .thread-all,
+  .thread-back-to {
+    display: none;
   }
 }
 
@@ -6802,8 +6803,7 @@ ul.md-list ul.md-list { list-style: circle; }
 }
 
 .back-btn,
-.details-btn,
-.fold-btn {
+.details-btn {
   display: none;
 }
 
@@ -6891,8 +6891,6 @@ ul.md-list ul.md-list { list-style: circle; }
     padding: 4px 8px;
   }
 
-  /* First row: ←, a title that yields its width, and Search. The title used to reserve a large basis, so long room
-     names pushed Search onto its own empty-looking row (Ümit #15966). Secondary controls wrap below when unfolded. */
   .conv-bar {
     display: flex;
     flex-wrap: wrap;
@@ -6912,7 +6910,7 @@ ul.md-list ul.md-list { list-style: circle; }
     min-height: 44px;
   }
 
-  /* ⋯ right after the name, the gear and Files, at the row's end, as "Menu ▾" was; their columns fit their thumb size. */
+  /* ⋯ after the name, at the row's end, as "Menu ▾" was. */
   .conv-title-wrap {
     grid-template-columns: minmax(0, 1fr) auto auto auto;
   }
@@ -6922,21 +6920,20 @@ ul.md-list ul.md-list { list-style: circle; }
   .conv-bar:has(> #pane-btn:not([hidden])) {
     padding-right: 0;
   }
-  .conv-title-wrap > .conv-settings-btn {
-    margin-left: 6px;
+  /* One line: ←, the room's name, 📞, the pin and ⋯, which has the rest: the gear, Files, Search (Ümit #41535: the name
+     was cut in two). The tabs of a computer's top row are in the list of conversations, one tap away. */
+  .tab-row,
+  #conv-settings-btn,
+  #conv-files-btn {
+    display: none !important;
+  }
+  .conv-title:not(.expanded) {
+    display: block;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   @media (max-width: 359px) {
     .conv-title-wrap > .conv-call-btn:not(.on, .call-end) {
-      display: none;
-    }
-  }
-  /* While a call runs its button, Join or Hang up, comes before the gear, which is in ⋯ then (Can #40926). */
-  .conv-title-wrap:has(> .conv-call-btn:is(.on, .call-end):not([hidden])) > #conv-settings-btn {
-    display: none;
-  }
-  /* With the pin too, a narrower phone has no width left for the name beside "99+": the gear is in ⋯ then (Codex #40629). */
-  @media (max-width: 409px) {
-    .conv-bar:has(.checklist-btn.pinned:not([hidden])) #conv-settings-btn {
       display: none;
     }
   }
@@ -6951,7 +6948,7 @@ ul.md-list ul.md-list { list-style: circle; }
     order: 2;
   }
 
-  /* Shown once something is pinned (Ümit #36854): between Files and ⋯, as the markup orders them (Codex #36863). */
+  /* Shown once something is pinned (Ümit #36854): before ⋯, as the markup orders them (Codex #36863). */
   .conv-bar .checklist-btn {
     order: 1;
     width: 44px;
@@ -6999,55 +6996,12 @@ ul.md-list ul.md-list { list-style: circle; }
     color: var(--accent);
   }
 
-  /* Keep one familiar gear beside the room name for adding people or agents and changing settings (Ümit #16151).
-     Search, details and Workspace stay in the name menu instead of competing with the title. The pin shows, with its
-     count, once something is pinned here (Ümit #36854: "where are the pinned texts?"); with nothing pinned it stays in ⋯. */
+  /* The pin shows, with its count, once something is pinned here (Ümit #36854: "where are the pinned texts?"); with
+     nothing pinned it stays in ⋯. */
   .conv-bar .conv-search-btn,
   .conv-bar .details-btn,
   .conv-bar .checklist-btn:not(.pinned),
   .conv-parent {
-    display: none !important;
-  }
-  .conv-bar .fold-btn {
-    display: flex;
-    flex: 0 0 100%;
-    order: 5;
-    width: 100%;
-    min-width: 0;
-    height: 24px;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    align-items: center;
-    justify-content: center;
-  }
-  .header-folded .conv-header {
-    padding-block: 2px;
-  }
-  .header-folded .conv-bar .fold-btn {
-    height: 16px;
-  }
-  .conv-bar .fold-btn::before {
-    content: "";
-    width: 64px;
-    height: 5px;
-    border-radius: 999px;
-    background: var(--muted);
-    opacity: 0.75;
-  }
-
-  /* Folded (Ümit #14561): the first row only (←, the name, the toggle); the tabs, the room's buttons and "Back to …"
-     step aside together, back with the same toggle. */
-  .header-folded #conv-search-btn,
-  .header-folded .tab-row,
-  .header-folded #conv-settings-btn,
-  .header-folded #conv-files-btn,
-  .header-folded #checklist-btn,
-  .header-folded #pane-btn,
-  .header-folded #details-btn,
-  .header-folded .conv-parent,
-  .header-folded .inbox-return,
-  .header-folded .conv-subtitle {
     display: none !important;
   }
 
@@ -8246,14 +8200,10 @@ ul.md-list ul.md-list { list-style: circle; }
     overscroll-behavior-y: contain;
   }
 
-  .keyboard-up .tab-row,
   .keyboard-up #checklist-btn,
   .keyboard-up #pane-btn,
   .keyboard-up #details-btn,
   .keyboard-up #conv-search-btn,
-  .keyboard-up #conv-settings-btn,
-  .keyboard-up #conv-files-btn,
-  .keyboard-up #fold-btn,
   .keyboard-up .conv-parent,
   .keyboard-up .conv-subtitle,
   .keyboard-up .inbox-return {
@@ -9285,6 +9235,24 @@ mark.msg-highlight {
   align-items: center;
   justify-content: center;
 }
+/* The New bug window's Create and 📎 stay at its bottom edge while the fields scroll, clear of the box over them and of
+   the edge (Ümit #41537: a phone's window ended in the middle of Create). */
+.pane-dialog .bug-form > .bug-form-row {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  align-self: stretch;
+  margin: 4px -22px -22px;
+  padding: 14px 22px 20px;
+  border-top: 1px solid var(--border);
+  background: Canvas; /* the dialog's own colour */
+}
+.pane-dialog .bug-form > .bug-form-row > .bug-note {
+  flex: 1;
+  min-width: 0;
+  align-self: center;
+  margin: 0;
+}
 /* A bug filed with a title alone: "No description." as a plain line, no frame (Ümit #32645). */
 .bug-text.bug-text-none {
   border: 0;
@@ -9493,6 +9461,10 @@ mark.msg-highlight {
 }
 .call-bar .call-time {
   color: var(--success);
+}
+/* Words for a moment, nothing to press: what lies under them stays in reach. */
+.call-card.call-note {
+  pointer-events: none;
 }
 /* The call in the main pane, over its messages, like a video post (callfeed.ts; Can #41257). --tall: what the pictures
    may take of the height, all rows together. */

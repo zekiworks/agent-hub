@@ -27,8 +27,8 @@ function fitViewport(): void {
   const zoomed = (viewport.scale ?? 1) > 1.05;
   const layout = document.documentElement.clientHeight;
   const keyboard = !zoomed && typing() && viewport.height < layout - 80;
-  // While the keyboard is up the tab row and the header's second row step aside (styles.css .keyboard-up), so the
-  // messages keep more than a strip (Ümit #13794: about five lines were left between header and message box).
+  // While the keyboard is up more of the header steps aside (styles.css .keyboard-up), so the messages keep more than a
+  // strip (Ümit #13794: about five lines were left between header and message box).
   document.documentElement.classList.toggle("keyboard-up", keyboard);
   if (keyboard) document.addEventListener("touchmove", holdPage, { passive: false });
   else document.removeEventListener("touchmove", holdPage);
@@ -130,25 +130,6 @@ export function setDetails(on: boolean): void {
   dom.detailsBtn.setAttribute("aria-pressed", String(on));
 }
 dom.detailsBtn.addEventListener("click", () => setDetails(!dom.main.classList.contains("show-details")));
-
-// Phones: the tabs, the room's buttons and "Back to …" fold away with one tap, leaving ←, the name and the toggle, so
-// the messages get the screen (Ümit #14561: the grey header took half of it; codex-ui #14563). Kept per browser. The
-// newest message seen stays where it is while the header changes height.
-const FOLD_KEY = "agent-bus.headerFolded";
-function setFolded(on: boolean): void {
-  const s = dom.messageScroll;
-  const fromBottom = s.scrollHeight - s.scrollTop - s.clientHeight;
-  document.documentElement.classList.toggle("header-folded", on);
-  s.scrollTop = s.scrollHeight - s.clientHeight - fromBottom;
-  dom.foldBtn.textContent = "";
-  dom.foldBtn.setAttribute("aria-expanded", String(!on));
-  dom.foldBtn.setAttribute("aria-label", on ? "Show controls" : "Hide controls");
-  dom.foldBtn.title = on ? "Show the tabs and room controls" : "Hide the tabs and room controls";
-  if (on) localStorage.setItem(FOLD_KEY, "1");
-  else localStorage.removeItem(FOLD_KEY);
-}
-setFolded(localStorage.getItem(FOLD_KEY) === "1");
-dom.foldBtn.addEventListener("click", () => setFolded(!document.documentElement.classList.contains("header-folded")));
 
 /** Unread messages in the other conversations, on the ← button. */
 export function renderBackBadge(): void {
