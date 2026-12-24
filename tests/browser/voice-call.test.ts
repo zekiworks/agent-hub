@@ -314,6 +314,27 @@ browserTest("📞 asks whom to ring and which agents listen; everyone sees who l
     await change.getByRole("button", { name: "Save" }).click();
     await can.page.locator(".call-ears", { hasText: "👂 codex, jack" }).first().waitFor({ timeout: 5000 });
 
+    // 📞 is three in one (Can #40926): off the call, she and zarife, who was never rung, have Join in a word, also on a
+    // narrow phone, where the gear makes room for it.
+    await zarife.page.goto(`${hub.url}/#/c/${room}`);
+    await button(zarife.page, "Join the call in this room").getByText("Join").waitFor({ timeout: 10_000 });
+    await button(umit.page, "Hang up this room's call").tap();
+    const join = button(umit.page, "Join the call in this room");
+    for (const width of [390, 340]) {
+      await umit.page.setViewportSize({ width, height: 800 });
+      await join.getByText("Join").waitFor({ timeout: 5000 });
+      await join.click({ timeout: 5000, trial: true });
+      await umit.page.locator("#conv-more-btn").click({ timeout: 5000, trial: true });
+      expect(await umit.page.locator("#conv-settings-btn").isVisible()).toBe(false);
+      expect(await umit.page.locator("#conv-title").evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(40);
+      expect(await umit.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/join-${width}.png` });
+    }
+    if (process.env.SHOTS) await zarife.page.screenshot({ path: `${process.env.SHOTS}/join-computer.png` });
+    await join.tap();
+    await umit.page.getByRole("dialog").filter({ hasText: "Join the call in #picks?" }).getByRole("button", { name: "Join" }).tap();
+    await button(umit.page, "Hang up this room's call").click({ timeout: 10_000, trial: true });
+
     // An answer in the call's thread is heard, and the line says whose it is (Chrome's test microphones, which beep, off).
     for (const { page } of [can, umit]) await page.locator("#call-mute, .call-card .call-control").locator("visible=true").first().click();
     const opening = Number(await can.page.locator("#message-list li", { hasText: "can started a call in this room" }).first().getAttribute("data-seq"));
