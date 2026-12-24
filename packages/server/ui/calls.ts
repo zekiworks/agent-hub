@@ -269,7 +269,9 @@ function callRoom(): void {
   const conv = page.view.kind === "conversation" ? page.conversations.get(page.view.id) : undefined;
   if (!conv) return;
   const running = now.rooms?.find((r) => r.id === conv.id);
-  if (now.call) return showNotice(now.call.room?.id === conv.id ? "You are in this call." : "You are in another call. Hang up first: a room's call is its own.");
+  // Where the call was started is where people look for its end (Ümit's first room call: "I can't close the room").
+  if (now.call?.room?.id === conv.id) return hangUp();
+  if (now.call) return showNotice("You are in another call. Hang up first: a room's call is its own.");
   void step(true, async () => {
     const written = page.speechToText ? "What everyone says is written into this room by speech-to-text, for its agents too." : "It is not written down: this Hub has no speech-to-text service.";
     const answer = await askChoice(
@@ -289,9 +291,12 @@ export function drawRoomCall(): void {
   button.hidden = !conv || conv.archived === true || (conv.kind !== "project" && conv.kind !== "group") || !people.includes(page.me) || people.length < 2;
   if (button.hidden || !conv) return;
   const running = now.rooms?.find((r) => r.id === conv.id);
-  button.classList.toggle("on", running !== undefined);
-  button.title = running ? `A call is running here: ${nameList(running.people.map(participantDisplayName))}. Join it` : "Call everyone in this room (experimental): what is said is written here";
-  button.setAttribute("aria-label", running ? "Join the call in this room" : "Call everyone in this room");
+  const mine = now.call?.room?.id === conv.id;
+  button.classList.toggle("on", running !== undefined && !mine);
+  button.classList.toggle("call-end", mine);
+  setIcon(button, mine ? "phone-off" : "phone");
+  button.title = mine ? "Hang up: you leave this room's call" : running ? `A call is running here: ${nameList(running.people.map(participantDisplayName))}. Join it` : "Call everyone in this room (experimental): what is said is written here";
+  button.setAttribute("aria-label", mine ? "Hang up this room's call" : running ? "Join the call in this room" : "Call everyone in this room");
 }
 dom.convCallBtn.addEventListener("click", callRoom);
 

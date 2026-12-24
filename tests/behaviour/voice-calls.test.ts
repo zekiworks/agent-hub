@@ -1,6 +1,6 @@
 // Voice calls between the Hub's people (Can #40083), seen from their pages: who is asked, who hears whom, how calls are
 // put together, and that nobody gets into a call its people did not agree to. Everyone's voice is a tone of their own.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { createECDH } from "node:crypto";
 import type { CallState } from "@agent-bus/protocol";
 import { connectAgent, post, startHub, type TestHub } from "../support/hub";
@@ -32,6 +32,7 @@ class Phone {
   private readonly page: WebSocket;
   private channel?: WebSocket;
   private talking?: ReturnType<typeof setInterval>;
+  private silentUntil = 0;
   constructor(
     readonly person: string,
     readonly device = `${person}-${phones.length}`,
@@ -92,7 +93,7 @@ class Phone {
       let at = 0;
       const speak = () => {
         const frame = Int16Array.from({ length: 320 }, () => 6000 * Math.sin((2 * Math.PI * (TONES[this.person] ?? 300) * at++) / RATE));
-        if (ws.readyState === WebSocket.OPEN) ws.send(frame);
+        if (ws.readyState === WebSocket.OPEN && Date.now() >= this.silentUntil) ws.send(frame);
       };
       this.talking = setInterval(speak, 20);
     };
@@ -109,6 +110,10 @@ class Phone {
   }
   show(): void {
     this.send({ type: "shown", entries: (this.state.call?.people ?? []).map((p) => p.entry) });
+  }
+  /** Nothing comes from this page for `ms`, as on a bad connection. */
+  pause(ms: number): void {
+    this.silentUntil = Date.now() + ms;
   }
   drop(): void {
     clearInterval(this.talking);
@@ -398,6 +403,34 @@ test("a muted voice is not heard, a page that comes back is in the call still, a
   expect(umit.notices.at(-1)).toBe("@can's connection was lost. The call ended.");
 }, 20_000);
 
+test("the Hub's log says once whose sound broke off in a call, and nothing of a call without trouble or of being muted", async () => {
+  const [can, umit] = open(["can", "umit"], { calls: { lostMs: 300 } }) as [Phone, Phone];
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const said = (): string[] => log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[call]"));
+  try {
+    await talk(can, umit);
+    await umit.hears();
+    can.send({ type: "muted", muted: true });
+    await Bun.sleep(500);
+    can.send({ type: "muted", muted: false });
+    await umit.hears();
+    await can.hangUp();
+    await until(() => umit.closed !== undefined, "the end");
+    expect(said()).toEqual([]);
+
+    await talk(can, umit);
+    await can.hears();
+    umit.pause(700);
+    await Bun.sleep(1000);
+    umit.drop();
+    await until(() => can.closed !== undefined, "the end");
+    expect(said().length).toBe(1);
+    expect(said()[0]).toMatch(/^\[call\] @umit, \d+\.\d s in the call: their sound stopped coming 1×, 0\.[6-9] s at the longest; the connection broke 1×$/);
+  } finally {
+    log.mockRestore();
+  }
+}, 20_000);
+
 test("only the person a ticket is for gets in, agents cannot call, and signing out ends the call", async () => {
   const [can, umit, cem] = open(["can", "umit", "cem"]) as [Phone, Phone, Phone];
   const agent = await connectAgent(hub, "helper");
@@ -454,17 +487,18 @@ test("a person's devices get a notification while it rings, also with a page in 
 
 /** A speech-to-text service that knows each person by their tone, and says what `words` has for them. */
 const words: Record<string, string> = {};
-let stt: { url: string; asked: number; answer: () => Promise<void> | undefined; down: boolean };
+let stt: { url: string; asked: number; languages: (string | null)[]; answer: () => Promise<void> | undefined; down: boolean };
 let service: ReturnType<typeof Bun.serve> | undefined;
 afterEach(() => service?.stop(true));
 
 /** Opens pages for `ids`, all in one room with the agent alpha; the room's id. */
 async function openRoom(ids: string[], others: string[] = [], options: Record<string, unknown> = {}): Promise<{ phones: Phone[]; room: string; alpha: string; close: () => void }> {
-  stt = { url: "", asked: 0, answer: () => undefined, down: false };
+  stt = { url: "", asked: 0, languages: [], answer: () => undefined, down: false };
   service = Bun.serve({
     port: 0,
     async fetch(req) {
       stt.asked++;
+      stt.languages.push(new URL(req.url).searchParams.get("language"));
       const sound = new Int16Array((await req.arrayBuffer()).slice(44));
       const said = Array.from(sound, (v) => v / 32768);
       const who = Object.keys(TONES).filter((id) => loudness(said, TONES[id]!, RATE) > 0.05);
@@ -602,6 +636,47 @@ test("what someone said is not written once they are out of the room, and they a
   await says(can, "still here");
   expect((await writes(room, 2)).map((l) => l.text).join("\n")).toContain("still here");
   expect((await written(room)).some((l) => l.text.includes("my last words"))).toBe(false);
+  close();
+}, 30_000);
+
+test("someone who misses a room's call finds it in their direct messages with the caller, with where it is written down; Not now leaves nothing", async () => {
+  const { phones, room, close } = await openRoom(["umit", "zarife"], ["can", "cem"], { calls: { ringMs: 700 } });
+  const [umit, zarife] = phones as [Phone, Phone];
+  const cem = new Phone("cem");
+  await umit.callRoom(room);
+  await until(() => zarife.state.rings.length === 1 && cem.state.rings.length === 1, "the prompts");
+  await zarife.join();
+  await cem.ask("answer", { ring: cem.state.rings[0]!.id, accept: false });
+  await until(() => umit.state.call?.ringing.length === 0, "the end of ringing");
+  const opening = (await writes(room, 1))[0]!.seq;
+  expect(await missed("umit")).toEqual([`call> 📞 @can missed a call from @umit in #team. What is said there is written under #${opening}`]);
+  const { conversations } = (await (await fetch(`${hub.url}/api/state`, { headers: hub.as("cem") })).json()) as { conversations: { kind: string }[] };
+  expect(conversations.filter((c) => c.kind === "dm")).toEqual([]);
+
+  // Nobody came: there is nothing to read.
+  await umit.hangUp();
+  await until(() => umit.state.call === undefined && zarife.state.call === undefined, "the end");
+  await umit.callRoom(room);
+  await until(() => umit.state.call?.ringing.length === 3, "ringing");
+  await umit.hangUp();
+  await until(() => umit.state.call === undefined, "the end");
+  expect((await missed("umit")).at(-1)).toBe("call> 📞 @can missed a call from @umit in #team");
+  close();
+}, 30_000);
+
+test("what someone says in a call is not taken for the language they dictate in", async () => {
+  const { phones, room, close } = await openRoom(["can", "umit"]);
+  const [can, umit] = phones as [Phone, Phone];
+  await post(hub, "/api/settings", "umit", { from: "umit", key: "voiceLanguage", value: "en" });
+  await can.callRoom(room);
+  await until(() => umit.state.rings.length === 1, "her prompt");
+  await umit.join();
+  await until(() => umit.heard.length > 0, "sound");
+  muteAll(phones);
+  await says(umit, "Şimdi duyabiliyor musun?");
+  await writes(room, 2);
+  expect(stt.languages.length).toBeGreaterThan(0);
+  expect(stt.languages.every((language) => language === null)).toBe(true);
   close();
 }, 30_000);
 

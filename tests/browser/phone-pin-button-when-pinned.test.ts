@@ -9,6 +9,7 @@ import { post, startHub, type TestHub } from "../support/hub";
 let hub: TestHub;
 let pinned = "";
 let plain = "";
+let room = "";
 beforeAll(async () => {
   hub = startHub({ humans: ["maya", "ali", "eda"] });
   // A room with a long name, its gear, Files and ⋯ all on the row, as #Bench upgrades in Ümit's screenshot.
@@ -16,6 +17,10 @@ beforeAll(async () => {
   pinned = a.message.conversationId;
   const second = await post(hub, "/api/messages", "maya", { from: "maya", conversationId: pinned, text: "and its checklist note" });
   for (const seq of [a.message.seq, second.message.seq]) await post(hub, `/api/conversations/${encodeURIComponent(pinned)}/pinned`, "maya", { from: "maya", seq, pinned: true });
+  const c = await post(hub, "/api/messages", "maya", { from: "maya", to: "#bench-upgrades", text: "a room of three, with a pin" });
+  room = c.message.conversationId;
+  await post(hub, `/api/conversations/${room}/members`, "maya", { from: "maya", ids: ["ali", "eda"] });
+  await post(hub, `/api/conversations/${room}/pinned`, "maya", { from: "maya", seq: c.message.seq, pinned: true });
   const b = await post(hub, "/api/messages", "maya", { from: "maya", to: "eda", text: "nothing pinned here" });
   plain = b.message.conversationId;
 });
@@ -54,6 +59,30 @@ browserTest("on a 375 px phone the pin shows between the paperclip and ⋯, with
     await context.close();
   }
 }, 40_000);
+
+browserTest("the room's name keeps its place beside 99+ unread, 📞 and the pin on phones of every width; the gear is in ⋯ where it does not fit", async () => {
+  for (const width of [320, 360, 375, 390, 409, 410, 440]) {
+    const { page, context } = await openSite(hub, { human: "maya", phone: true, width, hash: `#/c/${encodeURIComponent(room)}` });
+    try {
+      await page.locator("#checklist-btn").waitFor({ state: "visible", timeout: 10_000 });
+      await page.evaluate(() => {
+        const badge = document.querySelector<HTMLElement>("#back-badge")!;
+        badge.hidden = false;
+        badge.textContent = "99+";
+      });
+      const name = (await page.locator("#conv-menu-btn").boundingBox())!;
+      expect([width, name.width >= 48]).toEqual([width, true]);
+      expect([width, await page.locator("#conv-call-btn").isVisible()]).toEqual([width, width >= 360]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      if (!(await page.locator("#conv-settings-btn").isVisible())) {
+        await page.locator("#conv-more-btn").tap();
+        await page.getByRole("menuitem", { name: "People and agents, settings…" }).waitFor({ timeout: 5_000 });
+      } else expect(width).toBeGreaterThanOrEqual(410);
+    } finally {
+      await context.close();
+    }
+  }
+}, 90_000);
 
 browserTest("over a phone's open Workspace the room's files and pins stay one tap away, the latest pin first; on a desktop the header has them", async () => {
   const hash = `#/c/${encodeURIComponent(pinned)}`;

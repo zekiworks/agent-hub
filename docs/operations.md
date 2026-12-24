@@ -1181,12 +1181,14 @@ where the website does. The browser gives the microphone only to an `https` addr
 - **Size:** 8 people, those being rung included. Each uses about 32 kB/s up and the same down; mixing a call of 8 took about
   2% of one core on a desktop computer.
 - **Nothing is recorded or stored** but the missed-call line. Calls are held in memory: restarting the Hub ends them.
+- **Broken sound:** when someone leaves a call in which sound was lost, the Hub's log says what it saw (`[call] @umit, 62.0
+  s in the call: their sound stopped coming 3×, 1.8 s at the longest`): that person's connection, or the Hub's own delay.
 - During a call, voice messages and dictation are off on that page. A phone that locks, or shows another app, may cut off
   the microphone; the page keeps the screen on where the browser allows it.
 
 ### A room's call (experimental)
 
-The phone in the top bar of a room, project or group (on a phone, **Call everyone here…** in its ⋯ menu) calls the people
+The phone in the top bar of a room, project or group (also **Call everyone here…** in its ⋯ menu on a phone) calls the people
 in it (8 at most; agents are not called). While it
 runs, anyone in the room can join with the same button. It is a call of its own: it is never put together with a call
 between people, and someone in one cannot be called into the other.
@@ -1199,6 +1201,11 @@ between people, and someone in one cannot be called into the other.
 - **The lines are @system's**, marked `call> 🎙 can: …`, as a machine wrote them: words can be wrong. People in the room
   can delete a line.
 - **Leaving the room** ends the person's part in the call within a few seconds, and nothing more of theirs is written.
+- **Languages:** each piece is heard as the language it sounds like, not as the voice language in the speaker's Settings,
+  which is for what they dictate.
+- **Hanging up:** the same button in the top bar, red while you are in the room's call, or the one beside **People**.
+- **Missed:** someone who did not answer finds `call> 📞 @can missed a call from @umit in #launch` in their direct
+  messages with the caller, with the number of the message under which the call is written down, once it is.
 - Without the service, or while it does not answer, the call goes on; the room says that words are missing.
 
 ## Link previews

@@ -6894,7 +6894,27 @@ ul.md-list ul.md-list { list-style: circle; }
 
   /* ⋯ right after the name, the gear and Files, at the row's end, as "Menu ▾" was; their columns fit their thumb size. */
   .conv-title-wrap {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+  }
+
+  /* 📞 has the width kept for the Workspace tab, which a phone has in ⋯, and all buttons stand as close as the pin and
+     ⋯ (Ümit #40605). A very narrow screen has it in ⋯. */
+  .conv-bar:has(> #pane-btn:not([hidden])) {
+    padding-right: 0;
+  }
+  .conv-title-wrap > .conv-settings-btn {
+    margin-left: 6px;
+  }
+  @media (max-width: 359px) {
+    .conv-title-wrap > .conv-call-btn {
+      display: none;
+    }
+  }
+  /* With the pin too, a narrower phone has no width left for the name beside "99+": the gear is in ⋯ then (Codex #40629). */
+  @media (max-width: 409px) {
+    .conv-bar:has(.checklist-btn.pinned:not([hidden])) #conv-settings-btn {
+      display: none;
+    }
   }
 
   .conv-bar .conv-more-btn {
@@ -6960,7 +6980,6 @@ ul.md-list ul.md-list { list-style: circle; }
      count, once something is pinned here (Ümit #36854: "where are the pinned texts?"); with nothing pinned it stays in ⋯. */
   .conv-bar .conv-search-btn,
   .conv-bar .details-btn,
-  .conv-bar .conv-call-btn,
   .conv-bar .checklist-btn:not(.pinned),
   .conv-parent {
     display: none !important;
@@ -9303,7 +9322,8 @@ mark.msg-highlight {
   background: var(--error-soft);
   color: var(--error);
 }
-.call-end {
+.call-end,
+.conv-call-btn.call-end {
   border-color: transparent;
   background: #c93c37;
   color: #fff;

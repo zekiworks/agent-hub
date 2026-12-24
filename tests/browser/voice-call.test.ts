@@ -226,11 +226,12 @@ browserTest("📞 in a room says that it is written down, calls the room, and op
   const [can, umit] = [await open("can"), await open("umit", true)];
   try {
     await can.page.goto(`${hub.url}/#/c/${room}`);
-    // Every button of the bar on a place of its own; on a phone the call is in ⋯.
+    // Every button of the bar on a place of its own, 📞 too, on a phone as on a desktop (Ümit #40605).
     await umit.page.goto(`${hub.url}/#/c/${room}`);
     for (const { page } of [can, umit]) {
       await page.locator("#conv-settings-btn").click({ timeout: 10_000, trial: true });
       await page.locator("#conv-files-btn").click({ timeout: 5000, trial: true });
+      await button(page, "Call everyone in this room").click({ timeout: 5000, trial: true });
     }
     await umit.page.locator("#conv-more-btn").tap();
     await umit.page.getByRole("menuitem", { name: "Call everyone here…" }).waitFor({ timeout: 5000 });
@@ -246,10 +247,19 @@ browserTest("📞 in a room says that it is written down, calls the room, and op
     expect(await umit.live()).toBe(0);
     await prompt.getByRole("button", { name: "Join" }).click();
     await can.page.locator("#call-line", { hasText: "written down there" }).waitFor({ timeout: 10_000 });
-    await button(can.page, "Join the call in this room").waitFor({ timeout: 5000 });
     const opening = can.page.locator("#message-list li", { hasText: "can started a call in this room" }).first();
     await opening.waitFor({ timeout: 5000 });
     expect(await opening.locator(".msg-delete-btn").count()).toBe(0);
+    // The button that called the room also leaves it.
+    await umit.page.goto(`${hub.url}/#/c/${room}`);
+    await button(umit.page, "Hang up this room's call").click({ timeout: 5000, trial: true });
+    await umit.page.locator("#conv-more-btn").tap();
+    await umit.page.getByRole("menuitem", { name: "Hang up" }).waitFor({ timeout: 5000 });
+    await umit.page.keyboard.press("Escape");
+    await button(can.page, "Hang up this room's call").click({ timeout: 5000 });
+    await can.page.locator("#call-line").waitFor({ state: "hidden", timeout: 5000 });
+    expect(await can.live()).toBe(0);
+    await button(can.page, "Call everyone in this room").waitFor({ timeout: 5000 });
     expect([...can.errors, ...umit.errors]).toEqual([]);
   } finally {
     await can.context.close();

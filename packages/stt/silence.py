@@ -10,6 +10,7 @@ import re
 SILENCE_PHRASES = {
     "altyazı m.k.",
     "altyazı m.k",
+    "altyazı m.",
     "izlediğiniz için teşekkür ederim.",
     "izlediğiniz için teşekkürler.",
     "abone olmayı unutmayın.",

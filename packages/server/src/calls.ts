@@ -35,6 +35,26 @@ const BEHIND_BYTES = 16_000;
 /** The longest frame taken, a quarter of a second. */
 const MAX_FRAME_BYTES = 8000;
 
+/** No sound from someone's page for this long is a gap people hear (JitterBuffer waits 0.3 s at most). */
+const GAP_MS = 300;
+
+/** What went wrong with one person's sound, for the Hub's log: whose connection it was, or the Hub's own delay. */
+interface Trouble {
+  since: number;
+  /** When the last frame came; undefined while none is due (muted, alone, not connected). */
+  last?: number;
+  gaps: number;
+  longest: number;
+  /** Frames of the others not sent, as this page had not taken the earlier ones. */
+  unsent: number;
+  /** Times the page's channel broke. */
+  broke: number;
+  /** The longest the Hub was late with everyone's sound meanwhile. */
+  late: number;
+}
+
+const noTrouble = (): Trouble => ({ since: Date.now(), gaps: 0, longest: 0, unsent: 0, broke: 0, late: 0 });
+
 const CHANGED = "Who is in the call has changed: press 📞 again if you still want to.";
 
 interface Seat {
@@ -51,6 +71,7 @@ interface Seat {
   entry: number;
   /** Who may hear this person: those their page has shown, by entry, after so many samples said before that are over. */
   open: Map<number, number>;
+  trouble: Trouble;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -85,8 +106,8 @@ export interface CallsOptions {
   quiet(person: string, from: string): boolean;
   /** Alerts all of `person`'s devices that `from` is calling. */
   alert(person: string, from: string, ring: string, room?: CallRoom): void;
-  /** Nobody answered: a line in their DM. */
-  missed(person: string, from: string, quiet: boolean): void;
+  /** Nobody answered: a line in their DM. `written`: the message under which a room's call is written down. */
+  missed(person: string, from: string, quiet: boolean, room?: CallRoom, written?: number): void;
   humanOfSession(session: string): string | undefined;
   /** The room `id` and its people, when `person` is in it. */
   room(person: string, id: string): { room: CallRoom; people: string[] } | undefined;
@@ -393,6 +414,13 @@ export class Calls {
     if (typeof raw !== "string") {
       const call = this.callOf(seat.person);
       if (!call || call.seats.size < 2 || seat.muted || raw.byteLength % 2 !== 0 || raw.byteLength > MAX_FRAME_BYTES) return;
+      const { trouble } = seat;
+      const at = performance.now();
+      if (trouble.last !== undefined && at - trouble.last > GAP_MS) {
+        trouble.gaps++;
+        trouble.longest = Math.max(trouble.longest, at - trouble.last);
+      }
+      trouble.last = at;
       const sound = new Int16Array(new Uint8Array(raw).buffer);
       seat.heard.write(sound);
       call.text?.hear(seat.person, sound);
@@ -419,6 +447,7 @@ export class Calls {
     const seat = this.seatOf(ws);
     if (!seat) return;
     seat.socket = undefined;
+    seat.trouble.broke++;
     this.hush(seat);
     this.await(seat, this.options.lostMs ?? LOST_MS);
   }
@@ -465,6 +494,8 @@ export class Calls {
     this.nextTick = performance.now();
     this.mixer = setInterval(() => {
       const now = performance.now();
+      const late = now - this.nextTick;
+      if (late > GAP_MS) for (const call of this.calls) for (const { trouble } of call.seats.values()) trouble.late = Math.max(trouble.late, late);
       // After a long stop, what was missed is left out rather than caught up with.
       if (now - this.nextTick > 500) this.nextTick = now;
       for (; this.nextTick <= now; this.nextTick += TICK_MS) this.mix();
@@ -496,7 +527,10 @@ export class Calls {
           for (let i = 0; i < CALL_FRAME; i++) mix[i]! += sound[i]!;
         }
       }
-      for (const [n, seat] of seats.entries()) if (seat.socket!.getBufferedAmount() <= BEHIND_BYTES) seat.socket!.send(toSamples(mixes[n]!));
+      for (const [n, seat] of seats.entries()) {
+        if (seat.socket!.getBufferedAmount() <= BEHIND_BYTES) seat.socket!.send(toSamples(mixes[n]!));
+        else seat.trouble.unsent++;
+      }
     }
   }
 
@@ -528,6 +562,7 @@ export class Calls {
   /** What `seat` said and nobody has heard yet is dropped. */
   private hush(seat: Seat): void {
     seat.heard.clear();
+    seat.trouble.last = undefined;
     for (const entry of seat.open.keys()) seat.open.set(entry, 0);
   }
 
@@ -551,11 +586,23 @@ export class Calls {
   }
 
   private sit(call: Call, person: string, device: string): Seat {
-    const seat: Seat = { person, device, turn: 1, ticket: crypto.randomUUID(), muted: false, heard: new JitterBuffer(), entry: ++this.entries, open: new Map() };
+    const seat: Seat = { person, device, turn: 1, ticket: crypto.randomUUID(), muted: false, heard: new JitterBuffer(), entry: ++this.entries, open: new Map(), trouble: noTrouble() };
     call.seats.set(person, seat);
     call.version++;
     this.await(seat, OPENING_MS);
     return seat;
+  }
+
+  /** One line in the Hub's log when someone's sound ends (they left, or moved to another page), if it was not right. */
+  private report({ person, trouble: { since, gaps, longest, unsent, broke, late } }: Seat): void {
+    const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
+    const said = [
+      gaps > 0 ? `their sound stopped coming ${gaps}×, ${seconds(longest)} at the longest` : "",
+      unsent > 0 ? `${seconds(unsent * TICK_MS)} of the others' sound was left out, their connection being behind` : "",
+      broke > 0 ? `the connection broke ${broke}×` : "",
+      late > 0 ? `the Hub itself was up to ${seconds(late)} late` : "",
+    ].filter(Boolean);
+    if (said.length > 0) console.log(`[call] @${person}, ${seconds(Date.now() - since)} in the call: ${said.join("; ")}`);
   }
 
   /** `seat` leaves the call unless its page connects within `ms`. */
@@ -570,14 +617,16 @@ export class Calls {
     const socket = seat.socket;
     seat.socket = undefined;
     this.hush(seat);
+    this.report(seat);
+    // Moved to another page, the call starts over there.
+    seat.trouble = noTrouble();
     socket?.close(code, "");
   }
 
   private stopRing(ring: Ring, unanswered: boolean): void {
     clearTimeout(ring.timer);
     this.rings.delete(ring.id);
-    // Someone who missed a room's call finds what was said in the room.
-    if (unanswered && !ring.call.room) this.options.missed(ring.to, ring.from, ring.quiet);
+    if (unanswered) this.options.missed(ring.to, ring.from, ring.quiet, ring.call.room, ring.call.text?.root);
     if (unanswered) this.tell([ring.to]);
   }
 

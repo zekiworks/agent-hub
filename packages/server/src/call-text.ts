@@ -111,7 +111,7 @@ export class CallText {
   private queue: Promise<void> = Promise.resolve();
   private waiting = 0;
   /** The thread's first message. */
-  private root: number | undefined;
+  root: number | undefined;
   private failing = false;
   private readonly began = Date.now();
 
@@ -158,7 +158,7 @@ export class CallText {
     this.queue = this.queue
       .then(async () => {
         const { text } = await Promise.race([
-          speechToText(this.ctx, wav(sound), this.sttUrl, person),
+          speechToText(this.ctx, wav(sound), this.sttUrl, person, undefined, true),
           Bun.sleep(WORDS_MS).then(() => {
             throw new Error("no answer in time");
           }),
