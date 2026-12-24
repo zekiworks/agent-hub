@@ -4618,7 +4618,8 @@ ul.md-list ul.md-list { list-style: circle; }
 }
 
 /* A link's preview under its message (linkpreview.ts; Can #33015): the page's picture beside its site, title and
-   description, a fixed height so the list does not jump when it arrives. */
+   description. A wide picture is shown whole above them (.wide; Can #40066): cut to the square, its words could not be
+   read. The card comes with its picture, so its height does not change afterwards. */
 .link-preview {
   display: flex;
   gap: 10px;
@@ -4645,6 +4646,15 @@ ul.md-list ul.md-list { list-style: circle; }
   height: 96px;
   object-fit: cover;
 }
+.link-preview.wide {
+  flex-direction: column;
+  gap: 0;
+  height: auto;
+}
+.link-preview.wide > .link-preview-image {
+  width: 100%;
+  height: auto;
+}
 /* A link to a video: a still of it, ▷ over it (Can #34459). */
 .link-preview-still {
   position: relative;
@@ -4662,6 +4672,9 @@ ul.md-list ul.md-list { list-style: circle; }
   padding: 8px 10px 8px 0;
 }
 .link-preview-text:first-child {
+  padding-left: 10px;
+}
+.link-preview.wide > .link-preview-text {
   padding-left: 10px;
 }
 .link-preview-site {

@@ -38,6 +38,8 @@
 - On a phone, the list of conversations stays in front when the connection comes back. The last room opened over it.
 - On a phone showing the list of conversations, a message to the room last open gets its banner and unread mark. It
   counted as read, though the list was in front of it.
+- The card under a link shows the page's wide picture whole, above its title, so words in it can be read. It was cut to a
+  small square.
 
 ## 1.2.3 (2026-12-22)
 
