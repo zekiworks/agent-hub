@@ -88,7 +88,7 @@ export interface BusServerOptions {
    */
   gpudashSchedule?: boolean;
   /** Voice calls' waits, shorter in tests. */
-  calls?: { ringMs?: number; lostMs?: number };
+  calls?: { ringMs?: number; lostMs?: number; signInMs?: number };
   /** The speech-to-text service (packages/stt, e.g. http://127.0.0.1:7810) that turns voice messages into text. */
   sttUrl?: string;
   /** A text-to-speech server (llama-server with LFM3-Audio, e.g. http://127.0.0.1:9941) that reads messages aloud. */
@@ -424,10 +424,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     isPerson: (id) => ctx.hub.isHuman(id),
     tell: (person, state, notice) => ctx.hub.callChanged(person, state, notice),
     quiet: (person, from) => senderLevel(db.getParticipant(person)?.settings.notifyFrom?.levels, from) === "quiet",
-    alert: (person, from, ring) => {
-      if (ctx.hub.isLooking(person)) return;
-      push.alert(person, { title: `@${from} is calling you`, body: "Open Agent Hub to join.", url: "/", tag: `call-${ring}` }, RING_MS / 1000);
-    },
+    // Also with a page of theirs in front: their phone rings while they sit at the computer (Can #40093).
+    alert: (person, from, ring) =>
+      push.alert(person, { title: `@${from} is calling you`, body: "Open Agent Hub to join.", url: "/", tag: `call-${ring}` }, RING_MS / 1000),
     missed: (person, from, quiet) => postMissedCall(ctx, person, from, quiet),
     humanOfSession: (session) => auth.humanOfSession(session),
     ...options.calls,
@@ -873,7 +872,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       if (method === "POST" && pathname === "/api/summary/dismiss") return json(await summary.dismiss(viewer.id, req));
     }
     if (method === "POST" && pathname.startsWith("/api/calls/")) {
-      return json(calls.handle(ctx.requireHuman(req), pathname.slice("/api/calls/".length), await readJsonObject(req)));
+      return jsonNoStore(calls.handle(ctx.requireHuman(req), pathname.slice("/api/calls/".length), await readJsonObject(req)));
     }
     if (pathname.startsWith("/api/push/")) {
       if (viewer.kind !== "human") throw new HttpError(403, "Only a signed-in person's device takes notifications");

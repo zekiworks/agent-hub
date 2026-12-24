@@ -1169,8 +1169,8 @@ called). Each person has one audio connection to the Hub (`/ws/call`, at the web
 microphone and brings back everyone else mixed into one stream. No other port or outside service is used, so a call works
 where the website does. The browser gives the microphone only to an `https` address or `localhost`.
 
-- **Ringing:** 30 seconds, on every page the person has open. Without a page in front, their devices get a notification if
-  they allowed them. Unanswered, or given up by the caller, it leaves `call> 📞 @umit missed a call from @can` in the two
+- **Ringing:** 30 seconds, on every page the person has open, and as a notification on their devices that allow them, also
+  while they look at Agent Hub on another. Unanswered, or given up by the caller, it leaves `call> 📞 @umit missed a call from @can` in the two
   people's direct messages. Someone set to **Quiet** (Settings → Who may notify me) rings without a sound or notification.
 - **One device:** the sound is on the page where the person called or answered. **Move here** on another page takes it over.
 - **Who is in a call** is shown to those in it only. A call or a request to put two calls together names only who makes it,

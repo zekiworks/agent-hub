@@ -20,6 +20,8 @@ import { HttpError } from "./http";
 
 /** A page whose channel broke has this long to come back; one that joined, to open its microphone (the browser may ask). */
 const LOST_MS = 20_000;
+/** A channel that does not sign in this soon is closed. */
+const SIGN_IN_MS = 10_000;
 const OPENING_MS = 60_000;
 const TICK_MS = (CALL_FRAME / 16_000) * 1000;
 /** Sound a slow connection has not taken yet, above which its next frames are left out (half a second). */
@@ -27,7 +29,7 @@ const BEHIND_BYTES = 16_000;
 /** The longest frame taken, a quarter of a second. */
 const MAX_FRAME_BYTES = 8000;
 
-const CHANGED = "Who is in the call has changed: press 📞 again to put the calls together.";
+const CHANGED = "Who is in the call has changed: press 📞 again if you still want to.";
 
 interface Seat {
   person: string;
@@ -72,7 +74,7 @@ export interface CallsOptions {
   tell(person: string, state: CallState, notice?: string): void;
   /** `person` set `from` to Quiet. */
   quiet(person: string, from: string): boolean;
-  /** Alerts `person`'s devices that `from` is calling, unless they look at Agent Hub now. */
+  /** Alerts all of `person`'s devices that `from` is calling. */
   alert(person: string, from: string, ring: string): void;
   /** Nobody answered: a line in their DM. */
   missed(person: string, from: string, quiet: boolean): void;
@@ -80,6 +82,7 @@ export interface CallsOptions {
   /** Shorter in tests. */
   ringMs?: number;
   lostMs?: number;
+  signInMs?: number;
 }
 
 const names = (ids: readonly string[]): string => ids.map((id) => `@${id}`).join(", ");
@@ -145,7 +148,7 @@ export class Calls {
     const size = (mine ? this.reach(mine) : 1) + (theirs ? this.reach(theirs) : 1);
     if (size > MAX_CALL_PEOPLE) throw new HttpError(409, `A call holds at most ${MAX_CALL_PEOPLE} people, and this would be more. Nobody was called.`);
     if (theirs) {
-      const offer = this.offer(mine, theirs);
+      const offer = this.offer(me, to, mine, theirs);
       if (merge !== offer) throw new HttpError(409, `@${to} is already in a call.`, { merge: offer });
     }
     const call = mine ?? { id: crypto.randomUUID(), seats: new Map<string, Seat>(), version: 0 };
@@ -166,7 +169,8 @@ export class Calls {
       expiresAt: Date.now() + ringMs,
       timer: setTimeout(() => {
         this.stopRing(ring, true);
-        this.finish(call, `@${to} did not answer.`, [me]);
+        // The call as it is now: put together with another, the ring went with it.
+        this.finish(ring.call, `@${to} did not answer.`, [me]);
       }, ringMs),
     };
     this.rings.set(id, ring);
@@ -195,15 +199,19 @@ export class Calls {
     this.stopRing(ring, false);
     let ticket: string | undefined;
     let came: string[];
+    let askers: string[] = [];
     if (theirs) {
       // The two become one; everyone keeps the page that carries their sound.
       came = this.people(theirs);
       for (const seat of theirs.seats.values()) call.seats.set(seat.person, seat);
       call.version++;
       this.calls.delete(theirs);
-      this.withdraw((r) => r.theirs === theirs || (r.call === theirs && r.theirs !== undefined));
-      // Those it still rings see the new list, and join only that.
-      for (const r of this.rings.values()) if (r.call === theirs) r.call = call;
+      // Whoever either call was ringing was asked into a smaller one: they are asked again, or not (Codex #40146).
+      const changed = (r: Ring): boolean => [r.call, r.theirs].some((c) => c === call || c === theirs);
+      askers = [...this.rings.values()].filter(changed).map((r) => r.from);
+      this.withdraw(changed);
+      // Someone alone who joins a running call joins it at its time.
+      if (theirs.since !== undefined) call.since = Math.min(call.since ?? theirs.since, theirs.since);
     } else {
       came = [me];
       ticket = this.sit(call, me, device).ticket;
@@ -222,6 +230,7 @@ export class Calls {
     this.tellRung(call);
     // Last, as a page shows the latest line: what they asked for was withdrawn, and how to ask again.
     this.withdraw((r) => r.theirs === call || (r.call === call && r.theirs !== undefined), CHANGED);
+    this.tell(askers, CHANGED);
     return ticket ? { ticket } : {};
   }
 
@@ -256,6 +265,13 @@ export class Calls {
   }
 
   // ---- The channel ----
+
+  /** A /ws/call was opened: its first frame has to sign it in soon. */
+  opened(ws: Socket): void {
+    setTimeout(() => {
+      if (ws.data.kind === "call" && ws.data.person === undefined) ws.close(CALL_CLOSED.refused, "Sign in first");
+    }, this.options.signInMs ?? SIGN_IN_MS).unref();
+  }
 
   /** The first frame of a /ws/call: the page a ticket was given to, signed in as the person it is for. */
   open(ws: Socket, session: unknown, ticket: unknown): void {
@@ -402,9 +418,12 @@ export class Calls {
     return ring.theirs ? ring.theirs.seats.size : 1;
   }
 
-  /** What `mine` (none yet: the caller alone) and `theirs` are now, as an answer only the Hub can make or read. */
-  private offer(mine: Call | undefined, theirs: Call): string {
-    const calls = [mine, theirs].map((call) => (call ? `${call.id}:${call.version}` : "-")).join(" ");
+  /**
+   * `me` asking `to` as `mine` (none yet: the caller alone) and `theirs` are now, in a form only the Hub can make or
+   * read. Of its own for every pair: the same one for two people would tell that they are together (Codex #40146).
+   */
+  private offer(me: string, to: string, mine: Call | undefined, theirs: Call): string {
+    const calls = JSON.stringify([me, to, ...[mine, theirs].map((call) => (call ? `${call.id}:${call.version}` : ""))]);
     return new Bun.CryptoHasher("sha256", this.secret).update(calls).digest("hex");
   }
 
@@ -480,6 +499,7 @@ export class Calls {
     if (over) {
       this.calls.delete(call);
       for (const seat of call.seats.values()) this.drop(seat, CALL_CLOSED.over);
+      this.withdraw((r) => r.theirs === call, "That call has ended.");
     }
     for (const person of people) this.tell([person], whom.includes(person) ? `${notice ?? ""}${over && call.since !== undefined ? " The call ended." : ""}`.trim() || undefined : undefined);
     if (!over) this.tellRung(call);
