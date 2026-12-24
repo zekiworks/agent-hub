@@ -312,6 +312,26 @@ browserTest("on a phone Create and 📎 stay whole at the New bug window's botto
     expect(end.under).toBeGreaterThanOrEqual(16);
     expect(end.over).toBeGreaterThanOrEqual(16);
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/new-bug-end.png` });
+
+    // With the keyboard up, all of that above it, and the field one writes in (Codex #41591).
+    const above = async (what: Locator) => {
+      const box = (await what.boundingBox())!;
+      return box.y >= 0 && box.y + box.height <= 420;
+    };
+    for (const field of ["Sign-offs", "Title"]) {
+      await dialog.getByLabel(field, { exact: true }).focus();
+      await page.evaluate(() => {
+        Object.defineProperty(visualViewport!, "height", { configurable: true, get: () => 420 });
+        visualViewport!.dispatchEvent(new Event("resize"));
+      });
+      await page.locator("html.keyboard-up").waitFor({ timeout: 5_000 });
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/new-bug-keyboard-${field}.png` });
+      expect([field, await above(create), await above(dialog.getByLabel(field, { exact: true }))]).toEqual([field, true, true]);
+    }
+    await create.click({ timeout: 5_000 });
+    const note = dialog.getByText("Give the bug a title");
+    await note.waitFor({ timeout: 5_000 });
+    expect(await above(note)).toBe(true);
     expect(errors).toEqual([]);
   } finally {
     await context.close();

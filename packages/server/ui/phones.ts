@@ -16,9 +16,10 @@ function typing(): boolean {
 }
 
 function fitViewport(): void {
-  if (!viewport || !PHONE.matches) return;
+  if (!viewport) return;
+  // Turned to its side a phone may be wider than one (Codex #41591): nothing of the keyboard's stays behind.
+  if (!PHONE.matches) return keyboardUp(false);
   const stick = nearBottom();
-  const root = document.documentElement.style;
   // The layout viewport keeps its height when the keyboard comes up; the visual one shrinks by the keyboard's height.
   // Zooming in shrinks it too (Ümit #11400 enlarges the page; codex-ui #11401): zoomed, the page keeps its own size
   // and position and the zoomed view moves over it, as on any page; only at scale 1 does a short view mean a keyboard.
@@ -29,21 +30,28 @@ function fitViewport(): void {
   const keyboard = !zoomed && typing() && viewport.height < layout - 80;
   // While the keyboard is up more of the header steps aside (styles.css .keyboard-up), so the messages keep more than a
   // strip (Ümit #13794: about five lines were left between header and message box).
-  document.documentElement.classList.toggle("keyboard-up", keyboard);
-  if (keyboard) document.addEventListener("touchmove", holdPage, { passive: false });
-  else document.removeEventListener("touchmove", holdPage);
-  if (keyboard) {
-    root.setProperty("--vvh", `${Math.round(viewport.height)}px`);
-    root.setProperty("--vvt", `${Math.max(0, Math.round(viewport.offsetTop))}px`);
-  } else {
-    // No keyboard: the whole screen (100dvh in styles.css), from the top.
-    root.removeProperty("--vvh");
-    root.removeProperty("--vvt");
-    if (!zoomed && window.scrollY !== 0) window.scrollTo(0, 0);
-  }
+  keyboardUp(keyboard);
+  if (!keyboard && !zoomed && window.scrollY !== 0) window.scrollTo(0, 0);
+  // A window over the page has just become shorter: the field written in stays in it.
+  if (keyboard && document.activeElement?.closest("dialog")) document.activeElement.scrollIntoView({ block: "nearest" });
   // A message box dragged tall keeps within the space there is now (codex-ui #11237).
   autosize();
   if (stick) scrollToBottom();
+}
+
+function keyboardUp(on: boolean): void {
+  const { classList, style } = document.documentElement;
+  classList.toggle("keyboard-up", on);
+  if (on) {
+    document.addEventListener("touchmove", holdPage, { passive: false });
+    style.setProperty("--vvh", `${Math.round(viewport!.height)}px`);
+    style.setProperty("--vvt", `${Math.max(0, Math.round(viewport!.offsetTop))}px`);
+  } else {
+    // The whole screen (100dvh in styles.css), from the top.
+    document.removeEventListener("touchmove", holdPage);
+    style.removeProperty("--vvh");
+    style.removeProperty("--vvt");
+  }
 }
 
 // With the keyboard up an iPhone can move the page itself, by the keyboard's height: a drag did that wherever nothing
@@ -60,11 +68,14 @@ function holdPage(event: TouchEvent): void {
   if (!dragFrom || !touch || event.touches.length > 1 || !event.cancelable) return;
   // Sideways: a wide table, a swipe between conversations.
   if (Math.abs(touch.clientX - dragFrom.x) >= Math.abs(touch.clientY - dragFrom.y)) return;
+  // The handles of selected text.
+  if (getSelection()?.isCollapsed === false) return;
   if (!takesDrag(event.target)) event.preventDefault();
 }
 /** Something at `target` scrolls up and down, or is a field, whose caret and selection a finger moves. */
 function takesDrag(target: EventTarget | null): boolean {
-  for (let el = target instanceof Element ? target : null; el; el = el.parentElement) {
+  // Safari may name the text under the finger instead of its element.
+  for (let el = target instanceof Element ? target : target instanceof Node ? target.parentElement : null; el; el = el.parentElement) {
     if (el.matches("textarea, input, select")) return true;
     if (el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY)) return true;
   }
