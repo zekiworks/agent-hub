@@ -1174,6 +1174,10 @@ where the website does. The browser gives the microphone only to an `https` addr
   while they look at Agent Hub on another. Unanswered, or given up by the caller, it leaves `call> 📞 @umit missed a call from @can` in the two
   people's direct messages. Someone set to **Quiet** (Settings → Who may notify me) rings without a sound or notification.
 - **One device:** the sound is on the page where the person called or answered. **Move here** on another page takes it over.
+- **The feed:** on the page that has the sound, the call is at the top of the main pane like a video post, over the messages
+  of whatever is open: "Audio feed", or "Video feed" while a camera is on, with a waveform of what the others say and the
+  call's buttons. It is smaller while another conversation than the call's room is open. On a phone's list of
+  conversations, **Show** in the call's line opens it.
 - **Who is in a call** is shown to those in it only. A call or a request to put two calls together names only who makes it,
   and is withdrawn when either call changes.
 - **Coming in:** the Hub holds each person's voice back from a newcomer until that person's page has shown the name and
@@ -1189,12 +1193,12 @@ where the website does. The browser gives the microphone only to an `https` addr
 ### Cameras
 
 Everyone comes into a call with the camera off. The camera button beside the call's other buttons turns one's own on, in a
-call between people and in a room's call. While a camera is on, the call's window stands at the top of the page with a
-small picture of each, its person's name over it. One's own is mirrored for oneself only. On a phone it has a button for the
-other camera.
+call between people and in a room's call. The feed (above) then shows each camera with its person's name on it: one alone,
+two side by side, up to four in two rows, up to six in three rows of two, and more in rows of three. Its button at the
+corner takes the whole screen; an iPhone keeps that to videos of its own, so there the feed fills the page. One's own
+picture is mirrored for oneself only. On a phone it has a button for the other camera.
 
-- **Four at most** are on in a call; the button says so to the others. When two calls are put together and have more, those
-  turned on last go off.
+- **Everyone** in a call can have theirs on, 8 at most.
 - **Who sees whom** follows the sound: nobody sees a person before that person's page has shown their name, nor a picture
   taken before that.
 - **Off** means closed: after the button, hanging up, **Move here** on another device (where the camera starts off), the end

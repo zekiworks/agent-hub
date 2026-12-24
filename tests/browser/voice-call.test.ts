@@ -109,7 +109,7 @@ browserTest("📞 rings the other, Join starts the call, both hear each other, a
 
     // Off, my microphone reaches nobody.
     await button(can.page, "Turn your microphone off").first().click();
-    await umit.page.locator(".call-with", { hasText: "can (muted)" }).first().waitFor({ timeout: 5000 });
+    await umit.page.locator(".call-with", { hasText: "can (muted)" }).locator("visible=true").first().waitFor({ timeout: 5000 });
     await umit.page.waitForTimeout(600);
     expect(await umit.loudest(1500)).toBeLessThan(0.01);
     // In a call, 🎤 records nothing.
@@ -143,10 +143,13 @@ browserTest("on a phone in a room the call's buttons stay in sight, and a prompt
     await umit.page.getByRole("alertdialog", { name: "can is calling" }).getByRole("button", { name: "Join" }).click({ timeout: 10_000 });
     await umit.page.locator("#call-line", { hasText: "With can" }).waitFor({ state: "attached", timeout: 10_000 });
     await umit.page.evaluate(() => document.querySelector<HTMLDialogElement>("#test-window")!.close());
-    // Into a room: the sidebar with ⏻ is gone from the screen.
-    await umit.page.locator("#people-list .side-item").first().tap();
-    const bar = umit.page.locator(".call-bar");
-    await bar.getByRole("button", { name: "Hang up" }).tap({ timeout: 5000 });
+    // Joined from the list, the call is in front, in the main pane (Can #41257); on the list again its buttons are there.
+    const end = umit.page.locator("#call-feed").getByRole("button", { name: "Hang up" });
+    await end.tap({ timeout: 5000, trial: true });
+    await umit.page.locator("#back-btn").tap();
+    await button(umit.page, "Hang up").locator("visible=true").first().tap({ timeout: 5000, trial: true });
+    await button(umit.page, "Show").locator("visible=true").first().tap({ timeout: 5000 });
+    await end.tap({ timeout: 5000 });
     await can.page.getByText("umit left. The call ended.").waitFor({ timeout: 5000 });
     expect(await umit.live()).toBe(0);
   } finally {
@@ -336,7 +339,7 @@ browserTest("📞 asks whom to ring and which agents listen; everyone sees who l
     await button(umit.page, "Hang up this room's call").click({ timeout: 10_000, trial: true });
 
     // An answer in the call's thread is heard, and the line says whose it is (Chrome's test microphones, which beep, off).
-    for (const { page } of [can, umit]) await page.locator("#call-mute, .call-card .call-control").locator("visible=true").first().click();
+    for (const { page } of [can, umit]) await button(page, "Turn your microphone off").locator("visible=true").first().click();
     const opening = Number(await can.page.locator("#message-list li", { hasText: "can started a call in this room" }).first().getAttribute("data-seq"));
     await codex.connection.write({ replyToSeq: opening }, "It is live.", { wake: [] });
     await can.page.locator(".call-ears", { hasText: "🔊 codex" }).first().waitFor({ timeout: 10_000 });

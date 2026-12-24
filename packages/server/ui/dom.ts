@@ -44,6 +44,7 @@ export const dom = {
   convSettingsBtn: el<HTMLButtonElement>("conv-settings-btn"),
   convFilesBtn: el<HTMLButtonElement>("conv-files-btn"),
   convCallBtn: el<HTMLButtonElement>("conv-call-btn"),
+  callFeed: el<HTMLElement>("call-feed"),
   subgroupsPanel: el<HTMLDetailsElement>("subgroups-panel"),
   subgroupsSummary: el<HTMLElement>("subgroups-summary"),
   subgroupsList: el<HTMLUListElement>("subgroups-list"),

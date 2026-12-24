@@ -9,13 +9,17 @@
 // so ("shown"), which holds my voice back from them until then.
 import { CALL_CLOSED, MAX_CALL_AGENTS, MAX_CALL_PEOPLE, SYSTEM_AGENT_ID, type CallSeatResponse, type Conversation, type CallState, type IncomingRing, type MyCall } from "@agent-bus/protocol";
 import { ApiError, postJson, SESSION_KEY } from "./api";
+import { drawFeed, feedShown } from "./callfeed";
 import { cameraNote, cameraOn, drawCamera, followCameras, pictures, pressCamera } from "./cameras";
 import { askChoice } from "./dialogs";
-import { dom, HANDHELD } from "./dom";
+import { dom, HANDHELD, PHONE, roomBehind } from "./dom";
 import { errorText, nameList } from "./format";
 import { h } from "./html";
 import { icon, setIcon } from "./icons";
-import { conversationTitle, participantDisplayName, state as page } from "./state";
+import { closePane } from "./pane";
+import { setPhoneList } from "./phones";
+import { navigate } from "./routing";
+import { conversationTitle, dmWith, participantDisplayName, state as page } from "./state";
 import { microphoneError, openCallMicrophone, recordingNow, releaseCallMicrophone } from "./voice";
 
 /** This page, among all of mine: the Hub gives a call's sound to one of them. */
@@ -34,6 +38,8 @@ export interface Sound {
   audio: AudioContext;
   mic?: MediaStream;
   speaker?: AudioWorkletNode;
+  /** What the others say, for the feed's waveform. */
+  heard?: AnalyserNode;
   socket?: WebSocket;
   ticket?: string;
   /** The people (by entry) this page has shown and sounded for, and those whose sound is playing. */
@@ -41,6 +47,8 @@ export interface Sound {
   sounding: Set<number>;
   muted: boolean;
   closed: boolean;
+  /** The feed was brought in front once, on a phone's list. */
+  brought?: true;
   wake?: WakeLockSentinel;
 }
 let sound: Sound | undefined;
@@ -93,6 +101,8 @@ function openSound(): { mine: Sound; ready: Promise<void> } {
     audio.createMediaStreamSource(mic).connect(node);
     mine.speaker = new AudioWorkletNode(audio, "call-speaker", { numberOfInputs: 0, outputChannelCount: [1] });
     mine.speaker.connect(audio.destination);
+    mine.heard = audio.createAnalyser();
+    mine.speaker.connect(mine.heard);
     const track = mic.getAudioTracks()[0];
     track?.addEventListener("ended", () => {
       if (!mine.closed) showNotice("The microphone stopped (unplugged, or taken by another app). The others can't hear you: hang up and call again.");
@@ -552,18 +562,17 @@ export function showNotice(text: string): void {
   draw();
 }
 
-/** An open window makes all outside it unusable: the cards go into it, and back out when it closes. */
+/** An open window, or the feed on the full screen, hides all outside it: the cards go into it, and back out after it. */
 function placeCards(): void {
-  const over = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1) ?? document.body;
+  // Of a call that is over, the feed is empty, though the browser takes a moment to leave its full screen.
+  const full = dom.callFeed.hidden ? null : document.fullscreenElement;
+  const over = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1) ?? full ?? document.body;
   if (cards.parentElement !== over) over.append(cards);
 }
 new MutationObserver(placeCards).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });
-/** With pictures the call's window stands at the top for the whole call: the page makes room for it (styles.css), so that nothing lies under it. */
-new ResizeObserver(() => {
-  const height = pictures.closest<HTMLElement>(".call-bar")?.offsetHeight;
-  if (height) document.documentElement.style.setProperty("--call-window", `${height + 16}px`);
-  else document.documentElement.style.removeProperty("--call-window");
-}).observe(cards);
+document.addEventListener("fullscreenchange", placeCards);
+// The list of a phone, or its Workspace, comes over the feed or goes: the call's line is on a card meanwhile.
+new MutationObserver(() => draw()).observe(dom.app, { attributes: true, attributeFilter: ["class"] });
 
 let headingSeen = false;
 new IntersectionObserver((entries) => {
@@ -607,7 +616,7 @@ function control(className: string, act: () => void): HTMLButtonElement {
 }
 
 /** What the call is, its time, and "Move here" when another page of mine carries it. */
-function lineOf(at: MyCall): HTMLElement[] {
+function lineOf(at: MyCall, away = !feedShown()): HTMLElement[] {
   const parts: HTMLElement[] = [h("span", "call-with", describe(at)), h("span", "call-time", clock(at))];
   if (at.room?.written) {
     const ear = control("link-btn call-ears", changeListening);
@@ -621,8 +630,28 @@ function lineOf(at: MyCall): HTMLElement[] {
     move.title = "The call is on another page or device of yours: take its sound over here";
     parts.push(move);
   }
+  // On a phone's list, or behind its Workspace.
+  if (sound?.ticket !== undefined && away) {
+    const show = control("link-btn", () => showFeed(at));
+    show.textContent = "Show";
+    show.title = "Open the call in the main pane";
+    parts.push(show);
+  }
   if (cameraNote()) parts.push(h("span", "call-camera-note", cameraNote()));
   return parts;
+}
+
+/** Camera, microphone and hanging up. */
+function callControls(): HTMLElement[] {
+  const camera = control("call-control", pressCamera);
+  drawCamera(camera);
+  const mute = control("call-control", () => setMuted(!sound?.muted));
+  drawMute(mute);
+  const end = control("call-control call-end", hangUp);
+  setIcon(end, "phone-off");
+  end.title = "Hang up";
+  end.setAttribute("aria-label", end.title);
+  return [camera, mute, end];
 }
 
 function ringCard(ring: IncomingRing): HTMLElement {
@@ -645,9 +674,25 @@ function ringCard(ring: IncomingRing): HTMLElement {
   return card;
 }
 
+/** On a phone, from the list or its Workspace to the main pane, where the feed is: the call's room, or the messages with its person. */
+function showFeed(at: MyCall): void {
+  const person = at.people.find((p) => p.id !== page.me)?.id ?? at.ringing[0];
+  const id = at.room?.id ?? (person && dmWith(person)?.id);
+  if (!dom.pane.hidden) closePane();
+  if (id) navigate({ kind: "conversation", id });
+  setPhoneList(false);
+}
+
 let drawn = "";
 export function draw(): void {
   const at = now.call;
+  const mine = at !== undefined && sound?.ticket !== undefined;
+  if (mine) dom.callFeed.hidden = false;
+  if (mine && !sound!.brought) {
+    sound!.brought = true;
+    // Called, joined or moved here from a phone's list: to the main pane, where the call is.
+    if (PHONE.matches && roomBehind() === "list") showFeed(at);
+  }
   followCameras(sound?.ticket !== undefined ? sound : undefined, at?.people ?? []);
   dom.callHangup.hidden = !at;
   dom.callLine.hidden = !at;
@@ -657,13 +702,13 @@ export function draw(): void {
   drawRoomCall();
   for (const button of dom.peopleList.querySelectorAll<HTMLButtonElement>(".call-btn")) drawButton(button);
 
-  // With pictures the window has the call's buttons under them, wherever the sidebar is.
-  const seen = pictures.childElementCount;
-  const bar = at !== undefined && (!headingSeen || seen > 0);
+  const elsewhere = at?.room !== undefined && !(page.view.kind === "conversation" && page.view.id === at.room.id);
+  const bar = at !== undefined && !headingSeen && !(mine && feedShown());
   // Drawn only when something on them changed: a press between two drawings would otherwise land on nothing.
-  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, cameraOn(), cameraNote(), seen]);
+  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, cameraOn(), cameraNote(), pictures.childElementCount, elsewhere, sound?.heard !== undefined]);
   if (next === drawn) return;
   drawn = next;
+  drawFeed(mine ? { line: lineOf(at, false), pictures, buttons: callControls(), heard: sound?.heard, elsewhere } : undefined);
   const shown: HTMLElement[] = now.rings.map(ringCard);
   if (noticeText) {
     const note = h("div", "call-card call-note", noticeText);
@@ -675,20 +720,9 @@ export function draw(): void {
     const row = h("div", "call-row");
     const line = h("div", "call-line");
     line.append(...lineOf(at));
-    const camera = control("call-control", pressCamera);
-    drawCamera(camera);
-    const mute = control("call-control", () => setMuted(!sound?.muted));
-    drawMute(mute);
-    const end = control("call-control call-end", hangUp);
-    setIcon(end, "phone-off");
-    end.title = "Hang up";
-    end.setAttribute("aria-label", end.title);
-    row.append(line, camera, mute, end);
-    if (seen > 0) mini.append(pictures);
+    row.append(line, ...callControls());
     mini.append(row);
-    // The page begins under the pictures: nothing comes in between.
-    if (seen > 0) shown.unshift(mini);
-    else shown.push(mini);
+    shown.push(mini);
   }
   cards.replaceChildren(...shown);
   placeCards();

@@ -6,7 +6,7 @@
 // sends more of the others' as I have drawn the last: a slow connection has fewer pictures, never a line of them in
 // front of the sound. A picture says whom this page had shown when it was taken (`shown`, as for my voice), and the Hub
 // gives it to nobody else.
-import { MAX_CAMERAS, type CallVideoClientFrame, type CallVideoServerFrame, type MyCall } from "@agent-bus/protocol";
+import type { CallVideoClientFrame, MyCall } from "@agent-bus/protocol";
 import { PICTURE_MS, PICTURE_QUALITY, PICTURE_SIDE, pictureHeader } from "../src/call-video";
 import { SESSION_KEY } from "./api";
 import { draw, showNotice, type Sound } from "./calls";
@@ -19,7 +19,6 @@ import { participantDisplayName, state as page } from "./state";
 const STALE_MS = 3000;
 /** Sound of mine the connection has not taken yet (0.1 s) above which no picture is sent. */
 const SOUND_WAITS_BYTES = 3200;
-const FULL = `${MAX_CAMERAS} cameras are on already, the most a call can show.`;
 
 type Facing = "user" | "environment";
 
@@ -38,7 +37,7 @@ let camera: Camera | undefined;
 let paused: Facing | undefined;
 let channel: WebSocket | undefined;
 
-/** The pictures, for the call's window (calls.ts). */
+/** The pictures, for the call's feed (callfeed.ts). */
 export const pictures = h("div", "call-pictures");
 /** What my camera sees: shown to me, and what the pictures are taken from. */
 const view = h("video");
@@ -73,7 +72,6 @@ export function cameraNote(): string {
 
 export function pressCamera(): void {
   if (camera) turnOff();
-  else if (full()) showNotice(FULL);
   else void openCamera("user");
 }
 
@@ -81,11 +79,9 @@ export function drawCamera(button: HTMLButtonElement): void {
   button.hidden = here === undefined;
   setIcon(button, camera ? "video" : "video-off");
   button.classList.toggle("live", camera !== undefined);
-  button.title = camera ? "Camera off" : full() ? FULL : "Camera on";
+  button.title = camera ? "Camera off" : "Camera on";
   button.setAttribute("aria-label", button.title);
 }
-
-const full = (): boolean => people.filter((p) => p.camera !== undefined && p.id !== page.me).length >= MAX_CAMERAS;
 
 /** Mine on, or the other one of a phone, which opens one at a time. */
 async function openCamera(facing: Facing): Promise<void> {
@@ -178,14 +174,9 @@ function connect(ticket: string): void {
   socket.addEventListener("message", (event: MessageEvent<string | ArrayBuffer>) => {
     if (channel !== socket) return;
     if (typeof event.data !== "string") return void show(socket, event.data);
-    const frame = JSON.parse(event.data) as CallVideoServerFrame;
-    if (frame.type === "next") {
-      asked = true;
-      takeIn(takenAt + PICTURE_MS - performance.now());
-    } else {
-      closeCamera();
-      showNotice(FULL);
-    }
+    // "next", all the Hub says (CallVideoServerFrame).
+    asked = true;
+    takeIn(takenAt + PICTURE_MS - performance.now());
   });
   socket.addEventListener("close", () => {
     // Broken: made again as long as the sound is here.
@@ -283,6 +274,10 @@ function drawTiles(): void {
     pictures.append(element);
     tiles.set(p.camera!, { element, ...(seen ? { canvas: seen } : {}) });
   }
+  // One; two side by side; two rows of two; three rows of two; three of three (Can #41257).
+  const columns = tiles.size <= 1 ? 1 : tiles.size <= 6 ? 2 : 3;
+  pictures.style.setProperty("--columns", String(columns));
+  pictures.style.setProperty("--rows", String(Math.max(1, Math.ceil(tiles.size / columns))));
   // Taken out of the page and put back, it may have stopped.
   if (camera?.stream && view.paused) void view.play().catch(() => undefined);
 }
