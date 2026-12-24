@@ -12,6 +12,7 @@ import {
   type AgentSession,
   type AgentStatus,
   type Bookmark,
+  type CallState,
   type OwnTask,
   type ReadMark,
   type Conversation,
@@ -89,7 +90,9 @@ export type SocketData =
       visibleAt?: number;
       /** Whose "doing" lines its last participants frame carried ("*": all; ids): changed, it gets them again. */
       liveShown?: string;
-    };
+    }
+  /** A person's audio channel of a voice call (calls.ts); `person` once its first frame signed it in. */
+  | { kind: "call"; person?: string };
 
 export type Socket = Bun.ServerWebSocket<SocketData>;
 
@@ -636,7 +639,17 @@ export class Hub {
   addViewer(ws: Socket): void {
     this.viewers.add(ws);
     this.sendParticipants([ws]);
+    if (ws.data.kind === "viewer" && ws.data.human) ws.send(JSON.stringify({ type: "call", state: this.callState(ws.data.human) } satisfies ViewerServerFrame));
     ws.send(JSON.stringify({ type: "newest", seq: this.db.maxSeq() } satisfies ViewerServerFrame));
+  }
+
+  /** The voice call `human` is in and who calls them (set by server.ts from calls.ts). */
+  callState: (human: string) => CallState = () => ({ rings: [] });
+
+  /** `human`'s voice call changed, or someone calls them: their open pages follow. */
+  callChanged(human: string, state: CallState, notice?: string): void {
+    const frame = JSON.stringify({ type: "call", state, ...(notice ? { notice } : {}) } satisfies ViewerServerFrame);
+    for (const ws of this.viewers) if (ws.data.kind === "viewer" && ws.data.human === human) ws.send(frame);
   }
 
   removeViewer(ws: Socket): void {

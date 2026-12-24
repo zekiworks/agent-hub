@@ -13,6 +13,12 @@ self.addEventListener("push", (event) => {
   } catch {
     data = { body: event.data ? event.data.text() : "" };
   }
+  // "… is calling you" from before this one: that call no longer rings, or this is its next word (Can #40093).
+  event.waitUntil(
+    self.registration.getNotifications().then((shown) => {
+      for (const old of shown) if (old.tag.startsWith("call-") && old.tag !== data.tag) old.close();
+    })
+  );
   // Always shown: iPhones stop delivering to a site whose pushes show nothing.
   event.waitUntil(
     self.registration.showNotification(data.title || "Agent Hub", {

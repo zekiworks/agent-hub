@@ -4,6 +4,7 @@ import type { LinkSigner } from "../link-keys";
 import { api, PROFILE_KEY, SESSION_KEY, setLinkSigner } from "./api";
 import { reportProblem, reportStartRetries, startCrashLog } from "./crashlog";
 import { bookmarksChanged } from "./bookmarks";
+import { applyCall } from "./calls";
 import { bugPageStale, bugsChanged, linkedBugsStale } from "./bugs";
 import { historyChanged, historyStale } from "./history";
 import { tabsChanged } from "./tabs";
@@ -414,6 +415,9 @@ function handleFrame(frame: ViewerServerFrame): void {
       break;
     case "agent-tokens":
       void loadAgentRequests();
+      break;
+    case "call":
+      applyCall(frame.state, frame.notice);
       break;
     case "newest":
       // A message that came after this page's state was read and before its connection was in place is in neither

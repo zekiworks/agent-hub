@@ -4,6 +4,8 @@ import {
   ALL_CONVERSATION_ID,
   DEFAULT_BUS_PORT,
   PROTOCOL_VERSION,
+  RING_MS,
+  senderLevel,
   slugifyId,
   SYSTEM_AGENT_ID,
   SYSTEM_SOURCE_AGENT_IDS,
@@ -29,7 +31,7 @@ import { CORS_HEADERS, errorResponse, gzipLarge, HttpError, json, jsonNoStore, n
 import { redactActivity, type SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
-import { changeMessage, checkMisplaced, forwardMessage, getChainMessages, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_INSTRUCTIONS, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, moveThreadSummary, ownThread, postBookmark, postHighlight, postMessage, postOwnTask, postReaction, postRead, postTabs, titleThread } from "./messages";
+import { changeMessage, checkMisplaced, forwardMessage, getChainMessages, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_INSTRUCTIONS, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, moveThreadSummary, ownThread, postBookmark, postHighlight, postMessage, postMissedCall, postOwnTask, postReaction, postRead, postTabs, titleThread } from "./messages";
 import { getHistory, getInbox, getSearch, getSent } from "./reading";
 import { ScheduleService } from "./schedule-routes";
 import { ScheduleExtension } from "./schedule-extension";
@@ -45,6 +47,7 @@ import { StandIn } from "./standin";
 import { Permissions } from "./permissions";
 import { Review } from "./review";
 import { PublishedFiles } from "./published";
+import { Calls } from "./calls";
 import { SharedFiles } from "./shared-files";
 import { Reminders, type ReminderOptions } from "./reminders";
 import { DEFAULT_WAKE_BUDGET } from "./wake-budget";
@@ -84,6 +87,8 @@ export interface BusServerOptions {
    * `<dataDir>/gpudash-extension.secret`. Needs `gpudash`.
    */
   gpudashSchedule?: boolean;
+  /** Voice calls' waits, shorter in tests. */
+  calls?: { ringMs?: number; lostMs?: number };
   /** The speech-to-text service (packages/stt, e.g. http://127.0.0.1:7810) that turns voice messages into text. */
   sttUrl?: string;
   /** A text-to-speech server (llama-server with LFM3-Audio, e.g. http://127.0.0.1:9941) that reads messages aloud. */
@@ -414,13 +419,28 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const schedule = scheduleExt ? undefined : new ScheduleService(ctx, options.gpudash);
   const signedExtensions = new SignedExtensions(ctx, dataDir, options.extensionPosts ?? [], options.extensionNotices ?? {});
   const website = new Website(options.brand);
-  const sockets = socketHandlers(ctx);
+  // Voice calls between people (Can #40083).
+  const calls = new Calls({
+    isPerson: (id) => ctx.hub.isHuman(id),
+    tell: (person, state, notice) => ctx.hub.callChanged(person, state, notice),
+    quiet: (person, from) => senderLevel(db.getParticipant(person)?.settings.notifyFrom?.levels, from) === "quiet",
+    alert: (person, from, ring) => {
+      if (ctx.hub.isLooking(person)) return;
+      push.alert(person, { title: `@${from} is calling you`, body: "Open Agent Hub to join.", url: "/", tag: `call-${ring}` }, RING_MS / 1000);
+    },
+    missed: (person, from, quiet) => postMissedCall(ctx, person, from, quiet),
+    humanOfSession: (session) => auth.humanOfSession(session),
+    ...options.calls,
+  });
+  ctx.hub.callState = (human) => calls.stateOf(human);
+  const sockets = socketHandlers(ctx, calls);
   // Decisions made on the host (`agent-bus approve`, `deny`) reach the waiting and connected agents within seconds.
   // Roles given or taken on the host (`agent-hub role`) and sign-outs reach Live viewers within the same seconds.
   // People added on the host (`agent-hub add-person`) become people of the running Hub within the same seconds.
   const settleTimer = setInterval(() => {
     sockets.settleAll();
     sockets.recheckLive();
+    calls.recheck();
     auth.refreshPeople?.();
   }, 2000);
   // Messages held for offline agents expire: their writers and the website are told within EXPIRY_CHECK_MS.
@@ -852,6 +872,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       if (method === "GET" && pathname === "/api/summary") return json(await summary.get(viewer));
       if (method === "POST" && pathname === "/api/summary/dismiss") return json(await summary.dismiss(viewer.id, req));
     }
+    if (method === "POST" && pathname.startsWith("/api/calls/")) {
+      return json(calls.handle(ctx.requireHuman(req), pathname.slice("/api/calls/".length), await readJsonObject(req)));
+    }
     if (pathname.startsWith("/api/push/")) {
       if (viewer.kind !== "human") throw new HttpError(403, "Only a signed-in person's device takes notifications");
       if (method === "GET" && pathname === "/api/push/key") return json({ publicKey: push.publicKey } satisfies PushKeyResponse);
@@ -905,6 +928,11 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
             id: "",
           };
           if (srv.upgrade(req, { data })) return undefined;
+          return json({ error: "Expected a WebSocket upgrade" }, 400);
+        }
+        if (pathname === "/ws/call") {
+          // Signed in by its first frame, with the ticket its page was given (calls.ts).
+          if (srv.upgrade(req, { data: { kind: "call" } satisfies SocketData })) return undefined;
           return json({ error: "Expected a WebSocket upgrade" }, 400);
         }
         if (pathname === "/ws/viewer") {
@@ -993,6 +1021,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       if (stopped) return;
       stopped = true;
       ctx.hub.stop();
+      calls.stop();
       needs?.stop();
       schedule?.stop();
       reminders.stop();

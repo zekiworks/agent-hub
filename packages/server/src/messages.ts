@@ -6,6 +6,7 @@ import {
   conversationLabel,
   isJsonObject,
   mentionedIds,
+  CALL_SYSTEM_SOURCE,
   MAIL_SYSTEM_SOURCE,
   MAX_TEXT_LENGTH,
   MOVED_SYSTEM_SOURCE,
@@ -1045,6 +1046,29 @@ export function postResourcesNotice(ctx: BusContext, holder: string, text: strin
     systemSource: RESOURCES_AGENT_ID,
   });
   ctx.hub.publishMessage(message, db.getConversation(conversation.id) ?? conversation);
+}
+
+/**
+ * A `call>` line from @system in the two people's DM: `person` did not answer `from`'s voice call (Can #40093). It alerts
+ * `person`, as a message there does, unless they keep `from` quiet.
+ */
+export function postMissedCall(ctx: BusContext, person: string, from: string, quiet: boolean): void {
+  const { db } = ctx;
+  const now = Date.now();
+  const conversation = db.dmOf(from, person, now);
+  const message = db.insertMessage({
+    conversationId: conversation.id,
+    from: SYSTEM_AGENT_ID,
+    fromKind: "agent",
+    text: `${CALL_SYSTEM_SOURCE}> 📞 @${person} missed a call from @${from}`,
+    files: [],
+    createdAt: now,
+    recipients: [],
+    wake: [],
+    expiresAt: now,
+    systemSource: CALL_SYSTEM_SOURCE,
+  });
+  ctx.hub.publishMessage(message, db.getConversation(conversation.id) ?? conversation, quiet ? person : from);
 }
 
 /** GET /api/conversations/:id/messages?beforeSeq=&limit= (the website's pages). */

@@ -259,6 +259,36 @@ if (navigator.mediaDevices?.getUserMedia) {
     return stream;
   };
 }
+/**
+ * A voice call has the microphone (calls.ts; Can #40083): no recording and no dictation meanwhile. They would be heard
+ * in the call, and on an iPhone opening the microphone again cuts it off for the call.
+ */
+let callHasMicrophone = false;
+export const IN_CALL = "You are in a call, which has the microphone. Hang up first, or type.";
+export function microphoneInCall(): boolean {
+  return callHasMicrophone;
+}
+
+/** The chosen microphone for a call, with the browser's echo cancelling. Asked for at once, inside the tap. */
+export async function openCallMicrophone(): Promise<MediaStream> {
+  callHasMicrophone = true;
+  closeWarm();
+  const clean = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  const wanted = chosenMicrophone();
+  if (!wanted) return navigator.mediaDevices.getUserMedia({ audio: clean });
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: { ...clean, deviceId: { exact: wanted } } });
+  } catch (err) {
+    const name = err instanceof DOMException ? err.name : "";
+    if (name !== "NotFoundError" && name !== "OverconstrainedError") throw err;
+    return navigator.mediaDevices.getUserMedia({ audio: clean });
+  }
+}
+
+export function releaseCallMicrophone(): void {
+  callHasMicrophone = false;
+}
+
 /** Live microphone streams other than `except`, stopped; how many there were. */
 function stopStrayStreams(except: MediaStream): number {
   let stray = 0;
@@ -475,6 +505,7 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
   if (recording || opening || state.sending || !state.me) return;
   // A second recording now would write into the box the first one's last words are still on their way to.
   if (state.voiceFinishing) return void showStatus("Writing out your last words… a moment, then 🎤 again.");
+  if (callHasMicrophone) return showError(IN_CALL);
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
     showError("This browser cannot record audio here (it needs https and microphone access).");
     return;
