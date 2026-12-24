@@ -14,6 +14,7 @@ const UI_ASSETS: Record<string, { source: string; type: string }> = {
   "app.js": { source: "app.ts", type: "application/javascript; charset=utf-8" },
   // The audio thread of voice calls (Can #40083), loaded when one starts.
   "call-worklet.js": { source: "call-worklet.ts", type: "application/javascript; charset=utf-8" },
+  "screen-worker.js": { source: "screen-worker.ts", type: "application/javascript; charset=utf-8" },
   "auth.html": { source: "auth.html", type: "text/html; charset=utf-8" },
   "auth.js": { source: "auth.ts", type: "application/javascript; charset=utf-8" },
   // Agent Hub's logo (Can #12890): the header's mark and tab icon, and the phone's home-screen icon.
