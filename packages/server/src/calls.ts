@@ -29,7 +29,7 @@ import {
 } from "@agent-bus/protocol";
 import { CALL_FRAME, JitterBuffer, toSamples } from "./call-audio";
 import type { CallText } from "./call-text";
-import { MAX_SCREEN_BYTES, PIECE_BIT, PIECE_BYTES, readPicture } from "./call-video";
+import { MAX_SCREEN_BYTES, MAX_SHOWN_BYTES, PIECE_BIT, PIECE_BYTES, readPicture } from "./call-video";
 import { CallVoice } from "./call-voice";
 import type { Socket } from "./hub";
 import { HttpError } from "./http";
@@ -109,9 +109,9 @@ interface Seat {
 interface Camera {
   id: number;
   screen: boolean;
-  /** Pieces of a screen's next picture, and their size together. */
+  /** Pieces of a screen's next picture that are here, and how many bytes are still to come. */
   pieces: Uint8Array[];
-  size: number;
+  left: number;
   /** A screen's newest picture, and for whom: it is sent again only once the screen changes, so who comes later gets it here. */
   last?: { shown: number[]; picture: Uint8Array };
   /** Its page was asked for the next picture. */
@@ -672,30 +672,32 @@ export class Calls {
     const screen = frame.screen === true;
     if (seat.camera?.screen === screen) return;
     this.dropWaiting(call, seat);
-    seat.camera = { id: ++this.cameras, screen, pieces: [], size: 0, asked: false, due: 0 };
+    seat.camera = { id: ++this.cameras, screen, pieces: [], left: 0, asked: false, due: 0 };
     this.tell(this.people(call));
     this.askPicture(call, seat);
   }
 
-  /** A piece of `sender`'s screen: the whole picture once the last is there. */
-  private piece(sender: Seat, camera: Camera, raw: Buffer): Buffer | undefined {
-    if (raw.byteLength <= 4 || raw.byteLength > 4 + PIECE_BYTES) return undefined;
-    // The names it is for come before it.
-    if (camera.size + raw.byteLength > MAX_SCREEN_BYTES + PIECE_BYTES) return undefined;
-    camera.pieces.push(raw.subarray(4));
-    camera.size += raw.byteLength - 4;
-    if (raw.readUInt32LE(0) > 0) return void sender.video!.send(MORE);
-    const whole = Buffer.concat(camera.pieces);
-    camera.pieces = [];
-    camera.size = 0;
-    return whole;
+  /**
+   * A piece of `sender`'s screen: the whole picture once the last is there. Each but the last is full and says rightly what
+   * comes after it; a page that does otherwise loses its pictures' channel, not the call.
+   */
+  private piece(call: Call, sender: Seat, camera: Camera, raw: Buffer): Buffer | undefined {
+    const data = raw.subarray(4);
+    const left = raw.byteLength > 4 ? raw.readUInt32LE(0) : 0;
+    const right = left > 0 ? data.byteLength === PIECE_BYTES : data.byteLength > 0 && data.byteLength <= PIECE_BYTES;
+    const follows = camera.pieces.length > 0 ? data.byteLength + left === camera.left : data.byteLength + left <= MAX_SHOWN_BYTES + MAX_SCREEN_BYTES;
+    if (!right || !follows) return void this.endPictures(call, sender, CALL_CLOSED.refused);
+    camera.pieces.push(data);
+    camera.left = left;
+    if (left > 0) return void sender.video!.send(MORE);
+    return Buffer.concat(camera.pieces.splice(0));
   }
 
   /** A picture from `sender`'s camera, for those its page had shown when it took it: one taken before that is for nobody. */
   private picture(call: Call, sender: Seat, data: Buffer): void {
     const { camera } = sender;
     if (!camera) return;
-    const raw = camera.screen ? this.piece(sender, camera, data) : data;
+    const raw = camera.screen ? this.piece(call, sender, camera, data) : data;
     if (!raw) return;
     camera.asked = false;
     const now = performance.now();
