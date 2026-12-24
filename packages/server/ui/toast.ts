@@ -109,9 +109,9 @@ function place(position: Position | undefined, keep?: HTMLElement): void {
   const limit = Math.max(Math.min(bottom, top + 60), Math.min(bottom, composerTop));
   const phone = PHONE.matches;
   // A tall desktop window shows more banners, up to 60% of what is visible so the conversation stays readable beside
-  // them (Can #35690: a fixed 420 px cut the third one); never less than the 420 px it had. A phone keeps 260 px: one
-  // whole banner and "N more" leave the messages under them in sight.
-  const cap = phone ? 260 : Math.max(420, Math.round(height * 0.6));
+  // them (Can #35690: a fixed 420 px cut the third one); never less than the 420 px it had. A phone shows one whole
+  // banner and "N more", with the messages under them in sight.
+  const cap = phone ? Math.max(260, Math.round(height * 0.4)) : Math.max(420, Math.round(height * 0.6));
   const available = Math.max(0, limit - top - 16);
   const room = Math.min(cap, available);
   box.style.maxWidth = `${Math.max(0, right - left - 16)}px`;
@@ -119,6 +119,9 @@ function place(position: Position | undefined, keep?: HTMLElement): void {
   // is available, and scrolls past that.
   box.style.maxHeight = `${available}px`;
   box.classList.toggle("answer-toasts-tight", room < 140);
+  // Lines of the message on a phone: what its first line and two rows of buttons leave (Ümit #41605: two were too few
+  // to read what it says).
+  box.style.setProperty("--phone-lines", String(Math.min(6, Math.max(2, Math.floor((room - 150) / 20)))));
   fit(room, keep ?? document.activeElement?.closest<HTMLElement>(".answer-toast") ?? undefined);
   const r = box.getBoundingClientRect();
   const maxX = Math.max(left + 8, right - r.width - 8);
@@ -146,7 +149,17 @@ function fit(room: number, keep: HTMLElement | undefined): void {
   for (const toast of toasts) toast.hidden = false;
   moreButton.hidden = false;
   box.classList.remove("answer-toasts-squeezed");
-  for (const toast of toasts) fitted.set(toast, toast.offsetHeight);
+  for (const toast of toasts) {
+    // Cut, its text fades out and More shows the rest: as there is room now, not as it was when the banner came.
+    const text = toast.querySelector<HTMLElement>(".answer-toast-text");
+    const more = toast.querySelector<HTMLElement>(".answer-toast-more");
+    if (text && more && !text.classList.contains("expanded")) {
+      const cut = text.scrollHeight > text.clientHeight + 1;
+      text.classList.toggle("clipped", cut);
+      more.hidden = !cut;
+    }
+    fitted.set(toast, toast.offsetHeight);
+  }
   const gap = parseFloat(getComputedStyle(box).rowGap) || 0;
   /** What a banner takes in the stack, with the gap after it. */
   const cost = (toast: HTMLElement) => fitted.get(toast)! + gap;
@@ -372,17 +385,16 @@ export function showAnswer(message: Message, conversation: Conversation, at?: De
   resized.observe(toast);
   moreButton.before(toast);
   const row = h("div", "answer-toast-row");
-  if (body.scrollHeight > body.clientHeight + 1) {
-    body.classList.add("clipped");
-    const more = h("button", "link-btn answer-toast-more", "More");
-    more.type = "button";
-    more.addEventListener("click", () => {
-      const expanded = body.classList.toggle("expanded");
-      more.textContent = expanded ? "Less" : "More";
-      place(savedPosition(), toast);
-    });
-    row.append(more);
-  }
+  // Shown while the text is cut (fit).
+  const more = h("button", "link-btn answer-toast-more", "More");
+  more.type = "button";
+  more.hidden = true;
+  more.addEventListener("click", () => {
+    const expanded = body.classList.toggle("expanded");
+    more.textContent = expanded ? "Less" : "More";
+    place(savedPosition(), toast);
+  });
+  row.append(more);
   // Answer it here, without going to its conversation (Ümit #12130): a box in the banner, sent as a reply to it.
   const reply = h("button", "link-btn answer-toast-reply");
   reply.type = "button";

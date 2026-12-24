@@ -7889,7 +7889,8 @@ ul.md-list ul.md-list { list-style: circle; }
   padding: 0 14px 6px;
 }
 
-.answer-toast-row:empty {
+.answer-toast-row:empty,
+.answer-toast-more[hidden] {
   display: none;
 }
 
@@ -8153,13 +8154,13 @@ ul.md-list ul.md-list { list-style: circle; }
   mask-image: none;
 }
 
-/* Keep a compact preview on phones with More for the rest and room to reach the close control. */
+/* On phones as many lines as toast.ts finds room for, the banner nearly as wide as the screen; More has the rest. */
 @media (max-width: 640px) {
   .answer-toasts {
-    width: min(320px, calc(100vw - 16px));
+    width: min(440px, calc(100vw - 16px));
   }
   .answer-toasts:not(.answer-toasts-tight) .answer-toast-text {
-    --lines: 2;
+    --lines: var(--phone-lines, 2);
   }
 }
 

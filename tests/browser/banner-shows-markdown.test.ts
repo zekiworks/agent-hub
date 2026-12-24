@@ -49,11 +49,11 @@ for (const phone of [false, true]) {
       await text.waitFor({ timeout: 10_000 });
       const short = await drawn(text);
       expect(short).toMatchObject({ marks: false, has: [], press: 0, fades: true, sideways: false });
-      expect(Math.round(short.height / 19.6)).toBe(phone ? 2 : 4);
+      expect(Math.round(short.height / 19.6)).toBe(phone ? 6 : 4);
       await banner.getByRole("button", { name: "More", exact: true }).first().click();
       const whole = await drawn(text);
       expect(whole).toMatchObject({ fades: false, sideways: false });
-      expect(whole.height).toBeGreaterThan(short.height * 1.5);
+      expect(whole.height).toBeGreaterThan(short.height * 1.2);
       // A press on the link's words opens the message, not the link.
       await banner.locator(".md-link").click();
       await page.locator(`.msg[data-seq="${seq}"]`).waitFor({ timeout: 10_000 });
@@ -70,6 +70,40 @@ for (const phone of [false, true]) {
     }
   }, 40_000);
 }
+
+browserTest("on a phone a banner shows a short answer whole; with the keyboard up it is cut to what fits, with More, and whole again after (Ümit #41605)", async () => {
+  const { page, context, errors } = await openSite(hub, { hash: "#/c/all", phone: true, width: 440, height: 780 });
+  try {
+    await page.waitForLoadState("networkidle");
+    await send("@carol\n\n- **If you don't want to use it:** nothing changes for you. Your screen is shown only after you press the button.\n- **If you want to use it:** it is not live yet.");
+    const banner = page.locator(".answer-toast", { hasText: "nothing changes" });
+    const text = banner.locator(".answer-toast-text");
+    const more = banner.getByRole("button", { name: "More", exact: true });
+    await text.waitFor({ timeout: 10_000 });
+    const whole = async () => [await text.evaluate((el) => el.scrollHeight <= el.clientHeight + 1 && getComputedStyle(el).maskImage === "none"), await more.isVisible()];
+    await page.waitForTimeout(200);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/banner.png` });
+    expect(await whole()).toEqual([true, false]);
+    const box = (await banner.boundingBox())!;
+    expect([box.x >= 8, box.x + box.width <= 432, box.height < 320]).toEqual([true, true, true]);
+    const keyboard = (height?: number) =>
+      page.evaluate((height) => {
+        Object.defineProperty(visualViewport!, "height", { configurable: true, get: () => height ?? innerHeight });
+        visualViewport!.dispatchEvent(new Event("resize"));
+      }, height);
+    await page.locator("#composer-input").focus();
+    await keyboard(380);
+    await more.waitFor({ timeout: 5_000 });
+    expect(await whole()).toEqual([false, true]);
+    await page.locator("#composer-input").blur();
+    await keyboard();
+    await more.waitFor({ state: "hidden", timeout: 5_000 });
+    expect(await whole()).toEqual([true, false]);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 40_000);
 
 browserTest("a very long message's banner holds its first part and says so; Enter on it opens the message", async () => {
   const { page, context, errors } = await openSite(hub, { hash: "#/c/all", width: 1280 });

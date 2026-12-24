@@ -98,6 +98,7 @@
   every bug.
 - A phone's title bar is one line: the name, the call button, the pins and ⋯, which has the settings, Files and the rest.
   The row of tabs above it is gone on phones, and an open thread shows its own title instead of the room's name again.
+- The banner of a new message shows up to six lines of it on a phone, nearly as wide as the screen. It showed two.
 - The New bug window's Create button stays in view at the window's bottom, with room around it. A phone cut it off.
 - The window that starts a room's call is shorter: the names stand beside each other, and its explanations unfold from
   one line.
