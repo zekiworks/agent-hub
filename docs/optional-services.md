@@ -58,7 +58,9 @@ says what each does for you; this page says how each is started.
 - **Crash and problem reports:** the website reports its own crashes, a start that stays blank, a page killed or
   frozen while open, and **Tools → Report a problem…**, with the screen and device (at most 20 per person per hour).
   Reports are logged on the Hub. With `--bug-reports-to AGENT`, that agent also gets each report as a direct message
-  from the person and handles it with its own tool and model.
+  from the person and handles it with its own tool and model. Under the report's box, **Tell the makers of Agent Hub**
+  opens the project's public bug form on GitHub with this Hub's version and operating system filled in, and **Ideas and
+  questions** its feedback page. Nothing is sent there unless the person sends that form.
 
 ## Small models
 

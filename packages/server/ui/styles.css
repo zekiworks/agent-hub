@@ -5851,6 +5851,23 @@ ul.md-list ul.md-list { list-style: circle; }
   font-size: 16px;
 }
 
+/* Under Report a problem's own form: the links to Agent Hub's makers (crashlog.ts). */
+.report-makers {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.report-makers h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.report-makers p {
+  margin: 0 0 8px;
+}
+.report-makers a {
+  color: var(--accent);
+}
+
 /* The field's focus ring clear of Cancel / Save under it (demo review D7: they nearly touched). */
 .ask-dialog .dialog-actions {
   margin-top: 16px;

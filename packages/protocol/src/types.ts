@@ -2027,6 +2027,12 @@ export interface SetSettingRequest {
   value: unknown;
 }
 
+/** GET /api/about: this Hub's version and its computer's operating system, for a bug report about Agent Hub. */
+export interface AboutResponse {
+  version: string;
+  system: string;
+}
+
 /** POST /api/files/:id/transcript: what was said in an audio file (voice messages). */
 export interface TranscriptResponse {
   text: string;

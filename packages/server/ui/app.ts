@@ -233,7 +233,7 @@ dom.gotoBtn.addEventListener("click", () => {
 });
 
 // "Report a problem…" in Tools: goes to the agent that maintains this Hub (Ümit #17141).
-dom.reportBtn.addEventListener("click", () => void reportProblem());
+dom.reportBtn.addEventListener("click", reportProblem);
 
 /** Phones: the open conversation, left for the list or a Workspace opened from it, is in view again: it is read now. */
 function roomInView(): void {
