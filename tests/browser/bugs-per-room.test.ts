@@ -88,6 +88,55 @@ afterAll(async () => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
+// Can #41219: with Everywhere ticked in #hilde-hub's Bugs, the tab still said #hilde-hub.
+browserTest("Bugs' tab names what it lists: Everywhere while every bug is, a bug's page its own project", async () => {
+  const say = async (to: string) => (await post<PostMessageResponse>(hub, "/api/messages", "umit", { from: "umit", to, text: `hello ${to}` })).conversation.id;
+  const web = await say("@@name-web");
+  const shop = await say("@@name-shop");
+  await fileBug(web, "Web is slow");
+  await fileBug(shop, "Shop is closed");
+  const { page, context, errors } = await openSite(hub, { human: "umit", hash: `#/c/${web}`, width: 1400 });
+  try {
+    const everywhere = page.getByLabel("Everywhere, not only @@name-web");
+    await railBugs(page).click({ timeout: 10_000 });
+    await showsList(page, "Web is slow");
+    expect(await tabLabel(page)).toBe("Bugs · @@name-web");
+
+    await everywhere.check();
+    await showsList(page, "Shop is closed");
+    expect(await tabLabel(page)).toBe("Bugs · Everywhere");
+
+    // Another project's bug, then this one's, opened from that list.
+    await row(page, "Shop is closed").click();
+    await bugPage(page, "Shop is closed").waitFor({ timeout: 10_000 });
+    expect(await tabLabel(page)).toBe("Bugs · @@name-shop");
+    await page.getByRole("button", { name: "← Bugs" }).click();
+    await row(page, "Web is slow").click();
+    await bugPage(page, "Web is slow").waitFor({ timeout: 10_000 });
+    expect(await tabLabel(page)).toBe("Bugs · @@name-web");
+    await page.getByRole("button", { name: "← Bugs" }).click();
+
+    // Kept over a refresh and while another project is on the left; unticked, the project's own again.
+    await reload(page);
+    await showsList(page, "Shop is closed");
+    expect(await tabLabel(page)).toBe("Bugs · Everywhere");
+    await go(page, shop);
+    await page.locator(".threads-room", { hasText: "name-shop" }).waitFor({ timeout: 10_000 });
+    expect(await tabLabel(page)).toBe("Bugs · @@name-shop");
+    await go(page, web);
+    await everywhere.uncheck();
+    await page.locator(".threads-room", { hasText: "name-web" }).waitFor({ timeout: 10_000 });
+    expect(await tabLabel(page)).toBe("Bugs · @@name-web");
+    // Outside projects and rooms every bug is listed.
+    await go(page, await say("#all"));
+    await showsList(page, "Shop is closed");
+    expect(await tabLabel(page)).toBe("Bugs · Everywhere");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
 browserTest("a bug's page open in one room's Bugs is not shown in another room's; coming back, or a refresh, gives each its own", async () => {
   const hubRoom = await room("agent-hub");
   const decisions = await room("decision-model-loads");
@@ -221,7 +270,7 @@ browserTest("two rooms of one project keep their own screens, the project's Bugs
     await go(page, plain);
     await showsList(page, "Lab one bug");
     expect(await page.getByLabel("Everywhere, not only #plain").isChecked()).toBe(true);
-    expect(await tabLabel(page)).toBe("Bugs · #plain");
+    expect(await tabLabel(page)).toBe("Bugs · Everywhere");
     expect(errors).toEqual([]);
   } finally {
     await context.close();

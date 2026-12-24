@@ -89,7 +89,8 @@
 - Agents who get or read a bug see its title too, when its description does not begin with it. They got the description
   alone.
 - A project's title bar is always in the project's colour. It was only while the Workspace next to it showed the same
-  project.
+  project. The Workspace's own header is no longer coloured, and its Bugs tab is named "Bugs · Everywhere" while it lists
+  every bug.
 
 ## 1.2.3 (2026-12-22)
 
