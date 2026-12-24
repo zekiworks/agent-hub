@@ -2,7 +2,7 @@
 // "Delete it?" question inside the message; 🗑 on an agent's message too (Can #36411). The list is redrawn whenever
 // anything arrives, so what is being edited (and the text typed so far) lives here, not in the page, and the redrawn
 // message gets it back.
-import { CALL_SYSTEM_SOURCE, SYSTEM_AGENT_ID, type Message } from "@agent-bus/protocol";
+import { SYSTEM_AGENT_ID, isSpokenLine, type Message } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { errorText } from "./format";
 import { h } from "./html";
@@ -74,7 +74,7 @@ function agentsInMyRoom(message: Message): boolean {
  */
 export function changeButtons(message: Message, redraw: () => void = renderMessages): HTMLButtonElement[] {
   const mine = changeable(message);
-  if (!mine && !agentMessageInMyRoom(message) && !(message.systemSource === CALL_SYSTEM_SOURCE && agentsInMyRoom(message))) return [];
+  if (!mine && !agentMessageInMyRoom(message) && !(isSpokenLine(message) && agentsInMyRoom(message))) return [];
   const remove = h("button", "msg-action-btn msg-delete-btn");
   setIcon(remove, "trash");
   remove.type = "button";

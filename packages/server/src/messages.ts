@@ -7,6 +7,7 @@ import {
   isJsonObject,
   mentionedIds,
   CALL_SYSTEM_SOURCE,
+  isSpokenLine,
   MAIL_SYSTEM_SOURCE,
   MAX_TEXT_LENGTH,
   MOVED_SYSTEM_SOURCE,
@@ -1189,7 +1190,7 @@ export async function getMessageReceipts(
 /**
  * Why `writer` may not delete or move `message` of `conversation`, written by someone else, or undefined when they may
  * (Can #36411: "Move and delete makes sense; edit requires more justification"): a person in its conversation (any
- * person, in @all) deletes or moves an agent's message as their own. Not @system's notices (but a voice call's lines), not an agent's task (an
+ * person, in @all) deletes or moves an agent's message as their own. Not @system's notices (but what was said in a room's call), not an agent's task (an
  * approval, a task or a bug: its writer withdraws it), never another person's message, and never by an agent.
  */
 function othersMessageRefusal(writer: { id: string; kind: string }, message: Message, conversation: Conversation, verb: "delete" | "move"): string | undefined {
@@ -1197,7 +1198,7 @@ function othersMessageRefusal(writer: { id: string; kind: string }, message: Mes
   if (writer.kind !== "human") return `${whose}; only its writer ${verb}s it`;
   if (message.fromKind !== "agent") return `${whose}; you ${verb} only your own messages${verb === "move" ? ", the copies you forwarded" : ""} and agents'`;
   // What was said in a room's call can go: it may be wrong, or not for writing down (Can #40096).
-  const spoken = message.systemSource === CALL_SYSTEM_SOURCE && verb === "delete";
+  const spoken = isSpokenLine(message) && verb === "delete";
   if (message.from === SYSTEM_AGENT_ID && !spoken) return `${whose}: @system's notices are not ${verb}d by hand`;
   if (message.task) return `${whose} ${message.task.type}: only its writer ${verb}s it`;
   if (conversation.kind !== "all" && !conversation.members.includes(writer.id)) {

@@ -62,6 +62,12 @@ export const WAKES_SYSTEM_SOURCE = "wakes";
 
 /** The source of @system's line about an unanswered voice call, in the two people's DM (Can #40093). */
 export const CALL_SYSTEM_SOURCE = "call";
+/** How a line of what `person` said in a room's call begins (Can #40096). */
+export const spokenLine = (person: string): string => `${CALL_SYSTEM_SOURCE}> 🎙 ${person}: `;
+/** Whether `message` is such a line, not another of the calls' notices: the room's people may delete it. */
+export function isSpokenLine(message: { systemSource?: string; text: string }): boolean {
+  return message.systemSource === CALL_SYSTEM_SOURCE && message.text.startsWith(`${CALL_SYSTEM_SOURCE}> 🎙 `);
+}
 
 /**
  * The sources of the Hub's notices that no one answers: a person who replies to one, or writes after it, answers an

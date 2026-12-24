@@ -143,7 +143,7 @@ export class Calls {
   private roomsOf(person: string): Pick<CallState, "rooms"> {
     const rooms = [...this.calls]
       .filter((call) => call.room && call.since !== undefined && this.options.room(person, call.room.id))
-      .map((call) => ({ id: call.room!.id, people: this.people(call) }));
+      .map((call) => ({ id: call.room!.id, call: call.id, people: this.people(call) }));
     return rooms.length > 0 ? { rooms } : {};
   }
 
@@ -164,7 +164,7 @@ export class Calls {
     };
     if (action === "ring") return this.ring(person, text("device"), text("to").replace(/^@/, "").toLowerCase(), body.merge);
     if (action === "answer") return this.answer(person, text("device"), text("ring"), body);
-    if (action === "room") return this.callRoom(person, text("device"), text("room"));
+    if (action === "room") return this.callRoom(person, text("device"), text("room"), body.call);
     if (action === "take") return this.take(person, text("device"), text("call"));
     if (action === "leave") {
       const seat = this.callOf(person)?.seats.get(person);
@@ -224,7 +224,7 @@ export class Calls {
   }
 
   /** Everyone in room `id` is rung, or its running call joined: whoever is in the room may, and those in it are told. */
-  private callRoom(me: string, device: string, id: string): CallSeatResponse {
+  private callRoom(me: string, device: string, id: string, joining: unknown): CallSeatResponse {
     const here = this.options.room(me, id);
     if (!here) throw new HttpError(404, "You are not in that room.");
     const mine = this.callOf(me);
@@ -233,10 +233,13 @@ export class Calls {
       if (mine === running) return {};
       throw new HttpError(409, "You are in another call. Hang up first: a room's call is its own.");
     }
+    // They pressed Join on a call that is over: nobody is rung for that.
+    if (joining !== undefined && running?.id !== joining) throw new HttpError(410, "That call has ended.");
     if (running) {
-      if (this.reach(running) + 1 > MAX_CALL_PEOPLE) throw new HttpError(409, `This call is full: it holds at most ${MAX_CALL_PEOPLE} people.`);
+      const asked = [...this.rings.values()].filter((ring) => ring.to === me && ring.call === running);
+      if (this.reach(running) - asked.length + 1 > MAX_CALL_PEOPLE) throw new HttpError(409, `This call is full: it holds at most ${MAX_CALL_PEOPLE} people.`);
       // Rung for it already: this is the answer.
-      for (const ring of [...this.rings.values()]) if (ring.to === me && ring.call === running) this.stopRing(ring, false);
+      for (const ring of asked) this.stopRing(ring, false);
       return { ticket: this.enter(running, me, device) };
     }
     const others = here.people.filter((person) => person !== me);

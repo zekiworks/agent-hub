@@ -3361,6 +3361,11 @@ button:disabled {
   grid-row: 1;
 }
 
+.conv-title-wrap > .conv-call-btn {
+  grid-column: 4;
+  grid-row: 1;
+}
+
 /* The settings' last part, deleting (convmenu.ts): with no heading over it (Can #20165), its warning keeps a gap from
    the Archive / Leave row above. */
 .dialog-hint.conv-delete-hint {
@@ -6955,6 +6960,7 @@ ul.md-list ul.md-list { list-style: circle; }
      count, once something is pinned here (Ümit #36854: "where are the pinned texts?"); with nothing pinned it stays in ⋯. */
   .conv-bar .conv-search-btn,
   .conv-bar .details-btn,
+  .conv-bar .conv-call-btn,
   .conv-bar .checklist-btn:not(.pinned),
   .conv-parent {
     display: none !important;
