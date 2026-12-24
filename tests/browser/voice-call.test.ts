@@ -235,11 +235,9 @@ browserTest("📞 in a room says that it is written down, calls the room, and op
     await can.page.goto(`${hub.url}/#/c/${room}`);
     // Every button of the bar on a place of its own, 📞 too, on a phone as on a desktop (Ümit #40605).
     await umit.page.goto(`${hub.url}/#/c/${room}`);
-    for (const { page } of [can, umit]) {
-      await page.locator("#conv-settings-btn").click({ timeout: 10_000, trial: true });
-      await page.locator("#conv-files-btn").click({ timeout: 5000, trial: true });
-      await button(page, "Call people in this room").click({ timeout: 5000, trial: true });
-    }
+    for (const { page } of [can, umit]) await button(page, "Call people in this room").click({ timeout: 10_000, trial: true });
+    await can.page.locator("#conv-settings-btn").click({ timeout: 5000, trial: true });
+    await can.page.locator("#conv-files-btn").click({ timeout: 5000, trial: true });
     await umit.page.locator("#conv-more-btn").tap();
     await umit.page.getByRole("menuitem", { name: "Call people here…" }).waitFor({ timeout: 5000 });
     await umit.page.keyboard.press("Escape");
@@ -318,7 +316,7 @@ browserTest("📞 asks whom to ring and which agents listen; everyone sees who l
     await can.page.locator(".call-ears", { hasText: "👂 codex, jack" }).first().waitFor({ timeout: 5000 });
 
     // 📞 is three in one (Can #40926): off the call, she and zarife, who was never rung, have Join in a word, also on a
-    // narrow phone, where the gear makes room for it.
+    // narrow phone.
     await zarife.page.goto(`${hub.url}/#/c/${room}`);
     await button(zarife.page, "Join the call in this room").getByText("Join").waitFor({ timeout: 10_000 });
     await button(umit.page, "Hang up this room's call").tap();

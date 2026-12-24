@@ -29,18 +29,16 @@ afterAll(async () => {
   await hub.stop();
 });
 
-browserTest("on a 375 px phone the pin shows between the paperclip and ⋯, with its count, where something is pinned, and opens the pinned list", async () => {
+browserTest("on a 375 px phone the pin shows before ⋯, with its count, where something is pinned, and opens the pinned list", async () => {
   const { page, context } = await openSite(hub, { human: "maya", phone: true, width: 375, hash: `#/c/${encodeURIComponent(pinned)}` });
   try {
     await page.getByText("the plan to pin").first().waitFor({ state: "visible", timeout: 10_000 });
     const pin = page.locator("#checklist-btn");
     await pin.waitFor({ state: "visible", timeout: 5_000 });
     expect(await page.locator("#checklist-count").textContent()).toBe("2");
-    // One row: the paperclip, then the pin, then ⋯, nothing overlapping, all inside the screen.
-    const [p, clip, more] = await Promise.all([pin.boundingBox(), page.locator("#conv-files-btn").boundingBox(), page.locator("#conv-more-btn").boundingBox()]);
-    expect(Math.abs(p!.y + p!.height / 2 - (clip!.y + clip!.height / 2))).toBeLessThan(8);
+    // One row: the pin, then ⋯, nothing overlapping, all inside the screen.
+    const [p, more] = await Promise.all([pin.boundingBox(), page.locator("#conv-more-btn").boundingBox()]);
     expect(Math.abs(p!.y + p!.height / 2 - (more!.y + more!.height / 2))).toBeLessThan(8);
-    expect(clip!.x + clip!.width).toBeLessThanOrEqual(p!.x + 0.5);
     expect(p!.x + p!.width).toBeLessThanOrEqual(more!.x + 0.5);
     expect(more!.x + more!.width).toBeLessThanOrEqual(375);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -60,7 +58,7 @@ browserTest("on a 375 px phone the pin shows between the paperclip and ⋯, with
   }
 }, 40_000);
 
-browserTest("the room's name keeps its place beside 99+ unread, 📞 and the pin on phones of every width; the gear is in ⋯ where it does not fit", async () => {
+browserTest("the room's name keeps its place beside 99+ unread, 📞 and the pin on phones of every width; the gear is in ⋯", async () => {
   for (const width of [320, 360, 375, 390, 409, 410, 440]) {
     const { page, context } = await openSite(hub, { human: "maya", phone: true, width, hash: `#/c/${encodeURIComponent(room)}` });
     try {
@@ -74,10 +72,8 @@ browserTest("the room's name keeps its place beside 99+ unread, 📞 and the pin
       expect([width, name.width >= 48]).toEqual([width, true]);
       expect([width, await page.locator("#conv-call-btn").isVisible()]).toEqual([width, width >= 360]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      if (!(await page.locator("#conv-settings-btn").isVisible())) {
-        await page.locator("#conv-more-btn").tap();
-        await page.getByRole("menuitem", { name: "People and agents, settings…" }).waitFor({ timeout: 5_000 });
-      } else expect(width).toBeGreaterThanOrEqual(410);
+      await page.locator("#conv-more-btn").tap();
+      await page.getByRole("menuitem", { name: "People and agents, settings…" }).waitFor({ timeout: 5_000 });
     } finally {
       await context.close();
     }

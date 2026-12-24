@@ -2414,13 +2414,13 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = "", f
 
   const files = attachments(text, (why) => (note.textContent = why));
   const row = h("div", "bug-form-row");
-  row.append(create, files.button);
+  row.append(create, files.button, note);
   const writeTitle = (): Promise<boolean> => suggestTitle(title, titleNote, generate, source, "Write the description first, then ↻.", generated);
   title.addEventListener("input", () => (title.dataset.generated = ""));
   const titleField = labelled("Title", titleRow, title, hasModel ? "a few words, or ↻ to write them from the description" : "a few words on what goes wrong");
   titleField.append(titleNote);
   // Where it goes, what it is, then who has it (Can #40762, Ümit #40773).
-  form.append(whereField, titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, setupRow, linkRow, pickedList, linkNote, row, note);
+  form.append(whereField, titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, setupRow, linkRow, pickedList, linkNote, row);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const where = target();

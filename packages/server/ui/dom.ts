@@ -70,7 +70,6 @@ export const dom = {
   navBackBtn: el<HTMLButtonElement>("nav-back-btn"),
   navForwardBtn: el<HTMLButtonElement>("nav-forward-btn"),
   detailsBtn: el<HTMLButtonElement>("details-btn"),
-  foldBtn: el<HTMLButtonElement>("fold-btn"),
   fileInput: el<HTMLInputElement>("file-input"),
   mentionMenu: el<HTMLUListElement>("mention-menu"),
   input: el<HTMLTextAreaElement>("composer-input"),
