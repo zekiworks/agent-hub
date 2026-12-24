@@ -10,7 +10,7 @@ import { dom, PHONE } from "./dom";
 import { errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
-import { closePane, onWorkspaceChange, openPane, refreshPane, registerExtension } from "./pane";
+import { closePane, onWorkspaceChange, openPane, refreshPane, registerExtension, renderRail } from "./pane";
 import { state, type View } from "./state";
 import { fetchMessage } from "./text";
 import { copyText } from "./render";
@@ -73,6 +73,7 @@ function renderHeaderButton(): void {
 let drawnSignature = "";
 onWorkspaceChange(() => {
   renderHeaderButton();
+  renderRail();
   const conv = conversationOf(state.view);
   const signature = conv ? `${conv.id}:${conv.pinnedMessages?.map((p) => p.seq).join(",") ?? ""}:${pinnedChecklist(conv) ? 1 : 0}` : "";
   if (signature !== drawnSignature) {
@@ -141,6 +142,13 @@ registerExtension({
     const conv = conversationOf(view);
     return !!conv && pinCount(conv) > 0;
   },
+  rail: {
+    icon: "pin",
+    phoneOnly: true,
+    label: () => `Pinned here, ${pinCount(conversationOf(state.view)!)}`,
+    title: () => "Pinned in this conversation",
+    badge: () => ({ text: String(pinCount(conversationOf(state.view)!)), tone: "plain" }),
+  },
   render: (body, view) => {
     const conv = conversationOf(view);
     if (!conv) return;
@@ -154,7 +162,8 @@ registerExtension({
         member ? () => postJson(`/api/conversations/${encodeURIComponent(conv.id)}/checklist/pin`, { from: state.me, pinned: false }).then(() => undefined) : undefined,
         "Unpin the checklist: hides it from the pin; it stays in the Checklist tab"));
     }
-    for (const pin of conv.pinnedMessages ?? []) {
+    // The latest pin first (Ümit #40239).
+    for (const pin of [...(conv.pinnedMessages ?? [])].reverse()) {
       // A click opens the message right here, whole, to read and copy (Ümit #13245, #13317: jumping to it on the left
       // was taken for nothing happening, and there was no way to copy it); "Show in the conversation" still jumps.
       const full = h("div", "pinned-full");

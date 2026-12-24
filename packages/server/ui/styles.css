@@ -706,6 +706,12 @@ button:disabled {
   cursor: pointer;
 }
 
+@media (min-width: 641px) {
+  .ws-tool.phone-only {
+    display: none;
+  }
+}
+
 .ws-tool:hover {
   color: var(--text);
 }

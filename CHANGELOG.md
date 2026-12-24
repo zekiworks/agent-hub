@@ -14,6 +14,9 @@
 - An approval or task for you in a room now shows a banner on the website, as it already sent a notification.
 - A message that arrived while the website was still fetching what it had missed counted twice in its banner ("2 new" for
   one message). It counts once, and an older missed message no longer replaces a newer one in the banner.
+- Pinned messages: the latest pin is at the top. A pin whose message is no longer there goes, where Unpin answered "not in
+  this conversation". On a phone the Workspace has the room's Files and pins buttons at its right edge, as it covers
+  those in the room's header.
 - In Agent Hub's app in a Mac's Dock, a file's name and Download save the file. They opened the share sheet
   instead.
 - The copy button of a video and any other file but a picture says that it copies a link, and offers to save the file

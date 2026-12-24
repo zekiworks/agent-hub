@@ -1634,11 +1634,13 @@ export class BusDatabase {
       .map((p) => p.participant_id);
   }
 
+  /** Pins whose message is no longer there are left out: nothing to open, and they could not be taken off (Ümit #40239). */
   private pinnedOf(conversationId: string): PinnedMessage[] {
     return this.db
       .query<{ seq: number; pinned_by: string; pinned_at: number }, [string]>(
         // Pins in the same millisecond keep the order they were made in (rowid).
-        "SELECT seq, pinned_by, pinned_at FROM pinned_messages WHERE conversation_id = ?1 ORDER BY pinned_at, rowid"
+        `SELECT p.seq, p.pinned_by, p.pinned_at FROM pinned_messages p JOIN messages m ON m.seq = p.seq
+         WHERE p.conversation_id = ?1 ORDER BY p.pinned_at, p.rowid`
       )
       .all(conversationId)
       .map((p) => ({ seq: p.seq, by: p.pinned_by, at: p.pinned_at }));
@@ -2387,7 +2389,8 @@ export class BusDatabase {
     const pinned = new Map<string, PinnedMessage[]>();
     for (const p of this.db
       .query<{ conversation_id: string; seq: number; pinned_by: string; pinned_at: number }, []>(
-        "SELECT conversation_id, seq, pinned_by, pinned_at FROM pinned_messages ORDER BY pinned_at, rowid"
+        `SELECT p.conversation_id, p.seq, p.pinned_by, p.pinned_at FROM pinned_messages p JOIN messages m ON m.seq = p.seq
+         ORDER BY p.pinned_at, p.rowid`
       )
       .all()) {
       pinned.set(p.conversation_id, [...(pinned.get(p.conversation_id) ?? []), { seq: p.seq, by: p.pinned_by, at: p.pinned_at }]);

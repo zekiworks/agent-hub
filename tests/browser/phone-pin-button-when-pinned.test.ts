@@ -1,6 +1,8 @@
 // On a phone the conversation's header shows the pin, with its count, once something is pinned there (Ümit #36854:
 // "no pin icon next to attachment icon, where are the pinned texts?"); with nothing pinned it stays in ⋯ only.
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect } from "bun:test";
+import path from "node:path";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
 import { post, startHub, type TestHub } from "../support/hub";
 
@@ -52,3 +54,45 @@ browserTest("on a 375 px phone the pin shows between the paperclip and ⋯, with
     await context.close();
   }
 }, 40_000);
+
+browserTest("over a phone's open Workspace the room's files and pins stay one tap away, the latest pin first; on a desktop the header has them", async () => {
+  const hash = `#/c/${encodeURIComponent(pinned)}`;
+  const { page, context } = await openSite(hub, { human: "maya", phone: true, width: 440, hash });
+  try {
+    await page.locator("#checklist-btn").click({ timeout: 10_000 });
+    const titles = page.locator("#pane .pinned-title");
+    await titles.filter({ hasText: "the plan to pin" }).waitFor({ timeout: 5_000 });
+    await titles.filter({ hasText: "and its checklist note" }).waitFor({ timeout: 5_000 });
+    expect(await titles.allTextContents()).toEqual(["@maya: and its checklist note", "@maya: the plan to pin"]);
+    const rail = page.locator("#ws-rail");
+    await rail.getByRole("button", { name: "Files" }).tap({ timeout: 5_000 });
+    await titles.first().waitFor({ state: "hidden", timeout: 5_000 });
+    await rail.getByRole("button", { name: "Pinned here, 2" }).tap({ timeout: 5_000 });
+    await titles.first().waitFor({ state: "visible", timeout: 5_000 });
+  } finally {
+    await context.close();
+  }
+  const desk = await openSite(hub, { human: "maya", hash });
+  try {
+    await desk.page.locator("#checklist-btn").click({ timeout: 10_000 });
+    await desk.page.locator("#pane .pinned-title").first().waitFor({ timeout: 5_000 });
+    expect(await desk.page.locator("#ws-rail .ws-tool[data-ext=pinned], #ws-rail .ws-tool[data-ext=shared]").filter({ visible: true }).count()).toBe(0);
+  } finally {
+    await desk.context.close();
+  }
+}, 40_000);
+
+browserTest("a pin whose message is no longer there is not listed, and can still be taken off", async () => {
+  const room = await post(hub, "/api/messages", "maya", { from: "maya", to: "@@gone-pin", text: "stays pinned" });
+  const lost = await post(hub, "/api/messages", "maya", { from: "maya", conversationId: room.message.conversationId, text: "will be gone" });
+  const url = `/api/conversations/${encodeURIComponent(room.message.conversationId)}/pinned`;
+  for (const seq of [room.message.seq, lost.message.seq]) await post(hub, url, "maya", { from: "maya", seq, pinned: true });
+  const db = new Database(path.join(hub.dataDir, "message-bus.sqlite"));
+  db.query("DELETE FROM messages WHERE seq = ?1").run(lost.message.seq);
+  const pins = () => db.query<{ seq: number }, [string]>("SELECT seq FROM pinned_messages WHERE conversation_id = ?1").all(room.message.conversationId).map((p) => p.seq);
+  const after = await post(hub, url, "maya", { from: "maya", seq: room.message.seq, pinned: true });
+  expect(after.conversation.pinnedMessages.map((p: { seq: number }) => p.seq)).toEqual([room.message.seq]);
+  await post(hub, url, "maya", { from: "maya", seq: lost.message.seq, pinned: false });
+  expect(pins()).toEqual([room.message.seq]);
+  db.close();
+}, 20_000);
