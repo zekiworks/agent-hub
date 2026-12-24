@@ -157,7 +157,8 @@ browserTest("answered on one device, the other stops ringing and never keeps its
     await button(can.page, "Call umit").click();
     const joins = [desk, phone].map((p) => p.page.getByRole("alertdialog").getByRole("button", { name: "Join" }));
     for (const join of joins) await join.waitFor({ timeout: 10_000 });
-    await Promise.all([joins[0]!.click(), joins[1]!.tap()]);
+    // The first answer takes the other's prompt away, perhaps under its tap.
+    await Promise.allSettled([joins[0]!.click({ timeout: 3000 }), joins[1]!.tap({ timeout: 3000 })]);
     await can.page.locator("#call-line", { hasText: "With umit" }).waitFor({ timeout: 10_000 });
     for (const end = Date.now() + 5000; (await desk.live()) + (await phone.live()) !== 1; ) {
       if (Date.now() > end) throw new Error("not exactly one microphone");
