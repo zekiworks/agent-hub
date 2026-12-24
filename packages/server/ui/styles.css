@@ -9587,6 +9587,27 @@ mark.msg-highlight {
   height: 100%;
   object-fit: contain;
 }
+/* A shared screen as wide as there is, the cameras in one row under it (Ümit #41583). */
+.call-feed:has(.call-screen):not(.full, .elsewhere) {
+  --tall: min(50vh, 720px);
+}
+.call-pictures.with-screen {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  width: 100%;
+}
+.call-picture.call-screen {
+  flex: 1 0 100%;
+  aspect-ratio: auto;
+  height: calc(var(--tall) * 0.76 / var(--screens));
+}
+.call-pictures.with-screen:not(:has(> :not(.call-screen))) > .call-screen {
+  height: calc(var(--tall) / var(--screens));
+}
+.with-screen > .call-picture:not(.call-screen) {
+  width: min(calc(var(--tall) * 0.3), calc(100% / var(--small) - 4px));
+}
 /* My own as in a mirror; the others get it as it is. */
 .call-picture video.mirrored {
   transform: scaleX(-1);
@@ -9603,8 +9624,8 @@ mark.msg-highlight {
 .call-picture.blank > .icon {
   display: block;
 }
-.call-picture.blank canvas {
-  visibility: hidden;
+.call-picture.blank :is(canvas, video) {
+  opacity: 0;
 }
 .call-picture figcaption {
   position: absolute;

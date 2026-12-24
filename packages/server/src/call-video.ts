@@ -1,4 +1,4 @@
-// Pictures of the cameras in a call, the same code on the Hub (calls.ts) and in the page (ui/cameras.ts): JPEGs, each
+// Pictures of the cameras and shared screens in a call, the same code on the Hub (calls.ts) and in the page (ui/cameras.ts): JPEGs, each
 // whole by itself, so any may be left out, and every browser writes and reads them.
 
 /** A picture's longer side at most, how often one is taken, and its JPEG quality: about 10 kB each. */
@@ -7,6 +7,20 @@ export const PICTURE_MS = 125;
 export const PICTURE_QUALITY = 0.6;
 /** The largest picture taken: many times the usual, for one full of detail. */
 export const MAX_PICTURE_BYTES = 60_000;
+
+/** The same of a shared screen (Ümit #41583): large enough to read, so fewer, and only of what has changed. */
+export const SCREEN_SIDE = 1600;
+export const SCREEN_MS = 400;
+export const SCREEN_QUALITY = 0.6;
+export const MAX_SCREEN_BYTES = 400_000;
+/**
+ * It goes in pieces of this size, no more than so many on their way at once, up and down: whole, one held the sound of a
+ * 1 Mbit/s line up by 0.8 s. Each begins with how many bytes come after it; down, the camera's number goes before that,
+ * with this bit.
+ */
+export const PIECE_BYTES = 8000;
+export const PIECES_AHEAD = 2;
+export const PIECE_BIT = 0x80000000;
 
 /** What a page puts before a picture: whom (by entry) it had shown when it took it. No one else may see it. */
 export function pictureHeader(shown: readonly number[]): Uint8Array<ArrayBuffer> {
@@ -18,22 +32,22 @@ export function pictureHeader(shown: readonly number[]): Uint8Array<ArrayBuffer>
 }
 
 /** A page's picture: whom it had shown, and where the JPEG begins; undefined for anything but a small JPEG after its header. */
-export function readPicture(raw: Uint8Array): { shown: number[]; at: number } | undefined {
+export function readPicture(raw: Uint8Array, screen = false): { shown: number[]; at: number } | undefined {
   const at = 1 + (raw[0] ?? 0) * 4;
-  if (raw.byteLength > at + MAX_PICTURE_BYTES || !smallJpeg(raw.subarray(at))) return undefined;
+  if (raw.byteLength > at + (screen ? MAX_SCREEN_BYTES : MAX_PICTURE_BYTES) || !smallJpeg(raw.subarray(at), screen ? SCREEN_SIDE : PICTURE_SIDE)) return undefined;
   const view = new DataView(raw.buffer, raw.byteOffset);
   return { shown: Array.from({ length: raw[0]! }, (_, i) => view.getUint32(1 + i * 4, true)), at };
 }
 
-/** Whether `file` is a JPEG of PICTURE_SIDE at most, as its own header says: a few bytes can also stand for a huge one. */
-function smallJpeg(file: Uint8Array): boolean {
+/** Whether `file` is a JPEG whose longer side is `side` at most, as its own header says: a few bytes can also stand for a huge one. */
+function smallJpeg(file: Uint8Array, side: number): boolean {
   if (file[0] !== 0xff || file[1] !== 0xd8) return false;
   for (let i = 2; i + 9 <= file.length && file[i] === 0xff; i += 2 + ((file[i + 2]! << 8) | file[i + 3]!)) {
     const kind = file[i + 1]!;
     // The segment with the size: C0 to CF, but for three that are something else.
     if (kind < 0xc0 || kind > 0xcf || kind === 0xc4 || kind === 0xc8 || kind === 0xcc) continue;
     const [height, width] = [(file[i + 5]! << 8) | file[i + 6]!, (file[i + 7]! << 8) | file[i + 8]!];
-    return height > 0 && width > 0 && Math.max(height, width) <= PICTURE_SIDE;
+    return height > 0 && width > 0 && Math.max(height, width) <= side;
   }
   return false;
 }

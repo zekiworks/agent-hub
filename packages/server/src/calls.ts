@@ -15,6 +15,7 @@
 // Cameras: the page that has a person's sound may show their camera too, on a channel of its own (WS /ws/call-video), so
 // that no picture is in the way of the sound. Pictures are passed on as they come and never kept: a page gets a few at a
 // time, and while it is behind only the newest of each camera waits. They follow the sound's rule for whoever comes in.
+// In its camera's place a page may show its person's screen (Ümit #41583): larger pictures, which go in pieces.
 import {
   CALL_CLOSED,
   MAX_CALL_AGENTS,
@@ -28,7 +29,7 @@ import {
 } from "@agent-bus/protocol";
 import { CALL_FRAME, JitterBuffer, toSamples } from "./call-audio";
 import type { CallText } from "./call-text";
-import { readPicture } from "./call-video";
+import { MAX_SCREEN_BYTES, PIECE_BIT, PIECE_BYTES, readPicture } from "./call-video";
 import { CallVoice } from "./call-voice";
 import type { Socket } from "./hub";
 import { HttpError } from "./http";
@@ -49,6 +50,9 @@ const PICTURES_AHEAD = 2;
 /** A camera's pictures are passed on this far apart (a page takes one every 125 ms), but for a few that came late together. */
 const PICTURE_GAP_MS = 80;
 const PICTURE_BURST_MS = 240;
+/** The same for a shared screen, of which a page sends one every 400 ms at most. */
+const SCREEN_GAP_MS = 250;
+const SCREEN_BURST_MS = 1000;
 
 /** No sound from someone's page for this long is a gap people hear (JitterBuffer waits 0.3 s at most). */
 const GAP_MS = 300;
@@ -71,6 +75,7 @@ interface Trouble {
 const noTrouble = (): Trouble => ({ since: Date.now(), gaps: 0, longest: 0, unsent: 0, broke: 0, late: 0 });
 
 const NEXT = JSON.stringify({ type: "next" } satisfies CallVideoServerFrame);
+const MORE = JSON.stringify({ type: "more" } satisfies CallVideoServerFrame);
 
 const CHANGED = "Who is in the call has changed: press 📞 again if you still want to.";
 
@@ -93,14 +98,22 @@ interface Seat {
   camera?: Camera;
   /** Pictures on their way to this page, and by camera the newest that waits until it has drawn one. */
   ahead: number;
+  /** The screen's picture going out in pieces, from `at` on; `turn`: its next piece goes before a camera's picture. */
+  partial?: { camera: number; picture: Uint8Array; at: number; turn: boolean };
   waiting: Map<number, Uint8Array>;
   trouble: Trouble;
   timer?: ReturnType<typeof setTimeout>;
 }
 
-/** Someone's camera, while it is on. */
+/** Someone's camera while it is on, or the screen they share. */
 interface Camera {
   id: number;
+  screen: boolean;
+  /** Pieces of a screen's next picture, and their size together. */
+  pieces: Uint8Array[];
+  size: number;
+  /** A screen's newest picture, and for whom: it is sent again only once the screen changes, so who comes later gets it here. */
+  last?: { shown: number[]; picture: Uint8Array };
   /** Its page was asked for the next picture. */
   asked: boolean;
   /** When a page that keeps the pace sends the next one. */
@@ -201,7 +214,7 @@ export class Calls {
               id: call.id,
               device: seat.device,
               turn: seat.turn,
-              people: [...call.seats.values()].map((s) => ({ id: s.person, entry: s.entry, ...(s.muted ? { muted: true as const } : {}), ...(s.camera ? { camera: s.camera.id } : {}) })),
+              people: [...call.seats.values()].map((s) => ({ id: s.person, entry: s.entry, ...(s.muted ? { muted: true as const } : {}), ...(s.camera ? { camera: s.camera.id } : {}), ...(s.camera?.screen ? { screen: true as const } : {}) })),
               ringing: [...this.rings.values()].filter((r) => r.call === call).map((r) => r.to),
               ...(call.since !== undefined ? { since: call.since } : {}),
               ...(call.room ? { room: call.room } : {}),
@@ -551,7 +564,9 @@ export class Calls {
     if (frame?.type === "shown" && Array.isArray(frame.entries)) {
       const call = this.callOf(seat.person)!;
       for (const other of call.seats.values()) {
-        if (other !== seat && frame.entries.includes(other.entry) && !seat.open.has(other.entry)) seat.open.set(other.entry, seat.heard.waiting);
+        if (other === seat || !frame.entries.includes(other.entry) || seat.open.has(other.entry)) continue;
+        seat.open.set(other.entry, seat.heard.waiting);
+        this.showScreen(call, other, seat);
       }
       return this.askPicture(call, seat);
     }
@@ -637,7 +652,10 @@ export class Calls {
     this.endPictures(call, seat, CALL_CLOSED.moved);
     seat.video = ws;
     if (ws.data.kind === "call") ws.data.person = seat.person;
-    for (const other of call.seats.values()) this.askPicture(call, other);
+    for (const other of call.seats.values()) {
+      this.showScreen(call, seat, other);
+      this.askPicture(call, other);
+    }
   }
 
   /** A frame on the pictures' channel of `seat`. */
@@ -651,24 +669,43 @@ export class Calls {
     }
     if (frame?.type !== "camera") return;
     if (frame.on !== true) return this.cameraOff(call, seat);
-    if (seat.camera) return;
-    seat.camera = { id: ++this.cameras, asked: false, due: 0 };
+    const screen = frame.screen === true;
+    if (seat.camera?.screen === screen) return;
+    this.dropWaiting(call, seat);
+    seat.camera = { id: ++this.cameras, screen, pieces: [], size: 0, asked: false, due: 0 };
     this.tell(this.people(call));
     this.askPicture(call, seat);
   }
 
+  /** A piece of `sender`'s screen: the whole picture once the last is there. */
+  private piece(sender: Seat, camera: Camera, raw: Buffer): Buffer | undefined {
+    if (raw.byteLength <= 4 || raw.byteLength > 4 + PIECE_BYTES) return undefined;
+    // The names it is for come before it.
+    if (camera.size + raw.byteLength > MAX_SCREEN_BYTES + PIECE_BYTES) return undefined;
+    camera.pieces.push(raw.subarray(4));
+    camera.size += raw.byteLength - 4;
+    if (raw.readUInt32LE(0) > 0) return void sender.video!.send(MORE);
+    const whole = Buffer.concat(camera.pieces);
+    camera.pieces = [];
+    camera.size = 0;
+    return whole;
+  }
+
   /** A picture from `sender`'s camera, for those its page had shown when it took it: one taken before that is for nobody. */
-  private picture(call: Call, sender: Seat, raw: Buffer): void {
+  private picture(call: Call, sender: Seat, data: Buffer): void {
     const { camera } = sender;
     if (!camera) return;
+    const raw = camera.screen ? this.piece(sender, camera, data) : data;
+    if (!raw) return;
     camera.asked = false;
     const now = performance.now();
-    const picture = camera.due - now > PICTURE_BURST_MS ? undefined : readPicture(raw);
+    const picture = camera.due - now > (camera.screen ? SCREEN_BURST_MS : PICTURE_BURST_MS) ? undefined : readPicture(raw, camera.screen);
     if (picture?.shown.length) {
-      camera.due = Math.max(camera.due, now) + PICTURE_GAP_MS;
+      camera.due = Math.max(camera.due, now) + (camera.screen ? SCREEN_GAP_MS : PICTURE_GAP_MS);
       // The camera's number takes the place of the last entry, right before the JPEG: nothing is copied.
       const out = raw.subarray(picture.at - 4);
       out.writeUInt32LE(camera.id);
+      if (camera.screen) camera.last = { shown: picture.shown, picture: out };
       for (const viewer of call.seats.values()) {
         if (!this.maySee(viewer, sender) || !picture.shown.includes(viewer.entry)) continue;
         viewer.waiting.set(camera.id, out);
@@ -683,23 +720,63 @@ export class Calls {
     return viewer !== sender && viewer.video !== undefined && sender.open.has(viewer.entry);
   }
 
-  /** Sends `viewer` what waits, as far as its page keeps up, the camera longest without a turn first. */
+  /** `viewer` may see `sender` from now on: at once what was last taken of their screen, if it was for them too. */
+  private showScreen(call: Call, viewer: Seat, sender: Seat): void {
+    const { camera } = sender;
+    if (!camera?.last?.shown.includes(viewer.entry) || !this.maySee(viewer, sender)) return;
+    viewer.waiting.set(camera.id, camera.last.picture);
+    this.sendWaiting(call, viewer);
+  }
+
+  /**
+   * Sends `viewer` what waits, as far as its page keeps up, the camera longest without a turn first. One screen's picture
+   * at a time goes out, a piece of it in turn with the cameras' pictures, which are no larger.
+   */
   private sendWaiting(call: Call, viewer: Seat): void {
-    for (const [id, picture] of viewer.waiting) {
-      if (viewer.ahead >= PICTURES_AHEAD) return;
+    const senderOf = (id: number): Seat => this.camerasOf(call).find((seat) => seat.camera!.id === id)!;
+    while (viewer.ahead < PICTURES_AHEAD) {
+      const { partial } = viewer;
+      const next = partial?.turn ? undefined : [...viewer.waiting].find(([id]) => !partial || !senderOf(id).camera!.screen);
+      if (!next) {
+        if (!partial) return;
+        this.sendPiece(call, viewer, partial, senderOf(partial.camera));
+        continue;
+      }
+      const [id, picture] = next;
       viewer.waiting.delete(id);
+      const sender = senderOf(id);
+      if (sender.camera!.screen) {
+        viewer.partial = { camera: id, picture: picture.subarray(4), at: 0, turn: true };
+        continue;
+      }
+      if (partial) partial.turn = true;
       viewer.ahead++;
       viewer.video!.send(picture);
-      const sender = this.camerasOf(call).find((seat) => seat.camera!.id === id);
-      if (sender) this.askPicture(call, sender);
+      this.askPicture(call, sender);
     }
+  }
+
+  private sendPiece(call: Call, viewer: Seat, partial: NonNullable<Seat["partial"]>, sender: Seat): void {
+    const { picture, at } = partial;
+    const data = picture.subarray(at, at + PIECE_BYTES);
+    const piece = Buffer.allocUnsafe(8 + data.byteLength);
+    piece.writeUInt32LE((partial.camera | PIECE_BIT) >>> 0, 0);
+    piece.writeUInt32LE(picture.byteLength - at - data.byteLength, 4);
+    piece.set(data, 8);
+    viewer.ahead++;
+    viewer.video!.send(piece);
+    Object.assign(partial, { at: at + data.byteLength, turn: false });
+    if (partial.at < picture.byteLength) return;
+    viewer.partial = undefined;
+    // Only now: the next one is as new as it can be once there is room for it.
+    this.askPicture(call, sender);
   }
 
   /** Asks `sender`'s page for its next picture, once someone may see it who has none of it waiting. */
   private askPicture(call: Call, sender: Seat): void {
     const { camera } = sender;
     if (!camera || camera.asked) return;
-    if (![...call.seats.values()].some((viewer) => this.maySee(viewer, sender) && !viewer.waiting.has(camera.id))) return;
+    if (![...call.seats.values()].some((viewer) => this.maySee(viewer, sender) && !viewer.waiting.has(camera.id) && viewer.partial?.camera !== camera.id)) return;
     camera.asked = true;
     sender.video!.send(NEXT);
   }
@@ -711,10 +788,18 @@ export class Calls {
   /** `seat`'s camera is off, and everyone's page takes it away. */
   private cameraOff(call: Call, seat: Seat): void {
     if (!seat.camera) return;
-    // What of it still waited is for nobody.
-    for (const other of call.seats.values()) other.waiting.delete(seat.camera.id);
+    this.dropWaiting(call, seat);
     seat.camera = undefined;
     this.tell(this.people(call));
+  }
+
+  /** What still waits of `seat`'s camera is for nobody any more. */
+  private dropWaiting(call: Call, seat: Seat): void {
+    if (!seat.camera) return;
+    for (const other of call.seats.values()) {
+      other.waiting.delete(seat.camera.id);
+      if (other.partial?.camera === seat.camera.id) other.partial = undefined;
+    }
   }
 
   /** `seat`'s pictures end, both ways. */
@@ -722,6 +807,7 @@ export class Calls {
     const { video } = seat;
     seat.video = undefined;
     seat.ahead = 0;
+    seat.partial = undefined;
     seat.waiting.clear();
     this.cameraOff(call, seat);
     video?.close(code);

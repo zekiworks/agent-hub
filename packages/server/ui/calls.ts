@@ -10,7 +10,7 @@
 import { CALL_CLOSED, MAX_CALL_AGENTS, MAX_CALL_PEOPLE, SYSTEM_AGENT_ID, type CallSeatResponse, type Conversation, type CallState, type IncomingRing, type MyCall } from "@agent-bus/protocol";
 import { ApiError, postJson, SESSION_KEY } from "./api";
 import { drawFeed, feedShown } from "./callfeed";
-import { cameraNote, cameraOn, drawCamera, followCameras, pictures, pressCamera } from "./cameras";
+import { cameraNote, drawCamera, drawScreen, followCameras, pictureDue, pictures, pressCamera, pressScreen, showing } from "./cameras";
 import { askChoice } from "./dialogs";
 import { dom, HANDHELD, PHONE, roomBehind } from "./dom";
 import { errorText, nameList } from "./format";
@@ -97,6 +97,7 @@ function openSound(): { mine: Sound; ready: Promise<void> } {
     node.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
       const { socket } = mine;
       if (!mine.muted && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < BEHIND_BYTES) socket.send(event.data);
+      pictureDue();
     };
     audio.createMediaStreamSource(mic).connect(node);
     mine.speaker = new AudioWorkletNode(audio, "call-speaker", { numberOfInputs: 0, outputChannelCount: [1] });
@@ -646,17 +647,19 @@ function lineOf(at: MyCall, away = !feedShown()): HTMLElement[] {
   return parts;
 }
 
-/** Camera, microphone and hanging up. */
+/** Camera, screen, microphone and hanging up. */
 function callControls(): HTMLElement[] {
   const camera = control("call-control", pressCamera);
   drawCamera(camera);
+  const screen = control("call-control", pressScreen);
+  drawScreen(screen);
   const mute = control("call-control", () => setMuted(!sound?.muted));
   drawMute(mute);
   const end = control("call-control call-end", hangUp);
   setIcon(end, "phone-off");
   end.title = "Hang up";
   end.setAttribute("aria-label", end.title);
-  return [camera, mute, end];
+  return [camera, screen, mute, end];
 }
 
 function ringCard(ring: IncomingRing): HTMLElement {
@@ -710,7 +713,7 @@ export function draw(): void {
   const elsewhere = at?.room !== undefined && !(page.view.kind === "conversation" && page.view.id === at.room.id);
   const bar = at !== undefined && !headingSeen && !(mine && feedShown());
   // Drawn only when something on them changed: a press between two drawings would otherwise land on nothing.
-  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, cameraOn(), cameraNote(), pictures.childElementCount, elsewhere, sound?.heard !== undefined]);
+  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, showing(), cameraNote(), pictures.childElementCount, elsewhere, sound?.heard !== undefined]);
   if (next === drawn) return;
   drawn = next;
   drawFeed(mine ? { line: lineOf(at, false), pictures, buttons: callControls(), heard: sound?.heard, elsewhere } : undefined);

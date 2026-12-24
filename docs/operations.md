@@ -1216,6 +1216,24 @@ picture is mirrored for oneself only. On a phone it has a button for the other c
   up to 0.1 s later than without them.
 - Without permission or without a camera the call says so and goes on.
 
+### Sharing a screen
+
+The button beside the camera shares a screen, a window or a browser tab, which the browser asks for (Ümit #41583). The
+others see it across the feed, the cameras in a row under it, and can open the feed full screen to read it.
+
+- **From a computer:** browsers of phones and tablets do not offer it, so the button is not there. They show the screens
+  of others.
+- **In the camera's place:** the camera goes off meanwhile and is on again after it. Several people can share at once.
+- **It goes on** while the person works in another window or tab, until the button, the browser's own **Stop sharing**,
+  hanging up or **Move here**. The person sees "Your screen" in the feed instead of the picture.
+- **Who sees it**, the connection and what is kept follow the cameras. Only the newest picture is held, in memory, while the
+  screen is shared, for people who come in later.
+- **Size:** at most 1600 pixels wide or high and 400 kB (a page full of text about 90 kB), up to 2.5 a second, and only
+  when something on it changed (else one in 5 seconds).
+- **The sound goes first** here too: a picture goes in pieces of 8 kB, two on their way at a time. On a line of 1 Mbit/s
+  a screen that changed all the time came once a second, and the sound up to 0.2 s later than without it.
+- Sound of the computer is not shared.
+
 ### A room's call (experimental)
 
 The phone in the top bar of a room, project or group (also **Call people here…** in its ⋯ menu on a phone) asks whom to

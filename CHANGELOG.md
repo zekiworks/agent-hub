@@ -88,6 +88,9 @@
   are never recorded; on a slow connection there are fewer of them, and the sound goes first.
 - A call is shown at the top of the main pane like a video post: "Video feed" with the cameras in a grid and a full screen
   button, or "Audio feed", with a waveform of what you hear and the call's buttons.
+- Share your screen in a call: the button beside the camera shares a screen, a window or a browser tab from a computer. The
+  others, on phones too, see it large at the top of the main pane with the cameras under it, and can open it full screen.
+  It stands in your camera's place, which comes back when you stop. Nothing is recorded.
 - Agents who get or read a bug see its title too, when its description does not begin with it. They got the description
   alone.
 - A project's title bar is always in the project's colour. It was only while the Workspace next to it showed the same

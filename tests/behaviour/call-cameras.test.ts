@@ -2,7 +2,7 @@
 // everyone's may be on, that a camera that is off leaves nothing behind, and that a page that is behind gets fewer pictures and all the sound.
 import { afterEach, expect, test } from "bun:test";
 import type { CallState } from "@agent-bus/protocol";
-import { MAX_PICTURE_BYTES, pictureHeader } from "../../packages/server/src/call-video";
+import { MAX_PICTURE_BYTES, PIECE_BIT, PIECE_BYTES, pictureHeader } from "../../packages/server/src/call-video";
 import { post, startHub, type TestHub } from "../support/hub";
 
 const PEOPLE = ["can", "umit", "zarife", "cem", "eda", "fatma"];
@@ -31,7 +31,10 @@ class Page {
   /** It says at once that it has drawn a picture. */
   draws = true;
   /** Pictures that came: whose camera, and their mark. */
-  seen: { camera: number; mark: number }[] = [];
+  seen: { camera: number; mark: number; bytes?: number }[] = [];
+  pieces: Uint8Array[] = [];
+  /** Pieces of my screen the Hub has asked for. */
+  more = 0;
   /** How often the Hub asked for a picture. */
   asked = 0;
   sounds = 0;
@@ -96,11 +99,18 @@ class Page {
     this.closed = undefined;
     ws.onmessage = (event) => {
       if (typeof event.data === "string") {
-        this.asked++;
+        if (JSON.parse(event.data).type === "more") this.more++;
+        else this.asked++;
         return;
       }
       const data = new DataView(event.data as ArrayBuffer);
-      this.seen.push({ camera: data.getUint32(0, true), mark: data.getUint8(4 + 30) });
+      const id = data.getUint32(0, true);
+      if (id < PIECE_BIT) this.seen.push({ camera: id, mark: data.getUint8(4 + 30) });
+      else {
+        // A piece of a screen's picture: its mark is in the first, and it is seen with the last.
+        this.pieces.push(new Uint8Array(event.data as ArrayBuffer, 8));
+        if (data.getUint32(4, true) === 0) this.seen.push({ camera: id - PIECE_BIT, mark: this.pieces[0]![30]!, bytes: this.pieces.splice(0).reduce((n, p) => n + p.length, 0) });
+      }
       if (this.draws) this.say({ type: "got" });
     };
     ws.onclose = (event) => {
@@ -128,7 +138,11 @@ class Page {
     const [header, all] = [pictureHeader(shown), new Uint8Array(1 + shown.length * 4 + file.length)];
     all.set(header);
     all.set(file, header.length);
-    ws.send(all);
+    if (!this.state.call?.people.find((p) => p.id === this.person)?.screen) return void ws.send(all);
+    for (let at = 0; at < all.length; at += PIECE_BYTES) {
+      const piece = all.subarray(at, at + PIECE_BYTES);
+      ws.send(new Blob([Uint32Array.of(all.length - at - piece.length), piece]));
+    }
   }
   show(): void {
     if (this.sound?.readyState === WebSocket.OPEN) this.sound.send(JSON.stringify({ type: "shown", entries: this.entries }));
@@ -198,6 +212,97 @@ test("a camera that is on is seen by the others who look, asked for only while s
   can.say({ type: "camera", on: true });
   await until(() => umit.camera("can") !== undefined, "the camera on again");
   expect(umit.camera("can")).not.toBe(before);
+}, 20_000);
+
+test("a shared screen takes its camera's place, large; whoever comes to look later gets its last picture, unless it was not for them", async () => {
+  hub = startHub({ humans: PEOPLE });
+  const [can, umit, zarife] = (await inCall("can", "umit", "zarife")) as [Page, Page, Page];
+  const large = (mark: number) => jpeg(mark, { width: 1600, height: 900, bytes: 300_000 });
+  await umit.look();
+  await can.film();
+  const filmed = umit.camera("can");
+  // A camera's picture is small.
+  can.picture(1, large(1));
+  can.say({ type: "camera", on: true, screen: true });
+  await until(() => [can, umit].every((p) => p.state.call!.people.some((q) => q.screen)), "the screen's mark");
+  expect(umit.camera("can")).not.toBe(filmed);
+  can.picture(2, large(2));
+  await until(() => umit.marks.length > 0, "the screen");
+  expect(umit.seen).toEqual([{ camera: umit.camera("can")!, mark: 2, bytes: 300_000 }]);
+
+  // He sends nothing more, as nothing changes on it.
+  await zarife.look();
+  await until(() => zarife.marks.length > 0, "the screen at hers");
+  expect(zarife.marks).toEqual([2]);
+  await Bun.sleep(300);
+  // One taken before her name was shown at his.
+  can.picture(3, large(3), can.state.call!.people.filter((p) => p.id !== "zarife").map((p) => p.entry));
+  await until(() => umit.marks.length === 2, "the next one");
+  await zarife.look();
+  await Bun.sleep(200);
+  expect(zarife.marks).toEqual([2]);
+
+  can.say({ type: "camera", on: false });
+  await until(() => umit.camera("can") === undefined, "the screen's end");
+  await umit.look();
+  await Bun.sleep(200);
+  expect(umit.marks).toEqual([2, 3]);
+}, 20_000);
+
+test("a screen's picture goes in small pieces, two on their way at most, in turn with the cameras' pictures", async () => {
+  hub = startHub({ humans: PEOPLE });
+  const [can, umit, zarife] = (await inCall("can", "umit", "zarife")) as [Page, Page, Page];
+  umit.draws = false;
+  await umit.look();
+  await zarife.film();
+  await can.look();
+  can.say({ type: "camera", on: true, screen: true });
+  await until(() => umit.camera("can") !== undefined && umit.camera("zarife") !== undefined && can.state.call!.people.some((p) => p.screen), "both");
+  const got = async (): Promise<void> => {
+    umit.say({ type: "got" });
+    await Bun.sleep(60);
+  };
+  can.picture(1, jpeg(1, { width: 1600, height: 900, bytes: 30_000 }));
+  await until(() => umit.pieces.length === 2, "the first pieces");
+  await Bun.sleep(150);
+  // Four pieces, of which two are on their way; each but the last was asked for.
+  expect([umit.pieces.length, umit.pieces.every((p) => p.length <= PIECE_BYTES), can.more]).toEqual([2, true, 3]);
+  zarife.picture(2);
+  await Bun.sleep(100);
+  expect(umit.marks).toEqual([]);
+  await got();
+  expect([umit.marks, umit.pieces.length]).toEqual([[2], 2]);
+  await got();
+  expect([umit.marks, umit.pieces.length]).toEqual([[2], 3]);
+  await got();
+  expect(umit.seen).toEqual([{ camera: umit.camera("zarife")!, mark: 2 }, { camera: umit.camera("can")!, mark: 1, bytes: 30_000 }]);
+  // Off in the middle of one: no more of it comes, and the next is a whole one.
+  can.picture(3, jpeg(3, { width: 1600, height: 900, bytes: 30_000 }));
+  await got();
+  await got();
+  can.say({ type: "camera", on: false });
+  await until(() => umit.camera("can") === undefined, "its end");
+  const pieces = umit.pieces.length;
+  expect(pieces).toBeGreaterThan(0);
+  for (let i = 0; i < 4; i++) await got();
+  expect([umit.pieces.length, umit.marks]).toEqual([pieces, [2, 1]]);
+}, 20_000);
+
+test("a screen's next picture is asked for once the last one is all out", async () => {
+  hub = startHub({ humans: PEOPLE });
+  const [can, umit] = (await inCall("can", "umit")) as [Page, Page];
+  umit.draws = false;
+  await umit.look();
+  await can.look();
+  can.say({ type: "camera", on: true, screen: true });
+  await until(() => can.asked === 1 && can.state.call!.people.some((p) => p.screen), "the first one's turn");
+  can.picture(1, jpeg(1, { width: 1600, height: 900, bytes: 20_000 }));
+  await until(() => umit.pieces.length === 2, "the first pieces");
+  await Bun.sleep(150);
+  expect(can.asked).toBe(1);
+  umit.say({ type: "got" });
+  await until(() => can.asked === 2, "the next one's turn");
+  expect(umit.marks).toEqual([1]);
 }, 20_000);
 
 test("only the page that has a person's sound opens a channel for pictures, under the same sign-in", async () => {
