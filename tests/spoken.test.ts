@@ -108,5 +108,5 @@ test("in a call's talk only someone addressed counts, not one named in passing",
   const strict = (text: string) => spokenMentions(text, names, true);
   expect(strict("Mention codex, look at the log.")).toBe("@codex, look at the log.");
   expect(strict("Codex, look at the log.")).toBe("@codex, look at the log.");
-  for (const said of ["Codex is slow today.", "We wait for codex review tomorrow.", "Fine by me. Codecs.", "I like it, codex."]) expect(strict(said)).toBe(said);
+  for (const said of ["Codex is slow today.", "We wait for codex review tomorrow.", "Fine by me. Codecs.", "I like it, codex.", "We mentioned codex earlier.", "He mentions codex."]) expect(strict(said)).toBe(said);
 });

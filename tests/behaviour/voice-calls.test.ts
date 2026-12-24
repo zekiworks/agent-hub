@@ -60,8 +60,8 @@ class Phone {
     return { status: res.status, ...((await res.json()) as object) };
   }
   /** 📞 in a room. */
-  async callRoom(room: string): Promise<Answer> {
-    const answer = await this.ask("room", { room });
+  async callRoom(room: string, call?: string): Promise<Answer> {
+    const answer = await this.ask("room", { room, call });
     if (answer.ticket) this.connect(answer.ticket);
     return answer;
   }
@@ -459,7 +459,7 @@ let service: ReturnType<typeof Bun.serve> | undefined;
 afterEach(() => service?.stop(true));
 
 /** Opens pages for `ids`, all in one room with the agent alpha; the room's id. */
-async function openRoom(ids: string[], others: string[] = []): Promise<{ phones: Phone[]; room: string; alpha: string; close: () => void }> {
+async function openRoom(ids: string[], others: string[] = [], options: Record<string, unknown> = {}): Promise<{ phones: Phone[]; room: string; alpha: string; close: () => void }> {
   stt = { url: "", asked: 0, answer: () => undefined, down: false };
   service = Bun.serve({
     port: 0,
@@ -472,7 +472,7 @@ async function openRoom(ids: string[], others: string[] = []): Promise<{ phones:
       return stt.down ? new Response("down", { status: 500 }) : Response.json({ text: who.map((id) => words[id] ?? "").join(" + "), language: "en", duration: 1 });
     },
   });
-  const phones = open(ids, { sttUrl: `http://127.0.0.1:${service.port}` });
+  const phones = open(ids, { sttUrl: `http://127.0.0.1:${service.port}`, ...options });
   const alpha = await connectAgent(hub, "alpha");
   const { message } = await post(hub, "/api/messages", ids[0]!, { from: ids[0], to: "#team", text: "our room" });
   await post(hub, `/api/conversations/${message.conversationId}/members`, ids[0]!, { from: ids[0], ids: [...ids.slice(1), ...others, alpha.id] });
@@ -549,7 +549,7 @@ test("someone of the room joins its running call without being asked; it is not 
   await umit.join();
   await zarife.ask("answer", { ring: zarife.state.rings[0]!.id, accept: false });
   await until(() => zarife.state.rooms?.length === 1, "the running call");
-  expect(zarife.state.rooms).toEqual([{ id: room, people: ["can", "umit"] }]);
+  expect(zarife.state.rooms).toEqual([{ id: room, call: can.state.call!.id, people: ["can", "umit"] }]);
   expect(cem.state.rooms).toBeUndefined();
   // Neither way between the two: what is private would be written down.
   expect((await cem.call("can")).status).toBe(409);
@@ -612,3 +612,52 @@ test("a room of nine people cannot be called, nor one without another person", a
   expect((await phones[0]!.callRoom(message.conversationId)).status).toBe(409);
   close();
 }, 20_000);
+
+test("Join on a room's call that is over rings nobody; the last person rung can join a full room by its button", async () => {
+  const { phones, room, close } = await openRoom(PEOPLE.slice(0, 8));
+  const [can, umit, zarife] = phones as [Phone, Phone, Phone];
+  await can.callRoom(room);
+  await until(() => umit.state.rings.length === 1, "her prompt");
+  await umit.join();
+  await until(() => zarife.state.rooms?.length === 1, "the running call");
+  const over = zarife.state.rooms![0]!.call;
+  expect((await zarife.callRoom(room, over)).status).toBe(200);
+  await until(() => can.people.length === 3, "her in it");
+  await can.hangUp();
+  await umit.hangUp();
+  await until(() => zarife.state.rooms === undefined, "the end");
+  expect((await zarife.callRoom(room, over)).status).toBe(410);
+  expect(can.state.rings).toEqual([]);
+  close();
+}, 30_000);
+
+test("agents addressed in a call are woken within the room's wake budget; the missed-call line of a DM cannot be deleted", async () => {
+  const { phones, room, alpha, close } = await openRoom(["can", "umit"], [], { wakeBudget: 1, calls: { ringMs: 700 } });
+  const [can, umit] = phones as [Phone, Phone];
+  await can.call("umit");
+  await until(() => can.state.call !== undefined, "his call");
+  await until(() => can.state.call === undefined, "nobody answering");
+  const state = await (await fetch(`${hub.url}/api/state`, { headers: hub.as("umit") })).json();
+  const dm = (state as any).conversations.find((c: { kind: string }) => c.kind === "dm");
+  const [line] = ((await (await fetch(`${hub.url}/api/conversations/${dm.id}/messages`, { headers: hub.as("umit") })).json()) as any).messages;
+  expect(line.text).toContain("missed a call");
+  const gone = await fetch(`${hub.url}/api/messages/${line.seq}/delete`, { method: "POST", headers: { "Content-Type": "application/json", ...hub.as("can") }, body: JSON.stringify({ from: "can" }) });
+  expect(gone.status).toBe(403);
+
+  words.can = words.umit = "";
+  await can.callRoom(room);
+  await until(() => umit.state.rings.length === 1, "her prompt");
+  await umit.join();
+  await until(() => umit.heard.length > 0, "sound");
+  muteAll(phones);
+  await writes(room, 1);
+  await says(can, "Alpha, look at the log.");
+  await writes(room, 2);
+  await says(can, "Alpha, look again.");
+  await writes(room, 3);
+  await says(can, "We mentioned Alpha earlier.");
+  const lines = await writes(room, 4);
+  expect(lines.slice(1).map((l: any) => [l.wake, l.wouldWake])).toEqual([[[alpha], undefined], [[], [alpha]], [[], undefined]]);
+  expect(lines.at(-1)!.text).toBe("call> 🎙 can: We mentioned Alpha earlier.");
+  close();
+}, 30_000);

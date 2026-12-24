@@ -50,13 +50,13 @@ export interface CallState {
   call?: MyCall;
   rings: IncomingRing[];
   /** Calls running in rooms this person is in, which they may join. */
-  rooms?: { id: string; people: string[] }[];
+  rooms?: { id: string; call: string; people: string[] }[];
 }
 
 /**
  * POST /api/calls/ring {to, device, merge?}: 409 with `merge` when `to` is in a call of their own; sent back with it, they
  * are asked to put the two together, as long as neither has changed. /api/calls/answer {ring, device, accept, others?}, and
- * /api/calls/take {call, device}. /api/calls/room {room, device} calls everyone in a room, or joins its running call.
+ * /api/calls/take {call, device}. /api/calls/room {room, device, call?} calls everyone in a room, or joins its running `call`.
  */
 export interface CallSeatResponse {
   /** For the page that now carries the sound: signs its /ws/call in. */

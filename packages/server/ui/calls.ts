@@ -228,6 +228,8 @@ const others = (ids: readonly string[]): string => nameList(ids.filter((id) => i
 function call(to: string): void {
   // They are calling me: that call, not a second one.
   const ringing = now.rings.find((r) => r.from === to);
+  // A room's call is written down, which its own prompt says: this button does not stand for it.
+  if (ringing?.room) return showNotice(`${participantDisplayName(to)} is calling ${ringing.room.name}. Press Join or Not now in that prompt first.`);
   if (ringing) return join(ringing);
   void step(!now.call, async () => {
     let merge: string | undefined;
@@ -266,16 +268,16 @@ function join(ring: IncomingRing): void {
 function callRoom(): void {
   const conv = page.view.kind === "conversation" ? page.conversations.get(page.view.id) : undefined;
   if (!conv) return;
-  const running = now.rooms?.some((r) => r.id === conv.id) === true;
+  const running = now.rooms?.find((r) => r.id === conv.id);
   if (now.call) return showNotice(now.call.room?.id === conv.id ? "You are in this call." : "You are in another call. Hang up first: a room's call is its own.");
   void step(true, async () => {
     const written = page.speechToText ? "What everyone says is written into this room by speech-to-text, for its agents too." : "It is not written down: this Hub has no speech-to-text service.";
     const answer = await askChoice(
       running ? `Join the call in ${conversationTitle(conv)}?` : `Call everyone in ${conversationTitle(conv)}?`,
-      [running ? `In it: ${others(now.rooms?.find((r) => r.id === conv.id)?.people ?? [])}.` : `This rings ${others(conv.members.filter((id) => page.humans.includes(id)))}.`, `${written} The sound is not kept. Experimental.`],
+      [running ? `In it: ${others(running.people)}.` : `This rings ${others(conv.members.filter((id) => page.humans.includes(id)))}.`, `${written} The sound is not kept. Experimental.`],
       [running ? "Join" : "Call"]
     );
-    return answer === null ? undefined : postJson<CallSeatResponse>("/api/calls/room", { room: conv.id, device });
+    return answer === null ? undefined : postJson<CallSeatResponse>("/api/calls/room", { room: conv.id, device, call: running?.call });
   });
 }
 

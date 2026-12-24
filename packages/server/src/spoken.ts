@@ -66,7 +66,7 @@ const TRAILING = new RegExp(`(\\S)(,\\s+)(${WORD}(?:\\s+${WORD}){0,2})(?=\\s*[.!
 // Ümit #20719, Codex #20725).
 const COMMAND = new RegExp(`(^|[^\\p{L}\\p{N}@'’-])(${WORD})(?=\\s+(?:please\\s+)?(?:review|check)\\b)`, "giu");
 
-/** `strict`: only "mention NAME", "at NAME" and "NAME, …", for talk between people that names agents in passing. */
+/** `strict`: only "mention NAME" (not "mentioned"), "at NAME" and "NAME, …", for talk that names agents in passing. */
 export function spokenMentions(text: string, names: readonly SpokenName[], strict = false): string {
   const keys: Array<[string, string]> = [];
   const people = new Set(names.filter((n) => n.person).map((n) => n.id));
@@ -157,6 +157,10 @@ export function spokenMentions(text: string, names: readonly SpokenName[], stric
     const trigger = m[1] as string;
     const said = m[2] as string;
     const words = said.split(/\s+/);
+    if (strict && !/^(mention|at)$/i.test(trigger)) {
+      MENTION.lastIndex = m.index + trigger.length;
+      continue;
+    }
     // No Hub name here: look again right after this trigger word, not after the words it tried.
     MENTION.lastIndex = m.index + trigger.length;
     for (let n = words.length; n >= 1; n--) {

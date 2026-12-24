@@ -5,12 +5,13 @@
 //
 // A line wakes nobody, unless an agent of the room was named in it ("mention codex …"): ten minutes of talk would
 // otherwise start dozens of turns. The room's agents read the lines at their next turn.
-import { CALL_SYSTEM_SOURCE, SYSTEM_AGENT_ID, titledName, conversationLabel, type Conversation } from "@agent-bus/protocol";
+import { CALL_SYSTEM_SOURCE, SYSTEM_AGENT_ID, conversationLabel, spokenLine, titledName, type Conversation } from "@agent-bus/protocol";
 import { CALL_FRAME, CALL_RATE } from "./call-audio";
 import type { BusContext } from "./context";
 import { speechToText } from "./files";
 import { NOTICE_HOLD_MS, recipientsFor } from "./messages";
 import { spokenMentions } from "./spoken";
+import { noticeHeld, owe, spendWakes } from "./wake-budget";
 
 const FRAME_MS = (CALL_FRAME / CALL_RATE) * 1000;
 const frames = (ms: number): number => Math.round(ms / FRAME_MS);
@@ -122,7 +123,7 @@ export class CallText {
     /** The person still belongs in the room; asked again once their words are there. */
     private readonly inRoom: (person: string) => boolean
   ) {
-    this.root = this.post(
+    this.root = this.say(
       `📞 ${by} started a call in this room. What is said is written down here by speech-to-text, so words can be wrong, and nobody typed them. Agents: answer what is asked of you by name; the rest is for reading.`
     );
     const conversation = this.ctx.db.getConversation(room);
@@ -147,7 +148,7 @@ export class CallText {
   end(): void {
     for (const said of this.said.values()) said.end();
     const minutes = Math.max(1, Math.round((Date.now() - this.began) / 60_000));
-    this.queue = this.queue.then(() => void this.post(`The call ended after ${minutes} minute${minutes === 1 ? "" : "s"}.`));
+    this.queue = this.queue.then(() => void this.say(`The call ended after ${minutes} minute${minutes === 1 ? "" : "s"}.`));
   }
 
   /** One piece at a time, in the order they ended, so an answer never stands before its question. */
@@ -178,7 +179,7 @@ export class CallText {
   private fail(why: string): void {
     if (this.failing) return;
     this.failing = true;
-    this.post(why);
+    this.say(why);
   }
 
   private line(person: string, words: string): void {
@@ -188,7 +189,11 @@ export class CallText {
     // Only the room's own agents: a person in the call hears their name.
     const text = spokenMentions(words, agents.map((a) => ({ id: a.id, displayName: a.settings.displayName })), true);
     const named = agents.map((a) => a.id).filter((id) => new RegExp(`(^|[^\\w@])@${id.replace(/[.]/g, "\\.")}(?![\\w-])`, "i").test(text));
-    this.post(`🎙 ${person}: ${text}`, named);
+    this.post(`${spokenLine(person)}${text}`, named);
+  }
+
+  private say(text: string): number | undefined {
+    return this.post(`${CALL_SYSTEM_SOURCE}> ${text}`);
   }
 
   private post(text: string, wake: string[] = []): number | undefined {
@@ -196,20 +201,27 @@ export class CallText {
     const conversation = db.getConversation(this.room);
     if (!conversation) return undefined;
     const now = Date.now();
-    const message = db.insertMessage({
-      conversationId: conversation.id,
-      from: SYSTEM_AGENT_ID,
-      fromKind: "agent",
-      text: `${CALL_SYSTEM_SOURCE}> ${text}`,
-      files: [],
-      createdAt: now,
-      recipients: recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID).map((p) => p.id),
-      ...(this.root === undefined ? {} : { replyToSeq: this.root }),
-      wake,
-      expiresAt: now + NOTICE_HOLD_MS,
-      systemSource: CALL_SYSTEM_SOURCE,
-    });
+    // Words said to agents come out of the room's wake budget, as any @system notice's: they may be misheard.
+    const { message, spent } = db.db.transaction(() => {
+      const spent = spendWakes(this.ctx, conversation, wake);
+      const message = db.insertMessage({
+        conversationId: conversation.id,
+        from: SYSTEM_AGENT_ID,
+        fromKind: "agent",
+        text,
+        files: [],
+        createdAt: now,
+        recipients: recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID).map((p) => p.id),
+        ...(this.root === undefined ? {} : { replyToSeq: this.root }),
+        wake: spent.wake,
+        ...(spent.wouldWake ? { wouldWake: spent.wouldWake } : {}),
+        expiresAt: now + NOTICE_HOLD_MS,
+        systemSource: CALL_SYSTEM_SOURCE,
+      });
+      return { message, spent: owe(this.ctx, conversation, spent, message, SYSTEM_AGENT_ID) };
+    })();
     hub.publishMessage(message, db.getConversation(conversation.id) ?? conversation);
+    noticeHeld(this.ctx, conversation, spent, message.seq);
     return message.seq;
   }
 }
