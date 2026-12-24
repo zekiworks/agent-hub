@@ -93,6 +93,7 @@
 - A project's title bar is always in the project's colour. It was only while the Workspace next to it showed the same
   project. The Workspace's own header is no longer coloured, and its Bugs tab is named "Bugs · Everywhere" while it lists
   every bug.
+- On an iPhone with the keyboard up, dragging no longer moves the whole page, whose top jumped about.
 - An @mention added by editing a message works: the agent gets the message with its new text and answers, and a person is
   alerted. Nobody was told before. The edit box offers names as you type, and asks before adding someone who is not in
   the conversation.

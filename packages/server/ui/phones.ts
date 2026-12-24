@@ -30,6 +30,8 @@ function fitViewport(): void {
   // While the keyboard is up the tab row and the header's second row step aside (styles.css .keyboard-up), so the
   // messages keep more than a strip (Ümit #13794: about five lines were left between header and message box).
   document.documentElement.classList.toggle("keyboard-up", keyboard);
+  if (keyboard) document.addEventListener("touchmove", holdPage, { passive: false });
+  else document.removeEventListener("touchmove", holdPage);
   if (keyboard) {
     root.setProperty("--vvh", `${Math.round(viewport.height)}px`);
     root.setProperty("--vvt", `${Math.max(0, Math.round(viewport.offsetTop))}px`);
@@ -43,6 +45,32 @@ function fitViewport(): void {
   autosize();
   if (stick) scrollToBottom();
 }
+
+// With the keyboard up an iPhone can move the page itself, by the keyboard's height: a drag did that wherever nothing
+// scrolls, or what does was at its end, and the page, put back in view a step later each time, jumped about under it (Ümit
+// #41516). What scrolls keeps a drag to itself (styles.css, .keyboard-up); any other up or down goes nowhere.
+let dragFrom: { x: number; y: number } | undefined;
+document.addEventListener(
+  "touchstart",
+  ({ touches }) => (dragFrom = touches.length === 1 ? { x: touches[0]!.clientX, y: touches[0]!.clientY } : undefined),
+  { passive: true }
+);
+function holdPage(event: TouchEvent): void {
+  const touch = event.touches[0];
+  if (!dragFrom || !touch || event.touches.length > 1 || !event.cancelable) return;
+  // Sideways: a wide table, a swipe between conversations.
+  if (Math.abs(touch.clientX - dragFrom.x) >= Math.abs(touch.clientY - dragFrom.y)) return;
+  if (!takesDrag(event.target)) event.preventDefault();
+}
+/** Something at `target` scrolls up and down, or is a field, whose caret and selection a finger moves. */
+function takesDrag(target: EventTarget | null): boolean {
+  for (let el = target instanceof Element ? target : null; el; el = el.parentElement) {
+    if (el.matches("textarea, input, select")) return true;
+    if (el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY)) return true;
+  }
+  return false;
+}
+
 viewport?.addEventListener("resize", fitViewport);
 viewport?.addEventListener("scroll", fitViewport);
 window.addEventListener("resize", fitViewport);
