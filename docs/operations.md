@@ -1217,7 +1217,9 @@ between people, and someone in one cannot be called into the other.
 - **Leaving the room** ends the person's part in the call within a few seconds, and nothing more of theirs is written.
 - **Languages:** each piece is heard as the language it sounds like, not as the voice language in the speaker's Settings,
   which is for what they dictate.
-- **Hanging up:** the same button in the top bar, red while you are in the room's call, or the one beside **People**.
+- **The button in the top bar** is three in one (Can #40926): 📞 calls; a green **Join** while a call you are not in runs in
+  the room, whether you missed it, were not rung or came later; and red, it hangs up, as the one beside **People** does.
+  On a phone Join and Hang up take the gear's place, which is in ⋯ meanwhile.
 - **Missed:** someone who did not answer finds `call> 📞 @can missed a call from @umit in #launch` in their direct
   messages with the caller, with the number of the message under which the call is written down, once it is.
 - Without the service, or while it does not answer, the call goes on; the room says that words are missing.

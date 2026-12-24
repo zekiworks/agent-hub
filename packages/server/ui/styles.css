@@ -6923,9 +6923,13 @@ ul.md-list ul.md-list { list-style: circle; }
     margin-left: 6px;
   }
   @media (max-width: 359px) {
-    .conv-title-wrap > .conv-call-btn {
+    .conv-title-wrap > .conv-call-btn:not(.on, .call-end) {
       display: none;
     }
+  }
+  /* While a call runs its button, Join or Hang up, comes before the gear, which is in ⋯ then (Can #40926). */
+  .conv-title-wrap:has(> .conv-call-btn:is(.on, .call-end):not([hidden])) > #conv-settings-btn {
+    display: none;
   }
   /* With the pin too, a narrower phone has no width left for the name beside "99+": the gear is in ⋯ then (Codex #40629). */
   @media (max-width: 409px) {
@@ -9309,10 +9313,19 @@ mark.msg-highlight {
     opacity: 0.25;
   }
 }
-/* A room's 📞, lit while its call runs. */
-.conv-call-btn.on {
-  color: var(--success);
-  border-color: var(--success);
+/* A room's 📞 while its call runs without me: Join, as in the ring's prompt (Can #40926). */
+.conv-title-wrap > .conv-call-btn.on {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  padding: 0 9px;
+  background: #2b7a3d;
+  color: #fff;
+}
+.conv-call-btn.on .icon-label {
+  font-size: 14px;
+  font-weight: 600;
 }
 .call-control {
   flex: none;

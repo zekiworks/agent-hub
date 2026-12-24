@@ -399,7 +399,10 @@ function callRoom(): void {
 /** " codex and jack are listening." */
 const heardBy = (agents: readonly string[] | undefined): string => (agents?.length ? ` ${nameList(agents.map(participantDisplayName))} ${agents.length === 1 ? "is" : "are"} listening.` : "");
 
-/** The room's 📞: there for a room, project or group of mine with another person in it, or an agent that can listen. */
+/**
+ * The room's 📞: there for a room, project or group of mine with another person in it, or an agent that can listen. Three
+ * in one (Can #40926): Call; Join, in a word and green, while a call I am not in runs here, missed or not; Hang up, red.
+ */
 export function drawRoomCall(): void {
   const conv = page.view.kind === "conversation" ? page.conversations.get(page.view.id) : undefined;
   const people = conv?.members.filter((id) => page.humans.includes(id)) ?? [];
@@ -410,7 +413,7 @@ export function drawRoomCall(): void {
   const mine = now.call?.room?.id === conv.id;
   button.classList.toggle("on", running !== undefined && !mine);
   button.classList.toggle("call-end", mine);
-  setIcon(button, mine ? "phone-off" : "phone");
+  setIcon(button, mine ? "phone-off" : "phone", running && !mine ? "Join" : undefined);
   button.title = mine ? "Hang up: you leave this room's call" : running ? `A call is running here: ${nameList(running.people.map(participantDisplayName))}. Join it` : "Call people in this room (experimental): what is said is written here";
   button.setAttribute("aria-label", mine ? "Hang up this room's call" : running ? "Join the call in this room" : "Call people in this room");
 }

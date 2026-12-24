@@ -71,7 +71,8 @@ Details: [docs/releases/v1.2.3.md](docs/releases/v1.2.3.md).
   join while the call runs. Tick up to three agents to listen: each gets a turn whenever everyone pauses and answers in
   the call's thread when it has something to add. With a text-to-speech server the answer is read aloud in the call once
   nobody is speaking. Everyone in the call sees who listens and can change it.
-  While you are in the call, the same button hangs up. Someone who did not answer finds the missed call in their direct
+  While you are in the call, the same button hangs up. While a call runs without you, it is a green Join, also when you
+  missed the ring. Someone who did not answer finds the missed call in their direct
   messages with the caller. With a speech-to-text service, what each person says is written into a thread of the room,
   for its agents too; the page says so before you call or join. Other agents are woken only when you address them
   ("mention codex, …"). The sound is not kept, and people in the room can delete a line. The language is taken from what
