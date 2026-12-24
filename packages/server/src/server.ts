@@ -968,9 +968,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
           if (srv.upgrade(req, { data })) return undefined;
           return json({ error: "Expected a WebSocket upgrade" }, 400);
         }
-        if (pathname === "/ws/call") {
+        if (pathname === "/ws/call" || pathname === "/ws/call-video") {
           // Signed in by its first frame, with the ticket its page was given (calls.ts).
-          if (srv.upgrade(req, { data: { kind: "call" } satisfies SocketData })) return undefined;
+          if (srv.upgrade(req, { data: { kind: "call", carries: pathname === "/ws/call" ? "sound" : "pictures" } satisfies SocketData })) return undefined;
           return json({ error: "Expected a WebSocket upgrade" }, 400);
         }
         if (pathname === "/ws/viewer") {

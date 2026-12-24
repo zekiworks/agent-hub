@@ -13,6 +13,7 @@ export const dom = {
   peopleToggle: el<HTMLButtonElement>("people-toggle"),
   callHangup: el<HTMLButtonElement>("call-hangup"),
   callMute: el<HTMLButtonElement>("call-mute"),
+  callCamera: el<HTMLButtonElement>("call-camera"),
   callLine: el<HTMLElement>("call-line"),
   shortcutsBtn: el<HTMLButtonElement>("shortcuts-btn"),
   peopleList: el<HTMLUListElement>("people-list"),

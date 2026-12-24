@@ -53,7 +53,7 @@ export interface AgentSockets {
 }
 
 
-/** The `websocket` handlers of `Bun.serve` for `/ws/agent`, `/ws/viewer` and `/ws/call`. */
+/** The `websocket` handlers of `Bun.serve` for `/ws/agent`, `/ws/viewer`, `/ws/call` and `/ws/call-video`. */
 export function socketHandlers(ctx: BusContext, calls: Calls): AgentSockets {
   const { db, hub } = ctx;
   /** Ids no agent can take: humans and the built-in notice senders. */

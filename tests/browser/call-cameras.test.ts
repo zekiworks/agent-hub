@@ -1,0 +1,370 @@
+// Cameras in a voice call as people have them: the camera button, everyone's picture with its name in the call's window,
+// and a camera that is off the moment it should be, also when the browser gives it late. Chrome's test camera is green.
+import { afterAll, beforeAll, expect } from "bun:test";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import { browserTest, chromePath } from "../support/browser";
+import { post, startHub, type TestHub } from "../support/hub";
+
+const PEOPLE = ["can", "umit", "zarife", "cem", "eda"];
+let hub: TestHub;
+let chrome: Browser;
+beforeAll(async () => {
+  if (chromePath) {
+    chrome = await chromium.launch({
+      executablePath: chromePath,
+      args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
+    });
+  }
+});
+afterAll(() => chrome?.close());
+
+interface Watched {
+  /** Every camera track the page got, also one nobody waits for any more. */
+  cameras: MediaStreamTrack[];
+  /** The browser asks about a camera until `answer()`. */
+  hold: boolean;
+  answer(): void;
+  hidden: boolean;
+  /** Pictures take this long to be written. */
+  slowly: number;
+  /** Nothing leaves the page on the pictures' channel, as on a connection that went dead. */
+  dead: boolean;
+  /** For each picture sent: whom it says was shown, and whom the page had said so of when it was taken. */
+  sent: { says: number[]; shown: number[] }[];
+  /** People the page has said it has shown. */
+  shown: number[];
+}
+interface Someone {
+  person: string;
+  page: Page;
+  context: BrowserContext;
+  errors: string[];
+}
+const watched = <T>(who: Someone, look: (w: Watched) => T): Promise<T> => who.page.evaluate(`(${look})(window.watched)`) as Promise<T>;
+/** Camera tracks that are on. */
+const live = (who: Someone): Promise<number> => watched(who, (w) => w.cameras.filter((t) => t.readyState === "live").length);
+
+/** `person`'s page, on a phone `phone` wide; `refused`: the error its browser gives instead of a camera. */
+async function open(person: string, { phone = 0, refused = "" } = {}): Promise<Someone> {
+  const context = await chrome.newContext({
+    viewport: phone ? { width: phone, height: 780 } : { width: 1280, height: 900 },
+    isMobile: phone > 0,
+    hasTouch: phone > 0,
+    permissions: ["microphone", "camera"],
+    ...(phone ? { userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36" } : {}),
+  });
+  await context.addInitScript(
+    ([session, me, refused]) => {
+      if (window !== window.top) return;
+      localStorage.setItem("agent-bus.session", session!);
+      localStorage.setItem("agent-bus.profile", me!);
+      let answer = (): void => {};
+      const w: Watched = { cameras: [], hold: false, answer: () => answer(), hidden: false, slowly: 0, dead: false, sent: [], shown: [] };
+      Object.assign(window, { watched: w });
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (w.hidden ? "hidden" : "visible") });
+      const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async (c) => {
+        if (c?.video && refused) throw new DOMException("No camera for this page", refused);
+        const stream = await ask(c);
+        w.cameras.push(...stream.getVideoTracks());
+        if (c?.video && w.hold) await new Promise<void>((resolve) => (answer = resolve));
+        return stream;
+      };
+      let taken: number[] = [];
+      const write = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (done, ...how) {
+        taken = [...w.shown];
+        write.call(this, (blob) => setTimeout(() => done(blob), w.slowly), ...how);
+      };
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        if (this.url.endsWith("/ws/call-video") && w.dead) return;
+        if (typeof data === "string" && this.url.endsWith("/ws/call")) {
+          const frame = JSON.parse(data);
+          if (frame.type === "shown") w.shown.push(...frame.entries);
+        }
+        if (data instanceof Blob) {
+          const shown = taken;
+          void data.arrayBuffer().then((all) => {
+            const view = new DataView(all);
+            w.sent.push({ says: Array.from({ length: view.getUint8(0) }, (_, i) => view.getUint32(1 + i * 4, true)), shown });
+          });
+        }
+        send.call(this, data);
+      };
+    },
+    [hub.session(person)!, person, refused],
+  );
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(`${hub.url}/`);
+  await page.locator("#people-list .call-btn").first().waitFor({ timeout: 10_000 });
+  return { person, page, context, errors };
+}
+
+const bar = (who: Someone) => who.page.locator(".call-bar");
+const button = (who: Someone, name: string) => who.page.getByRole("button", { name, exact: true }).locator("visible=true").first();
+/** The picture of `name` at `who`'s, once there is one. */
+const picture = (who: Someone, name: string) => who.page.locator(".call-picture:not(.blank)", { has: who.page.locator("figcaption", { hasText: new RegExp(`^${name}$`) }) });
+
+/** `first` calls the others, or brings them into the call, and they join. */
+async function call(first: Someone, ...others: Someone[]): Promise<void> {
+  for (const other of others) {
+    const more = await first.page.locator("#call-hangup").isVisible();
+    await button(first, more ? `Bring ${other.person} into the call` : `Call ${other.person}`).click({ timeout: 10_000 });
+    await other.page.getByRole("alertdialog", { name: `${first.person} is calling` }).getByRole("button", { name: "Join" }).click({ timeout: 10_000 });
+    await other.page.locator("#call-line", { hasText: "With" }).waitFor({ state: "attached", timeout: 10_000 });
+  }
+}
+async function until(ok: () => Promise<boolean>, what: string, ms = 5000): Promise<void> {
+  for (const end = Date.now() + ms; !(await ok()); await Bun.sleep(30)) if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+}
+
+/** On a Hub of its own, with a page for each of `who`; after it no page has thrown, and all are closed. */
+function cameraTest(name: string, who: [string, Parameters<typeof open>[1]?][], run: (...pages: Someone[]) => Promise<void>, ms = 60_000): void {
+  browserTest(
+    name,
+    async () => {
+      // Its rooms' calls are written down, though nothing answers there.
+      hub = startHub({ humans: PEOPLE, calls: { lostMs: 1500 }, sttUrl: "http://127.0.0.1:9" });
+      const pages: Someone[] = [];
+      try {
+        for (const [person, how] of who) pages.push(await open(person, how));
+        await run(...pages);
+        expect(pages.flatMap((p) => p.errors)).toEqual([]);
+      } finally {
+        for (const page of pages) await page.context.close();
+        await hub.stop();
+      }
+    },
+    ms,
+  );
+}
+
+cameraTest("cameras are off at first; one turned on shows with its name at the others' and mirrored at one's own, and goes at once when it is off", [["can"], ["umit", { phone: 390 }]], async (can, umit) => {
+  await call(can!, umit!);
+  expect(await can!.page.locator(".call-picture").count()).toBe(0);
+  expect([await live(can!), await live(umit!)]).toEqual([0, 0]);
+  await button(can!, "Camera on").click();
+  await picture(umit!, "can").waitFor({ timeout: 5000 });
+  // The picture itself: the test camera's green, and moving.
+  const canvas = picture(umit!, "can").locator("canvas");
+  const middle = () => canvas.evaluate((c: HTMLCanvasElement) => [...c.getContext("2d")!.getImageData(10, c.height - 10, 1, 1).data]);
+  const [red, green] = (await middle()) as [number, number];
+  expect(green).toBeGreaterThan(red + 40);
+  const all = () => canvas.evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  const first = await all();
+  await until(async () => (await all()) !== first, "the next picture");
+  expect(await picture(umit!, "You").count()).toBe(0);
+  const own = picture(can!, "You").locator("video");
+  await own.waitFor({ timeout: 5000 });
+  expect(await own.evaluate((v) => getComputedStyle(v).transform)).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+
+  await button(umit!, "Camera on").tap();
+  await picture(can!, "umit").waitFor({ timeout: 5000 });
+  expect(await umit!.page.locator(".call-picture").count()).toBe(2);
+  if (process.env.SHOTS) for (const [who, width] of [[can!, 1280], [umit!, 390]] as const) await who.page.screenshot({ path: `${process.env.SHOTS}/two-cameras-${width}.png` });
+
+  // The other camera of a phone: one at a time, and the others see it come.
+  await button(umit!, "Use the other camera").tap();
+  await until(async () => (await watched(umit!, (w) => w.cameras.length)) === 2, "the other camera");
+  expect(await live(umit!)).toBe(1);
+  expect(await can!.page.getByRole("button", { name: "Use the other camera" }).count()).toBe(0);
+
+  // Off while a picture is still being written: that one is not sent either.
+  await picture(can!, "umit").waitFor({ timeout: 5000 });
+  await watched(can!, (w) => (w.slowly = 400));
+  await Bun.sleep(600);
+  await button(can!, "Camera off").click();
+  const sent = await watched(can!, (w) => w.sent.length);
+  expect(await live(can!)).toBe(0);
+  await picture(umit!, "can").waitFor({ state: "detached", timeout: 1000 });
+  await Bun.sleep(600);
+  expect(await watched(can!, (w) => w.sent.length)).toBe(sent);
+  await picture(can!, "umit").waitFor({ timeout: 5000 });
+  await button(umit!, "Hang up").tap();
+  await until(async () => (await live(umit!)) === 0, "her camera's end");
+  await can!.page.locator(".call-picture").first().waitFor({ state: "detached", timeout: 2000 });
+});
+
+cameraTest("a camera the browser gives only after hanging up, turning it off or moving the call is closed at once, never shown nor sent", [["can"], ["umit"], ["umit", { phone: 390 }]], async (can, umit, phone) => {
+  await call(can!, umit!);
+  // Allowed only once `after` is done.
+  const late = async (who: Someone, press: string, after: () => Promise<void>): Promise<void> => {
+    const sent = await watched(who, (w) => w.sent.length);
+    await watched(who, (w) => (w.hold = true));
+    const before = await watched(who, (w) => w.cameras.length);
+    await button(who, press).click();
+    await until(async () => (await watched(who, (w) => w.cameras.length)) > before, "the question");
+    await after();
+    await watched(who, (w) => ((w.hold = false), w.answer()));
+    await until(async () => (await live(who)) === 0, "the late camera's end", 1000);
+    await Bun.sleep(400);
+    expect([await who.page.locator("figcaption", { hasText: "You" }).count(), await live(who)]).toEqual([0, 0]);
+    expect(await watched(who, (w) => w.sent.length)).toBe(sent);
+  };
+  await late(umit!, "Camera on", async () => {
+    await button(umit!, "Camera off").click();
+  });
+  await late(umit!, "Camera on", async () => {
+    await phone!.page.getByRole("button", { name: "Move here" }).locator("visible=true").first().tap();
+    await until(async () => (await umit!.page.locator("#call-mute").isVisible()) === false, "the call's move");
+  });
+  // On the new device the camera is off until it is pressed there.
+  expect(await live(phone!)).toBe(0);
+  await button(phone!, "Camera on").tap();
+  await picture(can!, "umit").waitFor({ timeout: 5000 });
+  // The other camera, late: the first is off meanwhile, and the second is not kept.
+  const pictures = await watched(phone!, (w) => w.cameras.length);
+  await watched(phone!, (w) => (w.hold = true));
+  await button(phone!, "Use the other camera").tap();
+  await until(async () => (await watched(phone!, (w) => w.cameras.length)) > pictures, "the question");
+  await button(phone!, "Hang up").tap();
+  await can!.page.getByText("umit left. The call ended.").waitFor({ timeout: 5000 });
+  const sent = await watched(phone!, (w) => w.sent.length);
+  await watched(phone!, (w) => ((w.hold = false), w.answer()));
+  await until(async () => (await live(phone!)) === 0, "the late camera's end", 1000);
+  await Bun.sleep(400);
+  expect(await watched(phone!, (w) => w.sent.length)).toBe(sent);
+  expect(await phone!.page.locator(".call-picture").count()).toBe(0);
+
+  // The other side hangs up while the browser asks.
+  await call(can!, umit!);
+  await late(umit!, "Camera on", async () => {
+    await button(can!, "Hang up").click();
+    await umit!.page.getByText("can left. The call ended.").waitFor({ timeout: 5000 });
+  });
+});
+
+cameraTest("moving the call to another page closes the camera on the first", [["can"], ["umit"], ["umit"]], async (can, umit, desk) => {
+  await call(can!, umit!);
+  await button(umit!, "Camera on").click();
+  await picture(can!, "umit").waitFor({ timeout: 5000 });
+  await button(desk!, "Move here").click();
+  await until(async () => (await live(umit!)) === 0, "the camera's end");
+  await can!.page.locator(".call-picture").first().waitFor({ state: "detached", timeout: 2000 });
+  await button(desk!, "Camera on").waitFor({ timeout: 5000 });
+  expect([await live(desk!), await umit!.page.locator(".call-picture").count()]).toEqual([0, 0]);
+});
+
+cameraTest("without permission, or without a camera, the call says so in a sentence and goes on", [["can", { refused: "NotAllowedError" }], ["umit", { refused: "NotFoundError" }]], async (can, umit) => {
+  await call(can!, umit!);
+  await button(can!, "Camera on").click();
+  await can!.page.getByText("The camera is not allowed for this site. The call goes on without it.").waitFor({ timeout: 5000 });
+  await button(can!, "Camera on").waitFor({ timeout: 2000 });
+  await button(umit!, "Camera on").click();
+  await umit!.page.getByText("This device has no camera. The call goes on without it.").waitFor({ timeout: 5000 });
+  await can!.page.locator("#call-line", { hasText: "With umit" }).waitFor({ timeout: 1000 });
+  expect(await can!.page.locator(".call-picture").count() + (await umit!.page.locator(".call-picture").count())).toBe(0);
+});
+
+cameraTest("a picture names only people its page had shown when it was taken, however late it is written", [["can"], ["umit"], ["zarife"]], async (can, umit, zarife) => {
+  await call(can!, umit!);
+  await watched(can!, (w) => (w.slowly = 700));
+  await button(can!, "Camera on").click();
+  await picture(umit!, "can").waitFor({ timeout: 5000 });
+  await call(umit!, zarife!);
+  await picture(zarife!, "can").waitFor({ timeout: 10_000 });
+  const sent = await watched(can!, (w) => w.sent);
+  // For her as a later one than for Umit alone.
+  expect(sent[0]!.says.length).toBe(1);
+  expect(sent.at(-1)!.says.length).toBe(2);
+  expect(sent.filter(({ says, shown }) => !says.every((entry) => shown.includes(entry)))).toEqual([]);
+});
+
+/** `who`'s page goes to the background, or is in front again. */
+const hide = (who: Someone) => watched(who, (w) => ((w.hidden = true), document.dispatchEvent(new Event("visibilitychange"))));
+const front = (who: Someone) => watched(who, (w) => ((w.hidden = false), document.dispatchEvent(new Event("visibilitychange"))));
+
+cameraTest("a computer's page in the background sends no pictures and leaves none behind, and its camera is back when it is", [["can"], ["umit"]], async (can, umit) => {
+  // As narrow as a phone: it is the device that counts.
+  await umit!.page.setViewportSize({ width: 390, height: 780 });
+  await call(can!, umit!);
+  await button(umit!, "Camera on").click();
+  await picture(can!, "umit").waitFor({ timeout: 5000 });
+  await hide(umit!);
+  expect(await live(umit!)).toBe(0);
+  await can!.page.locator(".call-picture").first().waitFor({ state: "detached", timeout: 1000 });
+  // The call itself goes on.
+  await Bun.sleep(1700);
+  expect(await can!.page.locator("#call-line").innerText()).toContain("With umit");
+  await front(umit!);
+  await picture(can!, "umit").waitFor({ timeout: 5000 });
+  expect(await live(umit!)).toBe(1);
+  expect(await umit!.page.getByText("Your camera went off").count()).toBe(0);
+
+  // A connection that went dead without a word: the last picture does not stay.
+  await watched(umit!, (w) => (w.dead = true));
+  await can!.page.locator(".call-picture.blank", { hasText: "umit" }).waitFor({ timeout: 5000 });
+});
+
+cameraTest("on a phone or tablet the camera stays off after the page was away, and the call says so until it is turned on or the call is over", [["can"], ["umit", { phone: 390 }], ["zarife", { phone: 820 }]], async (can, umit, zarife) => {
+  await call(can!, umit!, zarife!);
+  for (const who of [umit!, zarife!]) {
+    const note = who.page.getByText("Your camera went off while you were away.").locator("visible=true").first();
+    const away = async (): Promise<void> => {
+      await hide(who);
+      expect(await live(who)).toBe(0);
+      await picture(can!, who.person).waitFor({ state: "detached", timeout: 1000 });
+      const asked = await watched(who, (w) => w.cameras.length);
+      await front(who);
+      await Bun.sleep(500);
+      expect([await watched(who, (w) => w.cameras.length), await live(who)]).toEqual([asked, 0]);
+      await note.waitFor({ timeout: 2000 });
+    };
+    await button(who, "Camera on").tap();
+    await picture(can!, who.person).waitFor({ timeout: 5000 });
+    await away();
+    // Away once more with the camera off: it still says so.
+    await away();
+    if (process.env.SHOTS) await who.page.screenshot({ path: `${process.env.SHOTS}/camera-off-after-away-${who.page.viewportSize()!.width}.png` });
+    await button(who, "Camera on").tap();
+    await picture(can!, who.person).waitFor({ timeout: 5000 });
+    expect(await note.count()).toBe(0);
+    await away();
+    await button(who, "Hang up").tap();
+    await note.waitFor({ state: "detached", timeout: 2000 });
+    // Nor in the next call.
+    await call(can!, who);
+    expect(await note.count()).toBe(0);
+  }
+});
+
+cameraTest(
+  "in a room's call with four cameras a phone keeps all buttons on the screen and nothing under the window, and a fifth person is told that four are on",
+  [["can"], ["umit", { phone: 390 }], ["zarife", { phone: 360 }], ["cem"], ["eda", { phone: 360 }]],
+  async (...pages) => {
+    const [can, umit, zarife, cem, eda] = pages as [Someone, Someone, Someone, Someone, Someone];
+    const { message } = await post(hub, "/api/messages", "can", { from: "can", to: "#launch-planning", text: "our room" });
+    const room = message.conversationId as string;
+    await post(hub, `/api/conversations/${room}/members`, "can", { from: "can", ids: PEOPLE.slice(1) });
+    await can.page.goto(`${hub.url}/#/c/${room}`);
+    await button(can, "Call people in this room").click({ timeout: 10_000 });
+    await can.page.getByRole("dialog").getByRole("button", { name: "Call", exact: true }).click({ timeout: 5000 });
+    for (const who of [umit, zarife, cem, eda]) await who.page.getByRole("alertdialog", { name: /can is calling/ }).getByRole("button", { name: "Join" }).click({ timeout: 10_000 });
+    for (const who of [can, umit, zarife, cem]) await button(who, "Camera on").click({ timeout: 10_000 });
+    for (const who of pages) await until(async () => (await who.page.locator(".call-picture:not(.blank)").count()) === 4, `four pictures at ${who.person}'s`, 10_000);
+    const full = "4 cameras are on already, the most a call can show.";
+    await button(eda, full).tap();
+    await eda.page.locator(".call-note", { hasText: full }).waitFor({ timeout: 2000 });
+    expect(await watched(eda, (w) => w.cameras.length)).toBe(0);
+    if (process.env.SHOTS) await can.page.screenshot({ path: `${process.env.SHOTS}/room-four-cameras-1280.png` });
+    for (const who of [umit, zarife, eda]) {
+      // On the list of conversations, then in the room.
+      for (const inRoom of [false, true]) {
+        if (inRoom) await who.page.goto(`${hub.url}/#/c/${room}`);
+        for (const name of ["Hang up", "Turn your microphone off", who === eda ? full : "Camera off", "👂 No agent listens"]) await bar(who).getByRole("button", { name, exact: true }).tap({ trial: true, timeout: 5000 });
+        // The page begins under the window: its first button can be pressed.
+        await who.page.locator(inRoom ? "#back-btn" : "#agents-toggle").tap({ trial: true, timeout: 5000 });
+        const beyond = await who.page.evaluate(() => ({
+          page: document.documentElement.scrollWidth - innerWidth,
+          parts: [...document.querySelectorAll(".call-bar, .call-bar *")].filter((el) => el.getBoundingClientRect().right > innerWidth || el.getBoundingClientRect().left < 0).length,
+        }));
+        expect(beyond).toEqual({ page: 0, parts: 0 });
+        if (process.env.SHOTS) await who.page.screenshot({ path: `${process.env.SHOTS}/room-four-cameras-${who.page.viewportSize()!.width}-${who.person}-${inRoom ? "room" : "list"}.png` });
+      }
+    }
+  },
+  120_000,
+);

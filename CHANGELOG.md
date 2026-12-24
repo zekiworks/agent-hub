@@ -81,6 +81,11 @@
   for its agents too; the page says so before you call or join. Other agents are woken only when you address them
   ("mention codex, …"). The sound is not kept, and people in the room can delete a line. The language is taken from what
   each person says, not from the voice language in their Settings.
+- Cameras in voice calls, also in a room's call, on computers and phones. Everyone comes in with the camera off; the camera
+  button turns yours on, and the others see your picture with your name over it. Up to 4 cameras are on at once. A phone
+  has a button for its other camera. The camera goes off when you hang up or move the call to another device, and while
+  Agent Hub is in the background; on a phone it then stays off until you turn it on again. Pictures go through the Hub and
+  are never recorded; on a slow connection there are fewer of them, and the sound goes first.
 
 ## 1.2.3 (2026-12-22)
 
