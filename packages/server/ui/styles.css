@@ -214,7 +214,14 @@ button:disabled {
 
 /* The same entity on both sides (#10122): one band across the divider, in a project's own colour. The Workspace's head
    is as tall as the conversation's header (--conv-head-h, pane.ts), so tint and line end at the same height on both
-   sides. Desktop only: where the Workspace covers the conversation there is nothing side by side. */
+   sides. Desktop only: where the Workspace covers the conversation there is nothing side by side. A project's own title
+   bar is painted always, at every width (Can #41199); the Workspace's half says that it shows the same. */
+.app.in-project .conv-header {
+  background: color-mix(in srgb, var(--ws-tint) 13%, transparent);
+  box-shadow: inset 0 -2px 0 var(--ws-tint);
+  border-bottom-color: transparent;
+}
+
 @media (min-width: 1101px) {
   .app.ws-linked .ws-head {
     min-height: var(--conv-head-h, auto);

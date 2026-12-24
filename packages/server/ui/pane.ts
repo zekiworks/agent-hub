@@ -619,6 +619,12 @@ function tintOf(view: View): string {
   return conv && hasProjectColor(conv) ? projectColor(conv) : "var(--accent)";
 }
 
+/** Whether the conversation on the left is a project or in one: its title bar wears the project's colour (Can #41199). */
+function inProject(): boolean {
+  const conv = state.view.kind === "conversation" ? state.conversations.get(state.view.id) : undefined;
+  return !!conv && hasProjectColor(conv);
+}
+
 function tabButton(tab: Tab): HTMLElement {
   const on = tab === shownActive;
   const el = h("div", `tab${on ? " active" : ""}${tab.pinned ? " pinned" : " passing"}`);
@@ -681,7 +687,9 @@ export function renderPane(): void {
   dom.app.classList.toggle("with-pane", !!extension);
   dom.app.classList.toggle("ws-linked", linked);
   dom.app.classList.toggle("ws-global", global);
-  if (linked) dom.app.style.setProperty("--ws-tint", tintOf(view));
+  // Linked, the tab's subject is the conversation on the left: one tint serves both headers.
+  dom.app.style.setProperty("--ws-tint", tintOf(state.view));
+  dom.app.classList.toggle("in-project", inProject());
   renderOpenMenuButton(linked && extension ? extension.id : "");
   renderRail();
   for (const listener of globalListeners) listener();
