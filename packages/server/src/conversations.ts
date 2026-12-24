@@ -61,16 +61,14 @@ export function readable(
 
 /**
  * A reader of the HTTP routes: a person, an agent (`id`), or an agent token that did not say which agent (`id` "").
- * `all`: an agent asking for every conversation it may read (scope=all, or a token without an agent). Other agents'
- * conversations are among them only for one with universal_reader, its own or that of the person it acts for (Can
- * #40418).
  * `universal`: holds universal_reader (Can #29464, #29473), reads every conversation. `forHuman`: an agent acting for a
- * person (Can #29509) also reads what that person reads, their role included. Both only ever widen reading.
+ * person (Can #29509) also reads what that person reads, their role included. Both only ever widen reading, and an
+ * agent has them only on a request with its own key (BusContext.reachOf), never by its name: every agent of a machine
+ * can give that (Codex #40445).
  */
 export type Reader = {
   id: string;
   kind: "agent" | "human";
-  all?: boolean;
   tokenHash?: string;
   universal?: boolean;
   forHuman?: { id: string; universal: boolean };
@@ -81,10 +79,7 @@ export function mayRead(ctx: BusContext, conversation: Conversation, reader: Rea
   if (reader.forHuman && canRead(ctx, conversation, { id: reader.forHuman.id, kind: "human", universal: reader.forHuman.universal })) return true;
   // A token that did not say which of its agents reads (clients from before projects) reads what any of them may:
   // agents on one machine share its token and can already write as one another.
-  if (reader.tokenHash && conversation.members.some((id) => ctx.db.agentTokenHash(id) === reader.tokenHash)) return true;
-  if (reader.kind !== "agent" || reader.all !== true || !agentsOnly(ctx, conversation)) return false;
-  const reach = ctx.auth.agentReach(reader.id);
-  return reach.universal || reach.forHuman?.universal === true;
+  return !!reader.tokenHash && conversation.members.some((id) => ctx.db.agentTokenHash(id) === reader.tokenHash);
 }
 
 /** Whether `reader` may see that `conversation` exists: what it may read, plus discoverable projects (name, topic, members). */

@@ -1167,7 +1167,7 @@ export async function getMessageReceipts(
   if (!current || !own) throw new HttpError(404, `Unknown message ${seq}`);
   // Numbers are sequential, so saying it exists gives nothing away; saying why spares people a dead end (Can, 15 Nov).
   const sourceOwns = reader.kind === "agent" && current.systemSource === reader.id;
-  const mayReadIn = (conversation: Conversation) => sourceOwns || mayRead(ctx, conversation, { ...reader, all: reader.all || url.searchParams.get("scope") === "all" });
+  const mayReadIn = (conversation: Conversation) => sourceOwns || mayRead(ctx, conversation, reader);
   if (!mayReadIn(own)) throw new HttpError(403, `#${seq} is in a conversation you are not in`);
   const withConversation = (message: Message, conversation: Conversation): { message: Message; conversation: Conversation; where?: DeliveryWhere } => {
     const where = ctx.hub.whereOf(message, conversation);

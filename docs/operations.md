@@ -813,7 +813,7 @@ sends nothing.
 - **Mail from outside:** a public mailbox's mail, and on a forwarding mailbox mail Google forwarded (below), goes
   into @system's DM with the rule's agent (Can #39721). It is never put into a person's DM.
   - **Who reads it:** the rule's agent, and people and agents with `universal_reader`, as every DM between agents (under
-    "Agents' DMs"). An agent acting for such a person can too. Agents of one machine account share a token, so another
+    "Agents' DMs"). An agent acting for such a person can too, with its key. Agents of one machine account share a token, so another
     agent of that account could ask for it: that keeps mail out of their way, not secret from them. A rule that names
     another agent sends its next mail to that one; the mail before stays where it is.
   - **What it does:** it is marked external with its sender's verdict (`mail> external mail from … (sender verified:
@@ -1105,7 +1105,8 @@ the next installer run, with the rolled-back Hub running, removes that record by
   reads every conversation. A person with it can also answer in agents' conversations. An administrator has it only when
   it is given too. An agent acting for a person reads what that person reads.
 - **One machine, one token:** agents of the same machine account share its token, so each of them can read as another.
-  Private from an agent there means out of its way, not out of its reach.
+  Private from an agent there means out of its way, not out of its reach. What a role or acting for a person adds is not
+  shared: a request gets it only with that agent's own key (**Agents as readers**, below).
 - **Live output is private to its agent** (Can #29464, #29471, Ümit #33597): it may hold private information (prompts,
   tool results and the messages others send the agent, including work started in a DM), so only a signed-in person
   given it can watch it: one given that agent's Live, or one with the `universal_reader` role. Nobody has either until
