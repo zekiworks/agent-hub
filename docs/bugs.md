@@ -99,6 +99,12 @@ in it Backspace in the empty box takes off the last one.
 Verified and a sign-off are for the fix the page showed (Codex #38403): when the bug was reopened and fixed again
 meanwhile, the Hub refuses them (409: "Bug #n was fixed again since: check the new fix.").
 
+### Room
+
+A bug's page has its **Room**, for the people in it, with the same rooms as New bug (Ümit #40609). Another one chosen
+asks first: the bug goes there with its comments, only that room's members see it from then on, and the question names
+those on the bug who are not in that room. It is a **Move thread…** (projects.md), so the same rules say who may.
+
 ### Reporter
 
 Every bug has a **reporter** (Can #35929): who is told of what its assignee says on it. When an assignee of the bug
@@ -246,8 +252,8 @@ following tab is under forgets that room's page (Codex #36938, #36939). 🐞 on 
   aloud, emoji and the rest); and a comment box with 🎤 and 📎 that stays in sight. ↩ on a comment, on words selected
   in one or on a file, and 🎤 on one, answer it from that box, which says what it answers (✕ or Esc: the bug again).
   "Open in conversation" goes to its message.
-- **New bug (+):** a window over the room, as the room's settings open (Ümit #32186): Room or project, Assignee (the
-  members by @name, or Unassigned), Title, Description (optional when the title says it all; Can #32317), and under "More" the priority and instructions for agents;
+- **New bug (+):** a window over the room, as the room's settings open (Ümit #32186): Title, Description (optional when the title
+  says it all; Can #32317), Room, the people (members by @name, or nobody), Priority and Related bugs (Ümit #40610);
   ✕ closes it, and once filed it shows the bug's page, which has + New bug too (Ümit #32191). Fields as in New
   room, 🎤 in Title and Description (Ümit #32186). Priorities say what they mean: P0 Urgent, P1 High, P2 Normal, P3
   Low (Ümit #32189). The title is typed or dictated, or written from the description (Can #32051): ↻ beside it, or
