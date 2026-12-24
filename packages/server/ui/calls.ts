@@ -7,7 +7,7 @@
 //
 // Whoever comes in hears me only once this page has shown their name and played its sound (Can #40093): it tells the Hub
 // so ("shown"), which holds my voice back from them until then.
-import { CALL_CLOSED, type CallSeatResponse, type CallState, type IncomingRing, type MyCall } from "@agent-bus/protocol";
+import { CALL_CLOSED, MAX_CALL_AGENTS, MAX_CALL_PEOPLE, SYSTEM_AGENT_ID, type CallSeatResponse, type Conversation, type CallState, type IncomingRing, type MyCall } from "@agent-bus/protocol";
 import { ApiError, postJson, SESSION_KEY } from "./api";
 import { askChoice } from "./dialogs";
 import { dom, HANDHELD } from "./dom";
@@ -261,9 +261,110 @@ function join(ring: IncomingRing): void {
   );
 }
 
+/** Whom I last rang from each room, and who listened, on this device. */
+const PICKS_KEY = "agent-hub.call-picks";
+interface Pick {
+  ring: string[];
+  listen: string[];
+}
+function lastPicks(): Record<string, Pick> {
+  try {
+    return (JSON.parse(localStorage.getItem(PICKS_KEY) ?? "{}") ?? {}) as Record<string, Pick>;
+  } catch {
+    return {};
+  }
+}
+
+/** The agents of `conv` that can listen: those connected now. */
+const mayListen = (conv: Conversation): string[] =>
+  page.participants.filter((p) => p.kind === "agent" && p.id !== SYSTEM_AGENT_ID && conv.members.includes(p.id) && conv.notify?.[p.id] !== "none" && p.online).map((p) => p.id).sort();
+
 /**
- * 📞 in a room's bar (Can #40096, experimental): joins the room's running call, else rings everyone in it, once I agree
- * that what is said is written into the room.
+ * Whom to ring and which agents listen (Ümit #40622), each with a tick: people ticked and agents not, or as last time in
+ * this room. `calling`: a call to begin; else one going on, whose listening agents are changed. Undefined: not after all.
+ */
+function pick(conv: Conversation, calling: boolean): Promise<Pick | undefined> {
+  const dialog = h("dialog", "dialog ask-dialog call-pick");
+  const heading = calling ? `Call in ${conversationTitle(conv)}` : "Agents listening to this call";
+  dialog.setAttribute("aria-label", heading);
+  const last = lastPicks()[conv.id];
+  const agents = page.speechToText ? mayListen(conv) : [];
+  // One listening that is away just now stays, unless unticked.
+  const listening = now.call?.listening ?? [];
+  const go = h("button", "btn btn-primary", calling ? "Call" : "Save");
+  go.type = "submit";
+  const why = h("p", "dialog-hint");
+  why.setAttribute("role", "status");
+  const list = (name: string, ids: readonly string[], ticked: (id: string) => boolean): { box: HTMLElement; chosen: () => string[] } => {
+    const box = h("fieldset", "new-thread-members");
+    const rows = h("div", "new-thread-member-list");
+    const ticks = ids.map((id) => {
+      const row = h("label", "new-thread-member");
+      const tick = h("input");
+      tick.type = "checkbox";
+      tick.checked = ticked(id);
+      tick.addEventListener("change", check);
+      row.append(tick, h("span", "", participantDisplayName(id)));
+      rows.append(row);
+      return { id, tick };
+    });
+    box.append(h("legend", "", name), rows);
+    return { box, chosen: () => ticks.filter(({ tick }) => tick.checked).map(({ id }) => id) };
+  };
+  const people = conv.members.filter((id) => page.humans.includes(id) && id !== page.me);
+  const ring = list("Ring", people, (id) => (last ? last.ring.includes(id) : people.length < MAX_CALL_PEOPLE));
+  const listen = list(`Listening agents, up to ${MAX_CALL_AGENTS}`, [...new Set([...agents, ...(calling ? [] : listening)])], (id) => (calling ? last?.listen.includes(id) === true : listening.includes(id)));
+  function check(): void {
+    const [called, heard] = [calling ? ring.chosen().length : 0, listen.chosen().length];
+    why.textContent =
+      called + 1 > MAX_CALL_PEOPLE ? `A call holds ${MAX_CALL_PEOPLE} people, you included.` : heard > MAX_CALL_AGENTS ? `At most ${MAX_CALL_AGENTS} agents listen to a call.` : calling && called + heard === 0 ? "Tick someone to ring, or an agent to listen." : "";
+    go.disabled = why.textContent !== "";
+  }
+  check();
+  const cancel = control("btn", () => dialog.close());
+  cancel.textContent = "Cancel";
+  const actions = h("div", "dialog-actions");
+  actions.append(cancel, go);
+  const form = h("form");
+  if (calling && people.length > 0) form.append(ring.box);
+  if (listen.box.querySelector("input")) {
+    form.append(listen.box, h("p", "dialog-hint", "A listening agent gets a turn at each pause and answers in the call's thread when it has something to add. Each turn uses that agent's own model."));
+  } else if (!calling) form.append(h("p", "", "No agent of this room is connected now."));
+  if (calling) {
+    const written = page.speechToText ? "What everyone says is written into this room by speech-to-text, for its agents too." : "It is not written down: this Hub has no speech-to-text service.";
+    form.append(h("p", "dialog-hint", `${written} The sound is not kept. Experimental.`));
+  }
+  form.append(why, actions);
+  dialog.append(h("h2", "", heading), form);
+  document.body.append(dialog);
+  return new Promise((resolve) => {
+    let answer: Pick | undefined;
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      answer = { ring: ring.chosen(), listen: listen.chosen() };
+      if (calling) localStorage.setItem(PICKS_KEY, JSON.stringify({ ...lastPicks(), [conv.id]: answer }));
+      dialog.close();
+    });
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      resolve(answer);
+    });
+    dialog.showModal();
+    (go.disabled ? cancel : go).focus();
+  });
+}
+
+/** 👂 in the call's line: which agents listen, changed by anyone in the call. */
+function changeListening(): void {
+  const at = now.call;
+  const conv = at?.room && page.conversations.get(at.room.id);
+  if (!at || !conv) return;
+  void pick(conv, false).then((picked) => picked && postJson("/api/calls/listen", { call: at.id, agents: picked.listen })).catch((error: unknown) => showNotice(errorText(error)));
+}
+
+/**
+ * 📞 in a room's bar (Can #40096, experimental): joins the room's running call, once I agree that what is said is written
+ * into the room, else begins one with whom I pick.
  */
 function callRoom(): void {
   const conv = page.view.kind === "conversation" ? page.conversations.get(page.view.id) : undefined;
@@ -273,30 +374,37 @@ function callRoom(): void {
   if (now.call?.room?.id === conv.id) return hangUp();
   if (now.call) return showNotice("You are in another call. Hang up first: a room's call is its own.");
   void step(true, async () => {
+    if (!running) {
+      const picked = await pick(conv, true);
+      return picked && postJson<CallSeatResponse>("/api/calls/room", { room: conv.id, device, ...picked });
+    }
     const written = page.speechToText ? "What everyone says is written into this room by speech-to-text, for its agents too." : "It is not written down: this Hub has no speech-to-text service.";
     const answer = await askChoice(
-      running ? `Join the call in ${conversationTitle(conv)}?` : `Call everyone in ${conversationTitle(conv)}?`,
-      [running ? `In it: ${others(running.people)}.` : `This rings ${others(conv.members.filter((id) => page.humans.includes(id)))}.`, `${written} The sound is not kept. Experimental.`],
-      [running ? "Join" : "Call"]
+      `Join the call in ${conversationTitle(conv)}?`,
+      [`In it: ${others(running.people)}.${heardBy(running.listening)}`, `${written} The sound is not kept. Experimental.`],
+      ["Join"]
     );
-    return answer === null ? undefined : postJson<CallSeatResponse>("/api/calls/room", { room: conv.id, device, call: running?.call });
+    return answer === null ? undefined : postJson<CallSeatResponse>("/api/calls/room", { room: conv.id, device, call: running.call });
   });
 }
 
-/** The room's 📞: there for a room, project or group of mine with another person in it. */
+/** " codex and jack are listening." */
+const heardBy = (agents: readonly string[] | undefined): string => (agents?.length ? ` ${nameList(agents.map(participantDisplayName))} ${agents.length === 1 ? "is" : "are"} listening.` : "");
+
+/** The room's 📞: there for a room, project or group of mine with another person in it, or an agent that can listen. */
 export function drawRoomCall(): void {
   const conv = page.view.kind === "conversation" ? page.conversations.get(page.view.id) : undefined;
   const people = conv?.members.filter((id) => page.humans.includes(id)) ?? [];
   const button = dom.convCallBtn;
-  button.hidden = !conv || conv.archived === true || (conv.kind !== "project" && conv.kind !== "group") || !people.includes(page.me) || people.length < 2;
+  button.hidden = !conv || conv.archived === true || (conv.kind !== "project" && conv.kind !== "group") || !people.includes(page.me) || (people.length < 2 && !(page.speechToText && mayListen(conv).length > 0));
   if (button.hidden || !conv) return;
   const running = now.rooms?.find((r) => r.id === conv.id);
   const mine = now.call?.room?.id === conv.id;
   button.classList.toggle("on", running !== undefined && !mine);
   button.classList.toggle("call-end", mine);
   setIcon(button, mine ? "phone-off" : "phone");
-  button.title = mine ? "Hang up: you leave this room's call" : running ? `A call is running here: ${nameList(running.people.map(participantDisplayName))}. Join it` : "Call everyone in this room (experimental): what is said is written here";
-  button.setAttribute("aria-label", mine ? "Hang up this room's call" : running ? "Join the call in this room" : "Call everyone in this room");
+  button.title = mine ? "Hang up: you leave this room's call" : running ? `A call is running here: ${nameList(running.people.map(participantDisplayName))}. Join it` : "Call people in this room (experimental): what is said is written here";
+  button.setAttribute("aria-label", mine ? "Hang up this room's call" : running ? "Join the call in this room" : "Call people in this room");
 }
 dom.convCallBtn.addEventListener("click", callRoom);
 
@@ -481,6 +589,12 @@ function control(className: string, act: () => void): HTMLButtonElement {
 /** What the call is, its time, and "Move here" when another page of mine carries it. */
 function lineOf(at: MyCall): HTMLElement[] {
   const parts: HTMLElement[] = [h("span", "call-with", describe(at)), h("span", "call-time", clock(at))];
+  if (at.room?.written) {
+    const ear = control("link-btn call-ears", changeListening);
+    ear.textContent = at.listening?.length ? `👂 ${nameList(at.listening.map(participantDisplayName))}` : "👂 No agent listens";
+    ear.title = "Agents listening to this call: change them";
+    parts.push(ear);
+  }
   if (at.device !== device && !busy) {
     const move = control("link-btn", () => moveHere(at));
     move.textContent = "Move here";
@@ -499,6 +613,7 @@ function ringCard(ring: IncomingRing): HTMLElement {
   card.setAttribute("aria-label", title.textContent!);
   const lines = ring.merging ? ["Everyone will hear everyone."] : ring.others ? ["Others are in the call too."] : [];
   if (ring.room?.written) lines.push("What you say in it is written into the room by speech-to-text, for its agents too.");
+  if (ring.listening?.length) lines.push(heardBy(ring.listening).trim());
   const yes = control("btn btn-primary", () => join(ring));
   setIcon(yes, "phone", together ? "Put together" : ring.merging ? "Let in" : "Join");
   const no = control("btn", () => decline(ring));

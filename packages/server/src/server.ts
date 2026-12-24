@@ -32,7 +32,7 @@ import { CORS_HEADERS, errorResponse, gzipLarge, HttpError, json, jsonNoStore, n
 import { redactActivity, type SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
-import { changeMessage, checkMisplaced, forwardMessage, getChainMessages, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_INSTRUCTIONS, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, moveThreadSummary, ownThread, postBookmark, postHighlight, postMessage, postMissedCall, postOwnTask, postReaction, postRead, postTabs, titleThread } from "./messages";
+import { changeMessage, checkMisplaced, forwardMessage, getChainMessages, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_INSTRUCTIONS, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, moveThreadSummary, ownThread, postBookmark, postHighlight, postMessage, postMissedCall, postOwnTask, postReaction, postRead, postTabs, recipientsFor, titleThread } from "./messages";
 import { getHistory, getInbox, getSearch, getSent } from "./reading";
 import { ScheduleService } from "./schedule-routes";
 import { ScheduleExtension } from "./schedule-extension";
@@ -90,7 +90,7 @@ export interface BusServerOptions {
    */
   gpudashSchedule?: boolean;
   /** Voice calls' waits, shorter in tests. */
-  calls?: { ringMs?: number; lostMs?: number; signInMs?: number };
+  calls?: { ringMs?: number; lostMs?: number; signInMs?: number; pauseMs?: number; turnMs?: number };
   /** The speech-to-text service (packages/stt, e.g. http://127.0.0.1:7810) that turns voice messages into text. */
   sttUrl?: string;
   /** A text-to-speech server (llama-server with LFM3-Audio, e.g. http://127.0.0.1:9941) that reads messages aloud. */
@@ -433,7 +433,13 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       const people = roomPeople(id);
       return people.includes(person) ? { room: { id, name: roomName(db.getConversation(id)!), written: options.sttUrl !== undefined }, people } : undefined;
     },
-    write: (room, by) => (options.sttUrl === undefined ? undefined : new CallText(ctx, room.id, by, options.sttUrl, (person) => roomPeople(room.id).includes(person))),
+    write: (room, by) => (options.sttUrl === undefined ? undefined : new CallText(ctx, room.id, by, options.sttUrl, (person) => roomPeople(room.id).includes(person), options.calls)),
+    inRoom: (agent, id) => db.getConversation(id)?.members.includes(agent) === true,
+    roomAgents: (id) => {
+      const conversation = db.getConversation(id);
+      if (!conversation || roomPeople(id).length === 0) return [];
+      return recipientsFor(ctx, conversation, SYSTEM_AGENT_ID).map((a) => a.id).filter((agent) => conversation.notify?.[agent] !== "none" && ctx.hub.deliveryTargets(agent).length > 0);
+    },
     isPerson: (id) => ctx.hub.isHuman(id),
     tell: (person, state, notice) => ctx.hub.callChanged(person, state, notice),
     quiet: (person, from) => senderLevel(db.getParticipant(person)?.settings.notifyFrom?.levels, from) === "quiet",

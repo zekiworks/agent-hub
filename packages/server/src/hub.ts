@@ -730,9 +730,10 @@ export class Hub {
 
   /**
    * `by` passed message `seq` on to `ids` (Can #17876): each gets it again now, as a delivery that starts a turn and
-   * names `by`; the viewers get the message with its new wake list, which is all the conversation shows of it.
+   * names `by`; the viewers get the message with its new wake list, which is all the conversation shows of it. Without
+   * `by`, the Hub does: what was said in a call, to an agent listening (call-text.ts).
    */
-  handedOver(message: Message, conversation: Conversation, ids: readonly string[], by: string): void {
+  handedOver(message: Message, conversation: Conversation, ids: readonly string[], by?: string): void {
     for (const id of ids) {
       const recipient = this.db.getParticipant(id);
       const receipt = message.receipts.find((r) => r.to === id);

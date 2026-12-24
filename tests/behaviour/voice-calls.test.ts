@@ -61,8 +61,8 @@ class Phone {
     return { status: res.status, ...((await res.json()) as object) };
   }
   /** 📞 in a room. */
-  async callRoom(room: string, call?: string): Promise<Answer> {
-    const answer = await this.ask("room", { room, call });
+  async callRoom(room: string, call?: string, pick: { ring?: string[]; listen?: (string | undefined)[] } = {}): Promise<Answer> {
+    const answer = await this.ask("room", { room, call, ...pick });
     if (answer.ticket) this.connect(answer.ticket);
     return answer;
   }
@@ -681,6 +681,108 @@ test("what someone says in a call is not taken for the language they dictate in"
   expect(stt.languages.every((language) => language === null)).toBe(true);
   close();
 }, 30_000);
+
+/** Pages for `ids` in a room with the agents alpha and beta, each noting what reaches it and whether it starts a turn. */
+async function listeners(ids: string[], options: Record<string, unknown> = {}): Promise<{ phones: Phone[]; room: string; got: Record<string, { text: string; wake: boolean }[]>; id: Record<string, string>; close: () => void }> {
+  const { phones, room, close } = await openRoom(ids, [], { calls: { pauseMs: 300, turnMs: 1500 }, ...options });
+  const got: Record<string, { text: string; wake: boolean }[]> = {};
+  const id: Record<string, string> = {};
+  const closers = [close];
+  for (const name of ["beta", "gamma"]) {
+    got[name] = [];
+    const agent = await connectAgent(hub, name, undefined, (d) => void got[name]!.push({ text: d.message.text, wake: d.wake }));
+    id[name] = agent.id;
+    closers.push(() => agent.connection.close());
+  }
+  await post(hub, `/api/conversations/${room}/members`, ids[0]!, { from: ids[0], ids: Object.values(id) });
+  return { phones, room, got, id, close: () => closers.forEach((done) => done()) };
+}
+
+test("the caller picks whom a room's call rings; the others are not rung and may still join", async () => {
+  const { phones, room, close } = await listeners(["can", "umit", "zarife"]);
+  const [can, umit, zarife] = phones as [Phone, Phone, Phone];
+  expect((await can.callRoom(room, undefined, { ring: ["cem"] })).status).toBe(409);
+  expect((await can.callRoom(room, undefined, { ring: [] })).status).toBe(409);
+  expect((await can.callRoom(room, undefined, { ring: ["umit"] })).status).toBe(200);
+  await until(() => umit.state.rings.length === 1, "her prompt");
+  await Bun.sleep(100);
+  expect(zarife.state.rings).toEqual([]);
+  await umit.join();
+  await until(() => zarife.state.rooms?.length === 1, "the running call");
+  expect((await zarife.callRoom(room)).status).toBe(200);
+  await until(() => can.people.length === 3, "her in it");
+  close();
+}, 30_000);
+
+test("a listening agent gets one turn when everyone has paused, with all that was said; the others read it at their next turn; unticked, it gets none", async () => {
+  const { phones, room, got, id, close } = await listeners(["can", "umit"]);
+  const [can, umit] = phones as [Phone, Phone];
+  await can.callRoom(room, undefined, { ring: ["umit"], listen: [id.beta] });
+  await until(() => umit.state.rings.length === 1, "her prompt");
+  expect(umit.state.rings[0]!.listening).toEqual([id.beta!]);
+  await umit.join();
+  await until(() => umit.state.call?.listening?.length === 1, "who listens");
+  words.can = words.umit = "";
+  await Bun.sleep(100);
+  muteAll(phones);
+  await Bun.sleep(1700); // past the turn the opening sounds could have had
+  got.beta!.length = got.gamma!.length = 0;
+
+  await says(can, "The build is red.");
+  await says(umit, "Since when?");
+  await until(() => got.beta!.some((d) => d.wake), "its turn");
+  await Bun.sleep(400);
+  const spoken = (agent: string) => got[agent]!.filter((d) => d.text.includes("🎙"));
+  // Both lines quietly, then the newest one again as a turn.
+  expect(spoken("beta")).toEqual([
+    { text: "call> 🎙 can: The build is red.", wake: false },
+    { text: "call> 🎙 umit: Since when?", wake: false },
+    { text: "call> 🎙 umit: Since when?", wake: true },
+  ]);
+  expect(spoken("gamma").map((d) => d.wake)).toEqual([false, false]);
+
+  // Named, it still gets the one turn, and not sooner than its last allows.
+  const before = Date.now();
+  await says(can, `Mention ${id.beta}, look please.`);
+  await until(() => spoken("beta").filter((d) => d.wake).length === 2, "its second turn");
+  expect(Date.now() - before).toBeGreaterThan(300);
+  await Bun.sleep(400);
+  expect(spoken("beta").filter((d) => d.wake).length).toBe(2);
+
+  // Anyone in the call changes who listens; someone outside it does not.
+  const zarife = new Phone("zarife");
+  const call = can.state.call!.id;
+  expect((await zarife.ask("listen", { call, agents: [] })).status).toBe(409);
+  expect((await umit.ask("listen", { call, agents: [] })).status).toBe(200);
+  await until(() => can.state.call?.listening === undefined, "nobody listening");
+  await says(can, "Just us now.");
+  await until(() => spoken("beta").some((d) => d.text.includes("Just us")), "the line");
+  await Bun.sleep(1800);
+  expect(spoken("beta").filter((d) => d.wake).length).toBe(2);
+  close();
+}, 40_000);
+
+test("one person and a listening agent are a call, which another person can join, and which ends when the last person leaves", async () => {
+  const { phones, room, got, id, close } = await listeners(["can", "umit"]);
+  const [can, umit] = phones as [Phone, Phone];
+  expect((await can.callRoom(room, undefined, { ring: [], listen: ["alpha", id.beta, id.gamma, "nobody"] })).status).toBe(409);
+  expect((await can.callRoom(room, undefined, { ring: [], listen: [id.beta] })).status).toBe(200);
+  await until(() => can.state.call?.since !== undefined, "the call");
+  expect(umit.state.rings).toEqual([]);
+  await says(can, "Beta, what is left to do?");
+  await until(() => got.beta!.some((d) => d.wake && d.text.includes("what is left")), "its turn");
+  expect((await umit.callRoom(room)).status).toBe(200);
+  expect(await umit.hears()).toEqual([]);
+  can.send({ type: "muted", muted: false });
+  expect(await umit.hears()).toEqual(["can"]);
+  await can.hangUp();
+  await until(() => umit.people.length === 1, "her alone with it");
+  expect(umit.closed).toBeUndefined();
+  await umit.hangUp();
+  await until(() => umit.state.call === undefined, "the end");
+  await until(() => can.state.rooms === undefined, "no call in the room");
+  close();
+}, 40_000);
 
 test("a room of nine people cannot be called, nor one without another person", async () => {
   const { phones, room, close } = await openRoom(["can"], PEOPLE.slice(1));

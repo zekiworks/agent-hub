@@ -5,16 +5,16 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createBusServer } from "../../packages/server/src/server";
-import { BusConnection } from "../../packages/client/src/connection";
+import { BusConnection, type Delivery } from "../../packages/client/src/connection";
 
 /** The agent token test agents connect with (approved on each Hub by `connectAgent`). */
 const AGENT_TOKEN = `behaviour-test-${crypto.randomUUID()}`;
 
 /**
  * An agent named `name` connected to the Hub through the shared client, as a coding agent's adapter connects; resolves
- * once the Hub has let it in. `close()` takes it offline.
+ * once the Hub has let it in. `close()` takes it offline. `got` hears what reaches it.
  */
-export async function connectAgent(hub: TestHub, name: string, host = "test-host"): Promise<{ id: string; connection: BusConnection }> {
+export async function connectAgent(hub: TestHub, name: string, host = "test-host", got: (delivery: Delivery) => void = () => {}): Promise<{ id: string; connection: BusConnection }> {
   hub.approveAgent(AGENT_TOKEN);
   let resolve!: (id: string) => void;
   const joined = new Promise<string>((r) => (resolve = r));
@@ -24,7 +24,7 @@ export async function connectAgent(hub: TestHub, name: string, host = "test-host
     harness: "test",
     name,
     token: AGENT_TOKEN,
-    onDeliver: async () => {},
+    onDeliver: async (delivery: Delivery) => got(delivery),
     onJoined: (id: string) => resolve(id),
   } as never);
   connection.connect();
