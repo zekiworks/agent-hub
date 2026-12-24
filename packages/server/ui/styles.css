@@ -212,32 +212,22 @@ button:disabled {
   border-bottom: 1px solid var(--border);
 }
 
-/* The same entity on both sides (#10122): one band across the divider, in a project's own colour. The Workspace's head
-   is as tall as the conversation's header (--conv-head-h, pane.ts), so tint and line end at the same height on both
-   sides. Desktop only: where the Workspace covers the conversation there is nothing side by side. A project's own title
-   bar is painted always, at every width (Can #41199); the Workspace's half says that it shows the same. */
+/* A project's title bar, in the project's own colour (Can #41199); the Workspace's head stays neutral (Can #41223). */
 .app.in-project .conv-header {
-  background: color-mix(in srgb, var(--ws-tint) 13%, transparent);
-  box-shadow: inset 0 -2px 0 var(--ws-tint);
+  background: color-mix(in srgb, var(--title-tint) 13%, transparent);
+  box-shadow: inset 0 -2px 0 var(--title-tint);
   border-bottom-color: transparent;
 }
 
+/* The same entity on both sides (#10122): the Workspace's head is as tall as the conversation's header (--conv-head-h,
+   pane.ts), so they end at the same height. Desktop only: where the Workspace covers the conversation there is nothing
+   side by side. */
 @media (min-width: 1101px) {
   .app.ws-linked .ws-head {
     min-height: var(--conv-head-h, auto);
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
-  }
-
-  .app.ws-linked .conv-header,
-  .app.ws-linked .ws-head {
-    background: color-mix(in srgb, var(--ws-tint) 13%, transparent);
-    box-shadow: inset 0 -2px 0 var(--ws-tint);
-  }
-
-  .app.ws-linked .conv-header {
-    border-bottom-color: transparent;
   }
 }
 

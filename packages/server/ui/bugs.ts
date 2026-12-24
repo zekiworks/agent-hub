@@ -2556,15 +2556,17 @@ registerExtension({
     else drawList(body, view, place);
   },
   closed: forgetPages,
-  // While a bug's page shows, the tab names the bug's own room (Ümit #35420, #35423): opened from Everywhere or from a
-  // link to another bug, it may be in another room than the one on the left.
+  // The tab names where what it shows is from: a bug's page, the bug's own room (Ümit #35420, #35423), which may be
+  // another than the one on the left when opened from Everywhere or a link; the list of every bug, Everywhere (Can #41219).
   label: (view) => {
     const room = projectOf(view)?.id ?? EVERYWHERE;
-    const screen = room === here ? screens.pane : rooms.get(room)?.screen;
-    const root = screen?.kind === "bug" ? pages.get(screen.seq)?.root : undefined;
-    if (!root) return undefined;
-    const where = conversationOf(root);
-    return where ? `Bugs · ${conversationTitle(where)}` : "Bugs";
+    const kept = room === here ? { screen: screens.pane, filters: filters.pane } : rooms.get(room);
+    const root = kept?.screen.kind === "bug" ? pages.get(kept.screen.seq)?.root : undefined;
+    if (root) {
+      const where = conversationOf(root);
+      return where ? `Bugs · ${conversationTitle(where)}` : "Bugs";
+    }
+    return room === EVERYWHERE || kept?.filters.everywhere ? "Bugs · Everywhere" : undefined;
   },
   // From any message's ⋯ (Can #32103, #32109): a new bug about it, starting with its number and what is selected in
   // it, or a bug message's own page and a new bug similar to it (Ümit #38516); each in a dialog over the conversation.

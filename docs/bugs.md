@@ -250,8 +250,9 @@ following tab is under forgets that room's page (Codex #36938, #36939). 🐞 on 
 - **List**, as Threads… (Ümit #32254): one search box over the bugs' titles and descriptions that follows the typing
   and finds every word typed, in any order (Can #38494). Under it, in one row (Can #39700): status (Open at first; Fixed,
   Verified, Won't fix, Closed, All), priority, who it is assigned to, and "Everywhere" with a project or room on the
-  left. Each row, in its project's colour, is the title over a grey line: number, priority with its meaning, status,
-  assignee, where, when filed. Highest priority first, then most recently changed.
+  left; the tab is named "Bugs · Everywhere" while every bug is listed (Can #41219). Each row, in its project's colour,
+  is the title over a grey line: number, priority with its meaning, status, assignee, where, when filed. Highest
+  priority first, then most recently changed.
 - **Several at once:** tick bugs (Shift+click ticks a range; the box above the list ticks all), then Fixed, Reopen,
   Priority, Assign or Won't fix with one reason. Bugs you may not change are left as they are and counted.
 - **A bug's page:** title, where and who filed it, its state with Fixed, Reopen, Won't fix… (it opens a chooser: not a bug, no longer relevant, can't make it happen, same as another bug; Ümit #32527, #32554), and a line saying changes there are saved at once (Ümit #32553), its

@@ -1,6 +1,6 @@
 /**
  * Can #41199: a project's title bar wears the project's colour whatever the Workspace shows; it had it only while the
- * Workspace showed the same project.
+ * Workspace showed the same project. Can #41223: the Workspace's head never wears it.
  */
 import { afterAll, beforeAll, expect } from "bun:test";
 import type { PostMessageResponse } from "@agent-bus/protocol";
@@ -41,9 +41,18 @@ for (const [name, size] of [["a computer", { width: 1400 }], ["a phone", { width
       await page.locator("#conv-files-btn").click();
       await page.locator(".app.ws-linked").waitFor();
       expect(await line()).toBe(first);
+      const head = () => page.locator(".ws-head").evaluate((el) => [getComputedStyle(el).boxShadow, getComputedStyle(el).backgroundColor]);
+      const neutral = ["none", "rgba(0, 0, 0, 0)"];
+      expect(await head()).toEqual(neutral);
       await page.locator("#pane .tab.active .tab-pin").click();
       expect(await open(shop, "hello @@shop")).toBe(second);
-      expect(await page.locator(".ws-head").evaluate((head) => getComputedStyle(head).boxShadow)).toBe("none");
+      expect(await head()).toEqual(neutral);
+      // A room outside projects, with the Workspace on that room: neither has a colour.
+      expect(await open(all, "hello #all")).toBe("none");
+      await page.locator("#conv-files-btn").click();
+      await page.locator(".app.ws-linked").waitFor();
+      expect(await line()).toBe("none");
+      expect(await head()).toEqual(neutral);
     }
     await context.close();
   }, 30_000);

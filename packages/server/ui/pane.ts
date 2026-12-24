@@ -4,8 +4,7 @@
 // replaces it, and an entity's follows the conversation on the left (Checklist · #launch becomes Checklist · #design;
 // where the new one has none, it says so). Pinned tabs keep what they show, across conversations. Every tab, and the
 // one shown, comes back after a refresh, in this browser tab (#34667, #34757). ✕ on a tab closes it; ✕ at the top
-// hides the Workspace and keeps the pinned tabs. While the tab shown is about the conversation on the left, both
-// headers share one tint (#10122).
+// hides the Workspace and keeps the pinned tabs.
 import type { Message } from "@agent-bus/protocol";
 import { WORKSPACE_LAYOUT_KEY, WORKSPACE_STATE_KEY } from "./api";
 import { dom, PHONE, roomBehind, STACKED } from "./dom";
@@ -613,16 +612,15 @@ function labelOf(tab: Tab): string {
   return isGlobal(tab) ? extension.title() : `${extension.title()} · ${subjectOf(viewOf(tab))}`;
 }
 
-/** The tint both headers share while the Workspace shows the entity on the left: a project's own colour, else accent. */
-function tintOf(view: View): string {
-  const conv = view.kind === "conversation" ? state.conversations.get(view.id) : undefined;
-  return conv && hasProjectColor(conv) ? projectColor(conv) : "var(--accent)";
-}
-
-/** Whether the conversation on the left is a project or in one: its title bar wears the project's colour (Can #41199). */
-function inProject(): boolean {
+/**
+ * The title bar of a project, or of a room in one, wears the project's colour (Can #41199). The Workspace's head never
+ * does: its tab names what it shows, which may be of another project or of all (Can #41223).
+ */
+function paintTitleBar(): void {
   const conv = state.view.kind === "conversation" ? state.conversations.get(state.view.id) : undefined;
-  return !!conv && hasProjectColor(conv);
+  const colored = !!conv && hasProjectColor(conv);
+  dom.app.classList.toggle("in-project", colored);
+  if (colored) dom.app.style.setProperty("--title-tint", projectColor(conv));
 }
 
 function tabButton(tab: Tab): HTMLElement {
@@ -681,15 +679,13 @@ export function renderPane(): void {
   const global = !!tab && isGlobal(tab);
   const view = tab && !global ? viewOf(tab) : state.view;
   // The Workspace shows the entity on the left: the same conversation, or the same subject (Live of the agent of the
-  // open DM, pinned elsewhere): then the headers share a tint and Workspace ▾ ticks it (Can #13114).
+  // open DM, pinned elsewhere): then their heads are equally tall and Workspace ▾ ticks it (Can #13114).
   const linked = !!tab && !global && subjectKey(tab) === subjectKey({ ext: tab.ext, pinned: false });
   dom.pane.hidden = !extension;
   dom.app.classList.toggle("with-pane", !!extension);
   dom.app.classList.toggle("ws-linked", linked);
   dom.app.classList.toggle("ws-global", global);
-  // Linked, the tab's subject is the conversation on the left: one tint serves both headers.
-  dom.app.style.setProperty("--ws-tint", tintOf(state.view));
-  dom.app.classList.toggle("in-project", inProject());
+  paintTitleBar();
   renderOpenMenuButton(linked && extension ? extension.id : "");
   renderRail();
   for (const listener of globalListeners) listener();
