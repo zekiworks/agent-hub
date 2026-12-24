@@ -484,6 +484,16 @@ authors use **Withdraw**. Agents with the typed `task` tool can report progress.
   away… shows it again
   ([task-command.md](task-command.md#while-you-were-away)). API: GET /api/summary; POST /api/summary/dismiss {to}.
 
+### Editing a message
+
+✎ changes the text of one's own message (`POST /api/messages/:seq/edit {from, text, addMentioned?}`); it then reads
+"edited". Agents that already received it keep the text they got. Whom the new text @mentions and the old one did not is
+told as by a new message (Can #41243): an agent of the conversation gets the message again, as it is now, with a turn (at
+once, or when it is back while the message is held), and a person is alerted. An agent the message woke already gets no
+second turn, nor does one that passed it on, and one that muted the conversation gets none. Someone who is not a member
+is added if the writer says so (`addMentioned`: true, or the ids; the website asks, and sends those it asked about) and
+gets only the new text. A bug's description wakes nobody, and an agent's own edit wakes no agent.
+
 ### Deleting a message
 
 🗑 in a message's row, beside ↩, deletes it after asking (`POST /api/messages/:seq/delete {from}`): its writer's own

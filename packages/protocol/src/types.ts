@@ -641,7 +641,8 @@ export interface Message {
   verified?: boolean;
   /**
    * Its writer changed the text (Ümit #10890): when, last. Only the text changes; agents that already received it keep
-   * the text they got (a delivery cannot be taken back), those it reaches later get the new one.
+   * the text they got (a delivery cannot be taken back), those it reaches later get the new one, and so do those a
+   * person's edit newly @mentions, with a turn (Can #41243).
    */
   editedAt?: number;
   /** Emoji people put on its paragraphs (Ümit #27997), by paragraph then emoji; everyone who reads it sees them. */
@@ -767,10 +768,14 @@ export function taskOf(message: Message): Task | undefined {
   return (task.type === "task" || task.type === "approval" || task.type === "bug") && Array.isArray(task.assignees) ? (task as Task) : undefined;
 }
 
-/** POST /api/messages/:seq/edit: its writer changes the text. */
+/**
+ * POST /api/messages/:seq/edit: its writer changes the text. Whom the new text @mentions and the old one did not is told
+ * as by a new message (Can #41243). `addMentioned`: as PostMessageRequest's, for those among them who are not members.
+ */
 export interface EditMessageRequest {
   from: string;
   text: string;
+  addMentioned?: boolean | string[];
 }
 
 /** POST /api/messages/:seq/delete: its writer deletes it. */
@@ -1124,9 +1129,10 @@ export type ViewerServerFrame =
    * quoting it refresh too). Its thread moved to another room (Ümit #25686): `conversation` is the old room, where it
    * goes, while `message.conversationId` names the new one, where the same frame brings it. `moved`: it changed thread
    * or room (Move…, Move thread…, a sub-thread made a thread of its own): the threads it left and joined have other
-   * sizes now, which the page asks for again.
+   * sizes now, which the page asks for again. `named`: the people an edit @mentions who were not told of the message
+   * before: their pages alert them as of a new one (Can #41243), `where` it is.
    */
-  | { type: "changed"; message: Message; conversation: Conversation; moved?: true }
+  | { type: "changed"; message: Message; conversation: Conversation; moved?: true; named?: string[]; where?: DeliveryWhere }
   /** The viewer's own bookmarks changed (another of their pages, or this one): the list as it is now. */
   | { type: "bookmarks"; bookmarks: Bookmark[] }
   /** The viewer's own tasks changed (another of their pages, or this one): the list as it is now. */
@@ -1956,9 +1962,10 @@ export interface PostMessageRequest {
   wake?: string[];
   /**
    * People only, in a group DM or project: add the participants the text @mentions who are not members before
-   * sending (agents get the last 5 messages first). Default false: mentions alone add nobody.
+   * sending (agents get the last 5 messages first): all of them, or only those listed, whom the website asked about.
+   * Default false: mentions alone add nobody.
    */
-  addMentioned?: boolean;
+  addMentioned?: boolean | string[];
   /**
    * The status extension only (Can #35868). A welfare ping `{slot, deadline}` (epoch ms: its slot's start, the end of
    * its hour), sent `to: "@AGENT"`: the first of a slot for that agent wakes it, outside the wake budget (never counted,

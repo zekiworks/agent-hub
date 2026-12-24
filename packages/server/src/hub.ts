@@ -63,6 +63,14 @@ export type SocketData =
       joinedAt: number;
       /** Deliveries sent here and not acked yet: handed to another session if this one goes away. */
       inflight: Set<number>;
+      /**
+       * Messages this agent gets once more, edited (Hub.edited): an ack names the message, not which copy of it (Codex
+       * #41262, #41276). "waiting": the new copy goes out here once the earlier one, still on its way, is acknowledged;
+       * "sent": the next ack is the new one's; "seen": as "sent", and the model was given a copy meanwhile. The new copy
+       * went to another connection, so nothing this one says is about it: "old", or "old-due" while its ack of the
+       * earlier copy is still to come.
+       */
+      again: Map<number, "waiting" | "sent" | "seen" | "old" | "old-due">;
       /** Assigned on open; "" until joined. */
       id: string;
       /** Latest status this connection reported, when, and when its first report arrived. */
@@ -558,7 +566,14 @@ export class Hub {
   deliver(sockets: Socket[], message: Message, conversation: Conversation, recipient: ParticipantRecord, held = false, handedBy?: string): void {
     const frame = JSON.stringify(this.deliverFrame(message, conversation, recipient, held, sockets.length > 0, handedBy));
     for (const ws of sockets) {
-      if (ws.data.kind === "agent") ws.data.inflight.add(message.seq);
+      if (ws.data.kind === "agent") {
+        const { again } = ws.data;
+        ws.data.inflight.add(message.seq);
+        if (again.get(message.seq) === "old") again.set(message.seq, "sent");
+        else if (again.get(message.seq) === "old-due") again.set(message.seq, "waiting");
+        // Sent by `acknowledged`.
+        if (again.get(message.seq) === "waiting") continue;
+      }
       ws.send(frame);
     }
   }
@@ -742,6 +757,57 @@ export class Hub {
     }
     this.messageChanged(message, conversation);
   }
+
+  /**
+   * `message` was edited and newly @mentions `agents`, who get it again now (the bus has them on its wake list), and
+   * `people`, whom their pages and devices alert as of a new message (Can #41243).
+   */
+  edited(message: Message, conversation: Conversation, agents: readonly string[], people: readonly string[]): void {
+    for (const id of agents) {
+      const session = message.receipts.find((r) => r.to === id)?.session;
+      const targets = this.deliveryTargets(id, session);
+      for (const ws of this.agentSockets.get(id) ?? []) {
+        if (ws.data.kind !== "agent") continue;
+        const target = targets.includes(ws);
+        const underWay = ws.data.inflight.has(message.seq);
+        ws.data.again.set(message.seq, target ? (underWay ? "waiting" : "sent") : underWay ? "old-due" : "old");
+        if (!target) ws.data.inflight.delete(message.seq);
+        else if (!underWay) this.deliver([ws], message, conversation, this.db.getParticipant(id)!);
+      }
+    }
+    if (people.length === 0) return this.messageChanged(message, conversation);
+    const where = this.whereOf(message, conversation);
+    const frame = JSON.stringify({ type: "changed", message, conversation, named: [...people], ...(where ? { where } : {}) } satisfies ViewerServerFrame);
+    for (const ws of this.viewersOf(conversation)) ws.send(frame);
+    this.onNamed?.(message, conversation, where, new Set(people));
+  }
+
+  /** Agent connection `ws` acknowledged message `seq` ("ack") or gave it to the model ("seen"). */
+  acknowledged(ws: Socket, seq: number, state: "ack" | "seen"): void {
+    if (ws.data.kind !== "agent") return;
+    const { id, inflight, again } = ws.data;
+    const copy = again.get(seq);
+    // The earlier copy, or it may be: the receipt is the new one's.
+    if (copy === "old") return;
+    if (copy === "old-due") return void (state === "ack" && again.set(seq, "old"));
+    if (state === "seen" && copy) return void (copy === "sent" && again.set(seq, "seen"));
+    if (state === "ack") this.db.ackDelivered(id, seq);
+    inflight.delete(seq);
+    if (copy === "waiting") {
+      const message = this.db.getMessage(seq);
+      const conversation = message && this.db.getConversation(message.conversationId);
+      const recipient = this.db.getParticipant(id);
+      if (!message || message.deletedAt || !conversation || !recipient) return;
+      again.set(seq, "sent");
+      return this.deliver([ws], message, conversation, recipient);
+    }
+    again.delete(seq);
+    this.recordReceipt(id, seq, state);
+    if (copy === "seen") this.recordReceipt(id, seq, "seen");
+  }
+
+  /** Called with an edited message and the people it newly @mentions, for their devices' notifications (push.ts). */
+  onNamed?: (message: Message, conversation: Conversation, where: DeliveryWhere | undefined, people: ReadonlySet<string>) => void;
 
   /**
    * Called with every new message once it is published (the bus's Web Push, push.ts); `actor`: the person whose own

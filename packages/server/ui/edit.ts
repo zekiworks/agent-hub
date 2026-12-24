@@ -2,12 +2,14 @@
 // "Delete it?" question inside the message; 🗑 on an agent's message too (Can #36411). The list is redrawn whenever
 // anything arrives, so what is being edited (and the text typed so far) lives here, not in the page, and the redrawn
 // message gets it back.
-import { SYSTEM_AGENT_ID, isSpokenLine, type Message } from "@agent-bus/protocol";
+import { SYSTEM_AGENT_ID, isSpokenLine, type EditMessageRequest, type Message } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { errorText } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
+import { mentionsIn } from "./mentions";
 import { renderMessages } from "./render";
+import { outsidersToAdd } from "./send";
 import { state } from "./state";
 import { dictated } from "./dictate";
 
@@ -120,7 +122,10 @@ export function editBox(message: Message, redraw: () => void = renderMessages): 
     autosize(box);
   });
   box.addEventListener("keyup", () => (now.caret = box.selectionStart));
+  // Its @/# menu (Can #41243) takes ↑ ↓ Enter Tab Escape first.
+  mentionsIn(box, form);
   box.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -138,7 +143,8 @@ export function editBox(message: Message, redraw: () => void = renderMessages): 
   cancelBtn.addEventListener("click", cancel);
   const row = h("div", "msg-edit-actions");
   const note = agentsNote(message);
-  row.append(h("span", "msg-edit-hint", `Ctrl/⌘+Enter saves, Esc cancels.${note ? ` ${note}` : ""}`), cancelBtn, save);
+  const unwoken = !message.task && message.receipts.some((r) => r.deliveredAt !== null && !message.wake?.includes(r.to));
+  row.append(h("span", "msg-edit-hint", `Ctrl/⌘+Enter saves, Esc cancels.${note ? ` ${note}${unwoken ? " One it did not wake gets the new text if you @mention it now." : ""}` : ""}`), cancelBtn, save);
   form.append(dictated(box));
   if (now.error) form.append(h("p", "msg-edit-error", now.error));
   form.append(row);
@@ -147,12 +153,15 @@ export function editBox(message: Message, redraw: () => void = renderMessages): 
     if (now.busy) return;
     const text = now.text.trim();
     if (text === message.text) return cancel();
+    const request: EditMessageRequest = { from: state.me, text };
+    const add = outsidersToAdd(text, state.conversations.get(message.conversationId), "save", message.text);
+    if (add.length > 0) request.addMentioned = add;
     now.busy = true;
     now.error = undefined;
     now.form = undefined;
     redraw();
     try {
-      await postJson(`/api/messages/${message.seq}/edit`, { from: state.me, text });
+      await postJson(`/api/messages/${message.seq}/edit`, request);
       // The bus's "changed" frame brings the message as it is now.
       if (editing === now) editing = undefined;
     } catch (error) {

@@ -96,7 +96,7 @@ export function readMarksChanged(marks: readonly ReadMark[]): void {
       state.attention.delete(conv.id);
       state.urgent.delete(conv.id);
       sidebar = true;
-    } else void recount(conv);
+    } else void recountUnread(conv);
   }
   saveReadMarkers();
   if (sidebar) renderSidebar();
@@ -142,8 +142,8 @@ function setCounts({ conv, unread, attention, urgent }: Counts): void {
   }
 }
 
-/** One conversation counted again, read partly in another of my browsers. */
-async function recount(conv: Conversation): Promise<void> {
+/** One conversation counted again: read partly in another of my browsers, or a message in it edited to @mention me. */
+export async function recountUnread(conv: Conversation): Promise<void> {
   const generation = refreshGeneration;
   try {
     const counts = await count(conv);
