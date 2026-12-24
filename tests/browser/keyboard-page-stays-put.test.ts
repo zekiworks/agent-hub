@@ -75,6 +75,17 @@ browserTest("with a phone's keyboard up a drag never moves the page, while the m
     await keyboard(page);
     await page.locator("html:not(.keyboard-up)").waitFor();
     expect(await drag(page, cdp, "#conv-title", 0, 60)).toBe(false);
+
+    // Turned to its side with the keyboard up, which goes there (Codex #41591).
+    await page.locator("#composer-input").focus();
+    await keyboard(page, 420);
+    await page.locator("html.keyboard-up").waitFor();
+    await page.setViewportSize({ width: 840, height: 390 });
+    await keyboard(page);
+    await page.locator("#composer-input").blur();
+    await page.locator("html:not(.keyboard-up)").waitFor({ timeout: 5_000 });
+    expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--vvh"))).toBe("");
+    expect(await drag(page, cdp, "#message-scroll", 0, 60)).toBe(false);
     expect(errors).toEqual([]);
   } finally {
     await context.close();

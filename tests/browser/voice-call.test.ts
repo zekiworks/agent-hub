@@ -285,21 +285,23 @@ browserTest("on a phone the call window shows a room's seven agents without scro
     await ask.waitFor({ timeout: 10_000 });
     const aloud = ask.getByText("Read their answers aloud in the call");
     const paragraphs = [ask.getByText("The sound is not kept."), ask.getByText("A listening agent gets a turn")];
-    const seen = () => Promise.all([aloud, ...paragraphs].map((one) => one.isVisible()));
+    const cost = ask.getByText("uses its own model");
+    const seen = () => Promise.all([aloud, cost, ...paragraphs].map((one) => one.isVisible()));
     if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/call-window.png` });
-    expect(await seen()).toEqual([false, false, false]);
+    expect(await seen()).toEqual([false, false, false, false]);
     // Every agent whole in its list, which is no longer than four lines of names.
     const list = ask.locator(".new-thread-member-list").last();
     expect(await list.evaluate((el) => [el.childElementCount, el.scrollHeight <= el.clientHeight, el.clientHeight < 180])).toEqual([7, true, true]);
     expect((await ask.boundingBox())!.height).toBeLessThan(420);
     await ask.getByRole("checkbox", { name: "zeki", exact: true }).tap();
     await aloud.waitFor({ timeout: 5000 });
+    expect(await seen()).toEqual([true, true, false, false]);
     await ask.getByText("What everyone says is written into this room").tap();
     for (const one of paragraphs) await one.waitFor({ timeout: 5000 });
     if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/call-window-ticked.png` });
     await ask.getByText("What everyone says is written into this room").tap();
     await ask.getByRole("checkbox", { name: "zeki", exact: true }).tap();
-    expect(await seen()).toEqual([false, false, false]);
+    expect(await seen()).toEqual([false, false, false, false]);
   } finally {
     await umit.context.close();
     for (const { connection } of agents) connection.close();
