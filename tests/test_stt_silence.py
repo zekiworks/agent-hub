@@ -24,6 +24,11 @@ class NoSpeechTests(unittest.TestCase):
     def test_words_stay(self):
         self.assertFalse(no_speech("Okay, I'm testing it."))
         self.assertFalse(no_speech("Evet"))
+        self.assertFalse(no_speech("Altyazı mı bu?"))
+
+    def test_subtitle_credits_are_noise(self):
+        self.assertTrue(no_speech("Altyazı M.K."))
+        self.assertTrue(no_speech("Altyazı M."))  # the first room call, 24 Dec
 
 
 if __name__ == "__main__":

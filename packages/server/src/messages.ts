@@ -19,6 +19,7 @@ import {
   SYSTEM_SOURCE_AGENT_IDS,
   titledLabel,
   type Bookmark,
+  type CallRoom,
   type OwnTask,
   type ReadMark,
   type Conversation,
@@ -978,17 +979,19 @@ export function postResourcesNotice(ctx: BusContext, holder: string, text: strin
 
 /**
  * A `call>` line from @system in the two people's DM: `person` did not answer `from`'s voice call (Can #40093). It alerts
- * `person`, as a message there does, unless they keep `from` quiet.
+ * `person`, as a message there does, unless they keep `from` quiet. Of a call in `room` it names the room and, once the
+ * call is written down there, where (Can #40594).
  */
-export function postMissedCall(ctx: BusContext, person: string, from: string, quiet: boolean): void {
+export function postMissedCall(ctx: BusContext, person: string, from: string, quiet: boolean, room?: CallRoom, written?: number): void {
   const { db } = ctx;
   const now = Date.now();
+  const place = room ? ` in ${room.name}${written === undefined ? "" : `. What is said there is written under #${written}`}` : "";
   const conversation = db.dmOf(from, person, now);
   const message = db.insertMessage({
     conversationId: conversation.id,
     from: SYSTEM_AGENT_ID,
     fromKind: "agent",
-    text: `${CALL_SYSTEM_SOURCE}> 📞 @${person} missed a call from @${from}`,
+    text: `${CALL_SYSTEM_SOURCE}> 📞 @${person} missed a call from @${from}${place}`,
     files: [],
     createdAt: now,
     recipients: [],

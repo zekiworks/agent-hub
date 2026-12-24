@@ -448,7 +448,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         },
         RING_MS / 1000
       ),
-    missed: (person, from, quiet) => postMissedCall(ctx, person, from, quiet),
+    missed: (person, from, quiet, room, written) => postMissedCall(ctx, person, from, quiet, room, written),
     humanOfSession: (session) => auth.humanOfSession(session),
     ...options.calls,
   });

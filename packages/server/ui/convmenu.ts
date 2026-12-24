@@ -415,7 +415,7 @@ function openNameMenu(): void {
     offerMoveThread(thread, () => move);
   }
   // A phone's header has no room for it (Can #40096).
-  if (inMenu(dom.convCallBtn)) item(dom.convCallBtn.classList.contains("on") ? "Join the call…" : "Call everyone here…", () => dom.convCallBtn.click());
+  if (inMenu(dom.convCallBtn)) item(dom.convCallBtn.classList.contains("call-end") ? "Hang up" : dom.convCallBtn.classList.contains("on") ? "Join the call…" : "Call everyone here…", () => dom.convCallBtn.click());
   if (inMenu(dom.checklistBtn)) item("Pinned messages and checklist", () => dom.checklistBtn.click());
   // What the agents here are given at set times (Ümit #33323: "every weekday at 2 am, @inkling runs the full test
   // suite"): its Workspace tab, from here too, as a phone has no Workspace tab in the header.
