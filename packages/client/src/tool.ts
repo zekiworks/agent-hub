@@ -496,6 +496,7 @@ export function formatDelivery(delivery: Delivery, savedFiles: string[], me?: st
   if (message.deletedAt) lines.push(deletedNote(message));
   else if (message.editedAt) lines.push("(Edited by its writer after it was written.)");
   if (message.movedBy && !message.deletedAt) lines.push(movedNote(message.movedBy));
+  lines.push(...bugTitle(message));
   if (message.text) lines.push(defangHeaders(message.text));
   message.files.forEach((file, i) => {
     lines.push(`File: ${savedFiles[i] ?? file.name} (${defangHeaders(file.name)}, ${file.size} B, sha256 ${file.sha256.slice(0, 12)}…)`);
@@ -594,6 +595,7 @@ export function formatReadMessage(message: Message, conversation: Conversation |
   // op=show and op=history say a deleted message was deleted, and by whom (Can #36411), not just an empty entry.
   if (message.deletedAt) lines.push(`  ${deletedNote(message)}`);
   else if (message.movedBy) lines.push(`  ${movedNote(message.movedBy)}`);
+  lines.push(...bugTitle(message).map((line) => `  ${line}`));
   if (message.text) {
     const text =
       message.text.length > maxText
@@ -606,6 +608,15 @@ export function formatReadMessage(message: Message, conversation: Conversation |
   // As the website shows it (Can #36508): whom it would have woken; they get a delayed turn instead (Can #36486).
   if (message.wouldWake) lines.push(`  would wake: ${message.wouldWake.map((id) => `@${id}`).join(", ")} (held by the wake budget)`);
   return lines.join("\n");
+}
+
+/**
+ * A bug's title, unless its text begins with it: what the bug is about may stand there alone (Can #41188: "I propose to
+ * use the bug button for this purpose" reached the agents without the purpose).
+ */
+function bugTitle(message: Message): string[] {
+  const title = message.task?.bug && !message.deletedAt ? message.threadTitle : undefined;
+  return title && !message.text.trimStart().startsWith(title) ? [`(Bug: "${defangHeaders(title)}")`] : [];
 }
 
 /** A deleted message as agents are told of it: by its writer, or by the person who deleted an agent's (Can #36411). */

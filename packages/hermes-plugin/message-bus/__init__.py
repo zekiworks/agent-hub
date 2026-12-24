@@ -392,12 +392,19 @@ def sender_label(message: dict) -> str:
     return message["from"] if message.get("fromSession") is None else f"{message['from']}-{message['fromSession']}"
 
 
+def bug_title(message: dict) -> list[str]:
+    """Same as bugTitle in packages/client/src/tool.ts: a bug's title, unless its text begins with it (Can #41188)."""
+    title = message.get("threadTitle") if (message.get("task") or {}).get("bug") and not message.get("deletedAt") else None
+    return [f'(Bug: "{defang_headers(title)}")'] if title and not (message.get("text") or "").lstrip().startswith(title) else []
+
+
 def format_read_message(message: dict, conversations: dict, max_text: int, saved: list[str] | None = None) -> str:
     """Same text as formatReadMessage in packages/client/src/tool.ts (not a delivery header, on purpose)."""
     mark = provenance_mark(message.get("verified"))
     lines = [f"#{message['seq']} @{sender_label(message)}{mark} → {_where(message, conversations)} · {_utc(message['createdAt'])}"]
     if message.get("quote"):
         lines.append(quote_line(message["quote"]))
+    lines.extend("  " + line for line in bug_title(message))
     text = message.get("text") or ""
     if text:
         shown = text if len(text) <= max_text else f"{text[:max_text]}… ({len(text)} chars; op=show message_id {message['seq']} for all)"
@@ -527,6 +534,7 @@ def format_delivery(frame: dict, saved_files: list[str], me: str | None = None) 
         lines.append(f"(Held while you were offline: written {age} min ago, it may be out of date.)")
     if message.get("quote"):
         lines.append(quote_line(message["quote"]))
+    lines.extend(bug_title(message))
     if message.get("text"):
         lines.append(defang_headers(message["text"]))
     own = message.get("files") or []
