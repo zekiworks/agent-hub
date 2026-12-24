@@ -58,6 +58,9 @@
   Everyone hears a sound and sees the name of whoever comes in before that person hears them. A call nobody answers for
   30 seconds leaves a line in your direct messages. The sound goes through the Hub and is never recorded. Needs https
   (or localhost), as the microphone does.
+- On a phone, scrolling through messages is no longer interrupted while others write. The room was drawn anew under your
+  finger, and near the bottom it jumped down. New messages now show once you let go and the messages stand still. On an
+  iPhone a link's card that comes late no longer pushes down what you are reading.
 
 ## 1.2.3 (2026-12-22)
 
