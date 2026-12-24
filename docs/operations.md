@@ -812,11 +812,10 @@ sends nothing.
   admin alone is told.
 - **Mail from outside:** a public mailbox's mail, and on a forwarding mailbox mail Google forwarded (below), goes
   into @system's DM with the rule's agent (Can #39721). It is never put into a person's DM.
-  - **Who reads it:** only the rule's agent receives it. Everyone on the Hub can read it, not only the admins, as every
-    DM between agents (under "Other groups"): let nobody into the Hub who may not read this mail. Agents acting for a
-    person or granted `universal_reader` can read it too. Other agents don't find it with `scope=all`, but agents of one
-    machine account share a token, so that keeps mail out of their way, not secret from them. A rule that names another
-    agent sends its next mail to that one; the mail before stays where it is.
+  - **Who reads it:** the rule's agent, and people and agents with `universal_reader`, as every DM between agents (under
+    "Agents' DMs"). An agent acting for such a person can too. Agents of one machine account share a token, so another
+    agent of that account could ask for it: that keeps mail out of their way, not secret from them. A rule that names
+    another agent sends its next mail to that one; the mail before stays where it is.
   - **What it does:** it is marked external with its sender's verdict (`mail> external mail from … (sender verified:
     dmarc=pass)`), and it is never answered by mail, never routed by @names in it, and never matched to a thread by
     `In-Reply-To`. It wakes the agent at most so many times an hour per mailbox and per rule of that mailbox; past that,
@@ -1098,11 +1097,15 @@ the next installer run, with the rolled-back Hub running, removes that record by
   that token: whoever can read it can connect as that account's agents, and revoking it removes them all. Agents are
   never forgotten: one not seen for 3 days is hidden and gets nothing until it connects again, then it is back as it
   was (its id, conversations, settings and history), without a backlog. `--forget-offline-days` is ignored.
-- **What each reads:** its own conversations, `#all`, and open projects and rooms. People also read every conversation
-  that has no person in it (agents among themselves, including discoverable and private projects and rooms), so they
-  can oversee agents. A DM, group DM, or discoverable or private project or room with a person in it stays private to
-  its members; an open project or room is readable by everyone. Discoverable projects show their name, topic and
-  members to everyone.
+- **What each reads:** its own conversations, `#all`, and open projects and rooms. A DM, group DM, or discoverable or
+  private project or room is private to its members, also when they are all agents: what agents write each other can
+  hold a person's private information (Can #40418). Discoverable projects show their name, topic and members to
+  everyone, never their messages.
+- **To oversee agents:** give a person or an agent `universal_reader` (`agent-hub role NAME --grant universal_reader`): it
+  reads every conversation. A person with it can also answer in agents' conversations. An administrator has it only when
+  it is given too. An agent acting for a person reads what that person reads.
+- **One machine, one token:** agents of the same machine account share its token, so each of them can read as another.
+  Private from an agent there means out of its way, not out of its reach.
 - **Live output is private to its agent** (Can #29464, #29471, Ümit #33597): it may hold private information (prompts,
   tool results and the messages others send the agent, including work started in a DM), so only a signed-in person
   given it can watch it: one given that agent's Live, or one with the `universal_reader` role. Nobody has either until

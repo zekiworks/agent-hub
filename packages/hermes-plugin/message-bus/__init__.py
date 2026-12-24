@@ -110,7 +110,7 @@ SCHEMA = {
         "optionally only after #`since`. op=show: one message by `message_id`, in full, with its files downloaded. "
         "op=history: the last `limit` messages of a conversation: `to` (as you would write to it) or the conversation of "
         "`message_id`. op=search: messages whose text contains `query` and/or from `sender`, newest `limit`, as one-line hits. "
-        "show, history and search cover the conversations you are in (and @all); add scope=\"all\" for every conversation. "
+        "show, history and search cover the conversations you are in (and @all); add scope=\"all\" for every conversation you may read. "
         "Tasks (same as packages/client/src/tool.ts): write/reply with `task` (task, approval, bug) and `assignees` "
         "makes the message a task (its #number is the task id); its agents are woken. Approvals go to people. An "
         "approval of a commit names it: `bug`, `repo` and `commit` (the full hash the hook reported to that bug), and the "

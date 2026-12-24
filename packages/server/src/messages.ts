@@ -440,7 +440,7 @@ async function writeMessage(
     const existing = db.getConversation(body.conversationId);
     if (!existing) throw new HttpError(404, `Unknown conversation "${body.conversationId}"`);
     conversation = existing;
-    // A person answering a DM between others (people may read agents' DMs; its members are fixed) writes in the group
+    // A person answering a DM between others (a universal reader may, of agents' DMs; its members are fixed) writes in the group
     // DM of its members and them, made if new; a reply keeps its quote (Can, 15 Nov).
     if (conversation.kind === "dm" && writer.kind === "human" && !conversation.members.includes(writer.id)) {
       if (!canRead(ctx, conversation, writer)) throw new HttpError(404, `Unknown conversation "${conversation.id}"`);

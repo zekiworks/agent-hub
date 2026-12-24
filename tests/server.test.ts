@@ -22,7 +22,7 @@ import type {
 } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { formatDelivery } from "../packages/client/src/tool";
-import { agentSocketUrl, busFetch, getJson, identity, postJson, startBus, startTaskExtension, TEST_TOKEN, type TaskExtension } from "./helpers";
+import { agentSocketUrl, busFetch, getJson, identity, postJson, startBus, startTaskExtension, TEST_TOKEN, viewerSocket, type TaskExtension } from "./helpers";
 
 type Frame = AgentServerFrame | ViewerServerFrame;
 type DeliverFrame = Extract<AgentServerFrame, { type: "deliver" }>;
@@ -655,6 +655,93 @@ describe("private data and universal_reader (Can #29469, #29473)", () => {
     setReader("carol", false);
   });
 
+  test("what agents write each other is theirs: no person and no other agent reads it by any way, but a universal reader (Can #40418)", async () => {
+    const [alpha, beta, gamma] = [await joinPath("/tmp/x/alpha"), await joinPath("/tmp/x/beta"), await joinPath("/tmp/x/gamma")];
+    const file = await upload(alpha.id, "customer.txt");
+    const dm = await send({ from: alpha.id, to: `@${beta.id}`, text: "ledger of the customer", fileIds: [file] });
+    const group = await send({ from: alpha.id, to: `@{${alpha.id},${beta.id},${gamma.id}}`, text: "ledger for the three" });
+    const room = await send({ from: alpha.id, to: "@@agentroom", text: "ledger in a closed room" });
+    await postJson(bus, `/api/conversations/${room.conversation.id}/project`, { from: alpha.id, visibility: "discoverable" });
+    const open = await send({ from: alpha.id, to: "@@openroom", text: "ledger in the open" });
+    const theirs = [dm, group, room].map((m) => m.conversation.id);
+
+    /** What `who` gets of them: listed (not as a preview), read, found, the file, a message by its number. */
+    const reach = async (who: string, scope = "&scope=all") => {
+      const listed = ((await (await busFetch(bus, "/api/state", {}, who)).json()) as StateResponse).conversations;
+      const found = (await (await busFetch(bus, `/api/search?from=${who}&q=ledger${scope}`, {}, who)).json()) as { messages: Message[] };
+      return {
+        listed: theirs.map((id) => listed.some((c) => c.id === id && !c.preview)),
+        read: await Promise.all(theirs.map(async (id) => (await busFetch(bus, `/api/conversations/${id}/messages`, {}, who)).status === 200)),
+        found: found.messages.map((m) => m.text).toSorted(),
+        file: await fileStatus(file, who),
+        byNumber: (await busFetch(bus, `/api/messages/${dm.message.seq}`, {}, who)).status,
+      };
+    };
+    const none = { listed: [false, false, false], read: [false, false, false], found: ["ledger in the open"], file: 404, byNumber: 403 };
+    expect(await reach("uma")).toEqual(none);
+    // An administrator is no universal reader.
+    const raw = new Database(path.join(dataDir, "message-bus.sqlite"));
+    setRole(raw, "uma", "admin", true);
+    expect(await reach("uma")).toEqual(none);
+    setRole(raw, "uma", "admin", false);
+    raw.close();
+    // The closed room is known by its name, without a word of what is in it.
+    const preview = (await state("uma")).conversations.find((c) => c.id === room.conversation.id);
+    expect(preview).toMatchObject({ preview: true, name: "agentroom" });
+    expect(JSON.stringify(preview)).not.toContain("ledger");
+
+    // Another agent, by its number and with scope=all; and the token of another machine that names no agent.
+    const history = (from: string, id: string) => busFetch(bus, `/api/history?from=${from}&conversationId=${id}&scope=all`);
+    expect((await history(gamma.id, dm.conversation.id)).status).toBe(403);
+    expect((await history(gamma.id, group.conversation.id)).status).toBe(200);
+    expect((await busFetch(bus, `/api/messages/${dm.message.seq}?as=${gamma.id}&scope=all`)).status).toBe(403);
+    const other = "another-machine-token-0123456789";
+    bus.approveAgentToken(other);
+    const asOther = (route: string) => fetch(`${bus.url}${route}`, { headers: { "X-Agent-Token": other } });
+    expect((await asOther(`/api/conversations/${dm.conversation.id}/messages`)).status).toBe(404);
+    expect(((await (await asOther("/api/state")).json()) as StateResponse).conversations.some((c) => theirs.includes(c.id) && !c.preview)).toBe(false);
+
+    // A person may not answer there, nor get in by writing.
+    expect((await post({ from: "uma", conversationId: dm.conversation.id, text: "hello" })).status).toBe(404);
+    expect((await post({ from: "uma", conversationId: group.conversation.id, text: "hello" })).status).toBe(403);
+    expect((await post({ from: "uma", replyToSeq: dm.message.seq, text: "hello" })).ok).toBe(false);
+
+    // Live: only a universal reader's page gets new ones, and no more once the role is gone.
+    const frames: Record<string, string> = { carol: "", uma: "" };
+    const pages = ["carol", "uma"].map((who) => {
+      const ws = viewerSocket(bus, who);
+      ws.onmessage = (e) => (frames[who] += String(e.data));
+      return ws;
+    });
+    await Promise.all(pages.map((ws) => new Promise((resolve) => (ws.onopen = resolve))));
+    const said = async (text: string) => {
+      await send({ from: alpha.id, to: `@${beta.id}`, text });
+      await send({ from: alpha.id, to: "@all", text: `after ${text}`, wake: [] });
+      await waitFor(async () => Object.values(frames).every((f) => f.includes(`after ${text}`)));
+    };
+    setReader("carol", true);
+    await said("with the role");
+    expect([frames.carol!.includes('"with the role"'), frames.uma!.includes('"with the role"')]).toEqual([true, false]);
+    const all = await reach("carol");
+    expect(all).toMatchObject({ listed: [true, true, true], read: [true, true, true], file: 200, byNumber: 200 });
+    expect(all.found).toContain("ledger of the customer");
+    // She answers them, in a group of the three (Can, 15 Nov).
+    const answer = await send({ from: "carol", replyToSeq: dm.message.seq, text: "one question" });
+    expect(answer.conversation.members.toSorted()).toEqual([alpha.id, beta.id, "carol"].toSorted());
+    setReader("carol", false);
+    await said("without the role");
+    expect(frames.carol).not.toContain('"without the role"');
+    for (const ws of pages) ws.close();
+    expect(await reach("carol")).toMatchObject({ listed: [false, false, false], read: [false, false, false], file: 404, byNumber: 403 });
+
+    // An agent with the role reads with scope=all; one without it that acts for a person without it does not.
+    setReader(gamma.id, true);
+    expect((await history(gamma.id, dm.conversation.id)).status).toBe(200);
+    setReader(gamma.id, false);
+    expect((await history(gamma.id, dm.conversation.id)).status).toBe(403);
+    expect(open.conversation.visibility).toBe("open");
+  });
+
   test("a DM between a person and an agent is theirs: another person reads it only with universal_reader", async () => {
     const alpha = await joinPath("/tmp/x/alpha");
     const dm = await send({ from: "uma", to: `@${alpha.id}`, text: "between us" });
@@ -880,6 +967,8 @@ describe("delivery", () => {
   });
 
   test("a person replying to a message of a DM they are not in writes in the group DM of its members and them, quoting it", async () => {
+    // People who oversee agents read their DMs (Can #40418).
+    setReader("carol", true);
     const alpha = await joinPath("/tmp/x/alpha");
     const beta = await joinPath("/tmp/x/beta");
     const dm = await send({ from: alpha.id, to: "@beta", text: "about carol's plan", wake: ["beta"] });
@@ -982,6 +1071,9 @@ describe("delivery", () => {
   });
 
   test("a DM is fixed at two: writing in it from outside goes to a group DM (people) or is refused (agents); nobody leaves", async () => {
+    // People who oversee agents read their DMs (Can #40418).
+    setReader("carol", true);
+    setReader("uma", true);
     const alpha = await joinPath("/tmp/x/alpha");
     const beta = await joinPath("/tmp/x/beta");
     const gamma = await joinPath("/tmp/x/gamma");
@@ -1116,7 +1208,7 @@ describe("delivery", () => {
     expect(back.conversation.archived).toBeUndefined();
   });
 
-  test("who sees what: people's DMs stay with them; agents' conversations are readable by people; discoverable projects are previews", async () => {
+  test("who sees what: people's DMs stay with them, agents' with the agents; discoverable projects are previews", async () => {
     const alpha = await joinPath("/tmp/x/alpha");
     const beta = await joinPath("/tmp/x/beta");
     const umasDm = await send({ from: "uma", to: "@alpha", text: "between us" });
@@ -1127,16 +1219,16 @@ describe("delivery", () => {
     const carol = await state("carol");
     const ids = carol.conversations.map((c: Conversation) => c.id);
     expect(ids).not.toContain(umasDm.conversation.id);
-    expect(ids).toContain(agents.conversation.id);
+    expect(ids).not.toContain(agents.conversation.id);
     expect(carol.conversations.find((c: Conversation) => c.id === hidden.conversation.id)?.preview).toBe(true);
     expect((await busFetch(bus, `/api/conversations/${umasDm.conversation.id}/messages`, {}, "carol")).status).toBe(404);
     expect((await busFetch(bus, `/api/conversations/${hidden.conversation.id}/messages`, {}, "carol")).status).toBe(404);
-    expect((await busFetch(bus, `/api/conversations/${agents.conversation.id}/messages`, {}, "carol")).status).toBe(200);
+    expect((await busFetch(bus, `/api/conversations/${agents.conversation.id}/messages`, {}, "carol")).status).toBe(404);
 
-    // An agent with scope=all reads other agents' conversations, never a person's DM.
+    // Nor does another agent, also with scope=all.
     const gamma = await joinPath("/tmp/x/gamma");
     const history = (id: string) => busFetch(bus, `/api/history?from=${gamma.id}&conversationId=${id}&scope=all`);
-    expect((await history(agents.conversation.id)).status).toBe(200);
+    expect((await history(agents.conversation.id)).status).toBe(403);
     expect((await history(umasDm.conversation.id)).status).toBe(403);
     void beta;
   });
@@ -1726,6 +1818,8 @@ describe("delivery", () => {
       ('g_trio', 'uma'), ('g_stale', 'alpha'), ('g_stale', 'beta'), ('g_stale', 'gamma')`).run();
     raw.query("INSERT INTO conversation_aliases VALUES ('g_older', 'g_pair')").run();
     raw.query("INSERT INTO messages (id, conversation_id, from_id, from_kind, text, files_json, created_at) VALUES ('m1', 'g_pair', 'carol', 'human', 'old', '[]', 1)").run();
+    // She oversees agents: the silent group is theirs (Can #40418).
+    setRole(raw, "carol", "universal_reader", true);
     raw.close();
 
     bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["carol", "uma"] });
@@ -1794,6 +1888,8 @@ describe("backlog", () => {
   });
 
   test("a held message expires: it is never handed over, its receipt says so, and the writer and viewers are told", async () => {
+    // People who oversee agents read their DMs (Can #40418).
+    setReader("carol", true);
     const alpha = await joinPath("/tmp/x/alpha");
     const beta = await joinPath("/tmp/x/beta");
     await send({ from: "alpha", to: "@carol", text: "taking part" });

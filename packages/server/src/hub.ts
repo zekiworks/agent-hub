@@ -573,8 +573,7 @@ export class Hub {
           conversation,
           ws.data.human
             ? { id: ws.data.human, kind: "human", universal: this.mayReadPrivate(ws) }
-            : { id: ws.data.agent ?? "", kind: "agent", universal: ws.data.agent !== undefined && this.mayReadPrivate(ws) },
-          (id) => this.isHuman(id)
+            : { id: ws.data.agent ?? "", kind: "agent", universal: ws.data.agent !== undefined && this.mayReadPrivate(ws) }
         )
     );
   }

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { MessagesResponse, PostMessageResponse, StateResponse } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
+import { setRole } from "../packages/server/src/auth";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
 import { busFetch, getJson, postJson, startBus, TEST_TOKEN } from "./helpers";
 
@@ -49,6 +50,13 @@ function hub(options: { wakeBudget?: number } = {}): { bus: BusServerHandle; dat
   const bus = startBus({ host: "127.0.0.1", port: 0, dataDir, humans: ["can", "carol"], ...options });
   cleanups.push(() => bus.stop());
   return { bus, dataDir };
+}
+
+/** `person` reads every conversation, as `agent-hub role --grant universal_reader` gives. */
+function oversees(dataDir: string, person: string): void {
+  const db = new Database(path.join(dataDir, "message-bus.sqlite"));
+  setRole(db, person, "universal_reader", true);
+  db.close();
 }
 
 async function send(bus: BusServerHandle, body: Record<string, unknown>): Promise<PostMessageResponse> {
@@ -259,7 +267,8 @@ test("What an agent writes in its DM with @system after a mail from outside, quo
 });
 
 test("A person's reply to a mail from outside, naming nobody, wakes the agent the mail was for (Codex #39733)", async () => {
-  const { bus } = hub();
+  const { bus, dataDir } = hub();
+  oversees(dataDir, "can");
   await agent(bus, "mail", { bridge: true });
   const codex = await agent(bus, "codex");
   const mailed = await send(bus, { from: "mail", to: "@codex", outside: true, quiet: true, text: "external mail from notifications@github.com" });
@@ -270,8 +279,8 @@ test("A person's reply to a mail from outside, naming nobody, wakes the agent th
   await until("@codex got a turn", () => codex.received.some((d) => d.message.seq === reply.message.seq && d.wake));
 });
 
-test("scope=all finds no other agent's DM with @system: mail from outside is in it; people read it, as every DM between agents (Can #39721, Codex #37972)", async () => {
-  const { bus } = hub();
+test("mail from outside is read by its agent and universal readers, not by other people or agents, also with scope=all (Can #39721, #40418)", async () => {
+  const { bus, dataDir } = hub();
   await agent(bus, "mail", { bridge: true });
   const codex = await agent(bus, "codex");
   const beta = await agent(bus, "beta");
@@ -284,8 +293,10 @@ test("scope=all finds no other agent's DM with @system: mail from outside is in 
   expect(await status(`/api/history?from=${beta.id}&conversationId=${mailed.conversation.id}&scope=all`)).toBe(403);
   expect(await found(`/api/search?from=${beta.id}&q=INV-1001&scope=all`)).toEqual([between.message.seq]);
   expect((await found(`/api/search?from=${codex.id}&q=INV-1001&scope=all`)).toSorted()).toEqual([mailed.message.seq, between.message.seq]);
-  // A third agent still reads what two agents wrote each other.
+  // Nor does a third agent read what two agents wrote each other.
   const gamma = await agent(bus, "gamma");
-  expect(await found(`/api/search?from=${gamma.id}&q=INV-1001&scope=all`)).toEqual([between.message.seq]);
+  expect(await found(`/api/search?from=${gamma.id}&q=INV-1001&scope=all`)).toEqual([]);
+  expect(await status(`/api/conversations/${mailed.conversation.id}/messages`, "carol")).toBe(404);
+  oversees(dataDir, "carol");
   expect(await status(`/api/conversations/${mailed.conversation.id}/messages`, "carol")).toBe(200);
 });
