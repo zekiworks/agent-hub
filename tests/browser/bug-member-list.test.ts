@@ -438,11 +438,11 @@ browserTest("on an iPhone, where a tap beside the box leaves the focus, a tap on
   }
 }, 60_000);
 
-browserTest("New bug asks for the title and the description first, then the room and the people (Ümit #40610)", async () => {
+browserTest("New bug asks for the room, the title and the description, then the people (Can #40762, Ümit #40773)", async () => {
   const { page, context } = await openSite(hub, { phone: true });
   try {
     await newBug(page);
-    const tops = await Promise.all(["Title", "Description", "Room", "Assignee", "Verifier", "Related bugs"].map(async (name) => (await page.locator(".bug-form").getByLabel(name, { exact: true }).boundingBox())!.y));
+    const tops = await Promise.all(["Room", "Title", "Description", "Assignee", "Verifier", "Related bugs"].map(async (name) => (await page.locator(".bug-form").getByLabel(name, { exact: true }).boundingBox())!.y));
     expect(tops).toEqual([...tops].sort((a, b) => a - b));
   } finally {
     await context.close();
