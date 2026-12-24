@@ -9394,6 +9394,23 @@ mark.msg-highlight {
   padding: 0;
   border: 0;
 }
+/* Names beside each other, as many as fit a line (Ümit #41576: one a line filled a phone's screen). */
+.call-pick .new-thread-member-list {
+  display: flex;
+  flex-flow: row wrap;
+  gap: 8px;
+  max-height: min(300px, 40dvh);
+}
+.call-pick .new-thread-member[hidden] {
+  display: none;
+}
+.call-notes summary {
+  padding: 6px 0;
+  cursor: pointer;
+}
+.call-notes p {
+  margin: 4px 0 8px;
+}
 .call-cards {
   position: fixed;
   top: calc(8px + env(safe-area-inset-top));
