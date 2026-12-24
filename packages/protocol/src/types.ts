@@ -1839,7 +1839,7 @@ export interface ThreadsResponse {
 
 /**
  * GET /api/inbox, /api/history, /api/search: messages (ascending by seq) with the conversations they are in.
- * `scope=mine` (default) limits to `@all` and conversations the reader is a member of; `scope=all` reads everything.
+ * `scope=mine` (default) limits to `@all` and conversations the reader is a member of; `scope=all` reads everything the reader may.
  */
 export interface ReadResponse {
   messages: Message[];

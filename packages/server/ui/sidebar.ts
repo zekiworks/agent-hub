@@ -517,8 +517,8 @@ function renderConversationList(): void {
   const folds = otherGroups();
   const parts: HTMLElement[] = [];
   for (const [key, label, title] of [
-    ["agentGroups", "Agents' groups", "Group DMs of agents only; you can read them"],
-    ["agentDms", "Agents' DMs", "DMs between two agents; you can read them"],
+    ["agentGroups", "Agents' groups", "Group DMs of agents only; you read them as a universal reader"],
+    ["agentDms", "Agents' DMs", "DMs between two agents; you read them as a universal reader"],
     ["archived", "Archived", "Archived group DMs and DMs: yours, and agents' ones"],
   ] as const) {
     const list = folds[key];

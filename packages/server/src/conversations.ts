@@ -31,36 +31,39 @@ const VISIBILITIES: readonly ProjectVisibility[] = ["open", "discoverable", "pri
 /** A project's or room's name people read (#10623). */
 const TITLE_MAX = 80;
 
-/**
- * Whether `reader` may read `conversation`'s messages: `all`; its own conversations; open projects; and, for people,
- * every conversation without a person in it (agents' DMs and groups, for oversight; the website hides them behind
- * a switch).
- */
-export function canRead(ctx: BusContext, conversation: Conversation, reader: { id: string; kind: "agent" | "human"; universal?: boolean }): boolean {
-  return readable(conversation, reader, (id) => ctx.hub.isHuman(id));
+/** No person is in it: agents' DMs and groups, and rooms with only agents in them. */
+function agentsOnly(ctx: BusContext, conversation: Conversation): boolean {
+  return conversation.kind !== "all" && !conversation.members.some((id) => ctx.hub.isHuman(id));
 }
 
-/** `canRead` without the context (the hub filters its viewer broadcasts with it). */
+/**
+ * Whether `reader` may read `conversation`'s messages: `all`; its own conversations; open projects; everything for a
+ * universal reader. What agents write among themselves may hold a person's private information, so other people do not
+ * read it (Can #40418). Of those conversations a universal reader is a reader in every way, also where the caller did
+ * not look up the role: they search, answer and title there. A conversation with a person in it needs `universal` said.
+ */
+export function canRead(ctx: BusContext, conversation: Conversation, reader: { id: string; kind: "agent" | "human"; universal?: boolean }): boolean {
+  if (readable(conversation, reader)) return true;
+  return reader.kind === "human" && agentsOnly(ctx, conversation) && ctx.auth.hasRole(reader.id, "universal_reader");
+}
+
+/** `canRead` with the role already looked up (the hub filters its viewer broadcasts with it). */
 export function readable(
   conversation: Pick<Conversation, "kind" | "members" | "visibility">,
-  reader: { id: string; kind: "agent" | "human"; universal?: boolean },
-  isHuman: (id: string) => boolean
+  reader: { id: string; kind: "agent" | "human"; universal?: boolean }
 ): boolean {
   // universal_reader reads every conversation, DMs and private rooms included (Can #29473), a person or an agent
   // (#29509); reading only: writes check the writer, never this flag.
   if (reader.universal === true) return true;
   if (conversation.kind === "all" || conversation.members.includes(reader.id)) return true;
-  if (conversation.kind === "project" && conversation.visibility === "open") return true;
-  return reader.kind === "human" && !conversation.members.some(isHuman);
+  return conversation.kind === "project" && conversation.visibility === "open";
 }
 
 /**
  * A reader of the HTTP routes: a person, an agent (`id`), or an agent token that did not say which agent (`id` "").
- * `all`: agents asking for every conversation (scope=all, or a token without an agent) also read other agents'
- * conversations, never a person's (docs/projects.md), nor @system's DM with another agent: mail from outside for that
- * agent is in it (Can #39721).
- */
-/**
+ * `all`: an agent asking for every conversation it may read (scope=all, or a token without an agent). Other agents'
+ * conversations are among them only for one with universal_reader, its own or that of the person it acts for (Can
+ * #40418).
  * `universal`: holds universal_reader (Can #29464, #29473), reads every conversation. `forHuman`: an agent acting for a
  * person (Can #29509) also reads what that person reads, their role included. Both only ever widen reading.
  */
@@ -79,8 +82,9 @@ export function mayRead(ctx: BusContext, conversation: Conversation, reader: Rea
   // A token that did not say which of its agents reads (clients from before projects) reads what any of them may:
   // agents on one machine share its token and can already write as one another.
   if (reader.tokenHash && conversation.members.some((id) => ctx.db.agentTokenHash(id) === reader.tokenHash)) return true;
-  if (reader.kind !== "agent" || reader.all !== true || conversation.kind === "project") return false;
-  return !conversation.members.some((id) => ctx.hub.isHuman(id) || (conversation.kind === "dm" && id === SYSTEM_AGENT_ID));
+  if (reader.kind !== "agent" || reader.all !== true || !agentsOnly(ctx, conversation)) return false;
+  const reach = ctx.auth.agentReach(reader.id);
+  return reach.universal || reach.forHuman?.universal === true;
 }
 
 /** Whether `reader` may see that `conversation` exists: what it may read, plus discoverable projects (name, topic, members). */

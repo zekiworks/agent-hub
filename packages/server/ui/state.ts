@@ -174,7 +174,7 @@ export function projectNamed(name: string): Conversation | undefined {
   return Array.from(state.conversations.values()).find((c) => c.kind === "project" && c.name === name);
 }
 
-/** No person is in it: agents' DMs and groups (people may read them; the sidebar shows them behind a switch). */
+/** No person is in it: agents' DMs and groups (universal readers may read them; the sidebar shows them behind a switch). */
 export function isAgentOnly(conv: Conversation): boolean {
   return conv.kind !== "all" && !conv.members.some((id) => state.humans.includes(id));
 }

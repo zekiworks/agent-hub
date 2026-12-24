@@ -282,7 +282,7 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "op=history: the last `limit` messages of a conversation: `to` (as you would write to it, e.g. \"@all\", \"@reviewer\") " +
     "or the conversation of `message_id`. " +
     "op=search: messages that match `query` (its words, typos forgiven) and/or from `sender`, the best `limit`, as one-line hits. " +
-    "show, history and search cover the conversations you are in (and @all); add scope=\"all\" for every conversation. " +
+    "show, history and search cover the conversations you are in (and @all); add scope=\"all\" for every conversation you may read. " +
     "Checklist (the one place to track what people ask of you; it shows pinned in the conversation, ticks come back " +
     "from people): op=checklist with `to` or `message_id` (that message's conversation) returns the conversation's " +
     "checklist: its version and items (id, heading, text, owner, source message, blocked, done). When a person gives " +

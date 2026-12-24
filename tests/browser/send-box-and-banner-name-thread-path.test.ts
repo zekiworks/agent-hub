@@ -2,7 +2,10 @@
 // room, the thread and the sub-thread the answer came from, and a reply goes only there (Codex #35131). Neither the
 // message box nor a banner's reply box shows a "To: room › thread" line (Ümit #35351, #35371); a refusal names the new
 // place in a warning that stays until the reply is sent (Codex #35379).
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect } from "bun:test";
+import path from "node:path";
+import { setRole } from "../../packages/server/src/auth";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
 import { connectAgent, post, startHub, type TestHub } from "../support/hub";
 
@@ -46,9 +49,12 @@ beforeAll(async () => {
   x5Ask = (await post(hub, "/api/messages", "maya", { from: "maya", replyToSeq: x5Agreed.message.seq, text: "Which GPU for x5?" })).message.seq;
   // carol's habit: "gpu room" lines go to the room itself, so one into a thread of #bench asks first (Ümit #35075).
   for (const n of ["one", "two"]) await post(hub, "/api/messages", "carol", { from: "carol", conversationId: room, text: `gpu room\n${n}` });
-  // Two agents' DM, which carol may read but not write in: there the Hub would start a group DM of the three (messages.ts).
+  // Two agents' DM, which carol may read as a universal reader but not write in: there the Hub would start a group DM of the three (messages.ts).
   const [alpha, beta] = [await connectAgent(hub, "alpha"), await connectAgent(hub, "beta")];
   agents = [alpha, beta];
+  const db = new Database(path.join(hub.dataDir, "message-bus.sqlite"));
+  setRole(db, "carol", "universal_reader", true);
+  db.close();
   agentDm = (await alpha.connection.write({ to: `@${beta.id}` }, "Status of the run?", { wake: [] })).conversation.id;
 });
 afterAll(async () => {
