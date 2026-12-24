@@ -1,5 +1,5 @@
 // A bug sent already can still be changed whole (Ümit #40776): its title with the pencil beside it, by anyone in its room,
-// its description by its writer; both stand on top of its page, before the fields.
+// its description by its writer; both stand on its page under its room (Ümit #40921), before the other fields.
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,6 +20,8 @@ beforeAll(async () => {
   hub = startHub({ humans: ["carol", "uma"], dataDir, taskExtension: taskExt.url });
   shop = (await post<PostMessageResponse>(hub, "/api/messages", "carol", { from: "carol", to: "#shop", text: "the shop" })).conversation.id;
   await post(hub, `/api/conversations/${shop}/members`, "carol", { from: "carol", ids: ["uma"] });
+  // Room shows once there is another one to choose.
+  await post(hub, "/api/messages", "carol", { from: "carol", to: "#stock", text: "the stock" });
 });
 afterAll(async () => {
   await closeBrowser();
@@ -49,7 +51,7 @@ for (const phone of [false, true]) {
       await openBugs(page);
       await bugPage(page, `Cart totl wrong ${on}`);
       const at = async (selector: string): Promise<number> => (await page.locator(`.bug-page ${selector}`).first().boundingBox())!.y;
-      const tops = [await at(".bug-heading"), await at(".bug-text"), await at(".bug-own"), await at(".bug-controls")];
+      const tops = [await at(".bug-room"), await at(".bug-heading"), await at(".bug-text"), await at(".bug-own"), await at(".bug-controls")];
       expect(tops).toEqual([...tops].sort((a, b) => a - b));
 
       await page.getByRole("button", { name: "Change the title" }).click();
@@ -85,9 +87,10 @@ for (const phone of [false, true]) {
   }, 60_000);
 }
 
-browserTest("a bug filed with a title alone has no old title left as its description; another's bug gets its title from anyone in the room, its description only from its writer", async () => {
+browserTest("a bug filed with a title alone shows no old title as its description, and one written meanwhile is not lost; another's bug gets its title from anyone in the room, its description only from its writer", async () => {
   const mine = await file("carol", "Buton is grey");
   const umas = await file("uma", "Prices jump", "On every refresh.");
+  const inks = await file("uma", "Ink is out");
   const { page, context, errors } = await openSite(hub, { human: "carol", hash: `#/c/${shop}`, width: 1280 });
   const retitle = async (from: string, to: string): Promise<void> => {
     await bugPage(page, from);
@@ -100,9 +103,23 @@ browserTest("a bug filed with a title alone has no old title left as its descrip
     await openBugs(page);
     await retitle("Buton is grey", "Button is grey");
     await page.locator(".bug-text").getByText("No description.").waitFor({ timeout: 5000 });
-    expect((await stored(mine)).text).toBe("Button is grey");
+    // Its writer's words stay as they were written.
+    expect((await stored(mine)).text).toBe("Buton is grey");
     await page.getByRole("button", { name: "← Bugs" }).click();
     await retitle("Prices jump", "Prices jump on refresh");
+    // Retitled by someone else, a title-only bug of hers gets no description either.
+    await page.getByRole("button", { name: "← Bugs" }).click();
+    await retitle("Ink is out", "The ink is out");
+    await page.locator(".bug-text").getByText("No description.").waitFor({ timeout: 5000 });
+    // A description added elsewhere while the title is being changed stays.
+    await page.getByRole("button", { name: "Change the title" }).click();
+    await post(hub, `/api/messages/${inks}/edit`, "uma", { from: "uma", text: "The black one, since Monday." });
+    await page.locator(".bug-text").getByText("The black one, since Monday.").waitFor({ timeout: 10_000 });
+    await page.locator(".bug-title-form").getByLabel("Title", { exact: true }).fill("The black ink is out");
+    await page.getByRole("button", { name: "Save title" }).click();
+    await page.getByRole("heading", { name: "The black ink is out" }).waitFor({ timeout: 10_000 });
+    await page.locator(".bug-text").getByText("The black one, since Monday.").waitFor({ timeout: 5000 });
+    expect((await stored(inks)).text).toBe("The black one, since Monday.");
     expect(await stored(umas)).toMatchObject({ threadTitle: "Prices jump on refresh", text: "On every refresh." });
     expect(await page.locator(".bug-page").getByRole("button", { name: "Edit", exact: true }).count()).toBe(0);
     expect(errors).toEqual([]);

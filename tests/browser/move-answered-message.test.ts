@@ -23,8 +23,8 @@ afterAll(async () => {
 const say = (from: string, body: Record<string, unknown>) => post(hub, "/api/messages", from, { wake: [], ...body, from });
 const its = async (replyToSeq: number, text: string): Promise<number> => (await jack.connection.write({ replyToSeq }, text, { wake: [] })).message.seq;
 
-/** #away-<tag>, and #here-<tag> with the threads "Older" and "Long one"; in that, jack's answer with three replies. */
-async function rooms(tag: string) {
+/** #away-<tag>, and #here-<tag> with the threads "Older" and "Long one"; in that, jack's answer with three replies, the last uma's or jack's. */
+async function rooms(tag: string, lastBy: "uma" | "jack" = "jack") {
   const away = (await say("umit", { to: `#away-${tag}`, text: "Away room" })).conversation.id;
   const here = (await say("umit", { to: `#here-${tag}`, text: "Here room" })).conversation.id;
   await say("uma", { conversationId: here, text: "hi" });
@@ -37,14 +37,15 @@ async function rooms(tag: string) {
   const answer = await its(question, "The blue key opens the vault");
   const hers = (await say("umit", { replyToSeq: answer, text: "Thanks for that" })).message.seq;
   const second = await its(answer, "It is in the drawer");
-  const third = (await say("uma", { replyToSeq: answer, text: "Found the drawer" })).message.seq;
+  const third = lastBy === "uma" ? ((await say("uma", { replyToSeq: answer, text: "Found the drawer" })).message.seq as number) : await its(answer, "Found the drawer");
   return { away, here, older, root, question, answer, hers, second, third };
 }
 
 /** Message `seq`'s ⋯ → Move…; the window, once the Hub said what answers it. */
 async function openMove(page: Page, seq: number) {
   const message = page.locator(`.msg[data-seq="${seq}"]`);
-  await message.locator(".msg-text").click({ timeout: 10_000 });
+  // At its start: on a computer its buttons come up over the end of a short one.
+  await message.locator(".msg-text").click({ position: { x: 8, y: 8 }, timeout: 10_000 });
   await page.getByRole("button", { name: `More buttons for message #${seq}` }).click();
   await message.getByRole("button", { name: `Move message #${seq}` }).click();
   const dialog = page.getByRole("dialog", { name: "Move message" });
@@ -64,7 +65,7 @@ for (const phone of [false, true]) {
   const on = phone ? "on a phone" : "on a computer";
 
   browserTest(`${on}, an agent's message answered in a thread moves alone to another room; its answers stay and say so, on uma's open page too`, async () => {
-    const { away, here, root, answer, hers, second, third } = await rooms(`a${phone}`);
+    const { away, here, root, answer, hers, second, third } = await rooms(`a${phone}`, "uma");
     const { page, context, errors } = await openSite(hub, { human: "umit", phone, hash: `#/c/${here}/t/${root}` });
     const uma = await openSite(hub, { human: "uma", hash: `#/c/${here}` });
     try {
@@ -97,8 +98,8 @@ for (const phone of [false, true]) {
     }
   }, 60_000);
 
-  browserTest(`${on}, "With its answers" says how many go and moves them all into another thread of the room`, async () => {
-    const { here, older, root, question, answer, hers, second, third } = await rooms(`b${phone}`);
+  browserTest(`${on}, "With its answers" says how many go and moves them all, uma's too, into another thread of the room`, async () => {
+    const { here, older, root, question, answer, hers, second, third } = await rooms(`b${phone}`, "uma");
     const { page, context, errors } = await openSite(hub, { human: "umit", phone, hash: `#/c/${here}/t/${root}` });
     try {
       await page.locator("#message-scroll").getByText("Found the drawer").waitFor({ timeout: 10_000 });
@@ -108,7 +109,7 @@ for (const phone of [false, true]) {
       await pick(page, `here-b${phone}`);
       await dialog.locator(".threads-item", { hasText: "Older" }).click();
       // An answer written meanwhile: nothing moves until the new count is confirmed.
-      const late = (await say("uma", { replyToSeq: third, text: "And locked it again" })).message.seq;
+      const late = await its(third, "And locked it again");
       const send = dialog.getByRole("button", { name: "Move", exact: true });
       await send.click();
       await dialog.locator(".composer-error", { hasText: "Press Move again to move it all." }).waitFor({ timeout: 10_000 });
@@ -126,11 +127,12 @@ for (const phone of [false, true]) {
   }, 60_000);
 }
 
-browserTest("moved alone into another thread of the room, a click on an answer's quote finds it there; another person's message has Move too, without a choice when nobody answered it", async () => {
-  const { here, older, root, answer, hers, third } = await rooms("c");
+browserTest("moved alone into another thread of the room, a click on an answer's quote finds it there; another person's message has Move too, without a choice when nobody answered it (Can #40910)", async () => {
+  const { here, older, root, answer, hers, third } = await rooms("c", "uma");
   const { page, context, errors } = await openSite(hub, { human: "umit", hash: `#/c/${here}/t/${root}` });
   try {
     await page.locator("#message-scroll").getByText("Found the drawer").waitFor({ timeout: 10_000 });
+    expect(await page.locator(`.msg.msg-movable[data-seq="${third}"]`).count()).toBe(1);
     const dialog = await openMove(page, third);
     // Counted, so that nothing answers it is known, before the choice is looked for.
     await dialog.locator(".btn-primary:enabled").waitFor({ timeout: 10_000 });
@@ -146,6 +148,32 @@ browserTest("moved alone into another thread of the room, a click on an answer's
     await context.close();
   }
 }, 60_000);
+
+for (const phone of [false, true]) {
+  browserTest(`in a direct message ${phone ? "on a phone" : "on a computer"}, another person's message has no Move and is not dragged, and mine that they answered goes only alone, the window saying why (Can #40910)`, async () => {
+    const dm = (await say("umit", { to: "@uma", text: "Hi uma" })).conversation.id;
+    const root = (await say("umit", { conversationId: dm, text: "Our plans" })).message.seq;
+    await post(hub, `/api/messages/${root}/title`, "umit", { from: "umit", title: "Plans" });
+    const mine = (await say("umit", { replyToSeq: root, text: "What do you think?" })).message.seq;
+    const hers = (await say("uma", { replyToSeq: mine, text: "Between us, no" })).message.seq;
+    const { page, context, errors } = await openSite(hub, { human: "umit", phone, hash: `#/c/${dm}/t/${root}` });
+    try {
+      const umas = page.locator(`.msg[data-seq="${hers}"]`);
+      await umas.getByText("Between us, no").waitFor({ timeout: 10_000 });
+      expect(await umas.locator(".msg-overflow-btn").count()).toBe(1);
+      expect(await umas.locator(".msg-move-btn").count()).toBe(0);
+      expect(await page.locator(".msg:is(.msg-movable, .msg-holdable)").evaluateAll((all) => all.map((m) => Number((m as HTMLElement).dataset.seq)))).toEqual([mine]);
+      const dialog = await openMove(page, mine);
+      const along = dialog.getByRole("radio", { name: "With its answers (2 messages)" });
+      await along.waitFor({ timeout: 10_000 });
+      expect(await along.isDisabled()).toBe(true);
+      expect(await dialog.getByText("Its answers stay: ").textContent()).toContain(`#${mine} would take #${hers} along, and #${hers} is @uma's, in a direct message`);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
+}
 
 browserTest("on a phone, a move the Hub refuses still has its item, and the window says why: answers under a system notice, an agent's thread holding uma's message", async () => {
   const { here, root, answer, second } = await rooms("d");

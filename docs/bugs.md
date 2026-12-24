@@ -101,14 +101,15 @@ meanwhile, the Hub refuses them (409: "Bug #n was fixed again since: check the n
 
 ### Title and description
 
-They stand on top of the bug's page, before the fields, and both can change after the bug is filed (Ümit #40776). The
-pencil beside the title changes it, for the people in its room, as Rename thread… does. **Edit** under the description is
-its writer's, as with any message. A bug filed with a title alone keeps no old title as its description. A bug said inside
-a thread has no pencil: that title is the thread's.
+They stand on the bug's page under its Room, before the other fields, and both can change after the bug is filed (Ümit
+#40776). The pencil beside the title changes it, for the people in its room, as Rename thread… does. **Edit** under the
+description is its writer's, as with any message. A bug filed with a title alone shows no old title as its description,
+though its message in the room keeps the words it was written with. A bug said inside a thread has no pencil: that title
+is the thread's.
 
 ### Room
 
-A bug's page has its **Room**, for the people in it, with the same rooms as New bug (Ümit #40609). Another one chosen
+A bug's page begins with its **Room** (Ümit #40921), for the people in it, with the same rooms as New bug (Ümit #40609). Another one chosen
 asks first: the bug goes there with its comments, only that room's members see it from then on, and the question names
 those on the bug who are not in that room. It is a **Move thread…** (projects.md), so the same rules say who may.
 

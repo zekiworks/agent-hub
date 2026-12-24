@@ -413,6 +413,7 @@ CREATE TABLE IF NOT EXISTS pinned_messages (
 -- Thread titles (Can #17615), by the thread's root message (seqs are global). While a thread has no title, a row
 -- records the latest delivery that asked an agent for one (asked_to, asked_seq), so one message asks one agent.
 -- parent_root: on a sub-thread (Ümit #23979), the root of the thread it branches from; null for a thread.
+-- first_title: the first title it had, which later ones do not change: a bug filed with a title alone has it as its text.
 CREATE TABLE IF NOT EXISTS thread_titles (
   root_seq INTEGER PRIMARY KEY,
   conversation_id TEXT NOT NULL,
@@ -421,7 +422,8 @@ CREATE TABLE IF NOT EXISTS thread_titles (
   set_at INTEGER,
   asked_to TEXT,
   asked_seq INTEGER,
-  parent_root INTEGER
+  parent_root INTEGER,
+  first_title TEXT
 );
 
 -- Emoji on a paragraph of a message (Ümit #27997): \`part\` counts its paragraphs from 0. Everyone who reads it sees them.
@@ -766,7 +768,7 @@ function toMessage(
   receipts: Receipt[],
   quote: Quote | undefined,
   forwards: MessageForward[] = [],
-  thread?: { title: string; parent: number | null }
+  thread?: { title: string; parent: number | null; first: string | null }
 ): Message {
   const ext = row.ext_json ? (JSON.parse(row.ext_json) as MessageExtensions) : undefined;
   const task = ext?.task?.data as Task | undefined;
@@ -803,6 +805,7 @@ function toMessage(
     ...(row.instructions ? { instructions: row.instructions } : {}),
     ...(forwards.length > 0 ? { forwards } : {}),
     ...(thread ? { threadTitle: thread.title } : {}),
+    ...(task?.bug && thread?.first && row.text.trim() === thread.first ? { titleOnly: true as const } : {}),
     ...(thread?.parent ? { threadParent: thread.parent } : {}),
     ...(row.thread_id != null && row.thread_id !== row.seq ? { threadId: row.thread_id } : {}),
     ...(row.thread_knots ? { threadKnots: JSON.parse(row.thread_knots) as number[] } : {}),
@@ -1099,6 +1102,10 @@ export class BusDatabase {
     // Databases created before sub-threads lack the column (Ümit #23979; null: a thread, not a sub-thread).
     if (!this.db.query<{ name: string }, []>("PRAGMA table_info(thread_titles)").all().some((c) => c.name === "parent_root")) {
       this.db.exec("ALTER TABLE thread_titles ADD COLUMN parent_root INTEGER");
+    }
+    // Databases created before a sent bug's title could be changed on its page (Ümit #40776) lack the column.
+    if (!this.db.query<{ name: string }, []>("PRAGMA table_info(thread_titles)").all().some((c) => c.name === "first_title")) {
+      this.db.exec("ALTER TABLE thread_titles ADD COLUMN first_title TEXT");
     }
     // Each message's thread, stored (Can #29812): before, it was walked up the reply chain on every read, and the
     // website guessed it from the page it had. Databases from before get it worked out once, oldest first.
@@ -1850,9 +1857,10 @@ export class BusDatabase {
     this.db.transaction(() => {
       this.db
         .query(
-          `INSERT INTO thread_titles (root_seq, conversation_id, title, set_by, set_at, parent_root) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+          `INSERT INTO thread_titles (root_seq, conversation_id, title, set_by, set_at, parent_root, first_title) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?3)
            ON CONFLICT(root_seq) DO UPDATE SET title = excluded.title, set_by = excluded.set_by, set_at = excluded.set_at,
-             parent_root = COALESCE(excluded.parent_root, thread_titles.parent_root)`
+             parent_root = COALESCE(excluded.parent_root, thread_titles.parent_root),
+             first_title = COALESCE(thread_titles.first_title, thread_titles.title, excluded.title)`
         )
         .run(root, conversationId, title, by, now, parent ?? null);
       // A new sub-thread is a knot on the path of everything under its start.
@@ -1985,9 +1993,12 @@ export class BusDatabase {
       .map((r) => r.seq);
   }
 
-  /** Person `by` moved message `seq`, not its writer (Can #36411, Codex #36475). Callers check who may. */
-  setMovedBy(seq: number, by: string): void {
-    this.db.query("UPDATE messages SET moved_by = ?2 WHERE seq = ?1").run(seq, by);
+  /**
+   * Person `by` moved messages `seqs`: said on those they did not write (Can #36411, Codex #36475), and no longer said of
+   * an earlier mover on their own (Codex #40979). Callers check who may.
+   */
+  setMovedBy(seqs: readonly number[], by: string): void {
+    this.db.query("UPDATE messages SET moved_by = CASE WHEN from_id = ?2 THEN NULL ELSE ?2 END WHERE seq IN (SELECT value FROM json_each(?1))").run(JSON.stringify(seqs), by);
   }
 
   /**
@@ -3388,11 +3399,11 @@ export class BusDatabase {
     }
     const threads = new Map(
       this.db
-        .query<{ root_seq: number; title: string; parent_root: number | null }, [string]>(
-          "SELECT root_seq, title, parent_root FROM thread_titles WHERE title IS NOT NULL AND root_seq IN (SELECT value FROM json_each(?1))"
+        .query<{ root_seq: number; title: string; parent_root: number | null; first_title: string | null }, [string]>(
+          "SELECT root_seq, title, parent_root, first_title FROM thread_titles WHERE title IS NOT NULL AND root_seq IN (SELECT value FROM json_each(?1))"
         )
         .all(JSON.stringify(rows.map((r) => r.seq)))
-        .map((t): [number, { title: string; parent: number | null }] => [t.root_seq, { title: t.title, parent: t.parent_root }])
+        .map((t): [number, { title: string; parent: number | null; first: string | null }] => [t.root_seq, { title: t.title, parent: t.parent_root, first: t.first_title }])
     );
     // Emoji on its paragraphs and highlighted words (Ümit #27997): one query each for the batch.
     const seqs = JSON.stringify(rows.map((r) => r.seq));

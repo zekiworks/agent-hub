@@ -175,6 +175,14 @@ export interface AgentStatus {
  */
 export type ConversationKind = "all" | "dm" | "group" | "project";
 
+/**
+ * Whether what is said in `conversation` is a private talk between the people named in it, a DM or a group DM, rather
+ * than in a room or project (private ones too) or @all: nobody moves another person's message there (Can #40910).
+ */
+export function isPrivateTalk(conversation: Pick<Conversation, "kind">): boolean {
+  return conversation.kind === "dm" || conversation.kind === "group";
+}
+
 /** Who can find and read a project: anyone (open), its name and topic only (discoverable), its members (private). */
 export type ProjectVisibility = "open" | "discoverable" | "private";
 
@@ -677,6 +685,8 @@ export interface Message {
    * a reply chain (quote.seq links) a person has replied in; its root is the chain's first message.
    */
   threadTitle?: string;
+  /** A bug filed with a title alone (Can #32317): its text is that title, whatever the title is now, not a description. */
+  titleOnly?: true;
   /**
    * On a sub-thread's first message (Ümit #23979, #23985): the root of the thread it branches from. A sub-thread is a
    * message inside a thread that someone made the start of a side topic, titled; it and every reply chain under it
@@ -784,15 +794,16 @@ export const THREAD_TITLE_CHARS = 80;
 
 /**
  * POST /api/messages/:seq/move (Ümit #24785): `from`, a person, moves a message of theirs (one they wrote, or a copy
- * they forwarded), an agent's or another person's in a conversation they are in (Can #36411, Ümit #40716), into another
- * thread of its conversation, `intoThread` that thread's first message (titled or not).
- * It goes on at the end of that thread (it answers the thread's newest message written before it); its number, time,
- * text and files stay, and nobody is notified again. With `toConversationId` (Ümit #36115), to another room, project or
- * group the person is in, as Move thread moves a thread: into its thread `intoThread`, or into the room as it is; @system
- * leaves a `moved>` note where it was. 403 for @system's notices (it or an answer moving with it), or a room the person
- * is not in; 400 for a message that starts a thread, one answered in its thread without `withAnswers` saying what
- * becomes of the answers, a thread of another conversation than the one named, the thread it is in, a thread begun after
- * it, or a task (it or an answer moving with it) to another room (Codex #36217).
+ * they forwarded), an agent's in a conversation they are in, or another person's in a room or project they are in or
+ * @all, not in a DM or group DM (Can #40910), into another thread of its conversation, `intoThread` that thread's first
+ * message (titled or not). It goes on at the end of that thread (it answers the thread's newest message written before
+ * it); its number, time, text and files stay, and nobody is notified again. With `toConversationId` (Ümit #36115), to
+ * another room, project or group the person is in, as Move thread moves a thread: into its thread `intoThread`, or into
+ * the room as it is; @system leaves a `moved>` note where it was. 403 for another person's message in a DM or @system's
+ * notices (it or an answer moving with it), or a room the person is not in; 400 for a message that starts a thread, one
+ * answered in its thread without `withAnswers` saying what becomes of the answers, a thread of another conversation
+ * than the one named, the thread it is in, a thread begun after it, or a task (it or an answer moving with it) to
+ * another room (Codex #36217).
  */
 export interface MoveMessageRequest {
   from: string;
@@ -806,8 +817,8 @@ export interface MoveMessageRequest {
    */
   withAnswers?: boolean;
   /**
-   * The `revision` GET /api/messages/:seq/move gave (MoveThreadSummary): the message and what is under it, as the mover
-   * saw it. Changed since, nothing moves (409, with the summary as it is now).
+   * The `revision` GET /api/messages/:seq/move gave (MoveThreadSummary): the message and what is under it, as and where
+   * the mover saw it. Changed or moved since, nothing moves (409, with the summary as it is now).
    */
   expectedRevision?: string;
 }
@@ -843,9 +854,10 @@ export interface MoveThreadRequest {
 
 /**
  * GET /api/messages/:seq/move-thread (Codex #36947): thread `seq` as Move thread would take it now: how many messages,
- * and a revision of exactly which (opaque; it changes with any of them). `refused`: why the Hub would not move it for
- * the reader (Can #36411: an agent's thread carrying another person's message, @system's or an agent's task; a room
- * they are not in), as POST would answer (403); absent when it would. Every Move thread… offers itself by this.
+ * and a revision of exactly which, and where (opaque; it changes with any of them, and as they move). `refused`: why
+ * the Hub would not move it for the reader (Can #36411: an agent's thread carrying another person's message, @system's
+ * or an agent's task; a room they are not in), as POST would answer (403); absent when it would. Every Move thread…
+ * offers itself by this.
  * GET /api/messages/:seq/move (Ümit #40716): the same of message `seq` with everything that answers it, `refused` why
  * its answers may not go with it.
  */

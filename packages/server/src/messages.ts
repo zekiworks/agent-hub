@@ -8,6 +8,7 @@ import {
   isJsonObject,
   mentionedIds,
   CALL_SYSTEM_SOURCE,
+  isPrivateTalk,
   isSpokenLine,
   MAIL_SYSTEM_SOURCE,
   MAX_TEXT_LENGTH,
@@ -1216,15 +1217,18 @@ export async function getMessageReceipts(
  * (Can #36411: "Move and delete makes sense; edit requires more justification"): a person in its conversation (any
  * person, in @all) deletes or moves an agent's message as their own. Not @system's notices (but what was said in a room's call), not an agent's task (an
  * approval, a task or a bug: its writer withdraws it), never another person's message, and never by an agent.
- * `act`: "move" is one message with or without its answers (moveMessage), which a member may do to another person's
- * and to a task too (Ümit #40716: "this should exist for every agent's message and for a human's message"); "move
- * thread" is a message carried by an agent's thread (threadMoveRefusal).
+ * `act`: "move" is one message with or without its answers (moveMessage). That way a member moves another person's too,
+ * in a room or project (Can #40910), but not out of a DM or group DM, nor within it (isPrivateTalk: said to the people
+ * in it, Codex #40870); and a task, which stays in its room there (Ümit #40716). "move thread" is a message of an
+ * agent's thread (threadMoveRefusal).
  */
 function othersMessageRefusal(writer: { id: string; kind: string }, message: Message, conversation: Conversation, act: "delete" | "move" | "move thread"): string | undefined {
   const whose = `#${message.seq} is @${message.from}'s`;
   const verb = act === "delete" ? "delete" : "move";
   if (writer.kind !== "human") return `${whose}; only its writer ${verb}s it`;
-  if (message.fromKind !== "agent" && act !== "move") return `${whose}; you ${verb} only your own messages${verb === "move" ? ", the copies you forwarded" : ""} and agents'`;
+  if (message.fromKind !== "agent" && act === "move") {
+    if (isPrivateTalk(conversation)) return `${whose}, in a direct message: there you move only your own messages, the copies you forwarded and agents'`;
+  } else if (message.fromKind !== "agent") return `${whose}; you ${verb} only your own messages${verb === "move" ? ", the copies you forwarded" : ""} and agents'`;
   // What was said in a room's call can go: it may be wrong, or not for writing down (Can #40096).
   const spoken = isSpokenLine(message) && verb === "delete";
   if (message.from === SYSTEM_AGENT_ID && !spoken) return `${whose}: @system's notices are not ${verb}d by hand`;
@@ -1380,19 +1384,20 @@ function checkedTitle(value: unknown, field: string): string {
 
 /**
  * POST /api/messages/:seq/move {from, intoThread} (Ümit #24785): a person moves a message of theirs (one they wrote, or
- * a copy they forwarded: its writer is its forwarder), or an agent's or another person's in a conversation they are in
- * (Can #36411, Ümit #40716; othersMessageRefusal), into another thread of the same conversation, `intoThread` that
+ * a copy they forwarded: its writer is its forwarder), an agent's in a conversation they are in, or another person's in a
+ * room they are in, not in a DM (othersMessageRefusal), into another thread of the same conversation, `intoThread` that
  * thread's first message (titled or not, a sub-thread's start too). Only where it is in the chain changes: it now
  * answers the thread's newest message written before it (its last one, for a message newer than the thread), so it
  * lands at the end there; its number, time, text and files stay, and nobody is notified or woken again. Open pages get
- * it in a "changed" frame. Another's message says who moved it where it is now (Message.movedBy).
+ * it in a "changed" frame. What is not the mover's own says who moved it where it is now (Message.movedBy).
  *
- * An answered one goes as `withAnswers` says (Ümit #40716: she had answered an agent's message inside a long thread, and
- * could not move it). False: alone; its answers stay in their thread, in place, their quotes saying that it moved
+ * An answered one goes as `withAnswers` says (Ümit #40716: she had answered an agent's message inside a long thread,
+ * and could not move it). False: alone; its answers stay in their thread, in place, their quotes saying that it moved
  * (db.leaveAnswers). True: everything under it goes too, all of it or nothing: only what the mover may move (Codex
- * #36475: not @system's notices), and, with `expectedRevision`, exactly what the window counted (moveSummary; else 409).
- * Without `withAnswers`, as before there was a choice: a loose message's answers (agents'; a person's would make it a
- * thread) go with it, and one answered in a thread is refused.
+ * #36475: not @system's notices, nor another person's words in a DM), and, with `expectedRevision`, exactly what the
+ * window counted, from where it showed it (moveSummary; else 409). Without `withAnswers`, as before there was a choice:
+ * a loose message's answers (agents'; a person's would make it a thread) go with it, and one answered in a thread is
+ * refused.
  *
  * With `toConversationId` (Ümit #36115: "moving a paragraph in to another room and another thread like moving a thread"),
  * it goes to that room, project or group, as Move thread takes a thread there (moveThread: the same rooms, the same
@@ -1439,9 +1444,11 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
     if (refused) throw new HttpError(403, refused);
   }
   if (message.deletedAt) throw new HttpError(409, `#${seq} is deleted`);
-  const summary = threadSummary(chain);
+  const current = db.threadRootOf(seq);
+  const summary = threadSummary(message, chain);
   if (expectedRevision !== undefined && expectedRevision !== summary.revision) {
-    throw new HttpError(409, `What answers #${seq} changed since you looked: with its answers it is ${summary.messages} message${summary.messages === 1 ? "" : "s"} now. Nothing was moved.`, { ...summary });
+    const where = `${current === null ? "" : `the thread ${threadName(ctx, current)} of `}${conversationLabel(conversation)}`;
+    throw new HttpError(409, `#${seq} moved, or what answers it changed, since you looked: with its answers it is ${summary.messages} message${summary.messages === 1 ? "" : "s"} now, in ${where}. Nothing was moved.`, { ...summary });
   }
   const target = toId === undefined ? conversation : db.getConversation(toId.trim());
   if (!target) throw new HttpError(404, `Unknown conversation "${toId}"`);
@@ -1462,7 +1469,6 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
     if (!target.members.includes(writer.id)) throw new HttpError(403, "You are not a member of that room: a message moves only to a room you are in");
   } else if (into === undefined) throw new HttpError(400, `#${seq} is in ${label} already: pick one of its threads, or another room`);
   if (into === seq) throw new HttpError(400, `#${seq} cannot go into itself`);
-  const current = db.threadRootOf(seq);
   let thread = "";
   if (into !== undefined) {
     const intoMessage = db.getMessage(into);
@@ -1471,7 +1477,7 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
     if (intoMessage.deletedAt) throw new HttpError(400, `#${into} is deleted: pick another thread`);
     if (intoMessage.conversationId !== target.id) throw new HttpError(400, `#${into} is in another conversation, not ${label}: pick its room to move it there`);
     if (db.threadRootOf(into) !== into) throw new HttpError(400, `#${into} is not the first message of a thread`);
-    thread = intoMessage.threadTitle ? `"${intoMessage.threadTitle}"` : `#${into}`;
+    thread = threadName(ctx, into);
     if (current === into) throw new HttpError(400, `#${seq} is in the thread ${thread} already`);
     const below = withAnswers !== false && intoMessage.threadParent !== undefined ? db.subThreadBelow(seq) : null;
     if (below !== null) throw new HttpError(400, `The sub-thread #${below} would go with #${seq}, and ${thread} is a sub-thread, which holds none: pick a thread, or move #${seq} alone`);
@@ -1490,8 +1496,8 @@ export async function moveMessage(ctx: BusContext, req: Request, seq: number): P
     if (across) db.moveThread(seq, target.id);
     // What it answered stays where it was: that quote would show the old room's text in the new one.
     db.setReplyTo(seq, after);
-    // Its writer did not put it there: said on it where it is now (Codex #36475).
-    if (others) db.setMovedBy(seq, writer.id);
+    // Their writers did not put them there: said on each where it is now (Codex #36475).
+    db.setMovedBy(going, writer.id);
     // A person put it where it belongs, with anything under it: no longer flagged as in the wrong place (Ümit #35075).
     db.clearMisplaced(going);
     if (!across) return undefined;
@@ -1548,11 +1554,19 @@ function tellMoved({ db, hub }: BusContext, moved: readonly number[], from: Conv
 }
 
 /**
- * Thread `chain` (chainSeqs: a thread's messages, oldest first) as Move thread's window shows it and the mover confirms
- * it (Codex #36905, #36947): how many messages, and a revision of exactly which, so any change to them shows.
+ * Thread `chain` (chainSeqs: `root` and everything under it, oldest first) as Move's window shows it and the mover
+ * confirms it (Codex #36905, #36947): how many messages, and a revision of exactly which and where they are, the room,
+ * the thread and the sub-thread, so any change to them, and a move of them all together, shows.
  */
-function threadSummary(chain: number[]): MoveThreadSummary {
-  return { messages: chain.length, revision: createHash("sha256").update(chain.join(",")).digest("base64url").slice(0, 16) };
+function threadSummary(root: Message, chain: number[]): MoveThreadSummary {
+  const shown = [root.conversationId, root.threadId ?? root.seq, root.threadKnots?.at(-1) ?? "", ...chain];
+  return { messages: chain.length, revision: createHash("sha256").update(shown.join(",")).digest("base64url").slice(0, 16) };
+}
+
+/** Thread `root` as the Hub's answers name it: its title in quotes, else its first message's number. */
+function threadName(ctx: BusContext, root: number): string {
+  const titled = ctx.db.threadTitleOf(root);
+  return titled ? `"${titled.title}"` : `#${root}`;
 }
 
 /**
@@ -1588,7 +1602,7 @@ export function moveSummary(ctx: BusContext, seq: number, reader: Reader, act: "
     act === "move thread"
       ? threadMoveRefusal(ctx, reader, root, conversation, chain)
       : carriedRefusal(ctx, reader, `#${seq}`, chain.filter((n) => n !== seq), conversation, act);
-  return { ...threadSummary(chain), ...(refused ? { refused } : {}) };
+  return { ...threadSummary(root, chain), ...(refused ? { refused } : {}) };
 }
 
 /**
@@ -1646,7 +1660,7 @@ export async function moveThread(ctx: BusContext, req: Request, seq: number): Pr
   if (expectedSource !== undefined && expectedSource !== source.id) {
     throw new HttpError(409, `The thread #${seq} moved to another conversation since you looked. Nothing was moved.`);
   }
-  const current = threadSummary(chain);
+  const current = threadSummary(root, chain);
   if (expectedRevision !== undefined && expectedRevision !== current.revision) {
     throw new HttpError(409, `The thread changed since you looked: it has ${current.messages} message${current.messages === 1 ? "" : "s"} now. Nothing was moved.`, { ...current });
   }

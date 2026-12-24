@@ -1289,8 +1289,6 @@ function titleForm(message: Message): HTMLFormElement {
     try {
       const { seq } = message;
       if (title !== titleOf(message)) await postJson(`/api/messages/${seq}/title`, { from: state.me, title });
-      // Filed with a title alone, its text is that title: it follows, else the old one would read as a description.
-      if (message.from === state.me && message.files.length === 0 && message.text.trim() === titleOf(message) && title !== message.text) await postJson(`/api/messages/${seq}/edit`, { from: state.me, text: title });
       savedNotes.set(seq, "✓ Saved: title");
       close();
       await loadPage(seq);
@@ -1508,7 +1506,8 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
     controls.append(field);
     holds.push({ action, to });
   };
-  // Its room, as in New bug (Ümit #40609). Another one chosen stays unpicked until the bug has moved there.
+  // Its room, as in New bug (Ümit #40609), above all else as there (Can #40762, Ümit #40921). Another one chosen stays
+  // unpicked until the bug has moved there.
   const rooms = places(view);
   if (mayFileIn(message) && conversation && rooms.length > 1) {
     if (!rooms.includes(conversation)) rooms.unshift(conversation);
@@ -1521,7 +1520,9 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
         refreshPane("bugs");
       })();
     });
-    controls.append(labelled("Room", room));
+    const field = labelled("Room", room);
+    field.classList.add("bug-room");
+    nav.after(field);
   }
   const assignee = message.task.assignees[0]?.id ?? "";
   if (allowed.has("assign") && conversation) {
@@ -1609,13 +1610,13 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
   // The description: the bug's message, edited and deleted by its writer as any message is.
   const description = h("div", "bug-text");
   // Filed with a title alone (Can #32317), its text is the title: not shown twice.
-  const untold = message.text.trim() === titleOf(message) && message.files.length === 0;
+  const untold = (message.titleOnly || message.text.trim() === titleOf(message)) && message.files.length === 0;
   // Said in a plain grey line, not in the description's frame (Ümit #32645: the framed line read as an empty box).
   if (untold && !isEditing(seq, own.redraw)) {
     description.classList.add("bug-text-none");
     description.append(h("p", "bug-note", "No description."));
   } else description.append(messageList([message]));
-  // Under the title, before the fields: what the bug is comes first, as in New bug (Ümit #40610, #40776).
+  // Under the title, before the other fields, as in New bug (Ümit #40610, #40776).
   meta.after(description);
   if (message.from === state.me) {
     const edit = button(untold ? "Add a description" : "Edit", () => {

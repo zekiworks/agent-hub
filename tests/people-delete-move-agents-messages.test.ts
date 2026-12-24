@@ -1,7 +1,7 @@
 // A person deletes or moves an agent's message, not only their own (Can #36411: "Move and delete makes sense; edit
 // requires more justification"): in a conversation they are in, never @system's notices, and never by an agent; an
-// agent's task and another person's message they move (Ümit #40716: move-answered.test.ts) but do not delete. A deletion says who deleted it, to people and to agents; a move to another
-// room names whose message it was. Editing stays its writer's.
+// agent's task and another person's message in a room they move (Ümit #40716, Can #40910: move-answered.test.ts) but do not
+// delete. A deletion says who deleted it, to people and to agents; a move to another room names whose message it was. Editing stays its writer's.
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";

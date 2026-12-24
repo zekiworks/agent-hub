@@ -671,8 +671,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   const forward = state.me && !deleted ? forwardButton(message) : undefined;
   // Every file at once to another app, beside Forward (Ümit #37402: seven demo films for WhatsApp, Mail or X).
   const shareAll = deleted ? undefined : shareAllFilesButton(message.seq, [...message.files, ...(message.forwarded?.files ?? [])]);
-  // Into another thread of the room (Ümit #24785), or to another room (Ümit #36115): my own messages, and anyone's in a
-  // conversation I am in (Can #36411, Ümit #40716). A thread's first message moves with its whole thread (Ümit #36864).
+  // Into another thread of the room (Ümit #24785), or to another room (Ümit #36115): my own messages, agents', and other
+  // people's in a room I am in (move.ts mayMove), answered or not (Ümit #40716). A thread's first message moves with its whole thread (Ümit #36864).
   const canMove = movable(message, threads);
   const wholeThread = !canMove && !!threads && movableThread(message, threads);
   const move = canMove ? moveButton(message) : wholeThread ? moveButton(message, threads) : undefined;

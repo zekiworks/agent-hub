@@ -113,7 +113,7 @@ browserTest("on a phone, ⋯ on my bug that begins a titled thread offers Move t
   }
 }, 60_000);
 
-browserTest("my reply in a thread still moves alone with Move…, while its first message offers Move thread…, and so does uma's thread's", async () => {
+browserTest("my reply in a thread still moves alone with Move…, while its first message offers Move thread… and uma's thread offers me no Move", async () => {
   const { here, away, phone, root, reply } = await rooms("b");
   const hers = (await say("uma", { conversationId: here, text: "Uma's topic" })).message.seq;
   await post(hub, `/api/messages/${hers}/title`, "uma", { from: "uma", title: "Uma's topic" });
@@ -137,11 +137,11 @@ browserTest("my reply in a thread still moves alone with Move…, while its firs
     await page.waitForFunction((seq) => location.hash.endsWith(`/t/${seq}`), phone, { timeout: 10_000 });
     expect(await where(reply)).toMatchObject({ conversationId: away, threadId: phone });
     expect(await where(root)).toMatchObject({ conversationId: here });
-    // Uma's thread moves by any member (Ümit #25686), so its first message offers it as the thread's ⋯ does (Ümit #40716).
+    // Uma's thread is hers to move: nothing on its first message for me.
     await page.evaluate((hash) => (location.hash = hash), `#/c/${here}/t/${hers}`);
     await page.locator("#message-scroll").getByText("More of it").waitFor({ timeout: 10_000 });
     const theirs = await actions(page, hers);
-    expect(await theirs.getByRole("button", { name: `Move thread #${hers} (2 messages)` }).isEnabled()).toBe(true);
+    expect(await theirs.locator(".msg-move-btn").count()).toBe(0);
     expect(errors).toEqual([]);
   } finally {
     await context.close();
