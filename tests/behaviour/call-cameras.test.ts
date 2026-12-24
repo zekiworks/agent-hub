@@ -288,6 +288,38 @@ test("a screen's picture goes in small pieces, two on their way at most, in turn
   expect([umit.pieces.length, umit.marks]).toEqual([pieces, [2, 1]]);
 }, 20_000);
 
+test("pieces that do not add up end the page's pictures, not its sound; it can share again", async () => {
+  hub = startHub({ humans: PEOPLE });
+  const [can, umit] = (await inCall("can", "umit")) as [Page, Page];
+  await umit.look();
+  const share = async (): Promise<void> => {
+    await can.look();
+    can.say({ type: "camera", on: true, screen: true });
+    await until(() => can.state.call!.people.some((p) => p.screen), "his screen");
+  };
+  const send = (left: number, bytes: number): void => can.video!.send(new Blob([Uint32Array.of(left), new Uint8Array(bytes)]));
+  const wrong: [string, () => void][] = [
+    ["a small piece that is not the last", () => send(10, 100)],
+    ["one larger than a piece", () => send(0, PIECE_BYTES + 1)],
+    ["nothing in it", () => send(0, 0)],
+    ["a picture too large", () => send(500_000, PIECE_BYTES)],
+    ["another count than the first said", () => (send(20_000, PIECE_BYTES), send(20_000, PIECE_BYTES))],
+  ];
+  for (const [what, act] of wrong) {
+    await share();
+    act();
+    await until(() => can.closed === 4401, what);
+    await until(() => umit.camera("can") === undefined, `${what}: gone at hers`);
+  }
+  expect(umit.seen).toEqual([]);
+  const heard = umit.sounds;
+  await until(() => umit.sounds > heard + 5, "his voice");
+  expect(can.soundClosed).toBeUndefined();
+  await share();
+  can.picture(1, jpeg(1, { width: 1600, height: 900, bytes: 20_000 }));
+  await until(() => umit.marks.length === 1, "his screen again");
+}, 20_000);
+
 test("a screen's next picture is asked for once the last one is all out", async () => {
   hub = startHub({ humans: PEOPLE });
   const [can, umit] = (await inCall("can", "umit")) as [Page, Page];

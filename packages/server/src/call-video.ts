@@ -22,6 +22,9 @@ export const PIECE_BYTES = 8000;
 export const PIECES_AHEAD = 2;
 export const PIECE_BIT = 0x80000000;
 
+/** The most pictureHeader takes. */
+export const MAX_SHOWN_BYTES = 1 + 255 * 4;
+
 /** What a page puts before a picture: whom (by entry) it had shown when it took it. No one else may see it. */
 export function pictureHeader(shown: readonly number[]): Uint8Array<ArrayBuffer> {
   const header = new Uint8Array(1 + shown.length * 4);

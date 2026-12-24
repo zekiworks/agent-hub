@@ -177,14 +177,31 @@ async function openScreen(): Promise<void> {
   }
   // Hung up, moved, or asked twice meanwhile.
   if (!call || here !== call || camera?.screen) return stop(stream);
+  let worker: Worker;
+  try {
+    worker = new Worker("/screen-worker.js", { type: "module" });
+  } catch {
+    stop(stream);
+    return showNotice(SCREEN_FAILED);
+  }
   const before = camera?.facing;
   closeCamera();
+  // What the Hub asked for was a picture of the camera: it asks for the screen's itself.
+  asked = false;
   paused = undefined;
   view.classList.remove("mirrored");
-  const worker = new Worker("/screen-worker.js", { type: "module" });
   const mine: Camera = { facing: "user", screen: { worker, busy: false, sentAt: 0, ...(before ? { before } : {}) } };
   camera = mine;
+  worker.onerror = () => failScreen(mine);
   begin(mine, stream, stopScreen);
+}
+
+const SCREEN_FAILED = "Your screen could not be shared. The call goes on without it.";
+
+function failScreen(mine: Camera): void {
+  if (camera !== mine) return;
+  stopScreen();
+  showNotice(SCREEN_FAILED);
 }
 
 function stopScreen(): void {
@@ -208,6 +225,7 @@ function closeCamera(): void {
 
 function turnOff(): void {
   closeCamera();
+  asked = false;
   say({ type: "camera", on: false });
   draw();
 }
@@ -252,6 +270,8 @@ function connect(ticket: string): void {
   const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/call-video`);
   socket.binaryType = "arraybuffer";
   channel = socket;
+  // Of a picture the last channel broke off, which comes whole again on this one.
+  partial = undefined;
   socket.addEventListener("open", () => {
     if (channel !== socket) return;
     say({ type: "auth", session: localStorage.getItem(SESSION_KEY) ?? "", ticket });
@@ -279,7 +299,6 @@ function disconnect(): void {
   const old = channel;
   channel = undefined;
   asked = false;
-  pieces.clear();
   old?.close();
 }
 
@@ -339,15 +358,17 @@ const shownPeople = (): number[] => people.filter((p) => here!.shown.has(p.entry
 
 /** A picture of my screen, once it changed, someone new is there to see it, or the last one is a while ago. */
 async function takeScreen(mine: Camera, screen: Screen, socket: WebSocket): Promise<void> {
-  if (screen.busy || view.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || (here!.socket?.bufferedAmount ?? 0) > SOUND_WAITS_BYTES) return takeIn(SCREEN_MS / 4);
+  // Still at the last one; or a window that was made small shows nothing.
+  if (screen.busy || screen.left || view.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || view.videoWidth * view.videoHeight === 0 || (here!.socket?.bufferedAmount ?? 0) > SOUND_WAITS_BYTES) return takeIn(SCREEN_MS / 4);
   takenAt = performance.now();
   const shown = shownPeople();
   const again = screen.shown !== String(shown) || takenAt - screen.sentAt >= SCREEN_AGAIN_MS;
   screen.busy = true;
-  const jpeg = await screenPicture(screen.worker, again);
+  const jpeg = await screenPicture(screen.worker, again).catch(() => "failed" as const);
   screen.busy = false;
+  if (jpeg === "failed") return failScreen(mine);
   if (camera !== mine || channel !== socket) return;
-  if (!jpeg) return takeIn(takenAt + SCREEN_MS - performance.now());
+  if (jpeg === "same") return takeIn(takenAt + SCREEN_MS - performance.now());
   screen.shown = String(shown);
   screen.sentAt = takenAt;
   asked = false;
@@ -363,18 +384,18 @@ function sendPiece(socket: WebSocket): void {
   socket.send(new Blob([Uint32Array.of(left.size), piece]));
 }
 
-async function screenPicture(worker: Worker, again: boolean): Promise<Blob | undefined> {
+async function screenPicture(worker: Worker, again: boolean): Promise<Blob | "same" | "failed"> {
   const now = await createImageBitmap(view);
   return new Promise((resolve) => {
-    worker.onmessage = (event: MessageEvent<Blob | undefined>) => resolve(event.data);
+    worker.onmessage = (event: MessageEvent<Blob | "same" | "failed">) => resolve(event.data);
     worker.postMessage({ view: now, again } satisfies ScreenView, [now]);
   });
 }
 
 // ---- Everyone's pictures ----
 
-/** The pieces of a screen's picture that are here, by its number. */
-const pieces = new Map<number, Uint8Array<ArrayBuffer>[]>();
+/** The screen's picture of which pieces are here: one at a time comes, so another's first piece ends one that broke off. */
+let partial: { screen: number; pieces: Uint8Array<ArrayBuffer>[] } | undefined;
 
 /** A picture from the Hub: the camera's number, then the JPEG; or a piece of a screen's. */
 function receive(socket: WebSocket, data: ArrayBuffer): void {
@@ -382,11 +403,12 @@ function receive(socket: WebSocket, data: ArrayBuffer): void {
   const id = head.getUint32(0, true);
   if (id < PIECE_BIT) return void show(socket, id, [new Uint8Array(data, 4)]);
   const screen = id - PIECE_BIT;
-  const all = [...(pieces.get(screen) ?? []), new Uint8Array(data, 8)];
-  pieces.set(screen, all);
+  if (partial?.screen !== screen) partial = { screen, pieces: [] };
+  const { pieces } = partial;
+  pieces.push(new Uint8Array(data, 8));
   if (head.getUint32(4, true) > 0) return say({ type: "got" });
-  pieces.delete(screen);
-  void show(socket, screen, all);
+  partial = undefined;
+  void show(socket, screen, pieces);
 }
 
 /** Of a camera that is off meanwhile there is no tile. */

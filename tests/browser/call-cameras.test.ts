@@ -30,6 +30,8 @@ interface Watched {
   screenSays: string;
   /** The person closes the browser's question without a choice. */
   refuseScreen: boolean;
+  /** The pictures' channel breaks once, in the middle of the next screen's picture. */
+  breakOff: boolean;
   /** Pictures take this long to be written. */
   slowly: number;
   /** Nothing leaves the page on the pictures' channel, as on a connection that went dead. */
@@ -64,7 +66,7 @@ async function open(person: string, { phone = 0, refused = "" } = {}): Promise<S
       localStorage.setItem("agent-bus.session", session!);
       localStorage.setItem("agent-bus.profile", me!);
       let answer = (): void => {};
-      const w: Watched = { cameras: [], hold: false, answer: () => answer(), hidden: false, screens: [], screenSays: "Report", refuseScreen: false, slowly: 0, dead: false, sent: [], shown: [] };
+      const w: Watched = { cameras: [], hold: false, answer: () => answer(), hidden: false, screens: [], screenSays: "Report", refuseScreen: false, breakOff: false, slowly: 0, dead: false, sent: [], shown: [] };
       Object.assign(window, { watched: w });
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (w.hidden ? "hidden" : "visible") });
       const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
@@ -103,6 +105,10 @@ async function open(person: string, { phone = 0, refused = "" } = {}): Promise<S
       const send = WebSocket.prototype.send;
       WebSocket.prototype.send = function (data) {
         if (this.url.endsWith("/ws/call-video") && w.dead) return;
+        if (w.breakOff && data === '{"type":"got"}' && this.url.endsWith("/ws/call-video")) {
+          w.breakOff = false;
+          return this.close();
+        }
         if (typeof data === "string" && this.url.endsWith("/ws/call")) {
           const frame = JSON.parse(data);
           if (frame.type === "shown") w.shown.push(...frame.entries);
@@ -277,6 +283,36 @@ cameraTest("a computer shares its screen in its camera's place, large at the oth
   await picture(zarife!, "can's screen").waitFor({ timeout: 5000 });
   await button(can!, "Hang up").click();
   await until(async () => (await open(can!)) + (await live(can!)) === 0, "the end of both");
+});
+
+cameraTest("a screen's picture broken off in the middle comes whole on the next connection; sharing that cannot start says so and the camera is back", [["can"], ["umit"], ["zarife"]], async (can, umit, zarife) => {
+  await call(can!, umit!, zarife!);
+  await button(can!, "Share your screen").click();
+  const drawn = (who: Someone) => picture(who, "can's screen").locator("canvas").evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  for (const who of [umit!, zarife!]) await picture(who, "can's screen").waitFor({ timeout: 5000 });
+  const before = await drawn(umit!);
+  await watched(zarife!, (w) => (w.breakOff = true));
+  await watched(can!, (w) => (w.screenSays = "Another"));
+  await until(async () => (await drawn(umit!)) !== before, "the change at the others'");
+  await until(() => watched(zarife!, (w) => !w.breakOff), "the break");
+  await picture(zarife!, "can's screen").waitFor({ timeout: 5000 });
+  await until(async () => (await drawn(zarife!)) === (await drawn(umit!)), "the same picture at hers");
+  await button(can!, "Stop sharing your screen").click();
+
+  await button(can!, "Camera on").click();
+  await picture(umit!, "can").waitFor({ timeout: 5000 });
+  await can!.page.evaluate(() => {
+    const Real = Worker;
+    window.Worker = class extends Real {
+      constructor() {
+        super("/no-such-worker.js", { type: "module" });
+      }
+    };
+  });
+  await button(can!, "Share your screen").click();
+  await can!.page.getByText("Your screen could not be shared.").waitFor({ timeout: 5000 });
+  await picture(umit!, "can").waitFor({ timeout: 5000 });
+  expect(await watched(can!, (w) => w.screens.filter((t) => t.readyState === "live").length)).toBe(0);
 });
 
 cameraTest("a camera the browser gives only after hanging up, turning it off or moving the call is closed at once, never shown nor sent", [["can"], ["umit"], ["umit", { phone: 390 }]], async (can, umit, phone) => {
