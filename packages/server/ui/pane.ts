@@ -100,8 +100,10 @@ export interface RailButton {
   label(): string;
   /** Its tooltip (default: the label). */
   title?(): string;
-  /** A small count under the icon: yellow while something is open, red while something is unread. */
-  badge?(): { text: string; tone: "open" | "unread" } | undefined;
+  /** A small count under the icon: yellow while something is open, red while something is unread, else plain. */
+  badge?(): { text: string; tone: "open" | "unread" | "plain" } | undefined;
+  /** Only on phones: there the Workspace covers the conversation's header, which has the same button (Ümit #40239). */
+  phoneOnly?: true;
 }
 
 /** A Workspace tab: extension `ext`, about `view` (a pinned entity tab), the conversation on the left (the passing
@@ -319,13 +321,17 @@ export function renderRail(): void {
     if (!rail) continue;
     let entry = railButtons.get(extension.id);
     if (!entry) {
-      const button = h("button", "ws-tool");
+      const button = h("button", `ws-tool${rail.phoneOnly ? " phone-only" : ""}`);
       button.type = "button";
       button.addEventListener("click", () => toggleGlobal(extension.id));
       entry = { button, drawn: "" };
       railButtons.set(extension.id, entry);
     }
     const { button } = entry;
+    button.hidden = !extension.applies(state.view);
+    button.dataset.ext = extension.id;
+    shown.push(button);
+    if (button.hidden) continue;
     const label = rail.label();
     const badge = rail.badge?.();
     const drawn = `${rail.icon}\n${label}\n${badge?.text ?? ""}`;
@@ -334,15 +340,12 @@ export function renderRail(): void {
       button.replaceChildren(railIcon(rail.icon, label), ...(badge ? [h("span", "icon-label", badge.text)] : []));
     }
     const on = tabShown(extension.id);
-    button.hidden = !extension.applies(state.view);
-    button.dataset.ext = extension.id;
     button.setAttribute("aria-label", label);
     button.title = rail.title?.() ?? label;
     button.setAttribute("aria-pressed", on ? "true" : "false");
     button.classList.toggle("active", on);
     button.classList.toggle("badge-open", badge?.tone === "open");
     button.classList.toggle("badge-unread", badge?.tone === "unread");
-    shown.push(button);
   }
   if (shown.some((button, i) => dom.wsRail.children[i] !== button) || dom.wsRail.childElementCount !== shown.length) {
     dom.wsRail.replaceChildren(...shown);

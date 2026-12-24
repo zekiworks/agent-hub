@@ -682,6 +682,7 @@ registerExtension({
   order: 20,
   title: () => "Files",
   applies: (view) => view.kind === "conversation",
+  rail: { icon: "paperclip", phoneOnly: true, label: () => "Files", title: () => "This conversation's files" },
   render: (body, view) => {
     if (view.kind !== "conversation") return;
     const conversationId = view.id;

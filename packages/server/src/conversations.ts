@@ -237,8 +237,8 @@ export async function handleConversationRoute(
       const request = body as Partial<PinMessageRequest>;
       if (typeof request.seq !== "number" || !Number.isSafeInteger(request.seq)) throw new HttpError(400, "seq must be a message number");
       if (typeof request.pinned !== "boolean") throw new HttpError(400, "pinned must be true or false");
-      const message = db.getMessage(request.seq);
-      if (!message || message.conversationId !== conversation.id) throw new HttpError(404, `#${request.seq} is not in this conversation`);
+      // A pin can always be taken off, whatever became of its message (Ümit #40239).
+      if (request.pinned && db.getMessage(request.seq)?.conversationId !== conversation.id) throw new HttpError(404, `#${request.seq} is not in this conversation`);
       db.setMessagePinned(conversation.id, request.seq, writer.id, request.pinned);
       ctx.hub.conversationsChanged();
       return { conversation: db.getConversation(conversation.id) ?? conversation };
