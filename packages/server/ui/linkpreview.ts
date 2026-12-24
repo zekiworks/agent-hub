@@ -29,6 +29,15 @@ const VIDEO_TYPES: Record<string, string> = { mp4: "video/mp4", webm: "video/web
 const known = new Map<string, LinkPreview | null>();
 const asking = new Map<string, Promise<LinkPreview | null>>();
 
+/**
+ * Each preview picture's size once it has loaded, null when it could not, by its address: a card with a picture not
+ * read yet waits for it, as the picture decides the card's height; drawn again, the card has its shape at once.
+ */
+const sizes = new Map<string, { width: number; height: number } | null>();
+/** A picture at least this wide and this much wider than tall is shown whole, across the card (Can #40066). */
+const WIDE_FROM = 400;
+const WIDE_RATIO = 1.5;
+
 /** What the Hub says of `url` now (one request for all who ask meanwhile), kept in `known`. */
 function previewOf(url: string): Promise<LinkPreview | null> {
   let pending = asking.get(url);
@@ -79,9 +88,12 @@ function previewCard(url: string, fits: (preview: LinkPreview) => boolean, when:
   // A video's Share and Download sit beside its card, not in it: a button inside a link is not a button of its own.
   const shown = video ? h("div", "link-preview-video") : card;
   if (video) shown.append(card);
+  /** Fills the card in and shows it: at once, or when its picture has come. */
   const show = (preview: LinkPreview) => {
-    fill(card, preview);
+    const picture = fill(card, preview);
     if (video) shown.append(videoActions(preview));
+    shown.hidden = picture !== undefined;
+    void picture?.then(() => (shown.hidden = false));
   };
   // Drawn again (a new message, a scroll), a page already read shows at once, so the list does not jump.
   if (known.has(url)) {
@@ -96,7 +108,6 @@ function previewCard(url: string, fits: (preview: LinkPreview) => boolean, when:
       void previewOf(url).then((preview) => {
         if (!preview || !fits(preview)) return shown.remove();
         show(preview);
-        shown.hidden = false;
       })
   );
   return shown;
@@ -180,18 +191,10 @@ function videoActions(preview: LinkPreview): HTMLElement {
   return row;
 }
 
-function fill(card: HTMLAnchorElement, preview: LinkPreview): void {
+/** Draws `preview` in `card`. The promise, when there is one, is for its picture: loaded, or found not to load. */
+function fill(card: HTMLAnchorElement, preview: LinkPreview): Promise<void> | undefined {
   card.setAttribute("aria-label", `Link preview: ${preview.title ?? preview.site ?? preview.url}`);
-  if (preview.image) {
-    const img = h("img", "link-preview-image") as HTMLImageElement;
-    img.src = linkPreviewImageUrl(preview.image);
-    img.alt = "";
-    img.loading = "lazy";
-    img.decoding = "async";
-    // A picture the Hub could not get: the card without it.
-    img.addEventListener("error", () => img.remove());
-    card.append(img);
-  }
+  const picture = preview.image ? addPicture(card, preview.image) : undefined;
   if (preview.video) {
     // The Hub relays the video only while it keeps its preview: asked again when it has forgotten it (Codex #34691).
     videoStill(
@@ -210,4 +213,36 @@ function fill(card: HTMLAnchorElement, preview: LinkPreview): void {
   if (preview.title) words.append(h("span", "link-preview-title", preview.title));
   if (preview.description) words.append(h("span", "link-preview-description", preview.description));
   card.append(words);
+  return picture;
+}
+
+function addPicture(card: HTMLAnchorElement, address: string): Promise<void> | undefined {
+  const img = h("img", "link-preview-image") as HTMLImageElement;
+  img.alt = "";
+  img.decoding = "async";
+  const shape = () => {
+    const size = sizes.get(address);
+    if (!size || size.width < WIDE_FROM || size.width < size.height * WIDE_RATIO) return;
+    card.classList.add("wide");
+    // Its height is kept while it is drawn again.
+    img.style.aspectRatio = `${size.width} / ${size.height}`;
+  };
+  const read = sizes.has(address);
+  shape();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  img.addEventListener("load", () => {
+    sizes.set(address, { width: img.naturalWidth, height: img.naturalHeight });
+    shape();
+    resolve();
+  });
+  // A picture the Hub could not get: the card without it.
+  img.addEventListener("error", () => {
+    if (!read) sizes.set(address, null);
+    card.classList.remove("wide");
+    img.remove();
+    resolve();
+  });
+  img.src = linkPreviewImageUrl(address);
+  card.append(img);
+  return read ? undefined : promise;
 }
