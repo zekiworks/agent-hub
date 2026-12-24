@@ -9267,6 +9267,11 @@ mark.msg-highlight {
     opacity: 0.25;
   }
 }
+/* A room's 📞, lit while its call runs. */
+.conv-call-btn.on {
+  color: var(--success);
+  border-color: var(--success);
+}
 .call-control {
   flex: none;
   display: inline-grid;

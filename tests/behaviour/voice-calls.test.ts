@@ -59,6 +59,12 @@ class Phone {
     });
     return { status: res.status, ...((await res.json()) as object) };
   }
+  /** 📞 in a room. */
+  async callRoom(room: string): Promise<Answer> {
+    const answer = await this.ask("room", { room });
+    if (answer.ticket) this.connect(answer.ticket);
+    return answer;
+  }
   /** 📞: and, as the page does, its sound with the ticket it gets. */
   async call(to: string, merge?: unknown): Promise<Answer> {
     const answer = await this.ask("ring", { to, merge });
@@ -442,4 +448,167 @@ test("a person's devices get a notification while it rings, also with a page in 
   } finally {
     service.stop(true);
   }
+}, 20_000);
+
+// ---- A room's call (Can #40096) ----
+
+/** A speech-to-text service that knows each person by their tone, and says what `words` has for them. */
+const words: Record<string, string> = {};
+let stt: { url: string; asked: number; answer: () => Promise<void> | undefined; down: boolean };
+let service: ReturnType<typeof Bun.serve> | undefined;
+afterEach(() => service?.stop(true));
+
+/** Opens pages for `ids`, all in one room with the agent alpha; the room's id. */
+async function openRoom(ids: string[], others: string[] = []): Promise<{ phones: Phone[]; room: string; alpha: string; close: () => void }> {
+  stt = { url: "", asked: 0, answer: () => undefined, down: false };
+  service = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      stt.asked++;
+      const sound = new Int16Array((await req.arrayBuffer()).slice(44));
+      const said = Array.from(sound, (v) => v / 32768);
+      const who = Object.keys(TONES).filter((id) => loudness(said, TONES[id]!, RATE) > 0.05);
+      await stt.answer();
+      return stt.down ? new Response("down", { status: 500 }) : Response.json({ text: who.map((id) => words[id] ?? "").join(" + "), language: "en", duration: 1 });
+    },
+  });
+  const phones = open(ids, { sttUrl: `http://127.0.0.1:${service.port}` });
+  const alpha = await connectAgent(hub, "alpha");
+  const { message } = await post(hub, "/api/messages", ids[0]!, { from: ids[0], to: "#team", text: "our room" });
+  await post(hub, `/api/conversations/${message.conversationId}/members`, ids[0]!, { from: ids[0], ids: [...ids.slice(1), ...others, alpha.id] });
+  return { phones, room: message.conversationId, alpha: alpha.id, close: () => alpha.connection.close() };
+}
+/** What @system wrote about the call, in order. */
+async function written(room: string): Promise<{ seq: number; from: string; text: string; wake?: string[]; quote?: { seq: number } }[]> {
+  const res = await fetch(`${hub.url}/api/conversations/${room}/messages`, { headers: hub.as("can") });
+  return ((await res.json()) as any).messages.filter((m: { text: string }) => m.text.startsWith("call>"));
+}
+async function writes(room: string, count: number): Promise<Awaited<ReturnType<typeof written>>> {
+  let lines = await written(room);
+  for (const end = Date.now() + 6000; lines.length < count; lines = await written(room)) {
+    if (Date.now() > end) throw new Error(`only ${JSON.stringify(lines.map((l) => l.text))}`);
+    await Bun.sleep(30);
+  }
+  return lines;
+}
+/** `phone`'s person speaks for a moment, saying `text`, then stops. */
+async function says(phone: Phone, text: string): Promise<void> {
+  words[phone.person] = text;
+  phone.send({ type: "muted", muted: false });
+  await Bun.sleep(600);
+  phone.send({ type: "muted", muted: true });
+}
+const muteAll = (all: Phone[]): void => all.forEach((p) => p.send({ type: "muted", muted: true }));
+
+test("a room's call rings its people only, and writes what each says into one thread there, waking an agent only when it is addressed", async () => {
+  const { phones, room, alpha, close } = await openRoom(["can", "umit"]);
+  const [can, umit] = phones as [Phone, Phone];
+  const zarife = new Phone("zarife");
+  expect((await zarife.callRoom(room)).status).toBe(404);
+  expect((await can.callRoom(room)).status).toBe(200);
+  await until(() => umit.state.rings.length === 1, "her prompt");
+  expect(umit.state.rings[0]).toMatchObject({ from: "can", room: { id: room, written: true } });
+  expect(zarife.state.rings).toEqual([]);
+  // Nothing is written while it only rings.
+  expect(await written(room)).toEqual([]);
+  words.can = words.umit = "hello";
+  await umit.join();
+  expect(await umit.hears()).toEqual(["can"]);
+  muteAll(phones);
+  const before = (await writes(room, 3)).length;
+
+  await says(can, "Alpha is slow today.");
+  await writes(room, before + 1);
+  await says(umit, "Mention alpha, please check the log.");
+  const lines = await writes(room, before + 2);
+  const [opening, ...rest] = lines;
+  expect(lines.every((l) => l.from === "system")).toBe(true);
+  expect(rest.every((l) => l.quote?.seq === opening!.seq)).toBe(true);
+  expect(lines.at(-2)).toMatchObject({ text: "call> 🎙 can: Alpha is slow today.", wake: [] });
+  expect(lines.at(-1)).toMatchObject({ text: `call> 🎙 umit: @${alpha}, please check the log.`, wake: [alpha] });
+  expect(lines.slice(0, -1).every((l) => l.wake?.length === 0)).toBe(true);
+
+  // A line can be taken out by the room's people, not by an agent or someone else.
+  const remove = (as: string) => fetch(`${hub.url}/api/messages/${lines.at(-2)!.seq}/delete`, { method: "POST", headers: { "Content-Type": "application/json", ...hub.as(as) }, body: JSON.stringify({ from: as }) });
+  expect((await remove("zarife")).ok).toBe(false);
+  expect((await remove("umit")).status).toBe(200);
+  expect((await written(room)).some((l) => l.text.includes("slow today"))).toBe(false);
+
+  await can.hangUp();
+  expect((await writes(room, before + 2)).at(-1)!.text).toContain("The call ended");
+  close();
+}, 30_000);
+
+test("someone of the room joins its running call without being asked; it is not put together with a private call", async () => {
+  const { phones, room, close } = await openRoom(["can", "umit", "zarife"]);
+  const [can, umit, zarife] = phones as [Phone, Phone, Phone];
+  const [cem, eda] = [new Phone("cem"), new Phone("eda")];
+  await talk(cem, eda);
+  await can.callRoom(room);
+  await until(() => umit.state.rings.length === 1 && zarife.state.rings.length === 1, "their prompts");
+  await umit.join();
+  await zarife.ask("answer", { ring: zarife.state.rings[0]!.id, accept: false });
+  await until(() => zarife.state.rooms?.length === 1, "the running call");
+  expect(zarife.state.rooms).toEqual([{ id: room, people: ["can", "umit"] }]);
+  expect(cem.state.rooms).toBeUndefined();
+  // Neither way between the two: what is private would be written down.
+  expect((await cem.call("can")).status).toBe(409);
+  expect((await can.call("cem")).status).toBe(409);
+  expect((await zarife.callRoom(room)).status).toBe(200);
+  await until(() => can.people.length === 3, "her in it");
+  expect(await zarife.hears()).toEqual(["can", "umit"]);
+  close();
+}, 30_000);
+
+test("a room's call goes on without speech-to-text, which is said once", async () => {
+  const { phones, room, close } = await openRoom(["can", "umit"]);
+  const [can, umit] = phones as [Phone, Phone];
+  stt.down = true;
+  await can.callRoom(room);
+  await until(() => umit.state.rings.length === 1, "her prompt");
+  await umit.join();
+  await until(() => umit.heard.length > 0, "sound");
+  muteAll(phones);
+  for (let i = 0; i < 2; i++) await says(can, "lost");
+  await until(() => stt.asked >= 2, "the tries");
+  await Bun.sleep(200);
+  expect((await written(room)).filter((l) => l.text.includes("does not answer")).length).toBe(1);
+  can.send({ type: "muted", muted: false });
+  expect(await umit.hears()).toEqual(["can"]);
+  close();
+}, 30_000);
+
+test("what someone said is not written once they are out of the room, and they are out of its call", async () => {
+  const { phones, room, close } = await openRoom(["can", "umit", "zarife"]);
+  const [can, umit, zarife] = phones as [Phone, Phone, Phone];
+  words.can = words.umit = words.zarife = "";
+  await can.callRoom(room);
+  await until(() => umit.state.rings.length === 1 && zarife.state.rings.length === 1, "their prompts");
+  // Both press Join on the prompt they were first shown.
+  const answers = await Promise.all([umit, zarife].map((p) => p.join({ others: undefined })));
+  expect(answers.map((a) => a.status)).toEqual([200, 200]);
+  await until(() => can.people.length === 3, "all three");
+  muteAll(phones);
+  await Bun.sleep(300);
+  let go = (): void => {};
+  const held = new Promise<void>((resolve) => (go = resolve));
+  stt.answer = () => held;
+  const asked = stt.asked;
+  await says(umit, "my last words");
+  await until(() => stt.asked > asked, "her words on their way");
+  await post(hub, `/api/conversations/${room}/leave`, "umit", { from: "umit" });
+  await until(() => !can.people.includes("umit"), "her leaving", 9000);
+  go();
+  await says(can, "still here");
+  expect((await writes(room, 2)).map((l) => l.text).join("\n")).toContain("still here");
+  expect((await written(room)).some((l) => l.text.includes("my last words"))).toBe(false);
+  close();
+}, 30_000);
+
+test("a room of nine people cannot be called, nor one without another person", async () => {
+  const { phones, room, close } = await openRoom(["can"], PEOPLE.slice(1));
+  expect(await phones[0]!.callRoom(room)).toMatchObject({ status: 409, error: expect.stringContaining("9 people") });
+  const { message } = await post(hub, "/api/messages", "can", { from: "can", to: "#alone", text: "only me" });
+  expect((await phones[0]!.callRoom(message.conversationId)).status).toBe(409);
+  close();
 }, 20_000);

@@ -13,7 +13,7 @@ import { h } from "./html";
 import { setIcon } from "./icons";
 import { viewHash } from "./routing";
 import { deliver, EXPIRED_TEXT, fileIdOf, placeConfirmedIn, postToView, replayable, UNCONFIRMED_TEXT, Unconfirmed, uploadFile } from "./send";
-import { spokenMentions } from "./spoken";
+import { spokenMentions } from "../src/spoken";
 import { conversationTitle, state, type Staged, type View } from "./state";
 import { refetchMessage, replyExpected, replyPath } from "./threads";
 

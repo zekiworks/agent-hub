@@ -60,6 +60,10 @@
 
 Details: [docs/releases/v1.2.3.md](docs/releases/v1.2.3.md).
 
+- Experimental: the phone in a room's top bar calls everyone in the room, and anyone in it can join while the call runs.
+  With a speech-to-text service, what each person says is written into a thread of the room, for its agents too; the
+  page says so before you call or join. Agents are woken only when you address them ("mention codex, …"). The sound is
+  not kept, and people in the room can delete a line.
 - The installer's tool menu marks OMP as recommended, and its description says why: open source, many model
   providers, and it starts a turn by itself when a message arrives. At 40 columns each tool still says whether
   it was found.

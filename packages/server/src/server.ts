@@ -48,6 +48,7 @@ import { Permissions } from "./permissions";
 import { Review } from "./review";
 import { PublishedFiles } from "./published";
 import { Calls } from "./calls";
+import { CallText, roomName } from "./call-text";
 import { SharedFiles } from "./shared-files";
 import { Reminders, type ReminderOptions } from "./reminders";
 import { DEFAULT_WAKE_BUDGET } from "./wake-budget";
@@ -419,14 +420,34 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const schedule = scheduleExt ? undefined : new ScheduleService(ctx, options.gpudash);
   const signedExtensions = new SignedExtensions(ctx, dataDir, options.extensionPosts ?? [], options.extensionNotices ?? {});
   const website = new Website(options.brand);
-  // Voice calls between people (Can #40083).
+  // Voice calls between people (Can #40083), and of a room's people, written into the room (Can #40096).
+  const roomPeople = (id: string): string[] => {
+    const conversation = db.getConversation(id);
+    if (!conversation || conversation.archived || (conversation.kind !== "project" && conversation.kind !== "group")) return [];
+    return conversation.members.filter((member) => ctx.hub.isHuman(member));
+  };
   const calls = new Calls({
+    roomPeople,
+    room: (person, id) => {
+      const people = roomPeople(id);
+      return people.includes(person) ? { room: { id, name: roomName(db.getConversation(id)!), written: options.sttUrl !== undefined }, people } : undefined;
+    },
+    write: (room, by) => (options.sttUrl === undefined ? undefined : new CallText(ctx, room.id, by, options.sttUrl, (person) => roomPeople(room.id).includes(person))),
     isPerson: (id) => ctx.hub.isHuman(id),
     tell: (person, state, notice) => ctx.hub.callChanged(person, state, notice),
     quiet: (person, from) => senderLevel(db.getParticipant(person)?.settings.notifyFrom?.levels, from) === "quiet",
     // Also with a page of theirs in front: their phone rings while they sit at the computer (Can #40093).
-    alert: (person, from, ring) =>
-      push.alert(person, { title: `@${from} is calling you`, body: "Open Agent Hub to join.", url: "/", tag: `call-${ring}` }, RING_MS / 1000),
+    alert: (person, from, ring, room) =>
+      push.alert(
+        person,
+        {
+          title: `@${from} is calling ${room ? room.name : "you"}`,
+          body: `Open Agent Hub to join.${room?.written ? " What is said is written down in the room." : ""}`,
+          url: "/",
+          tag: `call-${ring}`,
+        },
+        RING_MS / 1000
+      ),
     missed: (person, from, quiet) => postMissedCall(ctx, person, from, quiet),
     humanOfSession: (session) => auth.humanOfSession(session),
     ...options.calls,

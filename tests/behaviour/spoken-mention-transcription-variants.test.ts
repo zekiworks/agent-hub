@@ -1,7 +1,7 @@
 // A spoken "mention NAME" still becomes an @mention when speech-to-text writes it as "mention, NAME",
 // "mention: NAME" or "Mentioned NAME".
 import { expect, test } from "bun:test";
-import { spokenMentions } from "../../packages/server/ui/spoken";
+import { spokenMentions } from "../../packages/server/src/spoken";
 
 const names = [{ id: "codex" }, { id: "message-bus", displayName: "Agent Hub assistant" }, { id: "umit" }];
 

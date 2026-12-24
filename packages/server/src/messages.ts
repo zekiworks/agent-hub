@@ -55,7 +55,7 @@ export const MAX_INSTRUCTIONS = 1000;
 /** The longest a writer may have a message held for offline recipients. */
 const MAX_HOLD_HOURS = 168;
 /** @resources notices are held a day: a holder offline for hours still needs to hear that its hold expired. */
-const NOTICE_HOLD_MS = 24 * 3600_000;
+export const NOTICE_HOLD_MS = 24 * 3600_000;
 /** How often one message is handed on (op=handoff) at most (i11; Ümit #34925): enough to find its agent, not a loop. */
 const MAX_HANDOFFS = 2;
 /** The longest idempotencyKey (Can #36529): the mail bridge's are "mail:<mailbox>:<Gmail message id>:<agent>". */
@@ -1189,14 +1189,16 @@ export async function getMessageReceipts(
 /**
  * Why `writer` may not delete or move `message` of `conversation`, written by someone else, or undefined when they may
  * (Can #36411: "Move and delete makes sense; edit requires more justification"): a person in its conversation (any
- * person, in @all) deletes or moves an agent's message as their own. Not @system's notices, not an agent's task (an
+ * person, in @all) deletes or moves an agent's message as their own. Not @system's notices (but a voice call's lines), not an agent's task (an
  * approval, a task or a bug: its writer withdraws it), never another person's message, and never by an agent.
  */
 function othersMessageRefusal(writer: { id: string; kind: string }, message: Message, conversation: Conversation, verb: "delete" | "move"): string | undefined {
   const whose = `#${message.seq} is @${message.from}'s`;
   if (writer.kind !== "human") return `${whose}; only its writer ${verb}s it`;
   if (message.fromKind !== "agent") return `${whose}; you ${verb} only your own messages${verb === "move" ? ", the copies you forwarded" : ""} and agents'`;
-  if (message.from === SYSTEM_AGENT_ID) return `${whose}: @system's notices are not ${verb}d by hand`;
+  // What was said in a room's call can go: it may be wrong, or not for writing down (Can #40096).
+  const spoken = message.systemSource === CALL_SYSTEM_SOURCE && verb === "delete";
+  if (message.from === SYSTEM_AGENT_ID && !spoken) return `${whose}: @system's notices are not ${verb}d by hand`;
   if (message.task) return `${whose} ${message.task.type}: only its writer ${verb}s it`;
   if (conversation.kind !== "all" && !conversation.members.includes(writer.id)) {
     return `You are not in ${conversationLabel(conversation)}: only its members ${verb} its agents' messages`;

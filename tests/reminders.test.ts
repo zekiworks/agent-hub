@@ -8,7 +8,7 @@ import path from "node:path";
 import type { AgentServerFrame, Message, PostMessageResponse, ReminderNoticeData, ViewerServerFrame } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { formatDay, formatWhen, parseReminder, systemCommand, whenOf } from "../packages/server/src/reminders";
-import { spokenMentions } from "../packages/server/ui/spoken";
+import { spokenMentions } from "../packages/server/src/spoken";
 import { agentSocketUrl, getJson, postJson, startBus, viewerSocket } from "./helpers";
 
 const TZ = "Europe/Zurich";

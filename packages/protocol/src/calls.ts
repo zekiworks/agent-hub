@@ -6,6 +6,15 @@ export const MAX_CALL_PEOPLE = 8;
 /** How long a call rings. */
 export const RING_MS = 30_000;
 
+/** The room a call belongs to (Can #40096): its people are rung, and what they say is written into it. */
+export interface CallRoom {
+  /** Its conversation id. */
+  id: string;
+  name: string;
+  /** Words are written down: the Hub has a speech-to-text service. */
+  written: boolean;
+}
+
 /** The call a person is in, as their own pages see it. */
 export interface MyCall {
   id: string;
@@ -18,6 +27,8 @@ export interface MyCall {
   ringing: string[];
   /** When a second person came in; undefined while it only rings. */
   since?: number;
+  /** A room's call; without, one between people, of which nothing is written down. */
+  room?: CallRoom;
 }
 
 /** Someone is calling this person. Only the caller is named: who else is in a call is for those in it (Can #40093). */
@@ -28,6 +39,8 @@ export interface IncomingRing {
   others?: true;
   /** This person is in a call too: joining puts the two together. */
   merging?: true;
+  /** A call of this room, which they are in. */
+  room?: CallRoom;
   /** The person set this caller to Quiet (Settings → Who may notify me): shown without a sound. */
   quiet?: true;
   expiresAt: number;
@@ -36,12 +49,14 @@ export interface IncomingRing {
 export interface CallState {
   call?: MyCall;
   rings: IncomingRing[];
+  /** Calls running in rooms this person is in, which they may join. */
+  rooms?: { id: string; people: string[] }[];
 }
 
 /**
  * POST /api/calls/ring {to, device, merge?}: 409 with `merge` when `to` is in a call of their own; sent back with it, they
  * are asked to put the two together, as long as neither has changed. /api/calls/answer {ring, device, accept, others?}, and
- * /api/calls/take {call, device}.
+ * /api/calls/take {call, device}. /api/calls/room {room, device} calls everyone in a room, or joins its running call.
  */
 export interface CallSeatResponse {
   /** For the page that now carries the sound: signs its /ws/call in. */

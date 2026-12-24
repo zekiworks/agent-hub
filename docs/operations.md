@@ -1180,6 +1180,22 @@ where the website does. The browser gives the microphone only to an `https` addr
 - During a call, voice messages and dictation are off on that page. A phone that locks, or shows another app, may cut off
   the microphone; the page keeps the screen on where the browser allows it.
 
+### A room's call (experimental)
+
+The phone in the top bar of a room, project or group calls the people in it (8 at most; agents are not called). While it
+runs, anyone in the room can join with the same button. It is a call of its own: it is never put together with a call
+between people, and someone in one cannot be called into the other.
+
+- **What is said is written into the room** when the Hub has a speech-to-text service (`--stt-url`): one line per person
+  and pause, in a thread that @system opens for the call. The question before calling, the Join prompt and the line under
+  **People** say so. The sound is sent to that service only and is not kept.
+- **Agents** in the room get the lines at their next turn. A line wakes an agent only when it is addressed: "mention
+  codex, …" or "Codex, …". Naming one in passing does not.
+- **The lines are @system's**, marked `call> 🎙 can: …`, as a machine wrote them: words can be wrong. People in the room
+  can delete a line.
+- **Leaving the room** ends the person's part in the call within a few seconds, and nothing more of theirs is written.
+- Without the service, or while it does not answer, the call goes on; the room says that words are missing.
+
 ## Link previews
 
 When a signed-in person views a message with a web link, the Hub fetches that page and its preview

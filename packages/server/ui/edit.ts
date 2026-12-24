@@ -2,7 +2,7 @@
 // "Delete it?" question inside the message; 🗑 on an agent's message too (Can #36411). The list is redrawn whenever
 // anything arrives, so what is being edited (and the text typed so far) lives here, not in the page, and the redrawn
 // message gets it back.
-import { SYSTEM_AGENT_ID, type Message } from "@agent-bus/protocol";
+import { CALL_SYSTEM_SOURCE, SYSTEM_AGENT_ID, type Message } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { errorText } from "./format";
 import { h } from "./html";
@@ -58,18 +58,23 @@ export function changeable(message: Message): boolean {
  * task (an approval, a task or a bug), not deleted.
  */
 export function agentMessageInMyRoom(message: Message): boolean {
-  if (!state.me || message.fromKind !== "agent" || message.from === SYSTEM_AGENT_ID || message.task || message.deletedAt) return false;
+  return message.from !== SYSTEM_AGENT_ID && agentsInMyRoom(message);
+}
+
+function agentsInMyRoom(message: Message): boolean {
+  if (!state.me || message.fromKind !== "agent" || message.task || message.deletedAt) return false;
   const conv = state.conversations.get(message.conversationId);
   return !!conv && (conv.kind === "all" || conv.members.includes(state.me));
 }
 
 /**
- * ✎ and 🗑 for my own messages; 🗑 alone for an agent's in a conversation I am in (Can #36411). They act where the
+ * ✎ and 🗑 for my own messages; 🗑 alone for an agent's in a conversation I am in (Can #36411), and for what @system
+ * wrote down of a voice call there (Can #40096). They act where the
  * message is drawn: `redraw` draws that place again.
  */
 export function changeButtons(message: Message, redraw: () => void = renderMessages): HTMLButtonElement[] {
   const mine = changeable(message);
-  if (!mine && !agentMessageInMyRoom(message)) return [];
+  if (!mine && !agentMessageInMyRoom(message) && !(message.systemSource === CALL_SYSTEM_SOURCE && agentsInMyRoom(message))) return [];
   const remove = h("button", "msg-action-btn msg-delete-btn");
   setIcon(remove, "trash");
   remove.type = "button";

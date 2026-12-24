@@ -14,7 +14,7 @@ import { dom, HANDHELD } from "./dom";
 import { errorText, nameList } from "./format";
 import { h } from "./html";
 import { icon, setIcon } from "./icons";
-import { participantDisplayName, state as page } from "./state";
+import { conversationTitle, participantDisplayName, state as page } from "./state";
 import { microphoneError, openCallMicrophone, recordingNow, releaseCallMicrophone } from "./voice";
 
 /** This page, among all of mine: the Hub gives a call's sound to one of them. */
@@ -259,6 +259,40 @@ function join(ring: IncomingRing): void {
   );
 }
 
+/**
+ * 📞 in a room's bar (Can #40096, experimental): joins the room's running call, else rings everyone in it, once I agree
+ * that what is said is written into the room.
+ */
+function callRoom(): void {
+  const conv = page.view.kind === "conversation" ? page.conversations.get(page.view.id) : undefined;
+  if (!conv) return;
+  const running = now.rooms?.some((r) => r.id === conv.id) === true;
+  if (now.call) return showNotice(now.call.room?.id === conv.id ? "You are in this call." : "You are in another call. Hang up first: a room's call is its own.");
+  void step(true, async () => {
+    const written = page.speechToText ? "What everyone says is written into this room by speech-to-text, for its agents too." : "It is not written down: this Hub has no speech-to-text service.";
+    const answer = await askChoice(
+      running ? `Join the call in ${conversationTitle(conv)}?` : `Call everyone in ${conversationTitle(conv)}?`,
+      [running ? `In it: ${others(now.rooms?.find((r) => r.id === conv.id)?.people ?? [])}.` : `This rings ${others(conv.members.filter((id) => page.humans.includes(id)))}.`, `${written} The sound is not kept. Experimental.`],
+      [running ? "Join" : "Call"]
+    );
+    return answer === null ? undefined : postJson<CallSeatResponse>("/api/calls/room", { room: conv.id, device });
+  });
+}
+
+/** The room's 📞: there for a room, project or group of mine with another person in it. */
+export function drawRoomCall(): void {
+  const conv = page.view.kind === "conversation" ? page.conversations.get(page.view.id) : undefined;
+  const people = conv?.members.filter((id) => page.humans.includes(id)) ?? [];
+  const button = dom.convCallBtn;
+  button.hidden = !conv || conv.archived === true || (conv.kind !== "project" && conv.kind !== "group") || !people.includes(page.me) || people.length < 2;
+  if (button.hidden || !conv) return;
+  const running = now.rooms?.find((r) => r.id === conv.id);
+  button.classList.toggle("on", running !== undefined);
+  button.title = running ? `A call is running here: ${nameList(running.people.map(participantDisplayName))}. Join it` : "Call everyone in this room (experimental): what is said is written here";
+  button.setAttribute("aria-label", running ? "Join the call in this room" : "Call everyone in this room");
+}
+dom.convCallBtn.addEventListener("click", callRoom);
+
 function decline(ring: IncomingRing): void {
   void postJson("/api/calls/answer", { ring: ring.id, device, accept: false }).catch((error: unknown) => showNotice(errorText(error)));
 }
@@ -406,6 +440,7 @@ new IntersectionObserver((entries) => {
 function describe(at: MyCall): string {
   const people = at.people.filter((p) => p.id !== page.me).map((p) => `${participantDisplayName(p.id)}${p.muted ? " (muted)" : ""}`);
   const parts = [people.length > 0 ? `With ${nameList(people)}` : "", at.ringing.length > 0 ? `Calling ${others(at.ringing)}…` : ""];
+  if (at.room) parts.push(`${at.room.name}${at.room.written ? ", written down there" : ""}`);
   return parts.filter(Boolean).join(" · ");
 }
 
@@ -453,9 +488,10 @@ function ringCard(ring: IncomingRing): HTMLElement {
   card.setAttribute("role", "alertdialog");
   const from = participantDisplayName(ring.from);
   const together = ring.merging === true && ring.others === true;
-  const title = h("strong", "", together ? `${from} wants to put your call and theirs together` : ring.merging ? `${from} wants to join your call` : `${from} is calling`);
+  const title = h("strong", "", together ? `${from} wants to put your call and theirs together` : ring.merging ? `${from} wants to join your call` : `${from} is calling${ring.room ? ` ${ring.room.name}` : ""}`);
   card.setAttribute("aria-label", title.textContent!);
   const lines = ring.merging ? ["Everyone will hear everyone."] : ring.others ? ["Others are in the call too."] : [];
+  if (ring.room?.written) lines.push("What you say in it is written into the room by speech-to-text, for its agents too.");
   const yes = control("btn btn-primary", () => join(ring));
   setIcon(yes, "phone", together ? "Put together" : ring.merging ? "Let in" : "Join");
   const no = control("btn", () => decline(ring));
@@ -473,6 +509,7 @@ function draw(): void {
   dom.callLine.hidden = !at;
   dom.callLine.replaceChildren(...(at ? lineOf(at) : []));
   drawMute(dom.callMute);
+  drawRoomCall();
   for (const button of dom.peopleList.querySelectorAll<HTMLButtonElement>(".call-btn")) drawButton(button);
 
   const bar = at !== undefined && !headingSeen;

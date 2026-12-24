@@ -2,6 +2,7 @@
 // evenly through late and bunched arrivals without growing a delay.
 import { expect, test } from "bun:test";
 import { CALL_FRAME, CALL_RATE, JitterBuffer, Resampler } from "../packages/server/src/call-audio";
+import { Utterances } from "../packages/server/src/call-text";
 import { loudness } from "./support/tone";
 
 /** `seconds` of a tone, in the pieces of 128 a browser's audio thread gives. */
@@ -69,4 +70,29 @@ test("a second of sound that comes at once does not stay as a second of delay", 
     buffer.read(out);
   }
   expect(buffer.waiting).toBeLessThan(CALL_RATE * 0.12);
+});
+
+/** Pieces cut from `parts`: [seconds, amplitude] of a tone over a room's faint noise. */
+function cut(parts: [number, number][]): number[] {
+  const pieces: number[] = [];
+  const said = new Utterances((sound) => pieces.push(sound.length / CALL_RATE));
+  let at = 0;
+  for (const [seconds, amplitude] of parts) {
+    for (let i = 0; i < Math.round((seconds * CALL_RATE) / CALL_FRAME); i++) {
+      said.hear(Int16Array.from({ length: CALL_FRAME }, () => 32767 * (amplitude * Math.sin((2 * Math.PI * 300 * at++) / CALL_RATE) + 0.003 * Math.sin(at * at))));
+    }
+  }
+  said.end();
+  return pieces;
+}
+test("speech is cut where someone pauses, not at a breath, and a click is nothing", () => {
+  const two = cut([[1, 0], [2, 0.1], [0.4, 0], [1, 0.1], [1.5, 0], [1, 0.1], [1, 0]]);
+  expect(two.length).toBe(2);
+  expect(two[0]).toBeGreaterThan(3.4);
+  expect(two[1]).toBeLessThan(2.5);
+  expect(cut([[1, 0], [0.06, 0.5], [2, 0]])).toEqual([]);
+  // Someone who never pauses is written down in pieces, all of it.
+  const long = cut([[70, 0.1]]);
+  expect(Math.max(...long)).toBeLessThanOrEqual(28.1);
+  expect(long.reduce((a, b) => a + b)).toBeGreaterThan(69);
 });
