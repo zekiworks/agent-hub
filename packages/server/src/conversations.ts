@@ -93,9 +93,9 @@ export function canSee(ctx: BusContext, conversation: Conversation, reader: { id
  * first message makes the room, its members come next), that message wakes the agents it would have woken had they
  * been there (openingWake): the one it names, else all of them. Before, it reached them as context only, and the coder
  * named in it never started (Ümit #28929). Only then: added later, an agent gets the history quietly, never a turn on
- * someone's old message (Codex #28932).
+ * someone's old message (Codex #28932). `except`: a message that names them, which they get by itself.
  */
-export function addMembers(ctx: BusContext, conversation: Conversation, ids: readonly string[], opening?: { seq: number; by: string }): Conversation {
+export function addMembers(ctx: BusContext, conversation: Conversation, ids: readonly string[], opening?: { seq: number; by: string }, except?: number): Conversation {
   const { db, hub } = ctx;
   if (conversation.kind !== "group" && conversation.kind !== "project") {
     throw new HttpError(400, "Only group DMs and projects take new members: start a group DM (@{a,b}) or a project (@@name)");
@@ -114,7 +114,7 @@ export function addMembers(ctx: BusContext, conversation: Conversation, ids: rea
   const agents = updated.members.filter((id) => !hub.isHuman(id) && id !== SYSTEM_AGENT_ID);
   for (const p of newcomers) {
     if (p.kind !== "agent") continue;
-    const earlier = db.addContextReceipts(updated.id, p.id, JOIN_CONTEXT_MESSAGES);
+    const earlier = db.addContextReceipts(updated.id, p.id, JOIN_CONTEXT_MESSAGES, except);
     // The opening is the room's one message so far, written by the person adding them.
     const first = earlier.length === 1 ? earlier[0] : undefined;
     if (

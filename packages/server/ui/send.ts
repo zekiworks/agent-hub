@@ -4,6 +4,7 @@ import {
   formatAddress,
   mentionedIds,
   SYSTEM_AGENT_ID,
+  type Conversation,
   type FileRef,
   type Message,
   type PostMessageRequest,
@@ -118,6 +119,29 @@ function sendKey(): string {
 }
 
 /**
+ * `text` @mentions someone who is not in `target`, a group DM or project: asks whether to add them, or only name them (as
+ * in Google Chat), and gives those to add: exactly the ones the question named. In a DM it says that they will not see
+ * it. Those `before` named were asked about then. Not @system: it never joins, "@system ping me …" asks it for a
+ * reminder (reminders.ts; Can #24370).
+ */
+export function outsidersToAdd(text: string, target: Conversation | undefined, verb: "send" | "save", before = ""): string[] {
+  if (!target || target.kind === "all") return [];
+  const known = new Set(state.participants.map((p) => p.id));
+  // "@id-2", a session of agent `id`, names the agent, as on the Hub.
+  const named = (words: string): string[] => mentionedIds(words).map((id) => (known.has(id) ? id : id.replace(/-\d+$/, "")));
+  const had = named(before);
+  const outsiders = [...new Set(named(text))].filter((id) => known.has(id) && id !== SYSTEM_AGENT_ID && !had.includes(id) && !target.members.includes(id));
+  if (outsiders.length === 0) return [];
+  const names = `${outsiders.map((id) => `@${id}`).join(", ")} ${outsiders.length > 1 ? "are" : "is"}`;
+  if (target.kind === "dm") {
+    showError(`${names} not in this DM and will not see it: a DM stays between two. Use + Group or a project to bring them in.`);
+    return [];
+  }
+  const add = confirm(`${names} not in this conversation.\n\nOK: add them and ${verb} (they also see the earlier messages).\nCancel: ${verb} only, without adding anyone.`);
+  return add ? outsiders : [];
+}
+
+/**
  * Posts `text` and `fileIds` to `view` (as a reply to `chosen`, taken when sending or recording started; a checklist
  * item goes in front as a quote), to the session picked on an agent's page, kept for the chosen hours, and shows it.
  * The reply it answered is cleared, not a newer one picked meanwhile. Typed text and staged files are the caller's.
@@ -139,20 +163,8 @@ export async function postToView(view: View, text: string, fileIds: string[], ch
   } else if (view.kind === "draft") request.to = view.project !== undefined ? `@@${view.project}` : formatAddress(view.to);
   else if (view.id === ALL_CONVERSATION_ID) request.to = "@all";
   else request.conversationId = view.id;
-  // @mentioning someone who is not in a group DM or project: add them, or only name them (as in Google Chat). Not
-  // @system: it never joins, "@system ping me …" asks it for a reminder (reminders.ts; Can #24370).
-  const target = view.kind === "conversation" ? state.conversations.get(view.id) : undefined;
-  const known = new Set(state.participants.map((p) => p.id));
-  const outsiders =
-    target && target.kind !== "all" ? mentionedIds(text).filter((id) => known.has(id) && id !== SYSTEM_AGENT_ID && !target.members.includes(id)) : [];
-  if (target && outsiders.length > 0) {
-    const names = outsiders.map((id) => `@${id}`).join(", ");
-    if (target.kind === "dm") {
-      showError(`${names} ${outsiders.length > 1 ? "are" : "is"} not in this DM and will not see it: a DM stays between two. Use + Group or a project to bring them in.`);
-    } else if (confirm(`${names} ${outsiders.length > 1 ? "are" : "is"} not in this conversation.\n\nOK: add ${outsiders.length > 1 ? "them" : "them"} and send (they also see the earlier messages).\nCancel: send only, without adding anyone.`)) {
-      request.addMentioned = true;
-    }
-  }
+  const add = outsidersToAdd(text, view.kind === "conversation" ? state.conversations.get(view.id) : undefined, "send");
+  if (add.length > 0) request.addMentioned = add;
   // On an agent's page with a session picked, the message goes to that session.
   const agent = currentDirectAgent();
   const session = agent ? chosenSession(agent) : undefined;

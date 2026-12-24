@@ -143,6 +143,11 @@ function renderMention(): void {
       return li;
     })
   );
+  // Above its box, or under it where the messages' top would cut it off: a room's first message, edited (Can #41243).
+  const { menu } = field;
+  menu.classList.remove("below");
+  const list = menu.closest("#message-scroll");
+  menu.classList.toggle("below", !!list && menu.getBoundingClientRect().top < list.getBoundingClientRect().top);
 }
 
 export function closeMention(): void {
@@ -181,6 +186,11 @@ export function handleMentionKey(event: KeyboardEvent): boolean {
     case "Enter":
     case "Tab": {
       if (event.shiftKey || event.isComposing) return false;
+      // Ctrl/⌘+Enter sends or saves what the box holds, whether or not names are offered (Codex #41261).
+      if (event.ctrlKey || event.metaKey) {
+        closeMention();
+        return false;
+      }
       const item = items[index];
       if (!item) return false;
       event.preventDefault();

@@ -5035,6 +5035,7 @@ ul.md-list ul.md-list { list-style: circle; }
 }
 
 .msg-edit {
+  position: relative; /* its @/# menu stands above it */
   display: grid;
   gap: 6px;
   margin-top: 4px;
@@ -5726,6 +5727,11 @@ ul.md-list ul.md-list { list-style: circle; }
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: 0 8px 24px var(--shadow);
+}
+
+.mention-menu.below {
+  top: calc(100% + 6px);
+  bottom: auto;
 }
 
 .mention-item {

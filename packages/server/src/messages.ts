@@ -129,6 +129,16 @@ export function mentionedParticipants(ctx: BusContext, text: string): string[] {
 }
 
 /**
+ * Whom `text` @mentions that a person's `asked` (`addMentioned`) adds to a conversation of `members`: everyone it names
+ * (true), or of them only those it lists, the very ones the person was asked about. Never @system, the Hub's notice
+ * sender (Ümit #22644 named it and it joined #agent hub, then showed as "waiting" on every message).
+ */
+function mentionedToAdd(ctx: BusContext, asked: unknown, text: string, members: readonly string[]): string[] {
+  if (asked !== true && !Array.isArray(asked)) return [];
+  return mentionedParticipants(ctx, text).filter((id) => id !== SYSTEM_AGENT_ID && !members.includes(id) && (asked === true || asked.includes(id)));
+}
+
+/**
  * Agents a new message goes to: every agent for `all`, else the conversation's agents; never the writer. @system is the
  * Hub's own notice sender, not an agent that reads: it gets no @all broadcasts (they showed it among the receipts and
  * the wake list); in its own DMs it stays a member, which routes replies to the notice's source.
@@ -503,13 +513,9 @@ async function writeMessage(
   // A person's "@system ping me tomorrow …" (or "@system my reminders") is for @system: it wakes nobody now, the targets
   // only at the time (reminders.ts; Can #24370). An agent's is an ordinary message.
   const forSystem = writer.kind === "human" && !forwarded && systemCommand(text) !== undefined;
-  // A person can add whoever they @mention (the website asks first: "Add and send" or "Send only"); never @system,
-  // the Hub's notice sender (Ümit #22644 named it and it joined #agent hub, then showed as "waiting" on every message).
-  let newcomers: string[] = [];
-  if (body.addMentioned === true && writer.kind === "human") {
-    newcomers = mentionedParticipants(ctx, text).filter((id) => id !== SYSTEM_AGENT_ID && !conversation.members.includes(id));
-    if (newcomers.length > 0) conversation = addMembers(ctx, conversation, newcomers);
-  }
+  // A person can add whoever they @mention (the website asks first: "Add and send" or "Send only").
+  const newcomers = writer.kind === "human" ? mentionedToAdd(ctx, body.addMentioned, text, conversation.members) : [];
+  if (newcomers.length > 0) conversation = addMembers(ctx, conversation, newcomers);
   // A reply to a message one session of an agent wrote goes back to that session.
   if (replyToSeq !== undefined) {
     const original = db.getMessage(replyToSeq);
@@ -1254,11 +1260,43 @@ function carriedRefusal(ctx: BusContext, writer: { id: string; kind: string }, w
 }
 
 /**
+ * Message `before` was edited: whom its text now @mentions and did not before is told as by a new message (Can #41243).
+ * A person's edit gives each such agent of the conversation the message again, as it is now, with a turn; not one it
+ * woke already, which is on it or passed it on (op=handoff). A task's text wakes nobody (its assignees are woken by the task), nor does an agent's
+ * edit, as its mentions never do. People newly named are alerted.
+ */
+function tellNewlyNamed(ctx: BusContext, writer: ParticipantRecord, before: Message, conversation: Conversation): void {
+  const { db, hub } = ctx;
+  const after = db.getMessage(before.seq) ?? before;
+  let agents: string[] = [];
+  if (writer.kind === "human" && !after.task) {
+    const had = mentionedParticipants(ctx, before.text);
+    const named = mentionedParticipants(ctx, after.text).filter((id) => !had.includes(id));
+    const everyone = mentionedIds(after.text).includes(ALL_CONVERSATION_ID) && !mentionedIds(before.text).includes(ALL_CONVERSATION_ID);
+    const woken = [...(after.wake ?? []), ...db.handoffsOf(after.seq)];
+    agents = recipientsFor(ctx, conversation, writer.id)
+      .map((agent) => agent.id)
+      .filter((id) => (everyone || named.includes(id)) && !woken.includes(id) && conversation.notify?.[id] !== "none");
+  }
+  if (agents.length > 0) {
+    db.db.transaction(() => {
+      db.setMessageWake(after.seq, [...(after.wake ?? []), ...agents]);
+      db.sendAgain(after.seq, agents);
+    })();
+  }
+  const isHuman = (id: string): boolean => hub.isHuman(id);
+  const told = addressedPeople(before, conversation, isHuman);
+  const people = addressedPeople(after, conversation, isHuman).filter((id) => !told.includes(id));
+  hub.edited(db.getMessage(after.seq) ?? after, conversation, agents, people);
+}
+
+/**
  * POST /api/messages/:seq/edit {from, text} and /delete {from} (Ümit #10890): its writer, signed in as itself
  * (checkWriter). Tasks are withdrawn, not edited or deleted: their steps and inboxes refer to the text. A bug is the
  * exception (Can #31589): its description is edited, and deleting its message deletes the bug. A person in its
  * conversation deletes an agent's message too (Can #36411; othersMessageRefusal), shown as deleted by them; only its
- * writer edits it.
+ * writer edits it. Whom an edit newly @mentions is told (tellNewlyNamed); with `addMentioned`, a person's adds those of
+ * them who are not members, who get the message once, as it is now.
  */
 export async function changeMessage(ctx: BusContext, req: Request, seq: number, action: "edit" | "delete"): Promise<{ message: Message }> {
   const body = await readJsonObject(req);
@@ -1267,7 +1305,7 @@ export async function changeMessage(ctx: BusContext, req: Request, seq: number, 
   if (!writer) throw new HttpError(400, `Unknown participant "${body.from}"`);
   ctx.checkWriter(req, writer);
   const message = ctx.db.getMessage(seq);
-  const conversation = message ? ctx.db.getConversation(message.conversationId) : null;
+  let conversation = message ? ctx.db.getConversation(message.conversationId) : null;
   if (!message || !conversation || !mayRead(ctx, conversation, { id: writer.id, kind: writer.kind === "human" ? "human" : "agent" })) {
     throw new HttpError(404, `Unknown message ${seq}`);
   }
@@ -1284,15 +1322,23 @@ export async function changeMessage(ctx: BusContext, req: Request, seq: number, 
     // A forwarded copy's note may be emptied: the copy is still there (Can #12470).
     if (text === "" && message.files.length === 0 && !message.forwarded) throw new HttpError(400, "The text is empty: delete the message instead");
     if (text.length > MAX_TEXT_LENGTH) throw new HttpError(400, `text is longer than ${MAX_TEXT_LENGTH} characters`);
-    if (text !== message.text) ctx.db.editMessage(seq, text);
+    if (text !== message.text) {
+      ctx.db.editMessage(seq, text);
+      if (writer.kind === "human" && (conversation.kind === "group" || conversation.kind === "project")) {
+        const had = mentionedParticipants(ctx, message.text);
+        const newcomers = mentionedToAdd(ctx, body.addMentioned, text, [...conversation.members, ...had]);
+        if (newcomers.length > 0) conversation = addMembers(ctx, conversation, newcomers, undefined, message.task ? undefined : seq);
+      }
+      tellNewlyNamed(ctx, writer, message, conversation);
+    }
   } else {
     // An agent's message deleted by a person says by whom (Can #36411).
     ctx.db.deleteMessage(seq, others ? writer.id : undefined);
     // Deleting a "@system ping …" takes its reminder back.
     ctx.reminders?.sourceDeleted(seq);
+    ctx.hub.messageChanged(ctx.db.getMessage(seq) ?? message, conversation);
   }
   const changed = ctx.db.getMessage(seq) ?? message;
-  ctx.hub.messageChanged(changed, conversation);
   // The task extension keeps a copy of a bug's message for the Inbox: give it the new text.
   if (changed.task && action === "edit") await ctx.extensions?.posted({ message: changed, conversation });
   return { message: changed };

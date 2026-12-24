@@ -11,9 +11,12 @@ import {
   SYSTEM_SOURCE_AGENT_IDS,
   whereThreads,
   type BulkBugsResponse,
+  type Conversation,
+  type DeliveryWhere,
   type HealthResponse,
   type InstructionsResponse,
   type LinkPreviewResponse,
+  type Message,
   type PushKeyResponse,
   type PushKnownResponse,
   type StateResponse,
@@ -357,16 +360,14 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const linkPreviews = new LinkPreviews(options.linkPreviewHosts);
   // Set below; a reminder that fell due while the Hub was down is posted before.
   let roomCalls: Calls | undefined;
+  const pushTo = (message: Message, conversation: Conversation, where: DeliveryWhere | undefined, isFor: (id: string) => boolean, followers: ReadonlySet<string>): void =>
+    push.notify(message, conversation, whereThreads(where), isFor, followers, (id) => ctx.hub.isLooking(id), {
+      expect: (id) => ctx.hub.awaitSeen(id, message.seq),
+      take: (id) => ctx.hub.takeSeen(id, message.seq),
+    });
+  ctx.hub.onNamed = (message, conversation, where, people) => pushTo(message, conversation, where, (id) => people.has(id), new Set());
   ctx.hub.onMessage = (message, conversation, actor, where, followers) => {
-    push.notify(
-      message,
-      conversation,
-      whereThreads(where),
-      (id) => ctx.hub.isHuman(id) && id !== actor,
-      followers,
-      (id) => ctx.hub.isLooking(id),
-      { expect: (id) => ctx.hub.awaitSeen(id, message.seq), take: (id) => ctx.hub.takeSeen(id, message.seq) }
-    );
+    pushTo(message, conversation, where, (id) => ctx.hub.isHuman(id) && id !== actor, followers);
     needs?.onMessage(message, conversation);
     standIn?.onMessage(message, conversation);
     review?.onMessage(message, conversation);
@@ -963,6 +964,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
             activeAt: 0,
             joinedAt: 0,
             inflight: new Set(),
+            again: new Map(),
             id: "",
           };
           if (srv.upgrade(req, { data })) return undefined;

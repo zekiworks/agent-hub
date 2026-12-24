@@ -196,10 +196,7 @@ export function socketHandlers(ctx: BusContext, calls: Calls): AgentSockets {
       Number.isSafeInteger(frame.seq) &&
       frame.seq >= 0
     ) {
-      if (frame.type === "ack") db.ackDelivered(data.id, frame.seq);
-      data.inflight.delete(frame.seq);
-      hub.recordReceipt(data.id, frame.seq, frame.type);
-      return;
+      return hub.acknowledged(ws, frame.seq, frame.type);
     }
     if (isJsonObject(frame) && frame.type === "leaving") {
       data.leaving = true;

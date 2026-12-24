@@ -18,7 +18,7 @@ import { renderSidebar } from "./sidebar";
 import { draftConversation, isCurrent, type MessageCache, mergeMessages, PAGE_SIZE, state } from "./state";
 import { shownMessage } from "./text";
 import { askThreads, noteThreads, threadsOn } from "./threads";
-import { countUnread, isUrgent, markRead, viewingNow } from "./unread";
+import { countUnread, isUrgent, markRead, recountUnread, viewingNow } from "./unread";
 import { noteUiVersion } from "./update";
 
 /**
@@ -456,6 +456,17 @@ export function chainLoaded(id: string, message: Message): boolean {
 }
 
 dom.loadEarlierBtn.addEventListener("click", () => void loadEarlier());
+
+/**
+ * An edit of `message`, shown already as it is now, @mentions me: I am alerted as `receive` alerts of a new one (Can
+ * #41243), unless it is on screen.
+ */
+export function namedByEdit(message: Message, conversation: Conversation, where?: DeliveryWhere): void {
+  if (!viewingNow(conversation.id)) void recountUnread(conversation);
+  if (!(viewingNow(conversation.id) && shownMessage(message.seq)) && answersMe(message, conversation, undefined, false)) showAnswer(message, conversation, where);
+  if (onScreen(message.seq)) sendViewer({ type: "seen", seq: message.seq });
+  else if (mayAlert(message, conversation, state.me, state.notifyFrom.levels, { needs: isUrgent(message, conversation), follows: false })) notify(message, conversation);
+}
 
 /**
  * Records a message (from the viewer socket or a POST response). `actor`: the person whose own step it reports (the Hub

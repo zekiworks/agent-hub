@@ -2086,6 +2086,18 @@ export class BusDatabase {
     this.db.query("UPDATE messages SET wake_json = ?2 WHERE seq = ?1").run(seq, JSON.stringify(wake));
   }
 
+  /**
+   * Message `seq` goes to agents `ids` (again): their receipts wait for a delivery as a new message's do, so an agent
+   * that is away gets it when it is back, while its hold lasts (an edit that newly @mentions them; Can #41243).
+   */
+  sendAgain(seq: number, ids: readonly string[]): void {
+    const receipt = this.db.query(
+      `INSERT INTO receipts (seq, recipient) VALUES (?1, ?2)
+       ON CONFLICT(seq, recipient) DO UPDATE SET delivered_at = NULL, seen_at = NULL, expired_at = NULL`
+    );
+    for (const id of ids) receipt.run(seq, id);
+  }
+
   /** Who handed message `seq` on so far, oldest first (op=handoff; i11). */
   handoffsOf(seq: number): string[] {
     return this.db
@@ -2881,17 +2893,17 @@ export class BusDatabase {
 
   /**
    * The last `limit` messages of `conversationId` (before the next one is written) that `recipient` has no receipt
-   * for and did not write, ascending; each gets an undelivered receipt for it, so they reach it as context.
+   * for and did not write, ascending; each gets an undelivered receipt for it, so they reach it as context. Not `except`.
    */
-  addContextReceipts(conversationId: string, recipient: string, limit: number): Message[] {
+  addContextReceipts(conversationId: string, recipient: string, limit: number, except?: number): Message[] {
     return this.db.transaction((): Message[] => {
       const rows = this.db
-        .query<MessageRow, [string, string, number]>(
-          `SELECT * FROM messages WHERE conversation_id = ?1 AND from_id != ?2
+        .query<MessageRow, [string, string, number, number | null]>(
+          `SELECT * FROM messages WHERE conversation_id = ?1 AND from_id != ?2 AND seq IS NOT ?4
              AND NOT EXISTS (SELECT 1 FROM receipts r WHERE r.seq = messages.seq AND r.recipient = ?2)
            ORDER BY seq DESC LIMIT ?3`
         )
-        .all(conversationId, recipient, limit)
+        .all(conversationId, recipient, limit, except ?? null)
         .reverse();
       const addReceipt = this.db.query("INSERT INTO receipts (seq, recipient, delivered_at, session) VALUES (?1, ?2, NULL, NULL)");
       for (const row of rows) addReceipt.run(row.seq, recipient);
