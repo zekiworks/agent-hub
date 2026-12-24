@@ -2,7 +2,7 @@
 // model's context, hence the small default page.
 import { ALL_CONVERSATION_ID, type Conversation, type Message, type ReadResponse } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
-import { mayRead as readerMayRead } from "./conversations";
+import { mayRead, type Reader } from "./conversations";
 import { HttpError } from "./http";
 
 const DEFAULT_READ = 20;
@@ -20,7 +20,7 @@ function readLimit(url: URL): number {
   return Math.min(intParam(url, "limit", 1) ?? DEFAULT_READ, MAX_READ);
 }
 
-type ReaderScope = { id: string; kind: "agent" | "human"; all: boolean };
+type ReaderScope = Reader & { all: boolean };
 
 /**
  * The reader (`param`, a known participant) and whether it reads everything it may (`scope=all`) or its own. It must
@@ -36,10 +36,9 @@ function reader(ctx: BusContext, req: Request, url: URL, param: string): ReaderS
   ctx.checkWriter(req, participant);
   const scope = url.searchParams.get("scope") ?? "mine";
   if (scope !== "mine" && scope !== "all") throw new HttpError(400, 'scope must be "mine" or "all"');
-  return { id: participant.id, kind: participant.kind, all: scope === "all" };
+  const all = scope === "all";
+  return { id: participant.id, kind: participant.kind, all, ...(all && participant.kind === "agent" ? ctx.reachOf(req, participant.id) : {}) };
 }
-
-const mayRead = readerMayRead;
 
 function withConversations(ctx: BusContext, messages: Message[]): ReadResponse {
   const ids = [...new Set(messages.map((m) => m.conversationId))];

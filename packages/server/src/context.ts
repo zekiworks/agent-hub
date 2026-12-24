@@ -74,6 +74,12 @@ export class BusContext {
     return { kind: "agent", tokenHash: hash };
   }
 
+  /** What `agent` reads beyond its own on `req`: something only when the request carries that agent's own key. */
+  reachOf(req: Request, agent: string): Partial<ReturnType<HumanAuth["agentReach"]>> {
+    const reader = this.readerOf(req);
+    return reader?.kind === "agent" && reader.agent === agent ? this.auth.agentReach(agent) : {};
+  }
+
   /** Every request but /api/health and /api/auth/* needs a reader; 401 otherwise. */
   requireReader(req: Request): Reader {
     const reader = this.readerOf(req);

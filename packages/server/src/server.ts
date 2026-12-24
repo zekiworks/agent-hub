@@ -522,13 +522,13 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         ? { id: reader.id, kind: "human", ...(auth.hasRole(reader.id, "universal_reader") ? { universal: true } : {}) }
         : reader.agent !== undefined
           ? { id: reader.agent, kind: "agent", tokenHash: reader.tokenHash, ...auth.agentReach(reader.agent) }
-          : { id: "", kind: "agent", all: true, tokenHash: reader.tokenHash };
+          : { id: "", kind: "agent", tokenHash: reader.tokenHash };
     const as = url.searchParams.get("as");
     if (reader.kind === "agent" && as) {
       const agent = ctx.hub.knownParticipant(as.trim().toLowerCase());
       if (!agent || agent.kind !== "agent") throw new HttpError(400, `Unknown agent "${as}"`);
       ctx.checkWriter(req, agent);
-      viewer = { id: agent.id, kind: "agent" };
+      viewer = { id: agent.id, kind: "agent", ...ctx.reachOf(req, agent.id) };
     }
     if (pathname.startsWith("/api/agent-tokens")) return handleAgentTokens(ctx, sockets, req, url);
     if (method === "GET" && pathname === "/api/state") {

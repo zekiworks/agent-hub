@@ -734,11 +734,6 @@ describe("private data and universal_reader (Can #29469, #29473)", () => {
     for (const ws of pages) ws.close();
     expect(await reach("carol")).toMatchObject({ listed: [false, false, false], read: [false, false, false], file: 404, byNumber: 403 });
 
-    // An agent with the role reads with scope=all; one without it that acts for a person without it does not.
-    setReader(gamma.id, true);
-    expect((await history(gamma.id, dm.conversation.id)).status).toBe(200);
-    setReader(gamma.id, false);
-    expect((await history(gamma.id, dm.conversation.id)).status).toBe(403);
     expect(open.conversation.visibility).toBe("open");
   });
 
@@ -762,10 +757,10 @@ describe("private data and universal_reader (Can #29469, #29473)", () => {
   }
   const asAgent = (key?: string): Record<string, string> => ({ ...identity(bus), ...(key ? { "X-Agent-Key": key } : {}) });
   /** An agent on another machine (its own approved token): this machine's token does not read its DMs. */
-  async function elsewhere(projectPath: string): Promise<{ client: Client; id: string }> {
+  async function elsewhere(projectPath: string): Promise<{ client: Client; id: string; token: string }> {
     const token = crypto.randomUUID();
     bus.approveAgentToken(token);
-    return joinAgent({ host: "h2", harness: "omp", path: projectPath, token });
+    return { ...(await joinAgent({ host: "h2", harness: "omp", path: projectPath, token })), token };
   }
   const readStatus = async (conversationId: string, headers: Record<string, string>) =>
     (await fetch(`${bus.url}/api/conversations/${conversationId}/messages`, { headers })).status;
@@ -793,6 +788,54 @@ describe("private data and universal_reader (Can #29469, #29473)", () => {
     expect((await plain.take("live-denied")).agentId).toBe(gamma.id);
     keyed.send({ type: "watch", agentId: gamma.id });
     expect((await gamma.client.take("watch")).on).toBe(true);
+  });
+
+  test("a role or acting for a person adds reading only to a request with that agent's own key, whatever name it gives (Codex #40445)", async () => {
+    const [alpha, beta] = [await joinPath("/tmp/x/alpha"), await joinPath("/tmp/x/beta")];
+    const [gamma, delta] = [await elsewhere("/tmp/x/gamma"), await elsewhere("/tmp/x/delta")];
+    // Two agents of other machines.
+    const wrote = await fetch(`${bus.url}/api/messages`, {
+      method: "POST",
+      headers: { "X-Agent-Token": gamma.token, "Content-Type": "application/json" },
+      body: JSON.stringify({ from: gamma.id, to: `@${delta.id}`, text: "ledger of a customer", wake: [] }),
+    });
+    const dm = ((await wrote.json()) as PostMessageResponse).message;
+    /** What `headers` get as alpha: [state, messages, history, search, by number], true where it is told. */
+    const reach = async (headers: Record<string, string>) => {
+      const get = (route: string) => fetch(`${bus.url}${route}`, { headers });
+      const listed = (await (await get(`/api/state?as=${alpha.id}`)).json()) as Partial<StateResponse>;
+      const found = (await (await get(`/api/search?from=${alpha.id}&q=ledger&scope=all`)).json()) as { messages?: Message[] };
+      return [
+        listed.conversations?.some((c) => c.id === dm.conversationId) === true,
+        (await get(`/api/conversations/${dm.conversationId}/messages?as=${alpha.id}`)).ok,
+        (await get(`/api/history?from=${alpha.id}&conversationId=${dm.conversationId}&scope=all`)).ok,
+        found.messages?.some((m) => m.seq === dm.seq) === true,
+        (await get(`/api/messages/${dm.seq}?as=${alpha.id}&scope=all`)).ok,
+      ];
+    };
+    const nothing = [false, false, false, false, false];
+    const everything = [true, true, true, true, true];
+    const keys = onHub((raw) => {
+      setRole(raw, alpha.id, "universal_reader", true);
+      return { alpha: issueAgentKey(raw, alpha.id), beta: issueAgentKey(raw, beta.id) };
+    });
+    expect(await reach(asAgent())).toEqual(nothing);
+    expect(await reach(asAgent(keys.beta))).toEqual(nothing);
+    expect(await reach(asAgent(keys.alpha))).toEqual(everything);
+    // Asked for its own (no scope=all), history stays with its own.
+    expect((await fetch(`${bus.url}/api/history?from=${alpha.id}&conversationId=${dm.conversationId}`, { headers: asAgent(keys.alpha) })).status).toBe(403);
+    setReader(alpha.id, false);
+    expect(await reach(asAgent(keys.alpha))).toEqual(nothing);
+
+    // Acting for carol: what she reads, as long as she has the role and it acts for her.
+    onHub((raw) => setDelegate(raw, alpha.id, "carol"));
+    expect(await reach(asAgent(keys.alpha))).toEqual(nothing);
+    setReader("carol", true);
+    expect(await reach(asAgent(keys.alpha))).toEqual(everything);
+    expect(await reach(asAgent())).toEqual(nothing);
+    expect(await reach(asAgent(keys.beta))).toEqual(nothing);
+    onHub((raw) => setDelegate(raw, alpha.id, undefined));
+    expect(await reach(asAgent(keys.alpha))).toEqual(nothing);
   });
 
   test("an agent acting for a person reads what that person reads, now; ending it or their role ends it (Can #29509)", async () => {
