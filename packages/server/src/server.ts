@@ -32,7 +32,7 @@ import { CORS_HEADERS, errorResponse, gzipLarge, HttpError, json, jsonNoStore, n
 import { redactActivity, type SocketData } from "./hub";
 import { resolveLanAddresses } from "./lan";
 import { editChecklist, getChecklist, pinChecklist, putChecklist, tickChecklist } from "./checklists";
-import { changeMessage, checkMisplaced, forwardMessage, getChainMessages, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_INSTRUCTIONS, MAX_RECEIPT_WAIT_MS, moveMessage, moveThread, moveThreadSummary, ownThread, postBookmark, postHighlight, postMessage, postMissedCall, postOwnTask, postReaction, postRead, postTabs, recipientsFor, titleThread } from "./messages";
+import { changeMessage, checkMisplaced, forwardMessage, getChainMessages, getMessageReceipts, getMessages, getThreads, handOffMessage, MAX_INSTRUCTIONS, MAX_RECEIPT_WAIT_MS, moveMessage, moveSummary, moveThread, ownThread, postBookmark, postHighlight, postMessage, postMissedCall, postOwnTask, postReaction, postRead, postTabs, recipientsFor, titleThread } from "./messages";
 import { getHistory, getInbox, getSearch, getSent } from "./reading";
 import { ScheduleService } from "./schedule-routes";
 import { ScheduleExtension } from "./schedule-extension";
@@ -837,14 +837,15 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     // An agent asked to (or anyone who may read it) titles a thread (Can #17615).
     const titleMatch = /^\/api\/messages\/(\d+)\/title$/.exec(pathname);
     if (method === "POST" && titleMatch?.[1]) return json(await titleThread(ctx, req, Number(titleMatch[1])));
-    // A person moves a message of theirs into a thread of its conversation (Ümit #24785).
+    // A person moves a message into a thread of its conversation (Ümit #24785), or to another room (Ümit #36115).
     const moveMatch = /^\/api\/messages\/(\d+)\/move$/.exec(pathname);
     if (method === "POST" && moveMatch?.[1]) return json(await moveMessage(ctx, req, Number(moveMatch[1])));
     // A person moves a whole thread to another room they are in (Ümit #25686).
     const moveThreadMatch = /^\/api\/messages\/(\d+)\/move-thread$/.exec(pathname);
     if (method === "POST" && moveThreadMatch?.[1]) return json(await moveThread(ctx, req, Number(moveThreadMatch[1])));
-    // What Move thread would take, for its window to show before it moves (Codex #36947).
-    if (method === "GET" && moveThreadMatch?.[1]) return json(moveThreadSummary(ctx, Number(moveThreadMatch[1]), viewer));
+    // What Move thread, or Move with a message's answers, would take, for its window to show first (Codex #36947, Ümit #40716).
+    if (method === "GET" && moveThreadMatch?.[1]) return json(moveSummary(ctx, Number(moveThreadMatch[1]), viewer, "move thread"));
+    if (method === "GET" && moveMatch?.[1]) return json(moveSummary(ctx, Number(moveMatch[1]), viewer, "move"));
     const ownThreadMatch = /^\/api\/messages\/(\d+)\/own-thread$/.exec(pathname);
     if (method === "POST" && ownThreadMatch?.[1]) return json(await ownThread(ctx, req, Number(ownThreadMatch[1])));
     const handoffMatch = /^\/api\/messages\/(\d+)\/handoff$/.exec(pathname);

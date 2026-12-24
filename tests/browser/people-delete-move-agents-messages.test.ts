@@ -1,6 +1,6 @@
 // A person deletes or moves an agent's message as their own (Can #36411: "Move and delete makes sense; edit requires
 // more justification"): on an agent's message in a room I am in, 🗑 in its row beside ↩ and ⋯ → Move…, no ✎; on
-// another person's, none of them. Deleted, it reads "Message deleted by @carol" for everyone; moved, it says who moved
+// another person's, Move… alone (Ümit #40716). Deleted, it reads "Message deleted by @carol" for everyone; moved, it says who moved
 // it where it is now (Codex #36475).
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -46,7 +46,7 @@ async function buttonsOf(page: Page, seq: number): Promise<string[]> {
 const rowOf = (page: Page, seq: number): Promise<string[]> =>
   page.locator(`.msg[data-seq="${seq}"] > .msg-actions > button`).evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? ""));
 
-browserTest("an agent's message has 🗑 beside ↩ and Move… in ⋯, another person's has neither; deleting it shows \"Message deleted by @carol\"", async () => {
+browserTest("an agent's message has 🗑 beside ↩ and Move… in ⋯, another person's only Move…; deleting it shows \"Message deleted by @carol\"", async () => {
   const hers = (await post<PostMessageResponse>(hub, "/api/messages", "uma", { from: "uma", conversationId: shop, text: "I restocked the paper" })).message.seq;
   const its = (await alpha.connection.write({ to: "@@shop" }, "Paper count: 40 reams", { wake: [] })).message.seq;
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${shop}`, width: 1280 });
@@ -55,7 +55,7 @@ browserTest("an agent's message has 🗑 beside ↩ and Move… in ⋯, another 
     expect(agents).toEqual(expect.arrayContaining([`Delete @${alpha.id}'s message #${its}`, `Move message #${its}`]));
     expect(agents).not.toContain(`Edit message #${its}`);
     expect(await rowOf(page, its)).toEqual(expect.arrayContaining(["Reply to whole message", `Delete @${alpha.id}'s message #${its}`]));
-    expect((await buttonsOf(page, hers)).filter((b) => /^(Edit|Delete|Move) /.test(b))).toEqual([]);
+    expect((await buttonsOf(page, hers)).filter((b) => /^(Edit|Delete|Move) /.test(b))).toEqual([`Move message #${hers}`]);
 
     // ⋯ → Move… opens the move window for it, as for my own.
     const msg = page.locator(`.msg[data-seq="${its}"]`);

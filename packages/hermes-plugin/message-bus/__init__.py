@@ -289,7 +289,8 @@ def quote_line(quote: dict) -> str:
     text = one_line if len(one_line) <= 160 else one_line[:159] + "…"
     n = int(quote.get("files") or 0)
     files = f" [{n} file{'' if n == 1 else 's'}]" if n > 0 else ""
-    return f"↩ re #{quote['seq']} @{quote['from']}: {defang_headers(text) or '(no text)'}{files}"
+    none = f"(moved to another {quote['moved']})" if quote.get("moved") else "(no text)"
+    return f"↩ re #{quote['seq']} @{quote['from']}: {defang_headers(text) or none}{files}"
 
 
 def forwarded_block(message: dict, saved: list[str]) -> list[str]:

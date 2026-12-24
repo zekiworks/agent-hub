@@ -1,5 +1,5 @@
 // The main pane: header and messages (with quotes, receipts, attachments), and renderAll.
-import { addressedPeople, mentionedIds, RETIRED_AFTER_DAYS, senderLabel, type Conversation, type FileRef, type Message, type Quote, type ReceiptEvent } from "@agent-bus/protocol";
+import { addressedPeople, chainParent, mentionedIds, RETIRED_AFTER_DAYS, senderLabel, type Conversation, type FileRef, type Message, type Quote, type ReceiptEvent } from "@agent-bus/protocol";
 import { renderFile } from "./attachments";
 import { drawRoomCall } from "./calls";
 import { BRAND } from "./brand";
@@ -248,7 +248,7 @@ export function renderMessages(): void {
   const inThread = threads && state.thread !== undefined && shown[0]?.seq === state.thread;
   // The open thread's first loaded message answers one older than the page holds: fetch back to it (then again, until
   // the chain's real start is here); threads are built from loaded messages only (threads.ts).
-  const parentSeq = inThread ? shown[0]?.quote?.seq : undefined;
+  const parentSeq = inThread ? chainParent(shown[0]) : undefined;
   if (parentSeq !== undefined && parentSeq < shown[0]!.seq && cache.hasEarlier && !cache.messages.some((m) => m.seq === parentSeq)) {
     loadThreadStart(view.id, parentSeq);
   }
@@ -278,7 +278,7 @@ export function renderMessages(): void {
     const bySeq = new Map(cache.messages.map((m) => [m.seq, m]));
     for (const [start, parent] of threads.parentOf) {
       if (parent !== branchFrom) continue;
-      for (let up = bySeq.get(start)?.quote?.seq; up !== undefined && up !== branchFrom && !aboveSubs.has(up); up = bySeq.get(up)?.quote?.seq) aboveSubs.add(up);
+      for (let up = chainParent(bySeq.get(start)); up !== undefined && up !== branchFrom && !aboveSubs.has(up); up = chainParent(bySeq.get(up))) aboveSubs.add(up);
     }
   }
 
@@ -608,7 +608,7 @@ export interface OwnPage {
 
 /**
  * `previousSeq`: the message shown just above it; a reply to that one needs no quote (Can #14203). `threads`: the
- * loaded page's, with threads on (a message of mine that may go into another thread can be moved; Ümit #24785).
+ * loaded page's, with threads on (a message can then be moved into another one; Ümit #24785).
  * `elsewhere`: drawn outside its conversation (Bookmarks, Can #30205), with the room's buttons; those that act in the
  * room (reply, edit, delete) open it there first, or act on the page when it is an OwnPage. The ones only the room
  * offers (a sub-thread) are left out.
@@ -655,7 +655,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
     head.append(edited);
   }
   li.append(head);
-  // An agent's message a person moved (Codex #36475): what it answers here is theirs, not its writer's. Outside the head,
+  // Moved by someone else than its writer (Codex #36475): what it answers here is theirs, not its writer's. Outside the head,
   // which a message following its writer's last one hides; who only, never where it was.
   if (message.movedBy && !message.deletedAt) li.append(h("div", "msg-moved", `Moved here by @${message.movedBy}`));
   // Outside the head so grouped messages (whose head is hidden) can be replied to too. Shown on hover, or on phones
@@ -671,8 +671,8 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   const forward = state.me && !deleted ? forwardButton(message) : undefined;
   // Every file at once to another app, beside Forward (Ümit #37402: seven demo films for WhatsApp, Mail or X).
   const shareAll = deleted ? undefined : shareAllFilesButton(message.seq, [...message.files, ...(message.forwarded?.files ?? [])]);
-  // Into another thread of the room (Ümit #24785), or to another room (Ümit #36115): my own messages, and agents' in a
-  // conversation I am in (Can #36411). A thread's first message moves with its whole thread (Ümit #36864).
+  // Into another thread of the room (Ümit #24785), or to another room (Ümit #36115): my own messages, and anyone's in a
+  // conversation I am in (Can #36411, Ümit #40716). A thread's first message moves with its whole thread (Ümit #36864).
   const canMove = movable(message, threads);
   const wholeThread = !canMove && !!threads && movableThread(message, threads);
   const move = canMove ? moveButton(message) : wholeThread ? moveButton(message, threads) : undefined;
@@ -1253,15 +1253,18 @@ export function applyReceipt(receipt: ReceiptEvent): void {
   if (shown && updated) shown.replaceWith(updated);
 }
 
-/** Quote block of a reply; clicking jumps to the original when it is loaded. */
+/**
+ * Quote block of a reply; clicking jumps to the original when it is loaded. One that moved away from this reply says so,
+ * without its text (Quote.moved; Ümit #40716): a click opens it where it is, for whoever may read it there.
+ */
 function renderQuote(quote: Quote): HTMLButtonElement {
   const el = h("button", "msg-quote");
   el.type = "button";
-  el.title = `Reply to #${quote.seq} — click to show it`;
+  el.title = quote.moved === "room" ? `Reply to #${quote.seq}, moved to another room: click to show it there, if you are in that room` : `Reply to #${quote.seq} — click to show it`;
   const files = quote.files > 0 ? ` · ${quote.files} file${quote.files === 1 ? "" : "s"}` : "";
-  // No text and no files: the quoted message was deleted (Ümit #10890), by whom when not its writer (Can #36411); every
-  // other message has one or the other.
-  const quoted = quote.text || (quote.files > 0 ? "(no text)" : quote.deletedBy ? `(message deleted by @${quote.deletedBy})` : "(message deleted)");
+  // No text and no files: the quoted message moved away, or was deleted (Ümit #10890), by whom when not its writer (Can
+  // #36411); every other message has one or the other.
+  const quoted = quote.moved ? `(message #${quote.seq}, moved to another ${quote.moved})` : quote.text || (quote.files > 0 ? "(no text)" : quote.deletedBy ? `(message deleted by @${quote.deletedBy})` : "(message deleted)");
   el.append(h("span", "msg-quote-from", quote.from), h("span", "msg-quote-text", `${quoted}${files}`));
   el.addEventListener("click", () => {
     // On a bug's page, the comment there.
@@ -1275,6 +1278,7 @@ function renderQuote(quote: Quote): HTMLButtonElement {
     }
     const target = shownMessage(quote.seq);
     if (target) flashMessage(target);
+    else if (quote.moved) void hooks.showMessage(quote.seq);
   });
   return el;
 }

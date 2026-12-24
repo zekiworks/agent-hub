@@ -61,6 +61,9 @@
 - On a phone, scrolling through messages is no longer interrupted while others write. The room was drawn anew under your
   finger, and near the bottom it jumped down. New messages now show once you let go and the messages stand still. On an
   iPhone a link's card that comes late no longer pushes down what you are reading.
+- Every message in a room you are in has Move, on phones too: an agent's or another person's, and also one that others
+  answered in a thread. For an answered one the window asks whether only that message goes or its answers with it.
+  Answers that stay say that the message they answer was moved. Deleting and editing other people's messages stays theirs.
 
 ## 1.2.3 (2026-12-22)
 

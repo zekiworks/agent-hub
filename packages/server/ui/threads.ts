@@ -4,7 +4,7 @@
 // off for the person in every browser they use (Ümit #28999). Each message says which chain and sub-thread it is in
 // (Message.threadId, threadKnots; Can #29812); a thread whose first message is older than the page has one of its
 // loaded messages stand in for it, under the title and size the Hub gives (MessagesResponse.threads; Can #29795).
-import { threadPath, whereThreads, type Conversation, type DeliveryWhere, type Message, type PathThread, type ReadMark, type ThreadInfo } from "@agent-bus/protocol";
+import { chainParent, threadPath, whereThreads, type Conversation, type DeliveryWhere, type Message, type PathThread, type ReadMark, type ThreadInfo } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { threadHash } from "./routing";
 import { mergeMessages, state } from "./state";
@@ -289,11 +289,11 @@ export function carriedThreadMarks(): ReadMark[] {
 
 /**
  * Answering `message` (from its banner) is having read its thread up to it: its thread's bar stops saying "1 new"
- * (three-projects recording, 30 Nov). The root comes from the loaded page, else the message it quotes.
+ * (three-projects recording, 30 Nov). The root comes from the loaded page, else the message before it in its chain.
  */
 export function markAnsweredRead(conversationId: string, message: Message): void {
   const messages = state.caches.get(conversationId)?.messages;
-  const root = (messages ? threadsOf(messages).rootOf.get(message.seq) : undefined) ?? message.quote?.seq ?? message.seq;
+  const root = (messages ? threadsOf(messages).rootOf.get(message.seq) : undefined) ?? chainParent(message) ?? message.seq;
   markThreadRead(conversationId, root, message.seq);
 }
 

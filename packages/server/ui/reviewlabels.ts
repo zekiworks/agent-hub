@@ -65,7 +65,8 @@ async function saveLabel(conversationId: string, seq: number, label: ReviewLabel
 /** ✓ / ✕ under a review notice, for the message it is about; "Saved for training" once answered. */
 export function noticeRating(message: Message): HTMLElement | undefined {
   const seq = message.quote?.seq;
-  if (message.from !== SYSTEM_AGENT_ID || message.systemSource !== "review" || seq === undefined || message.deletedAt) return undefined;
+  // One that moved to another room is no longer this room's to judge (Ümit #40716).
+  if (message.from !== SYSTEM_AGENT_ID || message.systemSource !== "review" || seq === undefined || message.quote?.moved === "room" || message.deletedAt) return undefined;
   let room = roomOf(message.conversationId);
   if (!room) return undefined;
   const row = h("div", "inbox-actions needs-actions review-rating");

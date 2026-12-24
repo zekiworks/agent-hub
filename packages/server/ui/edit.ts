@@ -53,17 +53,21 @@ export function changeable(message: Message): boolean {
 }
 
 /**
- * An agent's message in a conversation I am in (any, for @all), which I may delete or move as my own, by the bus's rule
- * (Can #36411: "Move and delete makes sense; edit requires more justification"): not @system's notices, not an agent's
- * task (an approval, a task or a bug), not deleted.
+ * An agent's message in a conversation I am in, which I may delete as my own, by the bus's rule (Can #36411: "Move and
+ * delete makes sense; edit requires more justification"): not @system's notices, not an agent's task (an approval, a
+ * task or a bug), not deleted.
  */
-export function agentMessageInMyRoom(message: Message): boolean {
+function agentMessageInMyRoom(message: Message): boolean {
   return message.from !== SYSTEM_AGENT_ID && agentsInMyRoom(message);
 }
 
 function agentsInMyRoom(message: Message): boolean {
-  if (!state.me || message.fromKind !== "agent" || message.task || message.deletedAt) return false;
-  const conv = state.conversations.get(message.conversationId);
+  return message.fromKind === "agent" && !message.task && !message.deletedAt && inMyRoom(message);
+}
+
+/** Whether `message` is in a conversation I am in (any, for @all). */
+export function inMyRoom(message: Message): boolean {
+  const conv = state.me ? state.conversations.get(message.conversationId) : undefined;
   return !!conv && (conv.kind === "all" || conv.members.includes(state.me));
 }
 

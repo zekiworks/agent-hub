@@ -651,7 +651,7 @@ export interface Message {
    */
   deletedBy?: string;
   /**
-   * The person who last moved it, an agent's message, into a thread or to another room (Can #36411, Codex #36475): it
+   * The person who last moved it, not its writer, into a thread or to another room (Can #36411, Codex #36475): it
    * may now answer a message its writer never saw, so it says it was put there by them. Only who; never where it was.
    */
   movedBy?: string;
@@ -784,19 +784,32 @@ export const THREAD_TITLE_CHARS = 80;
 
 /**
  * POST /api/messages/:seq/move (Ümit #24785): `from`, a person, moves a message of theirs (one they wrote, or a copy
- * they forwarded) into another thread of its conversation, `intoThread` that thread's first message (titled or not).
+ * they forwarded), an agent's or another person's in a conversation they are in (Can #36411, Ümit #40716), into another
+ * thread of its conversation, `intoThread` that thread's first message (titled or not).
  * It goes on at the end of that thread (it answers the thread's newest message written before it); its number, time,
  * text and files stay, and nobody is notified again. With `toConversationId` (Ümit #36115), to another room, project or
  * group the person is in, as Move thread moves a thread: into its thread `intoThread`, or into the room as it is; @system
- * leaves a `moved>` note where it was. 403 for another's or an agent's message, or a room the person is not in; 400 for
- * a message that starts a thread or has replies in one, a thread of another conversation than the one named, the thread
- * it is in, a thread begun after it, or a task (it or an answer moving with it) to another room (Codex #36217).
+ * leaves a `moved>` note where it was. 403 for @system's notices (it or an answer moving with it), or a room the person
+ * is not in; 400 for a message that starts a thread, one answered in its thread without `withAnswers` saying what
+ * becomes of the answers, a thread of another conversation than the one named, the thread it is in, a thread begun after
+ * it, or a task (it or an answer moving with it) to another room (Codex #36217).
  */
 export interface MoveMessageRequest {
   from: string;
   /** Needed in its own conversation; optional with another `toConversationId`. */
   intoThread?: number;
   toConversationId?: string;
+  /**
+   * An answered message (Ümit #40716): false, it goes alone, its answers staying in their thread (their quotes say it
+   * moved, Quote.moved); true, everything under it goes too. Absent: a message in no thread takes its answers along, and
+   * one answered in a thread is refused (400).
+   */
+  withAnswers?: boolean;
+  /**
+   * The `revision` GET /api/messages/:seq/move gave (MoveThreadSummary): the message and what is under it, as the mover
+   * saw it. Changed since, nothing moves (409, with the summary as it is now).
+   */
+  expectedRevision?: string;
 }
 
 /**
@@ -833,6 +846,8 @@ export interface MoveThreadRequest {
  * and a revision of exactly which (opaque; it changes with any of them). `refused`: why the Hub would not move it for
  * the reader (Can #36411: an agent's thread carrying another person's message, @system's or an agent's task; a room
  * they are not in), as POST would answer (403); absent when it would. Every Move thread… offers itself by this.
+ * GET /api/messages/:seq/move (Ümit #40716): the same of message `seq` with everything that answers it, `refused` why
+ * its answers may not go with it.
  */
 export interface MoveThreadSummary {
   messages: number;
@@ -914,6 +929,22 @@ export interface Quote {
   part?: true;
   /** The quoted message was deleted by this person, not by its writer (Message.deletedBy; Can #36411). */
   deletedBy?: string;
+  /**
+   * The quoted message was moved away without its answers (Ümit #40716), to another room or to another thread of this
+   * one: `text` is empty, as people here may not read where it went, and which room is not said.
+   */
+  moved?: "room" | "thread";
+  /**
+   * Set once the quoted message was moved away so: the message this one goes on after in its reply chain now (null: it
+   * begins one). See chainParent.
+   */
+  after?: number | null;
+}
+
+/** The message `message` goes on after in its reply chain: the one it answers, unless that one moved away alone (Quote.after). */
+export function chainParent(message: Message | undefined): number | undefined {
+  const quote = message?.quote;
+  return quote?.after === undefined ? quote?.seq : (quote.after ?? undefined);
 }
 
 export const QUOTE_TEXT_CHARS = 280;
