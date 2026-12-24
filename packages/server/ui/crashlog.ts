@@ -11,7 +11,9 @@
 //   again, opened and put away: 24 and 55 min; #29832, #38686);
 // - a freeze the page recovers from: the heartbeat falls far behind while the page stays visible;
 // - Tools → Report a problem, for anything a person notices.
-import { postJson } from "./api";
+import type { AboutResponse } from "@agent-bus/protocol";
+import { api, postJson } from "./api";
+import { h } from "./html";
 
 const ALIVE_KEY = "agent-bus.page-alive";
 /** Set in this tab just before the page reloads itself; read once by the next start. */
@@ -136,16 +138,72 @@ export function markPageClosed(): void {
   }
 }
 
-/** Tools → Report a problem: what the person describes, with where they were and on which device. */
-export async function reportProblem(): Promise<void> {
-  const text = prompt("What went wrong? Say what you did and what you saw:");
-  if (!text?.trim()) return;
-  try {
-    const result = await report("report", text.trim());
-    alert(result.sent ? "Thanks: the report was sent to the agent that maintains this Hub." : "Thanks: the report is in the Hub's log.");
-  } catch (error) {
-    alert(`The report could not be sent: ${error instanceof Error ? error.message : String(error)}`);
-  }
+const PROJECT = "https://github.com/zekiworks/agent-hub";
+
+/**
+ * Tools → Report a problem: what the person describes goes, with where they were and on which device, to whoever runs
+ * this Hub. Under it, for Agent Hub itself, two links to its makers on GitHub (Ümit #40656), the bug form with this
+ * Hub's version and system filled in. Nothing written here goes there: the form is public.
+ */
+export function reportProblem(): void {
+  const dialog = h("dialog", "dialog ask-dialog report-dialog");
+  dialog.setAttribute("aria-label", "Report a problem");
+  const text = h("textarea");
+  text.rows = 4;
+  const label = h("label", "", "What went wrong? Say what you did and what you saw.");
+  label.append(text);
+  const note = h("p", "dialog-hint");
+  note.setAttribute("role", "status");
+  const close = h("button", "btn", "Cancel");
+  close.type = "button";
+  close.addEventListener("click", () => dialog.close());
+  const send = h("button", "btn btn-primary", "Send");
+  send.type = "submit";
+  const actions = h("div", "dialog-actions");
+  actions.append(close, send);
+  const form = h("form");
+  form.append(label, h("p", "dialog-hint", "Goes to whoever runs this Hub."), actions, note);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!text.value.trim()) return text.focus();
+    // What is typed while it is on its way would be cleared with it (Codex #40665).
+    send.disabled = text.readOnly = true;
+    try {
+      const { sent } = await report("report", text.value.trim());
+      note.textContent = sent ? "Thanks: the report was sent to the agent that maintains this Hub." : "Thanks: the report is in the Hub's log.";
+      text.value = "";
+      close.textContent = "Close";
+    } catch (error) {
+      note.textContent = `The report could not be sent: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    send.disabled = text.readOnly = false;
+  });
+  const link = (name: string, href: string): HTMLAnchorElement => {
+    const a = h("a", "", name);
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    return a;
+  };
+  const bug = link("Tell the makers of Agent Hub", `${PROJECT}/issues/new?template=bug.yml`);
+  const bugLine = h("p");
+  bugLine.append(bug);
+  const ideas = h("p");
+  ideas.append(link("Ideas and questions", `${PROJECT}/issues/1`));
+  const makers = h("div", "report-makers");
+  makers.append(
+    h("h3", "", "Is it Agent Hub itself?"),
+    bugLine,
+    h("p", "dialog-hint", "Opens a form on GitHub, where you need an account. It is public: leave out names and private messages. This Hub's version and operating system are filled in; you see everything before you send it."),
+    ideas
+  );
+  dialog.append(h("h2", "", "Report a problem"), form, makers);
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  text.focus();
+  // Without them the form opens all the same and asks.
+  api<AboutResponse>("/api/about").then(({ version, system }) => (bug.href += `&${new URLSearchParams({ version, os: system })}`), () => undefined);
 }
 
 /** A voice recording that went wrong in a way the page cannot explain to the person: what it knew, for the agent. */

@@ -19,6 +19,7 @@ import {
   type StateResponse,
 } from "@agent-bus/protocol";
 import { AgentTokens } from "./agent-tokens";
+import { about } from "./about";
 import { handleAgentTokens, postDisplayName, postSetting, socketHandlers } from "./agents";
 import { HumanAuth, rolesOf, signedUpHumans } from "./auth";
 import { RESERVED_IDS } from "./people";
@@ -872,6 +873,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     if (method === "POST" && displayNameMatch?.[1]) {
       return json(await postDisplayName(ctx, req, decodeURIComponent(displayNameMatch[1])));
     }
+    if (method === "GET" && pathname === "/api/about") return json(about());
     if (method === "POST" && pathname === "/api/settings") return json(await postSetting(ctx, req));
     if (method === "POST" && pathname === "/api/attention") {
       const person = viewer.kind === "human" ? viewer.id : undefined;
