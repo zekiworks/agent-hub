@@ -64,7 +64,10 @@ for (const [width, height] of [[390, 750], [1280, 700]] as const) {
   browserTest(`scrolled conversation settings keep title and close at ${width} px_case254`, async () => {
     const { page, context } = await openSite(hub, { human: "maya", width, height, hash: `#/c/${encodeURIComponent(conversationId)}` });
     try {
-      await page.getByRole("button", { name: "People, agents and room settings" }).click({ timeout: 10_000 });
+      if (width < 640) {
+        await page.locator("#conv-more-btn").click({ timeout: 10_000 });
+        await page.getByRole("menuitem", { name: "People and agents, settings…" }).click({ timeout: 5_000 });
+      } else await page.getByRole("button", { name: "People, agents and room settings" }).click({ timeout: 10_000 });
       const dialog = page.locator("dialog[open]");
       await dialog.waitFor({ timeout: 5_000 });
       const heading = dialog.getByRole("heading").first();
