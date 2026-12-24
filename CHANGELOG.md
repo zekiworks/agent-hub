@@ -96,6 +96,8 @@
 - A phone's title bar is one line: the name, the call button, the pins and ⋯, which has the settings, Files and the rest.
   The row of tabs above it is gone on phones, and an open thread shows its own title instead of the room's name again.
 - The New bug window's Create button stays in view at the window's bottom, with room around it. A phone cut it off.
+- The window that starts a room's call is shorter: the names stand beside each other, and its explanations unfold from
+  one line.
 - On an iPhone with the keyboard up, dragging no longer moves the whole page, whose top jumped about.
 - An @mention added by editing a message works: the agent gets the message with its new text and answers, and a person is
   alerted. Nobody was told before. The edit box offers names as you type, and asks before adding someone who is not in

@@ -336,6 +336,7 @@ function pick(conv: Conversation, calling: boolean): Promise<Pick | undefined> {
   aloud.append(aloudTick, h("span", "", "Read their answers aloud in the call"));
   function check(): void {
     const [called, heard] = [calling ? ring.chosen().length : 0, listen.chosen().length];
+    aloud.hidden = heard === 0;
     why.textContent =
       called + 1 > MAX_CALL_PEOPLE ? `A call holds ${MAX_CALL_PEOPLE} people, you included.` : heard > MAX_CALL_AGENTS ? `At most ${MAX_CALL_AGENTS} agents listen to a call.` : calling && called + heard === 0 ? "Tick someone to ring, or an agent to listen." : "";
     go.disabled = why.textContent !== "";
@@ -347,14 +348,17 @@ function pick(conv: Conversation, calling: boolean): Promise<Pick | undefined> {
   actions.append(cancel, go);
   const form = h("form");
   if (calling && people.length > 0) form.append(ring.box);
+  // One line says it, the paragraphs unfold from it (Ümit #41578).
+  const notes = h("details", "dialog-hint call-notes");
+  const about = !calling ? "What a listening agent does" : page.speechToText ? "What everyone says is written into this room" : "What is said is not written down";
+  notes.append(h("summary", "", about));
+  if (calling) notes.append(h("p", "", `${page.speechToText ? "Speech-to-text writes it, for the room's agents too." : "This Hub has no speech-to-text service."} The sound is not kept. Experimental.`));
   if (listen.box.querySelector("input")) {
     if (page.textToSpeech) listen.box.append(aloud);
-    form.append(listen.box, h("p", "dialog-hint", "A listening agent gets a turn at each pause and answers in the call's thread when it has something to add. Each turn uses that agent's own model."));
+    form.append(listen.box);
+    notes.append(h("p", "", "A listening agent gets a turn at each pause and answers in the call's thread when it has something to add. Each turn uses that agent's own model."));
   } else if (!calling) form.append(h("p", "", "No agent of this room is connected now."));
-  if (calling) {
-    const written = page.speechToText ? "What everyone says is written into this room by speech-to-text, for its agents too." : "It is not written down: this Hub has no speech-to-text service.";
-    form.append(h("p", "dialog-hint", `${written} The sound is not kept. Experimental.`));
-  }
+  if (notes.querySelector("p")) form.append(notes);
   form.append(why, actions);
   dialog.append(h("h2", "", heading), form);
   document.body.append(dialog);
