@@ -59,12 +59,13 @@ whether the Workspace was open; pinning, unpinning and closing a pinned tab chan
 a tab shows that tab. ✕ on a tab closes it; ✕ at the top (or Esc) hides the Workspace and keeps the pinned tabs. The
 tabs are one keyboard stop: ← → move between them, Home and End go to the ends, Delete closes one.
 
-While the tab shown is about the conversation on the left, both headers share a tint in the project's own colour
-(desktop only). Every tab has its own part of the body, so switching keeps its scroll position and what was
-selected in it; `render` fills it when its subject changes or the extension calls `refreshPane(id)`, never on tab
-switches; `shown` tells an extension when it appears or goes (Live streams only then). The width is kept per browser:
-420 px by default, the left edge drags (the conversation keeps at least 420 px), double-click resets. At
-1100 px and less it covers the conversation; on phones it is full screen, and the tabs scroll sideways.
+A project's title bar is always in the project's own colour. While the tab shown is about the conversation on the
+left, the Workspace's head has the same tint (desktop only; outside projects both take the accent colour). Every tab
+has its own part of the body, so switching keeps its scroll position and what was selected in it; `render` fills it
+when its subject changes or the extension calls `refreshPane(id)`, never on tab switches; `shown` tells an extension
+when it appears or goes (Live streams only then). The width is kept per browser: 420 px by default, the left edge
+drags (the conversation keeps at least 420 px), double-click resets. At 1100 px and less it covers the conversation;
+on phones it is full screen, and the tabs scroll sideways.
 
 ## One pane, tabs by context
 
