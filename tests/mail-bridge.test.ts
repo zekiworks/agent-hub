@@ -831,14 +831,20 @@ test("A mail naming no agent goes to the agent of the first rule that is on and 
 });
 
 /** Makes `person` an admin of the Hub, as `agent-hub role PERSON --grant admin` does. */
-function grantAdmin(bus: BusServerHandle, person: string): void {
+const grantAdmin = (bus: BusServerHandle, person: string): void => grant(bus, person, "admin");
+
+function grant(bus: BusServerHandle, person: string, role: "admin" | "universal_reader"): void {
   const db = new Database(path.join(bus.dataDir, "message-bus.sqlite"));
-  setRole(db, person, "admin", true);
+  setRole(db, person, role, true);
   db.close();
 }
 
-/** @system's DM with `agent` as Can reads it, where mail from outside goes (Can #39721); undefined while there is none. */
+/**
+ * @system's DM with `agent`, where mail from outside goes (Can #39721), as Can reads it: a universal reader, as only they
+ * read agents' DMs (Can #40418). Undefined while there is none.
+ */
 async function dmWithSystem(on: World, agent: string): Promise<{ conversation: Conversation; messages: Message[] } | undefined> {
+  grant(on.bus, "can", "universal_reader");
   const { conversations } = await getJson<StateResponse>(on.bus, "/api/state", "can");
   const conversation = conversations.find((c) => c.kind === "dm" && c.members.includes("system") && c.members.includes(agent));
   if (!conversation) return undefined;

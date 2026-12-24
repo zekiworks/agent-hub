@@ -2,6 +2,7 @@
 // requires more justification"): in a conversation they are in, never @system's notices, an agent's task, another
 // person's message, and never by an agent. A deletion says who deleted it, to people and to agents; a move to another
 // room names whose message it was. Editing stays its writer's.
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,6 +10,7 @@ import path from "node:path";
 import type { Message, MessagesResponse, MoveMessageResponse, PostMessageResponse, ViewerServerFrame } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { BusConnection } from "../packages/client/src/connection";
+import { setRole } from "../packages/server/src/auth";
 import { BusTool } from "../packages/client/src/tool";
 import { getJson, postJson, startBus, startTaskExtension, viewerSocket, type TaskExtension } from "./helpers";
 
@@ -153,9 +155,14 @@ test("refused (403, saying why): another person's message, @system's notice, an 
   const bug = await said(alpha, "The scale reads zero.", { type: "bug", assignees: [beta.id] });
   await both("approval", approval, "carol");
   await both("bug", bug, "carol");
-  // An agents' DM carol may read (no person in it) but is not in.
+  // An agents' DM she is not in: unknown to her (Can #40418), and with universal_reader hers to read only.
   const dm = (await send({ from: alpha.id, to: `@${beta.id}`, text: "between us agents", wake: [] })).message.seq;
+  expect((await del(dm, "carol")).status).toBe(404);
+  const db = new Database(path.join(dataDir, "message-bus.sqlite"));
+  setRole(db, "carol", "universal_reader", true);
   const [dmStatus, dmText] = await statusAndText(await del(dm, "carol"));
+  setRole(db, "carol", "universal_reader", false);
+  db.close();
   refusals.push(["agents' DM delete", dmStatus, dmText]);
   // Another agent.
   const its = await said(alpha, "alpha's count");
@@ -187,7 +194,8 @@ test("refused (403, saying why): another person's message, @system's notice, an 
   expect(why["carol edit"]).toContain("only its writer edits it");
   // Nothing changed.
   for (const seq of [umas, note, approval, bug, dm, its]) {
-    const { message } = await getJson<{ message: Message }>(bus, `/api/messages/${seq}`, "uma");
+    // The agents' own as the agents.
+    const { message } = await getJson<{ message: Message }>(bus, `/api/messages/${seq}`, seq === dm ? undefined : "uma");
     expect([seq, message.deletedAt, message.threadId]).toEqual([seq, undefined, undefined]);
   }
   expect((await getJson<{ message: Message }>(bus, `/api/messages/${its}`, "carol")).message.text).toBe("alpha's count");
