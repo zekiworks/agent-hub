@@ -40,6 +40,13 @@
   counted as read, though the list was in front of it.
 - The card under a link shows the page's wide picture whole, above its title, so words in it can be read. It was cut to a
   small square.
+- Voice calls between people: press the phone beside someone's name under People. They get Join and Not now on every
+  device where they have Agent Hub open, or a notification where they don't. In a call, press the phone beside others to
+  bring them in, up to 8 people. Beside PEOPLE are the buttons to hang up and to turn your microphone off. Someone who
+  is in a call already is asked whether to put the two together, without either side being told who is in the other.
+  Everyone hears a sound and sees the name of whoever comes in before that person hears them. A call nobody answers for
+  30 seconds leaves a line in your direct messages. The sound goes through the Hub and is never recorded. Needs https
+  (or localhost), as the microphone does.
 
 ## 1.2.3 (2026-12-22)
 

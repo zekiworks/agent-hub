@@ -169,6 +169,12 @@ export class WebPush {
     }, SEEN_WAIT_MS);
   }
 
+  /** A voice call's own notification to all of `human`'s devices (calls.ts); one with the same `tag` replaces it. */
+  alert(human: string, payload: PushPayload, ttlSeconds: number): void {
+    const rows = this.db.query<SubscriptionRow, [string]>("SELECT * FROM push_subscriptions WHERE human = ?1").all(human);
+    for (const row of rows) void this.send(row, payload, ttlSeconds).catch(() => undefined);
+  }
+
   /** The people `message` needs: see the file comment. */
   peopleFor(message: Message, conversation: Conversation, isHuman: (id: string) => boolean, followers: ReadonlySet<string>): string[] {
     if (message.deletedAt) return [];
@@ -213,7 +219,7 @@ export class WebPush {
   }
 
   /** POSTs one encrypted notification; a device that is gone (404, 410) is forgotten. */
-  private async send(row: SubscriptionRow, payload: PushPayload): Promise<number> {
+  private async send(row: SubscriptionRow, payload: PushPayload, ttlSeconds = TTL_SECONDS): Promise<number> {
     const body = encrypt(Buffer.from(JSON.stringify(payload)), unb64url(row.p256dh), unb64url(row.auth));
     const res = await fetch(row.endpoint, {
       method: "POST",
@@ -221,7 +227,7 @@ export class WebPush {
         Authorization: `vapid t=${this.jwt(new URL(row.endpoint).origin)}, k=${this.publicKey}`,
         "Content-Encoding": "aes128gcm",
         "Content-Type": "application/octet-stream",
-        TTL: String(TTL_SECONDS),
+        TTL: String(ttlSeconds),
         Urgency: "high",
       },
       body: new Uint8Array(body),

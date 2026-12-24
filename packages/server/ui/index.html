@@ -135,6 +135,10 @@
       <section id="people-section" class="side-section" hidden>
         <div class="side-heading">
           <button id="people-toggle" type="button" class="side-toggle" aria-expanded="true" title="Hide the people"><span class="side-title">People</span></button>
+          <!-- A voice call (Can #40083; calls.ts): hang up, my microphone, and who is in it. Kept when the section is folded. -->
+          <button id="call-hangup" type="button" class="call-control call-end" title="Hang up" aria-label="Hang up" hidden></button>
+          <button id="call-mute" type="button" class="call-control" hidden></button>
+          <div id="call-line" class="call-line" hidden></div>
         </div>
         <ul id="people-list" class="side-list"></ul>
       </section>

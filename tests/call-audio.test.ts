@@ -1,0 +1,72 @@
+// The sound code of voice calls: a changed sample rate keeps the voice and lets nothing fold back, and the buffer plays
+// evenly through late and bunched arrivals without growing a delay.
+import { expect, test } from "bun:test";
+import { CALL_FRAME, CALL_RATE, JitterBuffer, Resampler } from "../packages/server/src/call-audio";
+import { loudness } from "./support/tone";
+
+/** `seconds` of a tone, in the pieces of 128 a browser's audio thread gives. */
+function* tone(hz: number, rate: number, seconds = 1): Generator<Float32Array> {
+  const total = rate * seconds;
+  for (let at = 0; at < total; at += 128) yield Float32Array.from({ length: 128 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * hz * (at + i)) / rate));
+}
+function through(resampler: Resampler, pieces: Iterable<Float32Array>): number[] {
+  const out: number[] = [];
+  for (const piece of pieces) out.push(...resampler.process(piece));
+  return out;
+}
+
+for (const [from, to] of [
+  [48_000, CALL_RATE],
+  [44_100, CALL_RATE],
+  [CALL_RATE, 48_000],
+  [CALL_RATE, 44_100],
+  [16_000, 16_000],
+] as const) {
+  test(`a tone goes from ${from} to ${to} Hz as loud as it was, and as long`, () => {
+    const out = through(new Resampler(from, to), tone(1000, from));
+    expect(Math.abs(out.length - to)).toBeLessThan(200);
+    expect(loudness(out.slice(1000), 1000, to)).toBeCloseTo(0.5, 1);
+    expect(loudness(out.slice(1000), 1700, to)).toBeLessThan(0.01);
+  });
+}
+
+test("sound too high for a call is left out, not folded into the voice", () => {
+  // 11 kHz at 16 kHz would come out as 5 kHz.
+  const out = through(new Resampler(48_000, CALL_RATE), tone(11_000, 48_000));
+  expect(loudness(out.slice(1000), 5000, CALL_RATE)).toBeLessThan(0.01);
+});
+
+const frame = (): Int16Array => new Int16Array(CALL_FRAME).fill(1000);
+
+test("frames a little late or early play without a gap", () => {
+  const buffer = new JitterBuffer();
+  const out = new Float32Array(CALL_FRAME);
+  let silent = 0;
+  // Two frames at every second turn, none between: 20 ms of unevenness.
+  for (let turn = 0; turn < 500; turn++) {
+    if (turn % 2 === 0) {
+      buffer.write(frame());
+      buffer.write(frame());
+    }
+    buffer.read(out);
+    if (turn > 20 && out.some((v) => v === 0)) silent++;
+  }
+  expect(silent).toBe(0);
+});
+
+test("a second of sound that comes at once does not stay as a second of delay", () => {
+  const buffer = new JitterBuffer();
+  const out = new Float32Array(CALL_FRAME);
+  for (let i = 0; i < 10; i++) {
+    buffer.write(frame());
+    buffer.read(out);
+  }
+  for (let i = 0; i < 50; i++) buffer.write(frame());
+  // At once at most 0.4 s, and within a few seconds no more than the usual wait.
+  expect(buffer.waiting).toBeLessThan(CALL_RATE * 0.4);
+  for (let i = 0; i < 250; i++) {
+    buffer.write(frame());
+    buffer.read(out);
+  }
+  expect(buffer.waiting).toBeLessThan(CALL_RATE * 0.12);
+});

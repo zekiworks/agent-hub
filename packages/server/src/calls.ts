@@ -1,0 +1,496 @@
+// Voice calls between the Hub's people (Can #40083). A person has one audio channel to the Hub at a time, on the page
+// they called or answered from (WS /ws/call): their microphone goes up, the others' sound mixed together comes down, so
+// a call works wherever the website does. Calls live in memory only: nothing is recorded or stored, and a restart of
+// the Hub ends them.
+//
+// Who is in a call is for those in it (Can #40093, Codex #40095). A call or an offer to put two calls together names only
+// who makes it, and holds for the calls as they were then: anyone joining or leaving withdraws an offer. Whoever comes in
+// hears a person only once that person's page has shown the new name and played its sound for it ("shown").
+import {
+  CALL_CLOSED,
+  MAX_CALL_PEOPLE,
+  RING_MS,
+  type CallSeatResponse,
+  type CallState,
+  type IncomingRing,
+} from "@agent-bus/protocol";
+import { CALL_FRAME, JitterBuffer, toSamples } from "./call-audio";
+import type { Socket } from "./hub";
+import { HttpError } from "./http";
+
+/** A page whose channel broke has this long to come back; one that joined, to open its microphone (the browser may ask). */
+const LOST_MS = 20_000;
+const OPENING_MS = 60_000;
+const TICK_MS = (CALL_FRAME / 16_000) * 1000;
+/** Sound a slow connection has not taken yet, above which its next frames are left out (half a second). */
+const BEHIND_BYTES = 16_000;
+/** The longest frame taken, a quarter of a second. */
+const MAX_FRAME_BYTES = 8000;
+
+const CHANGED = "Who is in the call has changed: press 📞 again to put the calls together.";
+
+interface Seat {
+  person: string;
+  device: string;
+  turn: number;
+  ticket: string;
+  muted: boolean;
+  socket?: Socket;
+  /** The sign-in the channel was opened with: signed out, the person leaves the call. */
+  session?: string;
+  heard: JitterBuffer;
+  /** This coming into the call, by which the others' pages say they have shown the person. */
+  entry: number;
+  /** Who may hear this person: those their page has shown, by entry, after so many samples said before that are over. */
+  open: Map<number, number>;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+interface Call {
+  id: string;
+  seats: Map<string, Seat>;
+  /** Changes with everyone who comes or goes. */
+  version: number;
+  since?: number;
+}
+
+interface Ring {
+  id: string;
+  from: string;
+  to: string;
+  call: Call;
+  /** The call `to` is in, to be put together with `call`. */
+  theirs?: Call;
+  quiet: boolean;
+  expiresAt: number;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export interface CallsOptions {
+  isPerson(id: string): boolean;
+  /** Sends `state` (and a line to show) to every open page of `person`. */
+  tell(person: string, state: CallState, notice?: string): void;
+  /** `person` set `from` to Quiet. */
+  quiet(person: string, from: string): boolean;
+  /** Alerts `person`'s devices that `from` is calling, unless they look at Agent Hub now. */
+  alert(person: string, from: string, ring: string): void;
+  /** Nobody answered: a line in their DM. */
+  missed(person: string, from: string, quiet: boolean): void;
+  humanOfSession(session: string): string | undefined;
+  /** Shorter in tests. */
+  ringMs?: number;
+  lostMs?: number;
+}
+
+const names = (ids: readonly string[]): string => ids.map((id) => `@${id}`).join(", ");
+
+export class Calls {
+  private readonly calls = new Set<Call>();
+  private readonly rings = new Map<string, Ring>();
+  private mixer: ReturnType<typeof setInterval> | undefined;
+  private nextTick = 0;
+  private entries = 0;
+  /** Signs offers, so a page can hold one without learning anything from it. */
+  private readonly secret = crypto.randomUUID();
+
+  constructor(private readonly options: CallsOptions) {}
+
+  stateOf(person: string): CallState {
+    const call = this.callOf(person);
+    const seat = call?.seats.get(person);
+    const rings: IncomingRing[] = [];
+    for (const ring of this.rings.values()) if (ring.to === person) rings.push(this.incoming(ring));
+    return {
+      ...(call && seat
+        ? {
+            call: {
+              id: call.id,
+              device: seat.device,
+              turn: seat.turn,
+              people: [...call.seats.values()].map((s) => ({ id: s.person, entry: s.entry, ...(s.muted ? { muted: true as const } : {}) })),
+              ringing: [...this.rings.values()].filter((r) => r.call === call).map((r) => r.to),
+              ...(call.since !== undefined ? { since: call.since } : {}),
+            },
+          }
+        : {}),
+      rings,
+    };
+  }
+
+  /** POST /api/calls/<action> by the signed-in `person`. */
+  handle(person: string, action: string, body: Record<string, unknown>): CallSeatResponse {
+    const text = (key: string): string => {
+      const value = body[key];
+      if (typeof value !== "string" || value === "" || value.length > 100) throw new HttpError(400, `Give ${key}`);
+      return value;
+    };
+    if (action === "ring") return this.ring(person, text("device"), text("to").replace(/^@/, "").toLowerCase(), body.merge);
+    if (action === "answer") return this.answer(person, text("device"), text("ring"), body);
+    if (action === "take") return this.take(person, text("device"), text("call"));
+    if (action === "leave") {
+      const seat = this.callOf(person)?.seats.get(person);
+      if (!seat || this.callOf(person)?.id !== text("call") || seat.turn !== body.turn) throw new HttpError(409, "You are no longer in that call here.");
+      this.leave(person);
+      return {};
+    }
+    throw new HttpError(404, `No call action "${action}"`);
+  }
+
+  private ring(me: string, device: string, to: string, merge: unknown): CallSeatResponse {
+    if (to === me || !this.options.isPerson(to)) throw new HttpError(404, `There is no other person "${to}" on this Hub`);
+    if ([...this.rings.values()].some((r) => r.from === to && r.to === me)) throw new HttpError(409, `@${to} is calling you: press Join.`);
+    const mine = this.callOf(me);
+    const theirs = this.callOf(to);
+    if (mine && (mine === theirs || [...this.rings.values()].some((r) => r.call === mine && r.to === to))) return {};
+    const size = (mine ? this.reach(mine) : 1) + (theirs ? this.reach(theirs) : 1);
+    if (size > MAX_CALL_PEOPLE) throw new HttpError(409, `A call holds at most ${MAX_CALL_PEOPLE} people, and this would be more. Nobody was called.`);
+    if (theirs) {
+      const offer = this.offer(mine, theirs);
+      if (merge !== offer) throw new HttpError(409, `@${to} is already in a call.`, { merge: offer });
+    }
+    const call = mine ?? { id: crypto.randomUUID(), seats: new Map<string, Seat>(), version: 0 };
+    const seat = mine ? undefined : this.sit(call, me, device);
+    this.calls.add(call);
+    // Those calling me asked for a person who was free.
+    if (seat) this.withdraw((r) => r.to === me, `@${me} is in another call now.`);
+    const id = crypto.randomUUID();
+    const quiet = this.options.quiet(to, me);
+    const ringMs = this.options.ringMs ?? RING_MS;
+    const ring: Ring = {
+      id,
+      from: me,
+      to,
+      call,
+      ...(theirs ? { theirs } : {}),
+      quiet,
+      expiresAt: Date.now() + ringMs,
+      timer: setTimeout(() => {
+        this.stopRing(ring, true);
+        this.finish(call, `@${to} did not answer.`, [me]);
+      }, ringMs),
+    };
+    this.rings.set(id, ring);
+    if (!quiet) this.options.alert(to, me, id);
+    this.tell([...this.people(call), to]);
+    return seat ? { ticket: seat.ticket } : {};
+  }
+
+  private answer(me: string, device: string, ringId: string, body: Record<string, unknown>): CallSeatResponse {
+    const ring = this.rings.get(ringId);
+    if (!ring || ring.to !== me) throw new HttpError(410, "That call is no longer ringing.");
+    const { call, theirs } = ring;
+    if (body.accept !== true) {
+      this.stopRing(ring, false);
+      this.finish(call, `@${me} can't talk now.`, [ring.from]);
+      this.tell([me]);
+      return {};
+    }
+    // Someone else came into the caller's call since the prompt was drawn, or left it: they look again.
+    if ((this.incoming(ring).others === true) !== (body.others === true)) {
+      this.tell([me]);
+      throw new HttpError(409, "The call has just changed. Look again before you join.");
+    }
+    const joining = theirs ? this.reach(theirs) : 1;
+    if (this.reach(call) - this.weight(ring) + joining > MAX_CALL_PEOPLE) throw new HttpError(409, `A call holds at most ${MAX_CALL_PEOPLE} people.`);
+    this.stopRing(ring, false);
+    let ticket: string | undefined;
+    let came: string[];
+    if (theirs) {
+      // The two become one; everyone keeps the page that carries their sound.
+      came = this.people(theirs);
+      for (const seat of theirs.seats.values()) call.seats.set(seat.person, seat);
+      call.version++;
+      this.calls.delete(theirs);
+      this.withdraw((r) => r.theirs === theirs || (r.call === theirs && r.theirs !== undefined));
+      // Those it still rings see the new list, and join only that.
+      for (const r of this.rings.values()) if (r.call === theirs) r.call = call;
+    } else {
+      came = [me];
+      ticket = this.sit(call, me, device).ticket;
+      // Someone else calling me meanwhile asked for a person who was free.
+      this.withdraw((r) => r.to === me && r !== ring, `@${me} is in another call now.`);
+    }
+    if (call.since === undefined) {
+      call.since = Date.now();
+      // What was said while it only rang is for nobody.
+      for (const seat of call.seats.values()) this.hush(seat);
+    }
+    const others = this.people(call).filter((p) => !came.includes(p));
+    this.tell(others, `${names(came)} joined.`);
+    if (theirs) this.tell(came, `${names(others)} joined.`);
+    else this.tell(came);
+    this.tellRung(call);
+    // Last, as a page shows the latest line: what they asked for was withdrawn, and how to ask again.
+    this.withdraw((r) => r.theirs === call || (r.call === call && r.theirs !== undefined), CHANGED);
+    return ticket ? { ticket } : {};
+  }
+
+  /** The person's sound moves to another page of theirs. */
+  private take(me: string, device: string, callId: string): CallSeatResponse {
+    const call = this.callOf(me);
+    const seat = call?.seats.get(me);
+    if (!call || !seat || call.id !== callId) throw new HttpError(409, "You are no longer in that call.");
+    this.drop(seat, CALL_CLOSED.moved);
+    Object.assign(seat, { device, turn: seat.turn + 1, ticket: crypto.randomUUID(), muted: false });
+    // The new page has shown nobody yet.
+    seat.open.clear();
+    this.await(seat, OPENING_MS);
+    this.tell(this.people(call));
+    return { ticket: seat.ticket };
+  }
+
+  /** `person` hangs up, or is gone: what they were ringing stops, and a call of one ends. */
+  leave(person: string, why = `@${person} left.`): void {
+    const call = this.callOf(person);
+    const seat = call?.seats.get(person);
+    if (!call || !seat) return;
+    call.seats.delete(person);
+    call.version++;
+    for (const other of call.seats.values()) other.open.delete(seat.entry);
+    this.drop(seat, CALL_CLOSED.over);
+    const mine = [...this.rings.values()].filter((r) => r.call === call && r.from === person);
+    for (const ring of mine) this.stopRing(ring, true);
+    this.withdraw((r) => r.theirs === call || (r.call === call && r.theirs !== undefined), CHANGED);
+    this.tell([person, ...mine.map((r) => r.to)]);
+    this.finish(call, why, this.people(call));
+  }
+
+  // ---- The channel ----
+
+  /** The first frame of a /ws/call: the page a ticket was given to, signed in as the person it is for. */
+  open(ws: Socket, session: unknown, ticket: unknown): void {
+    if (ws.data.kind !== "call") return;
+    const person = typeof session === "string" ? this.options.humanOfSession(session) : undefined;
+    const seat = person === undefined ? undefined : this.callOf(person)?.seats.get(person);
+    if (!seat || typeof ticket !== "string" || seat.ticket !== ticket) return ws.close(CALL_CLOSED.refused, "Not a channel of this call");
+    clearTimeout(seat.timer);
+    const old = seat.socket;
+    seat.socket = ws;
+    // The same page again, before the Hub saw its old channel break.
+    old?.close(CALL_CLOSED.moved, "Connected again");
+    seat.session = session as string;
+    this.hush(seat);
+    ws.data.person = seat.person;
+    this.startMixing();
+  }
+
+  frame(ws: Socket, raw: string | Buffer): void {
+    const seat = this.seatOf(ws);
+    if (!seat) {
+      if (typeof raw !== "string") return ws.close(CALL_CLOSED.refused, "Sign in first");
+      const frame = this.parse(raw);
+      return frame?.type === "auth" ? this.open(ws, frame.session, frame.ticket) : ws.close(CALL_CLOSED.refused, "Sign in first");
+    }
+    if (typeof raw !== "string") {
+      const together = (this.callOf(seat.person)?.seats.size ?? 0) > 1;
+      if (together && !seat.muted && raw.byteLength % 2 === 0 && raw.byteLength <= MAX_FRAME_BYTES) seat.heard.write(new Int16Array(new Uint8Array(raw).buffer));
+      return;
+    }
+    const frame = this.parse(raw);
+    if (frame?.type === "leave") return this.leave(seat.person);
+    if (frame?.type === "shown" && Array.isArray(frame.entries)) {
+      for (const other of this.callOf(seat.person)?.seats.values() ?? []) {
+        if (other !== seat && frame.entries.includes(other.entry) && !seat.open.has(other.entry)) seat.open.set(other.entry, seat.heard.waiting);
+      }
+      return;
+    }
+    if (frame?.type === "muted" && typeof frame.muted === "boolean" && frame.muted !== seat.muted) {
+      seat.muted = frame.muted;
+      this.hush(seat);
+      const call = this.callOf(seat.person);
+      if (call) this.tell(this.people(call));
+    }
+  }
+
+  closed(ws: Socket): void {
+    const seat = this.seatOf(ws);
+    if (!seat) return;
+    seat.socket = undefined;
+    this.hush(seat);
+    this.await(seat, this.options.lostMs ?? LOST_MS);
+  }
+
+  /** People signed out or removed since leave their call; run every few seconds. */
+  recheck(): void {
+    for (const call of [...this.calls]) {
+      for (const seat of [...call.seats.values()]) {
+        const gone = seat.session === undefined ? !this.options.isPerson(seat.person) : this.options.humanOfSession(seat.session) !== seat.person;
+        if (gone) this.leave(seat.person);
+      }
+    }
+  }
+
+  stop(): void {
+    clearInterval(this.mixer);
+    this.mixer = undefined;
+    for (const ring of this.rings.values()) clearTimeout(ring.timer);
+    this.rings.clear();
+    for (const call of this.calls) for (const seat of call.seats.values()) clearTimeout(seat.timer);
+    this.calls.clear();
+  }
+
+  private parse(raw: string): Record<string, unknown> | undefined {
+    try {
+      const frame: unknown = JSON.parse(raw);
+      return typeof frame === "object" && frame !== null ? (frame as Record<string, unknown>) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private seatOf(ws: Socket): Seat | undefined {
+    const person = ws.data.kind === "call" ? ws.data.person : undefined;
+    const seat = person === undefined ? undefined : this.callOf(person)?.seats.get(person);
+    return seat?.socket === ws ? seat : undefined;
+  }
+
+  // ---- Mixing ----
+
+  private startMixing(): void {
+    if (this.mixer) return;
+    this.nextTick = performance.now();
+    this.mixer = setInterval(() => {
+      const now = performance.now();
+      // After a long stop, what was missed is left out rather than caught up with.
+      if (now - this.nextTick > 500) this.nextTick = now;
+      for (; this.nextTick <= now; this.nextTick += TICK_MS) this.mix();
+      if ([...this.calls].every((call) => [...call.seats.values()].every((seat) => !seat.socket))) {
+        clearInterval(this.mixer);
+        this.mixer = undefined;
+      }
+    }, TICK_MS / 2);
+  }
+
+  /** One frame for everyone in a call: the others who may be heard by them, together, never their own voice. */
+  private mix(): void {
+    for (const call of this.calls) {
+      if (call.seats.size < 2) continue;
+      const seats = [...call.seats.values()].filter((seat) => seat.socket);
+      const mixes = seats.map(() => new Float32Array(CALL_FRAME));
+      const sound = new Float32Array(CALL_FRAME);
+      for (const speaker of seats) {
+        if (!speaker.heard.read(sound)) continue;
+        for (const [n, listener] of seats.entries()) {
+          const before = speaker.open.get(listener.entry);
+          if (listener === speaker || before === undefined) continue;
+          if (before > 0) {
+            // Said before this listener's name was shown.
+            speaker.open.set(listener.entry, before - CALL_FRAME);
+            continue;
+          }
+          const mix = mixes[n]!;
+          for (let i = 0; i < CALL_FRAME; i++) mix[i]! += sound[i]!;
+        }
+      }
+      for (const [n, seat] of seats.entries()) if (seat.socket!.getBufferedAmount() <= BEHIND_BYTES) seat.socket!.send(toSamples(mixes[n]!));
+    }
+  }
+
+  // ---- Helpers ----
+
+  private callOf(person: string): Call | undefined {
+    for (const call of this.calls) if (call.seats.has(person)) return call;
+    return undefined;
+  }
+
+  private people(call: Call): string[] {
+    return [...call.seats.keys()];
+  }
+
+  /** How many a ring may bring in: the person, or their whole call. */
+  private weight(ring: Ring): number {
+    return ring.theirs ? ring.theirs.seats.size : 1;
+  }
+
+  /** What `mine` (none yet: the caller alone) and `theirs` are now, as an answer only the Hub can make or read. */
+  private offer(mine: Call | undefined, theirs: Call): string {
+    const calls = [mine, theirs].map((call) => (call ? `${call.id}:${call.version}` : "-")).join(" ");
+    return new Bun.CryptoHasher("sha256", this.secret).update(calls).digest("hex");
+  }
+
+  /** What `seat` said and nobody has heard yet is dropped. */
+  private hush(seat: Seat): void {
+    seat.heard.clear();
+    for (const entry of seat.open.keys()) seat.open.set(entry, 0);
+  }
+
+  /** Everyone in `call` once all it rings have joined. */
+  private reach(call: Call): number {
+    let count = call.seats.size;
+    for (const ring of this.rings.values()) if (ring.call === call) count += this.weight(ring);
+    return count;
+  }
+
+  private incoming(ring: Ring): IncomingRing {
+    return {
+      id: ring.id,
+      from: ring.from,
+      ...(ring.call.seats.size > 1 ? { others: true as const } : {}),
+      ...(ring.theirs ? { merging: true as const } : {}),
+      ...(ring.quiet ? { quiet: true as const } : {}),
+      expiresAt: ring.expiresAt,
+    };
+  }
+
+  private sit(call: Call, person: string, device: string): Seat {
+    const seat: Seat = { person, device, turn: 1, ticket: crypto.randomUUID(), muted: false, heard: new JitterBuffer(), entry: ++this.entries, open: new Map() };
+    call.seats.set(person, seat);
+    call.version++;
+    this.await(seat, OPENING_MS);
+    return seat;
+  }
+
+  /** `seat` leaves the call unless its page connects within `ms`. */
+  private await(seat: Seat, ms: number): void {
+    clearTimeout(seat.timer);
+    seat.timer = setTimeout(() => this.leave(seat.person, `@${seat.person}'s connection was lost.`), ms);
+  }
+
+  /** Ends a seat's channel: its page stops the microphone. */
+  private drop(seat: Seat, code: number): void {
+    clearTimeout(seat.timer);
+    const socket = seat.socket;
+    seat.socket = undefined;
+    this.hush(seat);
+    socket?.close(code, "");
+  }
+
+  private stopRing(ring: Ring, unanswered: boolean): void {
+    clearTimeout(ring.timer);
+    this.rings.delete(ring.id);
+    if (unanswered) this.options.missed(ring.to, ring.from, ring.quiet);
+    if (unanswered) this.tell([ring.to]);
+  }
+
+  /** Takes back the rings that no longer mean what was asked, telling who asked. */
+  private withdraw(which: (ring: Ring) => boolean, why?: string): void {
+    for (const ring of [...this.rings.values()].filter(which)) {
+      this.stopRing(ring, false);
+      this.tell([ring.to]);
+      if (this.calls.has(ring.call)) this.finish(ring.call, why, [ring.from]);
+      else this.tell([ring.from], why);
+    }
+  }
+
+  /** After a step: tells everyone in `call` (`notice` to `whom`), or ends it when one is left who rings nobody. */
+  private finish(call: Call, notice: string | undefined, whom: string[]): void {
+    if (!this.calls.has(call)) return;
+    const over = call.seats.size < 2 && ![...this.rings.values()].some((r) => r.call === call);
+    const people = this.people(call);
+    if (over) {
+      this.calls.delete(call);
+      for (const seat of call.seats.values()) this.drop(seat, CALL_CLOSED.over);
+    }
+    for (const person of people) this.tell([person], whom.includes(person) ? `${notice ?? ""}${over && call.since !== undefined ? " The call ended." : ""}`.trim() || undefined : undefined);
+    if (!over) this.tellRung(call);
+  }
+
+  /** Those `call` is ringing see whether the caller is alone in it. */
+  private tellRung(call: Call): void {
+    for (const ring of this.rings.values()) if (ring.call === call || ring.theirs === call) this.tell([ring.to]);
+  }
+
+  private tell(people: Iterable<string>, notice?: string): void {
+    for (const person of new Set(people)) this.options.tell(person, this.stateOf(person), notice);
+  }
+}

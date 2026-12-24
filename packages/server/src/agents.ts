@@ -17,6 +17,7 @@ import {
   type Participant,
 } from "@agent-bus/protocol";
 import { tokenId } from "./agent-tokens";
+import type { Calls } from "./calls";
 import { AgentRenamedError, parseBugForm } from "./db";
 import { tokenHash, type BusContext } from "./context";
 import { HttpError, json, readJsonObject } from "./http";
@@ -52,8 +53,8 @@ export interface AgentSockets {
 }
 
 
-/** The `websocket` handlers of `Bun.serve` for `/ws/agent` and `/ws/viewer`. */
-export function socketHandlers(ctx: BusContext): AgentSockets {
+/** The `websocket` handlers of `Bun.serve` for `/ws/agent`, `/ws/viewer` and `/ws/call`. */
+export function socketHandlers(ctx: BusContext, calls: Calls): AgentSockets {
   const { db, hub } = ctx;
   /** Ids no agent can take: humans and the built-in notice senders. */
   const reservedIds = new Set([...ctx.humans, RESOURCES_AGENT_ID, SYSTEM_AGENT_ID, "task"]);
@@ -347,6 +348,7 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
 
   const handleClose = (ws: Socket): void => {
     const data = ws.data;
+    if (data.kind === "call") return calls.closed(ws);
     if (data.kind === "viewer") {
       hub.removeViewer(ws);
       return;
@@ -376,10 +378,11 @@ export function socketHandlers(ctx: BusContext): AgentSockets {
       open(ws) {
         if (ws.data.kind === "viewer") {
           if (ws.data.signedIn) hub.addViewer(ws);
-        } else handleAgentOpen(ws);
+        } else if (ws.data.kind === "agent") handleAgentOpen(ws);
       },
       message(ws, raw) {
-        if (ws.data.kind === "viewer") handleViewerMessage(ws, raw);
+        if (ws.data.kind === "call") calls.frame(ws, raw);
+        else if (ws.data.kind === "viewer") handleViewerMessage(ws, raw);
         else handleAgentMessage(ws, raw);
       },
       close(ws) {

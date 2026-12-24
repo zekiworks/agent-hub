@@ -1,3 +1,5 @@
+import type { CallState } from "./calls";
+
 export const PROTOCOL_VERSION = "2.0.0";
 export const DEFAULT_BUS_PORT = 7800;
 /** The single conversation every agent receives. */
@@ -1120,6 +1122,8 @@ export type ViewerServerFrame =
   | { type: "scheduled"; conversationId: string }
   /** Agent tokens changed: a new request to join, or one allowed, denied or revoked (GET /api/agent-tokens). */
   | { type: "agent-tokens" }
+  /** The voice call the person is in and who is calling them, as it is now (calls.ts); `notice`: a line to show about it. */
+  | { type: "call"; state: CallState; notice?: string }
   /** The answer to the page's "ping" `id`: its socket still carries frames both ways (Can #37151). */
   | { type: "pong"; id: number }
   | { type: "error"; error: string };

@@ -7,8 +7,8 @@ const publicDir = path.join(packageRoot, "public");
 
 mkdirSync(publicDir, { recursive: true });
 
-// The conversations (index.html + app.js) and passkey sign-in (auth.html + auth.js).
-for (const name of ["app", "auth"]) {
+// The conversations (index.html + app.js), passkey sign-in (auth.html + auth.js) and the audio thread of voice calls.
+for (const name of ["app", "auth", "call-worklet"]) {
   const buildResult = await Bun.build({
     entrypoints: [path.join(uiDir, `${name}.ts`)],
     outdir: publicDir,

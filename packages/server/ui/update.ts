@@ -3,6 +3,7 @@
 // each reconnect after a deploy restarted the Hub. It reloads at once when nothing would be lost; while a message is
 // being written, a window is open or a recording runs, it waits for the next time the page comes back into view, and
 // says so with a button that reloads now.
+import { inCallHere } from "./calls";
 import { markPageClosed } from "./crashlog";
 import { dom } from "./dom";
 import { h } from "./html";
@@ -62,10 +63,12 @@ function safeNow(): boolean {
   // Other boxes (a bug's comment or form, a reply in the Workspace) keep no draft: their text would be lost (Ümit #32446).
   const unsaved = [...document.querySelectorAll("textarea")].some((box) => box !== dom.input && box.value.trim() !== "");
   const playing = [...document.querySelectorAll<HTMLMediaElement>("video, audio")].some((m) => !m.paused);
-  return !typing && !unsaved && !playing && !document.querySelector("dialog[open]") && !recordingNow();
+  return !typing && !unsaved && !playing && !document.querySelector("dialog[open]") && !recordingNow() && !inCallHere();
 }
 
 function reloadIfSafe(): boolean {
+  // A voice call goes on while its page is in the background.
+  if (inCallHere()) return false;
   if (document.visibilityState === "visible" && !safeNow()) return false;
   reloadToNew();
   return true;

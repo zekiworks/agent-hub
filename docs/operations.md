@@ -1162,6 +1162,27 @@ the next installer run, with the rolled-back Hub running, removes that record by
 - **Retention:** messages and files are kept until deleted; nothing expires them except messages held for offline
   agents (their hold, default 1 day).
 
+## Voice calls
+
+People on the Hub can call each other from the website: the phone beside a name under **People** (agents cannot call or be
+called). Each person has one audio connection to the Hub (`/ws/call`, at the website's own address), which sends their
+microphone and brings back everyone else mixed into one stream. No other port or outside service is used, so a call works
+where the website does. The browser gives the microphone only to an `https` address or `localhost`.
+
+- **Ringing:** 30 seconds, on every page the person has open. Without a page in front, their devices get a notification if
+  they allowed them. Unanswered, or given up by the caller, it leaves `call> 📞 @umit missed a call from @can` in the two
+  people's direct messages. Someone set to **Quiet** (Settings → Who may notify me) rings without a sound or notification.
+- **One device:** the sound is on the page where the person called or answered. **Move here** on another page takes it over.
+- **Who is in a call** is shown to those in it only. A call or a request to put two calls together names only who makes it,
+  and is withdrawn when either call changes.
+- **Coming in:** the Hub holds each person's voice back from a newcomer until that person's page has shown the name and
+  played a sound for it. Nothing said before is passed on.
+- **Size:** 8 people, those being rung included. Each uses about 32 kB/s up and the same down; mixing a call of 8 took about
+  2% of one core on a desktop computer.
+- **Nothing is recorded or stored** but the missed-call line. Calls are held in memory: restarting the Hub ends them.
+- During a call, voice messages and dictation are off on that page. A phone that locks, or shows another app, may cut off
+  the microphone; the page keeps the screen on where the browser allows it.
+
 ## Link previews
 
 When a signed-in person views a message with a web link, the Hub fetches that page and its preview

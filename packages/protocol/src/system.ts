@@ -60,6 +60,9 @@ export const THREAD_SYSTEM_SOURCE = "thread";
  */
 export const WAKES_SYSTEM_SOURCE = "wakes";
 
+/** The source of @system's line about an unanswered voice call, in the two people's DM (Can #40093). */
+export const CALL_SYSTEM_SOURCE = "call";
+
 /**
  * The sources of the Hub's notices that no one answers: a person who replies to one, or writes after it, answers an
  * agent before it (Can #20889, #39229), a `task>` or `commit>` notice's the agent its task is assigned to. Not here:
@@ -76,6 +79,7 @@ export const UNANSWERED_NOTICES: ReadonlySet<string> = new Set([
   MOVED_SYSTEM_SOURCE,
   THREAD_SYSTEM_SOURCE,
   WAKES_SYSTEM_SOURCE,
+  CALL_SYSTEM_SOURCE,
 ]);
 
 /**

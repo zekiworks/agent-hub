@@ -1,5 +1,6 @@
 // The sidebar: agents (a row is my DM with it), mentions, projects and group DMs, their filters and toggles.
 import { RETIRED_AFTER_DAYS, type Conversation, type Participant } from "@agent-bus/protocol";
+import { callButton } from "./calls";
 import { askText } from "./dialogs";
 import { dom } from "./dom";
 import { postJson } from "./api";
@@ -443,7 +444,8 @@ function draftItem(): HTMLLIElement | undefined {
 
 /**
  * People (Ümit #12286): a row for each other person, standing for my DM with them as an agent's row does; it opens the
- * DM, or starts one when there is none yet. DMs with people are no longer listed under Groups.
+ * DM, or starts one when there is none yet. DMs with people are no longer listed under Groups. 📞 at its end calls them
+ * (Can #40083).
  */
 function renderPeopleList(): void {
   const others = state.humans.filter((id) => id !== state.me);
@@ -451,8 +453,13 @@ function renderPeopleList(): void {
   dom.peopleList.replaceChildren(
     ...others.map((id) => {
       const dm = dmWith(id);
-      if (dm) return conversationItem(dm);
-      const li = h("li");
+      if (dm) {
+        const row = conversationItem(dm);
+        row.classList.add("person-row");
+        row.append(callButton(id));
+        return row;
+      }
+      const li = h("li", "person-row");
       const button = h("button", "side-item conv-item");
       button.type = "button";
       const view = state.view;
@@ -462,7 +469,7 @@ function renderPeopleList(): void {
       button.append(text);
       button.title = `Write to ${id} (a DM only the two of you see)`;
       button.addEventListener("click", () => navigate({ kind: "draft", to: [id] }));
-      li.append(button);
+      li.append(button, callButton(id));
       return li;
     })
   );
