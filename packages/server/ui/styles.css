@@ -8738,6 +8738,18 @@ mark.msg-highlight {
   margin: 0;
   overflow-wrap: anywhere;
 }
+.bug-title-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.bug-title-edit svg {
+  width: 15px;
+  height: 15px;
+}
+.bug-title-form .bug-edit {
+  width: 100%;
+}
 .bug-meta {
   margin: 0;
 }

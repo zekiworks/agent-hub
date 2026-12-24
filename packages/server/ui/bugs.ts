@@ -1244,6 +1244,64 @@ function drawList(body: HTMLElement, view: View, place: PanePlace): void {
 
 // ---- One bug ----
 
+/** The bug whose title is being changed on its page. */
+let retitling: number | undefined;
+
+/** The box for bug `message`'s title in place of its heading; kept over a redraw while it is open. */
+function titleForm(message: Message): HTMLFormElement {
+  const form = h("form", "bug-title-form");
+  form.dataset.keep = "title";
+  form.dataset.editing = "1";
+  const box = h("textarea", "bug-edit bug-title-input");
+  box.rows = 2;
+  box.maxLength = 200;
+  box.value = titleOf(message);
+  box.setAttribute("aria-label", "Title");
+  const note = h("p", "bug-note");
+  const save = h("button", "bug-new", "Save title");
+  save.type = "submit";
+  const close = (): void => {
+    delete form.dataset.editing;
+    retitling = undefined;
+    refreshPane("bugs");
+  };
+  const row = h("div", "bug-form-row");
+  row.append(save, button("Cancel", close));
+  form.append(dictated(box), row, note);
+  box.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    // One line: Enter saves it. Esc closes the box, not the window.
+    if (event.key === "Enter") form.requestSubmit();
+    else if (event.key === "Escape") {
+      event.stopPropagation();
+      close();
+    } else return;
+    event.preventDefault();
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const title = box.value.replace(/\s+/g, " ").trim();
+    if (!title) {
+      note.textContent = "A bug needs a title.";
+      return box.focus();
+    }
+    save.disabled = box.readOnly = true;
+    try {
+      const { seq } = message;
+      if (title !== titleOf(message)) await postJson(`/api/messages/${seq}/title`, { from: state.me, title });
+      // Filed with a title alone, its text is that title: it follows, else the old one would read as a description.
+      if (message.from === state.me && message.files.length === 0 && message.text.trim() === titleOf(message) && title !== message.text) await postJson(`/api/messages/${seq}/edit`, { from: state.me, text: title });
+      savedNotes.set(seq, "✓ Saved: title");
+      close();
+      await loadPage(seq);
+    } catch (error) {
+      note.textContent = `Not saved: ${errorText(error)}`;
+      save.disabled = box.readOnly = false;
+    }
+  });
+  return form;
+}
+
 /**
  * Bug `seq`'s page into `body`. Drawn again over itself (a reply came, the bug changed), it keeps what the person is in
  * the middle of: a comment being written, the description being edited, a Won't fix reason (Ümit #32444, #32446: every
@@ -1364,7 +1422,22 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
   const bug = message.task.bug;
   const conversation = conversationOf(message);
   const allowed = mayDo(message);
-  const title = h("h3", "bug-heading", titleOf(message));
+  // Its title, changed as any thread's is (Ümit #40776), by those in its room; not that of a bug said inside a thread,
+  // whose title is the thread's.
+  const renames = mayFileIn(message) && (message.threadTitle !== undefined || (message.threadId ?? seq) === seq);
+  const title = renames && retitling === seq ? titleForm(message) : h("h3", "bug-heading", titleOf(message));
+  const heading = h("div", "bug-title-line");
+  if (renames && retitling !== seq) {
+    const pencil = button("", () => {
+      retitling = seq;
+      refreshPane("bugs");
+      setTimeout(() => body.querySelector<HTMLTextAreaElement>(".bug-title-form textarea")?.focus(), 0);
+    }, "link-btn bug-title-edit");
+    setIcon(pencil, "pencil");
+    pencil.title = "Change the title";
+    pencil.setAttribute("aria-label", pencil.title);
+    heading.append(title, pencil);
+  }
   if (conversation && hasProjectColor(conversation)) root.style.setProperty("--bug-color", projectColor(conversation));
   if ((created.get(seq) ?? 0) > Date.now()) {
     const who = message.task.assignees[0]?.id;
@@ -1379,7 +1452,7 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
       void hooks.showMessage(seq);
     })
   );
-  root.append(title, meta);
+  root.append(heading.childElementCount > 0 ? heading : title, meta);
   if (mayFileIn(message)) root.append(createFrom(message, (kind) => newBug(place, view, { bug: message, kind })));
 
   const controls = h("div", "bug-controls");
@@ -1542,7 +1615,8 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
     description.classList.add("bug-text-none");
     description.append(h("p", "bug-note", "No description."));
   } else description.append(messageList([message]));
-  root.append(description);
+  // Under the title, before the fields: what the bug is comes first, as in New bug (Ümit #40610, #40776).
+  meta.after(description);
   if (message.from === state.me) {
     const edit = button(untold ? "Add a description" : "Edit", () => {
       if (!isEditing(seq, own.redraw)) startEditing(message, own.redraw, untold ? "" : message.text);
@@ -1554,7 +1628,7 @@ function drawBug(body: HTMLElement, seq: number, place: PanePlace, view: View): 
     }));
     const buttons = h("div", "bug-own");
     buttons.append(edit, remove);
-    root.append(buttons);
+    description.after(buttons);
   }
 
   // What agents are told with it, folded: kept out of the conversation, never out of sight (Can #31593).
@@ -2344,8 +2418,8 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = "", f
   title.addEventListener("input", () => (title.dataset.generated = ""));
   const titleField = labelled("Title", titleRow, title, hasModel ? "a few words, or ↻ to write them from the description" : "a few words on what goes wrong");
   titleField.append(titleNote);
-  // What it is first, then where it goes and who has it (Ümit #40610).
-  form.append(titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, whereField, setupRow, linkRow, pickedList, linkNote, row, note);
+  // Where it goes, what it is, then who has it (Can #40762, Ümit #40773).
+  form.append(whereField, titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, setupRow, linkRow, pickedList, linkNote, row, note);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const where = target();
