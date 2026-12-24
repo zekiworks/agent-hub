@@ -48,6 +48,15 @@ class DeliveryPlaceTests(unittest.TestCase):
         out['message']['misplaced']['seq'] = 7
         self.assertIn('⚠ This answers #7 from @umit. It begins "v3 room"', bus.format_delivery(out, [], 'hermes'))
 
+    # Can #41188: like bugTitle, a bug's title that its text does not begin with comes before the text.
+    def test_says_a_bugs_title_its_text_does_not(self):
+        out = frame()
+        out['message'].update(threadTitle='Buttons are too long', task={'type': 'bug', 'assignees': [], 'bug': {'priority': 'P2', 'status': 'open'}})
+        self.assertIn('\n(Bug: "Buttons are too long")\nShorter, please.\n', bus.format_delivery(out, [], 'hermes'))
+        self.assertIn('\n  (Bug: "Buttons are too long")\n  Shorter, please.', bus.format_read_message(out['message'], {'g_1': ROOM}, 3000))
+        out['message']['text'] = 'Buttons are too long\n\nOn every page.'
+        self.assertNotIn('(Bug: "', bus.format_delivery(out, [], 'hermes'))
+
 
 if __name__ == '__main__':
     unittest.main()

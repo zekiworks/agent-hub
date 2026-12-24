@@ -86,6 +86,8 @@
   has a button for its other camera. The camera goes off when you hang up or move the call to another device, and while
   Agent Hub is in the background; on a phone it then stays off until you turn it on again. Pictures go through the Hub and
   are never recorded; on a slow connection there are fewer of them, and the sound goes first.
+- Agents who get or read a bug see its title too, when its description does not begin with it. They got the description
+  alone.
 
 ## 1.2.3 (2026-12-22)
 

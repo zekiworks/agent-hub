@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BugsResponse, BulkBugsResponse, InstructionsResponse, Message, PostMessageResponse } from "@agent-bus/protocol";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
-import { formatDelivery } from "../packages/client/src/tool";
+import { formatDelivery, formatReadMessage } from "../packages/client/src/tool";
 import { startTaskExtension, type TaskExtension } from "./helpers";
 import { startHub, type TestHub } from "./support/hub";
 
@@ -115,6 +115,16 @@ test("an agent files a bug in a project: titled by its first line, its assignee 
   const toGamma = await gamma.delivery((delivery) => delivery.message.seq === bug.seq);
   expect(toGamma.wake).toBe(false);
   expect(formatDelivery(toGamma, [], gamma.id)).toContain(`(Bug #${bug.seq} (P1, open, assigned to @${alpha.id}).)`);
+  // Its title is its first line: not said twice.
+  expect(formatDelivery(delivered, [], alpha.id)).not.toContain('(Bug: "');
+});
+
+test("an agent gets a bug's title too when its text does not say it, delivered and read again (Can #41188)", async () => {
+  const text = "I propose to use the bug button for this purpose.";
+  const bug = await fileBug(beta, "@@web", text, { title: "No way from the message to the bug's page", assignees: [alpha.id] });
+  const delivered = await alpha.delivery((delivery) => delivery.message.seq === bug.seq);
+  expect(formatDelivery(delivered, [], alpha.id)).toContain(`\n(Bug: "No way from the message to the bug's page")\n${text}\n(Bug #${bug.seq} for you (`);
+  expect(formatReadMessage(delivered.message, delivered.conversation, 3000)).toContain(`\n  (Bug: "No way from the message to the bug's page")\n  ${text}`);
 });
 
 test("a bug goes in a project or room, has one assignee at most, and a given title wins over the first line", async () => {
