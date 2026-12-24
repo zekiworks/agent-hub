@@ -8241,6 +8241,11 @@ ul.md-list ul.md-list { list-style: circle; }
    header away. Together with composer.ts scrolling the message answered back into view, the header and fixed composer
    no longer cover it (Ümit #13794, #15082). Everything comes back with the keyboard down. */
 @media (max-width: 640px) {
+  /* At its end, what scrolls does not go on to move the page (phones.ts; Ümit #41516). */
+  .keyboard-up * {
+    overscroll-behavior-y: contain;
+  }
+
   .keyboard-up .tab-row,
   .keyboard-up #checklist-btn,
   .keyboard-up #pane-btn,
