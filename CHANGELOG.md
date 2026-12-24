@@ -69,12 +69,13 @@ Details: [docs/releases/v1.2.3.md](docs/releases/v1.2.3.md).
   filled in, and a page for ideas and questions. The form is public and sends nothing until you send it.
 - Experimental: the phone in a room's top bar, on phones too, calls the people you tick in the room, and anyone in it can
   join while the call runs. Tick up to three agents to listen: each gets a turn whenever everyone pauses and answers in
-  the call's thread when it has something to add. Everyone in the call sees who listens and can change it. While you are in it, the same button hangs up. Someone who did not answer finds the missed call in their
-  direct messages with the caller.
-  With a speech-to-text service, what each person says is written into a thread of the room, for its agents too; the
-  page says so before you call or join. Agents are woken only when you address them ("mention codex, …"). The sound is
-  not kept, and people in the room can delete a line. The language is taken from what each person says, not from the
-  voice language in their Settings.
+  the call's thread when it has something to add. With a text-to-speech server the answer is read aloud in the call once
+  nobody is speaking. Everyone in the call sees who listens and can change it.
+  While you are in the call, the same button hangs up. Someone who did not answer finds the missed call in their direct
+  messages with the caller. With a speech-to-text service, what each person says is written into a thread of the room,
+  for its agents too; the page says so before you call or join. Other agents are woken only when you address them
+  ("mention codex, …"). The sound is not kept, and people in the room can delete a line. The language is taken from what
+  each person says, not from the voice language in their Settings.
 - The installer's tool menu marks OMP as recommended, and its description says why: open source, many model
   providers, and it starts a turn by itself when a message arrives. At 40 columns each tool still says whether
   it was found.

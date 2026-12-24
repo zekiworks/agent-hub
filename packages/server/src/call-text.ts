@@ -27,6 +27,8 @@ const BEFORE = frames(300);
 const PAUSE = frames(800);
 /** Less voice than this is a click or a cough. */
 const SHORTEST = frames(240);
+/** Voice this long is someone starting to speak, to which an answer being read gives way. */
+const SPEAKS = frames(400);
 /** Someone who does not pause is written down in pieces: at a breath from the first length on, at the second anyway. */
 const LONG = frames(18_000);
 const LONGEST = frames(28_000);
@@ -52,6 +54,11 @@ export class Utterances {
 
   get speaking(): boolean {
     return this.talking;
+  }
+
+  /** Past a click or a cough: they mean to say something. */
+  get speaks(): boolean {
+    return this.talking && this.voiced >= SPEAKS;
   }
 
   hear(frame: Int16Array): void {
@@ -130,11 +137,13 @@ export class CallText {
   /** The Hub is stopping: its database closes, and words still on their way are lost with the call. */
   private stopped = false;
   private readonly began = Date.now();
-  /** The agents listening: the newest line each had a turn for, and when. */
-  private readonly listening = new Map<string, { line: number; at: number }>();
+  /** The agents listening: the newest line each had a turn for, and since when it hears (connected; undefined while not). */
+  private readonly listening = new Map<string, { line: number; since: number | undefined }>();
+  /** Each agent's last turn, kept when it is unticked: ticked again it waits as long (Codex #40771). */
+  private readonly turnAt = new Map<string, number>();
   private turns: ReturnType<typeof setInterval> | undefined;
-  /** The newest line of what was said, and when someone was last heard speaking. */
-  private newest = 0;
+  /** The newest line of what was said, when its first word was, and when someone was last heard speaking. */
+  private newest = { seq: 0, began: 0 };
   private spokenAt = 0;
 
   constructor(
@@ -144,7 +153,9 @@ export class CallText {
     private readonly sttUrl: string,
     /** The person still belongs in the room; asked again once their words are there. */
     private readonly inRoom: (person: string) => boolean,
-    private readonly waits: { pauseMs?: number; turnMs?: number } = {}
+    private readonly waits: { pauseMs?: number; turnMs?: number } = {},
+    /** The agent whose answer, read aloud, these words may be the echo of, heard through someone's microphone then. */
+    private readonly echoOf: (words: string, began: number, ended: number) => string | undefined = () => undefined
   ) {
     this.root = this.say(
       `📞 ${by} started a call in this room. What is said is written down here by speech-to-text, so words can be wrong, and nobody typed them. Agents: answer what is asked of you by name; the rest is for reading.`
@@ -169,7 +180,7 @@ export class CallText {
     const came = agents.filter((id) => !this.listening.has(id));
     const went = [...this.listening.keys()].filter((id) => !agents.includes(id));
     for (const id of went) this.listening.delete(id);
-    for (const id of came) this.listening.set(id, { line: this.newest, at: 0 });
+    for (const id of came) this.listening.set(id, { line: this.newest.seq, since: Date.now() });
     const names = (ids: readonly string[]): string => ids.map((id) => `@${id}`).join(" and ");
     if (came.length > 0) {
       this.say(
@@ -181,19 +192,35 @@ export class CallText {
     this.turns = this.listening.size > 0 ? setInterval(() => this.giveTurns(), 200) : undefined;
   }
 
+  /** Whether someone is speaking, and whether past a click or a cough. */
+  get speaking(): boolean {
+    return [...this.said.values()].some((s) => s.speaking);
+  }
+  get speaks(): boolean {
+    return [...this.said.values()].some((s) => s.speaks);
+  }
+
   /** Everyone has paused and what they said is written: the listening agents' turn, for the newest line. */
   private giveTurns(): void {
     const now = Date.now();
-    if (this.waiting > 0 || [...this.said.values()].some((s) => s.speaking) || now - this.spokenAt < (this.waits.pauseMs ?? TURN_PAUSE_MS)) return;
     const { db, hub } = this.ctx;
+    const conversation = db.getConversation(this.room);
+    if (!conversation) return;
+    // Looked at each time: what is said while an agent is away, muted or out of the room is not for it to answer, though
+    // it reads it later as the room's other agents do (Codex #40771).
     for (const [agent, had] of this.listening) {
-      if (this.newest <= had.line || now - had.at < (this.waits.turnMs ?? TURN_MS)) continue;
-      // Not connected now: what it missed comes at the next pause it is back for.
-      if (hub.deliveryTargets(agent).length === 0) continue;
-      const message = db.getMessage(this.newest);
-      const conversation = db.getConversation(this.room);
-      if (!message || message.deletedAt || message.conversationId !== this.room || !conversation) continue;
-      [had.line, had.at] = [this.newest, now];
+      const hears = conversation.members.includes(agent) && conversation.notify?.[agent] !== "none" && hub.deliveryTargets(agent).length > 0;
+      if (!hears) had.since = undefined;
+      else had.since ??= now;
+    }
+    if (this.waiting > 0 || this.speaking || now - this.spokenAt < (this.waits.pauseMs ?? TURN_PAUSE_MS)) return;
+    const { seq, began } = this.newest;
+    for (const [agent, had] of this.listening) {
+      if (seq <= had.line || had.since === undefined || began < had.since || now - (this.turnAt.get(agent) ?? 0) < (this.waits.turnMs ?? TURN_MS)) continue;
+      const message = db.getMessage(seq);
+      if (!message || message.deletedAt || message.conversationId !== this.room) continue;
+      had.line = seq;
+      this.turnAt.set(agent, now);
       db.setMessageWake(message.seq, [...(message.wake ?? []), agent]);
       hub.handedOver(db.getMessage(message.seq) ?? message, conversation, [agent]);
     }
@@ -221,6 +248,8 @@ export class CallText {
   private write(person: string, sound: Int16Array): void {
     if (this.waiting >= WAITING) return this.fail("Speech-to-text is not keeping up: some of what is said is missing here.");
     this.waiting++;
+    const ended = Date.now();
+    const began = ended - (sound.length / CALL_RATE) * 1000;
     this.queue = this.queue
       .then(async () => {
         const { text } = await Promise.race([
@@ -233,7 +262,7 @@ export class CallText {
         if (this.stopped) return;
         const words = text.replace(/\s+/g, " ").trim();
         // Taken out of the room meanwhile: nothing of theirs goes into it any more.
-        if (words && this.inRoom(person)) this.line(person, words);
+        if (words && this.inRoom(person)) this.line(person, words, began, this.echoOf(words, began, ended));
       })
       .catch((error: unknown) => {
         console.error(`[call] speech to text: ${error instanceof Error ? error.message : String(error)}`);
@@ -249,15 +278,18 @@ export class CallText {
     this.say(why);
   }
 
-  private line(person: string, words: string): void {
+  /** `echo`: perhaps not `person`'s words but that agent's answer from their loudspeaker: written all the same, said so, and waking nobody. */
+  private line(person: string, words: string, began: number, echo: string | undefined): void {
     const conversation = this.ctx.db.getConversation(this.room);
     if (!conversation) return;
+    if (echo !== undefined) return void this.post(`${spokenLine(person)}${words} (may be the echo of ${echo}'s answer)`);
     const agents = recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID);
     // Only the room's own agents: a person in the call hears their name.
     const text = spokenMentions(words, agents.map((a) => ({ id: a.id, displayName: a.settings.displayName })), true);
     // One that listens gets its turn at the pause, named or not.
     const named = agents.map((a) => a.id).filter((id) => !this.listening.has(id) && new RegExp(`(^|[^\\w@])@${id.replace(/[.]/g, "\\.")}(?![\\w-])`, "i").test(text));
-    this.newest = this.post(`${spokenLine(person)}${text}`, named) ?? this.newest;
+    const seq = this.post(`${spokenLine(person)}${text}`, named);
+    if (seq !== undefined) this.newest = { seq, began };
   }
 
   private say(text: string): number | undefined {

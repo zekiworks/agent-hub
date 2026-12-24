@@ -23,6 +23,7 @@ import {
 } from "@agent-bus/protocol";
 import { CALL_FRAME, JitterBuffer, toSamples } from "./call-audio";
 import type { CallText } from "./call-text";
+import { CallVoice } from "./call-voice";
 import type { Socket } from "./hub";
 import { HttpError } from "./http";
 
@@ -87,6 +88,8 @@ interface Call {
   /** Writes a room's call down, once two are in it or an agent listens. */
   text?: CallText;
   listening: string[];
+  /** Reads the listening agents' answers aloud, unless its people turned that off. */
+  voice?: CallVoice;
 }
 
 interface Ring {
@@ -121,7 +124,9 @@ export interface CallsOptions {
   /** `agent` is in room `id` still. */
   inRoom(agent: string, id: string): boolean;
   /** Starts writing `room`'s call down; undefined without a speech-to-text service. */
-  write(room: CallRoom, by: string): CallText | undefined;
+  write(room: CallRoom, by: string, echoOf: (words: string, began: number, ended: number) => string | undefined): CallText | undefined;
+  /** `text` spoken, as WAV; undefined without a text-to-speech server. */
+  speak?: (text: string) => Promise<ArrayBuffer>;
   /** Shorter in tests. */
   ringMs?: number;
   lostMs?: number;
@@ -171,6 +176,8 @@ export class Calls {
               ...(call.since !== undefined ? { since: call.since } : {}),
               ...(call.room ? { room: call.room } : {}),
               ...(call.listening.length > 0 ? { listening: call.listening } : {}),
+              ...(call.voice ? { aloud: true as const } : {}),
+              ...(call.voice?.speaking !== undefined ? { speaking: call.voice.speaking } : {}),
             },
           }
         : {}),
@@ -205,7 +212,7 @@ export class Calls {
     if (action === "ring") return this.ring(person, text("device"), text("to").replace(/^@/, "").toLowerCase(), body.merge);
     if (action === "answer") return this.answer(person, text("device"), text("ring"), body);
     if (action === "room") return this.callRoom(person, text("device"), text("room"), body);
-    if (action === "listen") return this.listen(person, text("call"), body.agents);
+    if (action === "listen") return this.listen(person, text("call"), body);
     if (action === "take") return this.take(person, text("device"), text("call"));
     if (action === "leave") {
       const seat = this.callOf(person)?.seats.get(person);
@@ -274,6 +281,8 @@ export class Calls {
     if (!here) throw new HttpError(404, "You are not in that room.");
     const mine = this.callOf(me);
     const running = [...this.calls].find((call) => call.room?.id === id);
+    // Whom I picked was for a call that had not begun.
+    if (running && running !== mine && body.ring !== undefined) throw new HttpError(409, "A call has begun in this room meanwhile: press 📞 again to join it.");
     if (mine) {
       if (mine === running) return {};
       throw new HttpError(409, "You are in another call. Hang up first: a room's call is its own.");
@@ -281,6 +290,7 @@ export class Calls {
     // They pressed Join on a call that is over: nobody is rung for that.
     if (joining !== undefined && running?.id !== joining) throw new HttpError(410, "That call has ended.");
     if (running) {
+      this.agreed(running, me, body.listening);
       const asked = [...this.rings.values()].filter((ring) => ring.to === me && ring.call === running);
       if (this.reach(running) - asked.length + 1 > MAX_CALL_PEOPLE) throw new HttpError(409, `This call is full: it holds at most ${MAX_CALL_PEOPLE} people.`);
       // Rung for it already: this is the answer.
@@ -301,11 +311,20 @@ export class Calls {
     const seat = this.sit(call, me, device);
     this.calls.add(call);
     this.withdraw((r) => r.to === me, `@${me} is in another call now.`);
-    if (listening.length > 0) this.setListening(call, listening, me);
+    if (listening.length > 0) this.setListening(call, listening, body.aloud !== false, me);
     for (const person of free) this.startRing(call, me, person);
     this.tell(free);
     this.tell([me], busy.length > 0 ? `${names(busy)} ${busy.length === 1 ? "is" : "are"} in another call.` : undefined);
     return { ticket: seat.ticket };
+  }
+
+  /** Nobody comes into a call an agent listens to without having been shown that it does (`shown`; Codex #40771). */
+  private agreed(call: Call, me: string, shown: unknown): void {
+    const known = shown === undefined ? [] : idList("listening", shown);
+    const more = call.listening.filter((agent) => !known.includes(agent));
+    if (more.length === 0) return;
+    this.tell([me]);
+    throw new HttpError(409, `${names(more)} ${more.length === 1 ? "listens" : "listen"} to this call now. Look again, then join if you still want to.`);
   }
 
   /** `asked`, as agents that may listen to `room`'s call; those listening already (`now`) may be away for a moment. */
@@ -321,17 +340,24 @@ export class Calls {
   }
 
   /** Someone in room call `id` changes which agents listen. */
-  private listen(me: string, id: string, asked: unknown): CallSeatResponse {
+  private listen(me: string, id: string, body: Record<string, unknown>): CallSeatResponse {
     const call = this.callOf(me);
     if (!call || call.id !== id) throw new HttpError(409, "You are no longer in that call.");
     if (!call.room) throw new HttpError(409, "Agents listen only to a room's call: one between people is not written down.");
-    this.setListening(call, this.listeners(call.room, asked, call.listening), me);
+    this.setListening(call, this.listeners(call.room, body.agents, call.listening), body.aloud !== false, me);
     this.finish(call, undefined, []);
     return {};
   }
 
-  private setListening(call: Call, agents: string[], by?: string): void {
+  private setListening(call: Call, agents: string[], aloud: boolean, by?: string): void {
     call.listening = agents;
+    if (agents.length === 0 || !aloud || !this.options.speak) {
+      call.voice?.stop();
+      call.voice = undefined;
+    } else {
+      call.voice ??= new CallVoice(this.options.speak, () => this.tell(this.people(call)));
+      call.voice.keep(agents);
+    }
     // An agent is there as soon as it is ticked: the call has begun.
     if (agents.length > 0) this.together(call);
     call.text?.listen(agents, by);
@@ -357,7 +383,7 @@ export class Calls {
       for (const seat of call.seats.values()) this.hush(seat);
     }
     if (call.room && !call.text) {
-      call.text = this.options.write(call.room, this.people(call)[0]!);
+      call.text = this.options.write(call.room, this.people(call)[0]!, (words, began, ended) => call.voice?.echoOf(words, began, ended));
       if (call.text) this.texts.add(call.text);
     }
   }
@@ -371,6 +397,7 @@ export class Calls {
       throw new HttpError(410, "You are no longer in that room.");
     }
     const { call, theirs } = ring;
+    if (body.accept === true) this.agreed(call, me, body.listening);
     if (body.accept !== true) {
       this.stopRing(ring, false);
       this.finish(call, `@${me} can't talk now.`, [ring.from]);
@@ -513,6 +540,11 @@ export class Calls {
     this.await(seat, this.options.lostMs ?? LOST_MS);
   }
 
+  /** `agent`, called `name`, wrote `text` in the thread of a room's call: read aloud there if it listens. */
+  answered(agent: string, name: string, thread: number, text: string): void {
+    for (const call of this.calls) if (call.text?.root === thread && call.listening.includes(agent)) call.voice?.answer(agent, name, text);
+  }
+
   /** People signed out, removed, or taken out of the call's room leave the call; run every few seconds. */
   recheck(): void {
     for (const call of [...this.calls]) {
@@ -524,7 +556,7 @@ export class Calls {
       // An agent taken out of the room hears nothing more; one only disconnected may be back.
       const still = call.listening.filter((agent) => this.options.inRoom(agent, call.room!.id));
       if (still.length < call.listening.length && this.calls.has(call)) {
-        this.setListening(call, still);
+        this.setListening(call, still, call.voice !== undefined);
         this.finish(call, undefined, []);
       }
     }
@@ -535,7 +567,10 @@ export class Calls {
     this.mixer = undefined;
     for (const ring of this.rings.values()) clearTimeout(ring.timer);
     this.rings.clear();
-    for (const call of this.calls) for (const seat of call.seats.values()) clearTimeout(seat.timer);
+    for (const call of this.calls) {
+      for (const seat of call.seats.values()) clearTimeout(seat.timer);
+      call.voice?.stop();
+    }
     this.calls.clear();
     for (const text of this.texts) text.stop();
   }
@@ -574,12 +609,15 @@ export class Calls {
     }, TICK_MS / 2);
   }
 
-  /** One frame for everyone in a call: the others who may be heard by them, together, never their own voice. */
+  /** One frame for everyone in a call: the others who may be heard by them, together, never their own voice, and an agent's answer. */
   private mix(): void {
     for (const call of this.calls) {
-      if (call.seats.size < 2) continue;
+      if (call.text?.speaks) call.voice?.giveWay();
+      const answer = call.voice && new Float32Array(CALL_FRAME);
+      const reading = answer !== undefined && call.voice!.read(answer, !call.text?.speaking);
+      if (call.seats.size < 2 && !reading) continue;
       const seats = [...call.seats.values()].filter((seat) => seat.socket);
-      const mixes = seats.map(() => new Float32Array(CALL_FRAME));
+      const mixes = seats.map(() => (reading ? answer!.slice() : new Float32Array(CALL_FRAME)));
       const sound = new Float32Array(CALL_FRAME);
       for (const speaker of seats) {
         if (!speaker.heard.read(sound)) continue;
@@ -718,6 +756,7 @@ export class Calls {
       this.calls.delete(call);
       for (const seat of call.seats.values()) this.drop(seat, CALL_CLOSED.over);
       this.withdraw((r) => r.theirs === call, "That call has ended.");
+      call.voice?.stop();
       const { text } = call;
       void text?.end().then(() => this.texts.delete(text));
     }

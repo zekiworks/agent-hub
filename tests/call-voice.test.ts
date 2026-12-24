@@ -1,0 +1,73 @@
+// An agent's answer as it is read in a room's call (Ümit #40622): named, short, at the call's rate, one after another,
+// giving way to people, and known when it comes back through someone's microphone.
+import { expect, test } from "bun:test";
+import { CALL_FRAME } from "../packages/server/src/call-audio";
+import { CallVoice, samplesOf, spokenAnswer } from "../packages/server/src/call-voice";
+import { toneWav } from "./support/tone";
+
+/** Reads until `voice` has nothing more: how many frames. */
+function readAll(voice: CallVoice): number {
+  const out = new Float32Array(CALL_FRAME);
+  let frames = 0;
+  while (voice.read(out, true)) frames++;
+  return frames;
+}
+
+test("an answer begins with its agent's name, without markdown, and a long one ends at a sentence, in its language", () => {
+  expect(spokenAnswer("message-bus", "**Yes**, it is `live`.")).toBe("message bus: Yes , it is live .");
+  expect(spokenAnswer("codex", "")).toBe("");
+  const long = spokenAnswer("codex", `First sentence. ${"And more words here. ".repeat(40)}`);
+  expect(long.length).toBeLessThan(350);
+  expect(long).toEndWith("And more words here. The rest is in the thread.");
+  expect(spokenAnswer("codex", "Şimdi bakıyorum. ".repeat(40))).toEndWith("Şimdi bakıyorum. Devamı yazıda.");
+});
+
+test("a server's WAV comes out at the call's rate, also when it did not know its size", () => {
+  expect(Math.abs(samplesOf(toneWav(1)).length - 16_000)).toBeLessThan(40);
+  expect(Math.abs(samplesOf(toneWav(1, 440, 24_000, 0xffffffff)).length - 16_000)).toBeLessThan(40);
+  expect(samplesOf(toneWav(0.5, 440, 16_000)).length).toBe(8000);
+  expect(() => samplesOf(new TextEncoder().encode("<html>not sound at all</html>").buffer as ArrayBuffer)).toThrow();
+});
+
+test("answers are read one after another once nobody speaks; one gives way to a person and is not begun again; a failed one is skipped", async () => {
+  const said: (string | undefined)[] = [];
+  const voice: CallVoice = new CallVoice(async (text) => (text.includes("broken") ? Promise.reject(new Error("no voice")) : toneWav(1)), () => void said.push(voice.speaking));
+  const out = new Float32Array(CALL_FRAME);
+  voice.answer("codex", "codex", "The build is green.");
+  voice.answer("zeki", "zeki", "This one is broken.");
+  voice.answer("jack", "jack", "I agree with that.");
+  await Bun.sleep(20);
+  expect(voice.read(out, false)).toBe(false);
+  expect(voice.read(out, true)).toBe(true);
+  expect(voice.speaking).toBe("codex");
+  // Begun, it goes on through the pause's end; only someone who really speaks stops it.
+  expect(voice.read(out, false)).toBe(true);
+  voice.giveWay();
+  expect(voice.read(out, false)).toBe(false);
+  expect(Math.abs(readAll(voice) - 50)).toBeLessThan(3);
+  expect(said).toEqual(["codex", undefined, "jack", undefined]);
+});
+
+test("only an unbroken phrase of what was played may be an answer's echo; anything else is a person's", async () => {
+  /** What `words`, heard while it was read, are taken for, after `share` of `answer` was played. */
+  const heard = async (answer: string, words: string, share = 1, later = 0): Promise<string | undefined> => {
+    const voice = new CallVoice(async () => toneWav(1), () => {});
+    voice.answer("codex", "codex", answer);
+    await Bun.sleep(5);
+    const out = new Float32Array(CALL_FRAME);
+    for (let i = 0; i < 50 * share && voice.read(out, true); i++);
+    if (share < 1) voice.giveWay();
+    const now = Date.now() + later;
+    return voice.echoOf(words, now, now + 1500);
+  };
+  expect(await heard("The login test fails since eleven o'clock.", "the login test fails since eleven")).toBe("codex");
+  expect(await heard("Deploy the new version now.", "Do NOT deploy the new version now")).toBeUndefined();
+  expect(await heard("Do NOT deploy the new version now.", "Do deploy the new version now")).toBeUndefined();
+  expect(await heard("It takes 50 requests a second.", "it takes 15 requests a second")).toBeUndefined();
+  expect(await heard("Ready to go.", "Go go go")).toBeUndefined();
+  expect(await heard("The version new is now live.", "now the new version")).toBeUndefined();
+  expect(await heard("Yes, do it.", "do it")).toBeUndefined();
+  // Never played, as someone spoke first; or long after it.
+  expect(await heard("I looked at the log. Shall I restart the server now?", "restart the server now", 0.02)).toBeUndefined();
+  expect(await heard("The login test fails since eleven.", "the login test fails", 1, 5000)).toBeUndefined();
+});
