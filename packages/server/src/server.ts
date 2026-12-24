@@ -515,21 +515,23 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
         return kind === "image" ? linkPreviews.image(target) : linkPreviews.video(target, req.headers.get("range"), req.signal);
       }
     }
-    const reader = ctx.requireReader(req);
-    // People read as themselves; an agent token reads what agents may (see canRead), or as one of its agents (`as`).
-    let viewer: Reader =
-      reader.kind === "human"
-        ? { id: reader.id, kind: "human", ...(auth.hasRole(reader.id, "universal_reader") ? { universal: true } : {}) }
-        : reader.agent !== undefined
-          ? { id: reader.agent, kind: "agent", tokenHash: reader.tokenHash, ...auth.agentReach(reader.agent) }
-          : { id: "", kind: "agent", tokenHash: reader.tokenHash };
-    const as = url.searchParams.get("as");
-    if (reader.kind === "agent" && as) {
-      const agent = ctx.hub.knownParticipant(as.trim().toLowerCase());
-      if (!agent || agent.kind !== "agent") throw new HttpError(400, `Unknown agent "${as}"`);
-      ctx.checkWriter(req, agent);
-      viewer = { id: agent.id, kind: "agent", ...ctx.reachOf(req, agent.id) };
-    }
+    // People read as themselves; an agent token reads what agents may (see canRead), or as one of its agents (`as`). Asked
+    // again by a request that waits: what it may read is what holds when it is answered.
+    const viewerNow = (): Reader => {
+      const reader = ctx.requireReader(req);
+      const as = url.searchParams.get("as");
+      if (reader.kind === "agent" && as) {
+        const agent = ctx.hub.knownParticipant(as.trim().toLowerCase());
+        if (!agent || agent.kind !== "agent") throw new HttpError(400, `Unknown agent "${as}"`);
+        ctx.checkWriter(req, agent);
+        return { id: agent.id, kind: "agent", ...ctx.reachOf(req, agent.id) };
+      }
+      if (reader.kind === "human") return { id: reader.id, kind: "human", ...(auth.hasRole(reader.id, "universal_reader") ? { universal: true } : {}) };
+      if (reader.agent === undefined) return { id: "", kind: "agent", tokenHash: reader.tokenHash };
+      return { id: reader.agent, kind: "agent", tokenHash: reader.tokenHash, ...auth.agentReach(reader.agent) };
+    };
+    const viewer = viewerNow();
+
     if (pathname.startsWith("/api/agent-tokens")) return handleAgentTokens(ctx, sockets, req, url);
     if (method === "GET" && pathname === "/api/state") {
       // Before the conversations are read and anything is awaited: what comes after it, the page fetches again.
@@ -809,7 +811,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     const scheduledMatch = /^\/api\/scheduled\/(\d+)(?:\/(pause|resume|delete))?$/.exec(pathname);
     if (method === "POST" && scheduledMatch?.[1]) return json(await scheduledWork.change(req, Number(scheduledMatch[1]), scheduledMatch[2]));
     const messageMatch = /^\/api\/messages\/(\d+)$/.exec(pathname);
-    if (method === "GET" && messageMatch?.[1]) return json(await getMessageReceipts(ctx, Number(messageMatch[1]), url, viewer));
+    if (method === "GET" && messageMatch?.[1]) return json(await getMessageReceipts(ctx, Number(messageMatch[1]), url, viewerNow));
     // The writer edits or deletes one of its messages (Ümit #10890).
     const changeMatch = /^\/api\/messages\/(\d+)\/(edit|delete)$/.exec(pathname);
     if (method === "POST" && changeMatch?.[1] && changeMatch[2]) {

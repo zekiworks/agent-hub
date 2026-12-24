@@ -1151,6 +1151,17 @@ function offPageThreads(ctx: BusContext, page: readonly Message[]): ThreadInfo[]
   return [...threads.values()].filter((t): t is ThreadInfo => t !== null);
 }
 
+/** `message` without anything it says, and nothing of the conversation it is in but its id and kind: number, time, receipts. */
+function receiptsOnly(
+  { seq, id, conversationId, from, fromKind, createdAt, expiresAt, receipts, systemSource }: Message,
+  { kind }: Conversation
+): { message: Message; conversation: Conversation } {
+  return {
+    message: { seq, id, conversationId, from, fromKind, text: "", files: [], createdAt, expiresAt, receipts, ...(systemSource ? { systemSource } : {}) },
+    conversation: { id: conversationId, kind, members: [], addressed: [], createdAt, lastMessageAt: createdAt },
+  };
+}
+
 /**
  * GET /api/messages/:seq: the message with its receipts, its conversation and where it is in it (DeliveryWhere: a reply
  * refused because its message moved names where it is now, with titles; Codex #35131); with `waitMs`, first waits
@@ -1160,15 +1171,20 @@ export async function getMessageReceipts(
   ctx: BusContext,
   seq: number,
   url: URL,
-  reader: Reader
+  /** The request's reader, as it is when asked. */
+  readerNow: () => Reader
 ): Promise<{ message: Message; conversation: Conversation; where?: DeliveryWhere }> {
+  const reader = readerNow();
   const current = ctx.db.getMessage(seq);
   const own = current ? ctx.db.getConversation(current.conversationId) : null;
   if (!current || !own) throw new HttpError(404, `Unknown message ${seq}`);
   // Numbers are sequential, so saying it exists gives nothing away; saying why spares people a dead end (Can, 15 Nov).
-  const sourceOwns = reader.kind === "agent" && current.systemSource === reader.id;
-  const mayReadIn = (conversation: Conversation) => sourceOwns || mayRead(ctx, conversation, reader);
-  if (!mayReadIn(own)) throw new HttpError(403, `#${seq} is in a conversation you are not in`);
+  if (!mayRead(ctx, own, reader)) {
+    // The status extension asks whether its own notices reached their agents: that alone, not what a notice says, as any
+    // agent of its machine can give its name (Codex #40453).
+    if (reader.kind === "agent" && current.systemSource === reader.id) return receiptsOnly(current, own);
+    throw new HttpError(403, `#${seq} is in a conversation you are not in`);
+  }
   const withConversation = (message: Message, conversation: Conversation): { message: Message; conversation: Conversation; where?: DeliveryWhere } => {
     const where = ctx.hub.whereOf(message, conversation);
     return { message, conversation, ...(where ? { where } : {}) };
@@ -1179,11 +1195,11 @@ export async function getMessageReceipts(
   const waitMs = Math.min(Math.max(Number(url.searchParams.get("waitMs") ?? 0) || 0, 0), MAX_RECEIPT_WAIT_MS);
   if (waitMs === 0 || current.receipts.every(done)) return withConversation(current, own);
   await ctx.hub.waitForReceipts(seq, done, waitMs);
-  // Moved while it waited (Codex #35197: its thread into a room this reader is not in): what it is now, and where, only
-  // to a reader of that room; to anyone else it is gone, as an unknown message is.
+  // Moved while it waited (Codex #35197: its thread into a room this reader is not in), or the reader's role taken away:
+  // what it is now, and where, only to whom may read that room now; to anyone else it is gone, as an unknown message is.
   const latest = ctx.db.getMessage(seq);
   const there = latest ? ctx.db.getConversation(latest.conversationId) : null;
-  if (!latest || !there || !mayReadIn(there)) throw new HttpError(404, `Unknown message ${seq}`);
+  if (!latest || !there || !mayRead(ctx, there, readerNow())) throw new HttpError(404, `Unknown message ${seq}`);
   return withConversation(latest, there);
 }
 

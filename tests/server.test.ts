@@ -838,6 +838,36 @@ describe("private data and universal_reader (Can #29469, #29473)", () => {
     expect(await reach(asAgent(keys.alpha))).toEqual(nothing);
   });
 
+  test("the source of a notice gets its receipts by number, not its text; a role taken away while a request waits ends it (Codex #40453)", async () => {
+    const [gamma, delta] = [await elsewhere("/tmp/x/gamma"), await elsewhere("/tmp/x/delta")];
+    await joinAgent({ host: "h1", harness: "", name: "status" });
+    const notice = await send({ from: "status", to: `@${gamma.id}`, text: "what is new with the customer?", wake: [] });
+    const asSource = await getJson<{ message: Message }>(bus, `/api/messages/${notice.message.seq}?as=status`);
+    expect(asSource.message.receipts.map((r) => r.to)).toEqual([gamma.id]);
+    expect(JSON.stringify(asSource)).not.toContain("customer");
+    // Nor what the room it was moved to is called.
+    const room = await send({ from: "carol", to: "#ledger", text: "who sees this" });
+    expect((await postJson(bus, `/api/conversations/${room.conversation.id}/project`, { from: "carol", visibility: "private" })).status).toBe(200);
+    onHub((raw) => raw.query("UPDATE messages SET conversation_id = ?1 WHERE seq = ?2").run(room.conversation.id, notice.message.seq));
+    const moved = await getJson<{ message: Message }>(bus, `/api/messages/${notice.message.seq}?as=status`);
+    expect(moved.message.conversationId).toBe(room.conversation.id);
+    expect(JSON.stringify(moved)).not.toMatch(/ledger|carol/); // nor who is in it
+
+    // Delta has not read it, so the request waits.
+    const wrote = await fetch(`${bus.url}/api/messages`, {
+      method: "POST",
+      headers: { "X-Agent-Token": gamma.token, "Content-Type": "application/json" },
+      body: JSON.stringify({ from: gamma.id, to: `@${delta.id}`, text: "ledger of a customer", wake: [] }),
+    });
+    const { seq } = ((await wrote.json()) as PostMessageResponse).message;
+    setReader("carol", true);
+    expect((await busFetch(bus, `/api/messages/${seq}`, {}, "carol")).status).toBe(200);
+    const waited = busFetch(bus, `/api/messages/${seq}?waitMs=600&until=seen`, {}, "carol");
+    await Bun.sleep(150);
+    setReader("carol", false);
+    expect((await waited).status).toBe(404);
+  });
+
   test("an agent acting for a person reads what that person reads, now; ending it or their role ends it (Can #29509)", async () => {
     const ali = await joinPath("/tmp/x/ali");
     const gamma = await elsewhere("/tmp/x/gamma");
