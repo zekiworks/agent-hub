@@ -19,7 +19,8 @@ self.addEventListener("push", (event) => {
       for (const old of shown) if (old.tag.startsWith("call-") && old.tag !== data.tag) old.close();
     })
   );
-  const show = () =>
+  // Always shown: iPhones stop delivering to a site whose pushes show nothing.
+  event.waitUntil(
     self.registration.showNotification(data.title || "Agent Hub", {
       body: data.body || "",
       tag: data.tag || "agent-hub",
@@ -29,12 +30,7 @@ self.addEventListener("push", (event) => {
       data: { url: data.url || "/" },
       // An open approval's Approve… and Deny… (Ümit #33337): each only opens it with that choice ready (below).
       ...(Array.isArray(data.actions) ? { actions: data.actions } : {}),
-    });
-  // Always shown: iPhones stop delivering to a site whose pushes show nothing. But for a call the page in front of this
-  // very device already asks about, in Chrome, which allows it.
-  const asked = data.tag?.startsWith("call-") && self.navigator.userAgent.includes("Chrome/");
-  event.waitUntil(
-    asked ? self.clients.matchAll({ type: "window" }).then((pages) => (pages.some((page) => page.focused) ? undefined : show())) : show()
+    })
   );
 });
 
