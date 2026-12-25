@@ -83,6 +83,10 @@ let reloadedForMic: number | undefined = Number(sessionStorage.getItem(RELOADED_
 sessionStorage.removeItem(RELOADED_FOR_MIC_KEY);
 /** Microphone openings in this page so far. */
 const micTries = { worked: 0, refused: 0 };
+/** How long the last refusal took, from the request: nobody reads a question and answers it in a few ms (Ümit #42753). */
+let refusedAfterMs: number | undefined;
+/** What started the message box's last recording, for the same report: she had touched nothing (Ümit #42757). */
+let startedBy = "";
 
 /** A microphone opened: counted; the first one in a page the reload button started says the reload helped. */
 function microphoneOpened(): void {
@@ -96,8 +100,9 @@ function microphoneOpened(): void {
 /**
  * A refused microphone is reported with what the page knew, since its cause is not known yet (Ümit #23553, #23558: the
  * iPhone refused with the keyboard down too; Codex #23561): the error, whether the keyboard wait ran, whether the tap
- * still counted when the microphone was asked for, the browser's permission state if it tells, how long the page had
- * been open, how its earlier tries went, and whether the reload button started it (then the reload did not help).
+ * still counted when the microphone was asked for, how long the answer took (at once: refused without a question; else
+ * "Don't Allow" may have been tapped), the browser's permission state if it tells, how long the page had been open, how
+ * its earlier tries went, and whether the reload button started it (then the reload did not help).
  */
 export function reportRefusal(err: unknown, where: string, waited: boolean, active: boolean | undefined): void {
   const name = err instanceof DOMException ? err.name : "";
@@ -106,13 +111,14 @@ export function reportRefusal(err: unknown, where: string, waited: boolean, acti
   const history =
     `page open ${Math.round((Date.now() - pageStart) / 1000)} s; earlier in this page: opened ${micTries.worked}, refused ${micTries.refused}; ` +
     `page started by the reload button ${reloadedForMic === undefined ? "no" : `yes, ${Math.round((Date.now() - reloadedForMic) / 1000)} s ago (the reload did not help)`}`;
+  const answered = refusedAfterMs === undefined ? "after an unknown time" : `${refusedAfterMs} ms after the request`;
   micTries.refused += 1;
   reloadedForMic = undefined;
   void microphonePermission()
     .then((state) =>
       reportVoice(
         `microphone refused in ${where}: ${name} (${err instanceof Error ? err.message : ""}); keyboard wait ran ${waited}; ` +
-          `tap still active at the request ${active ?? "unknown"}; permission ${state}; Home Screen app ${standalone}; ${history}.`
+          `tap still active at the request ${active ?? "unknown"}; refused ${answered}; permission ${state}; Home Screen app ${standalone}; ${history}.`
       )
     );
 }
@@ -253,7 +259,11 @@ const opened = new Set<MediaStream>();
 if (navigator.mediaDevices?.getUserMedia) {
   const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
   navigator.mediaDevices.getUserMedia = async (constraints?: MediaStreamConstraints): Promise<MediaStream> => {
-    const stream = await getUserMedia(constraints);
+    const asked = performance.now();
+    const stream = await getUserMedia(constraints).catch((error: unknown) => {
+      if (constraints?.audio) refusedAfterMs = Math.round(performance.now() - asked);
+      throw error;
+    });
     // A call's camera (cameras.ts) is no microphone.
     if (!constraints?.audio) return stream;
     opened.add(stream);
@@ -551,7 +561,7 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
       ({ stream, fellBack } = await openMicrophone());
     } catch (err) {
       hideStatus();
-      reportRefusal(err, "the message box", waited, active);
+      reportRefusal(err, `the message box, started by ${startedBy}`, waited, active);
       showError(microphoneError(err));
       offerReload(err, dom.composerError);
       return;
@@ -1163,7 +1173,7 @@ async function send(
 /** Suppresses the synthetic click after a touch/pointer press; click remains the universal tap/keyboard fallback. */
 let lastVoicePressAt = Number.NEGATIVE_INFINITY;
 
-function beginVoicePress(): void {
+function beginVoicePress(by: string): void {
   lastVoicePressAt = performance.now();
   // 🎤 again during a click-started recording sends it.
   if (recording && state.voiceLatched) return void stop(false);
@@ -1174,6 +1184,7 @@ function beginVoicePress(): void {
     return;
   }
   held = true;
+  startedBy = by;
   void start();
 }
 
@@ -1206,7 +1217,7 @@ dom.voiceBtn.addEventListener("pointerdown", (event) => {
   } catch {
     // the window listener below still hears the release
   }
-  beginVoicePress();
+  beginVoicePress("a mouse press");
 });
 
 dom.voiceBtn.addEventListener("pointerup", (event) => {
@@ -1230,7 +1241,7 @@ document.addEventListener("keydown", (event) => {
   // Pressing the keys again while the microphone opens does not cancel it, as 🎤 again does: a quick second press
   // (or a key the system sends twice) cancelled every start (Can #19308). It says it is still opening.
   if (opening) return showStatus("Still opening the microphone… (Esc cancels)");
-  beginVoicePress();
+  beginVoicePress("the talk keys");
 });
 document.addEventListener("keyup", (event) => {
   if (!keyHeld || (event.code !== "Space" && event.key !== "Control" && event.key !== "Meta" && event.key !== "Alt")) return;
@@ -1248,7 +1259,9 @@ window.addEventListener("blur", () => {
 // Native touch events are the dependable user gesture on iPhone Safari, especially when its microphone permission
 // sheet takes pointer capture away from the page (Ümit #16238, #16239). A touch no longer starts at once: a finger that
 // slides off (a swipe or a brush on the way to ➤ or the keyboard) starts nothing (Ümit #22725, #22728: "it starts by
-// accident, I don't want it to start"). A tap starts on lifting the finger; a finger held still starts the hold.
+// accident, I don't want it to start"). A tap starts on lifting the finger; a finger held still starts the hold, but not
+// while the phone has yet to ask for the microphone, as an iPhone does each time the app starts: its question ends a hold
+// anyway, and a finger resting on 🎤 while reading brought the question, or its refusal, out of nowhere (Ümit #42757).
 const HOLD_START_MS = 250;
 const TOUCH_SLOP_PX = 12;
 let touchAt: { x: number; y: number; timer: ReturnType<typeof setTimeout> } | undefined;
@@ -1259,14 +1272,22 @@ dom.voiceBtn.addEventListener(
     event.preventDefault();
     const touch = event.touches[0];
     // While recording (or opening), a touch acts at once as before: 🎤 again sends, or cancels the opening.
-    if (recording || opening) return beginVoicePress();
+    if (recording || opening) return beginVoicePress("a touch");
     if (touchAt) clearTimeout(touchAt.timer);
+    // Has the phone still to ask? Known well before the hold would begin.
+    let asks = false;
+    if (micTries.worked === 0) void microphonePermission().then((permission) => (asks = permission === "prompt"));
     touchAt = {
       x: touch?.clientX ?? 0,
       y: touch?.clientY ?? 0,
       timer: setTimeout(() => {
         touchAt = undefined;
-        beginVoicePress();
+        if (asks) {
+          showStatus("Tap 🎤 to record: holding it works once the microphone is allowed.");
+          setTimeout(hideStatus, 4000);
+          return;
+        }
+        beginVoicePress("a finger held on it");
       }, HOLD_START_MS),
     };
   },
@@ -1294,7 +1315,7 @@ dom.voiceBtn.addEventListener(
       // A tap: lifted before the hold began, without sliding off. It records until ➤.
       clearTimeout(touchAt.timer);
       touchAt = undefined;
-      beginVoicePress();
+      beginVoicePress("a tap");
       held = false;
       return;
     }
@@ -1313,7 +1334,7 @@ dom.voiceBtn.addEventListener("touchcancel", () => {
 dom.voiceBtn.addEventListener("click", () => {
   if (performance.now() - lastVoicePressAt < 700) return;
   held = false;
-  beginVoicePress();
+  beginVoicePress("a click with no touch before it");
   held = false;
 });
 
@@ -1361,6 +1382,7 @@ setIcon(dom.voicePause, "pause");
 export function startVoiceReply(view: View, reply: Message, part?: string): void {
   if (recording || opening) return;
   held = false;
+  startedBy = "a message's 🎤";
   if (voiceIntoBox() && view.kind === "conversation" && state.view.kind === "conversation" && view.id === state.view.id) {
     setReplyTo(reply, part);
     void start();

@@ -49,7 +49,11 @@ browserTest("the page reports whether the microphone reload button helped_case33
         addEventListener: () => {},
         removeEventListener: () => {},
         getUserMedia: async () => {
-          if (sessionStorage.getItem("test.micOpens") !== "1") throw new DOMException("The request is not allowed", "NotAllowedError");
+          if (sessionStorage.getItem("test.micOpens") !== "1") {
+            // After the reload the refusal takes as long as a question read and answered (Ümit #42753).
+            if (sessionStorage.getItem("test.slow")) await new Promise((resolve) => setTimeout(resolve, 900));
+            throw new DOMException("The request is not allowed", "NotAllowedError");
+          }
           const ctx = new AudioContext();
           const osc = ctx.createOscillator();
           const dest = ctx.createMediaStreamDestination();
@@ -80,6 +84,9 @@ browserTest("the page reports whether the microphone reload button helped_case33
     expect(await reportCount(1)).toBe(1);
     expect(voiceReports()[0]).toContain("microphone refused");
     expect(voiceReports()[0]).toContain("page started by the reload button no");
+    const refusedAfter = (report: string) => Number(/refused (\d+) ms after the request/.exec(report)?.[1]);
+    expect(refusedAfter(voiceReports()[0]!)).toBeLessThan(600);
+    await page.evaluate(() => sessionStorage.setItem("test.slow", "1"));
 
     // Reloaded with the button, and refused again: the reload did not help.
     await reload.click();
@@ -88,6 +95,7 @@ browserTest("the page reports whether the microphone reload button helped_case33
     expect(await reportCount(2)).toBe(2);
     expect(voiceReports()[1]).toContain("page started by the reload button yes");
     expect(voiceReports()[1]).toContain("(the reload did not help)");
+    expect(refusedAfter(voiceReports()[1]!)).toBeGreaterThanOrEqual(890);
 
     // Reloaded with the button, and this time the microphone opens: said once, not for later openings.
     await page.evaluate(() => sessionStorage.setItem("test.micOpens", "1"));
