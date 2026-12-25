@@ -1,3 +1,4 @@
+import type { Message } from "@agent-bus/protocol";
 import type { View } from "./state";
 
 /**
@@ -8,5 +9,7 @@ import type { View } from "./state";
 export const hooks = {
   applyView: (_view: View): void => {},
   showMessage: (_seq: number): Promise<void> => Promise.resolve(),
+  /** `message` shows in the call this page carries (calls.ts). */
+  shownInCall: (_message: Message): boolean => false,
   roomInView: (): void => {},
 };

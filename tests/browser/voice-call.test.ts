@@ -448,6 +448,18 @@ browserTest("alone with a listening agent, the call shows what is written of me 
     await listener.connection.write({ replyToSeq: Number(seq) }, "**Friday** it is.", { wake: [] } as never);
     await feed.getByText("scribe Friday it is.").waitFor({ timeout: 5000 });
     expect(await feed.locator(".call-said").count()).toBeLessThanOrEqual(2);
+    // What is answered in a sub-thread is not part of the call (Codex #42315).
+    const mine = (await post(hub, "/api/messages", "umit", { from: "umit", replyToSeq: Number(seq), text: "one more thing" })).message;
+    await post(hub, `/api/messages/${mine.seq}/title`, "umit", { from: "umit", title: "Side topic", sub: true });
+    await listener.connection.write({ replyToSeq: mine.seq }, "Only the side topic.", { wake: [] } as never);
+    await listener.connection.write({ replyToSeq: Number(seq) }, "Back to the call.", { wake: [] } as never);
+    await feed.getByText("scribe Back to the call.").waitFor({ timeout: 5000 });
+    expect(await feed.getByText("Only the side topic.").count()).toBe(0);
+    // An answer the call shows comes with no banner, which lay over the call's buttons; one it does not show has one.
+    const banners = umit.page.locator(".answer-toast");
+    await banners.filter({ hasText: "Only the side topic." }).waitFor({ timeout: 5000 });
+    expect(await banners.filter({ hasText: "Back to the call." }).count()).toBe(0);
+    await banners.first().getByRole("button", { name: /Close|Dismiss/ }).tap();
     if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/call-words.png` });
     // Her last words come only once she is in the next call: they are not that one's.
     let written!: () => void;

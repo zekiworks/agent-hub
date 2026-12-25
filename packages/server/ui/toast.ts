@@ -296,6 +296,8 @@ const answered = new Set<number>();
 export function showAnswer(message: Message, conversation: Conversation, at?: DeliveryWhere): boolean {
   if (answered.has(message.seq)) return false;
   answered.add(message.seq);
+  // On a phone it lay over the call's own buttons, hanging up among them.
+  if (hooks.shownInCall(message)) return false;
   if (!box || !moreButton) {
     box = h("div", "answer-toasts");
     box.setAttribute("aria-live", "polite");
