@@ -25,6 +25,8 @@ const frames = (ms: number): number => Math.round(ms / FRAME_MS);
 const BEFORE = frames(300);
 /** Quiet this long ends what was said. */
 const PAUSE = frames(800);
+/** What is quieter goes to speech-to-text at about this loudness (of 1), as the quieter voice messages have it. */
+const QUIET = 0.1;
 /** Less voice than this is a click or a cough. */
 const SHORTEST = frames(240);
 /** Voice this long is someone starting to speak, to which an answer being read gives way. */
@@ -34,7 +36,10 @@ const LONG = frames(18_000);
 const LONGEST = frames(28_000);
 const BREATH = frames(200);
 /** Never taken for voice below this (of 1), however quiet the room. */
-const FAINTEST = 0.008;
+const FAINTEST = 0.0015;
+/** A voice is this much louder than the room without one: its quietest moment of so long. Whoever speaks pauses within it. */
+const LOUDER = 3;
+const ROOM = frames(4000);
 
 /** Everyone quiet this long, and all of it written: a listening agent's turn; for one agent, not sooner than this after its last. */
 const TURN_PAUSE_MS = 2000;
@@ -47,8 +52,12 @@ export class Utterances {
   private quiet = 0;
   private recent: boolean[] = [];
   private talking = false;
-  /** How loud the room is without a voice: falls fast, rises slowly. */
-  private floor = 0.004;
+  /**
+   * How loud each moment of the last ROOM was. An average over what was not taken for voice rose with quiet speech, and
+   * took still louder speech for the room: hardly a word came through from a phone held away (Ümit #42207). A room not
+   * heard yet counts as quiet, for whoever speaks at once.
+   */
+  private levels: number[] = Array<number>(ROOM).fill(FAINTEST);
 
   constructor(private readonly done: (sound: Int16Array) => void) {}
 
@@ -65,8 +74,9 @@ export class Utterances {
     let sum = 0;
     for (const v of frame) sum += (v / 32768) ** 2;
     const level = Math.sqrt(sum / Math.max(1, frame.length));
-    const voice = level > Math.max(FAINTEST, this.floor * 3);
-    if (!voice) this.floor += (level - this.floor) * (level < this.floor ? 0.2 : 0.01);
+    this.levels.push(level);
+    this.levels.shift();
+    const voice = level > Math.max(FAINTEST, Math.min(...this.levels) * LOUDER);
     this.kept.push(frame);
     this.recent.push(voice);
     if (this.recent.length > 6) this.recent.shift();
@@ -101,8 +111,10 @@ export class Utterances {
   }
 }
 
-/** `sound` as a WAV file, which the speech-to-text service reads. */
+/** `sound` as a WAV file, which the speech-to-text service reads; quiet speech louder, which it otherwise takes for silence. */
 function wav(sound: Int16Array): ArrayBuffer {
+  const peak = sound.reduce((most, v) => Math.max(most, Math.abs(v)), 1) / 32768;
+  const louder = Math.min(20, Math.max(1, QUIET / peak));
   const out = new ArrayBuffer(44 + sound.length * 2);
   const view = new DataView(out);
   const word = (at: number, text: string): void => [...text].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
@@ -118,7 +130,7 @@ function wav(sound: Int16Array): ArrayBuffer {
   view.setUint16(34, 16, true);
   word(36, "data");
   view.setUint32(40, sound.length * 2, true);
-  new Int16Array(out, 44).set(sound);
+  new Int16Array(out, 44).set(louder === 1 ? sound : sound.map((v) => v * louder));
   return out;
 }
 
@@ -145,6 +157,8 @@ export class CallText {
   /** The newest line of what was said, when its first word was, and when someone was last heard speaking. */
   private newest = { seq: 0, began: 0 };
   private spokenAt = 0;
+  /** Nobody else is in the call: agents only listen. */
+  private alone = false;
 
   constructor(
     private readonly ctx: BusContext,
@@ -168,7 +182,8 @@ export class CallText {
     }
   }
 
-  hear(person: string, frame: Int16Array): void {
+  hear(person: string, frame: Int16Array, alone: boolean): void {
+    this.alone = alone;
     let said = this.said.get(person);
     if (!said) this.said.set(person, (said = new Utterances((sound) => this.write(person, sound))));
     said.hear(frame);
@@ -229,6 +244,7 @@ export class CallText {
   /** `person` is muted or gone: what they said so far is written. */
   pause(person: string): void {
     this.said.get(person)?.end();
+    this.said.delete(person);
   }
 
   /** The call is over; resolves once all of it is written. */
@@ -248,12 +264,13 @@ export class CallText {
   private write(person: string, sound: Int16Array): void {
     if (this.waiting >= WAITING) return this.fail("Speech-to-text is not keeping up: some of what is said is missing here.");
     this.waiting++;
+    const { alone } = this;
     const ended = Date.now();
     const began = ended - (sound.length / CALL_RATE) * 1000;
     this.queue = this.queue
       .then(async () => {
         const { text } = await Promise.race([
-          speechToText(this.ctx, wav(sound), this.sttUrl, person, undefined, true),
+          speechToText(this.ctx, wav(sound), this.sttUrl, person, undefined, !alone),
           Bun.sleep(WORDS_MS).then(() => {
             throw new Error("no answer in time");
           }),

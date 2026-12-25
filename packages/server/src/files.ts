@@ -160,8 +160,8 @@ export async function speechToText(
   sttUrl: string | undefined,
   asker?: string,
   language?: string,
-  /** Said to people in a call: `asker`'s voice language is what they dictate to agents in, not what they talk in. */
-  inCall = false
+  /** Said to other people: `asker`'s voice language is what they speak to agents in, not what they talk in. */
+  toPeople = false
 ): Promise<TranscriptResponse> {
   if (!sttUrl) throw new HttpError(503, "This Hub has no speech-to-text service (serve --stt-url)");
   let res: Response;
@@ -179,7 +179,7 @@ export async function speechToText(
     if (settings?.englishSpeech !== "whisper") query.set("english", "liquid");
     // The person's own voice language, if set (codex-ui #10803); else (or "auto") the one already found in this
     // recording; else the service's rule.
-    const chosen = inCall ? undefined : settings?.voiceLanguage && settings.voiceLanguage !== "auto" ? settings.voiceLanguage : (language ?? settings?.voiceLanguage);
+    const chosen = toPeople ? undefined : settings?.voiceLanguage && settings.voiceLanguage !== "auto" ? settings.voiceLanguage : (language ?? settings?.voiceLanguage);
     if (chosen) query.set("language", chosen);
     res = await fetch(`${sttUrl.replace(/\/+$/, "")}/transcribe?${query}`, { method: "POST", body: audio });
   } catch (error) {
