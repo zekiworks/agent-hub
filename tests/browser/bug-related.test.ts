@@ -98,15 +98,15 @@ browserTest("Add with Parent makes the bug a part of a bigger bug: the part show
   try {
     await openBug(page, "Dark mode buttons");
     await page.getByLabel("Add a related bug: number or words").fill(`#${whole}`);
-    await page.getByLabel("That bug is").selectOption({ label: "Parent" });
+    await page.getByLabel("That bug is").selectOption({ label: "Bigger bug (parent)" });
     await page.getByRole("button", { name: "Add", exact: true }).click();
-    const partOf = page.getByRole("list", { name: "Parent" });
+    const partOf = page.getByRole("list", { name: "Part of (parent)" });
     await partOf.getByRole("button", { name: `#${whole} Dark mode everywhere · Open` }).waitFor({ timeout: 10_000 });
     expect((await fields(piece)).partOf).toBe(whole);
 
     await partOf.getByRole("button", { name: `#${whole} Dark mode everywhere · Open` }).click();
     await page.getByRole("heading", { name: "Dark mode everywhere" }).waitFor({ timeout: 10_000 });
-    const parts = page.getByRole("list", { name: "Children" });
+    const parts = page.getByRole("list", { name: "Its parts (children)" });
     await parts.getByRole("button", { name: `#${piece} Dark mode buttons · Open` }).waitFor({ timeout: 10_000 });
     await parts.getByRole("button", { name: `Unlink bug #${piece}` }).click();
     await parts.waitFor({ state: "detached", timeout: 10_000 });
@@ -189,12 +189,12 @@ browserTest("That bug is offers Related, Parent, Child, Blocker and Blocked: eac
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${shop}`, width: 1400 });
   try {
     await openBug(page, "Search revamp");
-    expect(await page.getByLabel("That bug is").locator("option").allTextContents()).toEqual(["Related", "Parent", "Child", "Blocker", "Blocked"]);
+    expect(await page.getByLabel("That bug is").locator("option").allTextContents()).toEqual(["Related", "Bigger bug (parent)", "Part of this (child)", "Fix first (blocker)", "Waits for this (blocked)"]);
     const picked = [
-      [parent, "Search everywhere", "Parent", "Parent", "Children"],
-      [child, "Search filters", "Child", "Children", "Parent"],
-      [blocker, "Search index down", "Blocker", "Blocked by", "Blocks"],
-      [blocked, "Search analytics", "Blocked", "Blocks", "Blocked by"],
+      [parent, "Search everywhere", "Bigger bug (parent)", "Part of (parent)", "Its parts (children)"],
+      [child, "Search filters", "Part of this (child)", "Its parts (children)", "Part of (parent)"],
+      [blocker, "Search index down", "Fix first (blocker)", "Blocked by", "Blocks"],
+      [blocked, "Search analytics", "Waits for this (blocked)", "Blocks", "Blocked by"],
     ] as const;
     for (const [other, title, kind, here] of picked) {
       await page.getByLabel("Add a related bug: number or words").fill(String(other));
@@ -274,7 +274,7 @@ browserTest("the New bug form finds related bugs by words, picked with the keybo
     // An Enter too many files nothing.
     await box.press("Enter");
     // Two words out of order from the description, as a Blocker.
-    await form.getByLabel("That bug is", { exact: true }).selectOption({ label: "Blocker" });
+    await form.getByLabel("That bug is", { exact: true }).selectOption({ label: "Fix first (blocker)" });
     await box.pressSequentially("grill crumbs");
     await lit.waitFor({ timeout: 10_000 });
     expect(await rows.locator(".forward-label").allTextContents()).toEqual([`#${toaster} Toaster smells`]);
@@ -294,7 +294,7 @@ browserTest("the New bug form finds related bugs by words, picked with the keybo
     expect(await bugsTitled("Breakfast is late")).toEqual([]);
     // A number lists that bug, and Enter takes it; one parent, the last one.
     for (const seq of [oldParent, parent]) {
-      await form.getByLabel("That bug is", { exact: true }).selectOption({ label: "Parent" });
+      await form.getByLabel("That bug is", { exact: true }).selectOption({ label: "Bigger bug (parent)" });
       await box.fill(`#${seq}`);
       await rows.getByText(`#${seq} Kitchen epic`).waitFor({ timeout: 10_000 });
       await box.press("Enter");
@@ -303,7 +303,7 @@ browserTest("the New bug form finds related bugs by words, picked with the keybo
     expect(await picked.getByText("Kitchen epic one").count()).toBe(0);
     // One removed, one changed to a Child, and a number left in the box.
     await form.getByRole("button", { name: `Do not link bug #${parent}` }).click();
-    await form.getByLabel(`What #${kettle} is to this bug`).selectOption({ label: "Child" });
+    await form.getByLabel(`What #${kettle} is to this bug`).selectOption({ label: "Part of this (child)" });
     await box.fill(String(closed));
     await create.click();
     await page.getByRole("heading", { name: "Breakfast is late" }).waitFor({ timeout: 10_000 });
@@ -499,7 +499,7 @@ browserTest("on a bug's page the box finds by words too: a pick waits in the box
     await rows.first().click();
     expect(await box.inputValue()).toBe(`#${post1} Fence post leans`);
     expect((await fields(fence)).related).toEqual([gate]);
-    await page.getByLabel("That bug is").selectOption({ label: "Blocker" });
+    await page.getByLabel("That bug is").selectOption({ label: "Fix first (blocker)" });
     await page.getByRole("button", { name: "Add", exact: true }).click();
     await page.getByRole("list", { name: "Blocked by" }).getByRole("button", { name: `#${post1} Fence post leans · Open` }).waitFor({ timeout: 10_000 });
     // Words left unpicked add nothing.
@@ -531,7 +531,7 @@ for (const phone of [false, true]) {
       const open = page.getByRole("button", { name: "Create bug…", exact: true });
       await open.click({ timeout: 10_000 });
       const items = page.getByRole("menu", { name: "The new bug is" }).getByRole("menuitem");
-      expect(await items.allTextContents()).toEqual(["Similar to this", "Child of this", "Parent of this", "Blocks this", "Blocked by this"]);
+      expect(await items.allTextContents()).toEqual(["Similar to this", "Part of this (child)", "Bigger bug (parent)", "Blocks this", "Blocked by this"]);
       for (const item of await items.all()) {
         const box = (await item.boundingBox())!;
         expect([box.x >= 0, box.x + box.width <= (phone ? 390 : 1280), box.height >= (phone ? 44 : 20)]).toEqual([true, true, true]);
@@ -541,7 +541,7 @@ for (const phone of [false, true]) {
       const picked = form.getByRole("list", { name: "Bugs it will be linked with" }).getByRole("listitem");
       await picked.getByText(`#${first} ${title} · Fixed`).waitFor({ timeout: 10_000 });
       const relation = form.getByLabel(`What #${first} is to this bug`);
-      expect(await relation.locator("option").allTextContents()).toEqual(["Related", "Parent", "Child", "Blocker", "Blocked"]);
+      expect(await relation.locator("option").allTextContents()).toEqual(["Related", "Bigger bug (parent)", "Part of this (child)", "Fix first (blocker)", "Waits for this (blocked)"]);
       const [titleBox, description] = [form.getByLabel("Title", { exact: true }), form.getByLabel("Description", { exact: true })];
       expect([await form.getByLabel("Room", { exact: true }).inputValue(), await titleBox.inputValue(), await description.inputValue(), await relation.inputValue()]).toEqual([cafe, title, "", "related"]);
       expect(await description.evaluate((box) => box === document.activeElement)).toBe(!phone);
@@ -576,8 +576,8 @@ browserTest("Create bug…'s other entries say what the new bug is to this one, 
     const menu = page.getByRole("menu", { name: "The new bug is" });
     // How many ↓ to it; the heading it is under on the old bug's page, and the old bug's on its own.
     const entries = [
-      [1, "Child of this", "Children", "Parent"],
-      [2, `Parent of this · replaces #${old} as its parent`, "Parent", "Children"],
+      [1, "Part of this (child)", "Its parts (children)", "Part of (parent)"],
+      [2, `Bigger bug (parent) · replaces #${old} as its parent`, "Part of (parent)", "Its parts (children)"],
       [3, "Blocks this", "Blocked by", "Blocks"],
       [4, "Blocked by this", "Blocks", "Blocked by"],
     ] as const;
@@ -715,6 +715,7 @@ for (const phone of [false, true]) {
       await page.getByRole("button", { name: "Close as won't fix" }).waitFor({ timeout: 10_000 });
       const bugPage = await lines(page, ".bug-controls, .bug-wontfix, .bug-link-add, .bug-reply .bug-form-row");
       expect(bugPage.misaligned).toEqual([]);
+      if (process.env.SHOTS) await page.locator(".bug-link-add").evaluate((el) => el.scrollIntoView({ block: "center" })).then(() => page.screenshot({ path: `${process.env.SHOTS}/links-${phone ? "phone" : "computer"}.png` }));
       // The rows asked about (Can #35720): the other bug, "That bug is" and Add; Fixed beside Won't fix.
       expect(bugPage.names).toContainEqual(["Add a related bug: number or words", "That bug is", "Add"]);
       expect(bugPage.names.some((line) => line.includes("Won't fix…") && line.includes("Fixed"))).toBe(true);
