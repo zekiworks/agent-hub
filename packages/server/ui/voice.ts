@@ -112,6 +112,7 @@ export function reportRefusal(err: unknown, where: string, waited: boolean, acti
     `page open ${Math.round((Date.now() - pageStart) / 1000)} s; earlier in this page: opened ${micTries.worked}, refused ${micTries.refused}; ` +
     `page started by the reload button ${reloadedForMic === undefined ? "no" : `yes, ${Math.round((Date.now() - reloadedForMic) / 1000)} s ago (the reload did not help)`}`;
   const answered = refusedAfterMs === undefined ? "after an unknown time" : `${refusedAfterMs} ms after the request`;
+  refusedAfterMs = undefined;
   micTries.refused += 1;
   reloadedForMic = undefined;
   void microphonePermission()
@@ -1275,16 +1276,17 @@ dom.voiceBtn.addEventListener(
     if (recording || opening) return beginVoicePress("a touch");
     if (touchAt) clearTimeout(touchAt.timer);
     // Has the phone still to ask? Known well before the hold would begin.
-    let asks = false;
-    if (micTries.worked === 0) void microphonePermission().then((permission) => (asks = permission === "prompt"));
+    let asks = micTries.worked === 0;
+    if (asks) void microphonePermission().then((permission) => (asks = permission !== "granted"));
     touchAt = {
       x: touch?.clientX ?? 0,
       y: touch?.clientY ?? 0,
       timer: setTimeout(() => {
         touchAt = undefined;
         if (asks) {
-          showStatus("Tap 🎤 to record: holding it works once the microphone is allowed.");
-          setTimeout(hideStatus, 4000);
+          const hint = "Tap 🎤 to record: holding it works once the microphone is allowed.";
+          showStatus(hint);
+          setTimeout(() => dom.voiceBar.textContent === hint && hideStatus(), 4000);
           return;
         }
         beginVoicePress("a finger held on it");
