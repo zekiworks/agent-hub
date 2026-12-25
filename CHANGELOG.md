@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On a phone, a room's own pages (published HTML, Markdown and text files) are in its ⋯ menu, under Workspace;
+  the Workspace's own menu opens under ⋯, where an iPhone's clock hid it at the top left.
 - On a phone, a finger resting on 🎤 no longer asks for the microphone, or shows an error that it is not allowed, before the
   microphone was used once. A tap starts it; holding works from then on.
 - Move thread no longer takes another person's messages out of a direct message or a group message. Until now each of the

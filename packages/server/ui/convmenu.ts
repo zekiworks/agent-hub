@@ -20,7 +20,7 @@ import { makeOwnThread, newThread, renameThread, showThreads } from "./threadlis
 import { KINDS, openFiles } from "./files";
 import { openThread, threadsOn } from "./threads";
 import { moveThread, offerMoveThread } from "./movethread";
-import { openPane } from "./pane";
+import { contributedItems, openPane } from "./pane";
 import { scheduledApplies } from "./scheduled";
 
 const NOTIFY: Array<[NotifyLevel, string]> = [
@@ -313,6 +313,8 @@ function parentSelect(conv: Conversation): HTMLElement {
 
 /** The short menu under the name (Can #11480, codex-ui #11492), when open. */
 let nameMenu: HTMLElement | undefined;
+/** Draws the room's own pages in the open menu, again when their list arrives. */
+let drawPages: (() => void) | undefined;
 
 function closeNameMenu(focusName = false): void {
   if (!nameMenu) return;
@@ -421,6 +423,19 @@ function openNameMenu(): void {
   if (scheduledApplies(conv.id)) item("Scheduled work…", () => openPane("scheduled"));
   // Named and coloured as the desktop's purple Workspace tab (Ümit #19660, #20522: on the phone it is only in here).
   if (inMenu(dom.paneBtn)) item("Workspace", () => dom.paneBtn.click()).classList.add("entry-menu-workspace");
+  // The room's own pages (published HTML, Markdown, text) stand in the Workspace's menu, one level further down on a
+  // phone, where they were not found: here they follow it (Ümit #42772: "where is" #bugbench's results).
+  // They may arrive after the menu opened.
+  if (PHONE.matches) {
+    const after = menu.lastElementChild;
+    let shown: HTMLElement[] = [];
+    drawPages = () => {
+      for (const old of shown) old.remove();
+      shown = contributedItems(state.view).map((page) => item(page.label, page.choose));
+      if (after) after.after(...shown);
+    };
+    drawPages();
+  }
   // Pages from Tools (Demos, GPUs): a phone shows Tools on the conversation list only, so inside a room they are
   // here too (Ümit #24396, #24397: "where are the demos").
   if (PHONE.matches) for (const page of launcherItems()) item(page.label, page.open);
@@ -434,6 +449,8 @@ function openNameMenu(): void {
   const anchor = dom.convMoreBtn.offsetParent !== null ? dom.convMoreBtn : dom.convMenuBtn;
   const r = anchor.getBoundingClientRect();
   menu.style.top = `${Math.round(r.bottom + 4)}px`;
+  // More items than the screen has room for scroll.
+  menu.style.maxHeight = `calc(100dvh - ${Math.round(r.bottom + 12)}px)`;
   document.body.append(menu);
   const width = menu.offsetWidth;
   menu.style.left = `${Math.round(Math.max(8, Math.min(r.right - width, innerWidth - width - 8)))}px`;
@@ -444,6 +461,9 @@ function openNameMenu(): void {
 }
 
 document.addEventListener("click", () => closeNameMenu());
+document.addEventListener("workspace-menu-changed", () => {
+  if (nameMenu) drawPages?.();
+});
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && nameMenu) closeNameMenu(true);
 });

@@ -758,7 +758,8 @@ export function registerMenuItems(source: (view: View) => WorkspaceMenuItem[]): 
   menuItemSources.push(source);
 }
 
-function contributedItems(view: View): WorkspaceMenuItem[] {
+/** What the registered sources add for `view`: a conversation's own pages. */
+export function contributedItems(view: View): WorkspaceMenuItem[] {
   return menuItemSources.flatMap((source) => source(view));
 }
 
@@ -768,6 +769,7 @@ function contributedItems(view: View): WorkspaceMenuItem[] {
  */
 export function workspaceMenuChanged(): void {
   renderOpenMenuButton(dom.paneBtn.dataset.shown ?? "");
+  document.dispatchEvent(new Event("workspace-menu-changed"));
   if (!menu) return;
   closeMenu();
   if (!dom.paneBtn.hidden) dom.paneBtn.click();
@@ -864,13 +866,15 @@ dom.paneBtn.addEventListener("click", (event) => {
     });
     menu.append(close);
   }
-  // Under the Workspace tab at the header bar's right end (Can #20125, #20129), right edges aligned, kept on screen. (A
-  // phone, with no tab, gets it at the top left, from ⋯ → Workspace.)
+  // Under the Workspace tab at the header bar's right end (Can #20125, #20129), right edges aligned, kept on screen. A
+  // phone has no tab, so it stands under the ⋯ it was chosen from: at the top left it was behind an iPhone's clock
+  // (Ümit #42772).
   document.body.append(menu);
-  const r = dom.paneBtn.getBoundingClientRect();
+  const r = (dom.paneBtn.offsetParent === null ? dom.convMoreBtn : dom.paneBtn).getBoundingClientRect();
   const w = menu.offsetWidth;
   menu.style.left = `${Math.round(Math.max(8, Math.min(r.right - w, innerWidth - w - 8)))}px`;
   menu.style.top = `${Math.round(r.bottom + 4)}px`;
+  menu.style.maxHeight = `calc(100dvh - ${Math.round(r.bottom + 12)}px)`;
 });
 document.addEventListener("click", closeMenu);
 

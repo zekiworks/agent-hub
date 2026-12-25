@@ -130,3 +130,43 @@ browserTest("the File tab is named after the file it shows, not the conversation
     await context.close();
   }
 }, 30_000);
+
+browserTest("a phone has the conversation's pages in ⋯ itself, all in reach on a short screen (Ümit #42772)", async () => {
+  await sharePublished("scores.html", "text/html", "<h1>Scores on the phone</h1>", "Phone scores");
+  for (let n = 1; n <= 9; n++) await sharePublished(`note-${n}.md`, "text/markdown", `# Note ${n}`, `Note ${n}`);
+  const { page, context, errors } = await openSite(hub, { human: "carol", phone: true, width: 390, height: 640, hash: `#/c/${dm}` });
+  try {
+    // The list of pages comes after the menu is open.
+    await page.route("**/api/conversations/*/published", async (route) => {
+      await Bun.sleep(1500);
+      await route.continue();
+    });
+    await page.reload();
+    await page.locator("#conv-more-btn").tap({ timeout: 10_000 });
+    const pages = page.getByRole("menuitem", { name: /^(Phone scores|Note \d)$/ });
+    await pages.first().waitFor({ timeout: 10_000 });
+    expect(await pages.count()).toBe(10);
+    const labels = await page.locator(".name-menu .entry-menu-item").allTextContents();
+    expect(labels.indexOf("Phone scores")).toBeGreaterThan(labels.indexOf("Workspace"));
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pages-menu.png` });
+    // The last item of the menu can be scrolled to.
+    const last = page.locator(".name-menu .entry-menu-item").last();
+    await last.scrollIntoViewIfNeeded();
+    expect(await last.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+    await page.getByRole("menuitem", { name: "Phone scores" }).tap();
+    await page.frameLocator("iframe[title='The attached page']").getByRole("heading", { name: "Scores on the phone" }).waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Hide the Workspace" }).tap();
+
+    // The Workspace's own menu stands under ⋯, not in the corner behind an iPhone's clock.
+    await page.locator("#conv-more-btn").tap();
+    await page.getByRole("menuitem", { name: "Workspace", exact: true }).tap();
+    const menu = page.locator(".ws-menu");
+    await menu.getByText("Phone scores").waitFor({ timeout: 5_000 });
+    const [box, more] = [(await menu.boundingBox())!, (await page.locator("#conv-more-btn").boundingBox())!];
+    expect(box.y).toBeGreaterThanOrEqual(more.y + more.height);
+    expect(box.y + box.height).toBeLessThanOrEqual(640);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 40_000);
