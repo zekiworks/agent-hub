@@ -106,13 +106,15 @@ test("Whisper is given the Hub's names as a punctuated list, not bare words_case
   const log = path.join(scratch, "hotwords.jsonl");
   const port = await freePort();
   stt = spawn("python3", [SERVER_PY], {
-    env: { ...process.env, PYTHONPATH: standins, STT_HOST: "127.0.0.1", STT_PORT: String(port), STT_LIQUID_URL: "", HOTWORDS_LOG: log },
+    env: { ...process.env, PYTHONPATH: standins, STT_HOST: "127.0.0.1", STT_PORT: String(port), STT_LIQUID_URL: "", STT_LANGUAGES: "en", HOTWORDS_LOG: log },
     stdio: "ignore",
   });
   const sttUrl = `http://127.0.0.1:${port}`;
   await waitHealthy(sttUrl);
 
   hub = startHub({ humans: ["umit"], sttUrl });
+  // English is all that is spoken here, not all Whisper can write: Settings keeps its choices (Codex #42374).
+  expect(await (await fetch(`${hub.url}/api/speech-languages`, { headers: hub.as("umit") })).json()).toEqual({ languages: [] });
   for (const name of ["message-bus", "compactor"]) {
     const { connection } = await connectAgent(hub, name);
     closers.push(() => connection.close());
@@ -145,4 +147,47 @@ test("Whisper is given the Hub's names as a punctuated list, not bare words_case
   const quiet = await fetch(`${sttUrl}/transcribe?language=en&english=liquid`, { method: "POST", body: new Uint8Array(2048).fill(7) });
   expect(await quiet.json()).toMatchObject({ text: "" });
   expect(readFileSync(log, "utf8").trim().split("\n").length).toBe(given.length);
+}, 20_000);
+
+test("for a Hub of English speakers the service runs without Whisper: LFM3-Audio writes, another language is refused, and its server being away is said (Ümit #42260)", async () => {
+  scratch = mkdtempSync(path.join(tmpdir(), "stt-english-"));
+  const standins = path.join(scratch, "standins");
+  mkdirSync(path.join(standins, "faster_whisper"), { recursive: true });
+  for (const [name, source] of Object.entries(STANDINS)) writeFileSync(path.join(standins, name), source);
+  // Loading Whisper at all would end the service.
+  writeFileSync(path.join(standins, "faster_whisper/__init__.py"), "class WhisperModel:\n    def __init__(self, *a, **kw): raise SystemExit('Whisper loaded')\n");
+  // The service writes a WAV file for LFM3-Audio, which needs more of numpy than decoding does.
+  writeFileSync(
+    path.join(standins, "numpy.py"),
+    `${STANDINS["numpy.py"]}
+def clip(samples, low, high): return _Scaled()
+class _Scaled:
+    def __mul__(self, x): return self
+    def astype(self, t): return self
+    def tobytes(self): return bytes(32000)
+`
+  );
+  const liquid = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ choices: [{ message: { content: "We ship on Friday." } }] }) });
+  const port = await freePort();
+  stt = spawn("python3", [SERVER_PY], {
+    env: { ...process.env, PYTHONPATH: standins, STT_HOST: "127.0.0.1", STT_PORT: String(port), STT_LIQUID_URL: `http://127.0.0.1:${liquid.port}`, STT_ENGLISH_ONLY: "1", HOTWORDS_LOG: path.join(scratch, "log") },
+    stdio: "ignore",
+  });
+  const sttUrl = `http://127.0.0.1:${port}`;
+  await waitHealthy(sttUrl);
+  hub = startHub({ humans: ["umit"], sttUrl });
+  const ask = (path: string, init?: RequestInit) => fetch(`${hub!.url}${path}`, { ...init, headers: { "Content-Type": "application/json", ...hub!.as("umit") } });
+  const words = async () => {
+    const res = await ask("/api/transcribe", { method: "POST", body: new Uint8Array(2048).fill(7) });
+    return [res.status, await res.json()] as [number, { text?: string; error?: string }];
+  };
+  expect(await (await ask("/api/speech-languages")).json()).toEqual({ languages: ["en"] });
+  expect(await words()).toMatchObject([200, { text: "We ship on Friday.", language: "en" }]);
+  await ask("/api/settings", { method: "POST", body: JSON.stringify({ from: "umit", key: "voiceLanguage", value: "tr" }) });
+  const [status, { error }] = await words();
+  expect(status).toBe(502);
+  expect(error).toContain("writes English only");
+  await ask("/api/settings", { method: "POST", body: JSON.stringify({ from: "umit", key: "voiceLanguage", value: "en" }) });
+  await liquid.stop(true);
+  expect((await words())[1].error).toContain("LFM3-Audio server does not answer");
 }, 20_000);

@@ -9,6 +9,9 @@ With `?english=liquid` (what the Hub sends unless the person picked Whisper) and
 English is written by Liquid instead (compactor, 14 Nov, 100 FLEURS en_us clips: 5.3% word errors vs Whisper's 4.9%,
 0.4 s vs 1.5 s per clip); everything else, and Liquid failing, stays with Whisper. Liquid detects no language itself
 and is far worse in Turkish (55%), so Whisper always picks the language first.
+
+STT_ENGLISH_ONLY=1 is for a Hub whose people all speak English (Ümit #42260): Whisper is not loaded, LFM3-Audio at
+STT_LIQUID_URL writes everything, and a request in another language is refused.
 """
 
 import base64
@@ -37,12 +40,15 @@ THREADS = int(os.environ.get("STT_THREADS", "16"))
 # "cuda": 1.4 GB of a card, and 6 s of speech in 0.4 s; the same took 10 s on a busy CPU (Ümit #42236).
 DEVICE = os.environ.get("STT_DEVICE", "cpu")
 MAX_BYTES = 50 * 1024 * 1024
-LIQUID_URL = os.environ.get("STT_LIQUID_URL", "").rstrip("/")
 # The languages people speak on this bus, the usual one first. Whisper's own guess hears short Turkish clips as
 # English or Icelandic, so the first language is used unless Whisper is near-certain of another one in the list.
 # Empty: any language, Whisper's guess.
 LANGUAGES = [code for code in os.environ.get("STT_LANGUAGES", "tr,en").split(",") if code]
 OTHER_LANGUAGE_MIN = 0.85
+LIQUID_URL = os.environ.get("STT_LIQUID_URL", "").rstrip("/")
+ENGLISH_ONLY = os.environ.get("STT_ENGLISH_ONLY", "") == "1"
+if ENGLISH_ONLY and not LIQUID_URL:
+    sys.exit("stt: STT_ENGLISH_ONLY=1 needs an LFM3-Audio server in STT_LIQUID_URL")
 
 
 def load() -> tuple[WhisperModel, str]:
@@ -58,7 +64,7 @@ def load() -> tuple[WhisperModel, str]:
     return WhisperModel(MODEL, device="cpu", compute_type="int8", cpu_threads=THREADS), "cpu"
 
 
-model, runs_on = load()
+model, runs_on = (None, "") if ENGLISH_ONLY else load()
 # One transcription at a time: on the CPU the model uses all its threads for each.
 lock = threading.Lock()
 
@@ -119,7 +125,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path == "/health":
-            return self.reply(200, {"ok": True, "model": MODEL})
+            # "languages": all it can write. STT_LANGUAGES is not that, only what is spoken here: Whisper writes others when asked.
+            return self.reply(200, {"ok": True, "model": "LFM3-Audio-2B", "languages": ["en"]} if ENGLISH_ONLY else {"ok": True, "model": MODEL})
         self.reply(404, {"error": "not found"})
 
     def do_POST(self) -> None:
@@ -131,6 +138,8 @@ class Handler(BaseHTTPRequestHandler):
         english_by_liquid = query.get("english", [""])[0] == "liquid" and bool(LIQUID_URL)
         # The speaker's own setting (codex-ui #10803): a language code, or "auto" for Whisper's own guess.
         asked = query.get("language", [""])[0]
+        if ENGLISH_ONLY and asked not in ("", "auto", "en"):
+            return self.reply(422, {"error": "this Hub's speech-to-text writes English only: choose English under Settings, \"My voice messages are in\""})
         size = int(self.headers.get("Content-Length") or 0)
         if size <= 0 or size > MAX_BYTES:
             return self.reply(400, {"error": f"body must be 1 byte to {MAX_BYTES} bytes of audio"})
@@ -143,6 +152,14 @@ class Handler(BaseHTTPRequestHandler):
             if not get_speech_timestamps(samples):
                 print(f"no voice in {len(samples) / 16000:.1f}s", file=sys.stderr, flush=True)
                 return self.reply(200, {"text": "", "language": "", "duration": round(len(samples) / 16000, 2)})
+            if ENGLISH_ONLY:
+                duration = len(samples) / 16000
+                try:
+                    text = liquid_english(samples, timeout=30 + duration)
+                except Exception as error:
+                    return self.reply(503, {"error": f"the LFM3-Audio server does not answer ({error})"})
+                print(f"transcribed {duration:.1f}s (en, liquid) in {time.monotonic() - started:.1f}s", file=sys.stderr, flush=True)
+                return self.reply(200, {"text": text, "language": "en", "duration": round(duration, 2), "engine": "liquid"})
             with lock:
                 language = None
                 if asked and asked != "auto":
@@ -195,5 +212,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"stt: {MODEL} ({runs_on}) on http://{HOST}:{PORT}", file=sys.stderr, flush=True)
+    what = f"English only, LFM3-Audio at {LIQUID_URL}," if ENGLISH_ONLY else f"{MODEL} ({runs_on})"
+    print(f"stt: {what} on http://{HOST}:{PORT}", file=sys.stderr, flush=True)
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

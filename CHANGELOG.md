@@ -8,6 +8,7 @@
   and hardly written down. Alone with agents you are heard in the voice language of your Settings; short English sentences
   came out as Turkish. The call shows the last lines written, and the waveform moves with your own voice too, in green.
 - Speech-to-text can run on an NVIDIA card (`STT_DEVICE=cuda`).
+- A Hub whose people all speak English can run speech-to-text without Whisper (`STT_ENGLISH_ONLY=1`); Settings says so.
 - A recording without a voice in it stays without words. LFM3-Audio wrote a sentence for silence or a humming fan.
 - A long thread no longer freezes at each new message in its room. In Safari one of 1,500 messages stood still for 2 to
   5 seconds each time, most of all during a call that is written down.

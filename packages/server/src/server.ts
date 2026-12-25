@@ -29,7 +29,7 @@ import { handleAuth, type Caller } from "./auth-routes";
 import { BusContext, tokenHash } from "./context";
 import { canSee, handleConversationRoute, mayRead, type Reader } from "./conversations";
 import { BusDatabase } from "./db";
-import { getFile, MAX_FILE_BYTES, postFile, transcribeAudio, transcribeFile } from "./files";
+import { getFile, MAX_FILE_BYTES, postFile, speechLanguages, transcribeAudio, transcribeFile } from "./files";
 import { CORS_HEADERS, errorResponse, gzipLarge, HttpError, json, jsonNoStore, nonEmptyParam, readJsonObject } from "./http";
 import { SignUps } from "./sign-up";
 import { UpdateCheck, type UpdateCheckOptions } from "./update-check";
@@ -865,6 +865,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     if (method === "GET" && fileMatch?.[1]) return getFile(ctx, decodeURIComponent(fileMatch[1]), viewer, stillRead);
     const transcriptMatch = /^\/api\/files\/([^/]+)\/transcript$/.exec(pathname);
     if (method === "POST" && transcriptMatch?.[1]) return json(await transcribeFile(ctx, decodeURIComponent(transcriptMatch[1]), options.sttUrl, viewer));
+    if (method === "GET" && pathname === "/api/speech-languages") return json(await speechLanguages(options.sttUrl));
     if (method === "POST" && pathname === "/api/transcribe") {
       if (viewer.kind !== "human") throw new HttpError(403, "Only a signed-in person's box is written from speech");
       return json(await transcribeAudio(ctx, req, url, options.sttUrl, viewer.id));

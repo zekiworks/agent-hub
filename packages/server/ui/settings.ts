@@ -1,6 +1,6 @@
 // The Settings dialog: a person's own settings. On the bus (POST /api/settings): who writes their English voice
 // messages as text. In this browser: whether the routing lines under messages show (#10096), and typing suggestions.
-import type { AgentSettings, InstructionsResponse, NeedsModelsResponse } from "@agent-bus/protocol";
+import type { AgentSettings, InstructionsResponse, NeedsModelsResponse, SpeechLanguagesResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { closeWindowButton } from "./dialogs";
 import { dom } from "./dom";
@@ -51,6 +51,22 @@ function render(): void {
       note.textContent = errorText(err);
     }
   });
+  const voices = h("div");
+  voices.append(
+    voiceLanguageSetting(me?.settings.voiceLanguage),
+    h("h3", "", "Voice messages in English are written by"),
+    select,
+    h(
+      "p",
+      "dialog-hint",
+      "LFM3-Audio-2B is the default for English: about four times faster than Whisper on a CPU, with nearly the same " +
+        "accuracy. Whisper detects the language first; English goes to the model chosen here when this Hub runs " +
+        "LFM3-Audio, and every other language stays with Whisper. Without LFM3-Audio, or if it fails, Whisper writes " +
+        "English too. The measurements are in the project's docs (docs/models.md)."
+    ),
+    note,
+  );
+  if (state.speechToText) void englishOnly(voices, me?.settings.voiceLanguage);
   dom.settingsDialog.replaceChildren(
     head,
     micModeSetting(),
@@ -60,20 +76,7 @@ function render(): void {
     // Who writes voice messages out, only where the Hub has speech-to-text: without it the models named here never run
     // (1.2.2 new-user pass), and the recording stays audio.
     ...(state.speechToText
-      ? [
-          voiceLanguageSetting(me?.settings.voiceLanguage),
-          h("h3", "", "Voice messages in English are written by"),
-          select,
-          h(
-            "p",
-            "dialog-hint",
-            "LFM3-Audio-2B is the default for English: about four times faster than Whisper on a CPU, with nearly the same " +
-              "accuracy. Whisper detects the language first; English goes to the model chosen here when this Hub runs " +
-              "LFM3-Audio, and every other language stays with Whisper. Without LFM3-Audio, or if it fails, Whisper writes " +
-              "English too. The measurements are in the project's docs (docs/models.md)."
-          ),
-          note,
-        ]
+      ? [voices]
       : [
           h("h3", "", "Voice messages"),
           h(
@@ -276,6 +279,17 @@ function modelChoice(): HTMLElement {
   return wrap;
 }
 
+
+/**
+ * A Hub whose speech-to-text writes English only (STT_ENGLISH_ONLY) says so in `voices`, which then has nothing to
+ * choose but for someone who had set another language: refused, they need the way back.
+ */
+async function englishOnly(voices: HTMLElement, mine: AgentSettings["voiceLanguage"]): Promise<void> {
+  const { languages } = await api<SpeechLanguagesResponse>("/api/speech-languages").catch(() => ({ languages: [] as string[] }));
+  if (languages.length !== 1 || languages[0] !== "en") return;
+  voices.replaceChildren(h("h3", "", "Voice messages"), h("p", "dialog-hint", "This Hub writes English only, with LFM3-Audio-2B. What is said in another language comes out wrong."));
+  if (mine === "tr") voices.append(voiceLanguageSetting(mine));
+}
 
 /** The language of my voice messages (codex-ui #10803): only mine change; the bus's rule is the default. */
 function voiceLanguageSetting(current: AgentSettings["voiceLanguage"]): HTMLElement {

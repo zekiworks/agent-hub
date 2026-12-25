@@ -2087,6 +2087,11 @@ export interface AboutResponse {
   system: string;
 }
 
+/** GET /api/speech-languages: the only languages speech-to-text can write here (["en"]); [] when it does not limit them. */
+export interface SpeechLanguagesResponse {
+  languages: string[];
+}
+
 /** POST /api/files/:id/transcript: what was said in an audio file (voice messages). */
 export interface TranscriptResponse {
   text: string;
