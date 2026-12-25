@@ -1,7 +1,8 @@
 // What the agents listening to a room's call answer, read aloud in it (Ümit #40622: "waits until nobody is speaking, and
-// then its answer is read aloud in the call"). One voice for all agents, so each answer begins with its agent's name;
-// a long one is cut at a sentence, the whole of it stands in the call's thread. It gives way at once to a person who
-// starts to speak: what was left of that answer is not said again.
+// then its answer is read aloud in the call"). With several agents listening each answer begins with its agent's name; a
+// long one is cut at a sentence, the whole of it stands in the call's thread. Its sentences are made into sound one after
+// the other, and the first is heard while the next are made: whole, 14 seconds of speech took 5 to make, with the text
+// long there (Ümit #42854). It gives way at once to a person who starts to speak: what was left is not said again.
 import { CALL_FRAME, CALL_RATE, Resampler } from "./call-audio";
 import { language, plain } from "./speech";
 
@@ -10,8 +11,8 @@ const SPOKEN_CHARS = 300;
 /** Answers waiting to be read, at most: more, and the oldest are left to the thread. */
 const WAITING = 4;
 
-/** What is said of answer `text` by the agent called `name`. */
-export function spokenAnswer(name: string, text: string): string {
+/** What is said of answer `text` by the agent called `name`; without a name, by the only one there. */
+export function spokenAnswer(name: string | undefined, text: string): string {
   const whole = plain(text);
   let said = whole;
   if (whole.length > SPOKEN_CHARS) {
@@ -19,7 +20,18 @@ export function spokenAnswer(name: string, text: string): string {
     const end = Math.max(...[...cut.matchAll(/[.!?](?=\s)/g)].map((m) => m.index + 1), 0);
     said = `${end > 0 ? cut.slice(0, end) : `${cut.slice(0, cut.lastIndexOf(" "))}.`} ${language(whole) === "tr" ? "Devamı yazıda." : "The rest is in the thread."}`;
   }
-  return said && `${name.replace(/[-_]/g, " ")}: ${said}`;
+  return said && name !== undefined ? `${name.replace(/[-_]/g, " ")}: ${said}` : said;
+}
+
+/** `text` in the pieces it is made into sound in: its sentences, a short one with the next. */
+export function piecesOf(text: string): string[] {
+  const pieces: string[] = [];
+  for (const sentence of text.split(/(?<=[.!?…])\s+/)) {
+    const last = pieces.at(-1);
+    if (last !== undefined && last.length < 25) pieces[pieces.length - 1] = `${last} ${sentence}`;
+    else pieces.push(sentence);
+  }
+  return pieces;
 }
 
 /** The samples of a mono 16-bit WAV file, at a call's rate. */
@@ -47,13 +59,22 @@ export function samplesOf(wav: ArrayBuffer): Float32Array {
 
 interface Answer {
   agent: string;
-  text: string;
-  sound?: Float32Array;
+  pieces: string[];
+  /** Of its first pieces, as they are made. */
+  sounds: Float32Array[];
+  /** No more of them come. */
+  made: boolean;
+}
+/** The answer being read: `piece`, from sample `at` on. */
+interface Reading extends Answer {
+  piece: number;
+  at: number;
+  began: number;
 }
 
 export class CallVoice {
   private readonly waiting: Answer[] = [];
-  private current: (Answer & { sound: Float32Array; at: number; began: number }) | undefined;
+  private current: Reading | undefined;
   /** What was read lately: the words of each answer that were really played, and when, to know its echo by. */
   private said: Played[] = [];
   private stopped = false;
@@ -68,40 +89,56 @@ export class CallVoice {
     return this.current?.agent;
   }
 
-  /** `agent`, called `name`, answered `text`: read once it is sound and its turn. */
-  answer(agent: string, name: string, text: string): void {
+  /** `agent` answered `text`: read once its first sentence is sound and its turn. `name`: said first. */
+  answer(agent: string, name: string | undefined, text: string): void {
     const spoken = spokenAnswer(name, text);
     if (!spoken || this.stopped) return;
-    const answer: Answer = { agent, text: spoken };
+    const answer: Answer = { agent, pieces: piecesOf(spoken), sounds: [], made: false };
     this.waiting.push(answer);
     if (this.waiting.length > WAITING) this.waiting.shift();
-    this.speak(spoken, agent).then(
-      (wav) => (answer.sound = samplesOf(wav)),
-      (error: unknown) => {
-        console.error(`[call] reading aloud: ${error instanceof Error ? error.message : String(error)}`);
-        this.drop(answer);
+    void this.make(answer);
+  }
+
+  private async make(answer: Answer): Promise<void> {
+    try {
+      for (const piece of answer.pieces) {
+        // Given way, or its agent gone, meanwhile.
+        if (!this.waiting.includes(answer) && this.current?.sounds !== answer.sounds) return;
+        answer.sounds.push(samplesOf(await this.speak(piece, answer.agent)));
       }
-    ).catch((error: unknown) => {
+    } catch (error) {
       console.error(`[call] reading aloud: ${error instanceof Error ? error.message : String(error)}`);
-      this.drop(answer);
-    });
+      if (answer.sounds.length === 0) this.drop(answer);
+    }
+    // What is made of it is read.
+    answer.made = true;
+    if (this.current?.sounds === answer.sounds) this.current.made = true;
   }
 
   /** The next frame of what is read, into `out`; false when there is none. `quiet`: nobody is speaking, so one may begin. */
   read(out: Float32Array, quiet: boolean): boolean {
     if (!this.current) {
       const next = this.waiting[0];
-      if (!quiet || !next?.sound) return false;
+      if (!quiet || !next || next.sounds.length === 0) return false;
       this.waiting.shift();
-      this.current = { ...next, sound: next.sound, at: 0, began: Date.now() };
+      this.current = { ...next, piece: 0, at: 0, began: Date.now() };
       this.changed();
     }
-    const { sound, at } = this.current;
-    const piece = sound.subarray(at, at + CALL_FRAME);
+    const { sounds, piece, at, made } = this.current;
+    const sound = sounds[piece];
     out.fill(0);
-    out.set(piece);
+    if (!sound) {
+      // The next sentence is not made yet: silence until it is.
+      if (made) this.end();
+      return !made;
+    }
+    out.set(sound.subarray(at, at + CALL_FRAME));
     this.current.at += CALL_FRAME;
-    if (this.current.at >= sound.length) this.end();
+    if (this.current.at >= sound.length) {
+      this.current.piece++;
+      this.current.at = 0;
+      if (made && this.current.piece >= sounds.length) this.end();
+    }
     return true;
   }
 
@@ -159,10 +196,11 @@ interface Played {
 /** Sound comes back this long after it was sent, at most: on its way there and back, and in both buffers. */
 const ECHO_MS = 1000;
 
-/** The words of `answer` played so far, as its sound is through. */
-function playedOf(answer: { agent: string; text: string; sound: Float32Array; at: number; began: number }): Played {
-  const words = wordsOf(answer.text);
-  return { agent: answer.agent, played: words.slice(0, Math.ceil((words.length * answer.at) / answer.sound.length)), from: answer.began, until: Date.now() };
+/** The words of `answer` played so far: those of the pieces before, and of this one as its sound is through. */
+function playedOf({ agent, pieces, sounds, piece, at, began }: Reading): Played {
+  const now = wordsOf(pieces[piece] ?? "");
+  const part = at > 0 ? now.slice(0, Math.ceil((now.length * at) / sounds[piece]!.length)) : [];
+  return { agent, played: [...pieces.slice(0, piece).flatMap(wordsOf), ...part], from: began, until: Date.now() };
 }
 
 const wordsOf = (text: string): string[] => text.toLocaleLowerCase("tr").match(/[\p{L}\p{N}]+/gu) ?? [];

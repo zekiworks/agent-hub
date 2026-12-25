@@ -32,6 +32,18 @@ test("a delivery held while the agent was offline says how old it is; a fresh on
   expect(text(0, true)).not.toContain("Held while");
 });
 
+test("what was just said in a live call says that people wait for the answer; the call's other notices do not", () => {
+  const conversation = { id: "g_1", kind: "group", addressed: [], members: ["alpha", "beta", "carol"] } as never;
+  const footer = (text: string) =>
+    formatDelivery(
+      { type: "deliver", message: { seq: 9, id: "m", conversationId: "g_1", from: "system", fromKind: "agent", systemSource: "call", text, files: [], createdAt: Date.now(), expiresAt: Date.now() + 60_000, receipts: [{ to: "alpha" }, { to: "beta" }], wake: ["alpha"] }, conversation, replyTo: "@carol", wake: true } as never,
+      []
+    ).split("\n").at(-1);
+  expect(footer("call> 🎙 carol: is it live?")).toContain("Answer now, before any other work");
+  expect(footer("call> 🎙 carol: is it live?")).toEndWith("message-bus reply, message_id 9 → @carol.)");
+  expect(footer("call> The call ended after 4 minutes.")).not.toContain("Answer now");
+});
+
 test("a woken delivery names the agents not woken, so the woken one decides who acts next; others keep the plain footer", () => {
   const conversation = { id: "g_1", kind: "group", addressed: [], members: ["alpha", "beta", "carol", "gamma"] } as never;
   const message = (wake?: string[]) => ({

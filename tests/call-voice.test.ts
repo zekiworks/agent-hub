@@ -2,7 +2,7 @@
 // giving way to people, and known when it comes back through someone's microphone.
 import { expect, test } from "bun:test";
 import { CALL_FRAME } from "../packages/server/src/call-audio";
-import { CallVoice, samplesOf, spokenAnswer } from "../packages/server/src/call-voice";
+import { CallVoice, piecesOf, samplesOf, spokenAnswer } from "../packages/server/src/call-voice";
 import { toneWav } from "./support/tone";
 
 /** Reads until `voice` has nothing more: how many frames. */
@@ -20,6 +20,37 @@ test("an answer begins with its agent's name, without markdown, and a long one e
   expect(long.length).toBeLessThan(350);
   expect(long).toEndWith("And more words here. The rest is in the thread.");
   expect(spokenAnswer("codex", "Şimdi bakıyorum. ".repeat(40))).toEndWith("Şimdi bakıyorum. Devamı yazıda.");
+});
+
+test("an answer is heard from its first sentence on, while the next is still made; the only agent says no name", async () => {
+  expect(spokenAnswer(undefined, "It is live.")).toBe("It is live.");
+  expect(piecesOf("Yes. The build is green and it is live. The version is 1.4 now.")).toEqual(["Yes. The build is green and it is live.", "The version is 1.4 now."]);
+  const asked: string[] = [];
+  let second = (): void => {};
+  const voice = new CallVoice(async (text) => {
+    asked.push(text);
+    if (asked.length === 2) await new Promise<void>((resolve) => (second = resolve));
+    return toneWav(1);
+  }, () => {});
+  voice.answer("codex", undefined, "The build is green and it is live. The version is one point four now.");
+  await Bun.sleep(20);
+  const out = new Float32Array(CALL_FRAME);
+  const loud = (): boolean => out.some((v) => Math.abs(v) > 0.05);
+  expect([voice.read(out, true), loud()]).toEqual([true, true]);
+  for (let i = 0; i < 52; i++) voice.read(out, true);
+  // Between the two it is still the agent's turn, and quiet.
+  expect([voice.read(out, true), loud(), voice.speaking]).toEqual([true, false, "codex"]);
+  expect(voice.echoOf("the build is green and it is live", Date.now() - 500, Date.now())).toBe("codex");
+  expect(voice.echoOf("the version is one point four", Date.now() - 500, Date.now())).toBeUndefined();
+  second();
+  await Bun.sleep(20);
+  expect(Math.abs(readAll(voice) - 50)).toBeLessThan(3);
+  expect(voice.speaking).toBeUndefined();
+  // Given way in the middle: the rest is not even made.
+  voice.answer("codex", undefined, "The build is green and it is live. The version is one point four now. And there is a third sentence here.");
+  await Bun.sleep(1);
+  voice.giveWay();
+  expect(asked.length).toBeLessThanOrEqual(5);
 });
 
 test("a server's WAV comes out at the call's rate, also when it did not know its size", () => {

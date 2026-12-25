@@ -305,12 +305,19 @@ browserTest("on a phone the call window shows a room's seven agents without scro
     await ask.getByRole("checkbox", { name: "zeki", exact: true }).tap();
     await aloud.waitFor({ timeout: 5000 });
     expect(await seen()).toEqual([true, true, false, false]);
+    // Its voice is heard and changed from here (Ümit #42856), the window staying as it is.
+    await ask.getByRole("button", { name: "Voice of zeki…" }).tap();
+    const voice = umit.page.getByRole("dialog").filter({ has: umit.page.getByRole("heading", { name: "Voice of @zeki" }) });
+    await voice.getByRole("combobox").selectOption("male-4");
+    await voice.getByRole("button", { name: "Save" }).tap();
+    await voice.waitFor({ state: "detached", timeout: 5000 });
     await ask.getByText("What everyone says is written into this room").tap();
     for (const one of paragraphs) await one.waitFor({ timeout: 5000 });
     if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/call-window-ticked.png` });
     await ask.getByText("What everyone says is written into this room").tap();
     await ask.getByRole("checkbox", { name: "zeki", exact: true }).tap();
     expect(await seen()).toEqual([false, false, false, false]);
+    expect(await ask.getByRole("button", { name: /^Voice of/ }).count()).toBe(0);
   } finally {
     await umit.context.close();
     for (const { connection } of agents) connection.close();

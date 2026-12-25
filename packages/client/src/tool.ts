@@ -9,6 +9,7 @@ import { conversationLabel, defangHeaders, deliveryHeader, describeReceipts, for
 import { RESOURCES_AGENT_ID, type Reservation, type ReservationResponse, type Resource, type ResourcesResponse } from "../../protocol/src/resources";
 import { BUG_LINK_KINDS, bugLinks, etaWords, type ApprovalEvidenceRequest, type BugLinkKind, type Checklist, type ChecklistOp, type Conversation, type FileRef, type Message, type PostMessageResponse, type ReadResponse, type ReceiptEvent, type TaskType } from "../../protocol/src/types";
 import { hubEnv, hubHome } from "../../protocol/src/home";
+import { isSpokenLine } from "../../protocol/src/system";
 import type { BusConnection, Delivery } from "./connection";
 
 export const TOOL_NAME = "message-bus";
@@ -554,6 +555,13 @@ export function replyFooter(delivery: Delivery): string {
   const { message, replyTo } = delivery;
   const target = `${TOOL_NAME} reply, message_id ${message.seq} → ${replyTo}`;
   const wake = message.wake;
+  // Someone is on the line and waits: it came to @codex as one message among others, after a review (Codex #42861).
+  if (delivery.wake && isSpokenLine(message))
+    return (
+      "(This was just said in a live call you are in, and people wait in silence for your answer. Answer now, before any other work: " +
+      "one or two sentences, from what you know. If you would have to look something up, say so first, then look and answer again. " +
+      `If nothing is asked of you, end your turn without writing. ${target}.)`
+    );
   // @resources is the bus's own notice sender: it never acts on a message; the agent that handed it over already passed.
   const notWoken =
     delivery.wake && wake

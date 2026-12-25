@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- What a linked bug is to this one is said in plain words: bigger bug (parent), part of this (child), fix first
+  (blocker), waits for this (blocked).
+- In a call an agent's answer is heard from its first sentence on, while the rest is still made into speech, and the only
+  agent listening no longer says its name first.
 - On a phone, a room's own pages (published HTML, Markdown and text files) are in its ⋯ menu, under Workspace;
   the Workspace's own menu opens under ⋯, where an iPhone's clock hid it at the top left.
 - On a phone, a finger resting on 🎤 no longer asks for the microphone, or shows an error that it is not allowed, before the

@@ -8,6 +8,7 @@
 // Whoever comes in hears me only once this page has shown their name and played its sound (Can #40093): it tells the Hub
 // so ("shown"), which holds my voice back from them until then.
 import { CALL_CLOSED, MAX_CALL_AGENTS, MAX_CALL_PEOPLE, SYSTEM_AGENT_ID, isSpokenLine, plainText, type CallSeatResponse, type Conversation, type CallState, type IncomingRing, type Message, type MyCall } from "@agent-bus/protocol";
+import { chooseVoice } from "./agentvoice";
 import { ApiError, postJson, SESSION_KEY } from "./api";
 import { drawFeed, feedShown } from "./callfeed";
 import { cameraNote, drawCamera, drawScreen, followCameras, pictureDue, pictures, pressCamera, pressScreen, showing } from "./cameras";
@@ -340,14 +341,26 @@ function pick(conv: Conversation, calling: boolean): Promise<Pick | undefined> {
   aloudTick.type = "checkbox";
   aloudTick.checked = calling || listening.length === 0 ? last?.aloud !== false : now.call?.aloud === true;
   aloud.append(aloudTick, h("span", "", "Read their answers aloud in the call"));
+  // Where someone first hears them is where they look for changing them (Ümit #42856).
+  const voices = h("div", "call-voices");
   const cost = h("p", "dialog-hint", "Each turn of a listening agent uses its own model.");
   function check(): void {
     const [called, heard] = [calling ? ring.chosen().length : 0, listen.chosen().length];
     aloud.hidden = cost.hidden = heard === 0;
+    voices.replaceChildren(
+      ...page.participants
+        .filter((p) => aloudTick.checked && listen.chosen().includes(p.id))
+        .map((agent) => {
+          const button = control("link-btn", () => chooseVoice(agent));
+          button.textContent = `Voice of ${participantDisplayName(agent.id)}…`;
+          return button;
+        })
+    );
     why.textContent =
       called + 1 > MAX_CALL_PEOPLE ? `A call holds ${MAX_CALL_PEOPLE} people, you included.` : heard > MAX_CALL_AGENTS ? `At most ${MAX_CALL_AGENTS} agents listen to a call.` : calling && called + heard === 0 ? "Tick someone to ring, or an agent to listen." : "";
     go.disabled = why.textContent !== "";
   }
+  aloudTick.addEventListener("change", check);
   check();
   const cancel = control("btn", () => dialog.close());
   cancel.textContent = "Cancel";
@@ -361,7 +374,7 @@ function pick(conv: Conversation, calling: boolean): Promise<Pick | undefined> {
   notes.append(h("summary", "", about));
   if (calling) notes.append(h("p", "", `${page.speechToText ? "Speech-to-text writes it." : "This Hub has no speech-to-text service."} The sound is not kept. Experimental.`));
   if (listen.box.querySelector("input")) {
-    if (page.textToSpeech) listen.box.append(aloud);
+    if (page.textToSpeech) listen.box.append(aloud, voices);
     form.append(listen.box, cost);
     notes.append(h("p", "", "A listening agent gets a turn at each pause and answers in the call's thread when it has something to add."));
   } else if (!calling) form.append(h("p", "", "No agent of this room is connected now."));
