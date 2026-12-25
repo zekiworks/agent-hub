@@ -141,6 +141,7 @@ beforeAll(async () => {
   scratch = mkdtempSync(join(tmpdir(), "stt-standin-"));
   mkdirSync(join(scratch, "faster_whisper"));
   writeFileSync(join(scratch, "faster_whisper", "__init__.py"), STANDIN);
+  writeFileSync(join(scratch, "faster_whisper", "vad.py"), "def get_speech_timestamps(samples): return [{}]\n");
   writeFileSync(join(scratch, "transcript.txt"), "");
   const port = await freePort();
   stt = spawn(python, ["server.py"], {

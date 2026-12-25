@@ -12,10 +12,11 @@ const PROBE = `
 import json, sys
 from types import ModuleType
 sys.path.insert(0, sys.argv[1])
-for name in ("av", "numpy", "faster_whisper"):
+for name in ("av", "numpy", "faster_whisper", "faster_whisper.vad"):
     sys.modules[name] = ModuleType(name)
 sys.modules["numpy"].ndarray = list
 sys.modules["faster_whisper"].WhisperModel = lambda *a, **kw: object()
+sys.modules["faster_whisper.vad"].get_speech_timestamps = lambda samples: [{}]
 import server
 print(json.dumps([server.no_speech(t) for t in json.loads(sys.argv[2])]))
 `;
