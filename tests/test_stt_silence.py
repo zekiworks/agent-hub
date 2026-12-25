@@ -30,6 +30,11 @@ class NoSpeechTests(unittest.TestCase):
         self.assertTrue(no_speech("Altyazı M.K."))
         self.assertTrue(no_speech("Altyazı M."))  # the first room call, 24 Dec
 
+    def test_punctuation_alone_is_noise(self):
+        self.assertTrue(no_speech(". ."))  # a room call, 25 Dec: it was written down and gave an agent a turn
+        self.assertTrue(no_speech("…"))
+        self.assertFalse(no_speech("5."))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -167,7 +167,8 @@ class _Scaled:
     def tobytes(self): return bytes(32000)
 `
   );
-  const liquid = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ choices: [{ message: { content: "We ship on Friday." } }] }) });
+  let heard = "We ship on Friday.";
+  const liquid = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ choices: [{ message: { content: heard } }] }) });
   const port = await freePort();
   stt = spawn("python3", [SERVER_PY], {
     env: { ...process.env, PYTHONPATH: standins, STT_HOST: "127.0.0.1", STT_PORT: String(port), STT_LIQUID_URL: `http://127.0.0.1:${liquid.port}`, STT_ENGLISH_ONLY: "1", HOTWORDS_LOG: path.join(scratch, "log") },
@@ -183,6 +184,9 @@ class _Scaled:
   };
   expect(await (await ask("/api/speech-languages")).json()).toEqual({ languages: ["en"] });
   expect(await words()).toMatchObject([200, { text: "We ship on Friday.", language: "en" }]);
+  // Punctuation alone is nothing said (Codex #42608).
+  heard = ". .";
+  expect(await words()).toMatchObject([200, { text: "" }]);
   await ask("/api/settings", { method: "POST", body: JSON.stringify({ from: "umit", key: "voiceLanguage", value: "tr" }) });
   const [status, { error }] = await words();
   expect(status).toBe(502);

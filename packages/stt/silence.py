@@ -26,11 +26,17 @@ _PHRASES = {p.rstrip(".!?…") for p in SILENCE_PHRASES}
 _REPEATED = re.compile(r"(.{1,3}?)\1{5,}")
 
 
+def wordless(text: str) -> bool:
+    """True for a transcript without a letter or digit: ". ." for a sound in a call, by whichever model."""
+    return not any(ch.isalnum() for ch in text)
+
+
 def no_speech(text: str) -> bool:
-    """True for one of SILENCE_PHRASES (Python lowercases "İ" to "i" plus a combining dot, so it is folded first; end
-    punctuation ignored), or a letter-free transcript that is mostly one short piece repeated."""
+    """What Whisper writes for no speech: True for a wordless transcript, for one of SILENCE_PHRASES (Python
+    lowercases "İ" to "i" plus a combining dot, so it is folded first; end punctuation ignored), or a letter-free
+    transcript that is mostly one short piece repeated."""
     plain = text.replace("İ", "i").lower().strip().rstrip(".!?…").strip()
-    if plain in _PHRASES:
+    if plain in _PHRASES or wordless(plain):
         return True
     if any(ch.isalpha() for ch in plain):
         return False

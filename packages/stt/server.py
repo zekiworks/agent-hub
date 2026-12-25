@@ -31,7 +31,7 @@ import numpy as np
 from faster_whisper import WhisperModel
 from faster_whisper.vad import get_speech_timestamps
 
-from silence import no_speech, unloop
+from silence import no_speech, unloop, wordless
 
 MODEL = os.environ.get("STT_MODEL", "mobiuslabsgmbh/faster-whisper-large-v3-turbo")
 HOST = os.environ.get("STT_HOST", "127.0.0.1")
@@ -114,7 +114,7 @@ def liquid_english(samples: np.ndarray, patience: float, per_second: float) -> s
     """English speech to text by LFM3-Audio. Each part may take `patience` seconds, and `per_second` for each of its own."""
     parts = pieces(samples)
     texts = [liquid_part(part, patience + per_second * len(part) / 16000) for part in parts if len(parts) == 1 or get_speech_timestamps(part)]
-    return " ".join(text for text in texts if text)
+    return " ".join(text for text in texts if not wordless(text))
 
 
 def liquid_part(samples: np.ndarray, timeout: float) -> str:
