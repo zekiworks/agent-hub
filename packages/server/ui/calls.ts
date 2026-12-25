@@ -448,6 +448,8 @@ export function drawRoomCall(): void {
   if (button.hidden || !conv) return;
   const running = now.rooms?.find((r) => r.id === conv.id);
   const mine = now.call?.room?.id === conv.id;
+  // On a phone the open call's own red button stands right under it: one is enough (Ümit #42912).
+  button.hidden = mine && PHONE.matches && sound?.ticket !== undefined && feedShown();
   button.classList.toggle("on", running !== undefined && !mine);
   button.classList.toggle("call-end", mine);
   setIcon(button, mine ? "phone-off" : "phone", running && !mine ? "Join" : undefined);
@@ -605,10 +607,12 @@ new IntersectionObserver((entries) => {
 }).observe(dom.callHangup);
 
 /** "With Umit, Zarife", "Calling Umit…", and what is particular about it. */
-function describe(at: MyCall): string {
+function describe(at: MyCall, titled?: "here" | "elsewhere"): string {
   const people = at.people.filter((p) => p.id !== page.me).map((p) => `${participantDisplayName(p.id)}${p.muted ? " (muted)" : ""}`);
   const parts = [people.length > 0 ? `With ${nameList(people)}` : "", at.ringing.length > 0 ? `Calling ${others(at.ringing)}…` : ""];
-  if (at.room) parts.push(`${at.room.name}${at.room.written ? ", written down there" : ""}`);
+  // The feed has the room in its title, and room to say what becomes of the words (Ümit #42912).
+  if (at.room && !titled) parts.push(at.room.name);
+  if (at.room?.written && titled) parts.push(`What you say is saved ${titled === "elsewhere" ? "there" : "here"} as text`);
   return parts.filter(Boolean).join(" · ");
 }
 
@@ -640,11 +644,11 @@ function control(className: string, act: () => void): HTMLButtonElement {
 }
 
 /** What the call is, its time, and "Move here" when another page of mine carries it. */
-function lineOf(at: MyCall, away = !feedShown()): HTMLElement[] {
-  const parts: HTMLElement[] = [h("span", "call-with", describe(at)), h("span", "call-time", clock(at))];
+function lineOf(at: MyCall, titled?: "here" | "elsewhere"): HTMLElement[] {
+  const parts: HTMLElement[] = [h("span", "call-with", describe(at, titled)), h("span", "call-time", clock(at))];
   if (at.room?.written) {
     const ear = control("link-btn call-ears", changeListening);
-    ear.textContent = at.speaking ? `🔊 ${participantDisplayName(at.speaking)}` : at.listening?.length ? `👂 ${nameList(at.listening.map(participantDisplayName))}` : "👂 No agent listens";
+    ear.textContent = at.speaking ? `🔊 ${participantDisplayName(at.speaking)}` : at.thinking?.length ? `💭 ${nameList(at.thinking.map(participantDisplayName))} ${at.thinking.length === 1 ? "is" : "are"} thinking…` : at.listening?.length ? `👂 ${nameList(at.listening.map(participantDisplayName))} ${at.listening.length === 1 ? "is" : "are"} listening` : "👂 No agent is listening";
     ear.title = "Agents listening to this call: change them";
     parts.push(ear);
   }
@@ -655,7 +659,7 @@ function lineOf(at: MyCall, away = !feedShown()): HTMLElement[] {
     parts.push(move);
   }
   // On a phone's list, or behind its Workspace.
-  if (sound?.ticket !== undefined && away) {
+  if (sound?.ticket !== undefined && !titled && !feedShown()) {
     const show = control("link-btn", () => showFeed(at));
     show.textContent = "Show";
     show.title = "Open the call in the main pane";
@@ -780,7 +784,7 @@ export function draw(): void {
   const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, showing(), cameraNote(), pictures.childElementCount, elsewhere, sound?.heard !== undefined, words]);
   if (next === drawn) return;
   drawn = next;
-  drawFeed(mine ? { line: lineOf(at, false), pictures, words: drawWords(at), buttons: callControls(), heard: sound?.heard, said: sound?.said, elsewhere } : undefined);
+  drawFeed(mine ? { title: at.room ? `Call in ${at.room.name}` : "Call", line: lineOf(at, elsewhere ? "elsewhere" : "here"), pictures, words: drawWords(at), buttons: callControls(), heard: sound?.heard, said: sound?.said, elsewhere } : undefined);
   const shown: HTMLElement[] = now.rings.map(ringCard);
   if (noticeText) {
     const note = h("div", "call-card call-note", noticeText);

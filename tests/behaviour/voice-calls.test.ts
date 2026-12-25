@@ -686,7 +686,7 @@ test("what someone says in a call is not taken for the language they dictate in"
 
 /** Pages for `ids` in a room with the agents alpha and beta, each noting what reaches it and whether it starts a turn. */
 async function listeners(ids: string[], options: Record<string, unknown> = {}): Promise<{ phones: Phone[]; room: string; got: Record<string, { text: string; wake: boolean }[]>; id: Record<string, string>; agents: Record<string, BusConnection>; close: () => void }> {
-  const { phones, room, close } = await openRoom(ids, [], { calls: { pauseMs: 300, turnMs: 1500 }, ...options });
+  const { phones, room, close } = await openRoom(ids, [], { calls: { pauseMs: 300, turnMs: 1500, momentMs: 60_000 }, ...options });
   const got: Record<string, { text: string; wake: boolean }[]> = {};
   const id: Record<string, string> = {};
   const agents: Record<string, BusConnection> = {};
@@ -766,6 +766,58 @@ test("a listening agent gets one turn when everyone has paused, with all that wa
   close();
 }, 40_000);
 
+test("an agent asked something says that it needs a moment, once and only while it does, and the call shows that it thinks (Ümit #42916)", async () => {
+  const asked: string[] = [];
+  /** Made before anyone needs them, and only once. */
+  const moments: string[] = [];
+  const tts = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const { input } = (await req.json()) as { input: string };
+      (/moment|bakıyorum/i.test(input) ? moments : asked).push(input);
+      return new Response(toneWav(1, TONES.zarife!));
+    },
+  });
+  const { phones, room, got, id, agents, close } = await listeners(["can", "umit"], { ttsUrl: `http://127.0.0.1:${tts.port}`, calls: { pauseMs: 300, turnMs: 500, momentMs: 1200 } });
+  const [can, umit] = phones as [Phone, Phone];
+  try {
+    await can.callRoom(room, undefined, { ring: ["umit"], listen: [id.beta] });
+    await until(() => umit.state.rings.length === 1, "her prompt");
+    await umit.join();
+    await until(() => can.heard.length > 0 && umit.heard.length > 0, "the call");
+    muteAll(phones);
+    const opening = (await writes(room, 1))[0]!.seq;
+    // People talking to each other: it has its turn, and nothing is asked of it.
+    await says(can, "We could go for lunch at one.");
+    await until(() => got.beta!.some((d) => d.wake), "its turn");
+    await Bun.sleep(1800);
+    expect([asked, can.state.call?.thinking, can.state.call?.speaking]).toEqual([[], undefined, undefined]);
+    expect(moments.length).toBe(4);
+
+    await says(can, "Beta, is the build green?");
+    await until(() => can.state.call?.thinking?.[0] === id.beta, "that it thinks");
+    expect(umit.state.call?.thinking).toEqual([id.beta!]);
+    await until(() => can.state.call?.speaking === id.beta, "its moment");
+    await until(() => can.state.call?.speaking === undefined, "its end");
+    await Bun.sleep(1800);
+    expect(can.state.call?.speaking).toBeUndefined();
+    await agents.beta!.write({ replyToSeq: opening }, "It is green.", { wake: [] });
+    await until(() => can.state.call?.thinking === undefined, "its answer");
+    await until(() => asked.length === 1, "its answer aloud");
+
+    // One that answers at once asks for none.
+    await says(can, "Beta, and the tests?");
+    await until(() => can.state.call?.thinking !== undefined, "that it thinks again");
+    await agents.beta!.write({ replyToSeq: opening }, "All of them pass.", { wake: [] });
+    await Bun.sleep(1800);
+    expect(asked).toEqual(["It is green.", "All of them pass."]);
+    expect(moments.length).toBe(4);
+  } finally {
+    close();
+    tts.stop(true);
+  }
+}, 40_000);
+
 test("a listening agent's answer in the call's thread is read aloud to everyone once nobody speaks, stops when someone starts, and can be turned off", async () => {
   // The voice: 3 s of a tone of its own.
   const asked: string[] = [];
@@ -774,6 +826,7 @@ test("a listening agent's answer in the call's thread is read aloud to everyone 
     port: 0,
     async fetch(req) {
       const { input, voice } = (await req.json()) as { input: string; voice: string };
+      if (/moment|bakıyorum/i.test(input)) return new Response(toneWav(0.1));
       asked.push(input);
       voices.push(voice);
       // 3 s of Zarife's tone once played at the agent's pitch.
@@ -918,6 +971,10 @@ test("one person and a listening agent are a call, which another person can join
   expect((await can.callRoom(room, undefined, { ring: [], listen: [id.beta] })).status).toBe(200);
   await until(() => can.state.call?.since !== undefined, "the call");
   expect(umit.state.rings).toEqual([]);
+  // Its name alone, also misheard, is no question yet (Ümit #42912).
+  for (const name of ["Beta.", "Hey, Beta?"]) await says(can, name);
+  await Bun.sleep(1500);
+  expect(got.beta!.filter((d) => d.wake)).toEqual([]);
   await says(can, "Beta, what is left to do?");
   await until(() => got.beta!.some((d) => d.wake && d.text.includes("what is left")), "its turn");
   // Alone with agents he is heard in the voice language of his settings (Ümit #42251); among people, as it sounds.

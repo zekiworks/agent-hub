@@ -34,6 +34,9 @@ export function piecesOf(text: string): string[] {
   return pieces;
 }
 
+/** What an agent says that was asked something and is still at it (Ümit #42916): made once it listens, to be there in time. */
+const MOMENTS = { en: ["One moment, I'm checking.", "Let me look, one moment."], tr: ["Bir dakika, bakıyorum.", "Hemen bakıyorum, bir saniye."] };
+
 /** The samples of a mono 16-bit WAV file, at a call's rate. */
 export function samplesOf(wav: ArrayBuffer): Float32Array {
   const view = new DataView(wav);
@@ -64,6 +67,8 @@ interface Answer {
   sounds: Float32Array[];
   /** No more of them come. */
   made: boolean;
+  /** Not an answer: it only asks for a moment, and says nothing once the answer is there. */
+  moment?: true;
 }
 /** The answer being read: `piece`, from sample `at` on. */
 interface Reading extends Answer {
@@ -78,10 +83,12 @@ export class CallVoice {
   /** What was read lately: the words of each answer that were really played, and when, to know its echo by. */
   private said: Played[] = [];
   private stopped = false;
+  /** The agents whose MOMENTS are made. */
+  private readonly prepared = new Set<string>();
 
-  /** `speak`: a text as WAV, in the agent's voice. `changed`: another agent's answer is being read, or none. */
+  /** `speak`: a text as WAV, in the agent's voice; `fixed`: one of MOMENTS. `changed`: another agent's answer is being read, or none. */
   constructor(
-    private readonly speak: (text: string, agent: string) => Promise<ArrayBuffer>,
+    private readonly speak: (text: string, agent: string, fixed?: boolean) => Promise<ArrayBuffer>,
     private readonly changed: () => void
   ) {}
 
@@ -89,8 +96,29 @@ export class CallVoice {
     return this.current?.agent;
   }
 
+  private async prepare(agent: string): Promise<void> {
+    this.prepared.add(agent);
+    // One after the other: what someone waits for goes first.
+    for (const says of [...MOMENTS.en, ...MOMENTS.tr]) if (!this.stopped) await this.speak(says, agent, true).catch(() => undefined);
+  }
+
+  /** `agent`, asked something in `words`, asks for a moment. */
+  moment(agent: string, words: string): void {
+    const says = MOMENTS[language(words)];
+    const answer: Answer = { agent, pieces: [says[Math.floor(Math.random() * says.length)]!], sounds: [], made: false, moment: true };
+    this.waiting.unshift(answer);
+    void this.make(answer);
+  }
+
+  /** `agent` needs none any more. */
+  noMoment(agent: string): void {
+    const at = this.waiting.findIndex((a) => a.moment && a.agent === agent);
+    if (at >= 0) this.waiting.splice(at, 1);
+  }
+
   /** `agent` answered `text`: read once its first sentence is sound and its turn. `name`: said first. */
   answer(agent: string, name: string | undefined, text: string): void {
+    this.noMoment(agent);
     const spoken = spokenAnswer(name, text);
     if (!spoken || this.stopped) return;
     const answer: Answer = { agent, pieces: piecesOf(spoken), sounds: [], made: false };
@@ -104,7 +132,7 @@ export class CallVoice {
       for (const piece of answer.pieces) {
         // Given way, or its agent gone, meanwhile.
         if (!this.waiting.includes(answer) && this.current?.sounds !== answer.sounds) return;
-        answer.sounds.push(samplesOf(await this.speak(piece, answer.agent)));
+        answer.sounds.push(samplesOf(await this.speak(piece, answer.agent, answer.moment)));
       }
     } catch (error) {
       console.error(`[call] reading aloud: ${error instanceof Error ? error.message : String(error)}`);
@@ -149,6 +177,7 @@ export class CallVoice {
 
   /** `agents` still listen; the others' answers are not read any more. */
   keep(agents: readonly string[]): void {
+    for (const agent of agents) if (!this.prepared.has(agent)) void this.prepare(agent);
     for (const answer of [...this.waiting]) if (!agents.includes(answer.agent)) this.drop(answer);
     if (this.current && !agents.includes(this.current.agent)) this.end();
   }

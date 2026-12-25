@@ -1,5 +1,5 @@
 // The viewer WebSocket (/ws/viewer): connects, reconnects with backoff, shows the link status.
-import { isJsonObject, type ViewerClientFrame, type ViewerServerFrame } from "@agent-bus/protocol";
+import { isJsonObject, ownCallTimes, type ViewerClientFrame, type ViewerServerFrame } from "@agent-bus/protocol";
 import { SESSION_KEY } from "./api";
 import { dom } from "./dom";
 
@@ -58,7 +58,7 @@ function connect(): void {
     if (typeof event.data !== "string") return;
     let frame: unknown;
     try {
-      frame = JSON.parse(event.data);
+      frame = JSON.parse(ownCallTimes(event.data));
     } catch {
       return;
     }

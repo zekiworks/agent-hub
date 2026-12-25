@@ -1,5 +1,5 @@
 // The main pane: header and messages (with quotes, receipts, attachments), and renderAll.
-import { addressedPeople, chainParent, mentionedIds, RETIRED_AFTER_DAYS, senderLabel, type Conversation, type FileRef, type Message, type Quote, type ReceiptEvent } from "@agent-bus/protocol";
+import { addressedPeople, CALL_SYSTEM_SOURCE, chainParent, mentionedIds, RETIRED_AFTER_DAYS, senderLabel, type Conversation, type FileRef, type Message, type Quote, type ReceiptEvent } from "@agent-bus/protocol";
 import { renderFile } from "./attachments";
 import { drawRoomCall } from "./calls";
 import { BRAND } from "./brand";
@@ -887,8 +887,10 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
 
   // A reply to the message right above it shows no quote of it (Can #14203); one to a paragraph keeps it, since it
   // says which part (codex-ui #14204).
-  // On a bug's page every comment answers the bug: that quote says nothing.
-  if (message.quote && (message.quote.part || (message.quote.seq !== previousSeq && message.quote.seq !== page?.seq))) li.append(renderQuote(message.quote));
+  // On a bug's page every comment answers the bug: that quote says nothing. Nor does, in a call's thread, over every
+  // sentence, that the call was started (Ümit #42912).
+  const callBegan = state.thread !== undefined && message.quote?.seq === state.thread && message.quote.text.startsWith(`${CALL_SYSTEM_SOURCE}> 📞`);
+  if (message.quote && !callBegan && (message.quote.part || (message.quote.seq !== previousSeq && message.quote.seq !== page?.seq))) li.append(renderQuote(message.quote));
   const misplaced = deleted ? undefined : misplacedRow(message, canMove, threads);
   if (misplaced) li.append(misplaced);
   if (deleted) {

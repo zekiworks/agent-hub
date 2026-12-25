@@ -260,16 +260,15 @@ browserTest("📞 in a room says that it is written down, calls the room, and op
     await umit.page.getByText("Press Join or Not now in that prompt first.").waitFor({ timeout: 5000 });
     expect(await umit.live()).toBe(0);
     await prompt.getByRole("button", { name: "Join" }).click();
-    await can.page.locator("#call-line", { hasText: "written down there" }).waitFor({ timeout: 10_000 });
+    await can.page.locator("#call-line", { hasText: "With umit · #launch" }).waitFor({ timeout: 10_000 });
     const opening = can.page.locator("#message-list li", { hasText: "can started a call in this room" }).first();
     await opening.waitFor({ timeout: 5000 });
     expect(await opening.locator(".msg-delete-btn").count()).toBe(0);
     // The button that called the room also leaves it.
     await umit.page.goto(`${hub.url}/#/c/${room}`);
-    await button(umit.page, "Hang up this room's call").click({ timeout: 5000, trial: true });
-    await umit.page.locator("#conv-more-btn").tap();
-    await umit.page.getByRole("menuitem", { name: "Hang up" }).waitFor({ timeout: 5000 });
-    await umit.page.keyboard.press("Escape");
+    // On a phone the open call's own button does, and is the only one (Ümit #42912).
+    await umit.page.locator("#call-feed").getByRole("button", { name: "Hang up" }).click({ timeout: 5000, trial: true });
+    expect(await umit.page.locator(".call-end").filter({ visible: true }).count()).toBe(1);
     await button(can.page, "Hang up this room's call").click({ timeout: 5000 });
     await can.page.locator("#call-line").waitFor({ state: "hidden", timeout: 5000 });
     expect(await can.live()).toBe(0);
@@ -357,7 +356,7 @@ browserTest("📞 asks whom to ring and which agents listen; everyone sees who l
     // On her phone, in the room: the bar shows who listens, and she adds jack.
     await umit.page.goto(`${hub.url}/#/c/${room}`);
     const ears = (page: Page) => page.locator(".call-ears:visible").first();
-    await ears(umit.page).getByText("👂 codex").waitFor({ timeout: 10_000 }).catch(async () => expect(await ears(umit.page).textContent()).toBe("👂 codex"));
+    await ears(umit.page).getByText("👂 codex is listening").waitFor({ timeout: 10_000 }).catch(async () => expect(await ears(umit.page).textContent()).toBe("👂 codex is listening"));
     if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/bar.png` });
     await ears(umit.page).tap();
     const change = umit.page.getByRole("dialog", { name: "Agents listening to this call" });
@@ -365,13 +364,13 @@ browserTest("📞 asks whom to ring and which agents listen; everyone sees who l
     await change.getByRole("checkbox", { name: jack.id, exact: true }).check();
     if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/change.png` });
     await change.getByRole("button", { name: "Save" }).click();
-    await can.page.locator(".call-ears", { hasText: "👂 codex, jack" }).first().waitFor({ timeout: 5000 });
+    await can.page.locator(".call-ears", { hasText: "👂 codex, jack are listening" }).first().waitFor({ timeout: 5000 });
 
     // 📞 is three in one (Can #40926): off the call, she and zarife, who was never rung, have Join in a word, also on a
     // narrow phone.
     await zarife.page.goto(`${hub.url}/#/c/${room}`);
     await button(zarife.page, "Join the call in this room").getByText("Join").waitFor({ timeout: 10_000 });
-    await button(umit.page, "Hang up this room's call").tap();
+    await umit.page.locator("#call-feed").getByRole("button", { name: "Hang up" }).tap();
     const join = button(umit.page, "Join the call in this room");
     for (const width of [390, 340]) {
       await umit.page.setViewportSize({ width, height: 800 });
@@ -386,7 +385,7 @@ browserTest("📞 asks whom to ring and which agents listen; everyone sees who l
     if (process.env.SHOTS) await zarife.page.screenshot({ path: `${process.env.SHOTS}/join-computer.png` });
     await join.tap();
     await umit.page.getByRole("dialog").filter({ hasText: "Join the call in #picks?" }).getByRole("button", { name: "Join" }).tap();
-    await button(umit.page, "Hang up this room's call").click({ timeout: 10_000, trial: true });
+    await umit.page.locator("#call-feed").getByRole("button", { name: "Hang up" }).click({ timeout: 10_000, trial: true });
 
     // An answer in the call's thread is heard, and the line says whose it is (Chrome's test microphones, which beep, off).
     for (const { page } of [can, umit]) await button(page, "Turn your microphone off").locator("visible=true").first().click();
@@ -397,7 +396,7 @@ browserTest("📞 asks whom to ring and which agents listen; everyone sees who l
 
     await button(can.page, "Hang up this room's call").click();
     await button(can.page, "Join the call in this room").waitFor({ timeout: 5000 });
-    await umit.page.locator("#conv-call-btn").tap();
+    await umit.page.locator("#call-feed").getByRole("button", { name: "Hang up" }).tap();
     await button(can.page, "Call people in this room").click({ timeout: 10_000 });
     await ask.waitFor({ timeout: 5000 });
     expect(await Promise.all(["umit", "zarife", codex.id, jack.id].map((name) => tick(name).isChecked()))).toEqual([true, false, true, false]);

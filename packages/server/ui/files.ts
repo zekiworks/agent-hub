@@ -229,6 +229,8 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
   head.append(title, tools);
   if (close) {
     const x = toolButton("x", "Close the file");
+    x.classList.add("doc-close");
+    setIcon(x, "x", "Close file");
     x.addEventListener("click", close);
     head.append(x);
   }

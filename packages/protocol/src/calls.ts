@@ -40,6 +40,8 @@ export interface MyCall {
   listening?: string[];
   aloud?: true;
   speaking?: string;
+  /** Agents that were asked something and have not answered yet. */
+  thinking?: string[];
 }
 
 /** Someone is calling this person. Only the caller is named: who else is in a call is for those in it (Can #40093). */

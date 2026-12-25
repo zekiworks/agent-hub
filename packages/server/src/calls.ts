@@ -166,9 +166,9 @@ export interface CallsOptions {
   /** `agent` is in room `id` still. */
   inRoom(agent: string, id: string): boolean;
   /** Starts writing `room`'s call down; undefined without a speech-to-text service. */
-  write(room: CallRoom, by: string, echoOf: (words: string, began: number, ended: number) => string | undefined): CallText | undefined;
+  write(room: CallRoom, by: string, echoOf: (words: string, began: number, ended: number) => string | undefined, thinks: (moment?: { agent: string; words: string }) => void): CallText | undefined;
   /** `text` spoken, as WAV; undefined without a text-to-speech server. */
-  speak?: (text: string, agent: string) => Promise<ArrayBuffer>;
+  speak?: (text: string, agent: string, fixed?: boolean) => Promise<ArrayBuffer>;
   /** Shorter in tests. */
   ringMs?: number;
   lostMs?: number;
@@ -176,6 +176,8 @@ export interface CallsOptions {
   /** A listening agent's turns: after everyone was quiet this long, and one agent's no closer together than this. */
   pauseMs?: number;
   turnMs?: number;
+  /** An agent asked something says after this long that it is at it. */
+  momentMs?: number;
 }
 
 /** `value`, which must be a short list of ids, each once. */
@@ -222,6 +224,7 @@ export class Calls {
               ...(call.listening.length > 0 ? { listening: call.listening } : {}),
               ...(call.voice ? { aloud: true as const } : {}),
               ...(call.voice?.speaking !== undefined ? { speaking: call.voice.speaking } : {}),
+              ...(call.text?.thinking.length ? { thinking: call.text.thinking } : {}),
             },
           }
         : {}),
@@ -427,7 +430,11 @@ export class Calls {
       for (const seat of call.seats.values()) this.hush(seat);
     }
     if (call.room && !call.text) {
-      call.text = this.options.write(call.room, this.people(call)[0]!, (words, began, ended) => call.voice?.echoOf(words, began, ended));
+      call.text = this.options.write(call.room, this.people(call)[0]!, (words, began, ended) => call.voice?.echoOf(words, began, ended), (moment) => {
+        if (moment) return call.voice?.moment(moment.agent, moment.words);
+        for (const agent of call.listening) if (!call.text?.thinking.includes(agent)) call.voice?.noMoment(agent);
+        this.tell(this.people(call));
+      });
       if (call.text) this.texts.add(call.text);
     }
   }
@@ -595,6 +602,7 @@ export class Calls {
 
   /** `agent`, called `name`, wrote `text` in the thread of a room's call: read aloud there if it listens. */
   answered(agent: string, name: string, thread: number, text: string): void {
+    for (const call of this.calls) if (call.text?.root === thread) call.text.answered(agent);
     for (const call of this.calls) if (call.text?.root === thread && call.listening.includes(agent)) call.voice?.answer(agent, call.listening.length > 1 ? name : undefined, text);
   }
 

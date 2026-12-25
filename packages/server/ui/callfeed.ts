@@ -1,5 +1,5 @@
-// The call whose sound this page carries, in the main pane like a video post (Can #41257): "Video feed" with the
-// cameras in a grid, or "Audio feed"; under it a waveform of what is said, the last words written down, and the call's
+// The call whose sound this page carries, in the main pane like a video post (Can #41257): "Call in #room", with
+// the cameras in a grid while one is on; under it a waveform of what is said, the last words written down, and the call's
 // buttons. It stands over the messages of whatever is open there, for the whole call.
 import { dom, PHONE, roomBehind } from "./dom";
 import { h } from "./html";
@@ -10,9 +10,10 @@ const BAR_MS = 60;
 const BAR_PX = 4;
 
 export interface FeedParts {
+  title: string;
   /** The call in words, and its time. */
   line: HTMLElement[];
-  /** The cameras; without any it is an audio feed. */
+  /** The cameras that are on. */
   pictures: HTMLElement;
   /** The last of what was said, where the call is written down. */
   words: HTMLElement | undefined;
@@ -60,7 +61,7 @@ export function drawFeed(parts: FeedParts | undefined): void {
   const video = parts.pictures.childElementCount > 0;
   if (!video) setFull(false);
   feed.classList.toggle("elsewhere", parts.elsewhere);
-  title.textContent = video ? "Video feed" : "Audio feed";
+  title.textContent = parts.title;
   line.replaceChildren(...parts.line);
   written.hidden = !parts.words;
   written.replaceChildren(...(parts.words ? [parts.words] : []));
