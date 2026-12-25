@@ -55,6 +55,7 @@ import {
   type SharedFile,
   type StatsResponse,
   type ThreadSummary,
+  isAgentVoice,
 } from "@agent-bus/protocol";
 import { checklistItemId, checklistMarkdown, checklistTicks, parseChecklistMarkdown } from "./checklist-items";
 
@@ -637,6 +638,7 @@ function parseSettings(json: string): AgentSettings {
   const notifyFrom = parseNotifyFrom(parsed.notifyFrom);
   return {
     ...(displayName ? { displayName } : {}),
+    ...(isAgentVoice(parsed.voice) ? { voice: parsed.voice } : {}),
     ...(englishSpeech ? { englishSpeech } : {}),
     ...(voiceLanguage ? { voiceLanguage } : {}),
     ...(needsInbox !== undefined ? { needsInbox } : {}),

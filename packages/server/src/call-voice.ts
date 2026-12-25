@@ -58,9 +58,9 @@ export class CallVoice {
   private said: Played[] = [];
   private stopped = false;
 
-  /** `speak`: a text as WAV. `changed`: another agent's answer is being read, or none. */
+  /** `speak`: a text as WAV, in the agent's voice. `changed`: another agent's answer is being read, or none. */
   constructor(
-    private readonly speak: (text: string) => Promise<ArrayBuffer>,
+    private readonly speak: (text: string, agent: string) => Promise<ArrayBuffer>,
     private readonly changed: () => void
   ) {}
 
@@ -75,7 +75,7 @@ export class CallVoice {
     const answer: Answer = { agent, text: spoken };
     this.waiting.push(answer);
     if (this.waiting.length > WAITING) this.waiting.shift();
-    this.speak(spoken).then(
+    this.speak(spoken, agent).then(
       (wav) => (answer.sound = samplesOf(wav)),
       (error: unknown) => {
         console.error(`[call] reading aloud: ${error instanceof Error ? error.message : String(error)}`);

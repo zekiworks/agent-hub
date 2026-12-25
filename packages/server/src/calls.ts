@@ -168,7 +168,7 @@ export interface CallsOptions {
   /** Starts writing `room`'s call down; undefined without a speech-to-text service. */
   write(room: CallRoom, by: string, echoOf: (words: string, began: number, ended: number) => string | undefined): CallText | undefined;
   /** `text` spoken, as WAV; undefined without a text-to-speech server. */
-  speak?: (text: string) => Promise<ArrayBuffer>;
+  speak?: (text: string, agent: string) => Promise<ArrayBuffer>;
   /** Shorter in tests. */
   ringMs?: number;
   lostMs?: number;

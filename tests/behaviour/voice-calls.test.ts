@@ -2,8 +2,9 @@
 // put together, and that nobody gets into a call its people did not agree to. Everyone's voice is a tone of their own.
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { createECDH } from "node:crypto";
-import type { CallState } from "@agent-bus/protocol";
+import { agentVoice, type CallState } from "@agent-bus/protocol";
 import type { BusConnection } from "../../packages/client/src/connection";
+import { pitchOf } from "../../packages/server/src/speech";
 import { connectAgent, post, startHub, type TestHub } from "../support/hub";
 import { loudness, toneWav } from "../support/tone";
 
@@ -768,11 +769,16 @@ test("a listening agent gets one turn when everyone has paused, with all that wa
 test("a listening agent's answer in the call's thread is read aloud to everyone once nobody speaks, stops when someone starts, and can be turned off", async () => {
   // The voice: 3 s of a tone of its own.
   const asked: string[] = [];
+  const voices: string[] = [];
   const tts = Bun.serve({
     port: 0,
     async fetch(req) {
-      asked.push(((await req.json()) as { input: string }).input);
-      return new Response(toneWav(3, TONES.zarife!));
+      const { input, voice } = (await req.json()) as { input: string; voice: string };
+      asked.push(input);
+      voices.push(voice);
+      // 3 s of Zarife's tone once played at the agent's pitch.
+      const pitch = pitchOf(agentVoice(id.beta!));
+      return new Response(toneWav(3 * pitch, TONES.zarife! / pitch));
     },
   });
   const { phones, room, got, id, agents, close } = await listeners(["can", "umit"], { ttsUrl: `http://127.0.0.1:${tts.port}` });
@@ -788,6 +794,8 @@ test("a listening agent's answer in the call's thread is read aloud to everyone 
     await agents.beta!.write({ replyToSeq: opening }, "**Done**: it is live.", { wake: [] });
     await until(() => asked.length === 1, "its voice");
     expect(asked[0]).toBe("beta: Done : it is live.");
+    // In its own voice (Ümit #42770).
+    expect(voices[0]).toBe(agentVoice(id.beta!).split("-")[0]!);
     expect(await umit.hears()).toEqual(["can"]);
     muteAll(phones);
     // Zarife's tone is the agent's voice here: both hear it, and see whose it is.
