@@ -72,14 +72,17 @@ test("a second of sound that comes at once does not stay as a second of delay", 
   expect(buffer.waiting).toBeLessThan(CALL_RATE * 0.12);
 });
 
-/** Pieces cut from `parts`: [seconds, amplitude] of a tone over a room's faint noise. */
-function cut(parts: [number, number][]): number[] {
+/** Pieces cut from `parts`: [seconds, amplitude] of a tone in syllables, over a room's noise. */
+function cut(parts: [number, number][], noise = 0.003): number[] {
   const pieces: number[] = [];
   const said = new Utterances((sound) => pieces.push(sound.length / CALL_RATE));
   let at = 0;
   for (const [seconds, amplitude] of parts) {
     for (let i = 0; i < Math.round((seconds * CALL_RATE) / CALL_FRAME); i++) {
-      said.hear(Int16Array.from({ length: CALL_FRAME }, () => 32767 * (amplitude * Math.sin((2 * Math.PI * 300 * at++) / CALL_RATE) + 0.003 * Math.sin(at * at))));
+      said.hear(Int16Array.from({ length: CALL_FRAME }, () => {
+        const syllable = Math.min(1, 2 * Math.abs(Math.sin((2 * Math.PI * 2 * at) / CALL_RATE)));
+        return 32767 * (amplitude * syllable * Math.sin((2 * Math.PI * 300 * at++) / CALL_RATE) + noise * Math.sin(at * at));
+      }));
     }
   }
   said.end();
@@ -95,4 +98,14 @@ test("speech is cut where someone pauses, not at a breath, and a click is nothin
   const long = cut([[70, 0.1]]);
   expect(Math.max(...long)).toBeLessThanOrEqual(28.1);
   expect(long.reduce((a, b) => a + b)).toBeGreaterThan(69);
+});
+
+test("quiet speech is speech, however long it goes on, and a fan is not (Ümit #42207)", () => {
+  const total = (pieces: number[]) => pieces.reduce((a, b) => a + b, 0);
+  // Under the loudness that once counted, from the first word on, for a minute.
+  const quiet: [number, number][] = Array.from({ length: 20 }, (_, i) => (i % 2 ? [1.2, 0] : [5, 0.01]));
+  expect(total(cut(quiet, 0.0005))).toBeGreaterThan(45);
+  // A fan switched on is at most one piece, and speech over it is heard.
+  expect(cut([[30, 0]], 0.03).length).toBeLessThanOrEqual(1);
+  expect(total(cut([[8, 0], [3, 0.2], [2, 0]], 0.02))).toBeGreaterThan(2.5);
 });

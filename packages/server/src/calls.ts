@@ -556,7 +556,7 @@ export class Calls {
       trouble.last = at;
       const sound = new Int16Array(new Uint8Array(raw).buffer);
       if (call.seats.size > 1) seat.heard.write(sound);
-      call.text?.hear(seat.person, sound);
+      call.text?.hear(seat.person, sound, call.seats.size === 1);
       return;
     }
     const frame = this.parse(raw);

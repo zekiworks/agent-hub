@@ -4,6 +4,10 @@
 
 - Move thread no longer takes another person's messages out of a direct message or a group message. Until now each of the
   people in it could move such a thread into a room, where others read it.
+- **A room's call hears you better, and shows it.** Quiet speech, as from a phone held away, was taken for background noise
+  and hardly written down. Alone with agents you are heard in the voice language of your Settings; short English sentences
+  came out as Turkish. The call shows the last lines written, and the waveform moves with your own voice too, in green.
+- Speech-to-text can run on an NVIDIA card (`STT_DEVICE=cuda`).
 
 ## 1.3.0 (2026-12-25)
 

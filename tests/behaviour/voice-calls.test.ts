@@ -911,10 +911,25 @@ test("one person and a listening agent are a call, which another person can join
   expect(umit.state.rings).toEqual([]);
   await says(can, "Beta, what is left to do?");
   await until(() => got.beta!.some((d) => d.wake && d.text.includes("what is left")), "its turn");
+  // Alone with agents he is heard in the voice language of his settings (Ümit #42251); among people, as it sounds.
+  expect(stt.languages.at(-1)).toBeNull();
+  await post(hub, "/api/settings", "can", { from: "can", key: "voiceLanguage", value: "en" });
+  let asked = stt.languages.length;
+  await says(can, "Beta, and after that?");
+  await until(() => stt.languages.length > asked, "his words");
+  expect(stt.languages.slice(asked)).toEqual(["en"]);
   expect((await umit.callRoom(room)).status).toBe(200);
   expect(await umit.hears()).toEqual([]);
   can.send({ type: "muted", muted: false });
   expect(await umit.hears()).toEqual(["can"]);
+  can.send({ type: "muted", muted: true });
+  umit.send({ type: "muted", muted: true });
+  await Bun.sleep(300);
+  asked = stt.languages.length;
+  await says(can, "Selam!");
+  await until(() => stt.languages.length > asked, "his words to her");
+  expect(stt.languages.slice(asked)).toEqual([null]);
+  await post(hub, "/api/settings", "can", { from: "can", key: "voiceLanguage", value: "auto" });
   await can.hangUp();
   await until(() => umit.people.length === 1, "her alone with it");
   expect(umit.closed).toBeUndefined();

@@ -395,3 +395,54 @@ browserTest("📞 asks whom to ring and which agents listen; everyone sees who l
     jack.connection.close();
   }
 }, 90_000);
+
+browserTest("alone with a listening agent, the call shows what is written of me and what the agent answers, and my voice in the waveform (Ümit #42207)", async () => {
+  const listener = await connectAgent(hub, "scribe");
+  const { message } = await post(hub, "/api/messages", "can", { from: "can", to: "#heard", text: "is anyone listening" });
+  const room = message.conversationId;
+  await post(hub, `/api/conversations/${room}/members`, "can", { from: "can", ids: ["umit", listener.id] });
+  await post(hub, "/api/settings", "umit", { from: "umit", key: "threads", value: true });
+  const umit = await open("umit", true);
+  try {
+    await umit.page.goto(`${hub.url}/#/c/${room}`);
+    // A voice for her: a second of a tone, then a pause. The test microphone only clicks.
+    await umit.page.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        const audio = new AudioContext();
+        const [tone, loud, out] = [audio.createOscillator(), audio.createGain(), audio.createMediaStreamDestination()];
+        tone.connect(loud).connect(out);
+        tone.start();
+        for (let s = 0; s < 60; s += 2.5) loud.gain.setValueAtTime(0.2, s).setValueAtTime(0, s + 1);
+        return out.stream;
+      };
+    });
+    await button(umit.page, "Call people in this room").tap({ timeout: 10_000 });
+    const ask = umit.page.getByRole("dialog", { name: "Call in #heard" });
+    await ask.getByRole("checkbox", { name: "scribe", exact: true }).tap({ timeout: 5000 });
+    await ask.getByRole("button", { name: "Call", exact: true }).tap();
+    const feed = umit.page.locator("#call-feed");
+    // What she says, the service writes down as this.
+    const line = feed.locator(".call-said", { hasText: "umit we ship on friday" });
+    await line.last().waitFor({ timeout: 15_000 });
+    const tall = () => feed.locator(".call-wave").evaluate((c: HTMLCanvasElement) => {
+      const { data, width } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
+      const rows = new Set<number>();
+      for (let i = 3; i < data.length; i += 4) if (data[i]! > 0) rows.add(Math.floor(i / 4 / width));
+      return rows.size / devicePixelRatio;
+    });
+    const end = Date.now() + 5000;
+    while ((await tall()) <= 6 && Date.now() < end) await Bun.sleep(50);
+    expect(await tall()).toBeGreaterThan(6);
+    // Off, so that no more lines push the answer out.
+    await button(umit.page, "Turn your microphone off").first().tap();
+    const seq = await umit.page.locator("#message-list > .msg").last().getAttribute("data-seq");
+    await listener.connection.write({ replyToSeq: Number(seq) }, "**Friday** it is.", { wake: [] } as never);
+    await feed.getByText("scribe Friday it is.").waitFor({ timeout: 5000 });
+    expect(await feed.locator(".call-said").count()).toBeLessThanOrEqual(2);
+    if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/call-words.png` });
+    expect(umit.errors).toEqual([]);
+  } finally {
+    await umit.context.close();
+    listener.connection.close();
+  }
+}, 60_000);

@@ -1,6 +1,6 @@
 """Speech to text for the bus's voice messages: POST /transcribe with the audio as the body, get JSON back.
 
-faster-whisper large-v3-turbo (int8, CPU), loaded once. Audio in any format PyAV decodes (the browser's
+faster-whisper large-v3-turbo (int8), loaded once, on the CPU or with STT_DEVICE=cuda on a graphics card. Audio in any format PyAV decodes (the browser's
 webm/opus, Safari's mp4/aac, wav, mp3, ...). Listens on loopback only: the bus server is its one client.
 
     {"text": "...", "language": "tr", "duration": 4.2, "engine": "whisper"}
@@ -33,6 +33,8 @@ MODEL = os.environ.get("STT_MODEL", "mobiuslabsgmbh/faster-whisper-large-v3-turb
 HOST = os.environ.get("STT_HOST", "127.0.0.1")
 PORT = int(os.environ.get("STT_PORT", "7810"))
 THREADS = int(os.environ.get("STT_THREADS", "16"))
+# "cuda": 1.4 GB of a card, and 6 s of speech in 0.4 s; the same took 10 s on a busy CPU (Ümit #42236).
+DEVICE = os.environ.get("STT_DEVICE", "cpu")
 MAX_BYTES = 50 * 1024 * 1024
 LIQUID_URL = os.environ.get("STT_LIQUID_URL", "").rstrip("/")
 # The languages people speak on this bus, the usual one first. Whisper's own guess hears short Turkish clips as
@@ -42,8 +44,21 @@ LANGUAGES = [code for code in os.environ.get("STT_LANGUAGES", "tr,en").split(","
 OTHER_LANGUAGE_MIN = 0.85
 
 
-model = WhisperModel(MODEL, device="cpu", compute_type="int8", cpu_threads=THREADS)
-# One transcription at a time: the model uses all its threads for each.
+def load() -> WhisperModel:
+    """The model on STT_DEVICE; on the CPU when the card cannot take it now (full, or without the CUDA 12 libraries)."""
+    if DEVICE != "cpu":
+        try:
+            on_card = WhisperModel(MODEL, device=DEVICE, compute_type="int8_float16")
+            # The card's libraries and memory are taken with the first sound only: here, not at someone's first words.
+            list(on_card.transcribe(np.zeros(16000, np.float32), language="en")[0])
+            return on_card
+        except Exception as error:
+            print(f"stt: not on {DEVICE} ({error}); on the CPU instead", file=sys.stderr, flush=True)
+    return WhisperModel(MODEL, device="cpu", compute_type="int8", cpu_threads=THREADS)
+
+
+model = load()
+# One transcription at a time: on the CPU the model uses all its threads for each.
 lock = threading.Lock()
 
 
@@ -174,5 +189,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"stt: {MODEL} on http://{HOST}:{PORT}", file=sys.stderr, flush=True)
+    print(f"stt: {MODEL} ({model.model.device}) on http://{HOST}:{PORT}", file=sys.stderr, flush=True)
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

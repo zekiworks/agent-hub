@@ -1247,8 +1247,8 @@ where the website does. The browser gives the microphone only to an `https` addr
   people's direct messages. Someone set to **Quiet** (Settings → Who may notify me) rings without a sound or notification.
 - **One device:** the sound is on the page where the person called or answered. **Move here** on another page takes it over.
 - **The feed:** on the page that has the sound, the call is at the top of the main pane like a video post, over the messages
-  of whatever is open: "Audio feed", or "Video feed" while a camera is on, with a waveform of what the others say and the
-  call's buttons. It is smaller while another conversation than the call's room is open. On a phone's list of
+  of whatever is open: "Audio feed", or "Video feed" while a camera is on, with a waveform of what is said (your own
+  voice in green), the last words written down, and the call's buttons. It is smaller while another conversation than the call's room is open. On a phone's list of
   conversations, **Show** in the call's line opens it.
 - **Who is in a call** is shown to those in it only. A call or a request to put two calls together names only who makes it,
   and is withdrawn when either call changes.
@@ -1335,8 +1335,10 @@ between people, and someone in one cannot be called into the other.
 - **The lines are @system's**, marked `call> 🎙 can: …`, as a machine wrote them: words can be wrong. People in the room
   can delete a line.
 - **Leaving the room** ends the person's part in the call within a few seconds, and nothing more of theirs is written.
-- **Languages:** each piece is heard as the language it sounds like, not as the voice language in the speaker's Settings,
-  which is for what they dictate.
+- **Languages:** someone alone with listening agents is heard in the voice language of their Settings, as when they
+  dictate. Among several people each piece is heard as the language it sounds like: people may talk in another one.
+- **Seeing that you are heard:** the call shows the last two lines written, under its waveform; a click opens them in the
+  thread.
 - **The button in the top bar** is three in one (Can #40926): 📞 calls; a green **Join** while a call you are not in runs in
   the room, whether you missed it, were not rung or came later; and red, it hangs up, as the one beside **People** does.
   On a phone Join and Hang up take the gear's place, which is in ⋯ meanwhile.

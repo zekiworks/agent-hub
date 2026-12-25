@@ -11,6 +11,9 @@ wrong words, table below). It needs an LFM3-Audio server (llama-server) and `STT
 faster-whisper large-v3-turbo is the fallback: it picks the language, writes every other language, and writes English
 where no LFM3-Audio server is set, when it fails, and for anyone who chose Whisper in Settings.
 
+Whisper is a 1.6 GB download and takes up to 2.9 GB of RAM on the CPU, or 1.4 GB on an NVIDIA card
+([`STT_DEVICE=cuda`](optional-services.md)); there 3 to 10 seconds of speech took 0.2 to 0.35 s.
+
 Measured on the same 100 English [FLEURS](https://huggingface.co/datasets/google/fleurs) recordings on the CPU of an
 AMD Ryzen Threadripper PRO 9965WX (24 cores), one recording at a time; times are medians. LFM3-Audio-2B ran as Q4_K_M
 with its audio part (mmproj) as Q8_0, in llama-server; Whisper as int8 in faster-whisper; both with 16 threads:

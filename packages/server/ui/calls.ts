@@ -7,13 +7,14 @@
 //
 // Whoever comes in hears me only once this page has shown their name and played its sound (Can #40093): it tells the Hub
 // so ("shown"), which holds my voice back from them until then.
-import { CALL_CLOSED, MAX_CALL_AGENTS, MAX_CALL_PEOPLE, SYSTEM_AGENT_ID, type CallSeatResponse, type Conversation, type CallState, type IncomingRing, type MyCall } from "@agent-bus/protocol";
+import { CALL_CLOSED, MAX_CALL_AGENTS, MAX_CALL_PEOPLE, SYSTEM_AGENT_ID, isSpokenLine, plainText, type CallSeatResponse, type Conversation, type CallState, type IncomingRing, type Message, type MyCall } from "@agent-bus/protocol";
 import { ApiError, postJson, SESSION_KEY } from "./api";
 import { drawFeed, feedShown } from "./callfeed";
 import { cameraNote, drawCamera, drawScreen, followCameras, pictureDue, pictures, pressCamera, pressScreen, showing } from "./cameras";
 import { askChoice } from "./dialogs";
 import { dom, HANDHELD, PHONE, roomBehind } from "./dom";
 import { errorText, nameList } from "./format";
+import { hooks } from "./hooks";
 import { h } from "./html";
 import { icon, setIcon } from "./icons";
 import { closePane } from "./pane";
@@ -38,8 +39,9 @@ export interface Sound {
   audio: AudioContext;
   mic?: MediaStream;
   speaker?: AudioWorkletNode;
-  /** What the others say, for the feed's waveform. */
+  /** What the others say, and what I say, for the feed's waveform. */
   heard?: AnalyserNode;
+  said?: AnalyserNode;
   socket?: WebSocket;
   ticket?: string;
   /** The people (by entry) this page has shown and sounded for, and those whose sound is playing. */
@@ -99,7 +101,10 @@ function openSound(): { mine: Sound; ready: Promise<void> } {
       if (!mine.muted && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < BEHIND_BYTES) socket.send(event.data);
       pictureDue();
     };
-    audio.createMediaStreamSource(mic).connect(node);
+    const voice = audio.createMediaStreamSource(mic);
+    voice.connect(node);
+    mine.said = audio.createAnalyser();
+    voice.connect(mine.said);
     mine.speaker = new AudioWorkletNode(audio, "call-speaker", { numberOfInputs: 0, outputChannelCount: [1] });
     mine.speaker.connect(audio.destination);
     mine.heard = audio.createAnalyser();
@@ -691,6 +696,45 @@ function showFeed(at: MyCall): void {
   setPhoneList(false);
 }
 
+/** The last lines written of the call I am in, and answers to them: whether one was heard, seen where the call is (Ümit #42207). */
+const WORDS = 2;
+let words: { seq: number; who: string; text: string }[] = [];
+let wordsOf: { call: string; thread?: number } | undefined;
+
+/** `message` came, or changed: a line of my call shows in the feed. */
+export function callWords(message: Message): void {
+  const at = now.call;
+  if (!at?.room || message.conversationId !== at.room.id) return;
+  if (wordsOf?.call !== at.id) {
+    words = [];
+    wordsOf = { call: at.id };
+  }
+  const spoken = isSpokenLine(message);
+  if (spoken) wordsOf!.thread = message.threadId;
+  else if (message.from === SYSTEM_AGENT_ID || message.threadId === undefined || message.threadId !== wordsOf!.thread) return;
+  const kept = words.filter((w) => w.seq !== message.seq);
+  if (message.deletedAt) words = kept;
+  else {
+    const [, who = "", text = ""] = spoken ? (/🎙 ([^:]+): (.*)$/su.exec(message.text) ?? []) : ["", message.from, plainText(message.text)];
+    words = [...kept, { seq: message.seq, who: participantDisplayName(who), text }].sort((a, b) => a.seq - b.seq).slice(-WORDS);
+  }
+  draw();
+}
+
+function drawWords(at: MyCall): HTMLElement | undefined {
+  if (!at.room?.written) return undefined;
+  const shown = wordsOf?.call === at.id ? words : [];
+  if (shown.length === 0) return h("p", "call-words", "What is said shows here a moment later.");
+  const box = control("call-words", () => void hooks.showMessage(shown.at(-1)!.seq));
+  box.title = "Show it in the call's thread";
+  for (const { who, text } of shown) {
+    const line = h("span", "call-said");
+    line.append(h("strong", "", who), ` ${text}`);
+    box.append(line);
+  }
+  return box;
+}
+
 let drawn = "";
 export function draw(): void {
   const at = now.call;
@@ -713,10 +757,10 @@ export function draw(): void {
   const elsewhere = at?.room !== undefined && !(page.view.kind === "conversation" && page.view.id === at.room.id);
   const bar = at !== undefined && !headingSeen && !(mine && feedShown());
   // Drawn only when something on them changed: a press between two drawings would otherwise land on nothing.
-  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, showing(), cameraNote(), pictures.childElementCount, elsewhere, sound?.heard !== undefined]);
+  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, showing(), cameraNote(), pictures.childElementCount, elsewhere, sound?.heard !== undefined, words]);
   if (next === drawn) return;
   drawn = next;
-  drawFeed(mine ? { line: lineOf(at, false), pictures, buttons: callControls(), heard: sound?.heard, elsewhere } : undefined);
+  drawFeed(mine ? { line: lineOf(at, false), pictures, words: drawWords(at), buttons: callControls(), heard: sound?.heard, said: sound?.said, elsewhere } : undefined);
   const shown: HTMLElement[] = now.rings.map(ringCard);
   if (noticeText) {
     const note = h("div", "call-card call-note", noticeText);

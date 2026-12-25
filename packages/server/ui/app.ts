@@ -4,7 +4,7 @@ import type { LinkSigner } from "../link-keys";
 import { api, PROFILE_KEY, SESSION_KEY, setLinkSigner } from "./api";
 import { reportProblem, reportStartRetries, startCrashLog } from "./crashlog";
 import { bookmarksChanged } from "./bookmarks";
-import { applyCall } from "./calls";
+import { applyCall, callWords } from "./calls";
 import { bugPageStale, bugsChanged, linkedBugsStale } from "./bugs";
 import { historyChanged, historyStale } from "./history";
 import { tabsChanged } from "./tabs";
@@ -336,6 +336,7 @@ function handleFrame(frame: ViewerServerFrame): void {
     case "message":
       receive(frame.message, frame.conversation, frame.actor, frame.where, frame.following);
       if (frame.message.task) void refreshInbox();
+      callWords(frame.message);
       bugsChanged(frame.message);
       historyChanged(frame.message);
       // A commit reported to a bug, or a verdict on one (their commit> and review> notices, replies to the bug):
@@ -348,6 +349,7 @@ function handleFrame(frame: ViewerServerFrame): void {
       break;
     case "changed":
       messageChanged(frame.message, frame.conversation);
+      callWords(frame.message);
       if (frame.named?.includes(state.me)) namedByEdit(frame.message, frame.conversation, frame.where);
       // Moved: the room's threads it left or joined, counted again by the Hub (the other room gets a frame of its own).
       if (frame.moved) threadsMoved(frame.conversation.id);
