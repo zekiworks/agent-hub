@@ -222,6 +222,19 @@ function takeMessageLink(): number | undefined {
   return Number(match[1]);
 }
 
+/**
+ * The message whose notification opened this page (?n=, push.ts), once: a reload stays where the person went since. Its
+ * address names the room, where a reply in a thread is not to be seen (Ümit #42197).
+ */
+function takeNotified(): number | undefined {
+  const url = new URL(location.href);
+  const seq = Number(url.searchParams.get("n"));
+  if (!seq) return undefined;
+  url.searchParams.delete("n");
+  history.replaceState(history.state, "", url.href);
+  return seq;
+}
+
 window.addEventListener("hashchange", () => {
   const seq = takeMessageLink();
   if (seq !== undefined) {
@@ -263,6 +276,7 @@ async function showMessage(seq: number): Promise<void> {
     roomInView();
     return flashMessage(here);
   }
+  const at = state.reconnects;
   let found: Awaited<ReturnType<typeof fetchMessage>>;
   try {
     found = await fetchMessage(seq);
@@ -273,9 +287,11 @@ async function showMessage(seq: number): Promise<void> {
     return;
   }
   const id = found.conversation.id;
-  // A room kept through a reconnect first fetches what it missed: the message may be among it (Codex #33922).
-  if (!state.caches.has(id)) await loadMessages(id);
-  else if (state.stale.has(id)) await loadMessages(id, true);
+  // A room kept through a reconnect first fetches what it missed: the message may be among it (Codex #33922). So does
+  // one whose page slept, and has not noticed yet that its connection is gone.
+  const kept = state.caches.get(id);
+  if (!kept) await loadMessages(id);
+  else if (state.stale.has(id) || (found.message.threadId === undefined && (kept.messages.at(-1)?.seq ?? 0) < seq)) await loadMessages(id, true);
   if (!isCurrent(id)) {
     const view: View = { kind: "conversation", id };
     pushAddress(viewHash(view));
@@ -300,6 +316,8 @@ async function showMessage(seq: number): Promise<void> {
   }
   const target = shownMessage(seq);
   if (target) flashMessage(target);
+  // A phone's page, woken by the tap, reconnects meanwhile, which drops what was being loaded: once more.
+  else if (state.reconnects !== at && isCurrent(id)) await showMessage(seq);
 }
 
 hooks.applyView = applyView;
@@ -617,12 +635,12 @@ async function boot(): Promise<void> {
   restoreAddress();
   // A task's notification meant for someone else than who is signed in here (Codex #33418): its room is neither opened
   // nor marked read; openTask below says whom it is for.
-  const foreign = taskTapOf(new URL(location.href));
-  if (foreign?.tap.for !== undefined && foreign.tap.for !== state.me) history.replaceState(history.state, "", location.pathname + location.search);
+  const task = taskTapOf(new URL(location.href));
+  if (task?.tap.for !== undefined && task.tap.for !== state.me) history.replaceState(history.state, "", location.pathname + location.search);
   // Only a reload goes back to the list it was on (Ümit #11664); a link or an address typed in opens its conversation.
   const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
   const reloaded = navigation?.type === "reload";
-  const linkedSeq = takeMessageLink();
+  const linkedSeq = takeMessageLink() ?? (task ? undefined : takeNotified());
   takeDraftLink();
   // Phones opened without a conversation in the address, or reloaded on the list, start on the conversation list;
   // behind it (and on a desktop) is the conversation I was last in.

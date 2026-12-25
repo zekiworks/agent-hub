@@ -4,6 +4,7 @@ import { plainText, type Conversation, type Message } from "@agent-bus/protocol"
 import { BRAND, BRAND_ICON } from "./brand";
 import { dom } from "./dom";
 import { el } from "./html";
+import { hooks } from "./hooks";
 import { openTask } from "./inbox";
 import { navigate } from "./routing";
 import { conversationTitle, state } from "./state";
@@ -74,8 +75,10 @@ export function notify(message: Message, conv: Conversation): void {
     const n = new Notification(title, options);
     n.addEventListener("click", () => {
       window.focus();
-      navigate({ kind: "conversation", id: conv.id });
-      if (message.task) void openTask(message.seq, { for: state.me });
+      if (message.task) {
+        navigate({ kind: "conversation", id: conv.id });
+        void openTask(message.seq, { for: state.me });
+      } else void hooks.showMessage(message.seq);
       n.close();
     });
   })().catch(() => undefined);

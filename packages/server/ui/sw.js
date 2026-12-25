@@ -59,8 +59,9 @@ self.addEventListener("notificationclick", (event) => {
       return at.origin === self.location.origin && at.pathname === "/";
     });
     if (open) {
-      await open.focus();
+      // First: a browser that does not let it be brought to the front still has it go there.
       open.postMessage({ type: "open", url });
+      await open.focus();
       return true;
     }
     return (await self.clients.openWindow(url)) !== null;
