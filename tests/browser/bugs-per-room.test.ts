@@ -703,7 +703,7 @@ browserTest("a search typed just before leaving a room and coming back within th
   }
 }, 60_000);
 
-browserTest("the list's filters are all in sight on one line, also in a narrow Workspace and on a phone (Can #39700)", async () => {
+browserTest("the list's filters are all in sight on one line, each under its name and with All first, also in a narrow Workspace and on a phone (Can #39700, #42583)", async () => {
   await fileBug(await room("filters-row"), "Filters row bug");
   for (const phone of [false, true]) {
     const { page, context, errors } = await openSite(hub, { human: "umit", ...(phone ? { phone } : { width: 1400 }) });
@@ -716,6 +716,18 @@ browserTest("the list's filters are all in sight on one line, also in a narrow W
       expect(new Set(boxes.map(({ top, height }) => `${top} ${height}`)).size).toBe(1);
       const edge = (await page.locator(".bugs input[type=search]").boundingBox())!;
       expect(Math.max(...boxes.map(({ right }) => right))).toBeLessThanOrEqual(edge.x + edge.width);
+      const named = await page.locator(".bug-filters label:has(select)").evaluateAll((all) =>
+        all.map((label) => {
+          const [name, select] = [label.querySelector("span")!, label.querySelector("select")!];
+          return { name: name.textContent, over: name.getBoundingClientRect().height > 0 && name.getBoundingClientRect().bottom <= select.getBoundingClientRect().top, first: select.options[0]!.text, shown: select.selectedOptions[0]!.text };
+        })
+      );
+      expect(named).toEqual([
+        { name: "Status", over: true, first: "All", shown: "Open" },
+        { name: "Priority", over: true, first: "All", shown: "All" },
+        { name: "Assignee", over: true, first: "All", shown: "All" },
+      ]);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/filters-${phone ? "phone" : "desktop"}.png` });
       expect(errors).toEqual([]);
     } finally {
       await context.close();
