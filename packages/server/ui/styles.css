@@ -9195,6 +9195,13 @@ mark.msg-highlight {
   max-width: 24em;
   min-width: 0;
 }
+/* On a phone in one line with the box and Add; opened, the choices show whole. */
+@media (max-width: 640px) {
+  .bug-link-add .bug-select {
+    max-width: 6.8em;
+    text-overflow: ellipsis;
+  }
+}
 .bug-link-find,
 .bug-form .bug-link-find {
   width: 100%;
@@ -9482,6 +9489,15 @@ mark.msg-highlight {
 }
 .call-pick .new-thread-member[hidden] {
   display: none;
+}
+.call-voices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin-top: 6px;
+}
+.call-voices .link-btn {
+  min-height: 32px;
 }
 .call-notes summary {
   padding: 6px 0;

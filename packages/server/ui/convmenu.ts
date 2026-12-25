@@ -1,10 +1,11 @@
 // The menu behind a conversation's name (Can #11463): its tab (pin, move; Can #11480) for every conversation, and for a
 // group DM or project also members and adding people, my notifications there, leaving, turning a group DM into a
 // project, a project's topic, visibility and name, archiving (POST /api/conversations/:id/…).
-import { AGENT_VOICES, agentVoice, shownSender, type AgentVoice, type Conversation, type ConversationResponse, type NotifyLevel, type Participant, type ProjectVisibility, type ReviewModel, type ReviewSettings, type ReviewSettingsResponse } from "@agent-bus/protocol";
+import { shownSender, type Conversation, type ConversationResponse, type NotifyLevel, type Participant, type ProjectVisibility, type ReviewModel, type ReviewSettings, type ReviewSettingsResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { askText, closeWindowButton } from "./dialogs";
 import { launcherItems } from "./agentpages";
+import { chooseVoice } from "./agentvoice";
 import { dom, PHONE } from "./dom";
 import { errorText } from "./format";
 import { h } from "./html";
@@ -13,7 +14,6 @@ import { renderAll, renderMessages } from "./render";
 import { forgetReviewLabels } from "./reviewlabels";
 import { navigate } from "./routing";
 import { renderSidebar } from "./sidebar";
-import { speech } from "./speak";
 import { openSettings } from "./settings";
 import { conversationAddress, conversationTitle, participantDisplayName, state } from "./state";
 import { isTab, setTab } from "./tabs";
@@ -68,70 +68,6 @@ async function renameAgent(agent: Participant): Promise<void> {
   } catch (error) {
     alert(errorText(error));
   }
-}
-
-/** The voice the agent's messages are read aloud in, for everyone, heard before it is chosen (Ümit #42770). */
-function chooseVoice(agent: Participant): void {
-  const dialog = h("dialog", "dialog ask-dialog");
-  const select = h("select");
-  for (const voice of AGENT_VOICES) {
-    const [kind, step] = voice.split("-");
-    const option = h("option", "", `${kind === "male" ? "Male" : "Female"} ${step}${step === "1" ? " (lowest)" : step === "4" ? " (highest)" : ""}`);
-    option.value = voice;
-    select.append(option);
-  }
-  select.value = agentVoice(agent.id, agent.settings.voice);
-  const label = h("label", "", `Everyone hears @${agent.id} in this voice, in calls and when a message is read aloud.`);
-  label.append(select);
-  const note = h("p", "bug-note");
-  const audio = new Audio();
-  let heard: string | undefined;
-  const release = (): void => {
-    audio.pause();
-    if (heard) URL.revokeObjectURL(heard);
-    heard = undefined;
-  };
-  const listen = h("button", "btn", "Listen");
-  listen.type = "button";
-  listen.addEventListener("click", async () => {
-    listen.disabled = true;
-    note.textContent = "";
-    try {
-      const url = await speech(`Hello, I am ${participantDisplayName(agent.id)}. The build is green.`, select.value as AgentVoice);
-      release();
-      heard = url;
-      if (!dialog.open) return release();
-      audio.src = url;
-      await audio.play();
-    } catch (error) {
-      note.textContent = errorText(error);
-    }
-    listen.disabled = false;
-  });
-  const cancel = h("button", "btn", "Cancel");
-  cancel.type = "button";
-  cancel.addEventListener("click", () => dialog.close());
-  const save = h("button", "btn btn-primary", "Save");
-  save.type = "button";
-  save.addEventListener("click", async () => {
-    save.disabled = true;
-    try {
-      await postJson(`/api/participants/${encodeURIComponent(agent.id)}/voice`, { value: select.value });
-      dialog.close();
-    } catch (error) {
-      note.textContent = errorText(error);
-      save.disabled = false;
-    }
-  });
-  const actions = h("div", "dialog-actions");
-  actions.append(cancel, listen, save);
-  dialog.append(h("h2", "", `Voice of @${agent.id}`), label, note, actions);
-  dialog.addEventListener("close", () => {
-    release();
-    dialog.remove();
-  });
-  document.body.append(dialog);
-  dialog.showModal();
 }
 
 /**

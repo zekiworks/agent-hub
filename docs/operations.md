@@ -1325,8 +1325,10 @@ between people, and someone in one cannot be called into the other.
   for what was said while it listened, was connected and was in the room. Whoever joins has seen who listens: an agent
   added since asks them to look again.
 - **Read aloud:** with a text-to-speech server (`--tts-url`), a listening agent's answer in the call's thread is read in
-  the call once nobody is speaking, beginning with its name, in that agent's voice (⋯ → **Voice…** in a direct
-  message with it; LFM3-Audio's two voices, each at four pitches), Turkish or English. A long answer is
+  the call once nobody is speaking, beginning with its name when several listen, in that agent's voice, Turkish or
+  English. Every agent has one from the start, of eight: LFM3-Audio's woman's and man's voice, each at four pitches. To
+  hear and change it, for everyone: **Voice of …** under the ticked agents in the call's window, or ⋯ → **Voice…** in a
+  direct message with the agent. A long answer is
   cut at a sentence after about 20 seconds. It stops when someone starts to speak and is not begun again; 🔊 shows whose
   it is. Untick **Read their answers aloud** to have them written only. Words
   that may be such an answer coming back from a loudspeaker are written all the same, marked "may be the echo of …", and

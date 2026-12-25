@@ -595,7 +595,7 @@ export class Calls {
 
   /** `agent`, called `name`, wrote `text` in the thread of a room's call: read aloud there if it listens. */
   answered(agent: string, name: string, thread: number, text: string): void {
-    for (const call of this.calls) if (call.text?.root === thread && call.listening.includes(agent)) call.voice?.answer(agent, name, text);
+    for (const call of this.calls) if (call.text?.root === thread && call.listening.includes(agent)) call.voice?.answer(agent, call.listening.length > 1 ? name : undefined, text);
   }
 
   /** People signed out, removed, or taken out of the call's room leave the call; run every few seconds. */

@@ -793,7 +793,8 @@ test("a listening agent's answer in the call's thread is read aloud to everyone 
     await umit.hears();
     await agents.beta!.write({ replyToSeq: opening }, "**Done**: it is live.", { wake: [] });
     await until(() => asked.length === 1, "its voice");
-    expect(asked[0]).toBe("beta: Done : it is live.");
+    // The only agent there says no name (Ümit #42854).
+    expect(asked[0]).toBe("Done : it is live.");
     // In its own voice (Ümit #42770).
     expect(voices[0]).toBe(agentVoice(id.beta!).split("-")[0]!);
     expect(await umit.hears()).toEqual(["can"]);
