@@ -12,6 +12,7 @@
 import type { CallVideoClientFrame, CallVideoServerFrame, MyCall } from "@agent-bus/protocol";
 import { PICTURE_MS, PICTURE_QUALITY, PICTURE_SIDE, PIECE_BIT, PIECE_BYTES, PIECES_AHEAD, SCREEN_MS, pictureHeader } from "../src/call-video";
 import { SESSION_KEY } from "./api";
+import { backdrop, backdropButton, closeMenu, dress, dressedView, type Dressing } from "./backdrop";
 import { draw, showNotice, type Sound } from "./calls";
 import { HANDHELD } from "./dom";
 import { h } from "./html";
@@ -35,6 +36,8 @@ interface Camera {
   /** Once the browser gave it. */
   stream?: MediaStream;
   screen?: Screen;
+  /** With a backdrop chosen (backdrop.ts): only pictures from here are sent, never the camera's own. */
+  dressing?: Dressing;
 }
 interface Screen {
   /** My camera was on before: on again after. */
@@ -123,6 +126,7 @@ async function openCamera(facing: Facing): Promise<void> {
       showNotice("Your camera stopped: unplugged, or taken by another app.");
     });
     view.classList.toggle("mirrored", stream.getVideoTracks()[0]!.getSettings().facingMode !== "environment");
+    dressCamera();
   } catch (error) {
     if (camera !== mine) return;
     turnOff();
@@ -139,6 +143,30 @@ function begin(mine: Camera, stream: MediaStream, ended: () => void): void {
   sayOn();
   draw();
   takeIn(0);
+}
+
+/** Puts the chosen backdrop behind me, or takes the last one away. Should it fail, my camera goes off: the room stays mine. */
+function dressCamera(): void {
+  const mine = camera;
+  if (!mine?.stream || mine.screen) return;
+  mine.dressing?.close();
+  delete mine.dressing;
+  const own = backdrop() !== "none";
+  if (own) {
+    const failed = (): void => {
+      if (camera !== mine) return;
+      turnOff();
+      showNotice("Your background could not be put in, so your camera went off. Turn it on again to show your room as it is.");
+    };
+    mine.dressing = dress(view, shownPeople, drawMine, failed);
+  }
+  drawMine();
+}
+
+/** My own picture: the camera's, or the one with the backdrop in, once there is one. */
+function drawMine(): void {
+  const { dressing } = camera ?? {};
+  dressedView.hidden = !dressing;
 }
 
 function sayOn(): void {
@@ -219,8 +247,11 @@ function stop(stream: MediaStream): void {
 function closeCamera(): void {
   if (camera?.stream) stop(camera.stream);
   camera?.screen?.worker.terminate();
+  camera?.dressing?.close();
   camera = undefined;
   view.srcObject = null;
+  drawMine();
+  closeMenu();
 }
 
 function turnOff(): void {
@@ -311,7 +342,7 @@ function say(frame: CallVideoClientFrame): void {
 /** The Hub wants the next one. */
 let asked = false;
 let takenAt = 0;
-/** Where my camera was at the last one: the same again is an old picture (a phone holds its camera back at times). */
+/** Where my camera was at the last one, or which one with a backdrop it was: the same again is an old picture (a phone holds its camera back at times). */
 let takenOf = -1;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let due = Infinity;
@@ -333,19 +364,23 @@ function take(): void {
   const [mine, socket] = [camera, channel];
   if (!asked || !here || !mine?.stream || socket?.readyState !== WebSocket.OPEN) return;
   if (mine.screen) return void takeScreen(mine, mine.screen, socket);
-  const nothingNew = view.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || view.currentTime === takenOf || mine.stream.getVideoTracks()[0]!.muted;
+  const { dressing } = mine;
+  const now = dressing ? dressing.count : view.currentTime;
+  const nothingNew = (dressing ? now === 0 : view.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) || now === takenOf || mine.stream.getVideoTracks()[0]!.muted;
   if (nothingNew || (here.socket?.bufferedAmount ?? 0) > SOUND_WAITS_BYTES) return takeIn(PICTURE_MS / 4);
   takenAt = performance.now();
-  takenOf = view.currentTime;
-  const shown = shownPeople();
-  const scale = Math.min(1, PICTURE_SIDE / Math.max(view.videoWidth, view.videoHeight));
-  canvas.width = Math.round(view.videoWidth * scale);
-  canvas.height = Math.round(view.videoHeight * scale);
-  canvas.getContext("2d")!.drawImage(view, 0, 0, canvas.width, canvas.height);
-  canvas.toBlob(
+  takenOf = now;
+  const shown = dressing?.shown ?? shownPeople();
+  if (!dressing) {
+    const scale = Math.min(1, PICTURE_SIDE / Math.max(view.videoWidth, view.videoHeight));
+    canvas.width = Math.round(view.videoWidth * scale);
+    canvas.height = Math.round(view.videoHeight * scale);
+    canvas.getContext("2d")!.drawImage(view, 0, 0, canvas.width, canvas.height);
+  }
+  (dressing?.others ?? canvas).toBlob(
     (jpeg) => {
-      // Off, or the other camera, since it was taken.
-      if (camera !== mine || channel !== socket || !jpeg) return;
+      // Off, the other camera or another backdrop since it was taken.
+      if (camera !== mine || mine.dressing !== dressing || channel !== socket || !jpeg) return mine.dressing !== dressing ? takeIn(0) : undefined;
       asked = false;
       socket.send(new Blob([pictureHeader(shown), jpeg]));
     },
@@ -445,6 +480,10 @@ function drawTiles(): void {
     const seen = me ? undefined : h("canvas");
     const name = p.screen ? (me ? "Your screen" : `${participantDisplayName(p.id)}'s screen`) : me ? "You" : participantDisplayName(p.id);
     element.append(seen ?? view, icon(p.screen ? "monitor-up" : "video-off"), h("figcaption", "", name));
+    if (!seen && !p.screen) {
+      view.after(dressedView);
+      element.append(backdropButton(dressCamera));
+    }
     if (!seen && HANDHELD) element.append(flipButton());
     if (p.screen && !me) pictures.prepend(element);
     else pictures.append(element);

@@ -1270,6 +1270,11 @@ two side by side, up to four in two rows, up to six in three rows of two, and mo
 corner takes the whole screen; an iPhone keeps that to videos of its own, so there the feed fills the page. One's own
 picture is mirrored for oneself only. On a phone it has a button for the other camera.
 
+- **Behind you** (the button on your own picture): your room as it is, blurred, or a wallpaper: vectors and matrices, gene
+  sequencing, or sayings of Wittgenstein, Nietzsche and others. The choice stays in this browser. The person is found on
+  your own device, by a small network of Google's MediaPipe (`person.bin`, 0.2 MB, loaded once a background is chosen);
+  nothing goes elsewhere for it. The others get only pictures with the background in: should it fail, your camera goes
+  off, and says so.
 - **Everyone** in a call can have theirs on, 8 at most.
 - **Who sees whom** follows the sound: nobody sees a person before that person's page has shown their name, nor a picture
   taken before that.

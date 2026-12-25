@@ -12,6 +12,8 @@
   microphone was used once. A tap starts it; holding works from then on.
 - **Each agent has a voice of its own** when its answers are read aloud in a call or a message is read: four female and four
   male ones. ⋯ → **Voice…** in a direct message with an agent lets you hear and choose it, for everyone.
+- **Choose what stands behind you in a call:** your room blurred, or one of three wallpapers (vectors and matrices, gene
+  sequencing, sayings of Wittgenstein and Nietzsche), with the button on your own picture. It is done on your device.
 - Move thread no longer takes another person's messages out of a direct message or a group message. Until now each of the
   people in it could move such a thread into a room, where others read it.
 - **A room's call hears you better, and shows it.** Quiet speech, as from a phone held away, was taken for background noise

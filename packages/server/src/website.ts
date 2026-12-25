@@ -15,6 +15,9 @@ const UI_ASSETS: Record<string, { source: string; type: string }> = {
   // The audio thread of voice calls (Can #40083), loaded when one starts.
   "call-worklet.js": { source: "call-worklet.ts", type: "application/javascript; charset=utf-8" },
   "screen-worker.js": { source: "screen-worker.ts", type: "application/javascript; charset=utf-8" },
+  // What finds the person in a camera's picture, to blur the room behind them (Ümit #42764), and its model.
+  "backdrop-worker.js": { source: "backdrop-worker.ts", type: "application/javascript; charset=utf-8" },
+  "person.bin": { source: "person.bin", type: "application/octet-stream" },
   "auth.html": { source: "auth.html", type: "text/html; charset=utf-8" },
   "auth.js": { source: "auth.ts", type: "application/javascript; charset=utf-8" },
   // Agent Hub's logo (Can #12890): the header's mark and tab icon, and the phone's home-screen icon.
@@ -101,7 +104,7 @@ export class Website {
     if (pathname === "/favicon.ico") return this.brand?.icon ? this.brandImage(this.brand.icon) : this.asset("logo-64.png", headers);
     if (pathname === "/brand/logo" || pathname === "/brand/icon") return this.brandImage(pathname === "/brand/logo" ? this.brand?.logo : this.brand?.icon);
     if (WORD_LISTS.has(pathname.slice(1))) return this.wordList(pathname.slice(1), headers);
-    if (/^\/[a-z0-9-]+\.(js|css|html|svg|png)$/.test(pathname)) return this.asset(pathname.slice(1), headers);
+    if (/^\/[a-z0-9-]+\.(js|css|html|svg|png|bin)$/.test(pathname)) return this.asset(pathname.slice(1), headers);
     return undefined;
   }
 
