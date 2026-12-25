@@ -1,7 +1,7 @@
 // File upload (POST /api/files, streamed to `<dataDir>/files/<id>`) and download (GET /api/files/:id).
 import { existsSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
-import type { FileRef, TranscriptResponse } from "@agent-bus/protocol";
+import type { FileRef, SpeechLanguagesResponse, TranscriptResponse } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
 import { mayRead, type Reader } from "./conversations";
 import { CORS_HEADERS, HttpError, nonEmptyParam } from "./http";
@@ -151,6 +151,15 @@ export async function transcribeAudio(ctx: BusContext, req: Request, url: URL, s
   if (audio.byteLength > MAX_LIVE_AUDIO_BYTES) throw new HttpError(413, "Recording is too long to write out live");
   const language = url.searchParams.get("language") ?? "";
   return speechToText(ctx, audio, sttUrl, asker, /^[a-z]{2}$/.test(language) ? language : undefined);
+}
+
+/** GET /api/speech-languages: the only languages the service can write; [] when it does not limit them. */
+export async function speechLanguages(sttUrl: string | undefined): Promise<SpeechLanguagesResponse> {
+  if (!sttUrl) return { languages: [] };
+  const health = await fetch(`${sttUrl.replace(/\/+$/, "")}/health`, { signal: AbortSignal.timeout(3000) })
+    .then((res) => res.json() as Promise<{ languages?: unknown }>)
+    .catch(() => undefined);
+  return { languages: Array.isArray(health?.languages) ? health.languages.filter((l): l is string => typeof l === "string") : [] };
 }
 
 /** The words of `audio` from the speech-to-text service. */

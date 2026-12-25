@@ -3,7 +3,7 @@
 // (`serve --stt-url`), it offers the language and the model as before.
 import { afterAll, beforeAll, expect } from "bun:test";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
-import { startHub, type TestHub } from "../support/hub";
+import { post, startHub, type TestHub } from "../support/hub";
 
 let plain: TestHub;
 let withStt: TestHub;
@@ -47,4 +47,28 @@ browserTest("on a Hub with speech-to-text, Settings offers the voice language an
   expect(text).toContain("Voice messages in English are written by");
   expect(text).toContain("Without LFM3-Audio, or if it fails, Whisper writes English too.");
   expect(text).not.toContain("This Hub has no speech-to-text");
+}, 60_000);
+
+browserTest("on a Hub whose speech-to-text writes English only, Settings says so and offers no other language or model", async () => {
+  const stt = Bun.serve({ port: 0, fetch: () => Response.json({ ok: true, languages: ["en"] }) });
+  const english = startHub({ humans: ["carol"], sttUrl: `http://127.0.0.1:${stt.port}` });
+  const { page, context, errors } = await openSite(english);
+  try {
+    await page.locator("#settings-btn").click({ timeout: 10_000 });
+    await page.locator("#settings-dialog").getByText("This Hub writes English only, with LFM3-Audio-2B.").waitFor({ timeout: 10_000 });
+    const text = await page.locator("#settings-dialog").textContent();
+    expect(text).not.toContain("My voice messages are in");
+    expect(text).not.toContain("Voice messages in English are written by");
+    // Set to Turkish before: refused, she can still go back.
+    await post(english, "/api/settings", "carol", { from: "carol", key: "voiceLanguage", value: "tr" });
+    await page.reload();
+    await page.locator("#settings-btn").click({ timeout: 10_000 });
+    await page.locator("#settings-dialog").getByText("This Hub writes English only").waitFor({ timeout: 10_000 });
+    expect(await page.locator("#settings-dialog").getByText("My voice messages are in").isVisible()).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+    await english.stop();
+    await stt.stop(true);
+  }
 }, 60_000);

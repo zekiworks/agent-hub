@@ -11,9 +11,18 @@ wrong words, table below). It needs an LFM3-Audio server (llama-server) and `STT
 faster-whisper large-v3-turbo is the fallback: it picks the language, writes every other language, and writes English
 where no LFM3-Audio server is set, when it fails, and for anyone who chose Whisper in Settings.
 
-Memory, each alone on the CPU over 36 recordings of 3 to 30 seconds (25 Dec): LFM3-Audio-2B 2.3 GB, 2.75 GB at the most
-(llama-server with `-c 4096 -np 1 --cache-ram 0`); Whisper 1.2 GB, 1.7 GB at the most. On an NVIDIA card
-([`STT_DEVICE=cuda`](optional-services.md)) Whisper took 1.4 GB there, and 0.2 to 0.35 s for 3 to 10 seconds of speech.
+**Which one to run** is a choice for the whole Hub:
+
+| Your people speak | Run | Memory at the most | 3 seconds of speech, busy CPU |
+|---|---|---:|---:|
+| English only, no graphics card | LFM3-Audio-2B alone (`STT_ENGLISH_ONLY=1`) | 2.9 GB | 0.3 s |
+| Other languages too, little memory | Whisper alone (no `STT_LIQUID_URL`) | 1.7 GB | 4.3 s |
+| Both, English fast | both (`STT_LIQUID_URL`) | 4.6 GB | English 0.3 s |
+| Any, with an NVIDIA card | Whisper on it ([`STT_DEVICE=cuda`](optional-services.md)) | 1.4 GB of the card | 0.2 to 0.35 s for 3 to 10 seconds |
+
+Measured on 25 Dec on the CPU above with 12 threads, while other models kept it busy (load 34 to 45 on 48 threads), over 36
+recordings of 3 to 30 seconds: the memory of all processes together, LFM3-Audio-2B in llama-server with `-c 4096 -np 1
+--cache-ram 0`. A busy CPU slows Whisper most: the table below has it at 1.5 s on a free one.
 
 Measured on the same 100 English [FLEURS](https://huggingface.co/datasets/google/fleurs) recordings on the CPU of an
 AMD Ryzen Threadripper PRO 9965WX (24 cores), one recording at a time; times are medians. LFM3-Audio-2B ran as Q4_K_M
