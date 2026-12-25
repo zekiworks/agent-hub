@@ -3305,6 +3305,16 @@ button:disabled {
   animation: name-menu-unfold 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+.name-menu,
+.ws-menu {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+:is(.name-menu, .ws-menu) .entry-menu-item {
+  flex: none;
+}
+
 @keyframes name-menu-unfold {
   from {
     clip-path: inset(0 0 100% 0);
