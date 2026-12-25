@@ -142,7 +142,7 @@ export function missedReviewButton(message: Message): HTMLButtonElement | undefi
   button.setAttribute("aria-pressed", String(on));
   button.addEventListener("click", () => {
     button.disabled = true;
-    saveLabel(message.conversationId, message.seq, on ? null : "review").then(renderMessages, (error) => {
+    saveLabel(message.conversationId, message.seq, on ? null : "review").then(() => renderMessages(), (error) => {
       button.disabled = false;
       button.title = `Not saved: ${errorText(error)}`;
     });

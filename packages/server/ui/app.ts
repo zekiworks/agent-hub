@@ -162,7 +162,7 @@ function taskChanged(message: Message, conversation: Conversation): void {
   if (cache && i >= 0) {
     // Keep receipts the page already tracks live; the task is what changed.
     cache.messages[i] = { ...cache.messages[i], ...message, receipts: cache.messages[i]?.receipts ?? message.receipts };
-    if (isCurrent(conversation.id)) renderMessages();
+    if (isCurrent(conversation.id)) renderMessages("messages");
   }
   void refreshInbox();
 }
@@ -184,7 +184,8 @@ function messageChanged(message: Message, conversation: Conversation): void {
   movedDuringLoad(conversation.id, message.seq, message.conversationId !== conversation.id);
   const cache = state.caches.get(conversation.id);
   if (!cache) return;
-  const here = cache.messages.some((m) => m.seq === message.seq);
+  const was = cache.messages.find((m) => m.seq === message.seq);
+  const here = was !== undefined;
   if (message.conversationId !== conversation.id) {
     if (!here) return;
     cache.messages = cache.messages.filter((m) => m.seq !== message.seq);
@@ -204,7 +205,9 @@ function messageChanged(message: Message, conversation: Conversation): void {
         ? { ...m, quote: { ...m.quote, text: quote, files: message.files.length, ...(message.deletedBy ? { deletedBy: message.deletedBy } : {}) } }
         : m
   );
-  if (isCurrent(conversation.id)) renderMessages();
+  // Which thread it is in, or starts, shows on other messages too.
+  const inPlace = was?.threadId === message.threadId && was?.threadParent === message.threadParent && was?.threadTitle === message.threadTitle && !was?.deletedAt === !message.deletedAt;
+  if (isCurrent(conversation.id)) renderMessages(here && inPlace ? "messages" : "all");
 }
 
 /**

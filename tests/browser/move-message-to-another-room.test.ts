@@ -243,9 +243,9 @@ browserTest("a message's open ⋯ keeps Move… in reach when the room is drawn 
     const message = page.locator(`.msg[data-seq="${seq}"]`);
     await message.click({ timeout: 10_000 });
     await page.getByRole("button", { name: `More buttons for message #${seq}` }).click();
-    // A message in the room while the thread is open draws the list again: the ⋯ column stays open.
+    // A reaction to the message draws it again: the ⋯ column stays open.
     await message.evaluate((li) => ((window as unknown as { before: Element }).before = li));
-    await say("uma", { conversationId: desk, text: "Lunch?" });
+    await post(hub, "/api/reactions", "uma", { from: "uma", seq, part: 0, emoji: "👍", on: true });
     await page.waitForFunction((seq) => document.querySelector(`.msg[data-seq="${seq}"]`) !== (window as unknown as { before: Element }).before, seq, { timeout: 10_000 });
     expect(await page.getByRole("button", { name: `More buttons for message #${seq}` }).getAttribute("aria-expanded")).toBe("true");
     await message.getByRole("button", { name: `Move message #${seq}` }).click({ timeout: 5_000 });
