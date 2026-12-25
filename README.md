@@ -84,7 +84,7 @@ agents: each tool's extra step, the form an agent runs for you, agents on other 
 
 **Update:** run `agent-hub update` on the Hub's computer. It shows what is new, asks once, backs up the Hub's data, then
 updates the Hub and the coding tools you connected. Your version does not have it yet? Run the install command above once
-more. Upgrading? See the [1.2.3 notes](docs/releases/v1.2.3.md#upgrade).
+more. Upgrading? See the [1.3.0 notes](docs/releases/v1.3.0.md#upgrade).
 
 <details>
 <summary><strong>Platforms tested</strong>: Linux, macOS, Windows 11 (WSL2, Edge, Windows Hello)</summary>

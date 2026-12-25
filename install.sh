@@ -1,18 +1,18 @@
 #!/bin/sh
 # Agent Hub installer: one command, after which the Hub runs on this machine and you get your sign-in link.
 #
-#   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.3/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.3.0/install.sh | sh
 #
 # FOR A CODING AGENT GIVEN THIS URL
 # What it does, on this machine, without sudo (only Tailscale, if asked for, needs it): installs Bun 1.4 if missing or
-# older (into ~/.bun), clones Agent Hub v1.2.3 into ~/agent-hub (or updates a clean checkout there), builds it, puts
+# older (into ~/.bun), clones Agent Hub v1.3.0 into ~/agent-hub (or updates a clean checkout there), builds it, puts
 # the `agent-hub` command in ~/.local/bin, starts the Hub on http://localhost:7800 as a user service (systemd --user on
 # Linux, a LaunchAgent on macOS, otherwise nohup) with its Tasks service (bugs, approvals, Inbox tasks), connects the
 # coding tools it is told to, and prints a one-time sign-in link. Running it again reuses all of it; run with another
 # --name on an installed Hub, it adds that person to the running Hub (no restart). The installer of a newer release
 # backs up the data and restarts the Hub on it, as long as its service is unchanged since install (add --public-url
 # with this installer, not by editing the service; after other edits, upgrade by hand:
-# https://github.com/zekiworks/agent-hub/blob/v1.2.3/docs/operations.md#upgrade).
+# https://github.com/zekiworks/agent-hub/blob/v1.3.0/docs/operations.md#upgrade).
 # Tested on Ubuntu and on macOS (Apple silicon).
 # Before running it, ASK your person:
 #   1. their name for the Hub (a short lowercase id, e.g. maya);
@@ -27,7 +27,7 @@
 # Tailscale (unless --tailscale is given), about extensions (unless --extensions is given) and about Live (once per
 # person, unless --live is given), and offer phone setup when available.
 # For example, for maya, Codex and Claude Code:
-#   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.3/install.sh | sh -s -- --name maya --tools codex,claude
+#   curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/v1.3.0/install.sh | sh -s -- --name maya --tools codex,claude
 # (--tools auto connects every tool found, --tools none connects none.)
 # While it runs, relay a line starting "TAILSCALE:" at once: they open its link to sign in, and the script waits up to
 # three minutes for that. Afterwards, relay these lines of its output to your person, word for word: "On this
@@ -39,7 +39,7 @@
 # one-time link (it makes the phone's passkey; relay it too). It exits non-zero when a tool failed to connect, or an
 # extension you named with --extensions could not be turned on.
 # Anything else (a Hub on another machine, HTTPS or Tailscale for phones, a model server for typing suggestions): follow
-# https://raw.githubusercontent.com/zekiworks/agent-hub/v1.2.3/INSTALL.md
+# https://raw.githubusercontent.com/zekiworks/agent-hub/v1.3.0/INSTALL.md
 #
 # Options: --name NAME (or $AGENT_HUB_NAME)   --tools auto|none|TOOL,TOOL (or $AGENT_HUB_TOOLS)
 #          --live yes|no (or $AGENT_HUB_LIVE: whether NAME watches the Live of this machine's agents, now and later
@@ -56,14 +56,14 @@
 #          administrator lets them in. Asked at a terminal for a new Hub when not given, otherwise as before: off)
 #          --update (this machine's Hub on this release, as it was set up; nothing asked: agent-hub update runs it)
 # Environment: AGENT_HUB_DIR (default ~/agent-hub), AGENT_HUB_REPO and AGENT_HUB_REF (where to clone from, and which
-# tag, branch or commit; default the GitHub repo at v1.2.3), AGENT_HUB_DATA_DIR (AGENT_BUS_DATA_DIR before 1.0.1: a
+# tag, branch or commit; default the GitHub repo at v1.3.0), AGENT_HUB_DATA_DIR (AGENT_BUS_DATA_DIR before 1.0.1: a
 # new Hub's data; default ~/.agent-bus where it exists, else ~/.agent-hub), AGENT_HUB_NO_SIGNIN_LINK=1 (no sign-in link
 # at the end: agent-hub phone runs the installer so and prints the phone's own link; Codex #34654).
 # -f: no pathname expansion; tool lists are split on spaces and commas, and a * or ? in them must stay literal.
 set -euf
 
 REPO_DEFAULT="https://github.com/zekiworks/agent-hub.git"
-REF_DEFAULT="v1.2.3"
+REF_DEFAULT="v1.3.0"
 BUN_TESTED="bun-v1.4.4"
 PORT=7800
 # The browser opens localhost (passkeys are bound to that name); tools use the address the Hub listens on.
@@ -76,7 +76,7 @@ KNOWN_TOOLS="omp pi claude codex copilot opencode antigravity qwen grok hermes"
 KNOWN_EXTENSIONS="tasks typing titles standin needs review mail"
 # What Enter answers when a new Hub is asked whether people may sign up on the website: yes or no.
 SIGN_UP_SUGGESTED=yes
-DOCS="https://github.com/zekiworks/agent-hub/blob/v1.2.3"
+DOCS="https://github.com/zekiworks/agent-hub/blob/v1.3.0"
 
 say() { printf '\n==> %s\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
