@@ -37,9 +37,11 @@ const LONGEST = frames(28_000);
 const BREATH = frames(200);
 /** Never taken for voice below this (of 1), however quiet the room. */
 const FAINTEST = 0.0015;
-/** A voice is this much louder than the room without one: its quietest moment of so long. Whoever speaks pauses within it. */
+/** A voice is this much louder than the room without one: its quietest moment of so long. */
 const LOUDER = 3;
 const ROOM = frames(4000);
+/** Nobody speaks longer without a breath: what goes on is the room, now louder. */
+const BREATHLESS = frames(10_000);
 
 /** Everyone quiet this long, and all of it written: a listening agent's turn; for one agent, not sooner than this after its last. */
 const TURN_PAUSE_MS = 2000;
@@ -58,6 +60,9 @@ export class Utterances {
    * heard yet counts as quiet, for whoever speaks at once.
    */
   private levels: number[] = Array<number>(ROOM).fill(FAINTEST);
+  private floor = FAINTEST;
+  /** Frames of voice on end, without a quiet one: until BREATHLESS the room is not taken to be louder (Codex #42305). */
+  private unbroken = 0;
 
   constructor(private readonly done: (sound: Int16Array) => void) {}
 
@@ -76,7 +81,10 @@ export class Utterances {
     const level = Math.sqrt(sum / Math.max(1, frame.length));
     this.levels.push(level);
     this.levels.shift();
-    const voice = level > Math.max(FAINTEST, Math.min(...this.levels) * LOUDER);
+    const quietest = Math.min(...this.levels);
+    if (quietest < this.floor || this.unbroken === 0 || this.unbroken > BREATHLESS) this.floor = quietest;
+    const voice = level > Math.max(FAINTEST, this.floor * LOUDER);
+    this.unbroken = voice ? this.unbroken + 1 : 0;
     this.kept.push(frame);
     this.recent.push(voice);
     if (this.recent.length > 6) this.recent.shift();

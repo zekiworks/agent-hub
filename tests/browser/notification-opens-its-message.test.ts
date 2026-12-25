@@ -62,6 +62,19 @@ browserTest("a notification's tap shows its message in its thread, once", async 
     await context.close();
   }
 
+  // Signed out: to the message once signed in.
+  const out = await (await browser()).newContext();
+  try {
+    const page = await out.newPage();
+    await page.goto(`${hub.url}/?n=${answer}#/c/${room}`);
+    await page.waitForURL(/\/auth/, { timeout: 10_000 });
+    await page.evaluate((s) => localStorage.setItem("agent-bus.session", s), hub.session("carol") ?? "");
+    await page.goto(`${hub.url}/`);
+    await onScreen(page, answer);
+  } finally {
+    await out.close();
+  }
+
   const phone = await openSite(hub, { phone: true });
   try {
     await phone.page.locator(".app.phone-list").waitFor({ timeout: 10_000 });

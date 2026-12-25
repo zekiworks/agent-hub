@@ -671,7 +671,7 @@ async function boot(): Promise<void> {
     const opened = new URL(location.href);
     const tapped = taskTapOf(opened);
     if (tapped) {
-      for (const key of ["task", "for", "decide"]) opened.searchParams.delete(key);
+      for (const key of ["n", "task", "for", "decide"]) opened.searchParams.delete(key);
       history.replaceState(history.state, "", opened.href);
       void openTask(tapped.seq, tapped.tap);
     }

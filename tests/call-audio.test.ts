@@ -105,6 +105,16 @@ test("quiet speech is speech, however long it goes on, and a fan is not (Ümit #
   // Under the loudness that once counted, from the first word on, for a minute.
   const quiet: [number, number][] = Array.from({ length: 20 }, (_, i) => (i % 2 ? [1.2, 0] : [5, 0.01]));
   expect(total(cut(quiet, 0.0005))).toBeGreaterThan(45);
+  // As even as a phone's own loudness control makes it, never under half its loudness, and a breath now and then.
+  const even: number[] = [];
+  const said = new Utterances((sound) => even.push(sound.length / CALL_RATE));
+  for (let i = 0; i < 40 * 50; i++) {
+    const breath = i % 450 >= 435;
+    const loud = breath ? 0.002 : 0.1 * (0.75 + 0.25 * Math.sin(i / 7));
+    said.hear(Int16Array.from({ length: CALL_FRAME }, (_, k) => 32767 * loud * Math.sin(((200 + 40 * Math.sin(i / 31)) * 2 * Math.PI * (i * CALL_FRAME + k)) / CALL_RATE)));
+  }
+  said.end();
+  expect(total(even)).toBeGreaterThan(38);
   // A fan switched on is at most one piece, and speech over it is heard.
   expect(cut([[30, 0]], 0.03).length).toBeLessThanOrEqual(1);
   expect(total(cut([[8, 0], [3, 0.2], [2, 0]], 0.02))).toBeGreaterThan(2.5);
