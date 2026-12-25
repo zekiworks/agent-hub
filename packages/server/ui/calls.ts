@@ -702,15 +702,25 @@ let words: { seq: number; who: string; text: string }[] = [];
 /** The thread they are from: the words of a call that is over may still come while the next one runs (Codex #42302). */
 let wordsOf: number | undefined;
 
+/**
+ * `message` was said in my call, or answers it. A sub-thread is a talk of its own, but for the message it starts at,
+ * which stands in the call's thread too.
+ */
+function ofMyCall(message: Message): boolean {
+  if (now.call?.thread === undefined || message.threadId !== now.call.thread) return false;
+  return (isSpokenLine(message) || message.from !== SYSTEM_AGENT_ID) && !message.threadKnots?.some((start) => start !== message.seq);
+}
+hooks.shownInCall = (message) => ofMyCall(message) && sound?.ticket !== undefined && feedShown();
+
 /** `message` came, or changed: a line of my call shows in the feed. */
 export function callWords(message: Message): void {
   const thread = now.call?.thread;
-  if (thread === undefined || message.threadId !== thread) return;
+  const mine = ofMyCall(message);
+  if (!mine && !words.some((w) => w.seq === message.seq)) return;
   const spoken = isSpokenLine(message);
-  if (!spoken && message.from === SYSTEM_AGENT_ID) return;
   const kept = wordsOf === thread ? words.filter((w) => w.seq !== message.seq) : [];
   wordsOf = thread;
-  if (message.deletedAt) words = kept;
+  if (message.deletedAt || !mine) words = kept;
   else {
     const [, who = "", text = ""] = spoken ? (/🎙 ([^:]+): (.*)$/su.exec(message.text) ?? []) : ["", message.from, plainText(message.text)];
     words = [...kept, { seq: message.seq, who: participantDisplayName(who), text }].sort((a, b) => a.seq - b.seq).slice(-WORDS);
