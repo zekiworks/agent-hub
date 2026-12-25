@@ -118,6 +118,32 @@ test("not a thread's first message, the same room, a DM: 400", async () => {
   expect((await getJson<ThreadsResponse>(bus, `/api/conversations/${lab}/threads`, "carol")).threads.map((t) => t.seq)).toEqual([root.message.seq]);
 });
 
+test("out of a direct message or a group DM no thread takes another person's words along; one's own goes, and the page is told before (Can #41918)", async () => {
+  const small = (await send({ from: "carol", to: "#small", text: "small opens" })).conversation.id;
+  await send({ from: "uma", to: "#small", text: "me too" });
+  const group = (await send({ from: "carol", to: "@{uma,dan}", text: "the three of us" })).conversation;
+  expect(group.kind).toBe("group");
+  const dm = (await send({ from: "carol", to: "@uma", text: "the two of us" })).conversation;
+  for (const { id: conversationId } of [dm, group]) {
+    const mine = await send({ from: "carol", conversationId, text: "a plan" });
+    const own = await send({ from: "carol", replyToSeq: mine.message.seq, text: "and more of it" });
+    const summary = () => getJson<MoveThreadSummary>(bus, `/api/messages/${mine.message.seq}/move-thread`, "carol");
+    expect((await summary()).refused).toBeUndefined();
+    const theirs = await send({ from: "uma", replyToSeq: own.message.seq, text: "between us, please" });
+    const why = `The thread #${mine.message.seq} would take #${theirs.message.seq} along, and #${theirs.message.seq} is @uma's, in a direct message: there you move only your own and agents' messages`;
+    expect((await summary()).refused).toBe(why);
+    const res = await move(mine.message.seq, "carol", small);
+    expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([403, why]);
+    // The thread uma began, which carol only answered.
+    const begun = await send({ from: "uma", conversationId, text: "a word in private" });
+    await send({ from: "carol", replyToSeq: begun.message.seq, text: "sure" });
+    expect((await move(begun.message.seq, "carol", small)).status).toBe(403);
+    // Taken back, it is nobody's words any more.
+    expect((await postJson(bus, `/api/messages/${theirs.message.seq}/delete`, { from: "uma" })).status).toBe(200);
+    expect((await move(mine.message.seq, "carol", small)).status).toBe(200);
+  }
+});
+
 test("a thread's sub-threads move with it, still under it", async () => {
   const { lab, small, root } = await rooms();
   const side = await send({ from: "carol", replyToSeq: root.message.seq, text: "which mic?" });

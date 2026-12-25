@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Move thread no longer takes another person's messages out of a direct message or a group message. Until now each of the
+  people in it could move such a thread into a room, where others read it.
+
 ## 1.3.0 (2026-12-25)
 
 Details: [docs/releases/v1.3.0.md](docs/releases/v1.3.0.md).
