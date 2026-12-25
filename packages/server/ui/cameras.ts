@@ -36,8 +36,10 @@ interface Camera {
   /** Once the browser gave it. */
   stream?: MediaStream;
   screen?: Screen;
-  /** With a backdrop chosen (backdrop.ts): only pictures from here are sent, never the camera's own. */
+  /** With a backdrop chosen (backdrop.ts): pictures come from here. */
   dressing?: Dressing;
+  /** I chose no backdrop: without this nothing the camera sees itself is sent, whatever fails (Codex #42959). */
+  bare?: true;
 }
 interface Screen {
   /** My camera was on before: on again after. */
@@ -121,12 +123,11 @@ async function openCamera(facing: Facing): Promise<void> {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: PICTURE_SIDE }, height: { ideal: (PICTURE_SIDE * 3) / 4 } } });
     // Turned off, hung up or moved while the browser asked.
     if (camera !== mine) return stop(stream);
+    view.classList.toggle("mirrored", stream.getVideoTracks()[0]!.getSettings().facingMode !== "environment");
     begin(mine, stream, () => {
       turnOff();
       showNotice("Your camera stopped: unplugged, or taken by another app.");
     });
-    view.classList.toggle("mirrored", stream.getVideoTracks()[0]!.getSettings().facingMode !== "environment");
-    dressCamera();
   } catch (error) {
     if (camera !== mine) return;
     turnOff();
@@ -140,6 +141,8 @@ function begin(mine: Camera, stream: MediaStream, ended: () => void): void {
   stream.getVideoTracks()[0]!.addEventListener("ended", () => camera === mine && ended());
   view.srcObject = stream;
   void view.play().catch(() => undefined);
+  dressCamera();
+  if (camera !== mine) return;
   sayOn();
   draw();
   takeIn(0);
@@ -151,22 +154,28 @@ function dressCamera(): void {
   if (!mine?.stream || mine.screen) return;
   mine.dressing?.close();
   delete mine.dressing;
-  const own = backdrop() !== "none";
-  if (own) {
-    const failed = (): void => {
+  delete mine.bare;
+  takenOf = -1;
+  if (backdrop() === "none") mine.bare = true;
+  else {
+    const dressing = dress(view, shownPeople, drawMine, () => {
       if (camera !== mine) return;
       turnOff();
       showNotice("Your background could not be put in, so your camera went off. Turn it on again to show your room as it is.");
-    };
-    mine.dressing = dress(view, shownPeople, drawMine, failed);
+    });
+    if (!dressing) return;
+    mine.dressing = dressing;
   }
   drawMine();
+  takeIn(0);
 }
 
 /** My own picture: the camera's, or the one with the backdrop in, once there is one. */
 function drawMine(): void {
   const { dressing } = camera ?? {};
   dressedView.hidden = !dressing;
+  // Nothing of the last backdrop, or the last call, until the first picture of this one.
+  if (!dressing?.count) dressedView.width = dressedView.height = 0;
 }
 
 function sayOn(): void {
@@ -365,6 +374,7 @@ function take(): void {
   if (!asked || !here || !mine?.stream || socket?.readyState !== WebSocket.OPEN) return;
   if (mine.screen) return void takeScreen(mine, mine.screen, socket);
   const { dressing } = mine;
+  if (!dressing && !mine.bare) return;
   const now = dressing ? dressing.count : view.currentTime;
   const nothingNew = (dressing ? now === 0 : view.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) || now === takenOf || mine.stream.getVideoTracks()[0]!.muted;
   if (nothingNew || (here.socket?.bufferedAmount ?? 0) > SOUND_WAITS_BYTES) return takeIn(PICTURE_MS / 4);

@@ -254,7 +254,7 @@ export class CallText {
       const [busy, ms] = [hub.isBusy(agent), now - at.since];
       // Done without a word, or not at this any more.
       if ((at.busy && !busy) || ms > (at.busy ? THINKS_MS : NOT_AT_IT_MS)) this.answered(agent);
-      else if (!at.moment && ms >= (this.waits.momentMs ?? MOMENT_MS)) {
+      else if (!at.moment && !this.speaking && ms >= (this.waits.momentMs ?? MOMENT_MS)) {
         at.moment = true;
         this.thinks({ agent, words: this.newest.words });
       }
@@ -354,7 +354,10 @@ export class CallText {
     const seq = this.post(`${spokenLine(person)}${text}`, named);
     // Only a name, and then a pause: there is nothing to answer yet, and the turn comes with what is said next (Ümit #42912).
     if (seq !== undefined && !onlyName(words, agents)) this.newest = { seq, began, words };
-    for (const agent of agents) if (this.listening.has(agent.id) && this.asks(words, agent)) this.named.add(agent.id);
+    const asked = agents.filter((agent) => this.listening.has(agent.id) && this.asks(words, agent)).map(({ id }) => id);
+    // "Codex." and then "Zeki, …": it is Zeki who is asked.
+    if (asked.length > 0) this.named.clear();
+    for (const id of asked) this.named.add(id);
   }
 
   /** Something was asked of `agent`: by its name, or as the only one there with one person, a question or a sentence. */

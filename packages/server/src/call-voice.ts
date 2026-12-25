@@ -104,9 +104,10 @@ export class CallVoice {
 
   /** `agent`, asked something in `words`, asks for a moment. */
   moment(agent: string, words: string): void {
+    if (this.stopped) return;
     const says = MOMENTS[language(words)];
     const answer: Answer = { agent, pieces: [says[Math.floor(Math.random() * says.length)]!], sounds: [], made: false, moment: true };
-    this.waiting.unshift(answer);
+    this.waiting.push(answer);
     void this.make(answer);
   }
 
@@ -172,6 +173,8 @@ export class CallVoice {
 
   /** A person has started to speak. */
   giveWay(): void {
+    // By the time they are done it is late for one.
+    for (const answer of [...this.waiting]) if (answer.moment) this.drop(answer);
     if (this.current) this.end();
   }
 

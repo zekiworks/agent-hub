@@ -7,9 +7,9 @@ import { onlyName } from "../packages/server/src/call-text";
 test("a call's title says its start in UTC, and reads in the reader's own time", () => {
   for (const at of ["2026-12-25T22:51:51Z", "2026-09-05T08:00:00Z", "2026-05-31T23:59:59Z"].map((iso) => new Date(iso))) {
     const own = at.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-    const json = JSON.stringify({ threadTitle: callTitle(at), text: `see ${callTitle(at)}` });
+    const json = JSON.stringify({ threadTitle: callTitle(at), title: callTitle(at), text: callTitle(at), quote: { text: `"title":"${callTitle(at)}"` } });
     expect(callTitle(at)).toEndWith(` ${at.toISOString().slice(11, 16)} UTC`);
-    expect(JSON.parse(ownCallTimes(json))).toEqual({ threadTitle: `Call, ${own}`, text: `see ${callTitle(at)}` });
+    expect(JSON.parse(ownCallTimes(json))).toEqual({ threadTitle: `Call, ${own}`, title: `Call, ${own}`, text: callTitle(at), quote: { text: `"title":"${callTitle(at)}"` } });
   }
   expect(ownCallTimes('{"title":"Call, some day, 25:99 UTC"}')).toBe('{"title":"Call, some day, 25:99 UTC"}');
 });

@@ -74,12 +74,12 @@ export function callTitle(at: Date): string {
   const day = at.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   return `Call, ${day}, ${at.toISOString().slice(11, 16)} UTC`;
 }
-/** `json` from the Hub with every such title in the reader's time: "Call, 26 Dec, 01:51". */
+/** `json` from the Hub with every such title, not such words in a message, in the reader's time: "Call, 26 Dec, 01:51". */
 export function ownCallTimes(json: string): string {
   if (!json.includes(' UTC"')) return json;
-  return json.replace(/"Call, (\d{1,2} \p{L}{3,4} \d{4}), (\d\d:\d\d) UTC"/gu, (title, day: string, time: string) => {
+  return json.replace(/("(?:title|threadTitle)":)"Call, (\d{1,2} \p{L}{3,4} \d{4}), (\d\d:\d\d) UTC"/gu, (title, field: string, day: string, time: string) => {
     const at = new Date(`${day.replace("Sept", "Sep")} ${time} UTC`);
-    return Number.isNaN(at.getTime()) ? title : `"Call, ${at.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}"`;
+    return Number.isNaN(at.getTime()) ? title : `${field}"Call, ${at.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}"`;
   });
 }
 
