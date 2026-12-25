@@ -282,7 +282,8 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   has 5 messages now. Nothing was moved."), the window says the thread as it is now and **Move thread** again moves
   it all; moved elsewhere since, nothing moves either. A room I am no longer in by then is refused ("Not moved: You
   are not a member of that room: …"), the thread staying where it was. Any member moves a person's thread, another's
-  too, with everything in it (Ümit #25686); a thread that holds a bug or other task moves with it. An agent's thread
+  too, with everything in it (Ümit #25686); a thread that holds a bug or other task moves with it. Out of a direct message or
+  a group DM no thread takes another person's message along (Can #41918): it was said to the people there. An agent's thread
   goes by a stricter rule than Move (antigravity-benchmark #36903): not an agent's bug, approval or task, and not
   when it holds another person's message, @system's notice or an agent's task (`The thread #N would take #M along, and
   #M is @uma's; …`). Such a thread's **Move thread…** says why (Can #36411, Codex #40719): its first message's ⋯, and

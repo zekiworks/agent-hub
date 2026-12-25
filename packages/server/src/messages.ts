@@ -1621,12 +1621,21 @@ function threadName(ctx: BusContext, root: number): string {
  * rule for an agent's message (antigravity-benchmark #36903; othersMessageRefusal): not an agent's task, and only when
  * everything it carries is that person's to move too (not another person's message, @system's or an agent's task). A
  * person's thread, mine or another's, carries everything, as ever (Ümit #25686: the room's members keep it in order).
+ * But out of a direct message, or within it, no thread takes another person's words along: they were said to the people
+ * in it (isPrivateTalk; Can #41918).
  * Move thread's POST refuses by it, and its GET says it, so every Move thread… of the page offers only what the Hub
  * moves.
  */
 function threadMoveRefusal(ctx: BusContext, writer: { id: string; kind: string }, root: Message, source: Conversation, chain: number[]): string | undefined {
   if (writer.kind !== "human") return "Only a person moves a thread";
   if (source.kind !== "all" && !source.members.includes(writer.id)) return `You are not in ${conversationLabel(source)}: only its members move its threads`;
+  if (isPrivateTalk(source)) {
+    const theirs = chain.map((n) => ctx.db.getMessage(n)).find((m) => m?.fromKind === "human" && m.from !== writer.id && m.deletedAt === undefined);
+    if (theirs) {
+      const whose = `#${theirs.seq} is @${theirs.from}'s, in a direct message: there you move only your own and agents' messages`;
+      return theirs.seq === root.seq ? whose : `The thread #${root.seq} would take #${theirs.seq} along, and ${whose}`;
+    }
+  }
   if (root.fromKind !== "agent" || root.from === writer.id) return undefined;
   const carried = chain.filter((n) => n !== root.seq);
   return othersMessageRefusal(writer, root, source, "move thread") ?? carriedRefusal(ctx, writer, `The thread #${root.seq}`, carried, source, "move thread");
