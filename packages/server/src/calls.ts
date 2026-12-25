@@ -218,6 +218,7 @@ export class Calls {
               ringing: [...this.rings.values()].filter((r) => r.call === call).map((r) => r.to),
               ...(call.since !== undefined ? { since: call.since } : {}),
               ...(call.room ? { room: call.room } : {}),
+              ...(call.text?.root !== undefined ? { thread: call.text.root } : {}),
               ...(call.listening.length > 0 ? { listening: call.listening } : {}),
               ...(call.voice ? { aloud: true as const } : {}),
               ...(call.voice?.speaking !== undefined ? { speaking: call.voice.speaking } : {}),

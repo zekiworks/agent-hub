@@ -699,20 +699,17 @@ function showFeed(at: MyCall): void {
 /** The last lines written of the call I am in, and answers to them: whether one was heard, seen where the call is (Ümit #42207). */
 const WORDS = 2;
 let words: { seq: number; who: string; text: string }[] = [];
-let wordsOf: { call: string; thread?: number } | undefined;
+/** The thread they are from: the words of a call that is over may still come while the next one runs (Codex #42302). */
+let wordsOf: number | undefined;
 
 /** `message` came, or changed: a line of my call shows in the feed. */
 export function callWords(message: Message): void {
-  const at = now.call;
-  if (!at?.room || message.conversationId !== at.room.id) return;
-  if (wordsOf?.call !== at.id) {
-    words = [];
-    wordsOf = { call: at.id };
-  }
+  const thread = now.call?.thread;
+  if (thread === undefined || message.threadId !== thread) return;
   const spoken = isSpokenLine(message);
-  if (spoken) wordsOf!.thread = message.threadId;
-  else if (message.from === SYSTEM_AGENT_ID || message.threadId === undefined || message.threadId !== wordsOf!.thread) return;
-  const kept = words.filter((w) => w.seq !== message.seq);
+  if (!spoken && message.from === SYSTEM_AGENT_ID) return;
+  const kept = wordsOf === thread ? words.filter((w) => w.seq !== message.seq) : [];
+  wordsOf = thread;
   if (message.deletedAt) words = kept;
   else {
     const [, who = "", text = ""] = spoken ? (/🎙 ([^:]+): (.*)$/su.exec(message.text) ?? []) : ["", message.from, plainText(message.text)];
@@ -723,7 +720,7 @@ export function callWords(message: Message): void {
 
 function drawWords(at: MyCall): HTMLElement | undefined {
   if (!at.room?.written) return undefined;
-  const shown = wordsOf?.call === at.id ? words : [];
+  const shown = wordsOf === at.thread ? words : [];
   if (shown.length === 0) return h("p", "call-words", "What is said shows here a moment later.");
   const box = control("call-words", () => void hooks.showMessage(shown.at(-1)!.seq));
   box.title = "Show it in the call's thread";

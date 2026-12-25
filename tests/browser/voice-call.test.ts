@@ -8,7 +8,16 @@ import { toneWav } from "../support/tone";
 
 let hub: TestHub;
 let chrome: Browser;
-const stt = Bun.serve({ port: 0, fetch: () => Response.json({ text: "we ship on friday", language: "en", duration: 1 }) });
+let sttWaits: Promise<void> | undefined;
+let sttAsked = 0;
+const stt = Bun.serve({
+  port: 0,
+  async fetch() {
+    sttAsked++;
+    await sttWaits;
+    return Response.json({ text: "we ship on friday", language: "en", duration: 1 });
+  },
+});
 // An agent's answer read aloud: two seconds of a tone.
 const tts = Bun.serve({ port: 0, fetch: () => new Response(toneWav(2)) });
 beforeAll(async () => {
@@ -440,6 +449,27 @@ browserTest("alone with a listening agent, the call shows what is written of me 
     await feed.getByText("scribe Friday it is.").waitFor({ timeout: 5000 });
     expect(await feed.locator(".call-said").count()).toBeLessThanOrEqual(2);
     if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/call-words.png` });
+    // Her last words come only once she is in the next call: they are not that one's.
+    let written!: () => void;
+    sttWaits = new Promise((resolve) => (written = resolve));
+    const asked = sttAsked;
+    await button(umit.page, "Your microphone is off: turn it on").first().tap();
+    while (sttAsked === asked) await Bun.sleep(50);
+    await feed.getByRole("button", { name: "Hang up", exact: true }).tap();
+    await feed.waitFor({ state: "hidden", timeout: 5000 });
+    await umit.page.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream;
+    });
+    await button(umit.page, "Call people in this room").tap({ timeout: 10_000 });
+    await ask.getByRole("button", { name: "Call", exact: true }).tap({ timeout: 5000 });
+    await feed.getByText("What is said shows here a moment later.").waitFor({ timeout: 5000 });
+    const lines = async () => (await (await fetch(`${hub.url}/api/conversations/${room}/messages`, { headers: hub.as("umit") })).json() as { messages: { text: string }[] }).messages.filter((m) => m.text.includes("we ship on friday")).length;
+    const before = await lines();
+    written();
+    sttWaits = undefined;
+    while ((await lines()) === before) await Bun.sleep(50);
+    await Bun.sleep(300);
+    expect(await feed.locator(".call-said").count()).toBe(0);
     expect(umit.errors).toEqual([]);
   } finally {
     await umit.context.close();
