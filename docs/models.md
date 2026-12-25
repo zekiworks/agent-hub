@@ -8,6 +8,7 @@ optional services use and the alternatives that were measured.
 English goes to [Liquid AI LFM3-Audio-2B](https://huggingface.co/LiquidAI/LFM3-Audio-2B) by default: about four times
 faster than Whisper on a CPU (0.4 s against 1.5 s per recording) with nearly the same accuracy (5.3% against 4.9%
 wrong words, table below). It needs an LFM3-Audio server (llama-server) and `STT_LIQUID_URL` set for `packages/stt`.
+A recording over 45 seconds goes to it in parts, cut at a quiet moment.
 faster-whisper large-v3-turbo is the fallback: it picks the language, writes every other language, and writes English
 where no LFM3-Audio server is set, when it fails, and for anyone who chose Whisper in Settings.
 

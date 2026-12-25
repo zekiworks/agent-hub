@@ -91,8 +91,34 @@ LIQUID_REST_S = 60
 liquid_rested_until = 0.0
 
 
-def liquid_english(samples: np.ndarray, timeout: float) -> str:
-    """English speech to text by LFM3-Audio (its llama-server's chat endpoint, as compactor measured it)."""
+# The memory LFM3-Audio's server needs grows with the length of a recording, and on a card it fails at a few minutes.
+LIQUID_LONGEST_S = 45
+
+
+def pieces(samples: np.ndarray) -> list[np.ndarray]:
+    """`samples` in parts of at most LIQUID_LONGEST_S, each cut at the quietest moment of its last 15 seconds.
+
+    At least 2 seconds are left for the last one: the voice check would take a single short word for none."""
+    longest, last, moment = LIQUID_LONGEST_S * 16000, 15 * 16000, 8000
+    parts = []
+    while len(samples) > longest:
+        end = min(longest, len(samples) - 2 * 16000)
+        loudness = np.abs(samples[end - last : end]).reshape(-1, moment).mean(axis=1)
+        cut = end - last + int(loudness.argmin()) * moment + moment // 2
+        parts.append(samples[:cut])
+        samples = samples[cut:]
+    return [*parts, samples]
+
+
+def liquid_english(samples: np.ndarray, patience: float, per_second: float) -> str:
+    """English speech to text by LFM3-Audio. Each part may take `patience` seconds, and `per_second` for each of its own."""
+    parts = pieces(samples)
+    texts = [liquid_part(part, patience + per_second * len(part) / 16000) for part in parts if len(parts) == 1 or get_speech_timestamps(part)]
+    return " ".join(text for text in texts if text)
+
+
+def liquid_part(samples: np.ndarray, timeout: float) -> str:
+    """One request to LFM3-Audio's llama-server (its chat endpoint, as compactor measured it)."""
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as out:
         out.setnchannels(1)
@@ -155,7 +181,7 @@ class Handler(BaseHTTPRequestHandler):
             if ENGLISH_ONLY:
                 duration = len(samples) / 16000
                 try:
-                    text = liquid_english(samples, timeout=30 + duration)
+                    text = liquid_english(samples, 30, 1)
                 except Exception as error:
                     return self.reply(503, {"error": f"the LFM3-Audio server does not answer ({error})"})
                 print(f"transcribed {duration:.1f}s (en, liquid) in {time.monotonic() - started:.1f}s", file=sys.stderr, flush=True)
@@ -181,7 +207,7 @@ class Handler(BaseHTTPRequestHandler):
                     # LFM3-Audio writes 15 s in about a second; a server that takes much longer is stuck or starved
                     # (Ümit #22762, 3 Dec: Hilde's speech server crawled at ~1 token/s and every voice message and live
                     # dictation waited over a minute), so after a few seconds Whisper writes it instead.
-                    text = liquid_english(samples, timeout=4 + 0.3 * duration)
+                    text = liquid_english(samples, 4, 0.3)
                     print(f"transcribed {duration:.1f}s (en, liquid) in {time.monotonic() - started:.1f}s", file=sys.stderr, flush=True)
                     return self.reply(200, {"text": text, "language": "en", "duration": round(duration, 2), "engine": "liquid"})
                 except Exception as error:  # Liquid down or confused: Whisper writes it
