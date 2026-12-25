@@ -74,7 +74,7 @@ browserTest("a task's notification opens that task in a window of its own, where
     await taskWindow(cold.page, older).waitFor({ timeout: 10_000 });
     expect(await taskWindow(cold.page, older).getByText("May I restart the queue?").count()).toBe(1);
     expect(await inViewport(cold.page, taskWindow(cold.page, older).getByRole("button", { name: "✓ Approve" }))).toBe(true);
-    expect(await cold.page.evaluate(() => location.search)).toBe(`?n=${older}`);
+    expect(await cold.page.evaluate(() => location.search)).toBe("");
     // Open page, another window open with a draft in it: the newer one comes above it, and the draft stays.
     await cold.page.keyboard.press("Escape");
     await cold.page.getByRole("button", { name: "Bugs", exact: true }).locator("visible=true").first().click();
@@ -186,7 +186,7 @@ browserTest("Approve… and Deny… on a notification open the approval with tha
     const window = taskWindow(page, ship);
     await window.getByText("From the notification: ✓ Approve. Read it, then press ✓ Approve to decide.").waitFor({ timeout: 10_000 });
     expect(await window.locator(".task-ready").textContent()).toBe("✓ Approve");
-    expect(await page.evaluate(() => location.search)).toBe(`?n=${ship}`);
+    expect(await page.evaluate(() => location.search)).toBe("");
     await Bun.sleep(500);
     expect(await state(ship)).toBe("open");
     await window.getByRole("button", { name: "✓ Approve" }).click();
@@ -217,6 +217,16 @@ browserTest("Approve… and Deny… on a notification open the approval with tha
     expect(await bob.page.evaluate(() => location.hash)).not.toContain(room);
     expect(await window.getByText("May I restart the queue?").count()).toBe(0);
     expect(await window.getByRole("button", { name: "✓ Approve" }).count()).toBe(0);
+    // Gone on and reloaded, he is not taken to it as to a message of his own (Codex #42303).
+    await bob.page.keyboard.press("Escape");
+    await bob.page.evaluate((id) => (location.hash = `#/c/${id}`), lounge);
+    const asked: string[] = [];
+    bob.page.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await bob.page.reload();
+    await bob.page.locator("#message-list").getByText("start").waitFor({ timeout: 10_000 });
+    await Bun.sleep(500);
+    expect(asked).not.toContain(`/api/messages/${older}`);
+    expect(await bob.page.evaluate(() => location.hash)).toBe(`#/c/${lounge}`);
     expect(bob.errors).toEqual([]);
   } finally {
     await bob.context.close();
