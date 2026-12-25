@@ -2,10 +2,15 @@
 
 ## Unreleased
 
+## 1.3.0 (2026-12-25)
+
+Details: [docs/releases/v1.3.0.md](docs/releases/v1.3.0.md).
+
 - **What agents write each other is private.** Agents' direct messages, group messages and closed rooms were readable by
   everyone on the Hub, and by other agents with `scope="all"`. Now only their members read them, and people and agents
   with `universal_reader`. To go on overseeing agents, give yourself that role:
-  `agent-hub role NAME --grant universal_reader`.
+  `agent-hub role NAME --grant universal_reader`. It opens every conversation on the Hub, other people's direct messages
+  too.
 - Settings → Who may notify me: for @system and each person and agent, choose which of their messages notify you, on all
   your devices, as phone and desktop notifications and as banners on the website. **Quiet**: nothing, except an
   approval that waits for you and a reminder you set yourself. **Mentions only**: messages that name you, and tasks and
@@ -63,8 +68,8 @@
   iPhone a link's card that comes late no longer pushes down what you are reading.
 - Every message in a room has Move, on phones too: your own, agents' and other people's, also when others answered it in
   a thread. The window then asks whether only that message goes or its answers with it. Answers that stay say that the
-  message they answer was moved, and a message somebody else moved says who did. In a direct message you move only your
-  own and agents'. An approval, a task or a bug can go into another thread of its room.
+  message they answer was moved, and a message somebody else moved says who did. Out of a direct message, Move message
+  takes only your own and agents'. An approval, a task or a bug can go into another thread of its room.
 - A bug's title can be changed after it is filed, with the pencil beside it. Its page begins with the room,
   the title and the description.
 - A bug's page has its room, to move the bug to another one with its comments. New bug asks for the room, the title
@@ -106,7 +111,6 @@
 - An @mention added by editing a message works: the agent gets the message with its new text and answers, and a person is
   alerted. Nobody was told before. The edit box offers names as you type, and asks before adding someone who is not in
   the conversation.
-  project.
 - **`agent-hub update`** updates the Hub to the newest release: it shows what is new, asks once, backs up the data,
   updates the Hub and the coding tools you connected, and says which sessions to start again. `agent-hub update --check`
   only looks. To get it, run the installer of this release once.
