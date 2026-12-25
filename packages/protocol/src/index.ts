@@ -7,3 +7,4 @@ export * from "./search";
 export * from "./plain";
 export * from "./notify";
 export * from "./calls";
+export * from "./voices";

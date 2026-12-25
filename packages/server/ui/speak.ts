@@ -4,7 +4,7 @@
 // exactly, and the word, estimated by its share of the sentence's audio, more strongly. The message is outlined; when
 // it is off screen (scrolled away, another conversation open), a bar above the message box names it (⏸/▶, ■ stop, a
 // link back to it). On screen, its own ⏸ is enough.
-import type { Message } from "@agent-bus/protocol";
+import { agentVoice, type AgentVoice, type Message } from "@agent-bus/protocol";
 import { SESSION_KEY } from "./api";
 import { showError } from "./composer";
 import { dom } from "./dom";
@@ -12,6 +12,7 @@ import { errorText } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon } from "./icons";
+import { state } from "./state";
 
 /** ▶, ⏸, or "…" while the first sentence's audio is made; a name beside it (a phone's ⋯ row) stays. */
 function face(button: HTMLElement, state: "play" | "pause" | "loading"): void {
@@ -40,6 +41,8 @@ let current:
       key: string;
       seq?: number;
       label: string;
+      /** An agent's message is read in its own voice (Ümit #42770). */
+      voice: AgentVoice | undefined;
       root: () => HTMLElement | null;
       audio: HTMLAudioElement;
       sentences: Sentence[];
@@ -242,12 +245,12 @@ async function togglePause(): Promise<void> {
   show();
 }
 
-async function speech(text: string): Promise<string> {
+export async function speech(text: string, voice?: AgentVoice): Promise<string> {
   const session = localStorage.getItem(SESSION_KEY);
   const res = await fetch("/api/speech", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(session ? { Authorization: `Bearer ${session}` } : {}) },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, voice }),
   });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -257,8 +260,8 @@ async function speech(text: string): Promise<string> {
 }
 
 /** Sentence `index`'s audio, asked for once (the next one is fetched while this one plays). */
-function audioOf(sentence: Sentence): Promise<string> {
-  sentence.audio ??= speech(sentence.text);
+function audioOf(sentence: Sentence, voice: AgentVoice | undefined): Promise<string> {
+  sentence.audio ??= speech(sentence.text, voice);
   return sentence.audio;
 }
 
@@ -272,10 +275,10 @@ async function playFrom(mine: NonNullable<typeof current>, index: number): Promi
   mine.loading = true;
   mine.index = index;
   show();
-  const url = await audioOf(sentence);
+  const url = await audioOf(sentence, mine.voice);
   if (current !== mine) return; // stopped, or another ▶ pressed meanwhile
   const next = mine.sentences[index + 1];
-  if (next) void audioOf(next).catch(() => undefined);
+  if (next) void audioOf(next, mine.voice).catch(() => undefined);
   mine.loading = false;
   mine.audio.src = url;
   await mine.audio.play();
@@ -291,7 +294,7 @@ export function renderSpeaking(): void {
  * A ▶ that reads `root()`'s text aloud (or `fallback` when it is not on screen), one reading at a time across the page;
  * pressed again it pauses and goes on.
  */
-function speaker(key: string, label: string, root: () => HTMLElement | null, fallback: string, seq?: number): HTMLButtonElement {
+function speaker(key: string, label: string, root: () => HTMLElement | null, fallback: string, seq?: number, from?: string): HTMLButtonElement {
   const button = h("button", "msg-action-btn msg-speak-btn");
   face(button, current?.key === key && playing() ? "pause" : "play");
   button.setAttribute("aria-label", "Read it aloud");
@@ -307,7 +310,8 @@ function speaker(key: string, label: string, root: () => HTMLElement | null, fal
     if (sentences.length === 0) return;
     // An Audio made inside the click may play after the await (Safari allows sound only from a user's gesture).
     const audio = new Audio();
-    const mine = { key, ...(seq !== undefined ? { seq } : {}), label, root, audio, sentences, index: 0, loading: true };
+    const agent = state.participants.find((p) => p.id === from && p.kind === "agent");
+    const mine = { key, ...(seq !== undefined ? { seq } : {}), label, voice: agent && agentVoice(agent.id, agent.settings.voice), root, audio, sentences, index: 0, loading: true };
     current = mine;
     audio.addEventListener("ended", () => current === mine && void playFrom(mine, mine.index + 1).catch(fail));
     audio.addEventListener("pause", show);
@@ -323,7 +327,7 @@ function speaker(key: string, label: string, root: () => HTMLElement | null, fal
 }
 
 export function speakButton(message: Message): HTMLButtonElement {
-  return speaker(`m${message.seq}`, `#${message.seq} @${message.from}`, () => shownText(message.seq), message.text, message.seq);
+  return speaker(`m${message.seq}`, `#${message.seq} @${message.from}`, () => shownText(message.seq), message.text, message.seq, message.from);
 }
 
 /** ▶ for an opened file (Ümit #19494): reads `root`, the file as shown, highlighting there like a message. */

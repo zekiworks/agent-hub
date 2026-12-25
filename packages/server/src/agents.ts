@@ -15,6 +15,8 @@ import {
   type NotifyFromChoices,
   type NotifyFromResponse,
   type Participant,
+  AGENT_VOICES,
+  isAgentVoice,
 } from "@agent-bus/protocol";
 import { tokenId } from "./agent-tokens";
 import type { Calls } from "./calls";
@@ -490,6 +492,19 @@ export async function postDisplayName(ctx: BusContext, req: Request, id: string)
   if (value.length > 40) throw new HttpError(400, "An agent display name may be at most 40 characters");
   const { displayName: _, ...rest } = participant.settings;
   const settings: AgentSettings = value ? { ...rest, displayName: value } : rest;
+  ctx.db.setSettings(participant.id, settings);
+  ctx.hub.broadcastParticipants();
+  return { participant: redactActivity([ctx.hub.toParticipant({ ...participant, settings })])[0]! };
+}
+
+/** POST /api/participants/:id/voice {value}: the voice an agent's messages are read aloud in, for everyone (Ümit #42770). */
+export async function postVoice(ctx: BusContext, req: Request, id: string): Promise<{ participant: Participant }> {
+  ctx.requireHuman(req);
+  const participant = ctx.db.getParticipant(id.trim().toLowerCase());
+  if (!participant || participant.kind !== "agent") throw new HttpError(404, `Unknown agent "${id}"`);
+  const { value } = await readJsonObject(req);
+  if (!isAgentVoice(value)) throw new HttpError(400, `value is one of ${AGENT_VOICES.join(", ")}`);
+  const settings: AgentSettings = { ...participant.settings, voice: value };
   ctx.db.setSettings(participant.id, settings);
   ctx.hub.broadcastParticipants();
   return { participant: redactActivity([ctx.hub.toParticipant({ ...participant, settings })])[0]! };

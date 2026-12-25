@@ -20,10 +20,11 @@ import {
   type PushKeyResponse,
   type PushKnownResponse,
   type StateResponse,
+  agentVoice,
 } from "@agent-bus/protocol";
 import { AgentTokens } from "./agent-tokens";
 import { about } from "./about";
-import { handleAgentTokens, postDisplayName, postSetting, socketHandlers } from "./agents";
+import { handleAgentTokens, postDisplayName, postSetting, postVoice, socketHandlers } from "./agents";
 import { HumanAuth, rolesOf, signedUpHumans } from "./auth";
 import { handleAuth, type Caller } from "./auth-routes";
 import { BusContext, tokenHash } from "./context";
@@ -447,7 +448,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       return people.includes(person) ? { room: { id, name: roomName(db.getConversation(id)!), written: options.sttUrl !== undefined }, people } : undefined;
     },
     write: (room, by, echoOf) => (options.sttUrl === undefined ? undefined : new CallText(ctx, room.id, by, options.sttUrl, (person) => roomPeople(room.id).includes(person), options.calls, echoOf)),
-    ...(ttsUrl === undefined ? {} : { speak: async (text: string) => (await speech(text, ttsUrl)).arrayBuffer() }),
+    ...(ttsUrl === undefined ? {} : { speak: (text: string, agent: string) => speech(text, ttsUrl, agentVoice(agent, db.getParticipant(agent)?.settings.voice)) }),
     inRoom: (agent, id) => db.getConversation(id)?.members.includes(agent) === true,
     roomAgents: (id) => {
       const conversation = db.getConversation(id);
@@ -899,6 +900,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
     if (method === "POST" && displayNameMatch?.[1]) {
       return json(await postDisplayName(ctx, req, decodeURIComponent(displayNameMatch[1])));
     }
+    const voiceMatch = /^\/api\/participants\/([^/]+)\/voice$/.exec(pathname);
+    if (method === "POST" && voiceMatch?.[1]) return json(await postVoice(ctx, req, decodeURIComponent(voiceMatch[1])));
     if (method === "GET" && pathname === "/api/about") return json(about());
     if (method === "POST" && pathname === "/api/settings") return json(await postSetting(ctx, req));
     if (pathname === "/api/updates" && (method === "GET" || method === "POST")) {

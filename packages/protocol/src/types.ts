@@ -1,3 +1,4 @@
+import type { AgentVoice } from "./voices";
 import type { CallState } from "./calls";
 
 export const PROTOCOL_VERSION = "2.0.0";
@@ -20,6 +21,8 @@ export interface AgentSettings {
    * deliveries and integrations.
    */
   displayName?: string;
+  /** Agents: the voice their messages are read aloud in, chosen by people (Ümit #42770). Absent: `agentVoice`'s own. */
+  voice?: AgentVoice;
   /**
    * People: who writes their English voice messages as text. "liquid" (the default, also when absent): LFM3-Audio-2B
    * for what Whisper judges English, on a Hub whose speech-to-text has it (nearly as accurate, about four times faster

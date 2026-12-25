@@ -5854,6 +5854,7 @@ ul.md-list ul.md-list { list-style: circle; }
 .room-fields select,
 .room-fields textarea,
 .ask-dialog input,
+.ask-dialog select,
 .ask-dialog textarea {
   width: 100%;
   padding: 8px 10px;
