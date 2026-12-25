@@ -53,7 +53,11 @@ class ndarray(list):
 float32 = float
 def concatenate(chunks): return ndarray([v for c in chunks for v in c])
 `,
-  "faster_whisper.py": `
+  "faster_whisper/vad.py": `
+import os
+def get_speech_timestamps(samples): return [] if os.path.exists(os.environ["HOTWORDS_LOG"] + ".quiet") else [{"start": 0, "end": 16000}]
+`,
+  "faster_whisper/__init__.py": `
 import json, os
 class _Seg:
     text = "Hello there."
@@ -97,7 +101,7 @@ async function waitHealthy(url: string): Promise<void> {
 test("Whisper is given the Hub's names as a punctuated list, not bare words_case207", async () => {
   scratch = mkdtempSync(path.join(tmpdir(), "stt-hints-"));
   const standins = path.join(scratch, "standins");
-  mkdirSync(standins);
+  mkdirSync(path.join(standins, "faster_whisper"), { recursive: true });
   for (const [name, source] of Object.entries(STANDINS)) writeFileSync(path.join(standins, name), source);
   const log = path.join(scratch, "hotwords.jsonl");
   const port = await freePort();
@@ -135,4 +139,10 @@ test("Whisper is given the Hub's names as a punctuated list, not bare words_case
   // Names separated by commas (or semicolons) and the list closed by an end mark, like written text.
   expect(hint).toMatch(/(message-bus|compactor|umit)\s*[,;]\s*\S/i);
   expect(hint.trim()).toMatch(/[.!?]$/);
+
+  // A recording with no voice in it is given to no model: LFM3-Audio wrote a sentence for silence (Ümit #42207).
+  writeFileSync(`${log}.quiet`, "");
+  const quiet = await fetch(`${sttUrl}/transcribe?language=en&english=liquid`, { method: "POST", body: new Uint8Array(2048).fill(7) });
+  expect(await quiet.json()).toMatchObject({ text: "" });
+  expect(readFileSync(log, "utf8").trim().split("\n").length).toBe(given.length);
 }, 20_000);

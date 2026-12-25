@@ -45,20 +45,20 @@ LANGUAGES = [code for code in os.environ.get("STT_LANGUAGES", "tr,en").split(","
 OTHER_LANGUAGE_MIN = 0.85
 
 
-def load() -> WhisperModel:
-    """The model on STT_DEVICE; on the CPU when the card cannot take it now (full, or without the CUDA 12 libraries)."""
+def load() -> tuple[WhisperModel, str]:
+    """The model, and where it runs: on STT_DEVICE; on the CPU when the card cannot take it now (full, or without the CUDA 12 libraries)."""
     if DEVICE != "cpu":
         try:
             on_card = WhisperModel(MODEL, device=DEVICE, compute_type="int8_float16")
             # The card's libraries and memory are taken with the first sound only: here, not at someone's first words.
             list(on_card.transcribe(np.zeros(16000, np.float32), language="en")[0])
-            return on_card
+            return on_card, DEVICE
         except Exception as error:
             print(f"stt: not on {DEVICE} ({error}); on the CPU instead", file=sys.stderr, flush=True)
-    return WhisperModel(MODEL, device="cpu", compute_type="int8", cpu_threads=THREADS)
+    return WhisperModel(MODEL, device="cpu", compute_type="int8", cpu_threads=THREADS), "cpu"
 
 
-model = load()
+model, runs_on = load()
 # One transcription at a time: on the CPU the model uses all its threads for each.
 lock = threading.Lock()
 
@@ -195,5 +195,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"stt: {MODEL} ({model.model.device}) on http://{HOST}:{PORT}", file=sys.stderr, flush=True)
+    print(f"stt: {MODEL} ({runs_on}) on http://{HOST}:{PORT}", file=sys.stderr, flush=True)
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
