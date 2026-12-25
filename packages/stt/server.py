@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import av
 import numpy as np
 from faster_whisper import WhisperModel
+from faster_whisper.vad import get_speech_timestamps
 
 from silence import no_speech, unloop
 
@@ -137,6 +138,11 @@ class Handler(BaseHTTPRequestHandler):
         started = time.monotonic()
         try:
             samples = decode(audio)
+            # LFM3-Audio writes a sentence for silence, a fan or a hum too ("Thank you."; Ümit #42207); Whisper leaves
+            # those out by the same check.
+            if not get_speech_timestamps(samples):
+                print(f"no voice in {len(samples) / 16000:.1f}s", file=sys.stderr, flush=True)
+                return self.reply(200, {"text": "", "language": "", "duration": round(len(samples) / 16000, 2)})
             with lock:
                 language = None
                 if asked and asked != "auto":
