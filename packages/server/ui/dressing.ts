@@ -1,0 +1,120 @@
+// A blur or a wallpaper behind the person of a picture (backdrop-worker.ts). Plain arrays only: an iPhone's canvas has no
+// blur.
+import type { PersonFinder } from "./person";
+
+export interface Pixels {
+  width: number;
+  height: number;
+  /** Red, green, blue and opacity of each pixel, by row. */
+  data: Uint8ClampedArray<ArrayBuffer>;
+}
+
+/**
+ * For each pixel of `picture` how much of it is the `person`, 0 to 1. `found`: how surely each of the network's pixels is,
+ * for the next picture's `before`.
+ */
+export function whereIs(finder: PersonFinder, picture: Pixels, before?: Float32Array): { person: Float32Array; found: Float32Array } {
+  // Stretched to the network's shape: with bars beside an upright picture it found the person less well (0.83 of the
+  // area right, not 0.96).
+  const small = new Float32Array(finder.width * finder.height * 3);
+  resample(picture.data, picture.width, picture.height, 4, small, finder.width, finder.height, 3, 1 / 255);
+  // Half of what was there before, where little changed: an edge that is unsure would flicker.
+  const found = finder.find(small).map((p, i) => (before && Math.abs(before[i]! - p) < 0.4 ? (before[i]! + p) / 2 : p));
+  const out = new Float32Array(picture.width * picture.height);
+  resample(found, finder.width, finder.height, 1, out, picture.width, picture.height, 1, 1);
+  // What is less than a third sure is room, more than three quarters is person; smooth between.
+  for (let i = 0; i < out.length; i++) {
+    const t = Math.min(1, Math.max(0, (out[i]! - 0.33) / 0.42));
+    out[i] = t * t * (3 - 2 * t);
+  }
+  return { person: out, found };
+}
+
+/** The first `channels` of each pixel of `from` at another size, straight lines between the middles of the pixels; larger ones averaged. */
+function resample(from: ArrayLike<number>, fw: number, fh: number, step: number, to: Float32Array, tw: number, th: number, channels: number, times: number): void {
+  // Where each column or row of the new size takes from: up to a few places and how much of each.
+  const places = (size: number, wanted: number): { at: number; part: number }[][] =>
+    Array.from({ length: wanted }, (_, i) => {
+      const by = size / wanted;
+      const reach = Math.max(1, by);
+      const middle = (i + 0.5) * by - 0.5;
+      const parts: { at: number; part: number }[] = [];
+      for (let at = Math.ceil(middle - reach); at <= middle + reach; at++) {
+        const part = 1 - Math.abs(at - middle) / reach;
+        if (part > 0) parts.push({ at: Math.min(size - 1, Math.max(0, at)), part });
+      }
+      const sum = parts.reduce((all, { part }) => all + part, 0);
+      return parts.map(({ at, part }) => ({ at, part: part / sum }));
+    });
+  const columns = places(fw, tw);
+  const rows = places(fh, th);
+  const wide = new Float32Array(tw * fh * channels);
+  for (let y = 0, o = 0; y < fh; y++)
+    for (const parts of columns)
+      for (let c = 0; c < channels; c++, o++) {
+        let sum = 0;
+        for (const { at, part } of parts) sum += from[(y * fw + at) * step + c]! * part;
+        wide[o] = sum;
+      }
+  for (let y = 0; y < th; y++)
+    for (const { at, part } of rows[y]!)
+      for (let i = 0, p = at * tw * channels, o = y * tw * channels; i < tw * channels; i++) to[o + i]! += wide[p + i]! * part * times;
+}
+
+/** The person of `picture` over `behind`. */
+export function compose(picture: Pixels, person: Float32Array, behind: Pixels): Pixels {
+  const data = new Uint8ClampedArray(picture.data.length);
+  for (let i = 0, p = 0; i < person.length; i++, p += 4) {
+    const a = person[i]!;
+    for (let c = 0; c < 3; c++) data[p + c] = picture.data[p + c]! * a + behind.data[p + c]! * (1 - a);
+    data[p + 3] = 255;
+  }
+  return { width: picture.width, height: picture.height, data };
+}
+
+/** The room blurred past recognition, without the person: their colours would shine round them. */
+export function blurred({ width, height, data }: Pixels, person: Float32Array): Pixels {
+  const layers = new Float32Array(width * height * 4);
+  for (let i = 0; i < person.length; i++) {
+    // Never quite none, so that there is a colour everywhere.
+    const room = 1.001 - person[i]!;
+    for (let c = 0; c < 3; c++) layers[i * 4 + c] = data[i * 4 + c]! * room;
+    layers[i * 4 + 3] = room;
+  }
+  const radius = Math.round(Math.max(width, height) / 24);
+  // Three plain averages, one after the other, are nearly a Gaussian one.
+  const other = new Float32Array(layers.length);
+  for (let i = 0; i < 3; i++) {
+    average(layers, other, width, height, 4, width * 4, radius);
+    average(other, layers, height, width, width * 4, 4, radius);
+  }
+  const out = new Uint8ClampedArray(data.length);
+  for (let p = 0; p < out.length; p += 4) {
+    for (let c = 0; c < 3; c++) out[p + c] = layers[p + c]! / layers[p + 3]!;
+    out[p + 3] = 255;
+  }
+  return { width, height, data: out };
+}
+
+/** Each value the average of those up to `radius` before and after it along a line of `length`, `step` apart; the ends go on. */
+function average(from: Float32Array, to: Float32Array, length: number, lines: number, step: number, line: number, radius: number): void {
+  const n = radius * 2 + 1;
+  for (let l = 0; l < lines; l++)
+    for (let c = 0; c < 4; c++) {
+      const start = l * line + c;
+      const value = (i: number): number => from[start + Math.min(length - 1, Math.max(0, i)) * step]!;
+      let sum = 0;
+      for (let i = -radius; i <= radius; i++) sum += value(i);
+      for (let i = 0; i < length; i++) {
+        to[start + i * step] = sum / n;
+        sum += value(i + radius + 1) - value(i - radius);
+      }
+    }
+}
+
+export function turned({ width, height, data }: Pixels): Pixels {
+  const from = new Uint32Array(data.buffer);
+  const to = new Uint32Array(from.length);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) to[y * width + x] = from[y * width + width - 1 - x]!;
+  return { width, height, data: new Uint8ClampedArray(to.buffer) };
+}

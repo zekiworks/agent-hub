@@ -9727,10 +9727,7 @@ button.call-words {
 .with-screen > .call-picture:not(.call-screen) {
   width: min(calc(var(--tall) * 0.3), calc(100% / var(--small) - 4px));
 }
-/* My own as in a mirror; the others get it as it is. */
-.call-picture video.mirrored {
-  transform: scaleX(-1);
-}
+
 .call-picture > .icon {
   display: none;
   position: absolute;
@@ -9759,12 +9756,33 @@ button.call-words {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.call-flip {
+/* With a backdrop my picture lies over the camera's own, which goes on under it (backdrop.ts). */
+.call-picture video ~ canvas {
+  position: absolute;
+  inset: 0;
+  background: #000;
+}
+.call-picture video ~ canvas[hidden] {
+  display: none;
+}
+/* My own as in a mirror; the others get it as it is. */
+.call-picture :is(video, canvas).mirrored {
+  transform: scaleX(-1);
+}
+.backdrop-menu .entry-menu-item[aria-checked="true"]::after {
+  content: " ✓";
+}
+.call-flip,
+.call-backdrop {
   position: absolute;
   top: 4px;
   right: 4px;
   background: rgb(0 0 0 / 60%);
   color: #fff;
+}
+.call-backdrop {
+  right: auto;
+  left: 4px;
 }
 @media (max-width: 640px) {
   /* Under a room's own bar, whose name and buttons stay in reach. */
