@@ -12,6 +12,8 @@
 - LFM3-Audio writes long recordings in parts of up to 45 seconds. On a graphics card it failed at a few minutes, and Whisper
   wrote them instead.
 - A recording without a voice in it stays without words. LFM3-Audio wrote a sentence for silence or a humming fan.
+- The filters of the Bugs list have their names over them, and each starts with All. A list of everyone's bugs said
+  "Assignee" in its box.
 - A long thread no longer freezes at each new message in its room. In Safari one of 1,500 messages stood still for 2 to
   5 seconds each time, most of all during a call that is written down.
 - A notification's tap opens the message it is about. For a reply in a thread it opened only the room, which shows

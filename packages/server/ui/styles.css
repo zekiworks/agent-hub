@@ -8669,7 +8669,7 @@ mark.msg-highlight {
 .bug-title {
   overflow-wrap: anywhere;
 }
-/* The list's filters in one row (Can #39700); only "Everywhere" goes under the three where it is narrow. */
+/* The list's filters in one row (Can #39700), each under its name (Can #42583); only "Everywhere" goes under the three where it is narrow. */
 .bug-filters,
 .bug-filter-selects {
   display: flex;
@@ -8678,6 +8678,7 @@ mark.msg-highlight {
 }
 .bug-filters {
   flex-wrap: wrap;
+  align-items: flex-end;
   column-gap: 14px;
   max-width: 100%;
   margin-bottom: 4px;
@@ -8685,7 +8686,16 @@ mark.msg-highlight {
 .bug-filter-selects {
   max-width: 100%;
 }
+.bug-filter {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.bug-everywhere {
+  min-height: var(--bug-box);
+}
 .bug-filter-selects .bug-select {
+  width: 100%;
   box-sizing: border-box;
   height: var(--bug-box);
   min-width: 0;

@@ -1045,21 +1045,27 @@ function toolbar(view: View, place: PanePlace): HTMLElement {
     }, 250);
   });
   const row = h("div", "bug-filters");
-  // The three stay on one line, also on a phone: short words, "Priority" and "Assignee" for any.
+  // The three stay on one line, also on a phone, each under its name: named only by its first choice, "Assignee" stood
+  // for all of them (Can #42583).
   const selects = h("div", "bug-filter-selects");
+  const filter = (text: string, box: HTMLSelectElement): HTMLElement => {
+    const field = h("label", "bug-filter");
+    field.append(h("span", "bug-label", text), box);
+    return field;
+  };
   selects.append(
-    select("Filter by status", [["open", "Open"], ["fixed", "Fixed"], ["verified", "Verified"], ["wontfix", "Won't fix"], ["closed", "Closed"], ["all", "All"]], f.status, (v) => {
+    filter("Status", select("Filter by status", [["all", "All"], ["open", "Open"], ["fixed", "Fixed"], ["verified", "Verified"], ["wontfix", "Won't fix"], ["closed", "Closed"]], f.status, (v) => {
       f.status = v;
       reload();
-    }),
-    select("Filter by priority", [["", "Priority"], ...priorityOptions()], f.priority, (v) => {
+    })),
+    filter("Priority", select("Filter by priority", [["", "All"], ...priorityOptions()], f.priority, (v) => {
       f.priority = v;
       reload();
-    }),
-    select("Filter by assignee", [["", "Assignee"], ["me", "Mine"], ["none", "Unassigned"]], f.assignee, (v) => {
+    })),
+    filter("Assignee", select("Filter by assignee", [["", "All"], ["me", "Me"], ["none", "Unassigned"]], f.assignee, (v) => {
       f.assignee = v;
       reload();
-    })
+    }))
   );
   row.append(selects);
   if (project) {
@@ -1070,7 +1076,7 @@ function toolbar(view: View, place: PanePlace): HTMLElement {
       f.everywhere = box.checked;
       reload();
     });
-    const everywhere = h("label", "settings-check");
+    const everywhere = h("label", "settings-check bug-everywhere");
     everywhere.append(box, ` Everywhere, not only ${conversationTitle(project)}`);
     row.append(everywhere);
   }
