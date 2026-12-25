@@ -14,13 +14,14 @@ afterAll(async () => {
   await hub.stop();
 });
 
-browserTest("a finger resting on 🎤 asks for no microphone while the phone has yet to ask; a tap does, and holding works after it", async () => {
+for (const permission of ["prompt", "not told"])
+browserTest(`a finger resting on 🎤 asks for no microphone while the phone has yet to ask (permission ${permission}); a tap does, and holding works after it`, async () => {
   const { page, context, errors } = await openSite(hub, { human: "maya", phone: true, hash: "#/c/all" });
   try {
-    await context.addInitScript(() => {
+    await context.addInitScript((permission) => {
       const w = window as unknown as { asked: number };
       w.asked = 0;
-      Object.defineProperty(navigator, "permissions", { value: { query: async () => ({ state: "prompt" }) }, configurable: true });
+      Object.defineProperty(navigator, "permissions", { value: permission === "prompt" ? { query: async () => ({ state: permission }) } : undefined, configurable: true });
       const getUserMedia = async () => {
         w.asked++;
         const audio = new AudioContext();
@@ -34,7 +35,7 @@ browserTest("a finger resting on 🎤 asks for no microphone while the phone has
         value: { getUserMedia, enumerateDevices: async () => [], addEventListener() {}, removeEventListener() {} },
         configurable: true,
       });
-    });
+    }, permission);
     await page.reload();
     await page.waitForFunction(() => document.getElementById("conv-title")?.textContent, undefined, { timeout: 10_000 });
     const cdp = await context.newCDPSession(page);

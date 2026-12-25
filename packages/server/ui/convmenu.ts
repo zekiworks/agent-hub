@@ -319,7 +319,7 @@ let drawPages: (() => void) | undefined;
 function closeNameMenu(focusName = false): void {
   if (!nameMenu) return;
   nameMenu.remove();
-  nameMenu = undefined;
+  nameMenu = drawPages = undefined;
   dom.convMenuBtn.setAttribute("aria-expanded", "false");
   dom.convMoreBtn.setAttribute("aria-expanded", "false");
   if (focusName) (dom.convMoreBtn.offsetParent !== null ? dom.convMoreBtn : dom.convMenuBtn).focus();

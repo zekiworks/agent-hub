@@ -870,7 +870,8 @@ dom.paneBtn.addEventListener("click", (event) => {
   // phone has no tab, so it stands under the ⋯ it was chosen from: at the top left it was behind an iPhone's clock
   // (Ümit #42772).
   document.body.append(menu);
-  const r = (dom.paneBtn.offsetParent === null ? dom.convMoreBtn : dom.paneBtn).getBoundingClientRect();
+  const anchor = [dom.paneBtn, dom.convMoreBtn].find((b) => b.offsetParent !== null) ?? dom.convMenuBtn;
+  const r = anchor.getBoundingClientRect();
   const w = menu.offsetWidth;
   menu.style.left = `${Math.round(Math.max(8, Math.min(r.right - w, innerWidth - w - 8)))}px`;
   menu.style.top = `${Math.round(r.bottom + 4)}px`;
