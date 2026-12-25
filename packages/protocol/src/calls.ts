@@ -34,6 +34,8 @@ export interface MyCall {
   since?: number;
   /** A room's call; without, one between people, of which nothing is written down. */
   room?: CallRoom;
+  /** The first message of the thread it is written into. */
+  thread?: number;
   /** Agents of the room listening to it; their answers read aloud in it, and whose is being read. */
   listening?: string[];
   aloud?: true;
