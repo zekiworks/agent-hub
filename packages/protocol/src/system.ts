@@ -69,6 +69,20 @@ export function isSpokenLine(message: { systemSource?: string; text: string }): 
   return message.systemSource === CALL_SYSTEM_SOURCE && message.text.startsWith(`${CALL_SYSTEM_SOURCE}> 🎙 `);
 }
 
+/** The title of a room call's thread begun at `at`, in UTC, which the website shows in its reader's own time (Ümit #42912). */
+export function callTitle(at: Date): string {
+  const day = at.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  return `Call, ${day}, ${at.toISOString().slice(11, 16)} UTC`;
+}
+/** `json` from the Hub with every such title in the reader's time: "Call, 26 Dec, 01:51". */
+export function ownCallTimes(json: string): string {
+  if (!json.includes(' UTC"')) return json;
+  return json.replace(/"Call, (\d{1,2} \p{L}{3,4} \d{4}), (\d\d:\d\d) UTC"/gu, (title, day: string, time: string) => {
+    const at = new Date(`${day.replace("Sept", "Sep")} ${time} UTC`);
+    return Number.isNaN(at.getTime()) ? title : `"Call, ${at.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}"`;
+  });
+}
+
 /**
  * The sources of the Hub's notices that no one answers: a person who replies to one, or writes after it, answers an
  * agent before it (Can #20889, #39229), a `task>` or `commit>` notice's the agent its task is assigned to. Not here:

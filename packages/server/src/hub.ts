@@ -212,6 +212,11 @@ export class Hub {
     return this.agentSockets.keys();
   }
 
+  /** Agent `id` is at work now, as its own session says. */
+  isBusy(id: string): boolean {
+    return this.statusOf(this.agentSockets.get(id) ?? [])?.state === "busy";
+  }
+
   /** Status of a set of connections: a busy one beats an idle one; among equals, the latest report wins. */
   private statusOf(sockets: Iterable<Socket>): AgentStatus | undefined {
     let best: { status: AgentStatus; at: number } | undefined;

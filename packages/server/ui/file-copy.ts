@@ -19,12 +19,12 @@ interface Said {
   more?: Node[];
 }
 
-/** A copy icon named `title`. `copy` copies, using `host` (copyText); undefined when nothing was copied. */
-function copyingButton(title: string, surface: Surface, copy: (host: HTMLElement) => Promise<Said | undefined>): HTMLButtonElement {
+/** A copy icon (or `icon`) named `title`. `copy` copies, using `host` (copyText); undefined when nothing was copied. */
+function copyingButton(title: string, surface: Surface, copy: (host: HTMLElement) => Promise<Said | undefined>, icon: "copy" | "link" = "copy"): HTMLButtonElement {
   const button = h("button", `${LOOKS[surface]} file-copy-btn`);
   button.type = "button";
   const idle = (): void => {
-    setIcon(button, "copy");
+    setIcon(button, icon);
     button.title = title;
     button.setAttribute("aria-label", title);
   };
@@ -71,7 +71,9 @@ export async function copyFile(file: FileRef, seq: number, host: HTMLElement, as
 export function copyFileButton(file: FileRef, seq: number, surface: "row" | "viewer", asLink = false): HTMLButtonElement {
   // Before the tap too: only a picture is copied as itself.
   const picture = !asLink && file.mimeType.startsWith("image/") && canCopyImages();
-  return copyingButton(picture ? `Copy ${file.name}` : `Copy link to ${file.name}`, surface, (host) => copyFile(file, seq, host, asLink));
+  // Beside the opened file's "Copy the text", which has the copy icon (Ümit #42913).
+  const icon = surface === "viewer" && !picture ? "link" : "copy";
+  return copyingButton(picture ? `Copy ${file.name}` : `Copy link to ${file.name}`, surface, (host) => copyFile(file, seq, host, asLink), icon);
 }
 
 /** On a linked video's card: the video's own link, as it is no file of the Hub. */

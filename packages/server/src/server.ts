@@ -43,7 +43,7 @@ import { ScheduleService } from "./schedule-routes";
 import { ScheduleExtension } from "./schedule-extension";
 import { forwardExtension, SignedExtensions } from "./extensions";
 import { getBoxUsage, postBox, postBoxReport, postTitle, type BoxExtension } from "./boxes";
-import { postSpeech, speech } from "./speech";
+import { postSpeech, speech, phrase } from "./speech";
 import { postBugReport } from "./bug-reports";
 import { WebPush } from "./push";
 import { postAttention } from "./attention";
@@ -447,8 +447,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       const people = roomPeople(id);
       return people.includes(person) ? { room: { id, name: roomName(db.getConversation(id)!), written: options.sttUrl !== undefined }, people } : undefined;
     },
-    write: (room, by, echoOf) => (options.sttUrl === undefined ? undefined : new CallText(ctx, room.id, by, options.sttUrl, (person) => roomPeople(room.id).includes(person), options.calls, echoOf)),
-    ...(ttsUrl === undefined ? {} : { speak: (text: string, agent: string) => speech(text, ttsUrl, agentVoice(agent, db.getParticipant(agent)?.settings.voice)) }),
+    write: (room, by, echoOf, thinks) => (options.sttUrl === undefined ? undefined : new CallText(ctx, room.id, by, options.sttUrl, (person) => roomPeople(room.id).includes(person), options.calls, echoOf, thinks)),
+    ...(ttsUrl === undefined ? {} : { speak: (text: string, agent: string, fixed?: boolean) => (fixed ? phrase : speech)(text, ttsUrl, agentVoice(agent, db.getParticipant(agent)?.settings.voice)) }),
     inRoom: (agent, id) => db.getConversation(id)?.members.includes(agent) === true,
     roomAgents: (id) => {
       const conversation = db.getConversation(id);

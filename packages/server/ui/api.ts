@@ -1,5 +1,5 @@
 // HTTP calls and the browser-wide keys shared by the conversations page (app.ts) and the sign-in page (auth.ts).
-import { isJsonObject } from "@agent-bus/protocol";
+import { isJsonObject, ownCallTimes } from "@agent-bus/protocol";
 import { linkKey, type LinkSigner } from "../link-keys";
 
 /** The human this browser writes as (set at sign-in). */
@@ -128,7 +128,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   let body: unknown = null;
   if (text) {
     try {
-      body = JSON.parse(text);
+      body = JSON.parse(ownCallTimes(text));
     } catch {
       body = null;
     }

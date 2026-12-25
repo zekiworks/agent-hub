@@ -58,6 +58,20 @@ export async function speech(text: string, ttsUrl: string, voice?: AgentVoice): 
   return wav;
 }
 
+/** Short phrases said again and again, by voice and server. */
+const kept = new Map<string, Promise<ArrayBuffer>>();
+
+/** `speech` of one of a few fixed phrases: made once, so it is there at once from then on. */
+export function phrase(text: string, ttsUrl: string, voice: AgentVoice): Promise<ArrayBuffer> {
+  const key = `${ttsUrl} ${voice} ${text}`;
+  let sound = kept.get(key);
+  if (!sound) {
+    kept.set(key, (sound = speech(text, ttsUrl, voice)));
+    sound.catch(() => kept.delete(key));
+  }
+  return sound;
+}
+
 /** Writes another sample rate into the file's header, so it plays that much faster and higher. */
 export function repitch(wav: ArrayBuffer, pitch: number): void {
   const view = new DataView(wav);

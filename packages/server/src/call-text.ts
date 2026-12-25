@@ -11,12 +11,12 @@
 // have it answer half a thought. It answers in the thread or, mostly, not at all. These turns do not count toward the
 // room's wake budget (people started them, and what an agent writes starts none): their own cap is one per agent every
 // `turnMs`, for MAX_CALL_AGENTS agents.
-import { CALL_SYSTEM_SOURCE, SYSTEM_AGENT_ID, conversationLabel, spokenLine, titledName, type Conversation } from "@agent-bus/protocol";
+import { CALL_SYSTEM_SOURCE, SYSTEM_AGENT_ID, callTitle, conversationLabel, spokenLine, titledName, type Conversation, type Participant } from "@agent-bus/protocol";
 import { CALL_FRAME, CALL_RATE } from "./call-audio";
 import type { BusContext } from "./context";
 import { speechToText } from "./files";
 import { NOTICE_HOLD_MS, recipientsFor } from "./messages";
-import { spokenMentions } from "./spoken";
+import { soundsLike, spokenMentions } from "./spoken";
 import { noticeHeld, owe, spendWakes } from "./wake-budget";
 
 const FRAME_MS = (CALL_FRAME / CALL_RATE) * 1000;
@@ -44,8 +44,13 @@ const ROOM = frames(4000);
 const BREATHLESS = frames(10_000);
 
 /** Everyone quiet this long, and all of it written: a listening agent's turn; for one agent, not sooner than this after its last. */
-const TURN_PAUSE_MS = 2000;
+const TURN_PAUSE_MS = 1500;
 const TURN_MS = 10_000;
+/** An agent that was asked something and has not answered after this long says so (Ümit #42916): heard a second later. */
+const MOMENT_MS = 2200;
+/** It is no longer thought to be thinking: never seen at work since its turn, or at work on something longer. */
+const NOT_AT_IT_MS = 10_000;
+const THINKS_MS = 90_000;
 
 /** Cuts one person's sound where they pause. */
 export class Utterances {
@@ -163,8 +168,12 @@ export class CallText {
   private readonly turnAt = new Map<string, number>();
   private turns: ReturnType<typeof setInterval> | undefined;
   /** The newest line of what was said, when its first word was, and when someone was last heard speaking. */
-  private newest = { seq: 0, began: 0 };
+  private newest = { seq: 0, began: 0, words: "" };
   private spokenAt = 0;
+  /** Who was asked something and has not answered: since when, whether seen at work since, and whether it asked for a moment. */
+  private readonly asked = new Map<string, { since: number; busy: boolean; moment: boolean }>();
+  /** The agents asked something since their last turn. */
+  private readonly named = new Set<string>();
   /** Nobody else is in the call: agents only listen. */
   private alone = false;
 
@@ -175,17 +184,18 @@ export class CallText {
     private readonly sttUrl: string,
     /** The person still belongs in the room; asked again once their words are there. */
     private readonly inRoom: (person: string) => boolean,
-    private readonly waits: { pauseMs?: number; turnMs?: number } = {},
+    private readonly waits: { pauseMs?: number; turnMs?: number; momentMs?: number } = {},
     /** The agent whose answer, read aloud, these words may be the echo of, heard through someone's microphone then. */
-    private readonly echoOf: (words: string, began: number, ended: number) => string | undefined = () => undefined
+    private readonly echoOf: (words: string, began: number, ended: number) => string | undefined = () => undefined,
+    /** Who thinks changed; `moment`: that agent asks for one, in the language of what it was asked (`words`). */
+    private readonly thinks: (moment?: { agent: string; words: string }) => void = () => undefined
   ) {
     this.root = this.say(
       `📞 ${by} started a call in this room. What is said is written down here by speech-to-text, so words can be wrong, and nobody typed them. Agents: answer what is asked of you by name; the rest is for reading.`
     );
     const conversation = this.ctx.db.getConversation(room);
     if (this.root !== undefined && conversation) {
-      const when = new Date().toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-      this.ctx.db.setThreadTitle(room, this.root, `Call, ${when}`, SYSTEM_AGENT_ID);
+      this.ctx.db.setThreadTitle(room, this.root, callTitle(new Date()), SYSTEM_AGENT_ID);
       this.ctx.hub.conversationsChanged();
     }
   }
@@ -198,11 +208,24 @@ export class CallText {
     if (said.speaking) this.spokenAt = Date.now();
   }
 
+  /** The agents that were asked something and are at it. */
+  get thinking(): string[] {
+    return [...this.asked.keys()];
+  }
+
+  /** `agent` wrote in the call's thread. */
+  answered(agent: string): void {
+    if (this.asked.delete(agent)) this.thinks();
+  }
+
   /** `agents` listen from now on, chosen by `by`; what was said before is not theirs to answer. */
   listen(agents: readonly string[], by?: string): void {
     const came = agents.filter((id) => !this.listening.has(id));
     const went = [...this.listening.keys()].filter((id) => !agents.includes(id));
-    for (const id of went) this.listening.delete(id);
+    for (const id of went) {
+      this.listening.delete(id);
+      this.answered(id);
+    }
     for (const id of came) this.listening.set(id, { line: this.newest.seq, since: Date.now() });
     const names = (ids: readonly string[]): string => ids.map((id) => `@${id}`).join(" and ");
     if (came.length > 0) {
@@ -227,6 +250,16 @@ export class CallText {
   private giveTurns(): void {
     const now = Date.now();
     const { db, hub } = this.ctx;
+    for (const [agent, at] of this.asked) {
+      const [busy, ms] = [hub.isBusy(agent), now - at.since];
+      // Done without a word, or not at this any more.
+      if ((at.busy && !busy) || ms > (at.busy ? THINKS_MS : NOT_AT_IT_MS)) this.answered(agent);
+      else if (!at.moment && ms >= (this.waits.momentMs ?? MOMENT_MS)) {
+        at.moment = true;
+        this.thinks({ agent, words: this.newest.words });
+      }
+      at.busy ||= busy;
+    }
     const conversation = db.getConversation(this.room);
     if (!conversation) return;
     // Looked at each time: what is said while an agent is away, muted or out of the room is not for it to answer, though
@@ -246,6 +279,11 @@ export class CallText {
       this.turnAt.set(agent, now);
       db.setMessageWake(message.seq, [...(message.wake ?? []), agent]);
       hub.handedOver(db.getMessage(message.seq) ?? message, conversation, [agent]);
+      // One asked again while it is at it does not ask for another moment.
+      if (this.named.delete(agent) && !this.asked.has(agent)) {
+        this.asked.set(agent, { since: now, busy: false, moment: false });
+        this.thinks();
+      }
     }
   }
 
@@ -314,7 +352,16 @@ export class CallText {
     // One that listens gets its turn at the pause, named or not.
     const named = agents.map((a) => a.id).filter((id) => !this.listening.has(id) && new RegExp(`(^|[^\\w@])@${id.replace(/[.]/g, "\\.")}(?![\\w-])`, "i").test(text));
     const seq = this.post(`${spokenLine(person)}${text}`, named);
-    if (seq !== undefined) this.newest = { seq, began };
+    // Only a name, and then a pause: there is nothing to answer yet, and the turn comes with what is said next (Ümit #42912).
+    if (seq !== undefined && !onlyName(words, agents)) this.newest = { seq, began, words };
+    for (const agent of agents) if (this.listening.has(agent.id) && this.asks(words, agent)) this.named.add(agent.id);
+  }
+
+  /** Something was asked of `agent`: by its name, or as the only one there with one person, a question or a sentence. */
+  private asks(words: string, agent: { id: string; settings: Participant["settings"] }): boolean {
+    const said = words.split(/\s+/);
+    if (this.alone && this.listening.size === 1 && (words.includes("?") || said.length >= 4)) return true;
+    return said.some((_, i) => [1, 2].some((n) => [agent.id, agent.settings.displayName ?? ""].some((name) => soundsLike(said.slice(i, i + n).join(""), name))));
   }
 
   private say(text: string): number | undefined {
@@ -355,4 +402,13 @@ export class CallText {
 /** A room as its people name it: "#agent hub", else its address. */
 export function roomName(conversation: Conversation): string {
   return titledName(conversation) ?? conversationLabel(conversation);
+}
+
+const GREETING = /^(?:hey|hi|hello|merhaba|selam)\s+/i;
+
+/** Whether `words` are nothing but the name of one of `agents`, also as misheard ("Podex."), perhaps greeted or said twice. */
+export function onlyName(words: string, agents: readonly { id: string; settings: Participant["settings"] }[]): boolean {
+  const said = words.replace(/[^\p{L}\p{N}\s'-]/gu, " ").trim().replace(GREETING, "").split(/\s+/).filter(Boolean);
+  const isName = (word: string): boolean => agents.some((a) => soundsLike(word, a.id) || soundsLike(word, a.settings.displayName ?? ""));
+  return said.length > 0 && (isName(said.join("")) || said.every(isName));
 }

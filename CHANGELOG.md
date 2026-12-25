@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- An agent asked something in a call says "One moment, I'm checking" in its own voice when it needs longer than 3 seconds, and
+  the call shows who is thinking.
+- On a phone an opened file has the whole width, its ✕ says **Close file**, and copying its link has an icon of its own.
+- **Calls read more easily.** A phone shows one red button to hang up, not two. An agent called by its name alone waits for
+  what is said next. The call's thread has its start in your own time, and no quote over every sentence. The call says
+  "Call in #room", "What you say is saved here as text" and which agent "is listening".
 - What a linked bug is to this one is said in plain words: bigger bug (parent), part of this (child), fix first
   (blocker), waits for this (blocked).
 - In a call an agent's answer is heard from its first sentence on, while the rest is still made into speech, and the only

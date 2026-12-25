@@ -945,8 +945,24 @@ button:disabled {
   }
 }
 
+/* The Workspace's ✕ is right over the file's on a phone: this one says what it closes (Ümit #42913). */
+.doc-head > .doc-close .icon-label {
+  display: none;
+}
+
 /* On a phone the name takes its own row, so the icons do not cut it to a few letters. */
 @media (max-width: 640px) {
+  .doc-head > .doc-close {
+    gap: 6px;
+    min-height: 40px;
+    padding-inline: 8px;
+    white-space: nowrap;
+    font-size: 14px;
+  }
+  .doc-head > .doc-close .icon-label {
+    display: inline;
+  }
+
   .doc-title {
     flex-basis: 100%;
   }
@@ -6845,6 +6861,15 @@ ul.md-list ul.md-list { list-style: circle; }
   }
 
   .app:not(.with-pane):not(.phone-list) .ws-rail {
+    display: none;
+  }
+
+  /* An opened file has the whole width (Ümit #42913: a page of results beside the icons). */
+  .app.with-pane:not(.phone-list):has(#pane-body .doc-view) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "doc";
+  }
+  .app.with-pane:not(.phone-list):has(#pane-body .doc-view) .ws-rail {
     display: none;
   }
 

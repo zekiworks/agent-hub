@@ -35,6 +35,12 @@ function distance(a: string, b: string): number {
 /** Letters a heard name may be off by: none for short names, where a near miss is another word. */
 const slack = (k: string): number => (k.length >= 8 ? 2 : k.length >= 5 ? 1 : 0);
 
+/** Whether the heard `word` is `name`, or off by no more than a mishearing. */
+export function soundsLike(word: string, name: string): boolean {
+  const [heard, known] = [key(word), key(name)];
+  return known !== "" && Math.min(distance(heard, known), heard.endsWith("s") ? distance(heard.slice(0, -1), known) : Infinity) <= slack(known);
+}
+
 const WORD = "[\\p{L}\\p{N}][\\p{L}\\p{N}'’-]*";
 // "mention" (any form), or "at" (Ümit #20662: speech-to-text hears "mention" as "mansion"; "at jack" is how people say
 // @jack). After "at" only an exact Hub name counts, since "at" is an everyday word.

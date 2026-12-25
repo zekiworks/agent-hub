@@ -1247,7 +1247,7 @@ where the website does. The browser gives the microphone only to an `https` addr
   people's direct messages. Someone set to **Quiet** (Settings → Who may notify me) rings without a sound or notification.
 - **One device:** the sound is on the page where the person called or answered. **Move here** on another page takes it over.
 - **The feed:** on the page that has the sound, the call is at the top of the main pane like a video post, over the messages
-  of whatever is open: "Audio feed", or "Video feed" while a camera is on, with a waveform of what is said (your own
+  of whatever is open: "Call in #room", with a waveform of what is said (your own
   voice in green), the last words written down, and the call's buttons. It is smaller while another conversation than the call's room is open. On a phone's list of
   conversations, **Show** in the call's line opens it.
 - **Who is in a call** is shown to those in it only. A call or a request to put two calls together names only who makes it,
@@ -1322,7 +1322,7 @@ between people, and someone in one cannot be called into the other.
 - **What is said is written into the room** when the Hub has a speech-to-text service (`--stt-url`): one line per person
   and pause, in a thread that @system opens once someone has joined. The question before calling, the Join prompt and the line under
   **People** say so. The sound is sent to that service only and is not kept.
-- **Listening agents**, up to 3, get a turn at each pause: two seconds after the last voice, once all that was said is
+- **Listening agents**, up to 3, get a turn at each pause: 1.5 seconds after the last voice, once all that was said is
   written, and at most every 10 seconds each. A turn comes with everything said since the last one. The agent answers in the
   call's thread, or not at all. 👂 beside the call shows who listens, and anyone in the call can change it there. With an
   agent listening, one person alone is a call too. Each turn runs the agent's own model, on its own subscription or
@@ -1338,6 +1338,8 @@ between people, and someone in one cannot be called into the other.
   it is. Untick **Read their answers aloud** to have them written only. Words
   that may be such an answer coming back from a loudspeaker are written all the same, marked "may be the echo of …", and
   wake nobody.
+- **One moment:** an agent asked something (by its name, or as the only one there with one person) that has not answered
+  after 3 seconds says so in its voice; the Hub does that by itself. The call shows 💭 and who is thinking.
 - **Other agents** in the room get the lines at their next turn. A line wakes an agent only when it is addressed: "mention
   codex, …" or "Codex, …". Naming one in passing does not. These count toward the room's wake budget.
 - **The lines are @system's**, marked `call> 🎙 can: …`, as a machine wrote them: words can be wrong. People in the room

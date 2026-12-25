@@ -155,6 +155,14 @@ browserTest("a phone has the conversation's pages in ⋯ itself, all in reach on
     expect(await last.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
     await page.getByRole("menuitem", { name: "Phone scores" }).tap();
     await page.frameLocator("iframe[title='The attached page']").getByRole("heading", { name: "Scores on the phone" }).waitFor({ timeout: 10_000 });
+    // The page has the whole width, no two of its buttons look alike, and its ✕ says that it closes the file (Ümit #42913).
+    expect((await page.locator("iframe[title='The attached page']").boundingBox())!.width).toBeGreaterThan(330);
+    expect(await page.locator("#ws-rail").isVisible()).toBe(false);
+    const looks = await page.locator(".doc-tools .msg-action-btn").evaluateAll((all) => all.filter((b) => (b as HTMLElement).offsetParent !== null).map((b) => b.innerHTML));
+    expect(new Set(looks).size).toBe(looks.length);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/page-phone.png` });
+    await page.getByRole("button", { name: "Close the file" }).getByText("Close file").tap();
+    await page.locator("#ws-rail").waitFor({ timeout: 5_000 });
     await page.getByRole("button", { name: "Hide the Workspace" }).tap();
 
     // The Workspace's own menu stands under ⋯, not in the corner behind an iPhone's clock.

@@ -466,7 +466,7 @@ const rowsOf = async (who: Someone): Promise<number[]> => {
 const feed = (who: Someone) => who.page.getByRole("region", { name: "Call", exact: true });
 
 cameraTest(
-  "the call is in the main pane like a post: an audio feed with a waveform of what is heard, then a video feed whose cameras are side by side, 2 × 2 and 3 × 2",
+  "the call is in the main pane like a post, with a waveform of what is heard, and cameras side by side, 2 × 2 and 3 × 2",
   [["can"], ["umit", { phone: 390 }], ["zarife", { phone: 360 }], ["cem"], ["eda", { phone: 360 }]],
   async (...pages) => {
     const [can, umit, zarife, cem, eda] = pages as [Someone, Someone, Someone, Someone, Someone];
@@ -476,7 +476,7 @@ cameraTest(
     await can.page.goto(`${hub.url}/#/c/${room}`);
     await button(can, "Call people in this room").click({ timeout: 10_000 });
     await can.page.getByRole("dialog").getByRole("button", { name: "Call", exact: true }).click({ timeout: 5000 });
-    await feed(can).getByText("Audio feed").waitFor({ timeout: 5000 });
+    await feed(can).getByText("Call in #launch-planning").waitFor({ timeout: 5000 });
     for (const who of [umit, zarife, cem, eda]) await who.page.getByRole("alertdialog", { name: /can is calling/ }).getByRole("button", { name: "Join" }).click({ timeout: 10_000 });
     // The others' test microphones beep: a bar as tall as speech, where silence is a line of 2 px.
     const tallest = () => feed(can).locator(".call-wave").evaluate((c: HTMLCanvasElement) => {
@@ -491,14 +491,17 @@ cameraTest(
 
     // Joined from a phone's list, the call is in front, in its room. Back on the list, its line leads there again.
     for (const who of [umit, zarife, eda]) {
-      await feed(who).getByText("Audio feed").waitFor({ timeout: 5000 });
+      await feed(who).getByText("Call in #launch-planning").waitFor({ timeout: 5000 });
       await who.page.locator("#back-btn").tap();
       await feed(who).waitFor({ state: "hidden", timeout: 5000 });
       await button(who, "Show").tap();
-      await feed(who).getByText("Audio feed").waitFor({ timeout: 5000 });
+      await feed(who).getByText("Call in #launch-planning").waitFor({ timeout: 5000 });
       expect([await bar(who).count(), await who.page.getByRole("button", { name: "Show", exact: true }).locator("visible=true").count()]).toEqual([0, 0]);
     }
     expect(await umit.page.evaluate(() => location.hash)).toBe(`#/c/${room}`);
+    // One red button on a phone, the call's own, not the room's right above it (Ümit #42912).
+    expect(await umit.page.locator(".call-end").filter({ visible: true }).count()).toBe(1);
+    await feed(umit).getByText("What you say is saved here as text").waitFor({ timeout: 5000 });
 
     const order = [can, umit, zarife, cem, eda];
     const layouts = [[1], [2], [2, 1], [2, 2], [2, 2, 1]];
@@ -507,13 +510,12 @@ cameraTest(
       for (const other of pages) {
         await until(async () => (await other.page.locator(".call-picture:not(.blank)").count()) === n + 1, `${n + 1} pictures at ${other.person}'s`, 10_000);
         expect(await rowsOf(other)).toEqual(layouts[n]!);
-        await feed(other).getByText("Video feed").waitFor({ timeout: 1000 });
       }
       await shot(can, `video-${n + 1}`);
       await shot(umit, `video-${n + 1}`);
     }
     for (const who of pages) {
-      for (const name of ["Hang up", "Turn your microphone off", "Camera off", "👂 No agent listens", "Full screen"]) await feed(who).getByRole("button", { name, exact: true }).click({ trial: true, timeout: 5000 });
+      for (const name of ["Hang up", "Turn your microphone off", "Camera off", "👂 No agent is listening", "Full screen"]) await feed(who).getByRole("button", { name, exact: true }).click({ trial: true, timeout: 5000 });
       // Nothing of the page is under it or beyond the screen: its box to write in still is there.
       await who.page.locator("#composer-input").click({ trial: true, timeout: 5000 });
       const beyond = await who.page.evaluate(() => ({
@@ -559,7 +561,7 @@ cameraTest(
     // Who listens can be changed on the full screen, in a window over it.
     await button(can, "Full screen").click();
     await until(() => can.page.evaluate(() => document.fullscreenElement?.id === "call-feed"), "the full screen");
-    await feed(can).getByRole("button", { name: "👂 No agent listens" }).click();
+    await feed(can).getByRole("button", { name: "👂 No agent is listening" }).click();
     const agents = can.page.getByRole("dialog", { name: "Agents listening to this call" });
     await agents.getByRole("button", { name: "Cancel" }).click({ timeout: 5000 });
     await button(can, "Leave full screen").click();
@@ -567,7 +569,6 @@ cameraTest(
     // Another conversation: still there, smaller, and the room's own thread of the call opens under it.
     const tall = await feed(can).evaluate((el) => (el as HTMLElement).offsetHeight);
     await can.page.goto(`${hub.url}/#/c/all`);
-    await feed(can).getByText("Video feed").waitFor({ timeout: 5000 });
     await until(async () => (await feed(can).evaluate((el) => (el as HTMLElement).offsetHeight)) < tall - 60, "the smaller feed");
     await shot(can, "elsewhere");
   },
@@ -630,7 +631,6 @@ cameraTest("the feed goes on the full screen and back, by its button and Esc, an
   await until(covers, "the whole page");
   await button(umit!, "Camera off").click();
   await until(async () => !(await covers()), "the pane again");
-  await can!.page.locator("#call-feed").getByText("Audio feed").waitFor({ timeout: 2000 });
   await button(can!, "Hang up").click();
   await can!.page.locator("#call-feed").waitFor({ state: "hidden", timeout: 5000 });
 });
