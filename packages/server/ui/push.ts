@@ -5,6 +5,7 @@ import type { PushKeyResponse, PushKnownResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { noteAttention } from "./attention";
 import { APPLE_TOUCH } from "./dom";
+import { hooks } from "./hooks";
 import { openTask, taskTapOf } from "./inbox";
 import { loadSignUps } from "./signups";
 import { state } from "./state";
@@ -34,7 +35,7 @@ const registration: Promise<ServiceWorkerRegistration | undefined> =
     ? navigator.serviceWorker.register("/sw.js").catch(() => undefined)
     : Promise.resolve(undefined);
 
-// A tap on a notification while the website is open: go to its conversation here.
+// A tap on a notification while the website is open: go to its message here.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("message", (event) => {
     const data = event.data as { type?: string; url?: string } | undefined;
@@ -48,6 +49,7 @@ if ("serviceWorker" in navigator) {
     const tapped = taskTapOf(url);
     if (tapped?.tap.for !== undefined && tapped.tap.for !== state.me) return void openTask(tapped.seq, tapped.tap);
     if (seq) noteAttention(seq, "notification");
+    if (seq && !tapped) return void hooks.showMessage(seq);
     location.hash = url.hash;
     if (tapped) void openTask(tapped.seq, tapped.tap);
   });

@@ -10,6 +10,8 @@
 - Speech-to-text can run on an NVIDIA card (`STT_DEVICE=cuda`).
 - A long thread no longer freezes at each new message in its room. In Safari one of 1,500 messages stood still for 2 to
   5 seconds each time, most of all during a call that is written down.
+- A notification's tap opens the message it is about. For a reply in a thread it opened only the room, which shows
+  threads folded.
 
 ## 1.3.0 (2026-12-25)
 

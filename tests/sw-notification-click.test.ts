@@ -76,6 +76,15 @@ test("an open conversations page gets the tap; the sign-in page or a file does n
   expect([...withApp.fetched, ...onlySignIn.fetched]).toEqual([]);
 });
 
+test("a window that may not come to the front still goes to the message", async () => {
+  const posted: unknown[] = [];
+  const refused = await serviceWorker([
+    { url: "https://hub.test/#/c/g_other", focus: () => Promise.reject(new Error("not allowed")), postMessage: (data) => void posted.push(data) },
+  ]);
+  await refused.click("", "/?n=9#/c/g_ops");
+  expect(posted).toEqual([{ type: "open", url: "https://hub.test/?n=9#/c/g_ops" }]);
+});
+
 const never = () => new Promise<never>(() => {});
 
 test("a button whose approval does not come up (no answer in time, refused, or no window) brings it back as a notification", async () => {
