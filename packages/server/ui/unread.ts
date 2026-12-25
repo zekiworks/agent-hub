@@ -100,7 +100,7 @@ export function readMarksChanged(marks: readonly ReadMark[]): void {
   }
   saveReadMarkers();
   if (sidebar) renderSidebar();
-  if (threads) renderMessages();
+  if (threads) renderMessages("messages");
 }
 
 type Counts = { conv: Conversation; unread: number; attention: number; urgent: number; newest: number };

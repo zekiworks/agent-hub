@@ -15,6 +15,8 @@ import { setIcon } from "./icons";
 
 /** ▶, ⏸, or "…" while the first sentence's audio is made; a name beside it (a phone's ⋯ row) stays. */
 function face(button: HTMLElement, state: "play" | "pause" | "loading"): void {
+  if (button.dataset.face === state) return;
+  button.dataset.face = state;
   const label = button.querySelector(".msg-extra-label");
   if (state === "loading") button.textContent = "…";
   else setIcon(button, state);
@@ -172,7 +174,8 @@ function show(): void {
   for (const b of document.querySelectorAll<HTMLButtonElement>(".msg-speak-btn")) {
     const mine = current?.key === b.dataset.speakKey;
     face(b, mine ? (current?.loading ? "loading" : playing() ? "pause" : "play") : "play");
-    b.title = mine ? (playing() ? "Pause" : "Go on reading") : "Read it aloud";
+    const title = mine ? (playing() ? "Pause" : "Go on reading") : "Read it aloud";
+    if (b.title !== title) b.title = title;
     if (mine) b.closest(".msg")?.classList.add("msg-speaking");
   }
   highlight();

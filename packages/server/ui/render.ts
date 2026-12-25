@@ -192,12 +192,16 @@ export function showEmpty(text: string): void {
   dom.messageEmpty.textContent = text;
 }
 
-export function renderMessages(): void {
+/**
+ * `changed`: "messages" when nothing but some messages themselves and what is unread is different since the list was
+ * drawn; then only the rows of those messages and the threads folded among them are drawn.
+ */
+export function renderMessages(changed: "all" | "messages" = "all"): void {
   const view = state.view;
   // The same messages, some changed: not under a finger that scrolls them (Ümit #40923). Another room or thread: at once.
   if (swiping()) {
-    if (view.kind === "conversation" && drawnView === `${view.id}/${state.thread}`) return whenStill(renderMessages);
-    stopSwipe(renderMessages, followOn);
+    if (view.kind === "conversation" && drawnView === `${view.id}/${state.thread}`) return whenStill(redraw);
+    stopSwipe(redraw, followOn);
   }
   if (view.kind === "draft") {
     // A new project with nobody named yet: the first message creates it; people and agents come in with the gear.
@@ -266,7 +270,7 @@ export function renderMessages(): void {
   }
   // Reading further up, the messages in view stay where they are (Can #37151): a thread above them going down to its
   // new reply, or older messages a refresh after a reconnect brought, moved them by the height of what changed above.
-  // The browser keeps a view in place by a node it showed, and every node here is new. Taken before anything changes.
+  // The browser keeps a view in place by a node it showed, which may be drawn anew here. Taken before anything changes.
   const place = nearBottom() ? undefined : readingPlace();
   renderCrumb(view.id, inThread ? shown[0] : undefined, threads, cache.messages);
   dom.loadEarlier.hidden = !cache.hasEarlier || !!inThread;
@@ -283,6 +287,7 @@ export function renderMessages(): void {
   }
 
   const nodes: HTMLElement[] = [];
+  const drawn = changed === "messages" && drawnView === `${view.id}/${state.thread}` ? rowsDrawn() : undefined;
   let lastDay = "";
   let previous: Message | undefined;
   // A thread folded under its first message (in the room; a sub-thread in its thread) sits at its newest reply: its day
@@ -302,6 +307,14 @@ export function renderMessages(): void {
       dayKey(previous.createdAt) === day &&
       previous.from === message.from &&
       message.createdAt - previous.createdAt < 5 * 60_000;
+    // The last one also says who has seen it.
+    const old = isThread(message) || message.seq === state.thread || message === shown.at(-1) ? undefined : drawn?.get(String(message.seq));
+    const from = old && drawnFrom.get(old);
+    if (old && from?.message === message && from.continued === continued && from.previousSeq === previous?.seq) {
+      nodes.push(old);
+      previous = message;
+      continue;
+    }
     const li = renderMessage(message, continued, previous?.seq, threads);
     if (threads && (!inThread || threads.parentOf.get(message.seq) === state.thread)) threadBar(li, view.id, message, threads);
     nodes.push(li);
@@ -310,14 +323,44 @@ export function renderMessages(): void {
   // "Seen by" belongs under my newest message; a thread moved to the bottom is not that.
   const last = shown.at(-1);
   seenLine(last && !isThread(last) ? last : undefined, nodes.at(-1));
-  keepInUse(dom.messageList, nodes);
-  dom.messageList.replaceChildren(...nodes);
+  putRows(nodes);
   drawnView = `${view.id}/${state.thread}`;
   if (place) keepPlace(place);
   // Read up to the thread's own newest message (its sub-threads are read when opened).
   if (inThread) markThreadRead(view.id, state.thread!, threads?.replies.get(state.thread!)?.at(-1)?.seq ?? state.thread!);
   renderSpeaking();
   updateJump();
+}
+
+const redraw = (): void => renderMessages();
+
+/** What each row was drawn from; its buttons act on that message. */
+const drawnFrom = new WeakMap<Element, { message: Message; continued: boolean; previousSeq: number | undefined }>();
+
+/** The rows of the list as they stand: messages by number, days by their text. */
+const rowsDrawn = (): Map<string, HTMLElement> => new Map([...dom.messageList.children].map((row) => [rowKey(row as HTMLElement), row as HTMLElement]));
+const rowKey = (row: HTMLElement): string => row.dataset.seq ?? `day ${row.textContent}`;
+
+/**
+ * Makes `nodes` the list, leaving every row in place that was drawn from the same message and looks the same. All rows
+ * taken out and put back were all laid out again: in a thread of 1,500 messages Safari's engine stood still for 2 to 5
+ * seconds each time (Ümit #42129).
+ */
+function putRows(nodes: readonly HTMLElement[]): void {
+  const list = dom.messageList;
+  const before = rowsDrawn();
+  const rows = nodes.map((node) => {
+    const old = before.get(rowKey(node));
+    return old && drawnFrom.get(old)?.message === drawnFrom.get(node)?.message && old.isEqualNode(node) ? old : node;
+  });
+  keepInUse(list, rows);
+  const stay = new Set<Element>(rows);
+  for (const row of [...list.children]) if (!stay.has(row)) row.remove();
+  let at = list.firstElementChild;
+  for (const row of rows) {
+    if (row === at) at = at.nextElementSibling;
+    else list.insertBefore(row, at);
+  }
 }
 
 /** The messages in view, from the top, each with where its top was on the screen. */
@@ -355,11 +398,12 @@ function keepPlace(place: Array<{ seq: string; top: number }>): void {
 export function keepInUse(from: ParentNode, nodes: readonly HTMLElement[]): void {
   for (const [key, file] of playersInUse(from)) {
     const [seq, id] = key.split("/");
-    nodes.find((n) => n.dataset.seq === seq)?.querySelector(`.msg-file[data-file="${CSS.escape(id!)}"]`)?.replaceWith(file);
+    const shown = nodes.find((n) => n.dataset.seq === seq)?.querySelector(`.msg-file[data-file="${CSS.escape(id!)}"]`);
+    if (shown !== file) shown?.replaceWith(file);
   }
   for (const old of from.querySelectorAll<HTMLElement>(".msg:is(.msg-hovered, .msg-tapped), .msg:has(> .msg-actions-open)")) {
     const now = nodes.find((n) => n.dataset.seq === old.dataset.seq && n.classList.contains("msg"));
-    if (now) keepActions(old, now);
+    if (now && now !== old) keepActions(old, now);
   }
 }
 
@@ -412,6 +456,11 @@ export function appendMessage(message: Message): boolean {
   if (!messages || messages.at(-1)?.seq !== message.seq || !dom.messageEmpty.hidden) return false;
   const { shown, threads } = displayed(messages);
   if (shown.at(-1)?.seq !== message.seq) {
+    // For another thread than the open one and its sub-threads: nothing here changes (Ümit #42129).
+    if (threads && state.thread !== undefined && drawnView === `${view.id}/${state.thread}`) {
+      const its = threads.rootOf.get(message.seq) ?? message.threadId ?? message.seq;
+      if (its !== state.thread && message.threadId !== state.thread && threads.parentOf.get(its) !== state.thread) return true;
+    }
     // Folded into a thread of the room: only its root's bar changes, when the thread is already the last one shown;
     // otherwise it moves down to the bottom, and the caller draws the list.
     const root = threads?.rootOf.get(message.seq);
@@ -618,6 +667,7 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   else if (message.text && mentionsMe(message.text)) li.classList.add("msg-mentions-me");
   if (continued) li.classList.add("msg-continued");
   li.dataset.seq = String(message.seq);
+  drawnFrom.set(li, { message, continued, previousSeq });
   if (state.replyTo?.conversationId === message.conversationId && state.replyTo.seq === message.seq) li.classList.add("msg-replying");
 
   const head = h("div", "msg-head");

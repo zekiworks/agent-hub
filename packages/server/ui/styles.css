@@ -9356,7 +9356,8 @@ mark.msg-highlight {
 }
 .call-btn.ringing {
   color: var(--success);
-  animation: call-ringing 1.2s ease-in-out infinite;
+  /* In two steps: fading, it had Safari's engine draw the page anew all the time it rang (Ümit #42129). */
+  animation: call-ringing 1.2s step-end infinite;
 }
 @keyframes call-ringing {
   50% {

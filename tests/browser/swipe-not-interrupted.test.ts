@@ -61,14 +61,15 @@ browserTest("a reply in a thread waits for the finger to let go before the room 
       await page.waitForTimeout(120);
     }
     expect(await mine()).toBeDefined();
+    const redrawn = page.locator("#message-list").getByText(/\b6 replies/).first();
+    expect(await redrawn.count()).toBe(0);
     const place = await at(page);
     const line = await page.evaluate(() => document.elementFromPoint(200, 400)!.closest<HTMLElement>(".msg")!.dataset.seq!);
     const top = () => page.locator(`#message-list .msg[data-seq="${line}"]`).evaluate((li) => li.getBoundingClientRect().top);
     const was = await top();
     await touch(cdp, "touchEnd");
     // Still: drawn with the replies, the messages in view where they were.
-    await page.waitForFunction(() => ![...document.querySelectorAll<HTMLElement & { mine?: boolean }>("#message-list .msg")].some((li) => li.mine), undefined, { timeout: 5000 });
-    await page.locator("#message-list").getByText(/\b6 replies/).first().waitFor({ state: "attached", timeout: 5000 });
+    await redrawn.waitFor({ state: "attached", timeout: 5000 });
     expect(Math.abs((await top()) - was)).toBeLessThan(3);
     expect(place.below).toBeGreaterThan(150);
     expect(errors).toEqual([]);
