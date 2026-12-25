@@ -53,6 +53,28 @@ test("an answer is heard from its first sentence on, while the next is still mad
   expect(asked.length).toBeLessThanOrEqual(5);
 });
 
+test("a moment is asked for only until the answer is there or someone speaks, after what waits, and by nobody once it is over", async () => {
+  const said: (string | undefined)[] = [];
+  const voice: CallVoice = new CallVoice(async () => toneWav(0.2), () => void said.push(voice.speaking));
+  voice.answer("zeki", undefined, "The build is green.");
+  voice.moment("codex", "is it live?");
+  await Bun.sleep(10);
+  readAll(voice);
+  expect(said).toEqual(["zeki", undefined, "codex", undefined]);
+  said.length = 0;
+  voice.moment("codex", "is it live?");
+  voice.giveWay();
+  voice.moment("codex", "is it live?");
+  voice.answer("codex", undefined, "It is live.");
+  await Bun.sleep(10);
+  readAll(voice);
+  expect(said).toEqual(["codex", undefined]);
+  voice.stop();
+  voice.moment("codex", "is it live?");
+  await Bun.sleep(10);
+  expect(readAll(voice)).toBe(0);
+});
+
 test("a server's WAV comes out at the call's rate, also when it did not know its size", () => {
   expect(Math.abs(samplesOf(toneWav(1)).length - 16_000)).toBeLessThan(40);
   expect(Math.abs(samplesOf(toneWav(1, 440, 24_000, 0xffffffff)).length - 16_000)).toBeLessThan(40);

@@ -44,14 +44,20 @@ dressedView.hidden = true;
 
 let putUp = Math.floor(Math.random() * 6);
 
-/** `made`: another one is there. `failed`: there will be none. */
-export function dress(view: HTMLVideoElement, shownPeople: () => number[], made: () => void, failed: () => void): Dressing {
+/** `made`: another one is there. `failed`: there will be none, nor a Dressing if that is so from the start. */
+export function dress(view: HTMLVideoElement, shownPeople: () => number[], made: () => void, failed: () => void): Dressing | undefined {
   const choice = backdrop();
   const fail = (): void => {
     broken = true;
     failed();
   };
-  const worker = new Worker("/backdrop-worker.js", { type: "module" });
+  let worker: Worker;
+  try {
+    worker = new Worker("/backdrop-worker.js", { type: "module" });
+  } catch {
+    fail();
+    return undefined;
+  }
   const taking = h("canvas");
   const others = h("canvas");
   const turn = putUp++;
@@ -62,6 +68,14 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
   let shown: number[] = [];
 
   const take = (): void => {
+    try {
+      capture();
+    } catch (error) {
+      console.error(error);
+      fail();
+    }
+  };
+  const capture = (): void => {
     const again = view.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || view.videoWidth === 0 || view.currentTime === takenOf;
     if (again) return void (next = setTimeout(take, PICTURE_MS / 4));
     startedAt = performance.now();
@@ -96,8 +110,12 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
   };
   worker.onmessage = ({ data: dressed }: MessageEvent<Dressed>) => {
     if (dressed === "failed") return fail();
-    put(others, dressed.others);
-    put(dressedView, dressed.mine ?? dressed.others);
+    try {
+      put(others, dressed.others);
+      put(dressedView, dressed.mine ?? dressed.others);
+    } catch {
+      return fail();
+    }
     dressedView.classList.toggle("mirrored", view.classList.contains("mirrored"));
     dressing.count++;
     dressing.shown = shown;
@@ -114,7 +132,7 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
       worker.terminate();
     },
   };
-  take();
+  next = setTimeout(take);
   return dressing;
 }
 

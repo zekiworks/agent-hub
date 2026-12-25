@@ -125,6 +125,36 @@ browserTest("behind a person in a call stands what they chose: the others see th
     await Bun.sleep(1000);
     expect(apart((await seenBy(umit.page)).at(-1)!, room)).toBeLessThan(30);
 
+    // Whatever fails when a background is put in, at once or a moment later, no picture shows the room (Codex #42959).
+    const { page } = can;
+    const breaks: [string, () => Promise<void>][] = [
+      ["the worker cannot start", () => page.evaluate(() => {
+        const real = window.Worker;
+        window.Worker = function () {
+          window.Worker = real;
+          throw new DOMException("no", "SecurityError");
+        } as never;
+      })],
+      ["the picture cannot be read", () => page.evaluate(() => {
+        const real = CanvasRenderingContext2D.prototype.getImageData;
+        CanvasRenderingContext2D.prototype.getImageData = () => {
+          CanvasRenderingContext2D.prototype.getImageData = real;
+          throw new DOMException("no", "SecurityError");
+        };
+      })],
+    ];
+    for (const [what, broken] of breaks) {
+      await broken();
+      await choose("Gene sequencing");
+      await picture.waitFor({ state: "detached", timeout: 5_000 });
+      await seenBy(umit.page);
+      await Bun.sleep(900);
+      expect([what, (await seenBy(umit.page)).length, await picture.count()]).toEqual([what, 0, 0]);
+      // On again by a press: my room, as the page has said.
+      await button(page, "Camera on").click();
+      await picture.waitFor({ timeout: 10_000 });
+    }
+
     // Without what finds the person there is no picture at all.
     await can.context.route("**/person.bin", (route) => route.abort());
     await choose("Blur my room");
@@ -138,4 +168,4 @@ browserTest("behind a person in a call stands what they chose: the others see th
     await can.context.close();
     await umit.context.close();
   }
-}, 60_000);
+}, 90_000);
