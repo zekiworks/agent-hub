@@ -1850,8 +1850,15 @@ export function linkedBugsStale(): void {
 }
 
 // "That bug is …": each choice says what the other bug is to this one, so no direction reads backwards (Can #35720;
-// "Blocked", not "Blocking": that bug is the one this bug blocks).
-const LINK_KINDS: Array<[BugLinkKind, string]> = [["related", "Related"], ["part-of", "Parent"], ["has-part", "Child"], ["blocked-by", "Blocker"], ["blocks", "Blocked"]];
+// "blocked", not "blocking": that bug is the one this bug blocks). The words alone said nothing to whoever does not know
+// them (Ümit #42904).
+const LINK_KINDS: Array<[BugLinkKind, string]> = [
+  ["related", "Related"],
+  ["part-of", "Bigger bug (parent)"],
+  ["has-part", "Part of this (child)"],
+  ["blocked-by", "Fix first (blocker)"],
+  ["blocks", "Waits for this (blocked)"],
+];
 
 /** How many bugs a bugBox finds, how many it lists before anything is typed, and how long it waits for the typing to stop. */
 const BUGS_OFFERED = 8;
@@ -2047,7 +2054,7 @@ function bugBox(room: () => string, except: () => number[], onEnter: () => void,
  * a part of), its children (its parts), the bugs blocking it, those it blocks, and the bugs related to it, each "#M
  * title · status" opening that bug ("#M (no access)" alone for one the viewer may not read, "#M …" until it is known),
  * with × to unlink; then a box to add one, and what that bug is to this one: Related, Parent, Child, Blocker or
- * Blocking. The headings say Parent and Children as the choice does (Can #35720). `may`: the viewer may change the
+ * Blocked. The headings say parent and children as the choice does (Can #35720). `may`: the viewer may change the
  * links. Nothing when there are none and the viewer may not add one.
  */
 function linksPart(seq: number, bug: BugFields, place: PanePlace, may: boolean, attempt: (work: () => Promise<void>, saved?: string) => () => void): HTMLElement[] | undefined {
@@ -2075,8 +2082,8 @@ function linksPart(seq: number, bug: BugFields, place: PanePlace, may: boolean, 
     return row;
   };
   const parts: HTMLElement[] = [];
-  if (bug.partOf !== undefined) parts.push(group("Parent", [item(bug.partOf, { remove: bug.partOf, kind: "part-of" }, `✓ Saved: no longer part of #${bug.partOf}`)]));
-  if (bug.parts.length > 0) parts.push(group("Children", bug.parts.map((n) => item(n, { remove: n, kind: "has-part" }, `✓ Saved: #${n} is no longer a part of it`))));
+  if (bug.partOf !== undefined) parts.push(group("Part of (parent)", [item(bug.partOf, { remove: bug.partOf, kind: "part-of" }, `✓ Saved: no longer part of #${bug.partOf}`)]));
+  if (bug.parts.length > 0) parts.push(group("Its parts (children)", bug.parts.map((n) => item(n, { remove: n, kind: "has-part" }, `✓ Saved: #${n} is no longer a part of it`))));
   if (bug.blockedBy.length > 0) parts.push(group("Blocked by", bug.blockedBy.map((n) => item(n, { remove: n, kind: "blocked-by" }, `✓ Saved: no longer blocked by #${n}`))));
   if (bug.blocks.length > 0) parts.push(group("Blocks", bug.blocks.map((n) => item(n, { remove: n, kind: "blocks" }, `✓ Saved: no longer blocks #${n}`))));
   if (bug.related.length > 0 || may) parts.push(group("Related bugs", bug.related.map((n) => item(n, { remove: n }, `✓ Saved: no longer related to #${n}`))));
@@ -2171,8 +2178,8 @@ function createFrom(message: Message, create: (kind: BugLinkKind) => void): HTML
   const parent = message.task?.bug?.partOf;
   const entries: Array<[BugLinkKind, string, string?]> = [
     ["related", "Similar to this"],
-    ["part-of", "Child of this"],
-    ["has-part", "Parent of this", parent === undefined ? undefined : `replaces #${parent} as its parent`],
+    ["part-of", "Part of this (child)"],
+    ["has-part", "Bigger bug (parent)", parent === undefined ? undefined : `replaces #${parent} as its parent`],
     ["blocks", "Blocks this"],
     ["blocked-by", "Blocked by this"],
   ];

@@ -20,7 +20,7 @@ own.
 | ETA | When an open bug is expected fixed, or none (Can #34883) |
 | Status | `open`, `fixed`, or `wontfix` with a reason: working as intended (`wai`), `obsolete`, `not-reproducible`, `duplicate` of another bug |
 | Related bugs | Other bugs that belong with it though they are not the same, both ways, at most 20 (Ümit #35344) |
-| Parent / Children | The bigger bug it is a part of, at most one; the bugs that are a part of it, at most 50 (Ümit #35348, Can #35720) |
+| Part of (parent) / Its parts (children) | The bigger bug it is a part of, at most one; the bugs that are a part of it, at most 50 (Ümit #35348, Can #35720) |
 | Blocked by / Blocks | The bugs that block it, and the bugs it blocks, at most 50 each (Can #35720) |
 | Comments | Replies in its thread |
 
@@ -178,10 +178,11 @@ has, posts none of its older notices, and posts those of every change after. Onl
 store of another Hub, whose number is another message here (another bug, or no bug), gives that number no link and no
 notice, nor any bug a link to it; the Hub logs it once, and a link change on that number is refused (409, nothing
 changed), as is one that would change it: making a bug Tasks has as a part of it a part of another (Codex #35507). A
-bug moved to another room is still that bug (Codex #35488). On the bug's page, under its fields: "Parent",
-"Children", "Blocked by", "Blocks" and "Related bugs", each bug as "#m title · status" opening its page (a bug you
+bug moved to another room is still that bug (Codex #35488). On the bug's page, under its fields: "Part of
+(parent)", "Its parts (children)", "Blocked by", "Blocks" and "Related bugs", each bug as "#m title · status" opening its page (a bug you
 cannot read: "#m (no access)"; "#m …" while it is looked up), with × to unlink it; then "Add a related bug: number or words",
-"That bug is": what that bug is to this one (Related, Parent, Child, Blocker, or Blocked: this bug blocks it; Can #35720), and Add (Enter too).
+"That bug is": what that bug is to this one (Related, Bigger bug (parent), Part of this (child), Fix first (blocker), or
+Waits for this (blocked); Can #35720, Ümit #42904), and Add (Enter too).
 Each line follows its bug live: fixed elsewhere, it says so; when who may read what changes (taken out of its room,
 its project made private), every line shows "#m …" at once, without its title, until it is looked up again: "(no
 access)" for one you may no longer read (Codex #35452). The Bugs list shows "part of #p" and "↔ n" (how many related
@@ -199,8 +200,8 @@ is changed there. A number left in the box counts as picked; words left in it st
 with none.
 
 **Create bug…** at the top of a bug's page, open or closed, files a bug linked with it (Can #38531, Ümit #38516). Its
-menu says what the new bug is: **Similar to this** (another version of it: related), **Child of this**, **Parent of
-this** (replacing the parent this one has, if any), **Blocks this** or **Blocked by this**. Each opens the New bug form in
+menu says what the new bug is: **Similar to this** (another version of it: related), **Part of this (child)**, **The
+bigger bug (parent)** (replacing the parent this one has, if any), **Blocks this** or **Blocked by this**. Each opens the New bug form in
 that bug's room, with its assignee, collaborators, verifier, sign-offs (those still members there) and priority instead
 of the room's last ones, that bug picked with its relation, and an empty description; Similar to this fills in its
 title too, selected on coming to it, so typing replaces it. The message's ⋯ has "New bug similar to #n". For members of
