@@ -9765,7 +9765,7 @@ button.call-words {
   height: 100%;
   object-fit: contain;
 }
-/* A shared screen as wide as there is, the cameras in one row under it (Ümit #41583). */
+/* A shared screen as wide as there is, the others' cameras in one row under it (Ümit #41583). */
 .call-feed:has(.call-screen):not(.full, .elsewhere) {
   --tall: min(50vh, 720px);
 }
@@ -9783,6 +9783,27 @@ button.call-words {
 .call-pictures.with-screen:not(:has(> :not(.call-screen))) > .call-screen {
   height: calc(var(--tall) / var(--screens));
 }
+/* The camera of whoever shares, small in the corner of the screen's picture itself, which may be narrower or lower than
+   its place (Ümit #43626). */
+.call-screen {
+  container-type: size;
+}
+.call-picture.call-corner {
+  --screen-wide: min(100cqw, 100cqh * (var(--screen-shape, 16 / 9)));
+  --beside: calc((100cqw - var(--screen-wide)) / 2);
+  --under: calc((100cqh - var(--screen-wide) / (var(--screen-shape, 16 / 9))) / 2);
+  position: absolute;
+  right: calc(var(--beside) + 6px);
+  bottom: calc(var(--under) + 6px);
+  width: max(72px, var(--screen-wide) * 0.2);
+  aspect-ratio: var(--own-shape, 4 / 3);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 35%);
+}
+/* No row under it: beside the full-screen button, unless the screen's picture ends above that. */
+.call-screen:last-child > .call-corner {
+  --button: 42px;
+  right: max(var(--beside) + 6px, min(var(--button), (var(--button) - var(--under)) * 100));
+}
 .with-screen > .call-picture:not(.call-screen) {
   width: min(calc(var(--tall) * 0.3), calc(100% / var(--small) - 4px));
 }
@@ -9799,7 +9820,7 @@ button.call-words {
 .call-picture.blank > .icon {
   display: block;
 }
-.call-picture.blank :is(canvas, video) {
+.call-picture.blank > :is(canvas, video) {
   opacity: 0;
 }
 .call-picture figcaption {
@@ -9843,20 +9864,33 @@ button.call-words {
 .call-picture :is(video, canvas).mirrored {
   transform: scaleX(-1);
 }
+/* Over the call's card too. */
+.backdrop-menu {
+  z-index: 1002;
+}
 .backdrop-menu .entry-menu-item[aria-checked="true"]::after {
   content: " ✓";
 }
-.call-flip,
-.call-backdrop {
+.backdrop-choices {
+  display: grid;
+  gap: 4px;
+}
+.backdrop-preview {
+  flex: none;
+  width: 64px;
+  height: 48px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.backdrop-preview.blurred {
+  background: radial-gradient(circle at 30% 40%, #b98d5a, transparent 60%), linear-gradient(120deg, #6b7a8c, #39424d);
+}
+.call-flip {
   position: absolute;
   top: 4px;
   right: 4px;
   background: rgb(0 0 0 / 60%);
   color: #fff;
-}
-.call-backdrop {
-  right: auto;
-  left: 4px;
 }
 @media (max-width: 640px) {
   /* Green here too, a thumb's size; the arrow goes where the name needs its place, as the window lets one choose anyway
@@ -9902,7 +9936,10 @@ button.call-words {
     --tall: 18dvh;
   }
   .call-control.phone-only {
-    display: inline-flex;
+    display: inline-grid;
+  }
+  .call-screen:last-child > .call-corner {
+    --button: 56px;
   }
   /* The place is for the others: mine is small, in a corner of theirs, or alone in one low row (Ümit #42971). */
   .call-mine > .call-control {
@@ -9955,6 +9992,18 @@ button.call-words {
   }
   .keyboard-up .call-feed:not(.full) .call-feed-head {
     flex-wrap: nowrap;
+    min-width: 0;
+  }
+  .keyboard-up .call-feed:not(.full) .call-line {
+    flex: none;
+  }
+  .keyboard-up .call-feed:not(.full) .call-feed-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .keyboard-up .call-feed:not(.full) .call-feed-buttons {
+    gap: 4px;
   }
 }
 @media (orientation: landscape) and (max-height: 640px) and (hover: none) and (pointer: coarse) {

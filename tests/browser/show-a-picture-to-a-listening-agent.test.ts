@@ -1,9 +1,10 @@
 // "Show this to zeki" (Ümit #42990): one picture of my camera goes into the call's thread for the agent listening, the very
-// one I saw before I pressed Send, with my backdrop in it (Codex #42997).
+// one I saw before I pressed Send, with my backdrop in it (Codex #42997); of my screen while I share it, also beside my
+// camera (Ümit #43556).
 import { afterAll, beforeAll, expect } from "bun:test";
 import path from "node:path";
 import type { CallState, Message, PostMessageResponse } from "@agent-bus/protocol";
-import { chromium, type Browser } from "playwright-core";
+import { chromium, type Browser, type BrowserContext } from "playwright-core";
 import { browserTest, chromePath } from "../support/browser";
 import { connectAgent, post, startHub, type TestHub } from "../support/hub";
 
@@ -52,6 +53,7 @@ browserTest("a picture of my camera is sent to the agent listening as I saw it, 
     if (frame.type === "call" && frame.state?.call) call = frame.state.call.id;
   }));
   const uploads: Buffer[] = [];
+  let desk: BrowserContext | undefined;
   page.on("request", (r) => void (r.method() === "POST" && r.url().includes("/api/files") && uploads.push(r.postDataBuffer() ?? Buffer.alloc(0))));
   const button = (name: string) => page.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
   try {
@@ -173,10 +175,67 @@ browserTest("a picture of my camera is sent to the agent listening as I saw it, 
     await listen([]);
     await show.getByText("so this picture is not sent").waitFor({ timeout: 5000 });
     expect([await send.isDisabled(), await posted()]).toEqual([true, 1]);
+    // With my screen shared beside the camera it is the screen; stopped while the picture is made, there is none; after it, the
+    // camera again. In another call, on a computer: a phone shares no screen.
+    desk = await chrome.newContext({ viewport: { width: 1280, height: 900 }, permissions: ["microphone", "camera"] });
+    await desk.addInitScript(([session]) => {
+      if (window !== window.top) return;
+      localStorage.setItem("agent-bus.session", session!);
+      localStorage.setItem("agent-bus.profile", "umit");
+      navigator.mediaDevices.getDisplayMedia = async () => {
+        const canvas = Object.assign(document.createElement("canvas"), { width: 1200, height: 700 });
+        const pen = canvas.getContext("2d")!;
+        setInterval(() => ((pen.fillStyle = "#c00"), pen.fillRect(0, 0, 1200, 700)), 50);
+        return canvas.captureStream(15);
+      };
+    }, [hub.session("umit")!]);
+    const own = await desk.newPage();
+    own.on("pageerror", (e) => errors.push(e.message));
+    await own.goto(`${hub.url}/#/c/${room}`);
+    const press = (name: string) => own.getByRole("button", { name, exact: true }).filter({ visible: true }).first().click({ timeout: 10_000 });
+    const window_ = own.getByRole("dialog").filter({ hasText: "Show this to zeki" });
+    const shows = async (alt: string) => {
+      for (const by = Date.now() + 10_000; ; await Bun.sleep(100)) {
+        await press("Show this to zeki");
+        await window_.waitFor({ timeout: 5000 });
+        const seen = await window_.locator("img").evaluateAll((all) => all.map((img) => img.getAttribute("alt")));
+        await window_.getByRole("button", { name: "Cancel" }).click();
+        await window_.waitFor({ state: "detached", timeout: 5000 });
+        if (seen.length === 1) return expect(seen).toEqual([alt]);
+        if (Date.now() > by) throw new Error("no picture came");
+      }
+    };
+    await press("Call people in this room");
+    const asks = own.getByRole("dialog", { name: "Call in #studio" });
+    await asks.getByRole("checkbox", { name: "zeki", exact: true }).check({ timeout: 5000 });
+    await asks.getByRole("button", { name: "Call", exact: true }).click();
+    await press("Camera on");
+    await shows("Your camera's picture, as it is sent");
+    await press("Share your screen");
+    await own.locator('#call-feed button[aria-label="Stop sharing your screen"]').waitFor({ timeout: 5000 });
+    await shows("Your screen, as it is sent");
+    await own.getByText("zeki can't see this, only hear you").waitFor({ timeout: 5000 });
+    await own.evaluate(() => {
+      const w = window as unknown as { made?: () => void };
+      const real = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
+        if (quality !== 0.9) return real.call(this, done, type, quality);
+        HTMLCanvasElement.prototype.toBlob = real;
+        real.call(this, (blob) => (w.made = () => done(blob)), type, quality);
+      };
+    });
+    await press("Show this to zeki");
+    await own.waitForFunction(() => (window as unknown as { made?: () => void }).made, undefined, { timeout: 5000 });
+    await press("Stop sharing your screen");
+    await own.evaluate(() => (window as unknown as { made: () => void }).made());
+    await window_.getByText("There is no picture yet").waitFor({ timeout: 5000 });
+    await window_.getByRole("button", { name: "Cancel" }).click();
+    await shows("Your camera's picture, as it is sent");
     expect(errors).toEqual([]);
   } finally {
+    await desk?.close();
     await context.close();
     connection.close();
     other.connection.close();
   }
-}, 60_000);
+}, 90_000);

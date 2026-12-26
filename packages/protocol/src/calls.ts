@@ -17,6 +17,9 @@ export interface CallRoom {
   written: boolean;
 }
 
+/** What a person in a call can show, each by itself. */
+export type PictureSource = "camera" | "screen";
+
 /** The call a person is in, as their own pages see it. */
 export interface MyCall {
   id: string;
@@ -25,9 +28,10 @@ export interface MyCall {
   turn: number;
   /**
    * Everyone in it, the person too. `entry`: this coming in of theirs, which the page says it has shown ("shown").
-   * `camera`: theirs is on; this turning on of it, which its pictures carry. `screen`: they are of the person's screen.
+   * `camera`: theirs is on; this turning on of it, which its pictures carry. `screen`: the same of the screen they share,
+   * beside it (Ümit #43556).
    */
-  people: { id: string; entry: number; muted?: true; camera?: number; screen?: true }[];
+  people: ({ id: string; entry: number; muted?: true } & Partial<Record<PictureSource, number>>)[];
   /** People it is ringing. */
   ringing: string[];
   /** When a second person came in; undefined while it only rings. */
@@ -89,12 +93,13 @@ export type CallClientFrame = { type: "auth"; session: string; ticket: string } 
 
 /**
  * WS /ws/call-video, the pictures of cameras and shared screens, apart from the sound so that none is in its way: open
- * while the page is in front and one of them is on, or it shares its own screen, signed in as /ws/call is. Pictures (call-video.ts) go as binary frames, one for each "next"
- * the Hub sends, which it does while someone is there to see it; the page says "got" once it has drawn one of the others'.
+ * while the page is in front and one of them is on, or it shares its own screen, signed in as /ws/call is. "showing" turns
+ * the person's camera or screen on or off. Pictures (call-video.ts) go as binary frames, one of the source each "next" of
+ * the Hub names, which it sends while someone is there to see it; the page says "got" once it has drawn one of the others'.
  * A screen's picture goes in pieces, two on their way at most: up, the next for each "more"; down, for each "got".
  */
-export type CallVideoClientFrame = { type: "auth"; session: string; ticket: string } | { type: "camera"; on: boolean; screen?: true } | { type: "got" };
-export type CallVideoServerFrame = { type: "next" } | { type: "more" };
+export type CallVideoClientFrame = { type: "auth"; session: string; ticket: string } | { type: "showing"; of: PictureSource; on: boolean } | { type: "got" };
+export type CallVideoServerFrame = { type: "next"; of: PictureSource } | { type: "more" };
 
 /** Why the Hub closed a /ws/call: the page does not connect again with that ticket. */
 export const CALL_CLOSED = { refused: 4401, over: 4000, moved: 4001 } as const;

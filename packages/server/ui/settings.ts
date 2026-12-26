@@ -1,7 +1,9 @@
 // The Settings dialog: a person's own settings. On the bus (POST /api/settings): who writes their English voice
-// messages as text. In this browser: whether the routing lines under messages show (#10096), and typing suggestions.
+// messages as text. In this browser: whether the routing lines under messages show (#10096), typing suggestions, and what
+// stands behind them in calls (Ümit #43624).
 import type { AgentSettings, InstructionsResponse, NeedsModelsResponse, SpeechLanguagesResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
+import { backdropSetting } from "./backdrop";
 import { closeWindowButton } from "./dialogs";
 import { dom } from "./dom";
 import { errorText } from "./format";
@@ -87,6 +89,7 @@ function render(): void {
           ),
         ]),
     voiceRecordingSetting(),
+    backdropSetting(),
     routingSetting(),
     suggestionSetting(),
     instructionsSetting(),

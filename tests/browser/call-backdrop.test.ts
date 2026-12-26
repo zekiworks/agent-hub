@@ -24,8 +24,11 @@ afterAll(async () => {
 });
 
 interface Seen {
-  /** Colours of places in every picture of the other's camera this page drew. */
+  /** Colours of places in every picture of the other's camera this page drew, and when it did. */
   corners: number[][];
+  at: number[];
+  /** Pictures of the other's screen it drew. */
+  screens: number;
 }
 
 async function open(person: string, phone = false): Promise<{ page: Page; context: BrowserContext; errors: string[] }> {
@@ -40,7 +43,7 @@ async function open(person: string, phone = false): Promise<{ page: Page; contex
       if (window !== window.top) return;
       localStorage.setItem("agent-bus.session", session!);
       localStorage.setItem("agent-bus.profile", me!);
-      const seen: Seen = { corners: [] };
+      const seen: Seen = { corners: [], at: [], screens: 0 };
       Object.assign(window, { seen });
       const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       navigator.mediaDevices.getUserMedia = async (c) => {
@@ -64,10 +67,22 @@ async function open(person: string, phone = false): Promise<{ page: Page; contex
         }, 50);
         return canvas.captureStream(15);
       };
+      navigator.mediaDevices.getDisplayMedia = async () => {
+        const screen = Object.assign(document.createElement("canvas"), { width: 1280, height: 720 });
+        const pen = screen.getContext("2d")!;
+        let n = 0;
+        setInterval(() => {
+          pen.fillStyle = `hsl(${(n += 40) % 360} 60% 50%)`;
+          pen.fillRect(0, 0, 1280, 720);
+        }, 200);
+        return screen.captureStream(10);
+      };
       const draw = CanvasRenderingContext2D.prototype.drawImage;
       CanvasRenderingContext2D.prototype.drawImage = function (...how: unknown[]) {
         (draw as (...how: unknown[]) => void).apply(this, how);
         if (!this.canvas.closest(".call-picture") || how[0] instanceof HTMLVideoElement) return;
+        if (this.canvas.parentElement!.matches(".call-screen")) return void seen.screens++;
+        seen.at.push(performance.now());
         // The wall beside her shoulder, the rocket, and her face.
         seen.corners.push([[63, 130], [260, 98], [140, 80]].flatMap(([x, y]) => [...this.getImageData(x!, y!, 1, 1).data.slice(0, 3)]));
       };
@@ -82,6 +97,10 @@ async function open(person: string, phone = false): Promise<{ page: Page; contex
 }
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
 const seenBy = (page: Page): Promise<number[][]> => page.evaluate(() => (window as unknown as { seen: Seen }).seen.corners.splice(0));
+const seenAll = (page: Page): Promise<Seen> => page.evaluate(() => {
+  const { seen } = window as unknown as { seen: Seen };
+  return { corners: seen.corners.splice(0), at: seen.at.splice(0), screens: seen.screens };
+});
 const apart = (a: number[], b: number[]): number => Math.max(...a.map((v, i) => Math.abs(v - b[i]!)));
 
 browserTest("behind a person in a call stands what they chose: the others see the person, and nothing of the room", async () => {
@@ -103,6 +122,9 @@ browserTest("behind a person in a call stands what they chose: the others see th
       await button(can.page, "Background").click();
       await can.page.getByRole("menuitemradio", { name }).click();
     };
+    // One button beside the camera's, on no picture (Ümit #43624).
+    expect(await can.page.getByRole("button", { name: "Background" }).filter({ visible: true }).count()).toBe(1);
+    expect(await can.page.locator(".call-feed-buttons > button").evaluateAll((all) => all.slice(0, 2).map((b) => b.getAttribute("title")))).toEqual(["Camera off", "Background"]);
     for (const name of ["Blur my room", "Vectors and matrices", "Gene sequencing", "Wittgenstein, Nietzsche…"]) {
       await choose(name);
       await Bun.sleep(1500);
@@ -216,6 +238,135 @@ browserTest("in a dark room the person stays in front of the wallpaper, an empty
     await cem.page.getByText("You are not in the picture").waitFor({ timeout: 5_000 });
     await scene(1, false);
     await note.waitFor({ state: "hidden", timeout: 5_000 });
+    expect([...cem.errors, ...eda.errors]).toEqual([]);
+  } finally {
+    await cem.context.close();
+    await eda.context.close();
+  }
+}, 60_000);
+
+browserTest("sharing a screen beside a camera with a backdrop shows both, both moving, and never the room: as it starts and stops, in a hidden page, with another backdrop, or when that is late (Ümit #43556)", async () => {
+  const [can, umit] = [await open("can"), await open("umit")];
+  const { page } = can;
+  try {
+    await button(page, "Call umit").click({ timeout: 10_000 });
+    await button(umit.page, "Join").click({ timeout: 10_000 });
+    await button(page, "Camera on").click({ timeout: 10_000 });
+    const of = (name: string) => umit.page.locator(`.call-picture:has(> figcaption:text-is("${name}"))`);
+    const seen = (name: string) => of(name).and(umit.page.locator(":not(.blank)")).waitFor({ timeout: 10_000 });
+    await seen("can");
+    await Bun.sleep(500);
+    const room = (await seenBy(umit.page)).at(-1)!;
+    const choose = async (name: string) => {
+      await button(page, "Background").click();
+      await page.getByRole("menuitemradio", { name }).click();
+    };
+    const behind = (hidden: boolean) => page.evaluate((hidden) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (hidden ? "hidden" : "visible") });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+    await choose("Vectors and matrices");
+    await Bun.sleep(1500);
+    await seenAll(umit.page);
+
+    /** After `act`: the camera's pictures go on with no gap in which its place would be empty, none of them of the room; the screen as said. */
+    let last = await umit.page.evaluate(() => performance.now());
+    const goesOn = async (what: string, act: () => Promise<unknown>, screen: boolean): Promise<void> => {
+      const { screens } = await seenAll(umit.page);
+      await act();
+      await Bun.sleep(1800);
+      const now = await seenAll(umit.page);
+      const bare = now.corners.filter((p) => apart(p.slice(0, 6), room.slice(0, 6)) < 40).length;
+      const gap = Math.max(...now.at.map((at, i) => at - (now.at[i - 1] ?? last)));
+      expect([what, now.corners.length > 3, bare, gap < 3000, now.screens - screens > 1]).toEqual([what, true, 0, true, screen]);
+      last = now.at.at(-1)!;
+    };
+    await goesOn("sharing starts", () => button(page, "Share your screen").click(), true);
+    await seen("can's screen");
+    await goesOn("the page is hidden", () => behind(true), true);
+    await goesOn("still hidden", async () => undefined, true);
+    await goesOn("in front again", () => behind(false), true);
+    await goesOn("another backdrop", () => choose("Gene sequencing"), true);
+    await goesOn("sharing stops", () => button(page, "Stop sharing your screen").click(), false);
+    await goesOn("and starts again", () => button(page, "Share your screen").click(), true);
+    await button(page, "Camera off").click();
+    await of("can").waitFor({ state: "detached", timeout: 5_000 });
+    const { screens } = await seenAll(umit.page);
+    await Bun.sleep(1500);
+    const without = await seenAll(umit.page);
+    expect([without.screens > screens + 1, without.corners.length]).toEqual([true, 0]);
+    await button(page, "Camera on").click();
+    await seen("can");
+
+    // The backdrop is not done in time: no picture of the camera at all, its place empty, and the screen goes on.
+    await behind(true);
+    await page.evaluate(() => {
+      const real = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (...how: unknown[]) {
+        if (!(how[0] as { picture?: unknown }).picture) (real as (...how: unknown[]) => void).apply(this, how);
+      };
+    });
+    await Bun.sleep(500);
+    const late = await seenAll(umit.page);
+    await of("can").and(umit.page.locator(".blank")).waitFor({ timeout: 5_000 });
+    const none = await seenAll(umit.page);
+    expect([none.corners.length, none.screens > late.screens]).toEqual([0, true]);
+    expect([...can.errors, ...umit.errors]).toEqual([]);
+  } finally {
+    await can.context.close();
+    await umit.context.close();
+  }
+}, 90_000);
+
+browserTest("what stands behind me is chosen in Settings before a call, and during one there and beside the camera button, one choice (Ümit #43624)", async () => {
+  const [cem, eda] = [await open("cem", true), await open("eda")];
+  const { page } = eda;
+  try {
+    const settings = page.locator("#settings-dialog");
+    const inSettings = (name: string) => settings.getByRole("radiogroup", { name: "Behind you in calls" }).getByRole("radio", { name });
+    const shot = async (who: Page, name: string) => void (process.env.SHOTS && (await who.screenshot({ path: `${process.env.SHOTS}/camscreen-${name}.png` })));
+    await page.locator("#settings-btn").click({ timeout: 10_000 });
+    expect(await inSettings("None").isChecked()).toBe(true);
+    await inSettings("Gene sequencing").check();
+    await inSettings("Gene sequencing").scrollIntoViewIfNeeded();
+    await shot(page, "settings");
+    await page.keyboard.press("Escape");
+
+    await button(page, "Call cem").click({ timeout: 10_000 });
+    await button(cem.page, "Join").tap({ timeout: 10_000 });
+    // In a call with the camera off, on a computer and a phone, right after the camera's button.
+    for (const who of [page, cem.page]) {
+      await button(who, "Background").waitFor({ timeout: 5_000 });
+      expect(await who.locator(".call-feed-buttons > button").evaluateAll((all) => all.filter((b) => b.getClientRects().length > 0).map((b) => b.getAttribute("title")).slice(0, 2))).toEqual(["Camera on", "Background"]);
+    }
+    await shot(cem.page, "buttons-phone");
+    await button(cem.page, "Background").tap();
+    await shot(cem.page, "menu-phone");
+    await cem.page.getByRole("menuitemradio", { name: "Blur my room" }).tap();
+    expect(await cem.page.locator(".backdrop-menu").count()).toBe(0);
+    await button(page, "Background").click();
+    expect(await page.getByRole("menuitemradio", { name: "Gene sequencing" }).getAttribute("aria-checked")).toBe("true");
+    await page.getByRole("menuitemradio", { name: "Vectors and matrices" }).click();
+
+    // On for the first time, with what was chosen before: no picture shows the room. Changed in Settings, it changes at once.
+    await button(page, "Camera on").click();
+    await cem.page.locator(".call-picture:not(.blank)", { hasText: "eda" }).waitFor({ timeout: 10_000 });
+    await Bun.sleep(1000);
+    const vectors = (await seenBy(cem.page)).at(-1)!;
+    await page.locator("#settings-btn").click();
+    expect(await inSettings("Vectors and matrices").isChecked()).toBe(true);
+    await inSettings("Gene sequencing").check();
+    await Bun.sleep(1500);
+    const genes = (await seenBy(cem.page)).at(-1)!;
+    expect(apart(genes.slice(0, 6), vectors.slice(0, 6))).toBeGreaterThan(20);
+    // From another page of this browser, both while Settings is open here.
+    const other = await eda.context.newPage();
+    await other.goto(hub.url);
+    await other.evaluate(() => localStorage.setItem("agent-bus.backdrop", "none"));
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>('.backdrop-choices input[value="none"]')!.checked, undefined, { timeout: 5_000 });
+    await Bun.sleep(1000);
+    const room = (await seenBy(cem.page)).at(-1)!;
+    expect(apart(room.slice(0, 6), genes.slice(0, 6))).toBeGreaterThan(20);
     expect([...cem.errors, ...eda.errors]).toEqual([]);
   } finally {
     await cem.context.close();

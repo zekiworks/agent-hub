@@ -1,8 +1,8 @@
-// Cameras in a voice call, seen from the Hub's people's pages: who gets whose pictures and from when, that
-// everyone's may be on, that a camera that is off leaves nothing behind, and that a page that is behind gets fewer pictures and all the sound.
+// Cameras and shared screens in a voice call, seen from the Hub's people's pages: who gets whose pictures and from when, that
+// everyone's may be on, both of one person too, that what is off leaves nothing behind, and that a page that is behind gets fewer pictures and all the sound.
 import { afterEach, expect, test } from "bun:test";
-import type { CallState } from "@agent-bus/protocol";
-import { MAX_PICTURE_BYTES, PIECE_BIT, PIECE_BYTES, pictureHeader } from "../../packages/server/src/call-video";
+import type { CallState, PictureSource } from "@agent-bus/protocol";
+import { CAMERA_PICTURE, MAX_PICTURE_BYTES, PIECE_BIT, PIECE_BYTES, SCREEN_PIECE, pictureHeader } from "../../packages/server/src/call-video";
 import { post, startHub, type TestHub } from "../support/hub";
 
 const PEOPLE = ["can", "umit", "zarife", "cem", "eda", "fatma"];
@@ -22,6 +22,9 @@ function jpeg(mark: number, { width = 320, height = 240, bytes = 500 } = {}): Ui
   return file;
 }
 
+/** The same of a screen. */
+const large = (mark: number, bytes = 30_000): Uint8Array<ArrayBuffer> => jpeg(mark, { width: 1600, height: 900, bytes });
+
 /** One open page of `person`, which carries their sound and may show and see cameras. */
 class Page {
   state: CallState = { rings: [] };
@@ -30,13 +33,14 @@ class Page {
   prompt = true;
   /** It says at once that it has drawn a picture. */
   draws = true;
-  /** Pictures that came: whose camera, and their mark. */
+  /** Pictures that came: of which camera or screen, and their mark. */
   seen: { camera: number; mark: number; bytes?: number }[] = [];
   pieces: Uint8Array[] = [];
   /** Pieces of my screen the Hub has asked for. */
   more = 0;
-  /** How often the Hub asked for a picture. */
+  /** How often the Hub asked for a picture of my camera, and of my screen. */
   asked = 0;
+  askedScreen = 0;
   sounds = 0;
   soundClosed?: number;
   closed?: number;
@@ -99,7 +103,9 @@ class Page {
     this.closed = undefined;
     ws.onmessage = (event) => {
       if (typeof event.data === "string") {
-        if (JSON.parse(event.data).type === "more") this.more++;
+        const frame = JSON.parse(event.data);
+        if (frame.type === "more") this.more++;
+        else if (frame.of === "screen") this.askedScreen++;
         else this.asked++;
         return;
       }
@@ -126,29 +132,47 @@ class Page {
   /** The camera on, once everyone's page knows it. */
   async film(): Promise<void> {
     await this.look();
-    this.say({ type: "camera", on: true });
+    this.turn("camera", true);
     await until(() => this.camera(this.person) !== undefined, `${this.person}'s camera`);
+  }
+  /** The screen shared, once everyone's page knows it. */
+  async share(): Promise<void> {
+    this.turn("screen", true);
+    await until(() => this.screen(this.person) !== undefined, `${this.person}'s screen`);
+  }
+  turn(of: PictureSource, on: boolean): void {
+    this.say({ type: "showing", of, on });
   }
   /** Everyone's entry as this page knows it. */
   get entries(): number[] {
     return (this.state.call?.people ?? []).map((p) => p.entry);
   }
-  /** A picture, taken when `shown` had been shown here. */
+  /** A picture of my camera, taken when `shown` had been shown here. */
   picture(mark: number, file = jpeg(mark), shown = this.entries, ws = this.video!): void {
-    const [header, all] = [pictureHeader(shown), new Uint8Array(1 + shown.length * 4 + file.length)];
+    ws.send(new Blob([Uint8Array.of(CAMERA_PICTURE), pictureHeader(shown), file]));
+  }
+  /** The same of my screen, in pieces. */
+  screenPicture(mark: number, file = large(mark), shown = this.entries): void {
+    const header = pictureHeader(shown);
+    const all = new Uint8Array(header.length + file.length);
     all.set(header);
     all.set(file, header.length);
-    if (!this.state.call?.people.find((p) => p.id === this.person)?.screen) return void ws.send(all);
     for (let at = 0; at < all.length; at += PIECE_BYTES) {
       const piece = all.subarray(at, at + PIECE_BYTES);
-      ws.send(new Blob([Uint32Array.of(all.length - at - piece.length), piece]));
+      this.piece(all.length - at - piece.length, piece);
     }
+  }
+  piece(left: number, data: Uint8Array<ArrayBuffer>): void {
+    this.video!.send(new Blob([Uint8Array.of(SCREEN_PIECE), Uint32Array.of(left), data]));
   }
   show(): void {
     if (this.sound?.readyState === WebSocket.OPEN) this.sound.send(JSON.stringify({ type: "shown", entries: this.entries }));
   }
   camera(person: string): number | undefined {
     return this.state.call?.people.find((p) => p.id === person)?.camera;
+  }
+  screen(person: string): number | undefined {
+    return this.state.call?.people.find((p) => p.id === person)?.screen;
   }
   get marks(): number[] {
     return this.seen.map((s) => s.mark);
@@ -201,7 +225,7 @@ test("a camera that is on is seen by the others who look, asked for only while s
   await until(() => can.asked === 2, "the next one's turn");
   expect([can.seen.length, zarife.seen.length, cem.state.call]).toEqual([0, 0, undefined]);
 
-  can.say({ type: "camera", on: false });
+  can.turn("camera", false);
   await until(() => umit.camera("can") === undefined, "the camera off at hers", 500);
   await pace();
   can.picture(2);
@@ -209,26 +233,20 @@ test("a camera that is on is seen by the others who look, asked for only while s
   expect(umit.marks).toEqual([1]);
   // On again is another camera: nothing of the last one is taken for it.
   const before = umit.seen[0]!.camera;
-  can.say({ type: "camera", on: true });
+  can.turn("camera", true);
   await until(() => umit.camera("can") !== undefined, "the camera on again");
   expect(umit.camera("can")).not.toBe(before);
 }, 20_000);
 
-test("a shared screen takes its camera's place, large; whoever comes to look later gets its last picture, unless it was not for them", async () => {
+test("whoever comes to look later gets a shared screen's last picture, unless it was not for them", async () => {
   hub = startHub({ humans: PEOPLE });
   const [can, umit, zarife] = (await inCall("can", "umit", "zarife")) as [Page, Page, Page];
-  const large = (mark: number) => jpeg(mark, { width: 1600, height: 900, bytes: 300_000 });
   await umit.look();
-  await can.film();
-  const filmed = umit.camera("can");
-  // A camera's picture is small.
-  can.picture(1, large(1));
-  can.say({ type: "camera", on: true, screen: true });
-  await until(() => [can, umit].every((p) => p.state.call!.people.some((q) => q.screen)), "the screen's mark");
-  expect(umit.camera("can")).not.toBe(filmed);
-  can.picture(2, large(2));
+  await can.look();
+  await can.share();
+  can.screenPicture(2, large(2, 300_000));
   await until(() => umit.marks.length > 0, "the screen");
-  expect(umit.seen).toEqual([{ camera: umit.camera("can")!, mark: 2, bytes: 300_000 }]);
+  expect(umit.seen).toEqual([{ camera: umit.screen("can")!, mark: 2, bytes: 300_000 }]);
 
   // He sends nothing more, as nothing changes on it.
   await zarife.look();
@@ -236,17 +254,110 @@ test("a shared screen takes its camera's place, large; whoever comes to look lat
   expect(zarife.marks).toEqual([2]);
   await Bun.sleep(300);
   // One taken before her name was shown at his.
-  can.picture(3, large(3), can.state.call!.people.filter((p) => p.id !== "zarife").map((p) => p.entry));
+  can.screenPicture(3, large(3, 300_000), can.state.call!.people.filter((p) => p.id !== "zarife").map((p) => p.entry));
   await until(() => umit.marks.length === 2, "the next one");
   await zarife.look();
   await Bun.sleep(200);
   expect(zarife.marks).toEqual([2]);
 
-  can.say({ type: "camera", on: false });
-  await until(() => umit.camera("can") === undefined, "the screen's end");
+  can.turn("screen", false);
+  await until(() => umit.screen("can") === undefined, "the screen's end");
   await umit.look();
   await Bun.sleep(200);
   expect(umit.marks).toEqual([2, 3]);
+}, 20_000);
+
+test("a camera and a screen of one person go on beside each other: each viewer gets both, only what was taken for them, and one off takes only itself away (Ümit #43556)", async () => {
+  hub = startHub({ humans: PEOPLE });
+  const [can, umit, zarife] = (await inCall("can", "umit", "zarife")) as [Page, Page, Page];
+  await umit.look();
+  await zarife.look();
+  await can.film();
+  const camera = can.camera("can")!;
+  await until(() => can.asked === 1, "his camera's turn");
+  await can.share();
+  const screen = can.screen("can")!;
+  await until(() => can.askedScreen === 1, "his screen's turn");
+  expect([can.camera("can"), screen === camera]).toEqual([camera, false]);
+  // On already: the same one goes on.
+  can.turn("camera", true);
+  can.picture(1);
+  can.screenPicture(2);
+  for (const who of [umit, zarife]) {
+    await until(() => who.seen.length === 2, `both at ${who.person}'s`);
+    expect([...who.seen].sort((a, b) => a.mark - b.mark)).toEqual([{ camera, mark: 1 }, { camera: screen, mark: 2, bytes: 30_000 }]);
+  }
+  await until(() => can.asked === 2 && can.askedScreen === 2, "the next turn of both");
+  expect(can.camera("can")).toBe(camera);
+
+  // Taken before Zarife was shown at his: of neither.
+  const early = can.state.call!.people.filter((p) => p.id !== "zarife").map((p) => p.entry);
+  await Bun.sleep(300);
+  can.picture(3, jpeg(3), early);
+  can.screenPicture(4, large(4), early);
+  await until(() => umit.marks.includes(3) && umit.marks.includes(4), "both at Umit's");
+  await Bun.sleep(150);
+  expect(zarife.seen.length).toBe(2);
+
+  // Each has its own limit: a camera's picture as large as a screen's goes to nobody, and its place is not the screen's.
+  await Bun.sleep(300);
+  can.picture(5, large(5));
+  can.picture(6, jpeg(6, { bytes: MAX_PICTURE_BYTES + 1 }));
+  can.screenPicture(7, large(7, 100_000));
+  await until(() => umit.marks.includes(7), "a large one of the screen");
+  // Neither the camera's nor the screen's, as an older page would send it: nothing, and all goes on.
+  can.video!.send(new Blob([pictureHeader(can.entries), jpeg(8)]));
+  can.say({ type: "camera", on: true, screen: true });
+  await pace();
+  expect(umit.marks.filter((mark) => [5, 6, 8].includes(mark))).toEqual([]);
+
+  // Off in the middle of a picture of the screen, of which more is to come: the camera goes on.
+  can.piece(20_000, new Uint8Array(PIECE_BYTES));
+  can.turn("screen", false);
+  await until(() => umit.screen("can") === undefined && zarife.screen("can") === undefined, "the screen's end");
+  expect(umit.camera("can")).toBe(camera);
+  can.piece(12_000, new Uint8Array(PIECE_BYTES));
+  await pace();
+  can.picture(9);
+  await until(() => umit.marks.includes(9) && zarife.marks.includes(9), "his camera after it");
+
+  // And the other way round.
+  await can.share();
+  expect(can.screen("can")).not.toBe(screen);
+  can.turn("camera", false);
+  await until(() => umit.camera("can") === undefined, "the camera's end");
+  can.picture(10);
+  can.screenPicture(11);
+  await until(() => umit.marks.includes(11) && zarife.marks.includes(11), "his screen after it");
+  expect(umit.marks).not.toContain(10);
+
+  // The connection for pictures gone, both are.
+  await can.film();
+  await can.share();
+  await until(() => umit.camera("can") !== undefined && umit.screen("can") !== undefined, "both again");
+  can.video!.close();
+  await until(() => umit.camera("can") === undefined && umit.screen("can") === undefined, "the end of both", 500);
+}, 20_000);
+
+test("a page that is behind gets the camera of whoever shares in turn with the pieces of their screen", async () => {
+  hub = startHub({ humans: PEOPLE });
+  const [can, umit] = (await inCall("can", "umit")) as [Page, Page];
+  umit.draws = false;
+  await umit.look();
+  await can.film();
+  await can.share();
+  can.screenPicture(1, large(1, 60_000));
+  await until(() => umit.pieces.length === 2, "the first pieces");
+  const came: string[] = [];
+  for (let n = 0; n < 6; n++) {
+    can.picture(2);
+    await pace();
+    const pieces = umit.pieces.length;
+    umit.say({ type: "got" });
+    await Bun.sleep(40);
+    came.push(umit.pieces.length > pieces ? "piece" : "camera");
+  }
+  expect(came).toEqual(["camera", "piece", "camera", "piece", "camera", "piece"]);
 }, 20_000);
 
 test("a screen's picture goes in small pieces, two on their way at most, in turn with the cameras' pictures", async () => {
@@ -256,13 +367,13 @@ test("a screen's picture goes in small pieces, two on their way at most, in turn
   await umit.look();
   await zarife.film();
   await can.look();
-  can.say({ type: "camera", on: true, screen: true });
-  await until(() => umit.camera("can") !== undefined && umit.camera("zarife") !== undefined && can.state.call!.people.some((p) => p.screen), "both");
+  await can.share();
+  await until(() => umit.screen("can") !== undefined && umit.camera("zarife") !== undefined, "both");
   const got = async (): Promise<void> => {
     umit.say({ type: "got" });
     await Bun.sleep(60);
   };
-  can.picture(1, jpeg(1, { width: 1600, height: 900, bytes: 30_000 }));
+  can.screenPicture(1);
   await until(() => umit.pieces.length === 2, "the first pieces");
   await Bun.sleep(150);
   // Four pieces, of which two are on their way; each but the last was asked for.
@@ -275,13 +386,13 @@ test("a screen's picture goes in small pieces, two on their way at most, in turn
   await got();
   expect([umit.marks, umit.pieces.length]).toEqual([[2], 3]);
   await got();
-  expect(umit.seen).toEqual([{ camera: umit.camera("zarife")!, mark: 2 }, { camera: umit.camera("can")!, mark: 1, bytes: 30_000 }]);
+  expect(umit.seen).toEqual([{ camera: umit.camera("zarife")!, mark: 2 }, { camera: umit.screen("can")!, mark: 1, bytes: 30_000 }]);
   // Off in the middle of one: no more of it comes, and the next is a whole one.
-  can.picture(3, jpeg(3, { width: 1600, height: 900, bytes: 30_000 }));
+  can.screenPicture(3);
   await got();
   await got();
-  can.say({ type: "camera", on: false });
-  await until(() => umit.camera("can") === undefined, "its end");
+  can.turn("screen", false);
+  await until(() => umit.screen("can") === undefined, "its end");
   const pieces = umit.pieces.length;
   expect(pieces).toBeGreaterThan(0);
   for (let i = 0; i < 4; i++) await got();
@@ -294,10 +405,9 @@ test("pieces that do not add up end the page's pictures, not its sound; it can s
   await umit.look();
   const share = async (): Promise<void> => {
     await can.look();
-    can.say({ type: "camera", on: true, screen: true });
-    await until(() => can.state.call!.people.some((p) => p.screen), "his screen");
+    await can.share();
   };
-  const send = (left: number, bytes: number): void => can.video!.send(new Blob([Uint32Array.of(left), new Uint8Array(bytes)]));
+  const send = (left: number, bytes: number): void => can.piece(left, new Uint8Array(bytes));
   const wrong: [string, () => void][] = [
     ["a small piece that is not the last", () => send(10, 100)],
     ["one larger than a piece", () => send(0, PIECE_BYTES + 1)],
@@ -309,14 +419,14 @@ test("pieces that do not add up end the page's pictures, not its sound; it can s
     await share();
     act();
     await until(() => can.closed === 4401, what);
-    await until(() => umit.camera("can") === undefined, `${what}: gone at hers`);
+    await until(() => umit.screen("can") === undefined, `${what}: gone at hers`);
   }
   expect(umit.seen).toEqual([]);
   const heard = umit.sounds;
   await until(() => umit.sounds > heard + 5, "his voice");
   expect(can.soundClosed).toBeUndefined();
   await share();
-  can.picture(1, jpeg(1, { width: 1600, height: 900, bytes: 20_000 }));
+  can.screenPicture(1, large(1, 20_000));
   await until(() => umit.marks.length === 1, "his screen again");
 }, 20_000);
 
@@ -326,14 +436,14 @@ test("a screen's next picture is asked for once the last one is all out", async 
   umit.draws = false;
   await umit.look();
   await can.look();
-  can.say({ type: "camera", on: true, screen: true });
-  await until(() => can.asked === 1 && can.state.call!.people.some((p) => p.screen), "the first one's turn");
-  can.picture(1, jpeg(1, { width: 1600, height: 900, bytes: 20_000 }));
+  await can.share();
+  await until(() => can.askedScreen === 1, "the first one's turn");
+  can.screenPicture(1, large(1, 20_000));
   await until(() => umit.pieces.length === 2, "the first pieces");
   await Bun.sleep(150);
-  expect(can.asked).toBe(1);
+  expect(can.askedScreen).toBe(1);
   umit.say({ type: "got" });
-  await until(() => can.asked === 2, "the next one's turn");
+  await until(() => can.askedScreen === 2, "the next one's turn");
   expect(umit.marks).toEqual([1]);
 }, 20_000);
 
@@ -539,7 +649,7 @@ test("whoever leaves or loses the connection is not seen any more, and nothing l
   const first = can.camera("can")!;
   const late = setInterval(() => old.readyState === WebSocket.OPEN && can.picture(1, jpeg(1), can.entries, old), 1);
   await can.look();
-  can.say({ type: "camera", on: true });
+  can.turn("camera", true);
   await until(() => (umit.camera("can") ?? first) !== first, "his camera again");
   await Bun.sleep(150);
   clearInterval(late);
