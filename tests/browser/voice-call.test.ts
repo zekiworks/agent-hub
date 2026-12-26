@@ -56,11 +56,14 @@ async function open(person: string, phone = false): Promise<Someone> {
       if (window !== window.top) return;
       localStorage.setItem("agent-bus.session", session!);
       localStorage.setItem("agent-bus.profile", me!);
-      const w = window as unknown as { tracks: MediaStreamTrack[]; meters: AnalyserNode[]; sent: number };
+      const w = window as unknown as { tracks: MediaStreamTrack[]; meters: AnalyserNode[]; sent: number; sentAt: number };
       w.sent = 0;
       const send = WebSocket.prototype.send;
       WebSocket.prototype.send = function (data) {
-        if (typeof data !== "string" && new URL(this.url).pathname === "/ws/call") w.sent++;
+        if (typeof data !== "string" && new URL(this.url).pathname === "/ws/call") {
+          w.sent++;
+          w.sentAt = Date.now();
+        }
         send.call(this, data);
       };
       w.tracks = [];
@@ -271,8 +274,27 @@ browserTest("another tab's recording and what it plays are not heard in the call
     const player = tab.locator(".msg-audio audio").last();
     await player.waitFor({ timeout: 10_000 });
     await heard();
-    await player.evaluate((audio: HTMLAudioElement) => ((audio.loop = true), audio.play()));
+    // Though the tab is busy as it begins, it makes no sound before the call's tab is off; a third tab has no say in that
+    // (Codex #43843).
+    const idle = await can.context.newPage();
+    await idle.goto(`${hub.url}/#/c/${room}`);
+    await idle.getByText("only me here").first().waitFor({ timeout: 10_000 });
+    await can.page.bringToFront();
+    const sounds = await player.evaluate(async (audio: HTMLAudioElement) => {
+      audio.preload = "auto";
+      audio.loop = true;
+      for (const by = Date.now() + 5000; audio.readyState < 3 && Date.now() < by; ) await new Promise((r) => setTimeout(r, 50));
+      const before = audio.muted;
+      const sounding = new Promise<number>((resolve) => audio.addEventListener("volumechange", () => !audio.muted && resolve(Date.now())));
+      audio.addEventListener("play", () => {
+        for (const until = Date.now() + 600; Date.now() < until; );
+      }, { once: true });
+      await audio.play();
+      return { before, at: await sounding, ready: audio.readyState };
+    });
+    expect([sounds.before, sounds.ready >= 3]).toEqual([true, true]);
     await Bun.sleep(500);
+    expect(await can.page.evaluate(() => (window as unknown as { sentAt: number }).sentAt)).toBeLessThanOrEqual(sounds.at);
     expect(await can.sent(1500)).toBe(0);
     // On her phone: a finger held on 🎤 and lifted sends, and the call hears her again.
     await umit.page.evaluate((id) => void (location.hash = `#/c/${id}`), hers);

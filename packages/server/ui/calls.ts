@@ -21,7 +21,7 @@ import { h } from "./html";
 import { icon, setIcon } from "./icons";
 import { closePane } from "./pane";
 import { setPhoneList } from "./phones";
-import { onQuiet, quietFor } from "./quiet";
+import { callHere, onQuiet, quietFor } from "./quiet";
 import { navigate } from "./routing";
 import { pictureCall, showPictureButton } from "./showpicture";
 import { conversationTitle, dmWith, participantDisplayName, state as page } from "./state";
@@ -89,6 +89,7 @@ function openSound(): { mine: Sound; ready: Promise<void> } {
   void audio.resume().catch(() => undefined);
   const mine: Sound = { audio, shown: new Set(), sounding: new Set(), muted: false, closed: false };
   sound = mine;
+  callHere(true);
   // An iPhone can hold the sound back for a moment (a phone call, Siri): who came in then is sounded for after it.
   audio.addEventListener("statechange", announce);
   const microphone = openCallMicrophone();
@@ -143,6 +144,7 @@ function closeSound(mine: Sound | undefined): void {
   if (!mine || mine.closed) return;
   mine.closed = true;
   mine.givenUp?.();
+  if (sound === mine) callHere(false);
   if (sound === mine) sound = undefined;
   if (mine.mic) stopTracks(mine.mic);
   mine.socket?.close();
