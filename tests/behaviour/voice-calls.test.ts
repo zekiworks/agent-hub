@@ -779,12 +779,45 @@ test("asked by name a listening agent has its turn though someone else talks on,
     await Bun.sleep(300);
     // She talks without a pause from here on.
     umit.send({ type: "muted", muted: false });
-    await says(can, "The weather is nice today.");
+    await says(can, "The code is ready, I think.");
     await Bun.sleep(2500);
     expect(got.beta!.filter((d) => d.wake)).toEqual([]);
     await says(can, "Kodeks, no: Beta, is the build green?");
     await until(() => got.beta!.some((d) => d.wake), "its turn", 4000);
     expect(got.beta!.filter((d) => d.wake).at(-1)!.text).toContain("is the build green");
+  } finally {
+    close();
+  }
+}, 40_000);
+
+test("each listening agent keeps its own question: another's, someone else's words and an untick do not take or leave one (Codex #43683)", async () => {
+  const { phones, room, got, id, close } = await listeners(["can", "umit"], { calls: { pauseMs: 60_000, turnMs: 300, askedMs: 1500 } });
+  const [can, umit] = phones as [Phone, Phone];
+  const woken = (name: "beta" | "gamma"): string[] => got[name]!.filter((d) => d.wake).map((d) => d.text);
+  try {
+    await can.callRoom(room, undefined, { ring: ["umit"], listen: [id.beta, id.gamma] });
+    await until(() => umit.state.rings.length === 1, "her prompt");
+    await umit.join();
+    await until(() => can.heard.length > 0 && umit.heard.length > 0, "the call");
+    muteAll(phones);
+    await Bun.sleep(1200);
+    // Two asked one after the other, then someone else says something.
+    await says(can, "Beta, is the build green?");
+    await Bun.sleep(300);
+    await says(can, "Gamma, which project failed?");
+    await says(umit, "I am hungry.");
+    await until(() => woken("beta").length === 1 && woken("gamma").length === 1, "both turns", 5000);
+    expect([woken("beta")[0], woken("gamma")[0]]).toEqual([expect.stringContaining("is the build green"), expect.stringContaining("which project failed")]);
+
+    // Unticked and ticked again before its turn: what it was asked before is over.
+    await says(can, "Beta, are you still there?");
+    await until(() => got.beta!.some((d) => d.text.includes("still there")), "its line");
+    const call = can.state.call!.id;
+    await post(hub, "/api/calls/listen", "can", { call, agents: [id.gamma] });
+    await post(hub, "/api/calls/listen", "can", { call, agents: [id.beta, id.gamma] });
+    await says(umit, "It rains again.");
+    await Bun.sleep(2500);
+    expect(woken("beta").slice(1)).toEqual([]);
   } finally {
     close();
   }
