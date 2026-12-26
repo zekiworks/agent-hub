@@ -55,6 +55,8 @@ const ASKED_MS = 2000;
 const ASKED_LONGEST_MS = 8000;
 /** Not sooner than this after its last turn, asked by name. */
 const ASKED_TURN_MS = 3000;
+/** A name said alone is the beginning of what its speaker says within this long. */
+const PRELUDE_MS = 15_000;
 /** An agent that was asked something and has not answered after this long says so (Ümit #42916): heard a second later. */
 const MOMENT_MS = 2200;
 /** It is no longer thought to be thinking: never seen at work since its turn, or at work on something longer. */
@@ -182,9 +184,12 @@ export class CallText {
   private newest = { seq: 0, began: 0, words: "" };
   private spokenAt = 0;
   /** Who was asked something and has not answered: since when, whether seen at work since, and whether it asked for a moment. */
-  private readonly asked = new Map<string, { since: number; busy: boolean; moment: boolean }>();
-  /** The agents asked something since their last turn. */
-  private readonly named = new Map<string, { person: string; first: number; at: number }>();
+  private readonly asked = new Map<string, { since: number; busy: boolean; moment: boolean; words: string }>();
+  /**
+   * What each agent was asked since its last turn: by whom, and the line it is woken for, which others' words after it do
+   * not replace (Codex #43683). Without a line only its name was said, and the question is still to come.
+   */
+  private readonly named = new Map<string, { person: string; first: number; at: number; byName: boolean; line?: { seq: number; began: number; words: string } }>();
   /** The language each person last spoke: a short piece alone is often taken for another one. */
   private readonly spoke = new Map<string, string>();
   /** Nobody else is in the call: agents only listen. */
@@ -237,6 +242,7 @@ export class CallText {
     const went = [...this.listening.keys()].filter((id) => !agents.includes(id));
     for (const id of went) {
       this.listening.delete(id);
+      this.named.delete(id);
       this.answered(id);
     }
     for (const id of came) this.listening.set(id, { line: this.newest.seq, since: Date.now() });
@@ -269,7 +275,7 @@ export class CallText {
       if ((at.busy && !busy) || ms > (at.busy ? THINKS_MS : NOT_AT_IT_MS)) this.answered(agent);
       else if (!at.moment && !this.speaking && ms >= (this.waits.momentMs ?? MOMENT_MS)) {
         at.moment = true;
-        this.thinks({ agent, words: this.newest.words });
+        this.thinks({ agent, words: at.words });
       }
       at.busy ||= busy;
     }
@@ -279,27 +285,33 @@ export class CallText {
     // it reads it later as the room's other agents do (Codex #40771).
     for (const [agent, had] of this.listening) {
       const hears = conversation.members.includes(agent) && conversation.notify?.[agent] !== "none" && hub.deliveryTargets(agent).length > 0;
-      if (!hears) had.since = undefined;
-      else had.since ??= now;
+      if (hears) had.since ??= now;
+      else {
+        had.since = undefined;
+        this.named.delete(agent);
+      }
     }
     const paused = this.waiting === 0 && !this.speaking && now - this.spokenAt >= (this.waits.pauseMs ?? TURN_PAUSE_MS);
     if (!paused && this.named.size === 0) return;
-    const { seq, began } = this.newest;
     for (const [agent, had] of this.listening) {
       const asked = this.named.get(agent);
-      const due = asked && (now - asked.first >= ASKED_LONGEST_MS || (now - asked.at >= (this.waits.askedMs ?? ASKED_MS) && !this.said.get(asked.person)?.speaking));
+      const due = asked?.line && asked.byName && (now - asked.first >= ASKED_LONGEST_MS || (now - asked.at >= (this.waits.askedMs ?? ASKED_MS) && !this.said.get(asked.person)?.speaking));
       if (!paused && !due) continue;
-      const apart = asked ? Math.min(ASKED_TURN_MS, this.waits.turnMs ?? TURN_MS) : (this.waits.turnMs ?? TURN_MS);
+      const { seq, began, words } = asked?.line ?? this.newest;
+      const apart = asked?.line ? Math.min(ASKED_TURN_MS, this.waits.turnMs ?? TURN_MS) : (this.waits.turnMs ?? TURN_MS);
       if (seq <= had.line || had.since === undefined || began < had.since || now - (this.turnAt.get(agent) ?? 0) < apart) continue;
       const message = db.getMessage(seq);
       if (!message || message.deletedAt || message.conversationId !== this.room) continue;
-      had.line = seq;
+      // The lines after its question it has too: they came quietly.
+      had.line = this.newest.seq;
       this.turnAt.set(agent, now);
       db.setMessageWake(message.seq, [...(message.wake ?? []), agent]);
       hub.handedOver(db.getMessage(message.seq) ?? message, conversation, [agent]);
+      if (!asked?.line) continue;
+      this.named.delete(agent);
       // One asked again while it is at it does not ask for another moment.
-      if (this.named.delete(agent) && !this.asked.has(agent)) {
-        this.asked.set(agent, { since: now, busy: false, moment: false });
+      if (!this.asked.has(agent)) {
+        this.asked.set(agent, { since: now, busy: false, moment: false, words });
         this.thinks();
       }
     }
@@ -371,22 +383,36 @@ export class CallText {
     // One that listens gets its turn at the pause, named or not.
     const named = agents.map((a) => a.id).filter((id) => !this.listening.has(id) && new RegExp(`(^|[^\\w@])@${id.replace(/[.]/g, "\\.")}(?![\\w-])`, "i").test(text));
     const seq = this.post(`${spokenLine(person)}${text}`, named);
+    if (seq === undefined) return;
     // Only a name, and then a pause: there is nothing to answer yet, and the turn comes with what is said next (Ümit #42912).
-    if (seq !== undefined && !onlyName(words, agents)) this.newest = { seq, began, words };
-    const asked = agents.filter((agent) => this.listening.has(agent.id) && this.asks(words, agent)).map(({ id }) => id);
-    // "Codex." and then "Zeki, …": it is Zeki who is asked.
+    const line = onlyName(words, agents) ? undefined : { seq, began, words };
+    if (line) this.newest = line;
     const now = Date.now();
-    if (asked.length > 0) this.named.clear();
-    // The question may go on after the name: its asker's next words are waited for too.
-    for (const before of this.named.values()) if (before.person === person) before.at = now;
-    for (const id of asked) this.named.set(id, { person, first: now, at: now });
+    const asked = agents.flatMap((agent) => {
+      const how = this.listening.has(agent.id) ? this.asks(words, agent) : undefined;
+      return how ? [{ id: agent.id, byName: how === "by name" }] : [];
+    });
+    for (const [id, before] of this.named) {
+      if (!before.line && (asked.length > 0 || now - before.first > PRELUDE_MS)) {
+        // "Codex." and then "Zeki, …": it is Zeki who is asked.
+        this.named.delete(id);
+      } else if (line && asked.length === 0 && before.person === person) {
+        // The question goes on after the name.
+        before.line = line;
+        before.at = now;
+      }
+    }
+    for (const { id, byName } of asked) this.named.set(id, { person, first: now, at: now, byName, ...(line ? { line } : {}) });
   }
 
   /** Something was asked of `agent`: by its name, or as the only one there with one person, a question or a sentence. */
-  private asks(words: string, agent: { id: string; settings: Participant["settings"] }): boolean {
+  private asks(words: string, agent: { id: string; settings: Participant["settings"] }): "by name" | "alone" | undefined {
     const said = words.split(/\s+/);
-    if (this.alone && this.listening.size === 1 && (words.includes("?") || said.length >= 4)) return true;
-    return said.some((_, i) => [1, 2].some((n) => [agent.id, agent.settings.displayName ?? ""].some((name) => soundsLike(said.slice(i, i + n).join(""), name))));
+    const names = [agent.id, agent.settings.displayName ?? ""];
+    // Two words together only for a name as long as two: "code is" is not codex (Codex #43685).
+    const named = said.some((word, i) => names.some((name) => soundsLike(word, name) || (name.length >= 8 && soundsLike(said.slice(i, i + 2).join(""), name))));
+    if (named) return "by name";
+    return this.alone && this.listening.size === 1 && (words.includes("?") || said.length >= 4) ? "alone" : undefined;
   }
 
   private say(text: string): number | undefined {

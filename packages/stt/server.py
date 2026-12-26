@@ -215,8 +215,9 @@ class Handler(BaseHTTPRequestHandler):
                     # second) do not each wait out the deadline first.
                     liquid_rested_until = time.monotonic() + LIQUID_REST_S
                     print(f"liquid failed ({error}); whisper instead, liquid rested {LIQUID_REST_S}s", file=sys.stderr, flush=True)
-            # Nobody says more than this in the time, per 30 seconds: a loop of Whisper's ends sooner.
-            most = 16 + math.ceil(10 * min(duration, 30))
+            # Nobody says more than this in the time: in a short piece, as calls send them, a loop of Whisper's ends sooner.
+            # Not for longer sound: with up to 224 tokens of names before it, it would pass Whisper's 448 (Codex #43685).
+            most = 16 + math.ceil(10 * duration) if duration <= 15 else None
             with lock:
                 segments, info = model.transcribe(samples, language=language, vad_filter=True, beam_size=5, hotwords=hotwords, max_new_tokens=most)
                 text = " ".join(s.text.strip() for s in segments).strip()
