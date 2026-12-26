@@ -9,7 +9,7 @@ import { pasteFileLink } from "./file-link";
 import { dateTime, errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { showActionsOnHover } from "./hoveractions";
-import { h } from "./html";
+import { h, tapOnTouchEnd } from "./html";
 import { setIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { dictated } from "./dictate";
@@ -2319,6 +2319,12 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = "", f
   const note = h("p", "bug-note");
   const create = h("button", "bug-new", "Create");
   create.type = "submit";
+  tapOnTouchEnd(create);
+  /** Being filed: nothing can be changed or sent twice, and the button says so from the press on (Ümit #42984). */
+  const filing = (on: boolean): void => {
+    form.inert = create.disabled = on;
+    create.textContent = on ? "Creating…" : "Create";
+  };
 
   const target = (): Conversation | undefined => state.conversations.get(whereBox.value);
   /** The owner of where the bug goes: the room's, else its project's (Can #31609). */
@@ -2457,10 +2463,10 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = "", f
     }
     // Frozen until it is filed and linked, or refused: a room changed meanwhile would offer Create again, for a second
     // bug, and a link or its kind changed would be only half made (Codex #38603).
-    form.inert = create.disabled = true;
+    filing(true);
     try {
       if (!title.value.trim() && !(await writeTitle())) {
-        form.inert = create.disabled = false;
+        filing(false);
         title.focus(); // to type one: frozen, it could not take the focus
         return;
       }
@@ -2496,8 +2502,8 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = "", f
       const bugForm = { conversationId: where.id, ...named, rooms: { ...rooms, [where.id]: { ...named, priority: priority.value as BugPriority } } };
       const me = state.participants.find((p) => p.id === state.me);
       if (me) me.settings = { ...me.settings, bugForm };
-      // Nor does the setup not kept on the Hub (the connection gone meanwhile) keep the form open.
-      await postJson("/api/settings", { from: state.me, key: "bugForm", value: bugForm }).catch(() => undefined);
+      // Nor does keeping the setup on the Hub, or failing to, hold up the bug's page.
+      void postJson("/api/settings", { from: state.me, key: "bugForm", value: bugForm }).catch(() => undefined);
       created.set(seq, Date.now() + CREATED_MS);
       setTimeout(() => {
         created.delete(seq);
@@ -2506,7 +2512,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = "", f
       show({ kind: "bug", seq }, place);
     } catch (error) {
       note.textContent = errorText(error);
-      form.inert = create.disabled = false;
+      filing(false);
     }
   });
   root.append(form);
