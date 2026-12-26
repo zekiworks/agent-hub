@@ -1302,7 +1302,7 @@ others see it across the feed, the cameras in a row under it, and can open the f
   of others.
 - **In the camera's place:** the camera goes off meanwhile and is on again after it. Several people can share at once.
 - **It goes on** while the person works in another window or tab, until the button, the browser's own **Stop sharing**,
-  hanging up or **Move here**. The person sees "Your screen" in the feed instead of the picture.
+  hanging up or **Move here**. The person sees "zarife sees your screen" in the feed instead of the picture; with only agents in the call, that they cannot see it, nor a camera.
 - **Who sees it**, the connection and what is kept follow the cameras. Only the newest picture is held, in memory, while the
   screen is shared, for people who come in later.
 - **Size:** at most 1600 pixels wide or high and 400 kB (a page full of text about 90 kB), up to 2.5 a second, and only

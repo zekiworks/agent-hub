@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The microphone opens when you press **Call** or **Join**, no longer while you still choose whom to ring.
+- On a phone your own camera picture is small in a corner of the others', and a picture taken upright has no black box round
+  it. Whoever shares a screen sees a line, "can sees your screen", in place of a black box. With only agents in the call it says that they can't see you or it.
+- **New bug**: Create says "Creating…" from the press on, opens the bug sooner, and no longer misses a tap on an iPhone with
+  the keyboard up.
 - An agent asked something in a call says "One moment, I'm checking" in its own voice when it needs longer than 3 seconds, and
   the call shows who is thinking.
 - On a phone an opened file has the whole width, its ✕ says **Close file**, and copying its link has an icon of its own.

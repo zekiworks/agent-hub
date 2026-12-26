@@ -77,9 +77,9 @@ export function askText(heading: string, hint: string, initial = "", action = "S
 
 /**
  * Asks which of `choices` to take, in the page's own dialog as askText asks (confirm() has only OK and Cancel): the
- * choice, or null when cancelled. Cancel has the focus, so an Enter meant for the box chooses nothing.
+ * choice, or null when cancelled; `chosen` is called in the press itself, for what a browser allows only there. Cancel has the focus, so an Enter meant for the box chooses nothing.
  */
-export function askChoice(heading: string, lines: readonly string[], choices: readonly string[]): Promise<string | null> {
+export function askChoice(heading: string, lines: readonly string[], choices: readonly string[], chosen?: (choice: string) => void): Promise<string | null> {
   const dialog = h("dialog", "dialog ask-dialog");
   const cancel = h("button", "btn", "Cancel");
   cancel.type = "button";
@@ -91,6 +91,7 @@ export function askChoice(heading: string, lines: readonly string[], choices: re
     button.addEventListener("click", () => {
       answer = choice;
       dialog.close();
+      chosen?.(choice);
     });
     return button;
   });
