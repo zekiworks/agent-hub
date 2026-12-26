@@ -21,7 +21,7 @@ import { icon, setIcon } from "./icons";
 import { closePane } from "./pane";
 import { setPhoneList } from "./phones";
 import { navigate } from "./routing";
-import { showPictureButton } from "./showpicture";
+import { pictureCall, showPictureButton } from "./showpicture";
 import { conversationTitle, dmWith, participantDisplayName, state as page } from "./state";
 import { microphoneError, openCallMicrophone, recordingNow, releaseCallMicrophone } from "./voice";
 
@@ -516,6 +516,7 @@ function setMuted(muted: boolean): void {
 /** Frame "call" from the Hub: my call and who is calling me, as they are now. */
 export function applyCall(next: CallState, notice?: string): void {
   now = next;
+  pictureCall(now.call);
   // Over, or moved to another page of mine: this one lets go of the microphone.
   if (sound?.ticket !== undefined && now.call?.device !== device) closeSound(sound);
   // It rings no more before I am in: they hung up, or I answered on another device.
@@ -709,7 +710,8 @@ function lineOf(at: MyCall, titled?: "here" | "elsewhere"): HTMLElement[] {
     setIcon(note, showing() === "screen" ? "monitor-up" : "video", seen);
     parts.push(note);
   }
-  if (titled && showing() && at.room && at.thread !== undefined && at.listening?.length) parts.push(showPictureButton(at.listening, at.room.id, at.thread));
+  const show = titled && showing() ? showPictureButton(at) : undefined;
+  if (show) parts.push(show);
   if (cameraNote()) parts.push(h("span", "call-camera-note", cameraNote()));
   return parts;
 }

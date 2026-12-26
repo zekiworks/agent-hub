@@ -2,7 +2,7 @@
 // one I saw before I pressed Send, with my backdrop in it (Codex #42997).
 import { afterAll, beforeAll, expect } from "bun:test";
 import path from "node:path";
-import type { Message, PostMessageResponse } from "@agent-bus/protocol";
+import type { CallState, Message, PostMessageResponse } from "@agent-bus/protocol";
 import { chromium, type Browser } from "playwright-core";
 import { browserTest, chromePath } from "../support/browser";
 import { connectAgent, post, startHub, type TestHub } from "../support/hub";
@@ -24,8 +24,9 @@ afterAll(async () => {
 
 browserTest("a picture of my camera is sent to the agent listening as I saw it, backdrop and all; cancelled, nothing leaves the page", async () => {
   const { id, connection } = await connectAgent(hub, "zeki");
+  const other = await connectAgent(hub, "scribe");
   const room = (await post<PostMessageResponse>(hub, "/api/messages", "umit", { from: "umit", to: "#studio", text: "the studio" })).message.conversationId;
-  await post(hub, `/api/conversations/${room}/members`, "umit", { from: "umit", ids: [id] });
+  await post(hub, `/api/conversations/${room}/members`, "umit", { from: "umit", ids: [id, other.id] });
   const context = await chrome.newContext({ viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true, permissions: ["microphone", "camera"] });
   await context.addInitScript(([session, photo]) => {
     if (window !== window.top) return;
@@ -45,6 +46,11 @@ browserTest("a picture of my camera is sent to the agent listening as I saw it, 
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  let call = "";
+  page.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => {
+    const frame = typeof payload === "string" && payload.startsWith("{") ? (JSON.parse(payload) as { type?: string; state?: CallState }) : {};
+    if (frame.type === "call" && frame.state?.call) call = frame.state.call.id;
+  }));
   const uploads: Buffer[] = [];
   page.on("request", (r) => void (r.method() === "POST" && r.url().includes("/api/files") && uploads.push(r.postDataBuffer() ?? Buffer.alloc(0))));
   const button = (name: string) => page.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
@@ -74,6 +80,34 @@ browserTest("a picture of my camera is sent to the agent listening as I saw it, 
     await show.waitFor({ state: "detached", timeout: 5000 });
     await Bun.sleep(300);
     expect(uploads).toHaveLength(0);
+
+    // Another agent listens in his place, before Send or while the picture is on its way: nothing is posted, also once he is back
+    // (Codex #43019).
+    const listen = (agents: string[]) => post(hub, "/api/calls/listen", "umit", { call, agents });
+    const send = show.getByRole("button", { name: "Send to the call thread" });
+    const posted = async () => ((await (await fetch(`${hub.url}/api/conversations/${room}/messages`, { headers: hub.as("umit") })).json()) as { messages: Message[] }).messages.filter((m) => m.files.length > 0).length;
+    await open();
+    await listen([other.id]);
+    await show.getByText("zeki no longer listens, so this picture is not sent.").waitFor({ timeout: 5000 });
+    await listen([id]);
+    await Bun.sleep(300);
+    expect([await send.isDisabled(), uploads.length]).toEqual([true, 0]);
+    await show.getByRole("button", { name: "Cancel" }).tap();
+    await show.waitFor({ state: "detached", timeout: 5000 });
+    await page.route("**/api/files?*", async (route) => {
+      await Bun.sleep(1000);
+      await route.continue();
+    });
+    await open();
+    await send.tap();
+    await listen([other.id]);
+    await listen([id]);
+    await Bun.sleep(1800);
+    expect([uploads.length, await posted()]).toEqual([1, 0]);
+    await show.getByRole("button", { name: "Cancel" }).tap();
+    await show.waitFor({ state: "detached", timeout: 5000 });
+    await page.unroute("**/api/files?*");
+    uploads.length = 0;
 
     await open();
     const seen = await show.locator("img").evaluate(async (img: HTMLImageElement) => {
@@ -107,9 +141,16 @@ browserTest("a picture of my camera is sent to the agent listening as I saw it, 
     expect(messages.find((m) => m.seq === sent.threadId)?.text).toContain("umit started a call");
     const kept = new Uint8Array(await (await fetch(`${hub.url}/api/files/${sent.files[0]!.id}`, { headers: hub.as("umit") })).arrayBuffer());
     expect(Buffer.from(kept).equals(Buffer.from(seen.bytes))).toBe(true);
+
+    // The call ends (its last agent gone, nobody else is in it) with the window open.
+    await open();
+    await listen([]);
+    await show.getByText("so this picture is not sent").waitFor({ timeout: 5000 });
+    expect([await send.isDisabled(), await posted()]).toEqual([true, 1]);
     expect(errors).toEqual([]);
   } finally {
     await context.close();
     connection.close();
+    other.connection.close();
   }
 }, 60_000);
