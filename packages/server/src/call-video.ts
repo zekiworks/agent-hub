@@ -29,6 +29,9 @@ export const PIECE_BIT = 0x80000000;
 export const CAMERA_PICTURE = 0xc0;
 export const SCREEN_PIECE = 0xc1;
 
+/** A page names this when it signs in here: raised when what follows changes, so that a page still open from before is told. */
+export const PICTURES = 2;
+
 /** The most pictureHeader takes. */
 export const MAX_SHOWN_BYTES = 1 + 255 * 4;
 

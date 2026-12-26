@@ -31,7 +31,7 @@ import {
 } from "@agent-bus/protocol";
 import { CALL_FRAME, JitterBuffer, toSamples } from "./call-audio";
 import type { CallText } from "./call-text";
-import { CAMERA_PICTURE, MAX_SCREEN_BYTES, MAX_SHOWN_BYTES, PIECE_BIT, PIECE_BYTES, SCREEN_PIECE, readPicture } from "./call-video";
+import { CAMERA_PICTURE, MAX_SCREEN_BYTES, MAX_SHOWN_BYTES, PICTURES, PIECE_BIT, PIECE_BYTES, SCREEN_PIECE, readPicture } from "./call-video";
 import { CallVoice } from "./call-voice";
 import type { Socket } from "./hub";
 import { HttpError } from "./http";
@@ -85,6 +85,8 @@ const NEXT: Record<PictureSource, string> = {
 const MORE = JSON.stringify({ type: "more" } satisfies CallVideoServerFrame);
 
 const CHANGED = "Who is in the call has changed: press 📞 again if you still want to.";
+
+const OLD_PAGE = "The page with your call is from before an update of Agent Hub: reload it, and join again, to use cameras and shared screens.";
 
 interface Seat {
   person: string;
@@ -536,12 +538,12 @@ export class Calls {
   }
 
   /** The first frame of either: the page a ticket was given to, signed in as the person it is for. */
-  open(ws: Socket, session: unknown, ticket: unknown): void {
+  open(ws: Socket, session: unknown, ticket: unknown, pictures?: unknown): void {
     if (ws.data.kind !== "call") return;
     const person = typeof session === "string" ? this.options.humanOfSession(session) : undefined;
     const seat = person === undefined ? undefined : this.callOf(person)?.seats.get(person);
     if (!seat || typeof ticket !== "string" || seat.ticket !== ticket) return ws.close(CALL_CLOSED.refused, "Not a channel of this call");
-    if (ws.data.carries === "pictures") return this.openPictures(ws, seat, session);
+    if (ws.data.carries === "pictures") return this.openPictures(ws, seat, session, pictures);
     clearTimeout(seat.timer);
     const old = seat.socket;
     seat.socket = ws;
@@ -558,7 +560,7 @@ export class Calls {
     if (!seat) {
       if (typeof raw !== "string") return ws.close(CALL_CLOSED.refused, "Sign in first");
       const frame = this.parse(raw);
-      return frame?.type === "auth" ? this.open(ws, frame.session, frame.ticket) : ws.close(CALL_CLOSED.refused, "Sign in first");
+      return frame?.type === "auth" ? this.open(ws, frame.session, frame.ticket, frame.pictures) : ws.close(CALL_CLOSED.refused, "Sign in first");
     }
     if (seat.video === ws) return this.pictures(seat, raw);
     if (typeof raw !== "string") {
@@ -663,12 +665,14 @@ export class Calls {
   // ---- Pictures ----
 
   /** A page's channel for pictures: only beside its sound, under the same sign-in, which `recheck` looks at. */
-  private openPictures(ws: Socket, seat: Seat, session: unknown): void {
+  private openPictures(ws: Socket, seat: Seat, session: unknown, pictures: unknown): void {
     if (!seat.socket || seat.session !== session) return ws.close(CALL_CLOSED.refused, "Not beside this person's sound");
     const call = this.callOf(seat.person)!;
     // The same page again, before the Hub saw its old channel break.
     this.endPictures(call, seat, CALL_CLOSED.moved);
     seat.video = ws;
+    // A page from before the last change of how pictures are sent shows none and sends none anyone sees (Codex #43883).
+    if (pictures !== PICTURES) this.options.tell(seat.person, this.stateOf(seat.person), OLD_PAGE);
     if (ws.data.kind === "call") ws.data.person = seat.person;
     for (const other of call.seats.values()) {
       this.showScreen(call, seat, other);

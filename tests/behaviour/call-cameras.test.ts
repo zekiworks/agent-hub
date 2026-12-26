@@ -46,6 +46,9 @@ class Page {
   closed?: number;
   sound?: WebSocket;
   video?: WebSocket;
+  /** It is from before an update, and names no version of pictures. */
+  old = false;
+  notices: string[] = [];
   private readonly page: WebSocket;
   private talking?: ReturnType<typeof setInterval>;
   constructor(readonly person: string) {
@@ -56,6 +59,7 @@ class Page {
       const frame = JSON.parse(String(event.data));
       if (frame.type !== "call") return;
       this.state = frame.state;
+      if (frame.notice) this.notices.push(frame.notice);
       if (this.prompt) this.show();
     };
   }
@@ -123,7 +127,7 @@ class Page {
       if (this.video === ws) this.closed = event.code;
     };
     await new Promise<void>((resolve) => (ws.onopen = () => resolve()));
-    ws.send(JSON.stringify({ type: "auth", session, ticket }));
+    ws.send(JSON.stringify({ type: "auth", session, ticket, ...(this.old ? {} : { pictures: 2 }) }));
     return ws;
   }
   say(frame: unknown): void {
@@ -718,4 +722,20 @@ test("someone taken out of the room, or signed out, stops sending and getting pi
 
   await fetch(`${hub.url}/api/auth/logout`, { method: "POST", headers: hub.as("zarife") });
   await until(() => zarife.closed === 4000 && can.camera("zarife") === undefined, "her end", 4000);
+}, 20_000);
+
+test("a page still open from before an update is told to reload, and the others go on (Codex #43883)", async () => {
+  hub = startHub({ humans: PEOPLE });
+  const [can, umit] = ["can", "umit"].map((id) => new Page(id)) as [Page, Page];
+  await can.ask("ring", { to: "umit" });
+  await until(() => umit.state.rings.length === 1, "the prompt");
+  await umit.join();
+  await until(() => can.entries.length === 2, "both");
+  umit.old = true;
+  await umit.look();
+  umit.say({ type: "camera", on: true });
+  await until(() => umit.notices.some((n) => n.includes("reload it")), "the word to reload");
+  await can.film();
+  await Bun.sleep(200);
+  expect([can.notices.filter((n) => n.includes("reload")), can.closed, umit.closed]).toEqual([[], undefined, undefined]);
 }, 20_000);

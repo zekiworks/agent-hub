@@ -12,7 +12,7 @@ let hub: TestHub;
 let chrome: Browser;
 beforeAll(async () => {
   if (!chromePath) return;
-  hub = startHub({ humans: ["can", "umit", "cem", "eda"] });
+  hub = startHub({ humans: ["can", "umit", "cem", "eda", "ada", "bora"] });
   chrome = await chromium.launch({
     executablePath: chromePath,
     args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
@@ -246,15 +246,15 @@ browserTest("in a dark room the person stays in front of the wallpaper, an empty
 }, 60_000);
 
 browserTest("sharing a screen beside a camera with a backdrop shows both, both moving, and never the room: as it starts and stops, in a hidden page, with another backdrop, or when that is late (Ümit #43556)", async () => {
-  const [can, umit] = [await open("can"), await open("umit")];
+  const [can, umit] = [await open("ada"), await open("bora")];
   const { page } = can;
   try {
-    await button(page, "Call umit").click({ timeout: 10_000 });
+    await button(page, "Call bora").click({ timeout: 10_000 });
     await button(umit.page, "Join").click({ timeout: 10_000 });
     await button(page, "Camera on").click({ timeout: 10_000 });
     const of = (name: string) => umit.page.locator(`.call-picture:has(> figcaption:text-is("${name}"))`);
     const seen = (name: string) => of(name).and(umit.page.locator(":not(.blank)")).waitFor({ timeout: 10_000 });
-    await seen("can");
+    await seen("ada");
     await Bun.sleep(500);
     const room = (await seenBy(umit.page)).at(-1)!;
     const choose = async (name: string) => {
@@ -282,7 +282,7 @@ browserTest("sharing a screen beside a camera with a backdrop shows both, both m
       last = now.at.at(-1)!;
     };
     await goesOn("sharing starts", () => button(page, "Share your screen").click(), true);
-    await seen("can's screen");
+    await seen("ada's screen");
     await goesOn("the page is hidden", () => behind(true), true);
     await goesOn("still hidden", async () => undefined, true);
     await goesOn("in front again", () => behind(false), true);
@@ -290,13 +290,13 @@ browserTest("sharing a screen beside a camera with a backdrop shows both, both m
     await goesOn("sharing stops", () => button(page, "Stop sharing your screen").click(), false);
     await goesOn("and starts again", () => button(page, "Share your screen").click(), true);
     await button(page, "Camera off").click();
-    await of("can").waitFor({ state: "detached", timeout: 5_000 });
+    await of("ada").waitFor({ state: "detached", timeout: 5_000 });
     const { screens } = await seenAll(umit.page);
     await Bun.sleep(1500);
     const without = await seenAll(umit.page);
     expect([without.screens > screens + 1, without.corners.length]).toEqual([true, 0]);
     await button(page, "Camera on").click();
-    await seen("can");
+    await seen("ada");
 
     // The backdrop is not done in time: no picture of the camera at all, its place empty, and the screen goes on.
     await behind(true);
@@ -308,7 +308,7 @@ browserTest("sharing a screen beside a camera with a backdrop shows both, both m
     });
     await Bun.sleep(500);
     const late = await seenAll(umit.page);
-    await of("can").and(umit.page.locator(".blank")).waitFor({ timeout: 5_000 });
+    await of("ada").and(umit.page.locator(".blank")).waitFor({ timeout: 5_000 });
     const none = await seenAll(umit.page);
     expect([none.corners.length, none.screens > late.screens]).toEqual([0, true]);
     expect([...can.errors, ...umit.errors]).toEqual([]);

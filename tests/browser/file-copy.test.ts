@@ -9,7 +9,7 @@ import path from "node:path";
 import { formatBytes, type FileRef, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
 import type { BrowserContext, Locator, Page, Route } from "playwright-core";
 import { startTaskExtension, type TaskExtension } from "../helpers";
-import { browserTest, closeBrowser, openSite, type OpenOptions } from "../support/browser";
+import { browserTest, closeBrowser, openSite, type OpenOptions, openFilesTab } from "../support/browser";
 import { post, startHub, type TestHub } from "../support/hub";
 
 const VIDEO = path.resolve(import.meta.dir, "../fixtures/black-then-colour.webm");
@@ -335,7 +335,9 @@ browserTest("Copy also shows on a forwarded video, in Files, in Published, and a
     expect(await chips(page)).toEqual(["demo film.webm"]);
 
     await shownIn(page, films, "The demo film");
-    await page.getByRole("button", { name: /^Files/ }).locator("visible=true").first().click();
+    // "Copied" lies where the menu opens.
+    await page.locator(".forward-toast-close").click();
+    await openFilesTab(page);
     const pane = page.locator(".shared-shell");
     await pane.getByText("demo film.webm").first().click();
     await pane.locator(".shared-host:not([hidden])").getByRole("button", { name: "Copy link to demo film.webm" }).click();
