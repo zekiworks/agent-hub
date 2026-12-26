@@ -51,7 +51,17 @@ async function open(person: string, phone = false): Promise<{ page: Page; contex
         const canvas = document.createElement("canvas");
         [canvas.width, canvas.height] = [320, 240];
         const pen = canvas.getContext("2d")!;
-        setInterval(() => pen.drawImage(image, 0, 0), 50);
+        // How much light there is, and whether anyone is there (Ümit #43000).
+        const scene = window as unknown as { light?: number; empty?: boolean };
+        setInterval(() => {
+          pen.globalAlpha = 1;
+          pen.fillStyle = "#000";
+          pen.fillRect(0, 0, 320, 240);
+          pen.globalAlpha = scene.light ?? 1;
+          pen.fillStyle = "#b9b3aa";
+          if (scene.empty) pen.fillRect(0, 0, 320, 240);
+          else pen.drawImage(image, 0, 0);
+        }, 50);
         return canvas.captureStream(15);
       };
       const draw = CanvasRenderingContext2D.prototype.drawImage;
@@ -169,3 +179,45 @@ browserTest("behind a person in a call stands what they chose: the others see th
     await umit.context.close();
   }
 }, 90_000);
+
+browserTest("in a dark room the person stays in front of the wallpaper, an empty one stays hidden, and my own picture says that nobody is seen (Ümit #43000)", async () => {
+  const [can, umit] = [await open("can"), await open("umit", true)];
+  try {
+    await button(can.page, "Call umit").click({ timeout: 10_000 });
+    await button(umit.page, "Join").tap({ timeout: 10_000 });
+    await button(can.page, "Camera on").click({ timeout: 10_000 });
+    await umit.page.locator(".call-picture:not(.blank)", { hasText: "can" }).waitFor({ timeout: 10_000 });
+    await button(can.page, "Background").click();
+    await can.page.getByRole("menuitemradio", { name: "Vectors and matrices" }).click();
+    const scene = (light: number, empty: boolean) => can.page.evaluate((now) => void Object.assign(window, now), { light, empty });
+    /** What the other sees now, once a second of it is over. */
+    const now = async () => {
+      await Bun.sleep(1500);
+      return (await seenBy(umit.page)).at(-1)!;
+    };
+    const note = can.page.locator(".call-nobody");
+    const bright = await now();
+
+    // Her face is as dark as the camera has it, and not the wallpaper; the wall beside her is the wallpaper as before.
+    await scene(0.04, false);
+    const dark = await now();
+    expect(Math.max(...dark.slice(6))).toBeLessThan(45);
+    expect(apart(dark.slice(0, 6), bright.slice(0, 6))).toBeLessThan(30);
+    expect(await note.isVisible()).toBe(false);
+
+    await scene(0.04, true);
+    await can.page.getByText("It's too dark to see you").waitFor({ timeout: 5_000 });
+    const wallpaper = await now();
+    expect(apart(wallpaper.slice(0, 6), bright.slice(0, 6))).toBeLessThan(30);
+    expect(apart(wallpaper.slice(6), dark.slice(6))).toBeGreaterThan(15);
+    if (process.env.SHOTS) await can.page.screenshot({ path: `${process.env.SHOTS}/too-dark.png` });
+    await scene(1, true);
+    await can.page.getByText("You are not in the picture").waitFor({ timeout: 5_000 });
+    await scene(1, false);
+    await note.waitFor({ state: "hidden", timeout: 5_000 });
+    expect([...can.errors, ...umit.errors]).toEqual([]);
+  } finally {
+    await can.context.close();
+    await umit.context.close();
+  }
+}, 60_000);

@@ -9820,6 +9820,21 @@ button.call-words {
 .call-picture video ~ canvas[hidden] {
   display: none;
 }
+.call-nobody {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  margin: 0;
+  padding: 4px 6px;
+  background: rgb(0 0 0 / 45%);
+  font-size: 13px;
+  line-height: 1.25;
+  text-align: center;
+}
+.call-nobody[hidden] {
+  display: none;
+}
 /* My own as in a mirror; the others get it as it is. */
 .call-picture :is(video, canvas).mirrored {
   transform: scaleX(-1);

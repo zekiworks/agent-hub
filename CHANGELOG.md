@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- In a dark room a call's blur or wallpaper no longer hides the person too. When nobody is found, your own picture says
+  "It's too dark to see you" or "You are not in the picture".
 - **Show this to zeki**: in a call an agent only hears. With your camera or screen on, this button sends one picture of it into
   the call's thread, once you have seen it and pressed Send, with a question if you type one.
 - The microphone opens when you press **Call** or **Join**, no longer while you still choose whom to ring.

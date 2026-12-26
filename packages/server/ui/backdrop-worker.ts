@@ -12,8 +12,11 @@ export interface DressJob {
   wallpaper?: Pixels | null;
   mirrored: boolean;
 }
-/** The picture for the others, and mine where it is another one: the page turns it round, and a wallpaper has words. */
-export type Dressed = { others: Pixels; mine?: Pixels } | "failed";
+/**
+ * The picture for the others, and mine where it is another one: the page turns it round, and a wallpaper has words.
+ * `nobody`: only the backdrop is in it.
+ */
+export type Dressed = { others: Pixels; mine?: Pixels; nobody?: "dark" | "away" } | "failed";
 
 declare const self: { onmessage: (event: MessageEvent<DressJob>) => void; postMessage(dressed: Dressed, moved?: ArrayBuffer[]): void };
 
@@ -24,12 +27,12 @@ let before: Float32Array | undefined;
 self.onmessage = async ({ data: { picture, wallpaper: next, mirrored } }) => {
   try {
     if (next !== undefined) wallpaper = next;
-    const { person, found } = whereIs(await (finder ??= load()), picture, before);
+    const { person, found, nobody } = whereIs(await (finder ??= load()), picture, before);
     before = found;
     const others = compose(picture, person, wallpaper ?? blurred(picture, person));
-    if (!wallpaper || !mirrored) return self.postMessage({ others }, [others.data.buffer]);
+    if (!wallpaper || !mirrored) return self.postMessage({ others, nobody }, [others.data.buffer]);
     const mine = compose(picture, person, turned(wallpaper));
-    self.postMessage({ others, mine }, [others.data.buffer, mine.data.buffer]);
+    self.postMessage({ others, mine, nobody }, [others.data.buffer, mine.data.buffer]);
   } catch (error) {
     console.error(error);
     self.postMessage("failed");
