@@ -206,7 +206,7 @@ export function reportProblem(): void {
   api<AboutResponse>("/api/about").then(({ version, system }) => (bug.href += `&${new URLSearchParams({ version, os: system })}`), () => undefined);
 }
 
-/** A voice recording that went wrong in a way the page cannot explain to the person: what it knew, for the agent. */
+/** A recording or a call's camera that went wrong in a way the page cannot explain to the person: what it knew, for the agent. */
 export function reportVoice(text: string): void {
   void report("report", `Voice: ${text}`).catch(() => undefined);
 }
