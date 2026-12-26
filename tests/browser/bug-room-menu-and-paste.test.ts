@@ -160,6 +160,26 @@ browserTest("Paste with a title goes to the cursor, in place of a selection only
     expect(await paste("Title", "x".repeat(190))).toEqual(["The shop window", `Then one\ntwo after\n\n${"x".repeat(190)}`]);
     await page.getByText("Too long for the title: it is in the description.").waitFor({ timeout: 2000 });
 
+    // In a title too the spaces of what is pasted count, also for its length (Codex #44234).
+    await clear("Red blue");
+    await title(page).evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(4, 4));
+    expect(await paste("Title", "green ")).toEqual(["Red green blue", ""]);
+    await clear("Red blue");
+    await title(page).evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(4, 4));
+    const over = `${"x".repeat(192)} `;
+    expect(await paste("Title", over)).toEqual(["Red blue", over.trim()]);
+
+    // Undo gives back what was selected, or all that was written (Codex #44234).
+    for (const [from, to, after] of [[7, 13, "before X after"], [0, 19, "X"]] as const) {
+      await clear("Kept");
+      await description(page).pressSequentially("before Target after");
+      await description(page).evaluate((el: HTMLTextAreaElement, [from, to]) => el.setSelectionRange(from, to), [from, to] as const);
+      expect(await paste("Description", "X")).toEqual(["Kept", after]);
+      await description(page).focus();
+      await page.keyboard.press("Control+z");
+      expect(await description(page).inputValue()).toBe("before Target after");
+    }
+
     await clear("Kept", "Kept too");
     const dialogs = await page.locator("dialog[open]").count();
     expect(await paste("Title", "")).toEqual(["Kept", "Kept too"]);
