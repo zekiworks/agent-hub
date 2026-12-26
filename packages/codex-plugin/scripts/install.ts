@@ -185,6 +185,13 @@ export function status(opts: InstallOptions): InstallStatus {
     const listed = codex.query("plugin", "list");
     if (listed.timedOut) notes.push("`codex plugin list` did not answer within 10 s, so registration was not checked");
     else if (listed.ok && !listed.out.includes(PLUGIN)) notes.push("built but not registered with Codex");
+    // Its background server, updated while someone works, closes the plugin until their next turn (docs/harnesses/codex.md).
+    if (process.platform === "linux" && /^daemon_auto_start\s.*\strue\s*$/m.test(codex.query("features", "list").out)) {
+      notes.push(
+        "Codex updates its background server while you work, which can take its agent off the Hub until your next turn: " +
+          "start it with codex --no-daemon and set daemon_auto_start = false under [features] in ~/.codex/config.toml"
+      );
+    }
   }
   if (installed) notes.push("trust the plugin's hooks in Codex once, and allow its message-bus tool");
   return { installed, where: target, busUrl: configBusUrl(path.join(target, "plugins", PLUGIN, "config.json")), notes };

@@ -216,6 +216,26 @@ test("doctor with an agent token it cannot read reports it, keeps the rest of th
   expect(out).toContain("No Hub URL known");
 });
 
+test("doctor on Linux says that Codex's background updates take its agent off the Hub, unless that server is off or not known", () => {
+  const home = path.join(dir, "home");
+  const manifest = path.join(home, ".agent-hub", "codex-marketplace", ".agents", "plugins");
+  mkdirSync(manifest, { recursive: true });
+  writeFileSync(path.join(manifest, "marketplace.json"), JSON.stringify({ name: "agent-bus" }));
+  const tools = path.join(dir, "tools");
+  mkdirSync(tools);
+  const says = (features: string): boolean => {
+    writeFileSync(path.join(tools, "codex"), `#!/bin/sh\n[ "$1" = plugin ] && echo message-bus && exit 0\n${features}\n`, { mode: 0o755 });
+    const bin = path.join(import.meta.dir, "..", "packages", "cli", "src", "bin.ts");
+    const out = Bun.spawnSync([process.execPath, bin, "doctor"], { env: { HOME: home, PATH: `${tools}:/usr/bin:/bin` } }).stdout.toString();
+    expect(out).toContain("trust the plugin's hooks in Codex once");
+    return out.includes("codex --no-daemon");
+  };
+  expect(says("echo 'daemon_auto_start    stable    true'")).toBe(process.platform === "linux");
+  expect(says("echo 'daemon_auto_start    stable    false'")).toBe(false);
+  // An older Codex, without that server or that command.
+  expect(says("echo 'error: unrecognized subcommand' >&2; exit 2")).toBe(false);
+});
+
 test("doctor right after a one-line install with no tool connected checks the installer's Hub, not 'no Hub URL known'", () => {
   const home = path.join(dir, "home");
   mkdirSync(path.join(home, ".local", "state", "agent-hub"), { recursive: true });
