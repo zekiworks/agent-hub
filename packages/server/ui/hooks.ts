@@ -12,4 +12,6 @@ export const hooks = {
   /** `message` shows in the call this page carries (calls.ts). */
   shownInCall: (_message: Message): boolean => false,
   roomInView: (): void => {},
+  /** Seen from the call this page carries, `view` is the call's own room or another one; undefined without a call. */
+  callFrom: (_view: View): "here" | "elsewhere" | undefined => undefined,
 };

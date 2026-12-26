@@ -4,6 +4,9 @@
 
 - In a call a listening agent answers when you say its name, also while others go on talking, and also when Turkish speech-to-text
   writes "Kodeks". A short Turkish sentence is taken for English less often, and one slow piece no longer holds up the rest.
+- **Whisper during a call:** go to another room, hold 🎤 in the message box, and only that room hears it. The call hears nothing
+  and writes nothing down until you let go; your camera stays on. It does not hear a message you have read aloud, or a voice
+  message you play, either.
 - The **Workspace** menu is shorter: in a room with more than three agents their Live is one line that unfolds, the open file is
   named, and the room's own pages stand under "Pages published here".
 - In a dark room a call's blur or wallpaper no longer hides the person too. When nobody is found, your own picture says

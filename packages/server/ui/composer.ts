@@ -4,6 +4,7 @@ import { dom, nearBottom, PHONE, scrollToBottom, showInView } from "./dom";
 import { fileUrl } from "./api";
 import { insertText, pasteFileLink } from "./file-link";
 import { nameList } from "./format";
+import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { viewHash } from "./routing";
@@ -105,6 +106,11 @@ export function readOnlyHere(view: View = state.view): boolean {
   return open.kind === "dm" || open.members.some(human);
 }
 
+/** The one thing written in the empty box: during a call in another room 🎤 is a whisper to this one (her drawing, Ümit #43688). */
+export function drawWhisperHint(): void {
+  dom.input.placeholder = !readOnlyHere() && hooks.callFrom(state.view) === "elsewhere" ? "Hold to whisper" : "";
+}
+
 export function updateComposerState(): void {
   // Nobody else in the open conversation (they all left): a message there reaches no one (Can, 14 Nov).
   const view0 = state.view;
@@ -140,6 +146,7 @@ export function updateComposerState(): void {
   // No placeholder (Ümit #24163: nothing written inside any box; #10686: even a short one read like text still in the
   // box); the conversation header names the room, screen readers get it from the label, the keys from the tooltip.
   dom.input.setAttribute("aria-label", target ? `Message to ${target}` : "Message");
+  drawWhisperHint();
   dom.input.title = PHONE.matches ? "" : "Enter sends, Shift+Enter starts a new line, @ mentions someone";
 }
 

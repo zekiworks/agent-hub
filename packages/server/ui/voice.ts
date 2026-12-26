@@ -9,11 +9,13 @@ import { chosenNow, destinationText, hideError, readOnlyHere, setReplyTo, showEr
 import { markPageClosed, reportVoice } from "./crashlog";
 import { dom, homeScreenApp } from "./dom";
 import { errorText, nameList } from "./format";
+import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { viewHash } from "./routing";
 import { deliver, EXPIRED_TEXT, fileIdOf, placeConfirmedIn, postToView, replayable, UNCONFIRMED_TEXT, Unconfirmed, uploadFile } from "./send";
 import { spokenMentions } from "../src/spoken";
+import { quiet } from "./quiet";
 import { conversationTitle, state, type Staged, type View } from "./state";
 import { refetchMessage, replyExpected, replyPath } from "./threads";
 
@@ -240,7 +242,7 @@ function closeWarm(): void {
 }
 
 function keepWarm(stream: MediaStream): void {
-  if (!KEEP_OPEN) {
+  if (!KEEP_OPEN || whispering.has(stream)) {
     for (const track of stream.getTracks()) track.stop();
     return;
   }
@@ -273,33 +275,65 @@ if (navigator.mediaDevices?.getUserMedia) {
   };
 }
 /**
- * A voice call has the microphone (calls.ts; Can #40083): no recording and no dictation meanwhile. They would be heard
- * in the call, and on an iPhone opening the microphone again cuts it off for the call.
+ * A voice call has the microphone (calls.ts; Can #40083). A recording or dictation meanwhile is for the room before me, not
+ * for the call (Ümit #43674): it takes a copy of the call's microphone, as a second one opened on an iPhone cuts the first
+ * off, and the call hears nothing from the press on until it is over (quiet.ts).
  */
-let callHasMicrophone = false;
-export const IN_CALL = "You are in a call, which has the microphone. Hang up first, or type.";
-export function microphoneInCall(): boolean {
-  return callHasMicrophone;
+let call: { mic?: MediaStream } | undefined;
+export const CALL_OPENS = "The call is still opening the microphone. Try again in a moment.";
+/** A finger pressed on 🎤 is a recording after this long, or none. */
+const PRESS_MS = 900;
+
+/** From the press on, so that nothing of a held 🎤 is heard in the call before the recording begins. */
+export function whisperPressed(): void {
+  if (call) setTimeout(quiet("record"), PRESS_MS);
 }
+
+export const inCall = (): boolean => call !== undefined;
+
+/** The call's microphone for a recording; its `stop` gives it back. Undefined while the call has none yet. */
+export function whisper(): MediaStream | undefined {
+  const track = call?.mic?.getAudioTracks().find((t) => t.readyState === "live");
+  if (!track) return undefined;
+  const over = quiet("record");
+  const copy = track.clone();
+  copy.enabled = true;
+  // Every way a recording ends stops its tracks: that is where the call hears again.
+  const stop = copy.stop.bind(copy);
+  copy.stop = () => {
+    stop();
+    over();
+  };
+  copy.addEventListener("ended", over);
+  const stream = new MediaStream([copy]);
+  whispering.add(stream);
+  return stream;
+}
+const whispering = new WeakSet<MediaStream>();
 
 /** The chosen microphone for a call, with the browser's echo cancelling. Asked for at once, inside the tap. */
 export async function openCallMicrophone(): Promise<MediaStream> {
-  callHasMicrophone = true;
+  const mine: NonNullable<typeof call> = {};
+  call = mine;
   closeWarm();
   const clean = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
   const wanted = chosenMicrophone();
-  if (!wanted) return navigator.mediaDevices.getUserMedia({ audio: clean });
-  try {
-    return await navigator.mediaDevices.getUserMedia({ audio: { ...clean, deviceId: { exact: wanted } } });
-  } catch (err) {
-    const name = err instanceof DOMException ? err.name : "";
-    if (name !== "NotFoundError" && name !== "OverconstrainedError") throw err;
-    return navigator.mediaDevices.getUserMedia({ audio: clean });
-  }
+  const open = async (): Promise<MediaStream> => {
+    if (!wanted) return navigator.mediaDevices.getUserMedia({ audio: clean });
+    try {
+      return await navigator.mediaDevices.getUserMedia({ audio: { ...clean, deviceId: { exact: wanted } } });
+    } catch (err) {
+      const name = err instanceof DOMException ? err.name : "";
+      if (name !== "NotFoundError" && name !== "OverconstrainedError") throw err;
+      return navigator.mediaDevices.getUserMedia({ audio: clean });
+    }
+  };
+  mine.mic = await open();
+  return mine.mic;
 }
 
 export function releaseCallMicrophone(): void {
-  callHasMicrophone = false;
+  call = undefined;
 }
 
 /** Live microphone streams other than `except`, stopped; how many there were. */
@@ -307,6 +341,8 @@ function stopStrayStreams(except: MediaStream): number {
   let stray = 0;
   for (const stream of opened) {
     const live = stream.getTracks().filter((track) => track.readyState === "live");
+    // The call goes on.
+    if (stream === call?.mic) continue;
     if (stream !== except && live.length > 0) {
       stray += 1;
       for (const track of live) track.stop();
@@ -518,7 +554,6 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
   if (recording || opening || state.sending || !state.me) return;
   // A second recording now would write into the box the first one's last words are still on their way to.
   if (state.voiceFinishing) return void showStatus("Writing out your last words… a moment, then 🎤 again.");
-  if (callHasMicrophone) return showError(IN_CALL);
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
     showError("This browser cannot record audio here (it needs https and microphone access).");
     return;
@@ -529,6 +564,8 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
   // Someone else's conversation, read only (the bar above the box says so): 🎤 records nothing there, as Send sends
   // nothing (#35351: in two agents' DM it posted, and the Hub started a group DM of them and her).
   if (readOnlyHere(view)) return;
+  const whispered = whisper();
+  if (inCall() && !whispered) return showError(CALL_OPENS);
   hideError();
   hideStatus();
   const pressedAt = Date.now();
@@ -559,7 +596,8 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
       // keyboard up. A phone's keyboard goes down first, and the microphone opens once it has gone.
       waited = await keyboardDown();
       active = tapStillActive();
-      ({ stream, fellBack } = await openMicrophone());
+      if (whispered) stream = whispered;
+      else ({ stream, fellBack } = await openMicrophone());
     } catch (err) {
       hideStatus();
       reportRefusal(err, `the message box, started by ${startedBy}`, waited, active);
@@ -644,6 +682,8 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
     recording = rec;
   } finally {
     opening = false;
+    // Refused, cancelled or failed: the call hears again.
+    if (whispered && recording?.stream !== whispered) for (const track of whispered.getTracks()) track.stop();
   }
   // The panel (with 🗑 to cancel) shows at once; its timer starts with the first sound.
   setPaused(rec, false);
@@ -690,6 +730,8 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
   dom.voiceRec.classList.remove("waiting");
   rec.waitedMs = recordedMs(rec);
   rec.live = true;
+  // In the call's own room everyone in it can read or hear it: no whisper there (Ümit #43718).
+  if (whispered) showStatus(hooks.callFrom(view) === "elsewhere" ? "Only this room hears you, not the call." : "This goes into the room as a message. The call doesn't hear it now.");
   rec.confirmed = confirmed;
   // A slow start (AirPods' first second of silence): words said during "Wait…" are lost, so a short soft beep says
   // when it hears (Ümit #21962: "it says wait, then starts, and misses a few words").
@@ -1274,6 +1316,7 @@ dom.voiceBtn.addEventListener(
     const touch = event.touches[0];
     // While recording (or opening), a touch acts at once as before: 🎤 again sends, or cancels the opening.
     if (recording || opening) return beginVoicePress("a touch");
+    whisperPressed();
     if (touchAt) clearTimeout(touchAt.timer);
     // Has the phone still to ask? Known well before the hold would begin.
     let asks = micTries.worked === 0;

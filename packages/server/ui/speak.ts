@@ -12,6 +12,7 @@ import { errorText } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon } from "./icons";
+import { quietWhilePlaying } from "./quiet";
 import { state } from "./state";
 
 /** ▶, ⏸, or "…" while the first sentence's audio is made; a name beside it (a phone's ⋯ row) stays. */
@@ -310,6 +311,7 @@ function speaker(key: string, label: string, root: () => HTMLElement | null, fal
     if (sentences.length === 0) return;
     // An Audio made inside the click may play after the await (Safari allows sound only from a user's gesture).
     const audio = new Audio();
+    quietWhilePlaying(audio);
     const agent = state.participants.find((p) => p.id === from && p.kind === "agent");
     const mine = { key, ...(seq !== undefined ? { seq } : {}), label, voice: agent && agentVoice(agent.id, agent.settings.voice), root, audio, sentences, index: 0, loading: true };
     current = mine;

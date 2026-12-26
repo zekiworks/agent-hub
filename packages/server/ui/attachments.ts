@@ -11,6 +11,7 @@ import { dragOut, openFile, viewKind } from "./files";
 import { sendFileButton, showToast } from "./forward";
 import { setIcon, type IconName } from "./icons";
 import { showCopied } from "./image-copy";
+import { quietWhilePlaying } from "./quiet";
 import { startVoiceReply } from "./voice";
 
 // A file link takes the key as it is now when it is used (Codex #37194): one drawn hours ago may carry a key run out.
@@ -75,6 +76,7 @@ export function renderFile(file: FileRef, seq: number, message?: Message, answer
   if (file.mimeType.startsWith("audio/")) {
     li.classList.add("msg-audio");
     const audio = h("audio");
+    quietWhilePlaying(audio);
     audio.controls = true;
     audio.preload = "metadata";
     loadNearView(audio, url);

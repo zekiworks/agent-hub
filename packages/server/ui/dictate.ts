@@ -3,7 +3,7 @@ import { h } from "./html";
 import { setIcon } from "./icons";
 import { uploadFile } from "./send";
 import { reportVoice } from "./crashlog";
-import { chosenMicrophone, keyboardDown, IN_CALL, LAST_WORDS_MS, MIME_TYPES, microphoneError, microphoneInCall, offerReload, pausedAndSilent, PHONE_TOUCH, reportRefusal, SILENT_MICROPHONE, spokenWords, tapStillActive, transcribe } from "./voice";
+import { chosenMicrophone, keyboardDown, CALL_OPENS, LAST_WORDS_MS, MIME_TYPES, microphoneError, inCall, offerReload, pausedAndSilent, PHONE_TOUCH, reportRefusal, SILENT_MICROPHONE, spokenWords, tapStillActive, transcribe, whisper } from "./voice";
 
 /** While talking: the recorder hands over its audio this often, and the words so far are asked for this often. */
 const LIVE_SLICE_MS = 500;
@@ -157,8 +157,10 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
   /** The microphone is being opened: a second tap must not open another one. */
   let opening = false;
   const start = async (afresh = false): Promise<void> => {
-    if (microphoneInCall()) {
-      note.textContent = IN_CALL;
+    // In a call only this box hears it (Ümit #43674).
+    const whispered = whisper();
+    if (inCall() && !whispered) {
+      note.textContent = CALL_OPENS;
       return;
     }
     note.textContent = "Opening the microphone…";
@@ -171,8 +173,9 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
       // microphone (Ümit #21364, #21624 in the New thread window), so the keyboard goes down first, from whichever box.
       waited = await keyboardDown();
       active = tapStillActive();
-      stream = await open();
+      stream = whispered ?? (await open());
     } catch (error) {
+      for (const track of whispered?.getTracks() ?? []) track.stop();
       reportRefusal(error, "a box's 🎤", waited, active);
       note.textContent = microphoneError(error);
       offerReload(error, note);
