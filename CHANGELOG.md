@@ -7,6 +7,11 @@
 - **Whisper during a call:** go to another room, hold 🎤 in the message box, and only that room hears it. The call hears nothing
   and writes nothing down until you let go; your camera stays on. It does not hear a message you have read aloud, or a voice
   message you play, either.
+- **Call** is a green button, first at the top of a room, and its arrow lets you choose the whole room, one person or one agent.
+  While a call runs there it says **Join** with the call's time and who is in it, and the room's tab and its line in the list
+  show a small green phone. A room's settings and files are now in its ⋯ menu.
+- Direct messages with a person have the green **Call** at the top too, and the phones in the list of people are buttons with a
+  border, as large as those of the top bar.
 - The **Workspace** menu is shorter: in a room with more than three agents their Live is one line that unfolds, the open file is
   named, and the room's own pages stand under "Pages published here".
 - In a dark room a call's blur or wallpaper no longer hides the person too. When nobody is found, your own picture says

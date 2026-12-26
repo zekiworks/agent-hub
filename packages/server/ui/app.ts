@@ -322,6 +322,7 @@ async function showMessage(seq: number): Promise<void> {
 
 hooks.applyView = applyView;
 hooks.showMessage = showMessage;
+hooks.roomCalls = renderSidebar;
 
 // Information dialogs close on a click outside them (on the dimmed page), as well as with their ✕ or Esc.
 for (const dialog of [dom.settingsDialog, dom.convDialog, dom.statsDialog, dom.groupDialog]) {

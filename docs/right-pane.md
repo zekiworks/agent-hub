@@ -81,8 +81,7 @@ The website's right pane holds extensions. Which tabs show depends on what the m
 
 Every file attached in the conversation, newest first, under a heading per day ("Today", "Yesterday", "Thu 3 Dec"):
 each row has its type (PDF, MD, PNG, MP4…), name, who shared it, the date and time ("12/8/2026 at 4:00pm"), its size and a link to its message. The
-paperclip **Files** in the conversation's header, beside ⚙ (in every conversation; on phones both are under ⋯), opens it
-directly (Ümit #25012). Under **All files**, **All**, **Videos**, **Images**,
+conversation's ⋯ menu has it as **Files ▸** (Ümit #25012, #43517). Under **All files**, **All**, **Videos**, **Images**,
 **Markdown** and **PDFs** (each with its count; **Other** when a file is none of these) narrow the list to one kind
 (Ümit #25325).
 Built from the conversation's messages (`GET /api/conversations/:id/files`, read-checked like its messages), so it

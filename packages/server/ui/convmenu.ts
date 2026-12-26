@@ -10,6 +10,7 @@ import { dom, PHONE } from "./dom";
 import { errorText } from "./format";
 import { h } from "./html";
 import { loadState } from "./loading";
+import { menuKeys } from "./menukeys";
 import { renderAll, renderMessages } from "./render";
 import { forgetReviewLabels } from "./reviewlabels";
 import { navigate } from "./routing";
@@ -327,7 +328,7 @@ function closeNameMenu(focusName = false): void {
 }
 
 /**
- * The name's short menu (codex-ui #11492): the tab: Keep in top tabs, or Remove from top tabs. Settings have their own ⚙ beside the name (Ümit #12288).
+ * The conversation's menu (codex-ui #11492): its settings, files, threads and tab.
  */
 function openNameMenu(): void {
   const conv = current();
@@ -337,22 +338,8 @@ function openNameMenu(): void {
   menu.setAttribute("role", "menu");
   menu.setAttribute("aria-label", conversationTitle(conv));
   menu.addEventListener("click", (e) => e.stopPropagation());
-  // ↑ ↓ Home End move among the items that can be chosen, round at the ends (codex-ui #11708); Esc closes.
-  menu.addEventListener("keydown", (event) => {
-    const moves: Record<string, (i: number, n: number) => number> = {
-      ArrowDown: (i, n) => (i + 1) % n,
-      ArrowUp: (i, n) => (i - 1 + n) % n,
-      Home: () => 0,
-      End: (_i, n) => n - 1,
-    };
-    const move = moves[event.key];
-    if (!move) return;
-    event.preventDefault();
-    const items = [...menu.querySelectorAll<HTMLButtonElement>(".entry-menu-item:not(:disabled)")];
-    if (items.length === 0) return;
-    const at = items.indexOf(document.activeElement as HTMLButtonElement);
-    items[move(at < 0 ? 0 : at, items.length)]?.focus();
-  });
+  // Esc closes.
+  menuKeys(menu);
   const item = (label: string, run: () => void, disabled = false) => {
     const b = h("button", "entry-menu-item", label);
     b.type = "button";
@@ -371,13 +358,9 @@ function openNameMenu(): void {
   // Whether they notify me is set in one place, per sender, not per DM (Can #38941).
   const other = conv.kind === "dm" && conv.members.includes(state.me) ? conv.members.find((id) => id !== state.me) : undefined;
   if (other !== undefined) item("Who may notify me…", () => openSettings(shownSender(other)));
-  // The gear remains the direct way to add people and agents or change room settings (Ümit #16151); the name's menu
-  // leads to the same window, first, on a phone, whose header has no gear (Ümit #18353, #41535).
-  // On a wider screen, Settings, the 📌 and the Workspace tab are in the header itself, so the menu leaves them out
-  // (Can #22484); it keeps any of them the header does not show at that width (Antigravity #22486).
-  const inMenu = (button: HTMLElement) => !button.hidden && (PHONE.matches || button.offsetParent === null);
-  if (inMenu(dom.convSettingsBtn)) item("People and agents, settings…", () => dom.convSettingsBtn.click());
-  // Files (the header's paperclip, Ümit #25012), in every ⋯ (Ümit #25439: where Demos was): it unfolds All, Videos,
+  // Settings are only here, first: the header is for the call, the pins and searching (Ümit #43517).
+  if (conv.kind === "group" || conv.kind === "project") item("People and agents, settings…", openRoomSettings);
+  // Files, in every ⋯ (Ümit #25439: where Demos was): it unfolds All, Videos,
   // Images, Markdown and PDFs in place, and each opens Files set to that kind.
   const files = h("button", "entry-menu-item entry-menu-files", "Files ▸");
   files.type = "button";
@@ -417,8 +400,9 @@ function openNameMenu(): void {
     const move = item("Move thread…", () => moveThread(conv, thread));
     offerMoveThread(thread, () => move);
   }
-  // A phone's header has no room for it (Can #40096).
-  if (inMenu(dom.convCallBtn)) item(dom.convCallBtn.classList.contains("call-end") ? "Hang up" : dom.convCallBtn.classList.contains("on") ? "Join the call…" : "Call people here…", () => dom.convCallBtn.click());
+  // On a wider screen the 📌 and the Workspace tab are in the header itself, so the menu leaves them out (Can #22484); it
+  // keeps any of them the header does not show at that width (Antigravity #22486).
+  const inMenu = (button: HTMLElement) => !button.hidden && (PHONE.matches || button.offsetParent === null);
   if (inMenu(dom.checklistBtn)) item("Pinned messages and checklist", () => dom.checklistBtn.click());
   // What the agents here are given at set times (Ümit #33323: "every weekday at 2 am, @inkling runs the full test
   // suite"): its Workspace tab, from here too, as a phone has no Workspace tab in the header.
@@ -472,11 +456,11 @@ document.addEventListener("keydown", (event) => {
 window.addEventListener("hashchange", () => closeNameMenu());
 
 /**
- * ⚙ beside the name (Ümit #12288): the settings of a room, project or group, members and adding people first. On a
+ * The settings of a room, project or group, members and adding people first. On a
  * computer the add field takes the focus (Ümit #12287: where to add names was hard to find); a phone keeps its
  * keyboard down.
  */
-dom.convSettingsBtn.addEventListener("click", () => {
+function openRoomSettings(): void {
   // Opened afresh: nothing typed the last time comes back.
   delete dom.convDialog.dataset.conv;
   render();
@@ -488,9 +472,9 @@ dom.convSettingsBtn.addEventListener("click", () => {
     heading.tabIndex = -1;
     heading.focus();
   }
-});
+}
 
-/** The full settings form of a group DM or project (⚙ beside its name). Fields keep what was typed in them, except
+/** The full settings form of a group DM or project. Fields keep what was typed in them, except
  * those `consumed` by the action just done. */
 function render(consumed: string[] = []): void {
   const conv = current();

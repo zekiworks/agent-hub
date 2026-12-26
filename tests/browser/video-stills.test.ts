@@ -9,7 +9,7 @@ import { afterAll, beforeAll, expect } from "bun:test";
 import path from "node:path";
 import type { Locator } from "playwright-core";
 import type { PostMessageResponse } from "@agent-bus/protocol";
-import { browserTest, closeBrowser, openSite } from "../support/browser";
+import { browserTest, closeBrowser, openFilesTab, openSite } from "../support/browser";
 import { post, startHub, type TestHub } from "../support/hub";
 
 const VIDEO = path.resolve(import.meta.dir, "../fixtures/black-then-colour.webm");
@@ -158,7 +158,7 @@ browserTest("a video attachment shows a still of a frame that is not blank, and 
 browserTest("a published video in the Files tab shows a still of a frame that is not blank", async () => {
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${room}`, width: 1400 });
   try {
-    await page.getByRole("button", { name: "Files", exact: true }).click({ timeout: 10_000 });
+    await openFilesTab(page);
     await page.getByRole("button", { name: "Published", exact: true }).click({ timeout: 10_000 });
     const play = page.locator(".pub-version").getByRole("button", { name: "Play video: demo.webm" });
     const light = await stillLight(play.locator("img.video-still"));

@@ -19,6 +19,7 @@ import { errorText, nameList } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { icon, setIcon } from "./icons";
+import { menuKeys } from "./menukeys";
 import { closePane } from "./pane";
 import { setPhoneList } from "./phones";
 import { callHere, onQuiet, quietFor } from "./quiet";
@@ -333,16 +334,21 @@ function lastPicks(): Record<string, Pick> {
 const mayListen = (conv: Conversation): string[] =>
   page.participants.filter((p) => p.kind === "agent" && p.id !== SYSTEM_AGENT_ID && conv.members.includes(p.id) && conv.notify?.[p.id] !== "none" && p.online).map((p) => p.id).sort();
 
+/** Whom a call from `conv` can ring, and which agents can listen to it: that takes a speech-to-text service. */
+const mayRing = (conv: Conversation): string[] => conv.members.filter((id) => page.humans.includes(id) && id !== page.me);
+const mayHear = (conv: Conversation): string[] => (page.speechToText ? mayListen(conv) : []);
+
 /**
  * Whom to ring and which agents listen (Ümit #40622), each with a tick: people ticked and agents not, or as last time in
- * this room. `calling`: a call to begin; else one going on, whose listening agents are changed. Undefined: not after all.
+ * this room. `calling`: a call to begin; else one going on, whose listening agents are changed. `only`: that person or
+ * agent alone is ticked, and the room's ticks stay as they were (Ümit #43517). Undefined: not after all.
  */
-function pick(conv: Conversation, calling: boolean, chosen?: (picked: Pick) => void): Promise<Pick | undefined> {
+function pick(conv: Conversation, calling: boolean, chosen?: (picked: Pick) => void, only?: string): Promise<Pick | undefined> {
   const dialog = h("dialog", "dialog ask-dialog call-pick");
   const heading = calling ? `Call in ${conversationTitle(conv)}` : "Agents listening to this call";
   dialog.setAttribute("aria-label", heading);
   const last = lastPicks()[conv.id];
-  const agents = page.speechToText ? mayListen(conv) : [];
+  const agents = mayHear(conv);
   // One listening that is away just now stays, unless unticked.
   const listening = now.call?.listening ?? [];
   const go = h("button", "btn btn-primary", calling ? "Call" : "Save");
@@ -365,9 +371,9 @@ function pick(conv: Conversation, calling: boolean, chosen?: (picked: Pick) => v
     box.append(h("legend", "", name), rows);
     return { box, chosen: () => ticks.filter(({ tick }) => tick.checked).map(({ id }) => id) };
   };
-  const people = conv.members.filter((id) => page.humans.includes(id) && id !== page.me);
-  const ring = list("Ring", people, (id) => (last ? last.ring.includes(id) : people.length < MAX_CALL_PEOPLE));
-  const listen = list(`Listening agents, up to ${MAX_CALL_AGENTS}`, [...new Set([...agents, ...(calling ? [] : listening)])], (id) => (calling ? last?.listen.includes(id) === true : listening.includes(id)));
+  const people = mayRing(conv);
+  const ring = list("Ring", people, (id) => (only !== undefined ? id === only : last ? last.ring.includes(id) : people.length < MAX_CALL_PEOPLE));
+  const listen = list(`Listening agents, up to ${MAX_CALL_AGENTS}`, [...new Set([...agents, ...(calling ? [] : listening)])], (id) => (only !== undefined ? id === only : calling ? last?.listen.includes(id) === true : listening.includes(id)));
   const aloud = h("label", "new-thread-member");
   const aloudTick = h("input");
   aloudTick.type = "checkbox";
@@ -419,7 +425,7 @@ function pick(conv: Conversation, calling: boolean, chosen?: (picked: Pick) => v
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       answer = { ring: ring.chosen(), listen: listen.chosen(), aloud: aloudTick.checked };
-      if (calling) localStorage.setItem(PICKS_KEY, JSON.stringify({ ...lastPicks(), [conv.id]: answer }));
+      if (calling && only === undefined) localStorage.setItem(PICKS_KEY, JSON.stringify({ ...lastPicks(), [conv.id]: answer }));
       dialog.close();
       chosen?.(answer);
     });
@@ -442,9 +448,9 @@ function changeListening(): void {
 
 /**
  * 📞 in a room's bar (Can #40096, experimental): joins the room's running call, once I agree that what is said is written
- * into the room, else begins one with whom I pick.
+ * into the room, else begins one with whom I pick, `only` ticked if given.
  */
-function callRoom(): void {
+function callRoom(only?: string): void {
   const conv = page.view.kind === "conversation" ? page.conversations.get(page.view.id) : undefined;
   if (!conv) return;
   const running = now.rooms?.find((r) => r.id === conv.id);
@@ -453,7 +459,7 @@ function callRoom(): void {
   if (now.call) return showNotice("You are in another call. Hang up first: a room's call is its own.");
   if (busy) return;
   const into = (how: object): void => void step(true, () => postJson<CallSeatResponse>("/api/calls/room", { room: conv.id, device, ...how }));
-  if (!running) void pick(conv, true, into);
+  if (!running) void pick(conv, true, into, only);
   else {
     const written = page.speechToText ? "What everyone says is written into this room by speech-to-text, for its agents too." : "It is not written down: this Hub has no speech-to-text service.";
     void askChoice(
@@ -465,30 +471,151 @@ function callRoom(): void {
   }
 }
 
+/** "jack, zeki and can". */
+const listed = (ids: readonly string[]): string => new Intl.ListFormat("en-GB").format(ids.map(participantDisplayName));
 /** " codex and jack are listening." */
-const heardBy = (agents: readonly string[] | undefined): string => (agents?.length ? ` ${nameList(agents.map(participantDisplayName))} ${agents.length === 1 ? "is" : "are"} listening.` : "");
+const heardBy = (agents: readonly string[] | undefined): string => (agents?.length ? ` ${listed(agents)} ${agents.length === 1 ? "is" : "are"} listening.` : "");
+
+/** The other person of the direct messages in view, before the first message too. */
+function personHere(): string | undefined {
+  const { view } = page;
+  const conv = view.kind === "conversation" ? page.conversations.get(view.id) : undefined;
+  const members = view.kind === "draft" ? (view.project === undefined ? view.to : []) : conv?.kind === "dm" && conv.members.includes(page.me) ? conv.members : [];
+  const others = members.filter((id) => id !== page.me);
+  return others.length === 1 && page.humans.includes(others[0]!) ? others[0] : undefined;
+}
 
 /**
- * The room's 📞: there for a room, project or group of mine with another person in it, or an agent that can listen. Three
- * in one (Can #40926): Call; Join, in a word and green, while a call I am not in runs here, missed or not; Hang up, red.
+ * The room's button, the only coloured one of its bar (Ümit #43517): there for a room, project or group of mine with
+ * another person in it, or an agent that can listen. Three in one (Can #40926): Call, with an arrow to choose whom;
+ * Join, with the call's time, while one I am not in runs here, missed or not; Hang up, red. In direct messages with a
+ * person it calls them, as the phone on their row does, or hangs up (Ümit #43770).
  */
 export function drawRoomCall(): void {
   const conv = page.view.kind === "conversation" ? page.conversations.get(page.view.id) : undefined;
-  const people = conv?.members.filter((id) => page.humans.includes(id)) ?? [];
   const button = dom.convCallBtn;
-  button.hidden = !conv || conv.archived === true || (conv.kind !== "project" && conv.kind !== "group") || !people.includes(page.me) || (people.length < 2 && !(page.speechToText && mayListen(conv).length > 0));
-  if (button.hidden || !conv) return;
-  const running = now.rooms?.find((r) => r.id === conv.id);
-  const mine = now.call?.room?.id === conv.id;
-  // On a phone the open call's own red button stands right under it: one is enough (Ümit #42912).
-  button.hidden = mine && PHONE.matches && sound?.ticket !== undefined && feedShown();
-  button.classList.toggle("on", running !== undefined && !mine);
-  button.classList.toggle("call-end", mine);
-  setIcon(button, mine ? "phone-off" : "phone", running && !mine ? "Join" : undefined);
-  button.title = mine ? "Hang up: you leave this room's call" : running ? `A call is running here: ${nameList(running.people.map(participantDisplayName))}. Join it` : "Call people in this room (experimental): what is said is written here";
-  button.setAttribute("aria-label", mine ? "Hang up this room's call" : running ? "Join the call in this room" : "Call people in this room");
+  const person = personHere();
+  const inRoom = conv !== undefined && !conv.archived && (conv.kind === "project" || conv.kind === "group") && conv.members.includes(page.me) && mayRing(conv).length + mayHear(conv).length > 0;
+  const withPerson = person !== undefined && !now.call?.room && (now.call?.people.some((p) => p.id === person) || now.call?.ringing.includes(person)) === true;
+  const mine = withPerson || (inRoom && now.call?.room?.id === conv.id);
+  const running = inRoom && !mine ? now.rooms?.find((r) => r.id === conv.id) : undefined;
+  // On a phone the call's own red button is enough (Ümit #42912). In a call, another room's does nothing (Ümit #43720).
+  dom.convCall.hidden = (!inRoom && person === undefined) || (mine ? PHONE.matches : now.call !== undefined);
+  const does = mine ? "end" : running ? "join" : "call";
+  dom.convCallWho.hidden = does !== "call" || !inRoom;
+  if (dom.convCall.hidden || dom.convCallWho.hidden) closeWho();
+  // Only when it becomes another one: a press on it would otherwise land on nothing.
+  if (button.dataset.does !== does) {
+    button.dataset.does = does;
+    button.classList.toggle("call-end", mine);
+    if (running) button.replaceChildren(h("span", "call-dot"), h("span", "icon-label", "Join"), h("span", "call-running"));
+    else setIcon(button, mine ? "phone-off" : "phone", mine ? undefined : "Call");
+  }
+  const time = button.querySelector<HTMLElement>(".call-running");
+  if (time && running) time.dataset.since = String(running.since);
+  tickRunning();
+  const name = person && participantDisplayName(person);
+  button.title = name ? (mine ? `Hang up: you leave the call with ${name}` : `Call ${name}`) : mine ? "Hang up: you leave this room's call" : running ? `A call is running here: ${listed(running.people)}. Join it` : "Call people in this room (experimental): what is said is written here";
+  button.setAttribute("aria-label", name ? (mine ? `Hang up the call with ${name}` : button.title) : mine ? "Hang up this room's call" : running ? "Join the call in this room" : "Call people in this room");
+  dom.convInCall.hidden = running === undefined;
+  dom.convInCall.textContent = dom.convInCall.title = running ? `${listed(running.people)} ${running.people.length === 1 ? "is" : "are"} in a call.${heardBy(running.listening)}` : "";
+  fitCall();
 }
-dom.convCallBtn.addEventListener("click", callRoom);
+dom.convCallBtn.addEventListener("click", () => {
+  const person = personHere();
+  if (person === undefined) callRoom();
+  else if (now.call) hangUp();
+  else call(person);
+});
+PHONE.addEventListener("change", drawRoomCall);
+
+function tickRunning(): void {
+  const time = dom.convCallBtn.querySelector<HTMLElement>(".call-running");
+  if (time) time.textContent = ` · ${clock(Number(time.dataset.since))}`;
+}
+
+/**
+ * Leaves out what the button can do without while the room's name is cut off (Ümit #43517): first the call's time and, on
+ * a phone, the arrow, then the word "Call" (styles.css).
+ */
+export function fitCall(): void {
+  const name = dom.convTitle;
+  if (dom.convCall.hidden || name.classList.contains("expanded")) return;
+  for (const drop of ["0", "1", "2"]) {
+    dom.convCall.dataset.drop = drop;
+    if (name.scrollWidth <= name.clientWidth && name.scrollHeight < name.clientHeight + 8) return;
+  }
+}
+// The bar's room changes with the window, the Workspace, the pins and the call's time.
+const barChanged = new ResizeObserver(() => requestAnimationFrame(fitCall));
+barChanged.observe(dom.convMenuBtn.parentElement!);
+
+let whoMenu: HTMLElement | undefined;
+function closeWho(focus = false): void {
+  if (!whoMenu) return;
+  whoMenu.remove();
+  whoMenu = undefined;
+  dom.convCallWho.setAttribute("aria-expanded", "false");
+  if (focus) dom.convCallWho.focus();
+}
+
+/** The arrow beside Call: the whole room, one person or one agent, ticked in the same window (Ümit #43517). */
+dom.convCallWho.addEventListener("click", () => {
+  if (whoMenu) return closeWho();
+  const conv = page.view.kind === "conversation" ? page.conversations.get(page.view.id) : undefined;
+  if (!conv) return;
+  const menu = h("div", "entry-menu name-menu call-who-menu");
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", "Choose who to call");
+  menuKeys(menu);
+  const item = (label: string, only?: string): void => {
+    const choice = control("entry-menu-item", () => {
+      closeWho(true);
+      callRoom(only);
+    });
+    choice.textContent = label;
+    choice.setAttribute("role", "menuitem");
+    menu.append(choice);
+  };
+  item("The whole room");
+  for (const [heading, ids] of [["People", mayRing(conv)], ["Agents", mayHear(conv)]] as const) {
+    if (ids.length > 0) menu.append(h("div", "ws-menu-head", heading));
+    for (const id of ids) item(participantDisplayName(id), id);
+  }
+  document.body.append(menu);
+  const at = dom.convCallWho.getBoundingClientRect();
+  menu.style.top = `${Math.round(at.bottom + 4)}px`;
+  menu.style.left = `${Math.round(Math.max(8, Math.min(at.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8)))}px`;
+  menu.style.maxHeight = `calc(100dvh - ${Math.round(at.bottom + 12)}px)`;
+  whoMenu = menu;
+  dom.convCallWho.setAttribute("aria-expanded", "true");
+  menu.querySelector<HTMLButtonElement>(".entry-menu-item")!.focus();
+});
+document.addEventListener("click", (event) => {
+  if (!dom.convCallWho.contains(event.target as Node)) closeWho();
+});
+// Before the Workspace's own Esc, which would hide it (pane.ts).
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (event.key !== "Escape" || !whoMenu) return;
+    event.preventDefault();
+    closeWho(true);
+  },
+  true
+);
+window.addEventListener("hashchange", () => closeWho());
+
+/** On the tab and the row of a room while a call runs in it, for those who are elsewhere (Ümit #43517). */
+export function callMark(id: string): HTMLElement[] {
+  if (!now.rooms?.some((r) => r.id === id)) return [];
+  const mark = h("span", "call-mark");
+  setIcon(mark, "phone");
+  mark.setAttribute("role", "img");
+  mark.title = "A call is on";
+  mark.setAttribute("aria-label", mark.title);
+  return [mark];
+}
 
 function decline(ring: IncomingRing): void {
   if (coming?.ring === ring.id) {
@@ -528,7 +655,10 @@ function sayMuted(mine: Sound): void {
 
 /** Frame "call" from the Hub: my call and who is calling me, as they are now. */
 export function applyCall(next: CallState, notice?: string): void {
+  const roomsWithCalls = (state: CallState): string => (state.rooms ?? []).map((r) => r.id).sort().join();
+  const moved = roomsWithCalls(next) !== roomsWithCalls(now);
   now = next;
+  if (moved) hooks.roomCalls();
   pictureCall(now.call);
   // Over, or moved to another page of mine: this one lets go of the microphone.
   if (sound?.ticket !== undefined && now.call?.device !== device) closeSound(sound);
@@ -602,7 +732,7 @@ function ringAloud(): void {
 
 /** The 📞 of `id`'s row (sidebar.ts). */
 export function callButton(id: string): HTMLButtonElement {
-  const button = h("button", "call-btn");
+  const button = h("button", "icon-btn call-btn");
   button.type = "button";
   button.dataset.person = id;
   button.append(icon("phone"));
@@ -668,13 +798,17 @@ function describe(at: MyCall, titled?: "here" | "elsewhere"): string {
   return parts.filter(Boolean).join(" · ");
 }
 
-const clock = (at: MyCall): string => {
-  if (at.since === undefined) return "";
-  const seconds = Math.max(0, Math.floor((Date.now() - at.since) / 1000));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+/** "4:12", "1:04:12", and never less than 0:00 should this device's clock be behind the Hub's. */
+const clock = (since: number | undefined): string => {
+  if (since === undefined) return "";
+  const seconds = Math.max(0, Math.floor((Date.now() - since) / 1000));
+  const two = (n: number): string => String(n % 60).padStart(2, "0");
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes}:${two(seconds)}` : `${Math.floor(minutes / 60)}:${two(minutes)}:${two(seconds)}`;
 };
 setInterval(() => {
-  if (now.call) for (const el of document.querySelectorAll(".call-time")) el.textContent = clock(now.call);
+  if (now.call) for (const el of document.querySelectorAll(".call-time")) el.textContent = clock(now.call.since);
+  tickRunning();
 }, 1000);
 
 /** Why the call hears nothing of me now, whatever I chose. */
@@ -705,7 +839,7 @@ function control(className: string, act: () => void): HTMLButtonElement {
 
 /** What the call is, its time, and "Move here" when another page of mine carries it. */
 function lineOf(at: MyCall, titled?: "here" | "elsewhere"): HTMLElement[] {
-  const parts: HTMLElement[] = [h("span", "call-with", describe(at, titled)), h("span", "call-time", clock(at))];
+  const parts: HTMLElement[] = [h("span", "call-with", describe(at, titled)), h("span", "call-time", clock(at.since))];
   if (at.room?.written) {
     const ear = control("link-btn call-ears", changeListening);
     ear.textContent = at.speaking ? `🔊 ${participantDisplayName(at.speaking)}` : at.thinking?.length ? `💭 ${nameList(at.thinking.map(participantDisplayName))} ${at.thinking.length === 1 ? "is" : "are"} thinking…` : at.listening?.length ? `👂 ${nameList(at.listening.map(participantDisplayName))} ${at.listening.length === 1 ? "is" : "are"} listening` : "👂 No agent is listening";

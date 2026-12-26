@@ -81,7 +81,8 @@ browserTest("Forward lists a renamed agent by its name and finds it by that name
 browserTest("group settings show a renamed agent by its name in member chips and the Add list_case253", async () => {
   const { page, context } = await openSite(hub, { human: "maya", hash: `#/c/${encodeURIComponent(group)}` });
   try {
-    await page.getByRole("button", { name: "People, agents and room settings" }).click({ timeout: 10_000 });
+    await page.locator("#conv-more-btn").click({ timeout: 10_000 });
+    await page.getByRole("menuitem", { name: "People and agents, settings…" }).click({ timeout: 5000 });
     const dialog = page.getByRole("dialog");
     // The member chips: what follows the "Members (n)" heading.
     const heading = dialog.getByRole("heading", { name: /^Members/ });

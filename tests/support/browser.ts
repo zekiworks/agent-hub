@@ -104,3 +104,10 @@ export async function openSite(hub: TestHub, options: OpenOptions = {}): Promise
   await page.goto(`${hub.url}/${options.hash ?? ""}`);
   return { page, context, errors };
 }
+
+/** The conversation's Files, from its ⋯ menu, opened in the Workspace. */
+export async function openFilesTab(page: Page): Promise<void> {
+  await page.locator("#conv-more-btn").click({ timeout: 10_000 });
+  await page.getByRole("menuitem", { name: "Files ▸" }).click({ timeout: 5000 });
+  await page.getByRole("menuitem", { name: "All files" }).click({ timeout: 5000 });
+}

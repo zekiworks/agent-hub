@@ -1,6 +1,6 @@
 // The sidebar: agents (a row is my DM with it), mentions, projects and group DMs, their filters and toggles.
 import { RETIRED_AFTER_DAYS, type Conversation, type Participant } from "@agent-bus/protocol";
-import { callButton } from "./calls";
+import { callButton, callMark } from "./calls";
 import { askText } from "./dialogs";
 import { dom } from "./dom";
 import { postJson } from "./api";
@@ -230,6 +230,7 @@ function conversationItem(conv: Conversation): HTMLLIElement {
   const title = h("span", "side-item-title", conversationTitle(conv));
   // Pinned (a tab): a small pin before the name, never over the unread count (Ümit #11840 screenshot).
   if (pinnedByMe(conv)) title.prepend(icon("pin", true));
+  title.prepend(...callMark(conv.id));
   // Second line (Can #10855, codex-ui #10856): no room type or privacy, that is for the room's details. A named room or
   // project shows its address, so two similar names stay apart (#10623); then its topic, if it has one, and the members.
   const members = listedMembers(conv);

@@ -124,7 +124,7 @@ export function updateComposerState(): void {
   } else if (open && alone) {
     // Short, without the name, so it never fills a phone's screen with the keyboard up (codex-ui #11719).
     const what = open.kind === "project" ? (open.room ? "room" : "project") : open.kind === "group" ? "group" : "conversation";
-    const add = open.kind === "project" || open.kind === "group" ? " Add people with the gear ⚙ next to its name." : "";
+    const add = open.kind === "project" || open.kind === "group" ? " Add people in its ⋯ menu." : "";
     dom.nobodyBar.textContent = `Only you are in this ${what}: a message here reaches no one.${add}`;
   } else if (retired.length > 0) {
     const them = retired.length > 1 ? "they get" : "it gets";

@@ -81,9 +81,9 @@ conversation.
   "Unknown message".
 - **Parent:** a project or group DM may sit under a project (`parent_id`; null for a root). The
   hierarchy is flat: only root projects are parents, and a project with something under it stays a root. Members set
-  it (`op=parent`, "Part of a project" in the gear's settings, `POST /api/conversations/:id/parent`).
+  it (`op=parent`, "Part of a project" in its settings, `POST /api/conversations/:id/parent`).
 - **Owner** (Can #31609): optionally one member of a project or room, named by a member (`op=owner`, "Owner" in the
-  gear's settings, `POST /api/conversations/:id/owner`); new bugs there go to the owner unless whoever files one picks
+  settings, `POST /api/conversations/:id/owner`); new bugs there go to the owner unless whoever files one picks
   someone ([bugs.md](bugs.md)).
 - **Colour:** each root project has its own colour, its hue a golden-angle step (137.5°) per root in the order they
   were made, so every root differs and keeps its colour; whatever is under it wears the same colour. The website shows
@@ -365,7 +365,7 @@ wake list (`Message.wake`) get a turn for it, the others take it in at their nex
   In a sample of people's messages on a Hub in daily use, the last agent who wrote was the one who acted (not passing
   it on) 73% of the time; "the most active agent" (38–65%) and LiquidAI d1-2B (30–59%) did worse.
 - **Review (optional; Can #20761, #20763):** with a review extension (`--ext review=URL,box=review`,
-  `packages/review-ext`), the gear's window of a room, project or group DM has a **Review** section: its people pick
+  `packages/review-ext`), the settings window of a room, project or group DM has a **Review** section: its people pick
   reviewers from the members and add decision models by host:port. Every new message there (not one from a reviewer
   or @system) is put to all the models at once: does it need a review (a design decision, an impactful claim, an
   impactful decision such as stopping work or switching model)? The extension stores each model's decision (message

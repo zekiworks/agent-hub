@@ -1,7 +1,7 @@
 // The main pane: header and messages (with quotes, receipts, attachments), and renderAll.
 import { addressedPeople, CALL_SYSTEM_SOURCE, chainParent, mentionedIds, RETIRED_AFTER_DAYS, senderLabel, type Conversation, type FileRef, type Message, type Quote, type ReceiptEvent } from "@agent-bus/protocol";
 import { renderFile } from "./attachments";
-import { drawRoomCall } from "./calls";
+import { drawRoomCall, fitCall } from "./calls";
 import { BRAND } from "./brand";
 import { setReplyTo, updateComposerState, type Answer } from "./composer";
 import { dom, followOn, nearBottom, PHONE, restoreReadingPosition, stopSwipe, swiping, whenStill } from "./dom";
@@ -65,8 +65,6 @@ export function renderHeader(): void {
   setNameMenu(undefined);
   dom.subgroupsPanel.hidden = true;
   dom.convParent.hidden = true;
-  dom.convSettingsBtn.hidden = true;
-  dom.convFilesBtn.hidden = true;
   if (view.kind === "draft") {
     const displayNames = nameList(view.to.map(participantDisplayName));
     const title = view.project !== undefined ? `@@${view.project}` : displayNames;
@@ -76,6 +74,7 @@ export function renderHeader(): void {
         ? `New project "${view.project}", open: anyone can find and join it — created when you send the first message.`
         : `New conversation between you and ${displayNames} — created when you send the first message.`;
     setTitleBase(`${title} · ${BRAND}`);
+    fitCall();
     return;
   }
   const conv = state.conversations.get(view.id);
@@ -90,14 +89,11 @@ export function renderHeader(): void {
   // The title in the text colour (#10099): a project's colour is its band in the list and the Workspace's shared tint.
   setTitleBase(`${title} · ${BRAND}`);
   setNameMenu("tab");
-  // ⚙ opens room, project and group settings. With threads on, the name starts a new thread outside DMs.
-  dom.convSettingsBtn.hidden = conv.kind !== "group" && conv.kind !== "project";
+  // With threads on, the name starts a new thread outside DMs.
   if (conv.kind !== "dm" && threadsOn()) {
     dom.convMenuBtn.setAttribute("aria-haspopup", "dialog");
     dom.convMenuBtn.setAttribute("aria-label", `${dom.convTitle.textContent}: start a new thread`);
   }
-  // Files beside it, in every conversation: its Shared files, by day (Ümit #25012; files.ts).
-  dom.convFilesBtn.hidden = false;
   // "Parent: @@reading" beside the name, a link to it (Can #11791), where the conversation is under a project I can see.
   const parent = conv.parentId ? state.conversations.get(conv.parentId) : undefined;
   if (parent) {
@@ -116,7 +112,7 @@ export function renderHeader(): void {
           ? " Ask a member to add you."
           : " You are viewing; you join when you send a message.";
     // A named room or project shows its address, the way links and agents reach it (#10623). No member list: it read
-    // as faded grey names; the people and agents are in the gear's settings (Ümit #19176).
+    // as faded grey names; the people and agents are in its settings (Ümit #19176).
     const parts =
       conv.kind === "project"
         ? [conv.title ? conversationAddress(conv) : "", conv.topic ?? "", `${conv.visibility ?? "open"} ${conv.room ? "room" : "project"}`].filter(Boolean)
@@ -127,6 +123,7 @@ export function renderHeader(): void {
     dom.convSubtitle.textContent = `${parts.join(" · ")}${parts.length > 0 ? "." : ""}${membership}${notify}${archived}`.trim();
   }
   renderSubgroups(conv);
+  fitCall();
 }
 
 /**
@@ -204,10 +201,10 @@ export function renderMessages(changed: "all" | "messages" = "all"): void {
     stopSwipe(redraw, followOn);
   }
   if (view.kind === "draft") {
-    // A new project with nobody named yet: the first message creates it; people and agents come in with the gear.
+    // A new project with nobody named yet: the first message creates it; people and agents come in with its settings.
     showEmpty(
       view.to.length === 0 && view.project !== undefined
-        ? `No messages yet. Your first message creates @@${view.project}; then add people and agents with the gear ⚙.`
+        ? `No messages yet. Your first message creates @@${view.project}; then add people and agents in its ⋯ menu.`
         : `No messages yet. Write below to start the conversation with ${nameList(view.to)}.`
     );
     return;
