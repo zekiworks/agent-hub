@@ -234,6 +234,80 @@ browserTest("a call that cannot start closes the microphone again", async () => 
   }
 }, 60_000);
 
+browserTest("whoever gives up while the phone still asks for the microphone is not in the call, and no microphone stays open (Codex #43010)", async () => {
+  const can = await open("can");
+  const umit = await open("umit", true);
+  try {
+    // The question of her phone stays until it is answered here.
+    await umit.page.evaluate(() => {
+      const w = window as unknown as { allow?: () => void; answers: unknown[] };
+      const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async (c) => {
+        await new Promise<void>((resolve) => (w.allow = resolve));
+        return real(c);
+      };
+    });
+    const allow = () => umit.page.evaluate(() => (window as unknown as { allow: () => void }).allow());
+    const answers: boolean[] = [];
+    let slow = false;
+    await umit.page.route("**/api/calls/*", async (route) => {
+      if (route.request().url().endsWith("/answer")) answers.push((route.request().postDataJSON() as { accept: boolean }).accept);
+      if (slow) await Bun.sleep(1200);
+      await route.continue();
+    });
+    const prompt = umit.page.getByRole("alertdialog", { name: "can is calling" });
+    const nobody = async () => {
+      await Bun.sleep(1000);
+      expect(await umit.live()).toBe(0);
+      expect(await can.page.getByText("With umit").count()).toBe(0);
+    };
+
+    // Not now, while its way to the Hub is slow and the phone's answer comes first.
+    await button(can.page, "Call umit").click();
+    await prompt.getByRole("button", { name: "Join" }).tap({ timeout: 10_000 });
+    slow = true;
+    await prompt.getByRole("button", { name: "Not now" }).tap();
+    await allow();
+    await prompt.waitFor({ state: "detached", timeout: 5000 });
+    await nobody();
+    expect(answers).toEqual([false]);
+
+    // Join is on its way to the Hub already: she leaves as soon as she is in.
+    slow = false;
+    await button(can.page, "Call umit").click({ timeout: 10_000 });
+    await prompt.getByRole("button", { name: "Join" }).tap({ timeout: 10_000 });
+    slow = true;
+    await allow();
+    for (const by = Date.now() + 5000; answers.length < 2; await Bun.sleep(20)) if (Date.now() > by) throw new Error("no answer went out");
+    await prompt.getByRole("button", { name: "Not now" }).tap();
+    await prompt.waitFor({ state: "detached", timeout: 5000 });
+    await nobody();
+    expect(answers).toEqual([false, true]);
+    slow = false;
+
+    // The caller gives up while her phone still asks.
+    const hangUp = can.page.locator("#call-hangup");
+    if (await hangUp.isVisible()) await hangUp.click();
+    await button(can.page, "Call umit").click({ timeout: 10_000 });
+    await prompt.getByRole("button", { name: "Join" }).tap({ timeout: 10_000 });
+    await hangUp.click();
+    await prompt.waitFor({ state: "detached", timeout: 5000 });
+    await allow();
+    await nobody();
+    expect(answers).toEqual([false, true]);
+
+    // And the next call works.
+    await button(can.page, "Call umit").click({ timeout: 10_000 });
+    await prompt.getByRole("button", { name: "Join" }).tap({ timeout: 10_000 });
+    await allow();
+    await can.page.locator("#call-line", { hasText: "With umit" }).waitFor({ timeout: 10_000 });
+    expect([...can.errors, ...umit.errors]).toEqual([]);
+  } finally {
+    await can.context.close();
+    await umit.context.close();
+  }
+}, 90_000);
+
 browserTest("📞 in a room says that it is written down, calls the room, and opens its thread", async () => {
   await Bun.sleep(1500);
   const { message } = await post(hub, "/api/messages", "can", { from: "can", to: "#launch", text: "the launch room" });
