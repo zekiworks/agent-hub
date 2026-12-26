@@ -8,6 +8,10 @@
 - When a phone turns your microphone off during a call, as an iPhone does for another app, the microphone button is crossed out and
   the others see you as muted. When it is back, the call says "They can hear you again."
 - A message whispered during a call says "Only this room heard you" under it, for you alone and in the browser it was sent from.
+- A room's ⋯ menu has **New bug…**, the form with that room chosen, and **Bugs**, the room's list, on the phone and on the
+  computer.
+- **New bug** on a phone has a **Paste** button beside each microphone. With the title still empty, the first line of a longer text
+  becomes the title and the rest the description. An iPhone asks with a small "Paste" of its own: tap that too.
 - In a call a listening agent answers when you say its name, also while others go on talking, and also when Turkish speech-to-text
   writes "Kodeks". A short Turkish sentence is taken for English less often, and one slow piece no longer holds up the rest.
 - **Whisper during a call:** go to another room, hold 🎤 in the message box, and only that room hears it. The call hears nothing

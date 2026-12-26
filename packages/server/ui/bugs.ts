@@ -15,7 +15,8 @@ import { renderMarkdown } from "./markdown";
 import { dictated } from "./dictate";
 import { isEditing, startEditing } from "./edit";
 import { askChoice } from "./dialogs";
-import { closePaneDialog, onWorkspaceChange, openPaneDialog, paneDialogShows, paneView, refreshPane, registerExtension, savedState, saveState, tabShown, whenStateRestored, type ClosedTab, type PanePlace } from "./pane";
+import { closePaneDialog, onWorkspaceChange, openPane, openPaneDialog, paneDialogShows, paneView, refreshPane, registerExtension, savedState, saveState, tabShown, whenStateRestored, type ClosedTab, type PanePlace } from "./pane";
+import { pasteButtons } from "./paste";
 import { placeConfirmed } from "./misplaced";
 import { keepInUse, renderOnPage, type OwnPage } from "./render";
 import { fileIdOf, TOUCH } from "./send";
@@ -2440,6 +2441,7 @@ function drawForm(body: HTMLElement, view: View, place: PanePlace, draft = "", f
   titleField.append(titleNote);
   // Where it goes, what it is, then who has it (Can #40762, Ümit #40773).
   form.append(whereField, titleField, labelled("Description", dictated(text), text, "optional: what goes wrong, and how to see it"), files.list, setupRow, linkRow, pickedList, linkNote, row);
+  pasteButtons(title, text);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const where = target();
@@ -2554,13 +2556,29 @@ function labelled(text: string, control: HTMLElement, named: HTMLElement = contr
   return label;
 }
 
+/** Whether the Hub has bugs: it runs the task extension. */
+const hasBugs = (): boolean => !!state.me && state.commands.some((command) => command.extension === "task");
+
+/**
+ * A project's or room's bugs in its ⋯ menu, on the phone too, where they were only behind a message's ⋯ (Ümit #44161):
+ * New bug… for its members, and Bugs, its tab in the Workspace.
+ */
+export function bugMenuItems(conv: Conversation): Array<{ label: string; choose: () => void }> {
+  if (conv.kind !== "project" || !hasBugs()) return [];
+  const mine = conv.members.includes(state.me);
+  return [
+    ...(mine ? [{ label: "New bug…", choose: () => newBug("pane", { kind: "conversation", id: conv.id }) }] : []),
+    { label: "Bugs", choose: () => openPane("bugs") },
+  ];
+}
+
 registerExtension({
   id: "bugs",
   // After Inbox, Bookmarks and Search in the rail (Can #31860).
   order: 43,
   title: () => "Bugs",
   // Wherever the Hub has its task extension: a project's or room's bugs there, every bug elsewhere.
-  applies: () => !!state.me && state.commands.some((command) => command.extension === "task"),
+  applies: hasBugs,
   rail: { icon: "bug", label: () => "Bugs", title: () => "Bugs: of the project or room on the left, or everywhere" },
   render: (body, view, place = "pane") => {
     // The Workspace's tab draws the screen of the room on the left, or of its pinned one (Ümit #35420).
@@ -2591,7 +2609,7 @@ registerExtension({
   // it, or a bug message's own page and a new bug similar to it (Ümit #38516); each in a dialog over the conversation.
   messageActions: [{
     icon: "bug",
-    applies: () => !!state.me && state.commands.some((command) => command.extension === "task"),
+    applies: hasBugs,
     title: (message) => (message.task?.type === "bug" ? `Open bug #${message.seq}'s page` : "File a bug about this message"),
     run: (message, selected) => {
       screens.dialog = message.task?.type === "bug" ? { kind: "bug", seq: message.seq } : { kind: "new", draft: contextOf(message, selected) };
@@ -2601,7 +2619,7 @@ registerExtension({
     },
   }, {
     icon: "copy-plus",
-    applies: (message) => !!message.task?.bug && mayFileIn(message) && state.commands.some((command) => command.extension === "task"),
+    applies: (message) => !!message.task?.bug && mayFileIn(message) && hasBugs(),
     title: (message) => `New bug similar to #${message.seq}`,
     run: (message) => newBug("pane", { kind: "conversation", id: message.conversationId }, { bug: message, kind: "related" }),
   }],

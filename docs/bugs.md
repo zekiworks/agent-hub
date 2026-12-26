@@ -225,7 +225,8 @@ to N minutes (1 to 35791), `0` turns it off.
 From the bug in the rail at the right edge (Can #31860), where the Hub runs the task extension. With a project or room
 on the left it lists the bugs there (a project's include those of the projects and rooms under it; "Everywhere" lists
 them all); elsewhere, every bug you can read. Every message's ⋯ has it too (Can #32103, #32109), in a dialog over
-the conversation: **File a bug about this message** opens New bug with the description starting with the message's
+the conversation; a project's or room's own ⋯ has **New bug…**, the form with that room chosen, for its members, and **Bugs**,
+this tab (Ümit #44161). On a message: **File a bug about this message** opens New bug with the description starting with the message's
 number and, when words in it were selected, those words quoted (`#31990`, a blank line, `> the words`); on a bug's
 own message it is **Open bug #n's page**, beside **New bug similar to #n** (below). The dialog is the tab itself: ← Bugs leads to the list there. That list has
 its own filters and search, as Bugs starts each time the dialog opens, and never changes the Workspace's Bugs (Codex
@@ -265,7 +266,10 @@ antigravity #36958; each room has its own Workspace, Ümit #43759). 🐞 on a bu
   the title says it all; Can #32317), the people (members by @name, or nobody), Priority and Related bugs (Can #40762);
   ✕ closes it, and once filed it shows the bug's page, which has + New bug too (Ümit #32191). Fields as in New
   room, 🎤 in Title and Description (Ümit #32186). Priorities say what they mean: P0 Urgent, P1 High, P2 Normal, P3
-  Low (Ümit #32189). The title is typed or dictated, or written from the description (Can #32051): ↻ beside it, or
+  Low (Ümit #32189). On a phone **Paste** stands beside each 🎤 (Ümit #44162), where the browser lets a page read the
+  clipboard (https); an iPhone then shows a Paste of its own to tap. With the title still empty, the first line of a text of
+  several lines becomes the title and the rest goes after what the description has; otherwise it goes to the cursor. A
+  text too long for the title goes to the description. The title is typed or dictated, or written from the description (Can #32051): ↻ beside it, or
   Create with it still empty, asks the Hub's title model (`--ext title=URL,box=title`, LFM3 on bariton); when none
   comes (the model is down, or the Hub has none), the form says why under the title. A model's title left as it was
   is a draft: the first agent woken in the bug's thread, the assignee when it is online, is asked once whether it fits
