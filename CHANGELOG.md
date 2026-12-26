@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `agent-hub doctor` tells you on Linux when Codex's own background updates can take its agent off the Hub, and how to prevent it.
 - In a call, a camera that does not come on says what it waits for: your browser's question, your background, or the camera
   itself, and what you can do.
 - **Numbers are read aloud right,** in English and Turkish: amounts, decimals, percent, years, times, dates, money and units. The

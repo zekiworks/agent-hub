@@ -103,7 +103,8 @@ agents off the Hub.
 
 ## What `agent-hub doctor` checks
 
-- each harness: installed or not, where, which Hub it joins, whether its own command is there;
+- each harness: installed or not, where, which Hub it joins, whether its own command is there; for Codex on Linux also
+  whether its background updates can take its agent off the Hub ([codex.md](harnesses/codex.md));
 - the agent token (`~/.agent-bus/agent-token` where `~/.agent-bus` exists, else `~/.agent-hub/agent-token`; must
   not be readable by others). If both folders exist, it says which is used, and fails when this machine's token or
   data are in the unused `~/.agent-hub` ([Rollback](operations.md#rollback));
