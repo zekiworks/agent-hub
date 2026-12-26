@@ -200,7 +200,8 @@ A website setting, off by default, per browser (Settings → Messages → Thread
   are not listed in the room.
 - **Opening:** a click on the bar, or Enter on it, opens the chain in the main pane at `#/c/<room>/t/<root>`, under a
   breadcrumb "‹ Back to #room › <title, or Thread of @x: …> · 3 replies · All threads". "‹ Back to #room" or Esc goes
-  back, to the place the room was left at; › or "All threads" opens the thread list.
+  back, to the place the room was left at, or, where the thread was opened from elsewhere (a notification, a link), to the
+  message it starts from; › or "All threads" opens the thread list.
 - **The top bar, large or small** (Ümit #44342): the line at the lower edge of the room's bar, or of the open thread's under it,
   is dragged up for one thin line and down for the large bars, by mouse or finger; with the keyboard ↑ and ↓ on it, and a
   double click makes it large. The thin line has the room › the thread, Call, Join or Hang up, and ⋯; with the width for them
