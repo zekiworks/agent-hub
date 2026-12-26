@@ -37,6 +37,7 @@ import { inlinedFiles, markInlined, placeInlined } from "./inline";
 import { chainLoaded, loadChain, loadMessages, loadThreadStart } from "./loading";
 import { activeAt, displayed, foldsThread, knownSubThreads, markThreadRead, threadsOn, unreadIn, type Threads } from "./threads";
 import { nameThreadHere, renameThread, showThreads, startSubThread } from "./threadlist";
+import { notSeenYet } from "./unread";
 import { startVoiceReply } from "./voice";
 import { missedReviewButton, missedReviewNote, noticeRating } from "./reviewlabels";
 import { reminderRow } from "./reminders";
@@ -323,10 +324,17 @@ export function renderMessages(changed: "all" | "messages" = "all"): void {
   putRows(nodes);
   drawnView = `${view.id}/${state.thread}`;
   if (place) keepPlace(place);
-  // Read up to the thread's own newest message (its sub-threads are read when opened).
-  if (inThread) markThreadRead(view.id, state.thread!, threads?.replies.get(state.thread!)?.at(-1)?.seq ?? state.thread!);
+  markOpenThread(threads);
   renderSpeaking();
   updateJump();
+}
+
+/** The open thread is read up to its own newest message (its sub-threads are read when opened), once that can be seen. */
+export function markOpenThread(threads?: Threads): void {
+  const { view, thread } = state;
+  if (view.kind !== "conversation" || thread === undefined || notSeenYet(view.id)) return;
+  const known = threads ?? displayed(state.caches.get(view.id)?.messages ?? []).threads;
+  if (known?.rootOf.get(thread) === thread) markThreadRead(view.id, thread, known.replies.get(thread)?.at(-1)?.seq ?? thread);
 }
 
 const redraw = (): void => renderMessages();
@@ -486,7 +494,7 @@ export function appendMessage(message: Message): boolean {
   seenLine(message, li);
   dom.messageList.append(...nodes);
   if (threads && state.thread !== undefined) {
-    markThreadRead(view.id, state.thread, message.seq);
+    markOpenThread(threads);
     renderCrumb(view.id, shown[0], threads, messages);
   }
   renderSpeaking();

@@ -768,3 +768,182 @@ callTest("the call's buttons are 48 px with a word under each that is part of th
   expect(await colours(can, "Stop sharing your screen")).toEqual({ red: false, green: true, muted: false });
   return [can, umit];
 });
+
+type HubState = { conversations: { id: string; seen?: Record<string, number> }[]; readMarks: { conversations: Record<string, number>; threads: Record<string, Record<number, number>> } };
+const hubState = async (who: Someone): Promise<HubState> => (await (await fetch(`${hub.url}/api/state`, { headers: hub.as(who.person) })).json()) as HubState;
+/** What the Hub has `who` as having read in `room`: the time others see as "Seen", and their mark for their other browsers. */
+async function marks(who: Someone, room: string): Promise<number[]> {
+  const state = await hubState(who);
+  return [state.conversations.find((c) => c.id === room)?.seen?.[who.person] ?? 0, state.readMarks.conversations[room] ?? 0];
+}
+
+const UNSEEN = {
+  "on coming back to the room": async ({ can, launch, other, press, visit, comes, unread, read }) => {
+    await press("Close the chat");
+    const { at } = await comes("while closed");
+    await visit(other);
+    await visit(launch);
+    expect(await chat(can)).toBe(0);
+    await unread(at);
+    // Open again at the newest message, which shows.
+    await press("Open the chat fully");
+    await read(at);
+  },
+  "by writing there": async ({ can, press, comes, unread, read }) => {
+    await press("Close the chat");
+    const { at } = await comes("while closed");
+    await can.page.locator("#composer-input").fill("written with the chat closed");
+    await can.page.locator("#send-btn").click();
+    await can.page.locator("#message-list li", { hasText: "written with the chat closed" }).waitFor({ state: "attached", timeout: 5000 });
+    expect(await chat(can)).toBe(0);
+    await unread(at);
+    await press("Open the chat fully");
+    await read(at);
+  },
+  "on opening it far from the newest message": async ({ can, launch, other, press, visit, comes, unread, read }) => {
+    await can.page.locator("#message-scroll").evaluate((el) => (el.scrollTop = 0));
+    await Bun.sleep(200);
+    await press("Close the chat");
+    const { at } = await comes("far below");
+    await press("Open the chat fully");
+    expect(await below(can)).toBeGreaterThan(300);
+    await unread(at);
+    // The next one too, and leaving and coming back to the same place changes nothing.
+    const later = await comes("and one more");
+    await visit(other);
+    await visit(launch);
+    expect(await below(can)).toBeGreaterThan(300);
+    await unread(at);
+    await can.page.locator("#message-scroll").evaluate((el) => (el.scrollTop = 1e9));
+    await read(later.at);
+  },
+  "in an open thread": async ({ can, launch, press, visit, comes, unread, read }) => {
+    const root = (await post(hub, "/api/messages", "can", { from: "can", to: "#launch", text: "the budget" })).message.seq as number;
+    await post(hub, `/api/messages/${root}/title`, "can", { from: "can", title: "Budget" });
+    await visit(`${launch}/t/${root}`);
+    await can.page.locator("#thread-crumb").waitFor({ timeout: 5000 });
+    const mark = async (): Promise<number> => (await hubState(can)).readMarks.threads[launch]?.[root] ?? 0;
+    await press("Close the chat");
+    const { seq, at } = await comes("said in the thread", root);
+    await unread(at);
+    expect(await mark()).toBeLessThan(seq);
+    await press("Open the chat fully");
+    await read(at);
+    await until(async () => (await mark()) >= seq, "the thread's mark");
+  },
+} satisfies Record<string, (at: {
+  can: Someone;
+  launch: string;
+  other: string;
+  press(name: string): Promise<void>;
+  visit(id: string): Promise<void>;
+  /** Umit writes in the room, or answers message `to`; can's page says so. */
+  comes(text: string, to?: number): Promise<{ seq: number; at: number }>;
+  /** Neither place on the Hub has what came at `at` as read, nor does this page say so. */
+  unread(at: number): Promise<void>;
+  read(at: number): Promise<void>;
+}) => Promise<void>>;
+
+for (const phone of [0, 390]) {
+  for (const [way, run] of Object.entries(UNSEEN)) {
+    callTest(`what came while the chat was closed for a call is not read ${way}, ${phone ? "on a phone" : "on a computer"}, but once it is in sight (Codex #44061)`, ["can", "umit"], async () => {
+      const { launch, other } = await rooms("can", "umit");
+      await post(hub, "/api/settings", "can", { from: "can", key: "threads", value: true });
+      const can = await open("can", { phone });
+      await enter(can, launch);
+      await begin(can, launch);
+      await cameraOn(can);
+      await until(async () => (await below(can)) <= 1, "the newest message");
+      const badge = can.page.locator("#room-list .side-item", { hasText: "launch" }).locator(".badge, .unread-badge").first();
+      await run({
+        can,
+        launch,
+        other,
+        press: async (name) => {
+          await button(can, name).click({ timeout: 5000 });
+          await frames(can);
+        },
+        visit: async (id) => {
+          await can.page.evaluate((to) => (location.hash = `#/c/${to}`), id);
+          await frames(can);
+        },
+        comes: async (text, to) => {
+          const { message } = await post(hub, "/api/messages", "umit", { from: "umit", text, ...(to ? { replyToSeq: to } : { to: "#launch" }) });
+          await badge.waitFor({ state: "attached", timeout: 5000 });
+          return { seq: message.seq, at: message.createdAt };
+        },
+        unread: async (at) => {
+          await Bun.sleep(400);
+          for (const mark of await marks(can, launch)) expect(mark).toBeLessThan(at);
+          expect(await badge.count()).toBe(1);
+        },
+        read: async (at) => {
+          await until(async () => (await marks(can, launch)).every((mark) => mark >= at), "the marks");
+          await until(async () => (await badge.count()) === 0, "the badge gone");
+        },
+      });
+      expect(await plays(can)).toBe(true);
+      return [can];
+    });
+  }
+}
+
+callTest("in a very low window nothing covers the message box or Send, in a call or not: the Workspace's head goes first, and all is back with the height (Codex #44067)", ["can", "umit"], async () => {
+  const { launch } = await rooms("can", "umit");
+  const can = await open("can", { size: [960, 640] });
+  await enter(can, launch);
+  await can.page.locator("#composer-input").fill("reply");
+  const rail = can.page.locator('#ws-rail [data-ext="search"]');
+  const lows = [[768, 420], [720, 405], [700, 390], [650, 375]] as const;
+  /** The messages' height in each low window, after pressing (not sending) in the box and on Send. */
+  const inReach = async (): Promise<number[]> => {
+    const heights: number[] = [];
+    for (const [width, height] of lows) {
+      await can.page.setViewportSize({ width, height });
+      await frames(can);
+      for (const part of ["#composer-input", "#send-btn"]) {
+        await can.page.locator(part).click({ trial: true, timeout: 3000 });
+        const box = (await can.page.locator(part).boundingBox())!;
+        expect([box.y >= 0, box.y + box.height <= height]).toEqual([true, true]);
+      }
+      expect(await below(can)).toBeLessThanOrEqual(1);
+      heights.push(await chat(can));
+      await shot(can, `low-${width}x${height}${(await can.page.locator("#call-feed").isVisible()) ? "-call" : ""}`);
+    }
+    await can.page.setViewportSize({ width: 960, height: 640 });
+    await frames(can);
+    return heights;
+  };
+  const alone = await inReach();
+  await rail.click();
+  const pane = await height(can, "#pane");
+  // As much of the messages as without the Workspace.
+  expect(await inReach()).toEqual(alone);
+  expect(await height(can, "#pane")).toBe(pane);
+  expect(await can.page.locator(".search-input").isVisible()).toBe(true);
+  // Lower and lower: all of it, its tabs alone, nothing of it; three lines of messages as long as any of it shows.
+  const forms: string[] = [];
+  for (let height = 640; height >= 400; height -= 10) {
+    await can.page.setViewportSize({ width: 960, height });
+    await frames(can);
+    await can.page.locator("#send-btn").click({ trial: true, timeout: 3000 });
+    const shown = await can.page.locator("#pane-close").isVisible();
+    const form = !shown ? "away" : (await can.page.locator(".ws-label").isVisible()) ? "whole" : "tabs";
+    if (forms.at(-1) !== form) forms.push(form);
+    if (!shown) continue;
+    await can.page.locator("#pane-close").click({ trial: true, timeout: 3000 });
+    expect(await chat(can)).toBeGreaterThanOrEqual(86);
+  }
+  expect(forms).toEqual(["whole", "tabs", "away"]);
+  await can.page.setViewportSize({ width: 960, height: 640 });
+  await frames(can);
+
+  await rail.click();
+  await begin(can, launch);
+  await cameraOn(can);
+  await inReach();
+  await rail.click();
+  await inReach();
+  expect(await plays(can)).toBe(true);
+  return [can];
+});

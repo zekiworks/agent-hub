@@ -6,8 +6,8 @@ that extensions serve.
 
 ## How an extension plugs in
 
-`packages/server/ui/pane.ts`: an extension registers `{ id, order, scope?, title(), applies(view), render(body, view,
-place?), shown?(visible), subject?(view), rail?, messageAction? }`. The Workspace ("like a desktop") holds tabs, one per thing opened in it,
+`packages/server/ui/pane.ts`: an extension registers `{ id, order, scope?, title(view), applies(view), render(body, view,
+place?), shown?(visible), subject?(view), moved?(from, to), rail?, messageAction? }`. The Workspace ("like a desktop") holds tabs, one per thing opened in it,
 named by what and whose: "Live · @webapp", "Checklist · #launch", "Your inbox". The sigil says what kind of thing it is.
 
 - **Entity extensions** (`scope` "entity", the default: Live, Home, Checklist, File, Shared, an agent's own page)
@@ -57,7 +57,9 @@ next thing opened replaces it. It is about its conversation (Checklist · #launc
 the list names it, Ümit #35420); where that has none of it any more, the tab says so rather than showing something else. 📌 on
 a tab pins it to what it shows: it then stays, through conversation changes, and a second click on it while
 shown opens its conversation on the left. An agent's Live opened from a room's menu has a tab of its own in that room, not
-pinned. Unpinned, a tab stays in the conversation on the left. Whether the Workspace is open in each conversation, and on which
+pinned. Unpinned, a tab stays in the conversation on the left. Each
+conversation's File tab has its own file. Of an item for all rooms (Search, Your inbox, Your last messages) there is one once it is
+pinned: it stands for a room's own (Codex #44068). Whether the Workspace is open in each conversation, and on which
 tab, is kept per browser and account, for the last 100 conversations; all the tabs (pinned or passing, global ones too) and the
 one shown are kept per browser tab, so a refresh brings them back (Can #34667, Codex #34757: in two browser tabs, each comes
 back as it was). A new browser tab opens the pinned tabs, kept per browser, and in each conversation the tab last shown there,
@@ -74,7 +76,8 @@ extension when it appears or goes (Live streams only then). The width is kept pe
 edge drags (the conversation keeps at least 420 px), double-click resets. In a window of 1100 px and less it is under the
 conversation, 45% of the window high unless its top edge was dragged, and at most what the title bar, a call, the message box
 and three lines of messages leave (Ümit #43760). When a call leaves it under 160 px, the call becomes its low row; then the
-Workspace shrinks, down to its head. On phones it is full screen, and the tabs scroll sideways.
+Workspace shrinks: to its head, to its tabs alone, and in a window too low for those (under about 440 px) it is away until the
+window is higher, so nothing ever covers the message box and Send (Codex #44067). On phones it is full screen, and the tabs scroll sideways.
 
 ## One pane, tabs by context
 

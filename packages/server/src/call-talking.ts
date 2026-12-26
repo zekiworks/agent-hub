@@ -32,8 +32,9 @@ export class Talking {
     this.roomNow = 1;
   }
 
-  get now(): boolean {
-    return performance.now() < this.until;
+  /** To someone who hears them since `from` (performance.now()): what was said before is not told either (Codex #44067). */
+  now(from = 0): boolean {
+    return performance.now() < this.until && this.until - STAYS_MS > from;
   }
 
   /** Muted, or gone. */

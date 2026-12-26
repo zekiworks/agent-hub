@@ -6774,6 +6774,15 @@ ul.md-list ul.md-list { list-style: circle; }
     border-top: 1px solid var(--border);
   }
 
+  /* Too low a window for all of it (pane.ts fitStack; Codex #44067): its tabs alone, then nothing of it. */
+  .app.with-pane.ws-thin .ws-label {
+    display: none;
+  }
+  .app.with-pane.ws-away .pane {
+    visibility: hidden;
+    overflow: hidden;
+  }
+
   .app.with-pane .ws-resize {
     top: -6px;
     bottom: auto;

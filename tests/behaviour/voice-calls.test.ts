@@ -113,6 +113,9 @@ class Phone {
   send(frame: unknown): void {
     if (this.channel?.readyState === WebSocket.OPEN) this.channel.send(JSON.stringify(frame));
   }
+  sound(frame: Int16Array<ArrayBuffer>): void {
+    this.channel?.send(frame);
+  }
   show(): void {
     this.send({ type: "shown", entries: (this.state.call?.people ?? []).map((p) => p.entry) });
   }
@@ -241,6 +244,29 @@ test("everyone in a call is told who is talking, when it changes, of those they 
   await until(() => says(zarife).includes(entry(can)), "his voice at hers");
   expect(outside.filter((frame) => frame.includes('"talking"'))).toEqual([]);
   page.close();
+}, 20_000);
+
+test("someone who comes in just after a person stopped is not told that they talk: they hear only silence (Codex #44067)", async () => {
+  const [can, umit, zarife] = open(["can", "umit", "zarife"]) as [Phone, Phone, Phone];
+  await talk(can, umit);
+  const entry = can.state.call!.people.find((p) => p.id === "can")!.entry;
+  can.prompt = false;
+  await umit.call("zarife");
+  await until(() => zarife.state.rings.length === 1, "her prompt");
+  await zarife.join();
+  await until(() => can.people.includes("zarife"), "her coming in");
+  await until(() => umit.talks.at(-1)?.includes(entry) === true, "his voice");
+  // His last sound, a little silence, then his page shows her: while Umit is still told that he talks.
+  can.pause(60_000);
+  const silence = setInterval(() => can.sound(new Int16Array(320)), 20);
+  await Bun.sleep(100);
+  can.show();
+  await Bun.sleep(900);
+  clearInterval(silence);
+  expect(zarife.talks.flat()).not.toContain(entry);
+  // What he says from then on she is told.
+  can.pause(0);
+  await until(() => zarife.talks.at(-1)?.includes(entry) === true, "his voice at hers");
 }, 20_000);
 
 test("someone declining or not answering ends a call nobody else is in", async () => {

@@ -18,7 +18,7 @@ import { renderSidebar } from "./sidebar";
 import { draftConversation, isCurrent, type MessageCache, mergeMessages, PAGE_SIZE, state } from "./state";
 import { shownMessage } from "./text";
 import { askThreads, noteThreads, threadsOn } from "./threads";
-import { countUnread, isUrgent, markRead, recountUnread, viewingNow } from "./unread";
+import { countUnread, isUrgent, markRead, notSeenYet, recountUnread, viewingNow } from "./unread";
 import { noteUiVersion } from "./update";
 
 /**
@@ -501,7 +501,8 @@ export function receive(message: Message, conversation: Conversation, actor?: st
       if (answersMe(message, conversation, previous, following) && actor !== state.me) showAnswer(message, conversation, where);
       countUnread(message, conversation);
     }
-  } else if (message.from === state.me && isCurrent(conversation.id)) {
+  } else if (message.from === state.me && isCurrent(conversation.id) && !notSeenYet(conversation.id)) {
+    // Else once it is drawn, with what came before it, and in sight (unread.ts).
     markRead(conversation.id);
   }
   const current = isCurrent(conversation.id);

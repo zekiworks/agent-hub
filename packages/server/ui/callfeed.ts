@@ -7,7 +7,6 @@
 // "tall", the chat closed.
 import { chatClosed, dom, PHONE, roomBehind } from "./dom";
 import { dragLine } from "./grip";
-import { hooks } from "./hooks";
 import { h } from "./html";
 import { icon, setIcon } from "./icons";
 
@@ -252,10 +251,7 @@ export function fitCall(place: Place = kept[where]): void {
   feed.classList.toggle("sized", sized && !isFull());
   feed.style.setProperty("--share", String(size === "tall" ? 1 : share));
   strip.hidden = feed.hidden || low || !withLine;
-  const closed = chatClosed();
   chat.classList.toggle("chat-closed", size === "tall" && !feed.hidden);
-  // What came meanwhile is seen now.
-  if (closed && !chatClosed()) hooks.chatInView();
   if (strip.hidden) return;
   dom.callUp.disabled = size === "row";
   dom.callDown.disabled = size === "tall";

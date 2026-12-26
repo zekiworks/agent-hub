@@ -1,7 +1,8 @@
 // Unread counts per conversation (from per-profile read markers), and which unread messages are for me.
 import { isJsonObject, taskOf, type Conversation, type Message, type MessagesResponse, type ReadMark } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
-import { chatClosed, PHONE, roomBehind } from "./dom";
+import { chatClosed, dom, PHONE, roomBehind } from "./dom";
+import { hooks } from "./hooks";
 import { renderMessages } from "./render";
 import { renderSidebar } from "./sidebar";
 import { isCurrent, PAGE_SIZE, state } from "./state";
@@ -50,12 +51,41 @@ export function readSince(conversationId: string): number {
   return state.readAt[conversationId] ?? state.readAt["*"] ?? 0;
 }
 
-/** The conversation is open, not closed for a call's pictures nor, on a phone, left for the list of conversations (#39818), and the tab is visible. */
-export function viewingNow(conversationId: string): boolean {
-  return isCurrent(conversationId) && !chatClosed() && !(PHONE.matches && roomBehind()) && document.visibilityState === "visible";
+/**
+ * Conversations with messages that came while their chat was closed for a call's pictures (Ümit #43605): they stay unread
+ * until the newest message is really in sight (markViewed), wherever the chat opens again (Codex #44061).
+ */
+const unseen = new Set<string>();
+
+/** Whether the open conversation `conversationId` has such messages. Asked before anything here marks it read. */
+export function notSeenYet(conversationId: string): boolean {
+  if (isCurrent(conversationId) && chatClosed() && state.unread.has(conversationId)) unseen.add(conversationId);
+  return unseen.has(conversationId);
 }
 
+function newestInSight(): boolean {
+  const newest = dom.messageList.lastElementChild?.getBoundingClientRect();
+  const view = dom.messageScroll.getBoundingClientRect();
+  return !!newest && newest.height > 0 && newest.top < view.bottom && newest.bottom > view.top;
+}
+
+// The chat opened, grew, was drawn or scrolled, and is laid out: what was not seen may be in sight now.
+const look = (): void => {
+  if (state.view.kind === "conversation" && unseen.has(state.view.id)) hooks.roomSeen();
+};
+dom.messageScroll.addEventListener("scroll", look, { passive: true });
+const watch = new ResizeObserver(look);
+for (const el of [dom.messageScroll, dom.messageList]) watch.observe(el);
+
+/** The conversation is open, not closed for a call's pictures nor, on a phone, left for the list of conversations (#39818), and the tab is visible. */
+const inView = (conversationId: string): boolean =>
+  isCurrent(conversationId) && !chatClosed() && !(PHONE.matches && roomBehind()) && document.visibilityState === "visible";
+
+/** Its messages are in view, and so is a new one that comes. */
+export const viewingNow = (conversationId: string): boolean => inView(conversationId) && !notSeenYet(conversationId);
+
 export function markRead(conversationId: string): void {
+  unseen.delete(conversationId);
   state.unread.delete(conversationId);
   state.attention.delete(conversationId);
   state.urgent.delete(conversationId);
@@ -131,6 +161,7 @@ export function countUnread(message: Message, conv: Conversation): void {
 function addUnread(message: Message, conv: Conversation): void {
   const add = (map: Map<string, number>): void => void map.set(conv.id, (map.get(conv.id) ?? 0) + 1);
   add(state.unread);
+  if (isCurrent(conv.id) && chatClosed()) unseen.add(conv.id);
   if (isForMe(message, conv)) add(state.attention);
   if (isUrgent(message, conv)) add(state.urgent);
 }
@@ -219,10 +250,15 @@ export async function refreshUnread(onPage?: (conv: Conversation, page: Messages
   renderSidebar();
 }
 
-/** The open conversation is in view again (the tab in front, what covered it gone): it is read. */
-export function markViewed(): void {
-  if (state.view.kind !== "conversation" || !viewingNow(state.view.id)) return;
+/**
+ * The open conversation may be in view again (the tab in front, what covered it gone, scrolled): then it is read. Gives
+ * whether it is. The one place that decides it for messages that came unseen, from the page as it is laid out now.
+ */
+export function markViewed(): boolean {
+  if (state.view.kind !== "conversation" || !inView(state.view.id)) return false;
+  if (notSeenYet(state.view.id) && !newestInSight()) return false;
   markRead(state.view.id);
   renderSidebar();
+  return true;
 }
 document.addEventListener("visibilitychange", markViewed);

@@ -4,7 +4,7 @@ import type { LinkSigner } from "../link-keys";
 import { api, PROFILE_KEY, SESSION_KEY, setLinkSigner } from "./api";
 import { reportProblem, reportStartRetries, startCrashLog } from "./crashlog";
 import { bookmarksChanged } from "./bookmarks";
-import { applyCall, callWords } from "./calls";
+import { applyCall, callWords, drawCallHere } from "./calls";
 import { bugPageStale, bugsChanged, linkedBugsStale } from "./bugs";
 import { historyChanged, historyStale } from "./history";
 import { tabsChanged } from "./tabs";
@@ -28,7 +28,7 @@ import { offerPush } from "./pushoffer";
 import { administers, watchUpdates } from "./updates";
 import { loadSignUps } from "./signups";
 import { askProfile } from "./profile";
-import { applyReceipt, keepLinksWhenCopied, pulseUnread, renderAll, renderMessages, showEmpty, updateSeenLine } from "./render";
+import { applyReceipt, keepLinksWhenCopied, markOpenThread, pulseUnread, renderAll, renderMessages, showEmpty, updateSeenLine } from "./render";
 import { navigate, parseHash, parseThread, takeLatestEntry, threadHash, viewHash } from "./routing";
 import { pushAddress, replaceAddress } from "./nav";
 import { threadsOf, threadsOn } from "./threads";
@@ -58,7 +58,7 @@ import { draftConversation, isCurrent, mergeMessages, participantDisplayName, st
 import { flashMessage, fetchMessage, forgetFetched, selectMessage, shownMessage } from "./text";
 import { closePane, enterPlace, refreshPane, restoreState } from "./pane";
 import { clearAnswersFor } from "./toast";
-import { loadReadMarkers, markRead, markViewed, readMarksChanged, readSince, refreshUnread } from "./unread";
+import { loadReadMarkers, markRead, markViewed, notSeenYet, readMarksChanged, readSince, refreshUnread } from "./unread";
 
 // Esc outside a text field steps out of the message I am in (Ümit #11622).
 // Messages copied by selecting them (the conversation, Bookmarks, History…) keep their links' addresses (Ümit #34455).
@@ -106,12 +106,16 @@ function applyView(view: View, behind?: "list" | "workspace"): void {
   state.view = resolved;
   state.thread = thread;
   enterPlace(resolved);
+  // First the call's place in this conversation, which may leave its chat closed: then nothing here is seen yet.
+  drawCallHere();
   if (resolved.kind === "conversation") {
     // What was unread pulses once as I arrive, and its banners fade with it (Can #11976).
     if (!behind || !PHONE.matches) {
       if (changed && (state.unread.get(resolved.id) ?? 0) > 0) pulseUnread(resolved.id, readSince(resolved.id));
-      markRead(resolved.id);
-      clearAnswersFor(resolved.id);
+      if (!notSeenYet(resolved.id)) {
+        markRead(resolved.id);
+        clearAnswersFor(resolved.id);
+      }
     }
     if (!state.caches.has(resolved.id)) void loadMessages(resolved.id);
     // Back to a room kept through a reconnect (Ümit #33906): shown as it was, joined to what came meanwhile.
@@ -144,6 +148,7 @@ function applyView(view: View, behind?: "list" | "workspace"): void {
     if (at === undefined) jumpToLatest();
     else restoreReadingPosition(at);
   }
+  if (resolved.kind === "conversation" && notSeenYet(resolved.id)) roomSeen();
 }
 
 const LAST_PLACE_KEY = "agent-bus.lastPlace";
@@ -260,14 +265,15 @@ dom.reportBtn.addEventListener("click", reportProblem);
 function roomInView(): void {
   if (!PHONE.matches || !(dom.app.classList.contains("phone-list") || dom.app.classList.contains("room-left"))) return;
   setPhoneList(false);
-  chatInView();
+  roomSeen();
 }
 hooks.roomInView = roomInView;
-function chatInView(): void {
-  markViewed();
-  if (state.view.kind === "conversation") clearAnswersFor(state.view.id);
+function roomSeen(): void {
+  if (!markViewed() || state.view.kind !== "conversation") return;
+  clearAnswersFor(state.view.id);
+  markOpenThread();
 }
-hooks.chatInView = chatInView;
+hooks.roomSeen = roomSeen;
 
 /**
  * Opens the conversation of message `seq` (loading earlier pages as needed), scrolls to it and flashes it. On a phone

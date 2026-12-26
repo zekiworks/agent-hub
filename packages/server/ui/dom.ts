@@ -180,8 +180,12 @@ export const chatClosed = (): boolean => dom.chat.classList.contains("chat-close
  */
 export const STACKED = window.matchMedia("(min-width: 641px) and (max-width: 1100px)");
 
-/** The height of the Workspace's head, its border on top included: under the conversation it is never lower. */
-export const headHeight = (): number => dom.pane.querySelector<HTMLElement>(".ws-head")!.offsetHeight + 1;
+let head = 0;
+/** The height of the Workspace's head, whole, its border on top included. */
+export function headHeight(): number {
+  if (!dom.app.classList.contains("ws-thin")) head = dom.pane.querySelector<HTMLElement>(".ws-head")!.offsetHeight + 1;
+  return head;
+}
 
 /** Whether this page runs as an app added to the Home Screen (or the Dock): no browser bar, so no Back button. */
 export function homeScreenApp(): boolean {

@@ -16,6 +16,6 @@ export const hooks = {
   roomInView: (): void => {},
   /** Seen from the call this page carries, `view` is the call's own room or another one; undefined without a call. */
   callFrom: (_view: View): "here" | "elsewhere" | undefined => undefined,
-  /** The messages show again after a call had their place (callfeed.ts): they are read now. */
-  chatInView: (): void => {},
+  /** Messages that came while a call had their place may be in sight now (unread.ts): then they are read. */
+  roomSeen: (): void => {},
 };
