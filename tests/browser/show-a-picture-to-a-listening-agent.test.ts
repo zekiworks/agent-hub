@@ -81,6 +81,32 @@ browserTest("a picture of my camera is sent to the agent listening as I saw it, 
     await Bun.sleep(300);
     expect(uploads).toHaveLength(0);
 
+    // The bare room, taken with no backdrop, is not shown once one is chosen while the picture is made (Codex #43022).
+    const choose = async (name: RegExp) => {
+      await button("Background").tap({ timeout: 5000 });
+      await page.getByRole("menuitemradio", { name }).tap();
+    };
+    await choose(/None/);
+    await page.locator(".call-mine video ~ canvas[hidden]").waitFor({ state: "attached", timeout: 5000 });
+    await page.evaluate(() => {
+      const w = window as unknown as { made?: () => void };
+      const real = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
+        // The still's, not the pictures for the others (smaller quality).
+        if (quality !== 0.9) return real.call(this, done, type, quality);
+        HTMLCanvasElement.prototype.toBlob = real;
+        real.call(this, (blob) => (w.made = () => done(blob)), type, quality);
+      };
+    });
+    await button("Show this to zeki").tap();
+    await page.waitForFunction(() => (window as unknown as { made?: () => void }).made, undefined, { timeout: 5000 });
+    await choose(/Blur/);
+    await page.evaluate(() => (window as unknown as { made: () => void }).made());
+    await show.getByText("There is no picture yet").waitFor({ timeout: 5000 });
+    expect(await show.locator("img").count()).toBe(0);
+    await show.getByRole("button", { name: "Cancel" }).tap();
+    await show.waitFor({ state: "detached", timeout: 5000 });
+
     // Another agent listens in his place, before Send or while the picture is on its way: nothing is posted, also once he is back
     // (Codex #43019).
     const listen = (agents: string[]) => post(hub, "/api/calls/listen", "umit", { call, agents });

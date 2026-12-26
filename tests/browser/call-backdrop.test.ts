@@ -12,7 +12,7 @@ let hub: TestHub;
 let chrome: Browser;
 beforeAll(async () => {
   if (!chromePath) return;
-  hub = startHub({ humans: ["can", "umit"] });
+  hub = startHub({ humans: ["can", "umit", "cem", "eda"] });
   chrome = await chromium.launch({
     executablePath: chromePath,
     args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
@@ -181,21 +181,22 @@ browserTest("behind a person in a call stands what they chose: the others see th
 }, 90_000);
 
 browserTest("in a dark room the person stays in front of the wallpaper, an empty one stays hidden, and my own picture says that nobody is seen (Ümit #43000)", async () => {
-  const [can, umit] = [await open("can"), await open("umit", true)];
+  // Not the two of the call before, which may still be ending.
+  const [cem, eda] = [await open("cem"), await open("eda", true)];
   try {
-    await button(can.page, "Call umit").click({ timeout: 10_000 });
-    await button(umit.page, "Join").tap({ timeout: 10_000 });
-    await button(can.page, "Camera on").click({ timeout: 10_000 });
-    await umit.page.locator(".call-picture:not(.blank)", { hasText: "can" }).waitFor({ timeout: 10_000 });
-    await button(can.page, "Background").click();
-    await can.page.getByRole("menuitemradio", { name: "Vectors and matrices" }).click();
-    const scene = (light: number, empty: boolean) => can.page.evaluate((now) => void Object.assign(window, now), { light, empty });
+    await button(cem.page, "Call eda").click({ timeout: 10_000 });
+    await button(eda.page, "Join").tap({ timeout: 10_000 });
+    await button(cem.page, "Camera on").click({ timeout: 10_000 });
+    await eda.page.locator(".call-picture:not(.blank)", { hasText: "cem" }).waitFor({ timeout: 10_000 });
+    await button(cem.page, "Background").click();
+    await cem.page.getByRole("menuitemradio", { name: "Vectors and matrices" }).click();
+    const scene = (light: number, empty: boolean) => cem.page.evaluate((now) => void Object.assign(window, now), { light, empty });
     /** What the other sees now, once a second of it is over. */
     const now = async () => {
       await Bun.sleep(1500);
-      return (await seenBy(umit.page)).at(-1)!;
+      return (await seenBy(eda.page)).at(-1)!;
     };
-    const note = can.page.locator(".call-nobody");
+    const note = cem.page.locator(".call-nobody");
     const bright = await now();
 
     // Her face is as dark as the camera has it, and not the wallpaper; the wall beside her is the wallpaper as before.
@@ -206,18 +207,18 @@ browserTest("in a dark room the person stays in front of the wallpaper, an empty
     expect(await note.isVisible()).toBe(false);
 
     await scene(0.04, true);
-    await can.page.getByText("It's too dark to see you").waitFor({ timeout: 5_000 });
+    await cem.page.getByText("It's too dark to see you").waitFor({ timeout: 5_000 });
     const wallpaper = await now();
     expect(apart(wallpaper.slice(0, 6), bright.slice(0, 6))).toBeLessThan(30);
     expect(apart(wallpaper.slice(6), dark.slice(6))).toBeGreaterThan(15);
-    if (process.env.SHOTS) await can.page.screenshot({ path: `${process.env.SHOTS}/too-dark.png` });
+    if (process.env.SHOTS) await cem.page.screenshot({ path: `${process.env.SHOTS}/too-dark.png` });
     await scene(1, true);
-    await can.page.getByText("You are not in the picture").waitFor({ timeout: 5_000 });
+    await cem.page.getByText("You are not in the picture").waitFor({ timeout: 5_000 });
     await scene(1, false);
     await note.waitFor({ state: "hidden", timeout: 5_000 });
-    expect([...can.errors, ...umit.errors]).toEqual([]);
+    expect([...cem.errors, ...eda.errors]).toEqual([]);
   } finally {
-    await can.context.close();
-    await umit.context.close();
+    await cem.context.close();
+    await eda.context.close();
   }
 }, 60_000);

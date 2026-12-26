@@ -152,6 +152,7 @@ function begin(mine: Camera, stream: MediaStream, ended: () => void): void {
 function dressCamera(): void {
   const mine = camera;
   if (!mine?.stream || mine.screen) return;
+  looks++;
   mine.dressing?.close();
   delete mine.dressing;
   delete mine.bare;
@@ -545,17 +546,21 @@ export function myPictureButtons(): HTMLButtonElement[] {
   return [backdropButton(dressCamera), ...(HANDHELD ? [flipButton()] : [])];
 }
 
+/** Counts what may change what the others see of me: another camera, screen or backdrop. */
+let looks = 0;
 /** The longest side of a still of my screen: its text stays readable. */
 const STILL_SIDE = 2000;
 
 /**
  * One picture of what I show, as a file: my screen, or my camera's as the others get it, so with a backdrop only one it
- * is already in, never the bare room (Codex #42997). Undefined while there is none.
+ * is already in, never the bare room (Codex #42997). Undefined while there is none, or when I changed what I show meanwhile
+ * (Codex #43022).
  */
 export async function still(): Promise<{ file: File; of: "camera" | "screen" } | undefined> {
   const mine = camera;
   if (!mine?.stream) return undefined;
   const { dressing } = mine;
+  const look = looks;
   const taken = h("canvas");
   if (dressing) {
     if (!dressing.count) return undefined;
@@ -571,7 +576,7 @@ export async function still(): Promise<{ file: File; of: "camera" | "screen" } |
   }
   const of = mine.screen ? "screen" : "camera";
   const jpeg = await new Promise<Blob | null>((resolve) => taken.toBlob(resolve, "image/jpeg", 0.9));
-  return jpeg ? { file: new File([jpeg], `${of}.jpg`, { type: "image/jpeg" }), of } : undefined;
+  return jpeg && camera === mine && look === looks ? { file: new File([jpeg], `${of}.jpg`, { type: "image/jpeg" }), of } : undefined;
 }
 
 /** Who sees what I show: my screen, or that nobody does while only agents listen, who only hear (Ümit #42972, #42989). */
