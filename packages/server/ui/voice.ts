@@ -734,10 +734,15 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
     // From a small recording of its own beside it, which nobody else gets.
     const sofar: SpokenSoFar = { words: "" };
     const slices: Blob[] = [];
-    rec.preview = new MediaRecorder(rec.stream, { mimeType: rec.recorder.mimeType, audioBitsPerSecond: 32_000 });
-    rec.preview.addEventListener("dataavailable", (event) => void (event.data.size > 0 && slices.push(event.data)));
-    rec.preview.start(LIVE_SLICE_MS);
-    void writeLive(rec, slices, sofar, () => showSpoken(sofar.words));
+    try {
+      const preview = new MediaRecorder(rec.stream, { mimeType: rec.recorder.mimeType, audioBitsPerSecond: 32_000 });
+      preview.addEventListener("dataavailable", (event) => void (event.data.size > 0 && slices.push(event.data)));
+      preview.start(LIVE_SLICE_MS);
+      rec.preview = preview;
+      void writeLive(rec, slices, sofar, () => showSpoken(sofar.words));
+    } catch {
+      // A phone that records only once at a time: the recording itself goes on, without the words meanwhile.
+    }
   }
   // Let go while the microphone was opening: that was a click, so keep recording until Send.
   setLatched(!held);

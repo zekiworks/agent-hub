@@ -493,6 +493,21 @@ browserTest("a voice message shows its words while they are spoken, leaves the d
     await words.getByText("we ship on friday").waitFor({ timeout: 10_000 });
     await page.getByRole("button", { name: "Delete the recording" }).click();
     expect(await words.isVisible()).toBe(false);
+
+    // A phone that records only once at a time still records.
+    await page.evaluate(() => {
+      const start = MediaRecorder.prototype.start;
+      MediaRecorder.prototype.start = function (slice) {
+        if (slice) throw new DOMException("one at a time", "InvalidStateError");
+        start.call(this);
+      };
+    });
+    await Bun.sleep(800);
+    await page.locator("#voice-btn").click();
+    await Bun.sleep(2500);
+    expect([await words.isVisible(), await page.locator("#voice-rec").isVisible()]).toEqual([false, true]);
+    await page.locator("#voice-btn").click();
+    for (const by = Date.now() + 10_000; (await page.locator(".msg-audio audio").count()) < 2; await Bun.sleep(100)) if (Date.now() > by) throw new Error("the recording was not sent");
     expect(umit.errors).toEqual([]);
   } finally {
     await umit.context.close();
