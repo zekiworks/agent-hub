@@ -3,6 +3,7 @@ import { fitCall } from "./callfeed";
 import { autosize, resetEmptyPhoneComposer } from "./composer";
 import { dom, nearBottom, PHONE, scrollToBottom } from "./dom";
 import { isCurrent, state } from "./state";
+import { openThread } from "./threads";
 
 // The iOS keyboard covers the page instead of shrinking it: pin the page to the visible area above it
 // (CSS vars --vvh and --vvt), so the message box sits on the keyboard and the newest messages right above.
@@ -133,7 +134,7 @@ export function wasBehind(): "list" | "workspace" | undefined {
 // list); from the room it goes to the list as before.
 dom.backBtn.addEventListener("click", () => {
   dom.input.blur();
-  if (state.thread !== undefined && state.view.kind === "conversation") location.hash = `#/c/${encodeURIComponent(state.view.id)}`;
+  if (openThread() !== undefined && state.view.kind === "conversation") location.hash = `#/c/${encodeURIComponent(state.view.id)}`;
   else setPhoneList(true);
 });
 

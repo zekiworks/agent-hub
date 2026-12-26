@@ -238,7 +238,11 @@ function heldMessage(): HTMLElement | undefined {
 }
 
 // A press too: the scroll bar, "Load earlier messages".
-for (const kind of ["wheel", "pointerdown", "touchstart", "keydown"] as const) dom.messageScroll.addEventListener(kind, () => (held = undefined), { passive: true });
+for (const kind of ["wheel", "pointerdown", "touchstart", "keydown"] as const) {
+  dom.messageScroll.addEventListener(kind, () => ((held = undefined), (ownMoves += 1)), { passive: true });
+}
+/** How often I took hold of the messages myself: unchanged, whoever takes me to a message late may still do so. */
+export let ownMoves = 0;
 
 export function nearBottom(): boolean {
   if (heldMessage()) return false;
