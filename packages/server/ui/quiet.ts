@@ -161,13 +161,13 @@ export function quietWhilePlaying(audio: HTMLAudioElement): void {
   hold(audio);
   audio.addEventListener("play", async () => {
     over ??= quiet("listen");
-    const from = held.get(audio);
-    if (from === undefined || waiting) return void (waiting && audio.pause());
+    if (waiting) return audio.pause();
+    if (!held.has(audio)) return;
     // Not silently on, nor to its end: a short answer was over before the other tab had answered (Codex #43861).
     waiting = true;
     audio.pause();
     await quietKnown();
-    audio.currentTime = from;
+    audio.currentTime = held.get(audio) ?? audio.currentTime;
     release(audio);
     waiting = false;
     await audio.play().catch(ended);
@@ -178,7 +178,8 @@ export function quietWhilePlaying(audio: HTMLAudioElement): void {
     if (calls.size > 0) audio.muted = true;
     else held.delete(audio);
   });
-  audio.addEventListener("seeked", () => !waiting && held.has(audio) && hold(audio));
+  // Sought to and played at once, as "at 0:39" does, or sought while it waits: from there (Codex #43890).
+  audio.addEventListener("seeking", () => held.has(audio) && held.set(audio, audio.currentTime));
   const ended = (): void => {
     if (waiting) return;
     // Paused by the wait, whose event comes once it plays again.

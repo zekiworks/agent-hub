@@ -288,16 +288,16 @@ browserTest("another tab's recording and what it plays are not heard in the call
       // Near its end: what is left is over before the tab is free again, and is heard all the same (Codex #43861).
       const from = Math.max(0, audio.duration - 0.4);
       audio.currentTime = from;
-      await new Promise((r) => setTimeout(r, 300));
       audio.addEventListener("play", () => {
         for (const until = Date.now() + 600; Date.now() < until; );
       }, { once: true });
       void audio.play().catch(() => undefined);
       const heard = await sounding;
       await new Promise((resolve) => audio.addEventListener("ended", resolve, { once: true }));
-      return { before, ...heard, off: Math.abs(heard.from - from), ready: audio.readyState };
+      return { before, ...heard, off: heard.from - from, ready: audio.readyState };
     });
-    expect(sounds.off).toBeLessThan(0.05);
+    // Sought to and played in one go, as "at 0:39" does (Codex #43890).
+    expect(Math.abs(sounds.off)).toBeLessThan(0.05);
     expect(await can.page.evaluate(() => (window as unknown as { sentAt: number }).sentAt)).toBeLessThanOrEqual(sounds.at);
     expect([sounds.before, sounds.ready >= 3]).toEqual([true, true]);
     await heard();
