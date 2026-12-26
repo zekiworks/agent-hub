@@ -180,7 +180,7 @@ browserTest("a phone has the conversation's pages in ⋯ itself, all in reach on
 }, 40_000);
 
 browserTest("a room's many agents are one Live line that unfolds, its pages have a heading, and the open page the ✓ instead of a \"File\" (Ümit #43453)", async () => {
-  const agents = await Promise.all(["ada", "ben", "cleo", "dan", "eve"].map((name) => connectAgent(hub, name)));
+  const agents = await Promise.all(["ada", "ben", "cleo", "dan", "a-very-long-agent-name"].map((name) => connectAgent(hub, name)));
   const room = (await post<{ conversation: { id: string } }>(hub, "/api/messages", "carol", { from: "carol", to: "#bench", text: "the bench" })).conversation.id;
   await post(hub, `/api/conversations/${room}/members`, "carol", { from: "carol", ids: agents.map((a) => a.id) });
   const fileId = await upload("scores.html", "text/html", "<h1>Bench scores</h1>");
@@ -200,13 +200,23 @@ browserTest("a room's many agents are one Live line that unfolds, its pages have
     await menu.getByRole("menuitem", { name: /^Live/ }).click();
     now = await seen();
     expect(now.slice(now.indexOf("Live · 5 agents ▾") + 1, -2).sort()).toEqual(agents.map((a) => `@${a.id}`).sort());
-    const box = (await menu.boundingBox())!;
-    expect(box.x + box.width).toBeLessThanOrEqual(1400);
+    // The longest name in one line, in sight.
+    const long = menu.getByRole("menuitemcheckbox", { name: /long-agent-name/ });
+    const [box, line, short] = [(await menu.boundingBox())!, (await long.boundingBox())!, (await menu.getByRole("menuitemcheckbox", { name: "@ada" }).boundingBox())!];
+    expect([box.x + box.width <= 1400, line.height]).toEqual([true, short.height]);
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/wsmenu-2.png` });
-    await menu.getByRole("menuitem", { name: /^Live/ }).click();
+    // Drawn again, as when another page is published, it stays as the reader has it; opened afresh it is folded.
+    await post(hub, `/api/conversations/${room}/published`, "carol", { from: "carol", fileId, name: "Bench results, again" });
+    await menu.getByText("Bench results, again").waitFor({ timeout: 5_000 });
+    expect(await seen()).toContain("@ada");
+    await page.keyboard.press("Escape");
+    await page.locator("#conv-title, .conv-bar").first().click({ position: { x: 5, y: 5 } });
+    await menu.waitFor({ state: "detached", timeout: 5_000 });
+    await page.getByRole("button", { name: /^Workspace/ }).click();
+    await menu.waitFor({ timeout: 5_000 });
     expect(await seen()).not.toContain("@ada");
 
-    await menu.getByRole("menuitemcheckbox", { name: "Bench results" }).click();
+    await menu.getByRole("menuitemcheckbox", { name: "Bench results", exact: true }).click();
     await page.frameLocator("iframe[title='The attached page']").getByRole("heading", { name: "Bench scores" }).waitFor({ timeout: 10_000 });
     await page.getByRole("button", { name: /^Workspace/ }).click();
     now = await seen();
@@ -214,7 +224,7 @@ browserTest("a room's many agents are one Live line that unfolds, its pages have
     expect(now.filter((label) => /^File( |$|·)/.test(label))).toEqual([]);
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/wsmenu-3.png` });
     // Chosen again, it closes.
-    await menu.getByRole("menuitemcheckbox", { name: "Bench results" }).click();
+    await menu.getByRole("menuitemcheckbox", { name: /^Bench results\s*✓/ }).click();
     await page.locator("iframe[title='The attached page']").waitFor({ state: "hidden", timeout: 5_000 });
     expect(errors).toEqual([]);
   } finally {

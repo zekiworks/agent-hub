@@ -773,7 +773,9 @@ export function workspaceMenuChanged(): void {
   renderOpenMenuButton(dom.paneBtn.dataset.shown ?? "");
   document.dispatchEvent(new Event("workspace-menu-changed"));
   if (!menu) return;
+  const unfolded = liveUnfolded;
   closeMenu();
+  liveUnfolded = unfolded;
   if (!dom.paneBtn.hidden) dom.paneBtn.click();
 }
 
@@ -820,8 +822,10 @@ function renderOpenMenuButton(shownId: string): void {
 let menu: HTMLElement | undefined;
 /** More agents than this fold into one Live line: ten of them hid what else was in the menu (Ümit #43453). */
 const LIVE_LINES = 3;
-let liveUnfolded = false;
+/** Whether the reader unfolded them in the open menu; until then they are when one of their Live is open. */
+let liveUnfolded: boolean | undefined;
 function closeMenu(): void {
+  liveUnfolded = undefined;
   menu?.remove();
   menu = undefined;
 }
@@ -857,6 +861,8 @@ dom.paneBtn.addEventListener("click", (event) => {
   const place = (box: HTMLElement): void => {
     const anchor = [dom.paneBtn, dom.convMoreBtn].find((b) => b.offsetParent !== null) ?? dom.convMenuBtn;
     const r = anchor.getBoundingClientRect();
+    // As wide as it wants to be, not as what is right of it now lets it.
+    box.style.left = "0";
     const w = box.offsetWidth;
     box.style.left = `${Math.round(Math.max(8, Math.min(r.right - w, innerWidth - w - 8)))}px`;
     box.style.top = `${Math.round(r.bottom + 4)}px`;
@@ -894,7 +900,7 @@ dom.paneBtn.addEventListener("click", (event) => {
       for (const live of lives) live.hidden = !on;
     };
     for (const live of lives) live.classList.add("entry-menu-sub");
-    draw(liveUnfolded || anyLive);
+    draw(liveUnfolded ?? anyLive);
     fold.addEventListener("click", (e) => {
       e.stopPropagation();
       liveUnfolded = fold.getAttribute("aria-expanded") !== "true";
@@ -904,7 +910,10 @@ dom.paneBtn.addEventListener("click", (event) => {
   }
   // What was published here has a heading, so it does not read as one more tool of the Workspace (Ümit #43453).
   if (pages.length > 0) menu.append(h("div", "ws-menu-head", "Pages published here"));
-  for (const page of pages) add(page.label, tabs.find((t) => t.ext === page.shownIn), page.choose, page.title);
+  for (const page of pages) {
+    const shows = tabs.filter((t) => t.ext === page.shownIn);
+    add(page.label, shows.find((t) => t === active || t === shownActive) ?? shows[0], page.choose, page.title);
+  }
   if (open && active) {
     const close = h("button", "entry-menu-item ws-menu-close", "Hide Workspace");
     close.type = "button";
