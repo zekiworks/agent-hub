@@ -1,12 +1,12 @@
-// What stands behind me in a call (Ümit #42764): my room, my room blurred, or a wallpaper; chosen on my own picture and
-// remembered in this browser. The others get only pictures it is in, and nothing of the room before it is there. The
-// person is found on this device (backdrop-worker.ts); no picture leaves it for that.
+// What stands behind me in a call (Ümit #42764): my room, my room blurred, or a wallpaper; chosen among the call's buttons
+// or in Settings (Ümit #43624), one choice, remembered in this browser. The others get only pictures it is in, and nothing
+// of the room before it is there. The person is found on this device (backdrop-worker.ts); no picture leaves it for that.
 import { PICTURE_MS, PICTURE_SIDE } from "../src/call-video";
 import type { Dressed, DressJob } from "./backdrop-worker";
 import type { Pixels } from "./dressing";
-import { dom } from "./dom";
 import { h } from "./html";
 import { setIcon } from "./icons";
+import { Pace } from "./pace";
 import { drawWallpaper } from "./wallpapers";
 
 const KEY = "agent-bus.backdrop";
@@ -21,6 +21,26 @@ type Backdrop = (typeof CHOICES)[number][0];
 
 /** None could be put in: this page goes on without, the choice stays for the next one. */
 let broken = false;
+
+/** My camera takes another choice at once. */
+let changed = (): void => undefined;
+export function whenBackdropChanges(act: () => void): void {
+  changed = act;
+}
+
+function choose(id: Backdrop): void {
+  if (id === backdrop()) return;
+  localStorage.setItem(KEY, id);
+  tellChoice();
+}
+
+function tellChoice(): void {
+  broken = false;
+  changed();
+  drawSetting();
+}
+// Chosen on another page of this browser, which may be the one with Settings open.
+window.addEventListener("storage", (event) => event.key === KEY && tellChoice());
 
 export function backdrop(): Backdrop {
   if (broken) return "none";
@@ -53,9 +73,13 @@ let putUp = Math.floor(Math.random() * 6);
 /** `made`: another one is there. `failed`: there will be none, nor a Dressing if that is so from the start. */
 export function dress(view: HTMLVideoElement, shownPeople: () => number[], made: () => void, failed: () => void): Dressing | undefined {
   const choice = backdrop();
+  let closed = false;
   const fail = (): void => {
+    // Another backdrop, or none, is in its place already: that one is not to be taken for broken, which would show my room.
+    if (closed) return;
     broken = true;
     failed();
+    drawSetting();
   };
   let worker: Worker;
   try {
@@ -67,7 +91,6 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
   const taking = h("canvas");
   const others = h("canvas");
   const turn = putUp++;
-  let next: ReturnType<typeof setTimeout> | undefined;
   let startedAt = 0;
   let size = "";
   let takenOf = -1;
@@ -83,9 +106,10 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
       fail();
     }
   };
+  const pace = new Pace(take);
   const capture = (): void => {
     const again = view.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || view.videoWidth === 0 || view.currentTime === takenOf;
-    if (again) return void (next = setTimeout(take, PICTURE_MS / 4));
+    if (again) return pace.in(PICTURE_MS / 4);
     startedAt = performance.now();
     takenOf = view.currentTime;
     shown = shownPeople();
@@ -117,6 +141,7 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
     canvas.getContext("2d")!.putImageData(new ImageData(data, width, height), 0, 0);
   };
   worker.onmessage = ({ data: dressed }: MessageEvent<Dressed>) => {
+    if (closed) return;
     if (dressed === "failed") return fail();
     try {
       put(others, dressed.others);
@@ -132,7 +157,7 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
     dressing.count++;
     dressing.shown = shown;
     made();
-    next = setTimeout(take, Math.max(0, startedAt + PICTURE_MS - performance.now()));
+    pace.in(Math.max(0, startedAt + PICTURE_MS - performance.now()));
   };
   worker.onerror = fail;
   const dressing: Dressing = {
@@ -140,18 +165,19 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
     count: 0,
     shown,
     close() {
-      clearTimeout(next);
+      closed = true;
+      pace.stop();
       worker.terminate();
       nobodyNote.hidden = true;
     },
   };
-  next = setTimeout(take);
+  pace.in(0);
   return dressing;
 }
 
-/** On my own picture: opens the choice; `changed` once another one is made. */
-export function backdropButton(changed: () => void): HTMLButtonElement {
-  const button = h("button", "call-control call-backdrop");
+/** Among the call's buttons (calls.ts): opens the choice. */
+export function backdropButton(): HTMLButtonElement {
+  const button = h("button", "call-control");
   button.type = "button";
   setIcon(button, "wallpaper");
   button.title = "Background";
@@ -168,19 +194,15 @@ export function backdropButton(changed: () => void): HTMLButtonElement {
       item.type = "button";
       item.setAttribute("role", "menuitemradio");
       item.setAttribute("aria-checked", String(id === backdrop()));
-      item.addEventListener("click", () => {
-        if (id === backdrop()) return;
-        broken = false;
-        localStorage.setItem(KEY, id);
-        changed();
-      });
+      item.addEventListener("click", () => choose(id));
       menu.append(item);
     }
-    // In the feed, which hides everything else while it fills the screen.
-    dom.callFeed.append(menu);
+    // Where its button is: the feed hides everything else while it fills the screen, and so does an open window.
+    (button.closest("dialog, #call-feed") ?? document.body).append(menu);
     const at = button.getBoundingClientRect();
     menu.style.left = `${Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8))}px`;
-    menu.style.top = `${Math.max(8, Math.min(at.bottom + 4, innerHeight - menu.offsetHeight - 8))}px`;
+    const below = at.bottom + 4;
+    menu.style.top = `${below + menu.offsetHeight + 8 <= innerHeight ? below : Math.max(8, at.top - 4 - menu.offsetHeight)}px`;
     menu.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
   });
   return button;
@@ -197,3 +219,45 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   closeMenu();
 });
+
+// ---- In Settings ----
+
+/** The same choice in Settings, before and after a call too; nothing where a browser gives no camera. */
+export function backdropSetting(): HTMLElement | string {
+  if (typeof navigator.mediaDevices?.getUserMedia !== "function") return "";
+  const group = h("div", "backdrop-choices");
+  group.setAttribute("role", "radiogroup");
+  group.setAttribute("aria-label", "Behind you in calls");
+  for (const [id, label] of CHOICES) {
+    const radio = h("input");
+    radio.type = "radio";
+    radio.name = "backdrop";
+    radio.value = id;
+    radio.checked = id === backdrop();
+    radio.addEventListener("change", () => choose(id));
+    const row = h("label", "settings-check");
+    row.append(radio, preview(id), label);
+    group.append(row);
+  }
+  const section = h("div");
+  section.append(
+    h("h3", "", "Behind you in calls"),
+    group,
+    h("p", "dialog-hint", "What the others see behind you while your camera is on. During a call the Background button beside the camera button changes it too. You are found in the picture on this device. Only this browser.")
+  );
+  return section;
+}
+
+/** A wallpaper small, as it is; my room is nothing to show here. */
+function preview(id: Backdrop): HTMLCanvasElement {
+  const canvas = h("canvas", `backdrop-preview${id === "blur" ? " blurred" : ""}`);
+  canvas.setAttribute("aria-hidden", "true");
+  [canvas.width, canvas.height] = [PICTURE_SIDE, (PICTURE_SIDE * 3) / 4];
+  if (id !== "none" && id !== "blur") drawWallpaper(canvas.getContext("2d")!, id, canvas.width, canvas.height, 0);
+  return canvas;
+}
+
+/** Settings may be open: over the call, or on another page. */
+function drawSetting(): void {
+  for (const radio of document.querySelectorAll<HTMLInputElement>('.backdrop-choices input')) radio.checked = radio.value === backdrop();
+}

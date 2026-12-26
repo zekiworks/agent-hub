@@ -3,6 +3,7 @@
 import { afterAll, beforeAll, expect } from "bun:test";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { browserTest, chromePath } from "../support/browser";
+import { CAMERA_PICTURE } from "../../packages/server/src/call-video";
 import { post, startHub, type TestHub } from "../support/hub";
 
 const PEOPLE = ["can", "umit", "zarife", "cem", "eda"];
@@ -36,8 +37,12 @@ interface Watched {
   slowly: number;
   /** Nothing leaves the page on the pictures' channel, as on a connection that went dead. */
   dead: boolean;
-  /** For each picture sent: whom it says was shown, and whom the page had said so of when it was taken. */
+  /** For each picture of the camera sent: whom it says was shown, and whom the page had said so of when it was taken. */
   sent: { says: number[]; shown: number[] }[];
+  /** Pieces sent of the screen. */
+  pieces: number;
+  /** Pieces and pictures on their way to the Hub at once, at most: those it has not said a word of. */
+  ahead: { pieces: number; camera: number; most: number };
   /** People the page has said it has shown. */
   shown: number[];
 }
@@ -61,12 +66,12 @@ async function open(person: string, { phone = 0, refused = "" } = {}): Promise<S
     ...(phone ? { userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36" } : {}),
   });
   await context.addInitScript(
-    ([session, me, refused]) => {
+    ([session, me, refused, CAMERA_PICTURE]) => {
       if (window !== window.top) return;
       localStorage.setItem("agent-bus.session", session!);
       localStorage.setItem("agent-bus.profile", me!);
       let answer = (): void => {};
-      const w: Watched = { cameras: [], hold: false, answer: () => answer(), hidden: false, screens: [], screenSays: "Report", refuseScreen: false, breakOff: false, slowly: 0, dead: false, sent: [], shown: [] };
+      const w: Watched = { cameras: [], hold: false, answer: () => answer(), hidden: false, screens: [], screenSays: "Report", refuseScreen: false, breakOff: false, slowly: 0, dead: false, sent: [], pieces: 0, ahead: { pieces: 0, camera: 0, most: 0 }, shown: [] };
       Object.assign(window, { watched: w });
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (w.hidden ? "hidden" : "visible") });
       const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
@@ -102,6 +107,28 @@ async function open(person: string, { phone = 0, refused = "" } = {}): Promise<S
         taken = [...w.shown];
         write.call(this, (blob) => setTimeout(() => done(blob), w.slowly), ...how);
       };
+      const kinds = new WeakMap<Blob, number>();
+      const RealBlob = Blob;
+      window.Blob = class extends RealBlob {
+        constructor(parts?: BlobPart[], how?: BlobPropertyBag) {
+          super(parts, how);
+          if (parts?.[0] instanceof Uint8Array) kinds.set(this, parts[0][0]!);
+        }
+      };
+      const Real = WebSocket;
+      window.WebSocket = class extends Real {
+        constructor(url: string | URL) {
+          super(url);
+          if (!String(url).endsWith("/ws/call-video")) return;
+          Object.assign(w.ahead, { pieces: 0, camera: 0 });
+          // Before the page's own listener, which sends the next at once.
+          this.addEventListener("message", ({ data }) => {
+            const frame = typeof data === "string" ? JSON.parse(data) : {};
+            if (frame.type === "more") w.ahead.pieces--;
+            if (frame.type === "next") w.ahead[frame.of === "screen" ? "pieces" : "camera"] = 0;
+          });
+        }
+      };
       const send = WebSocket.prototype.send;
       WebSocket.prototype.send = function (data) {
         if (this.url.endsWith("/ws/call-video") && w.dead) return;
@@ -115,15 +142,18 @@ async function open(person: string, { phone = 0, refused = "" } = {}): Promise<S
         }
         if (data instanceof Blob) {
           const shown = taken;
+          w.ahead[kinds.get(data) === CAMERA_PICTURE ? "camera" : "pieces"]++;
+          w.ahead.most = Math.max(w.ahead.most, w.ahead.pieces + w.ahead.camera);
           void data.arrayBuffer().then((all) => {
             const view = new DataView(all);
-            w.sent.push({ says: Array.from({ length: view.getUint8(0) }, (_, i) => view.getUint32(1 + i * 4, true)), shown });
+            if (view.getUint8(0) !== CAMERA_PICTURE) return void w.pieces++;
+            w.sent.push({ says: Array.from({ length: view.getUint8(1) }, (_, i) => view.getUint32(2 + i * 4, true)), shown });
           });
         }
         send.call(this, data);
       };
     },
-    [hub.session(person)!, person, refused],
+    [hub.session(person)!, person, refused, CAMERA_PICTURE] as const,
   );
   const page = await context.newPage();
   const errors: string[] = [];
@@ -136,7 +166,7 @@ async function open(person: string, { phone = 0, refused = "" } = {}): Promise<S
 const bar = (who: Someone) => who.page.locator(".call-bar");
 const button = (who: Someone, name: string) => who.page.getByRole("button", { name, exact: true }).locator("visible=true").first();
 /** The picture of `name` at `who`'s, once there is one. */
-const picture = (who: Someone, name: string) => who.page.locator(".call-picture:not(.blank)", { has: who.page.locator("figcaption", { hasText: new RegExp(`^${name}$`) }) });
+const picture = (who: Someone, name: string) => who.page.locator(`.call-picture:not(.blank):has(> figcaption:text-is("${name}"))`);
 
 async function shot(who: Someone, name: string): Promise<void> {
   if (process.env.SHOTS) await who.page.screenshot({ path: `${process.env.SHOTS}/${name}-${who.page.viewportSize()!.width}.png` });
@@ -222,10 +252,9 @@ cameraTest("cameras are off at first; one turned on shows with its name at the o
   await can!.page.locator(".call-picture").first().waitFor({ state: "detached", timeout: 2000 });
 });
 
-cameraTest("a computer shares its screen in its camera's place, large at the others', also from behind another window, and the camera is back after it", [["can"], ["umit", { phone: 390 }], ["zarife"]], async (can, umit, zarife) => {
+cameraTest("a computer shares its screen beside its camera, which stays as it was: large at the others' with the camera small in its corner, also from behind another window (Ümit #43556, #43626)", [["can"], ["umit", { phone: 390 }], ["zarife"]], async (can, umit, zarife) => {
   const open = (who: Someone) => watched(who, (w) => w.screens.filter((t) => t.readyState === "live").length);
   await call(can!, umit!, zarife!);
-  await button(zarife!, "Camera on").click();
   await button(can!, "Camera on").click();
   await picture(zarife!, "can").waitFor({ timeout: 5000 });
   // Not on a phone, whose browser has no such thing to give.
@@ -239,59 +268,125 @@ cameraTest("a computer shares its screen in its camera's place, large at the oth
   await watched(can!, (w) => (w.refuseScreen = false));
 
   await button(can!, "Share your screen").click();
-  for (const who of [umit!, zarife!]) await picture(who, "can's screen").waitFor({ timeout: 5000 });
-  expect([await live(can!), await open(can!)]).toEqual([0, 1]);
+  /** How far his camera is from the right and lower end of his screen's picture, how wide each is, and whether anything covers it. */
+  const corner = (who: Someone) => picture(who, "can's screen").evaluate((screen) => {
+    const [seen, small] = [screen.querySelector<HTMLCanvasElement>(":scope > canvas")!, screen.querySelector(".call-corner")!];
+    const [box, cam] = [seen.getBoundingClientRect(), small.getBoundingClientRect()];
+    const full = document.querySelector(".call-full")!.getBoundingClientRect();
+    const by = Math.min(box.width / seen.width, box.height / seen.height);
+    const [wide, high] = [seen.width * by, seen.height * by];
+    return {
+      right: box.left + (box.width + wide) / 2 - cam.right,
+      bottom: box.top + (box.height + high) / 2 - cam.bottom,
+      share: cam.width / wide,
+      width: cam.width,
+      name: small.querySelector("figcaption")!.textContent,
+      underButton: cam.right > full.left && cam.left < full.right && cam.bottom > full.top && cam.top < full.bottom,
+    };
+  });
+  const inCorner = async (who: Someone): Promise<void> => {
+    const at = await corner(who);
+    const what = `${who.person}: ${JSON.stringify(at)}`;
+    expect([what, at.name, at.underButton]).toEqual([what, "can", false]);
+    expect([what, at.right >= 0 && at.right < 60, at.bottom >= 0 && at.bottom < 12]).toEqual([what, true, true]);
+    expect([what, at.width >= 71.5, at.width < 75 || Math.abs(at.share - 0.2) < 0.02]).toEqual([what, true, true]);
+  };
+  for (const who of [umit!, zarife!]) {
+    await picture(who, "can's screen").waitFor({ timeout: 5000 });
+    await picture(who, "can").waitFor({ timeout: 5000 });
+    await inCorner(who);
+    await shot(who, "camscreen-only-two");
+  }
+  await button(zarife!, "Camera on").click();
+  expect([await live(can!), await open(can!), await watched(can!, (w) => w.cameras.length)]).toEqual([1, 1, 1]);
   // Whole and readable: its own pixels, wider than the cameras under it.
-  const screen = picture(zarife!, "can's screen").locator("canvas");
+  const screen = picture(zarife!, "can's screen").locator("> canvas");
   expect(await screen.evaluate((c: HTMLCanvasElement) => [c.width, c.height])).toEqual([1600, 900]);
   await picture(umit!, "zarife").waitFor({ timeout: 5000 });
   for (const who of [umit!, zarife!]) {
     const [large, small] = await Promise.all([picture(who, "can's screen").boundingBox(), picture(who, who === umit ? "zarife" : "You").boundingBox()]);
     expect(large!.width).toBeGreaterThan(small!.width * 2);
     expect(small!.y).toBeGreaterThanOrEqual(large!.y + large!.height - 1);
+    await inCorner(who);
     expect(await who.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await shot(who, "screen");
+    await shot(who, "camscreen-others");
+    await button(who, "Full screen").click();
+    await Bun.sleep(400);
+    await inCorner(who);
+    await shot(who, "camscreen-full");
+    await button(who, "Leave full screen").click();
   }
-  // Whoever shares has a line that says who sees it, not a black box (Ümit #42972).
+  // Whoever shares has a line that says who sees it, not a black box (Ümit #42972), and their own camera.
   await feed(can!).getByText("umit and zarife see your screen").waitFor({ timeout: 5000 });
-  expect(await can!.page.locator(".call-picture").count()).toBe(1);
-  await shot(can!, "screen-mine");
+  await picture(can!, "You").waitFor({ timeout: 5000 });
+  expect(await can!.page.locator(".call-picture").count()).toBe(2);
+  await shot(can!, "camscreen-mine");
 
-  // Nothing changes on it: it is not sent over and over, and stays.
-  await Bun.sleep(600);
-  const sent = await watched(can!, (w) => w.sent.length);
-  await Bun.sleep(3500);
-  expect((await watched(can!, (w) => w.sent.length)) - sent).toBeLessThanOrEqual(1);
+  // Nothing changes on it: it is not sent over and over, and stays; the camera moves all the time.
+  const look = (what: ReturnType<typeof picture>) => what.locator("> canvas").evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  await until(async () => {
+    const before = await watched(can!, (w) => w.pieces);
+    await Bun.sleep(1000);
+    return (await watched(can!, (w) => w.pieces)) === before;
+  }, "a quiet screen", 10_000);
+  const [pieces, sent] = await watched(can!, (w) => [w.pieces, w.sent.length]);
+  await Bun.sleep(1000);
+  const after = await watched(can!, (w) => [w.pieces, w.sent.length]);
+  expect(after[1]! - sent!).toBeGreaterThan(2);
+  expect(after[0]! - pieces!).toBeLessThan(60);
   expect(await picture(zarife!, "can's screen").count()).toBe(1);
 
-  // He works in another window: what he does there is seen.
-  const all = () => screen.evaluate((c: HTMLCanvasElement) => c.toDataURL());
-  const before = await all();
-  await watched(can!, (w) => ((w.hidden = true), document.dispatchEvent(new Event("visibilitychange"))));
+  // He works in another window: what he does there is seen, and so is he.
+  const before = [await look(picture(zarife!, "can's screen")), await look(picture(zarife!, "can"))];
+  await hide(can!);
+  expect([await live(can!), await open(can!)]).toEqual([1, 1]);
   await watched(can!, (w) => (w.screenSays = "Another"));
-  await until(async () => (await all()) !== before, "the change on his screen");
-  await watched(can!, (w) => ((w.hidden = false), document.dispatchEvent(new Event("visibilitychange"))));
+  await until(async () => (await look(picture(zarife!, "can's screen"))) !== before[0], "the change on his screen");
+  await until(async () => (await look(picture(zarife!, "can"))) !== before[1], "his moving camera");
+  await front(can!);
+  expect(await watched(can!, (w) => w.cameras.length)).toBe(1);
 
+  // Both together have no more on their way than a screen alone, so that they hold the sound up no longer.
+  expect(await watched(can!, (w) => w.ahead.most)).toBe(2);
+
+  // Each off by its own button leaves the other.
+  await button(can!, "Camera off").click();
+  await picture(zarife!, "can").waitFor({ state: "detached", timeout: 2000 });
+  expect([await live(can!), await open(can!), await picture(zarife!, "can's screen").count()]).toEqual([0, 1, 1]);
+  await watched(can!, (w) => (w.screenSays = "Third"));
+  const second = await look(picture(zarife!, "can's screen"));
+  await until(async () => (await look(picture(zarife!, "can's screen"))) !== second, "his screen without his camera");
+  await button(can!, "Camera on").click();
+  await picture(zarife!, "can").waitFor({ timeout: 5000 });
   await button(can!, "Stop sharing your screen").click();
   await picture(zarife!, "can's screen").waitFor({ state: "detached", timeout: 2000 });
-  await picture(zarife!, "can").waitFor({ timeout: 5000 });
-  expect([await live(can!), await open(can!)]).toEqual([1, 0]);
+  await picture(zarife!, "can").waitFor({ timeout: 1000 });
+  expect(await zarife!.page.locator(".call-corner").count()).toBe(0);
+  expect([await live(can!), await open(can!), await watched(can!, (w) => w.cameras.length)]).toEqual([1, 0, 2]);
 
-  // Ended with the browser's own button, and by hanging up.
+  // Sharing ended with the browser's own button while his page is behind: from then on a hidden page's camera is off, as ever.
   await button(can!, "Share your screen").click();
   await picture(zarife!, "can's screen").waitFor({ timeout: 5000 });
+  await hide(can!);
   await watched(can!, (w) => (w.screens.at(-1)!.stop(), w.screens.at(-1)!.dispatchEvent(new Event("ended"))));
+  await until(async () => (await live(can!)) === 0, "the hidden camera's end");
+  await front(can!);
   await picture(zarife!, "can").waitFor({ timeout: 5000 });
-  await button(can!, "Share your screen").click();
+
+  // The browser goes to the chosen tab before it says which: the camera is on beside it all the same.
+  await hide(can!);
+  await can!.page.evaluate(() => document.querySelector<HTMLButtonElement>('#call-feed button[aria-label="Share your screen"]')!.click());
   await picture(zarife!, "can's screen").waitFor({ timeout: 5000 });
+  await picture(zarife!, "can").waitFor({ timeout: 5000 });
+  await front(can!);
   await button(can!, "Hang up").click();
   await until(async () => (await open(can!)) + (await live(can!)) === 0, "the end of both");
-});
+}, 90_000);
 
-cameraTest("a screen's picture broken off in the middle comes whole on the next connection; sharing that cannot start says so and the camera is back", [["can"], ["umit"], ["zarife"]], async (can, umit, zarife) => {
+cameraTest("a screen's picture broken off in the middle comes whole on the next connection; sharing that cannot start says so and the camera stays on", [["can"], ["umit"], ["zarife"]], async (can, umit, zarife) => {
   await call(can!, umit!, zarife!);
   await button(can!, "Share your screen").click();
-  const drawn = (who: Someone) => picture(who, "can's screen").locator("canvas").evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  const drawn = (who: Someone) => picture(who, "can's screen").locator("> canvas").evaluate((c: HTMLCanvasElement) => c.toDataURL());
   for (const who of [umit!, zarife!]) await picture(who, "can's screen").waitFor({ timeout: 5000 });
   const before = await drawn(umit!);
   await watched(zarife!, (w) => (w.breakOff = true));
@@ -315,7 +410,7 @@ cameraTest("a screen's picture broken off in the middle comes whole on the next 
   await button(can!, "Share your screen").click();
   await can!.page.getByText("Your screen could not be shared.").waitFor({ timeout: 5000 });
   await picture(umit!, "can").waitFor({ timeout: 5000 });
-  expect(await watched(can!, (w) => w.screens.filter((t) => t.readyState === "live").length)).toBe(0);
+  expect(await watched(can!, (w) => [w.screens, w.cameras].map((all) => all.filter((t) => t.readyState === "live").length))).toEqual([0, 1]);
 });
 
 cameraTest("a camera the browser gives only after hanging up, turning it off or moving the call is closed at once, never shown nor sent", [["can"], ["umit"], ["umit", { phone: 390 }]], async (can, umit, phone) => {

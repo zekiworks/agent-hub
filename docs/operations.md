@@ -1272,17 +1272,18 @@ two side by side, up to four in two rows, up to six in three rows of two, and mo
 corner takes the whole screen; an iPhone keeps that to videos of its own, so there the feed fills the page. One's own
 picture is mirrored for oneself only. On a phone it has a button for the other camera.
 
-- **Behind you** (the button on your own picture): your room as it is, blurred, or a wallpaper: vectors and matrices, gene
-  sequencing, or sayings of Wittgenstein, Nietzsche and others. The choice stays in this browser. The person is found on
-  your own device, by a small network of Google's MediaPipe (`person.bin`, 0.2 MB, loaded once a background is chosen);
+- **Behind you** (the Background button beside the camera button, also while the camera is off, or Settings → **Behind you
+  in calls**, before and after a call too): your room as it is, blurred, or a wallpaper: vectors and matrices, gene
+  sequencing, or sayings of Wittgenstein, Nietzsche and others. It is one choice, kept in this browser. The person is found
+  on your own device, by a small network of Google's MediaPipe (`person.bin`, 0.2 MB, loaded once a background is chosen);
   nothing goes elsewhere for it. The others get only pictures with the background in: should it fail, your camera goes
   off, and says so.
 - **Everyone** in a call can have theirs on, 8 at most.
 - **Who sees whom** follows the sound: nobody sees a person before that person's page has shown their name, nor a picture
   taken before that.
 - **Off** means closed: after the button, hanging up, **Move here** on another device (where the camera starts off), the end
-  of the call, and while the page is in the background or the phone is locked. Back in front, a computer opens it again; on a
-  phone or tablet it stays off, which the call says, until the person presses the button. The others' pages take the
+  of the call, and while the page is in the background or the phone is locked, unless one shares a screen (below). Back in
+  front, a computer opens it again; on a phone or tablet it stays off, which the call says, until the person presses the button. The others' pages take the
   picture away at once, and after 3 seconds without a new one when a connection goes dead.
 - **Through the Hub:** pictures have a connection of their own (`/ws/call-video`, at the website's own address), open
   only while a camera is on. A reverse proxy must pass it on as it does `/ws/call`. Nothing is recorded, stored or
@@ -1298,18 +1299,28 @@ picture is mirrored for oneself only. On a phone it has a button for the other c
 ### Sharing a screen
 
 The button beside the camera shares a screen, a window or a browser tab, which the browser asks for (Ümit #41583). The
-others see it across the feed, the cameras in a row under it, and can open the feed full screen to read it.
+others see it across the feed, the sharer's camera small in its lower right corner, the other cameras in a row under it, and
+can open the feed full screen to read it.
 
 - **From a computer:** browsers of phones and tablets do not offer it, so the button is not there. They show the screens
   of others.
-- **In the camera's place:** the camera goes off meanwhile and is on again after it. Several people can share at once.
-- **It goes on** while the person works in another window or tab, until the button, the browser's own **Stop sharing**,
-  hanging up or **Move here**. The person sees "zarife sees your screen" in the feed instead of the picture; with only agents in the call, that they cannot see it, nor a camera. **Show this to …** beside that shows one picture of either and, on **Send to the call thread**, posts it there for the agents listening, whom it wakes; everyone in the room can see it.
+- **Beside the camera:** each has its own button, and starting or stopping one leaves the other as it is. Several people can
+  share at once.
+- **Both go on** while the person works in another window or tab, the screen until the button, the browser's own **Stop
+  sharing**, hanging up or **Move here**. When the sharing ends while the page is still in the background, the camera goes off until the
+  page is in front, as without a screen. With a background chosen the others get only pictures it is in, there too: should it
+  fall behind, the camera's place is empty meanwhile. From a hidden tab Chrome gives about one picture of the camera a
+  second (measured for 6 minutes, with a blur), and as many of the screen as ever.
+- **The person sees** "zarife sees your screen" in the feed instead of the picture; with only agents in the call, that they
+  cannot see it, nor a camera. **Show this to …** beside that shows one picture of the screen, or of the camera when no
+  screen is shared, and, on **Send to the call thread**, posts it there for the agents listening, whom it wakes; everyone in
+  the room can see it.
 - **Who sees it**, the connection and what is kept follow the cameras. Only the newest picture is held, in memory, while the
   screen is shared, for people who come in later.
 - **Size:** at most 1600 pixels wide or high and 400 kB (a page full of text about 90 kB), up to 2.5 a second, and only
   when something on it changed (else one in 5 seconds).
-- **The sound goes first** here too: a picture goes in pieces of 8 kB, two on their way at a time. On a line of 1 Mbit/s
+- **The sound goes first** here too: a picture goes in pieces of 8 kB, two on their way at a time, of which a picture of the
+  person's camera takes the place of one. On a line of 1 Mbit/s
   a screen that changed all the time came once a second, and the sound up to 0.2 s later than without it.
 - Sound of the computer is not shared.
 

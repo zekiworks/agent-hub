@@ -15,12 +15,19 @@ export const SCREEN_QUALITY = 0.6;
 export const MAX_SCREEN_BYTES = 400_000;
 /**
  * It goes in pieces of this size, no more than so many on their way at once, up and down: whole, one held the sound of a
- * 1 Mbit/s line up by 0.8 s. Each begins with how many bytes come after it; down, the camera's number goes before that,
+ * 1 Mbit/s line up by 0.8 s. Each begins with how many bytes come after it; down, the screen's number goes before that,
  * with this bit.
  */
 export const PIECE_BYTES = 8000;
 export const PIECES_AHEAD = 2;
 export const PIECE_BIT = 0x80000000;
+
+/**
+ * The first byte of whatever a page sends here, which may show both at once (Ümit #43556): a picture of its camera, whole,
+ * or a piece of its screen's. Anything else is taken for neither.
+ */
+export const CAMERA_PICTURE = 0xc0;
+export const SCREEN_PIECE = 0xc1;
 
 /** The most pictureHeader takes. */
 export const MAX_SHOWN_BYTES = 1 + 255 * 4;

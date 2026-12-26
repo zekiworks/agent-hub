@@ -1,22 +1,25 @@
 // Cameras in a voice call (calls.ts): everyone comes in with theirs off, and the camera button turns mine on for the
 // others. The pictures stand in the call's window, each with its person's name, mine too.
 //
-// In the place of my camera I can share my screen, a window or a tab (Ümit #41583): the browser asks which. The others see
-// it large, the cameras small under it. Browsers of phones do not offer it; there one can look on.
+// Beside my camera, on or off, I can share my screen, a window or a tab (Ümit #41583, #43556): the browser asks which. The
+// others see it large, my camera small in its corner (Ümit #43626), and the others' cameras in a row under it. Browsers of
+// phones do not offer it; there one can look on. The two have nothing to do with each other, but that a camera that is on
+// stays on in a page behind while the screen is shared.
 //
 // They go through the Hub on a channel of their own (WS /ws/call-video), which this page has only while it carries the
-// call's sound, is in front, and a camera or screen is on; or while it shares mine, which is mostly from behind. The Hub asks for each picture of mine once someone can take it, and
-// sends more of the others' as I have drawn the last: a slow connection has fewer pictures, never a line of them in
-// front of the sound. A picture says whom this page had shown when it was taken (`shown`, as for my voice), and the Hub
-// gives it to nobody else.
-import type { CallVideoClientFrame, CallVideoServerFrame, MyCall } from "@agent-bus/protocol";
-import { PICTURE_MS, PICTURE_QUALITY, PICTURE_SIDE, PIECE_BIT, PIECE_BYTES, PIECES_AHEAD, SCREEN_MS, pictureHeader } from "../src/call-video";
+// call's sound, is in front, and a camera or screen is on; or while it shares mine, which is mostly from behind. The Hub
+// asks for each picture of mine, naming which of the two, once someone can take it, and sends more of the others' as I have
+// drawn the last: a slow connection has fewer pictures, never a line of them in front of the sound. A picture says whom
+// this page had shown when it was taken (`shown`, as for my voice), and the Hub gives it to nobody else.
+import type { CallVideoClientFrame, CallVideoServerFrame, MyCall, PictureSource } from "@agent-bus/protocol";
+import { CAMERA_PICTURE, PICTURE_MS, PICTURE_QUALITY, PICTURE_SIDE, PIECE_BIT, PIECE_BYTES, PIECES_AHEAD, SCREEN_MS, SCREEN_PIECE, pictureHeader } from "../src/call-video";
 import { SESSION_KEY } from "./api";
-import { backdrop, backdropButton, closeMenu, dress, dressedView, nobodyNote, type Dressing } from "./backdrop";
+import { backdrop, closeMenu, dress, dressedView, nobodyNote, whenBackdropChanges, type Dressing } from "./backdrop";
 import { draw, showNotice, type Sound } from "./calls";
 import { HANDHELD } from "./dom";
 import { h } from "./html";
 import { icon, setIcon } from "./icons";
+import { Pace } from "./pace";
 import type { ScreenView } from "./screen-worker";
 import { participantDisplayName, state as page } from "./state";
 
@@ -30,25 +33,36 @@ const SOUND_WAITS_BYTES = 3200;
 
 type Facing = "user" | "environment";
 
-/** My camera, or my screen in its place. */
-interface Camera {
+/** What my camera and my screen each have of their own. */
+interface Source {
+  /** The Hub wants its next picture. */
+  asked: boolean;
+  /** When the last one was taken, and when the next one is. */
+  takenAt: number;
+  pace: Pace;
+}
+interface Camera extends Source {
   facing: Facing;
   /** Once the browser gave it. */
   stream?: MediaStream;
-  screen?: Screen;
   /** With a backdrop chosen (backdrop.ts): pictures come from here. */
   dressing?: Dressing;
   /** I chose no backdrop: without this nothing the camera sees itself is sent, whatever fails (Codex #42959). */
   bare?: true;
+  /** Where it was at the last picture, or which one with a backdrop it was: the same again is an old picture (a phone holds its camera back at times). */
+  takenOf: number;
+  /** A picture that waits for its turn beside the screen's pieces (sendOut), and one on its way, until the Hub asks for the next. */
+  ready?: Blob;
+  onItsWay: boolean;
 }
-interface Screen {
-  /** My camera was on before: on again after. */
-  before?: Facing;
+interface Screen extends Source {
+  stream: MediaStream;
   /** Makes its pictures, one at a time. */
   worker: Worker;
   busy: boolean;
-  /** What of the last one is still to be sent, for each "more" a piece. */
+  /** What of the last one is still to be sent, for each "more" a piece, and how many are on their way. */
   left?: Blob;
+  ahead: number;
   /** When the last one was sent, and whom it was for. */
   sentAt: number;
   shown?: string;
@@ -59,6 +73,8 @@ let here: Sound | undefined;
 let people: MyCall["people"] = [];
 /** My camera, from the press on. A stream that comes once it is off, or another one, is closed at once. */
 let camera: Camera | undefined;
+/** My screen, once the browser gave it. */
+let screen: Screen | undefined;
 /** Mine was on when the page went to the background: on again by itself when it is back, or by my press on a HANDHELD. */
 let paused: Facing | undefined;
 let channel: WebSocket | undefined;
@@ -69,13 +85,22 @@ export const pictures = h("div", "call-pictures");
 const view = h("video");
 view.muted = view.playsInline = true;
 const canvas = h("canvas");
-/** The others' pictures and mine by camera; `stale`: takes the last one away. */
+/** Where my shared screen plays for its pictures: it is before me already, and shown again it would show itself in itself. */
+const screenView = h("video");
+screenView.muted = screenView.playsInline = true;
+const offstage = h("div", "call-offstage");
+offstage.setAttribute("aria-hidden", "true");
+offstage.append(screenView);
+document.body.append(offstage);
+/** The others' pictures and my camera's, by the Hub's number of each camera and screen; `stale`: takes the last one away. */
 const tiles = new Map<number, { element: HTMLElement; canvas?: HTMLCanvasElement; stale?: ReturnType<typeof setTimeout> }>();
 
 /** The call as it is now on this page (`mine`: its sound, while this page has it): whatever is over is closed here. */
 export function followCameras(mine: Sound | undefined, everyone: MyCall["people"]): void {
   if (mine !== here) {
     closeCamera();
+    closeScreen();
+    closeMenu();
     paused = undefined;
     disconnect();
     here = mine;
@@ -88,8 +113,8 @@ export function followCameras(mine: Sound | undefined, everyone: MyCall["people"
 // ---- My camera ----
 
 /** What I show, for whoever draws the buttons. */
-export function showing(): "camera" | "screen" | undefined {
-  return camera && (camera.screen ? "screen" : "camera");
+export function showing(): PictureSource[] {
+  return [...(camera ? ["camera" as const] : []), ...(screen ? ["screen" as const] : [])];
 }
 
 /** What the call's line says of my camera: a phone or tablet, back in front, leaves it off until I press again. */
@@ -98,13 +123,13 @@ export function cameraNote(): string {
 }
 
 export function pressCamera(): void {
-  if (showing() === "camera") turnOff();
+  if (camera) turnOff();
   else void openCamera("user");
 }
 
 export function drawCamera(button: HTMLButtonElement): void {
   button.hidden = here === undefined;
-  const on = showing() === "camera";
+  const on = camera !== undefined;
   setIcon(button, on ? "video" : "video-off");
   button.classList.toggle("live", on);
   button.title = on ? "Camera off" : "Camera on";
@@ -113,21 +138,30 @@ export function drawCamera(button: HTMLButtonElement): void {
 
 /** Mine on, or the other one of a phone, which opens one at a time. */
 async function openCamera(facing: Facing): Promise<void> {
-  if (camera?.screen) turnOff();
+  // To the Hub the other one is the same camera: what it asked of the first it gets from this one.
+  const { asked = false, onItsWay = false } = camera ?? {};
   closeCamera();
   paused = undefined;
-  const mine: Camera = { facing };
+  const mine: Camera = { facing, asked, onItsWay, takenAt: 0, takenOf: -1, pace: new Pace(() => takeCamera(mine)) };
   camera = mine;
   draw();
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: PICTURE_SIDE }, height: { ideal: (PICTURE_SIDE * 3) / 4 } } });
     // Turned off, hung up or moved while the browser asked.
     if (camera !== mine) return stop(stream);
-    view.classList.toggle("mirrored", stream.getVideoTracks()[0]!.getSettings().facingMode !== "environment");
-    begin(mine, stream, () => {
+    const track = stream.getVideoTracks()[0]!;
+    view.classList.toggle("mirrored", track.getSettings().facingMode !== "environment");
+    mine.stream = stream;
+    track.addEventListener("ended", () => {
+      if (camera !== mine) return;
       turnOff();
       showNotice("Your camera stopped: unplugged, or taken by another app.");
     });
+    play(view, stream);
+    dressCamera();
+    if (camera !== mine) return;
+    say({ type: "showing", of: "camera", on: true });
+    draw();
   } catch (error) {
     if (camera !== mine) return;
     turnOff();
@@ -135,28 +169,21 @@ async function openCamera(facing: Facing): Promise<void> {
   }
 }
 
-/** The browser gave `mine` its stream: seen from now on, until `ended`. */
-function begin(mine: Camera, stream: MediaStream, ended: () => void): void {
-  mine.stream = stream;
-  stream.getVideoTracks()[0]!.addEventListener("ended", () => camera === mine && ended());
-  view.srcObject = stream;
-  void view.play().catch(() => undefined);
-  dressCamera();
-  if (camera !== mine) return;
-  sayOn();
-  draw();
-  takeIn(0);
+function play(video: HTMLVideoElement, stream: MediaStream): void {
+  video.srcObject = stream;
+  void video.play().catch(() => undefined);
 }
 
 /** Puts the chosen backdrop behind me, or takes the last one away. Should it fail, my camera goes off: the room stays mine. */
 function dressCamera(): void {
   const mine = camera;
-  if (!mine?.stream || mine.screen) return;
+  if (!mine?.stream) return;
   looks++;
   mine.dressing?.close();
   delete mine.dressing;
   delete mine.bare;
-  takenOf = -1;
+  delete mine.ready;
+  mine.takenOf = -1;
   if (backdrop() === "none") mine.bare = true;
   else {
     const dressing = dress(view, shownPeople, drawMine, () => {
@@ -168,8 +195,9 @@ function dressCamera(): void {
     mine.dressing = dressing;
   }
   drawMine();
-  takeIn(0);
+  mine.pace.in(0);
 }
+whenBackdropChanges(dressCamera);
 
 /** My own picture: the camera's, or the one with the backdrop in, once there is one. */
 function drawMine(): void {
@@ -179,17 +207,13 @@ function drawMine(): void {
   if (!dressing?.count) dressedView.width = dressedView.height = 0;
 }
 
-function sayOn(): void {
-  if (camera?.stream) say({ type: "camera", on: true, ...(camera.screen ? { screen: true as const } : {}) });
-}
-
 // ---- My screen ----
 
 const CAN_SHARE = !HANDHELD && typeof navigator.mediaDevices?.getDisplayMedia === "function";
 
 export function drawScreen(button: HTMLButtonElement): void {
   button.hidden = here === undefined || !CAN_SHARE;
-  const on = showing() === "screen";
+  const on = screen !== undefined;
   setIcon(button, "monitor-up");
   button.classList.toggle("live", on);
   button.title = on ? "Stop sharing your screen" : "Share your screen";
@@ -197,11 +221,11 @@ export function drawScreen(button: HTMLButtonElement): void {
 }
 
 export function pressScreen(): void {
-  if (showing() === "screen") stopScreen();
+  if (screen) stopScreen();
   else void openScreen();
 }
 
-/** The camera goes on until a screen is chosen, and comes back after it. */
+/** My camera stays as it is, on or off. */
 async function openScreen(): Promise<void> {
   const call = here;
   let stream: MediaStream;
@@ -214,7 +238,7 @@ async function openScreen(): Promise<void> {
     return;
   }
   // Hung up, moved, or asked twice meanwhile.
-  if (!call || here !== call || camera?.screen) return stop(stream);
+  if (!call || here !== call || screen) return stop(stream);
   let worker: Worker;
   try {
     worker = new Worker("/screen-worker.js", { type: "module" });
@@ -222,32 +246,41 @@ async function openScreen(): Promise<void> {
     stop(stream);
     return showNotice(SCREEN_FAILED);
   }
-  const before = camera?.facing;
-  closeCamera();
-  // What the Hub asked for was a picture of the camera: it asks for the screen's itself.
-  asked = false;
-  paused = undefined;
-  view.classList.remove("mirrored");
-  const mine: Camera = { facing: "user", screen: { worker, busy: false, sentAt: 0, ...(before ? { before } : {}) } };
-  camera = mine;
+  const mine: Screen = { stream, worker, asked: false, busy: false, ahead: 0, takenAt: 0, sentAt: 0, pace: new Pace(() => void takeScreen(mine)) };
+  screen = mine;
   worker.onerror = () => failScreen(mine);
-  begin(mine, stream, stopScreen);
+  stream.getVideoTracks()[0]!.addEventListener("ended", () => screen === mine && stopScreen());
+  play(screenView, stream);
+  say({ type: "showing", of: "screen", on: true });
+  // The browser may have shown the chosen tab, and hidden this one, before it said so.
+  if (paused) void openCamera(paused);
+  draw();
 }
 
 const SCREEN_FAILED = "Your screen could not be shared. The call goes on without it.";
 
-function failScreen(mine: Camera): void {
-  if (camera !== mine) return;
+function failScreen(mine: Screen): void {
+  if (screen !== mine) return;
   stopScreen();
   showNotice(SCREEN_FAILED);
 }
 
 function stopScreen(): void {
-  const before = camera?.screen?.before;
-  turnOff();
-  if (!before) return;
-  if (document.visibilityState === "visible") void openCamera(before);
-  else paused = before;
+  closeScreen();
+  say({ type: "showing", of: "screen", on: false });
+  pauseUnseen();
+  draw();
+}
+
+function closeScreen(): void {
+  if (!screen) return;
+  stop(screen.stream);
+  screen.pace.stop();
+  screen.worker.terminate();
+  screen = undefined;
+  screenView.srcObject = null;
+  // My camera's picture may have waited for a piece's turn.
+  sendOut();
 }
 
 function stop(stream: MediaStream): void {
@@ -256,18 +289,16 @@ function stop(stream: MediaStream): void {
 
 function closeCamera(): void {
   if (camera?.stream) stop(camera.stream);
-  camera?.screen?.worker.terminate();
   camera?.dressing?.close();
+  camera?.pace.stop();
   camera = undefined;
   view.srcObject = null;
   drawMine();
-  closeMenu();
 }
 
 function turnOff(): void {
   closeCamera();
-  asked = false;
-  say({ type: "camera", on: false });
+  say({ type: "showing", of: "camera", on: false });
   draw();
 }
 
@@ -284,24 +315,26 @@ function cameraError(error: unknown): string {
   return `${why}. The call goes on without it.`;
 }
 
-// In the background a page gets no time to take pictures, and a phone cuts its camera off: it is closed meanwhile. Whoever
+// In the background a phone cuts a page's camera off, and nobody looks at the call: it is closed meanwhile. Whoever
 // looks at another window of their computer is still in the call; one who unlocks a phone may not think of its camera.
-// A shared screen goes on: whoever shares one works in another window.
+// While a screen is shared both go on: whoever shares one works in another window, and presents (Ümit #43556).
 document.addEventListener("visibilitychange", () => {
-  if (camera?.screen) {
-    // As before.
-  } else if (document.visibilityState !== "visible") {
-    if (camera) paused = camera.facing;
-    closeCamera();
-  } else if (paused && !HANDHELD) void openCamera(paused);
+  if (document.visibilityState !== "visible") pauseUnseen();
+  else if (paused && !HANDHELD) void openCamera(paused);
   draw();
 });
+
+function pauseUnseen(): void {
+  if (!camera || screen || document.visibilityState === "visible") return;
+  paused = camera.facing;
+  closeCamera();
+}
 
 // ---- The channel ----
 
 function follow(): void {
-  const looking = document.visibilityState === "visible" && (camera?.stream || people.some((p) => p.camera !== undefined && p.id !== page.me));
-  const wanted = here && (looking || camera?.screen);
+  const looking = document.visibilityState === "visible" && (camera?.stream || people.some((p) => p.id !== page.me && (p.camera ?? p.screen) !== undefined));
+  const wanted = here && (looking || screen);
   if (!wanted) disconnect();
   // Beside the sound: the Hub refuses it before that is signed in.
   else if (!channel && here!.socket?.readyState === WebSocket.OPEN) connect(here!.ticket!);
@@ -316,15 +349,24 @@ function connect(ticket: string): void {
   socket.addEventListener("open", () => {
     if (channel !== socket) return;
     say({ type: "auth", session: localStorage.getItem(SESSION_KEY) ?? "", ticket });
-    if (camera?.screen) camera.screen.shown = camera.screen.left = undefined;
-    sayOn();
+    // Nothing is asked for on this one yet, and nothing on its way.
+    if (camera) Object.assign(camera, { asked: false, onItsWay: false, ready: undefined });
+    if (screen) Object.assign(screen, { asked: false, ahead: 0, left: undefined, shown: undefined });
+    if (camera?.stream) say({ type: "showing", of: "camera", on: true });
+    if (screen) say({ type: "showing", of: "screen", on: true });
   });
   socket.addEventListener("message", (event: MessageEvent<string | ArrayBuffer>) => {
     if (channel !== socket) return;
     if (typeof event.data !== "string") return receive(socket, event.data);
-    if ((JSON.parse(event.data) as CallVideoServerFrame).type === "more") return sendPiece(socket);
-    asked = true;
-    takeIn(takenAt + (camera?.screen ? SCREEN_MS : PICTURE_MS) - performance.now());
+    const frame = JSON.parse(event.data) as CallVideoServerFrame;
+    const source = frame.type === "next" ? { camera, screen }[frame.of] : undefined;
+    if (source) {
+      source.asked = true;
+      source.pace.in(Math.max(0, source.takenAt + (source === screen ? SCREEN_MS : PICTURE_MS) - performance.now()));
+    }
+    if (frame.type === "more" && screen) screen.ahead = Math.max(0, screen.ahead - 1);
+    if (source && source === camera) camera.onItsWay = false;
+    sendOut();
   });
   socket.addEventListener("close", () => {
     // Broken: made again as long as the sound is here.
@@ -339,7 +381,6 @@ function connect(ticket: string): void {
 function disconnect(): void {
   const old = channel;
   channel = undefined;
-  asked = false;
   old?.close();
 }
 
@@ -349,38 +390,17 @@ function say(frame: CallVideoClientFrame): void {
 
 // ---- Taking my pictures ----
 
-/** The Hub wants the next one. */
-let asked = false;
-let takenAt = 0;
-/** Where my camera was at the last one, or which one with a backdrop it was: the same again is an old picture (a phone holds its camera back at times). */
-let takenOf = -1;
-let timer: ReturnType<typeof setTimeout> | undefined;
-let due = Infinity;
-
-function takeIn(ms: number): void {
-  clearTimeout(timer);
-  timer = setTimeout(take, ms);
-  due = performance.now() + ms;
-}
-
-/** With every frame of my microphone (calls.ts): in a page behind another window timers come late, those do not. */
-export function pictureDue(): void {
-  if (camera?.screen && performance.now() >= due) take();
-}
-
-function take(): void {
-  clearTimeout(timer);
-  due = Infinity;
-  const [mine, socket] = [camera, channel];
-  if (!asked || !here || !mine?.stream || socket?.readyState !== WebSocket.OPEN) return;
-  if (mine.screen) return void takeScreen(mine, mine.screen, socket);
+function takeCamera(mine: Camera): void {
+  const socket = channel;
+  if (!mine.asked || mine.ready || !here || !mine.stream || socket?.readyState !== WebSocket.OPEN) return;
   const { dressing } = mine;
   if (!dressing && !mine.bare) return;
   const now = dressing ? dressing.count : view.currentTime;
-  const nothingNew = (dressing ? now === 0 : view.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) || now === takenOf || mine.stream.getVideoTracks()[0]!.muted;
-  if (nothingNew || (here.socket?.bufferedAmount ?? 0) > SOUND_WAITS_BYTES) return takeIn(PICTURE_MS / 4);
-  takenAt = performance.now();
-  takenOf = now;
+  const nothingNew = (dressing ? now === 0 : view.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) || now === mine.takenOf || mine.stream.getVideoTracks()[0]!.muted;
+  if (nothingNew || (here.socket?.bufferedAmount ?? 0) > SOUND_WAITS_BYTES) return mine.pace.in(PICTURE_MS / 4);
+  mine.takenAt = performance.now();
+  mine.takenOf = now;
+  const look = looks;
   const shown = dressing?.shown ?? shownPeople();
   if (!dressing) {
     const scale = Math.min(1, PICTURE_SIDE / Math.max(view.videoWidth, view.videoHeight));
@@ -388,12 +408,14 @@ function take(): void {
     canvas.height = Math.round(view.videoHeight * scale);
     canvas.getContext("2d")!.drawImage(view, 0, 0, canvas.width, canvas.height);
   }
+  // In a hidden page Chrome takes a second for it: that many pictures come from there.
   (dressing?.others ?? canvas).toBlob(
     (jpeg) => {
-      // Off, the other camera or another backdrop since it was taken.
-      if (camera !== mine || mine.dressing !== dressing || channel !== socket || !jpeg) return mine.dressing !== dressing ? takeIn(0) : undefined;
-      asked = false;
-      socket.send(new Blob([pictureHeader(shown), jpeg]));
+      // Off, or the other camera, since it was taken; or another backdrop.
+      if (camera !== mine || channel !== socket) return;
+      if (!jpeg || look !== looks) return mine.pace.in(0);
+      mine.ready = new Blob([Uint8Array.of(CAMERA_PICTURE), pictureHeader(shown), jpeg]);
+      sendOut();
     },
     "image/jpeg",
     PICTURE_QUALITY
@@ -403,35 +425,55 @@ function take(): void {
 const shownPeople = (): number[] => people.filter((p) => here!.shown.has(p.entry)).map((p) => p.entry);
 
 /** A picture of my screen, once it changed, someone new is there to see it, or the last one is a while ago. */
-async function takeScreen(mine: Camera, screen: Screen, socket: WebSocket): Promise<void> {
+async function takeScreen(mine: Screen): Promise<void> {
+  const socket = channel;
+  if (!mine.asked || !here || socket?.readyState !== WebSocket.OPEN) return;
   // Still at the last one; or a window that was made small shows nothing.
-  if (screen.busy || screen.left || view.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || view.videoWidth * view.videoHeight === 0 || (here!.socket?.bufferedAmount ?? 0) > SOUND_WAITS_BYTES) return takeIn(SCREEN_MS / 4);
-  takenAt = performance.now();
+  if (mine.busy || mine.left || screenView.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || screenView.videoWidth * screenView.videoHeight === 0 || (here.socket?.bufferedAmount ?? 0) > SOUND_WAITS_BYTES) return mine.pace.in(SCREEN_MS / 4);
+  mine.takenAt = performance.now();
   const shown = shownPeople();
-  const again = screen.shown !== String(shown) || takenAt - screen.sentAt >= SCREEN_AGAIN_MS;
-  screen.busy = true;
-  const jpeg = await screenPicture(screen.worker, again).catch(() => "failed" as const);
-  screen.busy = false;
+  const again = mine.shown !== String(shown) || mine.takenAt - mine.sentAt >= SCREEN_AGAIN_MS;
+  mine.busy = true;
+  const jpeg = await screenPicture(mine.worker, again).catch(() => "failed" as const);
+  mine.busy = false;
   if (jpeg === "failed") return failScreen(mine);
-  if (camera !== mine || channel !== socket) return;
-  if (jpeg === "same") return takeIn(takenAt + SCREEN_MS - performance.now());
-  screen.shown = String(shown);
-  screen.sentAt = takenAt;
-  asked = false;
-  screen.left = new Blob([pictureHeader(shown), jpeg]);
-  for (let i = 0; i < PIECES_AHEAD; i++) sendPiece(socket);
+  if (screen !== mine || channel !== socket) return;
+  if (jpeg === "same") return mine.pace.in(Math.max(0, mine.takenAt + SCREEN_MS - performance.now()));
+  mine.shown = String(shown);
+  mine.sentAt = mine.takenAt;
+  mine.asked = false;
+  // The Hub asks for one once it has all of the last.
+  mine.ahead = 0;
+  mine.left = new Blob([pictureHeader(shown), jpeg]);
+  sendOut();
 }
 
-function sendPiece(socket: WebSocket): void {
-  const screen = camera?.screen;
-  if (!screen?.left) return;
-  const [piece, left] = [screen.left.slice(0, PIECE_BYTES), screen.left.slice(PIECE_BYTES)];
-  screen.left = left.size > 0 ? left : undefined;
-  socket.send(new Blob([Uint32Array.of(left.size), piece]));
+/**
+ * Sends what is ready, my camera's picture before the next piece of my screen's: PIECES_AHEAD on their way at most, the two
+ * together, so that the sound waits no longer for both than for a screen alone.
+ */
+function sendOut(): void {
+  const socket = channel;
+  if (socket?.readyState !== WebSocket.OPEN) return;
+  if (camera?.ready && (screen?.ahead ?? 0) < PIECES_AHEAD) {
+    socket.send(camera.ready);
+    delete camera.ready;
+    camera.asked = false;
+    camera.onItsWay = true;
+  }
+  const most = PIECES_AHEAD - (camera?.ready || camera?.onItsWay ? 1 : 0);
+  while (screen?.left && screen.ahead < most) {
+    const { left } = screen;
+    const after = left.slice(PIECE_BYTES);
+    socket.send(new Blob([Uint8Array.of(SCREEN_PIECE), Uint32Array.of(after.size), left.slice(0, PIECE_BYTES)]));
+    if (after.size > 0) screen.left = after;
+    else delete screen.left;
+    screen.ahead++;
+  }
 }
 
 async function screenPicture(worker: Worker, again: boolean): Promise<Blob | "same" | "failed"> {
-  const now = await createImageBitmap(view);
+  const now = await createImageBitmap(screenView);
   return new Promise((resolve) => {
     worker.onmessage = (event: MessageEvent<Blob | "same" | "failed">) => resolve(event.data);
     worker.postMessage({ view: now, again } satisfies ScreenView, [now]);
@@ -468,7 +510,10 @@ async function show(socket: WebSocket, id: number, jpeg: Uint8Array<ArrayBuffer>
     tile.canvas.height = picture.height;
     tile.canvas.getContext("2d")!.drawImage(picture, 0, 0);
     tile.element.classList.remove("blank");
-    if (another) drawShapes();
+    if (another) {
+      tile.element.style.setProperty(tile.element.classList.contains("call-screen") ? "--screen-shape" : "--own-shape", String(picture.width / picture.height));
+      drawShapes();
+    }
     clearTimeout(tile.stale);
     tile.stale = setTimeout(() => tile.element.classList.add("blank"), tile.element.classList.contains("call-screen") ? SCREEN_STALE_MS : STALE_MS);
   }
@@ -476,41 +521,47 @@ async function show(socket: WebSocket, id: number, jpeg: Uint8Array<ArrayBuffer>
   say({ type: "got" });
 }
 
-/** Where my shared screen plays for its pictures: it is before me already, and shown again it would show itself in itself. */
-const offstage = h("div", "call-offstage");
-offstage.setAttribute("aria-hidden", "true");
-document.body.append(offstage);
-
 /** One place for each camera that is on, and for each screen but mine. */
 function drawTiles(): void {
-  const on = people.filter((p) => p.camera !== undefined && (p.id !== page.me || (camera && !p.screen)));
+  const on = people.flatMap(({ id: person, camera: theirs, screen: shared }) => {
+    const me = person === page.me;
+    return [
+      ...(theirs !== undefined && (!me || camera) ? [{ person, me, id: theirs, large: false }] : []),
+      ...(shared !== undefined && !me ? [{ person, me, id: shared, large: true }] : []),
+    ];
+  });
+  for (const { person, me, id, large } of on) {
+    if (tiles.has(id)) continue;
+    const element = h("figure", `call-picture${me ? " call-mine" : " blank"}${large ? " call-screen" : ""}`);
+    const seen = me ? undefined : h("canvas");
+    const name = me ? "You" : participantDisplayName(person);
+    element.append(seen ?? view, icon(large ? "monitor-up" : "video-off"), h("figcaption", "", large ? `${name}'s screen` : name));
+    if (me) {
+      view.after(dressedView, nobodyNote);
+      element.append(...flipButtons());
+    }
+    if (large) pictures.prepend(element);
+    tiles.set(id, { element, ...(seen ? { canvas: seen } : {}) });
+  }
+  // The camera of whoever shares is in the corner of their screen, and in the row again after it (Ümit #43626).
+  for (const { person, id } of on.filter((p) => !p.large)) {
+    const { element } = tiles.get(id)!;
+    const shared = on.find((p) => p.large && p.person === person);
+    const place = shared ? tiles.get(shared.id)!.element : pictures;
+    if (element.parentElement !== place) place.append(element);
+    element.classList.toggle("call-corner", shared !== undefined);
+  }
   for (const [id, tile] of tiles) {
-    if (on.some((p) => p.camera === id)) continue;
+    if (on.some((p) => p.id === id)) continue;
     clearTimeout(tile.stale);
     tile.element.remove();
     tiles.delete(id);
   }
-  if (camera?.screen && view.parentElement !== offstage) offstage.append(view);
-  for (const p of on) {
-    if (tiles.has(p.camera!)) continue;
-    const me = p.id === page.me;
-    const element = h("figure", `call-picture${me ? " call-mine" : " blank"}${p.screen ? " call-screen" : ""}`);
-    const seen = me ? undefined : h("canvas");
-    const name = p.screen ? `${participantDisplayName(p.id)}'s screen` : me ? "You" : participantDisplayName(p.id);
-    element.append(seen ?? view, icon(p.screen ? "monitor-up" : "video-off"), h("figcaption", "", name));
-    if (me) {
-      view.after(dressedView, nobodyNote);
-      element.append(...myPictureButtons());
-    }
-    if (p.screen) pictures.prepend(element);
-    else pictures.append(element);
-    tiles.set(p.camera!, { element, ...(seen ? { canvas: seen } : {}) });
-  }
-  // Screens large, one over the other; the cameras in one row under them (styles.css).
+  // Screens large, one over the other; the cameras of those who share none in one row under them (styles.css).
   const screens = pictures.querySelectorAll(".call-screen").length;
   pictures.classList.toggle("with-screen", screens > 0);
   pictures.style.setProperty("--screens", String(screens));
-  pictures.style.setProperty("--small", String(tiles.size - screens));
+  pictures.style.setProperty("--small", String(pictures.childElementCount - screens));
   // Mine is small in a corner on a phone, so there only the others' are counted (Ümit #42971).
   const mine = pictures.querySelector(".call-mine") !== null;
   pictures.classList.toggle("only-mine", mine && tiles.size === 1);
@@ -541,26 +592,25 @@ function drawShapes(): void {
 }
 view.addEventListener("resize", drawShapes);
 
-/** What can be changed of my own picture: on it, or where it is small, among the call's buttons. */
-export function myPictureButtons(): HTMLButtonElement[] {
-  return [backdropButton(dressCamera), ...(HANDHELD ? [flipButton()] : [])];
+/** A phone's button for its other camera: on my own picture, or where that is small, among the call's buttons. */
+export function flipButtons(): HTMLButtonElement[] {
+  return HANDHELD && camera ? [flipButton()] : [];
 }
 
-/** Counts what may change what the others see of me: another camera, screen or backdrop. */
+/** Counts what may change what the others see of me: another camera or backdrop. */
 let looks = 0;
 /** The longest side of a still of my screen: its text stays readable. */
 const STILL_SIDE = 2000;
 
 /**
- * One picture of what I show, as a file: my screen, or my camera's as the others get it, so with a backdrop only one it
- * is already in, never the bare room (Codex #42997). Undefined while there is none, or when I changed what I show meanwhile
- * (Codex #43022).
+ * One picture of what I show, as a file: my screen, which one asks about, also beside my camera; or my camera's as the
+ * others get it, so with a backdrop only one it is already in, never the bare room (Codex #42997). Undefined while there is
+ * none, or when I changed what I show meanwhile (Codex #43022).
  */
-export async function still(): Promise<{ file: File; of: "camera" | "screen" } | undefined> {
-  const mine = camera;
-  if (!mine?.stream) return undefined;
-  const { dressing } = mine;
+export async function still(): Promise<{ file: File; of: PictureSource } | undefined> {
+  const mine = screen ?? camera;
   const look = looks;
+  const dressing = screen ? undefined : camera?.dressing;
   const taken = h("canvas");
   if (dressing) {
     if (!dressing.count) return undefined;
@@ -568,27 +618,27 @@ export async function still(): Promise<{ file: File; of: "camera" | "screen" } |
     taken.height = dressing.others.height;
     taken.getContext("2d")!.drawImage(dressing.others, 0, 0);
   } else {
-    if ((!mine.screen && !mine.bare) || view.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || view.videoWidth === 0) return undefined;
-    const scale = Math.min(1, STILL_SIDE / Math.max(view.videoWidth, view.videoHeight));
-    taken.width = Math.round(view.videoWidth * scale);
-    taken.height = Math.round(view.videoHeight * scale);
-    taken.getContext("2d")!.drawImage(view, 0, 0, taken.width, taken.height);
+    const from = screen ? screenView : view;
+    if ((!screen && !camera?.bare) || from.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || from.videoWidth === 0) return undefined;
+    const scale = Math.min(1, STILL_SIDE / Math.max(from.videoWidth, from.videoHeight));
+    taken.width = Math.round(from.videoWidth * scale);
+    taken.height = Math.round(from.videoHeight * scale);
+    taken.getContext("2d")!.drawImage(from, 0, 0, taken.width, taken.height);
   }
-  const of = mine.screen ? "screen" : "camera";
+  const of = screen ? "screen" : "camera";
   const jpeg = await new Promise<Blob | null>((resolve) => taken.toBlob(resolve, "image/jpeg", 0.9));
-  return jpeg && camera === mine && look === looks ? { file: new File([jpeg], `${of}.jpg`, { type: "image/jpeg" }), of } : undefined;
+  return jpeg && (screen ?? camera) === mine && look === looks ? { file: new File([jpeg], `${of}.jpg`, { type: "image/jpeg" }), of } : undefined;
 }
 
 /** Who sees what I show: my screen, or that nobody does while only agents listen, who only hear (Ümit #42972, #42989). */
 export function seenByNote(agents: readonly string[]): string {
-  if (!showing()) return "";
+  if (!camera && !screen) return "";
   const named = (ids: readonly string[]): string => ids.map(participantDisplayName).join(", ").replace(/, ([^,]*)$/, " and $1");
   const others = people.filter((p) => p.id !== page.me).map((p) => p.id);
   if (others.length === 0) return agents.length > 0 ? `${named(agents)} can't see this, only hear you` : "Nobody else is in the call to see this";
-  return showing() === "screen" ? `${named(others)} ${others.length === 1 ? "sees" : "see"} your screen` : "";
+  return screen ? `${named(others)} ${others.length === 1 ? "sees" : "see"} your screen` : "";
 }
 
-/** A phone's front or back camera, on my own picture. */
 function flipButton(): HTMLButtonElement {
   const button = h("button", "call-control call-flip");
   button.type = "button";

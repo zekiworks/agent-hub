@@ -10,8 +10,9 @@
 import { CALL_CLOSED, MAX_CALL_AGENTS, MAX_CALL_PEOPLE, SYSTEM_AGENT_ID, isSpokenLine, plainText, type CallSeatResponse, type Conversation, type CallState, type IncomingRing, type Message, type MyCall } from "@agent-bus/protocol";
 import { chooseVoice } from "./agentvoice";
 import { ApiError, postJson, SESSION_KEY } from "./api";
+import { backdropButton } from "./backdrop";
 import { drawFeed, feedShown } from "./callfeed";
-import { cameraNote, drawCamera, drawScreen, followCameras, myPictureButtons, pictureDue, pictures, pressCamera, pressScreen, seenByNote, showing } from "./cameras";
+import { cameraNote, drawCamera, drawScreen, flipButtons, followCameras, pictures, pressCamera, pressScreen, seenByNote, showing } from "./cameras";
 import { drawWhisperHint } from "./composer";
 import { askChoice } from "./dialogs";
 import { dom, HANDHELD, PHONE, roomBehind } from "./dom";
@@ -20,6 +21,7 @@ import { hooks } from "./hooks";
 import { h } from "./html";
 import { icon, setIcon } from "./icons";
 import { menuKeys } from "./menukeys";
+import { pictureDue } from "./pace";
 import { closePane } from "./pane";
 import { setPhoneList } from "./phones";
 import { callHere, onQuiet, quietFor } from "./quiet";
@@ -862,10 +864,10 @@ function lineOf(at: MyCall, titled?: "here" | "elsewhere"): HTMLElement[] {
   const seen = titled ? seenByNote(at.listening ?? []) : "";
   if (seen) {
     const note = h("span", "call-sharing");
-    setIcon(note, showing() === "screen" ? "monitor-up" : "video", seen);
+    setIcon(note, showing().includes("screen") ? "monitor-up" : "video", seen);
     parts.push(note);
   }
-  const show = titled && showing() ? showPictureButton(at) : undefined;
+  const show = titled && showing().length > 0 ? showPictureButton(at) : undefined;
   if (show) parts.push(show);
   const deaf = titled && sound && deafNote();
   if (deaf) parts.push(h("span", "call-sharing", deaf));
@@ -873,10 +875,13 @@ function lineOf(at: MyCall, titled?: "here" | "elsewhere"): HTMLElement[] {
   return parts;
 }
 
-/** Camera, screen, microphone and hanging up. */
+/** Camera, what stands behind me, screen, microphone and hanging up. */
 function callControls(): HTMLElement[] {
   const camera = control("call-control", pressCamera);
   drawCamera(camera);
+  // Also while the camera is off: for when it is on again (Ümit #43624).
+  const behind = backdropButton();
+  behind.hidden = camera.hidden;
   const screen = control("call-control", pressScreen);
   drawScreen(screen);
   const mute = control("call-control", () => setMuted(!sound?.muted));
@@ -885,12 +890,12 @@ function callControls(): HTMLElement[] {
   setIcon(end, "phone-off");
   end.title = "Hang up";
   end.setAttribute("aria-label", end.title);
-  return [camera, screen, mute, end];
+  return [camera, behind, screen, mute, end];
 }
 
 /** On a phone, whose own picture is too small for them (styles.css). */
 function amongButtons(button: HTMLButtonElement): HTMLButtonElement {
-  button.classList.remove("call-flip", "call-backdrop");
+  button.classList.remove("call-flip");
   button.classList.add("phone-only");
   return button;
 }
@@ -1004,7 +1009,7 @@ export function draw(): void {
   const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, showing(), cameraNote(), pictures.childElementCount, elsewhere, sound?.heard !== undefined, words]);
   if (next === drawn) return;
   drawn = next;
-  drawFeed(mine ? { title: at.room ? `Call in ${at.room.name}` : "Call", line: lineOf(at, elsewhere ? "elsewhere" : "here"), pictures, words: drawWords(at), buttons: [...(showing() === "camera" ? myPictureButtons().map(amongButtons) : []), ...callControls()], heard: sound?.heard, said: sound?.said, elsewhere } : undefined);
+  drawFeed(mine ? { title: at.room ? `Call in ${at.room.name}` : "Call", line: lineOf(at, elsewhere ? "elsewhere" : "here"), pictures, words: drawWords(at), buttons: [...flipButtons().map(amongButtons), ...callControls()], heard: sound?.heard, said: sound?.said, elsewhere } : undefined);
   const shown: HTMLElement[] = now.rings.map(ringCard);
   if (noticeText) {
     const note = h("div", "call-card call-note", noticeText);
