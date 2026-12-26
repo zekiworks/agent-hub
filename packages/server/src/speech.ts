@@ -2,6 +2,7 @@
 // llama-server, whose /tts takes {input, voice, lang, response_format}. On bariton that is Hilde's speech server.
 import { isAgentVoice, type AgentVoice } from "@agent-bus/protocol";
 import { CORS_HEADERS, HttpError, readJsonObject } from "./http";
+import { spokenNumbers, THIN } from "./spoken-numbers";
 
 const PITCH = [0.9, 0.97, 1.04, 1.11];
 /** How high `voice` sounds against the model's own of its kind. */
@@ -25,8 +26,12 @@ export function plain(text: string): string {
     .replace(/https?:\/\/\S+/g, " (link) ")
     .replace(/@\{([^}]*)\}/g, "$1")
     .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u{FE0F}\u{200D}]/gu, " ")
+    // A message's number is said digit by digit, as a code is: #44256.
+    .replace(/#(\d{3,})(?![\p{L}\p{N}])/gu, (_, n: string) => [...n].join(" "))
+    // 12 500 with a thin or no-break space is one number (spoken-numbers.ts).
+    .replace(/(?<=\d)[\u00a0\u2009\u202f](?=\d{3}(?!\d))/g, THIN)
     .replace(/[*_`#>|@]/g, " ")
-    .replace(/\s+/g, " ")
+    .replace(/[^\S\u202f]+/g, " ")
     .trim();
 }
 
@@ -40,14 +45,18 @@ export async function postSpeech(req: Request, ttsUrl: string | undefined): Prom
   return new Response(wav, { headers: { ...CORS_HEADERS, "Content-Type": "audio/wav", "Cache-Control": "no-store" } });
 }
 
-/** `text`, as `plain` leaves it, spoken: the text-to-speech server's answer, a WAV file, played at `voice`'s pitch. */
+/**
+ * `text`, as `plain` leaves it, spoken: the text-to-speech server's answer, a WAV file, played at `voice`'s pitch. All that
+ * is read aloud comes through here, so its numbers are put into words here, sentence by sentence.
+ */
 export async function speech(text: string, ttsUrl: string, voice?: AgentVoice): Promise<ArrayBuffer> {
+  const lang = language(text);
   let res: Response;
   try {
     res = await fetch(`${ttsUrl.replace(/\/+$/, "")}/tts`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ input: text, voice: voice?.split("-")[0] ?? "female", lang: language(text), response_format: "wav" }),
+      body: JSON.stringify({ input: spokenNumbers(text, lang), voice: voice?.split("-")[0] ?? "female", lang, response_format: "wav" }),
     });
   } catch (error) {
     throw new HttpError(502, `Text-to-speech server unreachable: ${error instanceof Error ? error.message : String(error)}`);

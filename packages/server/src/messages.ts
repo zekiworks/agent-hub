@@ -1203,7 +1203,9 @@ function receiptsOnly(
 /**
  * GET /api/messages/:seq: the message with its receipts, its conversation and where it is in it (DeliveryWhere: a reply
  * refused because its message moved names where it is now, with titles; Codex #35131); with `waitMs`, first waits
- * (≤ 30 s) until every recipient has it (`until=delivered`, default) or has seen it (`until=seen`).
+ * (≤ 30 s) until every recipient has it (`until=delivered`, default) or has seen it (`until=seen`). With `of=woken` only
+ * those it woke need to have seen it: the others read it at their next turn, so for them it is enough that they have it,
+ * or are offline.
  */
 export async function getMessageReceipts(
   ctx: BusContext,
@@ -1229,7 +1231,10 @@ export async function getMessageReceipts(
   };
   const until = url.searchParams.get("until") ?? "delivered";
   if (until !== "delivered" && until !== "seen") throw new HttpError(400, 'until must be "delivered" or "seen"');
-  const done = until === "seen" ? (r: Receipt) => r.seenAt !== null : (r: Receipt) => r.deliveredAt !== null;
+  const woken = url.searchParams.get("of") === "woken" ? current.wake : undefined;
+  const quietlyThere = (r: Receipt): boolean =>
+    woken !== undefined && !woken.includes(r.to) && (r.deliveredAt !== null || ctx.hub.deliveryTargets(r.to).length === 0);
+  const done = until === "seen" ? (r: Receipt) => r.seenAt !== null || quietlyThere(r) : (r: Receipt) => r.deliveredAt !== null;
   const waitMs = Math.min(Math.max(Number(url.searchParams.get("waitMs") ?? 0) || 0, 0), MAX_RECEIPT_WAIT_MS);
   if (waitMs === 0 || current.receipts.every(done)) return withConversation(current, own);
   await ctx.hub.waitForReceipts(seq, done, waitMs);

@@ -769,7 +769,11 @@ export function formatServers(res: ResourcesResponse): string {
   return lines.length > 0 ? lines.join("\n") : "No model servers seen running.";
 }
 
-/** How long write/send wait for recipients' harnesses to accept the message before reporting (ms). */
+/**
+ * How long write/send wait at most for those the message woke to have seen it, and the others to have it, before
+ * reporting (ms). One that woke nobody returns at once: its readers see it at their next turn, and an agent in a call was
+ * held these 5 seconds after everything it said.
+ */
 const receiptWaitMs = (): number => Number(hubEnv("RECEIPT_WAIT_MS")) || 5000;
 
 /**

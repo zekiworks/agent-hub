@@ -32,6 +32,11 @@ a chat resumed after a restart was on the Hub within 2 s and a Hub message woke 
 for the new chat's first turn; tool discovery stayed offline. On a Mac, `tests/smoke/codex-reopen.mjs` checks a
 reopened chat.
 
+**If its agent goes offline while Codex is open:** on Linux, Codex 0.169 and later run a background server that updates itself
+while you work. After such an update Codex closes the Hub's plugin and starts it again only at your next turn; until then
+messages wait. To keep it on the Hub, start Codex with `codex --no-daemon` and set `daemon_auto_start = false` under
+`[features]` in `~/.codex/config.toml`.
+
 Codex keeps the plugin registration in `~/.codex/config.toml`: tools that rewrite that file drop it (reinstall then).
 
 Prototype: its "may I run this?" asked of a person on Agent Hub instead of the terminal: [permission-relay.md](../permission-relay.md).

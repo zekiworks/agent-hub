@@ -119,7 +119,7 @@ async function startSession(folder: string): Promise<FakeOmp> {
 }
 
 /** Raw agent socket for a second agent that acks every delivery (as harnesses do), returning delivered frames. */
-async function rawAgent(folder: string) {
+async function rawAgent(folder: string, sees = true) {
   const frames: AgentServerFrame[] = [];
   let waiter: { until: () => boolean; resolve: () => void } | undefined;
   const ws = new WebSocket(agentSocketUrl(bus, { host: "test", harness: "raw", path: path.join(dataDir, "projects", folder) }));
@@ -129,7 +129,7 @@ async function rawAgent(folder: string) {
     frames.push(frame);
     if (frame.type === "deliver") {
       ws.send(JSON.stringify({ type: "ack", seq: frame.message.seq }));
-      ws.send(JSON.stringify({ type: "seen", seq: frame.message.seq }));
+      if (sees) ws.send(JSON.stringify({ type: "seen", seq: frame.message.seq }));
     }
     if (waiter?.until()) waiter.resolve();
   });
@@ -244,7 +244,8 @@ test("tool write/send reach other agents; received files are saved locally", asy
   mkdirSync(path.dirname(filePath), { recursive: true });
   writeFileSync(filePath, "results: 42\n");
   const sent = await alpha.run({ op: "send", to: "@{beta,carol}", files: ["report.txt"], message: "the report" });
-  expect(sent.content[0]!.text).toContain("): text 10 chars, 1 file: report.txt; seen by @beta; woke nobody");
+  // Quiet, so it does not wait until beta has seen it.
+  expect(sent.content[0]!.text).toMatch(/\): text 10 chars, 1 file: report\.txt; (seen by @beta|delivered to @beta \(not seen yet\)); woke nobody/);
   const withFile = await beta.delivered("the report");
   expect(withFile.message.files.map((f) => [f.name, f.size])).toEqual([["report.txt", 12]]);
   expect(withFile.replyTo).toBe("@{alpha,carol}");
@@ -286,6 +287,30 @@ test("subagent sessions do not join and cannot use the tool", async () => {
   await expect(sub.run({ op: "write", to: "@alpha", message: "x" })).rejects.toThrow(/not on Agent Hub/);
 });
 
+test("a message that woke nobody does not hold its sender; one that woke an agent waits until it is seen", async () => {
+  const alpha = await startSession("alpha");
+  await rawAgent("beta", false); // busy: it has what comes, and sees it at its next turn
+  const gone = await rawAgent("gamma");
+  await post({ from: "gamma", to: "@carol", text: "taking part" });
+  gone.ws.close();
+  await participantsWhere((ps) => ps.some((p) => p.id === "gamma" && !p.online));
+  process.env.AGENT_HUB_RECEIPT_WAIT_MS = "1500";
+  try {
+    const timed = async (wake: string[]): Promise<[number, string]> => {
+      const began = Date.now();
+      const { content } = await alpha.run({ op: "write", to: "@{beta,gamma,carol}", message: "the build is green", wake });
+      return [Date.now() - began, content[0]!.text];
+    };
+    const [quiet, said] = await timed([]);
+    expect(quiet).toBeLessThan(1000);
+    expect(said).toContain("delivered to @beta (not seen yet); held for @gamma until it is back");
+    expect(said).toContain("You will be told when they receive it");
+    expect((await timed(["beta"]))[0]).toBeGreaterThanOrEqual(1400);
+  } finally {
+    delete process.env.AGENT_HUB_RECEIPT_WAIT_MS;
+  }
+});
+
 test("write to an offline agent is held for it; the result says so", async () => {
   const alpha = await startSession("alpha");
   const gamma = await rawAgent("gamma");
@@ -299,7 +324,7 @@ test("write to an offline agent is held for it; the result says so", async () =>
   const search = await getJson<{ messages: Array<{ expiresAt: number; createdAt: number }> }>(bus, "/api/search?from=carol&q=are%20you%20there&scope=all", "carol");
   expect(search.messages).toHaveLength(1);
   expect(search.messages[0]!.expiresAt - search.messages[0]!.createdAt).toBe(4 * 3600_000);
-}, 15_000); // the tool waits up to 5 s for receipts an offline agent never sends: longer than Bun's 5 s default
+});
 
 test("a delivery is reported seen when its text reaches the model, not when it is queued", async () => {
   const alpha = await startSession("alpha");
