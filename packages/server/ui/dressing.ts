@@ -16,6 +16,16 @@ export interface Pixels {
  */
 const LIGHT = 110 / 255;
 const MOST_LIGHT = 8;
+/**
+ * Made brighter, a patch of light in an empty room could be taken for a person: such a picture is looked at twice, the
+ * second time mirrored and less bright, and only what is found both times counts (Codex #43021). In 260 drawn empty dark
+ * rooms some of the room showed in 37 with one look, in 8 with two and SURE, in 19 with the picture as it is; portraits
+ * kept their person.
+ */
+const LESS_LIGHT = 60 / 255;
+/** Of a person this part of the picture at least is this certain; else what was found is none. */
+const SURE = 0.9;
+const SURE_PART = 0.01;
 /** On average darker than this, a picture in which nobody is found is a dark one. */
 const DARK = 40 / 255;
 
@@ -29,10 +39,19 @@ export function whereIs(finder: PersonFinder, picture: Pixels, before?: Float32A
   const small = new Float32Array(finder.width * finder.height * 3);
   resample(picture.data, picture.width, picture.height, 4, small, finder.width, finder.height, 3, 1 / 255);
   const light = small.reduce((all, value) => all + value, 0) / small.length;
-  const brighter = Math.min(MOST_LIGHT, LIGHT / Math.max(light, 0.001));
-  if (brighter > 1) for (let i = 0; i < small.length; i++) small[i] = Math.min(1, small[i]! * brighter);
+  const lit = (wanted: number): Float32Array => {
+    const times = Math.min(MOST_LIGHT, Math.max(1, wanted / Math.max(light, 0.001)));
+    return times === 1 ? small : small.map((value) => Math.min(1, value * times));
+  };
+  // The finder gives the same array each time.
+  let sure: Float32Array = finder.find(lit(LIGHT)).slice();
+  if (light < LESS_LIGHT) {
+    const again = mirror(finder.find(mirror(lit(LESS_LIGHT), finder.width, 3)), finder.width, 1);
+    sure = sure.map((p, i) => Math.min(p, again[i]!));
+  }
+  if (sure.reduce((count, p) => count + (p >= SURE ? 1 : 0), 0) < sure.length * SURE_PART) sure.fill(0);
   // Half of what was there before, where little changed: an edge that is unsure would flicker.
-  const found = finder.find(small).map((p, i) => (before && Math.abs(before[i]! - p) < 0.4 ? (before[i]! + p) / 2 : p));
+  const found = sure.map((p, i) => (before && Math.abs(before[i]! - p) < 0.4 ? (before[i]! + p) / 2 : p));
   const out = new Float32Array(picture.width * picture.height);
   resample(found, finder.width, finder.height, 1, out, picture.width, picture.height, 1, 1);
   // What is less than a third sure is room, more than three quarters is person; smooth between.
@@ -42,6 +61,16 @@ export function whereIs(finder: PersonFinder, picture: Pixels, before?: Float32A
     seen += out[i] = t * t * (3 - 2 * t);
   }
   return { person: out, found, ...(seen < out.length * 0.005 ? { nobody: light < DARK ? ("dark" as const) : ("away" as const) } : {}) };
+}
+
+/** `from`, rows of `width` pixels of so many `channels`, left for right. */
+function mirror(from: Float32Array, width: number, channels: number): Float32Array {
+  const to = new Float32Array(from.length);
+  for (let i = 0; i < from.length; i += channels) {
+    const x = (i / channels) % width;
+    for (let c = 0; c < channels; c++) to[i + (width - 1 - 2 * x) * channels + c] = from[i + c]!;
+  }
+  return to;
 }
 
 /** The first `channels` of each pixel of `from` at another size, straight lines between the middles of the pixels; larger ones averaged. */
