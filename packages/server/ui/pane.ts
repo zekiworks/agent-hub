@@ -7,9 +7,9 @@
 // pinned tabs.
 import type { Message } from "@agent-bus/protocol";
 import { WORKSPACE_LAYOUT_KEY, WORKSPACE_STATE_KEY } from "./api";
-import { chatNeeds, onCallPlaced, squeezeCall } from "./callfeed";
+import { besides, chatNeeds, leastCall, MESSAGES_PX, onCallPlaced, squeezeCall } from "./callfeed";
 import { autosize } from "./composer";
-import { dom, headHeight, PHONE, roomBehind, STACKED } from "./dom";
+import { chatClosed, dom, headHeight, PHONE, roomBehind, STACKED } from "./dom";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { icon, isIconName, type IconName } from "./icons";
@@ -24,8 +24,8 @@ export interface PaneExtension {
   /** "global": a Workspace item of its own, opened by a button outside any conversation (Inbox, GPUs); "entity" (the
    * default): about the thing on the left. */
   scope?: "entity" | "global";
-  /** Its name ("Live", "Checklist"), or a global one's heading ("Your inbox · 2 open"). */
-  title(): string;
+  /** Its name ("Live", "Checklist"), or a global one's heading ("Your inbox · 2 open"). `view`: what the tab is about. */
+  title(view: View): string;
   /** Entity: whether it has something for this view (its menu item shows only then). Global: whether it is
    * available at all. */
   applies(view: View): boolean;
@@ -54,6 +54,8 @@ export interface PaneExtension {
    * bug's room (Ümit #35420). `view`: what the tab is about. Default (or undefined): "<title> · <subject>".
    */
   label?(view: View): string | undefined;
+  /** The draft `from` became the conversation `to` with its first message: what its tab showed there shows here. */
+  moved?(from: View, to: View): void;
   /** Its button in the Workspace's rail at the right edge, if it has one (Can #31868); shown while `applies` holds
    * for the view on the left, lit while its tab shows, and pressed again it gives back the tab shown before. */
   rail?: RailButton;
@@ -209,6 +211,7 @@ export function enterPlace(view: View): void {
   const chosen = choices().get(key);
   if (here?.kind === "draft" && view.kind === "conversation" && draftConversation(here)?.id === view.id) {
     // The first message made the draft this conversation.
+    for (const t of tabs) if (passing(t)) extensionOf(t)?.moved?.(here, view);
     here = view;
     if (open) save();
     return;
@@ -223,9 +226,11 @@ export function enterPlace(view: View): void {
   const pinned = tabs.filter((t) => t.pinned);
   const place = places.get(key);
   // In a new browser tab only which one it was is known.
-  tabs = [...pinned, ...(place?.tabs ?? (chosen && !chosen.pinned ? [chosen] : []))];
+  const own = place?.tabs ?? (chosen && !chosen.pinned ? [chosen] : []);
+  // Pinned elsewhere since (Search, the Inbox), the pinned one stands for this room's: there is one of it (Codex #44068).
+  tabs = [...pinned, ...own.filter((t) => !pinned.some((p) => pinKey(p) === pinKey(t)))];
   const shown = place ? place.shown : chosen ? tabKey(chosen) : undefined;
-  active = tabs.find((t) => tabKey(t) === shown) ?? (active?.pinned ? active : tabs[0]);
+  active = tabs.find((t) => tabKey(t) === shown) ?? pinned.find((t) => pinKey(t) === shown) ?? (active?.pinned ? active : tabs[0]);
   before = undefined;
   open = !PHONE.matches && tabs.length > 0 && (chosen === undefined ? open && pinned.length > 0 : chosen !== false);
   if (tabs.length > 0 || places.size > 0) keepLayout();
@@ -609,9 +614,12 @@ function togglePin(tab: Tab): void {
   renderPane();
 }
 
-/** Draws extension `id` again in the tab shown, if it is that one (its data changed). */
+/**
+ * Extension `id`'s data changed: it is drawn again, now if its tab is shown, else when it next is, also one left open in
+ * another conversation (Codex #44068: Files said "Loading…" there for good).
+ */
 export function refreshPane(id: string): void {
-  for (const tab of tabs) if (tab.ext === id) drawnFor.delete(keyOf(tab));
+  for (const key of drawnFor.keys()) if (key === `g:${id}` || key.startsWith(`${id}:`)) drawnFor.delete(key);
   renderPane();
   if (paneDialog?.id === id) drawPaneDialog();
 }
@@ -633,7 +641,7 @@ export function openPaneDialog(id: string, view: View): void {
   if (!extension) return;
   paneDialog?.element.close();
   const element = h("dialog", "dialog pane-dialog");
-  element.setAttribute("aria-label", extension.title());
+  element.setAttribute("aria-label", extension.title(view));
   const close = h("button", "link-btn dialog-x", "✕");
   close.type = "button";
   close.title = "Close (Esc)";
@@ -695,7 +703,8 @@ function labelOf(tab: Tab): string {
   if (!extension) return tab.ext;
   const own = extension.label?.(viewOf(tab));
   if (own !== undefined) return own;
-  return isGlobal(tab) ? extension.title() : `${extension.title()} · ${subjectOf(viewOf(tab))}`;
+  const title = extension.title(viewOf(tab));
+  return isGlobal(tab) ? title : `${title} · ${subjectOf(viewOf(tab))}`;
 }
 
 /**
@@ -747,14 +756,14 @@ function tabButton(tab: Tab): HTMLElement {
 export function renderPane(): void {
   // Tabs of extensions that are gone (not on this bus any more) go too.
   tabs = tabs.filter((t) => extensionOf(t));
-  // Two pinned tabs of the same thing (pinned before #13093 was fixed, kept in the browser): the first one stays.
+  // Two pinned tabs of the same thing (pinned before #13093 was fixed, or in two browser tabs): the first one stays.
   const pinnedKeys = new Map<string, Tab>();
-  for (const t of tabs.filter((t) => t.pinned && !isGlobal(t))) {
+  for (const t of tabs.filter((t) => t.pinned)) {
     const first = pinnedKeys.get(subjectKey(t));
     if (!first) pinnedKeys.set(subjectKey(t), t);
     else if (active === t) active = first;
   }
-  tabs = tabs.filter((t) => !t.pinned || isGlobal(t) || pinnedKeys.get(subjectKey(t)) === t);
+  tabs = tabs.filter((t) => !t.pinned || pinnedKeys.get(subjectKey(t)) === t);
   if (active && !tabs.includes(active)) active = tabs[0];
   // A conversation's own tab about the same as a pinned one would show it twice (Can #13093): it stays, for when that is
   // closed, but only the pinned one shows and stands for it.
@@ -806,7 +815,7 @@ export function renderPane(): void {
         note.append(open);
       });
       host.replaceChildren(note);
-    } else host.replaceChildren(h("p", "doc-note pane-pad", `${subjectOf(view) || "This conversation"} has no ${extension.title()}.`));
+    } else host.replaceChildren(h("p", "doc-note pane-pad", `${subjectOf(view) || "This conversation"} has no ${extension.title(view)}.`));
     setVisible(undefined);
     return;
   }
@@ -963,7 +972,7 @@ dom.paneBtn.addEventListener("click", (event) => {
     const here = subjectKey({ ext: e.id, pinned: false });
     const tab = tabs.find((t) => t.ext === e.id && (passing(t) || subjectKey(t) === here));
     // The open file by its name: "File" beside "Files" said nothing.
-    add(e.id === "file" ? (e.label?.(state.view) ?? e.title()) : e.title(), tab, () => openPane(e.id));
+    add((e.id === "file" ? e.label?.(state.view) : undefined) ?? e.title(state.view), tab, () => openPane(e.id));
   }
   const inRoom = roomAgents(state.view);
   const folds = inRoom.length > LIVE_LINES;
@@ -1115,6 +1124,8 @@ function setHeight(px: number): void {
   dom.wsReset.hidden = false;
 }
 
+/** With less, its line included, a call has no room for more than its buttons, and is its row. */
+const CALL_PX = 180;
 /** The call is low for the Workspace's sake. */
 let low = false;
 /** After the line under the call was moved: the Workspace grows no higher than it was, or it would take what the chat got. */
@@ -1123,29 +1134,44 @@ let held = Infinity;
 /**
  * Under the conversation the Workspace has at most what the title bar, the call, the message box and a few messages leave
  * (Ümit #43760: during a call she saw no messages and no box to write in). Is that too little, the call is its low row
- * first; only then the Workspace shrinks, down to its head. It is measured with the Workspace at its head for a moment.
+ * first; only then the Workspace shrinks: down to its head, that to its tabs, and in a window too low for those too it is
+ * away until there is room again, so that nothing covers Send (Codex #44067). Measured with the Workspace away for a moment.
  */
 function fitStack(): void {
   const { app, chat, messageScroll: scroll, pane } = dom;
+  const at = scroll.scrollTop;
+  const form = (name: "thin" | "away" | ""): void => {
+    app.classList.toggle("ws-thin", name === "thin");
+    app.classList.toggle("ws-away", name === "away");
+  };
   if (!STACKED.matches || pane.hidden) {
+    form("");
     app.style.removeProperty("--ws-fit");
-    squeezeCall((low = false));
+    low = false;
+    squeezeCall(false);
+    // A low window without the Workspace: the call gives way to the message box there too.
+    if (chat.clientHeight < Math.min(leastCall(), CALL_PX) + besides() + (chatClosed() ? 0 : MESSAGES_PX)) squeezeCall(true);
+    if (scroll.scrollTop !== at) scroll.scrollTop = at;
     return;
   }
   const set = (px: number): void => app.style.setProperty("--ws-fit", `${Math.floor(px)}px`);
-  const at = scroll.scrollTop;
+  form("");
   const head = headHeight();
+  const tabs = head - pane.querySelector<HTMLElement>(".ws-label")!.offsetHeight;
   const wanted = Math.min(held, parseInt(app.style.getPropertyValue("--ws-height"), 10) || Math.round(innerHeight * 0.45));
-  set(head);
+  set(0);
   squeezeCall(false);
-  const left = (): number => head + chat.clientHeight - chatNeeds();
+  const left = (): number => chat.clientHeight - chatNeeds();
   let height = left();
   if (height < Math.min(wanted, MIN_HEIGHT + (low ? EASE_PX : 0))) {
     squeezeCall(true);
     height = left();
     low = true;
   } else low = false;
-  set(Math.max(head, Math.min(wanted, height)));
+  // A pixel or two under its head is rounding (the box dragged as tall as it goes).
+  if (height < tabs - 2) form("away");
+  else if (height < head - 2) form("thin");
+  set(height < tabs - 2 ? 0 : Math.min(wanted, height));
   squeezeCall(low);
   // While the messages were higher for a moment, those near their end moved.
   if (scroll.scrollTop !== at) scroll.scrollTop = at;

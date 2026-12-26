@@ -108,8 +108,11 @@ interface Seat {
   toldTalking: string;
   /** This coming into the call, by which the others' pages say they have shown the person. */
   entry: number;
-  /** Who may hear this person: those their page has shown, by entry, after so many samples said before that are over. */
-  open: Map<number, number>;
+  /**
+   * Who may hear this person: those their page has shown, by entry, since `at` (performance.now()), after `skip` samples
+   * said before that are over.
+   */
+  open: Map<number, { skip: number; at: number }>;
   /** The channel for pictures of the page that has the sound, while it has one. */
   video?: Socket;
   shows: Partial<Record<PictureSource, Source>>;
@@ -595,7 +598,7 @@ export class Calls {
       const call = this.callOf(seat.person)!;
       for (const other of call.seats.values()) {
         if (other === seat || !frame.entries.includes(other.entry) || seat.open.has(other.entry)) continue;
-        seat.open.set(other.entry, seat.heard.waiting);
+        seat.open.set(other.entry, { skip: seat.heard.waiting, at: performance.now() });
         this.showScreen(call, other, seat);
       }
       return this.askPictures(call, seat);
@@ -884,9 +887,9 @@ export class Calls {
         for (const [n, listener] of seats.entries()) {
           const before = speaker.open.get(listener.entry);
           if (listener === speaker || before === undefined) continue;
-          if (before > 0) {
+          if (before.skip > 0) {
             // Said before this listener's name was shown.
-            speaker.open.set(listener.entry, before - CALL_FRAME);
+            before.skip -= CALL_FRAME;
             continue;
           }
           const mix = mixes[n]!;
@@ -903,9 +906,13 @@ export class Calls {
   /** Tells each page in a call who is talking, when that changed: of the others only those it hears (Ümit #43672). */
   private tellTalking(): void {
     for (const call of this.calls) {
-      const talking = [...call.seats.values()].filter((seat) => seat.talking.now);
-      for (const viewer of call.seats.values()) {
-        const entries = talking.filter((seat) => seat === viewer || (seat.open.get(viewer.entry) ?? 1) <= 0).map((seat) => seat.entry);
+      const seats = [...call.seats.values()];
+      for (const viewer of seats) {
+        const hears = (seat: Seat): boolean => {
+          const open = seat.open.get(viewer.entry);
+          return !!open && open.skip <= 0 && seat.talking.now(open.at);
+        };
+        const entries = seats.filter((seat) => (seat === viewer ? seat.talking.now() : hears(seat))).map((seat) => seat.entry);
         if (!viewer.socket || String(entries) === viewer.toldTalking) continue;
         viewer.toldTalking = String(entries);
         viewer.socket.send(JSON.stringify({ type: "talking", entries } satisfies CallServerFrame));
@@ -943,7 +950,7 @@ export class Calls {
     seat.heard.clear();
     seat.talking.end();
     seat.trouble.last = undefined;
-    for (const entry of seat.open.keys()) seat.open.set(entry, 0);
+    for (const open of seat.open.values()) open.skip = 0;
   }
 
   /** Everyone in `call` once all it rings have joined. */

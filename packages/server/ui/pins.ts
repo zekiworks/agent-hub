@@ -10,7 +10,7 @@ import { dom, PHONE } from "./dom";
 import { errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
-import { closePane, onWorkspaceChange, openPane, refreshPane, registerExtension, renderRail } from "./pane";
+import { closePane, onWorkspaceChange, openPane, paneView, refreshPane, registerExtension, renderRail } from "./pane";
 import { state, type View } from "./state";
 import { fetchMessage } from "./text";
 import { copyText } from "./render";
@@ -74,7 +74,8 @@ let drawnSignature = "";
 onWorkspaceChange(() => {
   renderHeaderButton();
   renderRail();
-  const conv = conversationOf(state.view);
+  // Of the conversation the Workspace shows, when that is another one than on the left (a pinned tab).
+  const conv = conversationOf(paneView() ?? state.view);
   const signature = conv ? `${conv.id}:${conv.pinnedMessages?.map((p) => p.seq).join(",") ?? ""}:${pinnedChecklist(conv) ? 1 : 0}` : "";
   if (signature !== drawnSignature) {
     drawnSignature = signature;
@@ -134,8 +135,8 @@ function item(title: string, detail: string, open: () => void, unpin?: () => Pro
 registerExtension({
   id: "pinned",
   order: 4,
-  title: () => {
-    const conv = conversationOf(state.view);
+  title: (view) => {
+    const conv = conversationOf(view);
     return conv ? `Pinned (${pinCount(conv)})` : "Pinned";
   },
   applies: (view) => {

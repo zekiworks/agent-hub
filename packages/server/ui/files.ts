@@ -22,7 +22,8 @@ import { copyText } from "./render";
 import { speakFileButton } from "./speak";
 import { fetchMessage, mentionNodes } from "./text";
 import { commentBox, commentItem, latestPublished, openPublishDialog, playFrom, publishedChanged, publishedLabels, publishedOf, renderPublished } from "./published";
-import { state } from "./state";
+import { viewHash } from "./routing";
+import { state, type View } from "./state";
 
 /** Larger files are offered as a download only. */
 const MAX_VIEW_BYTES = 2 * 1024 * 1024;
@@ -83,8 +84,27 @@ export function dragOut(link: HTMLAnchorElement, file: FileRef): void {
 
 // ---- File: the viewer ----
 
-/** The file open in the viewer, and its content element (kept, so switching tabs keeps its scroll position). */
-let opened: { file: FileRef; element: HTMLElement } | undefined;
+/** A File tab: the file open in it, and its content element (kept, so switching tabs keeps its scroll position). */
+interface FileTab {
+  opened?: { file: FileRef; element: HTMLElement } | undefined;
+  /** The one kept over a refresh, still to be asked for again; `asking` for it, and why it could not be, for a reason that may pass (Codex #34757). */
+  kept?: KeptFile | undefined;
+  asking?: Promise<void> | undefined;
+  error?: string | undefined;
+}
+/**
+ * What the File tab of each conversation shows: its own, or one pinned to it. ↻'s late answer, or one asked for after a
+ * refresh, changes that one, whatever room I have gone to meanwhile (Codex #44068).
+ */
+const fileTabs = new Map<string, FileTab>();
+const keptAs = (view: View): string => `file ${viewHash(view)}`;
+function fileTabOf(view: View): FileTab {
+  const key = viewHash(view);
+  let tab = fileTabs.get(key);
+  if (!tab) fileTabs.set(key, (tab = { kept: savedState(keptAs(view), isKeptFile) }));
+  return tab;
+}
+whenStateRestored(() => fileTabs.clear());
 
 /** An icon button of the file's head, named for screen readers and on hover. */
 function toolButton(name: IconName, title: string): HTMLButtonElement {
@@ -328,15 +348,15 @@ interface PublishedPage {
  * ↻ opens a newer one in its place. `seq`: the message it is read in, also when opened without it.
  */
 export function openFile(file: FileRef, message?: Message, page?: PublishedPage, seq = message?.seq): void {
-  showFile(file, message, page, seq);
+  showFile(state.view, file, message, page, seq);
   openPane("file");
 }
 
-/** Makes `file` the one the File tab shows (openFile), kept for after a refresh. */
-function showFile(file: FileRef, message?: Message, page?: PublishedPage, seq = message?.seq): void {
+/** Makes `file` the one `view`'s File tab shows (openFile), kept for after a refresh. */
+function showFile(view: View, file: FileRef, message?: Message, page?: PublishedPage, seq = message?.seq): void {
+  const tab = fileTabOf(view);
   // In place of the one kept, if that one is still to be asked for again.
-  reopening = undefined;
-  reopenError = undefined;
+  tab.kept = tab.asking = tab.error = undefined;
   const visible: HTMLElement[] = [];
   if (message) {
     const part = `${FILE_PART}${file.name}`;
@@ -356,25 +376,29 @@ function showFile(file: FileRef, message?: Message, page?: PublishedPage, seq = 
     ? async (): Promise<boolean> => {
         const now = await latestPublished(page.conversationId, page.name);
         if (!now || now.file.id === file.id) return false;
-        openFile(now.file, message, page, now.seq);
+        // Another file opened there meanwhile stays.
+        if (tab.opened === mine) {
+          showFile(view, now.file, message, page, now.seq);
+          refreshPane("file");
+        }
         return true;
       }
     : undefined;
-  opened = {
+  const mine = (tab.opened = {
     file,
     element: fileView(
       file,
       visible,
       seq,
       () => {
-        opened = undefined;
-        saveState("file", undefined);
+        tab.opened = undefined;
+        saveState(keptAs(view), undefined);
         refreshPane("file");
       },
       newer
     ),
-  };
-  saveState("file", { file, ...(message ? { seq: message.seq } : {}), ...(page ? { page } : {}), ...(seq !== undefined ? { carrier: seq } : {}) } satisfies KeptFile);
+  });
+  saveState(keptAs(view), { file, ...(message ? { seq: message.seq } : {}), ...(page ? { page } : {}), ...(seq !== undefined ? { carrier: seq } : {}) } satisfies KeptFile);
 }
 
 /**
@@ -401,15 +425,8 @@ function isKeptFile(value: unknown): value is KeptFile {
   );
 }
 
-let reopening: KeptFile | undefined;
-let reopened: Promise<void> | undefined;
-/** Why the file kept could not be asked for, for a reason that may pass: said, with Try again (Codex #34757). */
-let reopenError: string | undefined;
-whenStateRestored(() => {
-  reopening = savedState("file", isKeptFile);
-});
-
-async function reopen(kept: KeptFile): Promise<void> {
+async function reopen(view: View, kept: KeptFile): Promise<void> {
+  const tab = fileTabOf(view);
   let file: FileRef | undefined;
   let message: Message | undefined;
   let carrier = kept.carrier;
@@ -424,47 +441,59 @@ async function reopen(kept: KeptFile): Promise<void> {
     } else file = kept.file;
   } catch (error) {
     if (!isGone(error)) {
-      reopenError = errorText(error);
+      if (tab.kept === kept) tab.error = errorText(error);
       refreshPane("file");
       return;
     }
     // Not readable now: not shown.
   }
-  reopening = undefined;
   // Another file opened meanwhile stays.
-  if (!opened) {
-    if (file) showFile(file, message, kept.page, carrier);
-    else saveState("file", undefined);
-  }
+  if (tab.kept !== kept) return;
+  tab.kept = undefined;
+  if (file) showFile(view, file, message, kept.page, carrier);
+  else saveState(keptAs(view), undefined);
   refreshPane("file");
 }
+
+const shownFile = (view: View): FileRef | undefined => {
+  const { opened, kept } = fileTabOf(view);
+  return (opened ?? kept)?.file;
+};
 
 registerExtension({
   id: "file",
   order: 10,
   title: () => "File",
   // The file it shows, not the conversation on the left: the file may come from another room (Can #32915).
-  label: () => {
-    const file = opened?.file ?? reopening?.file;
+  label: (view) => {
+    const file = shownFile(view);
     return file ? `File · ${file.name}` : "File";
   },
-  applies: () => opened !== undefined || reopening !== undefined,
-  render: (body) => {
-    if (!opened && reopening) {
-      if (reopenError) {
-        const note = h("p", "doc-note pane-pad", `${reopening.file.name} could not be opened: ${reopenError} `);
+  applies: (view) => shownFile(view) !== undefined,
+  moved: (from, to) => {
+    const tab = fileTabOf(from);
+    fileTabs.delete(viewHash(from));
+    fileTabs.set(viewHash(to), tab);
+    saveState(keptAs(to), savedState(keptAs(from), isKeptFile));
+    saveState(keptAs(from), undefined);
+  },
+  render: (body, view) => {
+    const tab = fileTabOf(view);
+    const { opened, kept, error } = tab;
+    if (!opened && kept) {
+      if (error) {
+        const note = h("p", "doc-note pane-pad", `${kept.file.name} could not be opened: ${error} `);
         const retry = h("button", "link-btn", "Try again");
         retry.type = "button";
         retry.addEventListener("click", () => {
-          reopenError = undefined;
-          reopened = undefined;
+          tab.error = tab.asking = undefined;
           refreshPane("file");
         });
         note.append(retry);
         body.replaceChildren(note);
         return;
       }
-      reopened ??= reopen(reopening);
+      tab.asking ??= reopen(view, kept);
       body.replaceChildren(h("p", "doc-note pane-pad", "Loading…"));
       return;
     }
@@ -485,7 +514,7 @@ registerMenuItems((view) => {
       {
         label: name.name,
         title: `${name.name}, version ${latest.version} (${latest.file.name})`,
-        ...((opened?.file ?? reopening?.file)?.id === latest.file.id ? { shownIn: "file" } : {}),
+        ...(shownFile(view)?.id === latest.file.id ? { shownIn: "file" } : {}),
         choose: () => openFile(latest.file, undefined, { conversationId: view.id, name: name.name }, latest.seq),
       },
     ];
