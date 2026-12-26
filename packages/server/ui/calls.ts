@@ -7,11 +7,11 @@
 //
 // Whoever comes in hears me only once this page has shown their name and played its sound (Can #40093): it tells the Hub
 // so ("shown"), which holds my voice back from them until then.
-import { CALL_CLOSED, MAX_CALL_AGENTS, MAX_CALL_PEOPLE, SYSTEM_AGENT_ID, isSpokenLine, plainText, type CallSeatResponse, type Conversation, type CallState, type IncomingRing, type Message, type MyCall } from "@agent-bus/protocol";
+import { CALL_CLOSED, MAX_CALL_AGENTS, MAX_CALL_PEOPLE, SYSTEM_AGENT_ID, isSpokenLine, plainText, type CallSeatResponse, type CallServerFrame, type Conversation, type CallState, type IncomingRing, type Message, type MyCall } from "@agent-bus/protocol";
 import { chooseVoice } from "./agentvoice";
 import { ApiError, postJson, SESSION_KEY } from "./api";
 import { backdropButton } from "./backdrop";
-import { drawFeed, feedShown } from "./callfeed";
+import { drawFeed, drawTalking, feedShown, wordsShown } from "./callfeed";
 import { cameraNote, drawCamera, drawScreen, flipButtons, followCameras, pictures, pressCamera, pressScreen, seenByNote, showing } from "./cameras";
 import { drawWhisperHint } from "./composer";
 import { askChoice } from "./dialogs";
@@ -25,7 +25,7 @@ import { pictureDue } from "./pace";
 import { closePane } from "./pane";
 import { setPhoneList } from "./phones";
 import { callHere, onQuiet, quietFor } from "./quiet";
-import { navigate } from "./routing";
+import { navigate, threadHash } from "./routing";
 import { pictureCall, showPictureButton } from "./showpicture";
 import { conversationTitle, dmWith, participantDisplayName, state as page } from "./state";
 import { microphoneError, openCallMicrophone, recordingNow, releaseCallMicrophone } from "./voice";
@@ -176,9 +176,11 @@ function connect(mine: Sound): void {
   });
   socket.addEventListener("message", (event: MessageEvent<unknown>) => {
     if (event.data instanceof ArrayBuffer) mine.speaker?.port.postMessage(event.data, [event.data]);
+    else if (mine.socket === socket) drawTalking((JSON.parse(String(event.data)) as CallServerFrame).entries);
   });
   socket.addEventListener("close", (event) => {
     if (mine.socket !== socket || mine.closed) return;
+    drawTalking([]);
     if (Object.values(CALL_CLOSED).some((code) => code === event.code)) return closeSound(mine);
     setTimeout(() => connect(mine), 1000);
   });
@@ -619,6 +621,36 @@ export function callMark(id: string): HTMLElement[] {
   return [mark];
 }
 
+/** What was open when the call was last drawn, and the call's thread, if I left its room with that open. */
+let drawnAt = "";
+let leftThread: number | undefined;
+/** For the header of what is open now (render.ts): the feed knows at once whether that is the call's own room. */
+export function drawCallHere(): void {
+  const at = `${page.view.kind === "conversation" ? page.view.id : ""} ${page.thread ?? ""}`;
+  if (at === drawnAt || sound?.ticket === undefined) return drawRoomCall();
+  drawnAt = at;
+  draw();
+}
+
+/**
+ * From another conversation back to the one of the call `at`: its room, at the call's thread if I left it open there, or
+ * the messages of its two people (Ümit #43666). Undefined in it.
+ */
+function wayBack(at: MyCall): (() => void) | undefined {
+  const rest = at.people.filter((p) => p.id !== page.me);
+  const id = at.room?.id ?? (rest.length === 1 ? dmWith(rest[0]!.id)?.id : undefined);
+  if (id === undefined) return undefined;
+  const { thread } = at;
+  if (page.view.kind === "conversation" && page.view.id === id) {
+    leftThread = page.thread === thread ? thread : undefined;
+    return undefined;
+  }
+  return () => {
+    if (thread !== undefined && leftThread === thread) location.hash = threadHash(id, thread);
+    else navigate({ kind: "conversation", id });
+  };
+}
+
 function decline(ring: IncomingRing): void {
   if (coming?.ring === ring.id) {
     const { asked } = coming;
@@ -882,7 +914,7 @@ function callControls(): HTMLElement[] {
   // Also while the camera is off: for when it is on again (Ümit #43624).
   const behind = backdropButton();
   behind.hidden = camera.hidden;
-  const screen = control("call-control", pressScreen);
+  const screen = control("call-control call-share", pressScreen);
   drawScreen(screen);
   const mute = control("call-control", () => setMuted(!sound?.muted));
   drawMute(mute);
@@ -951,7 +983,7 @@ hooks.callFrom = (view) => {
   const members = view.kind === "conversation" ? (page.conversations.get(view.id)?.members ?? []) : [page.me, ...view.to];
   return members.length === 2 && members.every((id) => id === page.me || people.some((p) => p.id === id)) ? "here" : "elsewhere";
 };
-hooks.shownInCall = (message) => ofMyCall(message) && sound?.ticket !== undefined && feedShown();
+hooks.shownInCall = (message) => ofMyCall(message) && sound?.ticket !== undefined && wordsShown();
 
 /** `message` came, or changed: a line of my call shows in the feed. */
 export function callWords(message: Message): void {
@@ -1005,11 +1037,28 @@ export function draw(): void {
 
   const elsewhere = at?.room !== undefined && !(page.view.kind === "conversation" && page.view.id === at.room.id);
   const bar = at !== undefined && !headingSeen && !(mine && feedShown());
+  const open = mine ? wayBack(at) : undefined;
   // Drawn only when something on them changed: a press between two drawings would otherwise land on nothing.
-  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, showing(), cameraNote(), pictures.childElementCount, elsewhere, sound?.heard !== undefined, words]);
+  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, showing(), cameraNote(), pictures.childElementCount, elsewhere, open !== undefined, sound?.heard !== undefined, words]);
   if (next === drawn) return;
   drawn = next;
-  drawFeed(mine ? { title: at.room ? `Call in ${at.room.name}` : "Call", line: lineOf(at, elsewhere ? "elsewhere" : "here"), pictures, words: drawWords(at), buttons: [...flipButtons().map(amongButtons), ...callControls()], heard: sound?.heard, said: sound?.said, elsewhere } : undefined);
+  drawFeed(
+    mine
+      ? {
+          ...(at.room ? { room: at.room.name } : {}),
+          ...(open ? { open } : {}),
+          line: lineOf(at, elsewhere ? "elsewhere" : "here"),
+          people: at.people.map((p) => ({ entry: p.entry, name: participantDisplayName(p.id), ...(p.id === page.me ? { me: true as const } : {}) })),
+          agents: (at.listening ?? []).map((id) => ({ name: participantDisplayName(id), doing: at.speaking === id ? "talking" : at.thinking?.includes(id) ? "thinking" : "listening" })),
+          pictures,
+          words: drawWords(at),
+          buttons: [...flipButtons().map(amongButtons), ...callControls()],
+          heard: sound?.heard,
+          said: sound?.said,
+          elsewhere,
+        }
+      : undefined
+  );
   const shown: HTMLElement[] = now.rings.map(ringCard);
   if (noticeText) {
     const note = h("div", "call-card call-note", noticeText);

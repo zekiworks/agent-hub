@@ -1250,8 +1250,17 @@ where the website does. The browser gives the microphone only to an `https` addr
 - **One device:** the sound is on the page where the person called or answered. **Move here** on another page takes it over.
 - **The feed:** on the page that has the sound, the call is at the top of the main pane like a video post, over the messages
   of whatever is open: "Call in #room", with a waveform of what is said (your own
-  voice in green), the last words written down, and the call's buttons. It is smaller while another conversation than the call's room is open. On a phone's list of
-  conversations, **Show** in the call's line opens it.
+  voice in green), the last words written down, and the call's buttons. It is smaller while another conversation than the call's room is open, where its name leads back to the
+  room. On a phone's list of conversations, **Show** in the call's line opens it.
+- **The line under it** shares the height between the call and the chat: drag its grip, by mouse or finger, or press ↑, ↓,
+  Home or End on it; a double click gives the usual height back. **⌃** opens the chat fully: the call is then one row with
+  small pictures of the people in it and of the agents listening, its room, the time and the buttons. **⌄** closes the chat,
+  and the call has all the height over the message box; messages that come meanwhile stay unread. From either end the other
+  arrow first goes back to the line's last place. The browser keeps that place, for the call's own room and for other rooms
+  apart. While you type on a phone the call is one row.
+- **Who is talking** has a green edge on their picture. The Hub tells it from the loudness of each person's microphone, only
+  to the pages in the call and only of people they hear, at most 4 times a second. An agent has it while its answer is read
+  aloud.
 - **Who is in a call** is shown to those in it only. A call or a request to put two calls together names only who makes it,
   and is withdrawn when either call changes.
 - **Coming in:** the Hub holds each person's voice back from a newcomer until that person's page has shown the name and

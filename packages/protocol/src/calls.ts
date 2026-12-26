@@ -91,6 +91,9 @@ export interface CallSeatResponse {
  */
 export type CallClientFrame = { type: "auth"; session: string; ticket: string } | { type: "muted"; muted: boolean } | { type: "shown"; entries: number[] } | { type: "leave" };
 
+/** The one text frame the Hub sends on /ws/call: who is talking now, by `entry`, of those this page hears, and its own person. */
+export type CallServerFrame = { type: "talking"; entries: number[] };
+
 /**
  * WS /ws/call-video, the pictures of cameras and shared screens, apart from the sound so that none is in its way: open
  * while the page is in front and one of them is on, or it shares its own screen, signed in as /ws/call is. "showing" turns

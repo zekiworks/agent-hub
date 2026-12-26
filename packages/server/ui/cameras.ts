@@ -523,16 +523,18 @@ async function show(socket: WebSocket, id: number, jpeg: Uint8Array<ArrayBuffer>
 
 /** One place for each camera that is on, and for each screen but mine. */
 function drawTiles(): void {
-  const on = people.flatMap(({ id: person, camera: theirs, screen: shared }) => {
+  const on = people.flatMap(({ id: person, entry, camera: theirs, screen: shared }) => {
     const me = person === page.me;
     return [
-      ...(theirs !== undefined && (!me || camera) ? [{ person, me, id: theirs, large: false }] : []),
-      ...(shared !== undefined && !me ? [{ person, me, id: shared, large: true }] : []),
+      ...(theirs !== undefined && (!me || camera) ? [{ person, entry, me, id: theirs, large: false }] : []),
+      ...(shared !== undefined && !me ? [{ person, entry, me, id: shared, large: true }] : []),
     ];
   });
-  for (const { person, me, id, large } of on) {
+  for (const { person, entry, me, id, large } of on) {
     if (tiles.has(id)) continue;
     const element = h("figure", `call-picture${me ? " call-mine" : " blank"}${large ? " call-screen" : ""}`);
+    // Whose it is, for callfeed.ts.
+    element.dataset.entry = String(entry);
     const seen = me ? undefined : h("canvas");
     const name = me ? "You" : participantDisplayName(person);
     element.append(seen ?? view, icon(large ? "monitor-up" : "video-off"), h("figcaption", "", large ? `${name}'s screen` : name));

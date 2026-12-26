@@ -1,9 +1,10 @@
 // The message box: its state, size, reply bar and staged files. Sending is send.ts.
 import { destinationPath, formatBytes, mentionedIds, RETIRED_AFTER_DAYS, type Conversation, type Message, type PathThread } from "@agent-bus/protocol";
-import { dom, nearBottom, PHONE, scrollToBottom, showInView } from "./dom";
+import { dom, PHONE, showInView } from "./dom";
 import { fileUrl } from "./api";
 import { insertText, pasteFileLink } from "./file-link";
 import { nameList } from "./format";
+import { dragLine } from "./grip";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon } from "./icons";
@@ -197,66 +198,19 @@ export function resetEmptyPhoneComposer(): void {
 }
 setIcon(dom.attachBtn, "paperclip");
 
-// Dragging the grip: read the sizes once at the start, then write only the box's height (one write per frame). A tap,
-// or a slip of a few pixels while reaching for the box, changes nothing (Ümit #11235: the box was not stable enough).
 {
   const grip = dom.composerGrip;
-  let drag:
-    | { startY: number; startHeight: number; max: number; threshold: number; stick: boolean; target: number; frame: number; moving: boolean }
-    | undefined;
-  grip.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    try {
-      grip.setPointerCapture(event.pointerId);
-    } catch {
-      // The pointer is already gone (released before this ran): the drag still follows moves over the grip.
-    }
-    const startHeight = dom.input.offsetHeight;
-    drag = {
-      startY: event.clientY,
-      startHeight,
-      max: composerMax(),
-      threshold: event.pointerType === "touch" ? 14 : 6,
-      stick: nearBottom(),
-      target: startHeight,
-      frame: 0,
-      moving: false,
+  dragLine(grip, () => {
+    const start = dom.input.offsetHeight;
+    const max = composerMax();
+    const at = (by: number): number => Math.round(Math.min(max, Math.max(COMPOSER_MIN, start - by)));
+    return {
+      to: (by) => (dom.input.style.height = `${at(by)}px`),
+      end: (by) => {
+        if (at(by) !== start) setComposerHeight(at(by));
+      },
     };
   });
-  grip.addEventListener("pointermove", (event) => {
-    const d = drag;
-    if (!d) return;
-    if (!d.moving) {
-      if (Math.abs(event.clientY - d.startY) < d.threshold) return;
-      d.moving = true;
-      grip.classList.add("dragging");
-    }
-    d.target = Math.round(Math.min(d.max, Math.max(COMPOSER_MIN, d.startHeight + d.startY - event.clientY)));
-    d.frame ||= requestAnimationFrame(() => {
-      d.frame = 0;
-      dom.input.style.height = `${d.target}px`;
-      // Writing (not reading) the scroll position keeps the newest message in view while the box grows.
-      if (d.stick) dom.messageScroll.scrollTop = 1e9;
-    });
-  });
-  const end = (): void => {
-    const d = drag;
-    if (!d) return;
-    drag = undefined;
-    cancelAnimationFrame(d.frame);
-    grip.classList.remove("dragging");
-    if (!d.moving) return;
-    if (d.target !== d.startHeight) setComposerHeight(d.target);
-    if (d.stick) scrollToBottom();
-  };
-  grip.addEventListener("pointerup", end);
-  grip.addEventListener("pointercancel", end);
-  // Safari on the iPhone scrolls the page with a finger on the grip despite touch-action: pulling down took the page
-  // along, and the scroll took the pointer (pointercancel), so pulling up did nothing (Ümit #13147). The grip's touches
-  // are its own.
-  grip.addEventListener("touchstart", (event) => event.preventDefault(), { passive: false });
-  grip.addEventListener("touchmove", (event) => event.preventDefault(), { passive: false });
   grip.addEventListener("dblclick", () => setComposerHeight(undefined));
   grip.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;

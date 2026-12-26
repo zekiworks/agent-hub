@@ -30,6 +30,8 @@ class Phone {
   /** The page says at once that it has shown whoever comes in; off, only when `show()` is called. */
   prompt = true;
   heard: number[] = [];
+  /** Who was said to be talking, by entry, each time that changed. */
+  talks: number[][] = [];
   closed?: number;
   private readonly page: WebSocket;
   private channel?: WebSocket;
@@ -100,6 +102,7 @@ class Phone {
       this.talking = setInterval(speak, 20);
     };
     ws.onmessage = (event) => {
+      if (typeof event.data === "string") return void this.talks.push(JSON.parse(event.data).entries);
       for (const v of new Int16Array(event.data as ArrayBuffer)) this.heard.push(v / 32768);
     };
     ws.onclose = (event) => {
@@ -198,6 +201,46 @@ test("a third person joins and hears both; when one leaves, the others go on", a
   await can.hangUp();
   expect(await umit.hears()).toEqual(["zarife"]);
   expect(umit.people).toEqual(["umit", "zarife"]);
+}, 20_000);
+
+test("everyone in a call is told who is talking, when it changes, of those they hear; nobody outside it is", async () => {
+  const [can, umit, zarife] = open(["can", "umit", "zarife"]) as [Phone, Phone, Phone];
+  const outside: string[] = [];
+  const page = new WebSocket(`${hub.url.replace("http", "ws")}/ws/viewer`);
+  page.onopen = () => page.send(JSON.stringify({ type: "auth", session: hub.session("cem") }));
+  page.onmessage = (event) => outside.push(String(event.data));
+  // A channel of his own, without a ticket of this call.
+  const channel = new WebSocket(`${hub.url.replace("http", "ws")}/ws/call`);
+  channel.onopen = () => channel.send(JSON.stringify({ type: "auth", session: hub.session("cem"), ticket: "a guess" }));
+  channel.onmessage = (event) => outside.push(String(event.data));
+  await talk(can, umit);
+  const entry = (who: Phone) => can.state.call!.people.find((p) => p.id === who.person)!.entry;
+  const says = (who: Phone) => [...(who.talks.at(-1) ?? [])].sort((a, b) => a - b);
+  const both = [entry(can), entry(umit)];
+  for (const who of [can, umit]) await until(() => String(says(who)) === String(both), `both talking, as ${who.person} is told`);
+  umit.send({ type: "muted", muted: true });
+  await until(() => String(says(can)) === String([entry(can)]), "her silence");
+  can.pause(60_000);
+  for (const who of [can, umit]) await until(() => who.talks.length > 0 && says(who).length === 0, "his");
+  // Told only when it changes.
+  const told = can.talks.length;
+  await Bun.sleep(700);
+  expect([can.talks.length, told < 8]).toEqual([told, true]);
+
+  // Someone new, whom his page has not shown yet, does not learn that he talks, as she does not hear him.
+  can.prompt = false;
+  await umit.call("zarife");
+  await until(() => zarife.state.rings.length === 1, "her prompt");
+  await zarife.join();
+  await until(() => can.people.includes("zarife"), "her coming in");
+  can.pause(0);
+  await until(() => says(umit).includes(entry(can)), "his voice");
+  await Bun.sleep(400);
+  expect(zarife.talks.flat()).not.toContain(entry(can));
+  can.show();
+  await until(() => says(zarife).includes(entry(can)), "his voice at hers");
+  expect(outside.filter((frame) => frame.includes('"talking"'))).toEqual([]);
+  page.close();
 }, 20_000);
 
 test("someone declining or not answering ends a call nobody else is in", async () => {

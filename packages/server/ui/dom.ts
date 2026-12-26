@@ -45,7 +45,12 @@ export const dom = {
   convCall: el<HTMLSpanElement>("conv-call"),
   convCallBtn: el<HTMLButtonElement>("conv-call-btn"),
   convCallWho: el<HTMLButtonElement>("conv-call-who"),
+  callPlace: el<HTMLDivElement>("call-place"),
   callFeed: el<HTMLElement>("call-feed"),
+  callStrip: el<HTMLDivElement>("call-strip"),
+  callGrip: el<HTMLDivElement>("call-grip"),
+  callUp: el<HTMLButtonElement>("call-up"),
+  callDown: el<HTMLButtonElement>("call-down"),
   subgroupsPanel: el<HTMLDetailsElement>("subgroups-panel"),
   subgroupsSummary: el<HTMLElement>("subgroups-summary"),
   subgroupsList: el<HTMLUListElement>("subgroups-list"),
@@ -167,6 +172,8 @@ export function roomBehind(): "list" | "workspace" | undefined {
   if (dom.app.classList.contains("phone-list")) return "list";
   return dom.app.classList.contains("room-left") && !dom.pane.hidden ? "workspace" : undefined;
 }
+/** During a call its pictures have the messages' place (callfeed.ts; Ümit #43605): what comes meanwhile is not seen. */
+export const chatClosed = (): boolean => dom.chat.classList.contains("chat-closed");
 /**
  * A desktop window under 1100 px: the Workspace sits under the conversation instead of beside it (styles.css, pane.ts;
  * Can #14926).

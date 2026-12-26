@@ -645,7 +645,8 @@ cameraTest(
         expect(r.y).toBeGreaterThanOrEqual(0);
         expect(r.y + r.height).toBeLessThanOrEqual(height);
       }
-      expect(await eda.page.locator(".call-picture").first().isVisible()).toBe(false);
+      // One low row, with the pictures small in it (Ümit #43613).
+      expect(await feed(eda).evaluate((el) => (el as HTMLElement).offsetHeight)).toBeLessThanOrEqual(52);
       await shot(eda, `keyboard-${height}`);
     }
     await eda.page.locator("#composer-input").blur();
@@ -653,7 +654,7 @@ cameraTest(
       Object.defineProperty(visualViewport!, "height", { configurable: true, get: () => innerHeight });
       visualViewport!.dispatchEvent(new Event("resize"));
     });
-    await eda.page.locator(".call-picture").first().waitFor({ timeout: 5000 });
+    await until(async () => (await eda.page.locator(".call-picture").first().evaluate((el) => (el as HTMLElement).offsetHeight)) > 60, "the pictures again");
 
     // From the list into the Workspace: Show brings the call in front of both.
     await umit.page.locator("#back-btn").tap();

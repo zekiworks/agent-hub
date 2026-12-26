@@ -1,4 +1,5 @@
 // Phones: one screen at a time (the conversation list, or one conversation), sized above the keyboard.
+import { fitCall } from "./callfeed";
 import { autosize, resetEmptyPhoneComposer } from "./composer";
 import { dom, nearBottom, PHONE, scrollToBottom } from "./dom";
 import { isCurrent, state } from "./state";
@@ -52,6 +53,7 @@ function keyboardUp(on: boolean): void {
     style.removeProperty("--vvh");
     style.removeProperty("--vvt");
   }
+  fitCall();
 }
 
 // With the keyboard up an iPhone can move the page itself, by the keyboard's height: a drag did that wherever nothing
