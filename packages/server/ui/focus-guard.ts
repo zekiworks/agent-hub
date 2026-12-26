@@ -1,20 +1,18 @@
 // Keeps the focus where the reader has it when a page changes by itself (follow.ts; Can #44376). No browser stops a page
 // in a frame from taking the focus, as it loads or seconds later, out of the message box being written in. So a frame put
-// in by itself may not keep it until the reader has moved there: whatever had it gets it back, with its selection.
+// in by itself may have it only while the reader is at the page, or writes nowhere; else whatever had it gets it back,
+// with its selection.
 //
-// A press inside such a frame is not seen here; only that the frame has the focus. It was the reader's
-// - after Tab, which had not moved the focus elsewhere on this page;
-// - when the browser counts a press or a key as just made (navigator.userActivation, which a press in a frame sets for
-//   the window around it too) and it was not one made on this page: the last of those is over, or the pointer has come
-//   from elsewhere over the frame since.
-// Not told apart, within ACTIVE_MS of the reader's last key or press on this page: a page that takes the focus after the
-// pointer has come over it (it keeps it), and a finger's press, or one with a pointer that lay there all along, while a
-// text box has the focus (it is given back; a later one counts). On a touch screen with no text box in use, a page that
-// takes the focus then keeps it: nothing is being written.
+// What the reader's pointer does over such a frame is not seen here, so while they write, a transparent cover lies over
+// it (codex #44572). The pointer moved there, or a wheel, says that they are at the page now: the cover lets everything
+// through, the press that follows too. The next key typed in a box of ours, or the pointer back over anything else, puts
+// it on again. With no box in use there is none.
+//
+// What the cover costs: a press with a pointer that had not moved since the last key, or a finger's, brings the focus
+// into the page but does not press what is there (as does one within a few ms of the first move, faster than a hand); and
+// a wheel turned with such a pointer moves the page from the next turn on, as browsers keep one turn with what it began on.
 import { h } from "./html";
 
-/** How long browsers count a press or a key as just made: 5 s. */
-const ACTIVE_MS = 5100;
 /** Tab moves the focus at once. */
 const TAB_MS = 500;
 /** A page that takes the focus more often than this in TAKES_MS goes on for ever, and some keys go into it each time. */
@@ -23,38 +21,32 @@ const TAKES_MS = 5000;
 /** Firefox says nothing when a page takes the focus, and no browser does while another window has it: looked for this often. */
 const LOOK_MS = 100;
 
-const HOVERS = matchMedia("(hover: hover)").matches;
-
-/** The frames that may not keep the focus, and when each took it lately. */
-const guarded = new Map<HTMLIFrameElement, number[]>();
-/** What had the focus last, but for those. */
+interface Guard {
+  cover: HTMLElement;
+  /** The page may have the focus: the cover lets everything through. */
+  open: boolean;
+  /** When the page took the focus lately and had to give it back. */
+  takes: number[];
+}
+const guarded = new Map<HTMLIFrameElement, Guard>();
+/** What the reader gave the focus last. */
 let held: Element | null = null;
-/** The reader's last key or press on this page. */
-let ownAt = -Infinity;
 let tab: { event: KeyboardEvent; at: number } | undefined;
-/** The frame the reader brought the pointer over, and when. */
-let over: { frame: Element; since: number } | undefined;
-/** Whether the pointer was over a frame when last seen: one put in its place comes under it with no move of the reader's. */
-let inFrame = false;
 let timer: ReturnType<typeof setInterval> | undefined;
 
-for (const type of ["keydown", "pointerdown", "pointerup"] as const) {
-  window.addEventListener(
-    type,
-    (event) => {
-      ownAt = performance.now();
-      tab = event instanceof KeyboardEvent && event.key === "Tab" ? { event, at: ownAt } : undefined;
-    },
-    { capture: true, passive: true }
-  );
-}
+window.addEventListener(
+  "keydown",
+  (event) => {
+    tab = event.key === "Tab" ? { event, at: performance.now() } : undefined;
+    // Ctrl may be held for a press in the page.
+    if (!/^(Tab|Shift|Control|Alt|Meta)$/.test(event.key)) readerHere();
+  },
+  { capture: true, passive: true }
+);
 window.addEventListener(
   "pointerover",
   ({ target }) => {
-    const frame = target instanceof HTMLIFrameElement ? target : undefined;
-    if (!frame) over = undefined;
-    else if (!inFrame) over = { frame, since: performance.now() };
-    inFrame = !!frame;
+    if (!(target instanceof HTMLIFrameElement) && !(target as Element).matches(".doc-cover")) readerHere();
   },
   { capture: true, passive: true }
 );
@@ -68,57 +60,94 @@ window.addEventListener("blur", () => void setTimeout(lookAtFocus));
 // Firefox takes the focus from a page still behind the old one by itself, and leaves it nowhere.
 window.addEventListener("focusout", ({ target }) => {
   const frame = document.activeElement;
-  const takes = frame instanceof HTMLIFrameElement && frame.closest("[inert]") ? guarded.get(frame) : undefined;
-  if (!takes) return;
+  const guard = frame instanceof HTMLIFrameElement && frame.closest("[inert]") ? guarded.get(frame) : undefined;
+  if (!guard) return;
   setTimeout(() => {
     if (document.activeElement !== document.body) return;
     held = target as Element;
-    giveBack(frame as HTMLIFrameElement, takes);
+    giveBack(frame as HTMLIFrameElement, guard);
   });
 });
 
-/** From now on `frame` may not keep the focus, until the reader moves there or it is released. */
+/** From now on `frame` may have the focus only while the reader is there or writes nowhere, until it is released. */
 export function guardFocus(frame: HTMLIFrameElement): void {
-  guarded.set(frame, []);
+  const cover = h("div", "doc-cover");
+  cover.setAttribute("aria-hidden", "true");
+  const guard: Guard = { cover, open: false, takes: [] };
+  // A page that comes under a still pointer makes one that moved by nothing.
+  cover.addEventListener("pointermove", ({ movementX, movementY }) => {
+    if (movementX || movementY) letThrough(guard, true);
+  });
+  cover.addEventListener("wheel", () => letThrough(guard, true), { passive: true });
+  // One right after the first move is still told here (Chrome), of the frame.
+  for (const pressed of [cover, frame]) {
+    pressed.addEventListener("pointerdown", () => {
+      letThrough(guard, true);
+      frame.focus({ preventScroll: true });
+    });
+    pressed.addEventListener("mousedown", (event) => event.preventDefault());
+  }
+  frame.after(cover);
+  guarded.set(frame, guard);
   timer ??= setInterval(lookAtFocus, LOOK_MS);
-  lookAtFocus();
+  readerHere();
 }
 
 export function releaseFocus(frame: HTMLIFrameElement): void {
+  guarded.get(frame)?.cover.remove();
   guarded.delete(frame);
   if (guarded.size > 0) return;
   clearInterval(timer);
   timer = undefined;
 }
 
+/** The reader is in the page `frame` replaces: it has the focus from here on. */
+export function moveFocus(frame: HTMLIFrameElement): void {
+  const guard = guarded.get(frame);
+  if (guard) letThrough(guard, true);
+  frame.focus({ preventScroll: true });
+}
+
 /** Whether the reader is in the page in `frame`, not the page that took the focus just now. */
 export function readerIn(frame: HTMLIFrameElement): boolean {
-  return document.activeElement === frame && !guarded.has(frame);
+  return document.activeElement === frame && guarded.get(frame)?.open !== false;
 }
 
-/** Gives the focus back if a guarded frame has it and the reader did not move there. */
+/** Gives the focus back if a guarded frame has it that may not. */
 export function lookAtFocus(): void {
   const now = document.activeElement;
-  const takes = now instanceof HTMLIFrameElement ? guarded.get(now) : undefined;
-  if (!takes) held = now;
-  else if (movedInto(now as HTMLIFrameElement)) releaseFocus(now as HTMLIFrameElement);
-  else giveBack(now as HTMLIFrameElement, takes);
+  const guard = now instanceof HTMLIFrameElement ? guarded.get(now) : undefined;
+  // Not while it is still behind the page it is to replace.
+  if (guard && (now!.closest("[inert]") || !(guard.open || tabbed()))) giveBack(now as HTMLIFrameElement, guard);
+  else if (now !== held) {
+    held = now;
+    coverPages();
+  }
 }
 
-function movedInto(frame: HTMLIFrameElement): boolean {
-  // Still behind the page it is to replace.
-  if (frame.closest("[inert]")) return false;
-  const now = performance.now();
+/** The reader does something on this page, not in a frame. */
+function readerHere(): void {
+  lookAtFocus();
+  coverPages();
+}
+
+function coverPages(): void {
+  // What is written in another frame is not seen here: they may be writing there.
+  const writing = !!held?.matches("input, textarea, [contenteditable], iframe");
+  for (const [frame, guard] of guarded) letThrough(guard, frame === held || !writing);
+}
+
+function letThrough(guard: Guard, open: boolean): void {
+  guard.open = open;
+  guard.cover.style.pointerEvents = open ? "none" : "";
+}
+
+function tabbed(): boolean {
   // One a box took for itself, as to complete a name, moved nothing.
-  if (tab && !tab.event.defaultPrevented && now - tab.at < TAB_MS) return true;
-  if (navigator.userActivation?.isActive === false) return false;
-  if (over?.frame === frame && over.since > ownAt) return true;
-  // What is written in another frame is not seen here either.
-  if (held instanceof HTMLIFrameElement) return false;
-  return now - ownAt > ACTIVE_MS || (!HOVERS && !held?.matches("input, textarea, [contenteditable]"));
+  return !!tab && !tab.event.defaultPrevented && performance.now() - tab.at < TAB_MS;
 }
 
-function giveBack(frame: HTMLIFrameElement, takes: number[]): void {
+function giveBack(frame: HTMLIFrameElement, { takes }: Guard): void {
   const now = performance.now();
   takes.push(now);
   while (takes[0]! < now - TAKES_MS) takes.shift();

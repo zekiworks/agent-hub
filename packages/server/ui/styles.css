@@ -1201,6 +1201,17 @@ button:disabled {
   background: #fff;
 }
 
+/* Over a page that changed by itself, while the reader writes elsewhere (focus-guard.ts; Can #44376): as large as it. */
+.doc-frame + .doc-cover {
+  position: relative;
+  height: max(100vh - 160px, 360px);
+  margin-top: calc(-1 * max(100vh - 160px, 360px));
+}
+
+.doc-frame[hidden] + .doc-cover {
+  display: none;
+}
+
 /* Shared: the files of the open conversation, newest first, the selected one shown below (files.ts; Can #13619). */
 .shared-pane {
   flex: 1;

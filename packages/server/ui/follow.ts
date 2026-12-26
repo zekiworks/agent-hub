@@ -7,7 +7,7 @@
 // The page is a stranger's: what it says is handed on to its next file, and used for nothing else.
 import type { PublishedVersion } from "@agent-bus/protocol";
 import type { FileView } from "./files";
-import { guardFocus, lookAtFocus, readerIn, releaseFocus } from "./focus-guard";
+import { guardFocus, lookAtFocus, moveFocus, readerIn, releaseFocus } from "./focus-guard";
 
 /** How long the page may take to say where the reader is. */
 const SAVE_MS = 300;
@@ -120,15 +120,14 @@ async function swap(old: HTMLElement, { element: next, loaded }: FileView, wante
     if (!wanted()) return false;
     if (from && to && readerIn(from)) {
       // The reader is in the page, perhaps writing in its filter: the new one has the focus first, to give it there.
-      releaseFocus(to);
       next.inert = false;
-      to.focus({ preventScroll: true });
+      moveFocus(to);
     }
     if (state !== undefined) to?.contentWindow?.postMessage({ type: "agent-hub:restore", state: JSON.parse(state) }, "*");
     if (to) await after(RESTORE_MS);
     if (!wanted()) return false;
     lookAtFocus();
-    if (from && to && readerIn(from)) releaseFocus(to);
+    const moves = from && to && readerIn(from);
     taken = true;
     const focused = stopsOf(old).indexOf(document.activeElement as HTMLElement);
     const scrolled = old.querySelector(".doc-body")?.scrollTop ?? 0;
@@ -139,10 +138,11 @@ async function swap(old: HTMLElement, { element: next, loaded }: FileView, wante
     next.classList.remove("doc-behind");
     next.inert = false;
     next.querySelector(".doc-body")!.scrollTop = scrolled;
-    if (focused >= 0) stopsOf(next)[focused]?.focus({ preventScroll: true });
+    if (moves) moveFocus(to);
+    else if (focused >= 0) stopsOf(next)[focused]?.focus({ preventScroll: true });
     return true;
   } finally {
-    // The one that goes; the new one is guarded on until the reader moves there.
+    // The one that goes; the new one is guarded on.
     const gone = taken ? old : next;
     for (const frame of gone.querySelectorAll("iframe")) releaseFocus(frame);
     if (!taken) next.remove();

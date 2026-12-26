@@ -94,23 +94,27 @@ const frame = (page: Page, where = "#pane-body .pane-host:not([hidden])"): Frame
 const edition = (page: Page, name: string, where?: string): Promise<void> => frame(page, where).getByRole("heading", { name: `Edition ${name}`, exact: true }).waitFor({ timeout: 10_000 });
 const note = (page: Page) => page.locator(`#pane-body .pane-host:not([hidden]) ${SEEN} .doc-follows`);
 
-/** What Chrome tells the page around a frame as a real pointer comes over it; the test's own mouse says nothing there. */
-const pointerOver = (page: Page, where = "#pane-body .pane-host:not([hidden])"): Promise<void> => page.locator(`${where} ${SEEN} iframe.doc-frame`).dispatchEvent("pointerover");
+/** Where `what` of the page is, in the window. */
+async function spot(page: Page, what: string, where?: string): Promise<[number, number]> {
+  const { x, y, width, height } = (await frame(page, where).locator(what).boundingBox())!;
+  return [x + width / 2, y + height / 2];
+}
 
-/** Presses `what` in the page until `then` shows: Chrome drops presses on a frame from elsewhere for its first half second. */
-async function press(page: Page, what: string, then: string, where?: string): Promise<void> {
-  await pointerOver(page, where);
-  for (let tries = 0; tries < 20 && (await frame(page, where).locator(then).count()) === 0; tries++) {
-    await frame(page, where).locator(what).click();
-    await Bun.sleep(100);
-  }
-  expect(await frame(page, where).locator(then).count()).toBe(1);
+/**
+ * Moves the pointer to `at` and presses, once. In steps, as a hand does: Chrome tells of a move only as it draws, and a
+ * press sent in the same instant as the first one is on its way by then.
+ */
+async function press(page: Page, at: [number, number]): Promise<void> {
+  await page.mouse.move(...at, { steps: 5 });
+  await page.mouse.click(...at);
 }
 
 /** The reader presses the page's filter, empty so far, and writes in it. */
 async function filter(page: Page, text: string, where?: string): Promise<void> {
-  await page.locator("body").evaluate(() => (document.activeElement as HTMLElement).blur());
-  await press(page, "#filter", "#filter:focus", where);
+  // Its script has run, and it has been where it is for half a second: before that Chrome drops presses on a frame.
+  await frame(page, where).locator("#shown", { hasText: "·" }).waitFor({ timeout: 5000 });
+  await Bun.sleep(700);
+  await press(page, await spot(page, "#filter", where));
   await page.keyboard.type(text);
   await frame(page, where).locator("#shown", { hasText: text }).waitFor({ timeout: 5000 });
 }
@@ -155,7 +159,9 @@ browserTest("updated in place twice and published anew, the open page changes by
     expect(await note(page).innerText()).toMatch(/^Updates by itself · \d+[:.]\d\d/);
     expect(await note(page).getAttribute("title")).toStartWith("BugBench v1, ");
     const reads = frame(page);
-    await press(page, "#chart-tab", "#shown:text('Chart')");
+    await reads.locator("#shown", { hasText: "·" }).waitFor({ timeout: 5000 });
+    await Bun.sleep(700);
+    await press(page, await spot(page, "#chart-tab"));
     await filter(page, "crash");
     await reads.locator("body").evaluate(() => scrollTo(0, 700));
     await page.locator("#composer-input").click();
@@ -251,11 +257,10 @@ browserTest("a page that takes the focus late, 250 ms or 3 s after it changed, g
     await box.click();
     await page.keyboard.type("writing");
     // With the pointer lying over the page all along: the new one comes under it.
-    await pointerOver(page);
+    await page.mouse.move(...(await spot(page, "#rows .row:nth-child(5)")), { steps: 3 });
     await page.keyboard.type(" ");
     await update(first.id, late("two", 250));
     await edition(page, "two");
-    await pointerOver(page);
     await tookIt(page);
     await page.keyboard.type("here");
     expect([await box.inputValue(), await frame(page).getByLabel("Filter").inputValue()]).toEqual(["writing here", ""]);
@@ -303,7 +308,7 @@ browserTest("once the reader moved into the changed page, by a press, Tab or Shi
   const first = await publish(id, results("one"));
   const { page, context, errors } = await openSite(hub, { human: "dave", hash: `#/c/${id}`, width: 1400, height: 900 });
   const moves: Record<string, () => Promise<void>> = {
-    press: () => press(page, "#filter", "#filter:focus"),
+    press: async () => press(page, await spot(page, "#filter")),
     Tab: async () => {
       await page.locator("#pane-body").getByRole("button", { name: "Close the file" }).focus();
       await page.keyboard.press("Tab");
@@ -341,6 +346,127 @@ browserTest("once the reader moved into the changed page, by a press, Tab or Shi
       expect(await frame(page).getByLabel("Filter").inputValue()).toBe(written);
     }
     expect(await page.locator("#composer-input").inputValue()).toBe("......");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("one press on the page's filter is enough right after writing a message, and one key in the message box to be back there", async () => {
+  const { id } = await room();
+  const first = await publish(id, results("start", { focus: "" }));
+  const { page, context, errors } = await openSite(hub, { human: "dave", hash: `#/c/${id}`, width: 1400, height: 900 });
+  try {
+    await fromMenu(page);
+    await edition(page, "start");
+    const box = page.locator("#composer-input");
+    const written = async () => [await box.inputValue(), await frame(page).getByLabel("Filter").inputValue()];
+    let [inBox, inPage] = ["", ""];
+    // Pressed so long after the last key (codex #44572).
+    for (const wait of [0, 230, 700]) {
+      await box.click();
+      await page.keyboard.type("before ");
+      await update(first.id, results(`wait ${wait}`, { focus: "" }));
+      await edition(page, `wait ${wait}`);
+      // Chrome drops presses on a frame that was somewhere else within the last half second.
+      await Bun.sleep(600);
+      const at = await spot(page, "#filter");
+      await page.keyboard.type("after ");
+      await Bun.sleep(wait);
+      await press(page, at);
+      await page.keyboard.press("End");
+      await page.keyboard.type("83 ");
+      inBox += "before after ";
+      inPage += "83 ";
+      expect([wait, ...(await written())]).toEqual([wait, inBox, inPage]);
+    }
+
+    // Over the page and back to writing, the pointer resting there: what it takes after that it gives back.
+    await box.click();
+    await update(first.id, late("back", 2500));
+    await edition(page, "back");
+    await page.keyboard.type("one ");
+    await page.mouse.move(...(await spot(page, "#rows .row:nth-child(5)")), { steps: 3 });
+    await page.keyboard.type("two ");
+    await tookIt(page);
+    await page.keyboard.type("three ");
+    inBox += "one two three ";
+    expect(await written()).toEqual([inBox, inPage]);
+
+    // The pointer only crossed the page.
+    await update(first.id, late("crossed", 2500));
+    await edition(page, "crossed");
+    await page.mouse.move(...(await spot(page, "#rows .row:nth-child(4)")), { steps: 3 });
+    await page.mouse.move(700, 300, { steps: 3 });
+    await tookIt(page);
+    await page.keyboard.type("four ");
+    inBox += "four ";
+    expect(await written()).toEqual([inBox, inPage]);
+
+    // A press with a pointer that did not move since the last key: the page has the focus, its button is not pressed.
+    await update(first.id, results("still", { focus: "" }));
+    await edition(page, "still");
+    await Bun.sleep(600);
+    await page.mouse.move(...(await spot(page, "#chart-tab")), { steps: 3 });
+    await page.keyboard.type("five ");
+    inBox += "five ";
+    await page.mouse.down();
+    await page.mouse.up();
+    await Bun.sleep(100);
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
+    expect(await frame(page).locator("#shown").innerText()).toStartWith("Table ·");
+    await page.mouse.down();
+    await page.mouse.up();
+    await frame(page).locator("#shown", { hasText: "Chart ·" }).waitFor({ timeout: 5000 });
+    expect(await written()).toEqual([inBox, inPage]);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("the wheel scrolls the changed page under the message being written, its text can be selected, and the cover is as large as it", async () => {
+  const { id } = await room();
+  const first = await publish(id, results("one", { focus: "" }));
+  const { page, context, errors } = await openSite(hub, { human: "dave", hash: `#/c/${id}`, width: 1400, height: 900 });
+  try {
+    await fromMenu(page);
+    await edition(page, "one");
+    await page.locator("#composer-input").click();
+    const size = () => page.locator("#pane-body .doc-body").evaluate((body) => [body.scrollHeight, body.clientHeight]);
+    const before = await size();
+    await update(first.id, results("two", { focus: "" }));
+    await edition(page, "two");
+    await page.keyboard.type("writing");
+    expect(await size()).toEqual(before);
+    const [cover, under] = await Promise.all([page.locator(".doc-cover").boundingBox(), page.locator(`#pane-body ${SEEN} iframe.doc-frame`).boundingBox()]);
+    expect(cover).toEqual(under);
+    await Bun.sleep(600);
+    const [x, y] = await spot(page, "#rows .row:nth-child(5)");
+    await page.mouse.move(x, y);
+    for (let i = 0; i < 3; i++) await page.mouse.wheel(0, 100);
+    const body = frame(page).locator("body");
+    await body.evaluate(() => new Promise<void>((done) => { const look = () => (scrollY >= 300 ? done() : setTimeout(look, 20)); look(); }));
+    // Still the message box's, till the page is pressed.
+    await page.keyboard.type(" on");
+    expect(await page.locator("#composer-input").inputValue()).toBe("writing on");
+    // On its line of text, the upper part of the row.
+    const { x: left, y: top } = (await frame(page).locator("#rows .row:nth-child(12)").boundingBox())!;
+    const row = top + 8;
+    await page.mouse.move(left + 1, row, { steps: 5 });
+    await page.mouse.down();
+    await page.mouse.move(left + 200, row, { steps: 4 });
+    await page.mouse.up();
+    expect(await body.evaluate(() => getSelection()!.toString().trim())).toBe("bug 11");
+
+    // The page's source has no cover, nor has a page when nothing is written.
+    await page.locator("#composer-input").click();
+    await update(first.id, results("three", { focus: "" }));
+    await edition(page, "three");
+    const more = page.locator("#pane-body").getByRole("button", { name: "More buttons for the file" });
+    await more.click();
+    await page.locator("#pane-body").getByRole("button", { name: "Show the page's source text" }).click();
+    expect(await page.locator(".doc-cover").isVisible()).toBe(false);
     expect(errors).toEqual([]);
   } finally {
     await context.close();
@@ -457,16 +583,14 @@ browserTest("on a phone, what was published while its connection was gone comes 
     await sockets.at(-1)!.close();
     await edition(page, "two");
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/follow-phone.png` });
-    // It took the focus as it loaded and had to give it back; once a finger moved into it, it keeps it. (The test's own
-    // finger gives the frame the focus, but presses nothing in it.)
-    const focused = (): Promise<string | undefined> => page.evaluate(() => document.activeElement?.tagName);
-    expect(await focused()).not.toBe("IFRAME");
-    for (let tries = 0; tries < 20 && (await focused()) !== "IFRAME"; tries++) {
-      await frame(page).locator("#filter").tap();
-      await Bun.sleep(100);
-    }
-    await Bun.sleep(400);
-    expect(await focused()).toBe("IFRAME");
+    // Nothing of ours is written in: no cover, so the first tap goes to the page itself.
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("BODY");
+    expect(await page.locator(".doc-cover").evaluate((cover) => getComputedStyle(cover).pointerEvents)).toBe("none");
+    await frame(page).locator("body").evaluate(() => addEventListener("pointerdown", (e) => (document.title = `tapped ${(e.target as Element).id}`)));
+    await Bun.sleep(600);
+    await page.touchscreen.tap(...(await spot(page, "#filter")));
+    await Bun.sleep(300);
+    expect([await frame(page).locator("body").evaluate(() => document.title), await page.evaluate(() => document.activeElement?.tagName)]).toEqual(["tapped filter", "IFRAME"]);
     expect(errors).toEqual([]);
   } finally {
     await context.close();
