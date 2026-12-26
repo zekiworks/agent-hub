@@ -452,15 +452,11 @@ browserTest("a published page open in File comes back after a refresh though the
     await reload(page);
     await page.waitForFunction(() => document.getElementById("link-status")?.dataset.state === "live", null, { timeout: 10_000 });
     await page.locator(".pane-host:not([hidden])").getByText("Loading…").waitFor({ timeout: 10_000 });
-    // Something else is published meanwhile (seen once a message sent after it shows); the Workspace menu then asks
-    // for the pages again, and that answer comes last.
+    // Something else is published meanwhile: the page asks for the list again, and that answer comes last.
+    asking = Promise.withResolvers<void>();
     const otherId = await upload("other.md", "text/markdown", "# Other page");
     await post(hub, "/api/messages", "carol", { from: "carol", conversationId: web, text: "another page", fileIds: [otherId] });
     await post(hub, `/api/conversations/${web}/published`, "carol", { from: "carol", fileId: otherId, name: "Other" });
-    await post(hub, "/api/messages", "carol", { from: "carol", conversationId: web, text: "after publishing" });
-    await page.locator("#message-scroll").getByText("after publishing").waitFor({ timeout: 10_000 });
-    asking = Promise.withResolvers<void>();
-    await page.getByRole("button", { name: /^Workspace/ }).click();
     await asking.promise;
     for (const go of held.splice(0, held.length - 1)) go();
     await shown.waitFor({ timeout: 10_000 });

@@ -7,7 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { conversationLabel, defangHeaders, deliveryHeader, describeReceipts, formatTime, forwardedLines, misplacedLine, parseAddress, provenanceMark, quoteLine, senderLabel, titledLabel, whereLine } from "../../protocol/src/address";
 import { RESOURCES_AGENT_ID, type Reservation, type ReservationResponse, type Resource, type ResourcesResponse } from "../../protocol/src/resources";
-import { BUG_LINK_KINDS, bugLinks, etaWords, type ApprovalEvidenceRequest, type BugLinkKind, type Checklist, type ChecklistOp, type Conversation, type FileRef, type Message, type PostMessageResponse, type ReadResponse, type ReceiptEvent, type TaskType } from "../../protocol/src/types";
+import { BUG_LINK_KINDS, bugLinks, etaWords, type ApprovalEvidenceRequest, type BugLinkKind, type Checklist, type ChecklistOp, type Conversation, type FileRef, type Message, type PostMessageResponse, type PublishedName, type ReadResponse, type ReceiptEvent, type TaskType } from "../../protocol/src/types";
 import { hubEnv, hubHome } from "../../protocol/src/home";
 import { isSpokenLine } from "../../protocol/src/system";
 import type { BusConnection, Delivery } from "./connection";
@@ -103,6 +103,7 @@ export interface MessageBusToolParams {
   tick?: string[];
   untick?: string[];
   sub?: boolean;
+  update?: boolean;
 }
 
 /** One field of the objects in an "object[]" parameter (the checklist's `ops`). */
@@ -140,11 +141,12 @@ export const TOOL_PARAMS: readonly ToolParam[] = [
   { name: "message_id", type: "number", description: "a message's #number (reply, show, history, title, handoff; publish: the message that shared the file; comment: with `name` any message of the conversation, without it the message that shared the file)" },
   { name: "to", type: "string", description: '"@all", "@id" (a DM), "@{id1,id2}" (a group DM; "@{@@project,id1,id2}" for the one under that project) or "@@name" (a project) (write/send, history, invite, leave, notify, project); email: the Hub people to mail, "@can" or "@{can,umit}"' },
   { name: "message", type: "string", description: "message text (reply/write; optional caption for send); the comment (comment); email: the mail's text, Markdown" },
-  { name: "files", type: "string[]", description: "file paths, relative to the project folder or absolute (optional for reply, write and email)" },
+  { name: "files", type: "string[]", description: "file paths, relative to the project folder or absolute (optional for reply, write and email); publish with `update`: the one new file" },
   { name: "subject", type: "string", description: "email: the mail's subject, one line" },
   { name: "idempotency_key", type: "string", description: "email: any text of yours naming this mail; called again with the same key and the same mail, nothing is sent again and you get the first call's answer (another mail with it is refused)" },
   { name: "value", type: "string", description: "the thread's title (title); publish: which file of the message (its name), when it shared several" },
   { name: "sub", type: "boolean", description: "title: true makes `message_id`, a message inside a thread, the start of a sub-thread named `value`" },
+  { name: "update", type: "boolean", description: "publish: true puts the file in `files` in place of the newest one you published as `name` (`to` or `message_id` for the conversation), without a message or a new version, at most every 20 seconds" },
   { name: "query", type: "string", description: "text to find, case-insensitive (search)" },
   { name: "sender", type: "string", description: "only messages from this id (search)" },
   { name: "since", type: "number", description: "only messages after this #number (inbox)" },
@@ -325,7 +327,11 @@ export function toolDescription(harness: { arrives: string; notJoining: string }
     "an agent that passed it on; to add something of your own, reply with `wake` instead. " +
     "Published files (the website's Shared files → Published): op=publish with `message_id` (the message that shared " +
     "the file; `value` = the file's name when it shared several) and `name` publishes it under that name; a name " +
-    "already published in the conversation gets it as its next version (v2, v3…). op=comment with `message_id` (or " +
+    "already published in the conversation gets it as its next version (v2, v3…). For a page you keep up to date: " +
+    "op=publish with update=true, `name`, `files` (the one new file, of the same kind) and `to` or `message_id` for the " +
+    "conversation replaces the file of the newest version, if you published it, without a message or a new version; a " +
+    "web page with `<meta name=\"agent-hub-follow\" content=\"latest\">` in its head then changes by itself where it is " +
+    "open. op=comment with `message_id` (or " +
     "`to`) for the conversation, `name` and `message` comments on that name's latest version; @system tells its " +
     "publisher (`published> …`). Any shared file (the website's Files): op=comment with `message_id` (the message that " +
     "shared it; `value` = the file's name when it shared several) and `message`, no `name`; @system tells the agent " +
@@ -1040,6 +1046,17 @@ export class BusTool {
         );
       }
       case "publish": {
+        if (params.update) {
+          if (!params.name?.trim() || params.files?.length !== 1) {
+            throw new Error("publish with `update` needs `name` (what you published it as), one file in `files`, and `to` or `message_id` for the conversation.");
+          }
+          const conversation = await this.conversationOf(params);
+          const { name, versions } = await this.publishedAs(conversation, params.name);
+          const [file] = await upload(params.files);
+          const { version, changed } = await conn.replacePublishedFile(versions[0]!.id, file!.id);
+          const where = `"${name}" v${version.version} in ${conversationLabel(conversation)}`;
+          return result(changed ? `${where} has ${file!.name} now; nothing was posted.` : `${where} has that very file already; nothing changed.`);
+        }
         if (params.message_id === undefined || !params.name?.trim()) throw new Error("publish needs `message_id` (the message that shared the file) and `name`.");
         const { message, conversation } = await conn.message(params.message_id);
         const file = fileOfMessage(message, params.value?.trim());
@@ -1058,13 +1075,8 @@ export class BusTool {
           return result(`Commented on ${file.name} (#${message.seq}) in ${conversationLabel(conversation)}${told}.`);
         }
         const conversation = await this.conversationOf(params);
-        const wanted = params.name.trim().toLowerCase();
-        const { published } = await conn.published(conversation.id);
-        const named = published.find((p) => p.name.toLowerCase() === wanted);
-        const latest = named?.versions[0];
-        if (!named || !latest) {
-          throw new Error(`Nothing is published as "${params.name.trim()}" in ${conversationLabel(conversation)}${published.length ? `; published there: ${published.map((p) => `"${p.name}"`).join(", ")}` : ""}.`);
-        }
+        const named = await this.publishedAs(conversation, params.name);
+        const latest = named.versions[0]!;
         await conn.commentFile(latest.id, params.message);
         return result(`Commented on "${named.name}" v${latest.version}${latest.publishedBy === conn.id ? "" : `; @system told @${latest.publishedBy}`}.`);
       }
@@ -1213,6 +1225,14 @@ export class BusTool {
       .sort((a, b) => Number(!!a.archived) - Number(!!b.archived) || b.lastMessageAt - a.lastMessageAt)[0];
     if (!match) throw new Error(`No conversation of yours with ${to}.`);
     return match;
+  }
+
+  /** What is published in `conversation` as `name` (any case), with its versions, the newest first; says what is there otherwise. */
+  private async publishedAs(conversation: Conversation, name: string): Promise<PublishedName> {
+    const { published } = await this.conn.published(conversation.id);
+    const named = published.find((p) => p.name.toLowerCase() === name.trim().toLowerCase());
+    if (named) return named;
+    throw new Error(`Nothing is published as "${name.trim()}" in ${conversationLabel(conversation)}${published.length ? `; published there: ${published.map((p) => `"${p.name}"`).join(", ")}` : ""}.`);
   }
 
   /** Waits for receipts and returns the delivery line for the tool result; remembers late group recipients. */

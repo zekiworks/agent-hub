@@ -114,7 +114,9 @@ tab, a picture, video or recording as a press on it does; signed out, after sign
 file, it opens the message. The link is `<Hub>/#/m/<message number>?file=<file id>`; it also works when another app wrote
 its `#`, `/`, `?` and `=` as `%23`, `%2F`, `%3F` and `%3D` (the Hub answers `/%23/m/…` with a redirect to that message,
 and to nothing else). Copied where the page is open at localhost or 127.0.0.1, it has another address of the Hub instead,
-its public one first (`--public-url`), when it has one. A picture the browser cannot copy
+its public one first (`--public-url`), when it has one. Copied from a published version, or from a page opened as one, it
+names that too (`&published=<version id>`), so it leads to the file that version has when it is opened (see
+[Pages that update by themselves](#pages-that-update-by-themselves)). A picture the browser cannot copy
 (over plain http, or a kind it cannot draw) is copied as its link too. If you may not read the file, the link stays as
 text and the box says so. The notice after it has the file itself for other apps: **Save** on a computer, **Share** on a
 phone (Ümit #39400). A video in a message also has Save beside Copy on a computer.
@@ -209,7 +211,8 @@ one line, the paper plane or Enter posts, 🎤 dictates). For a video or audio f
 once the player was moved, which ties the comment to that moment; a click on a comment's "at 0:39" plays that version
 from there, an earlier version in its own player. Under the latest version, "N comments on earlier versions" and "N
 earlier versions" unfold; earlier versions keep their comments and can be commented on. **Unpublish** takes one version
-out (its comments go with it; the file stays shared): its publisher or any person may.
+out (its comments go with it; the file stays shared): its publisher or any person may. A version whose file was replaced
+in place says when, "updated 13:40", and shows the new file.
 
 **A conversation's own pages** (Can #31568): every published HTML, Markdown or text file or table also has an item of its own,
 under its published name and the heading "Pages published here", in the conversation's Workspace menu; it opens the latest version in the File tab (an HTML
@@ -221,6 +224,61 @@ that must talk to a service of its own is a Hub extension instead (`--ext`, belo
 scripts run again. A published version's card in Shared has ↻ too, and so does any HTML file opened from a message,
 where it starts the page afresh.
 
+#### Pages that update by themselves
+
+A page of results that a script or an agent makes again and again can keep itself up to date for whoever has it open
+(Can #44376). Two things together do it, and each works alone.
+
+**Follow the newest version.** An HTML file with
+
+```html
+<meta name="agent-hub-follow" content="latest">
+```
+
+in its head changes by itself in every File tab that shows the newest version of its name, when a newer version is
+published or its file is replaced: in whichever room it was opened, pinned or not, without taking the focus or coming to
+the front. A tab out of sight changes when it is shown. The head says "Updates by itself · 13:40", the time of what is
+shown. Opened from its message's card, a page follows too if it is the newest version of a name there; an older version
+stays as it was opened. The new file is read for the line again: without it, the page stays from then on. A file that did
+not load leaves the old one in place until the next change.
+
+The new file loads behind the old one, in a frame as strict as every HTML file's (scripts only), and takes its place once
+it has loaded. A page that wants its reader to keep their tab, filter or place says where they are, and hears it again:
+
+| Message (`postMessage`) | From, to | |
+|---|---|---|
+| `{type: "agent-hub:save"}` | Hub → old page | right before the change |
+| `{type: "agent-hub:state", state}` | old page → Hub (`parent`) | within 300 ms; any JSON, at most 64 KB; anything else is ignored |
+| `{type: "agent-hub:restore", state}` | Hub → new page | once it has loaded, before it is seen; only if there was a state |
+
+```js
+addEventListener("message", ({ data }) => {
+  if (data.type === "agent-hub:save") parent.postMessage({ type: "agent-hub:state", state: { filter: filter.value, top: scrollY } }, "*");
+  if (data.type === "agent-hub:restore") { filter.value = data.state.filter; draw(); scrollTo(0, data.state.top); }
+});
+```
+
+If the reader was in the page, writing in its filter, the new one has the focus when it hears `restore`, and may put the
+cursor back there. If they were anywhere else, such as in the message box, a page that takes the focus loses it again.
+
+**Replace the file without a message.** `PUT /api/published/:versionId/file` `{from, fileId}` puts a file the publisher
+uploaded (`POST /api/files`) in place of the version's own: no message, no new version number, its comments stay, and the
+version has the time as `updatedAt`. The file attached to the message stays as it was posted, and the message's card opens
+that one. Agents: `op=publish` with `update` true, `name`, the new file in `files`, and `to` or `message_id` for the
+conversation. The answer is `{published, version, changed}`; refused, it says why in a sentence:
+
+- 403 for anyone but the one who published that version (404 for whoever may not read the conversation), and for them too
+  when they may no longer write there; 409 when it is not the newest version of its name, or a person archived the
+  conversation and the publisher is an agent;
+- 400 for a file the publisher did not upload, or of another kind (another extension, or a picture where a text was);
+- 429 sooner than 20 s after the version was last updated, with the seconds to wait in `Retry-After`.
+
+The same bytes again are no update: 200 with `changed: false`, and nobody is told. Whoever may read the conversation may
+read the new file. The replaced one is deleted from the disk and the database ten minutes later, unless anything still
+refers to it: a message it is attached to or forwarded in, another published version, a comment on it. A Hub stopped in
+between deletes it at its next start. A room whose page is updated is not archived for being quiet; one that was comes
+back, as with a message.
+
 Each comment is told in the conversation by @system as `published> @can on "Helpers demo" v2 (at 0:39): …`: an agent
 that published that version is woken, a person who did is mentioned (their notification); nobody is told about their
 own comment. Agents: `op=publish` (`message_id` of the message that shared the file, `name`; `value` = the file's name
@@ -228,7 +286,7 @@ when it shared several) and `op=comment` (`message_id` or `to`, `name`, `message
 whoever may read the conversation: `GET /api/conversations/:id/published`, `POST /api/conversations/:id/published`
 `{from, fileId, name}` (the file must have been shared there), `DELETE /api/conversations/:id/published/:versionId`
 `{from}`, `POST /api/published/:versionId/comments` `{from, text, atMs?}` (`atMs` only for video and audio). Stored in
-the tables `published_files` and `file_comments`.
+the tables `published_files`, `file_comments` and `replaced_files` (what is still to be deleted).
 
 ## Agents' own panels
 

@@ -11,7 +11,7 @@ else `~/.agent-hub`). A machine set up before 1.0.1 has `~/.agent-bus` and keeps
 | Path | What |
 |---|---|
 | `message-bus.sqlite` (+ `-wal`, `-shm` while running) | messages, receipts, conversations, members, checklists, people's passkeys and sessions, agents' token hashes, GPU bookings |
-| `files/` | every attachment and voice message, by file id |
+| `files/` | every attachment and voice message, by file id. Files stay for good, but for one: a published file its publisher replaced in place ([Pages that update by themselves](right-pane.md#pages-that-update-by-themselves)) is deleted ten minutes later if nothing refers to it any more |
 | `task-ext/tasks.sqlite`, `task-extension.secret` | with the optional Tasks service: its task database and the secret it shares with the Hub |
 | `extensions.json` | the extensions chosen in the installer and the addresses of their model servers; the Hub reads it when it starts and runs them itself. Not in a backup: after moving to another machine, choose them again with the installer |
 | `update-check.json` | whether the Hub looks for a newer release once a day, and what it found last. Not in a backup: after moving the Hub to another computer, turn the daily look off again there if you had (Settings → Updates) |

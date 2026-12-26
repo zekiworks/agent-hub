@@ -2,19 +2,41 @@
 // only a picture, so it is a link to the file's message that names the file (`<origin>/#/m/38418?file=f_…`). Pasted alone
 // into a box that takes files, it attaches that file, already on the Hub; anywhere else it is a link that opens the
 // file at its message (app.ts takeMessageLink).
-import type { FileRef, Message } from "@agent-bus/protocol";
-import { messageHash, onlyThisComputer, plainAddress } from "../message-link";
-import { api, isGone } from "./api";
+import type { FileRef, Message, PublishedFilesResponse, PublishedVersion } from "@agent-bus/protocol";
+import { messageHash, onlyThisComputer, plainAddress, type MessageLink } from "../message-link";
+import { api, fileUrl, isGone } from "./api";
 import { errorText } from "./format";
 
 /**
- * The link to file `fileId` of message `seq`: never the file's own address, which carries a key. Copied at an address that
- * opens on this computer only (localhost), it names one of the Hub's others, if it has one: the link did not open
- * anywhere else (Ümit #44209).
+ * The link to file `fileId` of message `seq`, copied from published version `published` if from one: never the file's own
+ * address, which carries a key. Copied at an address that opens on this computer only (localhost), it names one of the
+ * Hub's others, if it has one: the link did not open anywhere else (Ümit #44209).
  */
-export function fileLink(seq: number, fileId: string): string {
+export function fileLink(seq: number, fileId: string, published?: number): string {
   const elsewhere = onlyThisComputer(location.hostname) ? hubAddresses.find((address) => !onlyThisComputer(new URL(address).hostname)) : undefined;
-  return (elsewhere ?? location.origin) + messageHash({ seq, fileId });
+  return (elsewhere ?? location.origin) + messageHash({ seq, fileId, ...(published ? { published } : {}) });
+}
+
+/** What a file's link leads to: its message, the file if it is there, and the published version it names, with its name. */
+export interface LinkedFile {
+  message: Message;
+  file?: FileRef;
+  published?: { name: string; version: PublishedVersion; newest: boolean };
+}
+
+/** Asks the Hub for what `link` names: the file its published version has now (Can #44376), else the message's own. */
+export async function linkedFile({ seq, fileId, published: id }: MessageLink, signal?: AbortSignal): Promise<LinkedFile> {
+  const init = signal ? { signal } : {};
+  const { message } = await api<{ message: Message }>(`/api/messages/${seq}`, init);
+  if (id !== undefined) {
+    const { published } = await api<PublishedFilesResponse>(`/api/conversations/${encodeURIComponent(message.conversationId)}/published`, init);
+    for (const { name, versions } of published) {
+      const version = versions.find((v) => v.id === id);
+      if (version) return { message, file: version.file, published: { name, version, newest: version === versions[0] } };
+    }
+  }
+  const file = [...message.files, ...(message.forwarded?.files ?? [])].find((f) => f.id === fileId);
+  return { message, ...(file ? { file } : {}) };
 }
 
 /**
@@ -26,9 +48,21 @@ export function setHubAddresses(addresses: readonly string[]): void {
 }
 
 /** The message and file `text` names when it is a link fileLink made on this Hub (however an app wrote its marks), and nothing else. */
-function parseFileLink(text: string): { seq: number; fileId: string } | undefined {
-  const [, origin = "", seq, fileId = ""] = /^(https?:\/\/[^/?#\s]+)\/#\/m\/(\d{1,9})\?file=(f_\w+)$/.exec(plainAddress(text)) ?? [];
-  return origin === location.origin || hubAddresses.includes(origin) ? { seq: Number(seq), fileId } : undefined;
+function parseFileLink(text: string): MessageLink | undefined {
+  const [, origin = "", seq, fileId = "", published] = /^(https?:\/\/[^/?#\s]+)\/#\/m\/(\d{1,9})\?file=(f_\w+)(?:&published=(\d{1,9}))?$/.exec(plainAddress(text)) ?? [];
+  return origin === location.origin || hubAddresses.includes(origin) ? { seq: Number(seq), fileId, ...(published ? { published: Number(published) } : {}) } : undefined;
+}
+
+/**
+ * The linked file to attach: as the Hub has it when its message shows it. One that replaced a published version's
+ * (Can #44376) as a copy of its own: another replaces it in turn, and the Hub would have deleted it by the time a message
+ * kept for later is sent.
+ */
+async function toAttach({ message, file }: LinkedFile, signal: AbortSignal): Promise<FileRef | File | undefined> {
+  if (!file || [...message.files, ...(message.forwarded?.files ?? [])].some((f) => f.id === file.id)) return file;
+  const res = await fetch(fileUrl(file.id), { signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return new File([await res.blob()], file.name, { type: file.mimeType });
 }
 
 /**
@@ -41,7 +75,7 @@ function parseFileLink(text: string): { seq: number; fileId: string } | undefine
 export function pasteFileLink(
   event: ClipboardEvent,
   box: HTMLTextAreaElement | HTMLInputElement,
-  attach: (file: FileRef) => void,
+  attach: (file: FileRef | File) => void,
   note: (text: string) => void,
   place: () => string = () => ""
 ): boolean {
@@ -63,11 +97,10 @@ export function pasteFileLink(
   // Gone to another room or thread, also when back before the answer.
   window.addEventListener("hashchange", cancel, { signal });
   void (async () => {
-    let file: FileRef | undefined;
+    let file: FileRef | File | undefined;
     let why = "That file isn't available to you";
     try {
-      const { message } = await api<{ message: Message }>(`/api/messages/${link.seq}`, { signal });
-      file = [...message.files, ...(message.forwarded?.files ?? [])].find((f) => f.id === link.fileId);
+      file = await toAttach(await linkedFile(link, signal), signal);
     } catch (error) {
       if (!isGone(error)) why = `The file was not attached: ${errorText(error)}`;
     }

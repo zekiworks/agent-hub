@@ -1,7 +1,7 @@
 // The conversations page (index.html): wires the modules together, routes between views and boots.
 import { QUOTE_TEXT_CHARS, SYSTEM_AGENT_ID, type Conversation, type Message, type ViewerServerFrame } from "@agent-bus/protocol";
 import type { LinkSigner } from "../link-keys";
-import { messageLink } from "../message-link";
+import { messageLink, type MessageLink } from "../message-link";
 import { api, PROFILE_KEY, SESSION_KEY, setLinkSigner } from "./api";
 import { reportProblem, reportStartRetries, startCrashLog } from "./crashlog";
 import { openLinkedFile } from "./attachments";
@@ -14,7 +14,7 @@ import { hideError, moveStaged, resetComposerHeight, setReplyTo, showError, upda
 import { dom, jumpToLatest, nearBottom, PHONE, restoreReadingPosition, roomBehind } from "./dom";
 import { rememberAddress, restoreAddress, takeDraftLink } from "./compose";
 import { loadDraft } from "./drafts";
-import { setHubAddresses } from "./file-link";
+import { linkedFile, setHubAddresses } from "./file-link";
 import { errorText } from "./format";
 import "./group";
 import { hooks } from "./hooks";
@@ -42,7 +42,7 @@ import { scheduledChanged, scheduledTaskChanged } from "./scheduled";
 import { openTask, ownTasksChanged, refreshEvidence, refreshInbox, refreshWaiting, taskTapOf } from "./inbox";
 import { sharedFilesChanged } from "./files";
 import { refreshSummary } from "./summary";
-import { publishedChanged } from "./published";
+import { publishedChanged, publishedMissed } from "./published";
 import "./column";
 import { notifyFromChanged } from "./notifyfrom";
 import "./settings";
@@ -223,21 +223,20 @@ function messageChanged(message: Message, conversation: Conversation): void {
  * conversation, scrolled to the message. Returns the number, after putting the conversation view in its place, and the
  * file a copied file's link names (#/m/<n>?file=…, file-link.ts), also from an app that wrote the ? as %3F.
  */
-function takeMessageLink(): ReturnType<typeof messageLink> {
+function takeMessageLink(): MessageLink | undefined {
   const link = messageLink(location.hash);
   if (link) replaceAddress("#/c/all");
   return link;
 }
 
 /** Shows the message an address names, and opens the file of it the address names (Ümit #44209), if it is there for me. */
-async function showLinked({ seq, fileId }: { seq: number; fileId?: string }): Promise<void> {
-  await showMessage(seq);
-  if (!fileId) return;
+async function showLinked(link: MessageLink): Promise<void> {
+  await showMessage(link.seq);
+  if (!link.fileId) return;
   // A message I may not read, or no longer there: showMessage said so.
-  const found = await fetchMessage(seq).catch(() => undefined);
-  const file = found && [...found.message.files, ...(found.message.forwarded?.files ?? [])].find((f) => f.id === fileId);
+  const found = await linkedFile(link).catch(() => undefined);
   // Not over another conversation I went to meanwhile.
-  if (file && isCurrent(found.conversation.id)) openLinkedFile(file, found.message);
+  if (found?.file && isCurrent(found.message.conversationId)) openLinkedFile(found.file, found.message, found.published);
 }
 
 /**
@@ -529,6 +528,7 @@ async function resync(after = knownUntil()): Promise<void> {
     state.caches.delete(id);
     state.stale.delete(id);
   }
+  publishedMissed();
   // The open room fetches what it missed through applyView (it is stale now); so do History and bugs' linked bugs.
   historyStale();
   linkedBugsStale();

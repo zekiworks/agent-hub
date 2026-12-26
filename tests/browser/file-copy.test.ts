@@ -6,7 +6,7 @@ import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { formatBytes, type FileRef, type Message, type MessagesResponse, type PostMessageResponse } from "@agent-bus/protocol";
+import { formatBytes, type FileRef, type Message, type MessagesResponse, type PostMessageResponse, type PublishFileResponse } from "@agent-bus/protocol";
 import type { BrowserContext, Locator, Page, Route } from "playwright-core";
 import { startTaskExtension, type TaskExtension } from "../helpers";
 import { browserTest, closeBrowser, openSite, type OpenOptions, openFilesTab } from "../support/browser";
@@ -23,6 +23,8 @@ let films = "";
 let cuts = "";
 let film: FileRef;
 let filmSeq = 0;
+/** The film as published. */
+let launchDemo = 0;
 /** The film's reply in a thread, a film in a room of maya's alone, a bug with one, a forwarded one. */
 let reply: { seq: number; file: FileRef };
 let secret: { seq: number; file: FileRef };
@@ -69,7 +71,7 @@ beforeAll(async () => {
   const sent = await say({ to: "#films", text: "The demo film", fileIds: [film.id] });
   films = sent.conversation.id;
   filmSeq = sent.message.seq;
-  await post(hub, `/api/conversations/${films}/published`, "carol", { from: "carol", fileId: film.id, name: "Launch demo" });
+  launchDemo = (await post<PublishFileResponse>(hub, `/api/conversations/${films}/published`, "carol", { from: "carol", fileId: film.id, name: "Launch demo" })).version.id;
   const cut = await upload("second cut.webm");
   reply = { file: cut, seq: (await say({ replyToSeq: filmSeq, text: "A shorter cut", fileIds: [cut.id] })).message.seq };
   cuts = (await say({ to: "#cuts", text: "Cuts go here" })).conversation.id;
@@ -352,7 +354,8 @@ browserTest("Copy also shows on a forwarded video, in Files, in Published, and a
     await page.evaluate(() => navigator.clipboard.writeText(""));
     await pane.getByRole("button", { name: "Published", exact: true }).click();
     await pane.locator(".published-host").getByRole("button", { name: "Copy link to demo film.webm" }).click();
-    await clipboardIs(page, copiedLink(filmSeq, film));
+    // It names the version too, whose file may be another one later (Can #44376).
+    await clipboardIs(page, `${copiedLink(filmSeq, film)}&published=${launchDemo}`);
 
     await page.goto(`${hub.url}/`);
     const linked = (await (await fetch(`${hub.url}/api/state`, { headers: hub.as("carol") })).json()) as { conversations: Array<{ id: string; name?: string }> };

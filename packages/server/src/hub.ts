@@ -478,7 +478,7 @@ export class Hub {
     for (const ws of this.viewersOf(conversation)) ws.send(frame);
   }
 
-  /** Something was published or unpublished in a conversation: its viewers fetch the Published list again. */
+  /** Something was published, replaced in place (Can #44376) or unpublished in a conversation: its viewers fetch the Published list again. */
   publishedChanged(conversation: Conversation): void {
     const frame = JSON.stringify({ type: "published", conversationId: conversation.id } satisfies ViewerServerFrame);
     for (const ws of this.viewersOf(conversation)) ws.send(frame);

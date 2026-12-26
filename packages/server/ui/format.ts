@@ -72,8 +72,16 @@ const clockFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute
  * 16:00" in a German one). A time alone left the day to the divider far above (Ümit #27437).
  */
 export function dateTime(ts: number): string {
-  const clock = clockFormat.format(ts).replace(/\s*([ap])\.?\s*m\.?$/i, (_, half: string) => `${half.toLowerCase()}m`);
-  return `${numericDate.format(ts)} at ${clock}`;
+  return `${numericDate.format(ts)} at ${clock(ts)}`;
+}
+
+function clock(ts: number): string {
+  return clockFormat.format(ts).replace(/\s*([ap])\.?\s*m\.?$/i, (_, half: string) => `${half.toLowerCase()}m`);
+}
+
+/** When something was last brought up to date: "13:40" (or "1:40pm") today, else with its date. */
+export function updateTime(ts: number): string {
+  return dayKey(ts) === dayKey(Date.now()) ? clock(ts) : dateTime(ts);
 }
 export const dayFormat = new Intl.DateTimeFormat(undefined, {
   weekday: "short",

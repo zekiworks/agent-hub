@@ -549,6 +549,13 @@ CREATE TABLE IF NOT EXISTS published_files (
 );
 CREATE INDEX IF NOT EXISTS published_files_conversation ON published_files(conversation_id);
 
+-- Files a published version no longer has (Can #44376: replaced in place) and uploads that turned out to be the same
+-- bytes: each is deleted some minutes after replaced_at if nothing refers to it then (published.ts, clean).
+CREATE TABLE IF NOT EXISTS replaced_files (
+  file_id TEXT PRIMARY KEY,
+  replaced_at INTEGER NOT NULL
+);
+
 -- Comments on one published version: who, when, the text, and for video or audio the moment (ms) it is about.
 CREATE TABLE IF NOT EXISTS file_comments (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1062,6 +1069,10 @@ export class BusDatabase {
           FROM messages m, json_each(COALESCE(json_extract(m.forwarded_json, '$.files'), '[]')) f
           WHERE m.forwarded_json IS NOT NULL AND json_extract(f.value, '$.id') IS NOT NULL;
       `);
+    }
+    // Databases created before a published file could be replaced in place (Can #44376) lack the column (null: never).
+    if (!this.db.query<{ name: string }, []>("PRAGMA table_info(published_files)").all().some((c) => c.name === "updated_at")) {
+      this.db.exec("ALTER TABLE published_files ADD COLUMN updated_at INTEGER");
     }
     // Databases created before replying to a paragraph lack the column (Ümit #13981; null: the whole message).
     if (!messageColumns.some((c) => c.name === "quote_text")) this.db.exec("ALTER TABLE messages ADD COLUMN quote_text TEXT");
@@ -2639,6 +2650,10 @@ export class BusDatabase {
       this.db.query("DELETE FROM pinned_messages WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM thread_titles WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM file_comments WHERE published_id IN (SELECT id FROM published_files WHERE conversation_id = ?1)").run(conversationId);
+      // Files only a published version had: no message shows them (Can #44376).
+      this.db
+        .query("INSERT OR REPLACE INTO replaced_files (file_id, replaced_at) SELECT file_id, ?2 FROM published_files WHERE conversation_id = ?1 AND updated_at IS NOT NULL")
+        .run(conversationId, Date.now());
       this.db.query("DELETE FROM published_files WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM shared_file_comments WHERE conversation_id = ?1").run(conversationId);
       this.db.query("DELETE FROM conversation_aliases WHERE new_id = ?1").run(conversationId);
@@ -2866,7 +2881,8 @@ export class BusDatabase {
 
   /**
    * Archives the projects and group DMs whose last message is older than `before` and that nobody pinned (archived =
-   * 2: automatically; 1 is a person's archive). Returns their ids.
+   * 2: automatically; 1 is a person's archive). Not where a published page was updated in place since (Can #44376):
+   * its next update would bring the room back within the hour. Returns their ids.
    */
   archiveIdle(before: number): string[] {
     return this.db
@@ -2874,6 +2890,7 @@ export class BusDatabase {
         `UPDATE conversations SET archived = 2
          WHERE kind IN ('project', 'group') AND archived IS NULL AND last_message_at < ?1
            AND NOT EXISTS (SELECT 1 FROM pins p WHERE p.conversation_id = conversations.id)
+           AND NOT EXISTS (SELECT 1 FROM published_files f WHERE f.conversation_id = conversations.id AND f.updated_at >= ?1)
          RETURNING id`
       )
       .all(before)
@@ -3728,6 +3745,34 @@ export class BusDatabase {
       .map((r) => r.conversation_id);
     const uploadedBy = this.db.query<{ uploaded_by: string }, [string]>("SELECT uploaded_by FROM files WHERE id = ?1").get(id)?.uploaded_by;
     return { conversations, ...(uploadedBy === undefined ? {} : { uploadedBy }) };
+  }
+
+  /** Whoever may read `conversationId` may read file `id`, which no message there shows (a published version's; Can #44376). */
+  shareFile(id: string, conversationId: string): void {
+    this.db.query("INSERT OR IGNORE INTO file_refs (file_id, conversation_id) VALUES (?1, ?2)").run(id, conversationId);
+  }
+
+  /**
+   * Whether anything refers to file `id`: a published version, a message (attached, or in a forwarded copy) or a
+   * comment on it. All messages are looked through (some 20 ms for 45,000): file_refs lacks some of old and moved ones.
+   */
+  fileInUse(id: string): boolean {
+    const row = this.db
+      .query<{ used: number }, [string, string]>(
+        `SELECT EXISTS (SELECT 1 FROM published_files WHERE file_id = ?1)
+           OR EXISTS (SELECT 1 FROM shared_file_comments WHERE file_id = ?1)
+           OR EXISTS (SELECT 1 FROM messages WHERE instr(files_json, ?2) > 0 OR instr(COALESCE(forwarded_json, ''), ?2) > 0) AS used`
+      )
+      .get(id, JSON.stringify(id));
+    return row?.used === 1;
+  }
+
+  /** Forgets file `id` (its bytes are the caller's to delete). */
+  deleteFile(id: string): void {
+    this.db.transaction(() => {
+      this.db.query("DELETE FROM file_refs WHERE file_id = ?1").run(id);
+      this.db.query("DELETE FROM files WHERE id = ?1").run(id);
+    })();
   }
 
   getFile(id: string): FileRef | null {

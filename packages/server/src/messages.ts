@@ -47,7 +47,7 @@ import {
 import { createHash } from "node:crypto";
 import { holdersOf } from "./auth";
 import type { BusContext } from "./context";
-import { addMembers, canRead, canSee, checkedProjectName, leave, mayRead, type Reader } from "./conversations";
+import { addMembers, bringBack, canRead, canSee, checkedProjectName, leave, mayRead, mayWrite, type Reader } from "./conversations";
 import { DEFAULT_HOLD_MS, GENERATED_TITLE_BY, type ParticipantRecord } from "./db";
 import { mayReadFile } from "./files";
 import { HttpError, readJsonObject } from "./http";
@@ -462,11 +462,7 @@ async function writeMessage(
       conversation = db.groupDmOf([writer.id, ...conversation.members], now);
     }
     if (conversation.kind !== "all" && !conversation.members.includes(writer.id)) {
-      // A person may join a group DM or project they can read; an agent only an open project.
-      const joinable =
-        (conversation.kind === "project" && conversation.visibility === "open") ||
-        (writer.kind === "human" && conversation.kind !== "dm" && canRead(ctx, conversation, writer));
-      if (!joinable) {
+      if (!mayWrite(ctx, conversation, writer)) {
         throw new HttpError(
           403,
           conversation.kind === "dm"
@@ -485,15 +481,8 @@ async function writeMessage(
       throw new HttpError(409, `@${gone[0]} is no longer on the bus. Nothing was sent.`);
     }
   }
-  if (conversation.archived) {
-    // Archived for being quiet: any member's message brings it back. Archived by a person: agents wait for a person. A
-    // mail is that person's own (Can #36529): it brings their DM back as their message would.
-    if (writer.kind !== "human" && !mail && !conversation.archivedIdle) {
-      throw new HttpError(409, `${conversation.name ? `Project "${conversation.name}"` : `Conversation ${conversation.id}`} is archived; a person can bring it back by writing in it`);
-    }
-    db.setArchived(conversation.id, false);
-    hub.conversationsChanged();
-  }
+  // A mail is that person's own (Can #36529): it brings their DM back as their message would.
+  bringBack(ctx, conversation, writer.kind === "human" || !!mail);
   // "exit" alone, from an agent in a group DM or project: it leaves (people have the website's Leave button).
   const leavable = conversation.kind === "group" || conversation.kind === "project";
   if (leavable && writer.kind === "agent" && text.trim().toLowerCase() === "exit" && files.length === 0 && !forwarded) {

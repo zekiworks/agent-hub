@@ -1121,8 +1121,9 @@ export type ViewerServerFrame =
   /** A conversation's checklist changed (GET /api/conversations/:id/checklist has it). */
   | { type: "checklist"; conversationId: string }
   /**
-   * Something was published or unpublished in a conversation (GET /api/conversations/:id/published has the list): an
-   * open Files → Published fetches it again (Ümit #28568: it kept the versions it had when it was opened).
+   * Something was published or unpublished in a conversation, or a published file replaced in place (GET
+   * /api/conversations/:id/published has the list): an open Files → Published fetches it again (Ümit #28568: it kept
+   * the versions it had when it was opened), and an open page that follows its name shows the new one (Can #44376).
    */
   | { type: "published"; conversationId: string }
   /** A task's state changed: the message as it is now (its `task`). */
@@ -1806,7 +1807,10 @@ export interface FileComment {
   editedAt?: number;
 }
 
-/** One version of a published name: a file shared in the conversation (message #`seq`), and its comments, oldest first. */
+/**
+ * One version of a published name: a file shared in the conversation (message #`seq`), or the one its publisher put in
+ * that one's place since (`updatedAt`; Can #44376), and its comments, oldest first.
+ */
 export interface PublishedVersion {
   id: number;
   version: number;
@@ -1814,10 +1818,15 @@ export interface PublishedVersion {
   seq: number;
   publishedBy: string;
   publishedAt: number;
+  /** When its file was last replaced in place (PUT /api/published/:versionId/file); absent: never. */
+  updatedAt?: number;
   comments: FileComment[];
 }
 
-/** A published name of a conversation: its versions, newest first; `lastActivityAt` is its newest publish or comment. */
+/**
+ * A published name of a conversation: its versions, newest first; `lastActivityAt` is its newest publish or comment (not
+ * an update in place: a page kept up to date would jump to the top of the list again and again).
+ */
 export interface PublishedName {
   name: string;
   versions: PublishedVersion[];
@@ -1843,6 +1852,22 @@ export interface PublishFileBody {
 export interface PublishFileResponse {
   published: PublishedName;
   version: PublishedVersion;
+}
+
+/**
+ * PUT /api/published/:versionId/file (Can #44376): its publisher puts `fileId`, which they uploaded, in place of the file
+ * of the newest version of a name: no message, no new version, its comments stay. Refused with a sentence: 403 for
+ * anyone else, 409 for an older version, 400 for a file of another kind or not their own, 429 (with Retry-After) sooner
+ * than 20 s after the last time.
+ */
+export interface ReplacePublishedFileBody {
+  from: string;
+  fileId: string;
+}
+
+export interface ReplacePublishedFileResponse extends PublishFileResponse {
+  /** False when the new file has the bytes of the old one: nothing changed, and nobody was told. */
+  changed: boolean;
 }
 
 /**

@@ -855,6 +855,19 @@ button:disabled {
   flex-direction: column;
 }
 
+/* A page's new file, loading where the old one is still read (follow.ts; Can #44376): as large, so that nothing in it
+   moves when it is seen. */
+.doc-view.doc-behind {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+:is(.pane-host, .pub-version):has(> .doc-behind) {
+  position: relative;
+}
+
 .doc-head {
   position: relative;
   display: flex;

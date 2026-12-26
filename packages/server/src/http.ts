@@ -15,7 +15,9 @@ export class HttpError extends Error {
     readonly status: number,
     message: string,
     /** More of the answer, beside `error` (a 409 on a checklist carries the list as it is now). */
-    readonly extra?: Record<string, unknown>
+    readonly extra?: Record<string, unknown>,
+    /** Headers of the answer (a 429's Retry-After). */
+    readonly headers: Record<string, string> = {}
   ) {
     super(message);
   }
@@ -52,7 +54,8 @@ export async function gzipLarge(req: Request, res: Response): Promise<Response> 
 
 /** An /api/ request's failure as its response: `{error}` with the status of a known error, else 500 (logged). */
 export function errorResponse(error: unknown): Response {
-  if (error instanceof HttpError || error instanceof AuthError) return json({ error: error.message, ...error.extra }, error.status);
+  if (error instanceof HttpError) return Response.json({ error: error.message, ...error.extra }, { status: error.status, headers: { ...CORS_HEADERS, ...error.headers } });
+  if (error instanceof AuthError) return json({ error: error.message, ...error.extra }, error.status);
   if (error instanceof ScheduleError) return json({ error: error.message }, error.status);
   console.error(error);
   return json({ error: error instanceof Error ? error.message : String(error) }, 500);

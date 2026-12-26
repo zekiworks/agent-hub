@@ -59,21 +59,21 @@ function linkCopied(file: FileRef): Said {
 /**
  * Copies `file` of message `seq`: a picture as itself (PNG; Ümit #33314), which pastes in every app, any other file as its
  * link. A picture the browser cannot put on the clipboard or draw (plain http, HEIC) goes as its link too: `asLink` when
- * that is known before. Gives what copyingButton says of it.
+ * that is known before. `published`: the published version it is copied from. Gives what copyingButton says of it.
  */
-export async function copyFile(file: FileRef, seq: number, host: HTMLElement, asLink = false): Promise<Said | undefined> {
+export async function copyFile(file: FileRef, seq: number, host: HTMLElement, asLink = false, published?: number): Promise<Said | undefined> {
   if (!asLink && file.mimeType.startsWith("image/") && canCopyImages() && (await copyImage(fileUrl(file.id)))) return { text: "" };
-  const copied = await copyText(fileLink(seq, file.id), host);
+  const copied = await copyText(fileLink(seq, file.id, published), host);
   return copied ? linkCopied(file) : undefined;
 }
 
 /** The copy button of a file of message `seq`: in the file's row, or among the opened file's tools ("viewer"). */
-export function copyFileButton(file: FileRef, seq: number, surface: "row" | "viewer", asLink = false): HTMLButtonElement {
+export function copyFileButton(file: FileRef, seq: number, surface: "row" | "viewer", asLink = false, published?: number): HTMLButtonElement {
   // Before the tap too: only a picture is copied as itself.
   const picture = !asLink && file.mimeType.startsWith("image/") && canCopyImages();
   // Beside the opened file's "Copy the text", which has the copy icon (Ümit #42913).
   const icon = surface === "viewer" && !picture ? "link" : "copy";
-  return copyingButton(picture ? `Copy ${file.name}` : `Copy link to ${file.name}`, surface, (host) => copyFile(file, seq, host, asLink), icon);
+  return copyingButton(picture ? `Copy ${file.name}` : `Copy link to ${file.name}`, surface, (host) => copyFile(file, seq, host, asLink, published), icon);
 }
 
 /** On a linked video's card: the video's own link, as it is no file of the Hub. */
