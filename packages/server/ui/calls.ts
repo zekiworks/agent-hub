@@ -15,7 +15,7 @@ import { drawFeed, drawTalking, feedShown, wordsShown } from "./callfeed";
 import { cameraNote, drawCamera, drawScreen, flipButtons, followCameras, pictures, pressCamera, pressScreen, seenByNote, showing } from "./cameras";
 import { drawWhisperHint } from "./composer";
 import { askChoice } from "./dialogs";
-import { dom, HANDHELD, PHONE, roomBehind } from "./dom";
+import { barSmall, dom, HANDHELD, PHONE, roomBehind } from "./dom";
 import { errorText, nameList } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
@@ -550,21 +550,25 @@ function tickRunning(): void {
   if (time) time.textContent = ` · ${clock(Number(time.dataset.since))}`;
 }
 
+const THREAD_PX = 130;
 /**
  * Leaves out what the button can do without while the room's name is cut off (Ümit #43517): first the call's time and, on
  * a phone, the arrow, then the word "Call" (styles.css).
  */
 export function fitCall(): void {
-  const name = dom.convTitle;
+  // In the small bar an open thread's name, which is long: enough of it is enough.
+  const thread = barSmall() ? dom.barThread.querySelector<HTMLElement>(".bar-title-text") : null;
+  const name = thread ?? dom.convTitle;
   if (dom.convCall.hidden || name.classList.contains("expanded")) return;
   for (const drop of ["0", "1", "2"]) {
     dom.convCall.dataset.drop = drop;
+    if (thread && thread.clientWidth >= THREAD_PX) return;
     if (name.scrollWidth <= name.clientWidth && name.scrollHeight < name.clientHeight + 8) return;
   }
 }
 // The bar's room changes with the window, the Workspace, the pins and the call's time.
 const barChanged = new ResizeObserver(() => requestAnimationFrame(fitCall));
-barChanged.observe(dom.convMenuBtn.parentElement!);
+for (const el of [dom.convMenuBtn.parentElement!, dom.barThread]) barChanged.observe(el);
 
 let whoMenu: HTMLElement | undefined;
 function closeWho(focus = false): void {

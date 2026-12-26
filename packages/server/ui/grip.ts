@@ -1,4 +1,4 @@
-// A line one drags up and down: over the message box (composer.ts) and under a call (callfeed.ts).
+// A line one drags up and down: over the message box (composer.ts), under a call (callfeed.ts), and under the bar (bar.ts).
 import { dom, nearBottom, scrollToBottom } from "./dom";
 
 /** One drag. `by`: how far under the place it was pressed at the pointer is now, in px. */

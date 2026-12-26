@@ -58,6 +58,9 @@ export const dom = {
   chatResize: el<HTMLDivElement>("chat-resize"),
   messageScroll: el<HTMLDivElement>("message-scroll"),
   threadCrumb: el<HTMLElement>("thread-crumb"),
+  convHeader: el<HTMLDivElement>("conv-header"),
+  barThread: el<HTMLSpanElement>("bar-thread"),
+  barGrip: el<HTMLDivElement>("bar-grip"),
   jumpBtn: el<HTMLButtonElement>("jump-btn"),
   loadEarlier: el<HTMLDivElement>("load-earlier"),
   loadEarlierBtn: el<HTMLButtonElement>("load-earlier-btn"),
@@ -173,6 +176,8 @@ export function roomBehind(): "list" | "workspace" | undefined {
   if (dom.app.classList.contains("phone-list")) return "list";
   return dom.app.classList.contains("room-left") && !dom.pane.hidden ? "workspace" : undefined;
 }
+/** The room's bar is one thin line, the open thread's name in it (bar.ts). */
+export const barSmall = (): boolean => dom.app.classList.contains("bar-small");
 /** During a call its pictures have the messages' place (callfeed.ts; Ümit #43605): what comes meanwhile is not seen. */
 export const chatClosed = (): boolean => dom.chat.classList.contains("chat-closed");
 /**

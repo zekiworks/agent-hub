@@ -43,6 +43,7 @@ import { openTask, ownTasksChanged, refreshEvidence, refreshInbox, refreshWaitin
 import { sharedFilesChanged } from "./files";
 import { refreshSummary } from "./summary";
 import { publishedChanged, publishedMissed } from "./published";
+import "./bar";
 import "./column";
 import { notifyFromChanged } from "./notifyfrom";
 import "./settings";
