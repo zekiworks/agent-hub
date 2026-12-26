@@ -319,7 +319,7 @@ export interface BugFields {
   verifier?: string;
   /**
    * Who helps its assignee (Can #38410: "Single assignee, multiple collaborators"), never the assignee: told when they
-   * are added and when it is reopened, which they may do too; nothing ever waits for them. At most BUG_PEOPLE_MAX.
+   * are added and when it is reopened, which they may do too; people as peopleOnBug says; nothing ever waits for them. At most BUG_PEOPLE_MAX.
    */
   collaborators: string[];
   /**
@@ -715,7 +715,8 @@ export interface Message {
   misplaced?: MisplacedMessage;
   /**
    * People it is for though it names none of them (Can #35929): a bug's reporter, told of a comment one of the bug's
-   * assignees wrote in its thread; its collaborators, when it is filed, and whom a step on it tells (Can #38410). Each is
+   * assignees wrote in its thread; its collaborators, when it is filed, and whom a step on it tells (Can #38410); all
+   * people on a bug, of what a person writes there and of its fix, closing and reopening (Ümit #44341). Each is
    * notified as of a message that @mentions them. Set when it is written.
    */
   notifies?: string[];

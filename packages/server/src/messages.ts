@@ -42,6 +42,7 @@ import {
   type Receipt,
   THREAD_TITLE_CHARS,
   UNANSWERED_NOTICES,
+  type Task,
 } from "@agent-bus/protocol";
 import { createHash } from "node:crypto";
 import { holdersOf } from "./auth";
@@ -632,7 +633,11 @@ async function writeMessage(
   const reporter = forSystem ? undefined : reporterToTell(ctx, writer.id, replyToSeq, conversation);
   const reporterWake = reporter && recipients.includes(reporter) && !asked.includes(reporter) ? reporter : undefined;
   const wake = reporterWake ? [...asked, reporterWake] : asked;
-  const notifies = extension?.notifies ?? (reporter && hub.isHuman(reporter) ? [reporter] : undefined);
+  // What a person writes on a bug, everyone on it is told, whoever it names (Ümit #44341); of agents' comments only the
+  // reporter, as above, or there would be far too many.
+  const bug = !forSystem && writer.kind === "human" ? bugOfThread(ctx, replyToSeq, conversation) : undefined;
+  const told = [...new Set([...(extension?.notifies ?? []), ...(reporter && hub.isHuman(reporter) ? [reporter] : []), ...(bug ? peopleOnBug(ctx, bug, conversation, writer.id) : [])])];
+  const notifies = told.length > 0 ? told : undefined;
   // May it be in the wrong room or thread (Ümit #35075)? A person's, by its first line and where they sent that line
   // before; an agent's reply, by the message it answers (a person's flagged one, or an agent's reply to it), so a chain
   // of answers there carries the warning until a person writes in it again. Forwarded copies are not theirs to place.
@@ -754,15 +759,33 @@ function forPeople(ctx: BusContext, writer: Message["fromKind"], message: Messag
 }
 
 /**
- * The reporter of the bug whose thread a reply to `replyToSeq` in `conversation` is in, when `writer` is one of the
- * bug's assignees and the reporter is neither the writer nor an assignee too (Can #35929); else undefined. Its thread:
- * the bug's reply chain, as its page and the instructions for agents take it (Hub.instructionsFor).
+ * The bug whose thread a reply to `replyToSeq` in `conversation` is in, if any. Its thread: the bug's reply chain, as its
+ * page and the instructions for agents take it (Hub.instructionsFor).
  */
-function reporterToTell(ctx: BusContext, writer: string, replyToSeq: number | undefined, conversation: Conversation): string | undefined {
+function bugOfThread(ctx: BusContext, replyToSeq: number | undefined, conversation: Conversation): Task | undefined {
   if (replyToSeq === undefined) return undefined;
   const root = ctx.db.chainRootOf(replyToSeq);
   const bug = root === null ? null : ctx.db.getMessage(root);
-  const task = bug && !bug.deletedAt && bug.conversationId === conversation.id ? bug.task : undefined;
+  return bug && !bug.deletedAt && bug.conversationId === conversation.id && bug.task?.bug ? bug.task : undefined;
+}
+
+/**
+ * The people on bug `task` who are members of its conversation, each once, without `except`: its reporter, assignee,
+ * collaborators, verifier and those asked for a sign-off. They are told what a person writes in it, and when it is fixed,
+ * closed or reopened (Ümit #44341: a collaborator heard of it once and then never again).
+ */
+export function peopleOnBug(ctx: BusContext, task: Task, conversation: Conversation, except: string): string[] {
+  const bug = task.bug!;
+  const on = new Set([bug.reporter, bug.verifier, ...task.assignees.map(({ id }) => id), ...bug.collaborators, ...bug.signoffs.map(({ id }) => id)]);
+  return conversation.members.filter((id) => id !== except && on.has(id) && ctx.hub.isHuman(id));
+}
+
+/**
+ * The reporter of the bug whose thread a reply to `replyToSeq` in `conversation` is in, when `writer` is one of the
+ * bug's assignees and the reporter is neither the writer nor an assignee too (Can #35929); else undefined.
+ */
+function reporterToTell(ctx: BusContext, writer: string, replyToSeq: number | undefined, conversation: Conversation): string | undefined {
+  const task = bugOfThread(ctx, replyToSeq, conversation);
   const reporter = task?.bug?.reporter;
   if (!task || !reporter) return undefined;
   const assignees = task.assignees.map((assignee) => assignee.id);
