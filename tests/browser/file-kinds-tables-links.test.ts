@@ -72,7 +72,8 @@ beforeAll(async () => {
   files["old.xls"] = await upload("old.xls", "application/vnd.ms-excel", new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, ...new Uint8Array(600)]));
   files["broken.xlsx"] = await upload("broken.xlsx", "application/octet-stream", budget().slice(0, 900));
   files["large.csv"] = await upload("large.csv", "text/csv", "a,b\n".repeat(600_000));
-  const more = await say({ to: "#tables", text: "More tables", fileIds: ["old.xls", "broken.xlsx", "large.csv"].map((name) => files[name]!.id) });
+  files["names.csv"] = await upload("names.csv", "text/csv", "Last; First,Qty,Status\nDoe; Amy,12,Open\n");
+  const more = await say({ to: "#tables", text: "More tables", fileIds: ["old.xls", "broken.xlsx", "large.csv", "names.csv"].map((name) => files[name]!.id) });
   tables = { room: more.conversation.id, seq: more.message.seq };
   const hidden = await upload("private.xlsx", "application/octet-stream", budget(), "maya");
   const vault = await say({ to: "#vault", text: "Not for carol", fileIds: [hidden.id] }, "maya");
@@ -202,6 +203,8 @@ browserTest("a CSV opens as a table with its text behind Source; a file that can
     const view = page.locator(".doc-view");
     const table = page.getByRole("region", { name: "Table: seed-orders.csv" });
     await table.waitFor({ timeout: 10_000 });
+    // Nothing to choose where the separator is clear.
+    expect(await page.getByRole("group", { name: "Columns are separated by" }).count()).toBe(0);
     expect(await table.locator("tr").allInnerTexts()).toEqual(["crop\tpackets\tprice", "Tomatoes\t3\t2,50", "Beans; climbing\t12\t1,75"]);
     expect(await table.locator("thead th").last().evaluate((el) => getComputedStyle(el).textAlign)).toBe("right");
     await view.getByRole("button", { name: "More buttons for the file" }).click();
@@ -225,6 +228,31 @@ browserTest("a CSV opens as a table with its text behind Source; a file that can
     await context.close();
   }
 }, 40_000);
+
+for (const width of [320, 1280]) {
+  browserTest(`at ${width} px a CSV whose separator is open offers the choice over its table_case44209`, async () => {
+    const phone = width < 640;
+    const { page, context, errors } = await openSite(hub, { phone, width, hash: `#/c/${tables.room}` });
+    try {
+      await press(card(page, "names.csv").locator(".file-link"), phone);
+      const table = page.getByRole("region", { name: "Table: names.csv" });
+      await table.waitFor({ timeout: 10_000 });
+      expect(await table.locator("tr").allInnerTexts()).toEqual(["Last; First\tQty\tStatus", "Doe; Amy\t12\tOpen"]);
+      const choice = page.getByRole("group", { name: "Columns are separated by" });
+      const pressed = () => choice.locator('[aria-pressed="true"]').allInnerTexts();
+      expect([await choice.getByRole("button").allInnerTexts(), await pressed()]).toEqual([["Comma", "Semicolon", "Tab"], ["Comma"]]);
+      expect(await choice.evaluate((el) => [...el.children].every((part) => part.getBoundingClientRect().right <= el.getBoundingClientRect().right))).toBe(true);
+      await shot(page, `separator-${width}`);
+      await press(choice.getByRole("button", { name: "Semicolon" }), phone);
+      expect(await table.locator("tr").allInnerTexts()).toEqual(["Last\t First,Qty,Status", "Doe\t Amy,12,Open"]);
+      expect(await pressed()).toEqual(["Semicolon"]);
+      expect(await fits(page)).toBe(true);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+}
 
 const linkTo = (file: FileRef, seq = kinds.seq): string => `/#/m/${seq}?file=${file.id}`;
 /** Opens `address` as another app does, not from the page already there, which would only change its hash. */

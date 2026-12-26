@@ -1,7 +1,7 @@
 // The reader of Excel files and CSVs (ui/sheet.ts; Ümit #44209) on small files made here: every kind of cell, dates and
 // numbers as Excel shows them, and a stranger's broken, locked or overblown file, which ends in one plain sentence.
 import { expect, test } from "bun:test";
-import { csvText, drawn, formatted, MAX_COLUMNS, MAX_ROWS, NotShown, readCsv, readWorkbook, type Drawn, type Sheet } from "../packages/server/ui/sheet";
+import { csvSeparators, csvText, drawn, formatted, MAX_COLUMNS, MAX_ROWS, NotShown, readCsv, readWorkbook, type Drawn, type Sheet } from "../packages/server/ui/sheet";
 import { row, workbook, zip, type Entry } from "./support/xlsx";
 
 const words = ({ rows }: Drawn): string[][] => rows.map((cells) => cells.map((cell) => cell.text));
@@ -71,6 +71,27 @@ test("numbers show as Excel shows them", () => {
   ]);
 });
 
+test("each part of a format is done right, or the number shows plainly", () => {
+  const cases: Array<[format: string, n: number, shown: string]> = [
+    // Commas at the end, also after the decimals or before the point, leave out three digits each.
+    ["#,##0.0,,", -1234500, "-1.2"], ["#,##0.0,,", 1234567890, "1,234.6"], ["0,", 1234567, "1235"], ["#,##0,", 1234567, "1,235"], ["0.00,\"k\"", 1234, "1.23k"],
+    ["0.0,,\" M\"", 2500000, "2.5 M"], ["#,##0,.0", 1234567, "1,234.6"], ["0.0,%", 5000, "500.0%"], ["0,000", 5, "0,005"],
+    // Parts for above zero, below, zero and texts.
+    ["0;-0;\"none\"", 0, "none"], ["0;(0)", -3, "(3)"], ["0.0;[Red]0.0", -3, "-3.0"], ["0.0;[Red]0.0", -0.001, "0.0"], ["0;0\" CR\"", -3, "3 CR"], ["0;;", -3, ""], [";;;", 3, ""], ["0;0;-", 0, "-"],
+    ["0;@", -3, "-3"], ["0.0;-0.0;0.0;@", 2, "2.0"], ["General;[Red]-General", -2.5, "-2.5"], ["General\" kg\"", -2, "-2 kg"], ["[Blue]\"up \"0;[Red]\"down \"0", -4, "down 4"],
+    // Quoted and escaped words, room for a bracket, fill, colours, money.
+    ["\"0,0 \"0", 7, "0,0 7"], ["\\#0", 7, "#7"], ["_-* #,##0.00_-;-* #,##0.00_-", -1234.5, "-1,234.50"], ["[Color 10]0.0", 1, "1.0"], ["[$₺-41F]#,##0.00", 1234.5, "₺1,234.50"], ["$#,##0", -5, "-$5"], ["#,##0.00 [$USD]", 5, "5.00 USD"],
+    ["\"n/a\"", 5, "n/a"], ["0%", 0.256, "26%"], ["0.0 %", -0.256, "-25.6 %"],
+    // Digits: # and ? write no 0 of their own.
+    ["#.##", 0.5, ".5"], ["0.##", 5, "5."], ["0.0#", 5, "5.0"], ["0.#0", 5.1, "5.10"], ["#", 0, ""], ["0##", 5, "005"], ["0.0??", 1.25, "1.25"], [".00", 0.5, ".50"],
+    ["0.00E+00", 0.000123, "1.23E-04"], ["0.0E-0", 12300, "1.2E4"], ["0E+0", -4567, "-5E+3"],
+    // Not known here: the number itself.
+    ["# ?/?", 1.5, "1.5"], ["0/100", 0.5, "0.5"], ["[>=1000]0.0,\"k\";0", 1500, "1500"], ["[=1]\"yes\";\"no\"", 1, "1"], ["##0.0E+0", 12345, "12345"], ["#,##0.0E+0", 12345, "12345"], ["000-00-0000", 123456789, "123456789"],
+    ["# ##0", 12345, "12345"], ["[DBNum1]0", 12, "12"], ["0.0,0", 12, "12"], ["0 k", 12, "12"], ["0\"open", 12, "12"], ["0;0;0;0;0", 12, "12"], ["@", 12, "12"], ["", 12, "12"], ["[Red]", 12, "12"], ["ggge", 12, "12"], ["yyyy-mm-dd 0", 12, "12"],
+  ];
+  expect(cases.map(([format, n]) => [format, n, formatted(n, format)])).toEqual(cases);
+});
+
 test("dates follow the 1900 calendar with its 29 February that never was, or the 1904 one", () => {
   const day = (n: number, from1904 = false): string => formatted(n, "yyyy-mm-dd", from1904);
   expect([1, 59, 60, 61, 44927].map((n) => day(n))).toEqual(["1900-01-01", "1900-02-28", "1900-02-29", "1900-03-01", "2023-01-01"]);
@@ -107,6 +128,32 @@ test("a merged area over the head and the rows under it ends with the head, and 
   expect(shown.rows.map((cells) => cells.reduce((n, cell) => n + cell.columns, 0))).toEqual([2, 2, 2]);
   expect(shown.rows[0]![0]!.rows).toBe(1);
 });
+
+test("ordinary merged cells are all one cell each, thousands of them; those over each other show apart, which is said", async () => {
+  const lines = (n: number, columns = 4): string => Array.from({ length: n }, (_, i) => row(i + 1, Array.from({ length: columns }, (_, c) => (c % 2 ? undefined : i)))).join("");
+  const pairs = (n: number): string => Array.from({ length: n }, (_, i) => `<mergeCell ref="A${i + 1}:B${i + 1}"/><mergeCell ref="C${i + 1}:D${i + 1}"/>`).join("");
+  // Those under the last row read are neither shown nor missed.
+  const many = drawn(await only(`<sheetData>${lines(1500)}</sheetData><mergeCells>${pairs(30_000)}</mergeCells>`));
+  expect([many.rows.length, many.notes]).toEqual([1500, []]);
+  expect(many.rows.every((cells) => cells.map((cell) => cell.columns).join() === "2,2" || cells.map((cell) => cell.columns).join() === "2,1")).toBe(true);
+
+  const over = drawn(await only(`<sheetData>${lines(4)}</sheetData><mergeCells><mergeCell ref="A2:B3"/><mergeCell ref="B3:C4"/><mergeCell ref="C2:C3"/></mergeCells>`));
+  expect(over.rows[1]!.map((cell) => [cell.column, cell.rows, cell.columns])).toEqual([[0, 2, 2], [2, 2, 1]]);
+  expect(over.notes).toEqual(["Some merged cells are shown apart."]);
+});
+
+test("a sheet of endless merged areas over each other is over quickly, and says what it leaves", async () => {
+  const lines = `<sheetData>${Array.from({ length: 400 }, (_, i) => row(i + 1, Array.from({ length: 20 }, () => i))).join("")}</sheetData>`;
+  const areas = (one: (i: number) => string): Promise<Sheet> => only(`${lines}<mergeCells>${Array.from({ length: 400_000 }, (_, i) => `<mergeCell ref="${one(i)}"/>`).join("")}</mergeCells>`);
+  for (const one of [() => "A1:T400", (i: number) => `A${(i % 399) + 1}:T400`, (i: number) => `T${400 - (i % 399)}:T400`, () => "A1:XFD1048576", () => "Z1:XFD400"]) {
+    const sheet = await areas(one);
+    const started = performance.now();
+    const shown = drawn(sheet);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(sheet.merged.length).toBe(20_000);
+    expect(shown.notes).toEqual(["Some merged cells are shown apart."]);
+  }
+}, 30_000);
 
 test("only a part of a large sheet is shown, and it says so", async () => {
   const wide = Array.from({ length: MAX_COLUMNS + 5 }, (_, i) => `<c><v>${i}</v></c>`).join("");
@@ -198,6 +245,22 @@ test("CSV: separators found from the content, quotes, line breaks, BOM and CRLF"
   expect(csv("one\ntwo\n\nfour")).toEqual([["one"], ["two"], [""], ["four"]]);
   expect(csv('a,b\n"never closed,1\n2')).toEqual([["a", "b"], ["never closed,1\n2", ""]]);
   expect(drawn(readCsv("")).notes).toEqual(["This sheet is empty."]);
+});
+
+test("CSV: where the first lines leave the separator open, the likeliest comes first and the others are offered", () => {
+  const cases: Array<[text: string, separators: string[]]> = [
+    ["Last; First,Qty,Status\nDoe; Amy,12,Open\nRoe; Bo,3,Closed", [",", ";"]],
+    // Commas that are parts of numbers separate nothing.
+    ["1,5;2,5", [";"]], ["1,5;2,5\n3,5;4,5", [";"]], ["1.234,50;2\n7,25;3", [";"]], ["1,5\t2,5\n3,5\t4,5", ["\t"]],
+    // Also beside names that have one: the semicolon first, but it may be otherwise.
+    ["Doe, Jane;1,5\nRoe, Ann;2,5", [";", ","]],
+    ["a,b\n1,2", [","]], ["ad;fiyat\nelma;1,5", [";"]], ["id,text\n1,a;b;c\n2,d", [","]], ["one\ntwo", [","]], ["", [","]], ["sep=;\na;b,c,d", [";"]],
+    ["name\tplace\nAda\tParis, France", ["\t"]],
+  ];
+  expect(cases.map(([text]) => [text, csvSeparators(text)])).toEqual(cases);
+  const text = cases[0]![0];
+  expect(csv(text)[1]).toEqual(["Doe; Amy", "12", "Open"]);
+  expect(words(drawn(readCsv(text, ";")))[1]).toEqual(["Doe", " Amy,12,Open"]);
 });
 
 test("CSV: numbers stand at the right with their heading, and a formula stays the text it is", () => {

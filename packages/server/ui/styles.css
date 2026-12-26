@@ -1054,6 +1054,18 @@ button:disabled {
   padding: 3px;
 }
 
+/* Three at most: all in sight on a phone too. */
+.sheet-marks {
+  flex-wrap: wrap;
+}
+
+.sheet-btns-name {
+  flex: none;
+  align-self: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .sheet-btn {
   flex: none;
   max-width: 260px;

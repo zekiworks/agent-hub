@@ -43,10 +43,35 @@ export function withSource(view: HTMLElement, text: string, toggle: HTMLButtonEl
   return [view, source];
 }
 
-/** The CSV `text` of a file as a table, its text behind Source. */
+const SEPARATORS = [[",", "Comma"], [";", "Semicolon"], ["\t", "Tab"]] as const;
+
+/** The CSV `text` of a file as a table, its text behind Source. Where more than one mark may separate its columns, a choice of them. */
 export async function csvTable(text: string, name: string, download: HTMLAnchorElement, toggle: HTMLButtonElement): Promise<HTMLElement[]> {
-  const { drawn, readCsv } = await reader();
-  return withSource(tableView(drawn(readCsv(text)), name, download), text, toggle, "table");
+  const { csvSeparators, drawn, readCsv } = await reader();
+  // The name of a .tsv says it.
+  const possible = /\.tsv$/i.test(name) && text.includes("\t") ? ["\t"] : csvSeparators(text);
+  const draw = (separator: string): HTMLElement => tableView(drawn(readCsv(text, separator)), name, download);
+  let table = draw(possible[0]!);
+  if (possible.length === 1) return withSource(table, text, toggle, "table");
+  const view = h("div", "sheet-view");
+  const bar = h("div", "sheet-btns sheet-marks");
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "Columns are separated by");
+  bar.append(h("span", "sheet-btns-name", "Columns separated by"));
+  for (const [mark, label] of SEPARATORS) {
+    const button = h("button", "shared-kind-btn sheet-btn", label);
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(mark === possible[0]));
+    button.addEventListener("click", () => {
+      for (const other of bar.querySelectorAll("button")) other.setAttribute("aria-pressed", String(other === button));
+      const next = draw(mark);
+      table.replaceWith(next);
+      table = next;
+    });
+    bar.append(button);
+  }
+  view.append(bar, table);
+  return withSource(view, text, toggle, "table");
 }
 
 /** Shows the workbook `file` in `content`: a button per sheet, when there are several, over the sheet's table. */
