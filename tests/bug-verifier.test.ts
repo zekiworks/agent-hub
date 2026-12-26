@@ -398,13 +398,14 @@ test("collaborators are told when named and when it is reopened, not of the rest
 
   await fixer.connection.taskAction(filed.seq, "done");
   expect((await lastNotice(filed.seq)).wake).toEqual([]);
+  expect((await lastNotice(filed.seq)).notifies).toEqual(["carol", "uma"]);
   // Verified at once, with not a word from the collaborators; then an agent that neither filed nor works on it reopens.
   expect((await as("carol", `/api/tasks/${filed.seq}/verify`, {})).status).toBe(200);
   await checker.connection.taskAction(filed.seq, "reopen", "Gone again after a refresh");
   expect(await status(filed.seq)).toBe("open");
   // Told of a reopening: the assignee and the collaborators, but not the one who did it.
   expect((await lastNotice(filed.seq)).wake).toEqual([fixer.id]);
-  expect((await lastNotice(filed.seq)).notifies).toEqual(["uma"]);
+  expect((await lastNotice(filed.seq)).notifies).toEqual(["carol", "uma"]);
   await fixer.connection.taskAction(filed.seq, "done");
   await as("uma", `/api/tasks/${filed.seq}/reopen`, {});
   expect([...(await lastNotice(filed.seq)).wake!].sort()).toEqual([checker.id, fixer.id].sort());
@@ -412,6 +413,36 @@ test("collaborators are told when named and when it is reopened, not of the rest
   // Not a Won't fix (Codex #38432).
   await as("carol", `/api/tasks/${filed.seq}/wontfix`, { reason: "obsolete" });
   await expect(checker.connection.taskAction(filed.seq, "reopen")).rejects.toThrow(/may not reopen/);
+});
+
+test("people on a bug are told once of what a person writes there and of its fix, closing and reopening, not of agents' comments nor of their own (Ümit #44341)", async () => {
+  const say = async (who: string, replyToSeq: number, text: string) => (await as(who, "/api/messages", { replyToSeq, text })).body.message as Message;
+  const filed = await named("Search forgets accents", { assignees: [fixer.id], collaborators: ["uma"], signoffs: ["uma"], verifier: "carol" });
+  // An agent's comment: only the reporter, as before; its fix, closing or reopening: everyone.
+  const comment = (await fixer.connection.write({ replyToSeq: filed.seq }, "Reproduced.", { wake: [] })).message;
+  expect(comment.notifies).toEqual(["carol"]);
+  expect((await checker.connection.write({ replyToSeq: filed.seq }, "Here too.", { wake: [] })).message.notifies).toBeUndefined();
+  // A person's, anywhere in its thread, also when it names them: once each, and no agent more is woken for it.
+  const hers = await say("carol", comment.seq, "Also in the menu, @uma?");
+  expect([hers.notifies, hers.wake]).toEqual([["uma"], [fixer.id]]);
+  expect((await say("uma", hers.seq, "Yes.")).notifies).toEqual(["carol"]);
+  expect((await fixer.connection.message(hers.seq)).message.notifies).toEqual(["uma"]);
+  await fixer.connection.taskAction(filed.seq, "done");
+  expect((await lastNotice(filed.seq)).notifies).toEqual(["carol", "uma"]);
+  await as("uma", `/api/tasks/${filed.seq}/reopen`, {});
+  expect((await lastNotice(filed.seq)).notifies).toEqual(["carol"]);
+  await as("carol", `/api/tasks/${filed.seq}/priority`, { priority: "P1" });
+  expect((await lastNotice(filed.seq)).notifies).toBeUndefined();
+  // Taken off, she hears no more of it; and of an ordinary thread nobody is told.
+  expect((await as("carol", `/api/tasks/${filed.seq}/collaborators`, { remove: ["uma"] })).status).toBe(200);
+  expect((await say("carol", filed.seq, "Now?")).notifies).toEqual(["uma"]);
+  expect((await as("carol", `/api/tasks/${filed.seq}/signoffs`, { remove: ["uma"] })).status).toBe(200);
+  expect((await say("carol", filed.seq, "And now?")).notifies).toBeUndefined();
+  await as("carol", `/api/tasks/${filed.seq}/collaborators`, { add: ["uma"] });
+  await as("carol", `/api/tasks/${filed.seq}/wontfix`, { reason: "obsolete" });
+  expect((await lastNotice(filed.seq)).notifies).toEqual(["uma"]);
+  const plain = (await as("carol", "/api/messages", { conversationId: shop, text: "Lunch?" })).body.message as Message;
+  expect((await say("uma", plain.seq, "Yes!")).notifies).toBeUndefined();
 });
 
 test("two people changing the collaborators and sign-offs in turn keep each other's changes; each change tells only those added", async () => {

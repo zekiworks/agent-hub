@@ -25,7 +25,7 @@ import type { BusContext } from "./context";
 import type { ParticipantRecord, PermissionRow, StoredReview } from "./db";
 import { mayRead } from "./conversations";
 import { HttpError } from "./http";
-import { recipientsFor } from "./messages";
+import { peopleOnBug, recipientsFor } from "./messages";
 import { noticeHeld, owe, spendWakes, type Spent } from "./wake-budget";
 
 const PROPOSAL_MS = 10 * 60_000;
@@ -735,7 +735,7 @@ export class ExtensionRuntime {
         // Its notice ("✕ Denied by @maya") names who took the step: not a notification for them (seen on Android). An
         // agent's step wakes out of the wake budget (i11); a person's, and any step on an approval, never does.
         const counted = writer.kind === "agent" && taskOf(message)?.type !== "approval";
-        this.postNotice(changed, conversation, `${answer.notice.text}${tied}${note ? ` ${note}` : ""}`, wake, { actor: writer.id, counted, notify: true });
+        this.postNotice(changed, conversation, `${answer.notice.text}${tied}${note ? ` ${note}` : ""}`, wake, { actor: writer.id, counted, notify: true, tell: bulk ? [] : this.toldOf(changed, conversation, requested, writer.id) });
       }
       return { message: changed };
     };
@@ -1041,7 +1041,7 @@ export class ExtensionRuntime {
     if (outcome.changed) {
       this.ctx.hub.messageChanged(outcome.changed, conversation);
       // The commit's close wakes as its agent's step would (counted, i11).
-      if (outcome.notice) this.postNotice(outcome.changed, conversation, outcome.notice.text, outcome.notice.wake ?? [], { counted: true, notify: true });
+      if (outcome.notice) this.postNotice(outcome.changed, conversation, outcome.notice.text, outcome.notice.wake ?? [], { counted: true, notify: true, tell: this.toldOf(outcome.changed, conversation, "fixed", poster.id) });
     }
     // Closed is what the bug is now: an earlier close's answer, replayed after a reopen, leaves it open (Codex #33643).
     return { posted: outcome.fresh, closed: !!outcome.changed && outcome.changed.task?.bug?.status !== "open" };
@@ -1255,19 +1255,25 @@ export class ExtensionRuntime {
     return true;
   }
 
+  /** The people told that `action` fixed, closed or reopened `message`, a bug (Ümit #44341); of its other steps nobody more. */
+  private toldOf(message: Message, conversation: Conversation, action: string, by: string): string[] {
+    const task = message.task;
+    return task?.bug && ["done", "fixed", "reject", "wontfix", "reopen"].includes(action) ? peopleOnBug(this.ctx, task, conversation, by) : [];
+  }
+
   /**
    * A notice from @system answering `taskMessage`: "task> …" by default, "commit> …" for a bug's commit, "review> …"
    * for a verdict on one (a notice only: verdicts count from the Hub's record, never from text). `actor`: the person
    * whose step it reports, who gets no notification of it. `counted`: an agent's step, whose wakes come out of the
    * conversation's wake budget (wake-budget.ts; i11), spent in the insert's transaction. `notify`: the people on `wake`,
    * which itself starts only agents' turns, are notified as of a mention, also when its text does not name them (a
-   * reopened bug's collaborators, Can #38410). `posted`: recorded in that transaction too (a link step's number, so it is
+   * reopened bug's collaborators, Can #38410); so are the people in `tell` (toldOf). `posted`: recorded in that transaction too (a link step's number, so it is
    * posted once; Codex #35409).
    */
-  private postNotice(taskMessage: Message, conversation: Conversation, text: string, wake: string[], opts: { actor?: string; counted?: boolean; notify?: boolean; posted?: () => void } = {}): void {
+  private postNotice(taskMessage: Message, conversation: Conversation, text: string, wake: string[], opts: { actor?: string; counted?: boolean; notify?: boolean; tell?: string[]; posted?: () => void } = {}): void {
     const recipients = recipientsFor(this.ctx, conversation, SYSTEM_AGENT_ID).map((participant) => participant.id);
     const asked = recipients.filter((id) => wake.includes(id));
-    const notifies = opts.notify ? conversation.members.filter((id) => wake.includes(id) && this.ctx.hub.isHuman(id)) : [];
+    const notifies = conversation.members.filter((id) => ((opts.notify && wake.includes(id)) || opts.tell?.includes(id)) && this.ctx.hub.isHuman(id));
     const { message, spent } = this.ctx.db.db.transaction(() => {
       const spent: Spent = opts.counted ? spendWakes(this.ctx, conversation, asked) : { wake: asked };
       const message = this.ctx.db.insertMessage({

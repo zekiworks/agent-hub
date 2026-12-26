@@ -58,6 +58,12 @@ Nobody is woken by their own change, except a verifier that fixed the bug itself
 bulk (many bugs at once) only a newly assigned agent and each fixed bug's verifier and sign-offs are woken. A person is
 notified where an agent is woken. A bug being filed wakes its assignee and collaborators.
 
+**The people on a bug** hear more (Ümit #44341): its reporter, assignee, collaborators, verifier and those asked for a
+sign-off, as far as they are people and members of its room. Each is notified, once and as of a mention, when a person
+writes in its thread, and when it is fixed, closed as Won't fix or reopened, by whomever, a commit included; not of their
+own words and steps, nor of steps in bulk. What agents write there only counts as unread, but for the reporter (below) and
+whoever it @mentions. No agent is woken by this rule.
+
 ### Verifier
 
 A bug may name a **verifier** (Can #34365): a member of its conversation who checks the fix. Set it in the bug form
@@ -79,7 +85,8 @@ members (Can #38410: "Single assignee, multiple collaborators. Single verifier, 
 **Nothing ever waits for them** (Can #38424): the bug is fixed, verified, reopened and asked about as if they were not
 there, and one who never answers holds nothing up.
 
-- **Collaborators** help the assignee. They are told when they are named and when the bug is reopened, and may
+- **Collaborators** help the assignee. They are told when they are named and when the bug is reopened (people of more, see
+  above), and may
   **Reopen** it once it is fixed or verified. Fixed, On it, the ETA and "Can we mark this as fixed?" stay the
   assignee's. Whoever may reassign the bug changes them. The assignee is not also one: a collaborator made the assignee
   leaves the list.
