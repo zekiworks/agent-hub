@@ -5,7 +5,7 @@ import { drawCallHere, fitCall } from "./calls";
 import { BRAND } from "./brand";
 import { setReplyTo, updateComposerState, type Answer } from "./composer";
 import { copyText } from "./copy-text";
-import { dom, followOn, nearBottom, PHONE, restoreReadingPosition, stopSwipe, swiping, whenStill } from "./dom";
+import { barSmall, dom, followOn, nearBottom, PHONE, restoreReadingPosition, stopSwipe, swiping, whenStill } from "./dom";
 import { dateTime, dayFormat, dayKey, errorText, fullFormat, nameList } from "./format";
 import { shareAllFilesButton } from "./file-share";
 import { changeButtons, deleteQuestion, editBox } from "./edit";
@@ -62,6 +62,12 @@ function setConvTitle(title: string, names: string): void {
   dom.convTitle.title = names;
 }
 
+/** The line under the title; the small bar has none: there it is in the title's tooltip, and in ⋯ (convmenu.ts). */
+function setSubtitle(text: string): void {
+  dom.convSubtitle.textContent = text;
+  if (barSmall() && text) dom.convTitle.title += `\n${text}`;
+}
+
 export function renderHeader(): void {
   const view = state.view;
   drawCallHere();
@@ -72,10 +78,11 @@ export function renderHeader(): void {
     const displayNames = nameList(view.to.map(participantDisplayName));
     const title = view.project !== undefined ? `@@${view.project}` : displayNames;
     setConvTitle(title, view.project !== undefined ? title : `You and ${view.to.map((id) => `@${id}`).join(", ")}`);
-    dom.convSubtitle.textContent =
+    setSubtitle(
       view.project !== undefined
         ? `New project "${view.project}", open: anyone can find and join it — created when you send the first message.`
-        : `New conversation between you and ${displayNames} — created when you send the first message.`;
+        : `New conversation between you and ${displayNames} — created when you send the first message.`
+    );
     setTitleBase(`${title} · ${BRAND}`);
     fitCall();
     return;
@@ -83,7 +90,7 @@ export function renderHeader(): void {
   const conv = state.conversations.get(view.id);
   if (!conv) {
     setConvTitle(view.id, view.id);
-    dom.convSubtitle.textContent = "Unknown conversation.";
+    setSubtitle("Unknown conversation.");
     setTitleBase(BRAND);
     return;
   }
@@ -104,7 +111,7 @@ export function renderHeader(): void {
     dom.convParent.hidden = false;
   }
   if (conv.kind === "all") {
-    dom.convSubtitle.textContent = `Everyone. Every agent seen in the last ${RETIRED_AFTER_DAYS} days receives what is written here.`;
+    setSubtitle(`Everyone. Every agent seen in the last ${RETIRED_AFTER_DAYS} days receives what is written here.`);
   } else {
     const member = conv.members.includes(state.me);
     const membership = member
@@ -123,7 +130,7 @@ export function renderHeader(): void {
     const level = conv.notify?.[state.me];
     const notify = level ? ` Your notifications: ${level === "mentions" ? "mentions only" : "none"}.` : "";
     const archived = conv.archived ? " Archived: writing in it brings it back." : "";
-    dom.convSubtitle.textContent = `${parts.join(" · ")}${parts.length > 0 ? "." : ""}${membership}${notify}${archived}`.trim();
+    setSubtitle(`${parts.join(" · ")}${parts.length > 0 ? "." : ""}${membership}${notify}${archived}`.trim());
   }
   renderSubgroups(conv);
   fitCall();
@@ -579,29 +586,41 @@ function untitledName(root: Message): string {
  * away (Can #14203). Above a sub-thread (Ümit #23979): "‹ Back to <its thread's title> › its title", back to the thread.
  */
 function renderCrumb(conversationId: string, root: Message | undefined, threads: Threads | undefined, messages: readonly Message[]): void {
-  dom.threadCrumb.hidden = !root;
-  if (!root) return dom.threadCrumb.replaceChildren();
+  dom.threadCrumb.hidden = dom.barThread.hidden = !root;
+  if (!root) {
+    dom.barThread.replaceChildren();
+    return dom.threadCrumb.replaceChildren();
+  }
   const conv = state.conversations.get(conversationId);
   const parentSeq = threads?.parentOf.get(root.seq);
   const parent = parentSeq === undefined ? undefined : messages.find((m) => m.seq === parentSeq);
   // A button that reads as one: "‹ Back to #room" (Ümit #14688, #14705: the lilac name alone was not found); a phone
   // shows "‹ Back" (styles.css).
-  const back = h("button", "thread-back", "‹ Back");
-  back.append(h("span", "thread-back-to", ` to ${parent ? (parent.threadTitle ?? untitledName(parent)) : conv ? conversationTitle(conv) : "the room"}`));
-  back.type = "button";
-  back.title = parent ? "Back to the thread (Esc)" : "Back to the room (Esc)";
-  back.addEventListener("click", () => {
-    location.hash = parent ? threadHash(conversationId, parent.seq) : viewHash({ kind: "conversation", id: conversationId });
-  });
+  const above = parent ? (parent.threadTitle ?? untitledName(parent)) : conv ? conversationTitle(conv) : "the room";
+  const goesBack = (back: HTMLButtonElement): HTMLButtonElement => {
+    back.type = "button";
+    back.title = parent ? "Back to the thread (Esc)" : "Back to the room (Esc)";
+    back.addEventListener("click", () => {
+      location.hash = parent ? threadHash(conversationId, parent.seq) : viewHash({ kind: "conversation", id: conversationId });
+    });
+    return back;
+  };
+  const back = goesBack(h("button", "thread-back", "‹ Back"));
+  back.append(h("span", "thread-back-to", ` to ${above}`));
   const n = threads?.replies.get(root.seq)?.length ?? 0;
   const start = untitledName(root);
   // The name is a button with ✎: one tap renames the thread, or names it when it has none yet (Ümit #25049: she could
   // not find how to name or rename one; ⋯ "Rename thread…" stays).
-  const title = h("button", "thread-title");
-  title.type = "button";
-  title.append(h("span", "thread-title-text", root.threadTitle ?? "Name this thread"), icon("pencil"));
-  title.title = root.threadTitle ? `Rename this thread\n${start}` : `Give this thread a name\n${start}`;
-  if (conv) title.addEventListener("click", () => void renameThread(conv, root.seq));
+  const named = (name: string, as = "thread-title"): HTMLButtonElement => {
+    const title = h("button", as);
+    title.type = "button";
+    title.append(h("span", `${as}-text`, name));
+    title.title = root.threadTitle ? `Rename this thread\n${start}` : `Give this thread a name\n${start}`;
+    if (conv) title.addEventListener("click", () => void renameThread(conv, root.seq));
+    return title;
+  };
+  const title = named(root.threadTitle ?? "Name this thread");
+  title.append(icon("pencil"));
   // The › and "All threads" open the conversation's thread list (Ümit #19009: from an open thread she looked there).
   const sep = h("button", "thread-sep", "›");
   const all = h("button", "link-btn thread-all", "All threads");
@@ -612,6 +631,15 @@ function renderCrumb(conversationId: string, root: Message | undefined, threads:
   }
   const count = n === 0 ? "no replies yet" : `${n} ${n === 1 ? "reply" : "replies"}`;
   dom.threadCrumb.replaceChildren(back, sep, title, h("span", "thread-meta", count), all);
+  // In the small bar the room's name is the way back; how many replies there are is in the thread's tooltip.
+  const room = goesBack(h("button", "bar-room", above));
+  room.title += `\n${above}`;
+  room.setAttribute("aria-label", `Back to ${above}`);
+  const thread = named(root.threadTitle ?? start, "bar-title");
+  thread.title += `\n${count}`;
+  const between = h("span", "bar-sep", "›");
+  between.setAttribute("aria-hidden", "true");
+  dom.barThread.replaceChildren(room, between, thread);
 }
 
 /** Someone saw the conversation (Ümit #12323): only the newest message's "Seen by" line changes. */

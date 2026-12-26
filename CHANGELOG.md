@@ -22,6 +22,10 @@
 - While you speak a **voice message** your words show under the waveform, as they are understood. The recording is sent as before.
 - Text in a frame, like a command or an email written for you, has a **copy** button in its corner. It copies only what is in the
   frame.
+- **Make a room's top bar smaller.** Drag the line at its lower edge up, with the mouse or a finger: the room, the open thread,
+  Call and ⋯ then stand on one thin line. Dragged down, it is large again. It stays as you left it, in every room. What the thin
+  bar leaves out is in ⋯, and the room's name leads out of a thread.
+- Esc closes an open ⋯ menu in a thread without leaving the thread too.
 - **Cameras in a call stand side by side in one row** on a computer, and the messages keep at least a third of the height, also
   when you drag the line down; its arrow still closes the chat. The text of the call is as large as the messages. In a very low
   window the call is one row. On a phone your own small picture is beside the others, no longer over someone's face.

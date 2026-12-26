@@ -367,7 +367,7 @@ document.addEventListener(
   (event) => {
     const open = openThread();
     if (event.key !== "Escape" || event.defaultPrevented || open === undefined) return;
-    if (state.replyTo || state.itemReply || state.voiceLatched || state.mention.open || document.querySelector("dialog[open]")) return;
+    if (state.replyTo || state.itemReply || state.voiceLatched || state.mention.open || document.querySelector("dialog[open], .name-menu, .ws-menu")) return;
     if (state.view.kind !== "conversation" || (event.target instanceof Element && event.target.closest(".bug-page, .msg-edit"))) return;
     event.preventDefault();
     const messages = state.caches.get(state.view.id)?.messages;
