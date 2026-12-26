@@ -15,6 +15,12 @@
 - **Your camera stays on while you share your screen.** Each has its own button, and the others see the screen large with you
   small in its corner, also while you work in another window. The button for what stands behind you is now beside the camera
   button, also with the camera off, and the same choice is in Settings, before and after a call too.
+- **Each room remembers its Workspace.** Open or closed, with its own tabs, it is as you left it there, also after a refresh.
+  Only what you pinned with 📌 comes along into other rooms, but not into one where you closed the Workspace. An agent's
+  Live opened from a room's menu is no longer pinned by itself.
+- In a window under 1100 px, where the Workspace is below the chat, the message box and a few messages always stay in sight.
+  In a call the call gets low first, then the Workspace.
+- The call's buttons are as large as a finger, each with a word under it: Camera, Share screen, Mic, Hang up.
 - **Share the screen between a call and the chat.** Drag the line under the call, with the mouse or a finger: up for more of
   the chat, down for more of the cameras. Its two arrows open the chat fully, where the call is one row with a small picture
   of everyone in it, or close it. The line stays where you leave it. Whoever is talking has a green edge. In another room the

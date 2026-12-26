@@ -226,9 +226,9 @@ function remember(): void {
 /**
  * A Workspace Bugs tab closed (Ümit #36857: bug #36854's page, closed with ✕, was still there when she opened Bugs
  * again): the bug pages it was on are forgotten, so Bugs opens there next on the room's list, after a refresh too; the
- * filters stay. The passing tab, following the conversation, closed is Bugs closed: every room's page goes. A pinned
- * one was on its own room's only. Either way the rooms of the other Bugs tabs still open keep theirs, with the comment
- * being written (Codex #36897, antigravity #36958); with the Workspace hidden, not a tab that showed as the closed one
+ * filters stay. The passing tab closed takes every room's page but those where Bugs is still open, each room having its
+ * own (Ümit #43759). A pinned one was on its own room's only. Either way the rooms of the other Bugs tabs still open keep
+ * theirs, with the comment being written (Codex #36897, antigravity #36958); with the Workspace hidden, not a tab that showed as the closed one
  * (pane.ts; Codex #36938, #36939). A page still loading then is no longer shown, so its late answer is dropped
  * (loadPage; Codex #36876). A bug's page left open, not closed, still comes back after a refresh (Can #34667).
  */

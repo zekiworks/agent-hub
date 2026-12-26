@@ -78,7 +78,9 @@ export function drawFeed(parts: FeedParts | undefined): void {
     bars = [];
     talking = [];
     feed.replaceChildren();
+    video = false;
     fitCall();
+    tellPlaced();
     return;
   }
   video = parts.pictures.childElementCount > 0;
@@ -102,6 +104,7 @@ export function drawFeed(parts: FeedParts | undefined): void {
   drawFaces(parts);
   drawFullButton();
   fitCall();
+  tellPlaced();
   ticking ??= setInterval(tick, BAR_MS);
 }
 
@@ -110,7 +113,7 @@ export function drawFeed(parts: FeedParts | undefined): void {
 /** Who is talking, as the Hub said last (calls.ts). */
 let talking: readonly number[] = [];
 
-/** One picture for each person, their camera's or a letter, and one for each agent, in the row's order. */
+/** One picture for each person, their screen's, their camera's or a letter, and one for each agent, in the row's order. */
 let everyone: HTMLElement[] = [];
 
 /** `entries` are talking now: a green edge on their pictures, and said in words (Ümit #43672). */
@@ -152,6 +155,11 @@ function drawFaces({ people, agents, pictures }: FeedParts): void {
     face.classList.toggle("talking", doing === "talking");
     return face;
   });
+  // Whoever shows both has the camera in the corner of the screen, which stands for them.
+  for (const corner of pictures.querySelectorAll<HTMLElement>(".call-corner")) {
+    corner.dataset.name = corner.querySelector("figcaption")!.textContent!;
+    markTalking(corner, false);
+  }
   faces.replaceChildren(...shown.filter(({ picture }) => !picture).map(({ face }) => face), ...listeners, more);
   everyone = [...shown.sort((a, b) => a.rank - b.rank).map(({ face }) => face), ...listeners];
   drawTalking(talking);
@@ -224,9 +232,7 @@ let where: Where = "room";
 let video = false;
 
 /** Lower than this the pictures are too small to make out, or there is no room for the waveform: the row. */
-const LEAST_PX = { video: 170, sound: 100, along: 150 };
-/** Less of the chat than this is none. */
-const LEAST_CHAT_PX = 90;
+const LEAST_PX = { video: 200, sound: 120, along: 150 };
 const STEP_PX = 24;
 
 /** Draws the call at `place`, for each frame of a drag too: with a `share` it only writes. */
@@ -234,21 +240,22 @@ export function fitCall(place: Place = kept[where]): void {
   const { callFeed: feed, callStrip: strip, callGrip: grip, chat } = dom;
   const { box, line: withLine } = PLACES[where];
   if (feed.parentElement !== box) box.append(feed, strip);
-  // While one writes on a phone, the keyboard and the chat have the height; after it all is as it was.
-  const writing = document.documentElement.classList.contains("keyboard-up");
-  const size = writing || !withLine ? "row" : place.size;
-  const { share } = place;
+  // While one writes on a phone, the keyboard and the chat have the height, and in a low window the Workspace; after it all
+  // is as it was.
+  const low = squeezed || document.documentElement.classList.contains("keyboard-up");
+  const size = low || !withLine ? "row" : place.size;
+  const share = place.share ?? (size === "split" && video && !isFull() ? usualShare() : undefined);
   const sized = size === "tall" || (size === "split" && video && share !== undefined);
-  const along = size === "row" && alongHere() && withLine && !writing;
+  const along = size === "row" && alongHere() && withLine && !low;
   feed.classList.toggle("as-row", size === "row" && !along && !isFull());
   feed.classList.toggle("along", along && !isFull());
   feed.classList.toggle("sized", sized && !isFull());
   feed.style.setProperty("--share", String(size === "tall" ? 1 : share));
-  strip.hidden = feed.hidden || writing || !withLine;
+  strip.hidden = feed.hidden || low || !withLine;
   const closed = chatClosed();
   chat.classList.toggle("chat-closed", size === "tall" && !feed.hidden);
   // What came meanwhile is seen now.
-  if (closed && !chatClosed()) hooks.roomInView();
+  if (closed && !chatClosed()) hooks.chatInView();
   if (strip.hidden) return;
   dom.callUp.disabled = size === "row";
   dom.callDown.disabled = size === "tall";
@@ -257,10 +264,70 @@ export function fitCall(place: Place = kept[where]): void {
   grip.setAttribute("aria-valuetext", size === "row" ? "The chat is fully open" : size === "tall" ? "The chat is closed" : `${at}% for the call`);
 }
 
+/** What the call wants while its line was never moved, in px. */
+let wanted = 0;
+/** Then it is as high as it needs, unless that leaves too little of the messages: the share that leaves them (Ümit #43760). */
+function usualShare(): number | undefined {
+  const { callFeed: feed, chat } = dom;
+  feed.classList.remove("as-row", "along", "sized");
+  wanted = feed.offsetHeight;
+  const most = mostOfCall();
+  return wanted > most && most > 0 ? most / chat.clientHeight : undefined;
+}
+
+/** The highest the call may be with the chat open. */
+const mostOfCall = (): number => dom.chat.clientHeight - besides() - dom.callStrip.offsetHeight - MESSAGES_PX;
+/** What stands in the chat besides the call and the messages. */
+export const besides = (): number => dom.composer.offsetHeight + dom.threadCrumb.offsetHeight + dom.workingLine.offsetHeight;
+
 function keep(place: Place): void {
   kept[where] = place;
   localStorage.setItem(keyOf(where), JSON.stringify(place));
   fitCall();
+  for (const listener of placed) listener(true);
+}
+
+// ---- With the Workspace under the conversation (pane.ts; Ümit #43760) ----
+
+/** What always stays of the messages, about three lines. */
+export const MESSAGES_PX = 90;
+/** The call is its row, whatever its place, for there is no height for more. */
+let squeezed = false;
+export function squeezeCall(on: boolean): void {
+  squeezed = on;
+  fitCall();
+}
+
+/** How high the chat must be for the call as it is now, the message box and a few messages. */
+export function chatNeeds(): number {
+  const { callFeed: feed, callStrip: strip } = dom;
+  if (feed.hidden || isFull()) return besides() + MESSAGES_PX;
+  const beside = strip.offsetHeight + besides();
+  const { size, share } = kept[where];
+  if (!feed.classList.contains("sized")) return feed.offsetHeight + beside + MESSAGES_PX;
+  if (size === "tall") return LEAST_PX.video + beside;
+  if (share === undefined) return wanted + beside + MESSAGES_PX;
+  return Math.max((beside + MESSAGES_PX) / (1 - share), LEAST_PX.video / share);
+}
+
+/** The least the call takes in the chat: the message box grows no further into it. */
+export function leastCall(): number {
+  const { callFeed: feed, callStrip: strip } = dom;
+  if (feed.hidden || isFull()) return 0;
+  return (feed.classList.contains("sized") ? LEAST_PX.video : feed.offsetHeight) + strip.offsetHeight;
+}
+
+const placed: ((moved: boolean) => void)[] = [];
+/** The call has another place now: `moved`, its line was; else it began, ended, or a first camera came or the last went. */
+export function onCallPlaced(listener: (moved: boolean) => void): void {
+  placed.push(listener);
+}
+let drawnForm = "";
+function tellPlaced(): void {
+  const form = `${dom.callFeed.hidden} ${video} ${where}`;
+  if (form === drawnForm) return;
+  drawnForm = form;
+  for (const listener of placed) listener(false);
 }
 
 /** Someone goes to a message: the chat is there again. */
@@ -272,7 +339,7 @@ export function openChat(): void {
 function measure(): { height: number; least: number; most: number; placeAt(height: number): Place } {
   const total = dom.chat.clientHeight;
   const least = LEAST_PX[video ? "video" : alongHere() ? "along" : "sound"];
-  const most = total - dom.composer.offsetHeight - dom.callStrip.offsetHeight - LEAST_CHAT_PX;
+  const most = mostOfCall();
   const { share } = kept[where];
   return {
     height: dom.callFeed.offsetHeight,

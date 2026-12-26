@@ -121,7 +121,8 @@ browserTest("the File tab is named after the file it shows, not the conversation
     const tab = page.locator(".pane-tabs .tab-open", { hasText: /^File/ });
     await tab.waitFor({ timeout: 10_000 });
     expect(await tab.innerText()).toBe("File · notes.md");
-    // Another conversation on the left: the tab still shows, and still says which file.
+    // Pinned, it comes along: with another conversation on the left it still says which file.
+    await page.locator(".pane-tabs .tab.active .tab-pin").click();
     await page.goto(`${hub.url}/#/c/all`);
     await page.locator(".pane-tabs .tab-open", { hasText: /^File/ }).waitFor({ timeout: 10_000 });
     expect(await page.locator(".pane-tabs .tab-open", { hasText: /^File/ }).innerText()).toBe("File · notes.md");

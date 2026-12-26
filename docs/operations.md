@@ -1257,7 +1257,8 @@ where the website does. The browser gives the microphone only to an `https` addr
   small pictures of the people in it and of the agents listening, its room, the time and the buttons. **⌄** closes the chat,
   and the call has all the height over the message box; messages that come meanwhile stay unread. From either end the other
   arrow first goes back to the line's last place. The browser keeps that place, for the call's own room and for other rooms
-  apart. While you type on a phone the call is one row.
+  apart. While you type on a phone the call is one row, and so it is while the Workspace is open under the chat in a window too
+  low for both. A line never moved leaves at least three lines of messages.
 - **Who is talking** has a green edge on their picture. The Hub tells it from the loudness of each person's microphone, only
   to the pages in the call and only of people they hear, at most 4 times a second. An agent has it while its answer is read
   aloud.

@@ -864,9 +864,11 @@ function drawMute(button: HTMLButtonElement): void {
   button.setAttribute("aria-pressed", String(muted));
 }
 
-function control(className: string, act: () => void): HTMLButtonElement {
+/** `word`: stands under it where there is room (styles.css; Ümit #43764); its name says more. */
+function control(className: string, act: () => void, word?: string): HTMLButtonElement {
   const button = h("button", className);
   button.type = "button";
+  if (word) button.dataset.word = word;
   button.addEventListener("click", act);
   return button;
 }
@@ -902,23 +904,25 @@ function lineOf(at: MyCall, titled?: "here" | "elsewhere"): HTMLElement[] {
   const show = titled && showing().length > 0 ? showPictureButton(at) : undefined;
   if (show) parts.push(show);
   const deaf = titled && sound && deafNote();
-  if (deaf) parts.push(h("span", "call-sharing", deaf));
+  if (deaf) parts.push(h("span", "call-sharing call-deaf", deaf));
   if (cameraNote()) parts.push(h("span", "call-camera-note", cameraNote()));
   return parts;
 }
 
 /** Camera, what stands behind me, screen, microphone and hanging up. */
 function callControls(): HTMLElement[] {
-  const camera = control("call-control", pressCamera);
+  const camera = control("call-control", pressCamera, "Camera");
   drawCamera(camera);
   // Also while the camera is off: for when it is on again (Ümit #43624).
   const behind = backdropButton();
+  behind.dataset.word = "Background";
+  behind.classList.add("call-behind");
   behind.hidden = camera.hidden;
-  const screen = control("call-control call-share", pressScreen);
+  const screen = control("call-control call-share", pressScreen, "Share screen");
   drawScreen(screen);
-  const mute = control("call-control", () => setMuted(!sound?.muted));
+  const mute = control("call-control", () => setMuted(!sound?.muted), "Mic");
   drawMute(mute);
-  const end = control("call-control call-end", hangUp);
+  const end = control("call-control call-end", hangUp, "Hang up");
   setIcon(end, "phone-off");
   end.title = "Hang up";
   end.setAttribute("aria-label", end.title);
@@ -927,6 +931,7 @@ function callControls(): HTMLElement[] {
 
 /** On a phone, whose own picture is too small for them (styles.css). */
 function amongButtons(button: HTMLButtonElement): HTMLButtonElement {
+  button.dataset.word = "Flip";
   button.classList.remove("call-flip");
   button.classList.add("phone-only");
   return button;
@@ -1039,7 +1044,7 @@ export function draw(): void {
   const bar = at !== undefined && !headingSeen && !(mine && feedShown());
   const open = mine ? wayBack(at) : undefined;
   // Drawn only when something on them changed: a press between two drawings would otherwise land on nothing.
-  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, showing(), cameraNote(), pictures.childElementCount, elsewhere, open !== undefined, sound?.heard !== undefined, words]);
+  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, showing(), cameraNote(), pictures.childElementCount, elsewhere, open !== undefined, sound?.heard !== undefined, words, deafNote()]);
   if (next === drawn) return;
   drawn = next;
   drawFeed(

@@ -1,17 +1,19 @@
 // The Workspace: the right-hand area beside the conversation (docs/right-pane.md; Can, 16 Nov: "like a desktop").
 // It holds tabs (Can #12898), one per thing opened in it, each named by what and whose: "Live · @webapp",
 // "Checklist · #launch", "Your inbox". The tab opened last and not pinned is the passing one: the next thing opened
-// replaces it, and an entity's follows the conversation on the left (Checklist · #launch becomes Checklist · #design;
-// where the new one has none, it says so). Pinned tabs keep what they show, across conversations. Every tab, and the
-// one shown, comes back after a refresh, in this browser tab (#34667, #34757). ✕ on a tab closes it; ✕ at the top
-// hides the Workspace and keeps the pinned tabs.
+// replaces it. It belongs to its conversation: each has its own, and whether the Workspace is open there (Ümit #43759).
+// Only pinned tabs come along into others, showing what they showed. Every tab, and the one shown, comes back after a
+// refresh, in this browser tab (#34667, #34757). ✕ on a tab closes it; ✕ at the top hides the Workspace and keeps the
+// pinned tabs.
 import type { Message } from "@agent-bus/protocol";
 import { WORKSPACE_LAYOUT_KEY, WORKSPACE_STATE_KEY } from "./api";
-import { dom, PHONE, roomBehind, STACKED } from "./dom";
+import { chatNeeds, onCallPlaced, squeezeCall } from "./callfeed";
+import { autosize } from "./composer";
+import { dom, headHeight, PHONE, roomBehind, STACKED } from "./dom";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { icon, isIconName, type IconName } from "./icons";
-import { agents, conversationTitle, directAgentOf, dmWith, hasProjectColor, participantDisplayName, projectColor, state, type View } from "./state";
+import { agents, conversationTitle, directAgentOf, dmWith, draftConversation, hasProjectColor, participantDisplayName, projectColor, state, type View } from "./state";
 import { setPhoneList } from "./phones";
 import { navigate, viewHash } from "./routing";
 
@@ -60,9 +62,9 @@ export interface PaneExtension {
 }
 
 /**
- * A tab closed (PaneExtension.closed): what it was about, whether it was pinned to that or followed the conversation,
- * and what the extension's other tabs, still open, are about: with the Workspace hidden, not one about the same thing,
- * which showed as this one (Codex #36938, #36939, antigravity #36958).
+ * A tab closed (PaneExtension.closed): what it was about, whether it was about that alone or about the conversation it
+ * was in, and what the extension's other tabs are about that are still open, here or in other conversations: with the
+ * Workspace hidden, not one here about the same thing, which showed as this one (Codex #36938, #36939, antigravity #36958).
  */
 export interface ClosedTab {
   view: View;
@@ -105,8 +107,8 @@ export interface RailButton {
   phoneOnly?: true;
 }
 
-/** A Workspace tab: extension `ext`, about `view` (a pinned entity tab), the conversation on the left (the passing
- * entity tab: no view), or nothing (a global extension). */
+/** A Workspace tab: extension `ext`, about `view` (a pinned entity tab, or an agent's Live opened in a room), the
+ * conversation on the left (the passing entity tab: no view), or nothing (a global extension). */
 interface Tab {
   ext: string;
   view?: View;
@@ -116,11 +118,11 @@ interface Tab {
 const extensions: PaneExtension[] = [];
 
 /**
- * Open or hidden, and the tabs: every tab with whether it is pinned, and which one is shown (Can #34667: a refresh lost
+ * Open or hidden, and the tabs here: every tab with whether it is pinned, and which one is shown (Can #34667: a refresh lost
  * the global and passing tabs, and the tab shown with them). Each browser tab keeps its own, in sessionStorage (Codex
  * #34757: Bugs shown in one browser tab came back as the Search shown in another after a refresh). A new browser tab
- * starts from what is kept per browser: whether the Workspace was open, and the pinned tabs with the one shown among
- * them, as before #34667; pinning, unpinning and closing a pinned tab write them.
+ * starts from what is kept per browser: the pinned tabs with the one shown among them, as before #34667 (pinning,
+ * unpinning and closing a pinned tab write them), and in which conversations the Workspace is open (choices).
  */
 const OPEN_KEY = "agent-bus.paneOpen";
 const PINNED_KEY = "agent-bus.workspaceTabs";
@@ -134,7 +136,7 @@ function tabsOf(saved: unknown): { tabs: Tab[]; active: Tab | undefined } | unde
   const restored = list.map((t: Partial<Tab> | null): Tab | undefined => {
     if (typeof t?.ext !== "string") return undefined;
     const pinned = t.pinned !== false;
-    const view = pinned && t.view && typeof t.view === "object" ? t.view : undefined;
+    const view = t.view && typeof t.view === "object" ? t.view : undefined;
     return { ext: t.ext === "home" ? "ext-status" : t.ext, ...(view ? { view } : {}), pinned };
   });
   return { tabs: restored.filter((t): t is Tab => t !== undefined), active: typeof at === "number" ? restored[at] : undefined };
@@ -148,7 +150,7 @@ function readJson(storage: Storage, key: string): unknown {
   }
 }
 
-const ownLayout = readJson(sessionStorage, WORKSPACE_LAYOUT_KEY) as { open?: unknown } | null;
+const ownLayout = readJson(sessionStorage, WORKSPACE_LAYOUT_KEY) as { open?: unknown; here?: View; places?: Place[] } | null;
 const ownTabs = tabsOf(ownLayout);
 const startTabs = ownTabs ?? tabsOf(readJson(localStorage, PINNED_KEY));
 let open = ownTabs ? ownLayout?.open === true : localStorage.getItem(OPEN_KEY) === "1";
@@ -159,6 +161,76 @@ let active: Tab | undefined = startTabs?.active;
 let shownActive: Tab | undefined;
 let before: Tab | undefined;
 
+/** A conversation left (or a draft to someone): its own tabs, and which tab showed there. */
+interface Place {
+  view: View;
+  tabs: Tab[];
+  shown: string | undefined;
+}
+/** Conversations remembered, the last ones the Workspace was used in. */
+const PLACES_KEPT = 100;
+/** The one on the left, whose tabs `tabs` holds beside the pinned ones, and the others, in this browser tab. */
+let here: View | undefined = ownLayout?.here;
+const places = new Map((ownLayout?.places ?? []).map((p) => [viewHash(p.view), p]));
+
+/**
+ * In which conversations I opened the Workspace, on which tab, and in which I closed it (false), last used last; kept per
+ * browser, for each account (Ümit #43759).
+ */
+const choicesKey = (): string => `agent-bus.workspaceIn.${state.me}`;
+function choices(): Map<string, Tab | false> {
+  const kept = readJson(localStorage, choicesKey());
+  return new Map(Array.isArray(kept) ? (kept as [string, Tab | false][]) : []);
+}
+
+/** Its own of its conversation: the next one opened of its kind takes its place. */
+const passing = (tab: Tab): boolean => !tab.pinned && tab.view === undefined;
+
+/** Told apart among the tabs of one conversation. */
+const tabKey = (tab: Tab): string => `${tab.pinned ? "📌" : ""}${pinKey(tab)}`;
+
+/** This browser tab's own, for after a refresh. */
+function keepLayout(): void {
+  sessionStorage.setItem(WORKSPACE_LAYOUT_KEY, JSON.stringify({ open, tabs, active: active ? tabs.indexOf(active) : -1, here, places: [...places.values()] }));
+}
+
+/**
+ * `view` is on the left now: the Workspace is as I left it there, with its own tabs and the pinned ones (Ümit #43759).
+ * Where I have neither opened nor closed it, it is closed; but pinned tabs come along from a conversation where it is
+ * open. Closed there by me, it stays closed, pinned tabs or not. On a phone, where it covers the conversation, one opens it.
+ */
+export function enterPlace(view: View): void {
+  const key = viewHash(view);
+  if (here ? viewHash(here) === key : ownTabs !== undefined) {
+    // As it was before a refresh.
+    here = view;
+    return;
+  }
+  const chosen = choices().get(key);
+  if (here?.kind === "draft" && view.kind === "conversation" && draftConversation(here)?.id === view.id) {
+    // The first message made the draft this conversation.
+    here = view;
+    if (open) save();
+    return;
+  }
+  if (here) {
+    const from = viewHash(here);
+    places.delete(from);
+    places.set(from, { view: here, tabs: tabs.filter((t) => !t.pinned), shown: active && tabKey(active) });
+    for (const old of places.keys()) if (places.size > PLACES_KEPT) places.delete(old);
+  }
+  here = view;
+  const pinned = tabs.filter((t) => t.pinned);
+  const place = places.get(key);
+  // In a new browser tab only which one it was is known.
+  tabs = [...pinned, ...(place?.tabs ?? (chosen && !chosen.pinned ? [chosen] : []))];
+  const shown = place ? place.shown : chosen ? tabKey(chosen) : undefined;
+  active = tabs.find((t) => tabKey(t) === shown) ?? (active?.pinned ? active : tabs[0]);
+  before = undefined;
+  open = !PHONE.matches && tabs.length > 0 && (chosen === undefined ? open && pinned.length > 0 : chosen !== false);
+  if (tabs.length > 0 || places.size > 0) keepLayout();
+}
+
 /** A pinned tab, as told apart in the pinned tabs kept per browser: its extension and what it is about. */
 const pinKey = (tab: Tab): string => JSON.stringify([tab.ext, tab.view ?? null]);
 
@@ -167,8 +239,14 @@ let pinsKept = JSON.stringify(tabs.filter((t) => t.pinned).map(pinKey));
 let shownPinKept = active?.pinned ? pinKey(active) : undefined;
 
 function save(): void {
-  sessionStorage.setItem(WORKSPACE_LAYOUT_KEY, JSON.stringify({ open, tabs, active: active ? tabs.indexOf(active) : -1 }));
+  keepLayout();
   localStorage.setItem(OPEN_KEY, open ? "1" : "0");
+  if (here) {
+    const chosen = choices();
+    chosen.delete(viewHash(here));
+    chosen.set(viewHash(here), open && active ? active : false);
+    localStorage.setItem(choicesKey(), JSON.stringify([...chosen].slice(-PLACES_KEPT)));
+  }
   // The pinned tabs kept per browser are written when this tab's changed (a pin, an unpin, a pinned tab closed), with
   // the one shown among them. Another browser tab's pinned tabs date from when it opened: a tab switch there must not
   // put back a list without a pin made meanwhile here (Codex #34831), so it only marks, in the pinned tabs as kept
@@ -391,10 +469,10 @@ export function openPane(id: string): void {
   const extension = extensions.find((e) => e.id === id);
   if (!extension) return;
   const global = extension.scope === "global";
-  // A pinned tab about the same thing first, then the passing one (codex-ui #12902: reopening shows the tab open).
+  // A tab kept on the same thing first, then the passing one (codex-ui #12902: reopening shows the tab open).
   const same =
-    tabs.find((t) => t.ext === id && (global || (t.pinned && subjectKey(t) === subjectKey({ ext: id, pinned: false })))) ??
-    tabs.find((t) => t.ext === id && !t.pinned);
+    tabs.find((t) => t.ext === id && (global || (!passing(t) && subjectKey(t) === subjectKey({ ext: id, pinned: false })))) ??
+    tabs.find((t) => t.ext === id && passing(t));
   if (same) {
     drawnFor.delete(keyOf(same)); // something new to show (e.g. a file opened from a message): drawn afresh
     return activate(same);
@@ -402,8 +480,8 @@ export function openPane(id: string): void {
   const tab: Tab = { ext: id, pinned: false };
   // One passing tab of each kind: an entity's, and a global one (Your inbox, GPUs), so closing a global one with its
   // button gives back the entity's that was there (#10107).
-  const passing = tabs.findIndex((t) => !t.pinned && isGlobal(t) === global);
-  if (passing >= 0) tabs[passing] = tab;
+  const last = tabs.findIndex((t) => passing(t) && isGlobal(t) === global);
+  if (last >= 0) tabs[last] = tab;
   else tabs.push(tab);
   drawnFor.delete(keyOf(tab));
   activate(tab);
@@ -460,8 +538,14 @@ function tellClosed(tab: Tab): void {
     if (t === tab || (!open && subjectKey(t) === shows)) drawnFor.delete(keyOf(t));
     else others.push(viewOf(t));
   }
+  // Those of the conversations I left it open in are open still.
+  const chosen = choices();
+  for (const [key, place] of places) {
+    if (here && key === viewHash(here)) continue;
+    if (chosen.get(key)) for (const t of place.tabs) if (t.ext === tab.ext) others.push(t.view ?? place.view);
+  }
   drawnFor.delete(keyOf(tab));
-  extension.closed({ view: viewOf(tab), pinned: tab.pinned, others });
+  extension.closed({ view: viewOf(tab), pinned: !passing(tab), others });
 }
 
 function closeTab(tab: Tab): void {
@@ -491,14 +575,16 @@ function pinnedTwin(tab: Tab): Tab | undefined {
   return tabs.find((t) => t !== tab && t.pinned && subjectKey(t) === shows);
 }
 
-/** Pins the tab to what it shows now (a passing entity tab keeps this conversation), or unpins it. */
+/** Pins the tab to what it shows now, which then comes along into other conversations, or unpins it: it stays in this one. */
 function togglePin(tab: Tab): void {
   const oldKey = keyOf(tab);
   if (tab.pinned) {
     tab.pinned = false;
-    // One passing tab of each kind: another one gives way.
-    tabs = tabs.filter((t) => t === tab || t.pinned || isGlobal(t) !== isGlobal(tab));
-    if (!isGlobal(tab)) tab.view = undefined;
+    if (isGlobal(tab) || subjectKey(tab) === subjectKey({ ext: tab.ext, pinned: false })) {
+      // One passing tab of each kind: another one gives way.
+      tabs = tabs.filter((t) => t === tab || !passing(t) || isGlobal(t) !== isGlobal(tab));
+      tab.view = undefined;
+    }
   } else {
     // Already pinned once (a passing tab that followed the conversation onto a pinned one's): that one is shown
     // instead of a second copy (Can #13093: two "Live · @bariton-os").
@@ -632,8 +718,8 @@ function tabButton(tab: Tab): HTMLElement {
   openBtn.setAttribute("role", "tab");
   openBtn.setAttribute("aria-selected", on ? "true" : "false");
   openBtn.tabIndex = on ? 0 : -1;
-  const elsewhere = tab.pinned && !isGlobal(tab) && viewHash(viewOf(tab)) !== viewHash(state.view);
-  openBtn.title = elsewhere && on ? `${label}: click again to open it on the left` : tab.pinned ? label : `${label} (follows the conversation; pin it to keep it)`;
+  const elsewhere = !isGlobal(tab) && viewHash(viewOf(tab)) !== viewHash(state.view);
+  openBtn.title = elsewhere && on ? `${label}: click again to open it on the left` : tab.pinned ? label : `${label} (stays in this conversation; pin it to take it along)`;
   openBtn.addEventListener("click", () => {
     // The tab shown, about another conversation: a second click opens that one on the left.
     if (on && elsewhere) navigate(viewOf(tab));
@@ -642,7 +728,7 @@ function tabButton(tab: Tab): HTMLElement {
   const pin = h("button", "tab-pin");
   pin.type = "button";
   pin.textContent = "📌";
-  pin.title = tab.pinned ? "Unpin: it follows the conversation again, and is replaced by the next thing opened" : "Pin: keep this tab, with what it shows now";
+  pin.title = tab.pinned ? "Unpin: it stays in this conversation" : "Pin: keep this tab, with what it shows now, in every conversation";
   pin.setAttribute("aria-label", tab.pinned ? `Unpin ${label}` : `Pin ${label}`);
   pin.setAttribute("aria-pressed", tab.pinned ? "true" : "false");
   pin.tabIndex = -1;
@@ -670,8 +756,8 @@ export function renderPane(): void {
   }
   tabs = tabs.filter((t) => !t.pinned || isGlobal(t) || pinnedKeys.get(subjectKey(t)) === t);
   if (active && !tabs.includes(active)) active = tabs[0];
-  // A passing tab that has followed the conversation onto a pinned tab's subject would show the same thing twice
-  // (Can #13093): it stays, to go on following, but only the pinned one shows and stands for it.
+  // A conversation's own tab about the same as a pinned one would show it twice (Can #13093): it stays, for when that is
+  // closed, but only the pinned one shows and stands for it.
   const hidden = new Set(tabs.filter((t) => !t.pinned && !isGlobal(t) && pinnedTwin(t)));
   shownActive = active && hidden.has(active) ? pinnedTwin(active) : active;
   const tab = open ? active : undefined;
@@ -681,8 +767,10 @@ export function renderPane(): void {
   // The Workspace shows the entity on the left: the same conversation, or the same subject (Live of the agent of the
   // open DM, pinned elsewhere): then their heads are equally tall and Workspace ▾ ticks it (Can #13114).
   const linked = !!tab && !global && subjectKey(tab) === subjectKey({ ext: tab.ext, pinned: false });
+  const appears = dom.pane.hidden === !!extension;
   dom.pane.hidden = !extension;
   dom.app.classList.toggle("with-pane", !!extension);
+  if (appears) refitStack();
   dom.app.classList.toggle("ws-linked", linked);
   dom.app.classList.toggle("ws-global", global);
   paintTitleBar();
@@ -713,7 +801,7 @@ export function renderPane(): void {
       several.forEach((id, i) => {
         const open = h("button", "link-btn", `Live · @${id}`);
         open.type = "button";
-        open.addEventListener("click", () => openPinnedAbout("live", agentView(id)));
+        open.addEventListener("click", () => openAbout("live", agentView(id)));
         if (i > 0) note.append(", ");
         note.append(open);
       });
@@ -780,8 +868,9 @@ export function workspaceMenuChanged(): void {
 }
 
 /**
- * The agents of a room, project or group with more than one agent: each one's Live is offered there too, opened as a
- * pinned tab so it stays beside the room (Ümit #19169: in #agent hub she found no Live; it was only in an agent's DM).
+ * The agents of a room, project or group with more than one agent: each one's Live is offered there too, in a tab of its
+ * own that stays beside the room (Ümit #19169: in #agent hub she found no Live; it was only in an agent's DM). It is not
+ * pinned: only what I pin comes along into other rooms (Ümit #43759).
  */
 function roomAgents(view: View): string[] {
   if (view.kind !== "conversation" || directAgentOf(view)) return [];
@@ -798,10 +887,10 @@ function agentView(id: string): View {
   return dm ? { kind: "conversation", id: dm.id } : { kind: "draft", to: [id] };
 }
 
-/** Opens extension `id` about `view` (not the conversation on the left) as a pinned tab, or shows the one already open. */
-function openPinnedAbout(id: string, view: View): void {
-  const tab: Tab = { ext: id, view, pinned: true };
-  const same = tabs.find((t) => t.ext === id && t.pinned && subjectKey(t) === subjectKey(tab));
+/** Opens extension `id` about `view` (not the conversation on the left) in a tab of its own, or shows the one already open. */
+function openAbout(id: string, view: View): void {
+  const tab: Tab = { ext: id, view, pinned: false };
+  const same = tabs.find((t) => t.ext === id && !passing(t) && subjectKey(t) === subjectKey(tab));
   if (same) {
     drawnFor.delete(keyOf(same));
     return activate(same);
@@ -872,7 +961,7 @@ dom.paneBtn.addEventListener("click", (event) => {
   for (const e of menuExtensions(state.view)) {
     if (pages.some((page) => page.shownIn === e.id)) continue;
     const here = subjectKey({ ext: e.id, pinned: false });
-    const tab = tabs.find((t) => t.ext === e.id && (!t.pinned || subjectKey(t) === here));
+    const tab = tabs.find((t) => t.ext === e.id && (passing(t) || subjectKey(t) === here));
     // The open file by its name: "File" beside "Files" said nothing.
     add(e.id === "file" ? (e.label?.(state.view) ?? e.title()) : e.title(), tab, () => openPane(e.id));
   }
@@ -884,10 +973,10 @@ dom.paneBtn.addEventListener("click", (event) => {
   if (folds) menu.append(fold);
   for (const id of inRoom) {
     const view = agentView(id);
-    const here = subjectKey({ ext: "live", view, pinned: true });
-    const tab = tabs.find((t) => t.ext === "live" && t.pinned && subjectKey(t) === here);
+    const about = subjectKey({ ext: "live", view, pinned: true });
+    const tab = tabs.find((t) => t.ext === "live" && !passing(t) && subjectKey(t) === about);
     anyLive ||= tab !== undefined;
-    lives.push(add(folds ? `@${id}` : `Live · @${id}`, tab, () => openPinnedAbout("live", view), `What @${id} is doing now: its tool calls and output`));
+    lives.push(add(folds ? `@${id}` : `Live · @${id}`, tab, () => openAbout("live", view), `What @${id} is doing now: its tool calls and output`));
   }
   if (folds) {
     fold.type = "button";
@@ -1000,6 +1089,7 @@ function resetWidth(): void {
   localStorage.removeItem(HEIGHT_KEY);
   dom.app.style.removeProperty("--ws-width");
   dom.app.style.removeProperty("--ws-height");
+  fitStack();
   dom.wsResize.removeAttribute("aria-valuenow");
   dom.wsReset.hidden = true;
 }
@@ -1011,17 +1101,74 @@ if (savedWidth > 0) setWidth(savedWidth);
 // the same divider sets its height, kept per browser apart from the width.
 const HEIGHT_KEY = "agent-bus.workspaceHeight";
 const MIN_HEIGHT = 160;
-/** The conversation above keeps at least this much (its message box must stay usable). */
-const MIN_ABOVE = 260;
+/** A call that was made low is as high as before only once the Workspace has this much more than it needs: no to and fro. */
+const EASE_PX = 60;
 
 function setHeight(px: number): void {
-  const top = dom.pane.parentElement?.getBoundingClientRect().top ?? 0;
-  const max = Math.max(MIN_HEIGHT, innerHeight - top - MIN_ABOVE);
-  const height = Math.round(Math.min(Math.max(px, MIN_HEIGHT), max));
+  const height = Math.round(Math.max(px, MIN_HEIGHT));
+  held = Infinity;
   dom.app.style.setProperty("--ws-height", `${height}px`);
-  dom.wsResize.setAttribute("aria-valuenow", String(height));
+  fitStack();
+  const shown = Math.max(currentHeight(), MIN_HEIGHT);
+  if (shown < height) dom.app.style.setProperty("--ws-height", `${shown}px`);
+  dom.wsResize.setAttribute("aria-valuenow", String(shown));
   dom.wsReset.hidden = false;
 }
+
+/** The call is low for the Workspace's sake. */
+let low = false;
+/** After the line under the call was moved: the Workspace grows no higher than it was, or it would take what the chat got. */
+let held = Infinity;
+
+/**
+ * Under the conversation the Workspace has at most what the title bar, the call, the message box and a few messages leave
+ * (Ümit #43760: during a call she saw no messages and no box to write in). Is that too little, the call is its low row
+ * first; only then the Workspace shrinks, down to its head. It is measured with the Workspace at its head for a moment.
+ */
+function fitStack(): void {
+  const { app, chat, messageScroll: scroll, pane } = dom;
+  if (!STACKED.matches || pane.hidden) {
+    app.style.removeProperty("--ws-fit");
+    squeezeCall((low = false));
+    return;
+  }
+  const set = (px: number): void => app.style.setProperty("--ws-fit", `${Math.floor(px)}px`);
+  const at = scroll.scrollTop;
+  const head = headHeight();
+  const wanted = Math.min(held, parseInt(app.style.getPropertyValue("--ws-height"), 10) || Math.round(innerHeight * 0.45));
+  set(head);
+  squeezeCall(false);
+  const left = (): number => head + chat.clientHeight - chatNeeds();
+  let height = left();
+  if (height < Math.min(wanted, MIN_HEIGHT + (low ? EASE_PX : 0))) {
+    squeezeCall(true);
+    height = left();
+    low = true;
+  } else low = false;
+  set(Math.max(head, Math.min(wanted, height)));
+  squeezeCall(low);
+  // While the messages were higher for a moment, those near their end moved.
+  if (scroll.scrollTop !== at) scroll.scrollTop = at;
+}
+
+/** After a change of the window, the Workspace or the call, which the message box may have to give way to. */
+function refitStack(): void {
+  held = Infinity;
+  autosize();
+  fitStack();
+}
+window.addEventListener("resize", refitStack);
+STACKED.addEventListener("change", refitStack);
+onCallPlaced((moved) => {
+  if (!moved || !STACKED.matches || dom.pane.hidden) return refitStack();
+  held = currentHeight();
+  fitStack();
+});
+// The box, the title bar and what the call says grow and shrink by themselves.
+const above = new ResizeObserver(() => {
+  if (!dom.callGrip.classList.contains("dragging")) fitStack();
+});
+for (const el of [dom.composer, dom.callFeed, dom.threadCrumb, dom.workingLine, document.querySelector(".conv-header")!]) above.observe(el);
 
 function currentHeight(): number {
   return Math.round(dom.pane.getBoundingClientRect().height);

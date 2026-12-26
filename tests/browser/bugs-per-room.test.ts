@@ -25,8 +25,20 @@ const room = async (name: string): Promise<string> =>
 const fileBug = async (conversationId: string, title: string, text = title): Promise<number> =>
   (await post<PostMessageResponse>(hub, "/api/messages", "umit", { from: "umit", conversationId, text, task: { type: "bug", title } })).message.seq;
 
-/** The room on the left changes, as choosing it in the list does. */
-const go = (page: Page, id: string) => page.evaluate((hash) => (location.hash = hash), `#/c/${id}`);
+/**
+ * The room on the left changes, as choosing it in the list does, and Bugs is opened there where it is not open yet: each
+ * room has its own Workspace (Ümit #43759). On a phone the room only.
+ */
+async function go(page: Page, id: string): Promise<void> {
+  await page.evaluate((hash) => {
+    if (location.hash === hash) return;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    addEventListener("hashchange", () => resolve(), { once: true });
+    location.hash = hash;
+    return promise;
+  }, `#/c/${id}`);
+  if (page.viewportSize()!.width > 640 && (await railBugs(page).getAttribute("aria-pressed")) !== "true") await railBugs(page).click();
+}
 
 const railBugs = (page: Page) => page.locator('#ws-rail [data-ext="bugs"]');
 const tabLabel = (page: Page) => page.locator("#pane-tabs .tab.active .tab-open").innerText();
@@ -948,7 +960,7 @@ for (const order of ["closing the pinned tab while another Bugs tab shows", "clo
   }, 60_000);
 }
 
-browserTest("Bugs closed after following the conversation from a room left on a bug's page forgets that page too, while a pinned Bugs tab keeps its own and its unsent comment", async () => {
+browserTest("Bugs closed in one room leaves another room's on its bug's page, and closed there forgets it, while a pinned Bugs tab keeps its own and its unsent comment", async () => {
   const pinnedRoom = await room("follow-pinned");
   const x = await room("follow-x");
   const y = await room("follow-y");
@@ -968,12 +980,13 @@ browserTest("Bugs closed after following the conversation from a room left on a 
     await page.locator("#pane-tabs .tab.active .tab-pin").click();
     await comment(page).filter({ visible: true }).fill("Pinned draft");
 
-    // Bugs follows from X, left on its bug's page, to Y, and is closed there: Bugs closed (Ümit #36857).
+    // X is left on its bug's page; Bugs opened in Y, and closed there, is Y's only (Ümit #43759).
     await go(page, x);
     await openBugs();
     await row(page, "Follow X bug").click({ timeout: 10_000 });
     await bugPage(page, "Follow X bug").waitFor({ timeout: 10_000 });
     await go(page, y);
+    await openBugs();
     await showsList(page, "Follow Y bug");
     await page.locator("#pane-tabs .tab.active .tab-close").click();
 
@@ -982,8 +995,10 @@ browserTest("Bugs closed after following the conversation from a room left on a 
     await bugPage(page, "Follow pinned bug").waitFor({ timeout: 10_000 });
     expect(await comment(page).filter({ visible: true }).inputValue()).toBe("Pinned draft");
 
-    // Back in X, Bugs gives X's list, after a refresh too.
+    // X's is as it was left. Closed in X, it gives X's list, after a refresh too (Ümit #36857).
     await go(page, x);
+    await bugPage(page, "Follow X bug").waitFor({ timeout: 10_000 });
+    await page.locator("#pane-tabs .tab.active .tab-close").click();
     await openBugs();
     await showsList(page, "Follow X bug");
     await reload(page);
@@ -994,49 +1009,35 @@ browserTest("Bugs closed after following the conversation from a room left on a 
   }
 }, 60_000);
 
-// A Bugs tab pinned to A, and the tab following the conversation, opened in B, back in A under it (the pinned one
-// stands for it, Can #13093). ✕ on the pinned tab leaves the following one showing A: A's page stays (Codex #36939).
-// The Workspace closed shows neither: A's page is forgotten (Codex #36938).
-for (const close of ["pinned tab's ✕", "Workspace's ✕"]) {
-  const workspace = close.startsWith("Workspace");
-  browserTest(`the ${close} on a pinned Bugs tab, the tab following the conversation hidden under it, ${workspace ? "forgets" : "keeps"} that room's bug page (Codex #36938, #36939)`, async () => {
-    const tag = workspace ? "Twin closed" : "Twin kept";
-    const a = await room(`${tag.replace(" ", "-").toLowerCase()}-a`);
-    const b = await room(`${tag.replace(" ", "-").toLowerCase()}-b`);
-    await fileBug(a, `${tag} A bug`);
-    await fileBug(b, `${tag} B bug`);
-    const { page, context, errors } = await openSite(hub, { human: "umit", hash: `#/c/${a}`, width: 1400 });
-    try {
-      await railBugs(page).click({ timeout: 10_000 });
-      await row(page, `${tag} A bug`).click({ timeout: 10_000 });
-      await bugPage(page, `${tag} A bug`).waitFor({ timeout: 10_000 });
-      await page.locator("#pane-tabs .tab.active .tab-pin").click();
-      // The following tab, opened in B beside the pinned one (another tab shown first), follows back to A.
-      await go(page, b);
-      await page.locator('#ws-rail [data-ext="search"]').click();
-      await railBugs(page).click();
-      await showsList(page, `${tag} B bug`);
-      await go(page, a);
-      await bugPage(page, `${tag} A bug`).waitFor({ timeout: 10_000 });
-      if (workspace) {
-        await page.locator("#pane-close").click();
-        await railBugs(page).click();
-        await showsList(page, `${tag} A bug`);
-        await reload(page);
-        await showsList(page, `${tag} A bug`);
-      } else {
-        await page.locator("#pane-tabs .tab.pinned .tab-close").click();
-        await page.locator("#pane-tabs .tab.pinned").waitFor({ state: "detached", timeout: 10_000 });
-        await bugPage(page, `${tag} A bug`).waitFor({ timeout: 10_000 });
-        await reload(page);
-        await bugPage(page, `${tag} A bug`).waitFor({ timeout: 10_000 });
-      }
-      expect(errors).toEqual([]);
-    } finally {
-      await context.close();
-    }
-  }, 60_000);
-}
+// Closed with the Workspace's own ✕, a room's Bugs forgets the page it was on, pinned or not (Codex #36938).
+browserTest("the Workspace's ✕ on a pinned Bugs tab forgets that room's bug page, after another room's Bugs too (Codex #36938)", async () => {
+  const a = await room("twin-closed-a");
+  const b = await room("twin-closed-b");
+  await fileBug(a, "Twin closed A bug");
+  await fileBug(b, "Twin closed B bug");
+  const { page, context, errors } = await openSite(hub, { human: "umit", hash: `#/c/${a}`, width: 1400 });
+  try {
+    await railBugs(page).click({ timeout: 10_000 });
+    await row(page, "Twin closed A bug").click({ timeout: 10_000 });
+    await bugPage(page, "Twin closed A bug").waitFor({ timeout: 10_000 });
+    await page.locator("#pane-tabs .tab.active .tab-pin").click();
+    // B's own, opened beside the pinned one (another tab shown first).
+    await go(page, b);
+    await page.locator('#ws-rail [data-ext="search"]').click();
+    await railBugs(page).click();
+    await showsList(page, "Twin closed B bug");
+    await go(page, a);
+    await bugPage(page, "Twin closed A bug").waitFor({ timeout: 10_000 });
+    await page.locator("#pane-close").click();
+    await railBugs(page).click();
+    await showsList(page, "Twin closed A bug");
+    await reload(page);
+    await showsList(page, "Twin closed A bug");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
 
 browserTest("the Workspace closed on the tab following the conversation keeps a pinned Bugs tab's bug page in another room and its unsent comment, and forgets its own room's (antigravity #36958)", async () => {
   const a = await room("hide-following-a");

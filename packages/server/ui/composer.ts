@@ -1,6 +1,7 @@
 // The message box: its state, size, reply bar and staged files. Sending is send.ts.
 import { destinationPath, formatBytes, mentionedIds, RETIRED_AFTER_DAYS, type Conversation, type Message, type PathThread } from "@agent-bus/protocol";
-import { dom, PHONE, showInView } from "./dom";
+import { besides, leastCall, MESSAGES_PX } from "./callfeed";
+import { dom, headHeight, PHONE, showInView, STACKED } from "./dom";
 import { fileUrl } from "./api";
 import { insertText, pasteFileLink } from "./file-link";
 import { nameList } from "./format";
@@ -157,17 +158,22 @@ export function updateComposerState(): void {
  */
 const COMPOSER_MIN = 40;
 const COMPOSER_AUTO_MAX = 240;
+/** A call's low row (styles.css .as-row), which it becomes when a Workspace under the chat leaves it no more. */
+const CALL_ROW_PX = 52;
 localStorage.removeItem("agent-bus.composerHeight"); // Remove the old cross-room preference.
 let composerHeight: number | undefined;
 
 /**
  * Tallest the text may be dragged: the whole box (its 📎 🎤 row and grip included) at most 70% of the chat, leaving room
  * to see the newest messages. With the keyboard up a tall box shrinks to that (codex-ui #11237: it ran under the keyboard).
+ * A call and a few messages keep their place too, and a Workspace under the chat gives way down to its head (Ümit #43760).
  */
 function composerMax(): number {
-  const chat = dom.composer.parentElement;
-  const chrome = dom.composer.offsetHeight - dom.input.offsetHeight;
-  return Math.max(COMPOSER_MIN, Math.floor((chat?.clientHeight ?? window.innerHeight) * 0.7) - chrome);
+  const text = dom.input.offsetHeight;
+  const stacked = STACKED.matches && !dom.pane.hidden;
+  const chat = dom.chat.clientHeight + (stacked ? dom.pane.offsetHeight - headHeight() : 0);
+  const call = stacked ? Math.min(leastCall(), CALL_ROW_PX) : leastCall();
+  return Math.max(COMPOSER_MIN, Math.floor(Math.min(chat * 0.7 - (dom.composer.offsetHeight - text), chat - call - MESSAGES_PX - (besides() - text))));
 }
 
 export function autosize(): void {
