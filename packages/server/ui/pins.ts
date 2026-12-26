@@ -6,6 +6,7 @@
 import type { Checklist, Conversation, Message } from "@agent-bus/protocol";
 import { postJson } from "./api";
 import { checklistName, checklistOf, checklistProgress } from "./checklist";
+import { copyText } from "./copy-text";
 import { dom, PHONE } from "./dom";
 import { errorText, relativeTime } from "./format";
 import { hooks } from "./hooks";
@@ -13,7 +14,6 @@ import { h } from "./html";
 import { closePane, onWorkspaceChange, openPane, paneView, refreshPane, registerExtension, renderRail } from "./pane";
 import { state, type View } from "./state";
 import { fetchMessage } from "./text";
-import { copyText } from "./render";
 
 function conversationOf(view: View): Conversation | undefined {
   return view.kind === "conversation" ? state.conversations.get(view.id) : undefined;

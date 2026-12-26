@@ -4,6 +4,7 @@ import { renderFile } from "./attachments";
 import { drawCallHere, fitCall } from "./calls";
 import { BRAND } from "./brand";
 import { setReplyTo, updateComposerState, type Answer } from "./composer";
+import { copyText } from "./copy-text";
 import { dom, followOn, nearBottom, PHONE, restoreReadingPosition, stopSwipe, swiping, whenStill } from "./dom";
 import { dateTime, dayFormat, dayKey, errorText, fullFormat, nameList } from "./format";
 import { shareAllFilesButton } from "./file-share";
@@ -1499,32 +1500,6 @@ async function copyRich(text: string, html: string): Promise<boolean> {
     return true;
   } catch {
     return copyText(text);
-  }
-}
-
-/**
- * Copies `value`: the Clipboard API, else a selected hidden text box (plain http, older browsers), put in `host`: the open
- * window when copying from one, as nothing outside it can be selected. Whether it worked.
- */
-export async function copyText(value: string, host: HTMLElement = document.body): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(value);
-    return true;
-  } catch {
-    const box = h("textarea");
-    box.value = value;
-    box.style.position = "fixed";
-    box.style.opacity = "0";
-    host.append(box);
-    box.select();
-    let copied = false;
-    try {
-      copied = document.execCommand("copy");
-    } catch {
-      copied = false;
-    }
-    box.remove();
-    return copied;
   }
 }
 

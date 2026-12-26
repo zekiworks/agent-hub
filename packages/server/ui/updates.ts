@@ -2,10 +2,10 @@
 // their part of Settings. The website updates nothing itself: it gives the command to run on the Hub's computer.
 import type { UpdatesResponse } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
+import { copyText } from "./copy-text";
 import { errorText } from "./format";
 import { h } from "./html";
 import { button, card, show } from "./pushoffer";
-import { copyText } from "./render";
 import { state } from "./state";
 
 type Newer = NonNullable<UpdatesResponse["newer"]>;
