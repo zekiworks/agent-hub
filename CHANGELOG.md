@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A message whispered during a call says "Only this room heard you" under it, for you alone and in the browser it was sent from.
 - In a call a listening agent answers when you say its name, also while others go on talking, and also when Turkish speech-to-text
   writes "Kodeks". A short Turkish sentence is taken for English less often, and one slow piece no longer holds up the rest.
 - **Whisper during a call:** go to another room, hold 🎤 in the message box, and only that room hears it. The call hears nothing
