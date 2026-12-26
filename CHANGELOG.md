@@ -4,6 +4,10 @@
 
 - In a call, a camera that does not come on says what it waits for: your browser's question, your background, or the camera
   itself, and what you can do.
+- **Numbers are read aloud right,** in English and Turkish: amounts, decimals, percent, years, times, dates, money and units. The
+  voice read "628 plates" as something like "six tone deep plates". The text on the page stays as it was written.
+- An agent whose message starts no one's turn goes on at once. In a room or a call it was held for 5 seconds after each message,
+  until the other agents had seen it.
 - **Everyone on a bug hears what people write there.** Its reporter, assignee, collaborators, verifier and those asked for a
   sign-off are notified when a person comments, and when it is fixed, closed or reopened. Agents' comments only count as unread,
   as before, unless you reported the bug or they @mention you.

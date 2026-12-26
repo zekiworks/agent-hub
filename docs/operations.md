@@ -1364,7 +1364,10 @@ between people, and someone in one cannot be called into the other.
   the call once nobody is speaking, beginning with its name when several listen, in that agent's voice, Turkish or
   English. Every agent has one from the start, of eight: LFM3-Audio's woman's and man's voice, each at four pitches. To
   hear and change it, for everyone: **Voice of …** under the ticked agents in the call's window, or ⋯ → **Voice…** in a
-  direct message with the agent. A long answer is
+  direct message with the agent.
+  Here and wherever a message is read aloud, numbers are spoken as words, as the voice reads digits wrong (628 is
+  "six hundred twenty-eight", 1991 "nineteen ninety-one"); #44256, phone numbers and other long ones digit by digit. Names and
+  codes with letters (H264), and numbers in a sentence of another language, stay as written. A long answer is
   cut at a sentence after about 20 seconds. It stops when someone starts to speak and is not begun again; 🔊 shows whose
   it is. Untick **Read their answers aloud** to have them written only. Words
   that may be such an answer coming back from a loudspeaker are written all the same, marked "may be the echo of …", and

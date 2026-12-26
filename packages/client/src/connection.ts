@@ -531,9 +531,12 @@ export class BusConnection {
     return res.removed;
   }
 
-  /** The message with its receipts, after waiting up to `waitMs` for every recipient to have seen it. */
+  /**
+   * The message with its receipts, after waiting up to `waitMs` for those it woke to have seen it and the others to have
+   * it. An older Hub does not know `of` and waits for all to have seen it.
+   */
   async waitForReceipts(seq: number, waitMs: number): Promise<Message> {
-    const qs = new URLSearchParams({ as: this.requireId(), waitMs: String(waitMs), until: "seen" });
+    const qs = new URLSearchParams({ as: this.requireId(), waitMs: String(waitMs), until: "seen", of: "woken" });
     const res = await this.request<{ message: Message }>(`/api/messages/${seq}?${qs}`, { method: "GET" });
     return res.message;
   }

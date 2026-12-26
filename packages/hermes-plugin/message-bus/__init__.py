@@ -67,7 +67,7 @@ def agent_token() -> str:
 
 RECONNECT_MAX_S = 30.0
 STABLE_CONNECTION_S = 30.0  # a connection that lasted this long resets the reconnect backoff
-RECEIPT_WAIT_MS = 5000  # how long write/send wait for recipients' harnesses to accept the message
+RECEIPT_WAIT_MS = 5000  # how long write/send wait at most for those the message woke to have seen it, the others to have it
 HOLD_MAX_S = 900  # inject held messages anyway when the previous injection has not been seen for this long
 HISTORY_SCAN = 40  # pre_llm_call looks for steered deliveries among this many latest history messages
 
@@ -718,7 +718,7 @@ class BusClient:
     def delivery_status(self, sent: dict) -> str:
         """Waits for receipts of a just-written message; remembers late group recipients."""
         seq = sent["message"]["seq"]
-        qs = urllib.parse.urlencode({"as": self.my_id(), "waitMs": RECEIPT_WAIT_MS, "until": "seen"})
+        qs = urllib.parse.urlencode({"as": self.my_id(), "waitMs": RECEIPT_WAIT_MS, "until": "seen", "of": "woken"})
         message = self._request("GET", f"/api/messages/{seq}?{qs}")["message"]
         pending = {r["to"] for r in message["receipts"] if r.get("deliveredAt") is None}
         late = bool(pending) and sent["conversation"]["kind"] != "all"
