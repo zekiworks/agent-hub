@@ -48,6 +48,8 @@ interface Camera extends Source {
   facing: Facing;
   /** Once the browser gave it. */
   stream?: MediaStream;
+  /** The Hub's log knows that it is slow: once for each press, whatever else it waits for (Codex #44492). */
+  told?: true;
   /** With a backdrop chosen (backdrop.ts): pictures come from here. */
   dressing?: Dressing;
   /** I chose no backdrop: without this nothing the camera sees itself is sent, whatever fails (Codex #42959). */
@@ -131,7 +133,7 @@ const STUCK_MS = 8000;
 let waits = "";
 let waitTimers: ReturnType<typeof setTimeout>[] = [];
 
-/** My camera waits for `what`: `now` is said, then `stuck`, and the Hub's log is told once. Until waitOver. */
+/** My camera waits for `what`: `now` is said, then `stuck`, and the Hub's log is told. Until waitOver. */
 function wait(what: string, now: string, stuck: string): void {
   waitOver();
   const since = performance.now();
@@ -143,6 +145,8 @@ function wait(what: string, now: string, stuck: string): void {
     setTimeout(say, SLOW_MS, now),
     setTimeout(async () => {
       say(stuck);
+      if (!camera || camera.told) return;
+      camera.told = true;
       const allowed = await navigator.permissions?.query({ name: "camera" as PermissionName }).then(({ state }) => state, () => "?");
       reportVoice(`the camera in a call waits for ${what} since ${Math.round(performance.now() - since)} ms; permission ${allowed}; backdrop ${backdrop()}.`);
     }, STUCK_MS),

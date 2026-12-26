@@ -363,3 +363,38 @@ callTest("on a phone my own picture is over nobody with two to five others, in t
   apart(await look(can), "a shared screen, full");
   return pages;
 }, 150_000);
+
+callTest("a phone turned sideways and back shows three cameras wherever the line was left, and keeps that place (Codex #44493)", async () => {
+  const pages = await call(PEOPLE.slice(0, 3), { can: [390, 844] });
+  const can = pages.can!;
+  await cameraOn(can, [can], 1);
+  await cameraOn(pages.umit!, [can], 2);
+  await cameraOn(pages.zarife!, [can], 3);
+  const kept = () => can.evaluate(() => localStorage.getItem("agent-bus.callHeight.room"));
+  const seen = async (what: string): Promise<Look> => {
+    const at = await look(can);
+    expect([what, at.row, at.others.length, wide(at.mine!) >= 40, at.others.every((b) => wide(b) >= 40), at.messages >= 89]).toEqual([what, false, 2, true, true, true]);
+    apart(at, what);
+    return at;
+  };
+  await drag(can, 240 - (await look(can)).call);
+  const low = await seen("upright, made low");
+  expect(Math.abs(low.call - 240)).toBeLessThanOrEqual(2);
+  const place = await kept();
+  await resize(can, 844, 390);
+  await seen("sideways");
+  await shot(can, "row-phone-turned");
+  await resize(can, 390, 844);
+  expect(Math.abs((await seen("upright again")).call - low.call)).toBeLessThanOrEqual(1);
+  expect(await kept()).toBe(place);
+
+  // Moved while it lies, then upright.
+  await resize(can, 844, 390);
+  await drag(can, 6);
+  const lying = await seen("moved sideways");
+  await resize(can, 390, 844);
+  await seen("upright after that");
+  await resize(can, 844, 390);
+  expect(Math.abs((await seen("sideways again")).call - lying.call)).toBeLessThanOrEqual(1);
+  return pages;
+});
