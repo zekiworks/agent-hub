@@ -3,7 +3,7 @@ import { h } from "./html";
 import { setIcon } from "./icons";
 import { uploadFile } from "./send";
 import { reportVoice } from "./crashlog";
-import { quiet, quietOpening, quietPress } from "./quiet";
+import { quiet, quietKnown, quietOpening, quietPress } from "./quiet";
 import { chosenMicrophone, keyboardDown, CALL_OPENS, LAST_WORDS_MS, MIME_TYPES, microphoneError, inCall, offerReload, pausedAndSilent, PHONE_TOUCH, reportRefusal, SILENT_MICROPHONE, spokenWords, tapStillActive, transcribe, whisper } from "./voice";
 
 /** While talking: the recorder hands over its audio this often, and the words so far are asked for this often. */
@@ -178,6 +178,7 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
       // As in the message box (ce3266a): with the phone's keyboard up, an iPhone may never finish opening the
       // microphone (Ümit #21364, #21624 in the New thread window), so the keyboard goes down first, from whichever box.
       waited = await keyboardDown();
+      await quietKnown();
       active = tapStillActive();
       stream = whispered ?? (await open());
       over = quiet("record");

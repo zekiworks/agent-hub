@@ -15,7 +15,7 @@ import { setIcon } from "./icons";
 import { viewHash } from "./routing";
 import { deliver, EXPIRED_TEXT, fileIdOf, placeConfirmedIn, postToView, replayable, UNCONFIRMED_TEXT, Unconfirmed, uploadFile } from "./send";
 import { spokenMentions } from "../src/spoken";
-import { quiet, quietOpening, quietPress } from "./quiet";
+import { quiet, quietKnown, quietOpening, quietPress } from "./quiet";
 import { conversationTitle, state, type Staged, type View } from "./state";
 import { refetchMessage, replyExpected, replyPath } from "./threads";
 
@@ -584,6 +584,7 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
       // iOS showed it on (#21364, then the app died: #21353), or recorded nothing (#21213): both screenshots had the
       // keyboard up. A phone's keyboard goes down first, and the microphone opens once it has gone.
       waited = await keyboardDown();
+      await quietKnown();
       active = tapStillActive();
       if (whispered) stream = whispered;
       else ({ stream, fellBack } = await openMicrophone());
