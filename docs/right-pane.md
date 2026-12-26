@@ -259,7 +259,9 @@ addEventListener("message", ({ data }) => {
 ```
 
 If the reader was in the page, writing in its filter, the new one has the focus when it hears `restore`, and may put the
-cursor back there. If they were anywhere else, such as in the message box, a page that takes the focus loses it again.
+cursor back there. If they were anywhere else, such as in the message box, a page that takes the focus loses it again,
+however late it does so, until the reader has moved into it themselves (a press, a tap, Tab). One that takes it more than
+ten times within five seconds is hidden, with a line that says why and **Show it**.
 
 **Replace the file without a message.** `PUT /api/published/:versionId/file` `{from, fileId}` puts a file the publisher
 uploaded (`POST /api/files`) in place of the version's own: no message, no new version number, its comments stay, and the
