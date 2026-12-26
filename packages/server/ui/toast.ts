@@ -343,6 +343,7 @@ export function showAnswer(message: Message, conversation: Conversation, at?: De
   toast.dataset.conversation = conversation.id;
   toast.dataset.count = String(count);
   toast.dataset.seq = String(message.seq);
+  messageOf.set(toast, message);
   const activate = () => {
     // A reply being written in it stays: going to the message must not throw it away (codex-ui #12361).
     if (!holdsReply(toast)) toast.remove();
@@ -468,6 +469,15 @@ export function showAnswer(message: Message, conversation: Conversation, at?: De
   toast.append(row);
   return true;
 }
+
+/** The message each banner shows. */
+const messageOf = new WeakMap<Element, Message>();
+// "umit started a call" came before I joined, and lay over Hang up then on a small phone (Codex #44559).
+hooks.inCall = () => {
+  for (const toast of box?.querySelectorAll<HTMLElement>(".answer-toast") ?? []) {
+    if (hooks.shownInCall(messageOf.get(toast)!) && !holdsReply(toast)) toast.remove();
+  }
+};
 
 /**
  * Opening a conversation clears its banners: they fade out while its unread messages pulse back (render.ts pulseUnread;

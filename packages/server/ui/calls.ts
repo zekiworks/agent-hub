@@ -1021,7 +1021,13 @@ hooks.callFrom = (view) => {
   const members = view.kind === "conversation" ? (page.conversations.get(view.id)?.members ?? []) : [page.me, ...view.to];
   return members.length === 2 && members.every((id) => id === page.me || people.some((p) => p.id === id)) ? "here" : "elsewhere";
 };
-hooks.shownInCall = (message) => ofMyCall(message) && sound?.ticket !== undefined && wordsShown();
+hooks.shownInCall = (message) => {
+  if (now.call?.thread === undefined || sound?.ticket === undefined) return false;
+  // That it began, or who listens: the call itself says so.
+  const notice = message.from === SYSTEM_AGENT_ID && !isSpokenLine(message);
+  if (notice) return (message.threadId ?? message.seq) === now.call.thread && feedShown();
+  return ofMyCall(message) && wordsShown();
+};
 
 /** `message` came, or changed: a line of my call shows in the feed. */
 export function callWords(message: Message): void {
@@ -1097,6 +1103,7 @@ export function draw(): void {
         }
       : undefined
   );
+  if (mine) hooks.inCall();
   const shown: HTMLElement[] = now.rings.map(ringCard);
   if (noticeText) {
     const note = h("div", "call-card call-note", noticeText);

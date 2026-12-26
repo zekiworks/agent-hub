@@ -11,6 +11,8 @@ export const hooks = {
   showMessage: (_seq: number): Promise<void> => Promise.resolve(),
   /** `message` shows in the call this page carries (calls.ts). */
   shownInCall: (_message: Message): boolean => false,
+  /** I am in a call now: the banners of what it shows go (toast.ts). */
+  inCall: (): void => {},
   /** A room's call began or ended (calls.ts): its tab and its row in the list say so. */
   roomCalls: (): void => {},
   roomInView: (): void => {},

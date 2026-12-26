@@ -35,7 +35,7 @@ say();
 
 dragLine(grip, () => {
   const from = barSmall();
-  const at = (by: number): boolean => (from ? by < SNAP_PX : by < -SNAP_PX);
+  const at = (by: number): boolean => (from ? by < SNAP_PX : by <= -SNAP_PX);
   return { to: (by) => show(at(by)), end: (by) => keep(at(by)) };
 });
 grip.addEventListener("dblclick", () => keep(false));

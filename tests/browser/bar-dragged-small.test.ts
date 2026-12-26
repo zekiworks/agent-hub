@@ -12,12 +12,12 @@ let room = "";
 let other = "";
 let thread = 0;
 beforeAll(async () => {
-  hub = startHub({ humans: ["can", "umit"], sttUrl: "http://127.0.0.1:9" });
+  hub = startHub({ humans: ["can", "umit", "cem"], sttUrl: "http://127.0.0.1:9" });
   if (chromePath) chrome = await chromium.launch({ executablePath: chromePath, args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
   await post(hub, "/api/settings", "can", { from: "can", key: "threads", value: true });
   const start = async (name: string): Promise<string> => {
     const { message } = await post(hub, "/api/messages", "can", { from: "can", to: `#${name}`, text: `the ${name} room` });
-    await post(hub, `/api/conversations/${message.conversationId}/members`, "can", { from: "can", ids: ["umit"] });
+    await post(hub, `/api/conversations/${message.conversationId}/members`, "can", { from: "can", ids: ["umit", "cem"] });
     return message.conversationId;
   };
   [room, other] = [await start("launch-planning-for-the-spring"), await start("other")];
@@ -32,10 +32,10 @@ afterAll(async () => {
   await hub.stop();
 });
 
-async function open(width: number, hash: string): Promise<{ page: Page; context: BrowserContext; errors: string[] }> {
+async function open(width: number, hash: string, me = "can"): Promise<{ page: Page; context: BrowserContext; errors: string[] }> {
   const phone = width <= 640;
   const context = await chrome.newContext({ viewport: { width, height: phone ? 750 : 900 }, isMobile: phone, hasTouch: phone, permissions: ["microphone", "camera"], serviceWorkers: "block", ...(phone ? { userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36" } : {}) });
-  await context.addInitScript(([session, me]) => (localStorage.setItem("agent-bus.session", session!), localStorage.setItem("agent-bus.profile", me!)), [hub.session("can")!, "can"]);
+  await context.addInitScript(([session, me]) => (localStorage.setItem("agent-bus.session", session!), localStorage.setItem("agent-bus.profile", me!)), [hub.session(me)!, me]);
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -271,3 +271,31 @@ browserTest("the thin bar in a call: Call, Hang up and the call under it; the gr
     }
   }
 }, 60_000);
+
+browserTest("on a small phone, whoever joins later from the thin bar reaches Hang up: the banner that told of the call goes (Codex #44559)", async () => {
+  const { page, context, errors } = await open(320, `#/c/${room}/t/${thread}`);
+  const caller = await open(1000, `#/c/${room}`, "umit");
+  const first = await open(1000, `#/c/${room}`, "cem");
+  try {
+    await drag(page, -20);
+    expect(await small(page)).toBe(true);
+    // The room's last word is mine, so what comes next there has a banner in the thread.
+    await post(hub, "/api/messages", "can", { from: "can", replyToSeq: thread, text: "Shall we call?" });
+    await page.getByText("Shall we call?").first().waitFor({ timeout: 5000 });
+    await caller.page.locator("#conv-call-btn").click();
+    await caller.page.getByRole("dialog").filter({ visible: true }).getByRole("button", { name: /^Call$/ }).click({ timeout: 5000 });
+    // The room is told once somebody has joined.
+    await first.page.getByRole("alertdialog").getByRole("button", { name: "Join" }).click({ timeout: 10_000 });
+    const banner = page.locator(".answer-toast", { hasText: "started a call in this room" });
+    await banner.waitFor({ timeout: 10_000 });
+    await page.getByRole("alertdialog").getByRole("button", { name: "Join" }).click({ timeout: 10_000 });
+    await page.locator("#call-feed .call-end").waitFor({ timeout: 10_000 });
+    await banner.waitFor({ state: "detached", timeout: 1000 });
+    await page.locator("#call-feed .call-end").click({ timeout: 2000 });
+    expect([...errors, ...caller.errors, ...first.errors]).toEqual([]);
+  } finally {
+    await context.close();
+    await caller.context.close();
+    await first.context.close();
+  }
+}, 40_000);
