@@ -3,7 +3,7 @@
 // published files (a picture) are not.
 import { afterAll, beforeAll, expect } from "bun:test";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
-import { post, startHub, type TestHub } from "../support/hub";
+import { connectAgent, post, startHub, type TestHub } from "../support/hub";
 
 let hub: TestHub;
 let dm = "";
@@ -176,5 +176,49 @@ browserTest("a phone has the conversation's pages in ⋯ itself, all in reach on
     expect(errors).toEqual([]);
   } finally {
     await context.close();
+  }
+}, 40_000);
+
+browserTest("a room's many agents are one Live line that unfolds, its pages have a heading, and the open page the ✓ instead of a \"File\" (Ümit #43453)", async () => {
+  const agents = await Promise.all(["ada", "ben", "cleo", "dan", "eve"].map((name) => connectAgent(hub, name)));
+  const room = (await post<{ conversation: { id: string } }>(hub, "/api/messages", "carol", { from: "carol", to: "#bench", text: "the bench" })).conversation.id;
+  await post(hub, `/api/conversations/${room}/members`, "carol", { from: "carol", ids: agents.map((a) => a.id) });
+  const fileId = await upload("scores.html", "text/html", "<h1>Bench scores</h1>");
+  await post(hub, "/api/messages", "carol", { from: "carol", conversationId: room, text: "scores", fileIds: [fileId] });
+  await post(hub, `/api/conversations/${room}/published`, "carol", { from: "carol", fileId, name: "Bench results" });
+  const { page, context, errors } = await openSite(hub, { hash: `#/c/${room}`, width: 1400, height: 900 });
+  try {
+    const menu = page.locator(".ws-menu");
+    const seen = async () => (await menu.locator(":scope > *").evaluateAll((all) => all.filter((e) => (e as HTMLElement).offsetParent !== null || getComputedStyle(e).display !== "none").map((e) => e.textContent!)));
+    await page.getByRole("button", { name: /^Workspace/ }).click({ timeout: 10_000 });
+    await menu.getByText("Bench results").waitFor({ timeout: 10_000 });
+    let now = await seen();
+    expect(now.slice(-3)).toEqual(["Live · 5 agents ▸", "Pages published here", "Bench results"]);
+    expect(now).not.toContain("@ada");
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/wsmenu-1.png` });
+
+    await menu.getByRole("menuitem", { name: /^Live/ }).click();
+    now = await seen();
+    expect(now.slice(now.indexOf("Live · 5 agents ▾") + 1, -2).sort()).toEqual(agents.map((a) => `@${a.id}`).sort());
+    const box = (await menu.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(1400);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/wsmenu-2.png` });
+    await menu.getByRole("menuitem", { name: /^Live/ }).click();
+    expect(await seen()).not.toContain("@ada");
+
+    await menu.getByRole("menuitemcheckbox", { name: "Bench results" }).click();
+    await page.frameLocator("iframe[title='The attached page']").getByRole("heading", { name: "Bench scores" }).waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: /^Workspace/ }).click();
+    now = await seen();
+    expect(now).toContain("Bench results✓");
+    expect(now.filter((label) => /^File( |$|·)/.test(label))).toEqual([]);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/wsmenu-3.png` });
+    // Chosen again, it closes.
+    await menu.getByRole("menuitemcheckbox", { name: "Bench results" }).click();
+    await page.locator("iframe[title='The attached page']").waitFor({ state: "hidden", timeout: 5_000 });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+    for (const agent of agents) agent.connection.close();
   }
 }, 40_000);

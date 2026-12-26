@@ -6573,6 +6573,24 @@ ul.md-list ul.md-list { list-style: circle; }
   gap: 16px;
 }
 
+.ws-menu {
+  max-width: min(360px, calc(100vw - 16px));
+}
+
+.ws-menu-item {
+  overflow-wrap: anywhere;
+}
+
+/* Over the conversation's own pages (pane.ts; Ümit #43453). */
+.ws-menu-head {
+  flex: none;
+  margin-top: 4px;
+  padding: 8px 10px 3px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .ws-menu-check {
   margin-left: auto;
   color: var(--accent);

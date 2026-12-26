@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The **Workspace** menu is shorter: in a room with more than three agents their Live is one line that unfolds, the open file is
+  named, and the room's own pages stand under "Pages published here".
 - In a dark room a call's blur or wallpaper no longer hides the person too. When nobody is found, your own picture says
   "It's too dark to see you" or "You are not in the picture".
 - **Show this to zeki**: in a call an agent only hears. With your camera or screen on, this button sends one picture of it into

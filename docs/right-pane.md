@@ -74,7 +74,7 @@ The website's right pane holds extensions. Which tabs show depends on what the m
 
 | Main panel | Tabs |
 |---|---|
-| A conversation | **File** (the viewer for an opened attachment: markdown, plain text, images), **Shared** (every file shared in it), **Checklist** (when the conversation has one); in a room, project or group, **Live · @agent** for each agent in it, opened as a pinned tab so it stays beside the conversation (Ümit #19169) |
+| A conversation | **File** (the viewer for an opened attachment: markdown, plain text, images), **Shared** (every file shared in it), **Checklist** (when the conversation has one); in a room, project or group, **Live · @agent** for each agent in it (more than three under one line, **Live · 10 agents ▸**), opened as a pinned tab so it stays beside the conversation (Ümit #19169, #43453) |
 | An agent's page | **Live** (its status, session chips and live output; streamed only while this tab is visible and the browser tab is in front; any signed-in person can open the tab, but the live output and the "doing" line stream only to those allowed to watch it, see Who sees what below), **Home** (with the status extension), plus the panels it switched on (below) |
 
 ## Files (shared files)
@@ -166,7 +166,7 @@ earlier versions" unfold; earlier versions keep their comments and can be commen
 out (its comments go with it; the file stays shared): its publisher or any person may.
 
 **A conversation's own pages** (Can #31568): every published HTML, Markdown or text file also has an item of its own,
-under its published name, in the conversation's Workspace menu; it opens the latest version in the File tab (an HTML
+under its published name and the heading "Pages published here", in the conversation's Workspace menu; it opens the latest version in the File tab (an HTML
 page runs there in the sandboxed frame: scripts only, no session or Hub API). So adding a page to a room, project or
 DM is: share the file there, then Publish… it under the name the menu should show (an agent: send the file, then
 `op=publish`). Publishing a new file under the same name updates the page; Unpublish takes its item away. A page

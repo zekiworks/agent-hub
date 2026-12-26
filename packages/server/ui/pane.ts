@@ -749,6 +749,8 @@ function menuExtensions(view: View): PaneExtension[] {
 export interface WorkspaceMenuItem {
   label: string;
   title?: string;
+  /** The extension whose tab shows it now: the item has that tab's ✓, and the tab no item of its own. */
+  shownIn?: string;
   choose(): void;
 }
 const menuItemSources: Array<(view: View) => WorkspaceMenuItem[]> = [];
@@ -816,6 +818,9 @@ function renderOpenMenuButton(shownId: string): void {
 }
 
 let menu: HTMLElement | undefined;
+/** More agents than this fold into one Live line: ten of them hid what else was in the menu (Ümit #43453). */
+const LIVE_LINES = 3;
+let liveUnfolded = false;
 function closeMenu(): void {
   menu?.remove();
   menu = undefined;
@@ -829,7 +834,7 @@ dom.paneBtn.addEventListener("click", (event) => {
   // An item that has a tab for this (pinned to it, or the passing tab; Can #13116) carries a ✓ at its right end.
   // Choosing it while its tab is shown closes that tab; while hidden, shows it (Ümit #19210: a ✓ on the left read as a
   // switch she could not turn off).
-  const add = (label: string, tab: Tab | undefined, choose: () => void, title?: string): void => {
+  const add = (label: string, tab: Tab | undefined, choose: () => void, title?: string): HTMLButtonElement => {
     const shown = !!tab && open && (active === tab || shownActive === tab);
     const item = h("button", "entry-menu-item ws-menu-item", label);
     item.type = "button";
@@ -844,19 +849,62 @@ dom.paneBtn.addEventListener("click", (event) => {
       else choose();
     });
     menu?.append(item);
+    return item;
   };
+  // Under the Workspace tab at the header bar's right end (Can #20125, #20129), right edges aligned, kept on screen. A
+  // phone has no tab, so it stands under the ⋯ it was chosen from: at the top left it was behind an iPhone's clock
+  // (Ümit #42772).
+  const place = (box: HTMLElement): void => {
+    const anchor = [dom.paneBtn, dom.convMoreBtn].find((b) => b.offsetParent !== null) ?? dom.convMenuBtn;
+    const r = anchor.getBoundingClientRect();
+    const w = box.offsetWidth;
+    box.style.left = `${Math.round(Math.max(8, Math.min(r.right - w, innerWidth - w - 8)))}px`;
+    box.style.top = `${Math.round(r.bottom + 4)}px`;
+    box.style.maxHeight = `calc(100dvh - ${Math.round(r.bottom + 12)}px)`;
+  };
+  const pages = contributedItems(state.view);
   for (const e of menuExtensions(state.view)) {
+    if (pages.some((page) => page.shownIn === e.id)) continue;
     const here = subjectKey({ ext: e.id, pinned: false });
     const tab = tabs.find((t) => t.ext === e.id && (!t.pinned || subjectKey(t) === here));
-    add(e.title(), tab, () => openPane(e.id));
+    // The open file by its name: "File" beside "Files" said nothing.
+    add(e.id === "file" ? (e.label?.(state.view) ?? e.title()) : e.title(), tab, () => openPane(e.id));
   }
-  for (const id of roomAgents(state.view)) {
+  const inRoom = roomAgents(state.view);
+  const folds = inRoom.length > LIVE_LINES;
+  const lives: HTMLButtonElement[] = [];
+  let anyLive = false;
+  const fold = h("button", "entry-menu-item ws-menu-live");
+  if (folds) menu.append(fold);
+  for (const id of inRoom) {
     const view = agentView(id);
     const here = subjectKey({ ext: "live", view, pinned: true });
     const tab = tabs.find((t) => t.ext === "live" && t.pinned && subjectKey(t) === here);
-    add(`Live · @${id}`, tab, () => openPinnedAbout("live", view), `What @${id} is doing now: its tool calls and output`);
+    anyLive ||= tab !== undefined;
+    lives.push(add(folds ? `@${id}` : `Live · @${id}`, tab, () => openPinnedAbout("live", view), `What @${id} is doing now: its tool calls and output`));
   }
-  for (const item of contributedItems(state.view)) add(item.label, undefined, item.choose, item.title);
+  if (folds) {
+    fold.type = "button";
+    fold.setAttribute("role", "menuitem");
+    fold.title = "What each agent here is doing now";
+    const box = menu;
+    const draw = (on: boolean): void => {
+      fold.textContent = `Live · ${inRoom.length} agents ${on ? "▾" : "▸"}`;
+      fold.setAttribute("aria-expanded", String(on));
+      for (const live of lives) live.hidden = !on;
+    };
+    for (const live of lives) live.classList.add("entry-menu-sub");
+    draw(liveUnfolded || anyLive);
+    fold.addEventListener("click", (e) => {
+      e.stopPropagation();
+      liveUnfolded = fold.getAttribute("aria-expanded") !== "true";
+      draw(liveUnfolded);
+      place(box);
+    });
+  }
+  // What was published here has a heading, so it does not read as one more tool of the Workspace (Ümit #43453).
+  if (pages.length > 0) menu.append(h("div", "ws-menu-head", "Pages published here"));
+  for (const page of pages) add(page.label, tabs.find((t) => t.ext === page.shownIn), page.choose, page.title);
   if (open && active) {
     const close = h("button", "entry-menu-item ws-menu-close", "Hide Workspace");
     close.type = "button";
@@ -866,16 +914,8 @@ dom.paneBtn.addEventListener("click", (event) => {
     });
     menu.append(close);
   }
-  // Under the Workspace tab at the header bar's right end (Can #20125, #20129), right edges aligned, kept on screen. A
-  // phone has no tab, so it stands under the ⋯ it was chosen from: at the top left it was behind an iPhone's clock
-  // (Ümit #42772).
   document.body.append(menu);
-  const anchor = [dom.paneBtn, dom.convMoreBtn].find((b) => b.offsetParent !== null) ?? dom.convMenuBtn;
-  const r = anchor.getBoundingClientRect();
-  const w = menu.offsetWidth;
-  menu.style.left = `${Math.round(Math.max(8, Math.min(r.right - w, innerWidth - w - 8)))}px`;
-  menu.style.top = `${Math.round(r.bottom + 4)}px`;
-  menu.style.maxHeight = `calc(100dvh - ${Math.round(r.bottom + 12)}px)`;
+  place(menu);
 });
 document.addEventListener("click", closeMenu);
 
