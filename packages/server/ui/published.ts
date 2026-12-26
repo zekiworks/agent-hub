@@ -19,6 +19,7 @@ import { setIcon, type IconName } from "./icons";
 import { ownTaskButton } from "./inbox";
 import { mentionsIn } from "./mentions";
 import { closePane, refreshPane, workspaceMenuChanged } from "./pane";
+import { quietBefore } from "./quiet";
 import { copyText, pinButton } from "./render";
 import { speakFileButton } from "./speak";
 import { state } from "./state";
@@ -397,7 +398,8 @@ export function playFrom(media: HTMLMediaElement, ms: number): void {
   const seek = () => { media.currentTime = ms / 1000; };
   if (media.readyState >= 1) seek();
   else media.addEventListener("loadedmetadata", seek, { once: true });
-  void media.play().catch(() => undefined);
+  // With a call in another tab it waits here, so that it begins at `ms` and nowhere else (Codex #43892).
+  void (media instanceof HTMLAudioElement ? quietBefore(media) : Promise.resolve()).then(() => media.play()).catch(() => undefined);
   media.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
