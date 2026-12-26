@@ -15,6 +15,10 @@
 - **Your camera stays on while you share your screen.** Each has its own button, and the others see the screen large with you
   small in its corner, also while you work in another window. The button for what stands behind you is now beside the camera
   button, also with the camera off, and the same choice is in Settings, before and after a call too.
+- **Share the screen between a call and the chat.** Drag the line under the call, with the mouse or a finger: up for more of
+  the chat, down for more of the cameras. Its two arrows open the chat fully, where the call is one row with a small picture
+  of everyone in it, or close it. The line stays where you leave it. Whoever is talking has a green edge. In another room the
+  call's name leads back to it.
 - The **Workspace** menu is shorter: in a room with more than three agents their Live is one line that unfolds, the open file is
   named, and the room's own pages stand under "Pages published here".
 - In a dark room a call's blur or wallpaper no longer hides the person too. When nobody is found, your own picture says

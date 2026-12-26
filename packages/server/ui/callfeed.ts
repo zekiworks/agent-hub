@@ -1,18 +1,30 @@
 // The call whose sound this page carries, in the main pane like a video post (Can #41257): "Call in #room", with
 // the cameras in a grid while one is on; under it a waveform of what is said, the last words written down, and the call's
 // buttons. It stands over the messages of whatever is open there, for the whole call.
-import { dom, PHONE, roomBehind } from "./dom";
+//
+// A line with a grip under it shares the height between the call and the chat (Ümit #43605), in three sizes: "row", the
+// chat fully open and the call one row of small pictures, name, time and buttons; "split", the line where it was left;
+// "tall", the chat closed.
+import { chatClosed, dom, PHONE, roomBehind } from "./dom";
+import { dragLine } from "./grip";
+import { hooks } from "./hooks";
 import { h } from "./html";
-import { setIcon } from "./icons";
+import { icon, setIcon } from "./icons";
 
 /** One bar of the waveform for this long. */
 const BAR_MS = 60;
 const BAR_PX = 4;
 
 export interface FeedParts {
-  title: string;
+  /** The name of the call's room; without, a call between people. */
+  room?: string;
+  /** Opens the conversation the call belongs to, while another one is open (Ümit #43666). */
+  open?: () => void;
   /** The call in words, and its time. */
   line: HTMLElement[];
+  /** Everyone in it, by the number the Hub knows this coming in of theirs by, and the agents listening. */
+  people: { entry: number; name: string; me?: true }[];
+  agents: { name: string; doing: "listening" | "thinking" | "talking" }[];
   /** The cameras that are on. */
   pictures: HTMLElement;
   /** The last of what was said, where the call is written down. */
@@ -25,11 +37,19 @@ export interface FeedParts {
   elsewhere: boolean;
 }
 
-const title = h("strong", "call-feed-title");
+const body = h("div", "call-feed-body");
+const title = h("button", "call-feed-title");
+title.type = "button";
+title.addEventListener("click", () => open?.());
+let open: (() => void) | undefined;
 const line = h("div", "call-line");
 const head = h("div", "call-feed-head");
 head.append(title, line);
 const player = h("div", "call-player");
+/** Whoever has no camera on, and the agents: beside the pictures in the call's row, and along in another room. */
+const faces = h("div", "call-faces");
+const tiles = h("div", "call-tiles");
+tiles.append(player, faces);
 const wave = h("canvas", "call-wave");
 const written = h("div", "call-written");
 wave.setAttribute("aria-hidden", "true");
@@ -50,18 +70,25 @@ export function drawFeed(parts: FeedParts | undefined): void {
   feed.hidden = !parts;
   heard = parts?.heard;
   said = parts?.said;
+  open = parts?.open;
   if (!parts) {
     setFull(false);
     clearInterval(ticking);
     ticking = undefined;
     bars = [];
+    talking = [];
     feed.replaceChildren();
+    fitCall();
     return;
   }
-  const video = parts.pictures.childElementCount > 0;
+  video = parts.pictures.childElementCount > 0;
   if (!video) setFull(false);
-  feed.classList.toggle("elsewhere", parts.elsewhere);
-  title.textContent = parts.title;
+  where = parts.elsewhere ? "elsewhere" : "room";
+  feed.classList.toggle("elsewhere", parts.elsewhere && !alongHere());
+  title.replaceChildren(...(parts.room === undefined ? ["Call"] : [h("span", "call-feed-in", "Call in "), parts.room]));
+  title.disabled = !open;
+  if (open) title.setAttribute("aria-label", `Back to the call${parts.room === undefined ? "" : ` in ${parts.room}`}`);
+  else title.removeAttribute("aria-label");
   line.replaceChildren(...parts.line);
   written.hidden = !parts.words;
   written.replaceChildren(...(parts.words ? [parts.words] : []));
@@ -69,15 +96,228 @@ export function drawFeed(parts: FeedParts | undefined): void {
   player.hidden = !video;
   if (feed.childElementCount === 0) {
     player.replaceChildren(parts.pictures, fullButton);
-    feed.replaceChildren(head, player, wave, written, buttons);
+    body.replaceChildren(head, tiles, wave, written, buttons);
+    feed.replaceChildren(body);
   }
+  drawFaces(parts);
   drawFullButton();
+  fitCall();
   ticking ??= setInterval(tick, BAR_MS);
+}
+
+// ---- Who is in it ----
+
+/** Who is talking, as the Hub said last (calls.ts). */
+let talking: readonly number[] = [];
+
+/** One picture for each person, their camera's or a letter, and one for each agent, in the row's order. */
+let everyone: HTMLElement[] = [];
+
+/** `entries` are talking now: a green edge on their pictures, and said in words (Ümit #43672). */
+export function drawTalking(entries: readonly number[]): void {
+  talking = entries;
+  for (const face of everyone) if (face.dataset.entry) markTalking(face, talking.includes(Number(face.dataset.entry)));
+}
+
+function markTalking(face: HTMLElement, on: boolean): void {
+  face.classList.toggle("talking", on);
+  face.title = `${face.dataset.name}${on ? ", talking" : ""}`;
+  face.setAttribute("aria-label", face.title);
+}
+
+/** For someone without a picture: a letter where names have no room, else an icon over the name (styles.css). */
+function drawn(name: string, className: string): HTMLElement {
+  const face = h("span", `call-face ${className}`);
+  const box = h("span", "call-face-box");
+  if (className === "call-agent") box.append(icon("bot"));
+  else box.append(icon("user"), h("b", "", [...name][0]?.toLocaleUpperCase()));
+  face.append(box, h("span", "call-face-name", className === "call-me" ? "You" : name));
+  face.setAttribute("role", "img");
+  return face;
+}
+
+/** A shared screen first, then the others, those with a camera before those without, then I, then the agents. */
+function drawFaces({ people, agents, pictures }: FeedParts): void {
+  const shown = people.map(({ entry, name, me }) => {
+    const picture = pictures.querySelector<HTMLElement>(`:scope > [data-entry="${entry}"]`);
+    const face = picture ?? drawn(name, me ? "call-me" : "call-other");
+    face.dataset.entry = String(entry);
+    face.dataset.name = picture?.querySelector("figcaption")?.textContent ?? (me ? "You" : name);
+    return { face, picture, rank: picture?.classList.contains("call-screen") ? 0 : me ? 3 : picture ? 1 : 2 };
+  });
+  const listeners = agents.map(({ name, doing }) => {
+    const face = drawn(name, "call-agent");
+    face.dataset.name = `${name}, ${doing === "listening" ? "an agent, listening" : `an agent, ${doing}`}`;
+    markTalking(face, false);
+    face.classList.toggle("talking", doing === "talking");
+    return face;
+  });
+  faces.replaceChildren(...shown.filter(({ picture }) => !picture).map(({ face }) => face), ...listeners, more);
+  everyone = [...shown.sort((a, b) => a.rank - b.rank).map(({ face }) => face), ...listeners];
+  drawTalking(talking);
+  fitFaces();
+}
+
+/** "+3": those the row has no room for. */
+const more = h("span", "call-more");
+const FACE_PX = 44;
+/** Kept for the name, the time and the buttons, on a narrow phone and in a wide pane. */
+const REST_PX = 250;
+const REST_SHARE = 0.45;
+let width = 0;
+new ResizeObserver(([entry]) => {
+  if (!entry || entry.contentRect.width === 0) return;
+  width = entry.contentRect.width;
+  fitFaces();
+}).observe(body);
+
+function fitFaces(): void {
+  const fit = Math.max(1, Math.floor((width - Math.max(REST_PX, width * REST_SHARE)) / FACE_PX));
+  // "+1" would take nearly the room of the one it stands for.
+  const room = fit === everyone.length - 1 ? everyone.length : fit;
+  for (const [n, face] of everyone.entries()) {
+    face.style.setProperty("--at", String(n));
+    face.classList.toggle("left-out", n >= room);
+  }
+  const out = everyone.slice(room);
+  more.hidden = out.length === 0;
+  more.textContent = `+${out.length}`;
+  more.title = out.map((face) => face.dataset.name).join("; ");
+}
+
+// ---- Its share of the height ----
+
+/**
+ * How the call looks in another room than its own is still open (#43609, #43672, #43717). Off: as in its own, but smaller.
+ * On: it starts as its row, which there is its name and time beside the buttons, and under them everyone in it as small
+ * pictures with their names; the line pulled down makes it the same large view as in its own room.
+ */
+const ALONG_IN_OTHER_ROOMS: boolean = false;
+const alongHere = (): boolean => ALONG_IN_OTHER_ROOMS && where === "elsewhere";
+
+type Size = "row" | "split" | "tall";
+type Where = "room" | "elsewhere";
+/** `share`: the line's last place between the two ends, of the pane's height; undefined until it is dragged. */
+interface Place {
+  size: Size;
+  share: number | undefined;
+}
+
+/**
+ * Where the call is drawn, in its own room and while another conversation is open: the one place that decides it. Should
+ * nothing of it stand over another room's messages (Can #43609), `elsewhere` names another box here; and without a `line`
+ * the call is its row there.
+ */
+const PLACES: Record<Where, { box: HTMLElement; line: boolean }> = {
+  room: { box: dom.callPlace, line: true },
+  elsewhere: { box: dom.callPlace, line: true },
+};
+
+/** As it is until someone moves the line: as high as the call needs (styles.css). */
+const usual = (at: Where): Place => ({ size: ALONG_IN_OTHER_ROOMS && at === "elsewhere" ? "row" : "split", share: undefined });
+/** Each has its own, so that being in another room never moves the line in the call's room (Codex #43636). */
+const keyOf = (at: Where): string => `agent-bus.callHeight.${at}`;
+const read = (at: Where): Place => ({ ...usual(at), ...(JSON.parse(localStorage.getItem(keyOf(at)) ?? "{}") as Partial<Place>) });
+const kept: Record<Where, Place> = { room: read("room"), elsewhere: read("elsewhere") };
+let where: Where = "room";
+/** A camera or screen is on. Without, there is little to size: between the two ends the call is as high as it needs. */
+let video = false;
+
+/** Lower than this the pictures are too small to make out, or there is no room for the waveform: the row. */
+const LEAST_PX = { video: 170, sound: 100, along: 150 };
+/** Less of the chat than this is none. */
+const LEAST_CHAT_PX = 90;
+const STEP_PX = 24;
+
+/** Draws the call at `place`, for each frame of a drag too: with a `share` it only writes. */
+export function fitCall(place: Place = kept[where]): void {
+  const { callFeed: feed, callStrip: strip, callGrip: grip, chat } = dom;
+  const { box, line: withLine } = PLACES[where];
+  if (feed.parentElement !== box) box.append(feed, strip);
+  // While one writes on a phone, the keyboard and the chat have the height; after it all is as it was.
+  const writing = document.documentElement.classList.contains("keyboard-up");
+  const size = writing || !withLine ? "row" : place.size;
+  const { share } = place;
+  const sized = size === "tall" || (size === "split" && video && share !== undefined);
+  const along = size === "row" && alongHere() && withLine && !writing;
+  feed.classList.toggle("as-row", size === "row" && !along && !isFull());
+  feed.classList.toggle("along", along && !isFull());
+  feed.classList.toggle("sized", sized && !isFull());
+  feed.style.setProperty("--share", String(size === "tall" ? 1 : share));
+  strip.hidden = feed.hidden || writing || !withLine;
+  const closed = chatClosed();
+  chat.classList.toggle("chat-closed", size === "tall" && !feed.hidden);
+  // What came meanwhile is seen now.
+  if (closed && !chatClosed()) hooks.roomInView();
+  if (strip.hidden) return;
+  dom.callUp.disabled = size === "row";
+  dom.callDown.disabled = size === "tall";
+  const at = Math.round(100 * (size === "row" ? 0 : size === "tall" ? 1 : (share ?? feed.offsetHeight / (chat.clientHeight || 1))));
+  grip.setAttribute("aria-valuenow", String(at));
+  grip.setAttribute("aria-valuetext", size === "row" ? "The chat is fully open" : size === "tall" ? "The chat is closed" : `${at}% for the call`);
+}
+
+function keep(place: Place): void {
+  kept[where] = place;
+  localStorage.setItem(keyOf(where), JSON.stringify(place));
+  fitCall();
+}
+
+/** Someone goes to a message: the chat is there again. */
+export function openChat(): void {
+  if (chatClosed()) keep({ ...kept[where], size: "split" });
+}
+
+/** What the line can do now, read once: from the call's height to its place, at the ends one of the two other sizes. */
+function measure(): { height: number; least: number; most: number; placeAt(height: number): Place } {
+  const total = dom.chat.clientHeight;
+  const least = LEAST_PX[video ? "video" : alongHere() ? "along" : "sound"];
+  const most = total - dom.composer.offsetHeight - dom.callStrip.offsetHeight - LEAST_CHAT_PX;
+  const { share } = kept[where];
+  return {
+    height: dom.callFeed.offsetHeight,
+    least,
+    most,
+    placeAt(height) {
+      const size = height < least ? "row" : height > most ? "tall" : "split";
+      // Its last place stays for the way back from the ends, and for when a camera is on.
+      return { size, share: size === "split" && video ? height / total : share };
+    },
+  };
+}
+
+{
+  const { callGrip: grip, callUp: up, callDown: down } = dom;
+  dragLine(grip, () => {
+    const { height, placeAt } = measure();
+    return { to: (by) => fitCall(placeAt(height + by)), end: (by) => keep(placeAt(height + by)) };
+  });
+  grip.addEventListener("dblclick", () => keep(usual(where)));
+  grip.addEventListener("keydown", (event) => {
+    const { size } = kept[where];
+    const { height, least, most, placeAt } = measure();
+    let next: Place;
+    if (event.key === "ArrowUp") next = placeAt(size === "tall" ? most : height - STEP_PX);
+    else if (event.key === "ArrowDown") next = placeAt(size === "row" ? least : height + STEP_PX);
+    else if (event.key === "Home") next = { ...kept[where], size: "row" };
+    else if (event.key === "End") next = { ...kept[where], size: "tall" };
+    else return;
+    event.preventDefault();
+    keep(next);
+  });
+  // From one end first back to the line's last place.
+  up.addEventListener("click", () => keep({ ...kept[where], size: kept[where].size === "tall" ? "split" : "row" }));
+  down.addEventListener("click", () => keep({ ...kept[where], size: kept[where].size === "row" ? "split" : "tall" }));
 }
 
 /** Whether the feed is on the screen, not behind the list of conversations or an open Workspace of a phone. */
 export function feedShown(): boolean {
   return dom.callFeed.getClientRects().length > 0 && !(PHONE.matches && (roomBehind() || !dom.pane.hidden));
+}
+
+/** Whether the last words written show in it: not in its row, nor where the height is short. */
+export function wordsShown(): boolean {
+  return feedShown() && written.getClientRects().length > 0;
 }
 
 // ---- Full screen ----
@@ -90,6 +330,7 @@ function setFull(on: boolean): void {
   const { callFeed: feed } = dom;
   feed.classList.toggle("full", on);
   drawFullButton();
+  fitCall();
   const leave = (): void => {
     if (!isFull() && document.fullscreenElement === feed) void document.exitFullscreen().catch(() => undefined);
   };
@@ -109,6 +350,7 @@ document.addEventListener("fullscreenchange", () => {
   if (document.fullscreenElement === dom.callFeed) return;
   dom.callFeed.classList.remove("full");
   drawFullButton();
+  fitCall();
 });
 document.addEventListener("keydown", (event) => {
   // Where the browser has the full screen, Esc is its own.

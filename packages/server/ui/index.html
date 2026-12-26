@@ -230,7 +230,15 @@
       <!-- The conversation's own right edge (column.ts; Can #14526): drag to widen it past 80 characters, Workspace or not. -->
       <div id="chat-resize" class="chat-resize" role="separator" aria-orientation="vertical" aria-label="Conversation width" tabindex="0" title="Drag, or ← / → with the keyboard, to widen or narrow the conversation; double-click for the usual width"></div>
       <!-- The call this page carries, like a video post (callfeed.ts; Can #41257). -->
-      <section id="call-feed" class="call-feed" aria-label="Call" hidden></section>
+      <div id="call-place" class="call-place">
+        <section id="call-feed" class="call-feed" aria-label="Call" hidden></section>
+        <!-- The line between the call and the chat, with a grip and two arrows (callfeed.ts; Ümit #43605). -->
+        <div id="call-strip" class="call-strip" hidden>
+          <div id="call-grip" class="call-grip" role="separator" aria-orientation="horizontal" aria-label="Call height" aria-valuemin="0" aria-valuemax="100" tabindex="0" title="Drag up for more of the chat, down for more of the call (double-click: the usual height)"></div>
+          <button id="call-up" type="button" class="call-arrow" title="Open the chat fully" aria-label="Open the chat fully"><span data-icon="chevron-up"></span></button>
+          <button id="call-down" type="button" class="call-arrow" title="Close the chat" aria-label="Close the chat"><span data-icon="chevron-down"></span></button>
+        </div>
+      </div>
       <!-- An open thread's way back to its room (threads.ts, render.ts; Can #14203). -->
       <nav id="thread-crumb" class="thread-crumb" aria-label="Thread" hidden></nav>
       <div id="message-scroll" class="message-scroll">

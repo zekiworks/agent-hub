@@ -1,6 +1,7 @@
 // Inline nodes of message text: @mentions highlighted, #n message references linked.
 import { ALL_CONVERSATION_ID, mentionedIds, mentionSpans, SYSTEM_AGENT_ID, titledName, type Conversation, type Message } from "@agent-bus/protocol";
 import { api } from "./api";
+import { openChat } from "./callfeed";
 import { dom, holdInView, showInView } from "./dom";
 import { hooks } from "./hooks";
 import { h } from "./html";
@@ -277,6 +278,7 @@ export function readButton(seq: number): HTMLButtonElement {
  */
 export function flashMessage(el: HTMLElement): void {
   const seq = Number(el.dataset.seq);
+  openChat();
   selectMessage(seq);
   holdInView(seq);
   showInView(el, "smooth");

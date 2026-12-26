@@ -1,7 +1,7 @@
 // The main pane: header and messages (with quotes, receipts, attachments), and renderAll.
 import { addressedPeople, CALL_SYSTEM_SOURCE, chainParent, mentionedIds, RETIRED_AFTER_DAYS, senderLabel, type Conversation, type FileRef, type Message, type Quote, type ReceiptEvent } from "@agent-bus/protocol";
 import { renderFile } from "./attachments";
-import { drawRoomCall, fitCall } from "./calls";
+import { drawCallHere, fitCall } from "./calls";
 import { BRAND } from "./brand";
 import { setReplyTo, updateComposerState, type Answer } from "./composer";
 import { dom, followOn, nearBottom, PHONE, restoreReadingPosition, stopSwipe, swiping, whenStill } from "./dom";
@@ -61,7 +61,7 @@ function setConvTitle(title: string, names: string): void {
 
 export function renderHeader(): void {
   const view = state.view;
-  drawRoomCall();
+  drawCallHere();
   setNameMenu(undefined);
   dom.subgroupsPanel.hidden = true;
   dom.convParent.hidden = true;

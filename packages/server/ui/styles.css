@@ -5546,18 +5546,22 @@ ul.md-list ul.md-list { list-style: circle; }
   background: transparent;
 }
 
-/* The grip above the message box: a visible pill with a finger-sized target. */
-.composer-grip {
+/* The grip above the message box, and the one under a call: a visible pill with a finger-sized target. */
+.composer-grip,
+.call-grip {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 22px;
-  margin: -10px 0 0;
   cursor: ns-resize;
   touch-action: none;
 }
 
-.composer-grip::before {
+.composer-grip {
+  height: 22px;
+  margin: -10px 0 0;
+}
+
+:is(.composer-grip, .call-grip)::before {
   content: "";
   width: 40px;
   height: 5px;
@@ -5566,14 +5570,12 @@ ul.md-list ul.md-list { list-style: circle; }
   opacity: 0.7;
 }
 
-.composer-grip:hover::before,
-.composer-grip:focus-visible::before,
-.composer-grip.dragging::before {
+:is(.composer-grip, .call-grip):is(:hover, :focus-visible, .dragging)::before {
   background: var(--text);
   opacity: 1;
 }
 
-.composer-grip:focus-visible {
+:is(.composer-grip, .call-grip):focus-visible {
   outline: none;
 }
 
@@ -9612,11 +9614,12 @@ mark.msg-highlight {
 .call-feed {
   --tall: min(42vh, 480px);
   flex: none;
+  padding: 10px 22px 12px;
+  background: var(--panel-raised);
+}
+.call-feed-body {
   display: grid;
   gap: 8px;
-  padding: 10px 22px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel-raised);
 }
 .call-feed[hidden],
 .call-player[hidden] {
@@ -9633,7 +9636,27 @@ mark.msg-highlight {
   gap: 2px 10px;
 }
 .call-feed-title {
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The way back to the call's room (Ümit #43666). */
+.call-feed-title:enabled {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.call-feed-title:enabled > .call-feed-in {
+  display: inline-block;
+  color: var(--text);
+  white-space: pre;
 }
 .call-feed .call-line {
   flex: 1 1 200px;
@@ -9702,8 +9725,11 @@ button.call-words {
   position: fixed;
   inset: 0;
   z-index: 1000;
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
   padding: calc(10px + env(safe-area-inset-top)) 16px calc(12px + env(safe-area-inset-bottom));
+}
+.call-feed.full > .call-feed-body {
+  height: 100%;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
 }
 .call-feed.full .call-player {
   display: grid;
@@ -9929,8 +9955,10 @@ button.call-words {
   }
   .call-feed {
     --tall: 34dvh;
-    gap: 6px;
     padding: 8px 12px;
+  }
+  .call-feed-body {
+    gap: 6px;
   }
   .call-feed.elsewhere {
     --tall: 18dvh;
@@ -9981,30 +10009,6 @@ button.call-words {
   .call-wave {
     height: 24px;
   }
-  /* With the keyboard up the height is for what is written: what it is, its time and the buttons on one line. */
-  .keyboard-up .call-feed:not(.full) {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    padding: 4px 12px;
-  }
-  .keyboard-up .call-feed:not(.full) :is(.call-player, .call-wave, .call-written, .call-line > :not(.call-time)) {
-    display: none;
-  }
-  .keyboard-up .call-feed:not(.full) .call-feed-head {
-    flex-wrap: nowrap;
-    min-width: 0;
-  }
-  .keyboard-up .call-feed:not(.full) .call-line {
-    flex: none;
-  }
-  .keyboard-up .call-feed:not(.full) .call-feed-title {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .keyboard-up .call-feed:not(.full) .call-feed-buttons {
-    gap: 4px;
-  }
 }
 @media (orientation: landscape) and (max-height: 640px) and (hover: none) and (pointer: coarse) {
   .call-feed:not(.full) {
@@ -10012,6 +10016,348 @@ button.call-words {
   }
   .call-feed:not(.full) :is(.call-wave, .call-written) {
     display: none;
+  }
+}
+/* ---- The call and the chat share the height (callfeed.ts; Ümit #43605) ---- */
+.call-place,
+.call-tiles {
+  display: contents;
+}
+.call-faces {
+  display: none;
+}
+/* The line between them, a little lighter: a grip in its middle, two arrows at its end. */
+.call-strip {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 28px;
+  padding: 0 6px;
+  background: var(--hover);
+}
+.call-strip[hidden] {
+  display: none;
+}
+.call-grip {
+  position: absolute;
+  inset: 0;
+}
+.call-arrow {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+}
+.call-arrow > span {
+  display: contents;
+}
+.call-arrow svg {
+  box-sizing: border-box;
+  width: 34px;
+  height: 22px;
+  padding: 2px 0;
+  border: 1px solid var(--muted);
+  border-radius: 7px;
+}
+.call-arrow:enabled:hover svg {
+  background: var(--panel);
+}
+.call-arrow:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+/* Closed, the list keeps its place for when it is open again. */
+.chat.chat-closed > :is(.thread-crumb, .jump-anchor, .working-line) {
+  display: none;
+}
+.chat.chat-closed > .message-scroll {
+  flex: none;
+  height: 0;
+  padding: 0;
+  visibility: hidden;
+}
+.chat:not(.chat-closed):has(.call-feed.sized) > .message-scroll {
+  min-height: 64px;
+}
+/* At the height the line gives it, the pictures have what the rest leaves. */
+.call-feed.sized {
+  flex: 0 1 calc(var(--share) * 100%);
+  display: flex;
+  min-height: 0;
+}
+.call-feed.sized > .call-feed-body {
+  flex: 1;
+  container: call / size;
+  display: flex;
+  flex-direction: column;
+}
+.call-feed.sized .call-player:not([hidden]) {
+  /* Less the gaps between the rows of pictures. */
+  --tall: calc(100cqh - 4px);
+  flex: 1 1 0;
+  min-height: 0;
+  container-type: size;
+  display: grid;
+  align-items: center;
+}
+/* The chat closed with no camera on. */
+.call-feed.sized .call-tiles:has(> .call-player[hidden]) ~ .call-wave {
+  flex: 0 1 160px;
+  min-height: 0;
+  margin: auto 0;
+}
+/* With less height the last words go first, then the waveform and what the first line has no room for. */
+@container call (max-height: 330px) {
+  .call-feed.sized .call-written {
+    display: none;
+  }
+}
+@container call (max-height: 250px) {
+  .call-feed.sized .call-wave {
+    display: none;
+  }
+  .call-feed.sized .call-feed-head {
+    flex-wrap: nowrap;
+  }
+  .call-feed.sized .call-feed-title {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .call-feed.sized .call-line {
+    flex: 1 1 0;
+    min-width: 48px;
+    height: 1.5em;
+    overflow: clip;
+  }
+  .call-feed.sized .call-time {
+    order: -1;
+  }
+}
+
+/* ---- Everyone in the call, small: in its row, and along in another room (Ümit #43613, #43672) ---- */
+.call-feed:is(.as-row, .along) :is(.call-wave, .call-written, .call-full, .call-nobody, .call-line > :not(.call-time), .call-picture > .call-control) {
+  display: none;
+}
+.call-feed:is(.as-row, .along) .call-tiles {
+  display: flex;
+}
+.call-feed:is(.as-row, .along) :is(.call-player:not([hidden]), .call-pictures, .call-faces) {
+  display: contents;
+}
+.call-feed:is(.as-row, .along) .call-feed-head {
+  min-width: 0;
+}
+.call-feed:is(.as-row, .along) .call-line {
+  flex: none;
+}
+.call-feed:is(.as-row, .along) .call-tiles :is(.call-picture, .call-face) {
+  order: var(--at);
+  position: relative;
+  inset: auto;
+  flex: none;
+  overflow: visible;
+  aspect-ratio: auto;
+  background: none;
+  box-shadow: none;
+}
+.call-feed:is(.as-row, .along) .call-picture :is(video, canvas),
+.call-feed:is(.as-row, .along) .call-face-box {
+  height: var(--tile);
+  border-radius: 8px;
+}
+.call-feed:is(.as-row, .along) .call-picture :is(video, canvas) {
+  background: #000;
+  object-fit: cover;
+}
+.call-feed:is(.as-row, .along) .call-picture video ~ canvas {
+  inset: 0 0 auto;
+}
+.call-feed:is(.as-row, .along) .call-picture > .icon {
+  inset: 0 0 auto;
+  top: calc((var(--tile) - 20px) / 2);
+  width: 20px;
+  height: 20px;
+  margin: 0 auto;
+}
+.call-feed:is(.as-row, .along) .talking::after {
+  bottom: auto;
+  height: var(--tile);
+}
+.call-face-box {
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--success) 24%, var(--panel));
+  color: var(--success);
+}
+.call-agent > .call-face-box {
+  background: color-mix(in srgb, var(--accent) 30%, var(--panel));
+  color: var(--accent);
+}
+/* Whoever is talking; said in the picture's name too. */
+.call-feed .talking::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border: 3px solid var(--success);
+  border-radius: 8px;
+  pointer-events: none;
+}
+
+/* The chat fully open: one row, down to a phone 320 px wide. */
+.call-feed.as-row {
+  --tile: 36px;
+  padding-block: 6px;
+}
+.call-feed.as-row > .call-feed-body {
+  container: call / inline-size;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.call-feed.as-row .call-tiles {
+  order: -1;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.call-feed.as-row .call-tiles :is(.call-picture, .call-face) {
+  width: var(--tile);
+  height: var(--tile);
+}
+.call-feed.as-row .call-tiles > .call-faces > .call-agent {
+  --tile: 28px;
+}
+.call-feed.as-row .call-tiles .call-face.left-out,
+.call-feed.as-row .call-tiles .call-picture.left-out,
+.call-feed.as-row :is(.call-feed-in, .call-face-name, figcaption, .call-face .icon-user) {
+  display: none;
+}
+.call-feed.as-row .call-feed-head {
+  flex: 1 1 0;
+  flex-wrap: nowrap;
+}
+.call-feed.as-row .call-feed-title {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.call-feed.as-row .call-feed-buttons {
+  flex: none;
+  gap: 6px;
+}
+.call-more {
+  order: 99;
+  color: var(--muted);
+  font-size: 13px;
+}
+.call-more[hidden] {
+  display: none;
+}
+@container call (max-width: 560px) {
+  .call-feed.as-row .call-control.phone-only {
+    display: none;
+  }
+}
+@container call (max-width: 400px) {
+  .call-feed.as-row .call-share:not(.live) {
+    display: none;
+  }
+}
+
+/* Along in another room: name and time beside the buttons, everyone with their name under them. */
+.call-feed.along {
+  --tile: 44px;
+}
+.call-feed.along > .call-feed-body {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.call-feed.along .call-feed-head {
+  display: grid;
+  justify-items: start;
+}
+.call-feed.along .call-feed-title {
+  max-width: 100%;
+}
+.call-feed.along .call-feed-buttons {
+  grid-area: 1 / 2;
+}
+.call-feed.along .call-feed-buttons > .phone-only {
+  display: none;
+}
+.call-feed.along .call-tiles {
+  grid-column: 1 / -1;
+  gap: 8px;
+  overflow-x: auto;
+}
+.call-feed.along .call-tiles :is(.call-picture, .call-face) {
+  width: 66px;
+  height: auto;
+}
+.call-feed.along .call-tiles :is(.call-mine, .call-me) {
+  order: -1;
+}
+.call-feed.along .call-face {
+  display: block;
+}
+.call-feed.along .call-face b,
+.call-feed.along .call-more {
+  display: none;
+}
+.call-feed.along :is(figcaption, .call-face-name) {
+  position: static;
+  display: block;
+  max-width: none;
+  padding: 2px 0 0;
+  overflow: hidden;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .call-strip {
+    height: 32px;
+  }
+  /* A thumb's height, beyond the strip itself. */
+  .call-grip {
+    inset: -4px 0;
+  }
+  .call-arrow {
+    width: 44px;
+    height: 40px;
+  }
+  /* Alone on a phone my picture is low until I ask for more of it (Ümit #42971). */
+  .call-feed.sized .call-pictures.only-mine > .call-mine {
+    width: min(100%, calc(var(--tall) * (var(--mine-shape, 4 / 3))));
+    height: auto;
+  }
+  .call-feed.as-row {
+    --tile: 40px;
+    padding: 4px 8px;
+  }
+  .call-feed.as-row > .call-feed-body {
+    gap: 8px;
+  }
+  .call-feed.as-row .call-feed-buttons {
+    gap: 4px;
+  }
+  .call-feed.as-row :is(.call-control, .call-feed-title) {
+    height: 40px;
+  }
+  .call-feed.as-row .call-control {
+    width: 40px;
+    border-radius: 20px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

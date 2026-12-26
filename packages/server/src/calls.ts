@@ -24,12 +24,14 @@ import {
   RING_MS,
   type CallRoom,
   type CallSeatResponse,
+  type CallServerFrame,
   type CallState,
   type CallVideoServerFrame,
   type IncomingRing,
   type PictureSource,
 } from "@agent-bus/protocol";
 import { CALL_FRAME, JitterBuffer, toSamples } from "./call-audio";
+import { Talking } from "./call-talking";
 import type { CallText } from "./call-text";
 import { CAMERA_PICTURE, MAX_SCREEN_BYTES, MAX_SHOWN_BYTES, PICTURES, PIECE_BIT, PIECE_BYTES, SCREEN_PIECE, readPicture } from "./call-video";
 import { CallVoice } from "./call-voice";
@@ -57,6 +59,9 @@ const PACE: Record<PictureSource, { gapMs: number; burstMs: number }> = {
   camera: { gapMs: 80, burstMs: 240 },
   screen: { gapMs: 250, burstMs: 1000 },
 };
+
+/** Who is talking is told this often at most. */
+const TALKING_MS = 250;
 
 /** No sound from someone's page for this long is a gap people hear (JitterBuffer waits 0.3 s at most). */
 const GAP_MS = 300;
@@ -98,6 +103,9 @@ interface Seat {
   /** The sign-in the channel was opened with: signed out, the person leaves the call. */
   session?: string;
   heard: JitterBuffer;
+  talking: Talking;
+  /** Who is talking, as this page was last told. */
+  toldTalking: string;
   /** This coming into the call, by which the others' pages say they have shown the person. */
   entry: number;
   /** Who may hear this person: those their page has shown, by entry, after so many samples said before that are over. */
@@ -204,6 +212,7 @@ export class Calls {
   private readonly rings = new Map<string, Ring>();
   private mixer: ReturnType<typeof setInterval> | undefined;
   private nextTick = 0;
+  private nextTalking = 0;
   private entries = 0;
   private sources = 0;
   /** What is still being written, of calls that ended too. */
@@ -550,6 +559,7 @@ export class Calls {
     // The same page again, before the Hub saw its old channel break.
     old?.close(CALL_CLOSED.moved, "Connected again");
     seat.session = session as string;
+    seat.toldTalking = "";
     this.hush(seat);
     ws.data.person = seat.person;
     this.startMixing();
@@ -574,6 +584,7 @@ export class Calls {
       }
       trouble.last = at;
       const sound = new Int16Array(new Uint8Array(raw).buffer);
+      seat.talking.hear(sound);
       if (call.seats.size > 1) seat.heard.write(sound);
       call.text?.hear(seat.person, sound, call.seats.size === 1);
       return;
@@ -847,6 +858,10 @@ export class Calls {
       // After a long stop, what was missed is left out rather than caught up with.
       if (now - this.nextTick > 500) this.nextTick = now;
       for (; this.nextTick <= now; this.nextTick += TICK_MS) this.mix();
+      if (now >= this.nextTalking) {
+        this.nextTalking = now + TALKING_MS;
+        this.tellTalking();
+      }
       if ([...this.calls].every((call) => [...call.seats.values()].every((seat) => !seat.socket))) {
         clearInterval(this.mixer);
         this.mixer = undefined;
@@ -885,6 +900,19 @@ export class Calls {
     }
   }
 
+  /** Tells each page in a call who is talking, when that changed: of the others only those it hears (Ümit #43672). */
+  private tellTalking(): void {
+    for (const call of this.calls) {
+      const talking = [...call.seats.values()].filter((seat) => seat.talking.now);
+      for (const viewer of call.seats.values()) {
+        const entries = talking.filter((seat) => seat === viewer || (seat.open.get(viewer.entry) ?? 1) <= 0).map((seat) => seat.entry);
+        if (!viewer.socket || String(entries) === viewer.toldTalking) continue;
+        viewer.toldTalking = String(entries);
+        viewer.socket.send(JSON.stringify({ type: "talking", entries } satisfies CallServerFrame));
+      }
+    }
+  }
+
   // ---- Helpers ----
 
   private callOf(person: string): Call | undefined {
@@ -913,6 +941,7 @@ export class Calls {
   /** What `seat` said and nobody has heard yet is dropped. */
   private hush(seat: Seat): void {
     seat.heard.clear();
+    seat.talking.end();
     seat.trouble.last = undefined;
     for (const entry of seat.open.keys()) seat.open.set(entry, 0);
   }
@@ -938,7 +967,7 @@ export class Calls {
   }
 
   private sit(call: Call, person: string, device: string): Seat {
-    const seat: Seat = { person, device, turn: 1, ticket: crypto.randomUUID(), muted: false, heard: new JitterBuffer(), entry: ++this.entries, open: new Map(), shows: {}, ahead: 0, waiting: new Map(), trouble: noTrouble() };
+    const seat: Seat = { person, device, turn: 1, ticket: crypto.randomUUID(), muted: false, heard: new JitterBuffer(), talking: new Talking(), toldTalking: "", entry: ++this.entries, open: new Map(), shows: {}, ahead: 0, waiting: new Map(), trouble: noTrouble() };
     call.seats.set(person, seat);
     call.version++;
     this.await(seat, OPENING_MS);
