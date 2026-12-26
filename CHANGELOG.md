@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- When a phone refuses the microphone though it is allowed, the page asks once more by itself, and then says that another app may
+  be holding it. It sent you to the phone's settings.
+- The button for what stands behind you in a call shows a picture, no longer a screen.
+- When a phone turns your microphone off during a call, as an iPhone does for another app, the microphone button is crossed out and
+  the others see you as muted. When it is back, the call says "They can hear you again."
 - A message whispered during a call says "Only this room heard you" under it, for you alone and in the browser it was sent from.
 - In a call a listening agent answers when you say its name, also while others go on talking, and also when Turkish speech-to-text
   writes "Kodeks". A short Turkish sentence is taken for English less often, and one slow piece no longer holds up the rest.

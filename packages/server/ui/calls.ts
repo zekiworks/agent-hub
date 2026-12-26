@@ -55,6 +55,10 @@ export interface Sound {
   shown: Set<number>;
   sounding: Set<number>;
   muted: boolean;
+  /** The device keeps the microphone off, as an iPhone does for another app (Ümit #44106). */
+  cut: boolean;
+  /** The device gave it back, which is still to be said: the call hears nothing yet, as during a whisper. */
+  back: boolean;
   closed: boolean;
   /** The feed was brought in front once, on a phone's list. */
   brought?: true;
@@ -90,7 +94,7 @@ function openSound(): { mine: Sound; ready: Promise<void> } {
   audioSession("play-and-record");
   const audio = new AudioContext({ latencyHint: "interactive" });
   void audio.resume().catch(() => undefined);
-  const mine: Sound = { audio, shown: new Set(), sounding: new Set(), muted: false, closed: false };
+  const mine: Sound = { audio, shown: new Set(), sounding: new Set(), muted: false, cut: false, back: false, closed: false };
   sound = mine;
   callHere(true);
   // An iPhone can hold the sound back for a moment (a phone call, Siri): who came in then is sounded for after it.
@@ -129,9 +133,17 @@ function openSound(): { mine: Sound; ready: Promise<void> } {
     track?.addEventListener("ended", () => {
       if (!mine.closed) showNotice("The microphone stopped (unplugged, or taken by another app). The others can't hear you: hang up and call again.");
     });
-    track?.addEventListener("mute", () => {
-      if (!mine.closed) showNotice("Your device has cut off the microphone for now. The others can't hear you until it comes back.");
-    });
+    const cut = (on: boolean): void => {
+      if (mine.closed || mine.cut === on) return;
+      mine.cut = on;
+      mine.back = !on && !mine.muted;
+      if (on) showNotice(CUT);
+      else if (noticeText === CUT) noticeText = "";
+      sayMuted(mine);
+    };
+    track?.addEventListener("mute", () => cut(true));
+    track?.addEventListener("unmute", () => cut(false));
+    if (track?.muted) cut(true);
   })();
   // An error is for whoever waits; one that comes after giving up is for nobody.
   ready.catch(() => undefined);
@@ -677,12 +689,19 @@ function setMuted(muted: boolean): void {
   sayMuted(sound);
 }
 
-const silent = (mine: Sound): boolean => mine.muted || quietFor() !== undefined;
+const silent = (mine: Sound): boolean => mine.muted || mine.cut || quietFor() !== undefined;
 onQuiet(() => sound && sayMuted(sound));
+
+const CUT = "Your device has turned your microphone off for now. The others can't hear you until it's back.";
 
 function sayMuted(mine: Sound): void {
   const muted = silent(mine);
-  for (const track of mine.mic?.getAudioTracks() ?? []) track.enabled = !muted;
+  if (mine.back && !muted) {
+    mine.back = false;
+    showNotice("They can hear you again.");
+  }
+  // Not for the device's own cut, which it ends by itself.
+  for (const track of mine.mic?.getAudioTracks() ?? []) track.enabled = !mine.muted && quietFor() === undefined;
   if (mine.socket?.readyState === WebSocket.OPEN) mine.socket.send(JSON.stringify({ type: "muted", muted }));
   draw();
 }
@@ -847,6 +866,7 @@ setInterval(() => {
 
 /** Why the call hears nothing of me now, whatever I chose. */
 function deafNote(): string | undefined {
+  if (sound?.cut) return "Your device keeps your microphone off: nobody hears you";
   const why = quietFor();
   return why && (why === "record" ? "The call can't hear you while you record" : "The call can't hear you while this plays");
 }
@@ -1044,7 +1064,7 @@ export function draw(): void {
   const bar = at !== undefined && !headingSeen && !(mine && feedShown());
   const open = mine ? wayBack(at) : undefined;
   // Drawn only when something on them changed: a press between two drawings would otherwise land on nothing.
-  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, showing(), cameraNote(), pictures.childElementCount, elsewhere, open !== undefined, sound?.heard !== undefined, words, deafNote()]);
+  const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, showing(), cameraNote(), pictures.childElementCount, elsewhere, open !== undefined, sound?.heard !== undefined, words, sound && deafNote()]);
   if (next === drawn) return;
   drawn = next;
   drawFeed(

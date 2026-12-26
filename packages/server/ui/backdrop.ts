@@ -179,7 +179,7 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
 export function backdropButton(): HTMLButtonElement {
   const button = h("button", "call-control");
   button.type = "button";
-  setIcon(button, "wallpaper");
+  setIcon(button, "image");
   button.title = "Background";
   button.setAttribute("aria-label", button.title);
   button.setAttribute("aria-haspopup", "menu");
