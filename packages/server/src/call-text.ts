@@ -190,6 +190,8 @@ export class CallText {
    * not replace (Codex #43683). Without a line only its name was said, and the question is still to come.
    */
   private readonly named = new Map<string, { person: string; first: number; at: number; byName: boolean; line?: { seq: number; began: number; words: string } }>();
+  /** Whom each person spoke to last by name: their next words go on with that, not with what they asked others before. */
+  private readonly spokeTo = new Map<string, string[]>();
   /** The language each person last spoke: a short piece alone is often taken for another one. */
   private readonly spoke = new Map<string, string>();
   /** Nobody else is in the call: agents only listen. */
@@ -298,7 +300,7 @@ export class CallText {
       const due = asked?.line && asked.byName && (now - asked.first >= ASKED_LONGEST_MS || (now - asked.at >= (this.waits.askedMs ?? ASKED_MS) && !this.said.get(asked.person)?.speaking));
       if (!paused && !due) continue;
       const { seq, began, words } = asked?.line ?? this.newest;
-      const apart = asked?.line ? Math.min(ASKED_TURN_MS, this.waits.turnMs ?? TURN_MS) : (this.waits.turnMs ?? TURN_MS);
+      const apart = asked?.line && asked.byName ? Math.min(ASKED_TURN_MS, this.waits.turnMs ?? TURN_MS) : (this.waits.turnMs ?? TURN_MS);
       if (seq <= had.line || had.since === undefined || began < had.since || now - (this.turnAt.get(agent) ?? 0) < apart) continue;
       const message = db.getMessage(seq);
       if (!message || message.deletedAt || message.conversationId !== this.room) continue;
@@ -392,17 +394,23 @@ export class CallText {
       const how = this.listening.has(agent.id) ? this.asks(words, agent) : undefined;
       return how ? [{ id: agent.id, byName: how === "by name" }] : [];
     });
+    if (asked.length > 0) this.spokeTo.set(person, asked.map(({ id }) => id));
     for (const [id, before] of this.named) {
       if (!before.line && (asked.length > 0 || now - before.first > PRELUDE_MS)) {
         // "Codex." and then "Zeki, …": it is Zeki who is asked.
         this.named.delete(id);
-      } else if (line && asked.length === 0 && before.person === person) {
+      } else if (line && asked.length === 0 && before.person === person && this.spokeTo.get(person)?.includes(id)) {
         // The question goes on after the name.
         before.line = line;
         before.at = now;
       }
     }
-    for (const { id, byName } of asked) this.named.set(id, { person, first: now, at: now, byName, ...(line ? { line } : {}) });
+    for (const { id, byName } of asked) {
+      // Asked again before its turn it has waited since the first time; its name alone takes no question away.
+      const before = this.named.get(id);
+      const of = line ?? before?.line;
+      this.named.set(id, { person, first: before?.first ?? now, at: now, byName: byName || before?.byName === true, ...(of ? { line: of } : {}) });
+    }
   }
 
   /** Something was asked of `agent`: by its name, or as the only one there with one person, a question or a sentence. */

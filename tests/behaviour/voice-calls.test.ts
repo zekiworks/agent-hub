@@ -809,6 +809,27 @@ test("each listening agent keeps its own question: another's, someone else's wor
     await until(() => woken("beta").length === 1 && woken("gamma").length === 1, "both turns", 5000);
     expect([woken("beta")[0], woken("gamma")[0]]).toEqual([expect.stringContaining("is the build green"), expect.stringContaining("which project failed")]);
 
+    // Two asked, and the question to the second goes on: the first keeps its own.
+    await Bun.sleep(400);
+    await says(can, "Beta, who broke it?");
+    await Bun.sleep(300);
+    await says(can, "Gamma, which check failed?");
+    await Bun.sleep(300);
+    await says(can, "Please give me its name.");
+    await until(() => woken("beta").length === 2 && woken("gamma").length === 2, "both turns", 6000);
+    expect([woken("beta")[1], woken("gamma")[1]]).toEqual([expect.stringContaining("who broke it"), expect.stringContaining("give me its name")]);
+
+    // Its name once more, and again and again: the question stays, and is not put off for ever.
+    await Bun.sleep(400);
+    await says(can, "Beta, is it fixed?");
+    for (let n = 0; n < 8 && woken("beta").length === 2; n++) {
+      await Bun.sleep(500);
+      await says(can, "Beta?");
+    }
+    expect(woken("beta").length).toBe(3);
+    expect(woken("beta")[2]).toContain("is it fixed");
+    await Bun.sleep(400);
+
     // Unticked and ticked again before its turn: what it was asked before is over.
     await says(can, "Beta, are you still there?");
     await until(() => got.beta!.some((d) => d.text.includes("still there")), "its line");
@@ -817,7 +838,7 @@ test("each listening agent keeps its own question: another's, someone else's wor
     await post(hub, "/api/calls/listen", "can", { call, agents: [id.beta, id.gamma] });
     await says(umit, "It rains again.");
     await Bun.sleep(2500);
-    expect(woken("beta").slice(1)).toEqual([]);
+    expect(woken("beta").slice(3)).toEqual([]);
   } finally {
     close();
   }
