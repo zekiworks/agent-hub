@@ -186,10 +186,12 @@ export function status(opts: InstallOptions): InstallStatus {
     if (listed.timedOut) notes.push("`codex plugin list` did not answer within 10 s, so registration was not checked");
     else if (listed.ok && !listed.out.includes(PLUGIN)) notes.push("built but not registered with Codex");
     // Its background server, updated while someone works, closes the plugin until their next turn (docs/harnesses/codex.md).
-    if (process.platform === "linux" && /^daemon_auto_start\s.*\strue\s*$/m.test(codex.query("features", "list").out)) {
+    const features = process.platform === "linux" ? codex.query("features", "list") : undefined;
+    if (features?.ok && /^daemon_auto_start[ \t].*[ \t]true[ \t]*\r?$/m.test(features.out)) {
       notes.push(
         "Codex updates its background server while you work, which can take its agent off the Hub until your next turn: " +
-          "start it with codex --no-daemon and set daemon_auto_start = false under [features] in ~/.codex/config.toml"
+          "start it with codex --no-daemon and set daemon_auto_start = false under [features] in " +
+          (process.env.CODEX_HOME ? path.join(process.env.CODEX_HOME, "config.toml") : "~/.codex/config.toml")
       );
     }
   }

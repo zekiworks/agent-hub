@@ -223,17 +223,22 @@ test("doctor on Linux says that Codex's background updates take its agent off th
   writeFileSync(path.join(manifest, "marketplace.json"), JSON.stringify({ name: "agent-bus" }));
   const tools = path.join(dir, "tools");
   mkdirSync(tools);
-  const says = (features: string): boolean => {
+  const says = (features: string, codexHome?: string): string | undefined => {
     writeFileSync(path.join(tools, "codex"), `#!/bin/sh\n[ "$1" = plugin ] && echo message-bus && exit 0\n${features}\n`, { mode: 0o755 });
     const bin = path.join(import.meta.dir, "..", "packages", "cli", "src", "bin.ts");
-    const out = Bun.spawnSync([process.execPath, bin, "doctor"], { env: { HOME: home, PATH: `${tools}:/usr/bin:/bin` } }).stdout.toString();
+    const out = Bun.spawnSync([process.execPath, bin, "doctor"], { env: { HOME: home, PATH: `${tools}:/usr/bin:/bin`, ...(codexHome && { CODEX_HOME: codexHome }) } }).stdout.toString();
     expect(out).toContain("trust the plugin's hooks in Codex once");
-    return out.includes("codex --no-daemon");
+    return /codex --no-daemon and set daemon_auto_start = false under \[features\] in (.*)/.exec(out)?.[1];
   };
-  expect(says("echo 'daemon_auto_start    stable    true'")).toBe(process.platform === "linux");
-  expect(says("echo 'daemon_auto_start    stable    false'")).toBe(false);
-  // An older Codex, without that server or that command.
-  expect(says("echo 'error: unrecognized subcommand' >&2; exit 2")).toBe(false);
+  const linux = process.platform === "linux";
+  const on = "echo 'daemon_auto_start    stable    true'";
+  expect(says(on)).toBe(linux ? "~/.codex/config.toml" : undefined);
+  // The file this Codex reads, not the one of another home (Codex #44690).
+  expect(says(on, "/srv/codex")).toBe(linux ? "/srv/codex/config.toml" : undefined);
+  expect(says("echo 'daemon_auto_start    stable    false'")).toBeUndefined();
+  expect(says("echo daemon_auto_start; echo 'other    stable    true'")).toBeUndefined();
+  // An older Codex, without that command, whatever it prints.
+  expect(says(`${on} >&2; exit 2`)).toBeUndefined();
 });
 
 test("doctor right after a one-line install with no tool connected checks the installer's Hub, not 'no Hub URL known'", () => {
