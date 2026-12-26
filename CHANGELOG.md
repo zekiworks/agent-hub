@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The arrow out of a thread keeps you where the thread is.** From a thread opened by a notification or a link it took you to
+  the newest message of the room, far down; now to the message the thread starts from.
 - `agent-hub doctor` tells you on Linux when Codex's own background updates can take its agent off the Hub, and how to prevent it.
 - In a call, a camera that does not come on says what it waits for: your browser's question, your background, or the camera
   itself, and what you can do.

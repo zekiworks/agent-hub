@@ -11,7 +11,7 @@ import { bugPageStale, bugsChanged, linkedBugsStale } from "./bugs";
 import { historyChanged, historyStale } from "./history";
 import { tabsChanged } from "./tabs";
 import { hideError, moveStaged, resetComposerHeight, setReplyTo, showError, updateComposerState } from "./composer";
-import { dom, jumpToLatest, nearBottom, PHONE, restoreReadingPosition, roomBehind } from "./dom";
+import { dom, holdInView, jumpToLatest, nearBottom, PHONE, restoreReadingPosition, roomBehind, showInView } from "./dom";
 import { rememberAddress, restoreAddress, takeDraftLink } from "./compose";
 import { loadDraft } from "./drafts";
 import { linkedFile, setHubAddresses } from "./file-link";
@@ -86,9 +86,34 @@ function resolveView(view: View): View {
 // opens it at the newest message instead. Don't let the browser restore the shared scroll container a second time.
 history.scrollRestoration = "manual";
 const readingAt = new Map<string, number>();
+/** What I saw of the open conversation since I came to it: the room itself, threads of it (placeKey). */
+const seenHere = new Set<string>();
 
 /** The place a view is kept under in readingAt: the conversation, or one thread of it. */
 const placeKey = (view: View, thread: number | undefined): string => `${viewHash(view)}${thread === undefined ? "" : `/t/${thread}`}`;
+
+/**
+ * Out of a thread I came to from elsewhere (a notification, a link, the inbox) into the room, or the thread above it, that
+ * I had not seen: at the message the thread starts from. At the newest one, the page had moved far down from where the
+ * thread is (Ümit #44873).
+ */
+async function showStartOf(thread: number, id: string): Promise<void> {
+  const show = (): boolean => {
+    const start = shownMessage(thread);
+    if (!start) return false;
+    holdInView(thread);
+    showInView(start);
+    start.classList.add("msg-flash");
+    return true;
+  };
+  if (show()) return;
+  jumpToLatest();
+  // Only the room loads its older messages by pages, and I may have gone on or scrolled meanwhile.
+  if (state.thread !== undefined) return;
+  const place = location.hash;
+  await loadEarlierUntil(id, thread);
+  if (location.hash === place && nearBottom()) show();
+}
 
 /** Opens `view`; `behind` what stays in front of it on a phone, so it is not read (#39818; roomBehind). */
 function applyView(view: View, behind?: "list" | "workspace"): void {
@@ -105,6 +130,11 @@ function applyView(view: View, behind?: "list" | "workspace"): void {
     if (nearBottom()) readingAt.delete(key);
     else readingAt.set(key, dom.messageScroll.scrollTop);
   }
+  const sameConversation = viewHash(resolved) === viewHash(state.view);
+  const left = sameConversation ? state.thread : undefined;
+  if (!sameConversation) seenHere.clear();
+  const seen = seenHere.has(placeKey(resolved, thread));
+  seenHere.add(placeKey(resolved, thread));
   moveStaged(viewHash(state.view), viewHash(resolved));
   state.view = resolved;
   state.thread = thread;
@@ -147,9 +177,12 @@ function applyView(view: View, behind?: "list" | "workspace"): void {
   if (latest || changed) {
     const key = placeKey(resolved, thread);
     if (latest) readingAt.delete(key);
-    const at = !latest && resolved.kind === "conversation" && state.caches.has(resolved.id) ? readingAt.get(key) : undefined;
-    if (at === undefined) jumpToLatest();
-    else restoreReadingPosition(at);
+    if (!latest && !seen && left !== undefined && resolved.kind === "conversation") void showStartOf(left, resolved.id);
+    else {
+      const at = !latest && resolved.kind === "conversation" && state.caches.has(resolved.id) ? readingAt.get(key) : undefined;
+      if (at === undefined) jumpToLatest();
+      else restoreReadingPosition(at);
+    }
   }
   if (resolved.kind === "conversation" && notSeenYet(resolved.id)) roomSeen();
 }
@@ -315,7 +348,8 @@ async function showMessage(seq: number): Promise<void> {
   const kept = state.caches.get(id);
   if (!kept) await loadMessages(id);
   else if (state.stale.has(id) || (found.message.threadId === undefined && (kept.messages.at(-1)?.seq ?? 0) < seq)) await loadMessages(id, true);
-  if (!isCurrent(id)) {
+  const came = !isCurrent(id);
+  if (came) {
     const view: View = { kind: "conversation", id };
     pushAddress(viewHash(view));
     applyView(view);
@@ -335,6 +369,8 @@ async function showMessage(seq: number): Promise<void> {
     if (want !== state.thread) {
       pushAddress(want === undefined ? viewHash({ kind: "conversation", id }) : threadHash(id, want));
       applyView({ kind: "conversation", id });
+      // The room was only on the way to the thread: I have not seen it (Ümit #44873).
+      if (came) seenHere.delete(viewHash({ kind: "conversation", id }));
     }
   }
   const target = shownMessage(seq);
