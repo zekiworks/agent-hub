@@ -169,8 +169,11 @@ export async function speechToText(
   sttUrl: string | undefined,
   asker?: string,
   language?: string,
-  /** Said to other people: `asker`'s voice language is what they speak to agents in, not what they talk in. */
-  toPeople = false
+  /**
+   * Said to other people: `asker`'s voice language is what they speak to agents in, not what they talk in. `before`: the
+   * language they spoke last there.
+   */
+  toPeople?: { before: string | undefined }
 ): Promise<TranscriptResponse> {
   if (!sttUrl) throw new HttpError(503, "This Hub has no speech-to-text service (serve --stt-url)");
   let res: Response;
@@ -190,6 +193,7 @@ export async function speechToText(
     // recording; else the service's rule.
     const chosen = toPeople ? undefined : settings?.voiceLanguage && settings.voiceLanguage !== "auto" ? settings.voiceLanguage : (language ?? settings?.voiceLanguage);
     if (chosen) query.set("language", chosen);
+    if (toPeople?.before) query.set("before", toPeople.before);
     res = await fetch(`${sttUrl.replace(/\/+$/, "")}/transcribe?${query}`, { method: "POST", body: audio });
   } catch (error) {
     throw new HttpError(502, `Speech-to-text service unreachable: ${error instanceof Error ? error.message : String(error)}`);

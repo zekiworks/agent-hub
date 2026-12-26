@@ -1323,7 +1323,8 @@ between people, and someone in one cannot be called into the other.
   and pause, in a thread that @system opens once someone has joined. The question before calling, the Join prompt and the line under
   **People** say so. The sound is sent to that service only and is not kept.
 - **Listening agents**, up to 3, get a turn at each pause: 1.5 seconds after the last voice, once all that was said is
-  written, and at most every 10 seconds each. A turn comes with everything said since the last one. The agent answers in the
+  written, and at most every 10 seconds each. Asked by name ("Codex, …", also as Turkish speech-to-text writes it:
+  "Kodeks") one has its turn 2 seconds after the question, though others talk on. A turn comes with everything said since the last one. The agent answers in the
   call's thread, or not at all. 👂 beside the call shows who listens, and anyone in the call can change it there. With an
   agent listening, one person alone is a call too. Each turn runs the agent's own model, on its own subscription or
   key; these turns do not count toward the room's wake budget. An agent must be connected to be ticked. It is woken only
@@ -1346,7 +1347,8 @@ between people, and someone in one cannot be called into the other.
   can delete a line.
 - **Leaving the room** ends the person's part in the call within a few seconds, and nothing more of theirs is written.
 - **Languages:** someone alone with listening agents is heard in the voice language of their Settings, as when they
-  dictate. Among several people each piece is heard as the language it sounds like: people may talk in another one.
+  dictate. Among several people each piece is heard as the language it sounds like: people may talk in another one. What each
+  spoke last counts too, as a short piece alone is easily mistaken.
 - **Seeing that you are heard:** the call shows the last two lines written, under its waveform; a click opens them in the
   thread.
 - **The button in the top bar** is three in one (Can #40926): 📞 calls; a green **Join** while a call you are not in runs in

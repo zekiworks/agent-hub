@@ -17,6 +17,7 @@ STT_LIQUID_URL writes everything, and a request in another language is refused.
 import base64
 import io
 import json
+import math
 import os
 import sys
 import threading
@@ -31,6 +32,7 @@ import numpy as np
 from faster_whisper import WhisperModel
 from faster_whisper.vad import get_speech_timestamps
 
+from language import pick
 from silence import no_speech, unloop, wordless
 
 MODEL = os.environ.get("STT_MODEL", "mobiuslabsgmbh/faster-whisper-large-v3-turbo")
@@ -44,7 +46,6 @@ MAX_BYTES = 50 * 1024 * 1024
 # English or Icelandic, so the first language is used unless Whisper is near-certain of another one in the list.
 # Empty: any language, Whisper's guess.
 LANGUAGES = [code for code in os.environ.get("STT_LANGUAGES", "tr,en").split(",") if code]
-OTHER_LANGUAGE_MIN = 0.85
 LIQUID_URL = os.environ.get("STT_LIQUID_URL", "").rstrip("/")
 ENGLISH_ONLY = os.environ.get("STT_ENGLISH_ONLY", "") == "1"
 if ENGLISH_ONLY and not LIQUID_URL:
@@ -192,9 +193,8 @@ class Handler(BaseHTTPRequestHandler):
                     language = asked
                 elif LANGUAGES and asked != "auto":
                     _, _, probabilities = model.detect_language(samples, vad_filter=True)
-                    scores = dict(probabilities)
-                    other = max(LANGUAGES[1:], key=lambda code: scores.get(code, 0.0), default=None)
-                    language = other if other and scores.get(other, 0.0) >= OTHER_LANGUAGE_MIN else LANGUAGES[0]
+                    # "before": what this person spoke last in a call (codes as in STT_LANGUAGES).
+                    language = pick(dict(probabilities), LANGUAGES, query.get("before", [""])[0])
                 # Whisper's own guess ("auto", or no STT_LANGUAGES) still decides whether Liquid writes it: English by
                 # default goes to LFM3-Audio-2B (Ümit #37743), Whisper then transcribing with its own guess as before.
                 heard = language
@@ -215,14 +215,16 @@ class Handler(BaseHTTPRequestHandler):
                     # second) do not each wait out the deadline first.
                     liquid_rested_until = time.monotonic() + LIQUID_REST_S
                     print(f"liquid failed ({error}); whisper instead, liquid rested {LIQUID_REST_S}s", file=sys.stderr, flush=True)
+            # Nobody says more than this in the time, per 30 seconds: a loop of Whisper's ends sooner.
+            most = 16 + math.ceil(10 * min(duration, 30))
             with lock:
-                segments, info = model.transcribe(samples, language=language, vad_filter=True, beam_size=5, hotwords=hotwords)
+                segments, info = model.transcribe(samples, language=language, vad_filter=True, beam_size=5, hotwords=hotwords, max_new_tokens=most)
                 text = " ".join(s.text.strip() for s in segments).strip()
                 # A word or phrase three or more times in a row may be Whisper looping (Can #20953: one "codex" came out
                 # eleven times) or really said so (Can #20969: "message bus" ten times). Transcribed once more without the
                 # name hints and without leaning on the text so far: a loop does not come back, a repeat said does.
                 if unloop(text) != text:
-                    again, _ = model.transcribe(samples, language=language, vad_filter=True, beam_size=5, condition_on_previous_text=False)
+                    again, _ = model.transcribe(samples, language=language, vad_filter=True, beam_size=5, condition_on_previous_text=False, max_new_tokens=most)
                     second = " ".join(s.text.strip() for s in again).strip()
                     if unloop(second) == second:
                         text = second
