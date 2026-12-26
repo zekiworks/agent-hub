@@ -558,15 +558,36 @@ cameraTest("on a phone or tablet the camera stays off after the page was away, a
 
 cameraTest("a camera the browser does not open says so until its picture is there, or it is turned off (Can #44475)", [["can"], ["umit"]], async (can, umit) => {
   await call(can!, umit!);
+  const told: string[] = [];
+  can!.page.on("request", (request) => void (request.url().endsWith("/api/bug-reports") && told.push(request.postData() ?? "")));
+  // Its first picture is slow too, once.
+  await can!.page.evaluate(() => {
+    const ready = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "readyState")!;
+    const w = window as unknown as { dark: boolean };
+    w.dark = true;
+    Object.defineProperty(HTMLMediaElement.prototype, "readyState", { configurable: true, get() { return w.dark && this instanceof HTMLVideoElement ? 0 : ready.get!.call(this); } });
+  });
   const note = can!.page.locator(".call-camera-note").locator("visible=true").first();
   await watched(can!, (w) => (w.hold = true));
   await button(can!, "Camera on").click();
   await note.getByText("Your browser is opening the camera…").waitFor({ timeout: 3000 });
   await note.getByText("Your browser has not opened the camera yet.").waitFor({ timeout: 10_000 });
   if (process.env.SHOTS) await can!.page.screenshot({ path: `${process.env.SHOTS}/camera-waits.png` });
+  await until(async () => told.length === 1, "the word to the log");
   await watched(can!, (w) => ((w.hold = false), w.answer()));
-  await picture(umit!, "can").waitFor({ timeout: 5000 });
+  await note.getByText("Your camera is on but sends no picture.").waitFor({ timeout: 12_000 });
+  await can!.page.evaluate(() => {
+    (window as unknown as { dark: boolean }).dark = false;
+    for (const video of document.querySelectorAll("video")) video.dispatchEvent(new Event("loadeddata"));
+  });
   await note.waitFor({ state: "detached", timeout: 2000 });
+  await picture(umit!, "can").waitFor({ timeout: 5000 });
+  await button(can!, "Camera off").click();
+  // Once for one press, though it waited for two things (Codex #44492); the next press may tell again.
+  expect(told.map((body) => body.includes("waits for the browser"))).toEqual([true]);
+  await watched(can!, (w) => (w.hold = true));
+  await button(can!, "Camera on").click();
+  await until(async () => told.length === 2, "the word of the next press", 12_000);
   await button(can!, "Camera off").click();
 
   // Turned off while it waits, nothing is said any more.

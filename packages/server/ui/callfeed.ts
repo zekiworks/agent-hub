@@ -298,7 +298,8 @@ let wanted = 0;
 function shareFor(most: number): number | undefined {
   const { callFeed: feed, chat, messageScroll: scroll } = dom;
   const { share } = kept[where];
-  if (video && share !== undefined) return Math.min(share, most / chat.clientHeight);
+  // Left in a higher window, say a phone since turned, it still shows the pictures (Codex #44493).
+  if (video && share !== undefined) return Math.min(Math.max(share, leastPx() / chat.clientHeight), most / chat.clientHeight);
   const at = scroll.scrollTop;
   feed.classList.remove("as-row", "along", "sized");
   lay();
