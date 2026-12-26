@@ -4,6 +4,7 @@
 // published by name. Files in the ⋯ menu (Ümit #25012, #43517) opens Shared directly.
 import { formatBytes, type FileRef, type Message, type SharedFile, type SharedFileEntry, type SharedFilesResponse } from "@agent-bus/protocol";
 import { api, fileUrl, isGone, postJson } from "./api";
+import { copyText } from "./copy-text";
 import { deferredVideo } from "./deferred-video";
 import { copyFileButton } from "./file-copy";
 import { fileKind, fileTitle } from "./file-kind";
@@ -20,7 +21,6 @@ import { startVoiceReply } from "./voice";
 import { dom, PHONE } from "./dom";
 import { renderMarkdown } from "./markdown";
 import { closePane, openPane, refreshPane, registerExtension, registerMenuItems, savedState, saveState, whenStateRestored } from "./pane";
-import { copyText } from "./render";
 import { speakFileButton } from "./speak";
 import { fetchMessage, mentionNodes } from "./text";
 import { commentBox, commentItem, latestPublished, openPublishDialog, playFrom, publishedChanged, publishedLabels, publishedOf, renderPublished } from "./published";

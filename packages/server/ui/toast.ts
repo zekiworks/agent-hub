@@ -7,13 +7,13 @@
 import { awaitsTask, destinationPath, mayAlert, whereThreads, type Conversation, type DeliveryWhere, type Message, type PostMessageResponse } from "@agent-bus/protocol";
 import { ApiError, postJson } from "./api";
 import { destinationText } from "./composer";
+import { copyText } from "./copy-text";
 import { dom, PHONE } from "./dom";
 import { errorText } from "./format";
 import { hooks } from "./hooks";
 import { h, tapOnTouchEnd } from "./html";
 import { setIcon } from "./icons";
 import { setOwnTask } from "./inbox";
-import { copyText } from "./render";
 import { speakButton } from "./speak";
 import { conversationTitle, state } from "./state";
 import { cardText, mentionsMe } from "./text";

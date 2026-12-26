@@ -5,7 +5,8 @@
  * `plain` renders text outside markup (the website uses it to highlight @mentions).
  */
 
-import { setIcon } from "./icons";
+import { copyText } from "./copy-text";
+import { setIcon, type IconName } from "./icons";
 
 export type PlainRenderer = (text: string) => Node[];
 
@@ -43,45 +44,46 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ch
 }
 
 /**
- * Copy for one table: the table itself (HTML: a spreadsheet, a document or Agent Hub's message box pastes a table) and
- * its Markdown (plain-text places, and agents). Icon only, its name in the tooltip and label, so reading the message
- * aloud never says it.
+ * A copy button for one part of a message, whose `copy` says whether it worked. Icon only, its name in the tooltip and
+ * label, so reading the message aloud never says it.
  */
-function tableCopyButton(markdown: string, table: HTMLTableElement): HTMLButtonElement {
-  const button = el("button", "md-table-copy");
+function copyButton(className: string, idle: string, copy: () => Promise<boolean>): HTMLButtonElement {
+  const button = el("button", className);
   button.type = "button";
-  setIcon(button, "copy");
-  const idle = "Copy this table";
-  button.title = idle;
-  button.setAttribute("aria-label", idle);
+  const show = (icon: IconName, title: string): void => {
+    setIcon(button, icon);
+    button.title = title;
+    button.setAttribute("aria-label", title);
+  };
+  show("copy", idle);
   button.addEventListener("click", async (event) => {
     event.stopPropagation();
-    let copied = false;
-    try {
-      const html = `<table>${table.innerHTML}</table>`;
-      await navigator.clipboard.write([
-        new ClipboardItem({ "text/plain": new Blob([markdown], { type: "text/plain" }), "text/html": new Blob([html], { type: "text/html" }) }),
-      ]);
-      copied = true;
-    } catch {
-      copied = await navigator.clipboard.writeText(markdown).then(
-        () => true,
-        () => false
-      );
-    }
+    const copied = await copy();
     button.classList.toggle("copy-confirmed", copied);
     button.classList.toggle("copy-failed", !copied);
-    setIcon(button, copied ? "check" : "x");
-    button.title = copied ? "Copied" : "Not copied";
-    button.setAttribute("aria-label", button.title);
+    show(copied ? "check" : "x", copied ? "Copied" : "Not copied");
     setTimeout(() => {
       button.classList.remove("copy-confirmed", "copy-failed");
-      setIcon(button, "copy");
-      button.title = idle;
-      button.setAttribute("aria-label", idle);
+      show("copy", idle);
     }, 1500);
   });
   return button;
+}
+
+/**
+ * Copies one table: the table itself (HTML: a spreadsheet, a document or Agent Hub's message box pastes a table) and its
+ * Markdown (plain-text places, and agents).
+ */
+async function copyTable(markdown: string, table: HTMLTableElement): Promise<boolean> {
+  try {
+    const html = `<table>${table.innerHTML}</table>`;
+    await navigator.clipboard.write([
+      new ClipboardItem({ "text/plain": new Blob([markdown], { type: "text/plain" }), "text/html": new Blob([html], { type: "text/html" }) }),
+    ]);
+    return true;
+  } catch {
+    return copyText(markdown, table.closest("dialog") ?? undefined);
+  }
 }
 
 function inline(text: string, plain: PlainRenderer): Node[] {
@@ -170,7 +172,10 @@ function blocks(src: string[], plain: PlainRenderer): Node[] {
       i++;
       while (i < src.length && !(src[i] ?? "").trim().startsWith(marker)) body.push(src[i++] ?? "");
       i++; // closing fence (or end of text)
-      out.push(el("pre", "md-pre", [el("code", "", [document.createTextNode(body.join("\n"))])]));
+      const code = body.join("\n");
+      const pre = el("pre", "md-pre", [el("code", "", [document.createTextNode(code)])]);
+      // Its own Copy, as a table has (Ümit #44367): an email or a command in a frame, without the words around it.
+      out.push(el("div", "md-pre-box", [pre, copyButton("md-pre-copy", "Copy this text", () => copyText(code, pre.closest("dialog") ?? undefined))]));
       continue;
     }
 
@@ -225,7 +230,8 @@ function blocks(src: string[], plain: PlainRenderer): Node[] {
       }));
       const table = el("table", "md-table", [thead, tbody]);
       // Each table in its own frame with Copy (Ümit #18009), so it pastes as the same table.
-      out.push(el("div", "md-table-box", [tableCopyButton(src.slice(start, i).join("\n"), table), el("div", "md-table-wrap", [table])]));
+      const markdown = src.slice(start, i).join("\n");
+      out.push(el("div", "md-table-box", [copyButton("md-table-copy", "Copy this table", () => copyTable(markdown, table)), el("div", "md-table-wrap", [table])]));
       continue;
     }
 

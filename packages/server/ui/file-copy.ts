@@ -1,6 +1,7 @@
 // The copy button of every file (Ümit #38444, #38480) and of a linked video.
 import type { FileRef } from "@agent-bus/protocol";
 import { fileUrl } from "./api";
+import { copyText } from "./copy-text";
 import { APPLE_TOUCH, HANDHELD } from "./dom";
 import { fileLink } from "./file-link";
 import { saveFileButton, shareFileButton } from "./file-share";
@@ -8,7 +9,6 @@ import { showToast } from "./forward";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { canCopyImages, copyImage, showCopied } from "./image-copy";
-import { copyText } from "./render";
 
 const LOOKS = { row: "file-send-btn", viewer: "msg-action-btn doc-tool", card: "link-video-btn" };
 type Surface = keyof typeof LOOKS;

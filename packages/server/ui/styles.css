@@ -4638,6 +4638,51 @@ button.thread-sep:focus-visible {
   font-size: 0.86em;
   line-height: 1.4;
 }
+/* Its Copy, over the frame's upper corner; the lines scroll until their end is beside it (Ümit #44367). */
+.md-pre-box {
+  position: relative;
+}
+.md-pre-box > .md-pre {
+  padding-right: 42px;
+}
+.md-pre-copy {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: var(--input);
+  color: var(--muted);
+  cursor: pointer;
+}
+.md-pre-copy:hover,
+.md-pre-copy:focus-visible,
+.md-pre-copy.copy-confirmed {
+  color: var(--text);
+}
+.md-pre-copy:hover {
+  background: var(--hover);
+}
+.md-pre-copy .icon {
+  width: 15px;
+  height: 15px;
+}
+@media (pointer: coarse) {
+  .md-pre-box > .md-pre {
+    min-height: 46px;
+    padding-right: 50px;
+  }
+  .md-pre-copy {
+    width: 40px;
+    height: 40px;
+  }
+}
 
 /* @system's commit> notice: all of it monospace (Can #35942), and its first line, "commit> <sha> by @… in <repo>:
    <subject>", on a yellow band across the whole message, not only behind its words (Can #35779; markCommitLine,
@@ -8417,6 +8462,9 @@ ul.md-list ul.md-list { list-style: circle; }
   padding: 4px 8px;
   overflow: hidden;
   white-space: pre-wrap;
+}
+.answer-toast-text .md-pre-copy {
+  display: none;
 }
 .answer-toast-text .md-table-box {
   margin-bottom: 0;

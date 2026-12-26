@@ -6,6 +6,7 @@
 import { formatClock, type FileComment, type Message, type PublishedFilesResponse, type PublishedName, type PublishedVersion, type SharedFile } from "@agent-bus/protocol";
 import { api, postJson } from "./api";
 import { bookmarkButton } from "./bookmarks";
+import { copyText } from "./copy-text";
 import { openVideo } from "./deferred-video";
 import { dictated } from "./dictate";
 import { dateTime, errorText, fullFormat } from "./format";
@@ -20,7 +21,7 @@ import { ownTaskButton } from "./inbox";
 import { mentionsIn } from "./mentions";
 import { closePane, refreshPane, workspaceMenuChanged } from "./pane";
 import { quietBefore } from "./quiet";
-import { copyText, pinButton } from "./render";
+import { pinButton } from "./render";
 import { speakFileButton } from "./speak";
 import { state } from "./state";
 import { startVoiceReply } from "./voice";
