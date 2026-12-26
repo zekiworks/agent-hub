@@ -6755,7 +6755,8 @@ ul.md-list ul.md-list { list-style: circle; }
 @media (min-width: 641px) and (max-width: 1100px) {
   .app.with-pane {
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--rail-width);
-    grid-template-rows: auto minmax(0, 1fr) var(--ws-height, 45vh);
+    /* As high as chosen, at most what the conversation above leaves (pane.ts fitStack). */
+    grid-template-rows: auto minmax(0, 1fr) var(--ws-fit, var(--ws-height, 45vh));
     grid-template-areas:
       "top top top"
       "side main rail"
@@ -9716,8 +9717,61 @@ button.call-words {
 }
 .call-feed-buttons {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
-  gap: 12px;
+  gap: 8px 12px;
+}
+/* As large as the title bar's buttons at least, the word under each a part of it (Ümit #43764). */
+.call-feed:not(.as-row, .along) .call-feed-buttons > .call-control:not([hidden], .phone-only) {
+  display: flex;
+}
+.call-feed:not(.as-row, .along) .call-feed-buttons > .call-control {
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: auto;
+  min-width: 48px;
+  height: auto;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+}
+.call-feed:not(.as-row, .along) .call-feed-buttons > .call-control::after {
+  content: attr(data-word);
+  font-size: 12px;
+  line-height: 15px;
+}
+.call-feed:not(.as-row, .along) .call-feed-buttons > .call-control svg {
+  width: 48px;
+  height: 48px;
+  padding: 13px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--panel);
+}
+.call-feed:not(.as-row, .along) .call-feed-buttons > .call-control.on svg {
+  background: var(--error-soft);
+  color: var(--error);
+}
+.call-feed:not(.as-row, .along) .call-feed-buttons > .call-control.live svg {
+  border-color: var(--success);
+  color: var(--success);
+}
+.call-feed:not(.as-row, .along) .call-feed-buttons > .call-control.call-end svg {
+  border-color: transparent;
+  background: #c93c37;
+  color: #fff;
+}
+/* Without room for the words. */
+.call-feed:is(.as-row, .along) .call-feed-buttons > .call-control {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+.call-feed:is(.as-row, .along) .call-feed-buttons svg {
+  width: 18px;
+  height: 18px;
 }
 /* The whole screen; where the browser keeps that to videos (iPhone), the page. */
 .call-feed.full {
@@ -9969,6 +10023,9 @@ button.call-words {
   .call-screen:last-child > .call-corner {
     --button: 56px;
   }
+  .call-feed:not(.as-row, .along) .call-feed-buttons > .phone-only {
+    display: flex;
+  }
   /* The place is for the others: mine is small, in a corner of theirs, or alone in one low row (Ümit #42971). */
   .call-mine > .call-control {
     display: none;
@@ -10108,6 +10165,10 @@ button.call-words {
   display: grid;
   align-items: center;
 }
+/* My small picture on a phone stays in the corner of theirs, which may be narrower than the call (Ümit #42971). */
+.call-feed.sized .call-pictures {
+  position: relative;
+}
 /* The chat closed with no camera on. */
 .call-feed.sized .call-tiles:has(> .call-player[hidden]) ~ .call-wave {
   flex: 0 1 160px;
@@ -10143,8 +10204,27 @@ button.call-words {
 }
 
 /* ---- Everyone in the call, small: in its row, and along in another room (Ümit #43613, #43672) ---- */
-.call-feed:is(.as-row, .along) :is(.call-wave, .call-written, .call-full, .call-nobody, .call-line > :not(.call-time), .call-picture > .call-control) {
+.call-feed:is(.as-row, .along) :is(.call-wave, .call-written, .call-full, .call-nobody, .call-corner, .call-line > :not(.call-time, .call-deaf), .call-picture > .call-control) {
   display: none;
+}
+/* Why the call does not hear me stands under them, as long as it is so. */
+.call-feed:is(.as-row, .along):has(.call-deaf) {
+  padding-bottom: 24px;
+}
+.call-feed:is(.as-row, .along) > .call-feed-body {
+  position: relative;
+}
+.call-feed:is(.as-row, .along) .call-deaf {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  display: block;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .call-feed:is(.as-row, .along) .call-tiles {
   display: flex;
@@ -10167,6 +10247,7 @@ button.call-words {
   aspect-ratio: auto;
   background: none;
   box-shadow: none;
+  container-type: normal;
 }
 .call-feed:is(.as-row, .along) .call-picture :is(video, canvas),
 .call-feed:is(.as-row, .along) .call-face-box {
@@ -10215,7 +10296,7 @@ button.call-words {
 /* The chat fully open: one row, down to a phone 320 px wide. */
 .call-feed.as-row {
   --tile: 36px;
-  padding-block: 6px;
+  padding-block: 4px;
 }
 .call-feed.as-row > .call-feed-body {
   container: call / inline-size;
@@ -10261,8 +10342,9 @@ button.call-words {
 .call-more[hidden] {
   display: none;
 }
+/* What has no room goes: the background first, then sharing the screen. */
 @container call (max-width: 560px) {
-  .call-feed.as-row .call-control.phone-only {
+  .call-feed:is(.as-row, .along) .call-feed-buttons > :is(.phone-only, .call-behind) {
     display: none;
   }
 }
@@ -10271,12 +10353,21 @@ button.call-words {
     display: none;
   }
 }
+@container call (max-width: 320px) {
+  .call-feed.as-row .call-feed-buttons {
+    gap: 0;
+  }
+  .call-feed.as-row .call-feed-head {
+    gap: 4px;
+  }
+}
 
 /* Along in another room: name and time beside the buttons, everyone with their name under them. */
 .call-feed.along {
   --tile: 44px;
 }
 .call-feed.along > .call-feed-body {
+  container: call / inline-size;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
 }
@@ -10352,12 +10443,15 @@ button.call-words {
   .call-feed.as-row .call-feed-buttons {
     gap: 4px;
   }
-  .call-feed.as-row :is(.call-control, .call-feed-title) {
+  .call-feed.as-row .call-feed-title {
     height: 40px;
   }
-  .call-feed.as-row .call-control {
-    width: 40px;
-    border-radius: 20px;
+  .call-feed:is(.as-row, .along) .call-feed-buttons > .call-control {
+    width: 44px;
+    height: 44px;
+  }
+  .call-feed-buttons {
+    gap: 6px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

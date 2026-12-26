@@ -56,7 +56,7 @@ import { renderSidebar } from "./sidebar";
 import { connectViewer, setLinkStatus } from "./socket";
 import { draftConversation, isCurrent, mergeMessages, participantDisplayName, state, type View } from "./state";
 import { flashMessage, fetchMessage, forgetFetched, selectMessage, shownMessage } from "./text";
-import { closePane, refreshPane, restoreState } from "./pane";
+import { closePane, enterPlace, refreshPane, restoreState } from "./pane";
 import { clearAnswersFor } from "./toast";
 import { loadReadMarkers, markRead, markViewed, readMarksChanged, readSince, refreshUnread } from "./unread";
 
@@ -105,6 +105,7 @@ function applyView(view: View, behind?: "list" | "workspace"): void {
   moveStaged(viewHash(state.view), viewHash(resolved));
   state.view = resolved;
   state.thread = thread;
+  enterPlace(resolved);
   if (resolved.kind === "conversation") {
     // What was unread pulses once as I arrive, and its banners fade with it (Can #11976).
     if (!behind || !PHONE.matches) {
@@ -259,10 +260,14 @@ dom.reportBtn.addEventListener("click", reportProblem);
 function roomInView(): void {
   if (!PHONE.matches || !(dom.app.classList.contains("phone-list") || dom.app.classList.contains("room-left"))) return;
   setPhoneList(false);
+  chatInView();
+}
+hooks.roomInView = roomInView;
+function chatInView(): void {
   markViewed();
   if (state.view.kind === "conversation") clearAnswersFor(state.view.id);
 }
-hooks.roomInView = roomInView;
+hooks.chatInView = chatInView;
 
 /**
  * Opens the conversation of message `seq` (loading earlier pages as needed), scrolls to it and flashes it. On a phone

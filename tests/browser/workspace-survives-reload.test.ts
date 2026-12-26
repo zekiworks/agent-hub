@@ -248,12 +248,17 @@ browserTest("a new browser tab opens the pinned tabs, each at its start, and not
     expect(await second.locator("#pane-tabs .tab").count()).toBe(1);
     expect(await shownTab(second)).toEqual({ label: expect.any(String), pinned: true });
 
-    // Unpinned, it is no longer what a new browser tab opens.
+    // Unpinned, it is this conversation's own: a new browser tab opens it here, at its start, and nowhere else (Ümit #43759).
     await page.locator("#pane-tabs .tab.active .tab-pin").click();
     const third = await context.newPage();
     await third.goto(`${hub.url}/#/c/${web}`);
-    await third.locator("#ws-rail [data-ext]").first().waitFor({ timeout: 10_000 });
-    expect(await third.locator("#pane-tabs .tab").count()).toBe(0);
+    await third.locator(".search-input").waitFor({ timeout: 10_000 });
+    expect(await third.locator(".search-input").inputValue()).toBe("");
+    expect(await shownTab(third)).toEqual({ label: expect.any(String), pinned: false });
+    const fourth = await context.newPage();
+    await fourth.goto(`${hub.url}/#/c/all`);
+    await fourth.locator("#ws-rail [data-ext]").first().waitFor({ timeout: 10_000 });
+    expect(await fourth.locator("#pane-tabs .tab").count()).toBe(0);
     expect(errors).toEqual([]);
   } finally {
     await context.close();

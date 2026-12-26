@@ -40,7 +40,7 @@ async function pixels(page: Page, png: Buffer): Promise<{ width: number; height:
 }
 
 browserTest("stacked Workspace divider is visible and drags_case270", async () => {
-  const { page, context } = await openSite(hub, { hash: "#/c/all", width: 900, height: 700 });
+  const { page, context } = await openSite(hub, { hash: "#/c/all", width: 900, height: 900 });
   try {
     await page.getByRole("textbox", { name: /^Message/ }).waitFor({ timeout: 10_000 });
     const pane = await openWorkspace(page);

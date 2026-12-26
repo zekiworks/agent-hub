@@ -47,17 +47,23 @@ named by what and whose: "Live · @webapp", "Checklist · #launch", "Your inbox"
   (Codex #36938, #36939, antigravity #36958): Bugs then forgets the bug pages it was on, not those of its open tabs
   (Ümit #36857, Codex #36897).
 
+**Each conversation has its own Workspace** (Ümit #43759): whether it is open, and its tabs. Coming back to a room gives
+both as they were left; a room where it was never opened starts without it. Only pinned tabs come along: from a room
+where the Workspace is open they show in the next one too, unless you closed it there, which that room keeps. On a phone, where
+the Workspace covers the conversation, another room always opens on its messages.
+
 The tab opened last and not pinned is the passing one (in italics), one for entities and one for global items: the
-next thing opened replaces it. An entity's passing tab follows the conversation on the left (Checklist · #launch
-becomes Checklist · #design; a titled project or room by its title, as the list names it, Ümit #35420); where that
-conversation has none of it, the tab says so rather than showing something
-else. 📌 on a tab pins it to what it shows: it then stays, through conversation changes, and a second click on it while
-shown opens its conversation on the left. Whether the Workspace is open, all its tabs (pinned or passing, global ones
-too) and the one shown are kept per browser tab, so a refresh brings them back (Can #34667, Codex #34757: in two
-browser tabs, each comes back as it was). A new browser tab opens the pinned tabs, kept per browser as before, and
-whether the Workspace was open; pinning, unpinning and closing a pinned tab change them. Opening something already in
-a tab shows that tab. ✕ on a tab closes it; ✕ at the top (or Esc) hides the Workspace and keeps the pinned tabs. The
-tabs are one keyboard stop: ← → move between them, Home and End go to the ends, Delete closes one.
+next thing opened replaces it. It is about its conversation (Checklist · #launch; a titled project or room by its title, as
+the list names it, Ümit #35420); where that has none of it any more, the tab says so rather than showing something else. 📌 on
+a tab pins it to what it shows: it then stays, through conversation changes, and a second click on it while
+shown opens its conversation on the left. An agent's Live opened from a room's menu has a tab of its own in that room, not
+pinned. Unpinned, a tab stays in the conversation on the left. Whether the Workspace is open in each conversation, and on which
+tab, is kept per browser and account, for the last 100 conversations; all the tabs (pinned or passing, global ones too) and the
+one shown are kept per browser tab, so a refresh brings them back (Can #34667, Codex #34757: in two browser tabs, each comes
+back as it was). A new browser tab opens the pinned tabs, kept per browser, and in each conversation the tab last shown there,
+at its start; pinning, unpinning and closing a pinned tab change the pinned ones. Opening something already in
+a tab shows that tab. ✕ on a tab closes it; ✕ at the top (or Esc) hides the Workspace in this conversation and keeps the pinned
+tabs. The tabs are one keyboard stop: ← → move between them, Home and End go to the ends, Delete closes one.
 
 A project's title bar is always in the project's own colour (Can #41199); the Workspace's head never is, its tabs name
 what they show (Can #41223).
@@ -65,8 +71,10 @@ what they show (Can #41223).
 Every tab has its own part of the body, so switching keeps its scroll position and what was selected in it; `render`
 fills it when its subject changes or the extension calls `refreshPane(id)`, never on tab switches; `shown` tells an
 extension when it appears or goes (Live streams only then). The width is kept per browser: 420 px by default, the left
-edge drags (the conversation keeps at least 420 px), double-click resets. At 1100 px and less it covers the
-conversation; on phones it is full screen, and the tabs scroll sideways.
+edge drags (the conversation keeps at least 420 px), double-click resets. In a window of 1100 px and less it is under the
+conversation, 45% of the window high unless its top edge was dragged, and at most what the title bar, a call, the message box
+and three lines of messages leave (Ümit #43760). When a call leaves it under 160 px, the call becomes its low row; then the
+Workspace shrinks, down to its head. On phones it is full screen, and the tabs scroll sideways.
 
 ## One pane, tabs by context
 
@@ -74,7 +82,7 @@ The website's right pane holds extensions. Which tabs show depends on what the m
 
 | Main panel | Tabs |
 |---|---|
-| A conversation | **File** (the viewer for an opened attachment: markdown, plain text, images), **Shared** (every file shared in it), **Checklist** (when the conversation has one); in a room, project or group, **Live · @agent** for each agent in it (more than three under one line, **Live · 10 agents ▸**), opened as a pinned tab so it stays beside the conversation (Ümit #19169, #43453) |
+| A conversation | **File** (the viewer for an opened attachment: markdown, plain text, images), **Shared** (every file shared in it), **Checklist** (when the conversation has one); in a room, project or group, **Live · @agent** for each agent in it (more than three under one line, **Live · 10 agents ▸**), in a tab of its own that stays beside the conversation (Ümit #19169, #43453) |
 | An agent's page | **Live** (its status, session chips and live output; streamed only while this tab is visible and the browser tab is in front; any signed-in person can open the tab, but the live output and the "doing" line stream only to those allowed to watch it, see Who sees what below), **Home** (with the status extension), plus the panels it switched on (below) |
 
 ## Files (shared files)

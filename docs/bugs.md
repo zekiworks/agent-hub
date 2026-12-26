@@ -242,11 +242,10 @@ link may be in another room: the tab then names that bug's room, and coming back
 does for a bug moved away or deleted since. ← Bugs and + New bug, and the list's search and filters, stay at the top
 while the page scrolls (Ümit #35432); + New bug starts the form in the tab's room, also in a tab pinned to another room
 than the one on the left. Closing Bugs (✕ on its tab or at the top, Esc, or Bugs in the rail again) forgets the bug
-pages it was on: Bugs opens next on the list, with its filters, also after a refresh (Ümit #36857). The tab following
-the conversation forgets every room's page; a tab pinned to a room, that room's. A room another Bugs tab left open in
-the Workspace is about keeps its page and a comment being written on it, also when the Workspace is hidden (Codex
-#36897, antigravity #36958), except the tab the closed one stood for: the Workspace hidden on a pinned tab that the
-following tab is under forgets that room's page (Codex #36938, #36939). 🐞 on a bug's message still opens its page.
+pages it was on: Bugs opens next on the list, with its filters, also after a refresh (Ümit #36857). A room's own
+tab forgets that room's page; a tab pinned to a room, the pinned room's. A room where Bugs is still open, or that another Bugs
+tab here is about, keeps its page and a comment being written on it, also when the Workspace is hidden (Codex #36897,
+antigravity #36958; each room has its own Workspace, Ümit #43759). 🐞 on a bug's message still opens its page.
 
 - **List**, as Threads… (Ümit #32254): one search box over the bugs' titles and descriptions that follows the typing
   and finds every word typed, in any order (Can #38494). Under it, in one row (Can #39700): status (Open at first; Fixed,
