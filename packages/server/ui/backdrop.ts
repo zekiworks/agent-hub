@@ -7,15 +7,13 @@ import type { Pixels } from "./dressing";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { Pace } from "./pace";
-import { drawWallpaper } from "./wallpapers";
+import { drawLeaf } from "./wallpapers";
 
 const KEY = "agent-bus.backdrop";
 const CHOICES = [
   ["none", "None"],
   ["blur", "Blur my room"],
-  ["vectors", "Vectors and matrices"],
-  ["genes", "Gene sequencing"],
-  ["sayings", "Wittgenstein, Nietzsche…"],
+  ["leaf", "Plain, with a leaf"],
 ] as const;
 type Backdrop = (typeof CHOICES)[number][0];
 
@@ -45,7 +43,9 @@ window.addEventListener("storage", (event) => event.key === KEY && tellChoice())
 export function backdrop(): Backdrop {
   if (broken) return "none";
   const kept = localStorage.getItem(KEY);
-  return CHOICES.find(([id]) => id === kept)?.[0] ?? "none";
+  if (kept === null) return "none";
+  // One of the wallpapers there were before (Ümit #44152): never the bare room for whoever had hidden it.
+  return CHOICES.find(([id]) => id === kept)?.[0] ?? "leaf";
 }
 
 /** My pictures with the backdrop in, made one after the other from what `view` shows. */
@@ -68,7 +68,6 @@ nobodyNote.hidden = true;
 /** So many pictures in a row with nobody: one alone may be a hand before the camera. */
 const NOBODY_AFTER = 8;
 
-let putUp = Math.floor(Math.random() * 6);
 
 /** `made`: another one is there. `failed`: there will be none, nor a Dressing if that is so from the start. */
 export function dress(view: HTMLVideoElement, shownPeople: () => number[], made: () => void, failed: () => void): Dressing | undefined {
@@ -90,7 +89,6 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
   }
   const taking = h("canvas");
   const others = h("canvas");
-  const turn = putUp++;
   let startedAt = 0;
   let size = "";
   let takenOf = -1;
@@ -126,8 +124,8 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
     if (size !== `${width} ${height}`) {
       size = `${width} ${height}`;
       wallpaper = null;
-      if (choice !== "none" && choice !== "blur") {
-        drawWallpaper(pen, choice, width, height, turn);
+      if (choice === "leaf") {
+        drawLeaf(pen, width, height);
         wallpaper = pixels();
       }
     }
@@ -253,7 +251,7 @@ function preview(id: Backdrop): HTMLCanvasElement {
   const canvas = h("canvas", `backdrop-preview${id === "blur" ? " blurred" : ""}`);
   canvas.setAttribute("aria-hidden", "true");
   [canvas.width, canvas.height] = [PICTURE_SIDE, (PICTURE_SIDE * 3) / 4];
-  if (id !== "none" && id !== "blur") drawWallpaper(canvas.getContext("2d")!, id, canvas.width, canvas.height, 0);
+  if (id === "leaf") drawLeaf(canvas.getContext("2d")!, canvas.width, canvas.height);
   return canvas;
 }
 

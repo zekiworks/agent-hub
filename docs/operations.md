@@ -1273,8 +1273,8 @@ corner takes the whole screen; an iPhone keeps that to videos of its own, so the
 picture is mirrored for oneself only. On a phone it has a button for the other camera.
 
 - **Behind you** (the Background button beside the camera button, also while the camera is off, or Settings → **Behind you
-  in calls**, before and after a call too): your room as it is, blurred, or a wallpaper: vectors and matrices, gene
-  sequencing, or sayings of Wittgenstein, Nietzsche and others. It is one choice, kept in this browser. The person is found
+  in calls**, before and after a call too): your room as it is, blurred, or a plain dark background with a small
+  leaf in the corner, which hides the room completely. It is one choice, kept in this browser. The person is found
   on your own device, by a small network of Google's MediaPipe (`person.bin`, 0.2 MB, loaded once a background is chosen);
   nothing goes elsewhere for it. The others get only pictures with the background in: should it fail, your camera goes
   off, and says so.
