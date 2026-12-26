@@ -494,6 +494,31 @@ browserTest("a voice message shows its words while they are spoken, leaves the d
     await page.getByRole("button", { name: "Delete the recording" }).click();
     expect(await words.isVisible()).toBe(false);
 
+    // The small recording for the words ends by itself: Pause and Go on still work the message's own (Codex #44476).
+    await page.evaluate(() => {
+      const w = window as unknown as { recorders: MediaRecorder[] };
+      w.recorders = [];
+      const start = MediaRecorder.prototype.start;
+      MediaRecorder.prototype.start = function (slice) {
+        w.recorders.push(this);
+        start.call(this, slice);
+      };
+    });
+    const states = () => page.evaluate(() => (window as unknown as { recorders: MediaRecorder[] }).recorders.map((r) => r.state));
+    await Bun.sleep(800);
+    await page.locator("#voice-btn").click();
+    await words.getByText("we ship on friday").waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Pause the recording" }).click();
+    expect(await states()).toEqual(["paused", "paused"]);
+    await page.locator("#voice-pause").click();
+    expect(await states()).toEqual(["recording", "recording"]);
+    await page.evaluate(() => (window as unknown as { recorders: MediaRecorder[] }).recorders[1]!.stop());
+    await page.locator("#voice-pause").click();
+    expect([await states(), await page.locator("#voice-pause").getAttribute("title")]).toEqual([["paused", "inactive"], "Go on recording"]);
+    await page.locator("#voice-pause").click();
+    expect(await states()).toEqual(["recording", "inactive"]);
+    await page.getByRole("button", { name: "Delete the recording" }).click();
+
     // A phone that records only once at a time still records.
     await page.evaluate(() => {
       const start = MediaRecorder.prototype.start;

@@ -737,6 +737,8 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
     try {
       const preview = new MediaRecorder(rec.stream, { mimeType: rec.recorder.mimeType, audioBitsPerSecond: 32_000 });
       preview.addEventListener("dataavailable", (event) => void (event.data.size > 0 && slices.push(event.data)));
+      // Ended by itself, it takes nothing of the recording with it (Codex #44476).
+      for (const end of ["stop", "error"]) preview.addEventListener(end, () => (rec.preview = undefined));
       preview.start(LIVE_SLICE_MS);
       rec.preview = preview;
       void writeLive(rec, slices, sofar, () => showSpoken(sofar.words));
@@ -826,11 +828,11 @@ async function waitForSignal(rec: Recording): Promise<boolean> {
 function setPaused(rec: Recording, paused: boolean): void {
   if (paused && !rec.pausedAt) {
     rec.recorder.pause();
-    rec.preview?.pause();
+    if (rec.preview?.state === "recording") rec.preview.pause();
     rec.pausedAt = Date.now();
   } else if (!paused && rec.pausedAt) {
     rec.recorder.resume();
-    rec.preview?.resume();
+    if (rec.preview?.state === "paused") rec.preview.resume();
     rec.pausedMs += Date.now() - rec.pausedAt;
     rec.pausedAt = undefined;
     rec.quietSince = undefined;
