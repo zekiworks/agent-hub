@@ -41,7 +41,7 @@ import { draftReplaced } from "./suggest";
 import { noteAttention } from "./attention";
 import { clearProposal, proposalId } from "./commands";
 import { refetchMessage, replyExpected, replyPath } from "./threads";
-import { boxWhispered, markWhispered, whisperedIntoBox } from "./whispered";
+import { hasWhisper, markWhispered, whisperSent } from "./whispered";
 
 export async function uploadFile(file: File): Promise<FileRef> {
   const params = new URLSearchParams({ from: state.me, name: file.name });
@@ -265,6 +265,7 @@ function waitingText({ text, files }: Pending): string {
 function clearSent(at: string, view: View, thread: number | null, text: string, files: readonly Staged[]): void {
   const stillThere = placeNow() === at;
   const left = stillThere ? dom.input.value : readDraft(view, thread);
+  whisperSent(at);
   const rest = left === text ? "" : left.startsWith(text) ? left.slice(text.length).replace(/^\n+/, "") : left;
   saveDraft(view, rest, thread);
   unstage(files);
@@ -341,7 +342,7 @@ async function send(): Promise<void> {
   const sentFrom = placeNow();
   // Taken now: a reply picked or a conversation opened while files upload belongs to the next message (codex-ui
   // #11603, #11711), and so do files added meanwhile.
-  const chosen: Chosen = { ...chosenNow(view), ...(boxWhispered(sentFrom) ? { whispered: true as const } : {}) };
+  const chosen: Chosen = { ...chosenNow(view), ...(hasWhisper(sentFrom, text) ? { whispered: true as const } : {}) };
   const files = [...state.staged];
   // The message this place could not confirm may have arrived: asked first whether to replay it or send this anew
   // (Codex review of #38254), so Send never quietly posts what may then appear twice. Cancel leaves both as they are.
@@ -374,7 +375,6 @@ async function send(): Promise<void> {
       }
     }
     await postToView(view, text, fileIds, chosen);
-    if (chosen.whispered) whisperedIntoBox(undefined);
     clearSent(sentFrom, view, thread, text, files);
   } catch (err) {
     if (err instanceof Unconfirmed) {
@@ -392,9 +392,9 @@ async function send(): Promise<void> {
   }
 }
 
-// Emptied by hand, what is written next is no whisper.
+// Emptied by hand, the draft forgets what was whispered into it.
 dom.input.addEventListener("input", () => {
-  if (!dom.input.value) whisperedIntoBox(undefined);
+  if (!dom.input.value) whisperSent(placeNow());
 });
 
 dom.composer.addEventListener("submit", (event) => {

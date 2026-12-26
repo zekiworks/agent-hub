@@ -114,3 +114,50 @@ browserTest("the page reports whether the microphone reload button helped_case33
     await context.close();
   }
 }, 40_000);
+
+browserTest("a microphone refused though it is allowed is asked for once more; refused again, the page says that another app may have it (Ümit #44111)", async () => {
+  const context = await (await browser()).newContext({ viewport: { width: 390, height: 750 }, userAgent: IPHONE_UA, isMobile: true, hasTouch: true });
+  try {
+    await context.addInitScript((session) => {
+      localStorage.setItem("agent-bus.session", session);
+      localStorage.setItem("agent-bus.profile", "maya");
+      Object.defineProperty(navigator, "vendor", { get: () => "Apple Computer, Inc." });
+      Object.defineProperty(navigator, "standalone", { get: () => true });
+      Object.defineProperty(navigator, "permissions", { value: { query: async () => ({ state: "granted" }) }, configurable: true });
+      const w = window as unknown as { asked: number; refuse: number };
+      Object.assign(w, { asked: 0, refuse: 2 });
+      const getUserMedia = async () => {
+        w.asked++;
+        if (w.refuse-- > 0) throw new DOMException("The request is not allowed", "NotAllowedError");
+        const audio = new AudioContext();
+        const tone = audio.createOscillator();
+        const out = audio.createMediaStreamDestination();
+        tone.connect(out);
+        tone.start();
+        return out.stream;
+      };
+      Object.defineProperty(navigator, "mediaDevices", { value: { enumerateDevices: async () => [], addEventListener() {}, removeEventListener() {}, getUserMedia }, configurable: true });
+    }, hub.session("maya") ?? "");
+    const page = await context.newPage();
+    await page.goto(`${hub.url}/#/c/all`);
+    const asked = () => page.evaluate(() => (window as unknown as { asked: number }).asked);
+    await press(page, /^Voice message/);
+    await page.getByText("your device refused the microphone, though Agent Hub may use it").waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: "Reload Agent Hub now and tap 🎤 again" }).waitFor({ timeout: 5_000 });
+    expect(await asked()).toBe(2);
+    // Cancelled before the second try: none is made, and no refusal is told (Codex #44151).
+    await page.evaluate(() => Object.assign(window, { asked: 0, refuse: 2 }));
+    await press(page, /^Voice message/);
+    await page.waitForFunction(() => (window as unknown as { asked: number }).asked === 1, undefined, { timeout: 5_000, polling: 10 });
+    await page.keyboard.press("Escape");
+    await page.getByText("Not recorded: cancelled while the microphone was opening.").waitFor({ timeout: 5_000 });
+    await Bun.sleep(600);
+    expect([await asked(), await page.getByText("refused the microphone").count()]).toEqual([1, 0]);
+    await page.evaluate(() => Object.assign(window, { asked: 0, refuse: 1 }));
+    await press(page, /^Voice message/);
+    await page.locator("#voice-rec:not(.waiting)").waitFor({ timeout: 10_000 });
+    expect(await asked()).toBe(2);
+  } finally {
+    await context.close();
+  }
+}, 40_000);

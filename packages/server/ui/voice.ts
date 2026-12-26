@@ -138,7 +138,7 @@ export function offerReload(err: unknown, into: HTMLElement): void {
   const said = into.textContent;
   void microphonePermission().then((permission) => {
     // Gone or replaced by something else meanwhile: nothing to add to.
-    if (permission !== "prompt" || !into.isConnected || into.textContent !== said) return;
+    if ((permission !== "prompt" && !refusedThoughAllowed) || !into.isConnected || into.textContent !== said) return;
     const button = h("button", "link-btn mic-reload", "Reload Agent Hub now and tap 🎤 again");
     button.type = "button";
     button.addEventListener("click", () => {
@@ -260,21 +260,43 @@ window.addEventListener("pagehide", closeWarm);
  * An empty recording reports how many others were still live, and stops them.
  */
 const opened = new Set<MediaStream>();
-if (navigator.mediaDevices?.getUserMedia) {
-  const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-  navigator.mediaDevices.getUserMedia = async (constraints?: MediaStreamConstraints): Promise<MediaStream> => {
-    const asked = performance.now();
-    const stream = await getUserMedia(constraints).catch((error: unknown) => {
-      if (constraints?.audio) refusedAfterMs = Math.round(performance.now() - asked);
+/** The device refused though the page may use the microphone: another app has it, or an iPhone's whim (Ümit #44111). */
+let refusedThoughAllowed = false;
+const REFUSED_AGAIN_MS = 400;
+
+/**
+ * Every microphone and camera of this page is asked for here. It stood in for the browser's own getUserMedia before, which
+ * an iPhone seems to have forgotten: a refusal there came with neither its time nor the earlier tries (Ümit #44111).
+ * No longer `still` wanted, it is not asked for a second time.
+ */
+export async function openMedia(constraints: MediaStreamConstraints, still: () => boolean = () => true): Promise<MediaStream> {
+  if (!constraints.audio) return navigator.mediaDevices.getUserMedia(constraints);
+  const asked = performance.now();
+  refusedThoughAllowed = false;
+  const open = (): Promise<MediaStream> => navigator.mediaDevices.getUserMedia(constraints);
+  const stream = await open()
+    .catch(async (error: unknown) => {
+      const allowed = error instanceof DOMException && error.name === "NotAllowedError" && (await microphonePermission()) === "granted";
+      if (!allowed) throw error;
+      // Asking again asks the person nothing.
+      await new Promise((resolve) => setTimeout(resolve, REFUSED_AGAIN_MS));
+      if (!still()) throw error;
+      const second = await open().catch((again: unknown) => {
+        refusedThoughAllowed = true;
+        throw again;
+      });
+      reportVoice("the microphone, refused though it is allowed, opened at the second try.");
+      return second;
+    })
+    .catch((error: unknown) => {
+      refusedAfterMs = Math.round(performance.now() - asked);
       throw error;
     });
-    // A call's camera (cameras.ts) is no microphone.
-    if (!constraints?.audio) return stream;
-    opened.add(stream);
-    microphoneOpened();
-    return stream;
-  };
+  opened.add(stream);
+  microphoneOpened();
+  return stream;
 }
+
 /**
  * A voice call has the microphone (calls.ts; Can #40083). A recording or dictation meanwhile is for the room before me, not
  * for the call (Ümit #43674): it takes a copy of the call's microphone, as a second one opened on an iPhone cuts the first
@@ -305,13 +327,14 @@ export async function openCallMicrophone(): Promise<MediaStream> {
   const clean = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
   const wanted = chosenMicrophone();
   const open = async (): Promise<MediaStream> => {
-    if (!wanted) return navigator.mediaDevices.getUserMedia({ audio: clean });
+    const still = (): boolean => call === mine;
+    if (!wanted) return openMedia({ audio: clean }, still);
     try {
-      return await navigator.mediaDevices.getUserMedia({ audio: { ...clean, deviceId: { exact: wanted } } });
+      return await openMedia({ audio: { ...clean, deviceId: { exact: wanted } } }, still);
     } catch (err) {
       const name = err instanceof DOMException ? err.name : "";
       if (name !== "NotFoundError" && name !== "OverconstrainedError") throw err;
-      return navigator.mediaDevices.getUserMedia({ audio: clean });
+      return openMedia({ audio: clean }, still);
     }
   };
   mine.mic = await open();
@@ -339,7 +362,7 @@ function stopStrayStreams(except: MediaStream): number {
 }
 
 /** The chosen microphone, else (none chosen, or it is not connected) the default; `fellBack` when the chosen one failed. */
-async function openMicrophone(): Promise<{ stream: MediaStream; fellBack: boolean }> {
+async function openMicrophone(still: () => boolean): Promise<{ stream: MediaStream; fellBack: boolean }> {
   const wanted = chosenMicrophone();
   // Still open from the last recording, the same microphone, live and not muted: taken as it is. iOS can mute a live
   // track (after playing sound, a call, Siri); recording from it gave empty files (Ümit #19582, #19583).
@@ -350,13 +373,13 @@ async function openMicrophone(): Promise<{ stream: MediaStream; fellBack: boolea
     return { stream, fellBack: false };
   }
   closeWarm();
-  if (!wanted) return { stream: await navigator.mediaDevices.getUserMedia({ audio: true }), fellBack: false };
+  if (!wanted) return { stream: await openMedia({ audio: true }, still), fellBack: false };
   try {
-    return { stream: await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: wanted } } }), fellBack: false };
+    return { stream: await openMedia({ audio: { deviceId: { exact: wanted } } }, still), fellBack: false };
   } catch (err) {
     const name = err instanceof DOMException ? err.name : "";
     if (name !== "NotFoundError" && name !== "OverconstrainedError") throw err;
-    return { stream: await navigator.mediaDevices.getUserMedia({ audio: true }), fellBack: true };
+    return { stream: await openMedia({ audio: true }, still), fellBack: true };
   }
 }
 
@@ -563,6 +586,12 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
   opening = true;
   openingAt = pressedAt;
   startCancelled = false;
+  const cancelled = (): boolean => startCancelled || openingAt !== pressedAt || recording !== undefined;
+  // Said, not just gone: a flicker of "Opening the microphone…" with nothing after it told Can nothing (#19308).
+  const sayCancelled = (): void => {
+    showStatus("Not recorded: cancelled while the microphone was opening.");
+    setTimeout(hideStatus, 4000);
+  };
   // The permission prompt, or a slow microphone, can take a moment: say so at once (Ümit #10669).
   showStatus("Opening the microphone… (Esc or 🎤 again cancels)");
   // A microphone that never answers left "opening" set for good, so every later press did nothing at all (Can #19310):
@@ -588,9 +617,10 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
       await quietKnown();
       active = tapStillActive();
       if (whispered) stream = whispered;
-      else ({ stream, fellBack } = await openMicrophone());
+      else ({ stream, fellBack } = await openMicrophone(() => !cancelled()));
       over = quiet("record");
     } catch (err) {
+      if (cancelled()) return sayCancelled();
       hideStatus();
       reportRefusal(err, `the message box, started by ${startedBy}`, waited, active);
       showError(microphoneError(err));
@@ -601,12 +631,9 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
     }
     hideStatus();
     // Cancelled, or another 🎤 press started afresh after the 10 s above: this late microphone is not used.
-    if (startCancelled || openingAt !== pressedAt || recording) {
+    if (cancelled()) {
       for (const track of stream.getTracks()) track.stop();
-      // Said, not just gone: a flicker of "Opening the microphone…" with nothing after it told Can nothing (#19308).
-      showStatus("Not recorded: cancelled while the microphone was opening.");
-      setTimeout(hideStatus, 4000);
-      return;
+      return sayCancelled();
     }
     // The recorder starts the moment the stream is there; the level meter's audio starts beside it, not before it
     // (codex #19325: waiting for the meter added up to a second after "Opening the microphone…" cleared).
@@ -930,7 +957,7 @@ async function finishIntoBox(rec: Recording, cancel: boolean, sendAfter = false)
   if (words !== undefined) box.words = words;
   dom.input.readOnly = false;
   showInBox(box);
-  if (rec.chosen.whispered && box.words) whisperedIntoBox(placeNow());
+  if (rec.chosen.whispered && box.words) whisperedIntoBox(placeNow(), box.words);
   // On a phone the box is left unfocused: focused from code it gets no keyboard, and a tap then brought none (Ümit #24465).
   if (PHONE_TOUCH.matches) dom.input.blur();
   else dom.input.focus();
@@ -1116,6 +1143,9 @@ const TRANSCRIBE_TIMEOUT_MS = 60_000;
 /** Why the microphone did not open, and what to do, in the person's terms rather than the browser's (Ümit #12058). */
 export function microphoneError(err: unknown): string {
   const name = err instanceof DOMException ? err.name : "";
+  if (name === "NotAllowedError" && refusedThoughAllowed) {
+    return "Nothing was recorded: your device refused the microphone, though Agent Hub may use it. Another app may be holding it (a call, a video, a recording): close that, then tap the microphone again.";
+  }
   if (name === "NotAllowedError" || name === "SecurityError") {
     // A Home Screen app has no address bar, so "aA" and the site settings next to the address do not exist there
     // (Ümit #20390).

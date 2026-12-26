@@ -336,6 +336,134 @@ browserTest("another tab's recording and what it plays are not heard in the call
   }
 }, 90_000);
 
+browserTest("while a phone keeps the microphone off, its button is crossed out and the others see it; back, it says so (Ümit #44106)", async () => {
+  const can = await open("can");
+  const umit = await open("umit", true);
+  try {
+    const hers = (await post(hub, "/api/messages", "umit", { from: "umit", to: "#her-own-room", text: "only she is here" })).message.conversationId;
+    await button(can.page, "Call umit").click();
+    await umit.page.getByRole("alertdialog", { name: "can is calling" }).getByRole("button", { name: "Join" }).click({ timeout: 10_000 });
+    await can.page.locator("#call-line", { hasText: "With umit" }).waitFor({ timeout: 10_000 });
+    /** As an iPhone does when another app takes the microphone, and gives it back. */
+    const phone = (type: "mute" | "unmute") => umit.page.evaluate((type) => {
+      for (const track of (window as unknown as { tracks: MediaStreamTrack[] }).tracks) if (track.kind === "audio") track.dispatchEvent(new Event(type));
+    }, type);
+    const off = button(umit.page, "Your device keeps your microphone off: nobody hears you").locator("visible=true").first();
+    const muted = can.page.locator(".call-with", { hasText: "umit (muted)" }).locator("visible=true").first();
+    const cards = umit.page.locator(".call-card");
+    await phone("mute");
+    await off.waitFor({ timeout: 5000 });
+    await muted.waitFor({ timeout: 5000 });
+    expect(await umit.sent(800)).toBe(0);
+    if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/mic-cut.png` });
+    await phone("unmute");
+    await cards.getByText("They can hear you again.").waitFor({ timeout: 5000 });
+    await button(umit.page, "Turn your microphone off").locator("visible=true").first().waitFor({ timeout: 5000 });
+    await muted.waitFor({ state: "hidden", timeout: 5000 });
+    expect(await umit.sent(800)).toBeGreaterThan(5);
+
+    // Given back in the middle of a whisper: said once the whisper is over, and nothing says until then that it is off
+    // (Codex #44151).
+    await umit.page.evaluate((id) => void (location.hash = `#/c/${id}`), hers);
+    await umit.page.getByText("only she is here").first().waitFor({ timeout: 10_000 });
+    await cards.getByText("They can hear you again.").waitFor({ state: "detached", timeout: 10_000 });
+    await umit.page.locator("#voice-btn").tap();
+    await umit.page.getByText("Only this room hears you, not the call.").waitFor({ timeout: 10_000 });
+    await phone("mute");
+    await cards.getByText("Your device has turned your microphone off").waitFor({ timeout: 5000 });
+    await phone("unmute");
+    await cards.getByText("Your device has turned your microphone off").waitFor({ state: "detached", timeout: 1500 });
+    expect([await cards.getByText("They can hear you again.").count(), await umit.sent(500)]).toEqual([0, 0]);
+    await Bun.sleep(1200);
+    await umit.page.locator("#voice-btn").tap();
+    await cards.getByText("They can hear you again.").waitFor({ timeout: 5000 });
+    expect(await umit.sent(800)).toBeGreaterThan(5);
+
+    // Off by her own press before: it stays off, and nothing says that they hear her.
+    await button(umit.page, "Turn your microphone off").locator("visible=true").first().tap();
+    await phone("mute");
+    await off.waitFor({ timeout: 5000 });
+    await cards.getByText("They can hear you again.").waitFor({ state: "detached", timeout: 10_000 });
+    await phone("unmute");
+    await button(umit.page, "Your microphone is off: turn it on").locator("visible=true").first().waitFor({ timeout: 5000 });
+    expect([await cards.getByText("They can hear you again.").count(), await umit.sent(500)]).toEqual([0, 0]);
+    expect([...can.errors, ...umit.errors]).toEqual([]);
+  } finally {
+    await can.context.close();
+    await umit.context.close();
+  }
+}, 60_000);
+
+browserTest("words whispered into the box are marked once sent, though sent by Retry; not what was typed in their place, nor another room's draft (Codex #44070)", async () => {
+  const can = await open("can");
+  const umit = await open("umit", true);
+  const { page } = can;
+  try {
+    const [first, second] = [
+      (await post(hub, "/api/messages", "can", { from: "can", to: "#box-one", text: "room one" })).message.conversationId,
+      (await post(hub, "/api/messages", "can", { from: "can", to: "#box-two", text: "room two" })).message.conversationId,
+    ];
+    await page.evaluate((key) => localStorage.setItem(key, "1"), "agent-bus.voiceIntoBox");
+    await button(page, "Call umit").click();
+    await umit.page.getByRole("alertdialog", { name: "can is calling" }).getByRole("button", { name: "Join" }).click({ timeout: 10_000 });
+    await page.locator("#call-line", { hasText: "With umit" }).waitFor({ timeout: 10_000 });
+    const box = page.locator("#composer-input");
+    const go = async (room: string, sight: string) => {
+      await page.evaluate((id) => void (location.hash = `#/c/${id}`), room);
+      await page.locator("#message-list").getByText(sight).first().waitFor({ timeout: 10_000 });
+    };
+    const dictate = async () => {
+      await page.locator("#voice-btn").click();
+      await page.getByText("Only this room hears you, not the call.").waitFor({ timeout: 10_000 });
+      await Bun.sleep(1500);
+      await page.locator("#voice-btn").click();
+      for (const by = Date.now() + 10_000; !((await box.inputValue()) === "we ship on friday" && (await box.isEditable())); await Bun.sleep(50)) if (Date.now() > by) throw new Error(`the box has "${await box.inputValue()}"`);
+    };
+    const marked = async (text: string) => {
+      const message = page.locator("#message-list .msg", { hasText: text }).last();
+      await message.waitFor({ timeout: 10_000 });
+      await Bun.sleep(300);
+      return (await message.getByText("Only this room heard you").count()) > 0;
+    };
+    // Two drafts; each keeps its own.
+    await go(first, "room one");
+    await dictate();
+    await go(second, "room two");
+    await dictate();
+    await go(first, "room one");
+    // Unconfirmed at first, and sent by Retry; what is typed after it is no whisper.
+    await page.route("**/api/messages", (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
+    await box.press("Enter");
+    const retry = page.getByRole("button", { name: "Retry" }).first();
+    await retry.waitFor({ timeout: 60_000 });
+    await page.unroute("**/api/messages");
+    await retry.click();
+    expect(await marked("we ship on friday")).toBe(true);
+    await box.fill("typed after it");
+    await box.press("Enter");
+    expect(await marked("typed after it")).toBe(false);
+    // Replaced in one go, it is typed.
+    await go(second, "room two");
+    expect(await box.inputValue()).toBe("we ship on friday");
+    await box.fill("something else entirely");
+    await box.press("Enter");
+    expect(await marked("something else entirely")).toBe(false);
+    // Emptied and written again, though with nearly the same words.
+    await dictate();
+    await box.fill("");
+    await box.fill("we ship on Monday");
+    await box.press("Enter");
+    expect(await marked("we ship on Monday")).toBe(false);
+    await dictate();
+    await box.press("Enter");
+    expect(await marked("we ship on friday")).toBe(true);
+    expect([...can.errors, ...umit.errors]).toEqual([]);
+  } finally {
+    await can.context.close();
+    await umit.context.close();
+  }
+}, 120_000);
+
 browserTest("on a phone in a room the call's buttons stay in sight, and a prompt can be answered over an open window", async () => {
   const can = await open("can");
   const umit = await open("umit", true);
