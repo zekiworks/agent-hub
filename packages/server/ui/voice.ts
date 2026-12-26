@@ -13,11 +13,12 @@ import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon } from "./icons";
 import { viewHash } from "./routing";
-import { deliver, EXPIRED_TEXT, fileIdOf, placeConfirmedIn, postToView, replayable, UNCONFIRMED_TEXT, Unconfirmed, uploadFile } from "./send";
+import { deliver, EXPIRED_TEXT, fileIdOf, placeConfirmedIn, placeNow, postToView, replayable, UNCONFIRMED_TEXT, Unconfirmed, uploadFile } from "./send";
 import { spokenMentions } from "../src/spoken";
 import { quiet, quietKnown, quietOpening, quietPress } from "./quiet";
 import { conversationTitle, state, type Staged, type View } from "./state";
 import { refetchMessage, replyExpected, replyPath } from "./threads";
+import { whisperedIntoBox } from "./whispered";
 
 /** A press shorter than this is a click: recording goes on until Send. Longer: hold to talk, let go to send. */
 const MIN_RECORDING_MS = 600;
@@ -639,7 +640,7 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
       lastLevelAt: 0,
       frame: 0,
       view,
-      chosen,
+      chosen: whispered && hooks.callFrom(view) === "elsewhere" ? { ...chosen, whispered: true } : chosen,
       heard: false,
       spoke: false,
       live: false,
@@ -929,6 +930,7 @@ async function finishIntoBox(rec: Recording, cancel: boolean, sendAfter = false)
   if (words !== undefined) box.words = words;
   dom.input.readOnly = false;
   showInBox(box);
+  if (rec.chosen.whispered && box.words) whisperedIntoBox(placeNow());
   // On a phone the box is left unfocused: focused from code it gets no keyboard, and a tap then brought none (Ümit #24465).
   if (PHONE_TOUCH.matches) dom.input.blur();
   else dom.input.focus();

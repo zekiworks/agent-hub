@@ -15,6 +15,8 @@ import { openThread, threadTail } from "./threads";
 
 /** What a message answers, taken when its sending (or recording) starts (codex-ui #10825, #11603, #11711). */
 export interface Chosen {
+  /** Said during a call into another room (whispered.ts). */
+  whispered?: true;
   reply: Message | undefined;
   item: ItemReply | undefined;
   /** The paragraph of `reply` it answers (Ümit #13981). */

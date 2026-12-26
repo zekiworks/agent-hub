@@ -177,6 +177,9 @@ browserTest("🎤 held during a call is heard only by the room before me: the ca
     const sent = async () => ((await (await fetch(`${hub.url}/api/conversations/${room}/messages`, { headers: hub.as("can") })).json()) as { messages: { files: { name: string; size: number }[] }[] }).messages.filter((m) => m.files.length > 0);
     for (const by = Date.now() + 10_000; (await sent()).length === 0; await Bun.sleep(100)) if (Date.now() > by) throw new Error("no voice message came");
     expect((await sent())[0]!.files[0]!.size).toBeGreaterThan(5000);
+    const line = can.page.getByText("Only this room heard you", { exact: true });
+    await line.waitFor({ timeout: 5000 });
+    if (process.env.SHOTS) await can.page.screenshot({ path: `${process.env.SHOTS}/whispered.png` });
     for (const by = Date.now() + 5000; (await umit.page.locator(".call-with", { hasText: "can (muted)" }).count()) > 0; await Bun.sleep(50)) if (Date.now() > by) throw new Error("he stayed muted");
     expect(await umit.loudest(2500)).toBeGreaterThan(0.05);
 
@@ -201,6 +204,7 @@ browserTest("🎤 held during a call is heard only by the room before me: the ca
     await can.page.mouse.up();
     // The first message between them opens their conversation once it is there.
     await can.page.locator(".msg-audio audio").waitFor({ timeout: 10_000 });
+    expect(await line.count()).toBe(0);
     await can.page.evaluate((room) => void (location.hash = `#/c/${room}`), room);
     await hint("Hold to whisper");
     await Bun.sleep(1000);

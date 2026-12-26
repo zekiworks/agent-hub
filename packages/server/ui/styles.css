@@ -5091,6 +5091,19 @@ ul.md-list ul.md-list { list-style: circle; }
   color: var(--muted);
   cursor: default;
 }
+/* Said during a call into this room, not into the call (whispered.ts; Ümit #43688). */
+.msg-whispered {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  color: var(--success);
+  font-size: 13px;
+}
+.msg-whispered svg {
+  width: 14px;
+  height: 14px;
+}
 /* A shortened line ("○ 24 held", "woke 40 agents") opens to every name on a click (render.ts renderReceipts; Can #26151). */
 .msg-receipts.msg-receipts-folds {
   cursor: pointer;
