@@ -1,5 +1,6 @@
 // Paste beside 🎤 in the New bug form on a phone (Ümit #44162): holding a finger in a box until the iPhone offers its own
 // Paste was hard. One tap fills in both the title and the description from a text of several lines.
+import { insertText } from "./file-link";
 import { h, tapOnTouchEnd } from "./html";
 import { setIcon } from "./icons";
 import { TOUCH } from "./send";
@@ -12,19 +13,23 @@ const titleOf = (line: string): string =>
     .replace(/^(\*\*)?title(?::\1|\1:)\s*/i, "")
     .trim();
 
-const changed = (field: HTMLTextAreaElement): void => void field.dispatchEvent(new Event("input", { bubbles: true }));
-
-/** Puts `text` where the cursor is, in place of what is selected. */
-function insert(field: HTMLTextAreaElement, text: string): void {
-  field.setRangeText(text, field.selectionStart, field.selectionEnd, "end");
-  changed(field);
+/** Puts `text` in place of `from`–`to`, or of what is selected, as if typed there: Undo takes it back (Codex #44234). */
+function put(field: HTMLTextAreaElement, text: string, from = field.selectionStart, to = field.selectionEnd): void {
+  const had = document.activeElement;
+  field.focus({ preventScroll: true });
+  field.setSelectionRange(from, to);
+  insertText(field, text);
+  // No keyboard comes up for a box that had none.
+  if (had === field) return;
+  field.blur();
+  if (had instanceof HTMLElement) had.focus({ preventScroll: true });
 }
 
 /** Puts `text` after what is there, a blank line between. */
 function addAfter(field: HTMLTextAreaElement, text: string): void {
   const before = field.value;
-  field.value = before.trim() ? `${before}${before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n"}${text}` : text;
-  changed(field);
+  if (!before.trim()) return put(field, text, 0, before.length);
+  put(field, `${before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n"}${text}`, before.length, before.length);
 }
 
 /**
@@ -32,7 +37,8 @@ function addAfter(field: HTMLTextAreaElement, text: string): void {
  * what does not fit the title is in the description. Gives what there is to say about it.
  */
 function take(pasted: string, into: HTMLTextAreaElement, title: HTMLTextAreaElement, description: HTMLTextAreaElement): string {
-  const text = pasted.replace(/\r\n?/g, "\n").replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
+  const whole = pasted.replace(/\r\n?/g, "\n");
+  const text = whole.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
   if (!text) return "There is no text to paste.";
   // Dictation or the title model writes into one of them.
   if (title.readOnly || title.disabled || description.readOnly) return "Something is still being written here. Paste again after it.";
@@ -44,23 +50,23 @@ function take(pasted: string, into: HTMLTextAreaElement, title: HTMLTextAreaElem
       addAfter(description, text);
       return line ? "The first line is too long for a title: all of it is in the description." : "";
     }
-    title.value = line;
-    changed(title);
+    put(title, line, 0, title.value.length);
     addAfter(description, more.join("\n").replace(/^(?:[^\S\n]*\n)+/, ""));
     return "";
   }
   if (into === description) {
-    insert(description, pasted.replace(/\r\n?/g, "\n"));
+    put(description, whole);
     return "";
   }
-  const line = (untitled && titleOf(text)) || text.replace(/\s+/g, " ").trim();
+  // Within a title its spaces count: "green " before "blue" (Codex #44234).
+  const line = untitled ? titleOf(text) || text.trim() : whole.replace(/^\n+|\n+$/g, "").replace(/\s*\n\s*/g, " ");
   const kept = untitled ? 0 : title.value.length - (title.selectionEnd - title.selectionStart);
   if (kept + line.length > title.maxLength) {
     addAfter(description, text);
     return "Too long for the title: it is in the description.";
   }
-  if (untitled) title.value = "";
-  insert(title, line);
+  if (untitled) put(title, line, 0, title.value.length);
+  else put(title, line);
   return "";
 }
 
