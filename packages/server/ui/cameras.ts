@@ -22,6 +22,7 @@ import { icon, setIcon } from "./icons";
 import { Pace } from "./pace";
 import type { ScreenView } from "./screen-worker";
 import { participantDisplayName, state as page } from "./state";
+import { openMedia } from "./voice";
 
 /** Without a new picture for this long a camera's last one goes: its person is not frozen, their connection is. */
 const STALE_MS = 3000;
@@ -146,7 +147,7 @@ async function openCamera(facing: Facing): Promise<void> {
   camera = mine;
   draw();
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: PICTURE_SIDE }, height: { ideal: (PICTURE_SIDE * 3) / 4 } } });
+    const stream = await openMedia({ video: { facingMode: facing, width: { ideal: PICTURE_SIDE }, height: { ideal: (PICTURE_SIDE * 3) / 4 } } });
     // Turned off, hung up or moved while the browser asked.
     if (camera !== mine) return stop(stream);
     const track = stream.getVideoTracks()[0]!;

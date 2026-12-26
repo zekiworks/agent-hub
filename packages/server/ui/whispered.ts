@@ -13,9 +13,18 @@ export function markWhispered(seq: number): void {
 
 export const wasWhispered = (seq: number): boolean => seqs.has(seq);
 
-/** The place whose message box has words that were whispered into it, until they are sent or cleared. */
-let box: string | undefined;
-export function whisperedIntoBox(place: string | undefined): void {
-  box = place;
+/** What was whispered into the message box, by the place whose draft it is in, until that is sent (Codex #44070). */
+const drafts = new Map<string, string>();
+export function whisperedIntoBox(place: string, words: string): void {
+  drafts.set(place, `${drafts.get(place) ?? ""} ${words}`);
 }
-export const boxWhispered = (place: string): boolean => box === place;
+export const whisperSent = (place: string): boolean => drafts.delete(place);
+
+const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** Whether `text`, the draft of `place`, still has most of what was whispered into it: corrected, not written anew. */
+export function hasWhisper(place: string, text: string): boolean {
+  const said = wordsOf(drafts.get(place) ?? "");
+  const there = new Set(wordsOf(text));
+  return said.length > 0 && said.filter((word) => there.has(word)).length > said.length / 2;
+}
