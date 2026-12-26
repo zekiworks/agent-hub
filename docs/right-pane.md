@@ -152,11 +152,14 @@ An Excel file (.xlsx, .xlsm) or a CSV (.csv, .tsv) opens in the File tab as a ta
 workbook with several sheets has a button for each. The rows the author froze at the top (up to four, else the first row)
 and the first column stay in sight; numbers stand at the right. With the keyboard, Tab goes to the table and the arrows
 scroll it. A CSV has its plain text behind **Source** (`</>` under ⋯) and is copied as that text; its separator (comma,
-semicolon or tab) is found from its first lines.
+semicolon or tab) is found from its first lines. Where these leave it open ("Doe; Amy,12,Open"), the one that gives more
+columns is taken, and **Comma**, **Semicolon** and **Tab** over the table choose another.
 
-- Numbers, percentages, dates and times show as the cell's format says; colours, fonts and column widths do not. A date
+- Numbers, percentages, dates and times show as the cell's format says; colours, fonts and column widths do not. Where a
+  format asks for something not done here (fractions, conditions), the number shows plainly. A date
   format that follows the reader's computer in Excel shows as 2026-12-26. A formula shows the result saved in the file and
   is never worked out; where the file has none (written by a script), its text shows.
+- Merged cells are one cell; areas that lie over each other, and those over 20,000, show apart, which is said.
 - Left out, and said over the table: hidden sheets, rows and columns, charts and pictures, and what is over the limits:
   2,000 rows, 100 columns, 40,000 cells, 2,000 letters a cell. The file itself may have 2 MB, as any other opened here.
 - A file with a password, a damaged one, an old .xls, an .xlsb, or one over 32 MB a sheet or 64 MB in all once unpacked

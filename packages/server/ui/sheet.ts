@@ -25,6 +25,8 @@ export const MAX_COLUMNS = 100;
 /** Cells drawn, empty ones too, and the letters in them. */
 const MAX_CELLS = 40_000;
 const MAX_LETTERS = 2_000_000;
+/** Merged areas kept of a sheet: each is two cells or more, so no more than these fit in the cells drawn. */
+const MAX_MERGED = MAX_CELLS / 2;
 /** Letters shown of one cell. */
 const MAX_CELL_LETTERS = 2000;
 /** Rows an author froze at the top that stay in sight; more would fill a phone's screen. */
@@ -57,7 +59,10 @@ interface Area {
 
 export interface Sheet {
   rows: Row[];
+  /** Those that reach into the rows read. */
   merged: Area[];
+  /** There are more of them than were kept. */
+  moreMerged?: boolean;
   hiddenColumns: Array<{ from: number; to: number }>;
   /** Rows frozen at the top by the author. */
   frozen: number;
@@ -257,7 +262,7 @@ const unescaped = (text: string): string => (text.includes("_x") ? text.replace(
 const FORMATS: Record<number, string> = {
   1: "0", 2: "0.00", 3: "#,##0", 4: "#,##0.00", 9: "0%", 10: "0.00%", 11: "0.00E+00",
   14: "yyyy-mm-dd", 15: "d-mmm-yy", 16: "d-mmm", 17: "mmm-yy", 18: "h:mm AM/PM", 19: "h:mm:ss AM/PM", 20: "h:mm", 21: "h:mm:ss", 22: "yyyy-mm-dd h:mm",
-  37: "#,##0;(#,##0)", 38: "#,##0;(#,##0)", 39: "#,##0.00;(#,##0.00)", 40: "#,##0.00;(#,##0.00)", 41: "#,##0", 42: "#,##0", 43: "#,##0.00", 44: "#,##0.00",
+  37: "#,##0;(#,##0)", 38: "#,##0;(#,##0)", 39: "#,##0.00;(#,##0.00)", 40: "#,##0.00;(#,##0.00)", 41: '#,##0;(#,##0);"-"', 43: '#,##0.00;(#,##0.00);"-"',
   45: "mm:ss", 46: "[h]:mm:ss", 47: "mm:ss.0", 48: "##0.0E+0",
 };
 // East Asian dates.
@@ -273,68 +278,98 @@ function general(n: number): string {
 /** A piece of a format: words as they are, or letters that say how the number is written. */
 type Piece = { words: string } | { code: string };
 
-/** The parts of a format between its ";" (for numbers above zero, below, zero); undefined when parts have conditions. */
+/** The parts of a format between its ";" (for numbers above zero, below, zero); undefined when one holds what this does not know (a condition). */
 function parts(format: string): Piece[][] | undefined {
   const all: Piece[][] = [[]];
-  for (const [mark, quoted, escaped, spaced, , bracket] of format.matchAll(/"([^"]*)"|\\(.)|_(.)|\*(.)|\[([^\]]*)\]|[^]/g)) {
+  for (const [mark, quoted, escaped, spaced, filled, bracket] of format.matchAll(/"([^"]*)"|\\([^])|_([^])|\*([^])|\[([^\]]*)\]|[^]/gu)) {
     const now = all.at(-1)!;
     const last = now.at(-1);
     if (mark === ";") all.push([]);
     else if (quoted !== undefined || escaped !== undefined) now.push({ words: quoted ?? escaped! });
     else if (spaced !== undefined) now.push({ words: " " });
+    // Repeated to fill the cell's width, most often a space.
+    else if (filled !== undefined) continue;
     else if (bracket !== undefined) {
-      if (/^[<>=]/.test(bracket)) return undefined;
-      const currency = /^\$([^-]+)/.exec(bracket)?.[1];
+      const currency = /^\$([^-]*)(?:-[\w,]*)?$/.exec(bracket)?.[1];
       if (currency) now.push({ words: currency });
       else if (/^(h+|m+|s+)$/i.test(bracket)) now.push({ code: mark });
-    } else if (mark.length === 1) {
-      if (last && "code" in last) last.code += mark;
-      else now.push({ code: mark });
-    }
+      else if (currency === undefined && !/^(black|blue|cyan|green|magenta|red|white|yellow|colou?r ?\d+)$/i.test(bracket)) return undefined;
+    } else if (last && "code" in last) last.code += mark;
+    else now.push({ code: mark });
   }
-  return all;
+  // A fourth part, or a last one with "@", is for texts.
+  if (all.length === 4 || (all.length > 1 && all.at(-1)!.some((piece) => "code" in piece && piece.code.includes("@")))) all.pop();
+  return all.length > 3 ? undefined : all;
 }
 
-/** `n` written as `format` says; plainly where the format is one this does not know (fractions, conditions). */
+/** Where the digits go: "#,##0.00", with a comma at its end for each three digits left out, or "0.00E+00". */
+const DIGITS = /(?:[0#?][0#?,]*(?:\.[0#?]*)?|\.[0#?]+),*(?:E[+-][0#?]+)?/gi;
+/** What a format may hold beside them without quotes. */
+const PLAIN = /^[\s$+\-():!^&'~{}<>=%\u0080-\uffff]*$/;
+
+/** `n` written as `format` says, or plainly where any of the format is not known here (fractions, conditions, its own numerals). */
 export function formatted(n: number, format: string, from1904 = false): string {
   // No longer than Excel takes one.
   const all = parts(format.slice(0, 255));
-  if (!all) return general(n);
+  if (!all || (all.length === 1 && all[0]!.length === 0)) return general(n);
   const below = n < 0 && all.length > 1;
   const part = all[below ? 1 : n === 0 && all.length > 2 ? 2 : 0]!;
-  const code = part.map((piece) => ("code" in piece ? piece.code : "")).join("");
-  const words = (write: (code: string) => string): string => part.map((piece) => ("words" in piece ? piece.words : write(piece.code))).join("").trim();
-  if (/general/i.test(code)) return words((c) => c.replace(/general/i, general(below ? -n : n)));
-  if (/[ymdhs]/i.test(code)) return dated(n, part, from1904) ?? general(n);
-  // "-" for a zero, or nothing at all.
-  if (code.trim() === "" && all.length > 1) return words((c) => c);
-  const number = /[0#?][0#?,]*(?:\.[0#?]*)?(?:E[+-]?[0#?]+)?/gi;
-  if (/\//.test(code) || (code.match(number) ?? []).length !== 1) return general(n);
-  const sign = n < 0 && !below ? "-" : "";
-  const written = words((c) => c.replace(number, (digits) => numbered(Math.abs(n) * 100 ** (code.match(/%/g)?.length ?? 0), digits)));
-  // Where only a colour tells it from one above zero, the sign does it here.
-  if (below && written && !/[-(]/.test(written)) return `-${written}`;
-  // Nothing is left of a small number below zero: 0.00, not -0.00.
-  return /[1-9]/.test(written) ? sign + written : written;
+  const code = codeOf(part);
+  if (/[ymdhs]/i.test(code.replace(/general/gi, ""))) return dated(n, part, from1904) ?? general(n);
+  const written = filledIn(Math.abs(n), part);
+  if (written === undefined) return general(n);
+  if (!below) return n < 0 && written.some ? `-${written.text}` : written.text;
+  // Where only a colour tells it from a number above zero, the sign does it here.
+  const above = filledIn(Math.abs(n), all[0]!)?.text ?? "";
+  const signs = (text: string): string => text.replace(/[\d.,]/g, "");
+  return written.some && written.text && signs(written.text) === signs(above) ? `-${written.text}` : written.text;
 }
 
-function numbered(n: number, digits: string): string {
-  // Room for digits, but none that must be there.
-  if (n === 0 && !digits.includes("0")) return "";
-  const [, whole = "", scale = "", decimals = "", power] = /^([0#?,]*?)(,*)(?:\.([0#?]*))?(E.*)?$/i.exec(digits) ?? [];
-  const least = decimals.replace(/[^0]/g, "").length;
+const codeOf = (part: Piece[]): string => part.map((piece) => ("code" in piece ? piece.code : "")).join("");
+
+/**
+ * `n`, not below zero, in a format's `part`, and whether some of it is left to see (0.001 as 0.00 is not: no sign goes
+ * before it); undefined when the part is not known in full.
+ */
+function filledIn(n: number, part: Piece[]): { text: string; some: boolean } | undefined {
+  const code = codeOf(part);
+  const spots = /general/i.test(code) ? /general/gi : DIGITS;
+  const found = code.match(spots) ?? [];
+  if (found.length > 1 || !PLAIN.test(code.replace(spots, ""))) return undefined;
+  const value = n * 100 ** (code.match(/%/g)?.length ?? 0);
+  const digits = found[0] === undefined ? "" : spots === DIGITS ? numbered(value, found[0]) : general(value);
+  if (digits === undefined) return undefined;
+  const text = part.map((piece) => ("words" in piece ? piece.words : piece.code.replace(spots, () => digits))).join("").trim();
+  return { text, some: found.length === 0 || /[1-9]/.test(digits) };
+}
+
+/** `n` as `digits`, a match of DIGITS, says; undefined for one Excel fills in a way this does not. */
+function numbered(n: number, digits: string): string | undefined {
+  const [, whole = "", point, decimals = "", scale = "", power] = /^([0#?,]*?)(?:(\.)([0#?]*))?(,*)(E.*)?$/i.exec(digits)!;
+  // The commas right before the point leave out three digits each too.
+  const [, places = "", leftOut = ""] = /^(.*?)(,*)$/.exec(whole)!;
+  const thousands = leftOut.length + scale.length;
+  if (decimals.length > 20 || places.length > 21) return undefined;
   if (power) {
-    const [value = "", exponent = ""] = n.toExponential(Math.min(20, decimals.length)).split("e");
-    return `${value}E${exponent[0]}${exponent.slice(1).padStart(power.replace(/[^0]/g, "").length, "0")}`;
+    // Only the usual one digit before the point: "##0.0E+0" counts in thousands.
+    if (!/^[0#?]$/.test(whole) || /[^0]/.test(decimals) || thousands || !/^E[+-]0+$/i.test(power)) return undefined;
+    const [value = "", exponent = ""] = n.toExponential(decimals.length).split("e");
+    const sign = exponent.startsWith("-") ? "-" : power[1] === "+" ? "+" : "";
+    return `${value}${power[0]}${sign}${exponent.slice(1).padStart(power.length - 2, "0")}`;
   }
+  // From its first 0 on, each place before the point has a digit, and up to its last 0 each after it.
+  const first = places.replace(/,/g, "").indexOf("0");
+  const least = first < 0 ? 0 : places.replace(/,/g, "").length - first;
   // As a decimal text of Excel's 15 digits: 1.005 is rounded to 1.01, though the computer's number lies just below it.
-  const exact = String(Number((n / 1000 ** scale.length).toPrecision(15))) as `${number}`;
-  return new Intl.NumberFormat("en-US", {
-    useGrouping: whole.includes(","),
-    minimumIntegerDigits: Math.min(21, Math.max(1, whole.replace(/[^0]/g, "").length)),
-    minimumFractionDigits: Math.min(20, least),
-    maximumFractionDigits: Math.min(20, decimals.length),
+  const exact = String(Number((n / 1000 ** thousands).toPrecision(15))) as `${number}`;
+  const text = new Intl.NumberFormat("en-US", {
+    useGrouping: places.includes(","),
+    minimumIntegerDigits: Math.max(1, least),
+    minimumFractionDigits: decimals.lastIndexOf("0") + 1,
+    maximumFractionDigits: decimals.length,
   }).format(exact);
+  // "#" writes no 0 of its own; the point stands also with nothing after it, as in Excel.
+  return (least === 0 ? text.replace(/^0(?=\.|$)/, "") : text) + (point && !text.includes(".") ? "." : "");
 }
 
 const DAY = 86_400_000;
@@ -355,6 +390,8 @@ function dated(n: number, part: Piece[], from1904: boolean): string | undefined 
     "words" in piece ? [piece] : (piece.code.match(/\[[hms]+\]|y+|m+|d+|h+|s+(?:\.0+)?|AM\/PM|A\/P|[^]/gi) ?? []).map((code) => ({ code }))
   );
   const codes = marks.map((mark) => ("code" in mark ? mark.code.toLowerCase() : ""));
+  // A letter of another calendar, or digits: not known here.
+  if (codes.some((c) => c && !/^(\[[hms]+\]|y+|m+|d+|h+|s+(\.0+)?|am\/pm|a\/p)$/.test(c) && !PLAIN.test(c) && !/^[,./]$/.test(c))) return undefined;
   // To the second where seconds are written (or the part of one), else to the thousandth: 0.7 of a day is not 16:47:59.
   const second = codes.find((c) => c.startsWith("s"));
   const unit = second === undefined ? 1 : 1000 / 10 ** Math.min(3, second.split(".")[1]?.length ?? 0);
@@ -520,9 +557,9 @@ export function readWorkbook(bytes: Uint8Array<ArrayBuffer>): Promise<Workbook> 
 }
 
 function readSheet(xml: Xml, formats: string[], from1904: boolean): Sheet & { shared: Array<{ cell: Cell; at: number }> } {
-  const sheet = { rows: [] as Row[], merged: [] as Area[], hiddenColumns: [] as Sheet["hiddenColumns"], frozen: 0, more: false, drawings: false };
+  const sheet = { rows: [] as Row[], merged: [] as Area[], moreMerged: false, hiddenColumns: [] as Sheet["hiddenColumns"], frozen: 0, more: false, drawings: false };
   const shared: Array<{ cell: Cell; at: number }> = [];
-  let [whole, cells, row] = [false, 0, 0];
+  let [whole, cells, row, lastRow] = [false, 0, 0, 0];
   while (xml.next()) {
     if (xml.closing) {
       whole ||= xml.name === "worksheet";
@@ -564,12 +601,18 @@ function readSheet(xml: Xml, formats: string[], from1904: boolean): Sheet & { sh
           }
         }
         // Rows that are only coloured or framed hold nothing; those before the first with something do not count.
-        if (read.cells.length > 0) sheet.rows.push(read);
+        if (read.cells.length > 0) {
+          sheet.rows.push(read);
+          lastRow = Math.max(lastRow, row);
+        }
         break;
       }
       case "mergeCell": {
-        const [from, to] = (xml.attributes.get("ref") ?? "").split(":").map(place);
-        if (from && to) sheet.merged.push({ top: from.row, left: from.column, bottom: to.row, right: to.column });
+        // They come after the rows: one below the last row read is not kept, nor missed.
+        const [from, to] = (xml.attributes.get("ref") ?? "").split(":", 2).map(place);
+        if (!from || !to || from.row > lastRow) break;
+        if (sheet.merged.length < MAX_MERGED) sheet.merged.push({ top: from.row, left: from.column, bottom: to.row, right: to.column });
+        else sheet.moreMerged = true;
         break;
       }
       case "drawing":
@@ -650,31 +693,53 @@ function* csvLines(text: string, separator: string, most: number): Generator<str
   }
 }
 
+/** A number whose comma is its decimal comma ("1,5") or stands between thousands ("1,234.50"). */
+const COMMA_NUMBER = /^\s*[-+]?(?:(?:\d+|\d{1,3}(?:\.\d{3})+),\d+|\d{1,3}(?:,\d{3})+(?:\.\d+)?)\s*%?\s*$/;
+
 /**
- * What separates the fields: the mark that gives most of the first lines the same number of them. Of two that do, the
- * semicolon goes before the comma, which then stands in the numbers ("1,5;2,5", as Excel writes in Turkish and German).
+ * What may separate the fields of a CSV, the likeliest first; more than one when its first lines leave it open. The mark
+ * that gives most lines the same number of fields, then the one that gives more: "Doe; Amy,12,Open" has three. But a
+ * comma inside whole numbers between other marks belongs to them: "1,5;2,5", as Excel writes in Turkish and German, has two.
  */
-function separatorOf(text: string): string {
-  let best = { mark: ",", lines: 0 };
-  for (const mark of ["\t", ";", ","]) {
+export function csvSeparators(source: string): string[] {
+  const { text, named } = csvHead(source);
+  if (named) return [named];
+  const found = [",", ";", "\t"].map((mark) => {
+    const lines = [...csvLines(text, mark, 20)].filter((line) => line.length > 1);
     const counts = new Map<number, number>();
-    for (const line of csvLines(text, mark, 20)) if (line.length > 1) counts.set(line.length, (counts.get(line.length) ?? 0) + 1);
-    const lines = Math.max(0, ...counts.values());
-    if (lines > best.lines) best = { mark, lines };
-  }
-  return best.mark;
+    for (const line of lines) counts.set(line.length, (counts.get(line.length) ?? 0) + 1);
+    const most = Math.max(0, ...counts.values());
+    const fields = lines.flat().filter((field) => field.includes(","));
+    const numbers = mark === "," ? 0 : fields.filter((field) => COMMA_NUMBER.test(field)).length;
+    // Whether commas are parts of numbers here: in all fields that have one, or on most lines.
+    const [all, often] = [numbers > 0 && numbers === fields.length, lines.length > 0 && numbers * 2 >= lines.length];
+    return { mark, lines: most, columns: Math.max(0, ...[...counts].flatMap(([columns, n]) => (n === most ? [columns] : []))), all, often };
+  });
+  const best = Math.max(...found.map(({ lines }) => lines));
+  if (best === 0) return [","];
+  const likely = found.filter(({ lines }) => lines === best);
+  const inNumbers = likely.some(({ all }) => all);
+  const commaLast = likely.some(({ often }) => often);
+  return likely
+    .filter(({ mark }) => mark !== "," || !inNumbers)
+    .sort((a, b) => (commaLast ? Number(a.mark === ",") - Number(b.mark === ",") : 0) || b.columns - a.columns)
+    .map(({ mark }) => mark);
+}
+
+/** The text of a CSV without its byte order mark and the line "sep=;", with which Excel names the separator. */
+function csvHead(source: string): { text: string; named?: string } {
+  const text = source.replace(/^\uFEFF/, "");
+  const [line, named] = /^sep=(.)\r?\n/i.exec(text) ?? [];
+  return line && named ? { text: text.slice(line.length), named } : { text };
 }
 
 const isNumber = (value: string): boolean => value.length < 40 && /^\s*[-+]?[\d.,]*\d[\d.,]*\s*%?\s*$/.test(value);
 
-export function readCsv(source: string): Sheet {
-  // A byte order mark, and the line "sep=;" Excel takes as the separator's name.
-  let text = source.replace(/^\uFEFF/, "");
-  const named = /^sep=(.)\r?\n/i.exec(text);
-  if (named) text = text.slice(named[0].length);
+export function readCsv(source: string, separator = csvSeparators(source)[0]!): Sheet {
+  const { text } = csvHead(source);
   const rows: Row[] = [];
   let [row, cells] = [0, 0];
-  for (const line of csvLines(text, named?.[1] ?? separatorOf(text), Infinity)) {
+  for (const line of csvLines(text, separator, Infinity)) {
     row++;
     if (cells >= MAX_CELLS || row - (rows[0]?.row ?? row) >= MAX_ROWS) return { rows, merged: [], hiddenColumns: [], frozen: 0, more: true, drawings: false };
     const filled = line.flatMap((value, i): Cell[] => (value === "" ? [] : [{ column: i + 1, text: value, value, ...(isNumber(value) ? { number: true as const } : {}) }]));
@@ -704,6 +769,17 @@ export interface Drawn {
 }
 
 const count = (n: number, one: string): string => `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
+
+/** How many of `numbers`, which rise, are below `from`: the place of the first that is not. */
+function placeOf(numbers: readonly number[], from: number): number {
+  let [low, high] = [0, numbers.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (numbers[middle]! < from) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
 
 /** `sheet` as the rows and cells to draw, from its first filled row and column on, within the bounds above. */
 export function drawn(sheet: Sheet, hiddenSheets = 0, otherSheets = 0): Drawn {
@@ -747,25 +823,34 @@ export function drawn(sheet: Sheet, hiddenSheets = 0, otherSheets = 0): Drawn {
     rows.set(at, rows.size);
   }
 
-  // A merged area is one cell, over what is shown of it. Real ones never lie over each other: together they are no more
-  // than the cells drawn, and what a made-up file has beyond that is left.
+  // A merged area is one cell, over what is shown of it. Real ones never lie over each other, so together they are no
+  // more than the cells drawn; one that does is left apart, and looking for that ends for a file made of such areas.
   const width = columns.size;
   const covered = new Uint8Array(rows.size * width);
   const spans = new Map<number, { rows: number; columns: number; from: Area }>();
-  const placesIn = (all: Map<number, number>, from: number, to: number): number[] => [...all].flatMap(([at, shown]) => (at >= from && at <= to ? [shown] : []));
-  const head = rows.size < 2 ? 0 : Math.min(rows.size - 1, Math.max(1, sheet.frozen <= MAX_HEAD_ROWS ? placesIn(rows, 1, sheet.frozen).length : 0));
-  const lastRow = [...rows.keys()].at(-1) ?? 0;
-  let room = covered.length;
-  for (const area of sheet.merged.filter((area) => area.top <= lastRow).slice(0, MAX_CELLS)) {
-    const across = placesIn(columns, area.left, area.right);
-    let down = placesIn(rows, area.top, area.bottom);
+  const [rowNumbers, columnNumbers] = [[...rows.keys()], [...columns.keys()]];
+  const frozen = sheet.frozen <= MAX_HEAD_ROWS ? placeOf(rowNumbers, sheet.frozen + 1) : 0;
+  const head = rows.size < 2 ? 0 : Math.min(rows.size - 1, Math.max(1, frozen));
+  let apart = sheet.moreMerged === true;
+  let looks = covered.length * 4;
+  for (const area of sheet.merged) {
+    const [top, left, right] = [placeOf(rowNumbers, area.top), placeOf(columnNumbers, area.left), placeOf(columnNumbers, area.right + 1)];
     // The head and the rest are two parts of the table: a cell ends at the line between them.
-    if (down[0]! < head) down = down.filter((at) => at < head);
-    room -= down.length * across.length;
-    if (room < 0) break;
-    if (down.length === 0 || across.length === 0) continue;
-    for (const at of down) for (const column of across) covered[at * width + column] = 1;
-    spans.set(down[0]! * width + across[0]!, { rows: down.length, columns: across.length, from: area });
+    const bottom = Math.min(placeOf(rowNumbers, area.bottom + 1), top < head ? head : Infinity);
+    if (top >= bottom || left >= right) continue;
+    looks -= (bottom - top) * (right - left);
+    if (looks < 0) {
+      apart = true;
+      break;
+    }
+    let free = true;
+    for (let at = top; at < bottom && free; at++) free = !covered.subarray(at * width + left, at * width + right).includes(1);
+    if (!free) {
+      apart = true;
+      continue;
+    }
+    for (let at = top; at < bottom; at++) covered.fill(1, at * width + left, at * width + right);
+    spans.set(top * width + left, { rows: bottom - top, columns: right - left, from: area });
   }
 
   let formulas = false;
@@ -809,6 +894,7 @@ export function drawn(sheet: Sheet, hiddenSheets = 0, otherSheets = 0): Drawn {
       ...(shown.length === 0 ? ["This sheet is empty."] : []),
       ...(part.length > 0 ? [`Only a part is shown: ${part.join(" and ")}.`] : []),
       ...(cut ? [`Long texts end after ${count(MAX_CELL_LETTERS, "letter")}.`] : []),
+      ...(apart ? ["Some merged cells are shown apart."] : []),
       ...(hidden.length > 0 ? [`Hidden in the file and left out: ${hidden.join(", ")}.`] : []),
       ...(otherSheets ? [`${count(otherSheets, "more sheet")} can't be shown here.`] : []),
       ...(sheet.drawings ? ["Charts and pictures are not shown."] : []),
