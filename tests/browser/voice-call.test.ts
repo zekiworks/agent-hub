@@ -464,6 +464,41 @@ browserTest("words whispered into the box are marked once sent, though sent by R
   }
 }, 120_000);
 
+browserTest("a voice message shows its words while they are spoken, leaves the draft alone and sends the recording (Ümit #44354)", async () => {
+  const umit = await open("umit", true);
+  const { page } = umit;
+  try {
+    const room = (await post(hub, "/api/messages", "umit", { from: "umit", to: "#words-as-i-talk", text: "a quiet room" })).message.conversationId;
+    await page.evaluate((id) => void (location.hash = `#/c/${id}`), room);
+    await page.getByText("a quiet room").first().waitFor({ timeout: 10_000 });
+    const [box, words] = [page.locator("#composer-input"), page.locator("#voice-words")];
+    await box.fill("a draft");
+    await page.locator("#voice-btn").click();
+    await words.getByText("we ship on friday").waitFor({ timeout: 10_000 });
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/live-words.png` });
+    const [wave, said] = [(await page.locator("#voice-wave").boundingBox())!, (await words.boundingBox())!];
+    expect(said.y).toBeGreaterThanOrEqual(wave.y + wave.height);
+    await page.locator("#voice-btn").click();
+    await page.locator(".msg-audio audio").waitFor({ timeout: 10_000 });
+    expect([await words.isVisible(), await words.textContent(), await box.inputValue()]).toEqual([false, "", "a draft"]);
+    // With a length of its own, which one recorded in slices has not.
+    const seconds = await page.locator(".msg-audio audio").evaluate(async (audio: HTMLAudioElement) => {
+      for (const by = Date.now() + 5000; !(audio.duration > 0) && Date.now() < by; ) await new Promise((r) => setTimeout(r, 50));
+      return audio.duration;
+    });
+    expect([Number.isFinite(seconds), seconds > 1]).toEqual([true, true]);
+    // Deleted, the next one begins without its words. (A press right after another is a finger's second click.)
+    await Bun.sleep(800);
+    await page.locator("#voice-btn").click();
+    await words.getByText("we ship on friday").waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Delete the recording" }).click();
+    expect(await words.isVisible()).toBe(false);
+    expect(umit.errors).toEqual([]);
+  } finally {
+    await umit.context.close();
+  }
+}, 60_000);
+
 browserTest("on a phone in a room the call's buttons stay in sight, and a prompt can be answered over an open window", async () => {
   const can = await open("can");
   const umit = await open("umit", true);
