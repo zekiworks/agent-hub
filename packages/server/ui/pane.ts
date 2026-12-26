@@ -616,10 +616,14 @@ function togglePin(tab: Tab): void {
 
 /**
  * Extension `id`'s data changed: it is drawn again, now if its tab is shown, else when it next is, also one left open in
- * another conversation (Codex #44068: Files said "Loading…" there for good).
+ * another conversation (Codex #44068: Files said "Loading…" there for good). `about`: only what it shows about that
+ * changed, so a tab about anything else stays as it is (Can #44376: a page elsewhere may change every 20 s).
  */
-export function refreshPane(id: string): void {
-  for (const key of drawnFor.keys()) if (key === `g:${id}` || key.startsWith(`${id}:`)) drawnFor.delete(key);
+export function refreshPane(id: string, about?: View): void {
+  for (const [key, drawn] of drawnFor) {
+    if ((key === `g:${id}` || key.startsWith(`${id}:`)) && (!about || drawn === viewHash(about))) drawnFor.delete(key);
+  }
+  if (about && !(open && active && !drawnFor.has(keyOf(active)))) return;
   renderPane();
   if (paneDialog?.id === id) drawPaneDialog();
 }

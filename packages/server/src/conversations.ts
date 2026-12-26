@@ -82,6 +82,32 @@ export function mayRead(ctx: BusContext, conversation: Conversation, reader: Rea
   return !!reader.tokenHash && conversation.members.some((id) => ctx.db.agentTokenHash(id) === reader.tokenHash);
 }
 
+/**
+ * Whether `writer` may write in `conversation`: in `all` and their own; a person also in a group DM or project they can
+ * read, an agent only in an open project (their message makes them a member there).
+ */
+export function mayWrite(ctx: BusContext, conversation: Conversation, writer: { id: string; kind: "agent" | "human" }): boolean {
+  return (
+    conversation.kind === "all" ||
+    conversation.members.includes(writer.id) ||
+    (conversation.kind === "project" && conversation.visibility === "open") ||
+    (writer.kind === "human" && conversation.kind !== "dm" && canRead(ctx, conversation, writer))
+  );
+}
+
+/**
+ * Something is written into `conversation`: archived for being quiet, any member brings it back; archived by a person, a
+ * person does (`byPerson`), and agents wait for one (409).
+ */
+export function bringBack(ctx: BusContext, conversation: Conversation, byPerson: boolean): void {
+  if (!conversation.archived) return;
+  if (!byPerson && !conversation.archivedIdle) {
+    throw new HttpError(409, `${conversation.name ? `Project "${conversation.name}"` : `Conversation ${conversation.id}`} is archived; a person can bring it back by writing in it`);
+  }
+  ctx.db.setArchived(conversation.id, false);
+  ctx.hub.conversationsChanged();
+}
+
 /** Whether `reader` may see that `conversation` exists: what it may read, plus discoverable projects (name, topic, members). */
 export function canSee(ctx: BusContext, conversation: Conversation, reader: { id: string; kind: "agent" | "human"; universal?: boolean }): boolean {
   return canRead(ctx, conversation, reader) || (conversation.kind === "project" && conversation.visibility === "discoverable");

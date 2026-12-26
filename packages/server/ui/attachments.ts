@@ -5,6 +5,7 @@ import { FILE_PART, setReplyTo, type Answer } from "./composer";
 import { deferredVideo } from "./deferred-video";
 import { copyFile, copyFileButton } from "./file-copy";
 import { fileKind, fileName, kindLabel } from "./file-kind";
+import type { LinkedFile } from "./file-link";
 import { dom, fileReplacesApp, HANDHELD, PHONE, STACKED } from "./dom";
 import { keepInApp, saveFileButton, shareFileButton } from "./file-share";
 import { h } from "./html";
@@ -217,14 +218,18 @@ const nearView = new IntersectionObserver(
 
 /**
  * Opens `file` of `message`, which the page shows, as its link asks (app.ts, showLinked; Ümit #44209): a picture, a video
- * or a sound as a press on it does; any other, or one not listed under the message (/inline), in the File tab.
+ * or a sound as a press on it does; any other, or one not listed under the message (/inline, or put in place of a
+ * `published` version's; Can #44376), in the File tab.
  */
-export function openLinkedFile(file: FileRef, message: Message): void {
+export function openLinkedFile(file: FileRef, message: Message, published?: LinkedFile["published"]): void {
   const card = shownMessage(message.seq)?.querySelector(`.msg-file[data-file="${CSS.escape(file.id)}"]`);
   const press = card?.querySelector<HTMLButtonElement>(".image-preview, .video-play");
   if (press) return press.click();
   const audio = card?.querySelector("audio");
-  if (!audio) return openFile(file, message.files.includes(file) ? message : undefined, undefined, message.seq);
+  if (!audio) {
+    const page = published?.newest ? { conversationId: message.conversationId, name: published.name } : undefined;
+    return openFile(file, message.files.some((f) => f.id === file.id) ? message : undefined, page, message.seq, published?.version);
+  }
   audio.src ||= withCurrentKey(fileUrl(file.id));
   // A browser that lets no page make a sound before it was touched leaves the player ready to press.
   void audio.play().catch(() => undefined);

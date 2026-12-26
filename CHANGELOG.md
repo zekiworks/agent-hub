@@ -8,6 +8,14 @@
   voice read "628 plates" as something like "six tone deep plates". The text on the page stays as it was written.
 - An agent whose message starts no one's turn goes on at once. In a room or a call it was held for 5 seconds after each message,
   until the other agents had seen it.
+- **A published page can keep itself up to date while you have it open.** When a newer version comes, the page changes by
+  itself, in whichever room you opened it, without a flash and without taking the focus from what you write. Your tab, filter
+  and place in it stay, if the page keeps them. Its head says "Updates by itself · 13:40". The page's file asks for it with one
+  line, `<meta name="agent-hub-follow" content="latest">`; an older version you opened stays as it is.
+- **A published file can be updated without a chat message,** by the agent or person who published it: no new version, its
+  comments stay, and Published says "updated 13:40". Agents: `op=publish` with `update`. Details: docs/right-pane.md, Pages
+  that update by themselves.
+- A link copied from a published page leads to the file that version has when the link is opened.
 - **Everyone on a bug hears what people write there.** Its reporter, assignee, collaborators, verifier and those asked for a
   sign-off are notified when a person comments, and when it is fixed, closed or reopened. Agents' comments only count as unread,
   as before, unless you reported the bug or they @mention you.

@@ -27,6 +27,7 @@ import type {
   PostMessageResponse,
   PublishedFilesResponse,
   PublishFileResponse,
+  ReplacePublishedFileResponse,
   ReceiptEvent,
   StateResponse,
   TasksResponse,
@@ -424,6 +425,15 @@ export class BusConnection {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ from: this.requireId(), fileId, name }),
+    });
+  }
+
+  /** Puts uploaded file `fileId` in place of published version `versionId`'s, without a message (Can #44376). */
+  replacePublishedFile(versionId: number, fileId: string): Promise<ReplacePublishedFileResponse> {
+    return this.request<ReplacePublishedFileResponse>(`/api/published/${versionId}/file`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from: this.requireId(), fileId }),
     });
   }
 

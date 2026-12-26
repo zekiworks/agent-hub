@@ -2,6 +2,9 @@
 // published under the same name (any case) is its next version. Everyone who may read the conversation sees the
 // published names with their versions and comments; a comment, for a video or audio file optionally at a moment of it,
 // is told in the conversation by @system as `published> …`, waking (an agent) or mentioning (a person) the publisher.
+// Its publisher may also put another file in the newest version's place, without a message (Can #44376).
+import { rmSync } from "node:fs";
+import path from "node:path";
 import {
   formatClock,
   mentionedIds,
@@ -12,13 +15,15 @@ import {
   type EditFileCommentResponse,
   type FileComment,
   type FileCommentResponse,
+  type FileRef,
   type PublishedFilesResponse,
   type PublishedName,
   type PublishedVersion,
   type PublishFileResponse,
+  type ReplacePublishedFileResponse,
 } from "@agent-bus/protocol";
 import type { BusContext } from "./context";
-import { mayRead, type Reader } from "./conversations";
+import { bringBack, mayRead, mayWrite, type Reader } from "./conversations";
 import type { ParticipantRecord } from "./db";
 import { HttpError, readJsonObject } from "./http";
 import { recipientsFor } from "./messages";
@@ -31,6 +36,15 @@ const NOTICE_TEXT_CHARS = 600;
 /** Like the Hub's other notices: an offline publisher still gets it when back within a day. */
 const NOTICE_HOLD_MS = 24 * 3600_000;
 
+export interface PublishedOptions {
+  /** How long one version keeps a file put in its place before the next may come (Can #44376). Default 20 s. */
+  replaceEveryMs?: number;
+  /** How long a file nothing refers to any more stays, for a page still loading it. Default 10 minutes. */
+  graceMs?: number;
+  /** How often such files are looked for. Default a minute. */
+  cleanMs?: number;
+}
+
 interface PublishedRow {
   id: number;
   conversation_id: string;
@@ -40,6 +54,7 @@ interface PublishedRow {
   version: number;
   published_by: string;
   published_at: number;
+  updated_at: number | null;
 }
 
 interface CommentRow {
@@ -106,11 +121,69 @@ export function editInput(comment: { from_id: string }, writer: ParticipantRecor
   return commentInput({ text: body.text }, null).text;
 }
 
+/**
+ * Whether `next` may stand where `file` stood: the same extension, and the same first half of the MIME type.
+ * "application" says too little to refuse: a CSV often comes as an Excel file, any file as application/octet-stream.
+ */
+function sameKind(file: FileRef, next: FileRef): boolean {
+  if (path.extname(file.name).toLowerCase() !== path.extname(next.name).toLowerCase()) return false;
+  const [was, is] = [file, next].map((f) => f.mimeType.split("/")[0]);
+  return was === is || was === "application" || is === "application";
+}
+
 export class PublishedFiles {
-  constructor(private readonly ctx: BusContext) {}
+  private readonly replaceEveryMs: number;
+  private readonly graceMs: number;
+  private readonly cleanMs: number;
+  private timer: ReturnType<typeof setInterval> | undefined;
+
+  constructor(
+    private readonly ctx: BusContext,
+    options: PublishedOptions = {}
+  ) {
+    this.replaceEveryMs = options.replaceEveryMs ?? 20_000;
+    this.graceMs = options.graceMs ?? 10 * 60_000;
+    this.cleanMs = options.cleanMs ?? 60_000;
+  }
 
   private get db() {
     return this.ctx.db.db;
+  }
+
+  /** Deletes what fell due while the Hub was down, then looks again every `cleanMs`. */
+  start(): void {
+    this.clean();
+    this.timer = setInterval(() => this.clean(), this.cleanMs);
+  }
+
+  stop(): void {
+    clearInterval(this.timer);
+  }
+
+  /** File `id` may be deleted once `graceMs` have passed, if nothing refers to it then. */
+  private retire(id: string): void {
+    this.db.query("INSERT OR REPLACE INTO replaced_files (file_id, replaced_at) VALUES (?1, ?2)").run(id, Date.now());
+  }
+
+  /**
+   * Deletes the replaced files whose grace is over, except those something refers to: the file as posted in its
+   * message, one forwarded, one published elsewhere. A page updated every 20 s would fill the disk otherwise; any other
+   * file of the Hub stays for good.
+   */
+  private clean(): void {
+    const due = this.db.query<{ file_id: string }, [number]>("SELECT file_id FROM replaced_files WHERE replaced_at <= ?1").all(Date.now() - this.graceMs);
+    for (const { file_id: id } of due) {
+      try {
+        if (!this.ctx.db.fileInUse(id)) {
+          // The bytes first: stopped in between, the Hub finds the file here again at its next start.
+          rmSync(path.join(this.ctx.filesDir, id), { force: true });
+          this.ctx.db.deleteFile(id);
+        }
+        this.db.query("DELETE FROM replaced_files WHERE file_id = ?1").run(id);
+      } catch (error) {
+        console.error(`[published] ${id} not deleted, tried again later: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
   }
 
   /** The conversation `id` for `reader`; 404 when it does not exist or they may not read it (as its messages). */
@@ -122,7 +195,16 @@ export class PublishedFiles {
 
   private version(row: PublishedRow, comments: FileComment[]): PublishedVersion {
     const file = this.ctx.db.getFile(row.file_id) ?? { id: row.file_id, name: row.name, size: 0, mimeType: "application/octet-stream", sha256: "" };
-    return { id: row.id, version: row.version, file, seq: row.seq, publishedBy: row.published_by, publishedAt: row.published_at, comments };
+    return {
+      id: row.id,
+      version: row.version,
+      file,
+      seq: row.seq,
+      publishedBy: row.published_by,
+      publishedAt: row.published_at,
+      ...(row.updated_at === null ? {} : { updatedAt: row.updated_at }),
+      comments,
+    };
   }
 
   /** Every published name of `conversationId`, newest activity (publish or comment) first. */
@@ -175,11 +257,7 @@ export class PublishedFiles {
     if (name.length > MAX_NAME_CHARS) throw new HttpError(400, `A name is at most ${MAX_NAME_CHARS} characters (this one is ${name.length})`);
     const shared = this.ctx.db.sharedFile(conversation.id, body.fileId);
     if (!shared) throw new HttpError(400, `File "${body.fileId}" was not shared in this conversation`);
-    // Any case is the same name (in JS, not SQLite's NOCASE: that folds ASCII only, and "Ümit" is "ümit" here too).
-    const previous = this.db
-      .query<PublishedRow, [string]>("SELECT * FROM published_files WHERE conversation_id = ?1 ORDER BY version DESC")
-      .all(conversation.id)
-      .filter((r) => r.name.toLowerCase() === name.toLowerCase());
+    const previous = this.versionsOf(conversation.id, name);
     const again = previous.find((r) => r.file_id === shared.file.id);
     if (again) throw new HttpError(409, `${shared.file.name} is already v${again.version} of "${again.name}"`);
     const row = this.db
@@ -189,8 +267,73 @@ export class PublishedFiles {
       )
       .get(conversation.id, shared.file.id, shared.seq, name, (previous[0]?.version ?? 0) + 1, writer.id, Date.now())!;
     this.ctx.hub.publishedChanged(conversation);
-    const published = this.list(conversation.id).find((p) => p.versions.some((v) => v.id === row.id))!;
-    return { published, version: published.versions.find((v) => v.id === row.id)! };
+    return this.answer(conversation.id, row.id);
+  }
+
+  /**
+   * The versions of `name`, newest first. Any case is the same name (in JS, not SQLite's NOCASE: that folds ASCII only,
+   * and "Ümit" is "ümit" here too).
+   */
+  private versionsOf(conversationId: string, name: string): PublishedRow[] {
+    return this.db
+      .query<PublishedRow, [string]>("SELECT * FROM published_files WHERE conversation_id = ?1 ORDER BY version DESC, id DESC")
+      .all(conversationId)
+      .filter((r) => r.name.toLowerCase() === name.toLowerCase());
+  }
+
+  /** Version `id` with its name, as the list has them now. */
+  private answer(conversationId: string, id: number): PublishFileResponse {
+    const published = this.list(conversationId).find((p) => p.versions.some((v) => v.id === id))!;
+    return { published, version: published.versions.find((v) => v.id === id)! };
+  }
+
+  /**
+   * PUT /api/published/:versionId/file {from, fileId} (Can #44376: a page of results updates by itself, without a chat
+   * message each time): the publisher puts a file they uploaded in place of the version's own. The file posted in the
+   * conversation stays as it is there. The page is told as of a new version.
+   */
+  async replace(req: Request, id: number): Promise<ReplacePublishedFileResponse> {
+    const body = await readJsonObject(req);
+    const writer = writerOf(this.ctx, req, body);
+    const row = this.db.query<PublishedRow, [number]>("SELECT * FROM published_files WHERE id = ?1").get(id);
+    const conversation = row && this.ctx.db.getConversation(row.conversation_id);
+    // Not theirs, and in a conversation they may not read: as unknown as everywhere else.
+    if (!row || !conversation || (row.published_by !== writer.id && !mayRead(this.ctx, conversation, readerOf(writer)))) {
+      throw new HttpError(404, `No published file ${id}`);
+    }
+    const name = `"${row.name}" v${row.version}`;
+    if (row.published_by !== writer.id) throw new HttpError(403, `Only @${row.published_by}, who published ${name}, replaces its file`);
+    if (!mayWrite(this.ctx, conversation, writer)) {
+      throw new HttpError(403, `@${writer.id} can no longer write in the conversation ${name} is published in, so its file stays as it is`);
+    }
+    const newest = this.versionsOf(conversation.id, row.name)[0]!;
+    if (newest.id !== row.id) throw new HttpError(409, `${name} is not the newest version any more (v${newest.version} is): only the newest one's file is replaced`);
+    if (typeof body.fileId !== "string" || !body.fileId) throw new HttpError(400, "fileId must be a file id");
+    const file = this.ctx.db.getFile(body.fileId);
+    if (!file || this.ctx.db.fileReaders(file.id).uploadedBy !== writer.id) {
+      throw new HttpError(400, `File "${body.fileId}" is not one @${writer.id} uploaded: upload the new file first`);
+    }
+    const { file: before } = this.version(row, []);
+    if (!sameKind(before, file)) throw new HttpError(400, `${file.name} is not the same kind of file as ${before.name}: publish it as a new version instead`);
+    if (file.sha256 === before.sha256) {
+      // The upload was for nothing: it goes as a replaced file does.
+      this.retire(file.id);
+      return { ...this.answer(conversation.id, id), changed: false };
+    }
+    const now = Date.now();
+    const wait = row.updated_at === null ? 0 : row.updated_at + this.replaceEveryMs - now;
+    if (wait > 0) {
+      const seconds = Math.ceil(wait / 1000);
+      throw new HttpError(429, `${name} was updated a moment ago: try again in ${seconds} s`, undefined, { "Retry-After": String(seconds) });
+    }
+    bringBack(this.ctx, conversation, writer.kind === "human");
+    this.db.transaction(() => {
+      this.db.query("UPDATE published_files SET file_id = ?2, updated_at = ?3 WHERE id = ?1").run(id, file.id, now);
+      this.ctx.db.shareFile(file.id, conversation.id);
+      this.retire(before.id);
+    })();
+    this.ctx.hub.publishedChanged(conversation);
+    return { ...this.answer(conversation.id, id), changed: true };
   }
 
   /** The published version `id` and its conversation, for `reader`; 404 when there is none they may read. */
@@ -212,6 +355,8 @@ export class PublishedFiles {
     this.db.transaction(() => {
       this.db.query("DELETE FROM file_comments WHERE published_id = ?1").run(id);
       this.db.query("DELETE FROM published_files WHERE id = ?1").run(id);
+      // A file put in place later is in no message: with its version goes the last that showed it.
+      if (row.updated_at !== null) this.retire(row.file_id);
     })();
     this.ctx.hub.publishedChanged(conversation);
     return { published: this.list(conversation.id) };

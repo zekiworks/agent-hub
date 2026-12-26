@@ -52,7 +52,7 @@ import { Summary } from "./summary";
 import { StandIn } from "./standin";
 import { Permissions } from "./permissions";
 import { Review } from "./review";
-import { PublishedFiles } from "./published";
+import { PublishedFiles, type PublishedOptions } from "./published";
 import { Calls } from "./calls";
 import { CallText, roomName } from "./call-text";
 import { SharedFiles } from "./shared-files";
@@ -194,6 +194,8 @@ export interface BusServerOptions {
   reminders?: ReminderOptions;
   /** Scheduled work (Ümit #33323): how often due runs are looked for (default 30 s); tests move the clock. */
   scheduled?: ScheduledOptions;
+  /** Published files replaced in place (Can #44376): how often, and how long the old one stays; tests shorten both. */
+  published?: PublishedOptions;
   /** Tests only: Web Push subscriptions may point at any http(s) address, not only the browsers' push services. */
   pushAnyEndpoint?: boolean;
   /** Tests only: how long without Agent Hub in front is a time away for the morning summary (default 6 h; Ümit #33323, i9). */
@@ -395,7 +397,9 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
   const scheduledWork = new ScheduledWork(ctx, options.scheduled);
   scheduledWork.start();
   wakeQueue.start();
-  const published = new PublishedFiles(ctx);
+  // Files of published versions replaced before the Hub stopped are deleted now, if their time is over (Can #44376).
+  const published = new PublishedFiles(ctx, options.published);
+  published.start();
   const sharedFiles = new SharedFiles(ctx);
   const startedAt = Date.now();
   const instance = db.instanceId();
@@ -790,6 +794,8 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       if (!publishedMatch[2] && method === "POST") return json(await published.publish(req, id));
       if (publishedMatch[2] && method === "DELETE") return json(await published.unpublish(req, id, Number(publishedMatch[2])));
     }
+    const publishedFile = /^\/api\/published\/(\d+)\/file$/.exec(pathname);
+    if (method === "PUT" && publishedFile?.[1]) return json(await published.replace(req, Number(publishedFile[1])));
     const fileCommentMatch = /^\/api\/published\/(\d+)\/comments$/.exec(pathname);
     if (method === "POST" && fileCommentMatch?.[1]) return json(await published.comment(req, Number(fileCommentMatch[1])));
     const fileCommentOne = /^\/api\/published\/(\d+)\/comments\/(\d+)$/.exec(pathname);
@@ -1099,6 +1105,7 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
       schedule?.stop();
       reminders.stop();
       scheduledWork.stop();
+      published.stop();
       wakeQueue.stop();
       updates?.stop();
       signUps.stop();

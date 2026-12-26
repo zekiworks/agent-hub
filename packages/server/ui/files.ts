@@ -2,7 +2,7 @@
 // Shared, every file shared in the open conversation (GET /api/conversations/:id/files), newest first under a heading
 // per day, with the selected one shown under the list; its Published view (published.ts) shows only the files
 // published by name. Files in the ⋯ menu (Ümit #25012, #43517) opens Shared directly.
-import { formatBytes, type FileRef, type Message, type SharedFile, type SharedFileEntry, type SharedFilesResponse } from "@agent-bus/protocol";
+import { formatBytes, type FileRef, type Message, type PublishedVersion, type SharedFile, type SharedFileEntry, type SharedFilesResponse } from "@agent-bus/protocol";
 import { api, fileUrl, isGone, postJson } from "./api";
 import { copyText } from "./copy-text";
 import { deferredVideo } from "./deferred-video";
@@ -11,7 +11,8 @@ import { fileKind, fileTitle } from "./file-kind";
 import { csvTable, downloadNote, focusFile, showWorkbook, tableText, withSource } from "./file-table";
 import { keepInApp, shareFileButton } from "./file-share";
 import { sendFileButton } from "./forward";
-import { dateTime, dayKey, dayLabel, errorText, fullFormat } from "./format";
+import { asksToFollow, forgetSeen, inSight, keepUp, whenSeen, type Showing } from "./follow";
+import { dateTime, dayKey, dayLabel, errorText, fullFormat, updateTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon, type IconName } from "./icons";
@@ -23,7 +24,7 @@ import { renderMarkdown } from "./markdown";
 import { closePane, openPane, refreshPane, registerExtension, registerMenuItems, savedState, saveState, whenStateRestored } from "./pane";
 import { speakFileButton } from "./speak";
 import { fetchMessage, mentionNodes } from "./text";
-import { commentBox, commentItem, latestPublished, openPublishDialog, playFrom, publishedChanged, publishedLabels, publishedOf, renderPublished } from "./published";
+import { commentBox, commentItem, latestPublished, newestWith, openPublishDialog, playFrom, publishedChanged, publishedLabels, publishedNow, publishedOf, renderPublished, sameName, type PublishedPage } from "./published";
 import { viewHash } from "./routing";
 import { state, type View } from "./state";
 
@@ -88,13 +89,28 @@ export function dragOut(link: HTMLAnchorElement, file: FileRef): void {
 
 // ---- File: the viewer ----
 
-/** A File tab: the file open in it, and its content element (kept, so switching tabs keeps its scroll position). */
+/** A file open in a File tab, and its content element (kept, so switching tabs keeps its scroll position). */
+interface Opened extends FileView {
+  file: FileRef;
+  /** The message it was opened from: its head has ↩ and 🎤. */
+  message?: Message | undefined;
+  /** The published name it was opened as, or keeps up with. */
+  page?: PublishedPage | undefined;
+  /** The message it is read in. */
+  seq?: number | undefined;
+  /** For a page that asks to be kept up to date (Can #44376), while it shows the newest version: which, and its line in the head. */
+  follows?: { page: PublishedPage; version: PublishedVersion; note: () => void };
+}
+
+/** A File tab, what it is about (`view`), and the file open in it. */
 interface FileTab {
-  opened?: { file: FileRef; element: HTMLElement } | undefined;
+  view: View;
+  opened?: Opened | undefined;
   /** The one kept over a refresh, still to be asked for again; `asking` for it, and why it could not be, for a reason that may pass (Codex #34757). */
   kept?: KeptFile | undefined;
   asking?: Promise<void> | undefined;
   error?: string | undefined;
+  showing: Showing<Opened>;
 }
 /**
  * What the File tab of each conversation shows: its own, or one pinned to it. ↻'s late answer, or one asked for after a
@@ -105,7 +121,27 @@ const keptAs = (view: View): string => `file ${viewHash(view)}`;
 function fileTabOf(view: View): FileTab {
   const key = viewHash(view);
   let tab = fileTabs.get(key);
-  if (!tab) fileTabs.set(key, (tab = { kept: savedState(keptAs(view), isKeptFile) }));
+  if (!tab) {
+    const made: FileTab = {
+      view,
+      kept: savedState(keptAs(view), isKeptFile),
+      showing: {
+        element: () => made.opened?.element,
+        newer: () => newerIn(made),
+        view: async (version) => {
+          const opened = made.opened!;
+          return viewIn(made, version.file, await messageOf(opened, version), opened.page, version.seq, version);
+        },
+        took: (next) => {
+          const name = made.opened?.file.name;
+          put(made, next);
+          // It is on the tab.
+          if (next.file.name !== name) refreshPane("file");
+        },
+      },
+    };
+    fileTabs.set(key, (tab = made));
+  }
   return tab;
 }
 whenStateRestored(() => fileTabs.clear());
@@ -194,20 +230,28 @@ table{border-collapse:collapse}th,td{border:1px solid #bbb;padding:4px 8px;verti
   return button;
 }
 
+/** A file's view, and when its content is in it: the text of a page, nothing of any other file; fails when it did not load. */
+export interface FileView {
+  element: HTMLElement;
+  loaded: Promise<string | undefined>;
+}
+
 /**
  * A view of `file`: a head over its content, loaded now. The head has Copy for text before it loads, Read aloud when
  * it arrives (Ümit #19494, #26705), then the `visible` actions, e.g. ↩, and ⋯,
  * which unfolds the other actions (share outside Hub, download, PDF, the page's source); `close` adds ✕ at the end.
  * The content loads into its own element, so one replaced before its file arrives is left behind.
  *
- * `seq`: the message it is read in, for its Copy (the file; a text's own Copy is of its words).
+ * `seq`: the message it is read in, for its Copy (the file; a text's own Copy is of its words); `published`: the
+ * published version it is, which that link then names.
  *
  * ↻ (Can #31842) on a page, and on Markdown or text that `newer` can update: `newer` looks for a newer version (a
  * published name's latest) and answers true when it opened one instead; otherwise a page starts afresh, its scripts
  * run again, and the head says it is the latest.
  */
-export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, close?: () => void, newer?: () => Promise<boolean>): HTMLElement {
+export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, close?: () => void, newer?: () => Promise<boolean>, published?: number): FileView {
   const sourceToggle = toolButton("code", "Show the page's source text");
+  sourceToggle.classList.add("doc-source");
   sourceToggle.hidden = true;
   const url = fileUrl(file.id);
   const download = h("a", "msg-action-btn doc-tool");
@@ -226,7 +270,7 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
   // Copy and ▶ join once the text is in.
   const tools = h("span", "doc-tools");
   tools.append(...visible);
-  if (seq !== undefined) tools.append(copyFileButton(file, seq, "viewer"));
+  if (seq !== undefined) tools.append(copyFileButton(file, seq, "viewer", false, published));
   // ⋯ and its column, as on a message (render.ts): Share (it fetches the file itself), Download, then PDF or Source.
   const more = h("span", "doc-more");
   const column = h("span", "doc-more-column");
@@ -260,12 +304,13 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
   }
   const element = h("div", "doc-view");
   element.append(head, content);
+  const there: FileView = { element, loaded: Promise.resolve(undefined) };
 
   const kind = viewKind(file);
   // A video streams using range requests, starting only when played (Can #26475).
   if (kind === "video") {
     content.append(...deferredVideo(file.name, url, "doc-video"));
-    return element;
+    return there;
   }
   // Audio plays here too (published recordings, with comments "at 0:39"; Can #24644).
   if (kind === "audio") {
@@ -276,18 +321,18 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
     audio.src = url;
     audio.title = file.name;
     content.append(audio);
-    return element;
+    return there;
   }
   if (!kind || file.size > MAX_VIEW_BYTES) {
     content.append(downloadNote(kind ? `This file is too large to show here (${formatBytes(file.size)}).` : "This kind of file can't be shown here.", download));
-    return element;
+    return there;
   }
   if (kind === "image") {
     const img = h("img", "doc-image");
     img.src = url;
     img.alt = file.name;
     content.append(img);
-    return element;
+    return there;
   }
   content.append(h("p", "doc-note", "Loading…"));
   if (kind === "workbook") void showWorkbook(content, file, download);
@@ -323,8 +368,8 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
     tools.prepend(refresh);
     title.after(said);
   }
-  if (!loadText || !copy) return element;
-  void loadText.then(async (text) => {
+  if (!loadText || !copy) return there;
+  const loaded = loadText.then(async (text) => {
     content.replaceChildren(
       ...(kind === "markdown"
         ? renderMarkdown(text, mentionNodes)
@@ -340,34 +385,73 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
       download.after(pdfButton(file, content));
     }
     content.scrollTop = 0;
-  }).catch((error) => {
+    return kind === "html" ? text : undefined;
+  });
+  loaded.catch((error) => {
     content.replaceChildren(h("p", "doc-note", `Could not load ${file.name}: ${errorText(error)}`));
   });
-  return element;
-}
-
-/** A published name, whose newest version a File tab shows (a conversation's page; Can #31568). */
-interface PublishedPage {
-  conversationId: string;
-  name: string;
+  return { element, loaded };
 }
 
 /**
  * Opens `file` in the pane's File tab. With `message` (the one it came with), its head has ↩ and 🎤: a typed or voice
  * reply to that message quoting only this file (Ümit #20774, #20839), while reading it; on a phone, where the pane
  * covers the message box, each closes the file first. With `page` (the published name it is the newest version of):
- * ↻ opens a newer one in its place. `seq`: the message it is read in, also when opened without it.
+ * ↻ opens a newer one in its place. `seq`: the message it is read in, also when opened without it. `version`: the
+ * published version it is, when opened as one.
  */
-export function openFile(file: FileRef, message?: Message, page?: PublishedPage, seq = message?.seq): void {
-  showFile(state.view, file, message, page, seq);
+export function openFile(file: FileRef, message?: Message, page?: PublishedPage, seq = message?.seq, version?: PublishedVersion): void {
+  const tab = fileTabOf(state.view);
+  put(tab, viewIn(tab, file, message, page, seq, version));
   openPane("file");
 }
 
-/** Makes `file` the one `view`'s File tab shows (openFile), kept for after a refresh. */
-function showFile(view: View, file: FileRef, message?: Message, page?: PublishedPage, seq = message?.seq): void {
-  const tab = fileTabOf(view);
+/** Makes `opened` what `tab` shows, kept for after a refresh; one that follows its name is brought up to date when seen. */
+function put(tab: FileTab, opened: Opened): void {
   // In place of the one kept, if that one is still to be asked for again.
   tab.kept = tab.asking = tab.error = undefined;
+  if (tab.opened) forgetSeen(tab.opened.element);
+  tab.opened = opened;
+  const { file, message, page, seq, element, follows } = opened;
+  saveState(keptAs(tab.view), { file, ...(message ? { seq: message.seq } : {}), ...(page ? { page } : {}), ...(seq !== undefined ? { carrier: seq } : {}) } satisfies KeptFile);
+  if (follows) {
+    whenSeen(element, () => {
+      follows.note();
+      void keepUp(tab.showing);
+    });
+  }
+}
+
+/** What is published now in place of the page `tab` shows, which follows its name: a later version, or its own with a new file. */
+function newerIn(tab: FileTab): PublishedVersion | undefined {
+  if (!tab.opened?.follows) return undefined;
+  const { page, version } = tab.opened.follows;
+  const now = publishedNow(page.conversationId)?.find((p) => sameName(p.name, page.name))?.versions[0];
+  // Not an older one, when the one shown is unpublished.
+  return now && (now.id > version.id || (now.id === version.id && now.file.id !== version.file.id)) ? now : undefined;
+}
+
+/** The message `version` was shared in, for a page opened from one: its ↩ answers the one that brought what is shown. */
+async function messageOf(opened: Opened, version: PublishedVersion): Promise<Message | undefined> {
+  return opened.message && opened.message.seq !== version.seq ? (await fetchMessage(version.seq)).message : opened.message;
+}
+
+/** Something was published in `conversationId`, or may have been: the pages in sight that follow a name there are brought up to date. */
+export function followPublished(conversationId: string): void {
+  for (const { opened, showing } of fileTabs.values()) {
+    if (opened?.follows?.page.conversationId !== conversationId) continue;
+    opened.follows.note();
+    void keepUp(showing);
+  }
+}
+
+/** Whether a page in sight, in whichever room it was opened, follows a name published in `conversationId`. */
+export function followedInSight(conversationId: string): boolean {
+  return [...fileTabs.values()].some(({ opened }) => opened?.follows?.page.conversationId === conversationId && inSight(opened.element));
+}
+
+/** `file` as `tab` shows it (openFile). */
+function viewIn(tab: FileTab, file: FileRef, message?: Message, page?: PublishedPage, seq = message?.seq, version?: PublishedVersion): Opened {
   const visible: HTMLElement[] = [];
   if (message) {
     const part = `${FILE_PART}${file.name}`;
@@ -387,29 +471,46 @@ function showFile(view: View, file: FileRef, message?: Message, page?: Published
     ? async (): Promise<boolean> => {
         const now = await latestPublished(page.conversationId, page.name);
         if (!now || now.file.id === file.id) return false;
-        // Another file opened there meanwhile stays.
-        if (tab.opened === mine) {
-          showFile(view, now.file, message, page, now.seq);
+        const from = await messageOf(opened, now);
+        // Another file opened there meanwhile stays; a page that follows its name is being brought up to date already.
+        if (tab.opened === opened && !newerIn(tab)) {
+          put(tab, viewIn(tab, now.file, from, page, now.seq, now));
           refreshPane("file");
         }
         return true;
       }
     : undefined;
-  const mine = (tab.opened = {
-    file,
-    element: fileView(
-      file,
-      visible,
-      seq,
-      () => {
-        tab.opened = undefined;
-        saveState(keptAs(view), undefined);
-        refreshPane("file");
-      },
-      newer
-    ),
-  });
-  saveState(keptAs(view), { file, ...(message ? { seq: message.seq } : {}), ...(page ? { page } : {}), ...(seq !== undefined ? { carrier: seq } : {}) } satisfies KeptFile);
+  const close = (): void => {
+    forgetSeen(opened.element);
+    tab.opened = undefined;
+    saveState(keptAs(tab.view), undefined);
+    refreshPane("file");
+  };
+  const opened: Opened = { file, message, page, seq, ...fileView(file, visible, seq, close, newer, version?.id) };
+  void opened.loaded.then(
+    async (text) => {
+      if (text === undefined || !asksToFollow(text)) return;
+      // Opened from its message, it follows too if it is the newest version of a name there: whoever opened an older one
+      // wanted that one.
+      const room = message?.conversationId ?? (tab.view.kind === "conversation" ? tab.view.id : undefined);
+      const shown = page && version ? { page, version } : room === undefined ? undefined : await newestWith(room, file.id);
+      if (!shown) return;
+      const line = h("span", "doc-follows");
+      const note = (): void => {
+        const at = shown.version.updatedAt ?? shown.version.publishedAt;
+        line.textContent = `Updates by itself · ${updateTime(at)}`;
+        line.title = `${shown.page.name} v${shown.version.version}, ${fullFormat.format(at)}`;
+      };
+      note();
+      opened.element.querySelector(".doc-kind")!.append(" · ", line);
+      opened.follows = { ...shown, note };
+      opened.page = shown.page;
+      if (tab.opened === opened) put(tab, opened);
+    },
+    // Said in the view.
+    () => undefined
+  );
+  return opened;
 }
 
 /**
@@ -436,20 +537,19 @@ function isKeptFile(value: unknown): value is KeptFile {
   );
 }
 
-async function reopen(view: View, kept: KeptFile): Promise<void> {
-  const tab = fileTabOf(view);
+async function reopen(tab: FileTab, kept: KeptFile): Promise<void> {
   let file: FileRef | undefined;
   let message: Message | undefined;
   let carrier = kept.carrier;
+  let version: PublishedVersion | undefined;
   try {
-    if (kept.seq !== undefined) {
-      message = (await fetchMessage(kept.seq)).message;
-      file = message.files.find((f) => f.id === kept.file.id);
-    } else if (kept.page) {
-      const latest = await latestPublished(kept.page.conversationId, kept.page.name);
-      file = latest?.file;
-      carrier = latest?.seq;
-    } else file = kept.file;
+    if (kept.page) version = await latestPublished(kept.page.conversationId, kept.page.name);
+    if (kept.seq !== undefined) message = (await fetchMessage(version?.seq ?? kept.seq)).message;
+    if (version) {
+      file = version.file;
+      carrier = version.seq;
+    } else if (message) file = message.files.find((f) => f.id === kept.file.id);
+    else if (!kept.page) file = kept.file;
   } catch (error) {
     if (!isGone(error)) {
       if (tab.kept === kept) tab.error = errorText(error);
@@ -461,8 +561,8 @@ async function reopen(view: View, kept: KeptFile): Promise<void> {
   // Another file opened meanwhile stays.
   if (tab.kept !== kept) return;
   tab.kept = undefined;
-  if (file) showFile(view, file, message, kept.page, carrier);
-  else saveState(keptAs(view), undefined);
+  if (file) put(tab, viewIn(tab, file, message, version && kept.page, carrier, version));
+  else saveState(keptAs(tab.view), undefined);
   refreshPane("file");
 }
 
@@ -483,6 +583,7 @@ registerExtension({
   applies: (view) => shownFile(view) !== undefined,
   moved: (from, to) => {
     const tab = fileTabOf(from);
+    tab.view = to;
     fileTabs.delete(viewHash(from));
     fileTabs.set(viewHash(to), tab);
     saveState(keptAs(to), savedState(keptAs(from), isKeptFile));
@@ -504,7 +605,7 @@ registerExtension({
         body.replaceChildren(note);
         return;
       }
-      tab.asking ??= reopen(view, kept);
+      tab.asking ??= reopen(tab, kept);
       body.replaceChildren(h("p", "doc-note pane-pad", "Loading…"));
       return;
     }
@@ -517,15 +618,22 @@ registerExtension({
 // a page is publishing a file there; publishing a new file under the same name updates it.
 registerMenuItems((view) => {
   if (view.kind !== "conversation" || state.conversations.get(view.id)?.kind === "all") return [];
-  return (publishedOf(view.id) ?? []).flatMap((name) => {
-    const latest = name.versions[0];
+  const follows = fileTabOf(view).opened?.follows?.page;
+  return (publishedOf(view.id) ?? []).flatMap(({ name, versions }) => {
+    const latest = versions[0];
     if (!latest || !readable(latest.file)) return [];
+    // A page that follows its name is that page, also while it is out of sight and not brought up to date yet.
+    const shown = shownFile(view)?.id === latest.file.id || (follows?.conversationId === view.id && sameName(follows.name, name));
     return [
       {
-        label: name.name,
-        title: `${name.name}, version ${latest.version} (${latest.file.name})`,
-        ...(shownFile(view)?.id === latest.file.id ? { shownIn: "file" } : {}),
-        choose: () => openFile(latest.file, undefined, { conversationId: view.id, name: name.name }, latest.seq),
+        label: name,
+        title: `${name}, version ${latest.version} (${latest.file.name})`,
+        ...(shown ? { shownIn: "file" } : {}),
+        choose: () => {
+          // Its file may have been replaced since the menu was drawn.
+          const now = publishedOf(view.id)?.find((p) => p.name === name)?.versions[0] ?? latest;
+          openFile(now.file, undefined, { conversationId: view.id, name }, now.seq, now);
+        },
       },
     ];
   });
@@ -808,7 +916,7 @@ registerExtension({
         source.addEventListener("click", () => void hooks.showMessage(item.seq));
         const visible = [source, publishButton(item, conversationId)];
         if (state.me) visible.splice(1, 0, sendFileButton(item.file, { seq: item.seq, conversationId }, true));
-        const view = fileView(item.file, visible, item.seq);
+        const view = fileView(item.file, visible, item.seq).element;
         const media = view.querySelector<HTMLMediaElement>("video, audio");
         // Its comments and a box for one (Ümit #25020), under the file; "at 0:03" plays the file shown above from there.
         const comments = h("ol", "pub-comments");

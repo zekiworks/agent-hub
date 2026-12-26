@@ -273,13 +273,13 @@ export function newThread(conv: Conversation): void {
     );
   };
   drawFiles();
-  const attachRef = (ref: FileRef): void => {
-    attached.push({ name: ref.name, ref });
+  const attachLinked = (file: FileRef | File): void => {
+    attached.push(file instanceof File ? { name: file.name, file } : { name: file.name, ref: file });
     drawFiles();
   };
   for (const box of [title, text] as HTMLElement[]) {
     box.addEventListener("paste", (event: ClipboardEvent) => {
-      if (pasteFileLink(event, box as typeof title | typeof text, attachRef, (why) => (note.textContent = why))) return;
+      if (pasteFileLink(event, box as typeof title | typeof text, attachLinked, (why) => (note.textContent = why))) return;
       const data = event.clipboardData;
       const pasted = Array.from(data?.files ?? []);
       // Text pastes as text, as in the message box (Ümit #12591).

@@ -4,13 +4,14 @@
 // versions folded under it. A comment on a video or audio file may say the moment it is about ("at 0:39"); a click on
 // that mark plays that version from there, an earlier version's own player too (Codex #24647).
 import { formatClock, type FileComment, type Message, type PublishedFilesResponse, type PublishedName, type PublishedVersion, type SharedFile } from "@agent-bus/protocol";
-import { api, postJson } from "./api";
+import { api, isGone, postJson } from "./api";
 import { bookmarkButton } from "./bookmarks";
 import { copyText } from "./copy-text";
 import { openVideo } from "./deferred-video";
 import { dictated } from "./dictate";
-import { dateTime, errorText, fullFormat } from "./format";
-import { fileView } from "./files";
+import { forgetSeen, inSight, keepUp, whenSeen, type Showing } from "./follow";
+import { dateTime, errorText, fullFormat, updateTime } from "./format";
+import { fileView, followedInSight, followPublished, type FileView } from "./files";
 import { setReplyTo } from "./composer";
 import { PHONE } from "./dom";
 import { openForward, sendFileButton } from "./forward";
@@ -19,22 +20,56 @@ import { h } from "./html";
 import { setIcon, type IconName } from "./icons";
 import { ownTaskButton } from "./inbox";
 import { mentionsIn } from "./mentions";
-import { closePane, refreshPane, workspaceMenuChanged } from "./pane";
+import { closePane, paneView, refreshPane, workspaceMenuChanged } from "./pane";
 import { quietBefore } from "./quiet";
 import { pinButton } from "./render";
 import { speakFileButton } from "./speak";
-import { state } from "./state";
+import { isCurrent, state, type View } from "./state";
 import { startVoiceReply } from "./voice";
 
-/** Published names per conversation (no entry: not asked yet; neither list nor error: loading, as request `load`). */
-const lists = new Map<string, { load: number; list?: PublishedName[]; error?: string }>();
+/**
+ * Published names per conversation, as request `load` brought them (no entry: not asked yet). `was`: they are being
+ * asked for ("loading"), or something changed since and they are when they are next needed ("stale").
+ */
+interface Listed {
+  load: number;
+  list?: PublishedName[];
+  error?: string;
+  was?: "loading" | "stale";
+}
+const lists = new Map<string, Listed>();
 let loads = 0;
 
-/** The conversation's published names, once loaded (asked for now if never). */
+const viewOf = (conversationId: string): View => ({ kind: "conversation", id: conversationId });
+
+/** Any case is the same name, as for the Hub. */
+export const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/** The conversation's published names, once loaded (asked for now if never, or if something was published since). */
 export function publishedOf(conversationId: string): PublishedName[] | undefined {
   const entry = lists.get(conversationId);
-  if (!entry) void load(conversationId);
+  if (!entry || entry.was === "stale") void load(conversationId);
   return entry?.list;
+}
+
+/** As publishedOf, but none while they may be out of date: followPublished comes with the new ones (files.ts). */
+export function publishedNow(conversationId: string): PublishedName[] | undefined {
+  const list = publishedOf(conversationId);
+  return lists.get(conversationId)!.was ? undefined : list;
+}
+
+/** A published name of a conversation, whose newest version a File tab shows (a conversation's page; Can #31568). */
+export interface PublishedPage {
+  conversationId: string;
+  name: string;
+}
+
+/** The name in `conversationId` whose newest version is file `fileId`, and that version. */
+export async function newestWith(conversationId: string, fileId: string): Promise<{ page: PublishedPage; version: PublishedVersion } | undefined> {
+  const entry = lists.get(conversationId);
+  const list = entry?.list && !entry.was ? entry.list : (await load(conversationId)).list;
+  for (const { name, versions } of list ?? []) if (versions[0]!.file.id === fileId) return { page: { conversationId, name }, version: versions[0]! };
+  return undefined;
 }
 
 /**
@@ -45,13 +80,13 @@ export function publishedOf(conversationId: string): PublishedName[] | undefined
 export async function latestPublished(conversationId: string, name: string): Promise<PublishedVersion | undefined> {
   const { list, failed } = await load(conversationId);
   if (!list) throw failed;
-  return list.find((p) => p.name === name)?.versions[0];
+  return list.find((p) => sameName(p.name, name))?.versions[0];
 }
 
-/** Whether a version newer than `version` is published under its name now (asked of the Hub; drawn as its own card). */
+/** Whether another file than `version`'s is the newest under its name now (asked of the Hub; the view shows it then). */
 async function newerThan(conversationId: string, version: PublishedVersion): Promise<boolean> {
   const name = (await load(conversationId)).list?.find((p) => p.versions.some((v) => v.id === version.id));
-  return !!name && name.versions[0]!.id !== version.id;
+  return !!name && name.versions[0]!.file.id !== version.file.id;
 }
 
 /** "Intro v2" for each published version of `fileId` in the loaded list. */
@@ -60,16 +95,35 @@ export function publishedLabels(conversationId: string, fileId: string): string[
 }
 
 /**
- * Something was published, unpublished or commented on in `conversationId`: fetched again now if shown (what is shown
- * stays meanwhile: a playing video goes on, a comment being written keeps its box), else when shown.
+ * Something was published, replaced, unpublished or commented on in `conversationId`: fetched again now if something in
+ * sight shows it (what is shown stays meanwhile: a playing video goes on, a comment being written keeps its box), else
+ * when something does: a page kept up to date in another room says so every 20 s (Can #44376).
  */
 export function publishedChanged(conversationId: string): void {
-  if (lists.get(conversationId)?.list) {
+  const entry = lists.get(conversationId);
+  if (!entry) return;
+  if (listInSight(conversationId)) {
     void load(conversationId);
     return;
   }
-  lists.delete(conversationId);
-  refreshPane("shared");
+  // As a newer request, so that an answer still on its way, perhaps from before this, does not pass for the list now.
+  lists.set(conversationId, { ...entry, load: ++loads, was: "stale" });
+  refreshPane("shared", viewOf(conversationId));
+}
+
+/** Whether what is published in `conversationId` shows somewhere now: that room's Workspace menu, a tab about it, a page. */
+function listInSight(conversationId: string): boolean {
+  if (document.hidden) return false;
+  const pane = paneView();
+  return isCurrent(conversationId) || (pane?.kind === "conversation" && pane.id === conversationId) || followedInSight(conversationId);
+}
+document.addEventListener("visibilitychange", () => {
+  for (const [id, { was }] of [...lists]) if (was === "stale" && listInSight(id)) void load(id);
+});
+
+/** The connection was gone for a while: anything may have been published meanwhile. */
+export function publishedMissed(): void {
+  for (const id of [...lists.keys()]) publishedChanged(id);
 }
 
 /**
@@ -78,7 +132,8 @@ export function publishedChanged(conversationId: string): void {
  */
 async function load(conversationId: string): Promise<{ list?: PublishedName[]; failed?: unknown }> {
   const mine = ++loads;
-  lists.set(conversationId, { load: mine, list: lists.get(conversationId)?.list });
+  const before = lists.get(conversationId)?.list;
+  lists.set(conversationId, { load: mine, ...(before ? { list: before } : {}), was: "loading" });
   let answer: { list?: PublishedName[]; failed?: unknown };
   try {
     answer = { list: (await api<PublishedFilesResponse>(`/api/conversations/${encodeURIComponent(conversationId)}/published`)).published };
@@ -86,11 +141,28 @@ async function load(conversationId: string): Promise<{ list?: PublishedName[]; f
     answer = { failed: error };
   }
   if (lists.get(conversationId)?.load !== mine) return answer;
-  lists.set(conversationId, { load: mine, ...(answer.list ? { list: answer.list } : { error: errorText(answer.failed) }) });
-  refreshPane("shared");
-  workspaceMenuChanged();
+  const { list } = answer;
+  if (!list && before && !isGone(answer.failed)) {
+    // For a reason that may pass: what was known stays, and is asked for again when it is next needed.
+    lists.set(conversationId, { load: mine, list: before, was: "stale" });
+    return answer;
+  }
+  lists.set(conversationId, { load: mine, ...(list ? { list } : { error: errorText(answer.failed) }) });
+  if (list && before && outline(list) === outline(before)) drawReplaced(conversationId, list);
+  else {
+    refreshPane("shared", viewOf(conversationId));
+    workspaceMenuChanged();
+  }
+  followPublished(conversationId);
   return answer;
 }
+
+/**
+ * All that Files and the Workspace menu show of `list`, but which file a version has once it was replaced: with the same
+ * outline only that version is drawn again (drawReplaced), not the list being read or the menu being used.
+ */
+const outline = (list: PublishedName[]): string =>
+  JSON.stringify(list.map(({ name, versions }) => [name, versions.map(({ id, updatedAt, comments }) => [id, updatedAt !== undefined, comments])]));
 
 /** A new list from a publish or unpublish answer: shown at once. */
 function setList(conversationId: string, list: PublishedName[]): void {
@@ -174,6 +246,12 @@ export function openPublishDialog(item: SharedFile, conversationId: string, publ
 
 /** One version as shown: its file (kept, so a playing video goes on), its comments, a comment box. */
 interface Block {
+  /** The version now, and whether it is its name's latest; `file`: the one its view shows, until that is brought up to date. */
+  version: PublishedVersion;
+  latest: boolean;
+  file: string;
+  view: FileView;
+  showing: Showing;
   element: HTMLElement;
   meta: HTMLElement;
   comments: HTMLElement;
@@ -490,30 +568,45 @@ export function commentBox(id: string, media: HTMLMediaElement | null, post: (co
   return box;
 }
 
-function blockOf(version: PublishedVersion, conversationId: string): Block {
-  let block = blocks.get(version.id);
-  if (block) return block;
+/** The file of `version`, in its block. */
+function versionView(version: PublishedVersion, conversationId: string): FileView {
   const source = h("button", "link-btn doc-download", `#${version.seq}`);
   source.type = "button";
   source.title = "Show the message that shared it";
   source.addEventListener("click", () => void hooks.showMessage(version.seq));
   const visible = [source];
   if (state.me) visible.push(sendFileButton(version.file, { seq: version.seq, conversationId }, true));
-  const view = fileView(version.file, visible, version.seq, undefined, () => newerThan(conversationId, version));
-  const media = view.querySelector<HTMLMediaElement>("video, audio");
+  return fileView(version.file, visible, version.seq, undefined, () => newerThan(conversationId, version), version.id);
+}
+
+function blockOf(version: PublishedVersion, conversationId: string): Block {
+  const known = blocks.get(version.id);
+  if (known) return known;
+  const view = versionView(version, conversationId);
+  const media = view.element.querySelector<HTMLMediaElement>("video, audio");
   const meta = h("div", "pub-version-meta");
   const comments = h("ol", "pub-comments");
   const element = h("div", "pub-version");
   element.append(
     meta,
-    view,
+    view.element,
     comments,
     commentBox(`pub-${version.id}`, media, async (comment) => {
       await postJson(`/api/published/${version.id}/comments`, { from: state.me, ...comment });
       publishedChanged(conversationId);
     })
   );
-  block = {
+  const block: Block = {
+    version,
+    latest: false,
+    file: version.file.id,
+    view,
+    showing: {
+      element: () => block.view.element,
+      newer: () => (block.version.file.id === block.file ? undefined : block.version),
+      view: async (now) => versionView(now, conversationId),
+      took: (next, now) => Object.assign(block, { view: next, file: now.file.id }),
+    },
     element,
     meta,
     comments,
@@ -524,11 +617,65 @@ function blockOf(version: PublishedVersion, conversationId: string): Block {
     },
   };
   blocks.set(version.id, block);
+  whenSeen(element, () => showReplaced(block, conversationId));
   return block;
 }
 
-/** Draws `version`'s line ("v2 · @umit · 5 min ago · Unpublish") and comments into its kept block. */
+function dropBlock(block: Block): void {
+  blocks.delete(block.version.id);
+  forgetSeen(block.element);
+}
+
+/**
+ * The version's file was replaced in place (Can #44376): in sight, its block shows the new one, the comment being written
+ * staying. A recording plays on, and stays while a comment that may be about a moment of it is written: the new one
+ * comes when the block is next in sight or drawn.
+ */
+function showReplaced(block: Block, conversationId: string): void {
+  if (block.version.file.id === block.file || !inSight(block.element)) return;
+  if (!block.media) return void keepUp(block.showing);
+  if (!block.media.paused || block.element.querySelector("textarea")?.value) return;
+  dropBlock(block);
+  const next = blockOf(block.version, conversationId);
+  drawBlock(next, block.version, conversationId, block.latest);
+  block.element.replaceWith(next.element);
+}
+
+/** Only files were replaced in `list`: each such version's line says when, and its block shows the new one. */
+function drawReplaced(conversationId: string, list: PublishedName[]): void {
+  for (const name of list) {
+    const card = cards.get(cardKey(conversationId, name.name));
+    if (!card) continue;
+    card.data = name;
+    for (const version of name.versions) {
+      const block = blocks.get(version.id);
+      if (!block || block.version.updatedAt === version.updatedAt) continue;
+      block.version = version;
+      drawLine(block, conversationId);
+      showReplaced(block, conversationId);
+    }
+  }
+}
+
+/** Draws `version`'s line and comments into its kept block. */
 function drawBlock(block: Block, version: PublishedVersion, conversationId: string, latest: boolean): void {
+  Object.assign(block, { version, latest });
+  drawLine(block, conversationId);
+  const removeOf = (c: FileComment) => ({ conversationId, path: `/api/published/${version.id}/comments/${c.id}`, changed: () => publishedChanged(conversationId) });
+  block.comments.replaceChildren(...version.comments.map((c) => commentItem(c, block.media ? block.seek : undefined, undefined, removeOf(c))));
+  block.comments.hidden = version.comments.length === 0;
+  showReplaced(block, conversationId);
+}
+
+/** "v2 · @umit · 12/26/2026 at 1:05pm · updated 13:40 · Unpublish", over a version's file. */
+function drawLine(block: Block, conversationId: string): void {
+  const { version, latest } = block;
+  const updated = h("time", "pub-when");
+  if (version.updatedAt !== undefined) {
+    updated.textContent = `updated ${updateTime(version.updatedAt)}`;
+    updated.dateTime = new Date(version.updatedAt).toISOString();
+    updated.title = fullFormat.format(version.updatedAt);
+  }
   const unpublish = h("button", "link-btn pub-unpublish", block.armed ? `Unpublish v${version.version}? Press again` : "Unpublish");
   unpublish.type = "button";
   unpublish.title = "Take this version out of Published (the file stays shared)";
@@ -550,7 +697,7 @@ function drawBlock(block: Block, version: PublishedVersion, conversationId: stri
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ from: state.me }),
         });
-        blocks.delete(version.id);
+        dropBlock(block);
         setList(conversationId, answer.published);
       } catch (error) {
         unpublish.disabled = false;
@@ -562,11 +709,9 @@ function drawBlock(block: Block, version: PublishedVersion, conversationId: stri
     h("span", latest ? "pub-chip pub-chip-latest" : "pub-chip", `v${version.version}`),
     h("span", "pub-by", `@${version.publishedBy}`),
     timeOf(version.publishedAt),
+    ...(version.updatedAt === undefined ? [] : [updated]),
     unpublish
   );
-  const removeOf = (c: FileComment) => ({ conversationId, path: `/api/published/${version.id}/comments/${c.id}`, changed: () => publishedChanged(conversationId) });
-  block.comments.replaceChildren(...version.comments.map((c) => commentItem(c, block.media ? block.seek : undefined, undefined, removeOf(c))));
-  block.comments.hidden = version.comments.length === 0;
 }
 
 /** Puts `children` into `parent` in order, moving only what is out of place (a moved player would pause). */
@@ -644,8 +789,10 @@ function drawCard(card: Card, conversationId: string): void {
   } else card.earlier.replaceChildren();
 }
 
+const cardKey = (conversationId: string, name: string): string => `${conversationId}\n${name.toLowerCase()}`;
+
 function cardOf(conversationId: string, name: PublishedName): Card {
-  const key = `${conversationId}\n${name.name.toLowerCase()}`;
+  const key = cardKey(conversationId, name.name);
   let card = cards.get(key);
   if (!card) {
     const element = h("article", "pub-card");
@@ -659,8 +806,9 @@ function cardOf(conversationId: string, name: PublishedName): Card {
 
 /** The Published view of `conversationId` into `host`, updating what is shown in place. */
 export function renderPublished(host: HTMLElement, conversationId: string): void {
+  // Asked for again if something was published since; shown as it was meanwhile.
+  publishedOf(conversationId);
   const entry = lists.get(conversationId);
-  if (!entry) void load(conversationId);
   if (!entry || (!entry.list && !entry.error)) {
     host.replaceChildren(h("p", "doc-note pane-pad", "Loading…"));
     return;
