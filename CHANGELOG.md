@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Show this to zeki**: in a call an agent only hears. With your camera or screen on, this button sends one picture of it into
+  the call's thread, once you have seen it and pressed Send, with a question if you type one.
 - The microphone opens when you press **Call** or **Join**, no longer while you still choose whom to ring.
 - On a phone your own camera picture is small in a corner of the others', and a picture taken upright has no black box round
   it. Whoever shares a screen sees a line, "can sees your screen", in place of a black box. With only agents in the call it says that they can't see you or it.

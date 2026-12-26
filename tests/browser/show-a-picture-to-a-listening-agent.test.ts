@@ -1,0 +1,115 @@
+// "Show this to zeki" (Ümit #42990): one picture of my camera goes into the call's thread for the agent listening, the very
+// one I saw before I pressed Send, with my backdrop in it (Codex #42997).
+import { afterAll, beforeAll, expect } from "bun:test";
+import path from "node:path";
+import type { Message, PostMessageResponse } from "@agent-bus/protocol";
+import { chromium, type Browser } from "playwright-core";
+import { browserTest, chromePath } from "../support/browser";
+import { connectAgent, post, startHub, type TestHub } from "../support/hub";
+
+const photo = `data:image/jpeg;base64,${Buffer.from(await Bun.file(path.join(import.meta.dir, "../fixtures/person.jpg")).arrayBuffer()).toString("base64")}`;
+const stt = Bun.serve({ port: 0, fetch: () => Response.json({ text: "", language: "en", duration: 1 }) });
+let hub: TestHub;
+let chrome: Browser;
+beforeAll(async () => {
+  if (!chromePath) return;
+  hub = startHub({ humans: ["umit"], sttUrl: `http://127.0.0.1:${stt.port}` });
+  chrome = await chromium.launch({ executablePath: chromePath, args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"] });
+});
+afterAll(async () => {
+  await chrome?.close();
+  await hub?.stop();
+  stt.stop(true);
+});
+
+browserTest("a picture of my camera is sent to the agent listening as I saw it, backdrop and all; cancelled, nothing leaves the page", async () => {
+  const { id, connection } = await connectAgent(hub, "zeki");
+  const room = (await post<PostMessageResponse>(hub, "/api/messages", "umit", { from: "umit", to: "#studio", text: "the studio" })).message.conversationId;
+  await post(hub, `/api/conversations/${room}/members`, "umit", { from: "umit", ids: [id] });
+  const context = await chrome.newContext({ viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true, permissions: ["microphone", "camera"] });
+  await context.addInitScript(([session, photo]) => {
+    if (window !== window.top) return;
+    localStorage.setItem("agent-bus.session", session!);
+    localStorage.setItem("agent-bus.profile", "umit");
+    const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (c) => {
+      if (!c?.video) return ask(c);
+      const image = new Image();
+      image.src = photo!;
+      await image.decode();
+      const canvas = Object.assign(document.createElement("canvas"), { width: 320, height: 240 });
+      setInterval(() => canvas.getContext("2d")!.drawImage(image, 0, 0), 50);
+      return canvas.captureStream(15);
+    };
+  }, [hub.session("umit")!, photo]);
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const uploads: Buffer[] = [];
+  page.on("request", (r) => void (r.method() === "POST" && r.url().includes("/api/files") && uploads.push(r.postDataBuffer() ?? Buffer.alloc(0))));
+  const button = (name: string) => page.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
+  try {
+    await page.goto(`${hub.url}/#/c/${room}`);
+    await button("Call people in this room").tap({ timeout: 10_000 });
+    const calling = page.getByRole("dialog", { name: "Call in #studio" });
+    await calling.getByRole("checkbox", { name: "zeki", exact: true }).tap({ timeout: 5000 });
+    await calling.getByRole("button", { name: "Call", exact: true }).tap();
+    await button("Camera on").tap({ timeout: 10_000 });
+    await button("Background").tap({ timeout: 10_000 });
+    await page.getByRole("menuitemradio", { name: /Blur/ }).tap();
+    await page.locator(".call-mine video ~ canvas:not([hidden])").waitFor({ timeout: 10_000 });
+
+    const show = page.getByRole("dialog").filter({ hasText: "Show this to zeki" });
+    const open = async () => {
+      for (const by = Date.now() + 10_000; ; await Bun.sleep(100)) {
+        await button("Show this to zeki").tap({ timeout: 5000 });
+        await show.waitFor({ timeout: 5000 });
+        if ((await show.locator("img").count()) === 1) return;
+        await show.getByRole("button", { name: "Cancel" }).tap(); // no picture with the blur in it yet
+        if (Date.now() > by) throw new Error("no picture came");
+      }
+    };
+    await open();
+    await show.getByRole("button", { name: "Cancel" }).tap();
+    await show.waitFor({ state: "detached", timeout: 5000 });
+    await Bun.sleep(300);
+    expect(uploads).toHaveLength(0);
+
+    await open();
+    const seen = await show.locator("img").evaluate(async (img: HTMLImageElement) => {
+      const canvas = Object.assign(document.createElement("canvas"), { width: img.naturalWidth, height: img.naturalHeight });
+      const pen = canvas.getContext("2d")!;
+      pen.drawImage(img, 0, 0);
+      const colour = (x: number, y: number) => [...pen.getImageData(x, y, 1, 1).data.slice(0, 3)];
+      const bytes = [...new Uint8Array(await (await fetch(img.src)).arrayBuffer())];
+      return { bytes, wall: colour(63, 130), size: [canvas.width, canvas.height] };
+    });
+    expect(seen.size).toEqual([320, 240]);
+    // The place beside her shoulder where the bare room differs most from the blurred one.
+    const bare = await page.evaluate(async (photo) => {
+      const image = new Image();
+      image.src = photo;
+      await image.decode();
+      const pen = Object.assign(document.createElement("canvas"), { width: 320, height: 240 }).getContext("2d")!;
+      pen.drawImage(image, 0, 0);
+      return [...pen.getImageData(63, 130, 1, 1).data.slice(0, 3)];
+    }, photo);
+    expect(Math.max(...bare.map((v, i) => Math.abs(v - seen.wall[i]!)))).toBeGreaterThan(40);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/show-picture.png` });
+
+    await show.getByLabel("Your question about it").fill("What is on the wall?");
+    await show.getByRole("button", { name: "Send to the call thread" }).tap();
+    await show.waitFor({ state: "detached", timeout: 5000 });
+    expect(uploads).toHaveLength(1);
+    const { messages } = (await (await fetch(`${hub.url}/api/conversations/${room}/messages`, { headers: hub.as("umit") })).json()) as { messages: Message[] };
+    const sent = messages.find((m) => m.text === "@zeki What is on the wall?")!;
+    expect([sent.from, sent.files.length, sent.wake]).toEqual(["umit", 1, [id]]);
+    expect(messages.find((m) => m.seq === sent.threadId)?.text).toContain("umit started a call");
+    const kept = new Uint8Array(await (await fetch(`${hub.url}/api/files/${sent.files[0]!.id}`, { headers: hub.as("umit") })).arrayBuffer());
+    expect(Buffer.from(kept).equals(Buffer.from(seen.bytes))).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+    connection.close();
+  }
+}, 60_000);

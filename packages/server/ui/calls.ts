@@ -21,6 +21,7 @@ import { icon, setIcon } from "./icons";
 import { closePane } from "./pane";
 import { setPhoneList } from "./phones";
 import { navigate } from "./routing";
+import { showPictureButton } from "./showpicture";
 import { conversationTitle, dmWith, participantDisplayName, state as page } from "./state";
 import { microphoneError, openCallMicrophone, recordingNow, releaseCallMicrophone } from "./voice";
 
@@ -708,6 +709,7 @@ function lineOf(at: MyCall, titled?: "here" | "elsewhere"): HTMLElement[] {
     setIcon(note, showing() === "screen" ? "monitor-up" : "video", seen);
     parts.push(note);
   }
+  if (titled && showing() && at.room && at.thread !== undefined && at.listening?.length) parts.push(showPictureButton(at.listening, at.room.id, at.thread));
   if (cameraNote()) parts.push(h("span", "call-camera-note", cameraNote()));
   return parts;
 }
