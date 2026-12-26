@@ -3,6 +3,7 @@ import { h } from "./html";
 import { setIcon } from "./icons";
 import { uploadFile } from "./send";
 import { reportVoice } from "./crashlog";
+import { quiet, quietOpening, quietPress } from "./quiet";
 import { chosenMicrophone, keyboardDown, CALL_OPENS, LAST_WORDS_MS, MIME_TYPES, microphoneError, inCall, offerReload, pausedAndSilent, PHONE_TOUCH, reportRefusal, SILENT_MICROPHONE, spokenWords, tapStillActive, transcribe, whisper } from "./voice";
 
 /** While talking: the recorder hands over its audio this often, and the words so far are asked for this often. */
@@ -100,6 +101,8 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     recorder.stop();
   };
   let stream: MediaStream | undefined;
+  /** A call in this browser hears me again (quiet.ts). */
+  let over: (() => void) | undefined;
   /** Her words while she talks, written into the box between its text before and after the cursor. */
   let live: { before: string; after: string; words: string; language?: string } | undefined;
   /** The last words are being written out: the box stays read-only until they are in. */
@@ -139,6 +142,8 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
   const stopTracks = (): void => {
     stream?.getTracks().forEach((track) => track.stop());
     stream = undefined;
+    over?.();
+    over = undefined;
   };
   idle();
 
@@ -163,6 +168,7 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
       note.textContent = CALL_OPENS;
       return;
     }
+    const opened = quietOpening();
     note.textContent = "Opening the microphone…";
     dropped = false;
     opening = true;
@@ -174,6 +180,7 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
       waited = await keyboardDown();
       active = tapStillActive();
       stream = whispered ?? (await open());
+      over = quiet("record");
     } catch (error) {
       for (const track of whispered?.getTracks() ?? []) track.stop();
       reportRefusal(error, "a box's 🎤", waited, active);
@@ -182,6 +189,7 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
       return;
     } finally {
       opening = false;
+      opened();
     }
     // Allowed only once she had left: closed again, nothing recorded.
     if (away()) {
@@ -191,7 +199,16 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     }
     const mimeType = MIME_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
     const chunks: Blob[] = [];
-    const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    let rec: MediaRecorder;
+    try {
+      rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      rec.start(LIVE_SLICE_MS);
+    } catch (error) {
+      // The browser refuses to record: its microphone is not kept open for nothing.
+      stopTracks();
+      note.textContent = microphoneError(error);
+      return;
+    }
     recorder = rec;
     rec.addEventListener("dataavailable", (event) => {
       if (event.data.size > 0) chunks.push(event.data);
@@ -204,7 +221,6 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     submitWhenIn = false;
     form = field.closest("form");
     form?.addEventListener("submit", holdSubmit, { capture: true });
-    rec.start(LIVE_SLICE_MS);
     void writeLive(rec, chunks);
     void checkFirstSeconds(rec, chunks, afresh);
     button.classList.add("recording");
@@ -340,6 +356,7 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
     if (submit) sending?.requestSubmit();
   };
 
+  button.addEventListener("pointerdown", quietPress);
   button.addEventListener("click", () => {
     if (recorder && recorder.state !== "inactive") recorder.stop();
     else if (!recorder && !opening) void start();
