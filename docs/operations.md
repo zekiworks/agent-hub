@@ -1258,7 +1258,11 @@ where the website does. The browser gives the microphone only to an `https` addr
   and the call has all the height over the message box; messages that come meanwhile stay unread until the newest is in sight. From either end the other
   arrow first goes back to the line's last place. The browser keeps that place, for the call's own room and for other rooms
   apart. While you type on a phone the call is one row, and so it is while the Workspace is open under the chat in a window too
-  low for both. A line never moved leaves at least three lines of messages.
+  low for both. The messages alone keep a third of the chat's height, however far the line is dragged; only ⌄ closes the chat.
+  In a low window, on a phone and while a long text is written, they give way for a call of 240 px, down to three lines. Only
+  where that leaves the call less than 200 px (a window under about 620 px high) it is its row. With cameras on and little
+  height the waveform and the last words go for the pictures, and what does not fit whole on the call's first line is in its
+  tooltip.
 - **Who is talking** has a green edge on their picture. The Hub tells it from the loudness of each person's microphone, only
   to the pages in the call and only of people they hear, at most 4 times a second. An agent has it while its answer is read
   aloud.
@@ -1277,10 +1281,12 @@ where the website does. The browser gives the microphone only to an `https` addr
 ### Cameras
 
 Everyone comes into a call with the camera off. The camera button beside the call's other buttons turns one's own on, in a
-call between people and in a room's call. The feed (above) then shows each camera with its person's name on it: one alone,
-two side by side, up to four in two rows, up to six in three rows of two, and more in rows of three. Its button at the
-corner takes the whole screen; an iPhone keeps that to videos of its own, so there the feed fills the page. One's own
-picture is mirrored for oneself only. On a phone it has a button for the other camera.
+call between people and in a room's call. The feed (above) then shows each camera with its person's name on it, on a computer
+all in one row while each is at least 180 px wide; with less width, with the chat closed and in the whole screen, in the rows
+and columns that make them largest. Its button at the corner takes the whole screen; an iPhone keeps that to videos of its own,
+so there the feed fills the page. One's own picture is mirrored for oneself only. On a phone it has a button for the other
+camera and is small beside or below the others', over nobody; with one other person whose picture leaves no room, it is at that
+picture's upper corner.
 
 - **Behind you** (the Background button beside the camera button, also while the camera is off, or Settings → **Behind you
   in calls**, before and after a call too): your room as it is, blurred, or a plain dark background with a small

@@ -898,7 +898,15 @@ function lineOf(at: MyCall, titled?: "here" | "elsewhere"): HTMLElement[] {
   const parts: HTMLElement[] = [h("span", "call-with", describe(at, titled)), h("span", "call-time", clock(at.since))];
   if (at.room?.written) {
     const ear = control("link-btn call-ears", changeListening);
-    ear.textContent = at.speaking ? `🔊 ${participantDisplayName(at.speaking)}` : at.thinking?.length ? `💭 ${nameList(at.thinking.map(participantDisplayName))} ${at.thinking.length === 1 ? "is" : "are"} thinking…` : at.listening?.length ? `👂 ${nameList(at.listening.map(participantDisplayName))} ${at.listening.length === 1 ? "is" : "are"} listening` : "👂 No agent is listening";
+    const doing = (sign: string, who: string[], what: string): void => {
+      // The verb goes first where the line is short (styles.css).
+      ear.append(`${sign} ${nameList(who.map(participantDisplayName))}`, h("span", "call-ears-verb", ` ${who.length === 1 ? "is" : "are"} ${what}`));
+    };
+    if (at.speaking) ear.textContent = `🔊 ${participantDisplayName(at.speaking)}`;
+    else if (at.thinking?.length) doing("💭", at.thinking, "thinking…");
+    else if (at.listening?.length) doing("👂", at.listening, "listening");
+    else ear.textContent = "👂 No agent is listening";
+    ear.classList.toggle("some", !!at.listening?.length);
     ear.title = "Agents listening to this call: change them";
     parts.push(ear);
   }
@@ -922,6 +930,7 @@ function lineOf(at: MyCall, titled?: "here" | "elsewhere"): HTMLElement[] {
     parts.push(note);
   }
   const show = titled && showing().length > 0 ? showPictureButton(at) : undefined;
+  show?.classList.add("call-show");
   if (show) parts.push(show);
   const deaf = titled && sound && deafNote();
   if (deaf) parts.push(h("span", "call-sharing call-deaf", deaf));

@@ -8,6 +8,9 @@
 - While you speak a **voice message** your words show under the waveform, as they are understood. The recording is sent as before.
 - Text in a frame, like a command or an email written for you, has a **copy** button in its corner. It copies only what is in the
   frame.
+- **Cameras in a call stand side by side in one row** on a computer, and the messages keep at least a third of the height, also
+  when you drag the line down; its arrow still closes the chat. The text of the call is as large as the messages. In a very low
+  window the call is one row. On a phone your own small picture is beside the others, no longer over someone's face.
 - When a phone refuses the microphone though it is allowed, the page asks once more by itself, and then says that another app may
   be holding it. It sent you to the phone's settings.
 - The button for what stands behind you in a call shows a picture, no longer a screen.

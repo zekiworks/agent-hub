@@ -219,7 +219,7 @@ function callTest(name: string, people: string[], run: () => Promise<Someone[]>,
 
 callTest("on a computer the line shares the height between the camera and the chat: dragged, by its arrows and by the keyboard, the reader staying at the newest message", ["can", "umit"], async () => {
   const { launch } = await rooms("can", "umit");
-  const [can, umit] = [await open("can"), await open("umit")];
+  const [can, umit] = [await open("can", { size: [1280, 1300] }), await open("umit")];
   await enter(can, launch);
   await enter(umit, launch);
   expect(await line(can).count()).toBe(0);
@@ -232,7 +232,8 @@ callTest("on a computer the line shares the height between the camera and the ch
   await drag(can, -150);
   await shot(can, "grip-desktop-split");
   expect(Math.abs((await call(can)) - (usual - 150))).toBeLessThanOrEqual(2);
-  expect(await height(can, ".call-mine video")).toBeLessThan(video - 100);
+  // The waveform goes first, for the picture.
+  expect(await height(can, ".call-mine video")).toBeLessThan(video - 50);
   expect(await below(can)).toBeLessThanOrEqual(1);
   const split = await call(can);
   await drag(can, 100);
@@ -268,12 +269,15 @@ callTest("on a computer the line shares the height between the camera and the ch
   await until(async () => (await below(can)) <= 1, "the newest message");
   expect(await plays(can)).toBe(true);
 
-  // Past the smallest picture it is the row, near the message box the chat closes.
+  // Past the smallest picture it is the row; the other way the messages keep a third (Ümit #44248), End closes the chat.
   await drag(can, -split);
   await isRow(can);
-  await drag(can, 700);
-  expect(await chat(can)).toBe(0);
+  await drag(can, 1100);
+  expect(Math.abs((await chat(can)) - (await height(can, "#chat")) / 3)).toBeLessThanOrEqual(3);
   await line(can).focus();
+  await can.page.keyboard.press("End");
+  await frames(can);
+  expect(await chat(can)).toBe(0);
   const says = () => line(can).getAttribute("aria-valuetext");
   expect(await says()).toBe("The chat is closed");
   await can.page.keyboard.press("ArrowUp");
@@ -283,7 +287,7 @@ callTest("on a computer the line shares the height between the camera and the ch
   await can.page.keyboard.press("ArrowUp");
   await frames(can);
   expect(Math.abs(most - 24 - (await call(can)))).toBeLessThanOrEqual(2);
-  expect(Number(await line(can).getAttribute("aria-valuenow"))).toBeGreaterThan(50);
+  expect(Number(await line(can).getAttribute("aria-valuenow"))).toBeGreaterThan(40);
   await can.page.keyboard.press("Home");
   await isRow(can);
   expect([await says(), await line(can).getAttribute("aria-valuenow")]).toEqual(["The chat is fully open", "0"]);
@@ -318,6 +322,9 @@ callTest("on a phone a finger drags the line, the row fits 390 and 320 px, and t
   await cameraOn(umit);
   // Safari scrolls the page despite touch-action: as there.
   await line(umit).evaluate((el) => el.style.setProperty("touch-action", "auto", "important"));
+  // High enough for more of the call beside the messages' third.
+  await umit.page.setViewportSize({ width: 390, height: 1000 });
+  await frames(umit);
   const [usual, small] = [await call(umit), await height(umit, ".call-mine")];
   expect(small).toBeLessThanOrEqual(110);
   await drag(umit, 110);
@@ -354,6 +361,9 @@ callTest("on a phone a finger drags the line, the row fits 390 and 320 px, and t
   const up = (await umit.page.locator("#call-down").boundingBox())!;
   expect(Math.min(up.width, up.height)).toBeGreaterThanOrEqual(40);
   await drag(umit, 500);
+  expect(await chat(umit)).toBeGreaterThanOrEqual(90);
+  await button(umit, "Close the chat").tap();
+  await frames(umit);
   expect(await chat(umit)).toBe(0);
   await umit.page.locator("#composer-input").click({ trial: true });
   await shot(umit, "tall-320");
@@ -366,6 +376,7 @@ callTest("the line stays where it was left, also after a reload, in the call's r
   await enter(can, launch);
   await connectAndCall();
   const near = async (px: number) => Math.abs((await call(can)) - px) <= 2;
+  const own = await call(can);
   await drag(can, -120);
   const inRoom = await call(can);
 
@@ -377,7 +388,8 @@ callTest("the line stays where it was left, also after a reload, in the call's r
   // As it was before the line: smaller, not a row.
   const usual = await call(can);
   expect(usual).toBeGreaterThan(170);
-  expect(await can.page.locator("#call-feed.sized, #call-feed.as-row").count()).toBe(0);
+  expect(usual).toBeLessThan(own - 50);
+  expect(await can.page.locator("#call-feed.as-row").count()).toBe(0);
   await drag(can, 50);
   const elsewhere = await call(can);
   expect(Math.abs(elsewhere - usual - 50)).toBeLessThanOrEqual(2);
@@ -641,8 +653,17 @@ callTest("with the Workspace under the chat the message box, a few messages and 
   for (const [width, tall] of [[1000, 700], [900, 600]] as const) {
     await can.page.setViewportSize({ width, height: tall });
     await frames(can);
+    // Low windows: the messages give way for the call's pictures; too low for both, it is its row, with the line, whose arrow
+    // closes the chat (Ümit #44248).
     const usual = await call(can);
-    expect(usual).toBeGreaterThan(150);
+    if (tall === 700) expect(usual).toBe(240);
+    else expect(usual).toBeLessThanOrEqual(52);
+    await button(can, "Close the chat").click();
+    await frames(can);
+    expect(await chat(can)).toBe(0);
+    await button(can, "Open the chat fully").click();
+    await frames(can);
+    expect(await call(can)).toBe(usual);
     await rail.click();
     await inSight();
     expect(await can.page.locator("#call-feed.as-row").count()).toBe(1);

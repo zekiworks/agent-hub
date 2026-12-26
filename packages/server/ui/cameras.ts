@@ -20,6 +20,7 @@ import { HANDHELD } from "./dom";
 import { h } from "./html";
 import { icon, setIcon } from "./icons";
 import { Pace } from "./pace";
+import { arrange } from "./picturegrid";
 import type { ScreenView } from "./screen-worker";
 import { participantDisplayName, state as page } from "./state";
 import { openMedia } from "./voice";
@@ -565,21 +566,10 @@ function drawTiles(): void {
   pictures.classList.toggle("with-screen", screens > 0);
   pictures.style.setProperty("--screens", String(screens));
   pictures.style.setProperty("--small", String(pictures.childElementCount - screens));
-  // Mine is small in a corner on a phone, so there only the others' are counted (Ümit #42971).
-  const mine = pictures.querySelector(".call-mine") !== null;
-  pictures.classList.toggle("only-mine", mine && tiles.size === 1);
-  grid("all", tiles.size);
-  grid("others", tiles.size - (mine ? 1 : 0));
+  pictures.classList.toggle("only-mine", pictures.querySelector(".call-mine") !== null && tiles.size === 1);
   drawShapes();
   // Taken out of the page and put back, it may have stopped.
   if (camera?.stream && view.paused) void view.play().catch(() => undefined);
-}
-
-/** One; two side by side; two rows of two; three rows of two; three of three (Can #41257). */
-function grid(which: "all" | "others", count: number): void {
-  const columns = count <= 1 ? 1 : count <= 6 ? 2 : 3;
-  pictures.style.setProperty(`--${which}-columns`, String(columns));
-  pictures.style.setProperty(`--${which}-rows`, String(Math.max(1, Math.ceil(count / columns))));
 }
 
 /** A picture alone has its own shape: a phone's, held upright, stood in a wide black box. Several side by side are alike. */
@@ -587,11 +577,9 @@ function drawShapes(): void {
   const shape = (width: number, height: number): string => (width > 0 && height > 0 ? String(width / height) : "");
   const others = [...tiles.values()].filter((tile) => tile.canvas);
   const lone = others.length === 1 && !others[0]!.element.classList.contains("blank") ? others[0]!.canvas : undefined;
-  const mine = shape(view.videoWidth, view.videoHeight);
-  const theirs = lone ? shape(lone.width, lone.height) : "";
-  pictures.style.setProperty("--mine-shape", mine || "4 / 3");
-  pictures.style.setProperty("--others-shape", theirs || "4 / 3");
-  pictures.style.setProperty("--all-shape", (tiles.size === 1 && (theirs || mine)) || "4 / 3");
+  pictures.style.setProperty("--mine-shape", shape(view.videoWidth, view.videoHeight) || String(4 / 3));
+  pictures.style.setProperty("--lone-shape", (lone && shape(lone.width, lone.height)) || String(4 / 3));
+  arrange(pictures);
 }
 view.addEventListener("resize", drawShapes);
 
