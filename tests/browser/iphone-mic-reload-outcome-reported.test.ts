@@ -157,6 +157,24 @@ browserTest("a microphone refused though it is allowed is asked for once more; r
     await press(page, /^Voice message/);
     await page.locator("#voice-rec:not(.waiting)").waitFor({ timeout: 10_000 });
     expect(await asked()).toBe(2);
+    await page.keyboard.press("Escape");
+
+    // Another box, with a microphone chosen in Settings: refused, no other one is asked for in its place, least of all
+    // once the box is closed (Codex #44226).
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.evaluate(() => (localStorage.setItem("agent-bus.microphone", "myMic"), Object.assign(window, { asked: 0, refuse: 9 })));
+    await page.getByRole("button", { name: "+ Room" }).click();
+    const dictate = page.locator("dialog[open] .dictate-btn").first();
+    await dictate.click();
+    await page.waitForFunction(() => (window as unknown as { asked: number }).asked === 1, undefined, { timeout: 5_000, polling: 10 });
+    await page.keyboard.press("Escape");
+    await page.locator("dialog[open]").waitFor({ state: "hidden", timeout: 5_000 });
+    await Bun.sleep(700);
+    expect(await asked()).toBe(1);
+    await page.getByRole("button", { name: "+ Room" }).click();
+    await dictate.click();
+    await page.locator("dialog[open]").getByText("your device refused the microphone").waitFor({ timeout: 5_000 });
+    expect(await asked()).toBe(3);
   } finally {
     await context.close();
   }
