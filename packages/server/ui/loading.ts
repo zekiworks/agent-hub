@@ -361,9 +361,10 @@ export async function loadEarlier(): Promise<void> {
  * Earlier pages of conversation `id` until message `seq` is among them (or there are none), then one render. Jumping to
  * an old message used to re-render the whole room after every page: eight pages of a busy room froze a phone for many
  * seconds (Ümit #16715). With threads on that loads `seq` if the room shows it (a thread's first message, or a message
- * in none); a reply in a thread comes with its thread (loadChain).
+ * in none); a reply in a thread comes with its thread (loadChain). `place`: also when `seq` is here already, the pages
+ * back to that message, where it stands in the room, so that none is missing below it (Ümit #44873).
  */
-export async function loadEarlierUntil(id: string, seq: number): Promise<void> {
+export async function loadEarlierUntil(id: string, seq: number, place?: number): Promise<void> {
   const cache = state.caches.get(id);
   if (!cache) return;
   dom.loadEarlierBtn.disabled = true;
@@ -373,7 +374,8 @@ export async function loadEarlierUntil(id: string, seq: number): Promise<void> {
   try {
     for (;;) {
       const cursor = earlierCursor(id);
-      if (cursor === undefined || cursor <= seq || cache.messages.some((m) => m.seq === seq) || !isCurrent(id)) break;
+      if (cursor === undefined || !isCurrent(id)) break;
+      if (cache.messages.some((m) => m.seq === seq) ? place === undefined || cursor <= place : cursor <= seq) break;
       const page = await fetchPage(id, cursor, AbortSignal.timeout(LOAD_TIMEOUT_MS));
       if (state.reconnects !== at || state.caches.get(id) !== cache) break;
       cache.messages = mergeMessages(without(gone, page.messages), cache.messages);

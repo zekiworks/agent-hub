@@ -11,7 +11,7 @@ import { bugPageStale, bugsChanged, linkedBugsStale } from "./bugs";
 import { historyChanged, historyStale } from "./history";
 import { tabsChanged } from "./tabs";
 import { hideError, moveStaged, resetComposerHeight, setReplyTo, showError, updateComposerState } from "./composer";
-import { dom, holdInView, jumpToLatest, nearBottom, PHONE, restoreReadingPosition, roomBehind, showInView } from "./dom";
+import { dom, holdInView, jumpToLatest, nearBottom, ownMoves, PHONE, restoreReadingPosition, roomBehind, showInView } from "./dom";
 import { rememberAddress, restoreAddress, takeDraftLink } from "./compose";
 import { loadDraft } from "./drafts";
 import { linkedFile, setHubAddresses } from "./file-link";
@@ -93,26 +93,35 @@ const seenHere = new Set<string>();
 const placeKey = (view: View, thread: number | undefined): string => `${viewHash(view)}${thread === undefined ? "" : `/t/${thread}`}`;
 
 /**
- * Out of a thread I came to from elsewhere (a notification, a link, the inbox) into the room, or the thread above it, that
- * I had not seen: at the message the thread starts from. At the newest one, the page had moved far down from where the
- * thread is (Ümit #44873).
+ * Out of thread `left`, which I came to from elsewhere (a notification, a link, the inbox), into the room, or the thread
+ * above it, that I had not seen: at the message the thread starts from. At the newest one, the page had moved far down
+ * from where the thread is (Ümit #44873).
  */
-async function showStartOf(thread: number, id: string): Promise<void> {
+async function showStartOf(left: number, id: string): Promise<void> {
+  const place = location.hash;
+  const moves = ownMoves;
+  /** What stands for the thread here: out of a sub-thread straight into the room, the thread it is in. */
+  const start = (): number => {
+    const { parentOf } = threadsOf(state.caches.get(id)?.messages ?? []);
+    let seq = left;
+    for (let up = parentOf.get(seq); up !== undefined && up !== state.thread; up = parentOf.get(seq)) seq = up;
+    return seq;
+  };
   const show = (): boolean => {
-    const start = shownMessage(thread);
-    if (!start) return false;
-    holdInView(thread);
-    showInView(start);
-    start.classList.add("msg-flash");
+    const at = shownMessage(start());
+    if (!at) return false;
+    holdInView(Number(at.dataset.seq));
+    showInView(at);
     return true;
   };
-  if (show()) return;
-  jumpToLatest();
-  // Only the room loads its older messages by pages, and I may have gone on or scrolled meanwhile.
+  if (!show()) jumpToLatest();
+  // Only the room loads its older messages by pages.
   if (state.thread !== undefined) return;
-  const place = location.hash;
-  await loadEarlierUntil(id, thread);
-  if (location.hash === place && nearBottom()) show();
+  if (!state.caches.has(id)) await loadMessages(id);
+  const seq = start();
+  await loadEarlierUntil(id, seq, threadsOf(state.caches.get(id)?.messages ?? []).latest.get(seq)?.seq);
+  // Not when I went on, or scrolled, meanwhile.
+  if (location.hash === place && ownMoves === moves) show();
 }
 
 /** Opens `view`; `behind` what stays in front of it on a phone, so it is not read (#39818; roomBehind). */
@@ -131,10 +140,10 @@ function applyView(view: View, behind?: "list" | "workspace"): void {
     else readingAt.set(key, dom.messageScroll.scrollTop);
   }
   const sameConversation = viewHash(resolved) === viewHash(state.view);
-  const left = sameConversation ? state.thread : undefined;
+  const left = sameConversation && threadsOn() ? state.thread : undefined;
   if (!sameConversation) seenHere.clear();
   const seen = seenHere.has(placeKey(resolved, thread));
-  seenHere.add(placeKey(resolved, thread));
+  if (!behind || !PHONE.matches) seenHere.add(placeKey(resolved, thread));
   moveStaged(viewHash(state.view), viewHash(resolved));
   state.view = resolved;
   state.thread = thread;
@@ -310,6 +319,7 @@ dom.reportBtn.addEventListener("click", reportProblem);
 function roomInView(): void {
   if (!PHONE.matches || !(dom.app.classList.contains("phone-list") || dom.app.classList.contains("room-left"))) return;
   setPhoneList(false);
+  seenHere.add(placeKey(state.view, state.thread));
   roomSeen();
 }
 hooks.roomInView = roomInView;
@@ -348,8 +358,9 @@ async function showMessage(seq: number): Promise<void> {
   const kept = state.caches.get(id);
   if (!kept) await loadMessages(id);
   else if (state.stale.has(id) || (found.message.threadId === undefined && (kept.messages.at(-1)?.seq ?? 0) < seq)) await loadMessages(id, true);
-  const came = !isCurrent(id);
-  if (came) {
+  const room = viewHash({ kind: "conversation", id });
+  const unseen = !isCurrent(id) || !seenHere.has(room);
+  if (!isCurrent(id)) {
     const view: View = { kind: "conversation", id };
     pushAddress(viewHash(view));
     applyView(view);
@@ -370,10 +381,11 @@ async function showMessage(seq: number): Promise<void> {
       pushAddress(want === undefined ? viewHash({ kind: "conversation", id }) : threadHash(id, want));
       applyView({ kind: "conversation", id });
       // The room was only on the way to the thread: I have not seen it (Ümit #44873).
-      if (came) seenHere.delete(viewHash({ kind: "conversation", id }));
+      if (unseen) seenHere.delete(room);
     }
   }
   const target = shownMessage(seq);
+  if (isCurrent(id)) seenHere.add(placeKey(state.view, state.thread));
   if (target) flashMessage(target);
   // A phone's page, woken by the tap, reconnects meanwhile, which drops what was being loaded: once more.
   else if (state.reconnects !== at && isCurrent(id)) await showMessage(seq);
@@ -709,6 +721,8 @@ async function boot(): Promise<void> {
   const behind = location.hash === "" ? "list" : reloaded ? wasBehind() : undefined;
   restoreLastPlace();
   applyView(parseHash(), behind);
+  // Only on the way to the message named: not seen (Ümit #44873).
+  if (linked || notified !== undefined) seenHere.clear();
   // The Workspace that was in front did not come back: the conversation is in view.
   if (behind && !roomBehind()) roomInView();
   startCrashLog();
