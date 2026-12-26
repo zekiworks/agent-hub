@@ -53,8 +53,12 @@ export interface Sound {
   /** The feed was brought in front once, on a phone's list. */
   brought?: true;
   wake?: WakeLockSentinel;
+  /** Ends the wait for the microphone, should this be closed before the browser has answered. */
+  givenUp?: () => void;
 }
 let sound: Sound | undefined;
+/** The step that brings a call here, from its press on: its sound, the prompt it answers, and whether the Hub was asked. */
+let coming: { mine: Sound; ring?: string; asked: boolean } | undefined;
 /** A call is being placed, answered or moved here: another press does nothing. */
 let busy = false;
 
@@ -134,6 +138,7 @@ function stopTracks(stream: MediaStream): void {
 function closeSound(mine: Sound | undefined): void {
   if (!mine || mine.closed) return;
   mine.closed = true;
+  mine.givenUp?.();
   if (sound === mine) sound = undefined;
   if (mine.mic) stopTracks(mine.mic);
   mine.socket?.close();
@@ -216,9 +221,10 @@ window.addEventListener("pagehide", () => {
 
 /**
  * Runs one step (`ask` asks the Hub), with this page's sound opened first when the step brings the call here. What
- * goes wrong is shown, and the microphone closed again.
+ * goes wrong is shown, and the microphone closed again. Given up meanwhile (hung up, "Not now" to `ring`), the Hub is asked
+ * for nothing more, and a seat it gave already is left (Codex #43010).
  */
-async function step(here: boolean, ask: () => Promise<CallSeatResponse | undefined>): Promise<void> {
+async function step(here: boolean, ask: () => Promise<CallSeatResponse | undefined>, ring?: string): Promise<void> {
   if (busy) return;
   if (here && recordingNow()) return showNotice("Send or drop your recording first: a call needs the microphone.");
   busy = true;
@@ -227,22 +233,37 @@ async function step(here: boolean, ask: () => Promise<CallSeatResponse | undefin
     if (here) {
       const opened = openSound();
       mine = opened.mine;
+      coming = { mine, asked: false, ...(ring !== undefined ? { ring } : {}) };
+      const givenUp = new Promise<void>((resolve) => (opened.mine.givenUp = resolve));
       draw();
-      await opened.ready;
+      await Promise.race([opened.ready, givenUp]);
+      if (mine.closed) return;
+      coming.asked = true;
     }
     const answer = await ask();
-    if (mine && answer?.ticket && !mine.closed) {
+    if (mine?.closed && answer?.ticket) leaveWith(answer.ticket);
+    else if (mine && answer?.ticket) {
       mine.ticket = answer.ticket;
       connect(mine);
       mine = undefined;
     }
   } catch (error) {
-    showNotice(errorText(error));
+    if (!mine?.closed) showNotice(errorText(error));
   } finally {
+    coming = undefined;
     closeSound(mine);
     busy = false;
     draw();
   }
+}
+
+/** Leaves the call this `ticket` is for, which this page no longer wants to be in. */
+function leaveWith(ticket: string): void {
+  const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/call`);
+  socket.addEventListener("open", () => {
+    socket.send(JSON.stringify({ type: "auth", session: localStorage.getItem(SESSION_KEY) ?? "", ticket }));
+    socket.send(JSON.stringify({ type: "leave" }));
+  });
 }
 
 const others = (ids: readonly string[]): string => nameList(ids.filter((id) => id !== page.me).map(participantDisplayName));
@@ -279,8 +300,10 @@ function call(to: string): void {
 
 /** Agrees to what the prompt showed; the Hub refuses it if the call has changed since. */
 function join(ring: IncomingRing): void {
-  void step(!now.call, () =>
-    postJson<CallSeatResponse>("/api/calls/answer", { ring: ring.id, device, accept: true, others: ring.others, listening: ring.listening })
+  void step(
+    !now.call,
+    () => postJson<CallSeatResponse>("/api/calls/answer", { ring: ring.id, device, accept: true, others: ring.others, listening: ring.listening }),
+    ring.id
   );
 }
 
@@ -462,6 +485,12 @@ export function drawRoomCall(): void {
 dom.convCallBtn.addEventListener("click", callRoom);
 
 function decline(ring: IncomingRing): void {
+  if (coming?.ring === ring.id) {
+    const { asked } = coming;
+    closeSound(coming.mine);
+    // The Hub has my Join already: the step leaves once it has its answer.
+    if (asked) return;
+  }
   void postJson("/api/calls/answer", { ring: ring.id, device, accept: false }).catch((error: unknown) => showNotice(errorText(error)));
 }
 
@@ -488,6 +517,11 @@ export function applyCall(next: CallState, notice?: string): void {
   now = next;
   // Over, or moved to another page of mine: this one lets go of the microphone.
   if (sound?.ticket !== undefined && now.call?.device !== device) closeSound(sound);
+  // It rings no more before I am in: they hung up, or I answered on another device.
+  if (coming?.ring !== undefined && !coming.asked && !now.rings.some((r) => r.id === coming!.ring)) {
+    closeSound(coming.mine);
+    notice ??= "That call is no longer ringing.";
+  }
   if (notice) showNotice(notice.replace(/@([\w.-]+)/g, (whole, id: string) => (page.humans.includes(id) ? participantDisplayName(id) : whole)));
   ringAloud();
   draw();
