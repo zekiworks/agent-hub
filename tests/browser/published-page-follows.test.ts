@@ -2,17 +2,25 @@
 // automated"): replaced in place or published anew, it changes under its reader, who keeps the tab, the filter and the
 // place they were at in it, and the focus wherever it was.
 import { afterAll, beforeAll, expect } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { FrameLocator, Page, WebSocketRoute } from "playwright-core";
+import { startTaskExtension, type TaskExtension } from "../helpers";
 import { browserTest, closeBrowser, openSite } from "../support/browser";
 import { post, startHub, type TestHub } from "../support/hub";
 
 let hub: TestHub;
-beforeAll(() => {
-  hub = startHub({ humans: ["carol", "dave"], published: { replaceEveryMs: 0 } });
+let taskExt: TaskExtension;
+beforeAll(async () => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), "page-follows-"));
+  taskExt = await startTaskExtension(dataDir);
+  hub = startHub({ humans: ["carol", "dave"], dataDir, taskExtension: taskExt.url, published: { replaceEveryMs: 0 } });
 });
 afterAll(async () => {
   await closeBrowser();
   await hub.stop();
+  await taskExt.stop();
 });
 
 const FOLLOW = '<meta name="agent-hub-follow" content="latest">';
@@ -20,7 +28,7 @@ const FOLLOW = '<meta name="agent-hub-follow" content="latest">';
 const ANSWERS = 'tell(state());';
 
 /** A page of results with two tabs, a filter and a list to scroll. It takes the focus whenever it can, as a page may. */
-function results(edition: string, { head = FOLLOW, answer = ANSWERS }: { head?: string; answer?: string } = {}): string {
+function results(edition: string, { head = FOLLOW, answer = ANSWERS, focus = "filter.focus();" }: { head?: string; answer?: string; focus?: string } = {}): string {
   return `<!doctype html><html><head><meta charset="utf-8">${head}<style>body{margin:0;font:14px sans-serif}.row{height:40px}</style></head><body>
 <h1>Edition ${edition}</h1>
 <p><button id="table-tab">Table</button> <button id="chart-tab">Chart</button> <input id="filter" aria-label="Filter"></p>
@@ -36,7 +44,7 @@ function results(edition: string, { head = FOLLOW, answer = ANSWERS }: { head?: 
   filter.oninput = draw;
   addEventListener("message", ({ data }) => {
     if (data.type === "agent-hub:save") { ${answer} }
-    if (data.type === "agent-hub:restore") { ({ tab } = data.state); filter.value = data.state.filter; draw(); filter.focus(); scrollTo(0, data.state.top); }
+    if (data.type === "agent-hub:restore") { ({ tab } = data.state); filter.value = data.state.filter; draw(); ${focus} scrollTo(0, data.state.top); }
   });
   draw();
   filter.focus();
@@ -86,8 +94,12 @@ const frame = (page: Page, where = "#pane-body .pane-host:not([hidden])"): Frame
 const edition = (page: Page, name: string, where?: string): Promise<void> => frame(page, where).getByRole("heading", { name: `Edition ${name}`, exact: true }).waitFor({ timeout: 10_000 });
 const note = (page: Page) => page.locator(`#pane-body .pane-host:not([hidden]) ${SEEN} .doc-follows`);
 
+/** What Chrome tells the page around a frame as a real pointer comes over it; the test's own mouse says nothing there. */
+const pointerOver = (page: Page, where = "#pane-body .pane-host:not([hidden])"): Promise<void> => page.locator(`${where} ${SEEN} iframe.doc-frame`).dispatchEvent("pointerover");
+
 /** Presses `what` in the page until `then` shows: Chrome drops presses on a frame from elsewhere for its first half second. */
 async function press(page: Page, what: string, then: string, where?: string): Promise<void> {
+  await pointerOver(page, where);
   for (let tries = 0; tries < 20 && (await frame(page, where).locator(then).count()) === 0; tries++) {
     await frame(page, where).locator(what).click();
     await Bun.sleep(100);
@@ -219,6 +231,153 @@ browserTest("someone writing in the page's own filter goes on writing there when
   }
 }, 40_000);
 
+/** A page that takes the focus `ms` after it heard where its reader was. */
+const late = (edition: string, ms: number): string => results(edition, { focus: `setTimeout(() => { filter.focus(); document.title = "took it"; }, ${ms});` });
+const tookIt = async (page: Page): Promise<void> => {
+  for (let tries = 0; tries < 100 && !(await Promise.all(page.frames().map((f) => f.title().catch(() => "")))).includes("took it"); tries++) await Bun.sleep(50);
+  expect(await Promise.all(page.frames().map((f) => f.title()))).toContain("took it");
+  // It is given back a moment later.
+  await Bun.sleep(100);
+};
+
+browserTest("a page that takes the focus late, 250 ms or 3 s after it changed, gives it back with the selection: message box, New bug, Search", async () => {
+  const { id } = await room();
+  const first = await publish(id, results("one"));
+  const { page, context, errors } = await openSite(hub, { human: "dave", hash: `#/c/${id}`, width: 1400, height: 900 });
+  try {
+    await fromMenu(page);
+    await edition(page, "one");
+    const box = page.locator("#composer-input");
+    await box.click();
+    await page.keyboard.type("writing");
+    // With the pointer lying over the page all along: the new one comes under it.
+    await pointerOver(page);
+    await page.keyboard.type(" ");
+    await update(first.id, late("two", 250));
+    await edition(page, "two");
+    await pointerOver(page);
+    await tookIt(page);
+    await page.keyboard.type("here");
+    expect([await box.inputValue(), await frame(page).getByLabel("Filter").inputValue()]).toEqual(["writing here", ""]);
+
+    await update(first.id, late("three", 3000));
+    await edition(page, "three");
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowLeft");
+    await tookIt(page);
+    expect(await box.evaluate((b) => [(b as HTMLTextAreaElement).selectionStart, (b as HTMLTextAreaElement).selectionEnd])).toEqual([8, 12]);
+    await page.keyboard.type("there");
+    expect([await box.inputValue(), await frame(page).getByLabel("Filter").inputValue()]).toEqual(["writing there", ""]);
+
+    // The form over the page.
+    await update(first.id, late("four", 1500));
+    await edition(page, "four");
+    await page.locator("#conv-more-btn").click();
+    await page.getByRole("menuitem", { name: /^New bug/ }).click();
+    const title = page.locator("dialog[open] input[type=text], dialog[open] textarea").first();
+    await title.click();
+    await page.keyboard.type("It cra");
+    await tookIt(page);
+    await page.keyboard.type("shes");
+    expect(await title.inputValue()).toBe("It crashes");
+    await page.keyboard.press("Escape");
+    await page.locator("dialog[open]").waitFor({ state: "detached", timeout: 5000 });
+
+    // Search stands in the page's place.
+    await update(first.id, late("five", 1500));
+    await edition(page, "five");
+    await page.locator("#ws-rail").getByRole("button", { name: /search/i }).click();
+    const search = page.locator("#pane-body input[type=search]").first();
+    await search.click();
+    await page.keyboard.type("cra");
+    await tookIt(page);
+    await page.keyboard.type("sh");
+    expect(await search.inputValue()).toBe("crash");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("once the reader moved into the changed page, by a press, Tab or Shift+Tab, it may have the focus and keep it", async () => {
+  const { id } = await room();
+  const first = await publish(id, results("one"));
+  const { page, context, errors } = await openSite(hub, { human: "dave", hash: `#/c/${id}`, width: 1400, height: 900 });
+  const moves: Record<string, () => Promise<void>> = {
+    press: () => press(page, "#filter", "#filter:focus"),
+    Tab: async () => {
+      await page.locator("#pane-body").getByRole("button", { name: "Close the file" }).focus();
+      await page.keyboard.press("Tab");
+    },
+    "Shift+Tab": async () => {
+      await page.locator("#ws-rail button:visible").first().focus();
+      await page.keyboard.press("Shift+Tab");
+    },
+  };
+  try {
+    await fromMenu(page);
+    await edition(page, "one");
+    let written = "";
+    for (const [name, move] of Object.entries(moves)) {
+      await page.locator("#composer-input").click();
+      await page.keyboard.type(".");
+      await update(first.id, late(`by ${name}`, 2500));
+      await edition(page, `by ${name}`);
+      await page.keyboard.type(".");
+      await move();
+      await Bun.sleep(400);
+      expect([name, await page.evaluate(() => document.activeElement?.tagName)]).toEqual([name, "IFRAME"]);
+      await tookIt(page);
+      // Tab selects what is in a box.
+      await page.keyboard.press("End");
+      await page.keyboard.type(name);
+      written += name;
+      expect(await frame(page).getByLabel("Filter").inputValue()).toBe(written);
+      // Going on there, the reader has the next one's filter too, however late that takes it.
+      await update(first.id, late(`after ${name}`, 250));
+      await edition(page, `after ${name}`);
+      await tookIt(page);
+      await page.keyboard.type("! ");
+      written += "! ";
+      expect(await frame(page).getByLabel("Filter").inputValue()).toBe(written);
+    }
+    expect(await page.locator("#composer-input").inputValue()).toBe("......");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
+browserTest("a page that takes the focus every 100 ms is hidden after ten times, until the reader wants it", async () => {
+  const { id } = await room();
+  const first = await publish(id, results("one"));
+  const { page, context, errors } = await openSite(hub, { human: "dave", hash: `#/c/${id}`, width: 1400, height: 900 });
+  try {
+    await fromMenu(page);
+    await edition(page, "one");
+    await page.locator("#composer-input").click();
+    await page.keyboard.type("Before. ");
+    await update(first.id, results("two", { focus: "setInterval(() => filter.focus(), 100);" }));
+    const show = page.getByRole("button", { name: "Show it" });
+    await show.waitFor({ timeout: 10_000 });
+    const words = "Every key of this stays in the message box. ".repeat(3);
+    await page.keyboard.type(words, { delay: 15 });
+    expect(await page.locator("#composer-input").inputValue()).toBe(`Before. ${words}`);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/follow-hidden.png` });
+    await show.click();
+    await edition(page, "two");
+    await frame(page).locator("#filter:focus").waitFor({ timeout: 5000 });
+    await page.keyboard.type("crash");
+    await frame(page).locator("#shown", { hasText: "crash" }).waitFor({ timeout: 5000 });
+    // The next one is shown as any other, the reader being in the page.
+    await update(first.id, results("three"));
+    await edition(page, "three");
+    await frame(page).locator("#shown", { hasText: "crash" }).waitFor({ timeout: 5000 });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
 browserTest("a page out of sight changes when it is shown, pinned and in another room as well; meanwhile it asks for nothing and comes to no front", async () => {
   const { id } = await room();
   const other = await room();
@@ -289,12 +448,25 @@ browserTest("on a phone, what was published while its connection was gone comes 
     await page.locator("#conv-more-btn").tap({ timeout: 10_000 });
     await page.getByRole("menuitem", { name: "BugBench" }).tap({ timeout: 10_000 });
     await edition(page, "one");
+    // It took the focus as it was opened; the reader is not in it.
+    await frame(page).locator("#shown", { hasText: "·" }).waitFor({ timeout: 5000 });
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
     losing = true;
-    await update(first.id, results("two"));
+    await update(first.id, results("two", { focus: "" }));
     losing = false;
     await sockets.at(-1)!.close();
     await edition(page, "two");
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/follow-phone.png` });
+    // It took the focus as it loaded and had to give it back; once a finger moved into it, it keeps it. (The test's own
+    // finger gives the frame the focus, but presses nothing in it.)
+    const focused = (): Promise<string | undefined> => page.evaluate(() => document.activeElement?.tagName);
+    expect(await focused()).not.toBe("IFRAME");
+    for (let tries = 0; tries < 20 && (await focused()) !== "IFRAME"; tries++) {
+      await frame(page).locator("#filter").tap();
+      await Bun.sleep(100);
+    }
+    await Bun.sleep(400);
+    expect(await focused()).toBe("IFRAME");
     expect(errors).toEqual([]);
   } finally {
     await context.close();

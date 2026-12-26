@@ -7,6 +7,7 @@
 // The page is a stranger's: what it says is handed on to its next file, and used for nothing else.
 import type { PublishedVersion } from "@agent-bus/protocol";
 import type { FileView } from "./files";
+import { guardFocus, lookAtFocus, readerIn, releaseFocus } from "./focus-guard";
 
 /** How long the page may take to say where the reader is. */
 const SAVE_MS = 300;
@@ -47,9 +48,11 @@ export function whenSeen(element: HTMLElement, seen: () => void): void {
   watcher.observe(element);
 }
 
+/** `element` is no longer shown. */
 export function forgetSeen(element: HTMLElement): void {
   watched.delete(element);
   watcher.unobserve(element);
+  for (const frame of element.querySelectorAll("iframe")) releaseFocus(frame);
 }
 
 /** A place that shows a published file and changes to its newest one by itself: a File tab, a version in Published. */
@@ -94,29 +97,6 @@ const frameOf = (view: HTMLElement): HTMLIFrameElement | null => view.querySelec
 /** What in a file's view can have the focus, in the same order in the old one and the new. */
 const stopsOf = (view: HTMLElement): HTMLElement[] => [...view.querySelectorAll<HTMLElement>("a, button, .doc-body, iframe")];
 
-/**
- * Keeps the focus where the reader has it while `frame` is behind: no browser stops a page from taking it, as it loads or
- * when it hears where the reader was, out of the message box being written in. `look` gives it back; `end` stops that.
- */
-function guardFocus(frame: HTMLIFrameElement): { look: () => void; end: () => void } {
-  let held = document.activeElement;
-  const look = (): void => {
-    if (document.activeElement !== frame) held = document.activeElement;
-    else if (held instanceof HTMLElement && held !== document.body) held.focus({ preventScroll: true });
-    else frame.blur();
-  };
-  // A moment later: given back while the browser is still moving it, the box looked focused and the keys went on into the
-  // page (Chrome).
-  const taken = (): void => void setTimeout(look);
-  const end = (): void => {
-    document.removeEventListener("focusin", look);
-    window.removeEventListener("blur", taken);
-  };
-  document.addEventListener("focusin", look);
-  window.addEventListener("blur", taken);
-  return { look, end };
-}
-
 /** Loads `next` behind `old` and puts it in its place; false, with nothing changed, when it is no longer `wanted`. */
 async function swap(old: HTMLElement, { element: next, loaded }: FileView, wanted: () => boolean): Promise<boolean> {
   next.classList.add("doc-behind");
@@ -125,31 +105,30 @@ async function swap(old: HTMLElement, { element: next, loaded }: FileView, wante
   // Where it stays: a frame that is moved loads again.
   old.after(next);
   let taken = false;
-  let guard: ReturnType<typeof guardFocus> | undefined;
   try {
     await Promise.race([loaded, after(FETCH_MS).then(() => Promise.reject(new Error("The file did not come")))]);
     const [from, to] = [frameOf(old), frameOf(next)];
     if (to) {
-      guard = guardFocus(to);
+      guardFocus(to);
       await Promise.race([new Promise((done) => to.addEventListener("load", done, { once: true })), after(LOAD_MS)]);
       // It gets its size as it is drawn: before that it has nowhere to scroll to.
       await Promise.race([new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))), after(SAVE_MS)]);
-      guard.look();
+      lookAtFocus();
     }
     if (!wanted()) return false;
     const state = from && to ? await askState(from) : undefined;
     if (!wanted()) return false;
-    if (from && to && document.activeElement === from) {
+    if (from && to && readerIn(from)) {
       // The reader is in the page, perhaps writing in its filter: the new one has the focus first, to give it there.
-      guard?.end();
-      guard = undefined;
+      releaseFocus(to);
       next.inert = false;
       to.focus({ preventScroll: true });
     }
     if (state !== undefined) to?.contentWindow?.postMessage({ type: "agent-hub:restore", state: JSON.parse(state) }, "*");
     if (to) await after(RESTORE_MS);
     if (!wanted()) return false;
-    guard?.look();
+    lookAtFocus();
+    if (from && to && readerIn(from)) releaseFocus(to);
     taken = true;
     const focused = stopsOf(old).indexOf(document.activeElement as HTMLElement);
     const scrolled = old.querySelector(".doc-body")?.scrollTop ?? 0;
@@ -163,8 +142,10 @@ async function swap(old: HTMLElement, { element: next, loaded }: FileView, wante
     if (focused >= 0) stopsOf(next)[focused]?.focus({ preventScroll: true });
     return true;
   } finally {
+    // The one that goes; the new one is guarded on until the reader moves there.
+    const gone = taken ? old : next;
+    for (const frame of gone.querySelectorAll("iframe")) releaseFocus(frame);
     if (!taken) next.remove();
-    guard?.end();
   }
 }
 
