@@ -41,6 +41,12 @@ export interface Dressing {
 /** What I see of myself then, in `view`'s place. */
 export const dressedView = h("canvas");
 dressedView.hidden = true;
+/** Said on it while only the backdrop is to be seen, which looked like a fault (Ümit #43000). */
+export const nobodyNote = h("p", "call-nobody");
+nobodyNote.setAttribute("role", "status");
+nobodyNote.hidden = true;
+/** So many pictures in a row with nobody: one alone may be a hand before the camera. */
+const NOBODY_AFTER = 8;
 
 let putUp = Math.floor(Math.random() * 6);
 
@@ -66,6 +72,8 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
   let size = "";
   let takenOf = -1;
   let shown: number[] = [];
+  let nobody = 0;
+  nobodyNote.hidden = true;
 
   const take = (): void => {
     try {
@@ -117,6 +125,10 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
       return fail();
     }
     dressedView.classList.toggle("mirrored", view.classList.contains("mirrored"));
+    nobody = dressed.nobody ? nobody + 1 : 0;
+    nobodyNote.hidden = nobody < NOBODY_AFTER;
+    const words = dressed.nobody === "dark" ? "It's too dark to see you" : "You are not in the picture";
+    if (!nobodyNote.hidden && nobodyNote.textContent !== words) nobodyNote.textContent = words;
     dressing.count++;
     dressing.shown = shown;
     made();
@@ -130,6 +142,7 @@ export function dress(view: HTMLVideoElement, shownPeople: () => number[], made:
     close() {
       clearTimeout(next);
       worker.terminate();
+      nobodyNote.hidden = true;
     },
   };
   next = setTimeout(take);

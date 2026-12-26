@@ -10,24 +10,38 @@ export interface Pixels {
 }
 
 /**
- * For each pixel of `picture` how much of it is the `person`, 0 to 1. `found`: how surely each of the network's pixels is,
- * for the next picture's `before`.
+ * In the dark the network finds nobody, so it gets the picture this bright on average (0 to 1), made at most so many times
+ * brighter: a portrait with a twentieth of its light and a camera's noise kept 98% of its person, not none. Brighter still,
+ * the noise hid them (Ümit #43000).
  */
-export function whereIs(finder: PersonFinder, picture: Pixels, before?: Float32Array): { person: Float32Array; found: Float32Array } {
+const LIGHT = 110 / 255;
+const MOST_LIGHT = 8;
+/** On average darker than this, a picture in which nobody is found is a dark one. */
+const DARK = 40 / 255;
+
+/**
+ * For each pixel of `picture` how much of it is the `person`, 0 to 1. `found`: how surely each of the network's pixels is,
+ * for the next picture's `before`. `nobody`: there is no person, for want of light or of one.
+ */
+export function whereIs(finder: PersonFinder, picture: Pixels, before?: Float32Array): { person: Float32Array; found: Float32Array; nobody?: "dark" | "away" } {
   // Stretched to the network's shape: with bars beside an upright picture it found the person less well (0.83 of the
   // area right, not 0.96).
   const small = new Float32Array(finder.width * finder.height * 3);
   resample(picture.data, picture.width, picture.height, 4, small, finder.width, finder.height, 3, 1 / 255);
+  const light = small.reduce((all, value) => all + value, 0) / small.length;
+  const brighter = Math.min(MOST_LIGHT, LIGHT / Math.max(light, 0.001));
+  if (brighter > 1) for (let i = 0; i < small.length; i++) small[i] = Math.min(1, small[i]! * brighter);
   // Half of what was there before, where little changed: an edge that is unsure would flicker.
   const found = finder.find(small).map((p, i) => (before && Math.abs(before[i]! - p) < 0.4 ? (before[i]! + p) / 2 : p));
   const out = new Float32Array(picture.width * picture.height);
   resample(found, finder.width, finder.height, 1, out, picture.width, picture.height, 1, 1);
   // What is less than a third sure is room, more than three quarters is person; smooth between.
+  let seen = 0;
   for (let i = 0; i < out.length; i++) {
     const t = Math.min(1, Math.max(0, (out[i]! - 0.33) / 0.42));
-    out[i] = t * t * (3 - 2 * t);
+    seen += out[i] = t * t * (3 - 2 * t);
   }
-  return { person: out, found };
+  return { person: out, found, ...(seen < out.length * 0.005 ? { nobody: light < DARK ? ("dark" as const) : ("away" as const) } : {}) };
 }
 
 /** The first `channels` of each pixel of `from` at another size, straight lines between the middles of the pixels; larger ones averaged. */

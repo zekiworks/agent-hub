@@ -12,7 +12,7 @@
 import type { CallVideoClientFrame, CallVideoServerFrame, MyCall } from "@agent-bus/protocol";
 import { PICTURE_MS, PICTURE_QUALITY, PICTURE_SIDE, PIECE_BIT, PIECE_BYTES, PIECES_AHEAD, SCREEN_MS, pictureHeader } from "../src/call-video";
 import { SESSION_KEY } from "./api";
-import { backdrop, backdropButton, closeMenu, dress, dressedView, type Dressing } from "./backdrop";
+import { backdrop, backdropButton, closeMenu, dress, dressedView, nobodyNote, type Dressing } from "./backdrop";
 import { draw, showNotice, type Sound } from "./calls";
 import { HANDHELD } from "./dom";
 import { h } from "./html";
@@ -498,7 +498,7 @@ function drawTiles(): void {
     const name = p.screen ? `${participantDisplayName(p.id)}'s screen` : me ? "You" : participantDisplayName(p.id);
     element.append(seen ?? view, icon(p.screen ? "monitor-up" : "video-off"), h("figcaption", "", name));
     if (me) {
-      view.after(dressedView);
+      view.after(dressedView, nobodyNote);
       element.append(...myPictureButtons());
     }
     if (p.screen) pictures.prepend(element);
