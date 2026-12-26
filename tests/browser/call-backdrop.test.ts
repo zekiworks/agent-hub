@@ -125,7 +125,7 @@ browserTest("behind a person in a call stands what they chose: the others see th
     // One button beside the camera's, on no picture (Ümit #43624).
     expect(await can.page.getByRole("button", { name: "Background" }).filter({ visible: true }).count()).toBe(1);
     expect(await can.page.locator(".call-feed-buttons > button").evaluateAll((all) => all.slice(0, 2).map((b) => b.getAttribute("title")))).toEqual(["Camera off", "Background"]);
-    for (const name of ["Blur my room", "Vectors and matrices", "Gene sequencing", "Wittgenstein, Nietzsche…"]) {
+    for (const name of ["Blur my room", "Plain, with a leaf"]) {
       await choose(name);
       await Bun.sleep(1500);
       const pictures = await seenBy(umit.page);
@@ -177,7 +177,7 @@ browserTest("behind a person in a call stands what they chose: the others see th
     ];
     for (const [what, broken] of breaks) {
       await broken();
-      await choose("Gene sequencing");
+      await choose("Plain, with a leaf");
       await picture.waitFor({ state: "detached", timeout: 5_000 });
       await seenBy(umit.page);
       await Bun.sleep(900);
@@ -211,7 +211,7 @@ browserTest("in a dark room the person stays in front of the wallpaper, an empty
     await button(cem.page, "Camera on").click({ timeout: 10_000 });
     await eda.page.locator(".call-picture:not(.blank)", { hasText: "cem" }).waitFor({ timeout: 10_000 });
     await button(cem.page, "Background").click();
-    await cem.page.getByRole("menuitemradio", { name: "Vectors and matrices" }).click();
+    await cem.page.getByRole("menuitemradio", { name: "Plain, with a leaf" }).click();
     const scene = (light: number, empty: boolean) => cem.page.evaluate((now) => void Object.assign(window, now), { light, empty });
     /** What the other sees now, once a second of it is over. */
     const now = async () => {
@@ -265,7 +265,7 @@ browserTest("sharing a screen beside a camera with a backdrop shows both, both m
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (hidden ? "hidden" : "visible") });
       document.dispatchEvent(new Event("visibilitychange"));
     }, hidden);
-    await choose("Vectors and matrices");
+    await choose("Plain, with a leaf");
     await Bun.sleep(1500);
     await seenAll(umit.page);
 
@@ -286,7 +286,7 @@ browserTest("sharing a screen beside a camera with a backdrop shows both, both m
     await goesOn("the page is hidden", () => behind(true), true);
     await goesOn("still hidden", async () => undefined, true);
     await goesOn("in front again", () => behind(false), true);
-    await goesOn("another backdrop", () => choose("Gene sequencing"), true);
+    await goesOn("another backdrop", () => choose("Blur my room"), true);
     await goesOn("sharing stops", () => button(page, "Stop sharing your screen").click(), false);
     await goesOn("and starts again", () => button(page, "Share your screen").click(), true);
     await button(page, "Camera off").click();
@@ -327,8 +327,8 @@ browserTest("what stands behind me is chosen in Settings before a call, and duri
     const shot = async (who: Page, name: string) => void (process.env.SHOTS && (await who.screenshot({ path: `${process.env.SHOTS}/camscreen-${name}.png` })));
     await page.locator("#settings-btn").click({ timeout: 10_000 });
     expect(await inSettings("None").isChecked()).toBe(true);
-    await inSettings("Gene sequencing").check();
-    await inSettings("Gene sequencing").scrollIntoViewIfNeeded();
+    await inSettings("Plain, with a leaf").check();
+    await inSettings("Plain, with a leaf").scrollIntoViewIfNeeded();
     await shot(page, "settings");
     await page.keyboard.press("Escape");
 
@@ -345,28 +345,33 @@ browserTest("what stands behind me is chosen in Settings before a call, and duri
     await cem.page.getByRole("menuitemradio", { name: "Blur my room" }).tap();
     expect(await cem.page.locator(".backdrop-menu").count()).toBe(0);
     await button(page, "Background").click();
-    expect(await page.getByRole("menuitemradio", { name: "Gene sequencing" }).getAttribute("aria-checked")).toBe("true");
-    await page.getByRole("menuitemradio", { name: "Vectors and matrices" }).click();
+    expect(await page.getByRole("menuitemradio", { name: "Plain, with a leaf" }).getAttribute("aria-checked")).toBe("true");
+    await page.getByRole("menuitemradio", { name: "Blur my room" }).click();
 
     // On for the first time, with what was chosen before: no picture shows the room. Changed in Settings, it changes at once.
     await button(page, "Camera on").click();
     await cem.page.locator(".call-picture:not(.blank)", { hasText: "eda" }).waitFor({ timeout: 10_000 });
     await Bun.sleep(1000);
-    const vectors = (await seenBy(cem.page)).at(-1)!;
+    const blur = (await seenBy(cem.page)).at(-1)!;
     await page.locator("#settings-btn").click();
-    expect(await inSettings("Vectors and matrices").isChecked()).toBe(true);
-    await inSettings("Gene sequencing").check();
+    expect(await inSettings("Blur my room").isChecked()).toBe(true);
+    await inSettings("Plain, with a leaf").check();
     await Bun.sleep(1500);
-    const genes = (await seenBy(cem.page)).at(-1)!;
-    expect(apart(genes.slice(0, 6), vectors.slice(0, 6))).toBeGreaterThan(20);
+    const leaf = (await seenBy(cem.page)).at(-1)!;
+    expect(apart(leaf.slice(0, 6), blur.slice(0, 6))).toBeGreaterThan(20);
     // From another page of this browser, both while Settings is open here.
     const other = await eda.context.newPage();
     await other.goto(hub.url);
+    // A wallpaper there was before keeps the room hidden (Ümit #44152).
+    await other.evaluate(() => localStorage.setItem("agent-bus.backdrop", "sayings"));
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>('.backdrop-choices input[value="leaf"]')!.checked, undefined, { timeout: 5_000 });
+    await Bun.sleep(1000);
+    expect(apart((await seenBy(cem.page)).at(-1)!.slice(0, 6), leaf.slice(0, 6))).toBeLessThan(20);
     await other.evaluate(() => localStorage.setItem("agent-bus.backdrop", "none"));
     await page.waitForFunction(() => document.querySelector<HTMLInputElement>('.backdrop-choices input[value="none"]')!.checked, undefined, { timeout: 5_000 });
     await Bun.sleep(1000);
     const room = (await seenBy(cem.page)).at(-1)!;
-    expect(apart(room.slice(0, 6), genes.slice(0, 6))).toBeGreaterThan(20);
+    expect(apart(room.slice(0, 6), leaf.slice(0, 6))).toBeGreaterThan(20);
     expect([...cem.errors, ...eda.errors]).toEqual([]);
   } finally {
     await cem.context.close();
