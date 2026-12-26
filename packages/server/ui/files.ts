@@ -1,4 +1,4 @@
-// Two right-pane extensions: File, the viewer for an opened attachment (markdown, plain text, images), and
+// Two right-pane extensions: File, the viewer for an opened attachment (markdown, plain text, tables, images), and
 // Shared, every file shared in the open conversation (GET /api/conversations/:id/files), newest first under a heading
 // per day, with the selected one shown under the list; its Published view (published.ts) shows only the files
 // published by name. Files in the ⋯ menu (Ümit #25012, #43517) opens Shared directly.
@@ -6,6 +6,8 @@ import { formatBytes, type FileRef, type Message, type SharedFile, type SharedFi
 import { api, fileUrl, isGone, postJson } from "./api";
 import { deferredVideo } from "./deferred-video";
 import { copyFileButton } from "./file-copy";
+import { fileKind, fileTitle } from "./file-kind";
+import { csvTable, downloadNote, focusFile, showWorkbook, tableText, withSource } from "./file-table";
 import { keepInApp, shareFileButton } from "./file-share";
 import { sendFileButton } from "./forward";
 import { dateTime, dayKey, dayLabel, errorText, fullFormat } from "./format";
@@ -28,19 +30,30 @@ import { state, type View } from "./state";
 /** Larger files are offered as a download only. */
 const MAX_VIEW_BYTES = 2 * 1024 * 1024;
 
-type ViewKind = "markdown" | "text" | "image" | "html" | "video" | "audio";
+/** "table": a CSV; "workbook": an Excel file (file-table.ts). */
+type ViewKind = "markdown" | "text" | "table" | "workbook" | "image" | "html" | "video" | "audio";
 
 /** How the viewer shows `file`, or undefined if it only downloads. */
 export function viewKind(file: FileRef): ViewKind | undefined {
   if (file.mimeType === "text/markdown" || /\.(md|markdown)$/i.test(file.name)) return "markdown";
+  // By what its card says: an Excel file often comes as application/octet-stream, or a CSV as an Excel file (Ümit #44209).
+  const kind = fileKind(file);
+  if (kind === "Excel table") return "workbook";
+  if (kind === "CSV table" || kind === "TSV table") return "table";
   if (file.mimeType.startsWith("image/")) return "image";
   if (file.mimeType.startsWith("video/")) return "video";
   if (file.mimeType.startsWith("audio/")) return "audio";
   if (file.mimeType === "text/html" || /\.html?$/i.test(file.name)) return "html";
-  if (file.mimeType.startsWith("text/") || file.mimeType === "application/json" || /\.(txt|log|json|jsonl|csv|tsv|ya?ml|toml)$/i.test(file.name)) {
+  if (file.mimeType.startsWith("text/") || file.mimeType === "application/json" || /\.(txt|log|json|jsonl|ya?ml|toml)$/i.test(file.name)) {
     return "text";
   }
   return undefined;
+}
+
+/** Whether `file` is read in the File tab; a picture, a video or a sound shows itself where it is. */
+export function readable(file: FileRef): boolean {
+  const kind = viewKind(file);
+  return kind !== undefined && kind !== "image" && kind !== "video" && kind !== "audio";
 }
 
 /**
@@ -54,16 +67,7 @@ function htmlView(text: string, toggle: HTMLButtonElement): HTMLElement[] {
   frame.setAttribute("referrerpolicy", "no-referrer");
   frame.title = "The attached page";
   frame.srcdoc = text;
-  const source = h("pre", "doc-text", text);
-  source.hidden = true;
-  toggle.hidden = false;
-  toggle.addEventListener("click", () => {
-    source.hidden = !source.hidden;
-    frame.hidden = !source.hidden;
-    toggle.title = source.hidden ? "Show the page's source text" : "Show the page again";
-    toggle.setAttribute("aria-label", toggle.title);
-  });
-  return [frame, source];
+  return withSource(frame, text, toggle, "page");
 }
 
 /**
@@ -214,8 +218,7 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
   download.title = "Download a copy to your device";
   download.setAttribute("aria-label", "Download a copy");
   dragOut(download, file);
-  const title = h("span", "doc-title", `${file.name} · ${formatBytes(file.size)}`);
-  title.title = file.name;
+  const title = fileTitle(file);
   const content = h("div", "doc-body msg-text");
   // Reachable from the keyboard (Enter in the Shared list), so arrows then scroll the file.
   content.tabIndex = -1;
@@ -276,7 +279,7 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
     return element;
   }
   if (!kind || file.size > MAX_VIEW_BYTES) {
-    content.append(h("p", "doc-note", `Not shown here (${formatBytes(file.size)}${kind ? ", too large" : ""}); use Download (under ⋯).`));
+    content.append(downloadNote(kind ? `This file is too large to show here (${formatBytes(file.size)}).` : "This kind of file can't be shown here.", download));
     return element;
   }
   if (kind === "image") {
@@ -287,12 +290,13 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
     return element;
   }
   content.append(h("p", "doc-note", "Loading…"));
-  const loadText = fetch(url).then((res) => {
+  if (kind === "workbook") void showWorkbook(content, file, download);
+  const loadText = kind === "workbook" ? undefined : fetch(url).then((res) => {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.text();
+    return kind === "table" ? tableText(res) : res.text();
   });
-  const copy = copyButton(loadText);
-  tools.prepend(copy);
+  const copy = loadText && copyButton(loadText);
+  if (copy) tools.prepend(copy);
   if (kind === "html" || newer) {
     const refresh = toolButton("refresh", newer ? "Refresh: show the latest version" : "Refresh: start the page afresh");
     const said = h("span", "doc-refreshed");
@@ -303,7 +307,7 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
       try {
         if (newer && (await newer())) return;
         const frame = content.querySelector<HTMLIFrameElement>("iframe.doc-frame");
-        if (frame) {
+        if (frame && loadText) {
           const text = await loadText;
           frame.removeAttribute("srcdoc");
           frame.srcdoc = text;
@@ -319,9 +323,16 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
     tools.prepend(refresh);
     title.after(said);
   }
-  void loadText.then((text) => {
+  if (!loadText || !copy) return element;
+  void loadText.then(async (text) => {
     content.replaceChildren(
-      ...(kind === "markdown" ? renderMarkdown(text, mentionNodes) : kind === "html" ? htmlView(text, sourceToggle) : [h("pre", "doc-text", text)])
+      ...(kind === "markdown"
+        ? renderMarkdown(text, mentionNodes)
+        : kind === "html"
+          ? htmlView(text, sourceToggle)
+          : kind === "table"
+            ? await csvTable(text, file.name, download, sourceToggle)
+            : [h("pre", "doc-text", text)])
     );
     // An HTML page's words are inside its sandboxed frame: copy gives its source, and it is not read aloud.
     if (kind !== "html") {
@@ -501,15 +512,14 @@ registerExtension({
   },
 });
 
-// A conversation's own pages (Can #31568): every published HTML, Markdown or text file has an item of its own in the
-// conversation's Workspace menu, under its published name, opening its latest version in the File tab. Adding a page
-// is publishing a file there; publishing a new file under the same name updates it.
+// A conversation's own pages (Can #31568): every published HTML, Markdown or text file and every table has an item of its
+// own in the conversation's Workspace menu, under its published name, opening its latest version in the File tab. Adding
+// a page is publishing a file there; publishing a new file under the same name updates it.
 registerMenuItems((view) => {
   if (view.kind !== "conversation" || state.conversations.get(view.id)?.kind === "all") return [];
   return (publishedOf(view.id) ?? []).flatMap((name) => {
     const latest = name.versions[0];
-    const kind = latest && viewKind(latest.file);
-    if (!latest || (kind !== "html" && kind !== "markdown" && kind !== "text")) return [];
+    if (!latest || !readable(latest.file)) return [];
     return [
       {
         label: name.name,
@@ -572,18 +582,12 @@ async function load(conversationId: string): Promise<void> {
 const chosen = new Map<string, string>();
 let preview: { id: string; element: HTMLElement; comments: HTMLElement; media: HTMLMediaElement | null } | undefined;
 
-/** What kind of file it is, short: its extension ("PDF", "MD", "MP4"), else its type's ("PNG" from image/png). */
-function typeLabel(file: FileRef): string {
-  const ext = /\.([a-z0-9]{1,5})$/i.exec(file.name)?.[1];
-  return (ext ?? file.mimeType.split("/")[1]?.split(/[+;.-]/)[0] ?? "file").toUpperCase();
-}
-
-/** A row of the list: the file's type, name, who shared it and at what time (its day is the heading above), size, #n. */
+/** A row of the list: the file's kind, name, who shared it and at what time (its day is the heading above), size, #n. */
 function sharedRow(item: SharedFileEntry, conversationId: string, select: () => void): HTMLLIElement {
   const { file } = item;
   const li = h("li", "shared-file");
   li.setAttribute("role", "option");
-  const type = h("span", "shared-type", typeLabel(file));
+  const type = h("span", "file-kind", fileKind(file));
   type.title = file.mimeType;
   const name = h("a", "shared-name", file.name);
   name.href = fileUrl(file.id);
@@ -844,7 +848,7 @@ registerExtension({
         select(Math.min(files.length - 1, Math.max(0, to)));
       } else if (event.key === "Enter") {
         event.preventDefault();
-        shown.querySelector<HTMLElement>(".doc-body")?.focus();
+        focusFile(shown);
       }
     });
     let day = "";

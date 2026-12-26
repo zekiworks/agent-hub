@@ -3,7 +3,8 @@
 // (/auth#link=<code>). Signed in, the account page: list, add and remove your passkeys, set your password, list and add
 // devices, see and decide the machines whose agents are on the bus, sign out.
 import type { AgentTokenInfo, HealthResponse, SignUpState, SignUpTicket } from "@agent-bus/protocol";
-import { api, PASSKEY_OFFER_KEY, postJson, PROFILE_KEY, PUSH_OFFER_KEY, SESSION_KEY, WORKSPACE_LAYOUT_KEY, WORKSPACE_STATE_KEY } from "./api";
+import { api, PASSKEY_OFFER_KEY, postJson, PROFILE_KEY, PUSH_OFFER_KEY, RETURN_KEY, SESSION_KEY, WORKSPACE_LAYOUT_KEY, WORKSPACE_STATE_KEY } from "./api";
+import { onlyThisComputer } from "../message-link";
 import { confirmed } from "./confirm";
 import { el } from "./html";
 import { addPasskey, askCredential, makeCredential, passkeyHint, passkeysHere, passkeySiteHere, type CreationOptions, type PasskeySite } from "./passkey";
@@ -236,7 +237,7 @@ const REMOTE_DOCS = "https://github.com/zekiworks/agent-hub/blob/main/docs/remot
 function addressWarning(address: string, me: string): string {
   const { protocol, hostname } = new URL(address);
   const fix = `give the Hub an HTTPS address first: on the Hub's computer, run agent-hub phone ${me} (${REMOTE_DOCS}).`;
-  if (hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "[::1]" || /^127\./.test(hostname)) {
+  if (onlyThisComputer(hostname)) {
     return `A phone can't open ${hostname}: it is this computer's own address. Choose another address above, or ${fix}`;
   }
   if (protocol === "http:") {
@@ -479,7 +480,8 @@ async function boot(): Promise<void> {
     // Without an https address, only the Hub's own computer has a secure page: localhost.
     const https = [...state.origins, ...state.publicUrls].find((address) => address.startsWith("https://")) ?? (state.rpId === "localhost" ? undefined : `https://${state.rpId}`);
     const base = https ?? state.origins[0];
-    link.href = `${base}/auth${location.hash}`;
+    // What this tab came for (a message, a file) goes along, as the page there cannot know it (Ümit #44209).
+    link.href = location.hash ? `${base}/auth${location.hash}` : `${base}/${sessionStorage.getItem(RETURN_KEY) ?? "auth"}`;
     link.textContent = `${base}/auth`;
     el("auth-secure-local").hidden = https !== undefined;
     const noPassword = el("auth-insecure-password");

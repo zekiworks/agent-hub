@@ -1,6 +1,7 @@
 // Filling the message box from elsewhere, never sending (Can, 15 Nov): a checklist item's ↩, a pane page's
 // {type: "agent-bus:compose", to, text} (gpudash: a reservation's owner), and links #/to/<id>?draft=<text> from pages
 // outside the website (gpudash opened on its own). The person reads it, finishes it and presses Send.
+import { RETURN_KEY } from "./api";
 import { autosize, updateComposerState } from "./composer";
 import { dom, PHONE } from "./dom";
 import { saveDraft } from "./drafts";
@@ -11,8 +12,6 @@ import { dmWith, state, type View } from "./state";
 
 /** Longest text a page or link may put in the box. */
 const MAX_COMPOSE_CHARS = 500;
-/** Address to come back to after signing in (a draft link opened while signed out keeps its draft). */
-const RETURN_KEY = "agent-bus.returnTo";
 
 /**
  * Puts `text` at the top of `view`'s message box (a Workspace page's "write to…", a #/to/…?draft= link), cursor right

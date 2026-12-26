@@ -15,6 +15,14 @@
   computer.
 - **New bug** on a phone has a **Paste** button beside each microphone. With the title still empty, the first line of a longer text
   becomes the title and the rest the description. An iPhone asks with a small "Paste" of its own: tap that too.
+- **A file says at once what it is:** Excel table, PDF, Word, ZIP, Markdown… stands before its name in messages, in Files and on
+  bug pages, and under the name of an opened file. A long name is shortened in its middle, so its end with .xlsx or .pdf stays.
+- **Excel files and CSVs open in Agent Hub as a table,** on a phone too: a button for each sheet, and the headings and the first
+  column stay while you scroll. Formulas show the results saved in the file. What is not shown (more than 2,000 rows, hidden
+  sheets, charts) is said, with **Download** beside it; so is why a file with a password or an old .xls does not open.
+- **A copied file link opens the file,** not only its message, also when you have to sign in first, and when another app changed
+  the signs in the link, which ended in "Not found". Copied on the Hub's own computer at localhost, it has the Hub's public
+  address, if there is one, so it opens for others too.
 - In a call a listening agent answers when you say its name, also while others go on talking, and also when Turkish speech-to-text
   writes "Kodeks". A short Turkish sentence is taken for English less often, and one slow piece no longer holds up the rest.
 - **Whisper during a call:** go to another room, hold 🎤 in the message box, and only that room hears it. The call hears nothing

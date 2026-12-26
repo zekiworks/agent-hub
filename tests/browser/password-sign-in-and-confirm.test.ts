@@ -197,6 +197,11 @@ browserTest("on a plain http address of the network the sign-in page takes no pa
   expect(await page.locator("#auth-secure-link").getAttribute("href")).toBe(`${origin}/auth`);
   expect(await fits(page)).toBe(true);
   await shot(page, "plain-http");
+  // Come for a file by its link, the secure address opens that link (Ümit #44209).
+  await page.goto(`${lan}/#/m/7?file=f_ab12`);
+  await page.waitForURL(`${lan}/auth`, { timeout: 10_000 });
+  await page.locator("#auth-secure-link[href]").waitFor({ timeout: 10_000 });
+  expect(await page.locator("#auth-secure-link").getAttribute("href")).toBe(`${origin}/#/m/7?file=f_ab12`);
 }, 30_000);
 
 // Chrome's headless shell says no to every notification, so this one needs the full browser (support/browser.ts).

@@ -1,8 +1,10 @@
 // The conversations page (index.html): wires the modules together, routes between views and boots.
 import { QUOTE_TEXT_CHARS, SYSTEM_AGENT_ID, type Conversation, type Message, type ViewerServerFrame } from "@agent-bus/protocol";
 import type { LinkSigner } from "../link-keys";
+import { messageLink } from "../message-link";
 import { api, PROFILE_KEY, SESSION_KEY, setLinkSigner } from "./api";
 import { reportProblem, reportStartRetries, startCrashLog } from "./crashlog";
+import { openLinkedFile } from "./attachments";
 import { bookmarksChanged } from "./bookmarks";
 import { applyCall, callWords, drawCallHere } from "./calls";
 import { bugPageStale, bugsChanged, linkedBugsStale } from "./bugs";
@@ -218,14 +220,24 @@ function messageChanged(message: Message, conversation: Conversation): void {
 
 /**
  * An address #/m/<n> (Can, 15 Nov: a message by its number without writing a reference to it): becomes that message's
- * conversation, scrolled to the message. Returns the number, after putting the conversation view in its place. A copied
- * file's (#/m/<n>?file=…, file-link.ts) opens its message too, also from an app that wrote the ? as %3F.
+ * conversation, scrolled to the message. Returns the number, after putting the conversation view in its place, and the
+ * file a copied file's link names (#/m/<n>?file=…, file-link.ts), also from an app that wrote the ? as %3F.
  */
-function takeMessageLink(): number | undefined {
-  const match = /^#\/m\/#?(\d{1,9})(?:(?:\?|%3F).*)?$/i.exec(location.hash);
-  if (!match?.[1]) return undefined;
-  replaceAddress("#/c/all");
-  return Number(match[1]);
+function takeMessageLink(): ReturnType<typeof messageLink> {
+  const link = messageLink(location.hash);
+  if (link) replaceAddress("#/c/all");
+  return link;
+}
+
+/** Shows the message an address names, and opens the file of it the address names (Ümit #44209), if it is there for me. */
+async function showLinked({ seq, fileId }: { seq: number; fileId?: string }): Promise<void> {
+  await showMessage(seq);
+  if (!fileId) return;
+  // A message I may not read, or no longer there: showMessage said so.
+  const found = await fetchMessage(seq).catch(() => undefined);
+  const file = found && [...found.message.files, ...(found.message.forwarded?.files ?? [])].find((f) => f.id === fileId);
+  // Not over another conversation I went to meanwhile.
+  if (file && isCurrent(found.conversation.id)) openLinkedFile(file, found.message);
 }
 
 /**
@@ -242,9 +254,9 @@ function takeNotified(): number | undefined {
 }
 
 window.addEventListener("hashchange", () => {
-  const seq = takeMessageLink();
-  if (seq !== undefined) {
-    void showMessage(seq);
+  const link = takeMessageLink();
+  if (link) {
+    void showLinked(link);
     return;
   }
   takeDraftLink();
@@ -543,7 +555,7 @@ let renewAdminAt: number | undefined;
 async function loadAuth(): Promise<string | undefined> {
   const auth = await api<{ me: string | null; linkSigner?: LinkSigner; origins: string[]; publicUrls: string[] }>("/api/auth/state");
   setLinkSigner(auth.linkSigner);
-  setHubAddresses([...auth.origins, ...auth.publicUrls]);
+  setHubAddresses([...auth.publicUrls, ...auth.origins]);
   renewAdminAt = auth.linkSigner?.adminKeys ? Date.now() + KEY_REFRESH_MS : undefined;
   if (!auth.me) return undefined;
   account = auth.me;
@@ -652,7 +664,8 @@ async function boot(): Promise<void> {
   // Only a reload goes back to the list it was on (Ümit #11664); a link or an address typed in opens its conversation.
   const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
   const reloaded = navigation?.type === "reload";
-  const linkedSeq = takeMessageLink() ?? (task ? undefined : takeNotified());
+  const linked = takeMessageLink();
+  const notified = linked || task ? undefined : takeNotified();
   takeDraftLink();
   // Phones opened without a conversation in the address, or reloaded on the list, start on the conversation list;
   // behind it (and on a desktop) is the conversation I was last in.
@@ -662,7 +675,8 @@ async function boot(): Promise<void> {
   // The Workspace that was in front did not come back: the conversation is in view.
   if (behind && !roomBehind()) roomInView();
   startCrashLog();
-  if (linkedSeq !== undefined) void showMessage(linkedSeq);
+  if (linked) void showLinked(linked);
+  else if (notified !== undefined) void showMessage(notified);
   loadDraft();
   if (!state.me) askProfile();
   else {
