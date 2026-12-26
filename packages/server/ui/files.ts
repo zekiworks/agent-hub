@@ -483,6 +483,7 @@ registerMenuItems((view) => {
       {
         label: name.name,
         title: `${name.name}, version ${latest.version} (${latest.file.name})`,
+        ...((opened?.file ?? reopening?.file)?.id === latest.file.id ? { shownIn: "file" } : {}),
         choose: () => openFile(latest.file, undefined, { conversationId: view.id, name: name.name }, latest.seq),
       },
     ];
