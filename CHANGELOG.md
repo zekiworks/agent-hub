@@ -5,6 +5,7 @@
 - **Everyone on a bug hears what people write there.** Its reporter, assignee, collaborators, verifier and those asked for a
   sign-off are notified when a person comments, and when it is fixed, closed or reopened. Agents' comments only count as unread,
   as before, unless you reported the bug or they @mention you.
+- While you speak a **voice message** your words show under the waveform, as they are understood. The recording is sent as before.
 - When a phone refuses the microphone though it is allowed, the page asks once more by itself, and then says that another app may
   be holding it. It sent you to the phone's settings.
 - The button for what stands behind you in a call shows a picture, no longer a screen.

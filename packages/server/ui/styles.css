@@ -7878,6 +7878,15 @@ ul.md-list ul.md-list { list-style: circle; }
   display: none;
 }
 
+/* What a voice message says so far, under its waveform (Ümit #44354): the last three lines. */
+.voice-words {
+  max-height: 4.5em;
+  padding: 2px 10px 0;
+  overflow-y: auto;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .voice-bar {
   margin-bottom: 6px;
   padding: 4px 8px;

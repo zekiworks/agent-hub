@@ -425,11 +425,16 @@ interface Recording {
   keyboard: boolean;
   /** Written into the message box as it is said (voiceIntoBox), between the box's text before and after the cursor. */
   intoBox?: IntoBox;
+  /** Of a voice message: records beside it for the words shown meanwhile (Ümit #44354). */
+  preview?: MediaRecorder;
 }
 
-interface IntoBox {
+interface IntoBox extends SpokenSoFar {
   before: string;
   after: string;
+}
+
+interface SpokenSoFar {
   /** The words so far. */
   words: string;
   /** The language the first words were found in (asked again with each later piece). */
@@ -488,8 +493,16 @@ function hideStatus(): void {
 /** The recording panel takes the draft's place inside the box while recording; the microphone and Send stay (Can #11807). */
 function showPanel(on: boolean): void {
   dom.voiceRec.hidden = !on;
+  showSpoken("");
   dom.inputWrap.classList.toggle("recording", on);
   dom.voiceBtn.classList.toggle("recording", on);
+}
+
+/** The words of a voice message so far, under its waveform, the last ones in sight (Ümit #44354). */
+function showSpoken(words: string): void {
+  dom.voiceWords.textContent = words;
+  dom.voiceWords.hidden = !words;
+  dom.voiceWords.scrollTop = dom.voiceWords.scrollHeight;
 }
 
 function drawWave(rec: Recording): void {
@@ -695,7 +708,8 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
       if (recording === r) void stop(false);
     });
     // Recording from the first moment, so no sound can be cut off; the silence before it costs nothing. Written into
-    // the box, the audio comes in slices so the words so far can be asked for while she talks.
+    // the box, the audio comes in slices so the words so far can be asked for while she talks. One that is sent is
+    // recorded in one piece: in slices it has no length, and players neither show nor seek it.
     recorder.start(rec.intoBox ? LIVE_SLICE_MS : undefined);
     recording = rec;
   } finally {
@@ -713,7 +727,17 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
     // The box stays in view with the panel, and only the microphone writes in it until she stops.
     dom.inputWrap.classList.add("into-box");
     dom.input.readOnly = true;
-    void writeLive(rec);
+    const box = rec.intoBox;
+    void writeLive(rec, rec.chunks, box, () => showInBox(box));
+  } else if (state.speechToText) {
+    // Of a voice message too: without them it looked as if nothing was heard (Ümit #44354).
+    // From a small recording of its own beside it, which nobody else gets.
+    const sofar: SpokenSoFar = { words: "" };
+    const slices: Blob[] = [];
+    rec.preview = new MediaRecorder(rec.stream, { mimeType: rec.recorder.mimeType, audioBitsPerSecond: 32_000 });
+    rec.preview.addEventListener("dataavailable", (event) => void (event.data.size > 0 && slices.push(event.data)));
+    rec.preview.start(LIVE_SLICE_MS);
+    void writeLive(rec, slices, sofar, () => showSpoken(sofar.words));
   }
   // Let go while the microphone was opening: that was a click, so keep recording until Send.
   setLatched(!held);
@@ -797,9 +821,11 @@ async function waitForSignal(rec: Recording): Promise<boolean> {
 function setPaused(rec: Recording, paused: boolean): void {
   if (paused && !rec.pausedAt) {
     rec.recorder.pause();
+    rec.preview?.pause();
     rec.pausedAt = Date.now();
   } else if (!paused && rec.pausedAt) {
     rec.recorder.resume();
+    rec.preview?.resume();
     rec.pausedMs += Date.now() - rec.pausedAt;
     rec.pausedAt = undefined;
     rec.quietSince = undefined;
@@ -818,6 +844,7 @@ async function stop(cancel: boolean): Promise<void> {
   const sendAfter = sendWhenIn;
   sendWhenIn = false;
   cancelAnimationFrame(rec.frame);
+  if (rec.preview && rec.preview.state !== "inactive") rec.preview.stop();
   const duration = recordedMs(rec);
   setLatched(false);
   showPanel(false);
@@ -871,24 +898,25 @@ async function stop(cancel: boolean): Promise<void> {
   await send(file, duration, rec.view, rec.chosen, stagedFor(viewHash(rec.view)));
 }
 
-/** Asks for the words so far every LIVE_EVERY_MS while `rec` records into the box, one request at a time. */
-async function writeLive(rec: Recording): Promise<void> {
-  const box = rec.intoBox;
-  if (!box) return;
+/**
+ * Asks for the words so far (`chunks`) every LIVE_EVERY_MS while `rec` records, one request at a time, keeps them in
+ * `sofar` and shows them.
+ */
+async function writeLive(rec: Recording, chunks: Blob[], sofar: SpokenSoFar, show: () => void): Promise<void> {
   let asked = 0;
   let since = Date.now();
   while (recording === rec) {
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, LIVE_EVERY_MS - (Date.now() - since))));
     since = Date.now();
-    if (recording !== rec || rec.pausedAt || rec.chunks.length === asked) continue;
-    asked = rec.chunks.length;
-    const said = await liveWords(new Blob(rec.chunks, { type: rec.recorder.mimeType || "audio/webm" }), 30_000, true, box.language);
-    // Stopped meanwhile: the last words come from the whole recording (finishIntoBox), not from this slice.
+    if (recording !== rec || rec.pausedAt || chunks.length === asked) continue;
+    asked = chunks.length;
+    const said = await liveWords(new Blob(chunks, { type: rec.recorder.mimeType || "audio/webm" }), 30_000, true, sofar.language);
+    // Stopped meanwhile: the last words come from the whole recording, not from this slice.
     if (recording !== rec || said === undefined) continue;
-    box.words = said.words;
+    sofar.words = said.words;
     // Found from a few words, not one: a single short word can be heard as the wrong language.
-    if (said.words.split(/\s+/).length >= 3) box.language ??= said.language;
-    showInBox(box);
+    if (said.words.split(/\s+/).length >= 3) sofar.language ??= said.language;
+    show();
   }
 }
 

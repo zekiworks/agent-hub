@@ -134,6 +134,7 @@ export const dom = {
   voiceTime: el<HTMLSpanElement>("voice-time"),
   voiceWave: el<HTMLCanvasElement>("voice-wave"),
   voiceHint: el<HTMLSpanElement>("voice-hint"),
+  voiceWords: el<HTMLDivElement>("voice-words"),
   voicePause: el<HTMLButtonElement>("voice-pause"),
   inputWrap: el<HTMLDivElement>("composer-input-wrap"),
   settingsBtn: el<HTMLButtonElement>("settings-btn"),
