@@ -204,7 +204,7 @@ const pattern = (lang: SpokenLanguage): RegExp => {
       // +41 79 123 45 67, 044 123 45 67, 555-1234
       `${START}(?<phone>\\+\\d{7,}|\\+\\d{1,3}(?:[ -]\\(?\\d+\\)?){2,}|0\\d{1,4}(?:[ /-]\\d{2,}){2,}|\\d{3}-\\d{4}|\\d+(?:-\\d+){2,})${END}`,
       // 13:40, 1:05 pm
-      `${START}(?<hour>[01]?\\d|2[0-4]):(?<minute>[0-5]\\d)(?::(?<second>[0-5]\\d))?(?:\\s?(?<half>[ap])\\.?m\\b\\.?)?${END}`,
+      `${START}(?<hour>[01]?\\d|2[0-4]):(?<minute>[0-5]\\d)(?::(?<second>[0-5]\\d))?(?:\\s?(?<half>[apAP])\\.?[mM]\\b(?:(?<=\\.[mM])\\.)?)?${END}`,
       // 16:9
       `${START}(?<of>\\d+):(?<against>\\d+)(?!:?\\d)${END}`,
       // 31 January, January 31, 2027; in Turkish 7. perondan: a sentence would go on with a capital
@@ -244,7 +244,7 @@ const SCORES = /(?<!\p{L})(?:scores?|scored|won|wins?|lost|lose|beat|defeat|draw
 function clock(g: Record<string, string | undefined>, lang: SpokenLanguage): string {
   const [hour, minute] = [Number(g.hour), Number(g.minute)];
   const second = g.second === undefined ? "" : ` ${lang === "en" && Number(g.second) < 10 ? "oh " : ""}${cardinal(Number(g.second), lang)}`;
-  const half = g.half ? ` ${g.half} m` : "";
+  const half = g.half ? ` ${g.half.toLowerCase()} m` : "";
   if (lang === "tr") return `${cardinal(hour, lang)}${minute === 0 && !second ? "" : ` ${minute < 10 ? "sıfır " : ""}${cardinal(minute, lang)}`}${second}${half}`;
   return `${cardinal(hour, lang)}${minute === 0 && !second ? (half ? "" : " o'clock") : ` ${minute < 10 ? "oh " : ""}${cardinal(minute, lang)}`}${second}${half}`;
 }
@@ -271,6 +271,13 @@ const TIME_BEFORE = /(?<!\p{L})(?:at|by|until|till|from|saat)\s$/iu;
 /** Two numbers side by side, as a score or a ratio is said. */
 const against = (a: string, b: string, lang: SpokenLanguage): string => `${numberWords(a, lang)} ${lang === "tr" ? "" : "to "}${numberWords(b, lang)}`;
 
+/** Whether the sentence around `at`, and no other (Codex #44527), speaks of a score or a ratio. */
+function ofScore(text: string, at: number): boolean {
+  const start = Math.max(...[...text.slice(0, at).matchAll(/[.!?…;]\s/g)].map((m) => m.index + 1), 0);
+  const end = text.slice(at).search(/[.!?…;](?:\s|$)/);
+  return SCORES.test(text.slice(start, end < 0 ? undefined : at + end));
+}
+
 function said(g: Record<string, string | undefined>, text: string, at: number, lang: SpokenLanguage): string {
   const before = text.slice(Math.max(0, at - 12), at);
   if (g.v) {
@@ -291,7 +298,7 @@ function said(g: Record<string, string | undefined>, text: string, at: number, l
   if (g.phone) return `${g.phone.startsWith("+") ? `${SIGNS["+"]![lang]} ` : ""}${digits(g.phone, lang)}`;
   if (g.hour) {
     const maybe = !g.second && !g.half && /^(?:[1-9]|1[0-2])$/.test(g.hour) && Number(g.minute) >= 10;
-    return maybe && SCORES.test(text) && !TIME_BEFORE.test(before) ? against(g.hour, g.minute!, lang) : clock(g, lang);
+    return maybe && ofScore(text, at) && !TIME_BEFORE.test(before) ? against(g.hour, g.minute!, lang) : clock(g, lang);
   }
   if (g.of) return against(g.of, g.against!, lang);
   if (g.version) return g.version.split(".").map((n) => numberWords(n, lang)).join(lang === "tr" ? " nokta " : " point ");
@@ -307,7 +314,7 @@ function said(g: Record<string, string | undefined>, text: string, at: number, l
   // 4K is a kind of screen, 30K an amount.
   if (g.scale === "K" && !g.coin && !g.after && !measure && /^\d$/.test(number)) return `${sign}${words} K`;
   // 2-1 and 3-0 are results, not ranges: Turkish says only the numbers.
-  const result = until !== undefined && !amount && (SCORES.test(text) || Number(until) <= Number(number)) && number.length < 3;
+  const result = until !== undefined && !amount && (ofScore(text, at) || Number(until) <= Number(number)) && number.length < 3;
   // Nor is 2026-0412, an invoice's number.
   const link = until && /^0\d/.test(until) ? " " : lang === "tr" ? (result ? " " : " ila ") : " to ";
   const to = until ? `${link}${numberWords(until, lang, !amount && isYear(until, told))}` : "";
@@ -356,7 +363,7 @@ function foreign(text: string, lang: SpokenLanguage): boolean {
 }
 
 /** What a digit may touch on its left or right and still be a number, taken away before looking for others. */
-const TOUCHING = new RegExp(`(?<![\\p{L}\\p{N}])(?:v(?=\\d)|(?:${COIN})(?=\\d))|(?<=\\d)(?:(?:${SCALE})?(?:${UNIT}|${COIN})|${SCALE}|st|nd|rd|th|s|x|[ap]m)(?![\\p{L}\\p{N}])|(?<=\\d)[x×](?=\\d)`, "gu");
+const TOUCHING = new RegExp(`(?<![\\p{L}\\p{N}])(?:v(?=\\d)|(?:${COIN})(?=\\d))|(?<=\\d)(?:(?:${SCALE})?(?:${UNIT}|${COIN})|${SCALE}|st|nd|rd|th|s|x|[apAP][mM])(?![\\p{L}\\p{N}])|(?<=\\d)[x×](?=\\d)`, "gu");
 
 /** A name, a code or an address, not a number: letters and digits run together, a path, a link. */
 function isCode(chunk: string): boolean {
@@ -374,7 +381,9 @@ export function spokenNumbers(text: string, lang: SpokenLanguage): string {
 
 function numbers(text: string, lang: SpokenLanguage): string {
   // 1600x900 is "one thousand six hundred by nine hundred".
+  // ".25 mm" is 0.25 mm (Codex #44527); no version or list begins so.
   const ready = text
+    .replace(/(?:(?<![\p{L}\p{N}.,:])\.|(?<=^|\s),)(?=\d+(?![.,]?\d))/gu, (point) => `0${point}`)
     .replace(/(?<![\p{L}\p{N}/])[1-3]\/[234](?=\s\p{Ll})/gu, (written) => FRACTIONS[written]?.[lang] ?? written)
     .replace(/(?<=\d:\d\d)\s?[–-]\s?(?=\d{1,2}:\d\d)/g, lang === "tr" ? " ila " : " to ")
     .replace(/(?<=\d)\+(?=\d)/g, lang === "tr" ? " artı " : " plus ")
