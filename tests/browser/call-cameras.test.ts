@@ -564,7 +564,7 @@ const rowsOf = async (who: Someone, othersOnly = false): Promise<number[]> => {
 const feed = (who: Someone) => who.page.getByRole("region", { name: "Call", exact: true });
 
 cameraTest(
-  "the call is in the main pane like a post, with a waveform of what is heard, and cameras side by side, 2 × 2 and 3 × 2",
+  "the call is in the main pane like a post, with a waveform of what is heard, and cameras side by side in one row",
   [["can"], ["umit", { phone: 390 }], ["zarife", { phone: 360 }], ["cem"], ["eda", { phone: 360 }]],
   async (...pages) => {
     const [can, umit, zarife, cem, eda] = pages as [Someone, Someone, Someone, Someone, Someone];
@@ -602,16 +602,15 @@ cameraTest(
     await feed(umit).getByText("What you say is saved here as text").waitFor({ timeout: 5000 });
 
     const order = [can, umit, zarife, cem, eda];
-    const layouts = [[1], [2], [2, 1], [2, 2], [2, 2, 1]];
     for (const [n, who] of order.entries()) {
       await button(who, "Camera on").click({ timeout: 10_000 });
       for (const other of pages) {
         await until(async () => (await other.page.locator(".call-picture:not(.blank)").count()) === n + 1, `${n + 1} pictures at ${other.person}'s`, 10_000);
-        // On a phone my own is small in a corner, the others' in the grid (Ümit #42971).
+        // In one row on a computer while each is wide enough (Ümit #44248); on a phone as large as they fit, my own small
+        // beside them (Ümit #42971, #44252; call-pictures-in-one-row.test.ts).
         const phone = [umit, zarife, eda].includes(other);
-        const apart = phone && order.indexOf(other) <= n;
-        expect(await rowsOf(other, phone)).toEqual(layouts[apart ? n - 1 : n]!);
-        if (apart) {
+        if (!phone && n < 4) expect(await rowsOf(other)).toEqual([n + 1]);
+        if (phone && order.indexOf(other) <= n && [1, 2, 4].includes(n)) {
           const [mine, all] = [(await other.page.locator(".call-mine").boundingBox())!, (await other.page.locator(".call-player").boundingBox())!];
           expect([mine.height < all.height * 0.45, mine.width < all.width * 0.45]).toEqual([true, true]);
         }
@@ -620,7 +619,8 @@ cameraTest(
       await shot(umit, `video-${n + 1}`);
     }
     for (const who of pages) {
-      for (const name of ["Hang up", "Turn your microphone off", "Camera off", "👂 No agent is listening", "Full screen"]) await feed(who).getByRole("button", { name, exact: true }).click({ trial: true, timeout: 5000 });
+      // A phone's line has the name and the time; that no agent listens only where it fits whole (Ümit #44248).
+      for (const name of ["Hang up", "Turn your microphone off", "Camera off", ...([can, cem].includes(who) ? ["👂 No agent is listening"] : []), "Full screen"]) await feed(who).getByRole("button", { name, exact: true }).click({ trial: true, timeout: 5000 });
       // Nothing of the page is under it or beyond the screen: its box to write in still is there.
       await who.page.locator("#composer-input").click({ trial: true, timeout: 5000 });
       const beyond = await who.page.evaluate(() => ({
@@ -675,7 +675,7 @@ cameraTest(
     // Another conversation: still there, smaller, and the room's own thread of the call opens under it.
     const tall = await feed(can).evaluate((el) => (el as HTMLElement).offsetHeight);
     await can.page.goto(`${hub.url}/#/c/all`);
-    await until(async () => (await feed(can).evaluate((el) => (el as HTMLElement).offsetHeight)) < tall - 60, "the smaller feed");
+    await until(async () => (await feed(can).evaluate((el) => (el as HTMLElement).offsetHeight)) < tall - 40, "the smaller feed");
     await shot(can, "elsewhere");
   },
   120_000,

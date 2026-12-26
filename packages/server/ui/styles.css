@@ -9937,10 +9937,13 @@ mark.msg-highlight {
 .call-feed {
   --tall: min(42vh, 480px);
   flex: none;
+  /* As large as the messages (Ümit #44248). */
+  font-size: 15px;
   padding: 10px 22px 12px;
   background: var(--panel-raised);
 }
 .call-feed-body {
+  container: call / inline-size;
   display: grid;
   gap: 8px;
 }
@@ -9982,6 +9985,7 @@ mark.msg-highlight {
   white-space: pre;
 }
 .call-feed .call-line {
+  font-size: inherit;
   flex: 1 1 200px;
   min-width: 0;
   color: var(--muted);
@@ -10022,7 +10026,6 @@ mark.msg-highlight {
   background: none;
   color: var(--muted);
   font: inherit;
-  font-size: 14px;
   text-align: left;
 }
 button.call-words {
@@ -10061,8 +10064,8 @@ button.call-words {
 }
 .call-feed:not(.as-row, .along) .call-feed-buttons > .call-control::after {
   content: attr(data-word);
-  font-size: 12px;
-  line-height: 15px;
+  font-size: 13px;
+  line-height: 16px;
 }
 .call-feed:not(.as-row, .along) .call-feed-buttons > .call-control svg {
   width: 48px;
@@ -10097,7 +10100,6 @@ button.call-words {
 }
 /* The whole screen; where the browser keeps that to videos (iPhone), the page. */
 .call-feed.full {
-  --tall: calc(100dvh - 150px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   position: fixed;
   inset: 0;
   z-index: 1000;
@@ -10107,19 +10109,42 @@ button.call-words {
   height: 100%;
   grid-template-rows: auto minmax(0, 1fr) auto auto;
 }
-.call-feed.full .call-player {
-  display: grid;
-  align-items: center;
-}
-/* All of them as large as they fit in --tall, as many columns and rows as cameras.ts says. */
+/* All of them as large as they fit in --tall: picturegrid.ts reads that here, and says how many columns, how wide each
+   picture is, and where my own is on a phone. */
 .call-pictures {
+  position: relative;
   display: grid;
-  --columns: var(--all-columns, 1);
-  --shape: var(--all-shape, 4 / 3);
-  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  grid-template-columns: repeat(var(--columns, 1), var(--wide, 100%));
+  align-items: center;
+  justify-content: center;
   gap: 4px;
-  width: min(100%, calc(var(--tall) * var(--columns) * (var(--shape)) / var(--all-rows, 1)));
-  margin: 0 auto;
+  max-height: var(--tall);
+}
+.call-pictures[data-own="side"] {
+  grid-template-columns: repeat(var(--columns), var(--wide)) var(--own-wide);
+}
+.call-pictures:is([data-own="side"], [data-own="below"], [data-own="corner"]) > .call-mine {
+  width: var(--own-wide);
+  aspect-ratio: var(--mine-shape);
+}
+.call-pictures[data-own="side"] > .call-mine {
+  grid-area: 1 / calc(var(--columns) + 1) / span var(--rows);
+}
+.call-pictures[data-own="below"] > .call-mine {
+  grid-column: 1 / -1;
+  justify-self: center;
+  order: 1;
+}
+.call-pictures[data-own="cell"] > .call-mine {
+  order: 1;
+}
+/* With one other whose picture leaves no room: at its upper corner, clear of the middle, where a face is (Ümit #42971). */
+.call-pictures[data-own="corner"] > .call-mine {
+  position: absolute;
+  top: 6px;
+  right: calc((100% - var(--wide)) / 2 + 6px);
+  z-index: 1;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 35%);
 }
 .call-offstage {
   position: fixed;
@@ -10152,7 +10177,7 @@ button.call-words {
 }
 .call-picture {
   position: relative;
-  aspect-ratio: var(--shape);
+  aspect-ratio: var(--shape, 4 / 3);
   margin: 0;
   overflow: hidden;
   border-radius: 8px;
@@ -10180,7 +10205,8 @@ button.call-words {
 .call-picture.call-screen {
   flex: 1 0 100%;
   aspect-ratio: auto;
-  height: calc(var(--tall) * 0.76 / var(--screens));
+  /* Less the gap to the cameras. */
+  height: calc((var(--tall) * 0.77 - 4px * var(--screens)) / var(--screens));
 }
 .call-pictures.with-screen:not(:has(> :not(.call-screen))) > .call-screen {
   height: calc(var(--tall) / var(--screens));
@@ -10207,7 +10233,7 @@ button.call-words {
   right: max(var(--beside) + 6px, min(var(--button), (var(--button) - var(--under)) * 100));
 }
 .with-screen > .call-picture:not(.call-screen) {
-  width: min(calc(var(--tall) * 0.3), calc(100% / var(--small) - 4px));
+  width: min(calc(var(--tall) * 0.29), calc(100% / var(--small) - 4px));
 }
 
 .call-picture > .icon {
@@ -10348,25 +10374,9 @@ button.call-words {
   .call-feed:not(.as-row, .along) .call-feed-buttons > .phone-only {
     display: flex;
   }
-  /* The place is for the others: mine is small, in a corner of theirs, or alone in one low row (Ümit #42971). */
+  /* The place is for the others: mine is small beside theirs, or alone in one low row (Ümit #42971, #44252). */
   .call-mine > .call-control {
     display: none;
-  }
-  .call-mine:not(.with-screen > *) {
-    position: absolute;
-    top: 6px;
-    right: 6px;
-    z-index: 1;
-    width: auto;
-    /* Of one of theirs, so that it covers nobody's face. */
-    height: clamp(56px, calc(45% / var(--others-rows, 1)), 110px);
-    aspect-ratio: var(--mine-shape, 4 / 3);
-    box-shadow: 0 0 0 1px rgb(255 255 255 / 35%);
-  }
-  .call-pictures:not(.with-screen) {
-    --columns: var(--others-columns, 1);
-    --shape: var(--others-shape, 4 / 3);
-    width: min(100%, calc(var(--tall) * var(--columns) * (var(--shape)) / var(--others-rows, 1)));
   }
   .call-pictures.only-mine {
     display: flex;
@@ -10374,9 +10384,7 @@ button.call-words {
     width: 100%;
   }
   .call-pictures.only-mine > .call-mine {
-    position: relative;
-    top: auto;
-    right: auto;
+    aspect-ratio: var(--mine-shape);
     height: min(calc(var(--tall) * 0.36), 110px);
   }
   .call-player:has(.only-mine) {
@@ -10478,18 +10486,13 @@ button.call-words {
   display: flex;
   flex-direction: column;
 }
-.call-feed.sized .call-player:not([hidden]) {
-  /* Less the gaps between the rows of pictures. */
-  --tall: calc(100cqh - 4px);
+.call-feed:is(.sized, .full) .call-player:not([hidden]) {
+  --tall: 100cqh;
   flex: 1 1 0;
   min-height: 0;
   container-type: size;
   display: grid;
   align-items: center;
-}
-/* My small picture on a phone stays in the corner of theirs, which may be narrower than the call (Ümit #42971). */
-.call-feed.sized .call-pictures {
-  position: relative;
 }
 /* The chat closed with no camera on. */
 .call-feed.sized .call-tiles:has(> .call-player[hidden]) ~ .call-wave {
@@ -10507,6 +10510,12 @@ button.call-words {
   .call-feed.sized .call-wave {
     display: none;
   }
+}
+/* With cameras on, sooner: the pictures come first (Ümit #44248). */
+@container call (max-height: 420px) {
+  .call-feed.sized .call-tiles:has(> .call-player:not([hidden])) ~ :is(.call-wave, .call-written) {
+    display: none;
+  }
   .call-feed.sized .call-feed-head {
     flex-wrap: nowrap;
   }
@@ -10514,14 +10523,90 @@ button.call-words {
     flex: 0 1 auto;
     min-width: 0;
   }
+  /* One line: what does not fit whole goes to the next, which is cut off: who is in it first, then that no agent listens. All
+     of it is in the tooltip. */
   .call-feed.sized .call-line {
+    --lines: 1;
     flex: 1 1 0;
+    align-items: center;
+    row-gap: 0;
     min-width: 48px;
-    height: 1.5em;
+    height: calc(var(--lines) * 1.6em);
     overflow: clip;
+    line-height: 1.6em;
+    white-space: nowrap;
   }
-  .call-feed.sized .call-time {
+  .call-feed.sized .call-line > * {
+    max-width: 100%;
+    height: 1.6em;
+    overflow: hidden;
+    padding-block: 0;
+    line-height: inherit;
+  }
+  .call-feed.sized .call-line > .call-time {
+    order: -2;
+  }
+  .call-feed.sized .call-line > .call-deaf {
     order: -1;
+  }
+  .call-feed.sized .call-line > .call-with {
+    order: 1;
+  }
+  .call-feed.sized .call-ears-verb {
+    display: none;
+  }
+  /* What went wrong with the camera has a line of its own. */
+  .call-feed.sized .call-line:has(> .call-camera-note) {
+    --lines: 2;
+  }
+  .call-feed.sized .call-line > .call-camera-note {
+    order: -1;
+    text-overflow: ellipsis;
+  }
+}
+/* More lines where the first is full: for the button that shows an agent a picture and for who sees mine, and with some
+   height for the agents that listen. */
+@container call (max-height: 420px) {
+  .call-feed.sized .call-line:has(> :is(.call-show, .call-sharing)) {
+    --lines: 3;
+    height: auto;
+    max-height: calc(var(--lines) * 1.6em);
+  }
+  .call-feed.sized .call-line:has(> :is(.call-show, .call-sharing)) > .call-with {
+    display: none;
+  }
+}
+@container call (min-height: 290px) and (max-height: 420px) {
+  .call-feed.sized .call-line:has(> .call-ears.some) {
+    --lines: 2;
+    height: auto;
+    max-height: calc(var(--lines) * 1.6em);
+  }
+  .call-feed.sized .call-line:has(> .call-ears.some) > .call-with {
+    display: none;
+  }
+}
+/* A narrow pane, beside the Workspace: the buttons always in one line, for which their words go. */
+@media (min-width: 641px) {
+  @container call (max-width: 430px) {
+    .call-feed:not(.as-row, .along) .call-feed-buttons {
+      flex-wrap: nowrap;
+      gap: 6px;
+    }
+    .call-feed:not(.as-row, .along) .call-feed-buttons > .call-control {
+      flex: 0 1 48px;
+      min-width: 40px;
+      padding: 0;
+    }
+    .call-feed:not(.as-row, .along) .call-feed-buttons > .call-control svg {
+      width: 100%;
+      height: auto;
+      aspect-ratio: 1;
+      padding: 27%;
+    }
+    .call-feed:not(.as-row, .along) .call-feed-buttons > .call-control::after {
+      display: none;
+    }
   }
 }
 
@@ -10559,6 +10644,7 @@ button.call-words {
 }
 .call-feed:is(.as-row, .along) .call-line {
   flex: none;
+  font-size: 13px;
 }
 .call-feed:is(.as-row, .along) .call-tiles :is(.call-picture, .call-face) {
   order: var(--at);
@@ -10752,6 +10838,9 @@ button.call-words {
   }
   /* Alone on a phone my picture is low until I ask for more of it (Ümit #42971). */
   .call-feed.sized .call-pictures.only-mine > .call-mine {
+    height: min(var(--tall), 110px);
+  }
+  .call-feed.sized.asked .call-pictures.only-mine > .call-mine {
     width: min(100%, calc(var(--tall) * (var(--mine-shape, 4 / 3))));
     height: auto;
   }
@@ -10774,6 +10863,10 @@ button.call-words {
   }
   .call-feed-buttons {
     gap: 6px;
+  }
+  /* One line of them at 320 px. */
+  .call-feed:not(.as-row, .along) .call-feed-buttons > .call-control::after {
+    font-size: 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
