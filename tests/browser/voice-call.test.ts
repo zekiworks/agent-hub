@@ -282,19 +282,33 @@ browserTest("another tab's recording and what it plays are not heard in the call
     await can.page.bringToFront();
     const sounds = await player.evaluate(async (audio: HTMLAudioElement) => {
       audio.preload = "auto";
-      audio.loop = true;
       for (const by = Date.now() + 5000; audio.readyState < 3 && Date.now() < by; ) await new Promise((r) => setTimeout(r, 50));
       const before = audio.muted;
-      const sounding = new Promise<number>((resolve) => audio.addEventListener("volumechange", () => !audio.muted && resolve(Date.now())));
+      const sounding = new Promise<{ at: number; from: number }>((resolve) => audio.addEventListener("volumechange", () => !audio.muted && resolve({ at: Date.now(), from: audio.currentTime })));
+      // Near its end: what is left is over before the tab is free again, and is heard all the same (Codex #43861).
+      const from = Math.max(0, audio.duration - 0.4);
+      audio.currentTime = from;
+      await new Promise((r) => setTimeout(r, 300));
       audio.addEventListener("play", () => {
         for (const until = Date.now() + 600; Date.now() < until; );
       }, { once: true });
-      await audio.play();
-      return { before, at: await sounding, ready: audio.readyState };
+      void audio.play().catch(() => undefined);
+      const heard = await sounding;
+      await new Promise((resolve) => audio.addEventListener("ended", resolve, { once: true }));
+      return { before, ...heard, off: Math.abs(heard.from - from), ready: audio.readyState };
     });
-    expect([sounds.before, sounds.ready >= 3]).toEqual([true, true]);
-    await Bun.sleep(500);
+    expect(sounds.off).toBeLessThan(0.05);
     expect(await can.page.evaluate(() => (window as unknown as { sentAt: number }).sentAt)).toBeLessThanOrEqual(sounds.at);
+    expect([sounds.before, sounds.ready >= 3]).toEqual([true, true]);
+    await heard();
+    // As its own button does: nobody waits for that play.
+    await player.evaluate((audio: HTMLAudioElement) => {
+      audio.loop = true;
+      void audio.play().catch(() => undefined);
+    });
+    await player.evaluate(async (audio: HTMLAudioElement) => {
+      while (audio.muted || audio.paused) await new Promise((r) => setTimeout(r, 20));
+    });
     expect(await can.sent(1500)).toBe(0);
     // On her phone: a finger held on 🎤 and lifted sends, and the call hears her again.
     await umit.page.evaluate((id) => void (location.hash = `#/c/${id}`), hers);

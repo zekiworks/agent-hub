@@ -22,8 +22,8 @@ let tabs: BroadcastChannel | undefined;
 const calls = new Set<string>();
 /** This page's locks that the call's tab has not answered yet. */
 const asked = new Map<string, () => void>();
-/** What would sound here, silent until the call's tab is off. */
-const held = new Set<HTMLAudioElement>();
+/** What would sound here, silent until the call's tab is off; from where it is to begin then. */
+const held = new WeakMap<HTMLAudioElement, number>();
 
 /** `then` is called whenever `quietFor` may have changed. */
 export function onQuiet(then: () => void): void {
@@ -89,7 +89,7 @@ function calledElsewhere(lock: string): void {
     if (calls.size > 0) return;
     for (const answer of asked.values()) answer();
     asked.clear();
-    for (const audio of held) release(audio);
+    for (const audio of document.querySelectorAll("audio")) release(audio);
   });
 }
 
@@ -136,8 +136,8 @@ export function quietPress(): void {
 
 /** `audio` makes no sound while a call is on in another tab, until that is off for it. */
 function hold(audio: HTMLAudioElement): void {
-  if (calls.size === 0 || !audio.paused || audio.muted) return;
-  held.add(audio);
+  if (calls.size === 0 || !audio.paused || (audio.muted && !held.has(audio))) return;
+  held.set(audio, audio.ended ? 0 : audio.currentTime);
   audio.muted = true;
 }
 
@@ -145,24 +145,47 @@ function release(audio: HTMLAudioElement): void {
   if (held.delete(audio)) audio.muted = false;
 }
 
-/** The call hears nothing while `audio` plays. */
+/** `audio` may sound from its next play on: a call in another tab is off by then, and what is played stays quiet itself. */
+export async function quietBefore(audio: HTMLAudioElement): Promise<void> {
+  const over = quiet("listen");
+  await quietKnown();
+  release(audio);
+  over();
+}
+
+/** The call hears nothing while `audio` plays; one in another tab is off before its first sound. */
 export function quietWhilePlaying(audio: HTMLAudioElement): void {
   let over: (() => void) | undefined;
+  /** It was pressed, and waits for the call's tab. */
+  let waiting = false;
   hold(audio);
-  audio.addEventListener("play", () => {
-    const mine = (over ??= quiet("listen"));
-    // Stopped and played again meanwhile, it waits for the newer answer.
-    if (held.has(audio)) void quietKnown().then(() => over === mine && release(audio));
+  audio.addEventListener("play", async () => {
+    over ??= quiet("listen");
+    const from = held.get(audio);
+    if (from === undefined || waiting) return void (waiting && audio.pause());
+    // Not silently on, nor to its end: a short answer was over before the other tab had answered (Codex #43861).
+    waiting = true;
+    audio.pause();
+    await quietKnown();
+    audio.currentTime = from;
+    release(audio);
+    waiting = false;
+    await audio.play().catch(ended);
   });
   // Its own speaker button would let it sound before the call's tab is off.
   audio.addEventListener("volumechange", () => {
-    if (held.has(audio)) audio.muted = true;
+    if (!held.has(audio)) return;
+    if (calls.size > 0) audio.muted = true;
+    else held.delete(audio);
   });
-  for (const end of ["pause", "ended", "error", "emptied"]) {
-    audio.addEventListener(end, () => {
-      over?.();
-      over = undefined;
-      hold(audio);
-    });
-  }
+  audio.addEventListener("seeked", () => !waiting && held.has(audio) && hold(audio));
+  const ended = (): void => {
+    if (waiting) return;
+    // Paused by the wait, whose event comes once it plays again.
+    if (!audio.paused) return;
+    over?.();
+    over = undefined;
+    hold(audio);
+  };
+  for (const end of ["pause", "ended", "error", "emptied"]) audio.addEventListener(end, ended);
 }

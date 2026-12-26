@@ -12,7 +12,7 @@ import { errorText } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon } from "./icons";
-import { quietWhilePlaying } from "./quiet";
+import { quietBefore, quietWhilePlaying } from "./quiet";
 import { state } from "./state";
 
 /** ▶, ⏸, or "…" while the first sentence's audio is made; a name beside it (a phone's ⋯ row) stays. */
@@ -241,8 +241,11 @@ function forget(): void {
 
 async function togglePause(): Promise<void> {
   if (!current || current.loading) return;
-  if (current.audio.paused) await current.audio.play();
-  else current.audio.pause();
+  if (current.audio.paused) {
+    const mine = current;
+    await quietBefore(mine.audio);
+    if (current === mine) await mine.audio.play();
+  } else current.audio.pause();
   show();
 }
 
@@ -280,6 +283,8 @@ async function playFrom(mine: NonNullable<typeof current>, index: number): Promi
   if (current !== mine) return; // stopped, or another ▶ pressed meanwhile
   const next = mine.sentences[index + 1];
   if (next) void audioOf(next, mine.voice).catch(() => undefined);
+  await quietBefore(mine.audio);
+  if (current !== mine) return;
   mine.loading = false;
   mine.audio.src = url;
   await mine.audio.play();
