@@ -2,8 +2,10 @@
 // out as "six tone deep plates") and words right. Only what is spoken goes through here, never a text shown.
 //
 // English and Turkish, the two languages the Hub reads in. Where the words may be wrong the digits stay as they are:
-// - in a text that looks like another language than the one it is read in (German, or Turkish without its letters);
+// - in a text that shows by its words that it is in another language (German, or Turkish without its letters). One that
+//   shows nothing is read in English: read as digits the amount itself is lost, in English words it is still right;
 // - in what is a name or a code rather than a number: letters and digits run together (H264, 1cba9663), paths, addresses.
+// - more than 15 digits, more than a safe number holds.
 // Said digit by digit: message numbers (speech.ts sets them apart), phone numbers, a leading zero, seven digits and more.
 
 export type SpokenLanguage = "en" | "tr";
@@ -31,6 +33,9 @@ const UNITS: Record<string, Unit> = {
   ms: unit("millisecond", "milliseconds", "milisaniye"),
   s: unit("second", "seconds", "saniye"),
   min: unit("minute", "minutes", "dakika"),
+  dk: unit("minute", "minutes", "dakika"),
+  sn: unit("second", "seconds", "saniye"),
+  hPa: unit("hectopascal", "hectopascals", "hektopaskal"),
   h: unit("hour", "hours", "saat"),
   kB: unit("kilobyte", "kilobytes", "kilobayt"),
   KB: unit("kilobyte", "kilobytes", "kilobayt"),
@@ -77,6 +82,12 @@ const MONTHS: Record<SpokenLanguage, string[]> = {
   tr: "Ocak Şubat Mart Nisan Mayıs Haziran Temmuz Ağustos Eylül Ekim Kasım Aralık".split(" "),
 };
 
+/** Not to be put into words: the text stays as it is written. */
+class TooLong extends RangeError {}
+const LARGEST = 999_999_999_999_999;
+/** Digits said one by one, at most: an account number, not a page of them. */
+const SPELLED = 40;
+
 /** 0 to 999. */
 function hundreds(n: number, lang: SpokenLanguage): string {
   const [h, rest] = [Math.floor(n / 100), n % 100];
@@ -88,8 +99,9 @@ function hundreds(n: number, lang: SpokenLanguage): string {
   return h === 0 ? tens : `${SMALL[h]} hundred${rest ? ` ${tens}` : ""}`;
 }
 
-/** A whole number of at most 15 digits. */
+/** A whole number of at most 15 digits; every way of saying one comes through here. */
 export function cardinal(n: number, lang: SpokenLanguage): string {
+  if (!(Number.isSafeInteger(n) && n >= 0 && n <= LARGEST)) throw new TooLong();
   if (n === 0) return hundreds(0, lang);
   const words: string[] = [];
   for (let power = 0, rest = n; rest > 0; power++, rest = Math.floor(rest / 1000)) {
@@ -102,7 +114,11 @@ export function cardinal(n: number, lang: SpokenLanguage): string {
   return words.join(" ");
 }
 
-const digits = (text: string, lang: SpokenLanguage): string => [...text.replace(/\D/g, "")].map((d) => hundreds(Number(d), lang)).join(" ");
+function digits(text: string, lang: SpokenLanguage): string {
+  const all = text.replace(/\D/g, "");
+  if (all.length > SPELLED) throw new TooLong();
+  return [...all].map((d) => hundreds(Number(d), lang)).join(" ");
+}
 
 /** 1100 to 2099 as English says a year: nineteen ninety-one, nineteen oh five, two thousand six. */
 function year(n: number): string {
@@ -113,46 +129,75 @@ function year(n: number): string {
 
 const ORDINAL: Record<string, string> = { one: "first", two: "second", three: "third", five: "fifth", eight: "eighth", nine: "ninth", twelve: "twelfth" };
 const ordinal = (n: number): string => cardinal(n, "en").replace(/[a-z]+$/, (last) => ORDINAL[last] ?? (last.endsWith("y") ? `${last.slice(0, -1)}ieth` : `${last}th`));
+const SIRA: Record<string, string> = {
+  sıfır: "sıfırıncı", bir: "birinci", iki: "ikinci", üç: "üçüncü", dört: "dördüncü", beş: "beşinci", altı: "altıncı", yedi: "yedinci", sekiz: "sekizinci", dokuz: "dokuzuncu",
+  on: "onuncu", yirmi: "yirminci", otuz: "otuzuncu", kırk: "kırkıncı", elli: "ellinci", altmış: "altmışıncı", yetmiş: "yetmişinci", seksen: "sekseninci", doksan: "doksanıncı", yüz: "yüzüncü",
+};
+const sirasi = (n: number): string => cardinal(n, "tr").replace(/\p{L}+$/u, (last) => SIRA[last] ?? last);
+/** Fractions as written before what they are of: 1/2 tsp. */
+const FRACTIONS: Record<string, Record<SpokenLanguage, string>> = {
+  "1/2": { en: "one half", tr: "yarım" },
+  "1/3": { en: "one third", tr: "üçte bir" },
+  "2/3": { en: "two thirds", tr: "üçte iki" },
+  "1/4": { en: "one quarter", tr: "dörtte bir" },
+  "3/4": { en: "three quarters", tr: "dörtte üç" },
+};
 const plural = (words: string): string => (words.endsWith("y") ? `${words.slice(0, -1)}ies` : `${words}s`);
 
-const GROUPED: Record<SpokenLanguage, RegExp> = { en: /^\d{1,3}(?:[,'’\u202f]\d{3})+(?!\d)/, tr: /^\d{1,3}(?:[.\u202f]\d{3})+(?!\d)/ };
+/**
+ * Thousands as each language writes them, never after a leading zero: 0.125 is a decimal in Turkish too. Two separators or
+ * more are thousands in whichever way they are written, as no decimal has two; so is one before a decimal (1.234,50).
+ */
+const THOUSANDS: Record<SpokenLanguage, string> = {
+  en: "[1-9]\\d{0,2}(?:(?:[,'’\u202f]\\d{3})+(?!,?\\d)|(?:\\.\\d{3}){2,}(?!\\.?\\d)|(?:\\.\\d{3})+(?=,\\d{1,2}(?!\\d)))",
+  tr: "[1-9]\\d{0,2}(?:(?:[.\u202f]\\d{3})+(?!\\.?\\d)|(?:,\\d{3}){2,}(?!,?\\d)|(?:,\\d{3})+(?=\\.\\d{1,2}(?!\\d)))",
+};
+const GROUPED: Record<SpokenLanguage, RegExp> = { en: new RegExp(`^${THOUSANDS.en}`), tr: new RegExp(`^${THOUSANDS.tr}`) };
 
-/** A number as written, in `lang`'s way: 1,234.5 in English, 1.234,5 in Turkish. `asYear`: said as a year. */
+/**
+ * A number as written, in `lang`'s way: 1,234.5 in English, 1.234,5 in Turkish. The other's decimal sign is said by its
+ * name, which is right whatever it meant: 28,3 in English is "twenty-eight comma three". `asYear`: said as a year.
+ */
 function numberWords(written: string, lang: SpokenLanguage, asYear = false): string {
   const grouped = GROUPED[lang].exec(written)?.[0];
   const whole = grouped ? grouped.replace(/\D/g, "") : /^\d+/.exec(written)![0];
   const point = written[(grouped ?? whole).length];
   const part = point === undefined ? "" : written.slice((grouped ?? whole).length + 1);
   // An id rather than an amount, unless it is a round one: 1000000 is a million.
-  if (whole.length > 15) return digits(written, lang);
   if (!grouped && !part && (/^0\d/.test(whole) || (whole.length > 6 && !/0{5}$/.test(whole)))) return digits(whole, lang);
   if (lang === "en" && asYear && !grouped && !part) return year(Number(whole));
   const n = cardinal(Number(whole), lang);
   if (!part) return n;
+  const sign = lang === "tr" ? (point === "," ? "virgül" : "nokta") : point === "," ? "comma" : "point";
   // Turkish says the part after the comma as a number: 41,75 is "kırk bir virgül yetmiş beş".
-  if (lang === "tr") return `${n} ${point === "," ? "virgül" : "nokta"} ${part.startsWith("0") || part.length > 3 ? digits(part, lang) : cardinal(Number(part), lang)}`;
-  return `${n} point ${digits(part, lang)}`;
+  return `${n} ${sign} ${lang === "en" || part.startsWith("0") || part.length > 3 ? digits(part, lang) : cardinal(Number(part), lang)}`;
 }
 
 /** 1900 to 2099 stands for a year; an earlier one only where the words say so, as 1628 may well count plates. */
 const isYear = (number: string, told: boolean): boolean => (told ? /^(1[1-9]|20)\d\d$/ : /^(19|20)\d\d$/).test(number);
 
 const either = (words: Iterable<string>): string => [...words].sort((a, b) => b.length - a.length).map((w) => w.replace(/[$/]/g, "\\$&")).join("|");
-const WRITTEN: Record<SpokenLanguage, string> = {
-  en: "(?:\\d{1,3}(?:[,'’\u202f]\\d{3})+(?!\\d)|\\d+)(?:\\.\\d+)?",
-  tr: "(?:\\d{1,3}(?:[.\u202f]\\d{3})+(?!\\d)|\\d+)(?:[,.]\\d+)?",
-};
+const DECIMALS = "[.,]\\d+(?![.,]?\\d)";
+/** 10,20,30 is a list: no decimal begins behind another comma. */
+const written = (lang: SpokenLanguage): string => `(?:${THOUSANDS[lang]}(?:${DECIMALS})?|\\d+(?:(?<!\\d[.,]\\d+)${DECIMALS})?)`;
 const UNIT = either(Object.keys(UNITS));
 const SCALE = either(Object.keys(SCALES));
 const COIN = either(Object.keys(MONEY));
 const END = "(?![\\p{L}\\p{N}])";
 const START = "(?<![\\p{L}\\p{N}\u202f])";
 
+const MONTH = [...MONTHS.en, ...MONTHS.en.map((m) => m.slice(0, 3)), "Sept"].join("|");
+
 /** All that is said as one, the longest first; each has groups of its own. */
 const pattern = (lang: SpokenLanguage): RegExp => {
-  const N = WRITTEN[lang];
+  const N = written(lang);
+  const TH = "(?:st|nd|rd|th)";
   return new RegExp(
     [
+      // v1.2.2026, version 5.10: after the word it is never a date
+      `(?<![\\p{L}\\p{N}])(?<v>v\\.?|(?:version|release|sürüm)\\s)(?<release>\\d+(?:\\.\\d+)*)(?!\\.?\\d)${END}`,
+      // 192.168.1.139
+      `${START}(?<ip>(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)(?:\\.(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)){3})(?!\\.?\\d)${END}`,
       // 2026-12-26, 2026-12, 26.12.2026
       `${START}(?<date>[12]\\d{3}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\\d|3[01]))?)(?!-?\\d)${END}`,
       `${START}(?<day>0?[1-9]|[12]\\d|3[01])\\.(?<month>0?[1-9]|1[0-2])\\.(?<year>[12]\\d{3})(?!\\.?\\d)${END}`,
@@ -161,9 +206,15 @@ const pattern = (lang: SpokenLanguage): RegExp => {
       // 13:40, 1:05 pm
       `${START}(?<hour>[01]?\\d|2[0-4]):(?<minute>[0-5]\\d)(?::(?<second>[0-5]\\d))?(?:\\s?(?<half>[ap])\\.?m\\b\\.?)?${END}`,
       // 16:9
-      `${START}(?<of>\\d+):(?<against>\\d+)${END}`,
-      // 1.5.1; three groups of three in Turkish are thousands
-      `${START}(?<version>${lang === "tr" ? "(?!\\d{1,3}(?:\\.\\d{3}){2,}(?!\\d))" : ""}\\d+(?:\\.\\d+){2,})${END}`,
+      `${START}(?<of>\\d+):(?<against>\\d+)(?!:?\\d)${END}`,
+      // 31 January, January 31, 2027; in Turkish 7. perondan: a sentence would go on with a capital
+      lang === "tr"
+        ? `${START}(?<sira>\\d{1,3})\\.(?=\\s\\p{Ll})`
+        : `${START}(?<dayOf>[1-9]|[12]\\d|3[01])(?=\\s(?:${MONTH})(?!\\p{L}))|(?<=(?<!\\p{L})(?:${MONTH})\\s)(?<ofMonth>[1-9]|[12]\\d|3[01])(?=,?\\s(?:19|20)\\d\\d(?!\\d)|[.,;)]?$|[.,;)]\\s)`,
+      // 1.5.1, but not 1.234.567
+      `${START}(?!${THOUSANDS[lang]})(?<version>\\d+(?:\\.\\d+){2,})${END}`,
+      // 1st–3rd, 1-3rd
+      `${START}(?<first>\\d+)${TH}?(?:\\s?–\\s?|-)(?<last>\\d+)${TH}${END}`,
       // The rest: sign, coin, number, to another, scale, unit or coin.
       `(?<sign>(?<![\\p{L}\\p{N})%])[-−+±~≈]|−|±)?(?:(?<coin>${COIN})\\s?|(?<percent>%))?${START}(?<number>${N})(?:(?:\\s?–\\s?|-)(?<until>${N})(?!-?\\d))?` +
         `(?:(?<ord>st|nd|rd|th)${END}|(?<many>(?:(?<=\\d{3}0)|(?<=\\bthe \\d0))s)${END}|(?<times>x)${END}|(?:\\s?(?<scale>${SCALE})${END})?(?:\\s?(?<unit>${UNIT})${END}|\\s?(?<after>${COIN})${END})?)`,
@@ -182,6 +233,14 @@ const SIGNS: Record<string, Record<SpokenLanguage, string>> = {
   "≈": { en: "about", tr: "yaklaşık" },
 };
 
+/** Words of a sentence in which 2:10 is a score or a ratio, not a time. */
+const SCORES = /(?<!\p{L})(?:scores?|scored|won|wins?|lost|lose|beat|defeat|draw|drew|leads?|led|final|goals?|ratio|odds|skor|maç|maçı|yendi|yenildi|kazandı|kaybetti|berabere|bitti|gol|oran|oranı)(?!\p{L})/iu;
+
+/**
+ * hh:mm. From 1:10 to 12:59 it may as well be a score, a ratio or a length, and "two ten" is right for each; only in a
+ * sentence that speaks of a score is it "two to ten". No score is written 2:05, 0:30 or 14:20: those are times, with
+ * their "oh" and "o'clock".
+ */
 function clock(g: Record<string, string | undefined>, lang: SpokenLanguage): string {
   const [hour, minute] = [Number(g.hour), Number(g.minute)];
   const second = g.second === undefined ? "" : ` ${lang === "en" && Number(g.second) < 10 ? "oh " : ""}${cardinal(Number(g.second), lang)}`;
@@ -206,15 +265,35 @@ function money(coin: Money, number: string, until: string, scale: string, lang: 
 /** After these a number of four digits is a year, also an early one. */
 const YEAR_BEFORE = /\b(?:in|since|until|till|year)\s$/i;
 
-function said(g: Record<string, string | undefined>, before: string, lang: SpokenLanguage): string {
+/** After these it is a time, whatever else the sentence speaks of. */
+const TIME_BEFORE = /(?<!\p{L})(?:at|by|until|till|from|saat)\s$/iu;
+
+/** Two numbers side by side, as a score or a ratio is said. */
+const against = (a: string, b: string, lang: SpokenLanguage): string => `${numberWords(a, lang)} ${lang === "tr" ? "" : "to "}${numberWords(b, lang)}`;
+
+function said(g: Record<string, string | undefined>, text: string, at: number, lang: SpokenLanguage): string {
+  const before = text.slice(Math.max(0, at - 12), at);
+  if (g.v) {
+    // 5.10 is release ten of five: each part is a number of its own.
+    const word = /^v/i.test(g.v) && g.v.length < 3 ? (lang === "tr" ? "sürüm " : "version ") : g.v;
+    return `${word}${g.release!.split(".").map((n) => numberWords(n, lang, isYear(n, false))).join(lang === "tr" ? " nokta " : " point ")}`;
+  }
+  if (g.ip) return g.ip.split(".").map((n) => numberWords(n, lang)).join(lang === "tr" ? " nokta " : " point ");
+  if (g.sira) return sirasi(Number(g.sira));
+  if (g.dayOf) return `${/\bthe\s$/i.test(before) ? "" : "the "}${ordinal(Number(g.dayOf))} of`;
+  if (g.ofMonth) return ordinal(Number(g.ofMonth));
+  if (g.first) return lang === "en" ? `${ordinal(Number(g.first))} to ${ordinal(Number(g.last))}` : against(g.first, g.last!, lang);
   if (g.date || g.day) {
     const [y, m, d] = (g.date?.split("-") ?? [g.year, g.month, g.day]).map(Number) as [number, number, number?];
     if (lang === "tr") return `${d === undefined ? "" : `${cardinal(d, lang)} `}${MONTHS.tr[m - 1]} ${cardinal(y, lang)}`;
     return `${MONTHS.en[m - 1]}${d === undefined ? "" : ` ${ordinal(d)},`} ${year(y)}`;
   }
   if (g.phone) return `${g.phone.startsWith("+") ? `${SIGNS["+"]![lang]} ` : ""}${digits(g.phone, lang)}`;
-  if (g.hour) return clock(g, lang);
-  if (g.of) return `${numberWords(g.of, lang)} ${lang === "tr" ? "bölü" : "to"} ${numberWords(g.against!, lang)}`;
+  if (g.hour) {
+    const maybe = !g.second && !g.half && /^(?:[1-9]|1[0-2])$/.test(g.hour) && Number(g.minute) >= 10;
+    return maybe && SCORES.test(text) && !TIME_BEFORE.test(before) ? against(g.hour, g.minute!, lang) : clock(g, lang);
+  }
+  if (g.of) return against(g.of, g.against!, lang);
   if (g.version) return g.version.split(".").map((n) => numberWords(n, lang)).join(lang === "tr" ? " nokta " : " point ");
   const { until, unit: measure = "" } = g;
   const number = g.number!;
@@ -225,11 +304,17 @@ function said(g: Record<string, string | undefined>, before: string, lang: Spoke
   const both = until !== undefined && isYear(number, true) && isYear(until, true);
   const told = both || YEAR_BEFORE.test(before);
   const words = numberWords(number, lang, !amount && isYear(number, told));
-  const to = until ? `${lang === "tr" ? " ila " : " to "}${numberWords(until, lang, !amount && isYear(until, told))}` : "";
+  // 4K is a kind of screen, 30K an amount.
+  if (g.scale === "K" && !g.coin && !g.after && !measure && /^\d$/.test(number)) return `${sign}${words} K`;
+  // 2-1 and 3-0 are results, not ranges: Turkish says only the numbers.
+  const result = until !== undefined && !amount && (SCORES.test(text) || Number(until) <= Number(number)) && number.length < 3;
+  // Nor is 2026-0412, an invoice's number.
+  const link = until && /^0\d/.test(until) ? " " : lang === "tr" ? (result ? " " : " ila ") : " to ";
+  const to = until ? `${link}${numberWords(until, lang, !amount && isYear(until, told))}` : "";
   const scale = g.scale ? ` ${SCALES[g.scale]![lang]}` : "";
   const coin = MONEY[g.coin ?? g.after ?? ""];
   if (coin) return `${sign}${money(coin, number, to, scale, lang)}`;
-  if (g.ord) return `${sign}${lang === "en" ? ordinal(Number(number.replace(/\D/g, ""))) : `${words}${g.ord}`}`;
+  if (g.ord) return lang === "en" ? `${sign}${ordinal(Number(number.replace(/\D/g, "")))}` : `${sign}${words}${g.ord}`;
   if (g.many) return `${sign}${lang === "en" ? plural(words) : `${words}${g.many}`}`;
   if (g.times) return `${sign}${words} ${lang === "tr" ? "kat" : "times"}`;
   // Turkish says it before the number: %28,3 is "yüzde yirmi sekiz virgül üç".
@@ -239,19 +324,35 @@ function said(g: Record<string, string | undefined>, before: string, lang: Spoke
   return `${sign}${words}${to}${scale}${after}`;
 }
 
-/** Everyday words that tell a language from the others here; what a word means in two of them is left out. */
+/** Everyday words that tell a language from the others here, most of them as they stand beside numbers. */
 const TELLS: Record<"en" | "tr" | "de", ReadonlySet<string>> = {
-  en: new Set("the of and is are to it that for with this on at were by from you we have has not".split(" ")),
-  tr: new Set("ve bir bu için ile çok yok olarak değil toplam yüzde olan oldu daha gibi ama sonra kadar tane gün yaklaşık".split(" ")),
-  de: new Set("der das den dem und ist sind nicht ein eine einen mit von für auf wir ich sie haben wurde wurden im zu bei auch nur etwa".split(" ")),
+  en: new Set(
+    ("the of and is are to it that for with this on at were by from you we have has not or be as but if your our they than then about after before " +
+      "up down over under per each all more less only until since total price score won lost add mix bake heat rain").split(" ")
+  ),
+  tr: new Set(
+    ("ve bir bu için ile çok yok olarak değil toplam yüzde olan oldu daha gibi ama sonra önce kadar tane gün yaklaşık saat dakika saniye hafta ay " +
+      "adet kişi tabak lira fiyat fiyatı tutar tutarı fatura toplamda maç skor derece bugün yarın dün fazla ekle ekleyin tuz").split(" ")
+  ),
+  de: new Set(
+    ("der das den dem und ist sind nicht ein eine einen mit von für auf wir ich sie haben wurde wurden im zu bei auch nur etwa um uhr bis seit je " +
+      "preis preise stück menge betrag summe rechnung gesamt gesamtpreis kosten tage tagen woche wochen monat monate jahr jahre stunde stunden minuten sekunden prozent " +
+      "personen heute morgen gestern montag dienstag mittwoch donnerstag freitag samstag sonntag januar februar märz mai juni juli oktober dezember regen " +
+      "spiel ergebnis ausgabe seite seiten zeile zeilen datei dateien ungefähr über unter mehr weniger als noch schon nach vor").split(" ")
+  ),
 };
+/** A capital after a number in the middle of a sentence is a German noun (628 Teller), but for these and most ending in s. */
+const NOUN = /\d\s(?!(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|Mon|Tue|Wed|Thu|Fri|Sat|Sun|Ocak|Şubat|Mart|Nisan|Haz|Tem|Ağu|Eyl|Eki|Kas|Ara|Pazar|Salı|Çar|Per|Cuma|Cumartesi))\p{Lu}\p{Ll}+[a-rt-zäöü](?!\p{L})/u;
 
-/** Whether `text`, read in `lang`, looks like it is in another language. */
+/** Whether `text`, read in `lang`, shows that it is in another language. */
 function foreign(text: string, lang: SpokenLanguage): boolean {
+  // Letters only Turkish has settle it.
+  if (lang === "tr" && /[ığşİ]/.test(text)) return false;
   const words = text.toLocaleLowerCase(lang).match(/\p{L}+/gu) ?? [];
   const tells = (l: keyof typeof TELLS): number => words.filter((w) => TELLS[l].has(w)).length;
   const own = tells(lang);
-  return (["en", "tr", "de"] as const).some((l) => l !== lang && tells(l) > own) || (lang === "tr" && /[äß]/i.test(text));
+  if ((["en", "tr", "de"] as const).some((l) => l !== lang && tells(l) > own)) return true;
+  return own === 0 && (NOUN.test(text) || (lang === "tr" && /[äß]/i.test(text)));
 }
 
 /** What a digit may touch on its left or right and still be a number, taken away before looking for others. */
@@ -272,14 +373,21 @@ export function spokenNumbers(text: string, lang: SpokenLanguage): string {
 }
 
 function numbers(text: string, lang: SpokenLanguage): string {
-  // v5.6 is "version five point six", 1600x900 "sixteen hundred by nine hundred".
+  // 1600x900 is "one thousand six hundred by nine hundred".
   const ready = text
-    .replace(/(?<![\p{L}\p{N}])v(?=\d)/gu, lang === "tr" ? "sürüm " : "version ")
+    .replace(/(?<![\p{L}\p{N}/])[1-3]\/[234](?=\s\p{Ll})/gu, (written) => FRACTIONS[written]?.[lang] ?? written)
+    .replace(/(?<=\d:\d\d)\s?[–-]\s?(?=\d{1,2}:\d\d)/g, lang === "tr" ? " ila " : " to ")
+    .replace(/(?<=\d)\+(?=\d)/g, lang === "tr" ? " artı " : " plus ")
     .replace(/(?<=\d)\s?[x×]\s?(?=\d)/g, lang === "tr" ? " çarpı " : " by ")
     .replace(/(?<=\d)\/(?=\d)/g, lang === "tr" ? " bölü " : " slash ");
   return ready.replace(PATTERNS[lang], (...match: unknown[]) => {
     const [at, all, groups] = match.slice(-3) as [number, string, Record<string, string | undefined>];
-    return said(groups, all.slice(Math.max(0, at - 12), at), lang);
+    try {
+      return said(groups, all, at, lang);
+    } catch (error) {
+      if (error instanceof TooLong) return match[0] as string;
+      throw error;
+    }
   });
 }
 

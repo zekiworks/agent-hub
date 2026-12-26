@@ -1,7 +1,7 @@
 // Numbers as the voice says them: digits it reads wrong ("628 plates" came out as "six tone deep plates"), words right.
 import { expect, test } from "bun:test";
-import { plain } from "../packages/server/src/speech";
-import { spokenNumbers, type SpokenLanguage } from "../packages/server/src/spoken-numbers";
+import { language, plain } from "../packages/server/src/speech";
+import { cardinal, spokenNumbers, type SpokenLanguage } from "../packages/server/src/spoken-numbers";
 
 const table = (lang: SpokenLanguage, rows: [written: string, said: string][]): void => {
   for (const [written, said] of rows) test(`${lang}: ${written}`, () => expect(spokenNumbers(plain(written), lang)).toBe(said));
@@ -45,10 +45,56 @@ table("en", [
   ["Toplam 628 tabak.", "Toplam 628 tabak."],
 ]);
 
-test("a long run of digits takes no time", () => {
-  const began = performance.now();
-  for (const text of [`+${"1".repeat(3000)}x`, `${"1 ".repeat(1500)}x`, `${"1,234".repeat(700)}y`, `${"1-".repeat(1500)}x`]) spokenNumbers(text, "en");
-  expect(performance.now() - began).toBeLessThan(500);
+// As the Hub reads it: the language found by itself (Codex, PR 108).
+test("in the language the Hub finds, ambiguous numbers are never said as another amount", () => {
+  const read = (text: string): string => spokenNumbers(plain(text), language(plain(text)));
+  for (const [written, said] of [
+    ["Yağış: 0.125 mm", "Yağış: sıfır nokta yüz yirmi beş milimetre"],
+    ["Yağış: 0,125 mm", "Yağış: sıfır virgül yüz yirmi beş milimetre"],
+    ["Rain: 0,125 mm", "Rain: zero comma one two five millimeters"],
+    ["It rose to 28,3 or 1.234.567 in all.", "It rose to twenty-eight comma three or one million two hundred thirty-four thousand five hundred sixty-seven in all."],
+    ["v1.2.2026 and version 5.10", "version one point two point twenty twenty-six and version five point ten"],
+    ["sürüm 1.2.2026", "sürüm bir nokta iki nokta iki bin yirmi altı"],
+    ["Ranked 1-3rd, then 4th–6th", "Ranked first to third, then fourth to sixth"],
+    ["Final score 2:10", "Final score two to ten"],
+    ["Lunch 2:10", "Lunch two ten"],
+    ["The final starts at 2:10", "The final starts at two ten"],
+    ["Maç 2-1 bitti, ışık söndü", "Maç iki bir bitti, ışık söndü"],
+    ["Preis: 628 Teller.", "Preis: 628 Teller."],
+    ["Bestellt: 628 Teller", "Bestellt: 628 Teller"],
+    ["Frühstück: 12 Stück", "Frühstück: 12 Stück"],
+    ["Plates: 628", "Plates: six hundred twenty-eight"],
+    ["Open 12 December", "Open the twelfth of December"],
+    ["1.234,50 € for 10,20,30", "one thousand two hundred thirty-four euros and fifty cents for ten,twenty,thirty"],
+    ["1,234.50 TL, yağış", "bin iki yüz otuz dört lira elli kuruş, yağış"],
+    ["In March 12 people came, on March 12, 2027 more.", "In March twelve people came, on March twelfth, twenty twenty-seven more."],
+    ["Open 9:00–10:30 or 13:30-17:00", "Open nine o'clock to ten thirty or thirteen thirty to seventeen o'clock"],
+    ["1/2 tsp of salt, page 1/2, minute 45+2", "one half tsp of salt, page one slash two, minute forty-five plus two"],
+    ["Invoice 2026-0412, 4K video, 30K users", "Invoice twenty twenty-six zero four one two, four K video, thirty thousand users"],
+    ["7. perondan, 2. sırada. Oda 7. Şimdi", "yedinci perondan, ikinci sırada. Oda yedi. Şimdi"],
+  ] as const) expect(read(written)).toBe(said);
+});
+
+test("more digits than a number holds stay as written, whatever stands around them, and take no time", () => {
+  const long = "7".repeat(400);
+  for (const lang of ["en", "tr"] as const) {
+    for (const text of [`$${long}`, `$${long}.50`, `${long}.25 €`, `${long}th`, `1-${long}th`, `${long}%`, `${long} km`, `-${long}`, `${long}:10`, `2:${long}`, `$${long}M`, `${long}k`, `${long}x`, `v${long}`, `1.${long}.3`, `5.${long}`, `1–${long}`, long, `+${long}`, `7${",777".repeat(133)}`, `7${".777".repeat(133)} EUR`]) {
+      const began = performance.now();
+      const said = spokenNumbers(text, lang);
+      expect(performance.now() - began).toBeLessThan(20);
+      expect(said).toContain("7777".slice(0, 3));
+      expect(said).not.toMatch(/undefined|NaN|Infinity/);
+    }
+  }
+  expect(() => cardinal(Infinity, "en")).toThrow(RangeError);
+  expect(() => cardinal(1e15, "tr")).toThrow(RangeError);
+  expect(cardinal(999_999_999_999_999, "en")).toStartWith("nine hundred ninety-nine trillion");
+  expect(spokenNumbers("$999,999,999,999,999.99", "en")).toContain("trillion");
+  for (const text of [`+${"1".repeat(3000)}x`, `${"1 ".repeat(1500)}x`, `${"1,234".repeat(700)}y`, `${"1-".repeat(1500)}x`, `${"1.".repeat(1500)}x`, `${"1:".repeat(1500)}x`]) {
+    const began = performance.now();
+    spokenNumbers(text, "en");
+    expect(performance.now() - began).toBeLessThan(200);
+  }
 });
 
 table("tr", [

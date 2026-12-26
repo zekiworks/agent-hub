@@ -1231,16 +1231,25 @@ export async function getMessageReceipts(
   };
   const until = url.searchParams.get("until") ?? "delivered";
   if (until !== "delivered" && until !== "seen") throw new HttpError(400, 'until must be "delivered" or "seen"');
-  const woken = url.searchParams.get("of") === "woken" ? current.wake : undefined;
-  const quietlyThere = (r: Receipt): boolean =>
-    woken !== undefined && !woken.includes(r.to) && (r.deliveredAt !== null || ctx.hub.deliveryTargets(r.to).length === 0);
-  const done = until === "seen" ? (r: Receipt) => r.seenAt !== null || quietlyThere(r) : (r: Receipt) => r.deliveredAt !== null;
+  const ofWoken = url.searchParams.get("of") === "woken";
+  /** Whether nothing more of a receipt is waited for, by the message's wake list as it is now. */
+  const doneBy = ({ wake }: Message) => (r: Receipt): boolean => {
+    if (until === "delivered") return r.deliveredAt !== null;
+    if (r.seenAt !== null) return true;
+    return ofWoken && wake !== undefined && !wake.includes(r.to) && (r.deliveredAt !== null || ctx.hub.deliveryTargets(r.to).length === 0);
+  };
   const waitMs = Math.min(Math.max(Number(url.searchParams.get("waitMs") ?? 0) || 0, 0), MAX_RECEIPT_WAIT_MS);
-  if (waitMs === 0 || current.receipts.every(done)) return withConversation(current, own);
-  await ctx.hub.waitForReceipts(seq, done, waitMs);
+  if (waitMs === 0 || current.receipts.every(doneBy(current))) return withConversation(current, own);
+  const deadline = Date.now() + waitMs;
+  let latest: Message | null = current;
+  // Handed on meanwhile, it woke someone else, who is waited for too, in what is left of the time (Codex, PR 108).
+  while (latest && !latest.deletedAt && !latest.receipts.every(doneBy(latest))) {
+    if (!(await ctx.hub.waitForReceipts(seq, doneBy(latest), Math.max(0, deadline - Date.now())))) break;
+    latest = ctx.db.getMessage(seq);
+  }
   // Moved while it waited (Codex #35197: its thread into a room this reader is not in), or the reader's role taken away:
   // what it is now, and where, only to whom may read that room now; to anyone else it is gone, as an unknown message is.
-  const latest = ctx.db.getMessage(seq);
+  latest = ctx.db.getMessage(seq);
   const there = latest ? ctx.db.getConversation(latest.conversationId) : null;
   if (!latest || !there || !mayRead(ctx, there, readerNow())) throw new HttpError(404, `Unknown message ${seq}`);
   return withConversation(latest, there);
