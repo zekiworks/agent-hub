@@ -4,14 +4,16 @@ import { fileUrl, withCurrentKey } from "./api";
 import { FILE_PART, setReplyTo, type Answer } from "./composer";
 import { deferredVideo } from "./deferred-video";
 import { copyFile, copyFileButton } from "./file-copy";
+import { fileKind, fileName, kindLabel } from "./file-kind";
 import { dom, fileReplacesApp, HANDHELD, PHONE, STACKED } from "./dom";
 import { keepInApp, saveFileButton, shareFileButton } from "./file-share";
 import { h } from "./html";
-import { dragOut, openFile, viewKind } from "./files";
+import { dragOut, openFile, readable } from "./files";
 import { sendFileButton, showToast } from "./forward";
 import { setIcon, type IconName } from "./icons";
 import { showCopied } from "./image-copy";
 import { quietWhilePlaying } from "./quiet";
+import { shownMessage } from "./text";
 import { startVoiceReply } from "./voice";
 
 // A file link takes the key as it is now when it is used (Codex #37194): one drawn hours ago may carry a key run out.
@@ -50,18 +52,32 @@ function fileButton(icon: IconName, title: string, label: string, act: () => voi
  * squeezed its messages out, leaving the message box right on top of the file's text (Ümit #27574). There ↩ only
  * starts the reply. With `answer` (a bug's page; Ümit #39533) both go into the box there, and nothing opens over it.
  */
-function fileReplyButtons(file: FileRef, message: Message, readable: boolean, answer?: Answer): HTMLButtonElement[] {
+function fileReplyButtons(file: FileRef, message: Message, opens: boolean, answer?: Answer): HTMLButtonElement[] {
   const part = `${FILE_PART}${file.name}`;
   return [
     fileButton("reply", `Reply to ${file.name} (your reply quotes only this file)`, `Reply to ${file.name}`, () => {
       if (answer) return answer(message, part);
-      if (readable && !PHONE.matches && !STACKED.matches) openFile(file, message);
+      if (opens && !PHONE.matches && !STACKED.matches) openFile(file, message);
       setReplyTo(message, part);
     }),
     fileButton("mic", `Record a voice reply to ${file.name}`, `Record a voice reply to ${file.name}`, () =>
       answer ? answer(message, part, true) : startVoiceReply({ kind: "conversation", id: message.conversationId }, message, part)
     ),
   ];
+}
+
+/**
+ * What a file's link shows (Ümit #44209): its kind in a word, its name, and an arrow when a press only downloads it. A
+ * picture, a video or a recording that shows itself right there has no such label (styles.css): it would only add noise.
+ * The link's name for a screen reader always says the kind.
+ */
+function nameFileLink(link: HTMLAnchorElement, file: FileRef, opens: boolean): void {
+  link.setAttribute("aria-label", `${file.name}, ${fileKind(file)}`);
+  link.append(kindLabel(file), fileName(file.name));
+  if (opens) return;
+  const arrow = h("span", "file-icon");
+  setIcon(arrow, "download");
+  link.append(arrow);
 }
 
 /**
@@ -97,25 +113,22 @@ export function renderFile(file: FileRef, seq: number, message?: Message, answer
   if (HANDHELD) link.target = "_blank";
   link.rel = "noopener";
   link.title = `${file.mimeType}\nsha256 ${file.sha256}`;
-  // Markdown, plain text and HTML pages open in the right pane's File tab (images have their own viewer below).
-  const kind = viewKind(file);
-  const readable = kind === "markdown" || kind === "text" || kind === "html";
-  if (readable) {
+  // Markdown, plain text, tables and HTML pages open in the right pane's File tab (images have their own viewer below).
+  const opens = readable(file);
+  nameFileLink(link, file, opens);
+  if (opens) {
     link.title = `Open ${file.name} on the right (Ctrl/⌘+click downloads)\nsha256 ${file.sha256}`;
-    link.append(h("span", "file-icon", "📄"), h("span", "file-name", file.name));
     link.addEventListener("click", (event) => {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
       event.preventDefault();
       openFile(file, message, undefined, seq);
     });
-  } else {
-    link.append(h("span", "file-icon", "⬇"), h("span", "file-name", file.name));
   }
   // Dragged out (Ümit #25022), the file itself goes to the desktop or another app; a drag that starts here is the
   // file's, never a move of its message (move.ts keeps presses on a message's files for themselves).
   dragOut(link, file);
   row.append(link, h("span", "file-size", formatBytes(file.size)));
-  if (message) row.append(...fileReplyButtons(file, message, readable, answer), sendFileButton(file, message));
+  if (message) row.append(...fileReplyButtons(file, message, opens, answer), sendFileButton(file, message));
   const share = shareFileButton(file, url, "row");
   if (share) row.append(share);
   const copy = copyFileButton(file, seq, "row");
@@ -169,7 +182,7 @@ function audioRow(file: FileRef, url: string, seq: number): HTMLElement {
   if (HANDHELD) link.target = "_blank";
   link.rel = "noopener";
   link.title = `Download ${file.name}\nsha256 ${file.sha256}`;
-  link.append(h("span", "file-icon", "⬇"), h("span", "file-name", file.name));
+  nameFileLink(link, file, false);
   dragOut(link, file);
   row.append(link, h("span", "file-size", formatBytes(file.size)));
   const share = shareFileButton(file, url, "row");
@@ -201,6 +214,21 @@ const nearView = new IntersectionObserver(
   // The message list scrolls inside its own box, which clips: the margin only reaches beyond it with it as the root.
   { root: dom.messageScroll, rootMargin: "600px 0px" }
 );
+
+/**
+ * Opens `file` of `message`, which the page shows, as its link asks (app.ts, showLinked; Ümit #44209): a picture, a video
+ * or a sound as a press on it does; any other, or one not listed under the message (/inline), in the File tab.
+ */
+export function openLinkedFile(file: FileRef, message: Message): void {
+  const card = shownMessage(message.seq)?.querySelector(`.msg-file[data-file="${CSS.escape(file.id)}"]`);
+  const press = card?.querySelector<HTMLButtonElement>(".image-preview, .video-play");
+  if (press) return press.click();
+  const audio = card?.querySelector("audio");
+  if (!audio) return openFile(file, message.files.includes(file) ? message : undefined, undefined, message.seq);
+  audio.src ||= withCurrentKey(fileUrl(file.id));
+  // A browser that lets no page make a sound before it was touched leaves the player ready to press.
+  void audio.play().catch(() => undefined);
+}
 
 /** A picture the viewer shows, of message `seq`. */
 type Picture = { file: FileRef; url: string; seq: number };

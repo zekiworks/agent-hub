@@ -1,7 +1,7 @@
 // Every file has a copy button beside Share (Ümit #38166, #38444, #38480). A page can put only a picture on the clipboard,
 // so any other file is copied as a link to its message that names it; pasted alone into a box that takes files it attaches
 // that very file, uploading nothing. A picture the browser cannot copy goes as its link too. A file the paster may not read, a link among other words and another Hub's link stay text, and the
-// link opens its message. Copied and pasted with the browser's real clipboard and keys.
+// link opens its message, and the file there (file-link-opens-file.test.ts). Copied and pasted with the browser's real clipboard and keys.
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -57,6 +57,8 @@ async function upload(name: string, from = "carol", type = "video/webm", body: B
 }
 const say = (body: Record<string, unknown>, from = "carol") => post<PostMessageResponse>(hub, "/api/messages", from, { from, ...body });
 const link = (seq: number, file: FileRef, origin = hub.url) => `${origin}/#/m/${seq}?file=${file.id}`;
+/** The link Copy makes: the page is open at 127.0.0.1, which opens on this computer only, so it has the Hub's public address (Ümit #44209). */
+const copiedLink = (seq: number, file: FileRef) => link(seq, file, PUBLIC);
 
 beforeAll(async () => {
   dataDir = mkdtempSync(path.join(tmpdir(), "video-copy-"));
@@ -102,6 +104,11 @@ afterAll(async () => {
 const messageBox = (page: Page) => page.getByRole("textbox", { name: /^Message/ });
 const chips = (page: Page) => page.locator("#staged-files .file-name").allInnerTexts();
 const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
+/** Waits until the clipboard holds `want` (page.waitForFunction takes a promise itself for a yes). */
+const clipboardIs = async (page: Page, want: string): Promise<void> => {
+  for (const end = Date.now() + 5_000; Date.now() < end && (await clipboard(page)) !== want; ) await Bun.sleep(50);
+  expect(await clipboard(page)).toBe(want);
+};
 const go = (page: Page, id: string) => page.evaluate((hash) => (location.hash = hash), `#/c/${id}`);
 const shownIn = async (page: Page, id: string, words: string) => {
   await go(page, id);
@@ -140,7 +147,7 @@ for (const phone of [false, true]) {
       await (phone ? copy.tap() : copy.click());
       await page.getByRole("status").filter({ hasText: "Link copied" }).waitFor({ timeout: 5_000 });
       // Exactly the message's address with the file: no key, no address of the file itself.
-      expect(await clipboard(page)).toBe(`${hub.url}/#/m/${filmSeq}?file=${film.id}`);
+      expect(await clipboard(page)).toBe(`${PUBLIC}/#/m/${filmSeq}?file=${film.id}`);
 
       await shownIn(page, cuts, "Cuts go here");
       const before = storedFiles();
@@ -202,7 +209,7 @@ for (const phone of [false, true]) {
         const copy = message.getByRole("button", { name: `Copy ${/^image\/(?!heic)/.test(file.mimeType) ? "" : "link to "}${file.name}`, exact: true });
         await (phone ? copy.tap() : copy.click());
         await page.waitForFunction(() => document.querySelector(".copy-confirmed"), undefined, { timeout: 5_000 });
-        expect(await holds(page)).toBe(file.name === "dot.png" ? "picture 2×2" : link(kinds.seq, file));
+        expect(await holds(page)).toBe(file.name === "dot.png" ? "picture 2×2" : copiedLink(kinds.seq, file));
         await messageBox(page).focus();
         await page.keyboard.press("Control+V");
         await page.locator("#staged-files .file-name").waitFor({ timeout: 5_000 });
@@ -258,9 +265,9 @@ browserTest("an opened text file has Copy the text and Copy of the file, each it
     await page.locator(`.msg[data-seq="${kinds.seq}"]`).getByText("notes.md").click();
     const head = page.locator(".doc-head");
     await head.getByRole("button", { name: "Copy the text", exact: true }).click();
-    await page.waitForFunction((want) => navigator.clipboard.readText().then((t) => t === want), "# Notes\n\nwords", { timeout: 5_000 });
+    await clipboardIs(page, "# Notes\n\nwords");
     await head.getByRole("button", { name: "Copy link to notes.md", exact: true }).click();
-    await page.waitForFunction((want) => navigator.clipboard.readText().then((t) => t === want), link(kinds.seq, notes), { timeout: 5_000 });
+    await clipboardIs(page, copiedLink(kinds.seq, notes));
     // Kept over a refresh with the file.
     await page.reload();
     await page.locator(".doc-head").getByRole("button", { name: "Copy link to notes.md", exact: true }).waitFor({ timeout: 10_000 });
@@ -328,7 +335,7 @@ browserTest("Copy also shows on a forwarded video, in Files, in Published, and a
     // The forwarded copy's link names the message that carries it, which its readers may read.
     await page.locator(".msg-forwarded").getByRole("button", { name: "Copy link to demo film.webm" }).click();
     await page.getByRole("status").filter({ hasText: "Copied" }).first().waitFor({ timeout: 5_000 });
-    const copied = link(forwarded.seq, film);
+    const copied = copiedLink(forwarded.seq, film);
     expect(await clipboard(page)).toBe(copied);
     await paste(page, messageBox(page), copied);
     await page.locator("#staged-files .file-name").waitFor({ timeout: 5_000 });
@@ -341,11 +348,11 @@ browserTest("Copy also shows on a forwarded video, in Files, in Published, and a
     const pane = page.locator(".shared-shell");
     await pane.getByText("demo film.webm").first().click();
     await pane.locator(".shared-host:not([hidden])").getByRole("button", { name: "Copy link to demo film.webm" }).click();
-    await page.waitForFunction((want) => navigator.clipboard.readText().then((t) => t === want), link(filmSeq, film), { timeout: 5_000 });
+    await clipboardIs(page, copiedLink(filmSeq, film));
     await page.evaluate(() => navigator.clipboard.writeText(""));
     await pane.getByRole("button", { name: "Published", exact: true }).click();
     await pane.locator(".published-host").getByRole("button", { name: "Copy link to demo film.webm" }).click();
-    await page.waitForFunction((want) => navigator.clipboard.readText().then((t) => t === want), link(filmSeq, film), { timeout: 5_000 });
+    await clipboardIs(page, copiedLink(filmSeq, film));
 
     await page.goto(`${hub.url}/`);
     const linked = (await (await fetch(`${hub.url}/api/state`, { headers: hub.as("carol") })).json()) as { conversations: Array<{ id: string; name?: string }> };
@@ -684,7 +691,7 @@ for (const width of [390, 320, 1280]) {
         expect(Math.abs(middle(await more.boundingBox()) - middle(await player.boundingBox()))).toBeLessThan(4);
       }
       await (phone ? copyVoice.tap() : copyVoice.click());
-      await page.waitForFunction((want) => navigator.clipboard.readText().then((t) => t === want), link(voice.seq, voice.file), { timeout: 5_000 });
+      await clipboardIs(page, copiedLink(voice.seq, voice.file));
 
       await go(page, inline.room);
       const message = page.locator(`.msg[data-seq="${inline.seq}"]`);
@@ -699,7 +706,7 @@ for (const width of [390, 320, 1280]) {
       expect(await holds(page)).toBe("picture 2×2");
       await (phone ? copyNotes.tap() : copyNotes.click());
       await page.getByRole("status").filter({ hasText: "Link copied" }).waitFor({ timeout: 5_000 });
-      expect(await holds(page)).toBe(link(inline.seq, inline.files[1]!));
+      expect(await holds(page)).toBe(copiedLink(inline.seq, inline.files[1]!));
       await messageBox(page).focus();
       await page.keyboard.press("Control+V");
       await page.locator("#staged-files .file-name").waitFor({ timeout: 5_000 });
@@ -754,7 +761,7 @@ for (const width of [1280, 600]) browserTest(`in a Mac's Dock app a video is sav
     expect(await said.count()).toBe(0);
     expect(context.pages()).toHaveLength(1);
     expect(await shared()).toEqual([]);
-    expect(await clipboard(page)).toBe(link(filmSeq, film));
+    expect(await clipboard(page)).toBe(copiedLink(filmSeq, film));
     expect(errors).toEqual([]);
   } finally {
     await context.close();

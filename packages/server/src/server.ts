@@ -60,6 +60,7 @@ import { Reminders, type ReminderOptions } from "./reminders";
 import { DEFAULT_WAKE_BUDGET } from "./wake-budget";
 import { WakeQueue, wakeQueueSettings, type WakeQueueOptions } from "./wake-queue";
 import { ScheduledWork, type ScheduledOptions } from "./scheduled";
+import { messageHash, messageLink } from "../message-link";
 import { type Brand, Website } from "./website";
 import { ExtensionRuntime, secretAt } from "./extension-runtime";
 import { Email, type EmailLimits } from "./email";
@@ -1049,6 +1050,10 @@ export function createBusServer(options: BusServerOptions = {}): BusServerHandle
             return res;
           }
         }
+        // The address of a message or its file whose # another app wrote as %23, so that it reached the Hub as a path
+        // (Ümit #44209). Put together anew from its number and file: it leads nowhere else.
+        const link = req.method === "GET" ? messageLink(pathname + url.search) : undefined;
+        if (link) return new Response(null, { status: 302, headers: { Location: messageHash(link) } });
         const page = req.method === "GET" ? website.serve(pathname, req.headers) : undefined;
         return page ?? new Response("Not found", { status: 404 });
       },

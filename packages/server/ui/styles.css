@@ -865,14 +865,20 @@ button:disabled {
   border-bottom: 1px solid var(--border);
 }
 
-/* In a narrow pane the icons go under the name rather than cut it to a letter or two (Ümit #38480). */
+/* The file's name, and under it its kind and size, which are never cut (Ümit #44209). In a narrow pane the icons go
+   under it rather than cut the name to a letter or two (Ümit #38480). */
 .doc-title {
-  flex: 1 1 140px;
+  flex: 1 1 170px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: flex;
+  flex-direction: column;
   font-weight: 650;
+}
+
+.doc-kind {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .doc-download {
@@ -970,6 +976,15 @@ button:disabled {
     flex-basis: 100%;
   }
 
+  /* There is no pointer to rest on a shortened name: here it is whole. */
+  .doc-title .file-name:has(> .file-name-end) {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+  .doc-title .file-name > span {
+    white-space: normal;
+  }
+
   /* ✕ stays beside the icons, however many rows they take. */
   .doc-tools {
     flex: 1 1 0;
@@ -1012,6 +1027,141 @@ button:disabled {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 13px;
+}
+
+/* An Excel file or a CSV as a table (file-table.ts; Ümit #44209). The table scrolls in its own box, so the sheets'
+   buttons and what is said of it stay, and the page is never wider than the screen. */
+.doc-body:has(> .sheet-view:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px 12px;
+}
+
+.sheet-view {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sheet-btns {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  /* Room for the focus ring, and for the scroll bar under many sheets. */
+  padding: 3px;
+}
+
+.sheet-btn {
+  flex: none;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-note {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 13px;
+}
+
+.sheet-note > p {
+  flex: 1 1 200px;
+  margin: 0;
+}
+
+.sheet-note > .btn {
+  padding: 4px 12px;
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .sheet-btn,
+  .sheet-note > .btn {
+    min-height: 40px;
+  }
+}
+
+.sheet-box {
+  min-height: 0;
+  overflow: auto;
+  /* At its end a swipe does not go on as the browser's Back. */
+  overscroll-behavior: contain;
+  container-type: inline-size;
+  border: 1px solid color-mix(in srgb, var(--muted) 35%, transparent);
+  border-radius: 6px;
+}
+
+.sheet {
+  width: max-content;
+  /* Apart, not collapsed: a line between collapsed cells does not stay with the head as it sticks. */
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.sheet :is(th, td) {
+  max-width: 340px;
+  min-width: 40px;
+  height: 28px;
+  padding: 4px 10px;
+  border: 0 solid color-mix(in srgb, var(--muted) 25%, transparent);
+  border-width: 0 1px 1px 0;
+  background: var(--panel);
+  text-align: left;
+  vertical-align: top;
+  font-weight: 400;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.sheet thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.sheet-tall-head .sheet thead {
+  position: static;
+}
+
+.sheet thead th {
+  background: var(--panel-raised);
+  font-weight: 650;
+  vertical-align: bottom;
+}
+
+/* The first column stays beside the others, and leaves them more than half of a phone's screen. */
+.sheet .sheet-first {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  max-width: min(240px, 42cqi);
+  background: var(--panel-raised);
+}
+
+.sheet-wide {
+  position: sticky;
+  left: 10px;
+  display: inline-block;
+}
+
+.sheet .sheet-number {
+  text-align: right;
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+}
+
+.sheet .sheet-formula {
+  color: var(--muted);
+  font-style: italic;
 }
 
 /* An attached HTML page, shown as the page in a sandboxed frame (files.ts; Can #19381). White like a browser tab, since
@@ -1106,16 +1256,22 @@ button:disabled {
   letter-spacing: 0.02em;
 }
 
-.shared-type {
+/* What a file is, in a word (file-kind.ts; Ümit #44209): before its name in messages and in this list, never cut. */
+.file-kind {
   flex: none;
-  min-width: 3.2em;
-  padding: 0 5px;
+  align-self: center;
+  padding: 1px 6px;
   border-radius: 4px;
   background: var(--accent-soft);
   color: var(--text);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
-  text-align: center;
+  white-space: nowrap;
+}
+
+/* A picture, a video and a recording show what they are. One the browser cannot show has its label again. */
+:is(.msg-image, .msg-video, .msg-audio) .file-kind {
+  display: none;
 }
 
 /* The file shown and its comments (files.ts; Ümit #25020) scroll together under the list, as a published version's
@@ -4754,6 +4910,7 @@ ul.md-list ul.md-list { list-style: circle; }
 
 .file-link {
   display: inline-flex;
+  align-items: center;
   gap: 6px;
   min-width: 0;
   color: var(--accent);
@@ -4769,6 +4926,36 @@ ul.md-list ul.md-list { list-style: circle; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Too long for its place, a name is shortened in its middle: its end tells files apart and has the extension (Ümit
+   #44209, #27016). */
+.file-name:has(> .file-name-end) {
+  display: flex;
+  min-width: 0;
+}
+
+.file-name-start {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.file-name-end {
+  flex: none;
+  white-space: pre;
+}
+
+/* A press only downloads this one. */
+.file-icon {
+  flex: none;
+  display: inline-flex;
+  color: var(--muted);
+}
+
+.file-icon .icon {
+  width: 14px;
+  height: 14px;
 }
 
 .file-size {
@@ -4834,10 +5021,14 @@ ul.md-list ul.md-list { list-style: circle; }
 }
 
 /* On a phone, ↩ 🎤 ↪ and Share left a file's name a dozen letters, so its type (md, json, png) was cut off
-   (Ümit #27016). The card takes the message's width: the whole name on the first line, its size and buttons on the
-   next. */
-@media (max-width: 640px) {
-  .msg-file {
+   (Ümit #27016), as they do beside an open Workspace (Ümit #44209). Where the messages are narrow the card takes their
+   width: its kind and name on the first line, its size and buttons on the next. */
+.msg-files {
+  container: files / inline-size;
+}
+
+@container files (max-width: 560px) {
+  .msg-file:not(.msg-image, .msg-video) {
     width: 100%;
   }
 
@@ -4851,8 +5042,14 @@ ul.md-list ul.md-list { list-style: circle; }
   .file-link {
     flex: 1 1 100%;
   }
+}
 
-  .file-name {
+@media (max-width: 640px) {
+  .msg-file {
+    width: 100%;
+  }
+
+  .staged-file .file-name {
     white-space: normal;
     overflow-wrap: anywhere;
   }

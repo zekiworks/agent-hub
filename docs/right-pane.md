@@ -91,7 +91,7 @@ The website's right pane holds extensions. Which tabs show depends on what the m
 ## Files (shared files)
 
 Every file attached in the conversation, newest first, under a heading per day ("Today", "Yesterday", "Thu 3 Dec"):
-each row has its type (PDF, MD, PNG, MP4…), name, who shared it, the date and time ("12/8/2026 at 4:00pm"), its size and a link to its message. The
+each row has its kind (Excel table, PDF, Picture…; below), name, who shared it, the date and time ("12/8/2026 at 4:00pm"), its size and a link to its message. The
 conversation's ⋯ menu has it as **Files ▸** (Ümit #25012, #43517). Under **All files**, **All**, **Videos**, **Images**,
 **Markdown** and **PDFs** (each with its count; **Other** when a file is none of these) narrow the list to one kind
 (Ümit #25325).
@@ -109,7 +109,12 @@ in the text by `/inline`), in Files and in Published. A picture is copied as the
 picture and pastes in any app. No browser lets a page copy any other file (a video, a PDF, a CSV), so its button says
 **Copy link** and copies a link to its message that names it:
 pasted alone into a message box, New thread, a new bug or a bug's comment, it attaches that file without uploading it
-again; anywhere else it is a link that opens the message for those who may read it. A picture the browser cannot copy
+again; anywhere else it is a link that opens the file at its message for those who may read it (Ümit #44209): in the File
+tab, a picture, video or recording as a press on it does; signed out, after signing in. If the message no longer has the
+file, it opens the message. The link is `<Hub>/#/m/<message number>?file=<file id>`; it also works when another app wrote
+its `#`, `/`, `?` and `=` as `%23`, `%2F`, `%3F` and `%3D` (the Hub answers `/%23/m/…` with a redirect to that message,
+and to nothing else). Copied where the page is open at localhost or 127.0.0.1, it has another address of the Hub instead,
+its public one first (`--public-url`), when it has one. A picture the browser cannot copy
 (over plain http, or a kind it cannot draw) is copied as its link too. If you may not read the file, the link stays as
 text and the box says so. The notice after it has the file itself for other apps: **Save** on a computer, **Share** on a
 phone (Ümit #39400). A video in a message also has Save beside Copy on a computer.
@@ -132,6 +137,34 @@ allows that.
 A video linked in a message (not attached) has **Share** and **Download** under its card, which send or save the video
 itself through the Hub (see [Link previews](operations.md#link-previews)), and **Copy link**, which copies the video's
 own address.
+
+### What a file is, and tables
+
+Every file says in a word what it is (Ümit #44209): Excel table, CSV table, TSV table, PDF, Word, PowerPoint, ZIP,
+Markdown, JSON, Web page, Text, Picture, Video, Sound; another one its extension in capitals (DWG), or File without one.
+The extension decides, the MIME type only where it says nothing (`fileKind` in `packages/server/ui/file-kind.ts`). The
+word stands before the name on a file's card in messages and bug pages and in Files, and with the size under the name of
+an opened file. A picture, a video or a recording that shows itself in its message has no such label there, as it would
+say what is seen; its link's name for a screen reader has it, as every file's. A small arrow after the name means that a
+press downloads the file; without it, the file opens. A long name is shortened in its middle, never at its end.
+
+An Excel file (.xlsx, .xlsm) or a CSV (.csv, .tsv) opens in the File tab as a table, in Files and Published too. A
+workbook with several sheets has a button for each. The rows the author froze at the top (up to four, else the first row)
+and the first column stay in sight; numbers stand at the right. With the keyboard, Tab goes to the table and the arrows
+scroll it. A CSV has its plain text behind **Source** (`</>` under ⋯) and is copied as that text; its separator (comma,
+semicolon or tab) is found from its first lines.
+
+- Numbers, percentages, dates and times show as the cell's format says; colours, fonts and column widths do not. A date
+  format that follows the reader's computer in Excel shows as 2026-12-26. A formula shows the result saved in the file and
+  is never worked out; where the file has none (written by a script), its text shows.
+- Left out, and said over the table: hidden sheets, rows and columns, charts and pictures, and what is over the limits:
+  2,000 rows, 100 columns, 40,000 cells, 2,000 letters a cell. The file itself may have 2 MB, as any other opened here.
+- A file with a password, a damaged one, an old .xls, an .xlsb, or one over 32 MB a sheet or 64 MB in all once unpacked
+  says so in a sentence, with **Download**.
+- It is a stranger's file: it is read in the page (`packages/server/ui/sheet.ts`, loaded with the first table opened),
+  goes on it as text only, no address in it becomes a link, and nothing it names is fetched.
+
+A PDF, a Word or PowerPoint file and a ZIP are not shown here: a press downloads them.
 
 ### Comments on any file
 
@@ -175,7 +208,7 @@ from there, an earlier version in its own player. Under the latest version, "N c
 earlier versions" unfold; earlier versions keep their comments and can be commented on. **Unpublish** takes one version
 out (its comments go with it; the file stays shared): its publisher or any person may.
 
-**A conversation's own pages** (Can #31568): every published HTML, Markdown or text file also has an item of its own,
+**A conversation's own pages** (Can #31568): every published HTML, Markdown or text file or table also has an item of its own,
 under its published name and the heading "Pages published here", in the conversation's Workspace menu; it opens the latest version in the File tab (an HTML
 page runs there in the sandboxed frame: scripts only, no session or Hub API). So adding a page to a room, project or
 DM is: share the file there, then Publish… it under the name the menu should show (an agent: send the file, then

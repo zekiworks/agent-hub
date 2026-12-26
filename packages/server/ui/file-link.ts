@@ -1,25 +1,33 @@
 // The link Copy on a file makes (Ümit #38444, #38480; file-copy.ts): no browser lets a page put a file on the clipboard,
 // only a picture, so it is a link to the file's message that names the file (`<origin>/#/m/38418?file=f_…`). Pasted alone
 // into a box that takes files, it attaches that file, already on the Hub; anywhere else it is a link that opens the
-// message (app.ts takeMessageLink).
+// file at its message (app.ts takeMessageLink).
 import type { FileRef, Message } from "@agent-bus/protocol";
+import { messageHash, onlyThisComputer, plainAddress } from "../message-link";
 import { api, isGone } from "./api";
 import { errorText } from "./format";
 
-/** The link to file `fileId` of message `seq`: never the file's own address, which carries a key. */
+/**
+ * The link to file `fileId` of message `seq`: never the file's own address, which carries a key. Copied at an address that
+ * opens on this computer only (localhost), it names one of the Hub's others, if it has one: the link did not open
+ * anywhere else (Ümit #44209).
+ */
 export function fileLink(seq: number, fileId: string): string {
-  return `${location.origin}/#/m/${seq}?file=${fileId}`;
+  const elsewhere = onlyThisComputer(location.hostname) ? hubAddresses.find((address) => !onlyThisComputer(new URL(address).hostname)) : undefined;
+  return (elsewhere ?? location.origin) + messageHash({ seq, fileId });
 }
 
-/** The Hub's other addresses (GET /api/auth/state): a link copied at one of them pastes at another. */
+/**
+ * The Hub's other addresses (GET /api/auth/state), the public ones first: a link copied at one of them pastes at another.
+ */
 let hubAddresses: readonly string[] = [];
 export function setHubAddresses(addresses: readonly string[]): void {
   hubAddresses = addresses;
 }
 
-/** The message and file `text` names when it is a link fileLink made on this Hub, and nothing else. */
+/** The message and file `text` names when it is a link fileLink made on this Hub (however an app wrote its marks), and nothing else. */
 function parseFileLink(text: string): { seq: number; fileId: string } | undefined {
-  const [, origin = "", seq, fileId = ""] = /^(https?:\/\/[^/?#\s]+)\/#\/m\/(\d{1,9})\?file=(f_\w+)$/.exec(text) ?? [];
+  const [, origin = "", seq, fileId = ""] = /^(https?:\/\/[^/?#\s]+)\/#\/m\/(\d{1,9})\?file=(f_\w+)$/.exec(plainAddress(text)) ?? [];
   return origin === location.origin || hubAddresses.includes(origin) ? { seq: Number(seq), fileId } : undefined;
 }
 

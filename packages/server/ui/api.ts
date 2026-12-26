@@ -17,6 +17,8 @@ export const PUSH_OFFER_KEY = "agent-bus.pushOffer";
  * signed in here with a password, "done" once answered or skipped, or once this device made or used a passkey.
  */
 export const PASSKEY_OFFER_KEY = "agent-bus.passkeyOffer";
+/** Address to come back to after signing in (compose.ts; a draft link opened while signed out keeps its draft). */
+export const RETURN_KEY = "agent-bus.returnTo";
 /**
  * What this browser tab keeps of the Workspace for the account signed in (pane.ts; Can #34667, Codex #34757): signing
  * out here forgets it, so whoever signs in next in this tab does not see the last one's searches, filters or file.
