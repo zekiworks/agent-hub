@@ -15,7 +15,7 @@ import { setIcon } from "./icons";
 import { viewHash } from "./routing";
 import { deliver, EXPIRED_TEXT, fileIdOf, placeConfirmedIn, postToView, replayable, UNCONFIRMED_TEXT, Unconfirmed, uploadFile } from "./send";
 import { spokenMentions } from "../src/spoken";
-import { quiet } from "./quiet";
+import { quiet, quietOpening, quietPress } from "./quiet";
 import { conversationTitle, state, type Staged, type View } from "./state";
 import { refetchMessage, replyExpected, replyPath } from "./threads";
 
@@ -281,30 +281,15 @@ if (navigator.mediaDevices?.getUserMedia) {
  */
 let call: { mic?: MediaStream } | undefined;
 export const CALL_OPENS = "The call is still opening the microphone. Try again in a moment.";
-/** A finger pressed on 🎤 is a recording after this long, or none. */
-const PRESS_MS = 900;
-
-/** From the press on, so that nothing of a held 🎤 is heard in the call before the recording begins. */
-export function whisperPressed(): void {
-  if (call) setTimeout(quiet("record"), PRESS_MS);
-}
 
 export const inCall = (): boolean => call !== undefined;
 
-/** The call's microphone for a recording; its `stop` gives it back. Undefined while the call has none yet. */
+/** A copy of the call's microphone for a recording. Undefined while the call has none yet. */
 export function whisper(): MediaStream | undefined {
   const track = call?.mic?.getAudioTracks().find((t) => t.readyState === "live");
   if (!track) return undefined;
-  const over = quiet("record");
   const copy = track.clone();
   copy.enabled = true;
-  // Every way a recording ends stops its tracks: that is where the call hears again.
-  const stop = copy.stop.bind(copy);
-  copy.stop = () => {
-    stop();
-    over();
-  };
-  copy.addEventListener("ended", over);
   const stream = new MediaStream([copy]);
   whispering.add(stream);
   return stream;
@@ -377,6 +362,8 @@ async function openMicrophone(): Promise<{ stream: MediaStream; fellBack: boolea
 interface Recording {
   recorder: MediaRecorder;
   stream: MediaStream;
+  /** A call in this browser hears me again (quiet.ts). */
+  over: () => void;
   chunks: Blob[];
   startedAt: number;
   /** When it was paused, while paused. */
@@ -568,6 +555,8 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
   if (inCall() && !whispered) return showError(CALL_OPENS);
   hideError();
   hideStatus();
+  const openingOver = quietOpening();
+  let over: (() => void) | undefined;
   const pressedAt = Date.now();
   const keyboard = typingFocus() !== undefined;
   opening = true;
@@ -598,6 +587,7 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
       active = tapStillActive();
       if (whispered) stream = whispered;
       else ({ stream, fellBack } = await openMicrophone());
+      over = quiet("record");
     } catch (err) {
       hideStatus();
       reportRefusal(err, `the message box, started by ${startedBy}`, waited, active);
@@ -638,6 +628,7 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
     rec = {
       recorder,
       stream,
+      over,
       chunks: [],
       startedAt: Date.now(),
       pausedMs: 0,
@@ -684,6 +675,8 @@ async function start(target?: { view: View; chosen: Chosen }, afresh = false): P
     opening = false;
     // Refused, cancelled or failed: the call hears again.
     if (whispered && recording?.stream !== whispered) for (const track of whispered.getTracks()) track.stop();
+    if (over && recording?.over !== over) over();
+    openingOver();
   }
   // The panel (with 🗑 to cancel) shows at once; its timer starts with the first sound.
   setPaused(rec, false);
@@ -811,6 +804,7 @@ async function stop(cancel: boolean): Promise<void> {
     rec.recorder.stop();
     await Promise.race([stopped, new Promise((resolve) => setTimeout(resolve, 3000))]);
   }
+  rec.over();
   // Nothing came out of the recorder (a microphone that gave no sound: Ümit #19582, #19583 sent 5-byte files): say so,
   // send nothing, and open the microphone afresh next time.
   const bytes = rec.chunks.reduce((n, chunk) => n + chunk.size, 0);
@@ -1316,7 +1310,7 @@ dom.voiceBtn.addEventListener(
     const touch = event.touches[0];
     // While recording (or opening), a touch acts at once as before: 🎤 again sends, or cancels the opening.
     if (recording || opening) return beginVoicePress("a touch");
-    whisperPressed();
+    quietPress();
     if (touchAt) clearTimeout(touchAt.timer);
     // Has the phone still to ask? Known well before the hold would begin.
     let asks = micTries.worked === 0;
@@ -1396,7 +1390,9 @@ dom.voiceBtn.addEventListener("pointercancel", () => {
 // A release the button never heard (the touch went to a dialog in between): the same, so ➤ is never left grey with the
 // finger already off 🎤 (Ümit #14009).
 for (const type of ["pointerup", "touchend"] as const) {
-  window.addEventListener(type, () => {
+  window.addEventListener(type, (event) => {
+    // A finger's own end on 🎤 comes right after its pointerup: letting go sends, it does not go on recording (Codex #43800).
+    if (type === "pointerup" && PHONE_TOUCH.matches && dom.voiceBtn.contains(event.target as Node)) return;
     if (!held) return;
     held = false;
     if (recording && !state.voiceLatched) setLatched(true);

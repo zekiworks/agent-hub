@@ -44,6 +44,8 @@ interface Someone {
   /** How loud the page's speaker has been at its loudest since asked. */
   loudest(ms: number): Promise<number>;
   live(): Promise<number>;
+  /** Pieces of sound the page sent into its call within `ms`: what arrives waits in a buffer, and says less (Codex #43818). */
+  sent(ms: number): Promise<number>;
 }
 
 /** `person`'s page. What it plays and the microphones it holds are watched from inside the page. */
@@ -54,7 +56,13 @@ async function open(person: string, phone = false): Promise<Someone> {
       if (window !== window.top) return;
       localStorage.setItem("agent-bus.session", session!);
       localStorage.setItem("agent-bus.profile", me!);
-      const w = window as unknown as { tracks: MediaStreamTrack[]; meters: AnalyserNode[] };
+      const w = window as unknown as { tracks: MediaStreamTrack[]; meters: AnalyserNode[]; sent: number };
+      w.sent = 0;
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        if (typeof data !== "string" && new URL(this.url).pathname === "/ws/call") w.sent++;
+        send.call(this, data);
+      };
       w.tracks = [];
       w.meters = [];
       const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
@@ -84,6 +92,12 @@ async function open(person: string, phone = false): Promise<Someone> {
     page,
     context,
     errors,
+    sent: async (ms) => {
+      const count = () => page.evaluate(() => (window as unknown as { sent: number }).sent);
+      const before = await count();
+      await Bun.sleep(ms);
+      return (await count()) - before;
+    },
     loudest: (ms) =>
       page.evaluate(async (ms) => {
         const meter = (window as unknown as { meters: AnalyserNode[] }).meters.at(-1);
@@ -153,7 +167,7 @@ browserTest("🎤 held during a call is heard only by the room before me: the ca
     await can.page.mouse.down();
     await can.page.getByText("Only this room hears you, not the call.").waitFor({ timeout: 10_000 });
     await umit.page.locator(".call-with", { hasText: "can (muted)" }).locator("visible=true").first().waitFor({ timeout: 5000 });
-    expect(await umit.loudest(2500)).toBeLessThan(0.01);
+    expect(await can.sent(2500)).toBe(0);
     // No second microphone was opened: on an iPhone that would take the call's.
     expect(await can.live()).toBe(microphones);
     await can.page.mouse.up();
@@ -168,7 +182,7 @@ browserTest("🎤 held during a call is heard only by the room before me: the ca
     await player.evaluate((audio: HTMLAudioElement) => ((audio.loop = true), audio.play()));
     await button(can.page, "The call can't hear you while this plays").locator("visible=true").first().waitFor({ timeout: 5000 });
     await umit.page.locator(".call-with", { hasText: "can (muted)" }).locator("visible=true").first().waitFor({ timeout: 5000 });
-    expect(await umit.loudest(1500)).toBeLessThan(0.01);
+    expect(await can.sent(1500)).toBe(0);
     await player.evaluate((audio: HTMLAudioElement) => audio.pause());
     await Bun.sleep(1000);
     expect(await umit.loudest(2500)).toBeGreaterThan(0.05);
@@ -179,8 +193,8 @@ browserTest("🎤 held during a call is heard only by the room before me: the ca
     await can.page.mouse.move(voice.x + voice.width / 2, voice.y + voice.height / 2);
     await can.page.mouse.down();
     await can.page.getByText("This goes into the room as a message.").waitFor({ timeout: 10_000 });
-    // Let go sooner it is a click, which goes on recording.
-    await Bun.sleep(1000);
+    // Let go sooner, or before a word was heard, it goes on recording; the browser's false microphone beeps once a second.
+    await Bun.sleep(2000);
     await can.page.mouse.up();
     // The first message between them opens their conversation once it is there.
     await can.page.locator(".msg-audio audio").waitFor({ timeout: 10_000 });
@@ -193,10 +207,88 @@ browserTest("🎤 held during a call is heard only by the room before me: the ca
     await can.page.mouse.move(voice.x + voice.width / 2, voice.y + voice.height / 2);
     await can.page.mouse.down();
     await can.page.getByText("Only this room hears you, not the call.").waitFor({ timeout: 10_000 });
+    await Bun.sleep(2000);
     await can.page.mouse.up();
     await Bun.sleep(1500);
-    expect(await umit.loudest(1500)).toBeLessThan(0.01);
+    expect(await can.sent(1500)).toBe(0);
     await button(can.page, "Your microphone is off: turn it on").locator("visible=true").first().waitFor({ timeout: 5000 });
+    expect([...can.errors, ...umit.errors]).toEqual([]);
+  } finally {
+    await can.context.close();
+    await umit.context.close();
+  }
+}, 90_000);
+
+browserTest("another tab's recording and what it plays are not heard in the call either; in any box from the press on, and a recorder that fails leaves the call hearing (Codex #43786)", async () => {
+  const can = await open("can");
+  const umit = await open("umit", true);
+  try {
+    const room = (await post(hub, "/api/messages", "can", { from: "can", to: "#my-other-room", text: "only me here" })).message.conversationId;
+    const hers = (await post(hub, "/api/messages", "umit", { from: "umit", to: "#her-room", text: "only she is here" })).message.conversationId;
+    await button(can.page, "Call umit").click();
+    await umit.page.getByRole("alertdialog", { name: "can is calling" }).getByRole("button", { name: "Join" }).click({ timeout: 10_000 });
+    await can.page.locator("#call-line", { hasText: "With umit" }).waitFor({ timeout: 10_000 });
+    const heard = async () => {
+      for (const by = Date.now() + 5000; (await umit.loudest(1200)) < 0.05; ) if (Date.now() > by) throw new Error("the call hears him no more");
+    };
+    await heard();
+
+    // Any other box: held down for a while, it is quiet before the click begins the recording, and hears again without one.
+    await can.page.getByRole("button", { name: "+ Room" }).click();
+    const mic = can.page.locator("dialog[open] .dictate-btn").first();
+    const at = (await mic.boundingBox())!;
+    await can.page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await can.page.mouse.down();
+    await Bun.sleep(500);
+    expect(await can.sent(700)).toBe(0);
+    await can.page.mouse.move(at.x + at.width / 2, at.y + 200);
+    await can.page.mouse.up();
+    await heard();
+    const microphones = await can.live();
+    await can.page.evaluate(() => {
+      const start = MediaRecorder.prototype.start;
+      MediaRecorder.prototype.start = () => {
+        MediaRecorder.prototype.start = start;
+        throw new DOMException("no", "SecurityError");
+      };
+    });
+    await mic.click();
+    await Bun.sleep(800);
+    expect(await can.live()).toBe(microphones);
+    await heard();
+    await can.page.keyboard.press("Escape");
+
+    // The call is in the first tab; he whispers and listens in a second one.
+    const tab = await can.context.newPage();
+    await tab.goto(`${hub.url}/#/c/${room}`);
+    await tab.getByText("only me here").first().waitFor({ timeout: 10_000 });
+    const voice = (await tab.locator("#voice-btn").boundingBox())!;
+    await tab.mouse.move(voice.x + voice.width / 2, voice.y + voice.height / 2);
+    await tab.mouse.down();
+    await Bun.sleep(500);
+    expect(await can.sent(2000)).toBe(0);
+    await tab.mouse.up();
+    const player = tab.locator(".msg-audio audio").last();
+    await player.waitFor({ timeout: 10_000 });
+    await heard();
+    await player.evaluate((audio: HTMLAudioElement) => ((audio.loop = true), audio.play()));
+    await Bun.sleep(500);
+    expect(await can.sent(1500)).toBe(0);
+    // On her phone: a finger held on 🎤 and lifted sends, and the call hears her again.
+    await umit.page.evaluate((id) => void (location.hash = `#/c/${id}`), hers);
+    await umit.page.getByText("only she is here").first().waitFor({ timeout: 10_000 });
+    const finger = await umit.context.newCDPSession(umit.page);
+    const spot = (await umit.page.locator("#voice-btn").boundingBox())!;
+    await finger.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: spot.x + spot.width / 2, y: spot.y + spot.height / 2 }] });
+    await umit.page.getByText("Only this room hears you, not the call.").waitFor({ timeout: 10_000 });
+    await Bun.sleep(2500);
+    await finger.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await umit.page.locator(".msg-audio audio").waitFor({ timeout: 10_000 });
+    for (const by = Date.now() + 5000; (await can.loudest(1200)) < 0.05; ) if (Date.now() > by) throw new Error("the call hears her no more");
+
+    // Closed in the middle of it, the tab does not leave him muted.
+    await tab.close();
+    await heard();
     expect([...can.errors, ...umit.errors]).toEqual([]);
   } finally {
     await can.context.close();
