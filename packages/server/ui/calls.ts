@@ -12,6 +12,7 @@ import { chooseVoice } from "./agentvoice";
 import { ApiError, postJson, SESSION_KEY } from "./api";
 import { drawFeed, feedShown } from "./callfeed";
 import { cameraNote, drawCamera, drawScreen, followCameras, myPictureButtons, pictureDue, pictures, pressCamera, pressScreen, seenByNote, showing } from "./cameras";
+import { drawWhisperHint } from "./composer";
 import { askChoice } from "./dialogs";
 import { dom, HANDHELD, PHONE, roomBehind } from "./dom";
 import { errorText, nameList } from "./format";
@@ -20,6 +21,7 @@ import { h } from "./html";
 import { icon, setIcon } from "./icons";
 import { closePane } from "./pane";
 import { setPhoneList } from "./phones";
+import { onQuiet, quietFor } from "./quiet";
 import { navigate } from "./routing";
 import { pictureCall, showPictureButton } from "./showpicture";
 import { conversationTitle, dmWith, participantDisplayName, state as page } from "./state";
@@ -96,6 +98,7 @@ function openSound(): { mine: Sound; ready: Promise<void> } {
         // Known from the moment it is open, so it is closed whatever else fails; given up meanwhile, at once.
         mine.mic = stream;
         if (mine.closed) stopTracks(stream);
+        else if (silent(mine)) sayMuted(mine);
         return stream;
       },
       (error: unknown) => {
@@ -107,7 +110,7 @@ function openSound(): { mine: Sound; ready: Promise<void> } {
     const node = new AudioWorkletNode(audio, "call-microphone", { numberOfOutputs: 0 });
     node.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
       const { socket } = mine;
-      if (!mine.muted && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < BEHIND_BYTES) socket.send(event.data);
+      if (!silent(mine) && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < BEHIND_BYTES) socket.send(event.data);
       pictureDue();
     };
     const voice = audio.createMediaStreamSource(mic);
@@ -160,7 +163,7 @@ function connect(mine: Sound): void {
   mine.socket = socket;
   socket.addEventListener("open", () => {
     socket.send(JSON.stringify({ type: "auth", session: localStorage.getItem(SESSION_KEY) ?? "", ticket: mine.ticket }));
-    if (mine.muted) socket.send(JSON.stringify({ type: "muted", muted: true }));
+    if (silent(mine)) socket.send(JSON.stringify({ type: "muted", muted: true }));
     if (mine.shown.size > 0) socket.send(JSON.stringify({ type: "shown", entries: [...mine.shown] }));
     announce();
     // The cameras' channel stands beside this one.
@@ -508,8 +511,16 @@ function hangUp(): void {
 function setMuted(muted: boolean): void {
   if (!sound) return;
   sound.muted = muted;
-  for (const track of sound.mic?.getAudioTracks() ?? []) track.enabled = !muted;
-  if (sound.socket?.readyState === WebSocket.OPEN) sound.socket.send(JSON.stringify({ type: "muted", muted }));
+  sayMuted(sound);
+}
+
+const silent = (mine: Sound): boolean => mine.muted || quietFor() !== undefined;
+onQuiet(() => sound && sayMuted(sound));
+
+function sayMuted(mine: Sound): void {
+  const muted = silent(mine);
+  for (const track of mine.mic?.getAudioTracks() ?? []) track.enabled = !muted;
+  if (mine.socket?.readyState === WebSocket.OPEN) mine.socket.send(JSON.stringify({ type: "muted", muted }));
   draw();
 }
 
@@ -664,13 +675,21 @@ setInterval(() => {
   if (now.call) for (const el of document.querySelectorAll(".call-time")) el.textContent = clock(now.call);
 }, 1000);
 
+/** Why the call hears nothing of me now, whatever I chose. */
+function deafNote(): string | undefined {
+  const why = quietFor();
+  return why && (why === "record" ? "The call can't hear you while you record" : "The call can't hear you while this plays");
+}
+
 function drawMute(button: HTMLButtonElement): void {
-  const muted = sound?.muted === true;
+  const deaf = sound && deafNote();
+  const muted = deaf !== undefined || sound?.muted === true;
   // The call's sound may be on another page of mine, whose microphone it is.
   button.hidden = sound?.ticket === undefined;
   setIcon(button, muted ? "mic-off" : "mic");
   button.classList.toggle("on", muted);
-  button.title = muted ? "Your microphone is off: turn it on" : "Turn your microphone off";
+  button.disabled = deaf !== undefined;
+  button.title = deaf ?? (muted ? "Your microphone is off: turn it on" : "Turn your microphone off");
   button.setAttribute("aria-label", button.title);
   button.setAttribute("aria-pressed", String(muted));
 }
@@ -712,6 +731,8 @@ function lineOf(at: MyCall, titled?: "here" | "elsewhere"): HTMLElement[] {
   }
   const show = titled && showing() ? showPictureButton(at) : undefined;
   if (show) parts.push(show);
+  const deaf = titled && sound && deafNote();
+  if (deaf) parts.push(h("span", "call-sharing", deaf));
   if (cameraNote()) parts.push(h("span", "call-camera-note", cameraNote()));
   return parts;
 }
@@ -781,6 +802,14 @@ function ofMyCall(message: Message): boolean {
   if (now.call?.thread === undefined || message.threadId !== now.call.thread) return false;
   return (isSpokenLine(message) || message.from !== SYSTEM_AGENT_ID) && !message.threadKnots?.some((start) => start !== message.seq);
 }
+hooks.callFrom = (view) => {
+  if (!now.call || sound?.ticket === undefined) return undefined;
+  const { room, people } = now.call;
+  if (room) return view.kind === "conversation" && view.id === room.id ? "here" : "elsewhere";
+  // A call between two has their direct messages for its own.
+  const members = view.kind === "conversation" ? (page.conversations.get(view.id)?.members ?? []) : [page.me, ...view.to];
+  return members.length === 2 && members.every((id) => id === page.me || people.some((p) => p.id === id)) ? "here" : "elsewhere";
+};
 hooks.shownInCall = (message) => ofMyCall(message) && sound?.ticket !== undefined && feedShown();
 
 /** `message` came, or changed: a line of my call shows in the feed. */
@@ -824,6 +853,7 @@ export function draw(): void {
     if (PHONE.matches && roomBehind() === "list") showFeed(at);
   }
   followCameras(sound?.ticket !== undefined ? sound : undefined, at?.people ?? []);
+  drawWhisperHint();
   dom.callHangup.hidden = !at;
   dom.callLine.hidden = !at;
   dom.callLine.replaceChildren(...(at ? lineOf(at) : []));

@@ -1240,7 +1240,9 @@ the next installer run, with the rolled-back Hub running, removes that record by
 People on the Hub can call each other from the website: the phone beside a name under **People** (agents cannot call or be
 called). Each person has one audio connection to the Hub (`/ws/call`, at the website's own address), which sends their
 microphone and brings back everyone else mixed into one stream. No other port or outside service is used, so a call works
-where the website does. The browser gives the microphone only to an `https` address or `localhost`.
+where the website does. The browser gives the microphone only to an `https` address or `localhost`. A voice message or
+  dictation recorded during a call is not heard in it: from the press on 🎤 until it is over the person is muted there. So they are
+  while the page reads a message aloud or plays a voice message.
 
 - **Ringing:** 30 seconds, on every page the person has open, and as a notification on their devices that allow them, also
   while they look at Agent Hub on another. Unanswered, or given up by the caller, it leaves `call> 📞 @umit missed a call from @can` in the two

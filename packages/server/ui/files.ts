@@ -13,6 +13,7 @@ import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon, type IconName } from "./icons";
 import { FILE_PART, setReplyTo } from "./composer";
+import { quietWhilePlaying } from "./quiet";
 import { startVoiceReply } from "./voice";
 import { dom, PHONE } from "./dom";
 import { renderMarkdown } from "./markdown";
@@ -246,6 +247,7 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
   // Audio plays here too (published recordings, with comments "at 0:39"; Can #24644).
   if (kind === "audio") {
     const audio = h("audio", "doc-audio");
+    quietWhilePlaying(audio);
     audio.controls = true;
     audio.preload = "metadata";
     audio.src = url;

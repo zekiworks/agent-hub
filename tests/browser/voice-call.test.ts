@@ -121,11 +121,6 @@ browserTest("📞 rings the other, Join starts the call, both hear each other, a
     await umit.page.locator(".call-with", { hasText: "can (muted)" }).locator("visible=true").first().waitFor({ timeout: 5000 });
     await umit.page.waitForTimeout(600);
     expect(await umit.loudest(1500)).toBeLessThan(0.01);
-    // In a call, 🎤 records nothing.
-    await can.page.locator("#people-list .side-item").first().click();
-    await can.page.locator("#voice-btn").click();
-    await can.page.getByText("You are in a call, which has the microphone.").waitFor({ timeout: 5000 });
-
     await can.page.locator("#call-hangup").click();
     await umit.page.getByText("can left. The call ended.").waitFor({ timeout: 5000 });
     expect([await can.live(), await umit.live()]).toEqual([0, 0]);
@@ -136,6 +131,78 @@ browserTest("📞 rings the other, Join starts the call, both hear each other, a
     await umit.context.close();
   }
 }, 60_000);
+
+browserTest("🎤 held during a call is heard only by the room before me: the call hears nothing until it is over, and hears me again after (Ümit #43674)", async () => {
+  const can = await open("can");
+  const umit = await open("umit", true);
+  try {
+    const room = (await post(hub, "/api/messages", "can", { from: "can", to: "#my-secret-room", text: "only me here" })).message.conversationId;
+    await button(can.page, "Call umit").click();
+    await umit.page.getByRole("alertdialog", { name: "can is calling" }).getByRole("button", { name: "Join" }).click({ timeout: 10_000 });
+    await can.page.locator("#call-line", { hasText: "With umit" }).waitFor({ timeout: 10_000 });
+    expect(await umit.loudest(2500)).toBeGreaterThan(0.05);
+    const microphones = await can.live();
+    await can.page.evaluate((room) => void (location.hash = `#/c/${room}`), room);
+    const hint = async (text: string) => {
+      for (const by = Date.now() + 5000; (await can.page.locator("#composer-input, #input").first().getAttribute("placeholder")) !== text; await Bun.sleep(50)) if (Date.now() > by) throw new Error(`the box does not say "${text}"`);
+    };
+    await hint("Hold to whisper");
+
+    const voice = (await can.page.locator("#voice-btn").boundingBox())!;
+    await can.page.mouse.move(voice.x + voice.width / 2, voice.y + voice.height / 2);
+    await can.page.mouse.down();
+    await can.page.getByText("Only this room hears you, not the call.").waitFor({ timeout: 10_000 });
+    await umit.page.locator(".call-with", { hasText: "can (muted)" }).locator("visible=true").first().waitFor({ timeout: 5000 });
+    expect(await umit.loudest(2500)).toBeLessThan(0.01);
+    // No second microphone was opened: on an iPhone that would take the call's.
+    expect(await can.live()).toBe(microphones);
+    await can.page.mouse.up();
+    const sent = async () => ((await (await fetch(`${hub.url}/api/conversations/${room}/messages`, { headers: hub.as("can") })).json()) as { messages: { files: { name: string; size: number }[] }[] }).messages.filter((m) => m.files.length > 0);
+    for (const by = Date.now() + 10_000; (await sent()).length === 0; await Bun.sleep(100)) if (Date.now() > by) throw new Error("no voice message came");
+    expect((await sent())[0]!.files[0]!.size).toBeGreaterThan(5000);
+    for (const by = Date.now() + 5000; (await umit.page.locator(".call-with", { hasText: "can (muted)" }).count()) > 0; await Bun.sleep(50)) if (Date.now() > by) throw new Error("he stayed muted");
+    expect(await umit.loudest(2500)).toBeGreaterThan(0.05);
+
+    // A message played here is not heard in the call through his speaker (Ümit #43719).
+    const player = can.page.locator(".msg-audio audio").last();
+    await player.evaluate((audio: HTMLAudioElement) => ((audio.loop = true), audio.play()));
+    await button(can.page, "The call can't hear you while this plays").locator("visible=true").first().waitFor({ timeout: 5000 });
+    await umit.page.locator(".call-with", { hasText: "can (muted)" }).locator("visible=true").first().waitFor({ timeout: 5000 });
+    expect(await umit.loudest(1500)).toBeLessThan(0.01);
+    await player.evaluate((audio: HTMLAudioElement) => audio.pause());
+    await Bun.sleep(1000);
+    expect(await umit.loudest(2500)).toBeGreaterThan(0.05);
+
+    // In the call's own conversation it is no whisper: the others read it (Ümit #43718).
+    await can.page.locator("#people-list .side-item", { hasText: "umit" }).first().click();
+    await hint("");
+    await can.page.mouse.move(voice.x + voice.width / 2, voice.y + voice.height / 2);
+    await can.page.mouse.down();
+    await can.page.getByText("This goes into the room as a message.").waitFor({ timeout: 10_000 });
+    // Let go sooner it is a click, which goes on recording.
+    await Bun.sleep(1000);
+    await can.page.mouse.up();
+    // The first message between them opens their conversation once it is there.
+    await can.page.locator(".msg-audio audio").waitFor({ timeout: 10_000 });
+    await can.page.evaluate((room) => void (location.hash = `#/c/${room}`), room);
+    await hint("Hold to whisper");
+    await Bun.sleep(1000);
+
+    // His own mute stays as he had it.
+    await button(can.page, "Turn your microphone off").locator("visible=true").first().click();
+    await can.page.mouse.move(voice.x + voice.width / 2, voice.y + voice.height / 2);
+    await can.page.mouse.down();
+    await can.page.getByText("Only this room hears you, not the call.").waitFor({ timeout: 10_000 });
+    await can.page.mouse.up();
+    await Bun.sleep(1500);
+    expect(await umit.loudest(1500)).toBeLessThan(0.01);
+    await button(can.page, "Your microphone is off: turn it on").locator("visible=true").first().waitFor({ timeout: 5000 });
+    expect([...can.errors, ...umit.errors]).toEqual([]);
+  } finally {
+    await can.context.close();
+    await umit.context.close();
+  }
+}, 90_000);
 
 browserTest("on a phone in a room the call's buttons stay in sight, and a prompt can be answered over an open window", async () => {
   const can = await open("can");
