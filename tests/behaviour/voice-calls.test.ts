@@ -491,18 +491,19 @@ test("a person's devices get a notification while it rings, also with a page in 
 
 /** A speech-to-text service that knows each person by their tone, and says what `words` has for them. */
 const words: Record<string, string> = {};
-let stt: { url: string; asked: number; languages: (string | null)[]; answer: () => Promise<void> | undefined; down: boolean };
+let stt: { url: string; asked: number; languages: (string | null)[]; before: (string | null)[]; answer: () => Promise<void> | undefined; down: boolean };
 let service: ReturnType<typeof Bun.serve> | undefined;
 afterEach(() => service?.stop(true));
 
 /** Opens pages for `ids`, all in one room with the agent alpha; the room's id. */
 async function openRoom(ids: string[], others: string[] = [], options: Record<string, unknown> = {}): Promise<{ phones: Phone[]; room: string; alpha: string; close: () => void }> {
-  stt = { url: "", asked: 0, languages: [], answer: () => undefined, down: false };
+  stt = { url: "", asked: 0, languages: [], before: [], answer: () => undefined, down: false };
   service = Bun.serve({
     port: 0,
     async fetch(req) {
       stt.asked++;
       stt.languages.push(new URL(req.url).searchParams.get("language"));
+      stt.before.push(new URL(req.url).searchParams.get("before"));
       const sound = new Int16Array((await req.arrayBuffer()).slice(44));
       const said = Array.from(sound, (v) => v / 32768);
       const who = Object.keys(TONES).filter((id) => loudness(said, TONES[id]!, RATE) > 0.05);
@@ -764,6 +765,53 @@ test("a listening agent gets one turn when everyone has paused, with all that wa
   await Bun.sleep(1800);
   expect(spoken("beta").filter((d) => d.wake).length).toBe(2);
   close();
+}, 40_000);
+
+test("asked by name a listening agent has its turn though someone else talks on, and unasked it waits for the pause (Ümit #43497)", async () => {
+  const { phones, room, got, id, close } = await listeners(["can", "umit"], { calls: { pauseMs: 300, turnMs: 60_000, askedMs: 700 } });
+  const [can, umit] = phones as [Phone, Phone];
+  try {
+    await can.callRoom(room, undefined, { ring: ["umit"], listen: [id.beta] });
+    await until(() => umit.state.rings.length === 1, "her prompt");
+    await umit.join();
+    await until(() => can.heard.length > 0 && umit.heard.length > 0, "the call");
+    muteAll(phones);
+    await Bun.sleep(300);
+    // She talks without a pause from here on.
+    umit.send({ type: "muted", muted: false });
+    await says(can, "The weather is nice today.");
+    await Bun.sleep(2500);
+    expect(got.beta!.filter((d) => d.wake)).toEqual([]);
+    await says(can, "Kodeks, no: Beta, is the build green?");
+    await until(() => got.beta!.some((d) => d.wake), "its turn", 4000);
+    expect(got.beta!.filter((d) => d.wake).at(-1)!.text).toContain("is the build green");
+  } finally {
+    close();
+  }
+}, 40_000);
+
+test("speech-to-text is told what each person spoke last in the call, and nobody's own setting", async () => {
+  const { phones, room, close } = await listeners(["can", "umit"], { calls: { pauseMs: 300, turnMs: 500 } });
+  const [can, umit] = phones as [Phone, Phone];
+  try {
+    await can.callRoom(room, undefined, { ring: ["umit"], listen: [] });
+    await until(() => umit.state.rings.length === 1, "her prompt");
+    await umit.join();
+    await until(() => can.heard.length > 0 && umit.heard.length > 0, "the call");
+    muteAll(phones);
+    await Bun.sleep(1500);
+    stt.before.length = 0;
+    await says(can, "One.");
+    await until(() => stt.before.length === 1, "his first words");
+    await Bun.sleep(300);
+    await says(can, "Two.");
+    await until(() => stt.before.length === 2, "his next words");
+    await says(umit, "Three.");
+    await until(() => stt.before.length === 3, "her first words");
+    expect(stt.before[1]).toBe("en");
+  } finally {
+    close();
+  }
 }, 40_000);
 
 test("an agent asked something says that it needs a moment, once and only while it does, and the call shows that it thinks (Ümit #42916)", async () => {

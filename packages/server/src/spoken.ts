@@ -35,9 +35,20 @@ function distance(a: string, b: string): number {
 /** Letters a heard name may be off by: none for short names, where a near miss is another word. */
 const slack = (k: string): number => (k.length >= 8 ? 2 : k.length >= 5 ? 1 : 0);
 
+/** Words one letter off an agent's usual name that people say all day: "the code" does not ask codex. */
+const EVERYDAY_NEAR = new Set(["code", "codes", "coded", "coder", "codec", "login", "trading", "reading"]);
+
+/** As it sounds, not as it is spelled: Turkish speech-to-text writes codex "Kodeks" and toolbench "Tulbenç" (Ümit #43497). */
+const sound = (k: string): string =>
+  k.replace(/ck|ch|[cq]/g, "k").replace(/x/g, "ks").replace(/w/g, "v").replace(/ph/g, "f").replace(/oo/g, "u");
+
 /** Whether the heard `word` is `name`, or off by no more than a mishearing. */
 export function soundsLike(word: string, name: string): boolean {
-  const [heard, known] = [key(word), key(name)];
+  if (key(word) !== key(name) && EVERYDAY_NEAR.has(key(word))) return false;
+  return near(key(word), key(name)) || near(sound(key(word)), sound(key(name)));
+}
+
+function near(heard: string, known: string): boolean {
   return known !== "" && Math.min(distance(heard, known), heard.endsWith("s") ? distance(heard.slice(0, -1), known) : Infinity) <= slack(known);
 }
 

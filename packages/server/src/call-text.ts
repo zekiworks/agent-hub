@@ -46,6 +46,15 @@ const BREATHLESS = frames(10_000);
 /** Everyone quiet this long, and all of it written: a listening agent's turn; for one agent, not sooner than this after its last. */
 const TURN_PAUSE_MS = 1500;
 const TURN_MS = 10_000;
+/**
+ * Asked by name it gets its turn this long after, as soon as the one who asked has stopped, though others talk on and
+ * their words are not all written: in a lively call nobody was ever quiet, and "Codex" never answered (Ümit #43497).
+ */
+const ASKED_MS = 2000;
+/** Whoever asks and talks on without a pause is not waited for longer. */
+const ASKED_LONGEST_MS = 8000;
+/** Not sooner than this after its last turn, asked by name. */
+const ASKED_TURN_MS = 3000;
 /** An agent that was asked something and has not answered after this long says so (Ümit #42916): heard a second later. */
 const MOMENT_MS = 2200;
 /** It is no longer thought to be thinking: never seen at work since its turn, or at work on something longer. */
@@ -150,6 +159,8 @@ function wav(sound: Int16Array): ArrayBuffer {
 /** Pieces waiting for their words, at most: more, and the service is not keeping up. */
 const WAITING = 12;
 const WORDS_MS = 60_000;
+/** For a short piece less: one of 3 seconds once took a minute, and all said after it waited (Ümit #43497). */
+const WORDS_LEAST_MS = 12_000;
 
 /** Writes one call into its room. */
 export class CallText {
@@ -173,7 +184,9 @@ export class CallText {
   /** Who was asked something and has not answered: since when, whether seen at work since, and whether it asked for a moment. */
   private readonly asked = new Map<string, { since: number; busy: boolean; moment: boolean }>();
   /** The agents asked something since their last turn. */
-  private readonly named = new Set<string>();
+  private readonly named = new Map<string, { person: string; first: number; at: number }>();
+  /** The language each person last spoke: a short piece alone is often taken for another one. */
+  private readonly spoke = new Map<string, string>();
   /** Nobody else is in the call: agents only listen. */
   private alone = false;
 
@@ -184,7 +197,7 @@ export class CallText {
     private readonly sttUrl: string,
     /** The person still belongs in the room; asked again once their words are there. */
     private readonly inRoom: (person: string) => boolean,
-    private readonly waits: { pauseMs?: number; turnMs?: number; momentMs?: number } = {},
+    private readonly waits: { pauseMs?: number; turnMs?: number; momentMs?: number; askedMs?: number } = {},
     /** The agent whose answer, read aloud, these words may be the echo of, heard through someone's microphone then. */
     private readonly echoOf: (words: string, began: number, ended: number) => string | undefined = () => undefined,
     /** Who thinks changed; `moment`: that agent asks for one, in the language of what it was asked (`words`). */
@@ -269,10 +282,15 @@ export class CallText {
       if (!hears) had.since = undefined;
       else had.since ??= now;
     }
-    if (this.waiting > 0 || this.speaking || now - this.spokenAt < (this.waits.pauseMs ?? TURN_PAUSE_MS)) return;
+    const paused = this.waiting === 0 && !this.speaking && now - this.spokenAt >= (this.waits.pauseMs ?? TURN_PAUSE_MS);
+    if (!paused && this.named.size === 0) return;
     const { seq, began } = this.newest;
     for (const [agent, had] of this.listening) {
-      if (seq <= had.line || had.since === undefined || began < had.since || now - (this.turnAt.get(agent) ?? 0) < (this.waits.turnMs ?? TURN_MS)) continue;
+      const asked = this.named.get(agent);
+      const due = asked && (now - asked.first >= ASKED_LONGEST_MS || (now - asked.at >= (this.waits.askedMs ?? ASKED_MS) && !this.said.get(asked.person)?.speaking));
+      if (!paused && !due) continue;
+      const apart = asked ? Math.min(ASKED_TURN_MS, this.waits.turnMs ?? TURN_MS) : (this.waits.turnMs ?? TURN_MS);
+      if (seq <= had.line || had.since === undefined || began < had.since || now - (this.turnAt.get(agent) ?? 0) < apart) continue;
       const message = db.getMessage(seq);
       if (!message || message.deletedAt || message.conversationId !== this.room) continue;
       had.line = seq;
@@ -315,15 +333,16 @@ export class CallText {
     const began = ended - (sound.length / CALL_RATE) * 1000;
     this.queue = this.queue
       .then(async () => {
-        const { text } = await Promise.race([
-          speechToText(this.ctx, wav(sound), this.sttUrl, person, undefined, !alone),
-          Bun.sleep(WORDS_MS).then(() => {
+        const { text, language } = await Promise.race([
+          speechToText(this.ctx, wav(sound), this.sttUrl, person, undefined, alone ? undefined : { before: this.spoke.get(person) }),
+          Bun.sleep(Math.min(WORDS_MS, WORDS_LEAST_MS + 3 * (ended - began))).then(() => {
             throw new Error("no answer in time");
           }),
         ]);
         this.failing = false;
         if (this.stopped) return;
         const words = text.replace(/\s+/g, " ").trim();
+        if (words && language) this.spoke.set(person, language);
         // Taken out of the room meanwhile: nothing of theirs goes into it any more.
         if (words && this.inRoom(person)) this.line(person, words, began, this.echoOf(words, began, ended));
       })
@@ -356,8 +375,11 @@ export class CallText {
     if (seq !== undefined && !onlyName(words, agents)) this.newest = { seq, began, words };
     const asked = agents.filter((agent) => this.listening.has(agent.id) && this.asks(words, agent)).map(({ id }) => id);
     // "Codex." and then "Zeki, …": it is Zeki who is asked.
+    const now = Date.now();
     if (asked.length > 0) this.named.clear();
-    for (const id of asked) this.named.add(id);
+    // The question may go on after the name: its asker's next words are waited for too.
+    for (const before of this.named.values()) if (before.person === person) before.at = now;
+    for (const id of asked) this.named.set(id, { person, first: now, at: now });
   }
 
   /** Something was asked of `agent`: by its name, or as the only one there with one person, a question or a sentence. */
