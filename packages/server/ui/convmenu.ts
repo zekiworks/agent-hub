@@ -5,6 +5,7 @@ import { shownSender, type Conversation, type ConversationResponse, type NotifyL
 import { api, postJson } from "./api";
 import { askText, closeWindowButton } from "./dialogs";
 import { launcherItems } from "./agentpages";
+import { bugMenuItems } from "./bugs";
 import { chooseVoice } from "./agentvoice";
 import { dom, PHONE } from "./dom";
 import { errorText } from "./format";
@@ -380,6 +381,7 @@ function openNameMenu(): void {
     for (const b of kindItems) b.hidden = !open;
     if (open) kindItems[0]?.focus();
   });
+  for (const { label, choose } of bugMenuItems(conv)) item(label, choose);
   // Search has its own 🔍 right beside ⋯ (Can #20107); a phone's header has no room for it, so there it is in here
   // (Ümit #20477: the phone had lost searching a conversation when the item left this menu). Named just "Search" (Ümit
   // #20537): it opens the whole Search, set to this conversation, where All conversations is one tap away.

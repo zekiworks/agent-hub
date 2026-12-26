@@ -8395,6 +8395,40 @@ ul.md-list ul.md-list { list-style: circle; }
   height: 18px;
 }
 
+/* Paste beside it in the New bug form on a phone (paste.ts; Ümit #44162), both a finger's size. Two of them beside the
+   text left it half the width, so they stand under it: the box's bottom border, in its own colour, is their row. */
+.dictate-wrap:has(> .paste-btn) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
+}
+.dictate-wrap:has(> .paste-btn) > :not(.dictate-btn) {
+  grid-column: 1 / -1;
+}
+.dictate-wrap:has(> .paste-btn) > textarea {
+  grid-row: 1;
+  width: calc(100% - 2px);
+  margin: 1px;
+  padding-right: 10px;
+  border-color: var(--panel);
+  border-bottom-width: 46px;
+  box-shadow: 0 0 0 1px var(--border);
+}
+.dictate-wrap:has(> .paste-btn) > .dictate-btn {
+  position: static;
+  grid-area: 1 / 3;
+  align-self: end;
+  margin-bottom: 1px;
+  width: 44px;
+  height: 44px;
+}
+.dictate-wrap > .dictate-btn.paste-btn {
+  grid-column: 2;
+}
+.dictate-wrap:has(> .paste-btn) > .dictate-btn .icon {
+  width: 20px;
+  height: 20px;
+}
+
 .dictate-note {
   display: block;
   margin-top: 4px;
