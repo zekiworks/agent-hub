@@ -237,7 +237,7 @@ export class Calls {
   private roomsOf(person: string): Pick<CallState, "rooms"> {
     const rooms = [...this.calls]
       .filter((call) => call.room && call.since !== undefined && this.options.room(person, call.room.id))
-      .map((call) => ({ id: call.room!.id, call: call.id, people: this.people(call), ...(call.listening.length > 0 ? { listening: call.listening } : {}) }));
+      .map((call) => ({ id: call.room!.id, call: call.id, since: call.since!, people: this.people(call), ...(call.listening.length > 0 ? { listening: call.listening } : {}) }));
     return rooms.length > 0 ? { rooms } : {};
   }
 

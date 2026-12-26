@@ -1237,7 +1237,7 @@ the next installer run, with the rolled-back Hub running, removes that record by
 
 ## Voice calls
 
-People on the Hub can call each other from the website: the phone beside a name under **People** (agents cannot call or be
+People on the Hub can call each other from the website: the phone beside a name under **People**, or the green **Call** at the top of the direct messages with them (agents cannot call or be
 called). Each person has one audio connection to the Hub (`/ws/call`, at the website's own address), which sends their
 microphone and brings back everyone else mixed into one stream. No other port or outside service is used, so a call works
 where the website does. The browser gives the microphone only to an `https` address or `localhost`. A voice message or
@@ -1315,9 +1315,10 @@ others see it across the feed, the cameras in a row under it, and can open the f
 
 ### A room's call (experimental)
 
-The phone in the top bar of a room, project or group (also **Call people here…** in its ⋯ menu on a phone) asks whom to
+The green **Call** in the top bar of a room, project or group asks whom to
 ring, 8 people at most with you, and which of the room's agents listen. People are ticked at first and agents are not;
-the page remembers the choice for each room. While the call
+the page remembers the choice for each room. The arrow beside it lists the whole room, its people and its agents:
+choosing one opens the same window with only that one ticked, and the room's remembered choice stays as it was. While the call
 runs, anyone in the room can join with the same button. It is a call of its own: it is never put together with a call
 between people, and someone in one cannot be called into the other.
 
@@ -1353,9 +1354,13 @@ between people, and someone in one cannot be called into the other.
   spoke last counts too, as a short piece alone is easily mistaken.
 - **Seeing that you are heard:** the call shows the last two lines written, under its waveform; a click opens them in the
   thread.
-- **The button in the top bar** is three in one (Can #40926): 📞 calls; a green **Join** while a call you are not in runs in
-  the room, whether you missed it, were not rung or came later; and red, it hangs up, as the one beside **People** does.
-  On a phone Join and Hang up take the gear's place, which is in ⋯ meanwhile.
+- **The button in the top bar** is three in one (Can #40926), and the only coloured one there (Ümit #43517): **Call**;
+  **Join** with the call's time while a call you are not in runs in the room, whether you missed it, were not rung or came
+  later, with the names of those in it under the room's name; and red, it hangs up, as the one beside **People** does. On
+  a phone the call's own red button is the only one to hang up. Where the room's name needs the space there, Call is only
+  its icon, without the arrow, and Join has no time.
+- **Seen from other rooms:** a small green phone, "A call is on", stands on the room's tab and in the list of rooms while
+  a call runs there, for the people of that room.
 - **Missed:** someone who did not answer finds `call> 📞 @can missed a call from @umit in #launch` in their direct
   messages with the caller, with the number of the message under which the call is written down, once it is.
 - Without the service, or while it does not answer, the call goes on; the room says that words are missing.

@@ -514,11 +514,7 @@ browserTest("📞 in a room says that it is written down, calls the room, and op
     // Every button of the bar on a place of its own, 📞 too, on a phone as on a desktop (Ümit #40605).
     await umit.page.goto(`${hub.url}/#/c/${room}`);
     for (const { page } of [can, umit]) await button(page, "Call people in this room").click({ timeout: 10_000, trial: true });
-    await can.page.locator("#conv-settings-btn").click({ timeout: 5000, trial: true });
-    await can.page.locator("#conv-files-btn").click({ timeout: 5000, trial: true });
-    await umit.page.locator("#conv-more-btn").tap();
-    await umit.page.getByRole("menuitem", { name: "Call people here…" }).waitFor({ timeout: 5000 });
-    await umit.page.keyboard.press("Escape");
+    await umit.page.locator("#conv-more-btn").click({ timeout: 5000, trial: true });
     await button(can.page, "Call people in this room").click({ timeout: 10_000 });
     const ask = can.page.getByRole("dialog").filter({ hasText: "is written into this room" });
     await ask.waitFor({ timeout: 5000 });
@@ -650,7 +646,6 @@ browserTest("📞 asks whom to ring and which agents listen; everyone sees who l
       await join.getByText("Join").waitFor({ timeout: 5000 });
       await join.click({ timeout: 5000, trial: true });
       await umit.page.locator("#conv-more-btn").click({ timeout: 5000, trial: true });
-      expect(await umit.page.locator("#conv-settings-btn").isVisible()).toBe(false);
       expect(await umit.page.locator("#conv-title").evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(40);
       expect(await umit.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/join-${width}.png` });

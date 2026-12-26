@@ -63,8 +63,8 @@ export interface IncomingRing {
 export interface CallState {
   call?: MyCall;
   rings: IncomingRing[];
-  /** Calls running in rooms this person is in, which they may join. */
-  rooms?: { id: string; call: string; people: string[]; listening?: string[] }[];
+  /** Calls running in rooms this person is in, which they may join. `since`: as in MyCall (Ümit #43517). */
+  rooms?: { id: string; call: string; since: number; people: string[]; listening?: string[] }[];
 }
 
 /**

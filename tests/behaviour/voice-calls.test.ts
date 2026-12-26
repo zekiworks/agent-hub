@@ -588,7 +588,7 @@ test("someone of the room joins its running call without being asked; it is not 
   await umit.join();
   await zarife.ask("answer", { ring: zarife.state.rings[0]!.id, accept: false });
   await until(() => zarife.state.rooms?.length === 1, "the running call");
-  expect(zarife.state.rooms).toEqual([{ id: room, call: can.state.call!.id, people: ["can", "umit"] }]);
+  expect(zarife.state.rooms).toEqual([{ id: room, call: can.state.call!.id, since: can.state.call!.since!, people: ["can", "umit"] }]);
   expect(cem.state.rooms).toBeUndefined();
   // Neither way between the two: what is private would be written down.
   expect((await cem.call("can")).status).toBe(409);

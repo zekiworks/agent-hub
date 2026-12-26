@@ -3,6 +3,7 @@
 // a wide screen ✕ unpins (only the shortcut goes) and a mouse drags one to a new place; the name's menu moves it left
 // or right and unpins it (keyboard, and phones: there a finger on the row scrolls it, and the tabs have no ✕).
 import { postJson } from "./api";
+import { callMark } from "./calls";
 import { dom } from "./dom";
 import { errorText } from "./format";
 import { h } from "./html";
@@ -80,6 +81,7 @@ function tabItem(id: string): HTMLElement {
   const open = h("button", "tab-open", title);
   open.type = "button";
   open.title = unread > 0 ? `${title} (${unread} unread)` : title;
+  open.prepend(...callMark(id));
   if (current) open.setAttribute("aria-current", "page");
   open.addEventListener("click", () => {
     if (dragged) {

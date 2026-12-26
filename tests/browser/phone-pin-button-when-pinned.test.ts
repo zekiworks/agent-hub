@@ -12,7 +12,7 @@ let plain = "";
 let room = "";
 beforeAll(async () => {
   hub = startHub({ humans: ["maya", "ali", "eda"] });
-  // A room with a long name, its gear, Files and ⋯ all on the row, as #Bench upgrades in Ümit's screenshot.
+  // A room with a long name, as #Bench upgrades in Ümit's screenshot.
   const a = await post(hub, "/api/messages", "maya", { from: "maya", to: "@@bench-upgrades-for-medium-and-big-models", text: "the plan to pin" });
   pinned = a.message.conversationId;
   const second = await post(hub, "/api/messages", "maya", { from: "maya", conversationId: pinned, text: "and its checklist note" });
@@ -70,7 +70,7 @@ browserTest("the room's name keeps its place beside 99+ unread, 📞 and the pin
       });
       const name = (await page.locator("#conv-menu-btn").boundingBox())!;
       expect([width, name.width >= 48]).toEqual([width, true]);
-      expect([width, await page.locator("#conv-call-btn").isVisible()]).toEqual([width, width >= 360]);
+      expect([width, await page.locator("#conv-call-btn").isVisible()]).toEqual([width, true]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.locator("#conv-more-btn").tap();
       await page.getByRole("menuitem", { name: "People and agents, settings…" }).waitFor({ timeout: 5_000 });

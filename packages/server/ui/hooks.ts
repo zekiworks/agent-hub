@@ -11,6 +11,8 @@ export const hooks = {
   showMessage: (_seq: number): Promise<void> => Promise.resolve(),
   /** `message` shows in the call this page carries (calls.ts). */
   shownInCall: (_message: Message): boolean => false,
+  /** A room's call began or ended (calls.ts): its tab and its row in the list say so. */
+  roomCalls: (): void => {},
   roomInView: (): void => {},
   /** Seen from the call this page carries, `view` is the call's own room or another one; undefined without a call. */
   callFrom: (_view: View): "here" | "elsewhere" | undefined => undefined,

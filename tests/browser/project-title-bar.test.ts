@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, expect } from "bun:test";
 import type { PostMessageResponse } from "@agent-bus/protocol";
-import { browserTest, closeBrowser, openSite } from "../support/browser";
+import { browserTest, closeBrowser, openFilesTab, openSite } from "../support/browser";
 import { post, startHub, type TestHub } from "../support/hub";
 
 let hub: TestHub;
@@ -38,7 +38,7 @@ for (const [name, size] of [["a computer", { width: 1400 }], ["a phone", { width
     if (name === "a computer") {
       // The Workspace on the project's files, then pinned there while another project is open.
       await open(web, "hello @@web");
-      await page.locator("#conv-files-btn").click();
+      await openFilesTab(page);
       await page.locator(".app.ws-linked").waitFor();
       expect(await line()).toBe(first);
       const head = () => page.locator(".ws-head").evaluate((el) => [getComputedStyle(el).boxShadow, getComputedStyle(el).backgroundColor]);
@@ -49,7 +49,7 @@ for (const [name, size] of [["a computer", { width: 1400 }], ["a phone", { width
       expect(await head()).toEqual(neutral);
       // A room outside projects, with the Workspace on that room: neither has a colour.
       expect(await open(all, "hello #all")).toBe("none");
-      await page.locator("#conv-files-btn").click();
+      await openFilesTab(page);
       await page.locator(".app.ws-linked").waitFor();
       expect(await line()).toBe("none");
       expect(await head()).toEqual(neutral);

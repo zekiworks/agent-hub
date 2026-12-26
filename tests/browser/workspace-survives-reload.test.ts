@@ -10,7 +10,7 @@ import path from "node:path";
 import type { PostMessageResponse } from "@agent-bus/protocol";
 import type { Page } from "playwright-core";
 import { startTaskExtension, type TaskExtension } from "../helpers";
-import { browser, browserTest, closeBrowser, openSite } from "../support/browser";
+import { browser, browserTest, closeBrowser, openFilesTab, openSite } from "../support/browser";
 import { connectAgent, post, startHub, type TestHub } from "../support/hub";
 
 let dataDir: string;
@@ -174,7 +174,7 @@ browserTest("the passing tab shown stays shown, still passing, after a refresh, 
   await share(web, "second.md", "# Second file");
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
   try {
-    await page.locator("#conv-files-btn").click({ timeout: 10_000 });
+    await openFilesTab(page);
     await page.locator(".shared-file", { hasText: "first.md" }).click({ timeout: 10_000 });
     await page.locator(".shared-preview").getByText("First file", { exact: true }).waitFor({ timeout: 10_000 });
     expect(await shownTab(page)).toEqual({ label: expect.stringMatching(/^Files · /), pinned: false });
@@ -233,7 +233,7 @@ browserTest("a new browser tab opens the pinned tabs, each at its start, and not
   await share(web, "passing.md", "# Passing file");
   const { page, context, errors } = await openSite(hub, { hash: `#/c/${web}`, width: 1400 });
   try {
-    await page.locator("#conv-files-btn").click({ timeout: 10_000 });
+    await openFilesTab(page);
     await page.locator(".shared-file").first().waitFor({ timeout: 10_000 });
     await railButton(page, "search").click();
     await page.locator(".search-input").fill("marmalade");

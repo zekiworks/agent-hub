@@ -1,7 +1,7 @@
 // Two right-pane extensions: File, the viewer for an opened attachment (markdown, plain text, images), and
 // Shared, every file shared in the open conversation (GET /api/conversations/:id/files), newest first under a heading
 // per day, with the selected one shown under the list; its Published view (published.ts) shows only the files
-// published by name. The header's Files (the paperclip beside ⚙; Ümit #25012) opens Shared directly.
+// published by name. Files in the ⋯ menu (Ümit #25012, #43517) opens Shared directly.
 import { formatBytes, type FileRef, type Message, type SharedFile, type SharedFileEntry, type SharedFilesResponse } from "@agent-bus/protocol";
 import { api, fileUrl, isGone, postJson } from "./api";
 import { deferredVideo } from "./deferred-video";
@@ -838,7 +838,7 @@ registerExtension({
 });
 
 /** Files for the open conversation in the Workspace, all its files (not Published), narrowed to `kind` if given. */
-export function openFiles(kind: Kind = "all"): void {
+export function openFiles(kind: Kind): void {
   if (state.view.kind === "conversation") {
     keep(views, state.view.id, "all");
     keep(kinds, state.view.id, kind);
@@ -846,6 +846,3 @@ export function openFiles(kind: Kind = "all"): void {
   openPane("shared");
   refreshPane("shared");
 }
-
-// The header's Files: this conversation's Shared files, all of them (not Published), in the Workspace.
-dom.convFilesBtn.addEventListener("click", () => openFiles());

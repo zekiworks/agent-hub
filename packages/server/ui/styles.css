@@ -31,6 +31,9 @@
   --error: #e5534b;
   --error-soft: color-mix(in srgb, #e5534b 16%, transparent);
   --success: #9cc48a;
+  /* Calls: Call and Join, and the phone of a room with a call on (Ümit #43517); the text on it 9:1. */
+  --call: #5dcaa5;
+  --call-ink: #0f2a20;
   --warning: #e3a547;
   --highlight: #4a3f14;
   --shadow: rgba(0, 0, 0, 0.45);
@@ -329,7 +332,7 @@ button:disabled {
 }
 
 /* What is pinned here (pins.ts; Ümit #10722, codex-ui #10756, Can #11463, #20134): a pin like the header's other icons
- * (the same box and size, outlined), between the gear and 🔍, with a count when something is pinned. */
+ * (the same box and size, outlined), between Call and 🔍, with a count when something is pinned. */
 .icon-btn.checklist-btn {
   display: inline-flex;
   align-items: center;
@@ -3241,17 +3244,15 @@ button:disabled {
   }
 }
 
-/* The name and, on rooms, projects and groups, the gear beside it. The gear keeps one place whatever the name's length
-   (Ümit #19577 on the phone, #19643 on the desktop): the name takes the free width and wraps onto a second line when
-   long, rather than pushing it along; a room's "Parent: @@project" is its own line under the name. */
+/* The name takes the free width and wraps onto a second line when long, so the bar's buttons keep one place whatever its
+   length (Ümit #19577 on the phone, #19643 on the desktop); a room's "Parent: @@project" and who is in its call are
+   lines of their own under it. */
 .conv-title-wrap {
   flex: 1 1 0;
   min-width: 0;
   margin: 0;
   display: grid;
-  /* The gear's column is kept where a conversation has none (#all, DMs), so 🔍 and ⋯ stay in the same place there;
-     Files (the paperclip, Ümit #25012) is in every conversation, after it. */
-  grid-template-columns: minmax(0, 1fr) 44px 44px;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
   font-size: 18px;
   font-weight: 650;
@@ -3282,7 +3283,7 @@ button:disabled {
 }
 
 /* ⋯, the conversation's menu (convmenu.ts; Can #20107: a large ⋯ right of 🔍, in place of the "Menu ▾" pill beside the
-   name). On the desktop the gear, pin, 🔍 and ⋯ sit the same 8 px apart (Can #20142), ⋯ 8 px from the Workspace tab. */
+   name). On the desktop the pin, 🔍 and ⋯ sit the same 8 px apart (Can #20142), ⋯ 8 px from the Workspace tab. */
 .conv-bar .conv-more-btn {
   padding: 0 0 6px;
   font-size: 30px;
@@ -3307,11 +3308,6 @@ button:disabled {
      header, and the Workspace tab with it, keep their height. */
   .conv-header {
     padding: 8px 20px 16px;
-  }
-
-  /* The gear ends the name's block, where the bar's own gap does not reach. */
-  .conv-bar .checklist-btn {
-    margin-left: 8px;
   }
 }
 
@@ -3349,71 +3345,33 @@ button:disabled {
   }
 }
 
-/* ⚙ beside the name (convmenu.ts; Ümit #12288): a room's, project's or group's settings, quiet until hovered. */
-.conv-settings-btn {
-  flex: none;
-  width: 32px;
-  height: 32px;
-  margin-left: 12px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  vertical-align: middle;
-  cursor: pointer;
-}
-
-.conv-settings-btn:hover,
-.conv-settings-btn:focus-visible {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.conv-settings-btn[hidden] {
-  display: none;
-}
-
-/* Files, the paperclip after the gear (files.ts; Ümit #25012): the gear's look, in a column of its own. */
-.conv-title-wrap > .conv-settings-btn {
-  grid-column: 2;
-  grid-row: 1;
-}
-
-.conv-title-wrap > .conv-files-btn {
-  grid-column: 3;
-  grid-row: 1;
-}
-
-.conv-title-wrap > .conv-call-btn {
-  grid-column: 4;
-  grid-row: 1;
-}
-
 /* The settings' last part, deleting (convmenu.ts): with no heading over it (Can #20165), its warning keeps a gap from
    the Archive / Leave row above. */
 .dialog-hint.conv-delete-hint {
   margin-top: 20px;
 }
 
-/* "Parent: @@reading" beside the name (render.ts; Can #11791): quiet, its own size, the project a link. */
-.conv-parent {
-  grid-column: 1 / -1;
+/* Under the name, quiet and in their own size: "Parent: @@reading", the project a link (render.ts; Can #11791), and who is
+   in the room's call (calls.ts; Ümit #43517). */
+.conv-under {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 13px;
   font-weight: 400;
   line-height: 18px;
   color: var(--muted);
   white-space: nowrap;
 }
-/* With "Parent: @@project" under the name, the bar's other buttons (search, ⋯, pin) sit centred on the
-   name's row, level with the gear, not on the name and its parent line together (Ümit #19658, #19659).
-   A bottom margin of the parent line's height moves each one's centre up by half of it, whatever its own height. */
+/* With such a line, the bar's buttons sit centred on the name's row, not on the name and its line together (Ümit #19658,
+   #19659), so nothing moves when a call begins. A bottom margin of the line's height moves each one's centre up by half
+   of it, whatever its own height. */
 @media (min-width: 641px) {
-  .conv-bar:has(> .conv-title-wrap .conv-parent:not([hidden])) > :not(.conv-title-wrap) {
+  .conv-bar:has(.conv-under:not([hidden])) > :not(.conv-title-wrap) {
     margin-bottom: 18px;
   }
-}
-.conv-parent[hidden] {
-  display: none;
+  .conv-bar:has(.conv-under:not([hidden]) ~ .conv-under:not([hidden])) > :not(.conv-title-wrap) {
+    margin-bottom: 36px;
+  }
 }
 
 /* No menu here (DMs, #all, drafts): the name is plain text. */
@@ -6573,15 +6531,17 @@ ul.md-list ul.md-list { list-style: circle; }
   gap: 16px;
 }
 
-.ws-menu {
+.ws-menu,
+.call-who-menu {
   max-width: min(360px, calc(100vw - 16px));
 }
 
-.ws-menu-item {
+.ws-menu-item,
+.call-who-menu .entry-menu-item {
   overflow-wrap: anywhere;
 }
 
-/* Over the conversation's own pages (pane.ts; Ümit #43453). */
+/* Over the conversation's own pages (pane.ts; Ümit #43453), and the People and Agents to call (calls.ts). */
 .ws-menu-head {
   flex: none;
   margin-top: 4px;
@@ -6953,8 +6913,7 @@ ul.md-list ul.md-list { list-style: circle; }
     min-height: 36px;
   }
 
-  /* The name and the gear are laid out as on the desktop (.conv-title-wrap above); here a bit smaller, with a
-     thumb-sized button. */
+  /* The name is laid out as on the desktop (.conv-title-wrap above); here a bit smaller, with a thumb-sized button. */
   .conv-title-wrap {
     order: 1;
     font-size: 17px;
@@ -6964,21 +6923,13 @@ ul.md-list ul.md-list { list-style: circle; }
     min-height: 44px;
   }
 
-  /* ⋯ after the name, at the row's end, as "Menu ▾" was. */
-  .conv-title-wrap {
-    grid-template-columns: minmax(0, 1fr) auto auto auto;
-  }
-
-  /* 📞 has the width kept for the Workspace tab, which a phone has in ⋯, and all buttons stand as close as the pin and
-     ⋯ (Ümit #40605). A very narrow screen has it in ⋯. */
+  /* Call has the width kept for the Workspace tab, which a phone has in ⋯ (Ümit #40605). */
   .conv-bar:has(> #pane-btn:not([hidden])) {
     padding-right: 0;
   }
-  /* One line: ←, the room's name, 📞, the pin and ⋯, which has the rest: the gear, Files, Search (Ümit #41535: the name
-     was cut in two). The tabs of a computer's top row are in the list of conversations, one tap away. */
-  .tab-row,
-  #conv-settings-btn,
-  #conv-files-btn {
+  /* One line: ←, the room's name, Call, the pin and ⋯, which has the rest (Ümit #41535: the name was cut in two). The tabs
+     of a computer's top row are in the list of conversations, one tap away. */
+  .tab-row {
     display: none !important;
   }
   .conv-title:not(.expanded) {
@@ -6986,12 +6937,6 @@ ul.md-list ul.md-list { list-style: circle; }
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  @media (max-width: 359px) {
-    .conv-title-wrap > .conv-call-btn:not(.on, .call-end) {
-      display: none;
-    }
-  }
-
   .conv-bar .conv-more-btn {
     order: 1;
     width: 44px;
@@ -7055,7 +7000,7 @@ ul.md-list ul.md-list { list-style: circle; }
   .conv-bar .conv-search-btn,
   .conv-bar .details-btn,
   .conv-bar .checklist-btn:not(.pinned),
-  .conv-parent {
+  .conv-under {
     display: none !important;
   }
 
@@ -8309,7 +8254,6 @@ ul.md-list ul.md-list { list-style: circle; }
   .keyboard-up #pane-btn,
   .keyboard-up #details-btn,
   .keyboard-up #conv-search-btn,
-  .keyboard-up .conv-parent,
   .keyboard-up .conv-subtitle,
   .keyboard-up .inbox-return {
     display: none !important;
@@ -9392,35 +9336,20 @@ mark.msg-highlight {
 .person-row {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
+}
+.side-minimal .person-row {
+  padding-block: 2px; /* one line is lower than the phone: apart, not touching */
 }
 .person-row .side-item {
   flex: 1;
   min-width: 0;
 }
+/* A button like the top bar's, green only during a call with the person (Ümit #43767). */
 .call-btn {
-  flex: none;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
   padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--sidebar-muted);
-  cursor: pointer;
-}
-.call-btn svg {
-  width: 15px;
-  height: 15px;
-}
-.call-btn:hover:enabled {
-  background: var(--sidebar-hover);
-  color: var(--sidebar-text);
-}
-.call-btn:disabled {
-  cursor: default;
 }
 .call-btn.on {
   color: var(--success);
@@ -9435,19 +9364,76 @@ mark.msg-highlight {
     opacity: 0.25;
   }
 }
-/* A room's 📞 while its call runs without me: Join, as in the ring's prompt (Can #40926). */
-.conv-title-wrap > .conv-call-btn.on {
+/* The room's Call, with its arrow, or Join: first in the bar, a gap before the pin, and its only colour (calls.ts; Ümit
+   #43517). One shape of two buttons. */
+.conv-call {
+  flex: none;
+  display: flex;
+  margin-right: 8px;
+  overflow: hidden;
+  border-radius: var(--radius);
+}
+.conv-call > button {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  width: auto;
-  padding: 0 9px;
-  background: #2b7a3d;
-  color: #fff;
-}
-.conv-call-btn.on .icon-label {
-  font-size: 14px;
+  justify-content: center;
+  height: 40px;
+  border: 0;
+  background: var(--call);
+  color: var(--call-ink);
+  font-size: 15px;
   font-weight: 600;
+  white-space: nowrap;
+}
+.conv-call > button:hover {
+  filter: brightness(1.08);
+}
+.conv-call > button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+}
+.conv-call-btn {
+  min-width: 40px;
+  padding: 0 12px;
+}
+.conv-call-btn .icon + .icon-label {
+  margin-left: 7px;
+}
+.conv-call > .conv-call-who {
+  width: 32px;
+  padding: 0;
+  box-shadow: inset 1px 0 color-mix(in srgb, var(--call-ink) 30%, transparent);
+}
+.conv-call-who .icon {
+  width: 16px;
+  height: 16px;
+}
+.call-dot {
+  width: 8px;
+  height: 8px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--call-ink) 60%, var(--call));
+}
+.call-running {
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+}
+/* Join has a dot for its icon. What goes while the room's name is cut off (calls.ts, fitCall): the time, then "Call", for
+   the phone alone. "Join" stays, a little wider than the icon, which would look like Call. */
+.conv-call:not([data-drop="0"]) .call-running,
+.conv-call[data-drop="2"] :is(.call-dot, .icon + .icon-label) {
+  display: none;
+}
+.call-mark {
+  margin-right: 5px;
+  color: var(--call);
+}
+.call-mark .icon {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.5;
+  vertical-align: -1px;
 }
 .call-control {
   flex: none;
@@ -9479,7 +9465,7 @@ mark.msg-highlight {
   color: var(--success);
 }
 .call-end,
-.conv-call-btn.call-end {
+.conv-call > .call-end {
   border-color: transparent;
   background: #c93c37;
   color: #fff;
@@ -9873,6 +9859,19 @@ button.call-words {
   left: 4px;
 }
 @media (max-width: 640px) {
+  /* Green here too, a thumb's size; the arrow goes where the name needs its place, as the window lets one choose anyway
+     (Ümit #43517). */
+  .conv-call {
+    order: 1;
+    margin-right: 0;
+  }
+  .conv-call > button {
+    min-width: 44px;
+    height: 44px;
+  }
+  .conv-call:not([data-drop="0"]) > .conv-call-who {
+    display: none;
+  }
   /* Under a room's own bar, whose name and buttons stay in reach. */
   .call-cards {
     top: calc(76px + env(safe-area-inset-top));

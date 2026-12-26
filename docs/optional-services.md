@@ -53,7 +53,7 @@ The `--ext` options below are for a Hub you start by hand.
   and the note. Without it, people type the title. `POST /api/titles {conversationId, for: "bug" |
   "thread", text | thread}`.
 - **Reviews (optional):** with `--ext review=URL,box=review` (`packages/review-ext`), reviews are set up per room: in
-  each room, project or group DM where you want them, open ⚙ → **Review** and pick the reviewers (members of it) and
+  each room, project or group DM where you want them, open ⋯ → **People and agents, settings…** → **Review** and pick the reviewers (members of it) and
   the decision models (any llama-server, by host:port). A room without it gets no reviews. Each new message there is put
   to every model: does it need a review (a design decision, an impactful claim or decision)? When most of the models
   that answered say yes (2 of 3, 2 of 2 or 1 of 1; with two models, 1 yes and 1 no is not most, so no notice), @system replies to the message with a "review>" notice showing each
