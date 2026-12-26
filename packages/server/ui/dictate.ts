@@ -4,7 +4,7 @@ import { setIcon } from "./icons";
 import { uploadFile } from "./send";
 import { reportVoice } from "./crashlog";
 import { quiet, quietKnown, quietOpening, quietPress } from "./quiet";
-import { chosenMicrophone, keyboardDown, CALL_OPENS, LAST_WORDS_MS, MIME_TYPES, microphoneError, inCall, offerReload, pausedAndSilent, PHONE_TOUCH, reportRefusal, SILENT_MICROPHONE, spokenWords, tapStillActive, transcribe, whisper, openMedia } from "./voice";
+import { CALL_OPENS, LAST_WORDS_MS, MIME_TYPES, PHONE_TOUCH, SILENT_MICROPHONE, inCall, keyboardDown, microphoneError, offerReload, openChosen, pausedAndSilent, reportRefusal, spokenWords, tapStillActive, transcribe, whisper } from "./voice";
 
 /** While talking: the recorder hands over its audio this often, and the words so far are asked for this often. */
 const LIVE_SLICE_MS = 500;
@@ -147,18 +147,6 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
   };
   idle();
 
-  const open = async (): Promise<MediaStream> => {
-    const wanted = chosenMicrophone();
-    if (wanted) {
-      try {
-        return await openMedia({ audio: { deviceId: { exact: wanted } } }, () => !away());
-      } catch {
-        // The chosen microphone is gone: the browser's default below.
-      }
-    }
-    return openMedia({ audio: true }, () => !away());
-  };
-
   /** The microphone is being opened: a second tap must not open another one. */
   let opening = false;
   const start = async (afresh = false): Promise<void> => {
@@ -180,7 +168,7 @@ export function dictated<T extends HTMLInputElement | HTMLTextAreaElement>(
       waited = await keyboardDown();
       await quietKnown();
       active = tapStillActive();
-      stream = whispered ?? (await open());
+      stream = whispered ?? (await openChosen(() => !away())).stream;
       over = quiet("record");
     } catch (error) {
       for (const track of whispered?.getTracks() ?? []) track.stop();

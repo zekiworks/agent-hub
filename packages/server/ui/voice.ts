@@ -325,19 +325,7 @@ export async function openCallMicrophone(): Promise<MediaStream> {
   call = mine;
   closeWarm();
   const clean = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-  const wanted = chosenMicrophone();
-  const open = async (): Promise<MediaStream> => {
-    const still = (): boolean => call === mine;
-    if (!wanted) return openMedia({ audio: clean }, still);
-    try {
-      return await openMedia({ audio: { ...clean, deviceId: { exact: wanted } } }, still);
-    } catch (err) {
-      const name = err instanceof DOMException ? err.name : "";
-      if (name !== "NotFoundError" && name !== "OverconstrainedError") throw err;
-      return openMedia({ audio: clean }, still);
-    }
-  };
-  mine.mic = await open();
+  mine.mic = (await openChosen(() => call === mine, clean)).stream;
   return mine.mic;
 }
 
@@ -361,7 +349,24 @@ function stopStrayStreams(except: MediaStream): number {
   return stray;
 }
 
-/** The chosen microphone, else (none chosen, or it is not connected) the default; `fellBack` when the chosen one failed. */
+/**
+ * The chosen microphone, else (none chosen, or it is not connected) the default; `fellBack` when the chosen one failed.
+ * Refused, or no longer `still` wanted, no other one is asked for in its place (Codex #44226).
+ */
+export async function openChosen(still: () => boolean, how?: MediaTrackConstraints): Promise<{ stream: MediaStream; fellBack: boolean }> {
+  const wanted = chosenMicrophone();
+  if (wanted) {
+    try {
+      return { stream: await openMedia({ audio: { ...how, deviceId: { exact: wanted } } }, still), fellBack: false };
+    } catch (err) {
+      const gone = err instanceof DOMException && (err.name === "NotFoundError" || err.name === "OverconstrainedError");
+      if (!gone || !still()) throw err;
+    }
+  }
+  return { stream: await openMedia({ audio: how ?? true }, still), fellBack: wanted !== "" };
+}
+
+/** The microphone for the message box: the one kept open, else openChosen's. */
 async function openMicrophone(still: () => boolean): Promise<{ stream: MediaStream; fellBack: boolean }> {
   const wanted = chosenMicrophone();
   // Still open from the last recording, the same microphone, live and not muted: taken as it is. iOS can mute a live
@@ -373,14 +378,7 @@ async function openMicrophone(still: () => boolean): Promise<{ stream: MediaStre
     return { stream, fellBack: false };
   }
   closeWarm();
-  if (!wanted) return { stream: await openMedia({ audio: true }, still), fellBack: false };
-  try {
-    return { stream: await openMedia({ audio: { deviceId: { exact: wanted } } }, still), fellBack: false };
-  } catch (err) {
-    const name = err instanceof DOMException ? err.name : "";
-    if (name !== "NotFoundError" && name !== "OverconstrainedError") throw err;
-    return { stream: await openMedia({ audio: true }, still), fellBack: true };
-  }
+  return openChosen(still);
 }
 
 interface Recording {
