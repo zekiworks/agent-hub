@@ -98,7 +98,7 @@ export type CallClientFrame = { type: "auth"; session: string; ticket: string } 
  * the Hub names, which it sends while someone is there to see it; the page says "got" once it has drawn one of the others'.
  * A screen's picture goes in pieces, two on their way at most: up, the next for each "more"; down, for each "got".
  */
-export type CallVideoClientFrame = { type: "auth"; session: string; ticket: string } | { type: "showing"; of: PictureSource; on: boolean } | { type: "got" };
+export type CallVideoClientFrame = { type: "auth"; session: string; ticket: string; pictures: number } | { type: "showing"; of: PictureSource; on: boolean } | { type: "got" };
 export type CallVideoServerFrame = { type: "next"; of: PictureSource } | { type: "more" };
 
 /** Why the Hub closed a /ws/call: the page does not connect again with that ticket. */

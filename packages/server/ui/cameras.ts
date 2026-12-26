@@ -12,7 +12,7 @@
 // drawn the last: a slow connection has fewer pictures, never a line of them in front of the sound. A picture says whom
 // this page had shown when it was taken (`shown`, as for my voice), and the Hub gives it to nobody else.
 import type { CallVideoClientFrame, CallVideoServerFrame, MyCall, PictureSource } from "@agent-bus/protocol";
-import { CAMERA_PICTURE, PICTURE_MS, PICTURE_QUALITY, PICTURE_SIDE, PIECE_BIT, PIECE_BYTES, PIECES_AHEAD, SCREEN_MS, SCREEN_PIECE, pictureHeader } from "../src/call-video";
+import { CAMERA_PICTURE, PICTURES, PICTURE_MS, PICTURE_QUALITY, PICTURE_SIDE, PIECE_BIT, PIECE_BYTES, PIECES_AHEAD, SCREEN_MS, SCREEN_PIECE, pictureHeader } from "../src/call-video";
 import { SESSION_KEY } from "./api";
 import { backdrop, closeMenu, dress, dressedView, nobodyNote, whenBackdropChanges, type Dressing } from "./backdrop";
 import { draw, showNotice, type Sound } from "./calls";
@@ -348,7 +348,7 @@ function connect(ticket: string): void {
   partial = undefined;
   socket.addEventListener("open", () => {
     if (channel !== socket) return;
-    say({ type: "auth", session: localStorage.getItem(SESSION_KEY) ?? "", ticket });
+    say({ type: "auth", session: localStorage.getItem(SESSION_KEY) ?? "", ticket, pictures: PICTURES });
     // Nothing is asked for on this one yet, and nothing on its way.
     if (camera) Object.assign(camera, { asked: false, onItsWay: false, ready: undefined });
     if (screen) Object.assign(screen, { asked: false, ahead: 0, left: undefined, shown: undefined });
