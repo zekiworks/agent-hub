@@ -462,10 +462,12 @@ async function show(socket: WebSocket, id: number, jpeg: Uint8Array<ArrayBuffer>
   if (channel !== socket) return;
   const tile = tiles.get(id);
   if (picture && tile?.canvas) {
+    const another = tile.canvas.width !== picture.width || tile.canvas.height !== picture.height || tile.element.classList.contains("blank");
     tile.canvas.width = picture.width;
     tile.canvas.height = picture.height;
     tile.canvas.getContext("2d")!.drawImage(picture, 0, 0);
     tile.element.classList.remove("blank");
+    if (another) drawShapes();
     clearTimeout(tile.stale);
     tile.stale = setTimeout(() => tile.element.classList.add("blank"), tile.element.classList.contains("call-screen") ? SCREEN_STALE_MS : STALE_MS);
   }
@@ -473,29 +475,33 @@ async function show(socket: WebSocket, id: number, jpeg: Uint8Array<ArrayBuffer>
   say({ type: "got" });
 }
 
-/** One place for each camera that is on. */
+/** Where my shared screen plays for its pictures: it is before me already, and shown again it would show itself in itself. */
+const offstage = h("div", "call-offstage");
+offstage.setAttribute("aria-hidden", "true");
+document.body.append(offstage);
+
+/** One place for each camera that is on, and for each screen but mine. */
 function drawTiles(): void {
-  const on = people.filter((p) => p.camera !== undefined && (p.id !== page.me || camera));
+  const on = people.filter((p) => p.camera !== undefined && (p.id !== page.me || (camera && !p.screen)));
   for (const [id, tile] of tiles) {
     if (on.some((p) => p.camera === id)) continue;
     clearTimeout(tile.stale);
     tile.element.remove();
     tiles.delete(id);
   }
+  if (camera?.screen && view.parentElement !== offstage) offstage.append(view);
   for (const p of on) {
     if (tiles.has(p.camera!)) continue;
     const me = p.id === page.me;
-    // My own screen is before me already: shown again, it would show itself in itself.
-    const element = h("figure", `call-picture${me && !p.screen ? "" : " blank"}${p.screen && !me ? " call-screen" : ""}`);
+    const element = h("figure", `call-picture${me ? " call-mine" : " blank"}${p.screen ? " call-screen" : ""}`);
     const seen = me ? undefined : h("canvas");
-    const name = p.screen ? (me ? "Your screen" : `${participantDisplayName(p.id)}'s screen`) : me ? "You" : participantDisplayName(p.id);
+    const name = p.screen ? `${participantDisplayName(p.id)}'s screen` : me ? "You" : participantDisplayName(p.id);
     element.append(seen ?? view, icon(p.screen ? "monitor-up" : "video-off"), h("figcaption", "", name));
-    if (!seen && !p.screen) {
+    if (me) {
       view.after(dressedView);
-      element.append(backdropButton(dressCamera));
+      element.append(...myPictureButtons());
     }
-    if (!seen && HANDHELD) element.append(flipButton());
-    if (p.screen && !me) pictures.prepend(element);
+    if (p.screen) pictures.prepend(element);
     else pictures.append(element);
     tiles.set(p.camera!, { element, ...(seen ? { canvas: seen } : {}) });
   }
@@ -504,12 +510,48 @@ function drawTiles(): void {
   pictures.classList.toggle("with-screen", screens > 0);
   pictures.style.setProperty("--screens", String(screens));
   pictures.style.setProperty("--small", String(tiles.size - screens));
-  // One; two side by side; two rows of two; three rows of two; three of three (Can #41257).
-  const columns = tiles.size <= 1 ? 1 : tiles.size <= 6 ? 2 : 3;
-  pictures.style.setProperty("--columns", String(columns));
-  pictures.style.setProperty("--rows", String(Math.max(1, Math.ceil(tiles.size / columns))));
+  // Mine is small in a corner on a phone, so there only the others' are counted (Ümit #42971).
+  const mine = pictures.querySelector(".call-mine") !== null;
+  pictures.classList.toggle("only-mine", mine && tiles.size === 1);
+  grid("all", tiles.size);
+  grid("others", tiles.size - (mine ? 1 : 0));
+  drawShapes();
   // Taken out of the page and put back, it may have stopped.
   if (camera?.stream && view.paused) void view.play().catch(() => undefined);
+}
+
+/** One; two side by side; two rows of two; three rows of two; three of three (Can #41257). */
+function grid(which: "all" | "others", count: number): void {
+  const columns = count <= 1 ? 1 : count <= 6 ? 2 : 3;
+  pictures.style.setProperty(`--${which}-columns`, String(columns));
+  pictures.style.setProperty(`--${which}-rows`, String(Math.max(1, Math.ceil(count / columns))));
+}
+
+/** A picture alone has its own shape: a phone's, held upright, stood in a wide black box. Several side by side are alike. */
+function drawShapes(): void {
+  const shape = (width: number, height: number): string => (width > 0 && height > 0 ? String(width / height) : "");
+  const others = [...tiles.values()].filter((tile) => tile.canvas);
+  const lone = others.length === 1 && !others[0]!.element.classList.contains("blank") ? others[0]!.canvas : undefined;
+  const mine = shape(view.videoWidth, view.videoHeight);
+  const theirs = lone ? shape(lone.width, lone.height) : "";
+  pictures.style.setProperty("--mine-shape", mine || "4 / 3");
+  pictures.style.setProperty("--others-shape", theirs || "4 / 3");
+  pictures.style.setProperty("--all-shape", (tiles.size === 1 && (theirs || mine)) || "4 / 3");
+}
+view.addEventListener("resize", drawShapes);
+
+/** What can be changed of my own picture: on it, or where it is small, among the call's buttons. */
+export function myPictureButtons(): HTMLButtonElement[] {
+  return [backdropButton(dressCamera), ...(HANDHELD ? [flipButton()] : [])];
+}
+
+/** Who sees what I show: my screen, or that nobody does while only agents listen, who only hear (Ümit #42972, #42989). */
+export function seenByNote(agents: readonly string[]): string {
+  if (!showing()) return "";
+  const named = (ids: readonly string[]): string => ids.map(participantDisplayName).join(", ").replace(/, ([^,]*)$/, " and $1");
+  const others = people.filter((p) => p.id !== page.me).map((p) => p.id);
+  if (others.length === 0) return agents.length > 0 ? `${named(agents)} can't see this, only hear you` : "Nobody else is in the call to see this";
+  return showing() === "screen" ? `${named(others)} ${others.length === 1 ? "sees" : "see"} your screen` : "";
 }
 
 /** A phone's front or back camera, on my own picture. */

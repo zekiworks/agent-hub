@@ -252,6 +252,9 @@ cameraTest("a computer shares its screen in its camera's place, large at the oth
     expect(await who.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await shot(who, "screen");
   }
+  // Whoever shares has a line that says who sees it, not a black box (Ümit #42972).
+  await feed(can!).getByText("umit and zarife see your screen").waitFor({ timeout: 5000 });
+  expect(await can!.page.locator(".call-picture").count()).toBe(1);
   await shot(can!, "screen-mine");
 
   // Nothing changes on it: it is not sent over and over, and stays.
@@ -459,8 +462,8 @@ cameraTest("on a phone or tablet the camera stays off after the page was away, a
 });
 
 /** The cameras' places at `who`'s, by rows from the top: how many are in each. */
-const rowsOf = async (who: Someone): Promise<number[]> => {
-  const tops = await who.page.locator(".call-picture").evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().top)));
+const rowsOf = async (who: Someone, othersOnly = false): Promise<number[]> => {
+  const tops = await who.page.locator(`.call-picture${othersOnly ? ":not(.call-mine)" : ""}`).evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().top)));
   return [...new Set(tops)].sort((a, b) => a - b).map((top) => tops.filter((t) => t === top).length);
 };
 const feed = (who: Someone) => who.page.getByRole("region", { name: "Call", exact: true });
@@ -509,7 +512,14 @@ cameraTest(
       await button(who, "Camera on").click({ timeout: 10_000 });
       for (const other of pages) {
         await until(async () => (await other.page.locator(".call-picture:not(.blank)").count()) === n + 1, `${n + 1} pictures at ${other.person}'s`, 10_000);
-        expect(await rowsOf(other)).toEqual(layouts[n]!);
+        // On a phone my own is small in a corner, the others' in the grid (Ümit #42971).
+        const phone = [umit, zarife, eda].includes(other);
+        const apart = phone && order.indexOf(other) <= n;
+        expect(await rowsOf(other, phone)).toEqual(layouts[apart ? n - 1 : n]!);
+        if (apart) {
+          const [mine, all] = [(await other.page.locator(".call-mine").boundingBox())!, (await other.page.locator(".call-player").boundingBox())!];
+          expect([mine.height < all.height * 0.45, mine.width < all.width * 0.45]).toEqual([true, true]);
+        }
       }
       await shot(can, `video-${n + 1}`);
       await shot(umit, `video-${n + 1}`);

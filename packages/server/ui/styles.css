@@ -9643,7 +9643,6 @@ mark.msg-highlight {
   position: relative;
   overflow: hidden;
   border-radius: 8px;
-  background: #000;
 }
 .call-full {
   position: absolute;
@@ -9709,14 +9708,37 @@ button.call-words {
 /* All of them as large as they fit in --tall, as many columns and rows as cameras.ts says. */
 .call-pictures {
   display: grid;
-  grid-template-columns: repeat(var(--columns, 1), minmax(0, 1fr));
+  --columns: var(--all-columns, 1);
+  --shape: var(--all-shape, 4 / 3);
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
   gap: 4px;
-  width: min(100%, calc(var(--tall) * var(--columns, 1) * 4 / 3 / var(--rows, 1)));
+  width: min(100%, calc(var(--tall) * var(--columns) * (var(--shape)) / var(--all-rows, 1)));
   margin: 0 auto;
+}
+.call-offstage {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.call-sharing {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+}
+.call-sharing svg {
+  width: 15px;
+  height: 15px;
+}
+.call-control.phone-only {
+  display: none;
 }
 .call-picture {
   position: relative;
-  aspect-ratio: 4 / 3;
+  aspect-ratio: var(--shape);
   margin: 0;
   overflow: hidden;
   border-radius: 8px;
@@ -9838,6 +9860,46 @@ button.call-words {
   }
   .call-feed.elsewhere {
     --tall: 18dvh;
+  }
+  .call-control.phone-only {
+    display: inline-flex;
+  }
+  /* The place is for the others: mine is small, in a corner of theirs, or alone in one low row (Ümit #42971). */
+  .call-mine > .call-control {
+    display: none;
+  }
+  .call-mine:not(.with-screen > *) {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    z-index: 1;
+    width: auto;
+    /* Of one of theirs, so that it covers nobody's face. */
+    height: clamp(56px, calc(45% / var(--others-rows, 1)), 110px);
+    aspect-ratio: var(--mine-shape, 4 / 3);
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 35%);
+  }
+  .call-pictures:not(.with-screen) {
+    --columns: var(--others-columns, 1);
+    --shape: var(--others-shape, 4 / 3);
+    width: min(100%, calc(var(--tall) * var(--columns) * (var(--shape)) / var(--others-rows, 1)));
+  }
+  .call-pictures.only-mine {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+  }
+  .call-pictures.only-mine > .call-mine {
+    position: relative;
+    top: auto;
+    right: auto;
+    height: min(calc(var(--tall) * 0.36), 110px);
+  }
+  .call-player:has(.only-mine) {
+    background: none;
+  }
+  .call-feed:not(.full) .call-player:has(.only-mine) > .call-full {
+    display: none;
   }
   .call-wave {
     height: 24px;

@@ -11,7 +11,7 @@ import { CALL_CLOSED, MAX_CALL_AGENTS, MAX_CALL_PEOPLE, SYSTEM_AGENT_ID, isSpoke
 import { chooseVoice } from "./agentvoice";
 import { ApiError, postJson, SESSION_KEY } from "./api";
 import { drawFeed, feedShown } from "./callfeed";
-import { cameraNote, drawCamera, drawScreen, followCameras, pictureDue, pictures, pressCamera, pressScreen, showing } from "./cameras";
+import { cameraNote, drawCamera, drawScreen, followCameras, myPictureButtons, pictureDue, pictures, pressCamera, pressScreen, seenByNote, showing } from "./cameras";
 import { askChoice } from "./dialogs";
 import { dom, HANDHELD, PHONE, roomBehind } from "./dom";
 import { errorText, nameList } from "./format";
@@ -69,7 +69,10 @@ function audioSession(type: "play-and-record" | "auto"): void {
   if (session) session.type = type;
 }
 
-/** Opens the microphone and the way out for sound. Call it in the tap itself. */
+/**
+ * Opens the microphone and the way out for sound. Call it in the tap itself, of the button that calls or joins: a phone
+ * shows its sign for an open microphone at once, which looked like being heard while still choosing (Ümit #42968).
+ */
 function openSound(): { mine: Sound; ready: Promise<void> } {
   if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === "undefined") {
     throw new Error("Calls need the microphone, which this browser gives only to an https address (or localhost). Open Agent Hub at its https address.");
@@ -305,7 +308,7 @@ const mayListen = (conv: Conversation): string[] =>
  * Whom to ring and which agents listen (Ümit #40622), each with a tick: people ticked and agents not, or as last time in
  * this room. `calling`: a call to begin; else one going on, whose listening agents are changed. Undefined: not after all.
  */
-function pick(conv: Conversation, calling: boolean): Promise<Pick | undefined> {
+function pick(conv: Conversation, calling: boolean, chosen?: (picked: Pick) => void): Promise<Pick | undefined> {
   const dialog = h("dialog", "dialog ask-dialog call-pick");
   const heading = calling ? `Call in ${conversationTitle(conv)}` : "Agents listening to this call";
   dialog.setAttribute("aria-label", heading);
@@ -389,6 +392,7 @@ function pick(conv: Conversation, calling: boolean): Promise<Pick | undefined> {
       answer = { ring: ring.chosen(), listen: listen.chosen(), aloud: aloudTick.checked };
       if (calling) localStorage.setItem(PICKS_KEY, JSON.stringify({ ...lastPicks(), [conv.id]: answer }));
       dialog.close();
+      chosen?.(answer);
     });
     dialog.addEventListener("close", () => {
       dialog.remove();
@@ -418,19 +422,18 @@ function callRoom(): void {
   // Where the call was started is where people look for its end (Ümit's first room call: "I can't close the room").
   if (now.call?.room?.id === conv.id) return hangUp();
   if (now.call) return showNotice("You are in another call. Hang up first: a room's call is its own.");
-  void step(true, async () => {
-    if (!running) {
-      const picked = await pick(conv, true);
-      return picked && postJson<CallSeatResponse>("/api/calls/room", { room: conv.id, device, ...picked });
-    }
+  if (busy) return;
+  const into = (how: object): void => void step(true, () => postJson<CallSeatResponse>("/api/calls/room", { room: conv.id, device, ...how }));
+  if (!running) void pick(conv, true, into);
+  else {
     const written = page.speechToText ? "What everyone says is written into this room by speech-to-text, for its agents too." : "It is not written down: this Hub has no speech-to-text service.";
-    const answer = await askChoice(
+    void askChoice(
       `Join the call in ${conversationTitle(conv)}?`,
       [`In it: ${others(running.people)}.${heardBy(running.listening)}`, `${written} The sound is not kept. Experimental.`],
-      ["Join"]
+      ["Join"],
+      () => into({ call: running.call, listening: running.listening })
     );
-    return answer === null ? undefined : postJson<CallSeatResponse>("/api/calls/room", { room: conv.id, device, call: running.call, listening: running.listening });
-  });
+  }
 }
 
 /** " codex and jack are listening." */
@@ -665,6 +668,12 @@ function lineOf(at: MyCall, titled?: "here" | "elsewhere"): HTMLElement[] {
     show.title = "Open the call in the main pane";
     parts.push(show);
   }
+  const seen = titled ? seenByNote(at.listening ?? []) : "";
+  if (seen) {
+    const note = h("span", "call-sharing");
+    setIcon(note, showing() === "screen" ? "monitor-up" : "video", seen);
+    parts.push(note);
+  }
   if (cameraNote()) parts.push(h("span", "call-camera-note", cameraNote()));
   return parts;
 }
@@ -682,6 +691,13 @@ function callControls(): HTMLElement[] {
   end.title = "Hang up";
   end.setAttribute("aria-label", end.title);
   return [camera, screen, mute, end];
+}
+
+/** On a phone, whose own picture is too small for them (styles.css). */
+function amongButtons(button: HTMLButtonElement): HTMLButtonElement {
+  button.classList.remove("call-flip", "call-backdrop");
+  button.classList.add("phone-only");
+  return button;
 }
 
 function ringCard(ring: IncomingRing): HTMLElement {
@@ -784,7 +800,7 @@ export function draw(): void {
   const next = JSON.stringify([now, noticeText, bar, sound?.muted, sound?.ticket, busy, showing(), cameraNote(), pictures.childElementCount, elsewhere, sound?.heard !== undefined, words]);
   if (next === drawn) return;
   drawn = next;
-  drawFeed(mine ? { title: at.room ? `Call in ${at.room.name}` : "Call", line: lineOf(at, elsewhere ? "elsewhere" : "here"), pictures, words: drawWords(at), buttons: callControls(), heard: sound?.heard, said: sound?.said, elsewhere } : undefined);
+  drawFeed(mine ? { title: at.room ? `Call in ${at.room.name}` : "Call", line: lineOf(at, elsewhere ? "elsewhere" : "here"), pictures, words: drawWords(at), buttons: [...(showing() === "camera" ? myPictureButtons().map(amongButtons) : []), ...callControls()], heard: sound?.heard, said: sound?.said, elsewhere } : undefined);
   const shown: HTMLElement[] = now.rings.map(ringCard);
   if (noticeText) {
     const note = h("div", "call-card call-note", noticeText);

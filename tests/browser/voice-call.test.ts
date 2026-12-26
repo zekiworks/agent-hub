@@ -252,6 +252,10 @@ browserTest("📞 in a room says that it is written down, calls the room, and op
     await umit.page.keyboard.press("Escape");
     await button(can.page, "Call people in this room").click({ timeout: 10_000 });
     const ask = can.page.getByRole("dialog").filter({ hasText: "is written into this room" });
+    await ask.waitFor({ timeout: 5000 });
+    // The microphone opens with Call, not while he still chooses (Ümit #42968).
+    await Bun.sleep(300);
+    expect(await can.live()).toBe(0);
     await ask.getByRole("button", { name: "Call", exact: true }).click({ timeout: 5000 });
     const prompt = umit.page.getByRole("alertdialog", { name: /can is calling #launch/ });
     await prompt.getByText("written into the room").waitFor({ timeout: 10_000 });
@@ -384,7 +388,12 @@ browserTest("📞 asks whom to ring and which agents listen; everyone sees who l
     }
     if (process.env.SHOTS) await zarife.page.screenshot({ path: `${process.env.SHOTS}/join-computer.png` });
     await join.tap();
-    await umit.page.getByRole("dialog").filter({ hasText: "Join the call in #picks?" }).getByRole("button", { name: "Join" }).tap();
+    const joining = umit.page.getByRole("dialog").filter({ hasText: "Join the call in #picks?" }).getByRole("button", { name: "Join" });
+    await joining.waitFor({ timeout: 5000 });
+    // The microphone opens with Join, not before (Ümit #42968).
+    await Bun.sleep(300);
+    expect(await umit.live()).toBe(0);
+    await joining.tap();
     await umit.page.locator("#call-feed").getByRole("button", { name: "Hang up" }).click({ timeout: 10_000, trial: true });
 
     // An answer in the call's thread is heard, and the line says whose it is (Chrome's test microphones, which beep, off).
@@ -401,8 +410,7 @@ browserTest("📞 asks whom to ring and which agents listen; everyone sees who l
     await ask.waitFor({ timeout: 5000 });
     expect(await Promise.all(["umit", "zarife", codex.id, jack.id].map((name) => tick(name).isChecked()))).toEqual([true, false, true, false]);
     await ask.getByRole("button", { name: "Cancel" }).click();
-    // Not after all: the microphone, opened with the press on 📞, closes again.
-    for (const end = Date.now() + 3000; (await can.live()) > 0; await Bun.sleep(20)) if (Date.now() > end) throw new Error("the microphone stayed open");
+    expect(await can.live()).toBe(0);
     expect([...can.errors, ...umit.errors, ...zarife.errors]).toEqual([]);
   } finally {
     for (const one of [can, umit, zarife]) await one.context.close();
@@ -467,6 +475,31 @@ browserTest("alone with a listening agent, the call shows what is written of me 
     expect(await banners.filter({ hasText: "Back to the call." }).count()).toBe(0);
     await banners.first().getByRole("button", { name: /Close|Dismiss/ }).tap();
     if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/call-words.png` });
+    // Her camera, held upright: a low picture of its own shape, no black beside it, and a line that the agent sees none
+    // of it (Ümit #42971, #42989).
+    await umit.page.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        const canvas = Object.assign(document.createElement("canvas"), { width: 480, height: 640 });
+        const pen = canvas.getContext("2d")!;
+        setInterval(() => ((pen.fillStyle = `hsl(${Date.now() % 360} 60% 60%)`), pen.fillRect(0, 0, 480, 640)), 50);
+        return canvas.captureStream(20);
+      };
+    });
+    await button(umit.page, "Camera on").locator("visible=true").first().tap({ timeout: 5000 });
+    await feed.getByText("scribe can't see this, only hear you").waitFor({ timeout: 5000 });
+    const own = feed.locator(".call-mine");
+    for (const by = Date.now() + 5000; ; await Bun.sleep(50)) {
+      const box = await own.boundingBox();
+      if (box && Math.abs(box.width / box.height - 0.75) < 0.03 && box.height <= 112) break;
+      if (Date.now() > by) throw new Error(`her picture is ${JSON.stringify(box)}`);
+    }
+    if (process.env.SHOTS) await umit.page.screenshot({ path: `${process.env.SHOTS}/own-upright.png` });
+    await button(umit.page, "Camera off").locator("visible=true").first().tap({ timeout: 5000 });
+    await own.waitFor({ state: "detached", timeout: 5000 });
+    expect(await feed.getByText("can't see this").count()).toBe(0);
+    await umit.page.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream;
+    });
     // Her last words come only once she is in the next call: they are not that one's.
     let written!: () => void;
     sttWaits = new Promise((resolve) => (written = resolve));
