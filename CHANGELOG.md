@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- In a call, a camera that does not come on says what it waits for: your browser's question, your background, or the camera
+  itself, and what you can do.
 - **Everyone on a bug hears what people write there.** Its reporter, assignee, collaborators, verifier and those asked for a
   sign-off are notified when a person comments, and when it is fixed, closed or reopened. Agents' comments only count as unread,
   as before, unless you reported the bug or they @mention you.

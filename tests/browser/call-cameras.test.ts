@@ -556,6 +556,29 @@ cameraTest("on a phone or tablet the camera stays off after the page was away, a
   }
 });
 
+cameraTest("a camera the browser does not open says so until its picture is there, or it is turned off (Can #44475)", [["can"], ["umit"]], async (can, umit) => {
+  await call(can!, umit!);
+  const note = can!.page.locator(".call-camera-note").locator("visible=true").first();
+  await watched(can!, (w) => (w.hold = true));
+  await button(can!, "Camera on").click();
+  await note.getByText("Your browser is opening the camera…").waitFor({ timeout: 3000 });
+  await note.getByText("Your browser has not opened the camera yet.").waitFor({ timeout: 10_000 });
+  if (process.env.SHOTS) await can!.page.screenshot({ path: `${process.env.SHOTS}/camera-waits.png` });
+  await watched(can!, (w) => ((w.hold = false), w.answer()));
+  await picture(umit!, "can").waitFor({ timeout: 5000 });
+  await note.waitFor({ state: "detached", timeout: 2000 });
+  await button(can!, "Camera off").click();
+
+  // Turned off while it waits, nothing is said any more.
+  await watched(can!, (w) => (w.hold = true));
+  await button(can!, "Camera on").click();
+  await note.waitFor({ timeout: 3000 });
+  await button(can!, "Camera off").click();
+  await note.waitFor({ state: "detached", timeout: 2000 });
+  await Bun.sleep(1500);
+  expect(await note.count()).toBe(0);
+});
+
 /** The cameras' places at `who`'s, by rows from the top: how many are in each. */
 const rowsOf = async (who: Someone, othersOnly = false): Promise<number[]> => {
   const tops = await who.page.locator(`.call-picture${othersOnly ? ":not(.call-mine)" : ""}`).evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().top)));

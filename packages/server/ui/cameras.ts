@@ -16,6 +16,7 @@ import { CAMERA_PICTURE, PICTURES, PICTURE_MS, PICTURE_QUALITY, PICTURE_SIDE, PI
 import { SESSION_KEY } from "./api";
 import { backdrop, closeMenu, dress, dressedView, nobodyNote, whenBackdropChanges, type Dressing } from "./backdrop";
 import { draw, showNotice, type Sound } from "./calls";
+import { reportVoice } from "./crashlog";
 import { HANDHELD } from "./dom";
 import { h } from "./html";
 import { icon, setIcon } from "./icons";
@@ -119,10 +120,48 @@ export function showing(): PictureSource[] {
   return [...(camera ? ["camera" as const] : []), ...(screen ? ["screen" as const] : [])];
 }
 
-/** What the call's line says of my camera: a phone or tablet, back in front, leaves it off until I press again. */
+/** What the call's line says of my camera: what it waits for, or that a phone or tablet, back in front, leaves it off until I press again. */
 export function cameraNote(): string {
-  return HANDHELD && paused ? "Your camera went off while you were away." : "";
+  return waits || (HANDHELD && paused ? "Your camera went off while you were away." : "");
 }
+
+/** Pressed, the camera is on for its button at once: what keeps the picture is said after SLOW_MS, what to do after STUCK_MS (Can #44475). */
+const SLOW_MS = 800;
+const STUCK_MS = 8000;
+let waits = "";
+let waitTimers: ReturnType<typeof setTimeout>[] = [];
+
+/** My camera waits for `what`: `now` is said, then `stuck`, and the Hub's log is told once. Until waitOver. */
+function wait(what: string, now: string, stuck: string): void {
+  waitOver();
+  const since = performance.now();
+  const say = (words: string): void => {
+    waits = words;
+    draw();
+  };
+  waitTimers = [
+    setTimeout(say, SLOW_MS, now),
+    setTimeout(async () => {
+      say(stuck);
+      const allowed = await navigator.permissions?.query({ name: "camera" as PermissionName }).then(({ state }) => state, () => "?");
+      reportVoice(`the camera in a call waits for ${what} since ${Math.round(performance.now() - since)} ms; permission ${allowed}; backdrop ${backdrop()}.`);
+    }, STUCK_MS),
+  ];
+}
+
+function waitOver(): void {
+  for (const timer of waitTimers) clearTimeout(timer);
+  waitTimers = [];
+  if (!waits) return;
+  waits = "";
+  draw();
+}
+
+/** Its first picture is there, with the backdrop if one is chosen. */
+function pictureCame(): void {
+  if (camera?.stream && (camera.dressing ? camera.dressing.count > 0 : view.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)) waitOver();
+}
+view.addEventListener("loadeddata", pictureCame);
 
 export function pressCamera(): void {
   if (camera) turnOff();
@@ -147,6 +186,13 @@ async function openCamera(facing: Facing): Promise<void> {
   const mine: Camera = { facing, asked, onItsWay, takenAt: 0, takenOf: -1, pace: new Pace(() => takeCamera(mine)) };
   camera = mine;
   draw();
+  wait(
+    "the browser",
+    HANDHELD ? "Your phone is opening the camera…" : "Your browser is opening the camera…",
+    HANDHELD
+      ? "Your phone has not opened the camera yet. Answer its question, or allow the camera for Agent Hub in its settings."
+      : "Your browser has not opened the camera yet. Answer its question at the top of the window, or allow the camera in your computer's privacy settings."
+  );
   try {
     const stream = await openMedia({ video: { facingMode: facing, width: { ideal: PICTURE_SIDE }, height: { ideal: (PICTURE_SIDE * 3) / 4 } } });
     // Turned off, hung up or moved while the browser asked.
@@ -188,7 +234,7 @@ function dressCamera(): void {
   mine.takenOf = -1;
   if (backdrop() === "none") mine.bare = true;
   else {
-    const dressing = dress(view, shownPeople, drawMine, () => {
+    const dressing = dress(view, shownPeople, () => (drawMine(), pictureCame()), () => {
       if (camera !== mine) return;
       turnOff();
       showNotice("Your background could not be put in, so your camera went off. Turn it on again to show your room as it is.");
@@ -196,6 +242,12 @@ function dressCamera(): void {
     if (!dressing) return;
     mine.dressing = dressing;
   }
+  wait(
+    "the first picture",
+    mine.dressing ? "Putting in your background…" : "Waiting for your camera's picture…",
+    mine.dressing ? "Your background is taking long. Choose another one, or None, with Background beside the camera." : "Your camera is on but sends no picture. Another app may be using it."
+  );
+  pictureCame();
   drawMine();
   mine.pace.in(0);
 }
@@ -290,6 +342,7 @@ function stop(stream: MediaStream): void {
 }
 
 function closeCamera(): void {
+  waitOver();
   if (camera?.stream) stop(camera.stream);
   camera?.dressing?.close();
   camera?.pace.stop();
