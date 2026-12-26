@@ -5,11 +5,11 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Message, MessagesResponse, PostMessageResponse, ViewerServerFrame } from "@agent-bus/protocol";
+import type { AgentServerFrame, Message, MessagesResponse, PostMessageResponse, ViewerServerFrame } from "@agent-bus/protocol";
 import type { BusServerHandle } from "@agent-bus/server";
 import { BusConnection, type Delivery } from "../packages/client/src/connection";
 import { BusTool, formatDelivery } from "../packages/client/src/tool";
-import { getJson, postJson, startBus, viewerSocket } from "./helpers";
+import { agentSocketUrl, getJson, postJson, startBus, viewerSocket } from "./helpers";
 
 let dataDir = "";
 let bus: BusServerHandle;
@@ -157,4 +157,82 @@ test("a handoff is checked before anything changes", async () => {
   expect(await offline.text()).toContain("@beta is not connected now. Nothing was changed");
   const stored = (await getJson<MessagesResponse>(bus, `/api/conversations/${ask.conversation.id}/messages`, "carol")).messages;
   expect(stored.find((m) => m.seq === gone.message.seq)?.wake).toEqual([alpha.id]);
+});
+
+/** An agent that acknowledges and sees only when told to; `do` sends "ack" or "seen" for message `seq`. */
+async function byHand(name: string): Promise<{ id: string; got: (seq: number, times?: number) => Promise<void>; do: (type: "ack" | "seen", seq: number) => void }> {
+  const ws = new WebSocket(agentSocketUrl(bus, { host: "h1", harness: "raw", path: `/tmp/handoff/${name}` }));
+  closers.push(() => ws.close());
+  const came: number[] = [];
+  const joined = Promise.withResolvers<string>();
+  ws.addEventListener("message", (event) => {
+    const frame = JSON.parse(String(event.data)) as AgentServerFrame;
+    if (frame.type === "joined") joined.resolve(frame.id);
+    if (frame.type === "deliver") came.push(frame.message.seq);
+  });
+  const id = await joined.promise;
+  return {
+    id,
+    got: async (seq, times = 1) => {
+      for (const by = Date.now() + 3000; came.filter((n) => n === seq).length < times; await Bun.sleep(5)) if (Date.now() > by) throw new Error(`${name} did not get #${seq}`);
+    },
+    do: (type, seq) => ws.send(JSON.stringify({ type, seq })),
+  };
+}
+
+test("whoever waits for those a message woke waits for the one it was handed to as well, until one deadline (Codex, PR 108)", async () => {
+  const [alpha, beta, gamma, delta] = [await agent("alpha"), await byHand("beta"), await byHand("gamma"), await byHand("delta")];
+  const write = async (): Promise<number> => {
+    const { message } = await send({ from: alpha.id, to: `@{${beta.id},${gamma.id},${delta.id},carol}`, text: "who takes this?", wake: [beta.id] });
+    expect(message.wake).toEqual([beta.id]);
+    for (const one of [beta, gamma, delta]) await one.got(message.seq);
+    return message.seq;
+  };
+  const wait = (seq: number, waitMs: number) => {
+    const began = Date.now();
+    const state = { over: false, ms: 0 };
+    const answer = getJson<{ message: Message }>(bus, `/api/messages/${seq}?as=${alpha.id}&until=seen&of=woken&waitMs=${waitMs}`, "carol").then(({ message }) => {
+      Object.assign(state, { over: true, ms: Date.now() - began });
+      return message;
+    });
+    return { state, answer };
+  };
+  const handOn = async (seq: number): Promise<void> => {
+    beta.do("ack", seq);
+    beta.do("seen", seq);
+    gamma.do("ack", seq);
+    await Bun.sleep(50);
+    expect((await handoff(seq, beta.id, [gamma.id])).status).toBe(200);
+    await gamma.got(seq, 2);
+    gamma.do("ack", seq);
+    delta.do("ack", seq);
+    await Bun.sleep(150);
+  };
+
+  const seq = await write();
+  const first = wait(seq, 3000);
+  await Bun.sleep(50);
+  await handOn(seq);
+  expect(first.state.over).toBe(false);
+  gamma.do("seen", seq);
+  const message = await first.answer;
+  expect(message.wake).toEqual([gamma.id]);
+  expect(message.receipts.find((r) => r.to === gamma.id)!.seenAt).not.toBeNull();
+  expect(first.state.ms).toBeLessThan(2000);
+
+  // Never seen: the handoff does not start the time anew.
+  const again = await write();
+  const second = wait(again, 700);
+  await handOn(again);
+  await second.answer;
+  expect(second.state.ms).toBeGreaterThanOrEqual(680);
+  expect(second.state.ms).toBeLessThan(1000);
+
+  // Deleted meanwhile: there is nothing more to wait for.
+  const gone = await write();
+  const third = wait(gone, 3000);
+  await Bun.sleep(50);
+  expect((await postJson(bus, `/api/messages/${gone}/delete`, { from: alpha.id })).status).toBe(200);
+  expect((await third.answer).deletedAt).toBeNumber();
+  expect(third.state.ms).toBeLessThan(1000);
 });

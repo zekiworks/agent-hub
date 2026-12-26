@@ -130,7 +130,7 @@ export function sendFrame(ws: Socket, frame: AgentServerFrame | ViewerServerFram
   ws.send(JSON.stringify(frame));
 }
 
-type ReceiptWaiter = { done: (r: Receipt) => boolean; resolve: () => void };
+type ReceiptWaiter = { done: (r: Receipt) => boolean; resolve: (came: boolean) => void };
 
 export class Hub {
   /** Live agent sockets by participant id. */
@@ -930,6 +930,8 @@ export class Hub {
   messageChanged(message: Message, conversation: Conversation, moved = false): void {
     const frame = JSON.stringify({ type: "changed", message, conversation, ...(moved ? { moved: true as const } : {}) } satisfies ViewerServerFrame);
     for (const ws of this.viewersOf(conversation)) ws.send(frame);
+    // Deleted, or handed to another agent: whoever waits for its receipts looks at it anew (getMessageReceipts).
+    for (const waiter of this.receiptWaiters.get(message.seq) ?? []) waiter.resolve(true);
     // A deleted message leaves the pinned list, which is part of the conversation.
     if (message.deletedAt) this.conversationsChanged();
   }
@@ -1001,22 +1003,26 @@ export class Hub {
     for (const ws of this.viewersOf(this.db.getConversation(message.conversationId))) ws.send(frame);
     for (const ws of this.agentSockets.get(message.from) ?? []) ws.send(frame);
     for (const waiter of this.receiptWaiters.get(seq) ?? []) {
-      if (message.receipts.every(waiter.done)) waiter.resolve();
+      if (message.receipts.every(waiter.done)) waiter.resolve(true);
     }
   }
 
-  /** Resolves once `done` holds for every receipt of message `seq` (checked on each receipt), or after `waitMs`. */
-  async waitForReceipts(seq: number, done: (r: Receipt) => boolean, waitMs: number): Promise<void> {
-    const { promise, resolve } = Promise.withResolvers<void>();
+  /**
+   * True once `done` holds for every receipt of message `seq` (checked on each receipt), or the message itself changed;
+   * false after `waitMs`, or as the Hub stops.
+   */
+  async waitForReceipts(seq: number, done: (r: Receipt) => boolean, waitMs: number): Promise<boolean> {
+    const { promise, resolve } = Promise.withResolvers<boolean>();
     const waiter = { done, resolve };
     let waiters = this.receiptWaiters.get(seq);
     if (!waiters) this.receiptWaiters.set(seq, (waiters = new Set()));
     waiters.add(waiter);
-    const timer = setTimeout(resolve, waitMs);
-    await promise;
+    const timer = setTimeout(() => resolve(false), waitMs);
+    const came = await promise;
     clearTimeout(timer);
     waiters.delete(waiter);
     if (waiters.size === 0) this.receiptWaiters.delete(seq);
+    return came;
   }
 
   // ---- Live output ----
@@ -1078,7 +1084,7 @@ export class Hub {
   /** Before the servers stop: resolves every receipt waiter and cancels the coalescing timers. */
   stop(): void {
     this.stopped = true;
-    for (const waiters of this.receiptWaiters.values()) for (const waiter of waiters) waiter.resolve();
+    for (const waiters of this.receiptWaiters.values()) for (const waiter of waiters) waiter.resolve(false);
     this.receiptWaiters.clear();
     clearTimeout(this.viewerParticipantsTimer);
     clearTimeout(this.resourcesTimer);
