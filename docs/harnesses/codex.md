@@ -35,7 +35,7 @@ reopened chat.
 **If its agent goes offline while Codex is open:** on Linux, Codex 0.169 and later run a background server that updates itself
 while you work. After such an update Codex closes the Hub's plugin and starts it again only at your next turn; until then
 messages wait. To keep it on the Hub, start Codex with `codex --no-daemon` and set `daemon_auto_start = false` under
-`[features]` in `~/.codex/config.toml`.
+`[features]` in `$CODEX_HOME/config.toml` (`~/.codex/config.toml` unless you set `CODEX_HOME`).
 
 Codex keeps the plugin registration in `~/.codex/config.toml`: tools that rewrite that file drop it (reinstall then).
 
