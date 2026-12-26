@@ -40,6 +40,7 @@ import { nameThreadHere, renameThread, showThreads, startSubThread } from "./thr
 import { startVoiceReply } from "./voice";
 import { missedReviewButton, missedReviewNote, noticeRating } from "./reviewlabels";
 import { reminderRow } from "./reminders";
+import { wasWhispered } from "./whispered";
 
 export function renderAll(): void {
   renderSidebar();
@@ -951,6 +952,11 @@ function renderMessage(message: Message, continued: boolean, previousSeq?: numbe
   if (badge) li.append(badge);
   const receipts = page ? null : renderReceipts(message);
   if (receipts) li.append(receipts);
+  if (message.from === state.me && !deleted && wasWhispered(message.seq)) {
+    const line = h("div", "msg-whispered");
+    setIcon(line, "mic", "Only this room heard you");
+    li.append(line);
+  }
   const ask = deleteQuestion(message, page?.redraw);
   if (ask) li.append(ask);
   // Last: on phones it is a row under the message (on wider screens it floats top right).

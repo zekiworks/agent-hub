@@ -34,12 +34,14 @@ import { chosenSession } from "./live";
 import { loadMessages, receive } from "./loading";
 import { closeMention, handleMentionKey, updateMention } from "./mentions";
 import { placeConfirmed } from "./misplaced";
+import { renderMessages } from "./render";
 import { navigate, viewHash } from "./routing";
 import { currentDirectAgent, state, type Staged, type View } from "./state";
 import { draftReplaced } from "./suggest";
 import { noteAttention } from "./attention";
 import { clearProposal, proposalId } from "./commands";
 import { refetchMessage, replyExpected, replyPath } from "./threads";
+import { boxWhispered, markWhispered, whisperedIntoBox } from "./whispered";
 
 export async function uploadFile(file: File): Promise<FileRef> {
   const params = new URLSearchParams({ from: state.me, name: file.name });
@@ -192,7 +194,10 @@ export async function deliver(view: View, request: PostMessageRequest, chosen: C
   if (same) setReplyTo(undefined);
   // Groups not loaded yet (e.g. a draft that just became a group) get their history fetched.
   if (!state.caches.has(res.conversation.id)) void loadMessages(res.conversation.id);
+  if (chosen.whispered) markWhispered(res.message.seq);
   receive(res.message, res.conversation);
+  // Its line is there also when the message itself came first over the socket.
+  if (chosen.whispered) renderMessages();
   // A draft became a conversation, or the bus put it elsewhere (a person writing in a DM between others goes to the
   // group DM of its members and them): follow it there.
   if (view.kind === "draft" || res.conversation.id !== view.id) navigate({ kind: "conversation", id: res.conversation.id });
@@ -227,7 +232,7 @@ async function replyMoved(reply: Message, refused: string): Promise<void> {
 }
 
 /** Where the box is now: the conversation, or a thread of it (its draft is its own; codex-ui #14246). */
-function placeNow(): string {
+export function placeNow(): string {
   return `${viewHash(state.view)}/${draftThread(state.view) ?? ""}`;
 }
 
@@ -336,7 +341,7 @@ async function send(): Promise<void> {
   const sentFrom = placeNow();
   // Taken now: a reply picked or a conversation opened while files upload belongs to the next message (codex-ui
   // #11603, #11711), and so do files added meanwhile.
-  const chosen = chosenNow(view);
+  const chosen: Chosen = { ...chosenNow(view), ...(boxWhispered(sentFrom) ? { whispered: true as const } : {}) };
   const files = [...state.staged];
   // The message this place could not confirm may have arrived: asked first whether to replay it or send this anew
   // (Codex review of #38254), so Send never quietly posts what may then appear twice. Cancel leaves both as they are.
@@ -369,6 +374,7 @@ async function send(): Promise<void> {
       }
     }
     await postToView(view, text, fileIds, chosen);
+    if (chosen.whispered) whisperedIntoBox(undefined);
     clearSent(sentFrom, view, thread, text, files);
   } catch (err) {
     if (err instanceof Unconfirmed) {
@@ -385,6 +391,11 @@ async function send(): Promise<void> {
     if (placeNow() === sentFrom && !TOUCH.matches) dom.input.focus();
   }
 }
+
+// Emptied by hand, what is written next is no whisper.
+dom.input.addEventListener("input", () => {
+  if (!dom.input.value) whisperedIntoBox(undefined);
+});
 
 dom.composer.addEventListener("submit", (event) => {
   event.preventDefault();
