@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.4.0 (2026-12-28)
+
+Details: [docs/releases/v1.4.0.md](docs/releases/v1.4.0.md).
+
 - **The installer can set up speech.** Check **Speech** in the extensions list, or give `--extensions speech=http://HOST:PORT`,
   with the address of a llama.cpp server that runs LFM3-Audio: agents then hear and answer aloud in calls, voice messages and
   dictation become text, and messages can be read aloud. The Hub runs the speech-to-text service itself, and `agent-hub update`
