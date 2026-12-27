@@ -2,8 +2,7 @@
 // server at the address says a made-up sentence, and the speech-to-text service the Hub will run, started as the Hub
 // starts it, writes it down again with that same server. So its packages (and Whisper, where it is needed) are there
 // before the Hub first starts it.
-import { speech } from "../../server/src/speech";
-import { probe, SPOKEN, type ProbeResult } from "./extension-probe";
+import { probe, type ProbeResult } from "./extension-probe";
 import { findUv, sttCommand, sttEnv, sttSync, type ExtensionSetting } from "./extensions";
 
 /** Whisper is 1.6 GB, once. */
@@ -13,7 +12,8 @@ export async function checkSpeech(setting: ExtensionSetting & { url: string }, s
   if (!uv) {
     return { ok: false, reason: "this computer has no uv, the program that runs speech to text. Install it (https://docs.astral.sh/uv/getting-started/installation), then run this installer again" };
   }
-  const voice = await probe("speech", setting.url);
+  let sample = new ArrayBuffer(0);
+  const voice = await probe("speech", setting.url, (sound) => (sample = sound));
   if (!voice.ok) return voice;
   say("Speech: that server can speak. Getting the speech-to-text service ready (the first time it gets about 550 MB; this can take a few minutes)…");
   const sync = Bun.spawn(sttSync(uv), { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
@@ -32,10 +32,10 @@ export async function checkSpeech(setting: ExtensionSetting & { url: string }, s
       if (service.exitCode !== null || service.signalCode !== null) return { ok: false, reason: `the speech-to-text service did not start: ${lastLine(await errors)}` };
       if (Date.now() > end) return { ok: false, reason: "the speech-to-text service did not start within an hour" };
     }
-    const res = await fetch(`${url}/transcribe?english=liquid&language=en`, { method: "POST", body: await speech(SPOKEN, setting.url), signal: AbortSignal.timeout(90_000) });
+    const res = await fetch(`${url}/transcribe?english=liquid&language=en`, { method: "POST", body: sample, signal: AbortSignal.timeout(90_000) });
     // Where Whisper runs too, it writes this when LFM3-Audio is slow: that is how the Hub will work there as well.
     const { text = "", error } = (await res.json()) as { text?: string; error?: string };
-    if (!/checkout|page|works/i.test(text)) {
+    if (!heard(text)) {
       return { ok: false, reason: `the server at ${setting.url} speaks, but does not write down what it hears${error ? `: ${error}` : text ? ` (it wrote "${text.slice(0, 80)}")` : ""}` };
     }
     return { ok: true };
@@ -46,6 +46,9 @@ export async function checkSpeech(setting: ExtensionSetting & { url: string }, s
     await service.exited;
   }
 }
+
+/** The middle of SPOKEN, in order: single words of it may come up in anything (Codex #46230). */
+const heard = (text: string): boolean => / checkout page works? /.test(` ${text.toLowerCase().replace(/[^a-z]+/g, " ")} `.replace(/ check out /g, " checkout "));
 
 const lastLine = (text: string): string => text.trim().split("\n").at(-1)?.trim() || "it said nothing";
 

@@ -194,7 +194,11 @@ test("speech is taken only when the server speaks and writes down what it hears,
   const audio = model(audioServer());
   expect(await reason(audio.url)).toBe("ok");
   // Only made-up words were sent.
-  expect(audio.asked.filter((a) => a.path === "/tts").every((a) => a.body.includes("The checkout page works again."))).toBe(true);
+  expect(audio.asked.filter((a) => a.path === "/tts").map((a) => (JSON.parse(a.body) as { input: string }).input)).toEqual(["The checkout page works again."]);
+  expect(await reason(model(audioServer("the check-out page works again")).url)).toBe("ok");
+  for (const wrong of ["I cannot access the homepage.", "A page of news.", "It works. The page is the checkout."]) {
+    expect(await reason(model(audioServer(wrong)).url)).toContain("does not write down what it hears");
+  }
   const chat = model(chatServer());
   expect(await reason(chat.url)).toContain(`the server at ${chat.url} does not do what this needs, /tts (llama.cpp with LFM3-Audio)`);
   expect(await reason(model(nonsenseServer()).url)).toContain("it did not say an example sentence");
