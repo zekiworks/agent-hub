@@ -52,14 +52,17 @@ export function readSince(conversationId: string): number {
 }
 
 /**
- * Conversations with messages that came while their chat was closed for a call's pictures (Ümit #43605): they stay unread
+ * Conversations with messages that came while their chat was closed for a call's pictures (Ümit #43605) or behind the
+ * Workspace of a low window (overChat): they stay unread
  * until the newest message is really in sight (markViewed), wherever the chat opens again (Codex #44061).
  */
 const unseen = new Set<string>();
 
 /** Whether the open conversation `conversationId` has such messages. Asked before anything here marks it read. */
 export function notSeenYet(conversationId: string): boolean {
-  if (isCurrent(conversationId) && chatClosed() && state.unread.has(conversationId)) unseen.add(conversationId);
+  // Connected again, what came meanwhile is not counted yet, but its time is known (Codex #45250).
+  const newer = (): boolean => (state.conversations.get(conversationId)?.lastMessageAt ?? 0) > readSince(conversationId);
+  if (isCurrent(conversationId) && (chatClosed() || overChat()) && (state.unread.has(conversationId) || newer())) unseen.add(conversationId);
   return unseen.has(conversationId);
 }
 
