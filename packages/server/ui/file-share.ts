@@ -15,8 +15,23 @@ export interface AsPicture {
 /** A picture waiting for its second tap is drawn anew after this long: the page may show something else by then. */
 const PICTURE_MS = 15_000;
 
+/** How far a Share button's file is, and every button that shows it. */
+interface Held {
+  state: "idle" | "loading" | "ready";
+  /** Fetching, or the share sheet is open. */
+  busy: boolean;
+  file?: File;
+  draws: Set<() => void>;
+}
 /**
- * Share the file, never its private URL. Some phones require a second tap after the download finishes. On a linked
+ * The one file fetched for Share in a message's file row, by its address without the key. Apart from its button: a redraw
+ * of the message (somebody read it) replaces that one, and the file fetched for it was lost without a word (Ümit #46103).
+ */
+let rowHeld: { path: string; held: Held } | undefined;
+
+/**
+ * Share the file, never its private URL. Some phones require a second tap after the download finishes; the button says
+ * so in words, in a row too: only its colour changed there, and nothing seemed to happen (Ümit #46103). On a linked
  * video's card (`card`; Ümit #37690) it says Share in words, and `fetchFile` gets the video through the Hub whole. With
  * `picture`, `file` is that picture's name and kind.
  */
@@ -33,21 +48,29 @@ export function shareFileButton(
   const button = h("button", viewer ? "msg-action-btn doc-tool" : surface === "card" ? "link-video-btn" : "file-send-btn");
   button.type = "button";
   const title = picture ? "Share what the page shows as a picture" : `Share ${file.name} with another app`;
-  let ready: File | undefined;
-  function draw(state: "idle" | "loading" | "ready"): void {
+  const path = url.split("?")[0]!;
+  const held: Held = surface === "row" && rowHeld?.path === path ? rowHeld.held : { state: "idle", busy: false, draws: new Set() };
+  function draw(): void {
+    const { state } = held;
     const idle = picture ? "Share as a picture" : surface === "card" ? "Share" : "Share to another app";
     const label = state === "loading" ? (picture ? "Drawing the picture…" : "Getting the file…") : state === "ready" ? "Ready — tap Share again" : idle;
-    setIcon(button, picture ? "image" : "share", surface === "row" ? undefined : label);
+    setIcon(button, picture ? "image" : "share", surface === "row" && state === "idle" ? undefined : label);
     button.title = state === "idle" ? title : label;
     button.setAttribute("aria-label", state === "idle" && !viewer ? title : label);
     button.classList.toggle("file-share-ready", state === "ready");
+    button.disabled = held.busy;
   }
-  draw("idle");
+  const show = (state: Held["state"], busy: boolean): void => {
+    [held.state, held.busy] = [state, busy];
+    for (const each of held.draws) each();
+  };
+  held.draws.add(draw);
+  draw();
   button.addEventListener("click", async (event) => {
     // Keep the viewer's menu open for the second tap on iPhone.
     event.stopPropagation();
-    if (button.disabled) return;
-    if (!ready && !canShare()) {
+    if (held.busy) return;
+    if (!held.file && !canShare()) {
       const download = h("a");
       download.href = url;
       download.download = file.name;
@@ -58,10 +81,19 @@ export function shareFileButton(
       download.click();
       return;
     }
-    button.disabled = true;
+    if (surface === "row" && rowHeld?.held !== held) {
+      // Another file waiting for its tap is let go; one still being fetched ends on its own button.
+      const before = rowHeld?.held;
+      rowHeld = { path, held };
+      if (before && !before.busy) {
+        [before.state, before.file] = ["idle", undefined];
+        for (const each of before.draws) each();
+      }
+    }
     try {
-      if (!ready) {
-        draw("loading");
+      if (held.file) show("ready", true);
+      else {
+        show("loading", true);
         let blob: Blob;
         if (picture) blob = await picture.draw();
         else if (fetchFile) blob = await fetchFile();
@@ -70,31 +102,35 @@ export function shareFileButton(
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           blob = await res.blob();
         }
-        if (!button.isConnected) return;
-        ready = new File([blob], file.name, { type: file.mimeType });
+        const shown = button.isConnected;
+        if (!shown && surface !== "row") return;
+        held.file = new File([blob], file.name, { type: file.mimeType });
+        // Drawn again meanwhile: the button now in its place says Ready.
+        if (!shown) return;
       }
       // The file alone: with a title as well, the iPhone's Copy puts the name on the clipboard as a second item, so a
       // paste gave two things (in Agent Hub's box only the name), and other apps got the file twice (Ümit #28637, #29419).
-      await navigator.share({ files: [ready] });
-      ready = undefined;
+      await navigator.share({ files: [held.file] });
+      held.file = undefined;
     } catch (error) {
-      if (!(ready && error instanceof DOMException && error.name === "NotAllowedError")) {
-        ready = undefined;
+      if (!(held.file && error instanceof DOMException && error.name === "NotAllowedError")) {
+        held.file = undefined;
         if (!(error instanceof DOMException && error.name === "AbortError")) {
           if (picture) picture.failed("shared");
           else alert(`Could not share ${file.name}: ${errorText(error)}`);
         }
       } else if (picture) {
-        const waiting = ready;
+        const waiting = held.file;
         setTimeout(() => {
-          if (ready !== waiting) return;
-          ready = undefined;
-          draw("idle");
+          if (held.file !== waiting) return;
+          held.file = undefined;
+          show("idle", false);
         }, PICTURE_MS);
       }
     } finally {
-      draw(ready ? "ready" : "idle");
-      button.disabled = false;
+      // Let go meanwhile for another file: only one is kept.
+      if (surface === "row" && rowHeld?.held !== held) held.file = undefined;
+      show(held.file ? "ready" : "idle", false);
     }
   });
   return button;

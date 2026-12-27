@@ -106,6 +106,7 @@ For an opened file, ↪ (**Send in Hub**) sends just that file after you pick a 
 It works in **Published** too. In the file's ⋯, **Share to another app** opens the device's share sheet, while
 **Download a copy** saves the file; neither sends a Hub message. Share fetches only the file you choose. If your device
 shows **Ready — tap Share again**, tap it once more to open the share sheet.
+Share under a file in a message says the same, and keeps the file it got when its message is drawn again (Ümit #46103).
 Every file has a copy button (Ümit #38444, #38480), in a message (beside a voice message's player, and under a file shown
 in the text by `/inline`), in Files and in Published. A picture is copied as the
 picture and pastes in any app. No browser lets a page copy any other file (a video, a PDF, a CSV), so its button says
