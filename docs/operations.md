@@ -1306,7 +1306,9 @@ picture's upper corner.
   logged, and agents get no pictures.
 - **Size,** in three steps, by the longer side: 320 pixels up to 8 times a second (about 0.1 MB/s for each camera), 480
   pixels up to 12 times (0.2 MB/s) and 640 pixels up to 15 times (0.45 MB/s). The larger two are written with a little less
-  JPEG quality where a scene is full of detail, to stay within 17 and 32 kB each. Everyone begins with the first. Each person
+  JPEG quality where a scene is full of detail, to stay near 17 and 32 kB each, and never more than 20 and 36: with a full
+  bookshelf behind somebody they have fewer pixels instead, 480 or 320 wide, as many a second, and are tried larger again after
+  10 seconds, then ever more rarely. Everyone begins with the first. Each person
   gets each camera in the step that fits how large it is drawn on their screen, as far as the lines carry it: a small picture
   in a row stays small, one in the whole screen gets larger. No step is made while nobody gets it, and no picture while
   nobody looks.

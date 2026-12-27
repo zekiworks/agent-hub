@@ -8,9 +8,9 @@ const SHARE = 0.5;
 /** A step once reached is kept up to this many times that: on the edge it went up and down without end. */
 const SLACK = 1.5;
 /**
- * No more than this may be on its way at once, or one picture: a line may fall to 1 Mbit/s at any time, and then the sound
- * waits behind all of it, 0.3 s for so much. Two pictures of the second step fit. So the longer the way, the less goes over
- * it in a second, however quick it is.
+ * No more than this of the larger pictures may be on its way at once, and none of them has more: a line may fall to 1 Mbit/s
+ * at any time, and then the sound waits behind all of it, 0.3 s for so much. Two usual ones of the second step fit. So the
+ * longer the way, the less goes over it in a second, however quick it is.
  */
 export const WINDOW_BYTES = 36_000;
 /** Until the page has drawn one and says so, beside the way there and back. */
@@ -43,15 +43,21 @@ export interface Load {
 
 /** One of STEPS, from the first up slowly and down at once; ever more slowly where it does not hold, as going up and down is worse to look at than staying low. */
 export class Climb {
-  step = 0;
   private upAt = performance.now() + UP_MS;
   private wentUp = -Infinity;
   private again = AGAIN_MS;
 
+  constructor(public step = 0) {}
+
+  /** Whether it may go up by now. */
+  get free(): boolean {
+    return performance.now() >= this.upAt;
+  }
+
   /** `most`: the largest that would do now. Whether it changed. */
   to(most: number): boolean {
     const now = performance.now();
-    if (most === this.step || (most > this.step && now < this.upAt)) return false;
+    if (most === this.step || (most > this.step && !this.free)) return false;
     if (most > this.step) {
       this.step++;
       this.wentUp = now;
@@ -160,11 +166,6 @@ export class Line {
     return this.slow !== undefined && bytes * this.slow <= HOLD_MS * slack;
   }
 
-  /** The same of one that is there already, of a step the line has. */
-  takes(bytes: number): boolean {
-    return this.holds(bytes, SLACK);
-  }
-
   /** How long it takes until one of each of `all` has gone over it, where a way there and back takes `trip`, with so many of them at once. */
   private round(all: Load[], trip: number, atOnce: number): number {
     const largest = Math.max(...all.map(({ bytes }) => bytes));
@@ -184,7 +185,7 @@ export class Line {
       if (![largest(step), ...all.map(({ bytes }) => bytes)].every((bytes) => this.holds(bytes, slack))) return false;
       if (all.reduce((sum, { bytes, ms }) => sum + bytes / ms, 0) * this.slow! > SHARE * slack) return false;
       const least = loads(0);
-      const atOnce = aside ? all.length : Math.max(1, Math.floor(WINDOW_BYTES / Math.max(...all.map(({ bytes }) => bytes))));
+      const atOnce = aside ? all.length : Math.max(1, Math.floor(WINDOW_BYTES / Math.max(1, ...all.map(({ bytes }) => bytes))));
       return this.round(all, trip, atOnce) <= Math.max(STEPS[0].ms, this.round(least, trip, aside ? least.length : 2)) * RARER * (kept ? RARER : 1);
     };
     let most = STEPS.length - 1;

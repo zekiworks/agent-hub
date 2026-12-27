@@ -9,18 +9,17 @@ export const CAMERA_PICTURE = 0xc0;
 export const SCREEN_PIECE = 0xc1;
 
 /**
- * A camera's pictures, from the smallest: the longer side at most, how often one is taken, and the most bytes, many times
- * the usual 10 kB of the first. That one is for every line and every page; the others for whoever sees them that large on a
- * line that carries them (call-line.ts), each made only while someone does. Those are written with `quality` at most, and as much of it as
- * leaves them within `aim` bytes (LEAST_QUALITY at least), so that a line knows what comes, and of the second two at once do
- * not hold the sound up for long (WINDOW_BYTES).
+ * A camera's pictures, from the smallest: the longer side at most, how often one is taken, and the `most` bytes, for the
+ * first many times the usual 10 kB. That one is for every line and every page; the others for whoever sees them that large
+ * on a line that carries them (call-line.ts), each made only while someone does. Those are written with `quality` at most,
+ * and as much of it as leaves them within `aim` bytes, so that a line knows what comes; a scene too full of detail for `most`
+ * comes with fewer pixels (ui/picture-size.ts), as each has to be within WINDOW_BYTES, and of the second usually two.
  */
 export const STEPS = [
   { side: 320, ms: 125, quality: 0.6, aim: Infinity, most: 60_000, kind: CAMERA_PICTURE },
-  { side: 480, ms: 83, quality: 0.45, aim: 17_000, most: 110_000, kind: 0xc2 },
-  { side: 640, ms: 66, quality: 0.5, aim: 32_000, most: 160_000, kind: 0xc3 },
+  { side: 480, ms: 83, quality: 0.45, aim: 17_000, most: 20_000, kind: 0xc2 },
+  { side: 640, ms: 66, quality: 0.5, aim: 32_000, most: 35_900, kind: 0xc3 },
 ] as const;
-export const LEAST_QUALITY = 0.3;
 
 /** The step with this `side`; the smallest for anything else. */
 export const stepOf = (side: unknown): number => Math.max(0, STEPS.findIndex((step) => step.side === side));
