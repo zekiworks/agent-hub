@@ -89,3 +89,21 @@ browserTest("one tap on the suggestion chip takes the words and keeps the keyboa
     await close();
   }
 }, 30_000);
+
+browserTest("in the message box as one thin row nothing is suggested on a phone: the chip has no room beside the text", async () => {
+  const { page, close } = await phoneWithDraft();
+  try {
+    const chip = page.locator(".suggest-chip");
+    await chip.filter({ hasText: "world" }).waitFor({ timeout: 10_000 });
+    await page.evaluate(() => localStorage.setItem("agent-bus.box", "thin"));
+    await page.reload();
+    const asked: string[] = [];
+    page.on("request", (r) => void (r.url().includes("/api/box/") && asked.push(r.url())));
+    await page.locator("#composer-input").focus();
+    await page.keyboard.type("hello");
+    await Bun.sleep(700);
+    expect([asked, await chip.isVisible(), (await page.locator(".composer-ghost").textContent())!.trim()]).toEqual([[], false, ""]);
+  } finally {
+    await close();
+  }
+}, 30_000);

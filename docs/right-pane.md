@@ -536,7 +536,7 @@ with d1-2B on port 9963 and, if you want a second model, d1-Omni-2B on 9967, and
   word) and a space after it; a punctuation mark typed next goes back next to the word, a space typed next is not
   doubled. Escape drops it and what is on its way, Enter still sends what was typed. Nothing is asked or shown while an input method
   composes. Touch screens (no Tab) show the whole word as a chip in the row of buttons under the
-  text, where it never moves the box; off on phones too until ticked.
+  text, where it never moves the box; while the message box is one thin row they show none. Off on phones too until ticked.
 - The Hub answers only a signed-in person, only for a conversation they may read (agents get 403). It sends the
   service `POST URL/complete` with a `BoxCompleteBody` (packages/protocol): `{v: 1, kind: "complete", me,
   conversation: {id, kind, name?, title?, members}, messages: the latest 20 (deleted ones left out), draft: {text}}`,
