@@ -36,7 +36,7 @@ interface Probe {
   /** The extension (or the Hub) gives up after this long, so a slower server is no use. */
   limitMs: number;
   /** An Error says what is missing; the model's name where the extension shows it. */
-  ask: (url: string, signal: AbortSignal) => Promise<string | undefined>;
+  ask: (url: string, signal: AbortSignal, keep: (sound: ArrayBuffer) => void) => Promise<string | undefined>;
 }
 
 /** Said and written down again by the installer's check (speech-check.ts). */
@@ -47,12 +47,13 @@ const PROBES: Record<ModelExtension, Probe> = {
     api: "/tts (llama.cpp with LFM3-Audio)",
     // Its first sentence took over 7 s on a busy computer with 4 cores (jack #46189).
     limitMs: 60_000,
-    async ask(url, signal) {
+    async ask(url, signal, keep) {
       // Nobody there is told apart here; speech() puts every failure in its own words.
       await fetch(`${url}/health`, { signal });
       const wav = await speech(SPOKEN, url);
       // Half a second of its 24 kHz sound at least.
       if (wav.byteLength < 24_000 || Buffer.from(wav, 0, 4).toString("latin1") !== "RIFF") throw new Error("it did not say an example sentence");
+      keep(wav);
       return undefined;
     },
   },
@@ -140,8 +141,8 @@ async function modelOf(url: string, signal: AbortSignal): Promise<string | undef
 
 export type ProbeResult = { ok: true; model?: string } | { ok: false; reason: string };
 
-/** Asks the server at `url` (modelUrl) what `id` would ask it. A slow first answer is asked for once more. */
-export async function probe(id: ModelExtension, url: string): Promise<ProbeResult> {
+/** Asks the server at `url` (modelUrl) what `id` would ask it. A slow first answer is asked for once more. `keep` gets what it said. */
+export async function probe(id: ModelExtension, url: string, keep: (sound: ArrayBuffer) => void = () => {}): Promise<ProbeResult> {
   const { api, limitMs, ask } = PROBES[id];
   const giveUp = Math.max(limitMs, FIRST_MS);
   try {
@@ -151,7 +152,7 @@ export async function probe(id: ModelExtension, url: string): Promise<ProbeResul
       const timeout = AbortSignal.timeout(giveUp);
       const { promise: late, reject } = Promise.withResolvers<never>();
       timeout.addEventListener("abort", () => reject(new Error(`no answer within ${giveUp / 1000} s`)), { once: true });
-      const model = await Promise.race([ask(url, timeout), late]);
+      const model = await Promise.race([ask(url, timeout, keep), late]);
       took = performance.now() - start;
       if (took <= limitMs) return { ok: true, ...(model ? { model } : {}) };
     }
