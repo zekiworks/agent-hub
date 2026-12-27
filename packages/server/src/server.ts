@@ -96,7 +96,7 @@ export interface BusServerOptions {
    */
   gpudashSchedule?: boolean;
   /** Voice calls' waits, shorter in tests. */
-  calls?: { ringMs?: number; lostMs?: number; signInMs?: number; pauseMs?: number; turnMs?: number };
+  calls?: { ringMs?: number; lostMs?: number; quicker?: number; signInMs?: number; pauseMs?: number; turnMs?: number };
   /** The speech-to-text service (packages/stt, e.g. http://127.0.0.1:7810) that turns voice messages into text. */
   sttUrl?: string;
   /** A text-to-speech server (llama-server with LFM3-Audio, e.g. http://127.0.0.1:9941) that reads messages aloud. */

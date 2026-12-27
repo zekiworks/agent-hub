@@ -19,7 +19,7 @@ beforeAll(async () => {
 });
 afterAll(() => chrome?.close());
 // Whose page is closed is still in their call for a while: each test has a Hub of its own, so that nobody is left in one.
-beforeEach(() => void (hub = startHub({ humans: ["can", "umit", "cem", "eda", "ada", "bora"] })));
+beforeEach(() => void (hub = startHub({ humans: ["can", "umit", "cem", "eda", "ada", "bora"], calls: { quicker: 20 } })));
 afterEach(() => hub.stop());
 
 interface Seen {

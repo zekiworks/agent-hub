@@ -241,6 +241,8 @@ export interface CallsOptions {
   /** Shorter in tests. */
   ringMs?: number;
   lostMs?: number;
+  /** Tests: Line's. */
+  quicker?: number;
   signInMs?: number;
   /** A listening agent's turns: after everyone was quiet this long, and one agent's no closer together than this. */
   pauseMs?: number;
@@ -796,7 +798,7 @@ export class Calls {
   private tells(call: Call, seat: Seat, at: unknown, sent?: number): at is number {
     if (seat.clock.tells(at, performance.now(), sent)) return true;
     if (!seat.clock.lost) return false;
-    Object.assign(seat, { clock: new PageClock(), down: new Line(), up: new Line() });
+    Object.assign(seat, { clock: new PageClock(), down: new Line(this.options.quicker), up: new Line(this.options.quicker) });
     // Times by the old one say nothing by the new.
     for (const one of seat.ahead.values()) one.came = undefined;
     this.askAll(call);
@@ -1051,7 +1053,7 @@ export class Calls {
     const { video } = seat;
     seat.video = undefined;
     // The next one may be another page, on another line.
-    Object.assign(seat, { down: new Line(), up: new Line(), wants: undefined, gives: 0, oneSize: false, clock: new PageClock(), asking: undefined, clockDue: 0, sendingAt: undefined, sent: 0 });
+    Object.assign(seat, { down: new Line(this.options.quicker), up: new Line(this.options.quicker), wants: undefined, gives: 0, oneSize: false, clock: new PageClock(), asking: undefined, clockDue: 0, sendingAt: undefined, sent: 0 });
     seat.ahead.clear();
     seat.partial = undefined;
     seat.waiting.clear();
@@ -1184,7 +1186,7 @@ export class Calls {
   }
 
   private sit(call: Call, person: string, device: string): Seat {
-    const seat: Seat = { person, device, turn: 1, ticket: crypto.randomUUID(), muted: false, heard: new JitterBuffer(), talking: new Talking(), toldTalking: "", entry: ++this.entries, open: new Map(), shows: {}, down: new Line(), up: new Line(), gives: 0, oneSize: false, clock: new PageClock(), clockDue: 0, usedUntil: 0, ahead: new Map(), sent: 0, waiting: new Map(), trouble: noTrouble() };
+    const seat: Seat = { person, device, turn: 1, ticket: crypto.randomUUID(), muted: false, heard: new JitterBuffer(), talking: new Talking(), toldTalking: "", entry: ++this.entries, open: new Map(), shows: {}, down: new Line(this.options.quicker), up: new Line(this.options.quicker), gives: 0, oneSize: false, clock: new PageClock(), clockDue: 0, usedUntil: 0, ahead: new Map(), sent: 0, waiting: new Map(), trouble: noTrouble() };
     call.seats.set(person, seat);
     call.version++;
     this.await(seat, OPENING_MS);
