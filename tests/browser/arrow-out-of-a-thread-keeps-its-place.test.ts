@@ -13,8 +13,9 @@ let old: number;
 let recent: number;
 let reply: number;
 let dinner: string;
-/** A sub-thread of `old`. */
+/** A sub-thread of `old`, and a reply in it that starts none. */
 let sub: number;
+let plain: number;
 
 beforeAll(async () => {
   hub = startHub({ humans: ["maya", "bob"] });
@@ -28,8 +29,9 @@ beforeAll(async () => {
     for (let k = 0; k < 12; k++) reply = (await say(`Reply ${k}`, { replyToSeq: root })).seq as number;
     if (i === 5) {
       old = root;
+      plain = reply;
       sub = (await say("Sub-thread start", { replyToSeq: root })).seq as number;
-      await post(hub, `/api/messages/${sub}/title`, "bob", { from: "bob", title: "Sub-thread" });
+      await post(hub, `/api/messages/${sub}/title`, "bob", { from: "bob", title: "Sub-thread", sub: true });
       await say("Sub-thread answer", { replyToSeq: sub });
     } else recent = root;
   }
@@ -180,6 +182,36 @@ browserTest("phone: out of a sub-thread the room is at the thread it is in, with
     await context.close();
   }
 }, 40_000);
+
+for (const kind of ["a sub-thread", "a reply named by a link"]) {
+  browserTest(`phone: left before the thread has loaded, ${kind}, whose replies then come first, no message is missing either (Codex #45000)`, async () => {
+    await post(hub, "/api/settings", "maya", { from: "maya", key: "threads", value: true });
+    const { page, context, errors } = await openSite(hub, { human: "maya", phone: true, height: 750, hash: `#/c/${encodeURIComponent(dinner)}` });
+    const chain = Promise.withResolvers<void>();
+    const older = Promise.withResolvers<void>();
+    try {
+      await page.route("**/threads/*/messages", async (route) => (await chain.promise, route.continue()));
+      await page.route(/\/messages\?items=\d+&before/, async (route) => (await older.promise, route.continue()));
+      const thread = page.waitForRequest("**/threads/*/messages");
+      await page.goto(new URL(`/?direct${roomHash()}/t/${kind === "a sub-thread" ? sub : plain}`, page.url()).href);
+      await thread;
+      const paging = page.waitForRequest(/\/messages\?items=\d+&before/);
+      await leave(page);
+      await paging;
+      chain.resolve();
+      await page.locator(`#message-list .msg[data-seq="${old}"]`).waitFor({ timeout: 10_000 });
+      older.resolve();
+      await page.getByText("Message 6:").first().waitFor({ state: "attached", timeout: 10_000 });
+      expect(await inSight(page, old)).toBe(true);
+      expect(await listedFrom(page, old)).toEqual([5, ...Array.from({ length: 84 }, (_, i) => i + 6)]);
+      expect(errors).toEqual([]);
+    } finally {
+      chain.resolve();
+      older.resolve();
+      await context.close();
+    }
+  }, 40_000);
+}
 
 browserTest("phone: scrolled by a finger while the older messages come, the room stays there", async () => {
   const { page, context, errors } = await phoneAt(`/${roomHash()}/t/${old}`, 1200);
