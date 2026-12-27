@@ -98,6 +98,13 @@ browserTest("what is written in one published page goes on there when another on
     await Bun.sleep(1200);
     await page.keyboard.type("-after", { delay: 50 });
     expect(await first.locator("#filter").inputValue()).toBe("before-after");
+    // Left with a press beside it, it is not gone back to (Codex #45088).
+    await first.locator("h1").click();
+    await publish("Third", report("Third", 520), reports);
+    await page.locator('.pub-card:has(.pub-name:text-is("Third")) iframe.doc-frame').first().waitFor({ timeout: 10_000 });
+    await Bun.sleep(1200);
+    await page.keyboard.type("lost", { delay: 50 });
+    expect(await first.locator("#filter").inputValue()).toBe("before-after");
     expect(errors).toEqual([]);
   } finally {
     await context.close();
