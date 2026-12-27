@@ -88,6 +88,8 @@ function answerWithPicture(maxPixels: number, maxSide: number): void {
   /** What had the focus here last: gone from it when another page took it, and given back when asked (focus-guard.ts). */
   let focused: EventTarget | null = null;
   addEventListener("focusin", ({ target }) => (focused = target), true);
+  // Left by the reader, with a press beside it: a moment later the page still has the focus, not when it was taken (Codex #45088).
+  addEventListener("focusout", () => setTimeout(() => document.hasFocus() && document.activeElement === document.body && (focused = null)), true);
   addEventListener(
     "message",
     (event) => {
