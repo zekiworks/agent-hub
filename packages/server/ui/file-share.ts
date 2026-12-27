@@ -15,19 +15,27 @@ export interface AsPicture {
 /** A picture waiting for its second tap is drawn anew after this long: the page may show something else by then. */
 const PICTURE_MS = 15_000;
 
-/** How far a Share button's file is, and every button that shows it. */
+/** A file on its way to the share sheet. */
 interface Held {
-  state: "idle" | "loading" | "ready";
+  path: string;
+  state: "loading" | "ready";
   /** Fetching, or the share sheet is open. */
   busy: boolean;
   file?: File;
-  draws: Set<() => void>;
 }
 /**
- * The one file fetched for Share in a message's file row, by its address without the key. Apart from its button: a redraw
+ * The one file fetched for Share in a message's file row, by its address without the key. Apart from the button: a redraw
  * of the message (somebody read it) replaces that one, and the file fetched for it was lost without a word (Ümit #46103).
+ * It belongs to the file: every row that shows it, in two messages too, says how far it is and can share it. Another
+ * file's Share takes its place, and the earlier one's late answer or failure is then dropped (as `allFiles` below).
  */
-let rowHeld: { path: string; held: Held } | undefined;
+let rowHeld: Held | undefined;
+/** How each row's Share button on the page draws itself. */
+const rowDraws = new WeakMap<HTMLButtonElement, () => void>();
+
+function drawRowShares(): void {
+  for (const button of document.querySelectorAll<HTMLButtonElement>("button.file-send-btn")) rowDraws.get(button)?.();
+}
 
 /**
  * Share the file, never its private URL. Some phones require a second tap after the download finishes; the button says
@@ -49,26 +57,30 @@ export function shareFileButton(
   button.type = "button";
   const title = picture ? "Share what the page shows as a picture" : `Share ${file.name} with another app`;
   const path = url.split("?")[0]!;
-  const held: Held = surface === "row" && rowHeld?.path === path ? rowHeld.held : { state: "idle", busy: false, draws: new Set() };
+  let own: Held | undefined;
+  const current = () => (surface !== "row" ? own : rowHeld?.path === path ? rowHeld : undefined);
+  const hold = (held: Held | undefined): void => {
+    if (surface === "row") rowHeld = held;
+    else own = held;
+  };
   function draw(): void {
-    const { state } = held;
+    const held = current();
+    const state = held?.state ?? "idle";
     const idle = picture ? "Share as a picture" : surface === "card" ? "Share" : "Share to another app";
     const label = state === "loading" ? (picture ? "Drawing the picture…" : "Getting the file…") : state === "ready" ? "Ready — tap Share again" : idle;
     setIcon(button, picture ? "image" : "share", surface === "row" && state === "idle" ? undefined : label);
     button.title = state === "idle" ? title : label;
     button.setAttribute("aria-label", state === "idle" && !viewer ? title : label);
     button.classList.toggle("file-share-ready", state === "ready");
-    button.disabled = held.busy;
+    button.disabled = held?.busy ?? false;
   }
-  const show = (state: Held["state"], busy: boolean): void => {
-    [held.state, held.busy] = [state, busy];
-    for (const each of held.draws) each();
-  };
-  held.draws.add(draw);
+  if (surface === "row") rowDraws.set(button, draw);
+  const show = surface === "row" ? drawRowShares : draw;
   draw();
   button.addEventListener("click", async (event) => {
     // Keep the viewer's menu open for the second tap on iPhone.
     event.stopPropagation();
+    const held = current() ?? { path, state: "loading", busy: false };
     if (held.busy) return;
     if (!held.file && !canShare()) {
       const download = h("a");
@@ -81,19 +93,11 @@ export function shareFileButton(
       download.click();
       return;
     }
-    if (surface === "row" && rowHeld?.held !== held) {
-      // Another file waiting for its tap is let go; one still being fetched ends on its own button.
-      const before = rowHeld?.held;
-      rowHeld = { path, held };
-      if (before && !before.busy) {
-        [before.state, before.file] = ["idle", undefined];
-        for (const each of before.draws) each();
-      }
-    }
+    held.busy = true;
+    hold(held);
+    show();
     try {
-      if (held.file) show("ready", true);
-      else {
-        show("loading", true);
+      if (!held.file) {
         let blob: Blob;
         if (picture) blob = await picture.draw();
         else if (fetchFile) blob = await fetchFile();
@@ -102,35 +106,39 @@ export function shareFileButton(
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           blob = await res.blob();
         }
-        const shown = button.isConnected;
-        if (!shown && surface !== "row") return;
+        // Another file's Share took its place meanwhile.
+        if (current() !== held) return;
         held.file = new File([blob], file.name, { type: file.mimeType });
-        // Drawn again meanwhile: the button now in its place says Ready.
-        if (!shown) return;
+        if (!button.isConnected) {
+          // Drawn again meanwhile: the button now in its place says Ready. An opened file's went with it.
+          if (surface === "row") held.state = "ready";
+          else hold(undefined);
+          return;
+        }
       }
       // The file alone: with a title as well, the iPhone's Copy puts the name on the clipboard as a second item, so a
       // paste gave two things (in Agent Hub's box only the name), and other apps got the file twice (Ümit #28637, #29419).
       await navigator.share({ files: [held.file] });
-      held.file = undefined;
+      if (current() === held) hold(undefined);
     } catch (error) {
-      if (!(held.file && error instanceof DOMException && error.name === "NotAllowedError")) {
-        held.file = undefined;
-        if (!(error instanceof DOMException && error.name === "AbortError")) {
-          if (picture) picture.failed("shared");
-          else alert(`Could not share ${file.name}: ${errorText(error)}`);
-        }
-      } else if (picture) {
-        const waiting = held.file;
-        setTimeout(() => {
-          if (held.file !== waiting) return;
-          held.file = undefined;
-          show("idle", false);
-        }, PICTURE_MS);
+      if (current() !== held) return;
+      if (held.file && error instanceof DOMException && error.name === "NotAllowedError") {
+        held.state = "ready";
+        if (picture)
+          setTimeout(() => {
+            if (current() !== held) return;
+            hold(undefined);
+            show();
+          }, PICTURE_MS);
+        return;
       }
+      hold(undefined);
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (picture) picture.failed("shared");
+      else alert(`Could not share ${file.name}: ${errorText(error)}`);
     } finally {
-      // Let go meanwhile for another file: only one is kept.
-      if (surface === "row" && rowHeld?.held !== held) held.file = undefined;
-      show(held.file ? "ready" : "idle", false);
+      held.busy = false;
+      show();
     }
   });
   return button;
