@@ -248,7 +248,31 @@ where it starts the page afresh.
 #### Pages that update by themselves
 
 A page of results that a script or an agent makes again and again can keep itself up to date for whoever has it open
-(Can #44376). Two things together do it, and each works alone.
+(Can #44376). There are two ways: the page takes its numbers from a file of data beside it, or its whole file is replaced.
+
+**Data beside the page** (Can #45233). Publish the data as JSON files in the same conversation, and name them in the head of
+the HTML file, by their published names, up to ten:
+
+```html
+<meta name="agent-hub-data" content="results.json">
+```
+
+The page hears what is in each when it has loaded, and again when that one gets a new version or its file is replaced (below).
+It does not start again, so whatever its reader filtered, sorted or unfolded is as they left it; the HTML is published again
+only when the page itself changes. Out of sight it hears of changes when it is shown.
+
+```js
+addEventListener("message", ({ source, data }) => {
+  if (source !== parent || data.type !== "agent-hub:data") return;
+  if (data.error) return say(data.error); // a sentence; keep what you have
+  draw(data.name, data.data, data.updatedAt); // the parsed JSON, and when it was published or replaced (ISO 8601)
+});
+```
+
+An opened page has no key to the Hub and cannot fetch the files itself, but it can send what it knows elsewhere. So it gets
+only files whose newest version was published by whoever published the page, and none while it is not published in that
+conversation itself. An error comes in their place also for a name not published, a file that is no JSON, and one over 10 MB.
+A downloaded copy hears nothing: put the latest data into the HTML too if it is to show something there.
 
 **Follow the newest version.** An HTML file with
 

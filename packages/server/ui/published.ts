@@ -20,6 +20,7 @@ import { h } from "./html";
 import { setIcon, type IconName } from "./icons";
 import { ownTaskButton } from "./inbox";
 import { mentionsIn } from "./mentions";
+import { fedInSight, feedPage, feedPublished } from "./page-data";
 import { closePane, paneView, refreshPane, workspaceMenuChanged } from "./pane";
 import { quietBefore } from "./quiet";
 import { pinButton } from "./render";
@@ -115,7 +116,7 @@ export function publishedChanged(conversationId: string): void {
 function listInSight(conversationId: string): boolean {
   if (document.hidden) return false;
   const pane = paneView();
-  return isCurrent(conversationId) || (pane?.kind === "conversation" && pane.id === conversationId) || followedInSight(conversationId);
+  return isCurrent(conversationId) || (pane?.kind === "conversation" && pane.id === conversationId) || followedInSight(conversationId) || fedInSight(conversationId);
 }
 document.addEventListener("visibilitychange", () => {
   for (const [id, { was }] of [...lists]) if (was === "stale" && listInSight(id)) void load(id);
@@ -154,6 +155,7 @@ async function load(conversationId: string): Promise<{ list?: PublishedName[]; f
     workspaceMenuChanged();
   }
   followPublished(conversationId);
+  feedPublished(conversationId);
   return answer;
 }
 
@@ -576,7 +578,7 @@ function versionView(version: PublishedVersion, conversationId: string): FileVie
   source.addEventListener("click", () => void hooks.showMessage(version.seq));
   const visible = [source];
   if (state.me) visible.push(sendFileButton(version.file, { seq: version.seq, conversationId }, true));
-  return fileView(version.file, visible, version.seq, undefined, () => newerThan(conversationId, version), version.id);
+  return feedPage(fileView(version.file, visible, version.seq, undefined, () => newerThan(conversationId, version), version.id), version.file, conversationId);
 }
 
 function blockOf(version: PublishedVersion, conversationId: string): Block {
