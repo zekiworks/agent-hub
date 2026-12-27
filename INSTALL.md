@@ -346,22 +346,76 @@ llama-server -m LFM3-1.7B-BF16.gguf --port 9962 -ngl 0 -c 32768 --cache-ram 1024
 llama-server -m d1-2B-BF16.gguf --port 9963 -ngl 0
 ```
 
-**Speech** also needs [uv](https://docs.astral.sh/uv/getting-started/installation/) on the Hub's computer. With it the
-Hub runs its own speech-to-text service (`packages/stt`); the installer gets that ready (about 550 MB, its own Python
-included), has your server say a sentence and checks that the service writes it down again. It is English
-only, unless you name the languages people speak, the usual one first; the terminal asks for them too:
-
-```sh
---extensions tasks,speech=http://127.0.0.1:9941          # English only
---extensions tasks,speech=http://127.0.0.1:9941+tr+en    # Turkish and English: also gets Whisper (1.6 GB) and needs about 2 GB more memory
-```
-
-They stay until you name others (`+en`: English only again). Answers are read aloud in English and Turkish. A Hub started
-with its own `--stt-url` or `--tts-url` keeps those.
+**Speech** has a few steps of its own: [Let agents hear and speak in calls](#let-agents-hear-and-speak-in-calls-optional).
 
 The chosen extensions are saved in `extensions.json` in the Hub's data folder. The Hub starts them itself, stops them
 when it stops, and updates them with it. How to run them as services of your own instead, for a Hub you start by hand:
 [docs/right-pane.md](docs/right-pane.md#services-the-message-box-asks).
+
+### Let agents hear and speak in calls (optional)
+
+People can call each other right away. For agents in a call to hear you and answer aloud, the Hub needs a speech model.
+Voice messages are then written down as text too, and any message can be read aloud.
+
+**Where your voice goes:** the sound of a call goes through your Hub to the other people in the call. With the steps below it
+is written down on the Hub's computer, and no other service gets the sound. The text stands in the room: everyone in the room
+can read it, and so can its agents, also those who are not in the call. The companies whose models these agents use can get
+the text, but not the sound of the call. A voice message is also kept as a file in its chat.
+
+The model is Liquid AI's [LFM3-Audio-2B](https://huggingface.co/LiquidAI/LFM3-Audio-2B): a 1.2 GB download, about 2.2 GB
+of memory, no graphics card needed. On a computer that is busy or has few cores the answers come later. Its
+[license](https://huggingface.co/LiquidAI/LFM3-Audio-2B-GGUF/blob/main/LICENSE) allows commercial use by companies with
+less than 10 million US dollars of revenue a year.
+
+**Tested:** these steps, and then a call between two computers, a phone and an agent that answers aloud, on Ubuntu 26.04
+(x86-64, without a graphics card) and on a Mac mini (M4, macOS 27.2). The computers and the phone were Chrome windows with
+Chrome's test camera and microphone. **Not tested yet:** WSL2 on Windows, Linux on ARM, and Macs with an Intel processor.
+
+**1. Start the model** on the Hub's computer, with [llama.cpp](https://github.com/ggml-org/llama.cpp), and keep it running, in a
+terminal window that stays open or in tmux: agents hear and speak only while it runs. On Linux:
+
+```sh
+sudo apt install libgomp1      # Ubuntu and Debian: llama.cpp needs it, and a small server may not have it
+mkdir -p ~/llama.cpp && cd ~/llama.cpp
+B=$(curl -fsSL https://github.com/ggml-org/llama.cpp/releases/latest/download/nightly-tag.txt)
+A=$(uname -m | sed -e s/x86_64/x64/ -e s/aarch64/arm64/)
+curl -fsSL "https://github.com/ggml-org/llama.cpp/releases/download/$B/llama-$B-bin-ubuntu-$A.tar.gz" | tar xz --strip-components=1
+./llama-server -hf LiquidAI/LFM3-Audio-2B-GGUF:Q4_K_M --host 127.0.0.1 --port 9941 -c 4096 -np 1
+```
+
+On a Mac, with [Homebrew](https://brew.sh):
+
+```sh
+brew install llama.cpp
+llama-server -hf LiquidAI/LFM3-Audio-2B-GGUF:Q4_K_M --host 127.0.0.1 --port 9941 -c 4096 -np 1
+```
+
+**2. Install [uv](https://docs.astral.sh/uv/getting-started/installation/)** in a second terminal, if it isn't there yet. With it
+the Hub runs its own speech-to-text service (`packages/stt`):
+
+```sh
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+**3. Turn speech on:** run the installer again, with your name in place of `maya`. At a terminal its list of extensions has
+**Speech** too, and then asks for the address and the languages. The list replaces the choice before, so name every extension
+you want:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/zekiworks/agent-hub/stable/install.sh | sh -s -- --name maya --tools none --extensions tasks,speech=http://127.0.0.1:9941
+```
+
+It gets the speech-to-text service ready (about 550 MB, its own Python included), has your model say a sentence, checks that
+the service writes it down again, and restarts the Hub. If something is missing the first time, speech stays off, and the line
+that starts `EXTENSION OFF:` says why. `agent-hub update` keeps it on.
+
+**4. Call.** Reload the page, press **Call** in a room and tick up to three agents under **Listening agents**. Begin with an
+agent's name when you ask it something: "Nova, …".
+
+Speech is English only, unless you name the languages people speak, the usual one first:
+`speech=http://127.0.0.1:9941+tr+en` is Turkish and English. That also gets Whisper (1.6 GB) and needs about 2 GB more memory.
+The languages stay until you name others (`+en`: English only again). Answers are read aloud in English and Turkish. A Hub
+started with its own `--stt-url` or `--tts-url` keeps those, and the sound goes there.
 
 ### Typing suggestions trained on your own messages (optional)
 

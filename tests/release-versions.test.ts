@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { releaseHighlights } from "../packages/server/src/release";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const read = (file: string): string => readFileSync(path.join(ROOT, file), "utf8");
@@ -64,6 +65,11 @@ describe(`every install command and pin says ${release}`, () => {
   test("the README's upgrade notes", () => {
     const readme = read("README.md");
     expect(/Upgrading\? See the \[([\d.]+) notes\]\(docs\/releases\/v([\d.]+)\.md/.exec(readme)?.slice(1)).toEqual([release, release]);
+  });
+
+  test("the release's notes name what is new, for `agent-hub update` to list", async () => {
+    using github = Bun.serve({ port: 0, fetch: (req) => new Response(Bun.file(path.join(ROOT, new URL(req.url).pathname.replace(`/v${release}/`, "/")))) });
+    expect(await releaseHighlights({ site: "", raw: github.url.origin }, `v${release}`)).not.toEqual([]);
   });
 
   test("the plugins named after the Hub's release", () => {
