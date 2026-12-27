@@ -8,6 +8,7 @@ import { isRecord } from "../../ask-ext/src/decide";
 import { itemOf, LIVE_PHRASING, needsProbability, requestFor } from "../../ask-ext/src/needs";
 import { completionTokens, promptOf, standIn, title } from "../../complete-ext/src/server";
 import { askModel } from "../../review-ext/src/decide";
+import { speech } from "../../server/src/speech";
 import { reviewAddress, type ExtensionId } from "./extensions";
 
 export type ModelExtension = Exclude<ExtensionId, "tasks" | "mail">;
@@ -38,7 +39,23 @@ interface Probe {
   ask: (url: string, signal: AbortSignal) => Promise<string | undefined>;
 }
 
+/** Said and written down again by the installer's check (speech-check.ts). */
+export const SPOKEN = "The checkout page works again.";
+
 const PROBES: Record<ModelExtension, Probe> = {
+  speech: {
+    api: "/tts (llama.cpp with LFM3-Audio)",
+    // Its first sentence took over 7 s on a busy computer with 4 cores (jack #46189).
+    limitMs: 60_000,
+    async ask(url, signal) {
+      // Nobody there is told apart here; speech() puts every failure in its own words.
+      await fetch(`${url}/health`, { signal });
+      const wav = await speech(SPOKEN, url);
+      // Half a second of its 24 kHz sound at least.
+      if (wav.byteLength < 24_000 || Buffer.from(wav, 0, 4).toString("latin1") !== "RIFF") throw new Error("it did not say an example sentence");
+      return undefined;
+    },
+  },
   typing: {
     api: "/completion with word probabilities (llama.cpp's own API)",
     limitMs: 3_000,

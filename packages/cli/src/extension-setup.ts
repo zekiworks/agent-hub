@@ -14,7 +14,8 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { probe, type ModelExtension, type ProbeResult } from "./extension-probe";
-import { EXTENSION_IDS, isExtensionId, modelUrl, readSettings, settingsFile, type ExtensionId, type ExtensionSetting, type ExtensionSettings } from "./extensions";
+import { checkSpeech } from "./speech-check";
+import { EXTENSION_IDS, isExtensionId, isLanguage, modelUrl, readSettings, settingsFile, type ExtensionId, type ExtensionSetting, type ExtensionSettings } from "./extensions";
 import { openTty, runMenu, SIGNAL_CODE, type MenuItem, type MenuTerminal, type SignalSource } from "./tool-menu";
 
 export const EXTENSIONS_HEADING = "Select Agent Hub extensions you want to include in your installation:";
@@ -67,6 +68,13 @@ const ABOUT: Record<ExtensionId, About> = {
     model: { server: "a decision or chat model server", sends: "every new message in the rooms where you set it up" },
     next: "choose the reviewers and the model in each room: room settings, Review",
   },
+  speech: {
+    title: "Speech",
+    about:
+      "Agents in a call hear what is said and answer aloud, voice messages get their words written under them, you can dictate, and messages can be read aloud. Needs a llama.cpp server with LFM3-Audio, whose address you give next, and uv on this computer. English only, unless you name other languages. LEAVES THE HUB: what is said in room calls, voice messages, dictation and the texts read aloud go to that server. The Hub writes what is said in a room call into that room.",
+    model: { server: "a llama.cpp server with LFM3-Audio", sends: "what is said in room calls, voice messages, dictation, and texts to read aloud" },
+    next: "call a room and tick the agents who should listen",
+  },
   mail: {
     title: "Email",
     about:
@@ -91,9 +99,22 @@ export function extensionItems(on: readonly ExtensionId[]): MenuItem[] {
   });
 }
 
-/** `tasks,typing=http://HOST:PORT` or `none`: the chosen extensions, with the address given for each. */
-export function parseChoice(text: string): Map<ExtensionId, string | undefined> {
-  const wanted = new Map<ExtensionId, string | undefined>();
+/** Language codes as typed ("tr en", "tr,en", "tr+en"), the usual one first; an Error names one Whisper does not know. */
+function languagesOf(text: string): string[] {
+  const codes = [...new Set(text.toLowerCase().split(/[\s,+]+/).filter(Boolean))];
+  const unknown = codes.find((code) => !isLanguage(code));
+  if (unknown !== undefined) throw new Error(`"${unknown}" is not a language code such as en, tr or de`);
+  return codes;
+}
+
+type Given = Pick<ExtensionSetting, "url" | "languages">;
+
+/**
+ * `tasks,typing=http://HOST:PORT` or `none`: the chosen extensions, with the address given for each. Speech may name
+ * its languages after it, the usual one first: `speech=http://HOST:PORT+tr+en`.
+ */
+export function parseChoice(text: string): Map<ExtensionId, Given> {
+  const wanted = new Map<ExtensionId, Given>();
   if (text.trim() === "none") return wanted;
   for (const part of text.trim().split(/[\s,]+/)) {
     const eq = part.indexOf("=");
@@ -101,7 +122,8 @@ export function parseChoice(text: string): Map<ExtensionId, string | undefined> 
     if (!isExtensionId(id)) throw new Error(`"${id}" is not an extension (${EXTENSION_IDS.join(", ")}, or none)`);
     if (wanted.has(id)) throw new Error(`${id} is there twice`);
     if (eq >= 0 && !ABOUT[id].model) throw new Error(`${id} needs no address`);
-    wanted.set(id, eq < 0 ? undefined : modelUrl(part.slice(eq + 1)));
+    const [, address = "", languages = ""] = (id === "speech" ? /^(.*?)((?:\+[a-z]+)*)$/i : /^(.*)$/).exec(part.slice(eq + 1)) ?? [];
+    wanted.set(id, eq < 0 ? {} : { url: modelUrl(address), ...(languages ? { languages: languagesOf(languages) } : {}) });
   }
   return wanted;
 }
@@ -117,6 +139,21 @@ async function readLine(term: Pick<MenuTerminal, "readByte">): Promise<string | 
   }
 }
 
+/** What people speak, for speech to text: undefined keeps what was chosen before, at first English only. */
+async function askLanguages(term: MenuTerminal, saved: string[] | undefined, say: Say): Promise<string[] | undefined> {
+  for (;;) {
+    term.write("Speech: what do people here speak? Codes, the usual one first, e.g. tr en. Any but English also needs Whisper (a 1.6 GB download and about 2 GB of memory).\n");
+    term.write(`Languages, or Enter for ${saved?.length ? saved.join(" ") : "English only"}: `);
+    const line = await readLine(term);
+    if (!line) return undefined;
+    try {
+      return languagesOf(line);
+    } catch (error) {
+      say(error instanceof Error ? error.message : String(error));
+    }
+  }
+}
+
 export interface Chosen {
   tasks: boolean;
   settings: ExtensionSettings;
@@ -124,19 +161,24 @@ export interface Chosen {
 }
 
 type Say = (line: string) => void;
-type Check = (id: ModelExtension, url: string) => Promise<ProbeResult>;
+type Check = (id: ModelExtension, setting: ExtensionSetting & { url: string }, say: Say) => Promise<ProbeResult>;
+const checkServer: Check = (id, setting, say) => (id === "speech" ? checkSpeech(setting, say) : probe(id, setting.url));
 
 /**
- * The server at `url` checked for `id`, and the setting to save. An address that was saved before stays on also when
+ * The server at the address checked for `id`, and the setting to save. An address that was saved before stays on also when
  * its server fails now (switched off for a while, say): an upgrade keeps what was chosen. undefined: not turned on.
  */
-async function check(id: ModelExtension, url: string, before: ExtensionSetting | undefined, ask: Check, say: Say): Promise<{ setting?: ExtensionSetting; reason?: string }> {
+async function check(id: ModelExtension, given: Given & { url: string }, before: ExtensionSetting | undefined, ask: Check, say: Say): Promise<{ setting?: ExtensionSetting; reason?: string }> {
+  const { url } = given;
+  // Languages chosen before stay until others are named.
+  const languages = given.languages ?? before?.languages;
+  const kept = { url, ...(languages?.length ? { languages } : {}) };
   say(`${ABOUT[id].title}: checking ${url} with an example, none of your messages…`);
-  const result = await ask(id, url);
+  const result = await ask(id, kept, say);
   const person = before?.person === undefined ? {} : { person: before.person };
   if (result.ok) {
     say(`${ABOUT[id].title}: that server can do it.`);
-    return { setting: { url, ...(result.model ? { model: result.model } : {}), ...person } };
+    return { setting: { ...kept, ...(result.model ? { model: result.model } : {}), ...person } };
   }
   if (before?.url === url) {
     say(`${ABOUT[id].title}: stays on as before, but does not work now: ${result.reason}.`);
@@ -146,14 +188,14 @@ async function check(id: ModelExtension, url: string, before: ExtensionSetting |
 }
 
 /** What --choice names, without asking: one without a usable server is not turned on, and `failed` says why. */
-export async function chooseFrom(choice: string, before: ExtensionSettings, say: Say, ask: Check = probe): Promise<Chosen> {
+export async function chooseFrom(choice: string, before: ExtensionSettings, say: Say, ask: Check = checkServer): Promise<Chosen> {
   const chosen: Chosen = { tasks: false, settings: {}, failed: [] };
   for (const [id, given] of parseChoice(choice)) {
     if (id === "tasks") chosen.tasks = true;
     else if (id === "mail") chosen.settings.mail = before.mail ?? {};
     else {
-      const url = given ?? before[id]?.url;
-      const { setting, reason } = url === undefined ? { reason: `it needs the address of ${ABOUT[id].model!.server}: ${id}=http://HOST:PORT` } : await check(id, url, before[id], ask, say);
+      const url = given.url ?? before[id]?.url;
+      const { setting, reason } = url === undefined ? { reason: `it needs the address of ${ABOUT[id].model!.server}: ${id}=http://HOST:PORT` } : await check(id, { ...given, url }, before[id], ask, say);
       if (setting) chosen.settings[id] = setting;
       else chosen.failed.push({ id, reason: reason! });
     }
@@ -167,7 +209,7 @@ export async function chooseOn(
   before: ExtensionSettings,
   tasks: boolean,
   say: Say,
-  ask: Check = probe,
+  ask: Check = checkServer,
   signals: SignalSource = process
 ): Promise<Chosen | keyof typeof SIGNAL_CODE> {
   const on = EXTENSION_IDS.filter((id) => (id === "tasks" ? tasks : before[id] !== undefined));
@@ -200,7 +242,8 @@ export async function chooseOn(
         say(error instanceof Error ? error.message : String(error));
         continue;
       }
-      const { setting, reason } = await check(id, url, saved, ask, say);
+      const languages = id === "speech" ? await askLanguages(term, saved?.languages, say) : undefined;
+      const { setting, reason } = await check(id, { url, ...(languages ? { languages } : {}) }, saved, ask, say);
       if (setting) {
         chosen.settings[id] = setting;
         break;

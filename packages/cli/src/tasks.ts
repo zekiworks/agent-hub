@@ -2,7 +2,7 @@
 // started by the Hub itself (service.ts), so one service is a whole Hub: the installer starts nothing else. It keeps
 // its database in the Hub's data folder, as when it runs on its own.
 import path from "node:path";
-import { startService } from "./service";
+import { bunScript, startService } from "./service";
 
 const SERVER = path.join(import.meta.dir, "../../task-ext/src/server.ts");
 
@@ -19,7 +19,7 @@ export async function startTasks(dataDir: string): Promise<TasksProcess> {
   const service = startService({
     label: "tasks",
     what: "the Tasks service",
-    script: SERVER,
+    command: bunScript(SERVER),
     port: 0,
     // Its secret is the one the Hub reads: <data dir>/task-extension.secret.
     env: (port) => ({ AGENT_HUB_DATA_DIR: dataDir, TASK_EXT_PORT: String(port), TASK_EXT_SECRET_FILE: undefined }),

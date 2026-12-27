@@ -312,6 +312,7 @@ itself and never tries another server.
 | Stand-in replies while an agent is offline (`standin`) | `/v1/chat/completions` | a person's message to the offline agent, and up to 12 messages before it |
 | The Inbox's "Waiting for your answer" (`needs`) | `/v1/systemone` (a decision model) | agents' messages in the listed people's conversations, each with 4 messages before it; at each start also those of the last 3 days that were not judged yet |
 | Reviews (`review`) | `/v1/systemone` or `/v1/chat/completions`, at `http://HOST:PORT` | every new message in the rooms where people turn reviews on |
+| Speech (`speech`): agents hear and answer aloud in calls, voice messages and dictation become text, messages are read aloud | llama.cpp with LFM3-Audio: `/tts` and `/v1/chat/completions` with sound | what is said in room calls, voice messages, dictation, and the texts read aloud |
 
 If the server runs on this computer, nothing leaves the computer. If it runs elsewhere, use an address only your own
 network can reach, or HTTPS: with plain `http://` the messages travel unencrypted. A server that asks for an API key
@@ -344,6 +345,19 @@ bash packages/ask-ext/scripts/setup.sh   # once: a CPU llama.cpp and d1-2B, then
 llama-server -m LFM3-1.7B-BF16.gguf --port 9962 -ngl 0 -c 32768 --cache-ram 1024
 llama-server -m d1-2B-BF16.gguf --port 9963 -ngl 0
 ```
+
+**Speech** also needs [uv](https://docs.astral.sh/uv/getting-started/installation/) on the Hub's computer. With it the
+Hub runs its own speech-to-text service (`packages/stt`); the installer gets that ready (about 550 MB, its own Python
+included), has your server say a sentence and checks that the service writes it down again. It is English
+only, unless you name the languages people speak, the usual one first; the terminal asks for them too:
+
+```sh
+--extensions tasks,speech=http://127.0.0.1:9941          # English only
+--extensions tasks,speech=http://127.0.0.1:9941+tr+en    # Turkish and English: also gets Whisper (1.6 GB) and needs about 2 GB more memory
+```
+
+They stay until you name others (`+en`: English only again). Answers are read aloud in English and Turkish. A Hub started
+with its own `--stt-url` or `--tts-url` keeps those.
 
 The chosen extensions are saved in `extensions.json` in the Hub's data folder. The Hub starts them itself, stops them
 when it stops, and updates them with it. How to run them as services of your own instead, for a Hub you start by hand:
