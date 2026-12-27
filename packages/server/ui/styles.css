@@ -8881,6 +8881,18 @@ ul.md-list ul.md-list { list-style: circle; }
 .box-thin .composer-tools > button {
   order: 1;
 }
+/* What was said so far, under the recorder (Codex #45349). */
+.box-thin .voice-words {
+  flex: 1 0 100%;
+  order: 2;
+  padding-bottom: 4px;
+}
+/* The phones' word chip has no room in it (suggest.ts). */
+@media (hover: none) and (pointer: coarse) {
+  .box-thin .composer-input-wrap :is(.suggest-chip, .suggest-dismiss, .composer-ghost) {
+    display: none;
+  }
+}
 @media (min-width: 641px) {
   .box-thin .composer {
     padding: 0 8px 6px;

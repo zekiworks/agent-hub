@@ -478,6 +478,12 @@ browserTest("a voice message shows its words while they are spoken, leaves the d
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/live-words.png` });
     const [wave, said] = [(await page.locator("#voice-wave").boundingBox())!, (await words.boundingBox())!];
     expect(said.y).toBeGreaterThanOrEqual(wave.y + wave.height);
+    // In the box as one thin row they are under the recorder, whose buttons stay free (Codex #45349).
+    await page.evaluate(() => document.querySelector(".app")!.classList.add("box-thin"));
+    const [rec, row] = [(await page.locator("#voice-rec").boundingBox())!, (await words.boundingBox())!];
+    expect([row.y >= rec.y + rec.height - 1, row.width > 200]).toEqual([true, true]);
+    for (const name of ["#voice-delete", "#voice-pause", "#voice-btn", "#send-btn"]) await page.locator(name).click({ trial: true, timeout: 2000 });
+    await page.evaluate(() => document.querySelector(".app")!.classList.remove("box-thin"));
     await page.locator("#voice-btn").click();
     await page.locator(".msg-audio audio").waitFor({ timeout: 10_000 });
     expect([await words.isVisible(), await words.textContent(), await box.inputValue()]).toEqual([false, "", "a draft"]);

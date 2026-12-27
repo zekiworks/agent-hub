@@ -30,6 +30,8 @@ export function setSuggestionsOn(on: boolean): void {
 
 /** The boxes that have suggestions now: how to forget what each has asked and shows. */
 const attached = new Set<() => void>();
+/** Touch screens, whose keyboards have no Tab. */
+const NO_TAB = window.matchMedia("(hover: none) and (pointer: coarse)");
 /** The word lists are fetched once, the first time a box is used with suggestions on. */
 let wordsAsked = false;
 
@@ -140,7 +142,7 @@ export function suggestions(input: HTMLTextAreaElement, options: SuggestOptions)
     chip.textContent = (typedPart + text).trim();
     chip.title = "Tap to add";
     chip.setAttribute("aria-label", `Add: ${chip.textContent}`);
-    const phone = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+    const phone = NO_TAB.matches;
     chip.hidden = !phone;
     dismiss.hidden = !phone;
   }
@@ -407,7 +409,8 @@ export function suggestions(input: HTMLTextAreaElement, options: SuggestOptions)
 const messageBox = suggestions(dom.input, {
   conversation: () => (state.view.kind === "conversation" ? state.view.id : undefined),
   placeChip: (chip, dismiss) => (dom.composer.querySelector(".composer-tools .tools-spacer") ?? dom.input).before(chip, dismiss),
-  busy: () => state.mention.open,
+  // On a touch screen the chip would take the text's place in a thin box, or make the box jump (composer.ts, Ümit #13025).
+  busy: () => state.mention.open || (NO_TAB.matches && dom.app.classList.contains("box-thin")),
 });
 
 /** The message box's text was replaced without typing (send.ts: a message was sent). */
