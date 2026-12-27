@@ -411,13 +411,17 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
           draw: async () => {
             await loaded;
             const { png, cut } = await pagePicture(content.querySelector<HTMLIFrameElement>("iframe.doc-frame")!);
-            if (cut) showToast("Only the first part is in the picture", undefined, undefined, [h("p", "", "The page is too long for one picture.")]);
+            if (cut) showToast(`Only the first part of ${file.name} is in the picture`, undefined, undefined, [h("p", "", "The page is too long for one picture.")]);
             return png;
           },
+          // By its name: seconds later another file may be open, or a newer edition, and this one no longer to be had here
+          // (Codex #45031, #45034).
           failed: (done) => {
+            const said = `${file.name} can't be ${done} as a picture`;
+            if (!content.isConnected) return void showToast(said).classList.add("move-toast-failed");
             const share = shareFileButton(file, url, "card");
             const how = share ? "Share sends the file instead:" : "Save the file instead:";
-            showToast(`This page can't be ${done} as a picture`, undefined, undefined, [h("p", "", how), share ?? saveFileButton(file, "card")]).classList.add("move-toast-failed");
+            showToast(said, undefined, undefined, [h("p", "", how), share ?? saveFileButton(file, "card")]).classList.add("move-toast-failed");
           },
         }
       : undefined;
