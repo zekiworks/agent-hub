@@ -4,6 +4,12 @@
 
 - **The arrow out of a thread keeps you where the thread is.** From a thread opened by a notification or a link it took you to
   the newest message of the room, far down; now to the message the thread starts from.
+- **Copy and share what a page shows as a picture.** With an HTML file open, a chart or a table of results, the copy button now
+  copies the page as you see it, with the tab you chose, from top to bottom; paste it into any app. In ⋯, **Share as a picture**
+  sends it to another app; a computer that cannot share has **Save as a picture**. With the source shown, copy gives the text, as
+  before.
+- **An opened file's name, buttons and ✕ are always one row,** on a phone, in a narrow Workspace and in a zoomed window, with ✕
+  at the right end. Buttons that find no room are in ⋯, where every one now says in words what it does.
 - `agent-hub doctor` tells you on Linux when Codex's own background updates can take its agent off the Hub, and how to prevent it.
 - In a call, a camera that does not come on says what it waits for: your browser's question, your background, or the camera
   itself, and what you can do.

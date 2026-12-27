@@ -5,26 +5,39 @@ import { errorText } from "./format";
 import { h } from "./html";
 import { setIcon } from "./icons";
 
+/** What an opened page shows, as a picture to share or save beside its file (files.ts; Ümit #44944). */
+export interface AsPicture {
+  /** Drawn on the tap, as the page then looks. */
+  draw: () => Promise<Blob>;
+  /** Says that it could not be `done`. */
+  failed: (done: "copied" | "shared" | "saved") => void;
+}
+/** A picture waiting for its second tap is drawn anew after this long: the page may show something else by then. */
+const PICTURE_MS = 15_000;
+
 /**
  * Share the file, never its private URL. Some phones require a second tap after the download finishes. On a linked
- * video's card (`card`; Ümit #37690) it says Share in words, and `fetchFile` gets the video through the Hub whole.
+ * video's card (`card`; Ümit #37690) it says Share in words, and `fetchFile` gets the video through the Hub whole. With
+ * `picture`, `file` is that picture's name and kind.
  */
 export function shareFileButton(
   file: Pick<FileRef, "name" | "mimeType">,
   url: string,
   surface: "row" | "viewer" | "card",
-  fetchFile?: () => Promise<Blob>
+  fetchFile?: () => Promise<Blob>,
+  picture?: AsPicture
 ): HTMLButtonElement | undefined {
   const viewer = surface === "viewer";
   const canShare = () => typeof navigator.share === "function" && navigator.canShare?.({ files: [new File([], file.name, { type: file.mimeType })] });
   if ((surface !== "row" || !PHONE.matches) && !canShare()) return undefined;
   const button = h("button", viewer ? "msg-action-btn doc-tool" : surface === "card" ? "link-video-btn" : "file-send-btn");
   button.type = "button";
-  const title = `Share ${file.name} with another app`;
+  const title = picture ? "Share what the page shows as a picture" : `Share ${file.name} with another app`;
   let ready: File | undefined;
   function draw(state: "idle" | "loading" | "ready"): void {
-    const label = state === "loading" ? "Getting the file…" : state === "ready" ? "Ready — tap Share again" : surface === "card" ? "Share" : "Share to another app";
-    setIcon(button, "share", surface === "row" ? undefined : label);
+    const idle = picture ? "Share as a picture" : surface === "card" ? "Share" : "Share to another app";
+    const label = state === "loading" ? (picture ? "Drawing the picture…" : "Getting the file…") : state === "ready" ? "Ready — tap Share again" : idle;
+    setIcon(button, picture ? "image" : "share", surface === "row" ? undefined : label);
     button.title = state === "idle" ? title : label;
     button.setAttribute("aria-label", state === "idle" && !viewer ? title : label);
     button.classList.toggle("file-share-ready", state === "ready");
@@ -50,7 +63,8 @@ export function shareFileButton(
       if (!ready) {
         draw("loading");
         let blob: Blob;
-        if (fetchFile) blob = await fetchFile();
+        if (picture) blob = await picture.draw();
+        else if (fetchFile) blob = await fetchFile();
         else {
           const res = await fetch(withCurrentKey(url));
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -66,10 +80,44 @@ export function shareFileButton(
     } catch (error) {
       if (!(ready && error instanceof DOMException && error.name === "NotAllowedError")) {
         ready = undefined;
-        if (!(error instanceof DOMException && error.name === "AbortError")) alert(`Could not share ${file.name}: ${errorText(error)}`);
+        if (!(error instanceof DOMException && error.name === "AbortError")) {
+          if (picture) picture.failed("shared");
+          else alert(`Could not share ${file.name}: ${errorText(error)}`);
+        }
+      } else if (picture) {
+        const waiting = ready;
+        setTimeout(() => {
+          if (ready !== waiting) return;
+          ready = undefined;
+          draw("idle");
+        }, PICTURE_MS);
       }
     } finally {
       draw(ready ? "ready" : "idle");
+      button.disabled = false;
+    }
+  });
+  return button;
+}
+
+/** Where the browser cannot share files: saves the picture as `name`. */
+export function savePictureButton(name: string, picture: AsPicture): HTMLButtonElement {
+  const button = h("button", "msg-action-btn doc-tool");
+  button.type = "button";
+  setIcon(button, "image", "Save as a picture");
+  button.title = "Save what the page shows as a picture";
+  button.setAttribute("aria-label", "Save as a picture");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const save = h("a");
+      save.href = URL.createObjectURL(await picture.draw());
+      save.download = name;
+      save.click();
+      setTimeout(() => URL.revokeObjectURL(save.href), 60_000);
+    } catch {
+      picture.failed("saved");
+    } finally {
       button.disabled = false;
     }
   });

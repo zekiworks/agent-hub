@@ -8,9 +8,9 @@ export function canCopyImages(): boolean {
   return typeof ClipboardItem === "function" && typeof navigator.clipboard?.write === "function";
 }
 
-async function asPng(blob: Blob): Promise<Blob> {
-  if (blob.type === "image/png") return blob;
-  const bitmap = await createImageBitmap(blob);
+/** `picture`, whatever kind the browser can draw, written anew as PNG. */
+export async function redrawn(picture: Blob): Promise<Blob> {
+  const bitmap = await createImageBitmap(picture);
   const canvas = document.createElement("canvas");
   canvas.width = bitmap.width;
   canvas.height = bitmap.height;
@@ -20,19 +20,27 @@ async function asPng(blob: Blob): Promise<Blob> {
 }
 
 /**
- * Puts the picture at `url` on the clipboard. The clipboard item is made at once with the picture still to come, so
- * Safari keeps the click's permission while the picture loads.
+ * Puts `png` on the clipboard. The clipboard item is made at once with the picture still to come, so Safari keeps the
+ * click's permission while it loads or is drawn.
  */
-export async function copyImage(url: string): Promise<boolean> {
+export async function copyPicture(png: Promise<Blob>): Promise<boolean> {
+  // A browser that refuses the clipboard at once may never look at it.
+  png.catch(() => undefined);
   try {
-    const png = fetch(withCurrentKey(url), { credentials: "same-origin" })
-      .then((res) => (res.ok ? res.blob() : Promise.reject(new Error(`HTTP ${res.status}`))))
-      .then(asPng);
     await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
     return true;
   } catch {
     return false;
   }
+}
+
+/** Puts the picture at `url` on the clipboard. */
+export function copyImage(url: string): Promise<boolean> {
+  return copyPicture(
+    fetch(withCurrentKey(url), { credentials: "same-origin" })
+      .then((res) => (res.ok ? res.blob() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((blob) => (blob.type === "image/png" ? blob : redrawn(blob)))
+  );
 }
 
 /** Shows how a copy went on `button` for a moment: ✓ Copied, or ✕ Not copied. */

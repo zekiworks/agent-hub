@@ -873,15 +873,15 @@ button:disabled {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 8px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--border);
 }
 
-/* The file's name, and under it its kind and size, which are never cut (Ümit #44209). In a narrow pane the icons go
-   under it rather than cut the name to a letter or two (Ümit #38480). */
+/* The file's name, shortened in its middle, and under it its kind and size, which are never cut (Ümit #44209). In a
+   narrow pane icons go into ⋯ rather than cut it to a letter or two (files.ts, keepInOneRow; Ümit #38480, #45012). */
 .doc-title {
-  flex: 1 1 170px;
+  flex: 1 1 112px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -922,8 +922,13 @@ button:disabled {
   white-space: nowrap;
 }
 
-/* The file's ⋯ (files.ts; Ümit #20803): as on a message, it unfolds a column of icons under it (share, download, PDF,
-   source), over the file's text; at the head's right end, as the ⋯ itself may be on a second row, at its left. */
+/* The page is being drawn as a picture (Ümit #44944): a moment. */
+.doc-copy[aria-busy="true"] .icon {
+  opacity: 0.35;
+}
+
+/* The file's ⋯ (files.ts; Ümit #20803): as on a message, it unfolds a column under it (share, download, PDF, source, and
+   what found no room in the row), over the file's text, at the head's right end. */
 .doc-more {
   display: inline-flex;
 }
@@ -945,8 +950,17 @@ button:disabled {
 .doc-more-column [hidden] {
   display: none;
 }
+/* Those whose place in the row is an icon alone say in words here what they are. */
+.doc-more-column > [data-label]::after {
+  content: attr(data-label);
+}
+.doc-whole-name {
+  display: none;
+}
 /* Over the file's text, so each keeps its box and shadow (the download is a link, which would lose them). */
-.doc-more-column > .msg-action-btn {
+.doc-more-column > .doc-whole-name,
+.doc-more-column > .msg-action-btn,
+.doc-more-column > .link-btn {
   border: 1px solid var(--border);
   background: var(--panel-raised);
   color: var(--text);
@@ -972,11 +986,11 @@ button:disabled {
   display: none;
 }
 
-/* On a phone the name takes its own row, so the icons do not cut it to a few letters. */
 @media (max-width: 640px) {
   .doc-head > .doc-close {
     gap: 6px;
-    min-height: 40px;
+    min-width: 44px;
+    min-height: 44px;
     padding-inline: 8px;
     white-space: nowrap;
     font-size: 14px;
@@ -985,27 +999,29 @@ button:disabled {
     display: inline;
   }
 
-  .doc-title {
-    flex-basis: 100%;
-  }
-
-  /* There is no pointer to rest on a shortened name: here it is whole. */
-  .doc-title .file-name:has(> .file-name-end) {
+  /* There is no pointer to rest on a shortened name: in ⋯ it is whole. */
+  .doc-whole-name {
     display: block;
+    max-width: calc(100vw - 16px);
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 14px;
+    white-space: normal;
     overflow-wrap: anywhere;
   }
-  .doc-title .file-name > span {
-    white-space: normal;
-  }
 
-  /* ✕ stays beside the icons, however many rows they take. */
   .doc-tools {
-    flex: 1 1 0;
+    gap: 4px;
   }
 
   .doc-tools .msg-action-btn {
     min-width: 44px;
-    min-height: 40px;
+    min-height: 44px;
+  }
+}
+@media (max-width: 359px) {
+  .doc-head > .doc-close .icon-label {
+    display: none;
   }
 }
 
@@ -3946,6 +3962,7 @@ button:disabled {
 }
 .msg-copy-btn.copy-confirmed,
 .file-copy-btn.copy-confirmed,
+.doc-copy.copy-confirmed,
 #lightbox-copy.copy-confirmed {
   border-color: var(--success);
   background: color-mix(in srgb, var(--success) 18%, var(--panel-raised));
@@ -3953,6 +3970,7 @@ button:disabled {
 }
 .msg-copy-btn.copy-failed,
 .file-copy-btn.copy-failed,
+.doc-copy.copy-failed,
 #lightbox-copy.copy-failed {
   border-color: var(--error);
   color: var(--error);
@@ -9338,11 +9356,9 @@ mark.msg-highlight {
 .bug-back {
   align-self: flex-start;
 }
-/* ↻'s answer beside the file's name (Can #31842). */
-.doc-refreshed:not(:empty) {
-  color: var(--muted);
-  font-size: 0.85em;
-  white-space: nowrap;
+/* ↻'s answer, for a moment, after the file's kind and size (Can #31842). */
+.doc-refreshed:not(:empty)::before {
+  content: " · ";
 }
 /* A bug's Create or Comment, with 📎 beside it (Can #31855). */
 .bug-form-row {

@@ -474,7 +474,7 @@ const USED_MS = 30_000;
  * `host`: the window it is said in, which covers the rest of the page. `more`: what to do about it, under the text; the
  * notice then stays long enough to be used, and while it is: fetching, or waiting for the tap after that.
  */
-export function showToast(text: string, seq = -1, host: HTMLElement = document.body, more: Node[] = []): void {
+export function showToast(text: string, seq = -1, host: HTMLElement = document.body, more: Node[] = []): HTMLElement {
   document.querySelector(".forward-toast")?.remove();
   const toast = h("div", "forward-toast", text);
   toast.setAttribute("role", "status");
@@ -483,7 +483,10 @@ export function showToast(text: string, seq = -1, host: HTMLElement = document.b
   if (shown && shown.bottom > list.top && shown.top < list.bottom) toast.classList.add("visually-hidden");
   else if (list.height > 0) Object.assign(toast.style, { top: `${Math.round(list.top + 12)}px`, bottom: "auto" });
   host.append(toast);
-  if (more.length === 0) return void setTimeout(() => toast.remove(), 2500);
+  if (more.length === 0) {
+    setTimeout(() => toast.remove(), 2500);
+    return toast;
+  }
   const row = h("div", "forward-toast-more");
   row.append(...more);
   const close = h("button", "link-btn forward-toast-close", "✕");
@@ -502,6 +505,7 @@ export function showToast(text: string, seq = -1, host: HTMLElement = document.b
   // The buttons keep their clicks to themselves, so on the way in; and again whenever one says something else.
   row.addEventListener("click", () => stay(USED_MS), true);
   new MutationObserver(() => stay(USED_MS)).observe(row, { subtree: true, childList: true, attributes: true });
+  return toast;
 }
 
 /** ↪ in a message's actions: forward it. */
@@ -526,6 +530,7 @@ export function sendFileButton(file: FileRef, message: ForwardSource, tool = fal
   button.type = "button";
   button.title = `Send ${file.name} on its own to a person, an agent or a conversation in Agent Hub`;
   button.setAttribute("aria-label", `Send ${file.name} in Agent Hub`);
+  if (tool) button.dataset.label = "Send in Hub";
   button.addEventListener("click", (event) => {
     event.stopPropagation();
     openForward(message, file);

@@ -9,13 +9,15 @@ import { deferredVideo } from "./deferred-video";
 import { copyFileButton } from "./file-copy";
 import { fileKind, fileTitle } from "./file-kind";
 import { csvTable, downloadNote, focusFile, showWorkbook, tableText, withSource } from "./file-table";
-import { keepInApp, shareFileButton } from "./file-share";
-import { sendFileButton } from "./forward";
+import { keepInApp, saveFileButton, savePictureButton, shareFileButton, type AsPicture } from "./file-share";
+import { sendFileButton, showToast } from "./forward";
 import { asksToFollow, forgetSeen, inSight, keepUp, whenSeen, type Showing } from "./follow";
 import { dateTime, dayKey, dayLabel, errorText, fullFormat, updateTime } from "./format";
 import { hooks } from "./hooks";
 import { h } from "./html";
 import { setIcon, type IconName } from "./icons";
+import { canCopyImages, copyPicture, showCopied } from "./image-copy";
+import { pagePicture, showPage } from "./page-picture";
 import { FILE_PART, setReplyTo } from "./composer";
 import { quietWhilePlaying } from "./quiet";
 import { startVoiceReply } from "./voice";
@@ -60,15 +62,15 @@ export function readable(file: FileRef): boolean {
 /**
  * An HTML attachment as the page it is, not its source (Can #19381: a listening test opened as code). It runs in a
  * frame sandboxed like the Workspace pages but stricter: scripts only, no same-origin (so no session, storage or Hub
- * API), no forms, popups or top-level navigation. "Source" shows the text instead.
+ * API), no forms, popups or top-level navigation. "Source" shows the text instead, as it was written.
  */
-function htmlView(text: string, toggle: HTMLButtonElement): HTMLElement[] {
+function htmlView(text: string, toggle: HTMLButtonElement, toggled: (source: boolean) => void): HTMLElement[] {
   const frame = h("iframe", "doc-frame");
   frame.setAttribute("sandbox", "allow-scripts");
   frame.setAttribute("referrerpolicy", "no-referrer");
   frame.title = "The attached page";
-  frame.srcdoc = text;
-  return withSource(frame, text, toggle, "page");
+  showPage(frame, text);
+  return withSource(frame, text, toggle, "page", toggled);
 }
 
 /**
@@ -156,10 +158,18 @@ function toolButton(name: IconName, title: string): HTMLButtonElement {
   return button;
 }
 
-/** Copy is available while the viewer loads; the click starts the clipboard write before Safari loses the gesture. */
-function copyButton(text: Promise<string>): HTMLButtonElement {
-  const label = "Copy the text";
-  const button = toolButton("copy", label);
+/** An opened HTML file: `source` while its text is shown in the page's place. */
+interface Page extends AsPicture {
+  source: boolean;
+}
+
+/**
+ * Copy is available while the viewer loads; the click starts the clipboard write before Safari loses the gesture. A
+ * `page` is copied as the picture it is to its reader (Ümit #44944), its source as text. `name` names the button anew.
+ */
+function copyButton(text: Promise<string>, page: Page | undefined): { button: HTMLButtonElement; name: () => void } {
+  const label = (): string => (page && !page.source ? "Copy as a picture" : "Copy the text");
+  const button = toolButton("copy", label());
   button.classList.add("doc-copy");
   const show = (icon: IconName, title: string, visible?: string): void => {
     setIcon(button, icon, visible);
@@ -171,12 +181,25 @@ function copyButton(text: Promise<string>): HTMLButtonElement {
   let copying = false;
   void text.then((value) => { ready = value; }, () => {
     button.disabled = true;
-    show("x", "The file did not load, so there is no text to copy");
+    show("x", "The file did not load, so there is nothing to copy");
   });
+  const name = (): void => {
+    if (!button.disabled) show("copy", label());
+  };
   button.addEventListener("click", async () => {
     if (copying) return;
     copying = true;
     clearTimeout(reset);
+    if (page && !page.source) {
+      button.setAttribute("aria-busy", "true");
+      const copied = canCopyImages() && (await copyPicture(page.draw()));
+      button.removeAttribute("aria-busy");
+      copying = false;
+      if (!copied) page.failed("copied");
+      setIcon(button, copied ? "check" : "x");
+      showCopied(button, copied, name);
+      return;
+    }
     const value = ready;
     let copied = false;
     if (value === undefined) {
@@ -202,11 +225,10 @@ function copyButton(text: Promise<string>): HTMLButtonElement {
       return;
     }
     show(copied ? "check" : "x", copied ? "Copied" : "Not copied: select the text and copy it");
-    reset = setTimeout(() => show("copy", label), 1500);
+    reset = setTimeout(name, 1500);
   });
-  return button;
+  return { button, name };
 }
-
 
 /**
  * PDF (Ümit #20484, #20774): the file as shown here, Markdown rendered, on a printable page of its own that opens the
@@ -215,6 +237,7 @@ function copyButton(text: Promise<string>): HTMLButtonElement {
  */
 function pdfButton(file: FileRef, content: HTMLElement): HTMLButtonElement {
   const button = toolButton("printer", "Save as PDF: a printable page opens with the print dialog; choose Save as PDF");
+  button.dataset.label = "Save as PDF";
   button.addEventListener("click", () => {
     const title = h("title", "", file.name.replace(/\.(md|markdown|txt)$/i, ""));
     const page = `<!doctype html><html><head><meta charset="utf-8">${title.outerHTML}<style>
@@ -228,6 +251,36 @@ table{border-collapse:collapse}th,td{border:1px solid #bbb;padding:4px 8px;verti
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   });
   return button;
+}
+
+/**
+ * A file's `head` stays one row, its name, `tools` and ✕ at the right end (Ümit #44944, #45012: "If there's no space, move
+ * other buttons into …"): of `rare`, the rarest first, as many as find no room go into ⋯, the `column`, where they are
+ * named. Gives what looks again, after a button came.
+ */
+function keepInOneRow(head: HTMLElement, tools: HTMLElement, column: HTMLElement, rare: readonly HTMLElement[]): () => void {
+  const inOneRow = (): boolean => {
+    const all = [...head.children, ...tools.children].map((part) => part.getBoundingClientRect());
+    return Math.max(...all.map(({ top }) => top)) < Math.min(...all.map(({ bottom }) => bottom));
+  };
+  let width = 0;
+  /** Those in ⋯, each with the one it stood before. */
+  const away: Array<[button: HTMLElement, next: Element | null]> = [];
+  const fit = (): void => {
+    width = head.clientWidth;
+    // Not shown: it is looked at again when it is.
+    if (width === 0) return;
+    for (const [button, next] of away.splice(0).reverse()) tools.insertBefore(button, next);
+    for (const button of rare) {
+      if (inOneRow()) return;
+      away.push([button, button.nextElementSibling]);
+      column.append(button);
+    }
+  };
+  new ResizeObserver(() => {
+    if (head.clientWidth !== width) fit();
+  }).observe(head);
+  return fit;
 }
 
 /** A file's view, and when its content is in it: the text of a page, nothing of any other file; fails when it did not load. */
@@ -270,14 +323,26 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
   // Copy and ▶ join once the text is in.
   const tools = h("span", "doc-tools");
   tools.append(...visible);
-  if (seq !== undefined) tools.append(copyFileButton(file, seq, "viewer", false, published));
+  // What finds no room goes into ⋯ (keepInOneRow), the first here first.
+  const rare = visible.toReversed();
+  if (seq !== undefined) {
+    const link = copyFileButton(file, seq, "viewer", false, published);
+    link.dataset.label = viewKind(file) === "image" ? "Copy" : "Copy link";
+    tools.append(link);
+    rare.unshift(link);
+  }
   // ⋯ and its column, as on a message (render.ts): Share (it fetches the file itself), Download, then PDF or Source.
   const more = h("span", "doc-more");
   const column = h("span", "doc-more-column");
+  column.append(h("span", "doc-whole-name", file.name));
   const share = shareFileButton(file, url, "viewer");
   if (share) column.append(share);
   keepInApp(download, () => share?.click());
   column.append(download, sourceToggle);
+  const fold = (): void => {
+    more.classList.remove("doc-more-open");
+    overflow.setAttribute("aria-expanded", "false");
+  };
   const overflow = h("button", "msg-action-btn msg-overflow-btn doc-tool", "⋯");
   overflow.type = "button";
   overflow.title = "More file actions";
@@ -287,11 +352,9 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
     event.stopPropagation();
     overflow.setAttribute("aria-expanded", String(more.classList.toggle("doc-more-open")));
   });
-  // A choice made in the column folds it again.
-  column.addEventListener("click", () => {
-    more.classList.remove("doc-more-open");
-    overflow.setAttribute("aria-expanded", "false");
-  });
+  // A choice made in the column folds it again; Send in Hub keeps its click to itself.
+  column.addEventListener("click", fold);
+  column.addEventListener("click", ({ target }) => (target as Element).closest(".doc-send-in-hub") && fold(), true);
   more.append(overflow, column);
   tools.append(more);
   head.append(title, tools);
@@ -302,6 +365,7 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
     x.addEventListener("click", close);
     head.append(x);
   }
+  const fit = keepInOneRow(head, tools, column, rare);
   const element = h("div", "doc-view");
   element.append(head, content);
   const there: FileView = { element, loaded: Promise.resolve(undefined) };
@@ -340,8 +404,31 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return kind === "table" ? tableText(res) : res.text();
   });
-  const copy = loadText && copyButton(loadText);
-  if (copy) tools.prepend(copy);
+  const page: Page | undefined =
+    kind === "html"
+      ? {
+          source: false,
+          draw: async () => {
+            await loaded;
+            const { png, cut } = await pagePicture(content.querySelector<HTMLIFrameElement>("iframe.doc-frame")!);
+            if (cut) showToast("Only the first part is in the picture", undefined, undefined, [h("p", "", "The page is too long for one picture.")]);
+            return png;
+          },
+          failed: (done) => {
+            const share = shareFileButton(file, url, "card");
+            const how = share ? "Share sends the file instead:" : "Save the file instead:";
+            showToast(`This page can't be ${done} as a picture`, undefined, undefined, [h("p", "", how), share ?? saveFileButton(file, "card")]).classList.add("move-toast-failed");
+          },
+        }
+      : undefined;
+  let asPicture: HTMLButtonElement | undefined;
+  if (page) {
+    const png = `${file.name.replace(/\.html?$/i, "")}.png`;
+    asPicture = shareFileButton({ name: png, mimeType: "image/png" }, url, "viewer", undefined, page) ?? savePictureButton(png, page);
+    (share ?? column.firstElementChild!).after(asPicture);
+  }
+  const copy = loadText && copyButton(loadText, page);
+  if (copy) tools.prepend(copy.button);
   if (kind === "html" || newer) {
     const refresh = toolButton("refresh", newer ? "Refresh: show the latest version" : "Refresh: start the page afresh");
     const said = h("span", "doc-refreshed");
@@ -355,7 +442,7 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
         if (frame && loadText) {
           const text = await loadText;
           frame.removeAttribute("srcdoc");
-          frame.srcdoc = text;
+          showPage(frame, text);
         }
         said.textContent = newer ? "Latest version" : "Reloaded";
         setTimeout(() => (said.textContent = ""), 3000);
@@ -365,8 +452,10 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
         refresh.disabled = false;
       }
     });
+    refresh.dataset.label = "Refresh";
     tools.prepend(refresh);
-    title.after(said);
+    title.querySelector(".doc-kind")!.append(said);
+    rare.splice(1, 0, refresh);
   }
   if (!loadText || !copy) return there;
   const loaded = loadText.then(async (text) => {
@@ -374,15 +463,22 @@ export function fileView(file: FileRef, visible: HTMLElement[], seq?: number, cl
       ...(kind === "markdown"
         ? renderMarkdown(text, mentionNodes)
         : kind === "html"
-          ? htmlView(text, sourceToggle)
+          ? htmlView(text, sourceToggle, (source) => {
+              page!.source = asPicture!.hidden = source;
+              copy.name();
+            })
           : kind === "table"
             ? await csvTable(text, file.name, download, sourceToggle)
             : [h("pre", "doc-text", text)])
     );
-    // An HTML page's words are inside its sandboxed frame: copy gives its source, and it is not read aloud.
+    // An HTML page's words are inside its sandboxed frame: it is not read aloud.
     if (kind !== "html") {
-      copy.after(speakFileButton(file.id, file.name, content, text));
+      const speak = speakFileButton(file.id, file.name, content, text);
+      speak.dataset.label = "Read aloud";
+      copy.button.after(speak);
+      rare.push(speak);
       download.after(pdfButton(file, content));
+      fit();
     }
     content.scrollTop = 0;
     return kind === "html" ? text : undefined;
@@ -456,11 +552,13 @@ function viewIn(tab: FileTab, file: FileRef, message?: Message, page?: Published
   if (message) {
     const part = `${FILE_PART}${file.name}`;
     const reply = toolButton("reply", `Reply to ${file.name} (your reply quotes only this file)`);
+    reply.dataset.label = "Reply";
     reply.addEventListener("click", () => {
       if (PHONE.matches) closePane();
       setReplyTo(message, part);
     });
     const voice = toolButton("mic", `Record a voice reply to ${file.name}`);
+    voice.dataset.label = "Voice reply";
     voice.addEventListener("click", () => {
       if (PHONE.matches) closePane();
       startVoiceReply({ kind: "conversation", id: message.conversationId }, message, part);
